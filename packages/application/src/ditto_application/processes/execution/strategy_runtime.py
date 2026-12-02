@@ -2,6 +2,12 @@
 
 from dataclasses import dataclass
 
+from ditto_portfolio.rebalancing.allocation import AllocationStage
+from ditto_portfolio.rebalancing.constraints import ConstraintStage
+from ditto_strategy.alpha.builtins.filtering import RiskLockFilter, TrendFilterStage
+from ditto_strategy.alpha.builtins.scoring import ScoringStage
+from ditto_strategy.alpha.builtins.selection import SelectionStage
+from ditto_strategy.alpha.builtins.signal import SignalStage
 from ditto_strategy.alpha.parameters import EffectiveParameter
 from ditto_strategy.alpha.pipeline import StrategyPipeline
 from ditto_strategy.alpha.specs import StrategySpec, StrategySpecV2
@@ -24,6 +30,32 @@ class PublishedStrategyRuntime:
     parameter_hash: str
     effective_parameters: tuple[EffectiveParameter, ...]
     compiled_expressions: CompiledExpressions | None = None
+
+
+def uses_only_stock_momentum(runtime: PublishedStrategyRuntime) -> bool:
+    """Recognize the published stock-price program and its concrete built-in stages."""
+    compiled = runtime.compiled_expressions
+    return (
+        runtime.spec.asset_class == "stock"
+        and runtime.spec.template == "stock_selection"
+        and runtime.spec.signal_expressions == ("momentum_1m",)
+        and set(runtime.spec.required_datasets) <= {"stock_daily", "adj_factor"}
+        and compiled is not None
+        and compiled.input_labels == ("momentum_1m",)
+        and tuple(expr.analysis.dependencies for expr in compiled.expressions)
+        == (("market.close",),)
+        and type(runtime.pipeline) is StrategyPipeline
+        and tuple(type(stage) for stage in runtime.pipeline.stages)
+        == (
+            SignalStage,
+            TrendFilterStage,
+            ScoringStage,
+            RiskLockFilter,
+            SelectionStage,
+            AllocationStage,
+            ConstraintStage,
+        )
+    )
 
 
 def financial_dependencies(compiled: CompiledExpressions | None) -> tuple[str, ...]:

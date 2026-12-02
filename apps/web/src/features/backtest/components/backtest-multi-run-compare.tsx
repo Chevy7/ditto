@@ -18,6 +18,7 @@ import { toComparisonCsv } from "../lib/comparison-csv";
 import { downloadTextBlob } from "../lib/download";
 import { backtestExportContext } from "../lib/export-context";
 import { MAX_COMPARE_RUNS, metricsRows, multiRunSeries, runColor } from "../lib/multi-run-mapping";
+import { archivedBenchmarkLabel } from "../lib/nav-chart-mapping";
 import type { BacktestNavPoint, BacktestReport, BacktestRun } from "../types";
 
 /**
@@ -396,6 +397,7 @@ export function BacktestMultiRunCompare({ runs }: { readonly runs: readonly Back
 						<tr className="border-b border-(--color-border-subtle) text-left uppercase tracking-[0.08em] text-(--color-foreground-tertiary)">
 							<th className="px-2 py-2 font-medium">Run</th>
 							<th className="px-2 py-2 font-medium">Period</th>
+							<th className="px-2 py-2 font-medium">对照基准</th>
 							<th className="px-2 py-2 text-right font-medium">Initial cash</th>
 							<th className="px-2 py-2 text-right font-medium">Final NAV</th>
 							<th className="px-2 py-2 text-right font-medium">年化收益</th>
@@ -413,6 +415,9 @@ export function BacktestMultiRunCompare({ runs }: { readonly runs: readonly Back
 							>
 								<td className="max-w-56 truncate px-2 py-2 font-data text-(--color-foreground)">{row.runId}</td>
 								<td className="px-2 py-2 font-data text-(--color-foreground-secondary)">{row.period}</td>
+								<td className="px-2 py-2 text-(--color-foreground-secondary)">
+									{archivedBenchmarkLabel(reports.get(row.runId)?.report) ?? "未记录"}
+								</td>
 								<td className="px-2 py-2 text-right font-data tabular-nums text-(--color-foreground-secondary)">
 									{row.initialCash}
 								</td>

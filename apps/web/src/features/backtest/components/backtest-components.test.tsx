@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { createElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { mockBacktestRuns, mockBacktestTrades } from "@/mocks/fixtures/backtest";
+import { mockBacktestReport, mockBacktestRuns, mockBacktestTrades } from "@/mocks/fixtures/backtest";
 import { backtestHandlers } from "@/mocks/handlers/backtest";
 import { server } from "@/mocks/server";
 
@@ -226,6 +226,28 @@ describe("BacktestOverview", () => {
 		};
 		expect(last.series.map((spec) => spec.id)).toEqual(["nav"]);
 		expect(last.subPanes.map((pane) => pane.id)).toEqual(["drawdown"]);
+	});
+
+	it("显示本次归档的基准缺口，同时保留策略净值", async () => {
+		server.use(
+			http.get("/api/v1/backtests/runs/bt-empty-bench/report", () =>
+				HttpResponse.json({
+					data: {
+						...mockBacktestReport,
+						benchmark_status: "unavailable",
+						benchmark_gap: {
+							benchmark_id: 2000001,
+							benchmark_ticker: "000300.SH",
+							missing_dates: ["2026-11-17"],
+							reason: "missing_benchmark_close",
+						},
+					},
+				}),
+			),
+		);
+		render(<BacktestOverview jobId="bt-empty-bench" />, { wrapper: createWrapper() });
+		await expect(screen.findByText(/基准 000300\.SH.*2026-11-17/)).resolves.toBeInTheDocument();
+		expect(screen.getByTestId("chart-cockpit-stub")).toBeInTheDocument();
 	});
 
 	it("基准已配置但行情无覆盖（200 空序列）时给出不可得状态", async () => {

@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 6e6e2f82200b542cf1a10331eb990a97284494cf9b7419cd819e89f831d9d443
+ * Schema SHA-256: 62baee084829a3f191729ad9e0dd46ab9a86a9e6250aa305f4827e17190f51f3
  * Generator: ditto-operation-response-contracts 4
  */
 
@@ -2230,7 +2230,7 @@ export const operationRequestContracts = {
   "get /api/v1/backtests/historical-coverage": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
-      "query": ["allow_experimental_data", "data_version_id", "end_date", "historical_reconstruction", "parameter_overrides", "start_date", "strategy_id", "strategy_version"],
+      "query": ["allow_experimental_data", "data_version_id", "end_date", "historical_reconstruction", "parameter_overrides", "preview", "start_date", "strategy_id", "strategy_version"],
     },
   },
   "get /api/v1/backtests/lineage/events": {

@@ -74,7 +74,11 @@ class BacktestSynchronizer:
             and isinstance(self._feed, ProviderBackedDataFeed)
             and self._feed.restored_benchmark_closes
         ):
-            self._benchmark_closes.update(self._feed.restored_benchmark_closes(missing))
+            restored = self._feed.restored_benchmark_closes(missing)
+            self._benchmark_closes.update(restored)
+            if self._feed.report_only_benchmark:
+                for day in missing:
+                    self._benchmark_closes.setdefault(day, None)
         return [self.report_benchmark_close(day) for day in days]
 
     def report_benchmark_close(self, trade_date: str) -> float | None:

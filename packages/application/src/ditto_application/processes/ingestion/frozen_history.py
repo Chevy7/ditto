@@ -1525,7 +1525,7 @@ class FrozenHistoryProvider:
             self._freeze_source_frames(request)
 
     def validate_published_request(
-        self, request: HistoryFreezeRequest
+        self, request: HistoryFreezeRequest, *, verify_financial_coverage: bool = True
     ) -> dict[str, InstrumentId]:
         """Validate the fixed publication window and inputs before loading."""
         if self._published_scope is None or self._publication is None:
@@ -1577,7 +1577,7 @@ class FrozenHistoryProvider:
             raise AppBuilderError(
                 "published data does not cover requested identities; prepare data first"
             )
-        if request.financial_decisions:
+        if verify_financial_coverage and request.financial_decisions:
             service, bound = self._publication
             self._validate_financial_coverage(request, service, bound)
         return requested
@@ -1889,7 +1889,11 @@ class FrozenHistoryProvider:
             )
 
     def restored_benchmark_closes(
-        self, instrument_id: InstrumentId, days: Sequence[str]
+        self,
+        instrument_id: InstrumentId,
+        days: Sequence[str],
+        *,
+        allow_missing: bool = False,
     ) -> dict[str, float]:
         """Verify only the restored report dates against its original bound index."""
         if self._publication is None or not days:
@@ -1907,7 +1911,7 @@ class FrozenHistoryProvider:
             ),
         ).filter(pl.col("trade_date").is_in(requested))
         if (
-            frame.height != len(requested)
+            (not allow_missing and frame.height != len(requested))
             or frame["trade_date"].is_duplicated().any()
             or frame.filter(
                 (pl.col("source_snapshot_id").str.strip_chars().fill_null("") == "")

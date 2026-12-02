@@ -625,3 +625,53 @@ def test_daily_membership_keeps_exit_quotes_and_blocks_real_quote_gaps() -> None
     )
     with pytest.raises(ValueError, match="missing backtest member/date"):
         missing_feed.validate_inputs()
+
+
+def test_empty_execution_month_requires_only_the_comparison_index_to_be_absent() -> (
+    None
+):
+    from ditto_backtest.data_feed import _validate_input_rows
+
+    index = InstrumentId(3000001)
+    expected = pl.DataFrame(
+        {"trade_date": ["2026-03-02"], "instrument_id": [int(index)]}
+    )
+    empty = expected.head(0)
+    _validate_input_rows(empty, expected, optional_index=index)
+    with pytest.raises(ValueError, match="missing backtest inputs"):
+        _validate_input_rows(empty, expected)
+    required_stock = expected.with_columns(
+        pl.lit(1000001, dtype=pl.Int64).alias("instrument_id")
+    )
+    with pytest.raises(ValueError, match="missing backtest inputs"):
+        _validate_input_rows(
+            empty, pl.concat([expected, required_stock]), optional_index=index
+        )
+
+
+@pytest.mark.parametrize(
+    ("defect", "error"),
+    [
+        ("quote", "invalid OHLC"),
+        ("lineage", "source snapshot lineage"),
+        ("duplicate", "duplicate backtest"),
+    ],
+)
+def test_present_comparison_rows_still_require_valid_price_identity_and_lineage(
+    defect, error
+):
+    from ditto_backtest.data_feed import _validate_input_rows
+
+    iid = InstrumentId(3000001)
+    frame = _make_bars_df(int(iid), ["2026-03-02"]).with_columns(
+        pl.lit("frozen-index").alias("source_snapshot_id")
+    )
+    expected = frame.select("instrument_id", "trade_date")
+    if defect == "quote":
+        frame = frame.with_columns(pl.lit(float("nan")).alias("close"))
+    elif defect == "lineage":
+        frame = frame.with_columns(pl.lit(" ").alias("source_snapshot_id"))
+    else:
+        frame = pl.concat([frame, frame])
+    with pytest.raises(ValueError, match=error):
+        _validate_input_rows(frame, expected, optional_index=iid)

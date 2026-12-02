@@ -144,6 +144,8 @@ def serialize_report(
         strategy_promotion=strategy_promotion,
         risk_report=risk_report,
     )
+    if report.benchmark_gap is not None:
+        json_data["benchmark_gap"] = dataclasses.asdict(report.benchmark_gap)
     if report.target_turnover:
         json_data["target_turnover_by_decision_date"] = dict(report.target_turnover)
     if report.delisting_valuation is not None:

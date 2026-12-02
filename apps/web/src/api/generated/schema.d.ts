@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 6e6e2f82200b542cf1a10331eb990a97284494cf9b7419cd819e89f831d9d443
+ * Schema SHA-256: 62baee084829a3f191729ad9e0dd46ab9a86a9e6250aa305f4827e17190f51f3
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -8230,6 +8230,23 @@ export interface components {
             trade_date: string;
         };
         /**
+         * BacktestBenchmarkGapResponse
+         * @description Missing report-only index closes in the frozen account run.
+         */
+        BacktestBenchmarkGapResponse: {
+            /** Benchmark Id */
+            benchmark_id: number;
+            /** Benchmark Ticker */
+            benchmark_ticker?: string | null;
+            /** Missing Dates */
+            missing_dates: string[];
+            /**
+             * Reason
+             * @constant
+             */
+            reason: "missing_benchmark_close";
+        };
+        /**
          * BacktestFinancialCoverage
          * @description Visible and jointly usable members of one dated strategy decision.
          */
@@ -8298,6 +8315,12 @@ export interface components {
              * @default []
              */
             missing_datasets: string[];
+            /**
+             * Preview Only
+             * @description Only publication metadata and calendar were checked.
+             * @default false
+             */
+            preview_only: boolean;
             /** Reason */
             reason?: string | null;
             /** Rebalance Freq */
@@ -8331,6 +8354,9 @@ export interface components {
             aggregated_trade_stats?: components["schemas"]["AggregatedTradeStatsResponse"] | null;
             /** @description 绩效分析统计 */
             alpha_stats?: components["schemas"]["AlphaStatsResponse"] | null;
+            benchmark_gap?: components["schemas"]["BacktestBenchmarkGapResponse"] | null;
+            /** Benchmark Status */
+            benchmark_status?: ("complete" | "unavailable" | "not_configured") | null;
             /**
              * Decision Dates
              * @description 冻结日历计划的决策日
@@ -21265,6 +21291,7 @@ export interface operations {
                 end_date?: string | null;
                 historical_reconstruction?: boolean;
                 allow_experimental_data?: boolean;
+                preview?: boolean;
             };
             header?: {
                 /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */

@@ -19,7 +19,7 @@ from ditto_backtest.context_inputs import (
     ReplayContextInputRef,
     normalize_context_input_refs,
 )
-from ditto_backtest.data_feed import DataFeed
+from ditto_backtest.data_feed import BenchmarkGap, DataFeed, ProviderBackedDataFeed
 from ditto_backtest.delisting_valuation import DelistingValuation
 from ditto_backtest.engine import (
     EngineLoop,
@@ -525,9 +525,27 @@ class BacktestService:
             mark_run_failed(run_svc, run_id, exc)
             raise
 
+    def _report_only_benchmark(self) -> str | None:
+        feed = self._data_feed
+        if (
+            not isinstance(feed, ProviderBackedDataFeed)
+            or not feed.report_only_benchmark
+        ):
+            return None
+        if (
+            self._options.post_trade_guard is not None
+            or self._options.risk_runtime is not None
+            or self._options.portfolio_constructor is not None
+        ):
+            # A custom consumer lies outside the proven price-only strategy.
+            feed.validate_inputs(require_complete_benchmark=True)
+            return None
+        return feed.report_only_benchmark
+
     def _execute_backtest(self, run_id: str) -> BacktestReport:
         """执行回测核心逻辑。"""
         collector = ExecutionAuditCollector()
+        report_index = self._report_only_benchmark()
         engine_config = self._build_engine_config(run_id)
         options = self._build_engine_options(run_id, collector)
 
@@ -580,15 +598,23 @@ class BacktestService:
 
         # 构建 BacktestReport
         benchmark = None
+        benchmark_gap = None
         if self._config.benchmark_id is not None:
-            levels = synchronizer.report_benchmark_closes(
-                [day for day, _ in collector.get_daily_snapshots()]
+            days = [day for day, _ in collector.get_daily_snapshots()]
+            levels = synchronizer.report_benchmark_closes(days)
+            missing = tuple(
+                day for day, level in zip(days, levels, strict=True) if level is None
             )
-            if any(level is None for level in levels):
-                raise AppProcessError(
-                    "declared benchmark is missing from executed report dates"
+            if missing:
+                if report_index is None:
+                    raise AppProcessError(
+                        "declared benchmark is missing from executed report dates"
+                    )
+                benchmark_gap = BenchmarkGap(
+                    self._config.benchmark_id, report_index, missing
                 )
-            benchmark = tuple(float(level) for level in levels if level is not None)
+            else:
+                benchmark = tuple(float(level) for level in levels if level is not None)
         report = build_report(
             collector,
             run_id=run_id,
@@ -596,6 +622,8 @@ class BacktestService:
             initial_cash=self._config.initial_cash,
             strategy_decision_dates=engine_result.strategy_decision_dates,
         )
+        if benchmark_gap is not None:
+            report = replace(report, benchmark_gap=benchmark_gap)
         disclosure = self._options.delisting_valuation
         if (
             disclosure is not None

@@ -183,7 +183,7 @@ class BacktestHistoricalCoverageQuery:
         self._qualify_publication = qualify_publication
 
     def read(self, request: BacktestPublicationRequest) -> BacktestPublicationCoverage:
-        """Resolve the same input qualification a new submission must satisfy."""
+        """Read the requested preview or the full qualification used on submission."""
         return self._qualify_publication(request)
 
 
@@ -562,7 +562,12 @@ class BacktestQueryFacade:
                 if key in inputs.metadata:
                     report[key] = inputs.metadata[key]
         if include_yearly:
-            report["yearly_performance"] = self._derive_yearly(record, report)
+            nav_rows = self._read_nav(record, report)
+            report["yearly_performance"] = self._yearly_from_nav(nav_rows, report)
+            if "report_files" in record.metadata and nav_rows:
+                report["benchmark_status"] = _archived_benchmark_status(
+                    report, nav_rows, run, _captured_benchmark_levels(nav_rows)
+                )
         return report
 
     def _read_report(self, record: StrategyArtifactRecord) -> dict[str, Any] | None:
@@ -594,12 +599,14 @@ class BacktestQueryFacade:
         if record is None:
             return []
         report = self._read_report(record)
-        return self._derive_yearly(record, report) if report is not None else []
+        if report is None:
+            return []
+        return self._yearly_from_nav(self._read_nav(record, report), report)
 
-    def _derive_yearly(
-        self, record: StrategyArtifactRecord, report: Mapping[str, Any]
+    @staticmethod
+    def _yearly_from_nav(
+        nav_rows: list[dict[str, object]], report: Mapping[str, Any]
     ) -> list[dict[str, Any]]:
-        nav_rows = self._read_nav(record, report)
         if not nav_rows:
             return []
         fee_statement = report.get("fee_statement")
@@ -746,11 +753,25 @@ class BacktestQueryFacade:
     # 基准数据
     # ------------------------------------------------------------------
 
+    def get_benchmark(
+        self, run_id: str
+    ) -> tuple[list[tuple[str, float]] | None, float | None]:
+        """Read the curve and period return from the same verified NAV once."""
+        captured, indexed = self._read_saved_benchmark(run_id)
+        if indexed or captured is not None:
+            return _normalized_benchmark(captured), _benchmark_return(captured)
+        return self._legacy_benchmark_series(run_id), self._legacy_benchmark_return(
+            run_id
+        )
+
     def get_benchmark_return(self, run_id: str) -> float | None:
         """Return captured period return; retain legacy alpha-based fallback."""
         captured, indexed = self._read_saved_benchmark(run_id)
         if indexed or captured is not None:
-            return (captured[-1][1] / captured[0][1] - 1) * 100 if captured else None
+            return _benchmark_return(captured)
+        return self._legacy_benchmark_return(run_id)
+
+    def _legacy_benchmark_return(self, run_id: str) -> float | None:
         report = self.get_report(run_id)
         if report is None:
             return None
@@ -778,11 +799,10 @@ class BacktestQueryFacade:
         """
         captured, indexed = self._read_saved_benchmark(run_id)
         if indexed or captured is not None:
-            return (
-                [(day, value / captured[0][1]) for day, value in captured]
-                if captured is not None
-                else None
-            )
+            return _normalized_benchmark(captured)
+        return self._legacy_benchmark_series(run_id)
+
+    def _legacy_benchmark_series(self, run_id: str) -> list[tuple[str, float]] | None:
         run = self._run_model.get_run(run_id)
         if self._market is None or run is None:
             return None
@@ -816,11 +836,88 @@ class BacktestQueryFacade:
         indexed = "report_files" in record.metadata
         if captured is None and indexed:
             run = self._run_model.get_run(run_id)
-            if run is not None and _benchmark_request(run) is not None:
+            request = _benchmark_request(run) if run is not None else None
+            if rows:
+                report = self._read_report(record)
+                if report is None:
+                    raise AppQueryError(
+                        "stored backtest report is missing or has changed"
+                    )
+                if _has_archived_benchmark_gap(report, rows, run):
+                    return [], True
+            if request is not None:
                 if rows:
                     raise AppQueryError("stored backtest benchmark is missing")
                 return [], True
         return captured, indexed
+
+
+def _normalized_benchmark(
+    captured: list[tuple[str, float]] | None,
+) -> list[tuple[str, float]] | None:
+    if not captured:
+        return captured
+    first = captured[0][1]
+    return [(day, value / first) for day, value in captured]
+
+
+def _benchmark_return(captured: list[tuple[str, float]] | None) -> float | None:
+    return (captured[-1][1] / captured[0][1] - 1) * 100 if captured else None
+
+
+def _archived_benchmark_status(
+    report: Mapping[str, Any],
+    rows: list[dict[str, object]],
+    run: StrategyRunRecord,
+    captured: list[tuple[str, float]] | None,
+) -> Literal["unavailable", "complete", "not_configured"]:
+    if _has_archived_benchmark_gap(report, rows, run):
+        return "unavailable"
+    if captured:
+        return "complete"
+    if _benchmark_request(run) is not None:
+        raise AppQueryError("stored backtest benchmark is missing")
+    return "not_configured"
+
+
+def _has_archived_benchmark_gap(
+    report: Mapping[str, Any],
+    rows: list[dict[str, object]],
+    run: StrategyRunRecord | None,
+) -> bool:
+    """Recognize explicitly archived missing closes on actual NAV sessions."""
+    gap = report.get("benchmark_gap")
+    if gap is None:
+        return False
+    if not isinstance(gap, dict):
+        raise AppQueryError("stored backtest benchmark gap is invalid")
+    config = _saved_run_config(run) if run is not None else {}
+    fields = cast("dict[str, object]", gap)
+    iid = fields.get("benchmark_id")
+    ticker = fields.get("benchmark_ticker")
+    missing = fields.get("missing_dates")
+    if not isinstance(missing, list):
+        raise AppQueryError("stored backtest benchmark gap is invalid")
+    dates = cast("list[object]", missing)
+    sessions = {row["trade_date"] for row in rows}
+    if (
+        type(iid) is not int
+        or iid <= 0
+        or (
+            "benchmark_id" in config
+            and (
+                type(config["benchmark_id"]) is not int or iid != config["benchmark_id"]
+            )
+        )
+        or (ticker is not None and (not isinstance(ticker, str) or not ticker.strip()))
+        or fields.get("reason") != "missing_benchmark_close"
+        or not dates
+        or dates
+        != sorted({day for day in dates if isinstance(day, str) and day in sessions})
+        or any("benchmark_nav" in row for row in rows)
+    ):
+        raise AppQueryError("stored backtest benchmark gap is invalid")
+    return True
 
 
 def _captured_benchmark_levels(
@@ -852,15 +949,7 @@ def _benchmark_request(
     config_json 缺失、损坏或未配置基准时返回 None；仅接受整型 benchmark_id，
     不做字符串猜测。
     """
-    if not run.config_json:
-        return None
-    try:
-        loaded: object = orjson.loads(run.config_json)
-    except orjson.JSONDecodeError:
-        return None
-    if not isinstance(loaded, dict):
-        return None
-    config: dict[str, Any] = cast(dict[str, Any], loaded)
+    config = _saved_run_config(run)
     benchmark_id = config.get("benchmark_id")
     if isinstance(benchmark_id, bool) or not isinstance(benchmark_id, int):
         return None
@@ -871,6 +960,16 @@ def _benchmark_request(
         start if isinstance(start, str) else None,
         end if isinstance(end, str) else None,
     )
+
+
+def _saved_run_config(run: StrategyRunRecord) -> dict[str, Any]:
+    if not run.config_json:
+        return {}
+    try:
+        loaded: object = orjson.loads(run.config_json)
+    except orjson.JSONDecodeError:
+        return {}
+    return cast("dict[str, Any]", loaded) if isinstance(loaded, dict) else {}
 
 
 def _str_field(payload: dict[str, Any], key: str) -> str:

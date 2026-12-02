@@ -58,6 +58,10 @@ class BacktestHistoricalCoverageResponse(BacktestPublicationOption):
 
     scope_key: str | None = None
     eligible: bool = False
+    preview_only: bool = Field(
+        default=False,
+        description="Only publication metadata and calendar were checked.",
+    )
     reason: str | None = None
     missing_datasets: tuple[str, ...] = ()
     limitations: tuple[str, ...] = ()
@@ -548,6 +552,15 @@ class PaidRightsDecisionResponse(BaseModel):
     source_snapshot_ids: list[str]
 
 
+class BacktestBenchmarkGapResponse(BaseModel):
+    """Missing report-only index closes in the frozen account run."""
+
+    benchmark_id: int = Field(gt=0)
+    benchmark_ticker: str | None = Field(default=None, min_length=1)
+    missing_dates: list[str] = Field(min_length=1)
+    reason: Literal["missing_benchmark_close"]
+
+
 class BacktestReportResponse(BaseModel):
     """回测报告响应 — 对应 backtest_report.json 的元数据结构."""
 
@@ -557,6 +570,8 @@ class BacktestReportResponse(BaseModel):
     )
     initial_cash: float = Field(default=0.0)
     final_nav: float = Field(default=0.0)
+    benchmark_gap: BacktestBenchmarkGapResponse | None = None
+    benchmark_status: Literal["complete", "unavailable", "not_configured"] | None = None
     delisting_valuation: DelistingValuationResponse | None = None
     paid_rights: list[PaidRightsDecisionResponse] | None = None
     dividend_statement: DividendStatementResponse | None = None

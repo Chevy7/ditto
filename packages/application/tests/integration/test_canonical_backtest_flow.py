@@ -10,7 +10,8 @@ import polars as pl
 import pytest
 from ditto_application.artifact_evidence import ArtifactFileLayout
 from ditto_application.builders.service_factory import BacktestRuntimeBuilder
-from ditto_application.exceptions import AppBuilderError
+from ditto_application.commands.backtest import BacktestRunCommand, BacktestRunHandler
+from ditto_application.exceptions import AppBuilderError, AppCommandError
 from ditto_application.processes.execution.backtest_process import (
     BacktestCatalogRequestConfig,
     BacktestService,
@@ -1308,15 +1309,12 @@ def test_preflight_checks_only_the_run_inputs(tmp_path, defect, mocker):
             evidence_layout=ArtifactFileLayout(tmp_path / "evidence"),
         )
         preflight = BacktestHistoricalCoverageQuery(runtime_builder.qualify_publication)
-        coverage = preflight.read(
-            BacktestPublicationRequest(
-                spec.strategy_id,
-                1,
-                version_id,
-                date(2014, 10, 13),
-                date(2014, 10, 17),
-            )
+        request = BacktestPublicationRequest(
+            spec.strategy_id, 1, version_id, date(2014, 10, 13), date(2014, 10, 17)
         )
+        _assert_metadata_preview(preflight, request, canonical, defect, mocker)
+        coverage = preflight.read(request)
+        assert not coverage.preview_only
         if defect in {"limit_up", "close"}:
             assert not coverage.eligible
             assert f"published execution lacks {[defect]}" in (coverage.reason or "")
@@ -1366,25 +1364,77 @@ def test_preflight_checks_only_the_run_inputs(tmp_path, defect, mocker):
         else:
             assert coverage.eligible, coverage.reason
         if defect == "visible_financials":
-            part = (
-                canonical.bind(version_id)
-                .manifest.datasets["income_statement"]
-                .files[0]
+            _assert_preview_submission(
+                request,
+                canonical,
+                changed,
+                runtime_builder,
+                builder.build_published_runtime.return_value.record,
+                preflight,
             )
-            (canonical.root / "objects" / f"{part.sha256}.parquet").write_bytes(
-                b"corrupt"
-            )
-            assert not preflight.read(
-                BacktestPublicationRequest(
-                    spec.strategy_id,
-                    1,
-                    version_id,
-                    date(2014, 10, 13),
-                    date(2014, 10, 17),
-                )
-            ).eligible
     finally:
         pool.close()
+
+
+def _assert_metadata_preview(preflight, request, canonical, defect, mocker):
+    reads = mocker.spy(canonical, "_verified_partitions")
+    preview = preflight.read(replace(request, preview=True))
+    assert preview.preview_only
+    assert preview.eligible == (defect not in {"missing_tables", "no_t_plus_one"})
+    assert not preview.financial_coverage
+    assert {call.args[1] for call in reads.call_args_list} <= {"calendar"}
+
+
+def _assert_preview_submission(request, canonical, changed, builder, record, query):
+    too_early = query.read(replace(request, preview=True, start_date=date(2014, 9, 1)))
+    assert not too_early.eligible
+    assert "warmup" in (too_early.reason or "")
+    beyond = query.read(replace(request, preview=True, end_date=date(2014, 10, 27)))
+    assert not beyond.eligible
+    assert beyond.end_date == date(2014, 10, 24)
+    pinned = request.data_version_id
+    publication = canonical.bind(pinned)
+    statement = changed["income_statement"]
+    replacement = canonical.publish(
+        {
+            **changed,
+            "income_statement": replace(
+                statement, frame=statement.frame.with_columns(pl.col("net_profit") + 1)
+            ),
+        },
+        publication.manifest.inputs,
+    )
+    assert replacement != pinned
+    assert canonical.bind(scope_key="cn_stock").version_id == replacement
+    catalog, runs = MagicMock(), MagicMock()
+    catalog.get_spec.return_value = record
+    submit = BacktestRunHandler(
+        catalog_service=catalog,
+        run_service=runs,
+        factor_bridge=FactorBridge(),
+        qualify_publication=builder.qualify_publication,
+    )
+    command = BacktestRunCommand(
+        strategy_id=request.strategy_id,
+        strategy_version=request.strategy_version,
+        start_date=request.start_date.isoformat(),
+        end_date=request.end_date.isoformat(),
+        data_version_id=pinned,
+        historical_reconstruction=request.historical_reconstruction,
+    )
+    assert submit.handle(command).data_version_id == pinned
+    runs.create_run.assert_called_once()
+    runs.create_run.reset_mock()
+    part = publication.manifest.datasets["income_statement"].files[0]
+    (canonical.root / "objects" / f"{part.sha256}.parquet").write_bytes(b"corrupt")
+    assert query.read(replace(request, preview=True)).eligible
+    assert not query.read(request).eligible
+    with pytest.raises(AppCommandError, match="integrity"):
+        submit.handle(command)
+    canonical.revoke(pinned, "withdrawn after preview")
+    with pytest.raises(AppCommandError, match="withdrawn after preview"):
+        submit.handle(command)
+    runs.create_run.assert_not_called()
 
 
 def _assert_ineligible_roe_coverage(coverage):

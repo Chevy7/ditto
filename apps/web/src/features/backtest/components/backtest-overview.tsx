@@ -7,6 +7,7 @@ import { useBacktestBenchmark, useBacktestNav, useBacktestReport, useBacktestRun
 import { backtestExportContext } from "../lib/export-context";
 import {
 	alignedBenchmarkPoints,
+	archivedBenchmarkLabel,
 	benchmarkGapCount,
 	drawdownBands,
 	drawdownPoints,
@@ -72,6 +73,7 @@ export function BacktestOverview({ jobId }: BacktestOverviewProps) {
 	const nav = navQuery.data ?? [];
 	const lastNav = nav.at(-1)?.nav;
 	const benchmark = benchmarkQuery.data;
+	const archivedGap = reportQuery.data?.benchmarkGap;
 	const lastBenchmarkNav = hasBenchmark ? (benchmarkBars.at(-1)?.close ?? null) : null;
 	const lastBenchmarkRaw = benchmark?.navs.at(-1);
 	const benchmarkError = benchmarkQuery.error;
@@ -182,7 +184,7 @@ export function BacktestOverview({ jobId }: BacktestOverviewProps) {
 				)}
 				{!benchmarkQuery.isLoading && !benchmarkErrorText && !benchmarkAvailable && nav.length > 0 && (
 					<p data-state="benchmark-unavailable" className="mt-3 text-xs text-(--color-foreground-muted)">
-						基准已配置，但本地行情无覆盖（基准数据不可得）
+						{archivedGap ? archivedBenchmarkLabel(reportQuery.data) : "基准已配置，但本地行情无覆盖（基准数据不可得）"}
 					</p>
 				)}
 				{benchmarkQuery.isLoading && <p className="mt-3 text-xs text-(--color-foreground-tertiary)">正在加载基准…</p>}

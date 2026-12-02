@@ -485,3 +485,59 @@ test("an unlimited SZSE IPO refuses market orders and reopens the saved reason",
 		),
 	).toBe(false);
 });
+
+test("a report-only index gap preserves the stock account when submitted and reopened", async ({ page }) => {
+	const prepared = await page.request.post(`${apiOrigin}/system-fixture/history/prepare`, {
+		data: { ...stockPreparation, end: "2026-10-28", trading_from: "2026-10-13", include_fundamentals: false },
+	});
+	expect(prepared.ok(), await prepared.text()).toBeTruthy();
+	const full = (await prepared.json()).data_version_id as string;
+	const published = await page.request.post(`${apiOrigin}/system-fixture/mainboard/benchmark-gap`, {
+		params: { version_id: full },
+	});
+	expect(published.ok(), await published.text()).toBeTruthy();
+	const gap = (await published.json()).data_version_id as string;
+	expect(gap).not.toBe(full);
+
+	async function submit(version: string, another: boolean) {
+		await page.goto(`${webOrigin}/research/strategies/mainboard_momentum_fixture`);
+		await page.getByRole("button", { name: "提交回测", exact: true }).click();
+		const form = page.getByRole("dialog", { name: "提交回测" });
+		if (another) await form.getByRole("button", { name: "开始另一回测" }).click();
+		await form.getByLabel("历史请求用途").selectOption("reconstruction");
+		await form.getByLabel("开始日期").fill("2026-10-14");
+		await form.getByLabel("结束日期").fill("2026-10-28");
+		const preview = page.waitForResponse((response) => {
+			const url = new URL(response.url());
+			return url.pathname.endsWith("/historical-coverage") &&
+				url.searchParams.get("data_version_id") === version &&
+				url.searchParams.get("preview") === "true";
+		});
+		await form.getByLabel("规范数据版本（选填）").fill(version);
+		expect((await (await preview).json()).data).toMatchObject({ data_version_id: version, preview_only: true });
+		await form.getByRole("button", { name: "提交回测", exact: true }).click();
+		const link = form.getByRole("link", { name: "查看本次回测" });
+		await link.click();
+		await expect(page.getByTestId("backtest-detail-meta")).toContainText("completed", { timeout: 60_000 });
+		const id = new URL(page.url()).pathname.split("/").filter(Boolean).at(-1);
+		if (!id) throw new Error("Missing reopened stock run ID");
+		return id;
+	}
+	const completeRun = await submit(full, false);
+	const gapRun = await submit(gap, true);
+	await page.reload();
+	await expect(page.getByText(/基准 000300\.SH.*2026-10-15/).first()).toBeVisible();
+	const runNav = async (id: string) => (await (
+		await page.request.get(`${apiOrigin}/api/v1/backtests/runs/${id}/nav`)
+	).json()).data;
+	const completeNav = await runNav(completeRun);
+	expect(completeNav.length).toBeGreaterThan(1);
+	expect(await runNav(gapRun)).toEqual(completeNav);
+
+	await page.goto(`${webOrigin}/research/backtests`);
+	for (const id of [completeRun, gapRun]) {
+		await page.getByRole("checkbox", { name: `加入对比 ${id}` }).check();
+	}
+	await page.getByRole("button", { name: "回测对比" }).click();
+	await expect(page.getByRole("dialog", { name: "回测对比" }).getByText(/基准 000300\.SH.*2026-10-15/).first()).toBeVisible();
+});

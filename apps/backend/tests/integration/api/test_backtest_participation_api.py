@@ -468,11 +468,26 @@ def _assert_corrupt_report_and_misindexed_participation_are_rejected(
 
 @pytest.mark.parametrize(
     "evidence",
-    ["frozen", "empty", "legacy", "missing_nav_digest", "missing_benchmark"],
+    [
+        "frozen",
+        "empty",
+        "legacy",
+        "missing_nav_digest",
+        "missing_benchmark",
+        "gap",
+        "gap_wrong_id",
+        "gap_explicit_none",
+        "gap_derived_id",
+    ],
 )
 def test_saved_nav_and_benchmark_evidence(tmp_path, backtest_catalog, evidence):
     pool, runs, artifacts = backtest_catalog
-    runs.create_run("saved", "strategy", config_json='{"benchmark_id":2000001}')
+    config = {
+        "gap_explicit_none": '{"benchmark_id":null}',
+        "gap_derived_id": "{}",
+        "gap_wrong_id": '{"benchmark_id":2000002}',
+    }.get(evidence, '{"benchmark_id":2000001}')
+    runs.create_run("saved", "strategy", config_json=config)
     runs.mark_running("saved")
     runs.mark_completed("saved")
     directory = tmp_path / "saved"
@@ -482,6 +497,18 @@ def test_saved_nav_and_benchmark_evidence(tmp_path, backtest_catalog, evidence):
         orjson.dumps(
             {
                 "run_id": "saved",
+                **(
+                    {
+                        "benchmark_gap": {
+                            "benchmark_id": 2000001,
+                            "benchmark_ticker": "000300.SH",
+                            "reason": "missing_benchmark_close",
+                            "missing_dates": ["2026-11-17"],
+                        }
+                    }
+                    if evidence.startswith("gap")
+                    else {}
+                ),
                 "nav_series": None if evidence == "empty" else [100, 105],
             }
         )
@@ -490,7 +517,9 @@ def test_saved_nav_and_benchmark_evidence(tmp_path, backtest_catalog, evidence):
     dates = ["2026-11-16", "2026-11-17"]
     if evidence != "empty":
         frame = pl.DataFrame({"trade_date": dates, "nav": [100.0, 105.0]})
-        if evidence not in {"legacy", "missing_benchmark"}:
+        if evidence not in {"legacy", "missing_benchmark"} and not evidence.startswith(
+            "gap"
+        ):
             frame = frame.with_columns(pl.Series("benchmark_nav", [100.0, 110.0]))
         frame.write_parquet(nav)
     digests = {
@@ -514,10 +543,23 @@ def test_saved_nav_and_benchmark_evidence(tmp_path, backtest_catalog, evidence):
     )
     with _readback_client(pool, runs, artifacts, market=market) as client:
         _assert_saved_report_readback(client, nav, evidence)
+        if evidence.startswith("gap"):
+            market.find_bars.assert_not_called()
+        if evidence == "gap_derived_id":
+            report.write_bytes(b"corrupt")
+            broken = client.get("/api/v1/backtests/runs/saved/benchmark")
+            assert broken.status_code == 400
+            assert "stored backtest report" in broken.json()["detail"]
 
 
 def _assert_saved_report_readback(client: TestClient, nav: Path, evidence: str) -> None:
     url = "/api/v1/backtests/runs/saved"
+    if evidence in {"gap_wrong_id", "gap_explicit_none", "missing_benchmark"}:
+        for endpoint in ("report", "benchmark"):
+            response = client.get(f"{url}/{endpoint}")
+            assert response.status_code == 400, response.text
+            assert "stored backtest benchmark" in response.json()["detail"]
+        return
     if evidence != "missing_nav_digest":
         assert client.get(f"{url}/report").status_code == 200
         nav_response = client.get(f"{url}/nav", params={"require_report": "true"})
@@ -525,9 +567,15 @@ def _assert_saved_report_readback(client: TestClient, nav: Path, evidence: str) 
         if evidence == "empty":
             assert nav_response.json()["data"] == []
         benchmark = client.get(f"{url}/benchmark")
-        if evidence == "missing_benchmark":
-            assert benchmark.status_code == 400
-            assert "stored backtest benchmark" in benchmark.json()["detail"]
+        if evidence.startswith("gap"):
+            archived = client.get(f"{url}/report").json()["data"]
+            assert archived["benchmark_status"] == "unavailable"
+            assert archived["benchmark_gap"]["missing_dates"] == ["2026-11-17"]
+            assert archived["benchmark_gap"]["benchmark_id"] == 2000001
+            assert archived["benchmark_gap"]["benchmark_ticker"] == "000300.SH"
+            assert benchmark.status_code == 200
+            assert benchmark.json()["data"]["navs"] == []
+            assert benchmark.json()["data"]["benchmark_return"] is None
             return
         assert benchmark.status_code == 200
         assert (

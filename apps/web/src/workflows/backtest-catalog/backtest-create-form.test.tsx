@@ -28,6 +28,7 @@ describe("ordinary versioned backtest submission", () => {
 		server.use(
 			http.get("/api/v1/backtests/historical-coverage", ({ request }) => {
 				const query = new URL(request.url).searchParams;
+				expect(query.get("preview")).toBe("true");
 				expect(query.get("strategy_id")).toBe("seed_stock_selection_rotation");
 				expect(query.get("strategy_version")).toBe("1");
 				windows.push([query.get("start_date"), query.get("end_date")]);
@@ -36,7 +37,7 @@ describe("ordinary versioned backtest submission", () => {
 					data:
 						query.get("data_version_id") === pin
 							? { end_date: "2026-11-18", data_version_id: pin, eligible: true }
-							: { end_date: currentEnd, data_version_id: "a".repeat(64), eligible: true },
+							: { end_date: currentEnd, data_version_id: "a".repeat(64), eligible: true, preview_only: true },
 				});
 			}),
 			http.post("/api/v1/backtests/runs", async ({ request }) => {
@@ -72,6 +73,7 @@ describe("ordinary versioned backtest submission", () => {
 		currentEnd = "2026-11-20";
 		await user.click(refresh);
 		await screen.findByText("当前规范数据覆盖至 2026-11-20。");
+		expect(await screen.findByText(/可提交验证。/)).toBeVisible();
 		expect(submit).toBeEnabled();
 
 		fireEvent.change(end, { target: { value: "2026-11-19" } });

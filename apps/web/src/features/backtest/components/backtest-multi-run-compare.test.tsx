@@ -84,6 +84,34 @@ function navHandler(runId: string, rows: { trade_date: string; nav: number }[]) 
 }
 
 describe("BacktestMultiRunCompare", () => {
+	it("在各运行旁标出归档基准缺口或未配置状态", async () => {
+		server.use(
+			navHandler("run-a", [{ trade_date: "2026-01-05", nav: 100 }]),
+			navHandler("run-b", [{ trade_date: "2026-01-05", nav: 100 }]),
+			http.get("/api/v1/backtests/runs/:runId/report", ({ params }) =>
+				HttpResponse.json({
+					data: {
+						...reportDto(String(params["runId"])),
+						...(params["runId"] === "run-a"
+							? {
+									benchmark_status: "unavailable",
+									benchmark_gap: {
+										benchmark_id: 2000001,
+										benchmark_ticker: "000300.SH",
+										missing_dates: ["2026-01-05"],
+										reason: "missing_benchmark_close",
+									},
+								}
+							: { benchmark_status: "not_configured" }),
+					},
+				}),
+			),
+		);
+		render(<BacktestMultiRunCompare runs={[run("run-a"), run("run-b")]} />, { wrapper: createWrapper() });
+		await expect(screen.findByText(/基准 000300\.SH.*2026-01-05/)).resolves.toBeInTheDocument();
+		await expect(screen.findByText("未配置基准")).resolves.toBeInTheDocument();
+	});
+
 	it("overlays normalized navs of caliber-compatible runs with caliber verification", async () => {
 		server.use(
 			navHandler("run-a", [

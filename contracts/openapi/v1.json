@@ -10394,6 +10394,48 @@
         "title": "AuditRecordResponse",
         "type": "object"
       },
+      "BacktestBenchmarkGapResponse": {
+        "description": "Missing report-only index closes in the frozen account run.",
+        "properties": {
+          "benchmark_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Benchmark Id",
+            "type": "integer"
+          },
+          "benchmark_ticker": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark Ticker"
+          },
+          "missing_dates": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Missing Dates",
+            "type": "array"
+          },
+          "reason": {
+            "const": "missing_benchmark_close",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "benchmark_id",
+          "missing_dates",
+          "reason"
+        ],
+        "title": "BacktestBenchmarkGapResponse",
+        "type": "object"
+      },
       "BacktestFinancialCoverage": {
         "description": "Visible and jointly usable members of one dated strategy decision.",
         "properties": {
@@ -10500,6 +10542,12 @@
             },
             "title": "Missing Datasets",
             "type": "array"
+          },
+          "preview_only": {
+            "default": false,
+            "description": "Only publication metadata and calendar were checked.",
+            "title": "Preview Only",
+            "type": "boolean"
           },
           "reason": {
             "anyOf": [
@@ -10611,6 +10659,32 @@
               }
             ],
             "description": "绩效分析统计"
+          },
+          "benchmark_gap": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BacktestBenchmarkGapResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "benchmark_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "complete",
+                  "unavailable",
+                  "not_configured"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark Status"
           },
           "decision_dates": {
             "anyOf": [
@@ -37459,6 +37533,16 @@
             "schema": {
               "default": false,
               "title": "Allow Experimental Data",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "preview",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Preview",
               "type": "boolean"
             }
           },

@@ -26,6 +26,7 @@ from ditto_backtest.provenance import aggregate_source_snapshot_id
 
 __all__ = [
     "QUOTE_PRICE_COLUMNS",
+    "BenchmarkGap",
     "ClassificationSnapshotFn",
     "DataFeed",
     "ExecutionCalendarFeed",
@@ -86,6 +87,16 @@ class SnapshotProviders:
 
 
 @dataclass(frozen=True)
+class BenchmarkGap:
+    """Comparison index closes missing from the frozen report window."""
+
+    benchmark_id: InstrumentId
+    benchmark_ticker: str
+    missing_dates: tuple[str, ...]
+    reason: str = "missing_benchmark_close"
+
+
+@dataclass(frozen=True)
 class FeedInputRequirements:
     """Complete frozen-pool inputs for an ordinary catalog run."""
 
@@ -94,6 +105,7 @@ class FeedInputRequirements:
     knowledge_lag_days: int = 1
     benchmark_ticker: str | None = None
     rank_available: bool = False
+    report_only_benchmark: bool = False
 
 
 # get_fundamental_snapshot 无注入 fn 或无数据时返回的空 schema。
@@ -325,9 +337,20 @@ def validate_quote_prices(frame: pl.DataFrame) -> None:
         )
 
 
-def _validate_input_rows(frame: pl.DataFrame, expected_frame: pl.DataFrame) -> None:
+def _validate_input_rows(
+    frame: pl.DataFrame,
+    expected_frame: pl.DataFrame,
+    *,
+    optional_index: InstrumentId | None = None,
+) -> None:
     """Check required actual quotes without inventing missing trading prices."""
     if frame.is_empty():
+        if (
+            optional_index is not None
+            and not expected_frame.is_empty()
+            and expected_frame["instrument_id"].eq(int(optional_index)).all()
+        ):
+            return
         raise ValueError(f"missing backtest inputs: {expected_frame.head(10).rows()}")
     actual = frame.with_columns(pl.col("trade_date").cast(pl.String))
     missing = expected_frame.join(
@@ -335,6 +358,8 @@ def _validate_input_rows(frame: pl.DataFrame, expected_frame: pl.DataFrame) -> N
         on=["instrument_id", "trade_date"],
         how="anti",
     )
+    if optional_index is not None:
+        missing = missing.filter(pl.col("instrument_id") != int(optional_index))
     if not missing.is_empty():
         raise ValueError(
             f"missing backtest member/date inputs ({missing.height}): "
@@ -508,6 +533,13 @@ class ProviderBackedDataFeed:
         return self._requirements is not None
 
     @property
+    def report_only_benchmark(self) -> str | None:
+        """Only an attested ordinary strategy can run across a comparison-index gap."""
+        if self._requirements is not None and self._requirements.report_only_benchmark:
+            return self._requirements.benchmark_ticker
+        return None
+
+    @property
     def rank_available(self) -> bool:
         """Whether this run admits a partial decision cross-section."""
         return self._requirements is not None and self._requirements.rank_available
@@ -610,7 +642,7 @@ class ProviderBackedDataFeed:
             pl.col("trade_date").is_between(pl.lit(start), pl.lit(self._end_date)),
         )
 
-    def validate_inputs(self) -> None:
+    def validate_inputs(self, *, require_complete_benchmark: bool = False) -> None:
         """Reject missing members/dates before the first order or return."""
         requirements = self._requirements
         if requirements is None:
@@ -664,7 +696,9 @@ class ProviderBackedDataFeed:
                 "trade_date",
             )
             expected = pl.concat([expected, benchmark.lazy()], how="diagonal")
-        self._validate_market_window(expected)
+        self._validate_market_window(
+            expected, require_complete_benchmark=require_complete_benchmark
+        )
         initial_ids = list(self._id_map.values())
         if self.participation is not None:
             # A mature listing with missing observations must not evade history
@@ -720,10 +754,19 @@ class ProviderBackedDataFeed:
             self._bars_month = first.isoformat()
         return self._bars_df
 
-    def _validate_market_window(self, expected: pl.LazyFrame) -> None:
+    def _validate_market_window(
+        self, expected: pl.LazyFrame, *, require_complete_benchmark: bool
+    ) -> None:
         view = self._execution
+        optional_index = (
+            self._benchmark_id
+            if self.report_only_benchmark and not require_complete_benchmark
+            else None
+        )
         if view is None:
-            _validate_input_rows(self._load_bars(), expected.collect())
+            _validate_input_rows(
+                self._load_bars(), expected.collect(), optional_index=optional_index
+            )
             return
         self._validate_required_source_snapshot_lineage(view)
         month = date.fromisoformat(self._start_date).replace(day=1)
@@ -739,7 +782,7 @@ class ProviderBackedDataFeed:
             frame = self._month_bars(month.isoformat())
             observed |= not frame.is_empty()
             if not frame.is_empty() or not wanted.is_empty():
-                _validate_input_rows(frame, wanted)
+                _validate_input_rows(frame, wanted, optional_index=optional_index)
             month = after
         if not observed:
             raise ValueError("missing backtest inputs: []")

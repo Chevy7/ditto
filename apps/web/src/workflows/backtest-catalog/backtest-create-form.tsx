@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { ApiError } from "@/api/errors";
 import { Button } from "@/components/ui/button";
-import { createBacktestRun, fetchBacktestHistoricalCoverage } from "@/features/backtest";
+import { createBacktestRun, fetchBacktestHistoricalPreview } from "@/features/backtest";
 import { useStrategies, useStrategyVersions } from "@/features/strategy";
 
 interface BacktestCreateFormProps {
@@ -106,7 +106,7 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 	};
 	const coverageQuery = useQuery({
 		queryKey: ["backtests", "historical-coverage", coverageInput],
-		queryFn: () => fetchBacktestHistoricalCoverage(coverageInput),
+		queryFn: () => fetchBacktestHistoricalPreview(coverageInput),
 		enabled: checkCoverage,
 		retry: false,
 		staleTime: 0,
@@ -279,6 +279,9 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 						{coverage ? (
 							<>
 								<p>{releaseName}</p>
+								{coverage.preview_only && coverage.eligible && !endOutsideCoverage ? (
+									<p>可提交验证。提交时将核验所选版本的行情和策略所需数据。</p>
+								) : null}
 								<details>
 									<summary>版本详情</summary>
 									<p className="break-all">

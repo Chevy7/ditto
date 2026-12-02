@@ -123,6 +123,7 @@ from ditto_application.processes.execution.strategy_runtime import (
     PublishedStrategyRuntime,
     financial_dependencies,
     requires_classification,
+    uses_only_stock_momentum,
 )
 from ditto_application.processes.experiments._prediction_pipeline import (
     build_frozen_prediction_pipeline,
@@ -849,6 +850,7 @@ class BacktestRuntimeBuilder:
             start_date=None,
             end_date=scope.end,
             limitations=bound.manifest.inputs.limitations,
+            preview_only=request.preview and runtime.spec.asset_class == "stock",
         )
         sample = _historical_freeze_request(
             runtime,
@@ -927,8 +929,11 @@ class BacktestRuntimeBuilder:
             )
             coverage = replace(coverage, decision_dates=history.decision_dates)
             _settlement_calendar(history, config)
-            requested = history.validate_published_request(history_request)
-            history.verify_published_readability(history_request, requested)
+            requested = history.validate_published_request(
+                history_request, verify_financial_coverage=not coverage.preview_only
+            )
+            if not coverage.preview_only:
+                history.verify_published_readability(history_request, requested)
         except (AppError, ValueError, OSError, pl.exceptions.PolarsError) as exc:
             return replace(
                 coverage,
@@ -1671,6 +1676,13 @@ class BacktestRuntimeBuilder:
             disputed_cash.setdefault(claim.visible_on.isoformat(), set()).add(
                 (InstrumentId(claim.instrument_id), claim.record_date.isoformat())
             )
+        report_only_benchmark = (
+            benchmark_id is not None
+            and config.benchmark_id is None
+            and config.research_snapshot_id is None
+            and not config.context_input_refs
+            and uses_only_stock_momentum(runtime)
+        )
         snapshot_providers = SnapshotProviders(
             fundamental=fundamental_snapshot_fn,
             classification=classification_snapshot_fn,
@@ -1680,7 +1692,11 @@ class BacktestRuntimeBuilder:
             execution_calendar_end=history_request.calendar_end,
             disputed_cash_records=disputed_cash,
             restored_benchmark_closes=(
-                partial(historical_provider.restored_benchmark_closes, benchmark_id)
+                partial(
+                    historical_provider.restored_benchmark_closes,
+                    benchmark_id,
+                    allow_missing=report_only_benchmark,
+                )
                 if config.resume_from_run_id and benchmark_id is not None
                 else None
             ),
@@ -1689,6 +1705,7 @@ class BacktestRuntimeBuilder:
                 warmup_days=max_lookback,
                 knowledge_lag_days=config.knowledge_lag_days,
                 benchmark_ticker=benchmark_ticker,
+                report_only_benchmark=report_only_benchmark,
                 rank_available=runtime.compiled_expressions is not None,
             ),
         )

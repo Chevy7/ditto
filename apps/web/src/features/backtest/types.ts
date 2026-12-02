@@ -206,6 +206,12 @@ export interface BacktestPaidRightsDecision {
 }
 
 export interface BacktestReport {
+	readonly benchmarkGap?: {
+		readonly benchmarkId: number;
+		readonly benchmarkTicker: string | null;
+		readonly missingDates: readonly string[];
+	} | null;
+	readonly benchmarkStatus?: "complete" | "unavailable" | "not_configured" | null;
 	readonly runId: string;
 	readonly periodStart: string;
 	readonly periodEnd: string;

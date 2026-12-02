@@ -2,7 +2,7 @@ import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
 import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 
-export async function fetchBacktestHistoricalCoverage(input: {
+export async function fetchBacktestHistoricalPreview(input: {
 	readonly strategyId: string;
 	readonly strategyVersion: number;
 	readonly dataVersionId: string;
@@ -14,6 +14,7 @@ export async function fetchBacktestHistoricalCoverage(input: {
 	const coverage = await apiClient.get("/api/v1/backtests/historical-coverage", {
 		params: {
 			query: {
+				preview: true,
 				strategy_id: input.strategyId,
 				strategy_version: input.strategyVersion,
 				historical_reconstruction: input.historicalReconstruction,
@@ -250,6 +251,14 @@ export function mapBacktestReport(dto: BacktestReportResponse): BacktestReport {
 	}
 	return {
 		runId: dto.run_id,
+		benchmarkStatus: dto.benchmark_status ?? null,
+		benchmarkGap: dto.benchmark_gap
+			? {
+					benchmarkId: dto.benchmark_gap.benchmark_id,
+					benchmarkTicker: dto.benchmark_gap.benchmark_ticker ?? null,
+					missingDates: dto.benchmark_gap.missing_dates,
+				}
+			: null,
 		periodStart: dto.period?.["start"] ?? "",
 		periodEnd: dto.period?.["end"] ?? "",
 		initialCash: dto.initial_cash,

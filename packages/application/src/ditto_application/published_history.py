@@ -28,6 +28,7 @@ class BacktestPublicationRequest:
     historical_reconstruction: bool = True
     allow_experimental_data: bool = False
     candidate_parameters: tuple[CandidateParameter, ...] = ()
+    preview: bool = False
 
     def __post_init__(self) -> None:
         """Accept an interval or an undated publication lookup."""
@@ -54,10 +55,11 @@ class BacktestPublicationCoverage:
     rebalance_freq: str | None = None
     decision_dates: tuple[str, ...] = ()
     financial_coverage: tuple[dict[str, object], ...] = ()
+    preview_only: bool = False
 
     @property
     def eligible(self) -> bool:
-        """A publication is eligible when every shared input check passed."""
+        """All checks for the requested preview or qualification passed."""
         return self.reason is None
 
 

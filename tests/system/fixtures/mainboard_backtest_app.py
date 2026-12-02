@@ -13,6 +13,7 @@ from ditto_application.commands.strategy import (
 )
 from ditto_apps.registry.container import make_app_container
 from ditto_data.models.metadata import InstrumentRegistration
+from ditto_data.services.canonical_data import CanonicalDataService, CanonicalDataset
 from ditto_data.storage.metadata.instrument.instrument_writer import InstrumentWriter
 from ditto_data.storage.metadata.universe.universe_writer import UniverseWriter
 from ditto_platform.foundation import DataCache, SQLiteClient, SQLitePool
@@ -215,6 +216,25 @@ def _seed() -> pl.DataFrame:
         PublishStrategyHandler(governance).handle(
             PublishStrategyCommand(strategy_id=market_id, version=1)
         )
+        momentum = container.get(StrategyCatalogService).get_spec(
+            "seed_stock_price_momentum", 1
+        )
+        assert momentum is not None
+        strategy_id = "mainboard_momentum_fixture"
+        CreateStrategyHandler(governance).handle(
+            CreateStrategyCommand(
+                strategy_id=strategy_id,
+                name="价格动量基准对照",
+                spec_json={
+                    **momentum.spec_json,
+                    "strategy_id": strategy_id,
+                    "universe": "mainboard_ipo_fixture",
+                },
+            )
+        )
+        PublishStrategyHandler(governance).handle(
+            PublishStrategyCommand(strategy_id=strategy_id, version=1)
+        )
     finally:
         container.close()
     return limits
@@ -227,3 +247,26 @@ _limits = _seed()
 def repair_mainboard() -> dict[str, bool]:
     _retain("stock_limit", _limits)
     return {"repaired": True}
+
+
+@app.post("/system-fixture/mainboard/benchmark-gap")
+def publish_benchmark_gap(version_id: str) -> dict[str, str]:
+    """Publish a separate intact fixture version with one missing index close."""
+    container = make_app_container()
+    try:
+        canonical = container.get(CanonicalDataService)
+        bound = canonical.bind(version_id, scope_key="mainboard_ipo_fixture")
+        datasets = {}
+        for name, definition in bound.manifest.datasets.items():
+            frame = canonical.read(bound, name)
+            if name == "index_daily":
+                frame = frame.filter(pl.col("trade_date") != date(2026, 10, 15))
+            datasets[name] = CanonicalDataset(
+                frame,
+                definition.date_column,
+                definition.key_columns,
+                definition.time_semantics,
+            )
+        return {"data_version_id": canonical.publish(datasets, bound.manifest.inputs)}
+    finally:
+        container.close()

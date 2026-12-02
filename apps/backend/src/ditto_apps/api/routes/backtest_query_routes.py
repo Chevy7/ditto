@@ -366,6 +366,7 @@ class _HistoricalCoverageOptions:
     end_date: date | None = None
     historical_reconstruction: bool = True
     allow_experimental_data: bool = False
+    preview: bool = False
 
 
 @router.get(
@@ -394,6 +395,7 @@ async def get_historical_coverage(
                 end_date=options.end_date,
                 historical_reconstruction=options.historical_reconstruction,
                 allow_experimental_data=options.allow_experimental_data,
+                preview=options.preview,
                 candidate_parameters=parse_candidate_parameters(
                     tuple(parameter_overrides or ())
                 ),
@@ -408,6 +410,7 @@ async def get_historical_coverage(
             end_date=coverage.end_date,
             scope_key=coverage.scope_key,
             eligible=coverage.eligible,
+            preview_only=coverage.preview_only,
             reason=coverage.reason,
             missing_datasets=coverage.missing_datasets,
             limitations=coverage.limitations,
@@ -819,8 +822,7 @@ async def get_benchmark(
     facade: Annotated[BacktestQueryFacade, FromComponent()],
 ) -> _RESP_BENCHMARK:
     """获取回测基准 NAV 序列与基准收益率."""
-    nav_series = await run_blocking(facade.get_benchmark_nav_series, run_id)
-    benchmark_return = await run_blocking(facade.get_benchmark_return, run_id)
+    nav_series, benchmark_return = await run_blocking(facade.get_benchmark, run_id)
 
     if nav_series is None and benchmark_return is None:
         raise NotFoundError(f"No benchmark data for run: {run_id}")
