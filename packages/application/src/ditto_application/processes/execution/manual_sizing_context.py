@@ -490,7 +490,9 @@ class ManualSizingContextBuilder:
             # dimension; otherwise even the normally permitted opposite-side
             # trade at a price limit must remain fail-closed.
             tradability_known = is_suspended or (
-                suspension_state is not None and limit_state_known
+                suspension_state is not None
+                and limit_state_known
+                and row.get("execution_gap") != "unverified_price_limit"
             )
             facts_by_instrument[instrument_id] = _MarketSizingFacts(
                 reference_price=reference_price,

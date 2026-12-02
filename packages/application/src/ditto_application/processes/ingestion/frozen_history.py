@@ -4651,7 +4651,7 @@ class FrozenHistoryProvider:
             "missing_valuation_factor": "adj_factor",
             "missing_quote_factor": "adj_factor",
             "unverified_corporate_action": "adj_factor",
-            "unverified_price_limit": "stock_limit",
+            "unverified_price_limit": f"{self._asset_class}_limit",
         }.get(reason, "stock_daily")
         roster = {
             int(str(row["instrument_id"])): str(row["source_ticker"])

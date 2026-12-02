@@ -895,6 +895,10 @@ def _run_locked_close(
             report,
             repair_attempts,
             release.through if release else None,
+            etf_limits_pending=(
+                CLOSE_ETF_HISTORY not in qualified
+                and (prior is None or prior.etf_data_version_id is None)
+            ),
             **({"stock_current": True} if FULL_A_SHARE_HISTORY in qualified else {}),
         ):
             report = verifier.verify(trade_date=day, retry=False)

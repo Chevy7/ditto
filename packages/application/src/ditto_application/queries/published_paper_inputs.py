@@ -240,7 +240,8 @@ def read_published_etf_price_limits(
     cutoff_day: date,
 ) -> dict[int, dict[str, object]]:
     """Read only native limit facts visible on the requested decision date."""
-    if "etf_limit" not in bound.manifest.datasets:
+    dataset = bound.manifest.datasets.get("etf_limit")
+    if dataset is None or not dataset.files_for_window(day, day):
         return {}
     limits = service.read(bound, "etf_limit", CanonicalRead(start=day, end=day))
     required = {

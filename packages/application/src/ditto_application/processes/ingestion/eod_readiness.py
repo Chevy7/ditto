@@ -8,6 +8,7 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 import polars as pl
+from ditto_data.catalog.dataset_spec import expects_rows_for_market_request
 from ditto_data.catalog.provider_payload import ProviderPayloadReader
 from ditto_data.catalog.snapshot_completion import (
     attests_empty_provider_response,
@@ -116,6 +117,7 @@ def repairable_close_inputs(
     *,
     latest_log: Callable[[str, str, str], IngestionLog | None],
     max_attempts: int,
+    etf_limits_pending: bool = False,
 ) -> tuple[str, ...]:
     """Select missing receipts without retrying known permanent failures."""
     missing = (
@@ -127,6 +129,12 @@ def repairable_close_inputs(
             if item.reason in _REPAIRABLE_CLOSE_GAPS
         )
     )
+    if (
+        etf_limits_pending
+        and report.calendar_status == "open"
+        and expects_rows_for_market_request("etf_limit", report.trade_date.isoformat())
+    ):
+        missing += ("etf_limit",)
     return tuple(
         dataset
         for dataset in missing

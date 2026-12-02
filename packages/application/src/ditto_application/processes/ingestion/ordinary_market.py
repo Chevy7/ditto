@@ -17,7 +17,7 @@ from ditto_data.services.metadata_service import MetadataService
 from ditto_execution.reality.ordinary_equity import (
     CashEquityListing,
     ExecutionDistribution,
-    StockExecutionConflict,
+    ExecutionInputConflict,
     cash_stock_board,
     ordinary_equity_rules,
     ordinary_execution_fields,
@@ -316,7 +316,7 @@ def ordinary_market_transform(
     participation: pl.DataFrame | None = None,
     distributions: dict[tuple[InstrumentId, str], ExecutionDistribution] | None = None,
     share_conversions: tuple[ShareConversion, ...] = (),
-    retain_stock_conflicts: bool = False,
+    retain_execution_conflicts: bool = False,
     source_cutoff: datetime | None = None,
 ) -> Callable[[pl.DataFrame], pl.DataFrame]:
     """Use qualified native bounds and verify any historical ETF derivation."""
@@ -386,6 +386,8 @@ def ordinary_market_transform(
             "volume",
             "amount",
             "pre_close",
+            "low",
+            "high",
             "is_st",
             "is_valuation_only",
             "status_source_snapshot_id",
@@ -427,11 +429,16 @@ def ordinary_market_transform(
                             )
                         )
                     except ValueError as exc:
-                        if not retain_stock_conflicts or not isinstance(
-                            exc, StockExecutionConflict
+                        if not retain_execution_conflicts or not isinstance(
+                            exc, ExecutionInputConflict
                         ):
                             raise AppBuilderError(str(exc)) from exc
                         reason = exc.reason
+                        row["is_suspended"] = (
+                            False
+                            if reason == "unverified_price_limit"
+                            else row["is_suspended"]
+                        )
                 for name in derived:
                     values[name].append(row[name])
                 reasons.append(reason)
@@ -443,7 +450,7 @@ def ordinary_market_transform(
                     ),
                     *(
                         [pl.Series("execution_gap", reasons, dtype=pl.String)]
-                        if retain_stock_conflicts
+                        if retain_execution_conflicts
                         else []
                     ),
                     pl.col("volume") * 100,
@@ -479,7 +486,7 @@ def historical_precision_bounds(
                     ),
                 )
             )
-        except StockExecutionConflict as exc:
+        except ExecutionInputConflict as exc:
             gap = exc.reason
         for name, values in bounds.items():
             values.append(None if gap else row[name])

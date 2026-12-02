@@ -714,7 +714,7 @@ def test_huangtai_retained_halt_factors_require_a_same_source_predecessor(
     )
     rules = InMemoryRuleProvider({iid: definition}, {iid: [trading]}, {iid: [fees]})
     verified = ordinary_market_transform(
-        rules, start_date=query.start, retain_stock_conflicts=True
+        rules, start_date=query.start, retain_execution_conflicts=True
     )(execution)
     assert verified["adj_factor"].to_list() == [1.6856, 1.686, 1.686]
     assert verified["adjustment_source_snapshot_id"].to_list() == [

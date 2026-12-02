@@ -745,7 +745,9 @@ def _assert_legacy_publication(report, store, publication):
     }
 
 
-def _publish_fixture_scope(canonical, scope_key, asset, iid, *, day=_DAY, start=None):
+def _publish_fixture_scope(
+    canonical, scope_key, asset, iid, *, day=_DAY, start=None, native_limits=True
+):
     past = day.replace(year=2025)
     frame = pl.DataFrame(
         {
@@ -772,18 +774,51 @@ def _publish_fixture_scope(canonical, scope_key, asset, iid, *, day=_DAY, start=
         cash_dividends=(),
         share_conversions=(),
     )
-    return canonical.publish(
-        {
-            name: CanonicalDataset(frame, "trade_date", ("instrument_id", "trade_date"))
-            for name in (
-                "calendar",
-                f"{asset}_daily",
-                f"{asset}_execution",
-                "fund_adj" if asset == "etf" else "adj_factor",
+    observations = ("fixture",)
+    datasets = {
+        name: CanonicalDataset(frame, "trade_date", ("instrument_id", "trade_date"))
+        for name in (
+            "calendar",
+            f"{asset}_daily",
+            f"{asset}_execution",
+            "fund_adj" if asset == "etf" else "adj_factor",
+        )
+    }
+    if asset == "etf":
+        origin = "snapshot:tushare:etf_limit:sha256:" + "e" * 64
+        execution = frame.with_columns(
+            pl.lit(100.0).alias("volume"),
+            pl.lit(11.0).alias("limit_up"),
+            pl.lit(9.0).alias("limit_down"),
+            pl.lit(origin if native_limits else None, dtype=pl.String).alias(
+                "limit_source_snapshot_id"
+            ),
+            pl.lit("native" if native_limits else "rule_derived").alias(
+                "price_limit_source"
+            ),
+        )
+        datasets["etf_execution"] = CanonicalDataset(
+            execution, "trade_date", ("instrument_id", "trade_date"), "execution"
+        )
+        if native_limits:
+            datasets["etf_limit"] = CanonicalDataset(
+                frame.select(
+                    "instrument_id",
+                    "trade_date",
+                    "knowledge_date",
+                    pl.lit(origin).alias("source_snapshot_id"),
+                    pl.lit(11.0).alias("up_limit"),
+                    pl.lit(9.0).alias("down_limit"),
+                ),
+                "trade_date",
+                ("instrument_id", "trade_date"),
+                "execution",
             )
-        },
+            observations += (origin,)
+    return canonical.publish(
+        datasets,
         PublicationInputs(
-            source_observations=("fixture",),
+            source_observations=observations,
             source_cutoff=_NOW + (day - _DAY),
             mapping_hash="a" * 64,
             rules_hash="b" * 64,
@@ -914,6 +949,50 @@ def test_repeated_scope_loss_keeps_its_own_cutoff_with_other_scope_pending(
         FULL_A_SHARE_HISTORY: "published_after_deadline",
         CLOSE_ETF_HISTORY: "open_at_check",
     }
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_etf_close_waits_for_current_native_limits_and_can_retry_same_day(
+    close_publications,
+    time_machine,
+):
+    canonical, _, old_etf = close_publications
+    day = _DAY + timedelta(days=1)
+    time_machine.move_to(_NOW + timedelta(days=1), tick=False)
+    candidate = Mock()
+    publisher = PublishCloseHistory(
+        canonical,
+        Mock(is_trading_session=Mock(return_value=True)),
+        candidate,
+        Mock(),
+        Mock(),
+    )
+    candidate.run.side_effect = lambda _: _publish_fixture_scope(
+        canonical, CLOSE_ETF_HISTORY, "etf", 4, day=day, native_limits=False
+    )
+    verify = Mock()
+    with pytest.raises(AppBuilderError, match="ETF 当日原生涨跌停价") as raised:
+        publisher.run_scope(day.isoformat(), CLOSE_ETF_HISTORY, verify)
+    assert raised.value.details["close_inputs_pending"] is True
+    verify.assert_not_called()
+    assert canonical.bind(scope_key=CLOSE_ETF_HISTORY).version_id == old_etf
+    assert canonical.release_registrations(day) == {}
+    research = _publish_fixture_scope(
+        canonical, CLOSE_ETF_HISTORY, "etf", 4, day=day, native_limits=False
+    )
+
+    candidate.run.side_effect = lambda _: _publish_fixture_scope(
+        canonical, CLOSE_ETF_HISTORY, "etf", 4, day=day
+    )
+    latest = publisher.run_scope(day.isoformat(), CLOSE_ETF_HISTORY, verify)
+    verify.assert_called_once_with(latest)
+    assert (
+        canonical.release_registrations(day)[CLOSE_ETF_HISTORY].version_id
+        == latest[CLOSE_ETF_HISTORY]
+    )
+    assert canonical.bind(old_etf).version_id == old_etf
+    assert canonical.bind(research).version_id == research
 
 
 @pytest.mark.integration

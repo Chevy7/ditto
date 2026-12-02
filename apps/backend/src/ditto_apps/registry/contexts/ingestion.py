@@ -589,16 +589,22 @@ def repair_missing_close_inputs(
     last_release_day: date | None = None,
     *,
     stock_current: bool = False,
+    etf_limits_pending: bool = False,
 ) -> tuple[str, ...]:
     """Retry missing core and publication inputs for an unpublished close."""
     logs = container.get(IngestionLogStore)
     datasets = repairable_close_inputs(
-        report, latest_log=logs.get_log, max_attempts=max_attempts
+        report,
+        latest_log=logs.get_log,
+        max_attempts=max_attempts,
+        etf_limits_pending=etf_limits_pending,
     )
     target = report.trade_date
     dividend_days: tuple[date, ...] = ()
     if stock_current:
-        datasets = tuple(dataset for dataset in datasets if dataset == "index_daily")
+        datasets = tuple(
+            dataset for dataset in datasets if dataset in {"index_daily", "etf_limit"}
+        )
     if report.calendar_status == "open" and not stock_current:
         start = (
             min(target, last_release_day + timedelta(days=1))

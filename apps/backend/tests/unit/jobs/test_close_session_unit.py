@@ -212,7 +212,11 @@ def test_open_cutoff_remains_after_original_day_is_published(
 
     published = run_close_session(day, repair_attempts=1)
     repair.assert_called_once_with(
-        container, verifier.verify.return_value, 1, last_release
+        container,
+        verifier.verify.return_value,
+        1,
+        last_release,
+        etf_limits_pending=True,
     )
     recheck.assert_called_once_with(
         container,
@@ -605,3 +609,32 @@ def test_close_repair_handles_dividend_when_core_is_ready(monkeypatch, should_re
         if should_repair
         else []
     )
+
+
+@pytest.mark.parametrize("etf_limits_pending", [True, False])
+def test_close_repairs_etf_limits_separately_from_qualified_stock(
+    monkeypatch, etf_limits_pending
+):
+    day = date(2026, 11, 23)
+    checked = datetime(2026, 11, 23, 14, tzinfo=UTC)
+    report = EodReadinessReport(
+        day, "open", checked, (EodDatasetReadiness("stock_daily", ready=True),), ()
+    )
+    container = Mock()
+    container.get.return_value.get_log.return_value = None
+    coordinator = Mock()
+    monkeypatch.setattr(
+        ingestion,
+        "create_ingestion_bundle",
+        lambda **_: nullcontext(SimpleNamespace(coordinator=coordinator)),
+    )
+    repaired = ingestion.repair_missing_close_inputs(
+        container, report, 3, stock_current=True, etf_limits_pending=etf_limits_pending
+    )
+    assert repaired == (("etf_limit",) if etf_limits_pending else ())
+    if etf_limits_pending:
+        coordinator.ingest_date.assert_called_once_with(
+            "etf_limit", str(day), force=True
+        )
+    else:
+        coordinator.ingest_date.assert_not_called()

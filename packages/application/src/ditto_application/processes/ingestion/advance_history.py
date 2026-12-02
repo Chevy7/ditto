@@ -5,14 +5,19 @@ from datetime import UTC, date, datetime, time, timedelta
 from time import perf_counter
 from zoneinfo import ZoneInfo
 
+import polars as pl
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
-from ditto_data.services.canonical_data import CanonicalDataService
+from ditto_data.services.canonical_data import (
+    BoundPublication,
+    CanonicalDataService,
+    CanonicalRead,
+)
 from ditto_data.services.metadata_service import MetadataService
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.instrument import InstrumentIngestParams
 from ditto_platform.foundation import logger
 
-from ditto_application.exceptions import AppProcessError
+from ditto_application.exceptions import AppBuilderError, AppProcessError
 from ditto_application.processes.ingestion.historical_members import (
     FULL_A_SHARE_HISTORY,
     freeze_membership_intervals,
@@ -23,6 +28,10 @@ from ditto_application.processes.ingestion.prepare_history import (
     PrepareCanonicalHistory,
 )
 from ditto_application.published_history import PublishedHistoryScope
+from ditto_application.queries.published_paper_inputs import (
+    has_native_etf_price_limits,
+    read_published_etf_price_limits,
+)
 
 CLOSE_ETF_HISTORY = "csi_etf_broad"
 _ETF_INITIAL_WARMUP = timedelta(days=400)
@@ -274,7 +283,7 @@ class PublishCloseHistory:
             etf = self._prepare_etf(trade_date, stock, archive=archive)
             versions = {FULL_A_SHARE_HISTORY: stock, CLOSE_ETF_HISTORY: etf}
             qualifying = perf_counter()
-            self._qualify(day, versions)
+            self._qualify(day, versions, archive=archive)
             verify({CLOSE_ETF_HISTORY: etf} if archive else versions)
             registering = perf_counter()
             registration = self._canonical.register_release(
@@ -298,13 +307,52 @@ class PublishCloseHistory:
             )
         return versions
 
-    def _qualify(self, day: date, versions: dict[str, str]) -> None:
+    def _qualify(
+        self, day: date, versions: dict[str, str], *, archive: bool = False
+    ) -> None:
         for scope_key, version_id in versions.items():
             bound = self._canonical.bind(version_id, scope_key=scope_key)
             scope = PublishedHistoryScope.model_validate(bound.manifest.inputs.context)
             if scope.end != day:
                 raise AppProcessError(f"{scope_key} has no exact release for {day}")
             self._canonical.verify_objects(bound)
+            if scope_key == CLOSE_ETF_HISTORY and not archive:
+                self._require_etf_price_limits(day, bound)
+
+    def _require_etf_price_limits(self, day: date, bound: BoundPublication) -> None:
+        registered = self._canonical.release_registrations(day).get(CLOSE_ETF_HISTORY)
+        if registered is not None and registered.version_id == bound.version_id:
+            return
+        # Native observations are pinned at the publication cutoff. The existing
+        # execution bars and price limits carry the next calendar day's knowledge date.
+        native = read_published_etf_price_limits(
+            self._canonical, bound, day, day + timedelta(days=1)
+        )
+        session = self._canonical.read(
+            bound, "etf_execution", CanonicalRead(start=day, end=day)
+        )
+        missing = [
+            row
+            for row in session.filter(pl.col("volume") > 0).iter_rows(named=True)
+            if not has_native_etf_price_limits(
+                bound, row, native.get(int(row["instrument_id"]))
+            )
+        ]
+        if missing:
+            affected = ", ".join(
+                str(row.get("source_ticker", row["instrument_id"]))
+                for row in missing[:5]
+            )
+            raise AppBuilderError(
+                f"ETF 当日原生涨跌停价未通过核验 · {len(missing)} 只"
+                + f" · {day} · {affected}",
+                details={
+                    "close_inputs_pending": all(
+                        row.get("execution_gap") != "unverified_price_limit"
+                        for row in missing
+                    ),
+                },
+            )
 
     def _prepare_etf(
         self, trade_date: str, stock: str | None = None, *, archive: bool = False
@@ -320,7 +368,15 @@ class PublishCloseHistory:
                     "the current ETF release is not a Tushare history"
                 )
             if day <= scope.end and not archive:
-                return previous.version_id
+                if day < scope.end:
+                    return previous.version_id
+                try:
+                    self._require_etf_price_limits(day, previous)
+                except AppBuilderError:
+                    # A same-day research version may predate native limit evidence.
+                    pass
+                else:
+                    return previous.version_id
             start, trading_from = scope.start, scope.execution_start
             benchmark = scope.benchmark_ids.get("000300.SH")
         else:

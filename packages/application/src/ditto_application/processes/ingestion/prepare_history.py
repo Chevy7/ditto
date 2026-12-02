@@ -606,7 +606,9 @@ class PrepareCanonicalHistory:
             start_date=request.trading_from,
             participation=participation,
             share_conversions=provider.share_conversions,
-            retain_stock_conflicts=provider.isolate_active_gaps,
+            retain_execution_conflicts=(
+                provider.isolate_active_gaps or request.asset_class == "etf"
+            ),
             source_cutoff=provider.frozen_at,
         )
         verified = provider.isolate_execution_conflicts(

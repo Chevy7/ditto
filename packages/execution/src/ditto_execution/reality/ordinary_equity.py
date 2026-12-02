@@ -34,7 +34,7 @@ __all__ = [
     "RULES_OBSERVED_AT",
     "STOCK_HISTORY_RULES_OBSERVED_AT",
     "CashEquityListing",
-    "StockExecutionConflict",
+    "ExecutionInputConflict",
     "cash_stock_board",
     "is_mainboard_stock",
     "ordinary_equity_rules",
@@ -676,8 +676,8 @@ def _conversion_factor_matches(
     return abs(current - previous * conversion_ratio) <= tolerance
 
 
-class StockExecutionConflict(ValueError):
-    """A single stock session where retained execution facts contradict each other."""
+class ExecutionInputConflict(ValueError):
+    """A security session where retained execution facts contradict each other."""
 
     def __init__(self, reason: str, message: str) -> None:
         super().__init__(message)
@@ -811,7 +811,7 @@ def ordinary_execution_fields(
     ):
         message = f"corporate action requires cash/share accounting: {iid} {day}"
         raise (
-            StockExecutionConflict("unverified_corporate_action", message)
+            ExecutionInputConflict("unverified_corporate_action", message)
             if definition.asset_class == "stock"
             else ValueError(message)
         )
@@ -871,26 +871,20 @@ def _etf_execution_bounds(
     previous: float,
     percentage: float,
 ) -> dict[str, float | bool | None]:
+    expected = _price_limit_bounds(previous, percentage, definition)
     if row.get("limit_source_snapshot_id") is None:
-        return {
-            **_price_limit_bounds(previous, percentage, definition),
-            "is_suspended": False,
-        }
-    up, down = row.get("limit_up"), row.get("limit_down")
+        return {**expected, "is_suspended": False}
+    low, high = row.get("low"), row.get("high")
+    lower, upper = expected["limit_down"], expected["limit_up"]
     if (
-        not isinstance(up, (int, float))
-        or not isinstance(down, (int, float))
-        or not isfinite(up)
-        or not 0 < down <= previous <= up
-        or down == up
-        or any(
-            round_to_tick(Decimal(str(price)), definition.tick_size) != price
-            for price in (up, down)
-        )
+        any(row.get(name) != value for name, value in expected.items())
+        or (isinstance(low, (int, float)) and not lower <= low)
+        or (isinstance(high, (int, float)) and not high <= upper)
     ):
-        raise ValueError(
-            "invalid native ETF price limits: "
-            + f"{definition.instrument_id} {row['trade_date']}"
+        raise ExecutionInputConflict(
+            "unverified_price_limit",
+            "ETF native price limits conflict with dated rule or quotes: "
+            + f"{definition.instrument_id} {row['trade_date']}",
         )
     return {"is_suspended": False}
 
@@ -954,7 +948,7 @@ def stock_execution_bounds(
     expected = _price_limit_bounds(previous, rule.price_limit_pct, definition)
     for name, value in expected.items():
         if row.get(name) != value:
-            raise StockExecutionConflict(
+            raise ExecutionInputConflict(
                 "unverified_price_limit",
                 f"stock price band disagrees with dated rule: {iid} {day} {name}",
             )

@@ -23,16 +23,18 @@ from packages.data.tests.integration.test_canonical_publication import _inputs
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    ("known_status", "late_publication", "signal"),
+    ("known_status", "late_publication", "signal", "price_evidence"),
     [
-        (True, False, date(2022, 4, 28)),
-        (False, False, date(2022, 4, 28)),
-        (False, True, date(2022, 4, 28)),
-        (True, False, date(2026, 11, 12)),
+        (True, False, date(2022, 4, 28), "native"),
+        (True, False, date(2022, 4, 28), "conflicting"),
+        (True, False, date(2022, 4, 28), "unlimited"),
+        (False, False, date(2022, 4, 28), "native"),
+        (False, True, date(2022, 4, 28), "native"),
+        (True, False, date(2026, 11, 12), "native"),
     ],
 )
 def test_next_session_fee_change_keeps_signal_price_and_requires_known_status(
-    tmp_path, known_status, late_publication, signal
+    tmp_path, known_status, late_publication, signal, price_evidence
 ):
     trade = signal + timedelta(days=1)
     iid = 1_000_001
@@ -44,8 +46,12 @@ def test_next_session_fee_change_keeps_signal_price_and_requires_known_status(
             "close": [10.0, 999.0],
             "is_st": [False, False],
             "is_suspended": [False, False],
-            "limit_up": [11.0, 1000.0],
-            "limit_down": [9.0, 998.0],
+            "limit_up": [11.0 if price_evidence == "native" else None, 1000.0],
+            "limit_down": [9.0 if price_evidence == "native" else None, 998.0],
+            "execution_gap": [
+                "unverified_price_limit" if price_evidence == "conflicting" else None,
+                None,
+            ],
             "volume": [1e6, 1e6],
             "amount": [1e7, 999e6],
             "source_snapshot_id": ["snapshot:original"] * 2,
@@ -150,5 +156,9 @@ def test_next_session_fee_change_keeps_signal_price_and_requires_known_status(
         delta_weight=1,
     )
     result = ManualSizingService().size_intent(intent, context)
+    if price_evidence == "conflicting":
+        assert context.tradability_reason == "tradability_unverified"
+        assert (result.rounded_quantity, result.readiness) == (0, "blocked")
+        return
     assert (result.rounded_quantity, result.readiness) == (400, "ready")
     assert result.cash_required == pytest.approx(4005.04)

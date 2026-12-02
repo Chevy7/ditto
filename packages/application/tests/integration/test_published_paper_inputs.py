@@ -126,26 +126,35 @@ def test_forward_paper_rejects_a_historical_rule_derived_limit(tmp_path):
     assert research["limit_up"][0] == 11
     assert research["price_limit_source"][0] == "rule_derived"
     paper = PublishedPaperInputs(service, identity, day="2026-01-13", cutoff=CUTOFF)
+    assert paper.prices()[InstrumentId(2_000_001)] == 10
     with pytest.raises(AppProcessError, match="native ETF price limits"):
         paper.market(2_000_001)
 
 
 @pytest.mark.pit
 @pytest.mark.parametrize(
-    ("column", "value"), [("up_limit", 11.1), ("knowledge_date", date(2026, 1, 14))]
+    ("column", "value"),
+    [
+        ("up_limit", 11.1),
+        ("knowledge_date", date(2026, 1, 14)),
+        ("trade_date", date(2026, 1, 12)),
+    ],
 )
 def test_forward_paper_requires_matching_visible_native_limit(tmp_path, column, value):
     service, _, datasets, inputs = _publication(tmp_path)
     limit = datasets["etf_limit"]
     assert isinstance(limit.frame, pl.DataFrame)
     datasets["etf_limit"] = CanonicalDataset(
-        limit.frame.with_columns(pl.lit(value).alias(column)),
+        limit.frame.filter(pl.col("trade_date") == date(2026, 1, 13)).with_columns(
+            pl.lit(value).alias(column)
+        ),
         limit.date_column,
         limit.key_columns,
         limit.time_semantics,
     )
     identity = service.publish(datasets, inputs)
     paper = PublishedPaperInputs(service, identity, day="2026-01-13", cutoff=CUTOFF)
+    assert paper.prices()[InstrumentId(2_000_001)] == 10
     with pytest.raises(AppProcessError, match="native ETF price limits"):
         paper.market(2_000_001)
 
