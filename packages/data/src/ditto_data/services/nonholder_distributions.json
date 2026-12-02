@@ -600,6 +600,29 @@
     }
   },
   {
+    "source_ticker": "300209.SZ",
+    "ex_date": "2024-12-20",
+    "basis": "有棵树重整实施公告 2024-106 与复牌公告 2024-111",
+    "nonholder_distribution": {
+      "notice_date": "2024-12-13",
+      "observed_at": "2026-12-01T14:10:33+00:00",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2024-12-13/1222018079.PDF",
+      "notice_sha256": "0fd7c10a43eaa76ec42397f35e4b9c3528a219153fb26686e355ac9ba6dbdf51",
+      "record_date": "2024-12-19",
+      "provider_listing_date": "2024-12-20",
+      "provider_share_ratio": 1.2,
+      "opening_reference": {
+        "notice_date": "2024-12-20",
+        "observed_at": "2026-12-01T14:10:56+00:00",
+        "notice_url": "https://static.cninfo.com.cn/finalpage/2024-12-20/1222076532.PDF",
+        "notice_sha256": "4c29458ef3f76c4ac72fde518152395b61bb095e2ae75d5222052a65d49474aa",
+        "anchor_date": "2024-12-18",
+        "anchor_close": 6.29,
+        "reference_close": 4.79
+      }
+    }
+  },
+  {
     "source_ticker": "300256.SZ",
     "ex_date": "2022-08-31",
     "basis": "关于重整计划资本公积金转增股本实施的公告",
@@ -653,6 +676,29 @@
       "record_date": "2020-12-28",
       "provider_share_ratio": 0.78803558,
       "provider_listing_date": "2020-12-30"
+    }
+  },
+  {
+    "source_ticker": "600165.SH",
+    "ex_date": "2025-12-11",
+    "basis": "宁科生物临2025-124及临2025-126，转增仅用于重整投资及清偿，原股东无现金红利或新增股份",
+    "nonholder_distribution": {
+      "notice_date": "2025-12-05",
+      "observed_at": "2026-12-01T02:49:12Z",
+      "notice_url": "https://static.cninfo.com.cn/finalpage/2025-12-05/1224851296.PDF",
+      "notice_sha256": "4bc14a97f1dc188163d8e25437f5462a29fefa4d39c699394ead9e70fed0beff",
+      "record_date": "2025-12-10",
+      "provider_share_ratio": 1.3593,
+      "provider_listing_date": "2025-12-11",
+      "opening_reference": {
+        "notice_date": "2025-12-10",
+        "observed_at": "2026-11-30T23:10:16Z",
+        "notice_url": "https://static.cninfo.com.cn/finalpage/2025-12-10/1224862404.PDF",
+        "notice_sha256": "ac26223852efbdb369febb2c93fff61c695806e48bd4318d75593f8e32d7bc9a",
+        "anchor_date": "2025-12-09",
+        "anchor_close": 4.04,
+        "reference_close": 2.84
+      }
     }
   },
   {

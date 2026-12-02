@@ -613,6 +613,21 @@ APPS_REGISTRY_COMPOSITION_ALLOWANCES = (
         ),
     ),
     CompositionImportAllowance(
+        path="apps/backend/src/ditto_apps/registry/infra/retained_fuyao.py",
+        allowed_modules=frozenset(
+            {
+                "ditto_data.services.paid_rights",
+                "ditto_data.sources.base",
+                "ditto_data.sources.fuyao.source",
+            }
+        ),
+        owner="apps retained Fuyao composition boundary",
+        reason=(
+            "Binds close receipts and immutable Fuyao dump bytes to historical "
+            "preparation. Ordinary consumers use the published data service."
+        ),
+    ),
+    CompositionImportAllowance(
         path="apps/backend/src/ditto_apps/registry/infra/config.py",
         allowed_modules=frozenset(
             {

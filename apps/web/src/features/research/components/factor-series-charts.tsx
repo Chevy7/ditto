@@ -172,6 +172,9 @@ export function FactorSeriesCharts({
 				<p className="text-xs text-(--color-foreground-secondary)">
 					{gross ? `${detail.holdingPeriod} 交易日分位毛前向收益与分位差` : "历史分位复利序列"}
 				</p>
+				<p className="text-xs text-(--color-foreground-secondary)">
+					分位按有可用未来收益标签的样本事后分组，供描述性回顾。
+				</p>
 				<ChartCockpit
 					chartId={`factor-quantile-${factorId}`}
 					rangeId={`factor-${factorId}`}

@@ -421,7 +421,11 @@ it("bounds mounted provider receipts and keeps the entire ledger navigable", asy
 			HttpResponse.json({
 				data: {
 					...request,
-					sources: Array.from({ length: 101 }, (_, index) => ({ ...source, snapshot_id: `source:test-${index}` })),
+					sources: Array.from({ length: 101 }, (_, index) => ({
+						...source,
+						...(index === 100 ? { dataset: "reconstructed_paid_rights", source: "fuyao" } : {}),
+						snapshot_id: `source:test-${index}`,
+					})),
 				},
 			}),
 		),
@@ -433,6 +437,7 @@ it("bounds mounted provider receipts and keeps the entire ledger navigable", asy
 	expect(screen.queryByText(/source:test-100 ·/)).not.toBeInTheDocument();
 	await user.click(screen.getByRole("button", { name: "下一页回执" }));
 	expect(screen.getByText(/source:test-100 ·/)).toBeVisible();
+	expect(screen.getByText(/留存事件日期范围/)).toBeVisible();
 	expect(screen.queryByText(/source:test-0 ·/)).not.toBeInTheDocument();
 	expect(screen.getByRole("button", { name: "下一页回执" })).toBeDisabled();
 	await user.click(screen.getByRole("button", { name: "上一页回执" }));

@@ -1,3 +1,4 @@
+import { decisionDataAssessment, decisionDataLabels } from "@/components/domain/daily-decision-status";
 import { StatusBadge } from "@/components/status";
 import { IdentityText } from "@/components/ui/identity-text";
 import { Panel, PanelBody, PanelHeader } from "@/features/shell";
@@ -165,6 +166,7 @@ function DecisionIdentity({ report }: { readonly report: DailyDecisionV2Response
 }
 
 function EvidencePanel({ report }: { readonly report: DailyDecisionV2Response }) {
+	const assessment = decisionDataAssessment(report.data, report.run_package);
 	return (
 		<Panel>
 			<PanelHeader title="数据、运行与账户证据" count={report.data.dataset_states.length} />
@@ -172,26 +174,24 @@ function EvidencePanel({ report }: { readonly report: DailyDecisionV2Response })
 				<div className="grid gap-3 lg:grid-cols-3">
 					<section className="rounded-(--radius-sm) border border-(--color-border-subtle) p-3">
 						<h3 className="text-xs font-medium text-(--color-foreground)">Dataset / DQ</h3>
-						<p className="mt-1 text-xs text-(--color-foreground-tertiary)">
-							freshness {report.data.freshness} · DQ {report.data.dq_state}
-						</p>
+						<p className="mt-1 text-xs text-(--color-foreground-tertiary)">{decisionDataLabels[assessment]}</p>
 						<ul className="mt-2 flex flex-col gap-2">
-							{report.data.dataset_states.length === 0 ? (
-								<li className="text-xs text-(--color-foreground-secondary)">未返回 dataset 证据</li>
-							) : (
-								report.data.dataset_states.map((dataset) => (
-									<li key={dataset.dataset} className="text-xs">
-										<div className="flex items-center justify-between gap-2">
-											<span className="text-(--color-foreground)">{dataset.dataset}</span>
-											<code className="font-data text-(--color-foreground-secondary)">{dataset.status}</code>
-										</div>
-										<p className="break-all font-data text-(--color-foreground-tertiary)">
-											<IdentityText value={valueOrDash(dataset.snapshot_id)} />
-										</p>
-										{dataset.reason && <p className="text-(--color-risk-warning-fg)">{dataset.reason}</p>}
-									</li>
-								))
-							)}
+							{report.data.dataset_states.length === 0
+								? assessment !== "not_applicable" && (
+										<li className="text-xs text-(--color-foreground-secondary)">未返回数据集证据</li>
+									)
+								: report.data.dataset_states.map((dataset) => (
+										<li key={dataset.dataset} className="text-xs">
+											<div className="flex items-center justify-between gap-2">
+												<span className="text-(--color-foreground)">{dataset.dataset}</span>
+												<code className="font-data text-(--color-foreground-secondary)">{dataset.status}</code>
+											</div>
+											<p className="break-all font-data text-(--color-foreground-tertiary)">
+												<IdentityText value={valueOrDash(dataset.snapshot_id)} />
+											</p>
+											{dataset.reason && <p className="text-(--color-risk-warning-fg)">{dataset.reason}</p>}
+										</li>
+									))}
 						</ul>
 					</section>
 					<section className="rounded-(--radius-sm) border border-(--color-border-subtle) p-3 text-xs">

@@ -476,3 +476,50 @@ class TestShareConversionStatement:
         assert position["source_ticker"] == "159941.SZ"
         assert position["quantity"] == 400
         assert position["average_cost"] == pytest.approx(0.596)
+
+    def test_statement_totals_registered_lots_and_uses_first_event_ticker(self) -> None:
+        from datetime import date
+
+        from ditto_portfolio.accounting.dividends import Distribution, DividendRight
+
+        _, report = self._report_with_conversion()
+        view = report.final_account_state
+        assert view is not None
+        (conversion,) = view.dividends.conversions
+        prior_ticker = "159942.SZ"
+        first = Distribution(
+            conversion.instrument_id,
+            date(2022, 6, 30),
+            date(2022, 7, 1),
+            date(2022, 7, 1),
+            0.1,
+            date(2022, 6, 29),
+            "snapshot:dividend",
+            source_ticker=prior_ticker,
+            asset_class="etf",
+        )
+        second = replace(
+            first,
+            record_date=date(2022, 7, 1),
+            source_ticker=conversion.source_ticker,
+        )
+        rights = (
+            DividendRight(first, date(2022, 6, 20), 25, 0),
+            DividendRight(first, date(2022, 6, 21), 75, 75),
+        )
+        view = replace(
+            view,
+            dividends=replace(view.dividends, events=(first, second), rights=rights),
+        )
+        report = replace(
+            report, final_account_state=view, account_series=(("2022-07-05", view),)
+        )
+
+        payload, _ = serialize_report(report)
+        statement = orjson.loads(payload)["dividend_statement"]
+        assert [event["registered_quantity"] for event in statement["events"]] == [
+            100,
+            0,
+        ]
+        (position,) = statement["balances"][0]["positions"]
+        assert position["source_ticker"] == prior_ticker

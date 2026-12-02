@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+import pytest
 from ditto_application.queries.daily_decision import DailyDecisionV2Report
 from ditto_application.queries.daily_decision_v3 import (
     DailyDecisionV3Projection,
@@ -114,6 +115,23 @@ def test_reconciliation_mismatch_forces_v3_blocked_without_mutating_v2() -> None
     assert report.readiness == "blocked"
     assert "RECONCILIATION_MISMATCH" in report.blocking_reasons
     assert v2.readiness["status"] == "ready"
+
+
+@pytest.mark.parametrize("status", ["reconciled", "mismatch", "unavailable"])
+def test_contradictory_reconciliation_blocker_keeps_decision_blocked(
+    status: str,
+) -> None:
+    projection = _projection()
+    projection = replace(
+        projection,
+        reconciliation=ReconciliationSection(status, (), None),
+        blocking_reasons=("RECONCILIATION_MISMATCH",),
+    )
+
+    report = build_daily_decision_v3_report(_v2(), projection)
+
+    assert report.readiness == "blocked"
+    assert report.blocking_reasons == ("RECONCILIATION_EVIDENCE_INVALID",)
 
 
 def test_missing_v3_projection_fails_closed() -> None:

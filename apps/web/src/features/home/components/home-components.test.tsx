@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
@@ -10,6 +10,7 @@ import { mockDecisionBanner, mockHomePulse } from "@/mocks/fixtures/home";
 import { homeHandlers } from "@/mocks/handlers/home";
 import { portfolioHandlers } from "@/mocks/handlers/portfolio";
 import { server } from "@/mocks/server";
+import { currentDecisionKey } from "../hooks/use-home-live-projection";
 import { BannerSection } from "./banner-section";
 import { CloseDataHealth } from "./close-data-health";
 import { DataHealthSection } from "./data-health-section";
@@ -81,8 +82,7 @@ function createQueryClient(): QueryClient {
 	});
 }
 
-function createWrapper() {
-	const queryClient = createQueryClient();
+function createWrapper(queryClient = createQueryClient()) {
 	return function Wrapper({ children }: { children: ReactNode }) {
 		return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
 	};
@@ -144,6 +144,7 @@ it.each([
 						data_version_id: version,
 						through: "2026-11-19",
 						published_at: publishedAt,
+						verified_at: "2026-11-20T08:00:00Z",
 					},
 					deadlines: [],
 					mail: [],
@@ -153,6 +154,7 @@ it.each([
 	);
 	const user = userEvent.setup();
 	render(<CloseDataHealth />, { wrapper: createWrapper() });
+	await expect(screen.findByText("A 股 · 可用至 2026-11-19")).resolves.toBeVisible();
 	await user.click(screen.getByText("查看详情"));
 	await user.click(await screen.findByRole("button", { name: label }));
 	expect(screen.getByRole("link", { name: "查看回测资格" })).toHaveAttribute("href", "/research/backtests");
@@ -160,8 +162,7 @@ it.each([
 	await user.click(screen.getByRole("button", { name: "复制完整标识" }));
 	expect(await navigator.clipboard.readText()).toBe(version);
 	if (corrected) {
-		expect(screen.getByText("该日运行记录")).toBeInTheDocument();
-		expect(screen.getByText(/已登记的规范版本不可用/)).toBeInTheDocument();
+		expect(screen.getByText("该日运行记录").closest("p")).toHaveTextContent("已登记的规范版本不可用");
 		expect(
 			screen.getByRole("button", { name: "20261119-220000.000 · 业务日 2026-11-19 · aaaaaaaa" }),
 		).toBeInTheDocument();
@@ -201,6 +202,8 @@ it.each([false, true])("shows independent close scopes when ETF unavailable is %
 	const user = userEvent.setup();
 	render(<CloseDataHealth />, { wrapper: createWrapper() });
 	await expect(screen.findByText(unavailable ? /规范发布 一侧就绪/ : /规范发布 已发布/)).resolves.toBeInTheDocument();
+	expect(screen.getByText(`A 股 · 可用至 ${day}`)).toBeVisible();
+	expect(screen.getByText(unavailable ? "ETF · 暂无已核验发布" : `ETF · 可用至 ${day}`)).toBeVisible();
 	await user.click(screen.getByText("查看详情"));
 	expect(screen.getByRole("button", { name: /20261120-101820.000.*aaaaaaaa/ })).toBeInTheDocument();
 	expect(screen.getByRole("button", { name: /20261120-101820.000.*eeeeeeee/ })).toBeInTheDocument();
@@ -209,6 +212,60 @@ it.each([false, true])("shows independent close scopes when ETF unavailable is %
 	).toBeInTheDocument();
 	expect(screen.getByText(/A 股归档最近核验于/)).toBeInTheDocument();
 	if (!unavailable) expect(screen.getByText(/ETF 归档最近核验于/)).toBeInTheDocument();
+});
+
+it("shows a recovered scope even when the new proof precedes the recovery receipt", async () => {
+	const day = "2026-11-30";
+	const stock = "a".repeat(64);
+	const etf = "e".repeat(64);
+	const at = (minute: string) => `2026-11-30T14:${minute}:00Z`;
+	const publication = {
+		status: "published",
+		checked_at: at("52"),
+		data_version_id: stock,
+		etf_data_version_id: etf,
+		published_at: at("12"),
+		etf_published_at: at("13"),
+		invalidated_at: at("47"),
+		recovered_at: at("52"),
+	};
+	server.use(
+		http.get("/api/v1/ingestion/close-readiness", () =>
+			HttpResponse.json({
+				data: {
+					trade_date: day,
+					checked_at: at("53"),
+					calendar_status: "open",
+					datasets: [],
+					mail: [],
+					publication,
+					scope_verified_at: { csi_a_share: at("14"), csi_etf_broad: at("51") },
+					publication_history: [
+						{
+							...publication,
+							checked_at: at("47"),
+							status: "blocked",
+							scope_issues: { csi_etf_broad: "VERSION_UNAVAILABLE" },
+						},
+					],
+					deadlines: [
+						{
+							scheduled_at: at("45"),
+							checked_at: at("45"),
+							missing: [],
+							status: "ready_by_deadline",
+							scope_status: { csi_a_share: "ready_by_deadline", csi_etf_broad: "ready_by_deadline" },
+						},
+					],
+				},
+			}),
+		),
+	);
+	render(<CloseDataHealth />, { wrapper: createWrapper() });
+	const scopes = within(await screen.findByRole("list", { name: "分范围可用日期" }));
+	expect(scopes.getByText("已恢复 · 价格与执行研究").closest("li")).toHaveTextContent(`ETF · 可用至 ${day}`);
+	expect(scopes.getByText("已核验 · 价格与执行研究").closest("li")).toHaveTextContent(`A 股 · 可用至 ${day}`);
+	expect(scopes.getByText(/复核恢复于/)).toBeVisible();
 });
 
 it("reads the selected day's adjustment evidence independently of publication", async () => {
@@ -257,7 +314,7 @@ it("reads the selected day's adjustment evidence independently of publication", 
 	const dateInput = screen.getByLabelText("目标交易日");
 	fireEvent.change(dateInput, { target: { value: day } });
 	expect(await screen.findByText("复权对账 部分覆盖 · 10 项可比")).toBeInTheDocument();
-	expect(screen.getByText(/规范发布 已发布/)).toBeInTheDocument();
+	expect(screen.getByText(/规范发布 有回执，待核验/)).toBeInTheDocument();
 	expect(screen.getByText(/920892.BJ · 仅主源因子变化/)).toBeVisible();
 	expect(screen.getByText(/主源因子变化 11 · Fuyao 事件 10/)).toBeVisible();
 	expect(screen.getByText(/供应商发布时间 未知/)).toBeVisible();
@@ -346,6 +403,22 @@ describe("BannerSection", () => {
 });
 
 describe("HomePage", () => {
+	it("withdraws an open order handoff if the selected decision loses evidence", async () => {
+		vi.stubEnv("VITE_USE_MOCK", "false");
+		const user = userEvent.setup();
+		const queryClient = createQueryClient();
+		render(<HomePage loadMarketContext={loadMarketContext} />, { wrapper: createWrapper(queryClient) });
+		await user.click(await within(screen.getByTestId("priority-queue")).findByRole("button", { name: "查看详情" }));
+		await user.click(await screen.findByRole("button", { name: "形成订单前检查" }));
+		expect(await screen.findByRole("link", { name: "进入信号收件箱复核" })).toBeVisible();
+
+		server.use(http.get("/api/v1/manual/daily-decision/v3", () => HttpResponse.error()));
+		await act(async () => {
+			await queryClient.invalidateQueries({ queryKey: currentDecisionKey });
+		});
+		await waitFor(() => expect(screen.queryByRole("dialog", { name: "订单交接确认" })).not.toBeInTheDocument());
+	});
+
 	it("live 模式保留同一 Command Center 工作面而不是整页占位", async () => {
 		vi.stubEnv("VITE_USE_MOCK", "false");
 		render(<HomePage loadMarketContext={loadMarketContext} />, { wrapper: createWrapper() });
@@ -353,6 +426,11 @@ describe("HomePage", () => {
 		await expect(screen.findByText("今日优先事项")).resolves.toBeInTheDocument();
 		await expect(screen.findByText("#510300 BUY 建议待人工复核")).resolves.toBeInTheDocument();
 		expect(screen.getByText("Daily Decision V3 要求人工复核后再形成执行意图。")).toBeInTheDocument();
+		const risk = screen.getByRole("link", { name: "查看风控" });
+		expect(risk).toHaveAttribute(
+			"href",
+			"/portfolio/risk?strategy_id=seed_etf_industry_rotation&trade_date=2026-07-02&account_id=paper-a",
+		);
 		await expect(screen.findAllByText("风险偏好")).resolves.toHaveLength(2);
 		expect(screen.getByText("今日变化与驱动")).toBeInTheDocument();
 		expect(screen.getByText("证据 2 · 快照 7")).toBeInTheDocument();

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { CommandCenterLayout, SidebarToggle, useUIPreferences } from "@/features/shell";
 import type { PendingAction } from "@/types";
-import type { LoadMarketContext } from "../hooks";
+import { type LoadMarketContext, usePendingActions } from "../hooks";
 import { AgentFindingsSection } from "./agent-findings-section";
 import { BannerSection } from "./banner-section";
 import { DataHealthSection } from "./data-health-section";
@@ -30,14 +30,22 @@ import { ResearchProgressSection } from "./research-progress-section";
  */
 export function HomePage({ loadMarketContext }: { readonly loadMarketContext?: LoadMarketContext | undefined }) {
 	const { sidebarCollapsed, toggleSidebarCollapsed } = useUIPreferences();
-	const [selectedAction, setSelectedAction] = useState<PendingAction | null>(null);
+	const { data: pendingActions } = usePendingActions();
+	const [selectedAction, setSelectedAction] = useState<{ id: string; scopeQuery: PendingAction["scopeQuery"] } | null>(
+		null,
+	);
 	const [signalEvidenceOpen, setSignalEvidenceOpen] = useState(false);
 	const [orderHandoffOpen, setOrderHandoffOpen] = useState(false);
 	const [workspaceSettingsOpen, setWorkspaceSettingsOpen] = useState(false);
 	const [decisionEvidenceOpen, setDecisionEvidenceOpen] = useState(false);
+	const action = selectedAction
+		? (pendingActions?.actions.find(
+				(item) => item.id === selectedAction.id && item.scopeQuery === selectedAction.scopeQuery,
+			) ?? null)
+		: null;
 
 	const selectAction = (action: PendingAction) => {
-		setSelectedAction(action);
+		setSelectedAction({ id: action.id, scopeQuery: action.scopeQuery });
 		setSignalEvidenceOpen(true);
 	};
 
@@ -142,12 +150,16 @@ export function HomePage({ loadMarketContext }: { readonly loadMarketContext?: L
 				sidebarCollapsed={sidebarCollapsed}
 			/>
 			<HomeSignalEvidenceDrawer
-				open={signalEvidenceOpen}
+				open={signalEvidenceOpen && action !== null}
 				onOpenChange={setSignalEvidenceOpen}
-				action={selectedAction}
+				action={action}
 				onPrepareOrder={prepareOrderHandoff}
 			/>
-			<HomeOrderHandoffDialog open={orderHandoffOpen} onOpenChange={setOrderHandoffOpen} action={selectedAction} />
+			<HomeOrderHandoffDialog
+				open={orderHandoffOpen && action !== null}
+				onOpenChange={setOrderHandoffOpen}
+				action={action}
+			/>
 			<HomeWorkspaceSettingsSheet
 				open={workspaceSettingsOpen}
 				onOpenChange={setWorkspaceSettingsOpen}

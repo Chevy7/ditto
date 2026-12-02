@@ -22,6 +22,10 @@ from ditto_application.queries.account import AccountBaselineReadModel
 _BLOCKED_DATA_ERROR = "blocked:REQUIRED_DATA_NOT_READY"
 _DATASET_STATUSES = frozenset({"ready", "missing", "stale", "dq_failed", "unknown"})
 
+type DailyDecisionDataAssessment = Literal[
+    "not_evaluated", "not_applicable", "input_missing", "ready", "quality_failed"
+]
+
 
 @dataclass(frozen=True)
 class MissingPackageRunProjection:
@@ -41,6 +45,20 @@ class DailyDecisionDatasetProjection:
     dataset_snapshots: dict[str, str]
     dataset_states: tuple[dict[str, object], ...]
     data_ready: bool
+    assessment: DailyDecisionDataAssessment
+
+    def for_report(self, *, checksum_valid: bool) -> dict[str, object]:
+        """Expose the assessment and compatible V2 eligibility flags."""
+        assessment = self.assessment if checksum_valid else "not_evaluated"
+        data_qualified = assessment in {"ready", "not_applicable"}
+        return {
+            "required_datasets": self.required_datasets,
+            "snapshot_ids": self.dataset_snapshots,
+            "dataset_states": self.dataset_states,
+            "assessment": assessment,
+            "freshness": "ready" if data_qualified else "blocked",
+            "dq_state": "passed" if data_qualified else "failed",
+        }
 
 
 def matching_deterministic_run(
@@ -284,11 +302,17 @@ def project_datasets(
 ) -> DailyDecisionDatasetProjection:
     """从 package 或确定性缺包 run 投影 V2 data 分区。"""
     if missing_package_run is not None:
+        blocked = missing_package_run.outcome == "blocked"
         return DailyDecisionDatasetProjection(
             required_datasets=missing_package_run.required_datasets,
             dataset_snapshots=missing_package_run.dataset_snapshots,
             dataset_states=missing_package_run.dataset_states,
-            data_ready=missing_package_run.outcome != "blocked",
+            data_ready=not blocked,
+            assessment=(
+                _blocked_data_assessment(missing_package_run.dataset_states)
+                if blocked
+                else "not_evaluated"
+            ),
         )
 
     raw_required_datasets = metadata.get("required_datasets")
@@ -309,11 +333,28 @@ def project_datasets(
             for state in dataset_states
         )
     )
+    if not package_exists:
+        assessment = "not_evaluated"
+    elif not data_ready:
+        assessment = _blocked_data_assessment(dataset_states)
+    else:
+        assessment = "ready" if required_datasets else "not_applicable"
     return DailyDecisionDatasetProjection(
         required_datasets=required_datasets,
         dataset_snapshots=dataset_snapshots,
         dataset_states=dataset_states,
         data_ready=data_ready,
+        assessment=assessment,
+    )
+
+
+def _blocked_data_assessment(
+    states: tuple[dict[str, object], ...],
+) -> DailyDecisionDataAssessment:
+    return (
+        "quality_failed"
+        if any(state["status"] == "dq_failed" for state in states)
+        else "input_missing"
     )
 
 

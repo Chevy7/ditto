@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchMarketContext } from "@/features/markets";
 import { homeHandlers } from "@/mocks/handlers/home";
-import { portfolioHandlers } from "@/mocks/handlers/portfolio";
+import { liveDailyDecisionV3, portfolioHandlers } from "@/mocks/handlers/portfolio";
 import { server } from "@/mocks/server";
 import { useDecisionBanner } from "./use-decision-banner";
 import { useHomePulse } from "./use-home-pulse";
@@ -103,6 +104,60 @@ describe("useRecentSignals", () => {
 });
 
 describe("Home live projection hooks", () => {
+	it("pins the next decision to the current close and rejects an older ready package", async () => {
+		vi.stubEnv("VITE_USE_MOCK", "false");
+		const currentDay = "2026-07-03";
+		const requested = vi.fn();
+		server.use(
+			http.get("/api/v1/ingestion/close-readiness", () =>
+				HttpResponse.json({
+					data: { trade_date: currentDay, calendar_status: "open", datasets: [], deadlines: [], mail: [] },
+				}),
+			),
+			http.get("/api/v1/manual/daily-decision/v3", ({ request }) => {
+				requested(new URL(request.url).searchParams.get("trade_date"));
+				return HttpResponse.json({ data: { ...liveDailyDecisionV3, readiness: "ready" } });
+			}),
+		);
+		const { result } = renderHook(() => useDecisionBanner(), { wrapper: createWrapper() });
+		await waitFor(() => expect(result.current.isError).toBe(true));
+		expect(requested).toHaveBeenCalledExactlyOnceWith(currentDay);
+		expect(result.current.error?.message).toBe("决策信号日与查询不一致");
+	});
+
+	it("preserves the explicit account gate when a package belongs to another account", async () => {
+		vi.stubEnv("VITE_USE_MOCK", "false");
+		const url = window.location.href;
+		window.history.replaceState(window.history.state, "", "/?trade_date=2026-07-02&account_id=another-account");
+		try {
+			const { result } = renderHook(() => useDecisionBanner(), { wrapper: createWrapper() });
+			await waitFor(() => expect(result.current.error?.message).toBe("决策账户与查询不一致"));
+			expect(result.current.data).toBeUndefined();
+		} finally {
+			window.history.replaceState(window.history.state, "", url);
+		}
+	});
+
+	it("clears the previous day's actionable projection when refetch rejects an older package", async () => {
+		vi.stubEnv("VITE_USE_MOCK", "false");
+		const { result } = renderHook(() => usePendingActions(), { wrapper: createWrapper() });
+		await waitFor(() => expect(result.current.data?.actions).toHaveLength(1));
+		expect(result.current.error).toBeNull();
+
+		server.use(
+			http.get("/api/v1/ingestion/close-readiness", () =>
+				HttpResponse.json({
+					data: { trade_date: "2026-07-03", calendar_status: "open", datasets: [], deadlines: [], mail: [] },
+				}),
+			),
+		);
+		await act(async () => {
+			await result.current.refetch();
+		});
+		await waitFor(() => expect(result.current.error?.message).toBe("决策信号日与查询不一致"));
+		expect(result.current.data).toBeUndefined();
+	});
+
 	it("fails closed when app composition omits the live MarketContext provider", async () => {
 		vi.stubEnv("VITE_USE_MOCK", "false");
 		const market = renderHook(() => useMarketPulseMetrics(), { wrapper: createWrapper() });

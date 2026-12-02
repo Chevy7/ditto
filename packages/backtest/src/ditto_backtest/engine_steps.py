@@ -238,6 +238,7 @@ def _build_data_fetch_step(deps: StepDeps) -> DataFetchStep:
         input_instruments=deps.input_instruments,
         bar_fingerprints=deps.bar_fingerprints,
         source_snapshot_ids=deps.source_snapshot_ids,
+        trade_builder=deps.trade_builder,
     )
 
 
@@ -276,6 +277,7 @@ def _build_strategy_step(deps: StepDeps) -> StrategyStep:
         strategy_id=deps.config.strategy_id,
         strategy_run_id=deps.config.strategy_run_id,
         input_bundle_builder=builder,
+        use_account_weights=deps.config.research_snapshot_id is None,
     )
 
 

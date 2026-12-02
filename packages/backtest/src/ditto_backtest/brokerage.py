@@ -7,7 +7,8 @@ BacktestBrokerage 是 state owner, 持有可变 Account 实例,
 
 from __future__ import annotations
 
-from datetime import datetime
+from dataclasses import replace
+from datetime import date, datetime
 
 from ditto_execution.brokerage import ProcessInput
 from ditto_execution.errors import FillProcessingError
@@ -37,7 +38,15 @@ from ditto_kernel.trading import (
 )
 from ditto_portfolio.accounting import Account, AccountView, FillEvent, Position
 from ditto_portfolio.accounting.conversions import ShareConversion
+from ditto_portfolio.accounting.paid_rights import PaidShareAllocation
 
+from ditto_backtest.paid_rights import (
+    PaidRightsCheckpoint,
+    PaidRightsDecision,
+    PaidRightsPolicy,
+    PaidRightsStage,
+    PaidRightsTerms,
+)
 from ditto_backtest.result import BacktestSettlementStateSnapshot
 from ditto_backtest.simulation import BrokerageModel
 from ditto_backtest.simulation.settlement import SettlementModel
@@ -151,6 +160,9 @@ class BacktestBrokerage:
         order_book: OrderBook,
         model: BrokerageModel | None = None,
         rules_getter: RulesGetter | None = None,
+        *,
+        paid_rights: tuple[PaidRightsTerms, ...] = (),
+        paid_rights_policy: PaidRightsPolicy | None = None,
     ) -> None:
         self._account = account
         self._order_book = order_book
@@ -161,6 +173,9 @@ class BacktestBrokerage:
         self._frozen_quantities: dict[InstrumentId, dict[str, int]] = {}
         # 最近一次 process_pending 的 trade_date (用于 T+0 即时解冻)
         self._current_trade_date: str = ""
+        self._paid_rights = {issue.identity: issue for issue in paid_rights}
+        self._paid_rights_policy = paid_rights_policy
+        self._paid_rights_state: dict[str, PaidRightsCheckpoint] = {}
 
     # -- Brokerage interface ------------------------------------------------
 
@@ -173,11 +188,108 @@ class BacktestBrokerage:
 
     def settle(self, trade_date: str) -> None:
         """Make due quantities available before the day's account snapshot."""
+        self.settle_with_paid_allocations(trade_date)
+
+    def settle_with_paid_allocations(
+        self, trade_date: str
+    ) -> tuple[PaidShareAllocation, ...]:
+        """Settle the account and return the newly acquired issuer cost lots."""
         self._current_trade_date = trade_date
         self._thaw_frozen(trade_date)
         self._account.settle_dividends(trade_date)
         for conversion in self._account.apply_share_conversions(trade_date):
             self._scale_frozen_shares(conversion)
+        return (
+            self._settle_paid_rights(date.fromisoformat(trade_date))
+            if self._paid_rights_state
+            else ()
+        )
+
+    def _settle_paid_rights(self, day: date) -> tuple[PaidShareAllocation, ...]:
+        allocations: list[PaidShareAllocation] = []
+        for issue_id, state in self._paid_rights_state.items():
+            terms = self._paid_rights[issue_id]
+            allocation = terms.allocation(state.registered_quantity)
+            if day == terms.payment_date and state.stage is PaidRightsStage.REGISTERED:
+                stage = PaidRightsStage.NO_WHOLE_SHARES
+                if state.registered_quantity > 0 and self._paid_rights_policy is None:
+                    raise ValueError(f"paid rights policy missing: {issue_id}")
+                if allocation.quantity:
+                    stage = PaidRightsStage.DECLINED
+                    if self._paid_rights_policy is PaidRightsPolicy.SUBSCRIBE:
+                        self._account.reserve_paid_subscription(allocation)
+                        stage = PaidRightsStage.PAID
+                self._paid_rights_state[issue_id] = replace(state, stage=stage)
+            elif day == terms.ex_date and state.stage is PaidRightsStage.PAID:
+                self._account.credit_paid_subscription(allocation)
+                self._register_frozen(
+                    allocation.instrument_id,
+                    str(allocation.sellable_on),
+                    allocation.quantity,
+                )
+                self._paid_rights_state[issue_id] = replace(
+                    state, stage=PaidRightsStage.ALLOCATED
+                )
+                allocations.append(allocation)
+            elif (
+                day > terms.payment_date and state.stage is PaidRightsStage.REGISTERED
+            ) or (day > terms.ex_date and state.stage is PaidRightsStage.PAID):
+                raise ValueError(f"missing paid rights settlement session: {issue_id}")
+        return tuple(allocations)
+
+    def paid_valuations_due(self, day: str) -> set[InstrumentId]:
+        """Identify confirmed allotments that need an ex-date execution mark."""
+        return {
+            terms.instrument_id
+            for key, terms in self._paid_rights.items()
+            if str(terms.ex_date) == day
+            and (state := self._paid_rights_state.get(key)) is not None
+            and state.stage is PaidRightsStage.PAID
+        }
+
+    def paid_rights_decisions(self, as_of: str) -> tuple[PaidRightsDecision, ...]:
+        """Report only decisions and issuer stages reached by the account."""
+        day = date.fromisoformat(as_of)
+        decisions: list[PaidRightsDecision] = []
+        for state in self.get_settlement_state_snapshot().paid_rights:
+            terms = self._paid_rights[state.issue_id]
+            if terms.record_date > day:
+                continue
+            allocation = terms.allocation(state.registered_quantity)
+            stage = state.stage
+            if day < terms.payment_date:
+                stage = PaidRightsStage.REGISTERED
+            elif day < terms.ex_date and stage is PaidRightsStage.ALLOCATED:
+                stage = PaidRightsStage.PAID
+            allocated = stage is PaidRightsStage.ALLOCATED
+            listed = day >= terms.sellable_on
+            decisions.append(
+                PaidRightsDecision(
+                    issue_id=state.issue_id,
+                    instrument_id=terms.instrument_id,
+                    record_date=str(terms.record_date),
+                    payment_date=str(terms.payment_date),
+                    policy=self._paid_rights_policy,
+                    stage=stage,
+                    registered_quantity=state.registered_quantity,
+                    whole_share_quota=allocation.quantity,
+                    subscription_price=float(terms.subscription_price),
+                    paid_cash=allocation.cost
+                    if allocated or stage is PaidRightsStage.PAID
+                    else 0.0,
+                    allotted_quantity=allocation.quantity if allocated else 0,
+                    allocation_date=str(terms.ex_date) if allocated else None,
+                    sellable_on=str(terms.sellable_on)
+                    if listed and allocated
+                    else None,
+                    source_snapshot_ids=tuple(
+                        source
+                        for declared, source in terms.issuer_sources
+                        if declared <= day
+                    ),
+                )
+            )
+        return tuple(decisions)
 
     def _scale_frozen_shares(self, conversion: ShareConversion) -> None:
         """Rescale pending settlement quantities to the converted share scale."""
@@ -218,7 +330,10 @@ class BacktestBrokerage:
     def get_settlement_state_snapshot(self) -> BacktestSettlementStateSnapshot:
         """获取 settlement/frozen queue checkpoint 快照。"""
         return BacktestSettlementStateSnapshot.from_frozen_quantities(
-            self._frozen_quantities
+            self._frozen_quantities,
+            tuple(
+                self._paid_rights_state[key] for key in sorted(self._paid_rights_state)
+            ),
         )
 
     def restore_settlement_state(
@@ -234,7 +349,33 @@ class BacktestBrokerage:
             by_date[frozen.settle_date] = (
                 by_date.get(frozen.settle_date, 0) + frozen.quantity
             )
+        paid: dict[str, PaidRightsCheckpoint] = {}
+        reserved = 0.0
+        for state in snapshot.paid_rights:
+            terms = self._paid_rights.get(state.issue_id)
+            if terms is None or state.issue_id in paid or state.registered_quantity < 0:
+                raise ValueError(f"invalid paid rights checkpoint: {state.issue_id}")
+            if state.stage in (PaidRightsStage.PAID, PaidRightsStage.ALLOCATED):
+                allocation = terms.allocation(state.registered_quantity)
+                if (
+                    allocation.quantity <= 0
+                    or self._paid_rights_policy is not PaidRightsPolicy.SUBSCRIBE
+                ):
+                    raise ValueError(
+                        f"invalid paid rights subscription: {state.issue_id}"
+                    )
+                if state.stage is PaidRightsStage.PAID:
+                    reserved += allocation.cost
+            if (
+                state.stage is PaidRightsStage.DECLINED
+                and self._paid_rights_policy is not PaidRightsPolicy.DECLINE
+            ):
+                raise ValueError(f"invalid paid rights decline: {state.issue_id}")
+            paid[state.issue_id] = state
+        if reserved > self._account.get_view().cash.frozen + 1e-9:
+            raise ValueError("paid rights checkpoint lacks reserved cash")
         self._frozen_quantities = restored
+        self._paid_rights_state = paid
 
     def snapshot_fill_counter(self) -> int:
         """Capture the monotonic fill ID counter for checkpointing."""
@@ -285,6 +426,15 @@ class BacktestBrokerage:
             {iid: market.close for iid, market in bars.items()}
         )
         self._account.close_dividend_day(trade_date)
+        for terms in self._paid_rights.values():
+            if str(terms.record_date) == trade_date:
+                position = self._account.positions.get(terms.instrument_id)
+                self._paid_rights_state.setdefault(
+                    terms.identity,
+                    PaidRightsCheckpoint(
+                        terms.identity, position.quantity if position else 0
+                    ),
+                )
         return tuple(events)
 
     def _process_single_ticket(

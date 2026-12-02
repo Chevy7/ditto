@@ -68,6 +68,22 @@ _PROVIDER_RECEIPT = {
     "source_ticker": "601083.SH",
     "canonical_checksum": "d" * 64,
 }
+_FACTOR_RECEIPT = {
+    **_PROVIDER_RECEIPT,
+    "dataset": "adj_factor",
+    "snapshot_id": "source:retained-factor",
+    "rows": 2,
+    "snapshot_layer": None,
+}
+_EARLY_RIGHTS_RECEIPT = {
+    "dataset": "reconstructed_paid_rights",
+    "source": "fuyao",
+    "snapshot_id": "snapshot:fuyao:adjustment_events:sha256:" + "b" * 64,
+    "checksum": "b" * 64,
+    "received_at": _PROVIDER_RECEIPT["received_at"],
+    "observed_at": _PROVIDER_RECEIPT["observed_at"],
+    "verified": True,
+}
 _ISSUER_NOTICE = {
     "dataset": "dividend",
     "source": "cninfo:issuer-disclosure",
@@ -99,10 +115,15 @@ def _assert_revocation_visible(client, canonical, version_id, artifacts, saved):
 
 def _assert_source_evidence(saved):
     assert "participation" not in saved
-    assert len(saved["sources"]) == 1
-    assert {
-        key: saved["sources"][0][key] for key in _PROVIDER_RECEIPT
-    } == _PROVIDER_RECEIPT
+    assert len(saved["sources"]) == 2
+    for row, expected in zip(
+        saved["sources"], (_PROVIDER_RECEIPT, _FACTOR_RECEIPT), strict=True
+    ):
+        assert {key: row[key] for key in expected} == expected
+        assert "suspension_valuation_factor_overlap" not in row
+    assert any(
+        _EARLY_RIGHTS_RECEIPT["snapshot_id"] in note for note in saved["limitations"]
+    )
     assert len(saved["issuer_notices"]) == 1
     assert {
         key: saved["issuer_notices"][0][key] for key in _ISSUER_NOTICE
@@ -216,7 +237,18 @@ def test_saved_request_summary_and_verified_pages(tmp_path, backtest_catalog):
                 "data_version_id": version_id,
                 "input_status": "ready",
                 "limitations": ["synthetic"],
-                "sources": [_ISSUER_NOTICE, _PROVIDER_RECEIPT],
+                "sources": [
+                    _ISSUER_NOTICE,
+                    _PROVIDER_RECEIPT,
+                    {
+                        **_FACTOR_RECEIPT,
+                        "suspension_valuation_recovered_dates": ["2026-11-16"],
+                        "suspension_valuation_factor_overlap": {
+                            "same_payload_factor": 1.0
+                        },
+                    },
+                    _EARLY_RIGHTS_RECEIPT,
+                ],
                 "financial_coverage": [
                     {
                         "decision_date": "2026-11-16",
@@ -239,7 +271,7 @@ def test_saved_request_summary_and_verified_pages(tmp_path, backtest_catalog):
         assert summary_response.status_code == 200, summary_response.text
         saved = summary_response.json()["data"]
         assert saved["participation_summary"]["rows"] == 203
-        assert len(summary_response.content) < 2500
+        assert len(summary_response.content) < 3000
         _assert_source_evidence(saved)
         identity = saved["participation_summary"]["identity"]
         _assert_revocation_visible(client, canonical, version_id, artifacts, saved)

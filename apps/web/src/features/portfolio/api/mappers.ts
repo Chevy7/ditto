@@ -1,4 +1,9 @@
 import type { components } from "@/api/generated/schema";
+import {
+	decisionDataAssessment,
+	reconciliationAssessment,
+	reconciliationBlockers,
+} from "@/components/domain/daily-decision-status";
 import type {
 	GetOrderDetailResponse,
 	GetOrdersRequest,
@@ -103,9 +108,9 @@ export function mapDailyDecisionV3(report: DailyDecisionV3Response): DailyDecisi
 	if (["failed", "blocked", "unavailable"].includes(report.portfolio_construction.status.toLowerCase())) {
 		hardIssues.push(report.portfolio_construction.failure_code ?? "PORTFOLIO_CONSTRUCTION_FAILED");
 	}
-	if (!["matched", "reconciled", "ok"].includes(report.reconciliation.status.toLowerCase())) {
-		hardIssues.push("RECONCILIATION_MISMATCH");
-	}
+	const reconciliationBlocker =
+		reconciliationBlockers[reconciliationAssessment(report.reconciliation, report.blocking_reasons)];
+	if (reconciliationBlocker) hardIssues.push(reconciliationBlocker);
 	if (report.factor_risk.availability !== "available") {
 		partialIssues.push(`FACTOR_RISK_${report.factor_risk.availability.toUpperCase()}`);
 	}
@@ -130,6 +135,7 @@ export function mapDailyDecisionV3(report: DailyDecisionV3Response): DailyDecisi
 		},
 		readiness: { status, reportedStatus, blockingReasons },
 		data: {
+			assessment: decisionDataAssessment(report.v2.data, report.v2.run_package),
 			freshness: nullableString(report.v2.data.freshness),
 			qualityState: nullableString(report.v2.data.dq_state),
 			snapshotIds: report.v2.data.snapshot_ids,

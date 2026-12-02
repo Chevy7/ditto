@@ -2,13 +2,14 @@
 
 - 本地 ID：local-107
 - 标签：ready-for-agent
-- 状态：实施中。正式 Web/API 和 Prefect 当前为 `623b77d6a`，三条已实跑短窗研究在该版本重开与导出。公募历史持仓继续补采，QQ SMTP 已验证登录，历史长窗及正式自然运行、到件与账户按各自条件验收
+- 状态：实施中。正式 Web/API 与首个自然样本读回 `23df29a03`。后复权、普通回测规则及两处历史估值通过隔离验证。修正后的同窗比较触及配股会计，正式切换、连续自然证据和本人签收待验
 - 负责人：Codex 认领首批实施整合。发布运维、量化研究和产品验收按下表分工
 - 父票：[数据侧终审评估地图](local-082.md)
 - 关联：[终审判决](local-092.md) · [原收口规格与实施回执](local-095.md) · [分用途验收规格](local-081.md) · [日用任务与签收](local-074.md)
 - Blocked by：起始核证和正式入口修复无前置任务。后续按批次依赖及用途、权限、自然窗口条件进入
-- 创建：2026-11-28 · 更新：2026-11-30
+- 创建：2026-11-28 · 更新：2026-12-01
 - GitHub 同步：未同步，URL 无
+- 本轮执行入口：[个人工作站日用可信状态与首个策略比较](local-116.md) · [长窗结果与复算](../../../research/2026-12-01-ditto-momentum-long-window.md)。
 - 待实施计划：[两融 09:50 与数据基座稳定性](#2026-11-30-两融-0950-与数据基座稳定性计划)
 
 ## Problem Statement
@@ -454,7 +455,7 @@ P0 估算 **4.5–9 人日**，P1 **5–9 人日**。人日含开发和技术验
 
 ## 2026-11-30 正式研究实跑与 ETF 折算接口对拍
 
-- 09:47 在正式 Chromium 提交 A 股价格动量、A 股选股轮动财务短窗和 ETF 趋势追踪。财务长窗先在同一表单拦下 2014-01-02 共同覆盖 `0/2,225`，改回 10 月 27 日至 11 月 26 日的具名合格版本后提交成功。三笔净值序列分别为 23、23、10 行，成交为 20、19、4 笔。使用原运行 ID 在提交候选和现行候选重开，逐项比较请求、净值、成交、报告和导出内容，未重复提交。首次脚本将 JSON 对象字段顺序差异计作两个失败，改用结构比较后两候选读回一致，序列顺序也逐项相同。 [原提交与验证记录](/Users/chevy/Desktop/code/ditto/.cache/local-107-evidence/worktrees/ditto-local-107-scoped-live/.cache/local-107-live/first-research-journeys.jsonl) · [同版重开](/Users/chevy/Desktop/code/ditto/.cache/local-107-evidence/worktrees/ditto-local-107-scoped-live/.cache/local-107-live/formal-p1-readback.json) · [现行版读回与导出指纹](/Users/chevy/Desktop/code/ditto/.cache/local-107-evidence/worktrees/ditto-local-107-holdings-writer/.cache/local-107-live/formal-p1-readback.json) · [JSON 对象与数组规范](https://www.rfc-editor.org/rfc/rfc8259.html#section-1)
+- 09:47 在正式 Chromium 提交 A 股价格动量、A 股选股轮动财务短窗和 ETF 趋势追踪。财务长窗先在同一表单拦下 2014-01-02 共同覆盖 `0/2,225`，改回 10 月 27 日至 11 月 26 日的具名合格版本后提交成功。三笔净值序列分别为 23、23、10 行，当时的成交列表首屏分别显示 20、19、4 行。11 月 30 日晚补核完整分页，三笔运行的已平仓交易分别为 65、19、4 笔，逐笔模拟成交为 107、40、7 笔。[分页和报告复核](../../../research/data-review-2026-11-30/investment-check.json)。使用原运行 ID 在提交候选和现行候选重开，逐项比较请求、净值、成交、报告和导出内容，未重复提交。首次脚本将 JSON 对象字段顺序差异计作两个失败，改用结构比较后两候选读回一致，序列顺序也逐项相同。 [原提交与验证记录](/Users/chevy/Desktop/code/ditto/.cache/local-107-evidence/worktrees/ditto-local-107-scoped-live/.cache/local-107-live/first-research-journeys.jsonl) · [同版重开](/Users/chevy/Desktop/code/ditto/.cache/local-107-evidence/worktrees/ditto-local-107-scoped-live/.cache/local-107-live/formal-p1-readback.json) · [现行版读回与导出指纹](/Users/chevy/Desktop/code/ditto/.cache/local-107-evidence/worktrees/ditto-local-107-holdings-writer/.cache/local-107-live/formal-p1-readback.json) · [JSON 对象与数组规范](https://www.rfc-editor.org/rfc/rfc8259.html#section-1)
 - 以单证券及日期区间实际取 `fund_nav`、`fund_share`、`fund_daily` 和 `fund_adj`，两个窗口共 8 次调用均返回范围内数据。以折算前后 `adj_nav / unit_nav` 的变化复算出 510210 的 5.0 及 512100 的 0.36555，和公告及份额快照相符；前一交易日收盘价除以复牌参考价分别为 5.02402 和 0.36223，与 `fund_adj` 的 5.024 和 0.3622 相符。复牌参考价 0.999 和 2.711 也分别和公告的折算日净值 0.999、2.7109 按报价精度一致。复牌前收所涉日期、折算净值日、净值公告日及复牌日均单列。可按公告和份额验数量，按独立净值锚验复牌参考价，价格复权继续用价格因子。落地跨事件账本需要先更新 ADR 0016 的验收规则，并实现和验证 512100 的公告上进位。当前长窗执行仍按原裁决阻断。 [八次调用及原件](/Users/chevy/Desktop/code/ditto/.cache/local-107-evidence/worktrees/ditto-local-107-holdings-writer/.cache/local-107-live/etf-event-source-inputs.json) · [逐项计算与发行人链接](/Users/chevy/Desktop/code/ditto/.cache/local-107-evidence/worktrees/ditto-local-107-holdings-writer/.cache/local-107-live/etf-event-basis-parity.json) · [官方净值接口](https://tushare.pro/document/2?doc_id=119) · [官方价格复权接口](https://tushare.pro/document/2?doc_id=199) · [512100 上进位公告](https://www.sse.com.cn/disclosure/fund/announcement/c/new/2022-08-24/512100_20220824_1_x5QccCZk.pdf) · [社区价格与总回报口径](https://github.com/rootSunc/CNEquity/blob/main/docs/zh/datasets/query-guide.md)
 - `159917.SZ` 用 `fund_basic(ts_code, market="E", status="D")` 取得 2015-08-27 退市日。8 月 24 日到 9 月 1 日的行情、复权、单位净值和份额均只返回 8 月 24、25、26 日，最后收盘 1.770，最后单位净值 1.868，公告日 8 月 27 日。发行人确认 26 日收盘登记、27 日终止上市，符合条件的持有人转入新能源分级基金。9 月 29 日份额以 1.528420590 折算，场内份额再按 1:1 分离为 150357 和 150358。两条原策略的正式跨事件持仓与账户核销仍依实际策略和持仓触发。 [实际五种请求](/Users/chevy/Desktop/code/ditto/.cache/local-107-evidence/worktrees/ditto-local-107-holdings-writer/.cache/local-107-live/etf-delisting-source-inputs.json) · [官方基金名册参数](https://tushare.pro/document/1?doc_id=19) · [退市与转换公告](https://static.cninfo.com.cn/finalpage/2015-08-26/1201492549.PDF) · [发行人转换结果](https://epaper.stcn.com/paper/zqsb/page/1/2015-09/30/B094/20150930B094_pdf.pdf)
 - 在正式固定版对拍 2018-01-02、2018-01-03、2024-01-02 和 2024-01-03，两个年份相邻判断分别是 0/3,097 和 0/5,283，首缺证日与截止按各次请求移动。单请求 4.1–5.2 秒，四个同时开始的压力样本为 18.95–19.33 秒；本次记录并行负载，正式自然写入期间的尾延迟由原排程另取证。 [2018 样本](/Users/chevy/Desktop/code/ditto/.cache/local-107-evidence/worktrees/ditto-local-107-holdings-writer/.cache/local-107-live/finance-adjacent-2018-01-02.json) · [2024 样本](/Users/chevy/Desktop/code/ditto/.cache/local-107-evidence/worktrees/ditto-local-107-holdings-writer/.cache/local-107-live/finance-adjacent-2024-01-02.json)
@@ -561,3 +562,55 @@ P0 估算 **4.5–9 人日**，P1 **5–9 人日**。人日含开发和技术验
 | 3 | 历史补证按真实请求排优先级 | 复用固定版本、实际公告和公司行动原件。有明确消费者才处理对应日期、证券和字段。长期缺证按范围登记。磁盘余量继续记录，大规模存储、跨源与恢复专项按既定触发条件重开。 |
 
 日常交付分别看数据截至、按时通过、恢复耗时和人工介入。22:45、07:30 原窗口分别留证；使用哪个做硬门按用途声明。版本身份、PIT、价格与交易资格、实际持仓事件和账本一致性继续严格校验。迟发增强数据用待补状态和独立窗口。严格历史按策略请求验，47 项与四场景用于整版放行。连续开市样本用于新候选初验，稳定性还看后续运行及一次真实中断恢复。 [原分用途门](#首批用途与整版门) · [性能与停止条件](#性能容量和停止条件)
+
+## 2026-12-01 日用可信状态与具名策略比较实施回执
+
+实施分支为 `codex/local-107`，基线 `23df29a03`，代码候选 `403b80ffb`。本批按 local-116 的工作台状态和首个研究口径执行。实施检出为 `/Users/chevy/Desktop/code/ditto-local-107`。
+
+### 工作台候选
+
+- Daily Decision 数据评估明确区分未评估、无适用输入、必需输入缺证、已核验和质量失败。首页按服务端当前收盘业务日请求决策，信号复核和风险下钻沿同一策略、日期和账户。刷新拒绝旧回包时撤下缓存待办和已打开的交接入口。证据缺失保留原阻断，矛盾对账证据仍阻断，对账明细支持的差异才进入账差告警。
+- 首页首层按 A 股和 ETF 各列可用日期、发布与核验时间、当前原因、首次截止和恢复。系统页将来源说明、待补和待办按实际证据呈现，持续到次晨的缺口、永久源端失败、夜链暂停或规范归档失效均可下钻。份额缺失与冲突名单分别显示数量、样例及全量明细。
+- 因子图标明分位按有未来收益标签的可配对样本事后分组。两日及以下有效 IC 保留描述统计，图表、对比和导出的推断值为空。后续改变分组算法仍按首次用于选因子的触发条件。
+
+### 技术验证
+
+- `21a788e86` 通过后端全量 19,042 项，71 项按环境条件跳过。PIT 通过 1,090 项，类型、43 项依赖约束、OpenAPI 再生成和合约验收通过。其后的提交只修改了 Web 首页和浏览器测试。 [后端及契约门回执](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107/final-validation.json)
+- `7bf092e5c` 的 `task test-system` 通过 121 项，含使用实时隔离 API 的研究比较、费用、因子及账户场景。最新候选 `403b80ffb` 的 Web 全量为 2,300 项，含刷新失证后撤下旧待办和已打开交接的反例。 [Chromium 全量](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107/system-7bf092e5c.log) · [最终 Web 全量](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107/web-403b80ffb.log)
+- `403b80ffb` 重建同版 Web/API 后，Chromium 主旅程 14 项通过。用 11 月 27 日正式来源目录和收盘回执回放，候选系统页为 46 条来源说明、0 条待办。首页两范围均显示可用至该业务日。实际隔离 API 缺包样本在首页显示未评估，按同日下钻到风险页显示尚未对账，仍阻断执行。 [最终同版主旅程](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107/chromium-403b80ffb.log) · [固定日回放](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107/day-use-chromium.json)
+- 独立规范复核确认 Home 在映射及跳转前拒绝错业务日、错策略和错账户，来源永久失败沿既有分类。独立规格复核确认跳转范围、规范版失效待办、恢复凭据和已打开交接均覆盖。两项复核聚焦候选工作台，研究与正式状态分见下文。
+- 整合候选 `96b5779dd` 通过本地 `task verify-push`，执行 `task check`、Chromium 系统测试 121 项和 PIT 1,090 项。后续审查补记只更新文档。 [完整门禁日志](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107/verify-push-96b5779dd.log)
+
+### 正式只读证据
+
+11 月 30 日 23:14 读回正式 API `23df29a03`。同一夜链实际领取该版本，A 股于 22:09:29 发布，ETF 于 22:10:12 发布。22:45 首份回执的两范围均为 `ready_by_deadline`。11 月 27 日固定样本为 47 项新鲜、1 项不适用，其中 46 条来源说明、0 条 critical、0 条 warning。连续自动发布三日、分用途五日、次晨与 09:50 仍按原排程累计原件。 [正式截止](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107/formal-cutoff-readback.json) · [11 月 27 日来源报告](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107/source-health-20261127-18059.json)
+
+串行读取上述日期的来源摘要与收盘回执，首对 HTTP 请求合计 1.624 秒，五次热读 0.133–0.140 秒。记录来自现行 API，候选界面及自然写入重叠各有独立验收。 [配对取时](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107/system-read-path.json)
+
+### 策略比较进度
+
+- 开跑前固定普通历史重建窗口 2014-01-01 至 2026-11-11、2022 年起比较段、A 股池、100 万元、沪深 300 基准与种子执行成本。规范版固定为 `c3cf79a27a6fb704955ac04772c78938317a2515be8fe831271d5d0611558f0e`。正式只读再验同窗财务轮动 2014-01-02 的共同覆盖为 0/2,225，两条 ETF 策略均缺预热日历。 [比较口径](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107/research-protocol.md) · [同窗反例](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107/formal-coverage-readback.json)
+- 同一隔离状态根中，基线 `seed_stock_price_momentum` v1 与前 10 名 v2 草稿均通过该长窗预检。v2 仅修改选入数量，活动版本仍为 v1。基线提交 ID 为 `1d71d7cf3113c7ba763eb99e3962e19624ee36d4a43548cc3be9282e0c31702a`。23:33 可用空间约 1.9 GiB，通过隔离 API 取消该次运行。终态显示 1,279／3,125 日，最后落盘的检查点为 1,280 日，续跑始于 2019-04-03。前 10 名未提交。留出收益、相对基准、费用、滑点敏感性和比较导出均待两笔完结。 [运行终态](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107/momentum-top20-stopped.json) · [v2 预检](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107/momentum-top10-preflight.json)
+- 原隔离 SQLite 已无进程持有，关闭 WAL 后压缩并按解压字节 SHA-256 验证，保留了上述检查点与草稿。原件 5,475,454,976 字节，压缩件 1,037,093,136 字节。归档后实测共享卷 6.9 GiB 可用，展开即重新逼近停跑时的可用空间。后续从冻结证据恢复同版本窗口。 [归档及摘要](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107/research-archive-receipt.json)
+
+### 2026-12-01 长窗完成与问题分流
+
+两笔隔离普通回测均于最终冻结版完成 3,125 个实际交易日，原停跑检查点与完整结果按原身份保留。完成 Top 20／Top 10 的收益、基准、费用、滑点和比较段读回，也完成实际成交、持仓、复权与公司行为账本复算。Top 10 未达到本轮预先登记的变体采用条件。 [成绩、运行口径与原件](../../../research/2026-12-01-ditto-momentum-long-window.md)
+
+| 工作 | 截至 2026-12-01 |
+| --- | --- |
+| 日用可信状态首批 | 已完成候选实现、独立复核与隔离浏览器验证。正式入口验证与本人使用单列。 |
+| 具名股票动量研究 | 两笔隔离回放、API 读回和账本复算完成。保存旧实现回归基线。具名浏览器比较、刷新与导出待验，新效果比较依赖 [收益窗口与组合约束](local-118.md) 验收。 |
+| 新发现的资料与口径问题 | [冻结历史后复权](local-117.md) 可独立修复，[退市余额估值](local-119.md) 待裁决。[原版历史估值阻断](local-120.md) 待从正常冻结链验证正式候选。 |
+
+### 2026-12-01 开发续票与首个自然样本
+
+- `codex/local-107-followups` 从本地整合基线 `5c28e3a11` 开工。后复权读回、普通回测动量和组合约束、续跑身份及风险状态各已复验。仍按同一固定版本核对历史输入，候选仅在隔离运行。 [后复权](local-117.md) · [回测规则](local-118.md) · [历史估值](local-120.md)
+- 原始两笔具名长窗在隔离 Chromium 中重新打开、添加至对比，刷新后保留集合。成交页显示当前分页及全量，实际下载的两份 CSV 分别有 3,690 与 2,076 条已平仓交易，逐行对回归档。修正后的两笔各完成 196 日，在航天科技 2014-10-24 出现已存付费配股会计缺口，该条件已登记为 [local-121](local-121.md)。 [浏览器回执](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107-followups/archived-browser-export-receipt.json) · [共同前缀](../../../research/2026-12-01-ditto-momentum-long-window.md#修正后的同窗重跑)
+- 11 月 30 日的首份 22:45 及 12 月 1 日 07:30 读回均达标。02:00 修补因 3 项必需输入未解决而失败，首项为公司行动源鉴权。09:50 两融首抓沪深京齐套，4,492 行。连续三／五日证据与 T4 实际通知仍待相应窗口。 [正式自然样本](local-112.md#2026-12-01-首个正式自然样本)
+- 本批后端全量 19,059 通过、71 按条件跳过，PIT 1,097 通过，Web 单测 2,301 通过。Python 与 Web 类型检查、43 条后端依赖约束、Web 架构及构建预算通过。候选 `ddf8e2da6` 的长窗、成交下钻、对比及费用四条 Chromium 路线共 12 项通过。曾在仓内指定 `pytest` 临时目录，三项夹具因此误识别检出边界，恢复默认临时目录后全量通过。 [后端全量](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107-followups/backend-full-final.log) · [PIT](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107-followups/pit-ddf8e2da6.log) · [Web 单测](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107-followups/web-full-ddf8e2da6.log) · [同版制品构建](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107-followups/web-build-ddf8e2da6.log) · [长窗 Chromium](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107-followups/chromium-fixtures.log) · [其余三条路线](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107-followups/chromium-fixtures-rest.log)
+| 正式交付与本人验收 | 正式切换、T4 到件、连续自然运行、适用账户业务及本人签收继续沿原票分别取证。 |
+
+### 2026-12-02 修正后同口径长窗
+
+Top 20 和 Top 10 均在同一隔离发布版和运行代码下完成原窗 3,125 日。已核对 API 与归档的逐日净值、基准、模拟成交及费用。退市余额继续按末次核证报价留账，并给出期末零残值情形。两组使用显式放弃付费配股的口径。最新候选相关回放、账本、行情及报告测试 1,195 项通过。 [同窗结果](../../../research/2026-12-01-ditto-momentum-long-window.md#2026-12-02-同口径账户长窗) · [退市估值](local-119.md) · [付费配股](local-121.md) · [测试回执](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/matched-current-account/final-replay-tests.log)

@@ -5,6 +5,9 @@ from __future__ import annotations
 from datetime import date
 from typing import Annotated, Literal
 
+from ditto_application.queries.daily_decision_projection import (
+    DailyDecisionDataAssessment,
+)
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
 type NonBlankStr = Annotated[
@@ -365,6 +368,10 @@ class DailyDecisionDataResponse(BaseModel):
     required_datasets: list[str]
     snapshot_ids: dict[str, str]
     dataset_states: list[DailyDecisionDatasetStateResponse]
+    assessment: DailyDecisionDataAssessment | None = Field(
+        default=None,
+        description="实际评估证据。freshness 和 dq_state 保留兼容的粗粒度资格。",
+    )
     freshness: Literal["ready", "blocked"]
     dq_state: Literal["passed", "failed"]
 

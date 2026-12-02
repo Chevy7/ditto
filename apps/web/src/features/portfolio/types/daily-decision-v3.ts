@@ -1,3 +1,5 @@
+import type { DecisionDataAssessment } from "@/components/domain/daily-decision-status";
+
 export type DailyDecisionReadiness = "ready" | "review" | "blocked";
 
 export type DailyDecisionV3ViewModel = {
@@ -15,6 +17,7 @@ export type DailyDecisionV3ViewModel = {
 		readonly blockingReasons: readonly string[];
 	};
 	readonly data: {
+		readonly assessment?: DecisionDataAssessment;
 		readonly freshness: string | null;
 		readonly qualityState: string | null;
 		readonly snapshotIds: Readonly<Record<string, string>>;

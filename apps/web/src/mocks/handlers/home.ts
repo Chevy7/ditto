@@ -11,7 +11,21 @@ import {
 	mockRecentSignals,
 } from "../fixtures/home";
 
+export const closeReadinessHandler = http.get("/api/v1/ingestion/close-readiness", ({ request }) =>
+	HttpResponse.json({
+		data: {
+			trade_date: new URL(request.url).searchParams.get("trade_date") ?? "2026-07-02",
+			checked_at: "2026-07-02T14:00:00Z",
+			calendar_status: "open",
+			datasets: [],
+			deadlines: [],
+			mail: [],
+		},
+	}),
+);
+
 export const homeHandlers: RequestHandler[] = [
+	closeReadinessHandler,
 	http.get("/api/home/pulse", () => {
 		return HttpResponse.json(mockHomePulse);
 	}),

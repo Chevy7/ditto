@@ -20,7 +20,11 @@ from ditto_data.catalog import (
     DataSchemaFingerprint,
     InMemoryDataCatalog,
 )
-from ditto_data.catalog.source_health_evidence import SourceHealthEvidenceReader
+from ditto_data.catalog.source_health_evidence import (
+    SourceHealthEvidenceReader,
+    SourceHealthFacts,
+)
+from ditto_data.models.ingestion import IngestionLog, IngestionStatus
 from packages.application.tests.unit.process.ingestion import (
     snapshot_evidence_support as _evidence_support,
 )
@@ -152,6 +156,35 @@ class TestCatalogQueryFacadeGetAsset:
 
 
 class TestCatalogQueryFacadeSourceHealth:
+    @pytest.mark.parametrize(
+        ("error_code", "permanent"),
+        [
+            ("SOURCE_PERMISSION_DENIED", True),
+            ("RATE_LIMIT", False),
+            ("EMPTY_DATA", False),
+            ("UNCLASSIFIED_SUPPLIER_FAILURE", True),
+            (None, True),
+        ],
+    )
+    def test_classifies_recorded_source_error_for_operator(
+        self, error_code: str | None, permanent: bool
+    ) -> None:
+        day = "2026-11-27"
+        log = IngestionLog(
+            "stock_daily", "tushare", day, IngestionStatus.FAIL, error_code=error_code
+        )
+        facade = CatalogQueryFacade(
+            InMemoryDataCatalog(),
+            source_health_reader=lambda keys, trade_dates: SourceHealthFacts(
+                (), (), (), (log,)
+            ),
+        )
+        report = facade.get_source_health_report(
+            dataset_id="stock_daily", trade_date=day, available_sources=("tushare",)
+        )
+        assert report.selected_source_health.last_error_code == error_code
+        assert report.selected_source_health.last_error_permanent is permanent
+
     def test_reports_source_freshness_and_selected_auto_source(self) -> None:
         with _evidence_support.evidence_stores() as stores:
             # tushare 请求过该日期但未完成 → stale;fred 无覆盖 → missing。

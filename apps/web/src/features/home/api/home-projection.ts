@@ -1,4 +1,10 @@
 import type { components } from "@/api/generated/schema";
+import {
+	decisionDataAssessment,
+	decisionDataLabels,
+	reconciliationAssessment,
+	reconciliationLabels,
+} from "@/components/domain/daily-decision-status";
 import type {
 	DecisionBannerResponse,
 	GetDataHealthResponse,
@@ -31,10 +37,6 @@ function finite(value: number | null | undefined): number | null {
 	return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-function isReconciled(status: string): boolean {
-	return ["matched", "reconciled", "ok"].includes(status.toLowerCase());
-}
-
 function hasCompleteProvenance(report: DailyDecisionV3Response): boolean {
 	const provenance = report.provenance;
 	return Boolean(
@@ -51,7 +53,7 @@ function toSignalDirection(direction: string | null | undefined): RecentSignal["
 	return normalized === "BUY" || normalized === "SELL" || normalized === "HOLD" ? normalized : null;
 }
 
-function pendingActions(report: DailyDecisionV3Response): readonly PendingAction[] {
+function pendingActions(report: DailyDecisionV3Response, scopeQuery: string): readonly PendingAction[] {
 	const decisionTime = report.provenance.decision_time ?? "时间未提供";
 	const actions: PendingAction[] = [];
 
@@ -61,6 +63,7 @@ function pendingActions(report: DailyDecisionV3Response): readonly PendingAction
 		const riskEvidence = action.risk_flags.length > 0 ? action.risk_flags.join("、") : "无额外风险标记";
 		actions.push({
 			id: action.intent_id,
+			scopeQuery,
 			priority: action.risk_flags.length > 0 ? "critical" : "high",
 			title: `#${action.instrument_id} ${direction} 建议待人工复核`,
 			meta: `目标权重 ${(action.target_weight * 100).toFixed(2)}%；建议数量 ${action.suggested_quantity ?? "未提供"}；${riskEvidence}`,
@@ -76,6 +79,7 @@ function pendingActions(report: DailyDecisionV3Response): readonly PendingAction
 	for (const [index, reason] of report.blocking_reasons.entries()) {
 		actions.push({
 			id: `decision-blocker-${index}`,
+			scopeQuery,
 			priority: "critical",
 			title: reason,
 			meta: "Daily Decision V3 阻断原因；需先消除证据缺口再继续执行。",
@@ -113,34 +117,47 @@ export function mapDailyDecisionV3ToHomeProjection(report: DailyDecisionV3Respon
 	const exposure = finite(report.v2.account_positions.exposure);
 	const pnlPercent = pnl != null && totalEquity != null && totalEquity !== 0 ? (pnl / totalEquity) * 100 : null;
 	const leverage = exposure != null && totalEquity != null && totalEquity !== 0 ? exposure / totalEquity : null;
-	const actions = pendingActions(report);
+	const identity = report.v2.identity;
+	const decisionScope = new URLSearchParams({ strategy_id: identity.strategy_id });
+	if (identity.signal_date) decisionScope.set("trade_date", identity.signal_date);
+	if (identity.account_id) decisionScope.set("account_id", identity.account_id);
+	const scopeQuery = `?${decisionScope.toString()}`;
+	const actions = pendingActions(report, scopeQuery);
 	const provenanceComplete = hasCompleteProvenance(report);
-	const reconciled = isReconciled(report.reconciliation.status);
+	const dataAssessment = decisionDataAssessment(report.v2.data, report.v2.run_package);
+	const reconciliation = reconciliationAssessment(report.reconciliation, report.blocking_reasons);
 	const decisionTime = report.provenance.decision_time ?? "";
 	const alerts = [
-		...report.blocking_reasons.map((reason, index) => ({
-			id: `decision-blocker-${index}`,
-			severity: "critical" as const,
-			title: reason,
-			desc: reason,
-			time: decisionTime || "时间未提供",
-		})),
-		...(reconciled
-			? []
-			: [
+		...report.blocking_reasons
+			.filter((reason) => reason !== "RECONCILIATION_MISMATCH")
+			.map((reason, index) => ({
+				id: `decision-blocker-${index}`,
+				severity: "critical" as const,
+				title: reason,
+				desc: reason,
+				time: decisionTime || "时间未提供",
+			})),
+		...(reconciliation === "mismatch"
+			? [
 					{
 						id: "execution-reconciliation",
 						severity: "critical" as const,
 						title: "执行对账不一致",
-						desc: report.reconciliation.differences.join("；") || report.reconciliation.status,
+						desc: report.reconciliation.differences.join("；"),
 						time: decisionTime || "时间未提供",
 					},
-				]),
+				]
+			: []),
 	];
 	const riskLevel = report.readiness === "blocked" ? "阻断" : report.readiness === "review" ? "需复核" : "就绪";
+	const blockingSummary = [
+		...(!report.v2.run_package.artifact_id ? ["缺少该交易日运行包"] : []),
+		...(report.v2.readiness.status === "blocked" ? report.v2.readiness.details : []),
+		...report.blocking_reasons,
+	];
 	const suggestion =
 		report.readiness === "blocked"
-			? `决策已阻断：${report.blocking_reasons.join("；") || "后端未提供阻断原因"}`
+			? `决策已阻断：${blockingSummary.join("；") || "后端未提供阻断原因"}`
 			: report.readiness === "review"
 				? "Daily Decision V3 要求人工复核后再形成执行意图。"
 				: "Daily Decision V3 已就绪；执行仍需人工确认。";
@@ -158,6 +175,8 @@ export function mapDailyDecisionV3ToHomeProjection(report: DailyDecisionV3Respon
 			regimeType: "市场环境未提供",
 		},
 		decisionBanner: {
+			businessDate: identity.signal_date ?? null,
+			scopeQuery,
 			totalEquity,
 			dailyPnl: pnl,
 			dailyPnlPercent: pnlPercent,
@@ -179,8 +198,8 @@ export function mapDailyDecisionV3ToHomeProjection(report: DailyDecisionV3Respon
 			providers: [
 				{
 					label: "决策数据",
-					status: report.v2.data.freshness === "ready" && report.v2.data.dq_state === "passed" ? "healthy" : "degraded",
-					statusText: `${report.v2.data.freshness ?? "unknown"} / ${report.v2.data.dq_state ?? "unknown"}`,
+					status: dataAssessment === "ready" ? "healthy" : dataAssessment === "quality_failed" ? "error" : "degraded",
+					statusText: decisionDataLabels[dataAssessment],
 					lastUpdate: report.provenance.generated_at ?? "",
 				},
 				{
@@ -191,8 +210,8 @@ export function mapDailyDecisionV3ToHomeProjection(report: DailyDecisionV3Respon
 				},
 				{
 					label: "执行对账",
-					status: reconciled ? "healthy" : "error",
-					statusText: report.reconciliation.status,
+					status: reconciliation === "matched" ? "healthy" : reconciliation === "mismatch" ? "error" : "degraded",
+					statusText: reconciliationLabels[reconciliation],
 					lastUpdate: report.provenance.generated_at ?? "",
 				},
 			],

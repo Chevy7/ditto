@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
 import polars as pl
 import pytest
+from ditto_apps.models.close_session import CloseAdjustmentReceipt
 from ditto_apps.registry import fuyao_dump as fuyao_dump_module
 from ditto_apps.registry.fuyao_dump import (
     FuyaoSourceUnconfiguredError,
@@ -17,8 +19,76 @@ from ditto_apps.registry.fuyao_dump import (
     dump_dest,
 )
 from ditto_apps.registry.infra import protocol_adapters as protocol_adapters_module
+from ditto_apps.registry.infra.retained_fuyao import (
+    RETAINED_ADJUSTMENTS_PATH,
+    read_fuyao_paid_rights,
+    read_retained_adjustment_dump,
+)
 from ditto_data.sources.fuyao.client import date_to_ms
 from pytest_mock import MockerFixture
+
+
+@pytest.mark.pit
+def test_paid_rights_chooses_only_a_retained_snapshot_observed_at_cutoff(
+    tmp_path: Path,
+) -> None:
+    day = date(2026, 11, 30)
+    initial = datetime(2026, 11, 30, 14, tzinfo=UTC)
+    revision = datetime(2026, 11, 30, 15, tzinfo=UTC)
+    invalid_type = datetime(2026, 11, 30, 16, tzinfo=UTC)
+    evidence = tmp_path / "operations" / "close-session" / "adjustments" / str(day)
+    retained = tmp_path / RETAINED_ADJUSTMENTS_PATH
+    evidence.mkdir(parents=True)
+    retained.mkdir(parents=True)
+    for observed, price in (
+        (initial, 4.04),
+        (revision, 99.0),
+        (invalid_type, "4.04"),
+    ):
+        data = BytesIO()
+        pl.DataFrame(
+            {
+                "thscode": ["002017.SZ"],
+                "ex_date_ms": [date_to_ms(date(2019, 2, 28))],
+                "currency": ["CNY"],
+                "dividend_per_share": [0.0],
+                "per_share_bonus": [0.0],
+                "allotment_ratio": [0.3],
+                "allotment_price": [price],
+            }
+        ).write_parquet(data)
+        content = data.getvalue()
+        digest = sha256(content).hexdigest()
+        (retained / f"{digest}.parquet").write_bytes(content)
+        receipt = CloseAdjustmentReceipt(
+            trade_date=day,
+            status="consistent",
+            rule_version="test",
+            primary_window_start=day,
+            primary_cutoff=observed,
+            fuyao_sha256=digest,
+            fuyao_observed_at=observed,
+            completed_at=observed,
+        )
+        (evidence / f"{digest}.json").write_text(receipt.model_dump_json())
+    (evidence / "corrupt.json").write_bytes(b"unfinished receipt")
+
+    previous = read_fuyao_paid_rights(tmp_path, initial)
+    revised = read_fuyao_paid_rights(tmp_path, revision)
+    assert previous is not None
+    assert revised is not None
+    assert previous.observed_at == initial
+    assert revised.observed_at == revision
+    assert previous.events["allotment_price"].item() == 4.04
+    assert revised.events["allotment_price"].item() == 99.0
+    assert previous.source_snapshot_id != revised.source_snapshot_id
+    (retained / f"{revised.checksum}.parquet").write_bytes(b"wrong content")
+    with pytest.raises(ValueError, match="checksum mismatch"):
+        read_retained_adjustment_dump(tmp_path, revised.checksum)
+    assert read_fuyao_paid_rights(tmp_path, revision) is None
+    (retained / f"{revised.checksum}.parquet").unlink()
+    assert read_fuyao_paid_rights(tmp_path, revision) is None
+    assert read_fuyao_paid_rights(tmp_path, invalid_type) is None
 
 
 def test_dump_dest_uses_beijing_calendar_date(time_machine) -> None:

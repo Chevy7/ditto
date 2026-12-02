@@ -19,10 +19,20 @@ function metric(value: number | null, suffix = ""): string {
 }
 
 export function BannerSection() {
-	const { data, isLoading, refetch } = useDecisionBanner();
+	const { data, error, isLoading, isError, refetch } = useDecisionBanner();
 
 	if (isLoading) {
 		return <LoadingSkeleton variant="panel" />;
+	}
+	if (isError) {
+		return (
+			<div className="px-3 py-2 text-xs" role="alert">
+				当前决策不可用 · {error.message}{" "}
+				<button type="button" className="underline" onClick={() => void refetch()}>
+					重试
+				</button>
+			</div>
+		);
 	}
 
 	return (
@@ -41,7 +51,9 @@ export function BannerSection() {
 							className="grid h-full grid-cols-[minmax(280px,4fr)_minmax(360px,5fr)_minmax(174px,2fr)] gap-3 overflow-hidden"
 						>
 							<div className="min-w-0 pt-1">
-								<span className="text-xs text-(--color-foreground-tertiary)">今日主决策</span>
+								<span className="text-xs text-(--color-foreground-tertiary)">
+									{data.businessDate ? `主决策 · 信号日 ${data.businessDate}` : "今日主决策"}
+								</span>
 								<p className="mt-1 line-clamp-2 text-base font-semibold leading-snug text-(--color-foreground)">
 									{data.suggestion}
 								</p>
@@ -78,10 +90,10 @@ export function BannerSection() {
 								<span className="text-xs text-(--color-foreground-tertiary)">下一步</span>
 								<div className="mt-1.5 flex gap-1.5">
 									<Button asChild variant="outline" size="xs" className="border-(--color-accent) text-(--color-accent)">
-										<a href="/portfolio/review">复核信号</a>
+										<a href={`/portfolio/review${data.scopeQuery ?? ""}`}>复核信号</a>
 									</Button>
 									<Button asChild variant="ghost" size="xs">
-										<a href="/portfolio/risk">查看风控</a>
+										<a href={`/portfolio/risk${data.scopeQuery ?? ""}`}>查看风控</a>
 									</Button>
 								</div>
 							</div>

@@ -51,6 +51,7 @@ class CatalogSourceHealth:
     coverage_reason: CatalogCoverageReason | None = None
     stored_row_count: int | None = None
     last_error_code: str | None = None
+    last_error_permanent: bool | None = None
 
 
 @dataclass(frozen=True)

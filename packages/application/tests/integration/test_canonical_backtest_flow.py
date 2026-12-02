@@ -57,6 +57,7 @@ from ditto_data.ingestion.partition_state import (
 from ditto_data.ingestion.partition_state_store import SQLitePartitionLifecycleStore
 from ditto_data.provider import BarQuery
 from ditto_data.services.canonical_data import CanonicalDataService, CanonicalDataset
+from ditto_data.services.paid_rights import RetainedPaidRightsSnapshot
 from ditto_kernel.identity import InstrumentId
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from ditto_strategy.alpha.pipeline import StrategyPipeline
@@ -435,6 +436,169 @@ def test_gap_isolated_to_held_account_and_its_actual_decision_window(tmp_path, r
                 )
     finally:
         pool.close()
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_frozen_paid_rights_quotes_reopen_only_for_declining_replay(tmp_path):
+    day = date(2014, 10, 15)
+    affected = pl.col("trade_date") == day
+    frames = _frames()
+    frames["stock_daily"] = frames["stock_daily"].with_columns(
+        pl.when(affected).then(9.0).otherwise("pre_close").alias("pre_close"),
+        *(
+            pl.when(affected).then(9.5).otherwise(column).alias(column)
+            for column in ("open", "high", "low", "close")
+        ),
+    )
+    frames["adj_factor"] = frames["adj_factor"].with_columns(
+        pl.col("trade_date").alias("knowledge_date"),
+        pl.when(pl.col("trade_date") >= day)
+        .then(1.111)
+        .otherwise("adj_factor")
+        .alias("adj_factor"),
+    )
+    frames["stock_limit"] = frames["stock_limit"].with_columns(
+        pl.when(affected).then(9.9).otherwise("up_limit").alias("up_limit"),
+        pl.when(affected).then(8.1).otherwise("down_limit").alias("down_limit"),
+    )
+    source = RetainedPaidRightsSnapshot(
+        "a" * 64,
+        _RECEIPT,
+        pl.DataFrame(
+            {
+                "ticker": ["000001.SZ"],
+                "trade_date": [day],
+                "dividend_per_share": [0.0],
+                "per_share_bonus": [0.0],
+                "allotment_ratio": [0.3],
+                "allotment_price": [5.0],
+            }
+        ),
+    )
+    pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
+    try:
+        canonical = CanonicalDataService(tmp_path / "canonical")
+        metadata = make_metadata("stock")
+        iid = InstrumentId(1000001)
+        metadata.universe.get_constituent_history.return_value = [
+            {"instrument_id": iid, "effective_from": "2010-01-01", "effective_to": None}
+        ]
+        metadata.instrument.get_ticker_aliases.return_value = [("000001.SZ", iid, True)]
+        prepare = PrepareCanonicalHistory(
+            metadata,
+            _retain(SQLiteClient(pool), tmp_path, frames),
+            canonical,
+            DataSourceSettings(),
+            FreezeScratchLayout(tmp_path / "scratch"),
+            ResearchExecutionSettings(
+                code_version="a" * 40, environment_lock_hash="b" * 64
+            ),
+            paid_rights_reader=lambda _: source,
+        )
+        request = HistoryPreparationRequest(
+            "cn_stock", "stock", "2014-09-01", "2014-10-24", "2014-10-13"
+        )
+        version = prepare.run(request)
+        bound = canonical.bind(version)
+        mark = canonical.read(bound, "reconstructed_paid_rights")
+        assert mark.select(
+            "trade_date", "close", "rights_source_snapshot_id"
+        ).rows() == [(day, 9.5, source.source_snapshot_id)]
+        assert source.source_snapshot_id in bound.manifest.inputs.source_observations
+        assert canonical.read(bound, "stock_execution").filter(affected).is_empty()
+        for decline in (False, True):
+            provider = FrozenHistoryProvider.from_publication(canonical, bound)
+            provider.freeze(
+                HistoryFreezeRequest(
+                    {"000001.SZ": iid},
+                    "stock",
+                    "2014-10-13",
+                    "2014-10-17",
+                    ordinary_replay=True,
+                    reconstruct_declined_rights=decline,
+                )
+            )
+            (receipt,) = [
+                row
+                for row in provider.sources
+                if row["snapshot_id"] == source.source_snapshot_id
+            ]
+            assert (
+                receipt["request_start"],
+                receipt["request_end"],
+                receipt["rows"],
+            ) == (str(day), str(day), 1)
+            assert provider.published_execution_view(None, "2014-10-13").filter(
+                affected
+            ).collect().height == int(decline)
+            gaps = provider.execution_gaps()
+            assert gaps is not None
+            assert gaps.filter(affected).is_empty() == decline
+
+        source = replace(source, checksum="c" * 64)
+        revised_version = prepare.run(request)
+        revised = canonical.bind(revised_version)
+        assert version != revised_version
+        assert (
+            bound.manifest.inputs.context["preparation_parts"]
+            == revised.manifest.inputs.context["preparation_parts"]
+        )
+        assert (
+            canonical.read(revised, "reconstructed_paid_rights")[
+                "rights_source_snapshot_id"
+            ].item()
+            == source.source_snapshot_id
+        )
+
+        _assert_paid_rights_preflight(tmp_path, canonical, metadata, pool, revised)
+    finally:
+        pool.close()
+
+
+def _assert_paid_rights_preflight(tmp_path, canonical, metadata, pool, revised):
+    writer = SQLiteStrategyArtifactWriter(pool)
+    writer.init_schema()
+    artifacts = StrategyArtifactService(SQLiteStrategyArtifactReader(pool), writer)
+    spec = replace(
+        runtime_support._make_strategy_spec(
+            asset_class="stock", template="stock_selection", universe="cn_stock"
+        ),
+        benchmark=None,
+        params={"rights_issue_policy": "decline"},
+    )
+    builder = MagicMock()
+    candidate = replace(
+        runtime_support._make_published_strategy_runtime(spec, version=1),
+        compiled_expressions=FactorBridge().compile_and_validate(
+            expressions=("close",), weights=(1.0,)
+        ),
+    )
+    builder.build_published_runtime.return_value = candidate
+    runtime_builder = BacktestRuntimeBuilder(
+        strategy_runtime_builder=builder,
+        metadata_service=metadata,
+        canonical_data=canonical,
+        artifact_service=artifacts,
+        evidence_layout=ArtifactFileLayout(tmp_path / "evidence"),
+    )
+    proposed = BacktestPublicationRequest(
+        spec.strategy_id,
+        1,
+        revised.version_id,
+        date(2014, 10, 13),
+        date(2014, 10, 17),
+        historical_reconstruction=True,
+    )
+    assert runtime_builder.qualify_publication(proposed).eligible
+    part = revised.manifest.datasets["reconstructed_paid_rights"].files[0]
+    (canonical.root / "objects" / f"{part.sha256}.parquet").write_bytes(b"corrupt")
+    assert not runtime_builder.qualify_publication(proposed).eligible
+    builder.build_published_runtime.return_value = replace(
+        candidate,
+        spec=replace(spec, params={"rights_issue_policy": "subscribe"}),
+    )
+    assert runtime_builder.qualify_publication(proposed).eligible
 
 
 def _assert_native_precision_evidence(canonical, bound, gap_day, reason):

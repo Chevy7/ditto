@@ -332,13 +332,7 @@ class DailyDecisionQueryFacade:
                 "reason_codes": reason_codes,
                 "details": tuple(_reason_detail(code) for code in reason_codes),
             },
-            data={
-                "required_datasets": dataset_projection.required_datasets,
-                "snapshot_ids": dataset_projection.dataset_snapshots,
-                "dataset_states": dataset_projection.dataset_states,
-                "freshness": ("ready" if dataset_projection.data_ready else "blocked"),
-                "dq_state": ("passed" if dataset_projection.data_ready else "failed"),
-            },
+            data=dataset_projection.for_report(checksum_valid=facts.checksum_valid),
             run_package={
                 "outcome": run_outcome,
                 "batch_key": batch_key,

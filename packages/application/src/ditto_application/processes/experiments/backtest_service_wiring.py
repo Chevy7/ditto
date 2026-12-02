@@ -232,6 +232,7 @@ def require_closed_backtest_service(
         options.display_map,
         options.run_service,
         options.lineage_recorder,
+        options.delisting_valuation,
     )
     if (
         any(value is not None for value in none_only)
@@ -588,6 +589,9 @@ def _require_component_state_shapes(
                 "_fill_counter",
                 "_frozen_quantities",
                 "_current_trade_date",
+                "_paid_rights",
+                "_paid_rights_policy",
+                "_paid_rights_state",
             },
             "constructed_brokerage_state_drift",
         ),
@@ -721,6 +725,9 @@ def _require_brokerage_state(
             brokerage_state.get("_current_trade_date"),
             "",
         )
+        or not has_exact_runtime_value(brokerage_state["_paid_rights"], {})
+        or brokerage_state["_paid_rights_policy"] is not None
+        or not has_exact_runtime_value(brokerage_state["_paid_rights_state"], {})
     ):
         raise _error("constructed_brokerage_state_drift")
     if resume_state is None:

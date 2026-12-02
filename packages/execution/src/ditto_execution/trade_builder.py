@@ -19,6 +19,7 @@ from ditto_kernel.order import OrderSide
 from ditto_portfolio.accounting import AccountView, FillEvent
 from ditto_portfolio.accounting.conversions import ShareConversion
 from ditto_portfolio.accounting.dividends import Distribution, DividendBook
+from ditto_portfolio.accounting.paid_rights import PaidShareAllocation
 
 __all__ = [
     "FifoOpenEntrySnapshot",
@@ -82,7 +83,7 @@ class FifoOpenEntrySnapshot:
     entry_fee: float
     original_quantity: int
     remaining_quantity: int
-    entry_order_id: str
+    entry_order_id: str | None
     available_from: date | None = None
 
 
@@ -160,6 +161,10 @@ class TradeBuilder(Protocol):
         """Synchronize credited shares before matching the session fills."""
         ...
 
+    def record_paid_allocation(self, allocation: PaidShareAllocation) -> None:
+        """Add acquisition cost and quantity for an issuer allotment."""
+        ...
+
     def apply_conversions(
         self, conversions: tuple[ShareConversion, ...], *, day: str
     ) -> None:
@@ -204,7 +209,7 @@ class _OpenEntry:
     entry_fee: float
     original_quantity: int
     remaining_quantity: int
-    entry_order_id: str
+    entry_order_id: str | None
     available_from: date | None = None
 
 
@@ -261,6 +266,23 @@ class FifoTradeBuilder:
             )
             self._applied_distributions.add(event.identity)
 
+    def record_paid_allocation(self, allocation: PaidShareAllocation) -> None:
+        """Record a paid allotment as a restricted FIFO cost lot."""
+        self._open.setdefault(allocation.instrument_id, deque()).append(
+            _OpenEntry(
+                trade_id=self._next_id(),
+                instrument_id=allocation.instrument_id,
+                direction=OrderSide.BUY,
+                entry_date=allocation.acquired_on,
+                entry_price=float(allocation.price),
+                entry_fee=0.0,
+                original_quantity=allocation.quantity,
+                remaining_quantity=allocation.quantity,
+                entry_order_id=None,
+                available_from=allocation.sellable_on,
+            )
+        )
+
     def apply_conversions(
         self, conversions: tuple[ShareConversion, ...], *, day: str
     ) -> None:
@@ -314,7 +336,7 @@ class FifoTradeBuilder:
                         net_pnl=None,
                         holding_days=None,
                         return_pct=None,
-                        entry_order_ids=(e.entry_order_id,),
+                        entry_order_ids=(e.entry_order_id,) if e.entry_order_id else (),
                         exit_order_ids=(),
                     ),
                 )
@@ -447,7 +469,9 @@ class FifoTradeBuilder:
                         if entry.entry_price > 0
                         else 0.0
                     ),
-                    entry_order_ids=(entry.entry_order_id,),
+                    entry_order_ids=(entry.entry_order_id,)
+                    if entry.entry_order_id
+                    else (),
                     exit_order_ids=(fill.order_id,),
                 ),
             )
@@ -550,6 +574,16 @@ class FlatToFlatTradeBuilder:
             acc.net_quantity += quantity
             acc.buy_quantity += quantity
             self._applied_distributions.add(event.identity)
+
+    def record_paid_allocation(self, allocation: PaidShareAllocation) -> None:
+        """Include paid shares and their actual cost in the open cycle."""
+        acc = self._get_or_create(allocation.instrument_id)
+        acc.net_quantity += allocation.quantity
+        acc.buy_quantity += allocation.quantity
+        acc.buy_total_cost += allocation.cost
+        if acc.first_entry_date is None:
+            acc.first_entry_date = allocation.acquired_on
+        acc.last_entry_date = allocation.acquired_on
 
     def apply_conversions(
         self, conversions: tuple[ShareConversion, ...], *, day: str

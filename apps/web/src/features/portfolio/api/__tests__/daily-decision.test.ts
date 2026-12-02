@@ -102,7 +102,7 @@ describe("fetchDailyDecisionV3", () => {
 				new Response(
 					JSON.stringify({
 						data: {
-							v2: { identity: { strategy_id: "strategy-r4", account_id: "paper-r4" } },
+							v2: { identity: { strategy_id: "strategy-r4", account_id: "paper-r4" }, data: {} },
 							readiness: "review",
 							blocking_reasons: ["RISK_REVIEW_REQUIRED"],
 							portfolio_construction: { status: "completed" },

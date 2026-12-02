@@ -15,6 +15,7 @@ from __future__ import annotations
 import operator
 from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass
+from math import fsum
 from typing import Protocol
 
 import polars as pl
@@ -321,9 +322,8 @@ class MaxTurnoverConstraint:
     """
     最大换手约束 -- 从旧仓位到目标仓位的调整路径按比例截断.
 
-    换手定义为当前 frame 标的 ``abs(target - previous)`` 之和。若 previous
-    holdings 未通过 ``previous_weights`` 或 frame 的 ``previous_weight_column``
-    提供，则不做调整。
+    实盘式回放按目标与已持有标的的并集计算 ``sum(abs(target - previous))``。
+    无账户输入时沿用显式配置或决策帧给出的权重。
     """
 
     constraint_id: str = "max_turnover"
@@ -336,15 +336,25 @@ class MaxTurnoverConstraint:
         self,
         weights: dict[Hashable, float],
         frame: pl.DataFrame,
+        *,
+        account_weights: Mapping[Hashable, float] | None = None,
+        max_weight: float = 1.0,
     ) -> ConstraintAdjustment:
         """Limit total target-weight movement from supplied previous holdings."""
-        previous = _previous_weights_by_instrument(
-            frame,
-            previous_weights=self.previous_weights,
-            previous_weight_column=self.previous_weight_column,
+        previous = (
+            _previous_weights_by_instrument(
+                frame,
+                previous_weights=self.previous_weights,
+                previous_weight_column=self.previous_weight_column,
+            )
+            if account_weights is None
+            else account_weights
         )
         if not previous:
             return ConstraintAdjustment(self.constraint_id, dict(weights), ())
+
+        if account_weights is not None:
+            return self._fit_account_turnover(weights, account_weights, max_weight)
 
         turnover = sum(
             abs(weight - _lookup_previous_weight(previous, iid))
@@ -366,6 +376,44 @@ class MaxTurnoverConstraint:
         )
         return ConstraintAdjustment(self.constraint_id, adjusted, (reason,))
 
+    def _fit_account_turnover(
+        self,
+        desired: dict[Hashable, float],
+        previous: Mapping[Hashable, float],
+        max_weight: float,
+    ) -> ConstraintAdjustment:
+        """Spend the available turnover first on holdings over the weight cap."""
+        target = dict.fromkeys(previous, 0.0) | desired
+        anchors = {iid: min(previous.get(iid, 0.0), max_weight) for iid in target}
+        reduction = fsum(
+            previous.get(iid, 0.0) - weight for iid, weight in anchors.items()
+        )
+        limit = max(self.max_turnover, 0.0)
+        if reduction > limit:
+            # The two limits are jointly infeasible. Use only the permitted
+            # reductions and leave any remaining overweight for a later decision.
+            scale = limit / reduction
+            weights = {
+                iid: previous.get(iid, 0.0) + (anchor - previous.get(iid, 0.0)) * scale
+                for iid, anchor in anchors.items()
+            }
+            reason = (
+                f"{self.constraint_id}: weight cap infeasible "
+                f"within turnover {limit:.4f}"
+            )
+            return ConstraintAdjustment(self.constraint_id, weights, (reason,))
+        movement = fsum(abs(weight - anchors[iid]) for iid, weight in target.items())
+        budget = limit - reduction
+        if movement <= budget:
+            return ConstraintAdjustment(self.constraint_id, dict(desired), ())
+        scale = budget / movement
+        weights = {
+            iid: anchors[iid] + (weight - anchors[iid]) * scale
+            for iid, weight in target.items()
+        }
+        reason = f"{self.constraint_id}: target changes limited to {limit:.4f}"
+        return ConstraintAdjustment(self.constraint_id, weights, (reason,))
+
 
 class ConstraintChecker:
     """
@@ -380,7 +428,12 @@ class ConstraintChecker:
     def __init__(self, constraints: Sequence[Constraint]) -> None:
         self._constraints = tuple(constraints)
 
-    def check(self, frame: pl.DataFrame) -> pl.DataFrame:
+    def check(
+        self,
+        frame: pl.DataFrame,
+        *,
+        account_weights: Mapping[Hashable, float] | None = None,
+    ) -> pl.DataFrame:
         """
         依次执行所有约束，调整 frame 中的 weight 列.
 
@@ -395,15 +448,70 @@ class ConstraintChecker:
                 strict=True,
             )
         )
+        selected = weights.keys()
         all_reasons: list[str] = []
 
-        for constraint in sorted(
-            self._constraints, key=operator.attrgetter("priority")
-        ):
-            result = constraint.check(weights, frame)
+        max_weight = min(
+            (
+                constraint.max_weight
+                for constraint in self._constraints
+                if isinstance(constraint, MaxWeightConstraint)
+            ),
+            default=1.0,
+        )
+        ordered = sorted(self._constraints, key=operator.attrgetter("priority"))
+        if account_weights is not None:
+            ordered.sort(
+                key=lambda constraint: isinstance(constraint, MaxTurnoverConstraint)
+            )
+        for constraint in ordered:
+            result = (
+                constraint.check(
+                    weights,
+                    frame,
+                    account_weights=account_weights,
+                    max_weight=max_weight,
+                )
+                if isinstance(constraint, MaxTurnoverConstraint)
+                else constraint.check(weights, frame)
+            )
             weights = result.adjusted_weights
             all_reasons.extend(result.reason_codes)
 
+        if account_weights:
+            turnover = min(
+                (rule for rule in ordered if isinstance(rule, MaxTurnoverConstraint)),
+                key=operator.attrgetter("max_turnover"),
+                default=None,
+            )
+            remaining = tuple(
+                rule
+                for rule in ordered
+                if not isinstance(rule, (MaxTurnoverConstraint, MaxWeightConstraint))
+            )
+            if turnover is not None and remaining:
+                weights, reasons = self._recheck_turnover_target(
+                    weights, frame, account_weights, turnover, remaining, max_weight
+                )
+                all_reasons.extend(reasons)
+
+        retained = {
+            iid: weight
+            for iid, weight in weights.items()
+            if iid not in selected and weight > 0
+        }
+        if retained:
+            # Add held names only after ranking and allocation have completed.
+            frame = pl.concat(
+                [
+                    frame,
+                    pl.DataFrame(
+                        {"instrument_id": list(retained)},
+                        schema={"instrument_id": frame.schema["instrument_id"]},
+                    ),
+                ],
+                how="diagonal",
+            )
         weight_expr = pl.col("instrument_id").replace_strict(
             old=list(weights.keys()),
             new=list(weights.values()),
@@ -414,6 +522,69 @@ class ConstraintChecker:
         ).with_columns(
             pl.lit(all_reasons).alias("reason_codes"),
         )
+
+    @staticmethod
+    def _recheck_turnover_target(
+        weights: dict[Hashable, float],
+        frame: pl.DataFrame,
+        previous: Mapping[Hashable, float],
+        turnover: MaxTurnoverConstraint,
+        constraints: tuple[Constraint, ...],
+        max_weight: float,
+    ) -> tuple[dict[Hashable, float], tuple[str, ...]]:
+        """Keep other configured limits after interpolation retains old holdings."""
+        reasons: list[str] = []
+
+        def apply(
+            candidate: dict[Hashable, float], rules: Sequence[Constraint] = constraints
+        ) -> dict[Hashable, float]:
+            for rule in rules:
+                result = rule.check(candidate, frame)
+                candidate = result.adjusted_weights
+                reasons.extend(result.reason_codes)
+            return candidate
+
+        adjusted = apply(weights)
+        if adjusted == weights:
+            return weights, ()
+        limit = max(0.0, turnover.max_turnover)
+        sells = fsum(
+            max(0.0, old - adjusted.get(iid, 0.0)) for iid, old in previous.items()
+        )
+        if sells <= limit:
+            buys = fsum(
+                max(0.0, weight - previous.get(iid, 0.0))
+                for iid, weight in adjusted.items()
+            )
+            if buys <= limit - sells:
+                return adjusted, tuple(reasons)
+            scale = (limit - sells) / buys
+            reduced: dict[Hashable, float] = {}
+            for iid, weight in adjusted.items():
+                old = previous.get(iid, 0.0)
+                reduced[iid] = min(weight, old) + max(0.0, weight - old) * scale
+            if apply(reduced) == reduced:
+                return reduced, tuple(reasons)
+
+        # If the planned exits exceed the budget, prioritize reductions in
+        # existing holdings and skip new purchases for this decision.
+        retained_rules = sorted(
+            constraints, key=lambda rule: isinstance(rule, IndustryMaxWeightConstraint)
+        )
+        clipped = apply(
+            {iid: min(weight, max_weight) for iid, weight in previous.items()},
+            retained_rules,
+        )
+        fallback = turnover.check(
+            clipped, frame, account_weights=previous, max_weight=max_weight
+        )
+        if apply(fallback.adjusted_weights) != fallback.adjusted_weights:
+            raise ValueError(
+                f"{turnover.constraint_id}: no compliant target within {limit:.4f}"
+            )
+        reasons.extend(fallback.reason_codes)
+        reasons.append(f"{turnover.constraint_id}: planned exits exceed budget")
+        return fallback.adjusted_weights, tuple(reasons)
 
 
 @dataclass(frozen=True)
@@ -432,10 +603,11 @@ class ConstraintStage:
         """
         委托给 checker.check.
 
-        context: 接收 DecisionStage Protocol 的 StrategyContext，
-        但本 stage 不使用。类型为 object 因 portfolio 禁止依赖 strategy。
+        context 可提供回放账户在本次调仓前的权重。
         """
-        return self.checker.check(frame)
+        return self.checker.check(
+            frame, account_weights=getattr(context, "rebalance_weights", None)
+        )
 
 
 def _column_by_instrument(

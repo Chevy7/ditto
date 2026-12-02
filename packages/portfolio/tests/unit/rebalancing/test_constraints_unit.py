@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Hashable
+
 import polars as pl
 import pytest
 from ditto_portfolio.rebalancing.constraints import (
@@ -254,6 +256,80 @@ class TestLaunchPortfolioControls:
         )
         assert turnover == pytest.approx(0.20)
         assert "max_turnover" in " ".join(result["reason_codes"][0])
+
+    @pytest.mark.parametrize("turnover_priority", [0, 100])
+    def test_turnover_spends_budget_reducing_an_overweight_holding_first(
+        self,
+        turnover_priority: int,
+    ) -> None:
+        frame = pl.DataFrame({"instrument_id": range(2, 12), "weight": [0.1] * 10})
+        checker = ConstraintChecker(
+            (
+                MaxWeightConstraint(max_weight=0.1),
+                MaxTurnoverConstraint(max_turnover=0.30, priority=turnover_priority),
+            )
+        )
+        weights = _weights_dict(checker.check(frame, account_weights={1: 0.15}))
+        assert 0 < weights[1] <= 0.10
+        buys = sum(weights[iid] for iid in range(2, 12))
+        assert buys > 0
+        assert 0.15 - weights[1] + buys == pytest.approx(0.30)
+
+        constrained = checker.check(frame, account_weights={1: 0.60})
+        weights = _weights_dict(constrained)
+        assert weights[1] == pytest.approx(0.30)
+        assert all(weights[iid] == 0.0 for iid in range(2, 12))
+        assert "infeasible" in " ".join(constrained["reason_codes"][0])
+
+    @pytest.mark.parametrize("limit", [0.30, 0.20])
+    def test_account_turnover_preserves_maximum_position_count(
+        self, limit: float
+    ) -> None:
+        target = pl.DataFrame({"instrument_id": [3], "weight": [1.0]})
+        previous: dict[Hashable, float] = {1: 0.12, 2: 0.12}
+        checker = ConstraintChecker(
+            (
+                MaxPositionsConstraint(max_positions=1),
+                MaxTurnoverConstraint(max_turnover=limit),
+            )
+        )
+        weights = _weights_dict(checker.check(target, account_weights=previous))
+        positive = {iid: weight for iid, weight in weights.items() if weight > 0}
+        if limit == 0.30:
+            assert positive == pytest.approx({3: 0.06})
+        else:
+            assert len(positive) == 1
+            assert 3 not in positive
+        assert (
+            sum(
+                abs(weights.get(iid, 0.0) - previous.get(iid, 0.0)) for iid in (1, 2, 3)
+            )
+            <= limit + 1e-12
+        )
+
+    def test_account_turnover_rechecks_position_count_and_industry_together(
+        self,
+    ) -> None:
+        frame = pl.DataFrame(
+            {
+                "instrument_id": [1, 2, 3, 4],
+                "weight": [0.25] * 4,
+                "industry": ["X", "X", "Y", "Z"],
+            }
+        )
+        checker = ConstraintChecker(
+            (
+                IndustryMaxWeightConstraint(max_industry_weight=0.15),
+                MaxPositionsConstraint(max_positions=1),
+                MaxTurnoverConstraint(),
+            )
+        )
+        weights = _weights_dict(
+            checker.check(frame, account_weights={1: 0.17, 2: 0.17, 3: 0.10})
+        )
+        assert {
+            iid: weight for iid, weight in weights.items() if weight > 0
+        } == pytest.approx({1: 0.15})
 
 
 # ---------------------------------------------------------------------------

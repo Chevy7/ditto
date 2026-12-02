@@ -29,4 +29,4 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "ditto_data.scripts" = ["schema.sql"]
-"ditto_data.services" = ["suspension_valuation_20260203.json", "warmup_suspensions_2013.json", "issuer_suspensions.json", "nonholder_distributions.json", "issuer_notices/*.pdf"]
+"ditto_data.services" = ["suspension_valuation_20260203.json", "warmup_suspensions_2013.json", "issuer_suspensions.json", "nonholder_distributions.json", "paid_rights.json", "issuer_notices/*.pdf"]

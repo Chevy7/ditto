@@ -66,7 +66,7 @@ from ditto_apps.registry.contexts.canonical_recovery import (
     verify_close_recovery_bindings,
 )
 from ditto_apps.registry.contexts.ingestion import CLOSE_SESSION_EVIDENCE_PATH
-from ditto_apps.registry.fuyao_dump import RETAINED_ADJUSTMENTS_PATH
+from ditto_apps.registry.infra.retained_fuyao import RETAINED_ADJUSTMENTS_PATH
 
 __all__ = [
     "EVIDENCE_TREES",

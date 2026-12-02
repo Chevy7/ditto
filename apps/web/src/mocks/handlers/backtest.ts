@@ -41,11 +41,22 @@ export const backtestHandlers: RequestHandler[] = [
 			{ status: 404 },
 		);
 	}),
-	http.get("/api/v1/backtests/runs/:runId/trades", ({ params }) =>
-		params["runId"] === "bt-001"
-			? HttpResponse.json({ data: mockBacktestTrades })
-			: HttpResponse.json({ detail: "trades not found", error_code: "BACKTEST_TRADES_NOT_FOUND" }, { status: 404 }),
-	),
+	http.get("/api/v1/backtests/runs/:runId/trades", ({ params, request }) => {
+		if (params["runId"] !== "bt-001") {
+			return HttpResponse.json(
+				{ detail: "trades not found", error_code: "BACKTEST_TRADES_NOT_FOUND" },
+				{ status: 404 },
+			);
+		}
+		const { searchParams } = new URL(request.url);
+		const offset = Number(searchParams.get("offset") ?? 0);
+		const limit = Number(searchParams.get("limit") ?? 20);
+		const total = mockBacktestTrades.length;
+		return HttpResponse.json({
+			data: mockBacktestTrades.slice(offset, offset + limit),
+			pagination: { total, offset, limit, has_more: offset + limit < total },
+		});
+	}),
 	http.get("/api/v1/backtests/runs/:runId/audit", ({ params }) =>
 		params["runId"] === "bt-001"
 			? HttpResponse.json({ data: mockBacktestAudit })

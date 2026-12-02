@@ -511,6 +511,43 @@ class YearlyPerformanceResponse(BaseModel):
     total_fees: float
 
 
+class RetainedDelistedPositionResponse(BaseModel):
+    instrument_id: int
+    ticker: str
+    delisted_on: str
+    last_quote_date: str
+    valuation_date: str
+    quantity: int
+    mark: float
+    market_value: float
+    source_snapshot_id: str
+
+
+class DelistingValuationResponse(BaseModel):
+    as_of: str
+    policy: Literal["last_verified_mark"]
+    retained_value: float
+    nav_at_zero_residual: float
+    holdings: list[RetainedDelistedPositionResponse]
+
+
+class PaidRightsDecisionResponse(BaseModel):
+    issue_id: str
+    instrument_id: int
+    record_date: str
+    payment_date: str
+    policy: Literal["subscribe", "decline"] | None
+    stage: Literal["registered", "declined", "no_whole_shares", "paid", "allocated"]
+    registered_quantity: int
+    whole_share_quota: int
+    subscription_price: float
+    paid_cash: float
+    allotted_quantity: int
+    allocation_date: str | None
+    sellable_on: str | None
+    source_snapshot_ids: list[str]
+
+
 class BacktestReportResponse(BaseModel):
     """回测报告响应 — 对应 backtest_report.json 的元数据结构."""
 
@@ -520,6 +557,8 @@ class BacktestReportResponse(BaseModel):
     )
     initial_cash: float = Field(default=0.0)
     final_nav: float = Field(default=0.0)
+    delisting_valuation: DelistingValuationResponse | None = None
+    paid_rights: list[PaidRightsDecisionResponse] | None = None
     dividend_statement: DividendStatementResponse | None = None
     fee_statement: FeeStatementResponse | None = Field(
         default=None, description="已保存的实际逐笔费用账单。旧报告缺失时不补算"
@@ -630,7 +669,16 @@ class IssuerNoticeResponse(_HistoricalSourceIdentity):
     reference_close: float | None = None
 
 
-_HISTORICAL_SOURCES = TypeAdapter(list[HistoricalSourceResponse | IssuerNoticeResponse])
+class _LegacyPaidRightsSource(_HistoricalSourceIdentity):
+    """An earlier retained dump receipt with no stored coverage metadata."""
+
+    source: Literal["fuyao"]
+    dataset: str = Field(pattern=r"^reconstructed_paid_rights$")
+
+
+_HISTORICAL_SOURCES = TypeAdapter(
+    list[HistoricalSourceResponse | IssuerNoticeResponse | _LegacyPaidRightsSource]
+)
 
 
 class DailyParticipationResponse(BaseModel):
@@ -712,8 +760,23 @@ class BacktestRequestResponse(BaseModel):
 
     @classmethod
     def from_saved_request(cls, request: dict[str, object]) -> BacktestRequestResponse:
-        sources = _HISTORICAL_SOURCES.validate_python(request["sources"])
-        return cls.model_validate(
+        saved_sources = request["sources"]
+        if isinstance(saved_sources, list):
+            # Expose receipt fields while keeping recovery proof in the artifact.
+            recovery_fields = {
+                "suspension_valuation_recovered_dates",
+                "suspension_valuation_factor_overlap",
+            }
+            saved_sources = [
+                {key: value for key, value in row.items() if key not in recovery_fields}
+                if isinstance(row, dict)
+                and row.get("source") == "tushare"
+                and row.get("dataset") == "adj_factor"
+                else row
+                for row in saved_sources
+            ]
+        sources = _HISTORICAL_SOURCES.validate_python(saved_sources)
+        response = cls.model_validate(
             {
                 **request,
                 "sources": [
@@ -724,3 +787,9 @@ class BacktestRequestResponse(BaseModel):
                 ],
             }
         )
+        response.limitations[:0] = [
+            f"配股快照 {row.snapshot_id} 的早期回执未记录覆盖区间和行数。"
+            for row in sources
+            if isinstance(row, _LegacyPaidRightsSource)
+        ]
+        return response

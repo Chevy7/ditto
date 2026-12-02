@@ -167,13 +167,22 @@ test.describe
 		test("opens the real risk work surface from the home action", async ({ page }) => {
 			const browserErrors = captureBrowserErrors(page);
 			await page.goto("/", { waitUntil: "networkidle" });
-			await page.getByRole("link", { name: "查看风控", exact: true }).focus();
+			const riskLink = page.getByRole("link", { name: "查看风控", exact: true });
+			await expect(page.getByRole("alert").filter({ hasText: "当前决策不可用 · 当前交易日历缺证" })).toBeVisible();
+			await expect(riskLink).toHaveCount(0);
+
+			const scope = "strategy_id=seed_etf_industry_rotation&trade_date=2026-11-27";
+			await page.goto(`/?${scope}`, { waitUntil: "networkidle" });
+			await expect(page.getByText("主决策 · 信号日 2026-11-27", { exact: true })).toBeVisible();
+			await expect(riskLink).toHaveAttribute("href", `/portfolio/risk?${scope}`);
+			await riskLink.focus();
 			await page.keyboard.press("Enter");
-			await expect(page).toHaveURL(/\/portfolio\/risk\/?$/);
+			await expect(page).toHaveURL(`${webOrigin}/portfolio/risk?${scope}`);
 			await expect(page.getByRole("status", { name: "系统状态" })).toContainText("API 最近检查通过");
-			await expect(page.locator("#root")).not.toContainText("Not Found");
+			await expect(page.getByText("尚未对账", { exact: true })).toBeVisible();
 			await page.reload({ waitUntil: "networkidle" });
-			await expect(page).toHaveURL(/\/portfolio\/risk\/?$/);
+			await expect(page).toHaveURL(`${webOrigin}/portfolio/risk?${scope}`);
+			await expect(page.getByText("尚未对账", { exact: true })).toBeVisible();
 			expect(browserErrors).toEqual([]);
 		});
 

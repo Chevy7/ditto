@@ -10627,6 +10627,16 @@
             "description": "冻结日历计划的决策日",
             "title": "Decision Dates"
           },
+          "delisting_valuation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DelistingValuationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "dividend_statement": {
             "anyOf": [
               {
@@ -10686,6 +10696,20 @@
             ],
             "description": "NAV series (float list)",
             "title": "Nav Series"
+          },
+          "paid_rights": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PaidRightsDecisionResponse"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid Rights"
           },
           "period": {
             "additionalProperties": {
@@ -12317,6 +12341,18 @@
             ],
             "description": "最近一次摄取失败代码",
             "title": "Last Error Code"
+          },
+          "last_error_permanent": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "已分类的最近摄取失败是否需人工修复",
+            "title": "Last Error Permanent"
           },
           "row_count": {
             "anyOf": [
@@ -15313,10 +15349,31 @@
         "title": "DailyDecisionActionResponse",
         "type": "object"
       },
+      "DailyDecisionDataAssessment": {
+        "enum": [
+          "not_evaluated",
+          "not_applicable",
+          "input_missing",
+          "ready",
+          "quality_failed"
+        ],
+        "type": "string"
+      },
       "DailyDecisionDataResponse": {
         "additionalProperties": false,
         "description": "策略所需数据、snapshot 与 DQ 证据。",
         "properties": {
+          "assessment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DailyDecisionDataAssessment"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "实际评估证据。freshness 和 dq_state 保留兼容的粗粒度资格。"
+          },
           "dataset_states": {
             "items": {
               "$ref": "#/components/schemas/DailyDecisionDatasetStateResponse"
@@ -17211,6 +17268,43 @@
           "dataset"
         ],
         "title": "DatasetStatusResponse",
+        "type": "object"
+      },
+      "DelistingValuationResponse": {
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "holdings": {
+            "items": {
+              "$ref": "#/components/schemas/RetainedDelistedPositionResponse"
+            },
+            "title": "Holdings",
+            "type": "array"
+          },
+          "nav_at_zero_residual": {
+            "title": "Nav At Zero Residual",
+            "type": "number"
+          },
+          "policy": {
+            "const": "last_verified_mark",
+            "title": "Policy",
+            "type": "string"
+          },
+          "retained_value": {
+            "title": "Retained Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "as_of",
+          "policy",
+          "retained_value",
+          "nav_at_zero_residual",
+          "holdings"
+        ],
+        "title": "DelistingValuationResponse",
         "type": "object"
       },
       "DeviationResponse": {
@@ -26950,6 +27044,119 @@
         "title": "PaginationResponse",
         "type": "object"
       },
+      "PaidRightsDecisionResponse": {
+        "properties": {
+          "allocation_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allocation Date"
+          },
+          "allotted_quantity": {
+            "title": "Allotted Quantity",
+            "type": "integer"
+          },
+          "instrument_id": {
+            "title": "Instrument Id",
+            "type": "integer"
+          },
+          "issue_id": {
+            "title": "Issue Id",
+            "type": "string"
+          },
+          "paid_cash": {
+            "title": "Paid Cash",
+            "type": "number"
+          },
+          "payment_date": {
+            "title": "Payment Date",
+            "type": "string"
+          },
+          "policy": {
+            "anyOf": [
+              {
+                "enum": [
+                  "subscribe",
+                  "decline"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy"
+          },
+          "record_date": {
+            "title": "Record Date",
+            "type": "string"
+          },
+          "registered_quantity": {
+            "title": "Registered Quantity",
+            "type": "integer"
+          },
+          "sellable_on": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sellable On"
+          },
+          "source_snapshot_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Snapshot Ids",
+            "type": "array"
+          },
+          "stage": {
+            "enum": [
+              "registered",
+              "declined",
+              "no_whole_shares",
+              "paid",
+              "allocated"
+            ],
+            "title": "Stage",
+            "type": "string"
+          },
+          "subscription_price": {
+            "title": "Subscription Price",
+            "type": "number"
+          },
+          "whole_share_quota": {
+            "title": "Whole Share Quota",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "issue_id",
+          "instrument_id",
+          "record_date",
+          "payment_date",
+          "policy",
+          "stage",
+          "registered_quantity",
+          "whole_share_quota",
+          "subscription_price",
+          "paid_cash",
+          "allotted_quantity",
+          "allocation_date",
+          "sellable_on",
+          "source_snapshot_ids"
+        ],
+        "title": "PaidRightsDecisionResponse",
+        "type": "object"
+      },
       "PaperAccountCatalogEntryResponse": {
         "description": "One selectable PAPER account identity.",
         "properties": {
@@ -30409,6 +30616,59 @@
           "parent_run_id"
         ],
         "title": "ResumeRunResponse",
+        "type": "object"
+      },
+      "RetainedDelistedPositionResponse": {
+        "properties": {
+          "delisted_on": {
+            "title": "Delisted On",
+            "type": "string"
+          },
+          "instrument_id": {
+            "title": "Instrument Id",
+            "type": "integer"
+          },
+          "last_quote_date": {
+            "title": "Last Quote Date",
+            "type": "string"
+          },
+          "mark": {
+            "title": "Mark",
+            "type": "number"
+          },
+          "market_value": {
+            "title": "Market Value",
+            "type": "number"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "source_snapshot_id": {
+            "title": "Source Snapshot Id",
+            "type": "string"
+          },
+          "ticker": {
+            "title": "Ticker",
+            "type": "string"
+          },
+          "valuation_date": {
+            "title": "Valuation Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instrument_id",
+          "ticker",
+          "delisted_on",
+          "last_quote_date",
+          "valuation_date",
+          "quantity",
+          "mark",
+          "market_value",
+          "source_snapshot_id"
+        ],
+        "title": "RetainedDelistedPositionResponse",
         "type": "object"
       },
       "RetentionClass": {

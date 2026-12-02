@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from hashlib import sha256
 from typing import Literal
@@ -13,12 +13,14 @@ from typing import Literal
 import orjson
 import polars as pl
 from ditto_backtest.audit import ExecutionAuditCollector
+from ditto_backtest.brokerage import BacktestBrokerage
 from ditto_backtest.config import EngineConfig, EngineMode
 from ditto_backtest.context_inputs import (
     ReplayContextInputRef,
     normalize_context_input_refs,
 )
 from ditto_backtest.data_feed import DataFeed
+from ditto_backtest.delisting_valuation import DelistingValuation
 from ditto_backtest.engine import (
     EngineLoop,
     EngineLoopDeps,
@@ -45,6 +47,7 @@ from ditto_kernel.events import SimpleEventBus
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.time_semantics import DEFAULT_PIT_TIME_COLUMN, PIT_POLICY_FAIL_CLOSED
 from ditto_kernel.trading import FeeModel, InstrumentRuleProvider
+from ditto_portfolio.accounting.account import AccountView
 from ditto_risk.post_trade import PostTradeRiskGuard
 from ditto_risk.pre_trade import CompositePreTradeCheck
 from ditto_strategy.alpha.parameters import CandidateParameter, EffectiveParameter
@@ -328,6 +331,7 @@ class BacktestServiceOptions:
     risk_runtime: BacktestRiskRuntime | None = None
     frozen_inputs_release: Callable[[], None] | None = None
     validate_inputs: Callable[[], None] | None = None
+    delisting_valuation: Callable[[AccountView, str], DelistingValuation] | None = None
     report_request_hash: str = ""
     replay_frozen_inputs: bool = False
 
@@ -592,6 +596,23 @@ class BacktestService:
             initial_cash=self._config.initial_cash,
             strategy_decision_dates=engine_result.strategy_decision_dates,
         )
+        disclosure = self._options.delisting_valuation
+        if (
+            disclosure is not None
+            and report.nav_series
+            and report.final_account_state is not None
+        ):
+            as_of = report.nav_series[-1][0]
+            brokerage = self._brokerage
+            report = replace(
+                report,
+                delisting_valuation=disclosure(report.final_account_state, as_of),
+                paid_rights=(
+                    brokerage.paid_rights_decisions(as_of)
+                    if isinstance(brokerage, BacktestBrokerage)
+                    else ()
+                ),
+            )
 
         if self._options.validate_inputs is not None:
             self._options.validate_inputs()
@@ -647,6 +668,7 @@ class BacktestService:
             strategy_id=self._config.strategy_id,
             run_id=run_id,
             prediction_signals=self._options.prediction_signals,
+            observed_close_returns=self._config.research_snapshot_id is None,
         )
         run_svc = self._options.run_service
         should_stop: Callable[[], bool] | None = None
@@ -814,7 +836,9 @@ class BacktestService:
     ) -> Callable[[StepContext], StrategyInputBundle]:
         """构建含因子信号注入的 input bundle，供兼容调用与测试使用。"""
         return build_factor_aware_bundle_builder(
-            bridge=FactorBridge(),
+            bridge=FactorBridge(
+                observed_close_returns=self._config.research_snapshot_id is None,
+            ),
             compiled=compiled,
             data_feed=self._data_feed,
             strategy_id=self._config.strategy_id,

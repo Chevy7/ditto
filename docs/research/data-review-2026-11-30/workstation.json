@@ -1,0 +1,367 @@
+{
+  "observations_started_at": "2026-11-30T22:02:29+08:00",
+  "source": "正式本机 HTTP GET、SQLite mode=ro 事务和不可变发布清单；接口间为顺序观察。",
+  "sha": "23df29a03ab7b0301b53fb33a1742e353031b394",
+  "coverage": {
+    "endpoint": "GET /api/v1/datasets/coverage",
+    "count": 48,
+    "status_counts": {
+      "ready": 19,
+      "partial": 28,
+      "empty": 1
+    },
+    "date_mismatches": [
+      {
+        "dataset": "etf_dividend",
+        "api_measured_at": "2026-11-07",
+        "api_measured_end": null,
+        "contract_measured_at": "2026-11-10T07:26:49+08:00"
+      },
+      {
+        "dataset": "etf_reference",
+        "api_measured_at": "2026-11-07",
+        "api_measured_end": "2026-11-27",
+        "contract_measured_at": "2026-11-29T14:15:54.437347+00:00"
+      }
+    ]
+  },
+  "catalog": {
+    "registered_versions": 16,
+    "manifest_hash_mismatches": [],
+    "distinct_objects_referenced": 333,
+    "sum_unique_object_bytes": 2098557951,
+    "missing_objects": [],
+    "size_mismatches": [],
+    "selected_object_hashes": {
+      "d53d9128ec6e8fcb8d532193e9b2f5e1c525f3170cd989f398752de7934d94c2": true,
+      "2c3ddb29118a40e3c78f9acea4818f2dbbe5668eb314f5c5dd11682c1e11cc3d": true,
+      "b47a435a677a91711c2a52bf46f8d20c82a642ee5f17e9f850c4a108d20e1233": true,
+      "b6da27fc9bfda7bfb52e26c295313788760d30d54479b37c146d8b87f45bd877": true,
+      "03a4c4a753de3c9fb25bf00f55825197b06bf450eb843926bea3766d6927b911": true,
+      "86d673a655671a27427799ca4f37a6456b7c7f94f2e89fa8f743cf8d920e46be": true
+    },
+    "sample_selection": "最小三个及低于 200 万字节中最大的三个对象，避免夜链期间整库读取。",
+    "current": {
+      "csi_a_share": {
+        "version": "61b9f67e1e1208f6b5c9a8f46937f92c73764cd5f05f09ea16de50441d1bdd42",
+        "source_cutoff": "2026-11-27T15:08:00.261072Z",
+        "window_start": "2013-01-01",
+        "execution_start": "2014-01-01",
+        "window_end": "2026-11-27",
+        "historical_members": 5849,
+        "members_active_on_end_by_exchange": {
+          "SZSE": 2905,
+          "SSE": 2318,
+          "BSE": 357
+        },
+        "membership_rows_with_explicit_known_at": 0,
+        "source_observations": 11898,
+        "datasets": {
+          "adj_factor": {
+            "rows": 13396422,
+            "first_partition_start": "2013-01-04",
+            "last_partition_end": "2026-11-27",
+            "date_axis": "trade_date"
+          },
+          "balance_sheet": {
+            "rows": 238224,
+            "first_partition_start": "2026-10-20",
+            "last_partition_end": "2026-11-26",
+            "date_axis": "knowledge_date"
+          },
+          "calendar": {
+            "rows": 5110,
+            "first_partition_start": "2013-01-01",
+            "last_partition_end": "2026-12-28",
+            "date_axis": "trade_date"
+          },
+          "execution_gaps": {
+            "rows": 90420,
+            "first_partition_start": "2013-01-18",
+            "last_partition_end": "2026-11-27",
+            "date_axis": "trade_date"
+          },
+          "factor_precision_differences": {
+            "rows": 3,
+            "first_partition_start": "2024-06-25",
+            "last_partition_end": "2026-11-23",
+            "date_axis": "trade_date"
+          },
+          "income_statement": {
+            "rows": 243867,
+            "first_partition_start": "2025-08-24",
+            "last_partition_end": "2026-11-26",
+            "date_axis": "knowledge_date"
+          },
+          "index_daily": {
+            "rows": 3137,
+            "first_partition_start": "2014-01-02",
+            "last_partition_end": "2026-11-27",
+            "date_axis": "trade_date"
+          },
+          "issuer_suspensions": {
+            "rows": 12608,
+            "first_partition_start": "2013-01-04",
+            "last_partition_end": "2025-12-08",
+            "date_axis": "trade_date"
+          },
+          "quarantined_quotes": {
+            "rows": 76307,
+            "first_partition_start": "2013-01-18",
+            "last_partition_end": "2022-12-30",
+            "date_axis": "trade_date"
+          },
+          "stock_daily": {
+            "rows": 13052606,
+            "first_partition_start": "2007-04-27",
+            "last_partition_end": "2026-11-27",
+            "date_axis": "trade_date"
+          },
+          "stock_execution": {
+            "rows": 13371227,
+            "first_partition_start": "2013-01-04",
+            "last_partition_end": "2026-11-27",
+            "date_axis": "trade_date"
+          },
+          "stock_limit": {
+            "rows": 13393787,
+            "first_partition_start": "2013-01-04",
+            "last_partition_end": "2026-11-27",
+            "date_axis": "trade_date"
+          },
+          "stock_status": {
+            "rows": 13441753,
+            "first_partition_start": "2013-01-04",
+            "last_partition_end": "2026-11-27",
+            "date_axis": "trade_date"
+          },
+          "valuation_metrics": {
+            "rows": 33439,
+            "first_partition_start": "2026-11-20",
+            "last_partition_end": "2026-11-27",
+            "date_axis": "trade_date"
+          },
+          "warmup_suspensions": {
+            "rows": 1527,
+            "first_partition_start": "2013-01-04",
+            "last_partition_end": "2013-12-30",
+            "date_axis": "trade_date"
+          }
+        }
+      },
+      "csi_etf_broad": {
+        "version": "a93ae50b30208e3a3eeb05711520ae69674562dfbb766c14a57db382364c5342",
+        "source_cutoff": "2026-11-27T15:18:16.795724Z",
+        "window_start": "2025-10-15",
+        "execution_start": "2026-11-02",
+        "window_end": "2026-11-27",
+        "historical_members": 13,
+        "members_active_on_end_by_exchange": {
+          "SSE": 8,
+          "SZSE": 5
+        },
+        "membership_rows_with_explicit_known_at": 0,
+        "source_observations": 389,
+        "datasets": {
+          "calendar": {
+            "rows": 440,
+            "first_partition_start": "2025-10-15",
+            "last_partition_end": "2026-12-28",
+            "date_axis": "trade_date"
+          },
+          "etf_daily": {
+            "rows": 3562,
+            "first_partition_start": "2025-10-15",
+            "last_partition_end": "2026-11-27",
+            "date_axis": "trade_date"
+          },
+          "etf_execution": {
+            "rows": 3562,
+            "first_partition_start": "2025-10-15",
+            "last_partition_end": "2026-11-27",
+            "date_axis": "trade_date"
+          },
+          "etf_reference": {
+            "rows": 85,
+            "first_partition_start": "2012-05-28",
+            "last_partition_end": "2026-09-29",
+            "date_axis": "effective_from"
+          },
+          "fund_adj": {
+            "rows": 3562,
+            "first_partition_start": "2025-10-15",
+            "last_partition_end": "2026-11-27",
+            "date_axis": "trade_date"
+          },
+          "index_daily": {
+            "rows": 274,
+            "first_partition_start": "2025-10-15",
+            "last_partition_end": "2026-11-27",
+            "date_axis": "trade_date"
+          }
+        }
+      }
+    }
+  },
+  "research": {
+    "factor_ids_listed": [
+      "momentum_1m",
+      "momentum_3m",
+      "reversal_1w",
+      "volatility_factor",
+      "vol_ratio",
+      "liquidity",
+      "relative_strength_60d",
+      "ep_ttm",
+      "bp_ratio",
+      "quality_roe",
+      "revenue_growth",
+      "log_free_float_cap"
+    ],
+    "derived_versions": [
+      [
+        "momentum_1m",
+        2,
+        1,
+        1
+      ]
+    ],
+    "saved_factor_evaluations": [
+      [
+        "momentum_1m",
+        "factor-evaluation:sha256:b1608d5fc5a9f9191fa0e30459d68b3642534238b9028970ebcedd6524f841fe",
+        "2026-11-29T09:38:34.787260Z"
+      ]
+    ],
+    "research_dataset_snapshot_rows": 0
+  },
+  "oldest_backtest_marked_running": {
+    "run_id": "cbf078e1b35f9339fe2d1553ffe445d3a3848e9b30b591ea275ea1cfb322f5e5",
+    "started_at": "2026-11-17T04:32:19Z",
+    "status": "running",
+    "completed_at": "",
+    "current_step": "",
+    "completed_days": 0,
+    "total_days": 0,
+    "progress_pct": 0.0
+  },
+  "observations_ended_at": "2026-11-30T22:02:31+08:00",
+  "free_volume_bytes": 14568345600,
+  "later_close_observation": {
+    "read_at": "2026-11-30T22:10:22+08:00",
+    "trade_date": "2026-11-30",
+    "checked_at": "2026-11-30T14:10:21.242359Z",
+    "status": "ready",
+    "scope_verified_at": {},
+    "datasets": [
+      {
+        "dataset": "stock_daily",
+        "ready": true,
+        "reason": null,
+        "valid_rows": 5578
+      },
+      {
+        "dataset": "adj_factor",
+        "ready": true,
+        "reason": null,
+        "valid_rows": 5586
+      },
+      {
+        "dataset": "stock_status",
+        "ready": true,
+        "reason": null,
+        "valid_rows": 5584
+      },
+      {
+        "dataset": "stock_limit",
+        "ready": true,
+        "reason": null,
+        "valid_rows": 5658
+      },
+      {
+        "dataset": "index_daily",
+        "ready": true,
+        "reason": null,
+        "valid_rows": 177
+      }
+    ],
+    "publication": {
+      "checked_at": "2026-11-30T14:10:12.085282Z",
+      "status": "published",
+      "reason": null,
+      "data_version_id": "c3cf79a27a6fb704955ac04772c78938317a2515be8fe831271d5d0611558f0e",
+      "etf_data_version_id": "e2fed049459b3a4f5dd48642ca4dfa884c00eb4514b99cd2942fd6cdb5081554",
+      "published_at": "2026-11-30T14:09:29.696631Z",
+      "etf_published_at": "2026-11-30T14:10:12.072778Z",
+      "scope_issues": null
+    },
+    "deadlines_recorded": 0,
+    "schedule": {
+      "scheduled_at": "2026-11-30T21:55:00+08:00",
+      "status": "completed",
+      "execution_version": "23df29a03ab7b0301b53fb33a1742e353031b394",
+      "flow_run_id": "01a22cac-10ca-7407-bbf7-2a492cd1faf0",
+      "issues": []
+    },
+    "factor_status": "not_configured",
+    "verified_object_receipts": {
+      "csi_a_share": {
+        "data_version_id": "c3cf79a27a6fb704955ac04772c78938317a2515be8fe831271d5d0611558f0e",
+        "at": "2026-11-30T14:09:30.322175Z",
+        "object_count": 143
+      },
+      "csi_etf_broad": {
+        "data_version_id": "e2fed049459b3a4f5dd48642ca4dfa884c00eb4514b99cd2942fd6cdb5081554",
+        "at": "2026-11-30T14:10:12.083574Z",
+        "object_count": 22
+      }
+    }
+  },
+  "published_version_preflight": [
+    {
+      "request": {
+        "strategy_id": "seed_etf_trend_swing",
+        "strategy_version": "1",
+        "start_date": "2026-11-16",
+        "end_date": "2026-11-30",
+        "data_version_id": "e2fed049459b3a4f5dd48642ca4dfa884c00eb4514b99cd2942fd6cdb5081554"
+      },
+      "read_at": "2026-11-30T22:11:19+08:00",
+      "summary": {
+        "data_version_id": "e2fed049459b3a4f5dd48642ca4dfa884c00eb4514b99cd2942fd6cdb5081554",
+        "eligible": true,
+        "reason": null
+      }
+    },
+    {
+      "request": {
+        "strategy_id": "seed_stock_price_momentum",
+        "strategy_version": "1",
+        "start_date": "2026-10-27",
+        "end_date": "2026-11-30",
+        "data_version_id": "c3cf79a27a6fb704955ac04772c78938317a2515be8fe831271d5d0611558f0e"
+      },
+      "read_at": "2026-11-30T22:11:19+08:00",
+      "summary": {
+        "data_version_id": "c3cf79a27a6fb704955ac04772c78938317a2515be8fe831271d5d0611558f0e",
+        "eligible": true,
+        "reason": null
+      }
+    },
+    {
+      "request": {
+        "strategy_id": "seed_stock_selection_rotation",
+        "strategy_version": "1",
+        "start_date": "2026-10-27",
+        "end_date": "2026-11-30",
+        "data_version_id": "c3cf79a27a6fb704955ac04772c78938317a2515be8fe831271d5d0611558f0e"
+      },
+      "read_at": "2026-11-30T22:11:21+08:00",
+      "summary": {
+        "data_version_id": "c3cf79a27a6fb704955ac04772c78938317a2515be8fe831271d5d0611558f0e",
+        "eligible": true,
+        "reason": null
+      }
+    }
+  ]
+}

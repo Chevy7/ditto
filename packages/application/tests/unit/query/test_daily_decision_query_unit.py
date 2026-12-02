@@ -99,6 +99,7 @@ def _package_artifact(
     status: str = "active",
     artifact_id: str | None = None,
     created_at: str = "2024-01-15T20:00:00Z",
+    dataset_required: bool = True,
 ) -> StrategyArtifactRecord:
     persisted_intents = (
         intents
@@ -128,7 +129,9 @@ def _package_artifact(
     business_payload: dict[str, object] = {
         "account_id": "account-1",
         "cash_target": 0.6,
-        "dataset_snapshot_ids": {"etf_daily": "snapshot-etf"},
+        "dataset_snapshot_ids": {"etf_daily": "snapshot-etf"}
+        if dataset_required
+        else {},
         "factor_ids": ["momentum_1m"],
         "factor_values": {"510300": {"momentum_1m": 1.2}},
         "intents": [
@@ -136,7 +139,7 @@ def _package_artifact(
             for item in persisted_intents
         ],
         "risk_flags": [],
-        "required_datasets": ["etf_daily"],
+        "required_datasets": ["etf_daily"] if dataset_required else [],
         "required_dataset_states": [
             {
                 "dataset": "etf_daily",
@@ -144,7 +147,9 @@ def _package_artifact(
                 "snapshot_id": "snapshot-etf",
                 "reason": "",
             }
-        ],
+        ]
+        if dataset_required
+        else [],
         "selection_reasons": {
             "510300": {
                 "instrument_id": 510300,
@@ -704,12 +709,22 @@ def test_v2_fails_closed_when_requested_account_conflicts_with_package() -> None
     account_query.get_latest.assert_not_called()
 
 
-def test_v2_zero_rebalance_uses_package_date_without_signal_intents() -> None:
+@pytest.mark.parametrize(
+    ("dataset_required", "assessment"), [(True, "ready"), (False, "not_applicable")]
+)
+def test_v2_zero_rebalance_uses_package_date_without_signal_intents(
+    dataset_required: bool, assessment: str
+) -> None:
     from ditto_application.queries.daily_decision import DailyDecisionQueryFacade
 
     package_reader = MagicMock()
     package_reader.list_by_strategy.return_value = [
-        _package_artifact(outcome="no_rebalance", no_rebalance=True, intents=[])
+        _package_artifact(
+            outcome="no_rebalance",
+            no_rebalance=True,
+            intents=[],
+            dataset_required=dataset_required,
+        )
     ]
     account_query = MagicMock()
     account_query.get_latest.return_value = _account_baseline()
@@ -734,6 +749,7 @@ def test_v2_zero_rebalance_uses_package_date_without_signal_intents() -> None:
     assert report.actions == ()
     assert report.readiness["status"] == "review"
     assert report.readiness["reason_codes"] == ("NO_REBALANCE_REQUIRED",)
+    assert report.data["assessment"] == assessment
 
 
 def test_v2_blocks_when_persisted_package_checksum_does_not_match() -> None:
@@ -861,6 +877,7 @@ def test_v2_blocks_when_required_dataset_contract_is_missing() -> None:
 
     assert report.readiness["status"] == "blocked"
     assert report.readiness["reason_codes"] == ("REQUIRED_DATA_NOT_READY",)
+    assert report.data["assessment"] == "input_missing"
 
 
 def test_v2_blocks_when_run_record_is_missing_even_if_package_exists() -> None:
@@ -1044,6 +1061,8 @@ def test_v2_reports_successful_run_without_package_as_package_missing() -> None:
     )
 
     assert report.readiness["reason_codes"] == ("SIGNAL_PACKAGE_MISSING",)
+    assert report.data["assessment"] == "not_evaluated"
+    assert report.data["freshness"] == "blocked"
 
 
 def test_v2_rebuilds_dataset_evidence_from_blocked_run_without_package() -> None:
@@ -1096,6 +1115,7 @@ def test_v2_rebuilds_dataset_evidence_from_blocked_run_without_package() -> None
                 "reason": "partition missing",
             },
         ),
+        "assessment": "quality_failed",
         "freshness": "blocked",
         "dq_state": "failed",
     }

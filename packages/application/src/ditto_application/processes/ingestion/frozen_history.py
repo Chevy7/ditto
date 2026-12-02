@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import resource
 import shutil
 import sys
@@ -11,13 +12,18 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta
 from functools import partial
-from itertools import batched
+from itertools import batched, pairwise
 from pathlib import Path
 from typing import Literal, Self, cast
+from zoneinfo import ZoneInfo
 
 import orjson
 import polars as pl
 from ditto_backtest.data_feed import QUOTE_PRICE_COLUMNS, validate_quote_prices
+from ditto_backtest.delisting_valuation import (
+    DelistingValuation,
+    RetainedDelistedPosition,
+)
 from ditto_backtest.participation import apply_market_participation, daily_participation
 from ditto_backtest.provenance import aggregate_source_snapshot_id
 from ditto_data.catalog.issuer_notice import (
@@ -35,6 +41,7 @@ from ditto_data.catalog.source_snapshot import ProviderSnapshot
 from ditto_data.config.data_source import (
     DividendAmountRuling,
     DividendDistributionRuling,
+    SuspendedStockReference,
 )
 from ditto_data.errors.integrity import AdjustmentFactorMissingError
 from ditto_data.helpers.adjustment import validate_adjustment_factors
@@ -71,6 +78,12 @@ from ditto_data.services.market_status import (
     stock_quote_history,
 )
 from ditto_data.services.market_types import AdjType
+from ditto_data.services.paid_rights import (
+    PaidRightsIssue,
+    RetainedPaidRightsSnapshot,
+    matches_paid_rights_quote,
+    retained_paid_rights,
+)
 from ditto_data.services.suspension_valuation import research_suspension_factors
 from ditto_data.services.warmup_suspensions import disclosed_warmup_suspensions
 from ditto_data.sources.etf_share_conversions import (
@@ -84,6 +97,7 @@ from ditto_data.sources.reference_config import (
 from ditto_execution.reality.ordinary_equity import cash_stock_board
 from ditto_execution.rules import InMemoryRuleProvider
 from ditto_kernel.identity import InstrumentId
+from ditto_portfolio.accounting.account import AccountView
 from ditto_portfolio.accounting.conversions import (
     ShareConversion,
     validate_share_conversions,
@@ -464,6 +478,7 @@ class HistoryFreezeRequest:
     financial_fields: frozenset[str] = frozenset()
     financial_lookback: int = 0
     rank_available: bool = False
+    reconstruct_declined_rights: bool = False
 
 
 class FrozenHistoryProvider:
@@ -474,6 +489,10 @@ class FrozenHistoryProvider:
     It is NOT a local receipt. Receipts remain in ``sources.received_at``; this
     path cannot certify that the local system held the data in the past.
     """
+
+    cash_dividends: tuple[Distribution, ...]
+    share_conversions: tuple[ShareConversion, ...]
+    paid_rights: tuple[PaidRightsIssue, ...]
 
     def __init__(
         self,
@@ -489,6 +508,7 @@ class FrozenHistoryProvider:
         if frozen_at.tzinfo is None:
             raise AppBuilderError("history freeze requires an aware receipt cutoff")
         self._snapshot_reader = reader
+        self.paid_rights_snapshot: RetainedPaidRightsSnapshot | None = None
         self._inventory: dict[tuple[str, str], list[ProviderSnapshot]] | None = None
         self._completed_ids: frozenset[str] = frozenset()
         self._preparation_identity = ""
@@ -560,8 +580,7 @@ class FrozenHistoryProvider:
         self.late_cash_claims: list[LateCashClaim] = []
         self._cash_conflict_days: pl.DataFrame | None = None
         self._announced_ex_dates: pl.DataFrame | None = None
-        self.cash_dividends: tuple[Distribution, ...] = ()
-        self.share_conversions: tuple[ShareConversion, ...] = ()
+        self.cash_dividends, self.share_conversions, self.paid_rights = (), (), ()
 
     @property
     def _reader(self) -> SnapshotReadService:
@@ -630,6 +649,9 @@ class FrozenHistoryProvider:
             for item in self._income_disclosures
             if not scope_tickers or item.source_ticker in scope_tickers
         )
+        for issue in retained_paid_rights():
+            if not scope_tickers or issue.source_ticker in scope_tickers:
+                visible_references.extend(issue.preparation_references(self.frozen_at))
         self._preparation_identity = hashlib.sha256(
             orjson.dumps(
                 [
@@ -729,6 +751,23 @@ class FrozenHistoryProvider:
         )
         provider.sources = cast(list[dict[str, object]], scope.sources)
         provider.status_coverage = dict(scope.status_coverage)
+        observations = set(bound.manifest.inputs.source_observations)
+        for issue in scope.paid_rights:
+            if (
+                scope.asset_class != "stock"
+                or scope.ticker_ids.get(issue.source_ticker) != issue.instrument_id
+                or not issue.verify_at(provider.frozen_at)
+                or any(
+                    notice.source_snapshot_id not in observations
+                    for notice in issue.notices
+                )
+            ):
+                raise AppBuilderError(f"unbound paid rights original: {issue.identity}")
+        if len({issue.identity for issue in scope.paid_rights}) != len(
+            scope.paid_rights
+        ):
+            raise AppBuilderError("duplicate paid rights issues in publication")
+        provider.paid_rights = scope.paid_rights
         return provider
 
     @property
@@ -770,6 +809,83 @@ class FrozenHistoryProvider:
                 f"本次规范数据覆盖至 {through}。请求结束日为 {end}。"
                 + "请调整日期范围或使用覆盖请求日期的新发布。"
             )
+
+    def delisting_valuation(
+        self, account: AccountView, as_of: str
+    ) -> DelistingValuation:
+        """Reconcile retained delisted balances to the last bound execution marks."""
+        if self._publication is None:
+            raise AppBuilderError("delisting disclosure requires a bound publication")
+        service, bound = self._publication
+        scope = self.published_scope
+        positions: dict[InstrumentId, RetainedDelistedPosition] = {}
+        for row in scope.roster:
+            iid = InstrumentId(int(str(row["instrument_id"])))
+            position = account.positions.get(iid)
+            if (
+                iid in positions
+                or position is None
+                or position.quantity <= 0
+                or not row.get("delist_date")
+            ):
+                continue
+            exit_day = date.fromisoformat(str(row["delist_date"]))
+            if str(exit_day) > as_of:
+                continue
+            prior = (
+                service.read(
+                    bound,
+                    f"{scope.asset_class}_execution",
+                    CanonicalRead(
+                        end=exit_day - timedelta(days=1),
+                        instrument_ids=(int(iid),),
+                    ),
+                )
+                .sort("trade_date")
+                .tail(1)
+            )
+            if prior.is_empty():
+                raise AppBuilderError(
+                    f"missing retained delisting mark: {iid} {exit_day}"
+                )
+            mark = prior.row(0, named=True)
+            mark_day, close, source = (
+                mark["trade_date"],
+                mark["close"],
+                mark["source_snapshot_id"],
+            )
+            quote_day = mark.get("valuation_date")
+            if (
+                not source
+                or close is None
+                or (
+                    quote_day is None
+                    and (mark.get("is_valuation_only") or mark.get("is_suspended"))
+                )
+                or not math.isclose(
+                    position.market_value,
+                    close * position.quantity,
+                    rel_tol=0,
+                    abs_tol=1e-7,
+                )
+            ):
+                raise AppBuilderError(
+                    f"retained delisting mark differs from account: {iid} {exit_day}"
+                )
+            positions[iid] = RetainedDelistedPosition(
+                iid,
+                str(row["source_ticker"]),
+                str(exit_day),
+                str(quote_day or mark_day),
+                str(mark_day),
+                position.quantity,
+                close,
+                position.market_value,
+                source,
+            )
+        holdings = tuple(positions[iid] for iid in sorted(positions))
+        retained = math.fsum(position.market_value for position in holdings)
+        return DelistingValuation(as_of, holdings, retained, account.nav - retained)
 
     def resolve_benchmark(
         self, ticker: str | None, explicit_id: InstrumentId | None
@@ -829,6 +945,7 @@ class FrozenHistoryProvider:
             status_coverage=self.status_coverage,
             cash_dividends=self.cash_dividends,
             share_conversions=self.share_conversions,
+            paid_rights=self.paid_rights,
         )
         if inputs.source_cutoff != self.frozen_at:
             raise AppBuilderError(
@@ -840,6 +957,7 @@ class FrozenHistoryProvider:
             "etf_reference",
             "execution_gaps",
             "factor_precision_differences",
+            "reconstructed_paid_rights",
         }
         if self._asset_class == "etf":
             execution_frames.add("warmup_suspensions")
@@ -952,6 +1070,11 @@ class FrozenHistoryProvider:
             limitations += (
                 "差异化分派按发行人公告核对交易所摊薄参考价。"
                 + "账户按实际持有人比例登记现金与股份。两套比例及来源见 sources。",
+            )
+        if "reconstructed_paid_rights" in self._frames:
+            limitations += (
+                "留存 Fuyao 纯配股事件可用于显式放弃认购的普通历史重建。"
+                + "参考前收及实际成交取原生行情。源数据未提供认购及上市时点。",
             )
         return limitations
 
@@ -1738,6 +1861,8 @@ class FrozenHistoryProvider:
         execution = self._frames[f"{request.asset_class}_execution"]
         self._validate_execution_schema(execution.collect_schema(), request)
         self._apply_ordinary_precision(request)
+        if "reconstructed_paid_rights" in self._frames:
+            self._apply_reconstructed_paid_rights(bound)
 
     @staticmethod
     def _validate_execution_schema(
@@ -1825,9 +1950,20 @@ class FrozenHistoryProvider:
             "price_limit_conflicts": window.height
             - window["execution_gap"].null_count(),
         }
+        self._replace_missing_execution(resolved)
+
+    def _replace_missing_execution(self, resolved: pl.LazyFrame) -> None:
+        """Read a verified supplement only for the requesting replay."""
         strict = self._frame_view("stock_execution")
         self._frames["stock_execution"] = pl.concat(
-            [strict, resolved.select(strict.collect_schema().names())]
+            [
+                strict,
+                resolved.match_to_schema(
+                    strict.collect_schema(),
+                    missing_columns="insert",
+                    extra_columns="ignore",
+                ),
+            ]
         )
         keys = ["instrument_id", "trade_date"]
         gaps = self._frame_view("execution_gaps")
@@ -1844,6 +1980,19 @@ class FrozenHistoryProvider:
             ]
         )
 
+    def _apply_reconstructed_paid_rights(self, bound: BoundPublication) -> None:
+        resolved = self._frame_view("reconstructed_paid_rights")
+        sources = {
+            str(row["snapshot_id"])
+            for row in self.sources
+            if row.get("dataset") == "reconstructed_paid_rights"
+            and row.get("verified") is True
+        }.intersection(bound.manifest.inputs.source_observations)
+        reported = resolved.select("rights_source_snapshot_id").unique().collect()
+        if not set(reported["rights_source_snapshot_id"]).issubset(sources):
+            raise AppBuilderError("unbound reconstructed paid rights source")
+        self._replace_missing_execution(resolved)
+
     def _published_datasets(self, request: HistoryFreezeRequest) -> tuple[str, ...]:
         if self._publication is None:
             return ()
@@ -1851,6 +2000,8 @@ class FrozenHistoryProvider:
         names = ["execution_gaps", "issuer_suspensions"]
         if request.ordinary_replay:
             names.append("factor_precision_differences")
+        if request.ordinary_replay and request.reconstruct_declined_rights:
+            names.append("reconstructed_paid_rights")
         start, end = date.fromisoformat(request.start), date.fromisoformat(request.end)
         gaps = tuple(
             name
@@ -3763,9 +3914,16 @@ class FrozenHistoryProvider:
             if pair["trade_date"].to_list() != [previous, ruling.ex_date]:
                 continue
             prior = pair.row(0, named=True)
+            current = pair.row(1, named=True)
             if (
                 prior.get("valuation_date") != proof.anchor_date
                 or prior.get("close") != proof.anchor_close
+                or (
+                    # A same-session notice corroborates the native opening reference.
+                    proof.notice_date == ruling.ex_date
+                    and (current.get("pre_close"), current.get("valuation_date"))
+                    != (proof.reference_close, ruling.ex_date)
+                )
                 or not self._has_native_opening_inputs(pair, iid, proof.anchor_date)
             ):
                 continue
@@ -3791,6 +3949,276 @@ class FrozenHistoryProvider:
                 }
             )
         return references
+
+    def paid_rights_opening_references(
+        self,
+        ticker_ids: dict[str, InstrumentId],
+        execution: pl.DataFrame,
+        trading_days: Sequence[str],
+    ) -> dict[tuple[InstrumentId, str], float]:
+        """Bind offer terms and verify the opening reference against native quotes."""
+        references: dict[tuple[InstrumentId, str], float] = {}
+        if not trading_days:
+            return references
+        for issue in retained_paid_rights():
+            iid = ticker_ids.get(issue.source_ticker)
+            day = str(issue.ex_date)
+            if (
+                iid is None
+                or iid != issue.instrument_id
+                or trading_days[-1] < str(issue.record_date)
+                or trading_days[0] > str(issue.sellable_on)
+            ):
+                continue
+            if not issue.verify_at(self.frozen_at):
+                if issue.offer.observed_at <= self.frozen_at:
+                    raise AppBuilderError(
+                        f"incomplete paid rights originals: {issue.identity}"
+                    )
+                continue
+            self._record_paid_rights(issue)
+            if issue.suspension_reference is not None or day not in trading_days:
+                continue
+            index = trading_days.index(day)
+            if (
+                index > 0
+                and (
+                    reference := self._matching_paid_rights_reference(
+                        issue,
+                        iid,
+                        execution,
+                        date.fromisoformat(trading_days[index - 1]),
+                    )
+                )
+                is not None
+            ):
+                references[iid, day] = reference
+        return references
+
+    def _matching_paid_rights_reference(
+        self,
+        issue: PaidRightsIssue,
+        iid: InstrumentId,
+        execution: pl.DataFrame,
+        previous: date,
+    ) -> float | None:
+        if not {"source_snapshot_id", "adjustment_source_snapshot_id"}.issubset(
+            execution.columns
+        ) or any(
+            event.instrument_id == iid and event.ex_date == issue.ex_date
+            for event in self.cash_dividends
+        ):
+            return None
+        pair = execution.filter(
+            pl.col("instrument_id") == iid,
+            pl.col("trade_date").is_in([previous, issue.ex_date]),
+        ).sort("trade_date")
+        if pair["trade_date"].to_list() != [previous, issue.ex_date]:
+            return None
+        prior = pair.row(0, named=True)
+        anchor = prior.get("valuation_date") or previous
+        close = prior.get("close")
+        if (
+            not isinstance(close, float | int)
+            or not 0 < close < float("inf")
+            or not self._has_native_opening_inputs(pair, iid, anchor)
+        ):
+            return None
+        reference = float(issue.reference_price(close))
+        return reference if pair["pre_close"][1] == reference else None
+
+    def reconstructed_paid_rights_references(
+        self,
+        ticker_ids: dict[str, InstrumentId],
+        execution: pl.DataFrame,
+        trading_days: Sequence[str],
+        existing: Collection[tuple[InstrumentId, str]],
+    ) -> dict[tuple[InstrumentId, str], float]:
+        """Qualify native quotes using retained paid-rights events."""
+        snapshot = self.paid_rights_snapshot
+        if (
+            snapshot is None
+            or snapshot.observed_at.utcoffset() is None
+            or snapshot.observed_at > self.frozen_at
+            or self.execution_required_from is None
+            or not {"source_snapshot_id", "adjustment_source_snapshot_id"}.issubset(
+                execution.columns
+            )
+        ):
+            return {}
+        previous_days = {
+            date.fromisoformat(day): date.fromisoformat(previous)
+            for previous, day in pairwise(trading_days)
+        }
+        known = set(existing).union(
+            (InstrumentId(issue.instrument_id), issue.ex_date.isoformat())
+            for issue in self.paid_rights
+        )
+        owners = self._rights_ticker_owners(ticker_ids)
+        events = (
+            snapshot.events.filter(
+                pl.col("ticker").is_in(list(owners)),
+                pl.col("trade_date")
+                >= date.fromisoformat(self.execution_required_from),
+                pl.col("trade_date")
+                <= snapshot.observed_at.astimezone(ZoneInfo("Asia/Shanghai")).date(),
+            )
+            .filter(pl.len().over("ticker", "trade_date") == 1)
+            .filter(
+                pl.col("dividend_per_share").fill_null(0.0) == 0,
+                pl.col("per_share_bonus").fill_null(0.0) == 0,
+                pl.col("allotment_ratio").is_finite() & (pl.col("allotment_ratio") > 0),
+                pl.col("allotment_price").is_finite() & (pl.col("allotment_price") > 0),
+            )
+            .select("ticker", "trade_date", "allotment_ratio", "allotment_price")
+        )
+        references: dict[tuple[InstrumentId, str], float] = {}
+        for ticker, day, ratio, price in events.iter_rows():
+            code_day = day.isoformat()
+            active = [
+                iid
+                for iid in owners[ticker]
+                if self._has_dated_rights_ticker(iid, ticker, code_day)
+            ]
+            if len(active) != 1:
+                continue
+            (iid,) = active
+            key = iid, code_day
+            previous = previous_days.get(day)
+            if previous is None or key in known:
+                continue
+            pair = execution.filter(
+                pl.col("instrument_id") == iid,
+                pl.col("trade_date").is_in([previous, day]),
+            ).sort("trade_date")
+            if pair["trade_date"].to_list() != [previous, day]:
+                continue
+            prior, current = pair.iter_rows(named=True)
+            anchor = prior.get("valuation_date") or previous
+            close, reference = prior["close"], current["pre_close"]
+            if (
+                current.get("is_suspended") is False
+                and current.get("is_valuation_only") is False
+                and current.get("source_ticker") == ticker
+                # Native daily prices retain their next-day signal visibility.
+                and current.get("knowledge_date") in (day, day + timedelta(days=1))
+                and (prior["adj_factor"] != current["adj_factor"])
+                and isinstance(close, (float, int))
+                and isinstance(reference, (float, int))
+                and matches_paid_rights_quote(close, reference, price, ratio)
+                and self._has_native_opening_inputs(pair, iid, anchor)
+            ):
+                references[key] = reference
+        return references
+
+    def _rights_ticker_owners(
+        self, ticker_ids: dict[str, InstrumentId]
+    ) -> dict[str, set[InstrumentId]]:
+        owners = {ticker: {iid} for ticker, iid in ticker_ids.items()}
+        scoped = set(ticker_ids.values())
+        for instrument, ticker, _, _ in self.disclosure_code_periods:
+            iid = InstrumentId(instrument)
+            if iid in scoped:
+                owners.setdefault(ticker, set()).add(iid)
+        return owners
+
+    def _has_dated_rights_ticker(
+        self, iid: InstrumentId, ticker: str, day: str
+    ) -> bool:
+        """Retain the original disclosure code for securities with aliases."""
+        if any(
+            owner == iid and first <= day <= last
+            for owner, first, last in self.disclosure_code_gaps
+        ):
+            return False
+        periods = [row for row in self.disclosure_code_periods if row[0] == iid]
+        return not periods or [
+            code
+            for _, code, first, last in periods
+            if first <= day and (last is None or day <= last)
+        ] == [ticker]
+
+    def retain_reconstructed_paid_rights(
+        self,
+        verified: pl.DataFrame,
+        references: Collection[tuple[InstrumentId, str]],
+    ) -> None:
+        """Preserve only qualified quotes for otherwise unchanged strict gaps."""
+        snapshot = self.paid_rights_snapshot
+        if snapshot is None or "execution_gaps" not in self._frames:
+            return
+        keys = ["instrument_id", "trade_date"]
+        selected = pl.DataFrame(
+            [(iid, date.fromisoformat(day)) for iid, day in references],
+            schema={"instrument_id": pl.Int64, "trade_date": pl.Date},
+            orient="row",
+        )
+        quotes = verified.join(selected, on=keys, how="semi")
+        if "execution_gap" in quotes.columns:
+            quotes = quotes.filter(pl.col("execution_gap").is_null())
+        gaps = (
+            self._frame_view("execution_gaps")
+            .filter(pl.col("execution_gap") == "unverified_corporate_action")
+            .select(
+                *keys,
+                pl.col("source_snapshot_id").alias("adjustment_source_snapshot_id"),
+            )
+            .collect()
+        )
+        quotes = quotes.join(
+            gaps, on=[*keys, "adjustment_source_snapshot_id"], how="semi"
+        )
+        if self._cash_conflict_days is not None:
+            quotes = quotes.join(self._cash_conflict_days, on=keys, how="anti")
+        if quotes.is_empty():
+            return
+        identity = snapshot.source_snapshot_id
+        if not any(row["snapshot_id"] == identity for row in self.sources):
+            self.sources.append(
+                {
+                    "snapshot_id": identity,
+                    "source": "fuyao",
+                    "dataset": "reconstructed_paid_rights",
+                    "checksum": snapshot.checksum,
+                    # The market-wide dump has no date parameters.
+                    "request_start": str(snapshot.events["trade_date"].min()),
+                    "request_end": str(snapshot.events["trade_date"].max()),
+                    "rows": snapshot.events.height,
+                    "received_at": snapshot.observed_at.isoformat(),
+                    "observed_at": snapshot.observed_at.isoformat(),
+                    "verified": True,
+                }
+            )
+        dataset = "reconstructed_paid_rights"
+        quotes = quotes.with_columns(
+            pl.lit(None, dtype=pl.String).alias("execution_gap"),
+            pl.lit(identity).alias("rights_source_snapshot_id"),
+        )
+        existing = self._frames.get(dataset)
+        self._frames[dataset] = (
+            pl.concat([existing.lazy(), quotes.lazy()], how="diagonal_relaxed")
+            if existing is not None
+            else quotes
+        )
+
+    def _record_paid_rights(self, issue: PaidRightsIssue) -> None:
+        self.paid_rights += (issue,)
+        for stage, notice in issue.notices_by_stage:
+            self.sources.append(
+                {
+                    "snapshot_id": notice.source_snapshot_id,
+                    "source": "cninfo:issuer-disclosure",
+                    "dataset": "paid_rights",
+                    "source_ticker": issue.source_ticker,
+                    "treatment": stage,
+                    "checksum": notice.notice_sha256,
+                    "notice_url": str(notice.notice_url),
+                    "knowledge_date": str(notice.notice_date),
+                    "observed_at": notice.observed_at.isoformat(),
+                    "received_at": notice.observed_at.isoformat(),
+                    "verified": True,
+                }
+            )
 
     def _has_native_opening_inputs(
         self, pair: pl.DataFrame, iid: InstrumentId, anchor_date: date
@@ -3914,40 +4342,59 @@ class FrozenHistoryProvider:
             else native
         )
 
+    def _suspended_stock_references(
+        self,
+    ) -> list[tuple[str, date, SuspendedStockReference, date | None]]:
+        references: list[tuple[str, date, SuspendedStockReference, date | None]] = [
+            (ruling.source_ticker, ruling.ex_date, ref, None)
+            for ruling in self._dividend_amount_rulings
+            if (ref := ruling.suspension_reference) is not None
+        ]
+        references.extend(
+            (
+                issue.source_ticker,
+                issue.ex_date,
+                ref,
+                issue.resumed_on or result.notice_date,
+            )
+            for issue in retained_paid_rights()
+            if (ref := issue.suspension_reference) is not None
+            and (result := issue.supplemental_outcome) is not None
+            and self._ticker_ids.get(issue.source_ticker) == issue.instrument_id
+            and issue.verify_at(self.frozen_at)
+        )
+        return references
+
     def _apply_suspended_stock_references(self, bars: pl.DataFrame) -> pl.DataFrame:
-        """Value suspended ordinary holders at a documented restructuring reference."""
+        """Value suspended stock at a documented issuer reference."""
         proof_columns = (
             "issuer_reference_source_snapshot_id",
             "reference_prior_factor_source_snapshot_id",
             "reference_ex_factor_source_snapshot_id",
         )
-        if any(
-            r.suspension_reference is not None for r in self._dividend_amount_rulings
-        ):
+        references = self._suspended_stock_references()
+        if references:
             bars = bars.with_columns(
                 pl.lit(None, dtype=pl.String).alias(name) for name in proof_columns
             )
-        for ruling in self._dividend_amount_rulings:
-            ref = ruling.suspension_reference
-            iid = self._ticker_ids.get(ruling.source_ticker)
-            if ref is None or iid is None or "valuation_date" not in bars.columns:
+        for ticker, ex_date, ref, resumed_on in references:
+            iid = self._ticker_ids.get(ticker)
+            if iid is None or "valuation_date" not in bars.columns:
                 continue
             applies = (
                 (pl.col("instrument_id") == int(iid))
                 & pl.col("is_valuation_only").fill_null(False)
-                & (pl.col("valuation_date") < ruling.ex_date)
-                & (pl.col("trade_date") >= ruling.ex_date)
+                & (pl.col("valuation_date") < ex_date)
+                & (pl.col("trade_date") >= ex_date)
             ).fill_null(False)
             affected = bars.filter(applies)
             if affected.is_empty():
                 continue
             ref.verify_notice()
-            native = self._reference_factor_history(
-                ruling.source_ticker, iid, ref.prior_session
-            )
+            native = self._reference_factor_history(ticker, iid, ref.prior_session)
             pair = (
                 native.filter(
-                    pl.col("trade_date").is_in([ref.prior_session, ruling.ex_date]),
+                    pl.col("trade_date").is_in([ref.prior_session, ex_date]),
                     pl.col("knowledge_date") <= pl.col("trade_date"),
                     pl.col("adj_factor").is_finite(),
                     pl.col("adj_factor") > 0,
@@ -3960,13 +4407,13 @@ class FrozenHistoryProvider:
                 .collect()
             )
             supported = pl.lit(False)
-            if pair["trade_date"].to_list() == [ref.prior_session, ruling.ex_date]:
+            if pair["trade_date"].to_list() == [ref.prior_session, ex_date]:
                 previous, current = pair["adj_factor"]
                 ratio = ref.anchor_close / ref.reference_close
                 if abs(current - previous * ratio) <= 0.001 * (1 + ratio) / 2:
                     next_change = (
                         native.filter(
-                            pl.col("trade_date") > ruling.ex_date,
+                            pl.col("trade_date") > ex_date,
                             pl.col("adj_factor") != current,
                         )
                         .select(pl.max_horizontal("knowledge_date", "trade_date").min())
@@ -3989,6 +4436,7 @@ class FrozenHistoryProvider:
                             else pl.col("trade_date") < next_change
                         )
                         & pl.col("trade_date").is_in(visible_days)
+                        & (pl.col("trade_date") < (resumed_on or date.max))
                         & (pl.col("knowledge_date") <= pl.col("trade_date"))
                         & (pl.col("valuation_date") == ref.anchor_date)
                         & (pl.col("close") == ref.anchor_close)
@@ -4034,7 +4482,7 @@ class FrozenHistoryProvider:
                     for c in ("open", "high", "low", "close", "pre_close")
                 ),
                 pl.when(applies)
-                .then(pl.max_horizontal("knowledge_date", pl.lit(ruling.ex_date)))
+                .then(pl.max_horizontal("knowledge_date", pl.lit(ex_date)))
                 .otherwise(pl.col("knowledge_date"))
                 .alias("knowledge_date"),
             )
@@ -4337,10 +4785,13 @@ class FrozenHistoryProvider:
                 covered = set(
                     quotes.filter(visible)
                     .group_by("instrument_id")
-                    .agg(pl.len(), pl.col("trade_date").min().alias("first_quote"))
+                    .agg(
+                        pl.col("trade_date").n_unique().alias("sessions"),
+                        pl.col("trade_date").min().alias("first_quote"),
+                    )
                     .join(anchors, on="instrument_id")
                     .filter(
-                        pl.col("len") >= lookback,
+                        pl.col("sessions") >= lookback,
                         pl.col("first_factor") <= pl.col("first_quote"),
                     )
                     .select("instrument_id")
@@ -4383,13 +4834,10 @@ class FrozenHistoryProvider:
         bars = self._range(dataset, query)
         if dataset == "index_daily":
             return bars
-        if dataset == "stock_daily":
-            self._reject_post_exit_quotes(bars, asset_class="stock")
-        if dataset == "etf_daily":
-            # ETF termination facts get the same conflict guard as stock
-            # delistings: a retained quote on/after the frozen exit day is a
-            # contradiction, not an executable price (#764).
-            self._reject_post_exit_quotes(bars, asset_class="etf")
+        if dataset in {"stock_daily", "etf_daily"}:
+            self._reject_post_exit_quotes(
+                bars, asset_class=dataset.removesuffix("_daily")
+            )
         factors = self._range(
             "fund_adj" if self._asset_class == "etf" else "adj_factor", query
         )
@@ -4399,7 +4847,9 @@ class FrozenHistoryProvider:
                 raise AppBuilderError(
                     "historical adjusted prices require a decision cutoff"
                 )
-            bars = bars.filter(pl.col("knowledge_date") <= cutoff)
+            bars = bars.filter(pl.col("knowledge_date") <= cutoff).unique(
+                ["instrument_id", "trade_date"], keep="last", maintain_order=True
+            )
             if lookback is not None:
                 bars = bars.group_by("instrument_id", maintain_order=True).tail(
                     lookback
@@ -4407,6 +4857,8 @@ class FrozenHistoryProvider:
             adjusted = adjust_retained_bars(
                 bars, factors, adj=AdjType(query.adj), asof=cutoff
             )
+            if query.adj == "hfq":
+                return adjusted
             return adjusted.with_columns(
                 pl.struct(
                     "adjustment_source_snapshot_id",
@@ -4532,6 +4984,10 @@ class FrozenHistoryProvider:
             bars, factors = research_suspension_factors(
                 bars, factors, self._frame_view("adj_factor")
             )
+        if self._asset_class == "stock":
+            bars, factors = self._reviewed_huangtai_suspension_factors(
+                bars, factors, query
+            )
         if "execution_gaps" in self._frames:
             keys = ["instrument_id", "trade_date"]
             unresolved = self._frame_view("execution_gaps").filter(
@@ -4553,6 +5009,115 @@ class FrozenHistoryProvider:
             self._apply_suspended_stock_references(bars)
             if self._asset_class == "stock"
             else bars
+        )
+
+    def _reviewed_huangtai_suspension_factors(
+        self, bars: pl.DataFrame, factors: pl.DataFrame, query: BarQuery
+    ) -> tuple[pl.DataFrame, pl.DataFrame]:
+        """Recover two verified native factors omitted from later market pulls."""
+        ticker = "000995.SZ"
+        iid = InstrumentId(1000410)
+        anchor_close = 7.47
+        native_factor = 1.686
+        selected_prior_factor = 1.6856
+        prior_session = date(2019, 5, 10)
+        sessions = (date(2019, 5, 13), date(2019, 5, 14))
+        reviewed_at = datetime.fromisoformat("2026-12-01T03:05:00Z")
+        if (
+            ticker not in query.instruments
+            or self._ticker_ids.get(ticker) != iid
+            or self.frozen_at < reviewed_at
+            or query.start > sessions[-1].isoformat()
+            or query.end < sessions[0].isoformat()
+        ):
+            return bars, factors
+        keys = ["instrument_id", "trade_date"]
+        halted = bars.filter(
+            pl.col("instrument_id") == iid,
+            pl.col("is_valuation_only") & pl.col("is_suspended"),
+            (pl.col("volume") == 0) & (pl.col("amount") == 0),
+            pl.col("valuation_date") == date(2019, 4, 25),
+            pl.col("close") == anchor_close,
+            pl.col("source_snapshot_id").str.starts_with(
+                "snapshot:tushare:stock_daily:"
+            ),
+            pl.col("status_source_snapshot_id").is_not_null(),
+        )
+        targets = halted.filter(pl.col("trade_date").is_in(sessions)).join(
+            factors.select(keys), on=keys, how="anti"
+        )
+        if targets.is_empty():
+            return bars, factors
+        source_id = (
+            "snapshot:tushare:adj_factor:sha256:"
+            "6901ce534a895bcd8e57f01f6636c26ab2a19f1147df1fd252979f1cee5be88c"
+        )
+        snapshot = next(
+            (
+                item
+                for item in self._list_sources(
+                    dataset_id="adj_factor", source="tushare"
+                )
+                if item.snapshot_id == source_id
+                and item.snapshot_id in self._completed_ids
+            ),
+            None,
+        )
+        if snapshot is None:
+            return bars, factors
+        prior_source_id = (
+            "snapshot:tushare:adj_factor:sha256:"
+            "c3f2cc3895e50c004a0b7223a9991583a4ff12d48b10619707186cb3d3fd3060"
+        )
+        overlap = halted.filter(pl.col("trade_date") == prior_session).join(
+            factors.filter(
+                pl.col("adj_factor") == selected_prior_factor,
+                pl.col("source_snapshot_id") == prior_source_id,
+            ).select(keys),
+            on=keys,
+            how="semi",
+        )
+        selected = pl.concat([targets, overlap]).select("source_ticker", "trade_date")
+        retained = self._read_selected_snapshot(
+            snapshot,
+            selected.with_columns(pl.lit(source_id).alias("source_snapshot_id")),
+            {ticker: iid},
+            "trade_date",
+        ).filter(
+            pl.col("knowledge_date") == pl.col("trade_date"),
+            pl.col("adj_factor") == native_factor,
+        )
+        recovered = retained.filter(pl.col("trade_date").is_in(sessions))
+        if recovered.height != targets.height:
+            return bars, factors
+        evidence = self._source_evidence(snapshot)
+        evidence["suspension_valuation_recovered_dates"] = [
+            str(day) for day in sorted(recovered["trade_date"])
+        ]
+        if (
+            sessions[0] in recovered["trade_date"]
+            and prior_session in retained["trade_date"]
+        ):
+            # Compare May 13 against its actual predecessor in the same payload.
+            # The newer May 10 observation remains the bar's native factor.
+            prior_field = "valuation_prior_native_factor"
+            bars = bars.with_columns(
+                pl.when(
+                    (pl.col("instrument_id") == iid)
+                    & (pl.col("trade_date") == prior_session)
+                )
+                .then(pl.lit(native_factor))
+                .otherwise(pl.col(prior_field) if prior_field in bars.columns else None)
+                .alias(prior_field)
+            )
+            evidence["suspension_valuation_factor_overlap"] = {
+                "trade_date": str(prior_session),
+                "selected_source_snapshot_id": prior_source_id,
+                "selected_factor": selected_prior_factor,
+                "same_payload_factor": native_factor,
+            }
+        return bars, pl.concat(
+            [factors, recovered.select(factors.columns)], how="vertical_relaxed"
         )
 
     @staticmethod

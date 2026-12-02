@@ -198,8 +198,9 @@ it("retains the full source manifest once in a full-window series CSV", () => {
 	expect(new Blob([csv]).size).toBeLessThan(4_000_000);
 });
 
-it("keeps missing IC empty and exports measured quantile sample counts", () => {
+it("keeps scarce IC days descriptive and exports measured quantile sample counts", () => {
 	const original = toFactorEvaluationRunDetail(detail(0, 2));
+	expect(original.icSummary).toMatchObject({ mean: 0, validDays: 2, tStat: null, pValue: null });
 	const dates = original.series.dates;
 	const sample = summary().sample;
 	if (!sample) throw new Error("missing fixture");

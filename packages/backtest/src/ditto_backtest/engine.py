@@ -23,6 +23,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import cast, overload
 
+import orjson
 from ditto_execution.orders.model import Order
 from ditto_execution.orders.ticket import OrderTicket
 from ditto_execution.targets import TargetPortfolioLike
@@ -36,10 +37,13 @@ from ditto_kernel import traced
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.synchronizer import TimeSlice
 from ditto_portfolio.accounting import AccountView, FillEvent
+from ditto_risk.post_trade import CheckpointablePostTradeGuard
 from ditto_strategy.alpha.models import TargetPortfolio
 from ditto_strategy.alpha.pipeline import StrategyInputBundle
 from loguru import logger
 
+from ditto_backtest._checkpoint_codec import payload_mapping
+from ditto_backtest.brokerage import BacktestBrokerage
 from ditto_backtest.config import EngineConfig, EngineMode
 from ditto_backtest.data_feed import (
     ExecutionCalendarFeed,
@@ -183,6 +187,7 @@ class EngineLoop:
             audit_collector=self._audit_collector,
         )
         self._recorded_trade_ids = self._restored_trade_ids()
+        self._restore_post_trade_guard()
         self._restore_continuous_risk_state()
         self._steps = self._build_steps()
 
@@ -251,15 +256,24 @@ class EngineLoop:
         )
         self._last_checkpoint: BacktestCheckpoint | None = None
         self._strategy_decision_dates: list[str] = []
-        if (
-            (self._portfolio_constructor is not None or self._risk_runtime is not None)
-            and self._restore_runtime_state is not None
-            and (
-                self._restore_runtime_state.runtime_state_version
-                != R4_CHECKPOINT_VERSION
-            )
+        self._validate_restored_state_components()
+
+    def _validate_restored_state_components(self) -> None:
+        state = self._restore_runtime_state
+        if state is None:
+            return
+        constructor = self._portfolio_constructor is not None
+        runtime = self._risk_runtime is not None
+        if state.runtime_state_version != R4_CHECKPOINT_VERSION:
+            if constructor or runtime:
+                raise ValueError("R4 capabilities require a V3 checkpoint")
+            return
+        if constructor != (
+            state.portfolio_construction_evidence_json not in (None, "null")
         ):
-            raise ValueError("R4 capabilities require a V3 checkpoint")
+            raise ValueError("checkpoint requires the original portfolio constructor")
+        if runtime != (state.risk_state_json not in (None, "null")):
+            raise ValueError("checkpoint requires the original risk runtime")
 
     def _restore_continuous_risk_state(self) -> None:
         """Restore risk-owned state after authoritative accounting is available."""
@@ -271,6 +285,22 @@ class EngineLoop:
         self._risk_runtime.restore_state_json(
             risk_state_json,
             self._brokerage.get_account(),
+        )
+
+    def _restore_post_trade_guard(self) -> None:
+        if self._restore_runtime_state is None:
+            return
+        saved = self._restore_runtime_state.post_trade_guard_state_json
+        if saved is None and self._post_trade_guard is None:
+            return
+        if saved is None or not isinstance(
+            self._post_trade_guard, CheckpointablePostTradeGuard
+        ):
+            raise ValueError(
+                "checkpoint requires the original restorable post-trade guard"
+            )
+        self._post_trade_guard.restore_checkpoint_state(
+            payload_mapping(orjson.loads(saved))
         )
 
     def _restore_delayed_signals(self) -> None:
@@ -494,6 +524,19 @@ class EngineLoop:
                 missing.add(iid)
         return missing
 
+    def _missing_valuation(self, time_slice: TimeSlice) -> set[InstrumentId]:
+        day = time_slice.time_context.trade_date
+        missing = self._disputed_registered_holdings(day)
+        if time_slice.unavailable_marks:
+            missing.update(
+                _unvalued_exposures(self._brokerage.get_account(), time_slice)
+            )
+        if isinstance(self._brokerage, BacktestBrokerage):
+            missing.update(
+                self._brokerage.paid_valuations_due(day) - time_slice.bars.keys()
+            )
+        return missing
+
     def _run_main_loop(
         self,
         run_id: str,
@@ -516,11 +559,7 @@ class EngineLoop:
             if self._should_stop is not None and self._should_stop():
                 cancelled = True
                 break
-            missing = self._disputed_registered_holdings(trade_date)
-            if time_slice.unavailable_marks:
-                missing.update(
-                    _unvalued_exposures(self._brokerage.get_account(), time_slice)
-                )
+            missing = self._missing_valuation(time_slice)
             if missing:
                 self._failure_artifacts.append(
                     BacktestFailureArtifact(
@@ -618,7 +657,7 @@ class EngineLoop:
         存储层继续保留上一个可恢复边界并确定性重放最后一个交易日。
         """
         checkpoint = self._last_checkpoint
-        if checkpoint is None or checkpoint.can_resume:
+        if checkpoint is None or checkpoint.resume_from is not None:
             return
 
         refreshed = replace(
@@ -677,18 +716,26 @@ class EngineLoop:
                 audit_collector=self._audit_collector,
                 portfolio_construction_evidence_json=(
                     self._portfolio_construction_evidence_json
+                    if self._portfolio_constructor is not None
+                    else "null"
                 ),
                 risk_state_json=(
                     self._risk_runtime.snapshot_state_json()
                     if self._risk_runtime is not None
-                    else "{}"
+                    else "null"
                 ),
+                post_trade_guard_state_json=self._post_trade_guard_state(),
                 r4_enabled=(
                     self._portfolio_constructor is not None
                     or self._risk_runtime is not None
                 ),
             )
         )
+
+    def _post_trade_guard_state(self) -> str | None:
+        if isinstance(self._post_trade_guard, CheckpointablePostTradeGuard):
+            return canonical_json(self._post_trade_guard.checkpoint_state())
+        return "null" if self._post_trade_guard is not None else None
 
     def _pending_order_tickets(self) -> tuple[OrderTicket, ...]:
         """Read pending order tickets when the brokerage exposes a real order book."""
@@ -761,6 +808,11 @@ class EngineLoop:
                 self._on_step_complete(type(step).__name__, elapsed, True)
             if isinstance(step, StrategyStep) and ctx.target_portfolio is not None:
                 self._strategy_decision_dates.append(trade_date)
+            if (
+                isinstance(step, PortfolioConstructionStep)
+                and self._config.research_snapshot_id is None
+            ):
+                self._record_target_turnover(trade_date, ctx)
             self._enqueue_signal(step, ctx, delay)
 
         # 累积跨日结果
@@ -770,6 +822,21 @@ class EngineLoop:
         return True
 
     # -- R3: _step helpers ----------------------------------------------------
+
+    def _record_target_turnover(self, trade_date: str, ctx: StepContext) -> None:
+        if self._audit_collector is None or ctx.target_portfolio is None:
+            return
+        previous = ctx.require_account_view().position_weights()
+        if previous is None:
+            return
+        target = ctx.target_portfolio.positions
+        self._audit_collector.record_target_turnover(
+            trade_date,
+            sum(
+                abs(target.get(iid, 0.0) - previous.get(iid, 0.0))
+                for iid in target.keys() | previous.keys()
+            ),
+        )
 
     def _build_step_context(self, time_slice: TimeSlice) -> StepContext:
         """

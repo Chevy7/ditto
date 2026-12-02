@@ -1402,6 +1402,17 @@ export function assertDailyDecisionV3(value: unknown): asserts value is DailyDec
 	}
 	const reconciliation = recordValue(record["reconciliation"], boundary, "reconciliation");
 	stringValue(reconciliation, "status", `${boundary}.reconciliation`);
+	parseStringArray(reconciliation, "differences", `${boundary}.reconciliation`);
+	const v2 = recordValue(record["v2"], boundary, "v2");
+	const data = recordValue(v2["data"], `${boundary}.v2`, "data");
+	if (data["assessment"] != null) {
+		enumValue(
+			data,
+			"assessment",
+			["not_evaluated", "not_applicable", "input_missing", "ready", "quality_failed"] as const,
+			`${boundary}.v2.data`,
+		);
+	}
 }
 
 export function assertPortfolioScenarioPreview(value: unknown): asserts value is PortfolioScenarioPreview {

@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime
 from typing import Literal
 
 import polars as pl
+from ditto_data.services.paid_rights import PaidRightsIssue
 from ditto_portfolio.accounting.conversions import ShareConversion
 from ditto_portfolio.accounting.dividends import Distribution
 from ditto_strategy.alpha.parameters import CandidateParameter
@@ -101,6 +102,7 @@ class PublishedHistoryScope(BaseModel):
     late_cash_claims: tuple[LateCashClaim, ...] = ()
     cash_dividends: tuple[Distribution, ...]
     share_conversions: tuple[ShareConversion, ...]
+    paid_rights: tuple[PaidRightsIssue, ...] = ()
 
 
 def publication_dataset_sources(

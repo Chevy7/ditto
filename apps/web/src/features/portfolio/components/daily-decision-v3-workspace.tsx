@@ -1,3 +1,4 @@
+import { decisionDataLabels } from "@/components/domain/daily-decision-status";
 import { StatusBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { IdentityText } from "@/components/ui/identity-text";
@@ -183,9 +184,9 @@ export function DailyDecisionV3Workspace({ decision }: { readonly decision: Dail
 						</p>
 					</div>
 					<div>
-						<p className="text-(--color-foreground-tertiary)">freshness / DQ</p>
+						<p className="text-(--color-foreground-tertiary)">数据证据</p>
 						<p className="mt-1 font-data text-(--color-foreground)">
-							{valueOrDash(decision.data.freshness)} / {valueOrDash(decision.data.qualityState)}
+							{decisionDataLabels[decision.data.assessment ?? "not_evaluated"]}
 						</p>
 					</div>
 					{Object.entries(decision.data.snapshotIds).map(([dataset, snapshotId]) => (

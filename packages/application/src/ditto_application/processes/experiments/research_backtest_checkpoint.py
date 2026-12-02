@@ -495,8 +495,9 @@ def _audit_runtime_ids_are_consistent(
     if trade_state is None:
         return False
     if trade_state.method.value == "fifo":
+        # This exact research route has no issuer allotments; every lot is a fill.
         open_order_ids = tuple(
-            item.entry_order_id for item in trade_state.fifo_open_entries
+            item.entry_order_id or "" for item in trade_state.fifo_open_entries
         )
     else:
         open_order_ids = tuple(

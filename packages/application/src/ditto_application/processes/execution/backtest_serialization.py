@@ -9,6 +9,7 @@ BacktestReportSerializer — 将 BacktestReport 序列化为 JSON + Parquet.
 from __future__ import annotations
 
 import dataclasses
+from collections import Counter
 from collections.abc import Mapping
 from typing import NoReturn, cast
 
@@ -17,6 +18,7 @@ import polars as pl
 from ditto_backtest.manifest import RunManifest
 from ditto_backtest.result import BacktestAccountStateSnapshot
 from ditto_backtest.statistics import BacktestReport
+from ditto_kernel.identity import InstrumentId
 from ditto_strategy.alpha.selection_evidence import (
     ExclusionEvidence,
     FactorContributionEvidence,
@@ -142,6 +144,16 @@ def serialize_report(
         strategy_promotion=strategy_promotion,
         risk_report=risk_report,
     )
+    if report.target_turnover:
+        json_data["target_turnover_by_decision_date"] = dict(report.target_turnover)
+    if report.delisting_valuation is not None:
+        json_data["delisting_valuation"] = dataclasses.asdict(
+            report.delisting_valuation
+        )
+    if report.paid_rights:
+        json_data["paid_rights"] = [
+            dataclasses.asdict(decision) for decision in report.paid_rights
+        ]
     json_bytes = orjson.dumps(json_data, option=orjson.OPT_INDENT_2)
     parquet_tables = _serialize_report_tables(report)
     if selection_evidence is not None:
@@ -585,6 +597,12 @@ def _dividend_statement(report: BacktestReport) -> dict[str, object] | None:
     ):
         return None
     book = report.final_account_state.dividends
+    registered_quantities: Counter[str] = Counter()
+    for right in book.rights:
+        registered_quantities[right.event.identity] += right.quantity
+    source_tickers: dict[InstrumentId, str] = {}
+    for event in (*book.events, *book.conversions):
+        source_tickers.setdefault(event.instrument_id, event.source_ticker)
     stock_policy = (
         "个人普通流通 A 股研究假设: 按日终净变动先进先出。"
         + "按自然月/年计税。"
@@ -629,11 +647,7 @@ def _dividend_statement(report: BacktestReport) -> dict[str, object] | None:
             {
                 **dataclasses.asdict(event),
                 "event_id": event.identity,
-                "registered_quantity": sum(
-                    r.quantity
-                    for r in book.rights
-                    if r.event.identity == event.identity
-                ),
+                "registered_quantity": registered_quantities[event.identity],
             }
             for event in book.events
         ],
@@ -660,17 +674,10 @@ def _dividend_statement(report: BacktestReport) -> dict[str, object] | None:
                         "market_value": p.market_value,
                         "locked_quantity": p.quantity - p.available_quantity,
                         "total_cost": p.quantity * p.average_cost,
-                        "source_ticker": next(
-                            e.source_ticker
-                            for e in (*book.events, *book.conversions)
-                            if e.instrument_id == iid
-                        ),
+                        "source_ticker": source_tickers[iid],
                     }
                     for iid, p in sorted(view.positions.items())
-                    if any(
-                        e.instrument_id == iid
-                        for e in (*book.events, *book.conversions)
-                    )
+                    if iid in source_tickers
                 ],
             }
             for day, view in report.account_series

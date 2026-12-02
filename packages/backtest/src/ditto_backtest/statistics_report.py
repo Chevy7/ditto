@@ -99,4 +99,5 @@ def build_report(
         account_series=tuple(snapshots),
         benchmark_series=benchmark_series,
         strategy_decision_dates=strategy_decision_dates,
+        target_turnover=collector.get_target_turnover(),
     )

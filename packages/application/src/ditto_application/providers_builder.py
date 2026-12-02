@@ -55,6 +55,7 @@ from ditto_application.processes.ingestion.data_provider import (
 )
 from ditto_application.processes.ingestion.frozen_history import FreezeScratchLayout
 from ditto_application.processes.ingestion.prepare_history import (
+    PaidRightsSnapshotReader,
     PrepareCanonicalHistory,
 )
 from ditto_application.settings import ResearchExecutionSettings, TradingSettings
@@ -185,6 +186,11 @@ class AppBuilderFactory(Provider):
         )
 
     @provide
+    def default_paid_rights_snapshot_reader(self) -> PaidRightsSnapshotReader:
+        """Keep native preparation available in containers without a Fuyao reader."""
+        return lambda _cutoff: None
+
+    @provide
     def prepare_canonical_history(
         self,
         metadata: MetadataService,
@@ -193,10 +199,17 @@ class AppBuilderFactory(Provider):
         settings: DataSourceSettings,
         scratch: FreezeScratchLayout,
         implementation: ResearchExecutionSettings,
+        paid_rights_reader: PaidRightsSnapshotReader,
     ) -> PrepareCanonicalHistory:
         """Explicit local publication; ordinary runs receive only the read catalog."""
         return PrepareCanonicalHistory(
-            metadata, snapshots, canonical, settings, scratch, implementation
+            metadata,
+            snapshots,
+            canonical,
+            settings,
+            scratch,
+            implementation,
+            paid_rights_reader=paid_rights_reader,
         )
 
     advance_a_share_history = provide(AdvanceAShareHistory)

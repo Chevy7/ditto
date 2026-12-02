@@ -1,8 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { HttpResponse, http } from "msw";
 import { createElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { mockBacktestRuns, mockBacktestTrades } from "@/mocks/fixtures/backtest";
 import { backtestHandlers } from "@/mocks/handlers/backtest";
 import { server } from "@/mocks/server";
 
@@ -68,6 +70,27 @@ describe("BacktestKpiStrip", () => {
 });
 
 describe("BacktestTrades", () => {
+	it("waits for saved trades when a live run completes", async () => {
+		let completed = false;
+		let reads = 0;
+		server.use(
+			http.get("/api/v1/backtests/runs/bt-001", () =>
+				HttpResponse.json({ data: { ...mockBacktestRuns[0], status: completed ? "completed" : "running" } }),
+			),
+			http.get("/api/v1/backtests/runs/bt-001/trades", () => {
+				reads++;
+				const data = completed ? mockBacktestTrades : [];
+				return HttpResponse.json({ data, pagination: { total: data.length, offset: 0, limit: 20, has_more: false } });
+			}),
+		);
+		render(<BacktestTrades jobId="bt-001" />, { wrapper: createWrapper() });
+		expect(await screen.findByText("成交记录将在回测报告保存后可读。")).toBeInTheDocument();
+		expect(reads).toBe(0);
+		completed = true;
+		expect(await screen.findByText("显示 1–2 / 2 笔已平仓交易", undefined, { timeout: 4000 })).toBeInTheDocument();
+		expect(reads).toBe(1);
+	});
+
 	it("渲染受控成交列", async () => {
 		render(<BacktestTrades jobId="bt-001" />, { wrapper: createWrapper() });
 		await expect(screen.findByText("Instrument")).resolves.toBeInTheDocument();
@@ -111,22 +134,43 @@ describe("BacktestTrades", () => {
 		expect(sellLink.getAttribute("href")).toContain("drillDirection=sell");
 	});
 
-	it("导出成交 CSV：与成交表同一次读取、同值行、携带 run 身份", async () => {
+	it("显示成交分页并按同一 run 导出全部交易", async () => {
+		const rows = Array.from({ length: 205 }, (_, index) => ({
+			...mockBacktestTrades[0],
+			instrument_id: 600519 + index,
+		}));
+		const requests: number[] = [];
+		server.use(
+			http.get("/api/v1/backtests/runs/bt-001/trades", ({ request }) => {
+				const { searchParams } = new URL(request.url);
+				const offset = Number(searchParams.get("offset") ?? 0);
+				const limit = Number(searchParams.get("limit") ?? 20);
+				if (limit === 100) requests.push(offset);
+				return HttpResponse.json({
+					data: rows.slice(offset, offset + limit),
+					pagination: { total: rows.length, offset, limit, has_more: offset + limit < rows.length },
+				});
+			}),
+		);
 		const createObjectURL = vi.fn<(blob: Blob) => string>(() => "blob:trades");
 		const revokeObjectURL = vi.fn();
 		vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL, revokeObjectURL }));
 		const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
 		try {
 			render(<BacktestTrades jobId="bt-001" />, { wrapper: createWrapper() });
-			await userEvent.click(await screen.findByRole("button", { name: "导出成交 CSV" }));
-			expect(createObjectURL).toHaveBeenCalledOnce();
+			await expect(screen.findByText("显示 1–20 / 205 笔已平仓交易")).resolves.toBeInTheDocument();
+			await userEvent.click(screen.getByRole("button", { name: "下一页" }));
+			await expect(screen.findByText("显示 21–40 / 205 笔已平仓交易")).resolves.toBeInTheDocument();
+			await userEvent.click(screen.getByRole("button", { name: "导出全部已平仓交易 CSV" }));
+			await waitFor(() => expect(createObjectURL).toHaveBeenCalledOnce());
 			const blob = createObjectURL.mock.calls[0]?.[0];
 			if (!blob) throw new Error("trades export did not produce a Blob");
 			const csv = await blob.text();
 			expect(csv).toContain("# run_id=bt-001");
-			// 行值与表格消费的同一 mock 读取结果一致（mockBacktestTrades 两条成交）
 			expect(csv).toContain("2025-04-03,600519,long,2025-03-03,1500,2025-04-03,1625,100,12500");
-			expect(csv).toContain("2025-09-18,300750,long,2025-08-01,220,2025-09-18,249.5,300,8850");
+			expect(csv).toContain("2025-04-03,600723,long,2025-03-03,1500,2025-04-03,1625,100,12500");
+			expect(csv.split("\r\n").slice(3)).toHaveLength(205);
+			expect(requests).toEqual([0, 100, 200]);
 			const anchor = anchorClick.mock.instances.at(-1) as HTMLAnchorElement | undefined;
 			expect(anchor?.download).toBe("bt-001-trades.csv");
 		} finally {

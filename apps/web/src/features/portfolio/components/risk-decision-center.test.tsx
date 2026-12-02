@@ -69,4 +69,20 @@ describe("RiskDecisionCenter", () => {
 		expect(screen.getByText("PIT provenance 不完整")).toBeInTheDocument();
 		expect(screen.getAllByRole("alert").length).toBeGreaterThanOrEqual(3);
 	});
+
+	it.each([
+		["unavailable", [], "尚未对账"],
+		["reconciled", ["cash"], "对账证据异常"],
+		["mismatch", [], "对账证据异常"],
+	] as const)("shows %s evidence without reporting an unsupported discrepancy", (status, differences, label) => {
+		render(
+			<RiskDecisionCenter
+				decision={createDailyDecisionV3ViewModel({
+					reconciliation: { status, differences, alertIdempotencyKey: null },
+				})}
+			/>,
+		);
+		expect(screen.getByText(label)).toBeVisible();
+		expect(screen.queryByText("对账不一致")).not.toBeInTheDocument();
+	});
 });

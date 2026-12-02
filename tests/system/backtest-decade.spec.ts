@@ -154,17 +154,17 @@ test("decade ETF rotation: missing inputs, repair, yearly table, lifecycle exits
 	if (!csv2022) throw new Error("missing 2022 csv row");
 	expect(csv2022).toContain(`,${row2022.trade_count},`);
 
-	// 成交 CSV 与页面同一读取结果；退市成员退出前买入、退出日后无卖出。
+	// 成交 CSV 导出全部分页。退市成员退出前买入、退出日后无卖出。
 	await page.getByRole("tab", { name: "成交" }).click();
 	const tradesDownload = page.waitForEvent("download");
-	await page.getByRole("button", { name: "导出成交 CSV" }).focus();
+	await page.getByRole("button", { name: "导出全部已平仓交易 CSV" }).focus();
 	await page.keyboard.press("Enter");
 	const tradesPath = await (await tradesDownload).path();
 	if (!tradesPath) throw new Error("trades csv missing");
 	const tradesCsv = await readFile(tradesPath, "utf8");
 	const tradesLines = tradesCsv.trimEnd().split(/\r?\n/);
 	expect(tradesLines[0]).toBe(`# run_id=${runId}`);
-	expect(tradesLines.length).toBeGreaterThan(3);
+	expect(tradesLines).toHaveLength(3 + repaired.aggregated_trade_stats.total_trades);
 	const terminatedFills = fills.filter((fill) => fill.instrument_id === 2_009_917);
 	expect(terminatedFills.some((fill) => fill.direction === "buy" && fill.trade_date < "2015-08-27")).toBe(
 		true,

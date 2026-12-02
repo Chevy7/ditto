@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
 	fetchBacktestAudit,
 	fetchBacktestBenchmark,
@@ -52,11 +52,12 @@ export function useBacktestBenchmark(runId: string) {
 	});
 }
 
-export function useBacktestTrades(runId: string) {
+export function useBacktestTrades(runId: string, offset: number, enabled: boolean) {
 	return useQuery({
-		queryKey: backtestKeys.trades(runId),
-		queryFn: () => fetchBacktestTrades(runId),
-		enabled: runId.length > 0,
+		queryKey: [...backtestKeys.trades(runId), offset],
+		queryFn: ({ signal }) => fetchBacktestTrades(runId, offset, undefined, signal),
+		placeholderData: keepPreviousData,
+		enabled: enabled && runId.length > 0,
 	});
 }
 

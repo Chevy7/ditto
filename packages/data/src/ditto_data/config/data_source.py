@@ -214,10 +214,10 @@ class DividendAmountRuling(BaseModel):
                 proof.anchor_date
                 <= exclusion.record_date
                 <= proof.notice_date
-                < self.ex_date
+                <= self.ex_date
             )
         ):
-            raise ValueError("opening reference must precede the ex session")
+            raise ValueError("opening reference must be dated by the ex session")
         reference = self.suspension_reference
         if reference and (
             self.keep

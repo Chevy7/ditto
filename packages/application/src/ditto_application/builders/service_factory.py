@@ -18,7 +18,9 @@ from ditto_backtest.data_feed import (
     ProviderBackedDataFeed,
     SnapshotProviders,
 )
+from ditto_backtest.delisting_valuation import DelistingValuation
 from ditto_backtest.engine_steps import is_rebalance_day
+from ditto_backtest.paid_rights import PaidRightsPolicy, PaidRightsTerms
 from ditto_backtest.participation import apply_market_participation, daily_participation
 from ditto_backtest.result import (
     BacktestAccountStateSnapshot,
@@ -57,6 +59,7 @@ from ditto_kernel.identity import InstrumentId
 from ditto_kernel.order import OrderSide, OrderType
 from ditto_kernel.trading import FeeModel, InstrumentRuleProvider, InstrumentRules
 from ditto_portfolio.accounting import Account, CashBook, Position
+from ditto_portfolio.accounting.account import AccountView
 from ditto_portfolio.accounting.conversions import ShareConversion
 from ditto_portfolio.accounting.dividends import Distribution
 from ditto_risk.pre_trade import (
@@ -100,6 +103,7 @@ from ditto_application.contracts import (
     CostConfig,
 )
 from ditto_application.exceptions import AppBuilderError, AppError
+from ditto_application.processes.execution._factor_bundle import factor_history_days
 from ditto_application.processes.execution.backtest_audit import resolve_run_id
 from ditto_application.processes.execution.backtest_process import (
     DEFAULT_KNOWLEDGE_LAG_DAYS,
@@ -332,15 +336,9 @@ def _compute_max_lookback(
     compiled: CompiledExpressions | None,
 ) -> int:
     """计算因子表达式所需最大 lookback 天数."""
-    if compiled is None:
+    if compiled is None or not compiled.expressions:
         return REGIME_DEFAULT_LOOKBACK
-    return max(
-        1,
-        max(
-            (expr.analysis.lookback for expr in compiled.expressions),
-            default=REGIME_DEFAULT_LOOKBACK,
-        ),
-    )
+    return max(1, factor_history_days(compiled.expressions))
 
 
 def _data_window_start(computed: str) -> str:
@@ -568,6 +566,7 @@ class PublishedBacktestRuntime:
     slippage_model: SlippageModel | None = None
     frozen_inputs_release: Callable[[], None] | None = None
     validate_inputs: Callable[[], None] | None = None
+    delisting_valuation: Callable[[AccountView, str], DelistingValuation] | None = None
 
 
 def _resolve_backtest_catalog_request(
@@ -896,6 +895,7 @@ class BacktestRuntimeBuilder:
                 rebalance_freq=frequency,
                 start_date=start,
                 end_date=end,
+                historical_reconstruction=request.historical_reconstruction,
             )
             history_request = self._prepare_history_request(
                 config=config,
@@ -1340,6 +1340,17 @@ class BacktestRuntimeBuilder:
                 raise AppBuilderError(f"missing asset rule: {iid} {trade_date}")
             return rules[iid]
 
+        policy = runtime.spec.params.get("rights_issue_policy")
+        if policy is not None and not isinstance(policy, str):
+            raise AppBuilderError("rights_issue_policy requires subscribe or decline")
+        try:
+            paid_rights_policy = (
+                PaidRightsPolicy(policy) if policy is not None else None
+            )
+        except ValueError as exc:
+            raise AppBuilderError(
+                "rights_issue_policy requires subscribe or decline"
+            ) from exc
         brokerage = BacktestBrokerage(
             account=_build_account(
                 initial_cash=config.initial_cash,
@@ -1358,6 +1369,32 @@ class BacktestRuntimeBuilder:
                 ),
             ),
             rules_getter=rules_getter,
+            paid_rights=tuple(
+                PaidRightsTerms(
+                    issue.identity,
+                    InstrumentId(issue.instrument_id),
+                    issue.record_date,
+                    issue.payment_date,
+                    issue.ex_date,
+                    issue.sellable_on,
+                    issue.subscription_price,
+                    issue.share_ratio,
+                    tuple(
+                        (notice.notice_date, notice.source_snapshot_id)
+                        for notice in issue.notices
+                    ),
+                )
+                for issue in historical_provider.paid_rights
+                if config.start_date <= str(issue.record_date) <= config.end_date
+                or (
+                    settlement_state is not None
+                    and any(
+                        state.issue_id == issue.identity
+                        for state in settlement_state.paid_rights
+                    )
+                )
+            ),
+            paid_rights_policy=paid_rights_policy,
         )
         if settlement_state is not None:
             brokerage.restore_settlement_state(settlement_state)
@@ -1385,6 +1422,7 @@ class BacktestRuntimeBuilder:
             rule_provider=rule_provider,
             slippage_model=resolved_slippage,
             validate_inputs=historical_provider.assert_usable,
+            delisting_valuation=historical_provider.delisting_valuation,
             frozen_inputs_release=historical_provider.release,
         )
 
@@ -1458,6 +1496,12 @@ class BacktestRuntimeBuilder:
             ),
             calendar_end=calendar_end,
         )
+        if (
+            config.historical_reconstruction
+            and runtime.spec.params.get("rights_issue_policy")
+            == PaidRightsPolicy.DECLINE
+        ):
+            request = replace(request, reconstruct_declined_rights=True)
         day_index = {day: index for index, day in enumerate(days)}
         if config.resume_from_run_id:
             checkpoint_index = day_index.get(config.resume_checkpoint_trade_date)
@@ -1905,6 +1949,7 @@ class StrategyServiceFactory:
             slippage_model=runtime.slippage_model or resolved_options.slippage_model,
             frozen_inputs_release=runtime.frozen_inputs_release,
             validate_inputs=runtime.validate_inputs,
+            delisting_valuation=runtime.delisting_valuation,
         )
         if resolved_options.fee_model is None:
             resolved_options = replace(
@@ -1954,36 +1999,15 @@ class StrategyServiceFactory:
         options: BacktestServiceOptions | None,
     ) -> BacktestServiceOptions:
         """将容器内控制面服务并入 BacktestServiceOptions。"""
-        if options is None:
-            return BacktestServiceOptions(
-                audit_service=self._audit_service,
-                artifact_service=self._artifact_service,
-                evidence_layout=self._evidence_layout,
-                run_service=self._run_service,
-                checkpoint_writer=self._checkpoint_writer,
-                lineage_recorder=self._lineage_recorder,
-            )
-        return BacktestServiceOptions(
-            fee_model=options.fee_model,
-            slippage_model=options.slippage_model,
-            rule_provider=options.rule_provider,
-            post_trade_guard=options.post_trade_guard,
-            compiled_expressions=options.compiled_expressions,
+        options = options or BacktestServiceOptions()
+        return replace(
+            options,
             audit_service=options.audit_service or self._audit_service,
             artifact_service=options.artifact_service or self._artifact_service,
             evidence_layout=options.evidence_layout or self._evidence_layout,
-            artifact_dir=options.artifact_dir,
-            display_map=options.display_map,
             run_service=options.run_service or self._run_service,
-            external_should_stop=options.external_should_stop,
             checkpoint_writer=options.checkpoint_writer or self._checkpoint_writer,
-            checkpoint_interval_days=options.checkpoint_interval_days,
             lineage_recorder=options.lineage_recorder or self._lineage_recorder,
-            allow_experimental_data=options.allow_experimental_data,
-            restore_runtime_state=options.restore_runtime_state,
-            frozen_inputs_release=options.frozen_inputs_release,
-            validate_inputs=options.validate_inputs,
-            report_request_hash=options.report_request_hash,
         )
 
     @staticmethod

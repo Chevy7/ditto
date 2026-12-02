@@ -1,13 +1,16 @@
+import { useMutation } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { ApiError } from "@/api/errors";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { OverlayFactList, PageActionOverlay } from "@/components/domain/page-action-overlay";
 import { StatusBadge } from "@/components/status/status-badge/status-badge";
 import { Button } from "@/components/ui/button";
+import { fetchAllBacktestTrades } from "../api/backtests";
 import { useBacktestAudit, useBacktestRun, useBacktestTrades } from "../hooks";
 import { downloadTextBlob } from "../lib/download";
 import { toTradesCsv } from "../lib/trades-csv";
 import type { BacktestAuditRecord, BacktestTradeRecord } from "../types";
+import { isBacktestInProgress } from "../types";
 
 interface BacktestTradesProps {
 	readonly jobId: string;
@@ -21,10 +24,18 @@ const SIDE_VARIANT: Record<string, "trade" | "risk"> = {
 };
 
 export function BacktestTrades({ jobId }: BacktestTradesProps) {
-	const query = useBacktestTrades(jobId);
+	const [offset, setOffset] = useState(0);
 	const runQuery = useBacktestRun(jobId);
+	const run = runQuery.data;
+	const running = isBacktestInProgress(run?.status);
+	const query = useBacktestTrades(jobId, offset, !!run && !running && run.reportState !== "missing");
 	const auditQuery = useBacktestAudit(jobId);
 	const [selected, setSelected] = useState<BacktestTradeRecord | null>(null);
+	const partial = run?.status === "failed" || run?.status === "cancelled";
+	const exportTrades = useMutation({
+		mutationFn: (total: number) => fetchAllBacktestTrades(jobId, total),
+		onSuccess: (trades) => downloadTextBlob(toTradesCsv(jobId, trades, partial), `${jobId}-trades.csv`),
+	});
 
 	const evidenceRows = useMemo(() => {
 		if (!selected) return [];
@@ -33,7 +44,14 @@ export function BacktestTrades({ jobId }: BacktestTradesProps) {
 		return rows.filter((row) => row.instrumentId === selected.instrumentId && dates.has(row.tradeDate));
 	}, [auditQuery.data, selected]);
 
-	if (query.isLoading) return <LoadingSkeleton variant="table" rows={8} />;
+	if (query.isLoading || runQuery.isLoading) return <LoadingSkeleton variant="table" rows={8} />;
+	if (running)
+		return (
+			<p role="status" className="p-4 text-xs">
+				成交记录将在回测报告保存后可读。
+			</p>
+		);
+	if (run?.reportState === "missing") return <p className="p-4 text-xs">留存报告不可用，成交记录无法读取。</p>;
 	if (query.error) {
 		const message =
 			query.error instanceof ApiError
@@ -50,7 +68,12 @@ export function BacktestTrades({ jobId }: BacktestTradesProps) {
 			</div>
 		);
 	}
-	const trades = query.data ?? [];
+	const {
+		trades,
+		total,
+		limit,
+		offset: displayedOffset,
+	} = query.data ?? { trades: [], total: 0, limit: 20, offset: 0 };
 
 	return (
 		<section className="overflow-hidden rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1)">
@@ -63,18 +86,55 @@ export function BacktestTrades({ jobId }: BacktestTradesProps) {
 					<span className="text-right">PnL</span>
 					<span className="text-right">证据</span>
 				</div>
-				<Button
-					type="button"
-					size="xs"
-					variant="outline"
-					disabled={trades.length === 0}
-					onClick={() => downloadTextBlob(toTradesCsv(jobId, trades), `${jobId}-trades.csv`)}
-				>
-					导出成交 CSV
-				</Button>
+				<div className="mt-2 flex items-center gap-2">
+					{total > 0 && (
+						<span className="text-xs" aria-live="polite">
+							{partial ? "已保存前缀 · " : ""}显示 {displayedOffset + 1}–{displayedOffset + trades.length} / {total}{" "}
+							笔已平仓交易
+						</span>
+					)}
+					{total > limit && (
+						<>
+							<Button
+								type="button"
+								size="xs"
+								variant="outline"
+								disabled={offset === 0 || query.isPlaceholderData}
+								onClick={() => setOffset(offset - limit)}
+							>
+								上一页
+							</Button>
+							<Button
+								type="button"
+								size="xs"
+								variant="outline"
+								disabled={offset + limit >= total || query.isPlaceholderData}
+								onClick={() => setOffset(offset + limit)}
+							>
+								下一页
+							</Button>
+						</>
+					)}
+					<Button
+						type="button"
+						size="xs"
+						variant="outline"
+						disabled={total === 0 || exportTrades.isPending}
+						onClick={() => exportTrades.mutate(total)}
+					>
+						{exportTrades.isPending ? "正在导出…" : "导出全部已平仓交易 CSV"}
+					</Button>
+				</div>
+				{exportTrades.error && (
+					<p role="alert" className="text-xs text-(--color-led-danger)">
+						{exportTrades.error.message}
+					</p>
+				)}
 			</div>
 			{trades.length === 0 ? (
-				<p className="p-4 text-xs text-(--color-foreground-tertiary)">当前运行没有已平仓交易。</p>
+				<p className="p-4 text-xs text-(--color-foreground-tertiary)">
+					{run?.status === "completed" ? "当前运行没有已平仓交易。" : "没有已发布的平仓交易记录。"}
+				</p>
 			) : (
 				<div className="divide-y divide-(--color-border-subtle)">
 					{trades.map((trade) => (

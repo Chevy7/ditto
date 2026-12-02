@@ -213,15 +213,25 @@ def build_daily_decision_v3_report(
     else:
         missing = ()
     reasons: list[str] = list(missing)
-    reasons.extend(projection.blocking_reasons)
+    reasons.extend(
+        code
+        for code in projection.blocking_reasons
+        if code != "RECONCILIATION_MISMATCH"
+    )
     v2_status = str(v2.readiness.get("status", "blocked"))
     if v2_status == "blocked":
         reasons.append("V2_READINESS_BLOCKED")
     if not missing:
         if projection.portfolio_construction.status not in {"optimal", "legacy"}:
             reasons.append("PORTFOLIO_CONSTRUCTION_NOT_READY")
-        if projection.reconciliation.status != "reconciled":
-            reasons.append("RECONCILIATION_MISMATCH")
+        reconciliation_reason = _reconciliation_reason(projection.reconciliation)
+        if (
+            "RECONCILIATION_MISMATCH" in projection.blocking_reasons
+            and reconciliation_reason != "RECONCILIATION_MISMATCH"
+        ):
+            reconciliation_reason = "RECONCILIATION_EVIDENCE_INVALID"
+        if reconciliation_reason:
+            reasons.append(reconciliation_reason)
         reasons.extend(_projection_evidence_reasons(projection))
     stable_reasons = tuple(dict.fromkeys(reasons))
     readiness = (
@@ -256,6 +266,20 @@ def _missing_projection() -> DailyDecisionV3Projection:
 def _identity_string(report: DailyDecisionV2Report, key: str) -> str | None:
     value = report.identity.get(key)
     return value if isinstance(value, str) and value.strip() else None
+
+
+def _reconciliation_reason(section: ReconciliationSection) -> str | None:
+    if section.status == "reconciled" and not section.differences:
+        return None
+    if section.status == "unavailable" and not section.differences:
+        return "RECONCILIATION_NOT_EVALUATED"
+    if (
+        section.status == "mismatch"
+        and section.differences
+        and all(item.strip() for item in section.differences)
+    ):
+        return "RECONCILIATION_MISMATCH"
+    return "RECONCILIATION_EVIDENCE_INVALID"
 
 
 def _projection_evidence_reasons(
@@ -316,10 +340,6 @@ def _projection_evidence_reasons(
         )
     ):
         reasons.append("FACTOR_RISK_EVIDENCE_INVALID")
-
-    reconciliation = projection.reconciliation
-    if reconciliation.status == "reconciled" and reconciliation.differences:
-        reasons.append("RECONCILIATION_EVIDENCE_INVALID")
 
     provenance = projection.provenance
     timestamps = (

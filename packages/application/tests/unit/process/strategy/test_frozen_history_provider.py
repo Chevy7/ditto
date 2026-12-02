@@ -623,6 +623,112 @@ def test_halt_without_a_past_valuation_cannot_take_a_future_quote():
         )
 
 
+@pytest.mark.parametrize("overlap_visible", [True, False])
+def test_huangtai_retained_halt_factors_require_a_same_source_predecessor(
+    overlap_visible,
+):
+    from ditto_application.processes.ingestion.ordinary_market import (
+        ordinary_market_transform,
+    )
+    from ditto_execution.reality.ordinary_equity import (
+        CashEquityListing,
+        ordinary_equity_rules,
+    )
+    from ditto_execution.rules import InMemoryRuleProvider
+
+    ticker, iid = "000995.SZ", InstrumentId(1_000_410)
+    days = [date(2019, 5, day) for day in (10, 13, 14)]
+    source = "snapshot:tushare:adj_factor:sha256:"
+    monthly = (
+        source + "6901ce534a895bcd8e57f01f6636c26ab2a19f1147df1fd252979f1cee5be88c"
+    )
+    daily = source + "c3f2cc3895e50c004a0b7223a9991583a4ff12d48b10619707186cb3d3fd3060"
+    bars = pl.DataFrame(
+        {
+            "instrument_id": [iid] * 3,
+            "source_ticker": [ticker] * 3,
+            "trade_date": days,
+            "valuation_date": [date(2019, 4, 25)] * 3,
+            "close": [7.47] * 3,
+            "volume": [0.0] * 3,
+            "amount": [0.0] * 3,
+            "is_st": [False] * 3,
+            "is_suspended": [True] * 3,
+            "is_valuation_only": [True] * 3,
+            "source": ["tushare"] * 3,
+            "source_snapshot_id": ["snapshot:tushare:stock_daily:fixture"] * 3,
+            "status_source_snapshot_id": ["snapshot:tushare:stock_status:fixture"] * 3,
+        }
+    )
+    payload = pl.DataFrame(
+        {
+            "source_ticker": [ticker] * 3,
+            "trade_date": days,
+            "knowledge_date": [days[0] if overlap_visible else days[1], *days[1:]],
+            "adj_factor": [1.686] * 3,
+        }
+    )
+    snapshot = ProviderSnapshot.create(
+        ProviderSnapshotDraft(
+            dataset_id="adj_factor",
+            source="tushare",
+            request_start="2019-05-06",
+            request_end="2019-05-31",
+            schema_version="adj_factor.v1",
+            checksum="1" * 32,
+            canonical_asset=DataAssetRef("adj_factor", "market"),
+            request_parameters_hash="2" * 32,
+            response_metadata=(),
+            row_count=payload.height,
+            payload_uri="adj_factor.parquet",
+            payload_retained=True,
+            created_at=_RECEIPT,
+        )
+    )
+    snapshot = replace(snapshot, snapshot_id=monthly)
+    reader = MagicMock(spec=SnapshotReadService)
+    reader.list_snapshots.return_value = (snapshot,)
+    reader.read.return_value = SnapshotContents(snapshot, None, _RECEIPT, payload)
+    provider = FrozenHistoryProvider(
+        reader, frozen_at=datetime(2026, 12, 1, 4, tzinfo=UTC)
+    )
+    provider._ticker_ids = {ticker: iid}
+    provider._completed_ids = frozenset((monthly,))
+    original = payload.head(1).with_columns(
+        pl.lit(iid).alias("instrument_id"),
+        pl.lit(daily).alias("source_snapshot_id"),
+        pl.lit(days[0]).alias("knowledge_date"),
+        pl.lit(1.6856).alias("adj_factor"),
+    )
+    query = BarQuery(instruments=(ticker,), start=str(days[0]), end=str(days[-1]))
+    marks, factors = provider._reviewed_huangtai_suspension_factors(
+        bars, original, query
+    )
+    execution = provider._with_adjustment_factors(marks, factors)
+    definition, trading, fees = ordinary_equity_rules(
+        CashEquityListing(iid, "000995", "stock", "SZSE", "2000-12-29", None),
+        commission_rate=0.0,
+        start=query.start,
+        end=query.end,
+        historical_reconstruction=True,
+    )
+    rules = InMemoryRuleProvider({iid: definition}, {iid: [trading]}, {iid: [fees]})
+    verified = ordinary_market_transform(
+        rules, start_date=query.start, retain_stock_conflicts=True
+    )(execution)
+    assert verified["adj_factor"].to_list() == [1.6856, 1.686, 1.686]
+    assert verified["adjustment_source_snapshot_id"].to_list() == [
+        daily,
+        monthly,
+        monthly,
+    ]
+    assert verified["execution_gap"].to_list() == [
+        None,
+        None if overlap_visible else "unverified_corporate_action",
+        None,
+    ]
+
+
 def test_long_halt_retains_frozen_quote_before_warmup_without_adding_signal_history():
     provider, _, _ = _provider(stock=True, halted=True, start="2014-10-14")
     execution = provider.get_bars(
@@ -2032,6 +2138,79 @@ def test_recent_history_matches_full_adjustment_with_sparse_and_late_factors():
     ).equals(expected.filter(pl.col("instrument_id") == int(_IID)))
 
 
+def test_recent_history_counts_sessions_after_selecting_visible_quote_revisions():
+    provider, _, _ = _provider()
+    daily = provider._frame_view("etf_daily").collect()
+    revision = daily.filter(pl.col("trade_date") == date(2014, 10, 15)).with_columns(
+        pl.lit(date(2014, 10, 17)).alias("knowledge_date"),
+        pl.lit(12.0).alias("close"),
+        pl.lit("late-close").alias("source_snapshot_id"),
+    )
+    provider._frames["etf_daily"] = pl.concat([daily, revision])
+    query = BarQuery(
+        instruments=("510300.SH",),
+        start="2014-10-13",
+        end="2014-10-15",
+        asof="2014-10-16",
+        adj="qfq",
+    )
+    first = provider.recent_bars(query, 3)
+    assert first["close"].to_list() == [10.0, 10.0, 10.0]
+    revised = provider.recent_bars(replace(query, asof="2014-10-17"), 3)
+    assert revised["trade_date"].equals(first["trade_date"])
+    assert revised["close"].to_list() == [10.0, 10.0, 12.0]
+    assert revised["source_snapshot_id"][-1] == "late-close"
+
+
+@pytest.mark.parametrize("stock", [True, False])
+def test_frozen_adjustment_uses_mode_specific_factor_lineage(stock):
+    provider, _, _ = _provider(stock=stock, future_close=200.0)
+    dataset = "adj_factor" if stock else "fund_adj"
+    factors = provider._frame_view(dataset).collect()
+    factors = factors.with_columns(
+        pl.when(pl.col("trade_date") < date(2014, 10, 16))
+        .then(2.0)
+        .otherwise(4.0)
+        .alias("adj_factor"),
+        pl.when(pl.col("trade_date") < date(2014, 10, 16))
+        .then(pl.lit("before-action"))
+        .otherwise(pl.lit("after-action"))
+        .alias("source_snapshot_id"),
+    )
+    late_revision = factors.tail(1).with_columns(
+        pl.lit(5.0).alias("adj_factor"),
+        pl.lit("revised-factor").alias("source_snapshot_id"),
+    )
+    provider._frames[dataset] = pl.concat([factors.head(4), late_revision])
+    query = BarQuery(
+        instruments=("000001.SZ" if stock else "510300.SH",),
+        start="2014-10-13",
+        end="2014-10-17",
+        asof="2014-10-17",
+        adj="hfq",
+    )
+
+    hfq = provider.get_bars(query)
+    assert hfq["close"].to_list() == [20.0, 20.0, 20.0, 40.0]
+    assert hfq["adjustment_source_snapshot_id"].to_list() == [
+        "before-action",
+        "before-action",
+        "before-action",
+        "after-action",
+    ]
+    later = provider.get_bars(replace(query, asof="2014-10-18"))
+    assert later["close"][-1] == 1000.0
+    assert later["adjustment_source_snapshot_id"][-1] == "revised-factor"
+
+    qfq = provider.get_bars(replace(query, adj="qfq"))
+    assert qfq["close"].to_list() == [5.0, 5.0, 5.0, 10.0]
+    assert (
+        qfq["adjustment_baseline_source_snapshot_id"].to_list() == ["after-action"] * 4
+    )
+    assert qfq["adjustment_source_snapshot_id"][0].startswith("snapshot-set:")
+    assert qfq["adjustment_source_snapshot_id"][-1] == "after-action"
+
+
 def test_issuer_restructuring_reference_requires_same_anchor_and_native_factors():
     provider, _, _ = _provider(stock=True)
     days = [date(2014, 10, day) for day in range(13, 18)]
@@ -2718,11 +2897,14 @@ def test_differential_reference_requires_an_exact_event_and_visible_receipt():
     assert not conflict_sources
 
 
-def test_restructuring_opening_reference_requires_received_notice_and_native_anchor():
+@pytest.mark.parametrize("ticker", ["300159.SZ", "300209.SZ"])
+def test_restructuring_opening_reference_requires_received_notice_and_native_anchor(
+    ticker,
+):
     from ditto_data.services.cash_dividends import reviewed_nonholder_distributions
 
     ruling = next(
-        r for r in reviewed_nonholder_distributions() if r.source_ticker == "300159.SZ"
+        r for r in reviewed_nonholder_distributions() if r.source_ticker == ticker
     )
     terms = ruling.nonholder_distribution
     assert terms is not None
@@ -2739,6 +2921,7 @@ def test_restructuring_opening_reference_requires_received_notice_and_native_anc
             "trade_date": [terms.record_date, ruling.ex_date],
             "valuation_date": [proof.anchor_date, ruling.ex_date],
             "close": [proof.anchor_close, 3.38],
+            "pre_close": [proof.anchor_close, proof.reference_close],
             "adj_factor": [18.378, 21.6324],
             "source_snapshot_id": ["snapshot:tushare:stock_daily:sha256:quote"] * 2,
             "adjustment_source_snapshot_id": ["snapshot:tushare:adj_factor:sha256:adj"]
@@ -2746,12 +2929,12 @@ def test_restructuring_opening_reference_requires_received_notice_and_native_anc
         }
     )
 
-    def prepare(cutoff, rows, *, anchor_amount=4.0, reference=2.88, anchor_known=None):
+    def prepare(cutoff, rows, *, anchor_amount=4.0, reference=None, anchor_known=None):
         provider = FrozenHistoryProvider(reader, frozen_at=cutoff, source="tushare")
         changed = terms.model_copy(
             update={
                 "opening_reference": proof.model_copy(
-                    update={"reference_close": reference}
+                    update={"reference_close": reference or proof.reference_close}
                 )
             }
         )
@@ -2789,7 +2972,7 @@ def test_restructuring_opening_reference_requires_received_notice_and_native_anc
     assert changed != new
     assert unseen == {}
     assert old_sources == []
-    assert verified == {(iid, str(ruling.ex_date)): 2.88}
+    assert verified == {(iid, str(ruling.ex_date)): proof.reference_close}
     assert [source["snapshot_id"] for source in new_sources] == [
         proof.source_snapshot_id
     ]
@@ -2806,6 +2989,13 @@ def test_restructuring_opening_reference_requires_received_notice_and_native_anc
         proof.observed_at, bars, anchor_known=ruling.ex_date + timedelta(days=1)
     )
     assert late_anchor == {}
+    if proof.notice_date == ruling.ex_date:
+        wrong_reference = bars.with_columns(
+            (pl.col("pre_close") + 0.01).alias("pre_close")
+        )
+        _, disputed, disputed_sources = prepare(proof.observed_at, wrong_reference)
+        assert disputed == {}
+        assert disputed_sources == []
 
 
 def test_financial_snapshot_bounds_eps_basis_only_after_an_observed_share_event():

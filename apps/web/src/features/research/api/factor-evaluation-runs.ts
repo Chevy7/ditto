@@ -280,7 +280,9 @@ export function toFactorEvaluationRunDetail(value: RunDetailDTO): FactorEvaluati
 		throw new Error("评价序列标签证据无效");
 	}
 	const statistics = value.ic_statistics === undefined ? value.ic_summary : value.ic_statistics;
-	const descriptive = statistics ?? ((value.ic_summary.valid_days ?? 0) > 0 ? value.ic_summary : null);
+	const validDays = value.ic_summary.valid_days ?? series.ic.filter(Number.isFinite).length;
+	const descriptive = validDays > 0 ? value.ic_summary : null;
+	const inference = validDays > 2 ? statistics : null;
 	return {
 		...summary,
 		dailyCoverage:
@@ -297,11 +299,11 @@ export function toFactorEvaluationRunDetail(value: RunDetailDTO): FactorEvaluati
 		icSummary: {
 			mean: descriptive?.mean ?? null,
 			std: descriptive?.std ?? null,
-			icir: statistics?.icir ?? null,
-			tStat: statistics?.t_stat ?? null,
-			pValue: statistics?.p_value ?? null,
+			icir: descriptive?.icir ?? null,
+			tStat: inference?.t_stat ?? null,
+			pValue: inference?.p_value ?? null,
 			winRate: descriptive?.win_rate ?? null,
-			validDays: value.ic_summary.valid_days ?? null,
+			validDays,
 		},
 		series: {
 			nQuantiles: series.n_quantiles,

@@ -88,7 +88,8 @@ describe("system overview API adapter", () => {
 
 		await expect(fetchSystemCatalogAssets()).resolves.toMatchObject([{ rowCount: null }]);
 		await expect(fetchSystemSourceHealth(scope)).resolves.toMatchObject({
-			attentionItems: [{ reasons: [] }],
+			attentionItems: [],
+			sourceNotes: [{ reasons: [] }],
 			fundShare: {
 				freshness: "stale",
 				completedAt: "2026-11-21T02:18:20Z",

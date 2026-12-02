@@ -12,10 +12,12 @@ Synchronizer 提供的 bars 已通过 StepContext.bars 传入，
 from __future__ import annotations
 
 from ditto_execution.brokerage import Brokerage
+from ditto_execution.trade_builder import TradeBuilder
 from ditto_kernel import traced
 from ditto_kernel.identity import InstrumentId
 from ditto_strategy.alpha.context import StrategyContext
 
+from ditto_backtest.brokerage import BacktestBrokerage
 from ditto_backtest.steps.types import StepContext, StepResult
 
 __all__ = ["DataFetchStep"]
@@ -36,19 +38,35 @@ class DataFetchStep:
         input_instruments: set[InstrumentId],
         bar_fingerprints: dict[InstrumentId, list[tuple[str, float]]] | None,
         source_snapshot_ids: dict[InstrumentId, set[str]] | None = None,
+        *,
+        trade_builder: TradeBuilder | None = None,
     ) -> None:
         self._brokerage = brokerage
         self._strategy_context = strategy_context
         self._input_instruments = input_instruments
         self._bar_fingerprints = bar_fingerprints
         self._source_snapshot_ids = source_snapshot_ids
+        self._trade_builder = trade_builder
 
     @traced("backtest.step.data_fetch")
     def execute(self, ctx: StepContext) -> StepResult:
         """获取账户快照并累积数据指纹。"""
         trade_date = ctx.time_context.trade_date
-        self._brokerage.settle(trade_date)
-        account_view = self._brokerage.get_account()
+        brokerage = self._brokerage
+        matcher = self._trade_builder
+        allocations = ()
+        if isinstance(brokerage, BacktestBrokerage) and matcher is not None:
+            allocations = brokerage.settle_with_paid_allocations(trade_date)
+        else:
+            brokerage.settle(trade_date)
+        account_view = brokerage.get_account()
+        if allocations and matcher is not None:
+            matcher.apply_distributions(account_view.dividends)
+            matcher.apply_conversions(
+                account_view.dividends.conversions, day=trade_date
+            )
+            for allocation in allocations:
+                matcher.record_paid_allocation(allocation)
 
         # 收集输入标的 -- 用于 RunManifest input_refs
         self._input_instruments.update(ctx.bars.keys())

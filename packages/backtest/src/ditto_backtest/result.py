@@ -29,6 +29,7 @@ from ditto_backtest._checkpoint_codec import (
     payload_str as _payload_str,
 )
 from ditto_backtest.manifest import RunManifest
+from ditto_backtest.paid_rights import PaidRightsCheckpoint
 from ditto_backtest.runtime_state import (
     BacktestDelayedSignalSnapshot,
     BacktestPendingOrderSnapshot,
@@ -99,24 +100,30 @@ class BacktestSettlementStateSnapshot:
     """Checkpoint-safe settlement state snapshot for future state-restored resume."""
 
     frozen_quantities: tuple[BacktestFrozenQuantitySnapshot, ...] = ()
+    paid_rights: tuple[PaidRightsCheckpoint, ...] = ()
 
     @classmethod
     def from_frozen_quantities(
         cls,
         frozen_quantities: Mapping[InstrumentId, Mapping[str, int]],
+        paid_rights: tuple[PaidRightsCheckpoint, ...] = (),
     ) -> BacktestSettlementStateSnapshot:
         """Convert brokerage frozen-quantity state into deterministic payload."""
         return cls(
             frozen_quantities=_snapshot_frozen_quantities(frozen_quantities),
+            paid_rights=paid_rights,
         )
 
     def to_payload(self) -> dict[str, object]:
         """Return stable JSON payload for persistence and hashing."""
-        return {
+        payload: dict[str, object] = {
             "frozen_quantities": [
                 frozen.to_payload() for frozen in self.frozen_quantities
             ],
         }
+        if self.paid_rights:
+            payload["paid_rights"] = [item.to_payload() for item in self.paid_rights]
+        return payload
 
     def to_json(self) -> str:
         """Serialize the settlement state with deterministic key ordering."""
@@ -138,7 +145,13 @@ class BacktestSettlementStateSnapshot:
             frozen_quantities=tuple(
                 BacktestFrozenQuantitySnapshot.from_payload(frozen)
                 for frozen in _payload_sequence(data, "frozen_quantities")
+            ),
+            paid_rights=tuple(
+                PaidRightsCheckpoint.from_payload(issue)
+                for issue in _payload_sequence(data, "paid_rights")
             )
+            if "paid_rights" in data
+            else (),
         )
 
     @classmethod
@@ -196,7 +209,10 @@ class BacktestCheckpoint:
     @property
     def can_resume(self) -> bool:
         """是否仍有后续交易日可恢复执行。"""
-        return self.resume_from is not None
+        return self.resume_from is not None and (
+            self.runtime_state is None
+            or self.runtime_state.post_trade_guard_state_json != "null"
+        )
 
     @property
     def account_state_json(self) -> str:

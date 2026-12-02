@@ -197,6 +197,9 @@ class CatalogSourceHealthResponse(BaseModel):
     last_error_code: str | None = Field(
         default=None, description="最近一次摄取失败代码"
     )
+    last_error_permanent: bool | None = Field(
+        default=None, description="已分类的最近摄取失败是否需人工修复"
+    )
 
 
 class CatalogSourceHealthReportResponse(BaseModel):

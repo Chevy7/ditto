@@ -120,16 +120,18 @@ test.describe
 		expect(browserErrors).toEqual([]);
 	});
 
-	test("trades tab exports a CSV with the same rows and identity as the displayed table", async ({ page }) => {
+	test("trades tab pages the table and exports all saved closed trades", async ({ page }) => {
 		const browserErrors = captureBrowserErrors(page);
 		await page.goto(`${webOrigin}/research/backtests/${RUN_ID}`);
 		await page.getByRole("tab", { name: "成交" }).click();
 
 		const records = page.locator("[data-info-unit='trade-record']");
-		await expect(records.first()).toBeVisible();
-		const tableRows = await records.count();
+		await expect(records).toHaveCount(20);
+		await expect(page.getByText("显示 1–20 / 118 笔已平仓交易")).toBeVisible();
+		await page.getByRole("button", { name: "下一页" }).press("Enter");
+		await expect(page.getByText("显示 21–40 / 118 笔已平仓交易")).toBeVisible();
 
-		const exportButton = page.getByRole("button", { name: "导出成交 CSV" });
+		const exportButton = page.getByRole("button", { name: "导出全部已平仓交易 CSV" });
 		await exportButton.focus();
 		const downloaded = page.waitForEvent("download");
 		await page.keyboard.press("Enter");
@@ -138,12 +140,11 @@ test.describe
 		const path = await download.path();
 		if (!path) throw new Error("trades CSV download missing");
 		const csv = await readFile(path, "utf8");
-		// 身份注释 + 与表格同值的行：行数（去身份注释与表头）与页面表格行数一致
 		expect(csv).toContain(`# run_id=${RUN_ID}`);
 		const dataRows = csv
 			.split("\n")
 			.filter((line) => line && !line.startsWith("#") && !line.startsWith("trade_date,"));
-		expect(dataRows).toHaveLength(tableRows);
+		expect(dataRows).toHaveLength(118);
 		// 每行都是日期/instrument 开头的结构化数据（与表格同源同口径）
 		for (const row of dataRows) {
 			expect(row).toMatch(/^\d{4}-\d{2}-\d{2},\d+,(buy|sell|long|short),/);
