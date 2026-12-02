@@ -1,13 +1,13 @@
 # ETF 跨年交易规则、新股首日复权核对与三项验收收口
 
 - 本地 ID　local-123
-- 状态　开放，工程候选与隔离取证完成。正式切换、自然窗口和本人签收按回执追踪
-- 标签　`ready-for-agent`
+- 状态　开放。原两项工程及正式读回通过，历史 ETF 限价补修已提交。年历和例行名册刷新待触发
+- 标签　无
 - 负责人　Codex 承接本地实施，正式值守与本人验收沿票面分工
 - 父票　[分用途交付与证据](local-112.md)
 - 关联　[复权双源对账](local-073.md) · [日用可信状态与具名研究](local-116.md) · [历史估值资格](local-120.md) · [五项逐项研究、原件与业界依据](../../../research/2026-12-02-ditto-five-open-decisions.md)
-- 阻塞依赖　两项工程均可开工。正式配置摄取、数据写入及发布按项目既有授权执行。交易所年历公告和本人验收各有触发时点。
-- 创建／更新　2026-12-02
+- 阻塞依赖　历史限价补修切换沿当次授权。实际跨年复查依赖交易所公告，傲拓科技名册核对依赖下一次例行刷新，本人研究签收沿 local-116。
+- 创建／更新　2026-12-02／2026-12-03
 - GitHub 同步　未同步，URL 无。本地 Markdown 为当前任务记录。
 
 ## Problem Statement
@@ -103,8 +103,19 @@ ETF 的配置与复权对账各有独立的消费入口。新版本走已有发�
 
 隔离真实留存回放确认，12 月 2 日的 13 只宽基 ETF 均精确使用原价，12 月 1 日的同一组证券均明确标记为推导。`510300.SH` 的候选 Paper 上下限为 4.575／3.743 元，推导或过早的截止无法进入新执行。 [原件身份、截止与拒绝回执](/Users/chevy/Desktop/code/ditto/.cache/local-123-production/evidence/replay-native.json)
 
-### 正式读回与剩余触发
+### 切换前正式基线
 
-- 正式 Web/API 读回 `50e05306f`，契约摘要 `62baee08…`。12 月 2 日正式 ETF 仍是 `3bd92492…`，正式收盘复权回执仍为 `v4`，两份样本各有 9/9 和 6/6 可比通过。这是本次切换前的正式基线。12 月 3 日获准切换，正式数据与服务版本以同次回执为准。 [正式切换和读回回执](/Users/chevy/Desktop/code/ditto/.cache/local-123-production/formal-readback.json)
-- 沪深交易所正式公告后，用公告首个开市日复查。`688845.SH` 在 12 月 2 日的 `9aa6f3fa…` 冻结版缺席，下一次例行刷新核证证券、上市日、映射及新冻结池。后续定点补身份按实际用途和观察时点办理。
-- [local-120](local-120.md#2026-12-02-正式冻结版验收) 两笔账户验收已结项。[local-116](local-116.md#2026-12-02-研究与工作台回执) 已登记 Top 10 停止依据和正式短窗操作，样本裁决及本人签收待办。[local-112](local-112.md#2026-12-02-按用途登记) 已登记单基金 142 只覆盖及全市场补证触发。
+正式 Web/API 为 `50e05306f`，契约摘要 `62baee08…`。12 月 2 日正式 ETF 为 `3bd92492…`，两份 `v4` 复权复核分别为 9/9 和 6/6。 [切换前后记录](/Users/chevy/Desktop/code/ditto/.cache/local-123-production/formal-readback.json)
+
+## 2026-12-03 正式验收与补修
+
+- **ETF 声明和原生限价。** 正式 Web、API、worker 与 14 个 Prefect 部署读回 `a4f6c8133`，契约 `62baee08…`。12 月 2 日 ETF 固定版本于北京时间 12 月 3 日 01:01:20 登记为 `a614680e…`，来源截止为 01:01:10.876788，13/13 对原生上下限的价格及快照 ID 一致。行业轮动和趋势策略预检通过，`510300.SH` 次日 Paper 读回 4.575／3.743 元。固定旧版的 12 月 31 日／模拟 1 月 4 日为 13/0，新版为 13/13。`510300` 原有五条开放声明及 `159915` 历史 10%／20% 两段均对平。该批行情和限价的可知日为 12 月 3 日，12 月 2 日信号截止的人工建议仍按现有时点规则拒绝。 [正式发布](/Users/chevy/Desktop/code/ditto/.cache/local-123-production/formal-readback.json) · [双版本原件复验](/Users/chevy/Desktop/code/ditto/.cache/local-123-production/closeout/formal-retained-readback.json)
+- **复权首因子和旧回执。** 正式 API 和 Chromium 重开 11 月 23 日与 12 月 2 日，`v5` 分别显示华晟智能首日不适用，以及傲拓科技缺前值和缺映射。原截止内的 9/9 和 6/6 对可比均在容差内，零冲突。两份原 `v4` 复核和四份原收盘截止回执的 SHA-256 逐份对平。 [正式 Chromium 复验](/Users/chevy/Desktop/code/ditto/.cache/local-123-production/closeout/formal-browser-readback.json) · [原件校验](/Users/chevy/Desktop/code/ditto/.cache/local-123-production/closeout/formal-retained-readback.json)
+- **历史 ETF 原价缺档。** 补修 `44f71dbb3` 覆盖已留存但尚未完成的限价修订。较新观测继续遮蔽旧修订，受影响证券日可走既有研究推导，其他日期的原价照常读取。当前正式日仍须具备原价。隔离 SQLite 与 Parquet 复验了观测前、观测后但完成前、完成后三个截止，以及已完成原件校验和漂移的拒绝。 规格与规范复审均通过。后端全量 19,116 项通过、71 项跳过，Web 2,303 项通过。`task verify-push` 通过，含 8,585 项快速回归、1,117 项 PIT 和 43 条架构规则。 [失败复现](/Users/chevy/Desktop/code/ditto/.cache/local-123-production/closeout/etf-checkpoint-red.log) · [专项回归](/Users/chevy/Desktop/code/ditto/.cache/local-123-production/closeout/etf-checkpoint-green.log) · [后端全量](/Users/chevy/Desktop/code/ditto/.cache/local-123-production/closeout/backend-full-44f71dbb3.log) · [Web 全量](/Users/chevy/Desktop/code/ditto/.cache/local-123-production/closeout/web-test-44f71dbb3.log) · [提交门禁](/Users/chevy/Desktop/code/ditto/.cache/local-123-production/closeout/verify-push-44f71dbb3.log)
+- **三项收口。** [皇台和宁科账户复算](local-120.md#2026-12-02-正式冻结版验收)已结项。维护者采纳[正式短窗操作样本](local-116.md#2026-12-03-正式操作样本裁决)，原 3,125 日长窗保留研究结论，Top 10 变体停止。2022-03-30 的华夏成长 142 只持仓已对账，只有具名研究需要全市场排名或覆盖率才复核市场分母。 [基金用途及原失败](local-112.md#2026-12-02-按用途登记)
+
+### 后续触发
+
+- **2027 年首个开市日。** 12 月 3 日查阅沪深交易所渠道，待两所正式年历发布后，用公告日期复查固定宽基池各字段。1 月 4 日继续作为演练日期。 [上交所休市安排](https://www.sse.com.cn/disclosure/dealinstruc/closed/) · [深交所交易日历](https://investor.szse.cn/English/services/trading/calendar/index.html)
+- **傲拓科技名册。** 上交所确认 `688845.SH` 于 12 月 2 日上市。12 月 3 日 01:26 最新 `stock_basic` 仍为 12 月 2 日 `80ca62fc…`，5,925 行中缺该股，正式主档、映射和 `9aa6f3fa…` 冻结池也缺席。下一次例行收盘链排程为 12 月 3 日 21:55。刷新后核证新冻结池，持续缺席且 IPO 或精确全市场研究确需时再按实际观察时点补身份。 [上交所上市资料](https://www.sse.com.cn/aboutus/mediacenter/ceremony/flashback/details/index.shtml?companyId=688845) · [名册实测](/Users/chevy/Desktop/code/ditto/.cache/local-123-production/closeout/formal-retained-readback.json)
+- **本人实际研究。** 工作台操作已验收，维护者在下次实际使用时记录继续、等待或放弃的判断及依据。 [本人签收入口](local-116.md#2026-12-03-正式操作样本裁决)
