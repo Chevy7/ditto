@@ -226,11 +226,16 @@ def _load_first_listings(
                 pl.col("knowledge_date").cast(pl.Date)
                 <= cutoff.astimezone(ZoneInfo("Asia/Shanghai")).date()
             )
-        listings = frame.filter(
+        active_listing = (
             (pl.len().over("source_ticker") == 1)
             & (pl.col("list_date") == target)
             & (pl.col("list_status") == "L")
         )
+        if "delist_date" in frame.columns:
+            active_listing &= pl.col("delist_date").is_null() | (
+                pl.col("delist_date") > target
+            )
+        listings = frame.filter(active_listing)
     except (AppProcessError, ValueError, OSError, pl.exceptions.PolarsError):
         logger.warning(
             "Unverified listing evidence for close reconciliation", target=target
@@ -388,7 +393,8 @@ def _first_factor_tickers(
     events: pl.DataFrame,
     excluded: pl.Series,
 ) -> set[str]:
-    # Other dates in a verified Fuyao dump convey no coverage of the target day.
+    # A target-day row bounds this explanation to observations in this dump.
+    # The vendor supplies no cutoff attesting complete event coverage.
     if (
         not primary.first_listings
         or not primary.target_factor_snapshot_id

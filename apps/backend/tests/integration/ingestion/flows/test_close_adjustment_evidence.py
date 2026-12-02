@@ -290,8 +290,17 @@ def _assert_original_receipt(report: CloseReadinessResponse, digest: object) -> 
 
 
 @pytest.mark.pit
+@pytest.mark.parametrize(
+    ("other_list_date", "other_delist_date"),
+    [(_EARLIER, None), (_DAY, _DAY)],
+    ids=["already_listed", "contradictory_listing"],
+)
 def test_close_first_listing_evidence_is_cutoff_bound_and_keeps_pair_counts(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, time_machine
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    time_machine,
+    other_list_date: date,
+    other_delist_date: date | None,
 ) -> None:
     time_machine.move_to(_NOW, tick=False)
     pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
@@ -321,9 +330,11 @@ def test_close_first_listing_evidence_is_cutoff_bound_and_keeps_pair_counts(
         listings = pl.DataFrame(
             {
                 "source_ticker": _CODES[1:],
-                "list_date": [_DAY, _EARLIER, _DAY, _DAY, _DAY],
+                "list_date": [_DAY, other_list_date, _DAY, _DAY, _DAY],
                 "list_status": ["L"] * 5,
-            }
+                "delist_date": [None, other_delist_date, None, None, None],
+            },
+            schema_overrides={"delist_date": pl.Date},
         )
         stock_basic = sources.retain("stock_basic", listings, before, day=_DAY)
         late_listing = sources.retain(
@@ -334,7 +345,9 @@ def test_close_first_listing_evidence_is_cutoff_bound_and_keeps_pair_counts(
                         "source_ticker": [unmapped],
                         "list_date": [_DAY],
                         "list_status": ["L"],
-                    }
+                        "delist_date": [None],
+                    },
+                    schema_overrides={"delist_date": pl.Date},
                 )
             ),
             later,

@@ -319,7 +319,7 @@ it("reads the selected day's adjustment evidence independently of publication", 
 	expect(await screen.findByText("复权对账 部分覆盖 · 10 项可比")).toBeInTheDocument();
 	expect(screen.getByText(/规范发布 有回执，待核验/)).toBeInTheDocument();
 	expect(screen.getByText(/920892.BJ · 仅主源因子变化/)).toBeVisible();
-	expect(screen.getByText(/920067.BJ · 上市首日，前值不适用/)).toBeVisible();
+	expect(screen.getByText("920067.BJ · 上市首日，前值不适用（当日辅源留存未见该证券事件）")).toBeVisible();
 	expect(screen.getByText(/主源因子变化 11 · Fuyao 事件 10/)).toBeVisible();
 	expect(screen.getByText(/供应商发布时间 未知/)).toBeVisible();
 	await user.click(screen.getByText("对账使用的原始前收（1）"));
