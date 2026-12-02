@@ -159,7 +159,7 @@ function AdjustmentDetails({ receipt, first }: { receipt: Adjustment; first: Adj
 				</details>
 			)}
 			{receipt.findings.length > 0 && (
-				<ul aria-label="待核实证券">
+				<ul aria-label="复权对账证券明细">
 					{receipt.findings.map(({ ticker, reason, primaryRatio, secondaryRatio }) => (
 						<li key={JSON.stringify([ticker, reason])}>
 							{ticker} · {reason}

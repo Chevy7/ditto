@@ -100,14 +100,22 @@ class Sources:
         )
         return self.retain(dataset, frame, at)
 
-    def retain(self, dataset: str, frame: pl.DataFrame, at: datetime) -> str:
+    def retain(
+        self,
+        dataset: str,
+        frame: pl.DataFrame,
+        at: datetime,
+        *,
+        day: date | None = None,
+    ) -> str:
         artifact = self.payloads.retain_payload(
             dataset_id=dataset, source="tushare", payload=frame
         )
-        start, end = (
-            min(frame["trade_date"]).isoformat(),
-            max(frame["trade_date"]).isoformat(),
-        )
+        if day is None:
+            start = min(frame["trade_date"]).isoformat()
+            end = max(frame["trade_date"]).isoformat()
+        else:
+            start = end = day.isoformat()
         item = ProviderSnapshot.create(
             ProviderSnapshotDraft(
                 dataset_id=dataset,
@@ -279,6 +287,124 @@ def _assert_original_receipt(report: CloseReadinessResponse, digest: object) -> 
     assert report.first_adjustment_reconciliation.status == "conflict"
     assert report.deadlines[0].adjustment_reconciliation is not None
     assert report.deadlines[0].adjustment_reconciliation.fuyao_sha256 == digest
+
+
+@pytest.mark.pit
+def test_close_first_listing_evidence_is_cutoff_bound_and_keeps_pair_counts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, time_machine
+) -> None:
+    time_machine.move_to(_NOW, tick=False)
+    pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
+    try:
+        sources = Sources(tmp_path, SQLiteClient(pool))
+        before = _NOW - timedelta(minutes=4)
+        later = _NOW + timedelta(minutes=10)
+        paired, ipo, listed_earlier, invalid, duplicate, same_day_event = _CODES
+        unmapped = "688845.SH"
+        sources.snapshot(
+            "adj_factor",
+            "adj_factor",
+            [(paired, _EARLIER, 10.0), (paired, _DAY, 10.0 / 0.95)]
+            + [
+                (ticker, _DAY, 1.0)
+                for ticker in (ipo, listed_earlier, duplicate, same_day_event, unmapped)
+            ]
+            + [(invalid, _DAY, 0.0), (duplicate, _DAY, 2.0)],
+            before,
+        )
+        sources.snapshot("stock_daily", "close", [(paired, _EARLIER, 10.0)], before)
+        sources.retain(
+            "calendar",
+            pl.DataFrame({"trade_date": [_EARLIER], "is_open": [True]}),
+            before,
+        )
+        listings = pl.DataFrame(
+            {
+                "source_ticker": _CODES[1:],
+                "list_date": [_DAY, _EARLIER, _DAY, _DAY, _DAY],
+                "list_status": ["L"] * 5,
+            }
+        )
+        stock_basic = sources.retain("stock_basic", listings, before, day=_DAY)
+        late_listing = sources.retain(
+            "stock_basic",
+            listings.vstack(
+                pl.DataFrame(
+                    {
+                        "source_ticker": [unmapped],
+                        "list_date": [_DAY],
+                        "list_status": ["L"],
+                    }
+                )
+            ),
+            later,
+            day=_DAY,
+        )
+        _wire_close(monkeypatch, tmp_path, sources.reader)
+        dump = _retain_dump(
+            tmp_path, [(paired, _DAY, 0.5), (same_day_event, _DAY, 0.5)], before
+        )
+        result = dq_reconcile.run_close_dq_reconcile(_DAY.isoformat(), dump)
+        assert result["status"] == "partial"
+        assert stock_basic in result["primary_snapshot_ids"]
+        assert late_listing not in result["primary_snapshot_ids"]
+        assert (
+            result["paired"],
+            result["comparable"],
+            result["within_tolerance"],
+            result["conflicts"],
+        ) == (1, 1, 1, 0)
+        assert {(row["ticker"], row["reason"]) for row in result["findings"]} == {
+            (ipo, "first_listing_no_prior_factor"),
+            (listed_earlier, "primary_underivable"),
+            (invalid, "primary_underivable"),
+            (duplicate, "primary_underivable"),
+            (duplicate, "primary_duplicate"),
+            (same_day_event, "primary_underivable"),
+            (same_day_event, "secondary_only"),
+            (same_day_event, "missing_prev_close"),
+            (unmapped, "primary_underivable"),
+            (unmapped, "primary_unmapped"),
+        }
+
+        store = CloseSessionEvidence(tmp_path)
+        publication = ClosePublicationReceipt(
+            trade_date=_DAY, checked_at=_NOW, status="waiting", factor_status="waiting"
+        )
+        store.write(publication)
+        store.record_cutoff(publication, _NOW, _NOW, ())
+        time_machine.move_to(later, tick=False)
+        recovered = dq_reconcile.run_close_dq_reconcile(_DAY.isoformat(), dump)
+        assert late_listing in recovered["primary_snapshot_ids"]
+        assert (
+            recovered["paired"],
+            recovered["comparable"],
+            recovered["within_tolerance"],
+        ) == (1, 1, 1)
+        result_by_ticker = {
+            row["reason"] for row in recovered["findings"] if row["ticker"] == unmapped
+        }
+        assert result_by_ticker == {"first_listing_no_prior_factor", "primary_unmapped"}
+        report = close_session.read_close_session(_DAY)
+        original = report.first_adjustment_reconciliation
+        assert original is not None
+        assert original.primary_cutoff == _NOW
+        assert report.deadlines[0].adjustment_reconciliation == original
+        assert {row.reason for row in original.findings if row.ticker == unmapped} == {
+            "primary_underivable",
+            "primary_unmapped",
+        }
+
+        # A valid retained dump covering other dates alone cannot vouch for D.
+        no_coverage = _retain_dump(tmp_path, [(paired, _EARLIER, 0.5)], later)
+        quiet = dq_reconcile.run_close_dq_reconcile(_DAY.isoformat(), no_coverage)
+        assert quiet["comparable"] == 0
+        assert not quiet["passed"]
+        assert (ipo, "primary_underivable") in {
+            (row["ticker"], row["reason"]) for row in quiet["findings"]
+        }
+    finally:
+        pool.close_all()
 
 
 @pytest.mark.pit

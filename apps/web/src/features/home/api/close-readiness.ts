@@ -66,6 +66,7 @@ const REASONS: Record<string, string> = {
 	primary_duplicate: "主源键重复",
 	secondary_duplicate: "辅源键重复",
 	primary_underivable: "缺少有效当日或前值因子",
+	first_listing_no_prior_factor: "上市首日，前值不适用",
 	secondary_underivable: "辅源比例不可推导",
 	missing_prev_close: "缺少可用于推导的 Tushare 原始前收",
 	missing_allotment_price: "缺少配股价",

@@ -20,11 +20,12 @@ from ditto_data.quality.checkers.adjustment_events import (
 from ditto_data.quality.protocols import QualityEngineProtocol
 from ditto_data.services.market_status import is_full_day_suspension
 from ditto_data.services.metadata_service import MetadataService
+from ditto_platform.foundation import logger
 
 from ditto_application.exceptions import AppProcessError
 
 LOOKBACK_DAYS = 40
-RULE_VERSION = "adj-factor-tushare-fuyao-v4"
+RULE_VERSION = "adj-factor-tushare-fuyao-v5"
 
 type AdjustmentStatus = Literal["consistent", "partial", "conflict", "pending"]
 
@@ -39,6 +40,7 @@ class AdjustmentPrimary:
     stock_status: pl.DataFrame
     snapshot_ids: tuple[str, ...]
     target_factor_snapshot_id: str | None
+    first_listings: frozenset[str]
 
 
 @dataclass(frozen=True)
@@ -208,6 +210,35 @@ def _load_primary_window(
     )
 
 
+def _load_first_listings(
+    reader: SnapshotReadService, target: date, cutoff: datetime
+) -> tuple[frozenset[str], str | None]:
+    """Read the independently retained listing facts, even without a local mapping."""
+    try:
+        _, identity = _select_primary_days(
+            reader, "stock_basic", target, target, cutoff
+        )
+        if identity is None:
+            return frozenset(), None
+        frame = reader.read(identity, completed_before=cutoff).frame
+        if "knowledge_date" in frame.columns:
+            frame = frame.filter(
+                pl.col("knowledge_date").cast(pl.Date)
+                <= cutoff.astimezone(ZoneInfo("Asia/Shanghai")).date()
+            )
+        listings = frame.filter(
+            (pl.len().over("source_ticker") == 1)
+            & (pl.col("list_date") == target)
+            & (pl.col("list_status") == "L")
+        )
+    except (AppProcessError, ValueError, OSError, pl.exceptions.PolarsError):
+        logger.warning(
+            "Unverified listing evidence for close reconciliation", target=target
+        )
+        return frozenset(), None
+    return frozenset(listings["source_ticker"].drop_nulls()), identity
+
+
 def load_adjustment_primary(
     reader: SnapshotReadService, target: date, cutoff: datetime
 ) -> AdjustmentPrimary:
@@ -249,13 +280,16 @@ def load_adjustment_primary(
         prior_day,
         cutoff,
     )
+    first_listings, stock_basic_id = _load_first_listings(reader, target, cutoff)
     return AdjustmentPrimary(
         factors,
         closes,
         calendar,
         statuses,
-        (*factor_ids, *price_ids, *calendar_ids, *status_ids),
+        (*factor_ids, *price_ids, *calendar_ids, *status_ids)
+        + ((stock_basic_id,) if stock_basic_id else ()),
         target_id,
+        first_listings,
     )
 
 
@@ -347,6 +381,32 @@ def _previous_closes(
     )
 
 
+def _first_factor_tickers(
+    primary: AdjustmentPrimary,
+    target: date,
+    target_rows: pl.DataFrame,
+    events: pl.DataFrame,
+    excluded: pl.Series,
+) -> set[str]:
+    # Other dates in a verified Fuyao dump convey no coverage of the target day.
+    if (
+        not primary.first_listings
+        or not primary.target_factor_snapshot_id
+        or events.is_empty()
+    ):
+        return set()
+    prior = set(primary.factors.filter(pl.col("trade_date") < target)["ticker"])
+    blocked = prior | set(events["ticker"]) | set(excluded)
+    return set(
+        target_rows.filter(
+            (pl.len().over("ticker") == 1)
+            & pl.col("ticker").is_in(primary.first_listings - blocked)
+            & pl.col("adj_factor").is_finite()
+            & (pl.col("adj_factor") > 0)
+        )["ticker"]
+    )
+
+
 def compare_adjustment_observations(
     engine: QualityEngineProtocol,
     target: date,
@@ -360,9 +420,8 @@ def compare_adjustment_observations(
         sorted(set(target_rows["ticker"].drop_nulls()) | set(events["ticker"])),
         "tushare",
     )
-    secondary_ids_by_ticker = resolve(sorted(set(events["ticker"])), "fuyao")
     primary_mapping = _mapping(primary_ids_by_ticker)
-    secondary_mapping = _mapping(secondary_ids_by_ticker)
+    secondary_mapping = _mapping(resolve(sorted(set(events["ticker"])), "fuyao"))
     calendar: dict[date, bool | None] = dict(
         primary.calendar.filter(pl.len().over("trade_date") == 1).iter_rows()
     )
@@ -377,6 +436,19 @@ def compare_adjustment_observations(
     changed = factors.filter(pl.col("changed"))
     missing = observations.filter(pl.col("adjustment_ratio").is_null())
     mapped_events = events.join(secondary_mapping, on="ticker", how="inner")
+    primary_duplicates = set(
+        factors.filter(pl.len().over("instrument_id") > 1)["instrument_id"]
+    )
+    secondary_ids = set(mapped_events["instrument_id"])
+    first_listings = _first_factor_tickers(
+        primary,
+        target,
+        target_rows,
+        events,
+        primary_mapping.filter(
+            pl.col("instrument_id").is_in(secondary_ids | primary_duplicates)
+        )["ticker"],
+    )
     findings = [
         AdjustmentFinding(ticker, reason)
         for reason, frame in (
@@ -388,7 +460,12 @@ def compare_adjustment_observations(
                 "secondary_unmapped",
                 events.join(secondary_mapping, on="ticker", how="anti"),
             ),
-            ("primary_underivable", missing),
+            (
+                "primary_underivable",
+                missing.filter(
+                    ~pl.col("ticker").is_in(first_listings, nulls_equal=True)
+                ),
+            ),
         )
         for ticker in sorted(set(frame["ticker"].fill_null("未知")))
     ]
@@ -401,9 +478,6 @@ def compare_adjustment_observations(
         for ticker in sorted(
             set(frame.filter(pl.len().over("ticker") > 1)["ticker"].fill_null("未知"))
         )
-    )
-    primary_duplicates = set(
-        factors.filter(pl.len().over("instrument_id") > 1)["instrument_id"]
     )
     secondary_duplicates = set(
         mapped_events.filter(pl.len().over("instrument_id") > 1)["instrument_id"]
@@ -419,7 +493,6 @@ def compare_adjustment_observations(
             )
         )
     primary_ids = set(changed["instrument_id"])
-    secondary_ids = set(mapped_events["instrument_id"])
     findings.extend(
         AdjustmentFinding(ticker, reason)
         for reason, ids, frame in (
@@ -493,6 +566,10 @@ def compare_adjustment_observations(
         status = "consistent"
     else:
         status = "partial"
+    findings.extend(
+        AdjustmentFinding(ticker, "first_listing_no_prior_factor")
+        for ticker in first_listings
+    )
     return AdjustmentComparison(
         status=status,
         primary_changes=observations.filter(pl.col("changed")).height,
@@ -599,6 +676,7 @@ class AdjustmentReconciler:
             factors=pl.concat([qualify_history(history_rows), target_rows]),
             closes=qualify_history(primary.closes),
             stock_status=qualify_history(primary.stock_status),
+            first_listings=primary.first_listings - set(history_rows["ticker"]),
         )
         return compare_adjustment_observations(
             self.engine,
