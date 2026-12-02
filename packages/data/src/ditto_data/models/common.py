@@ -115,6 +115,7 @@ class Dataset(StrEnum):
 
     # #517 涨跌停价格（stk_limit）
     STOCK_LIMIT = "stock_limit"
+    ETF_LIMIT = "etf_limit"
 
     # #518 个股资金流向
     MONEYFLOW = "moneyflow"
@@ -171,6 +172,7 @@ class Dataset(StrEnum):
         if self in (
             Dataset.ETF_DAILY,
             Dataset.FUND_ADJ,
+            Dataset.ETF_LIMIT,
             Dataset.ETF_NAV,
             Dataset.FUND_SHARE,
             Dataset.FUND_PORTFOLIO,

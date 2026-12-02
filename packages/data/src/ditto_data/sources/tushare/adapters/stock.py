@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
+from typing import Literal
 
 import polars as pl
 from ditto_platform.foundation import Metrics, logger, traced
@@ -390,27 +391,27 @@ class StockTushareAdapter(BaseTushareAdapter):
             SourceFetchError: If fetch fails.
 
         """
-        logger.info(
-            "Fetching Tushare stock limit prices",
-            event="tushare_stock_limit_fetch_start",
-            trade_date=trade_date,
-        )
+        return self.fetch_price_limits(trade_date, dataset="stock_limit")
 
-        with tushare_fetch_error_handler("stock_limit", "stk_limit"):
+    def fetch_price_limits(
+        self, trade_date: str, *, dataset: Literal["stock_limit", "etf_limit"]
+    ) -> pl.DataFrame:
+        """Read native per-session bounds using the same provider schema."""
+        endpoint = "stk_limit" if dataset == "stock_limit" else "etf_limit"
+        with tushare_fetch_error_handler(dataset, endpoint):
             ts_date = trade_date.replace("-", "")
             response = self._client.query(
-                api_name="stk_limit",
+                api_name=endpoint,
                 trade_date=ts_date,
                 fields="ts_code,trade_date,up_limit,down_limit",
             )
             assert_single_trade_date(
                 response,
                 expected=ts_date,
-                dataset="stock_limit",
+                dataset=dataset,
             )
-
             return TushareDataTransformer.transform(
-                response, "stock_limit", STOCK_LIMIT_MAPPING
+                response, dataset, STOCK_LIMIT_MAPPING
             )
 
     @traced("source.tushare.fetch_limit_list")

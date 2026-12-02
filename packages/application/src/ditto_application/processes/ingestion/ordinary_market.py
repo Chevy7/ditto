@@ -319,7 +319,7 @@ def ordinary_market_transform(
     retain_stock_conflicts: bool = False,
     source_cutoff: datetime | None = None,
 ) -> Callable[[pl.DataFrame], pl.DataFrame]:
-    """Use real status/limits for stocks and the verified ETF limit formula."""
+    """Use qualified native bounds and verify any historical ETF derivation."""
     dividends = distributions or {}
     conversions = {
         (int(e.instrument_id), e.effective_date.isoformat()): e
@@ -389,6 +389,7 @@ def ordinary_market_transform(
             "is_st",
             "is_valuation_only",
             "status_source_snapshot_id",
+            "limit_source_snapshot_id",
             "issuer_reference_source_snapshot_id",
             *derived,
         ]

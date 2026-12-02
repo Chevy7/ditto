@@ -196,6 +196,7 @@ _PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "etf_nav": ("instrument_id", "trade_date", "knowledge_date"),
     # #517 涨跌停价格：日频确定性参考，kd=T+1 对齐日行情口径
     "stock_limit": ("instrument_id", "trade_date", "knowledge_date"),
+    "etf_limit": ("instrument_id", "trade_date", "knowledge_date"),
     # #518/#523 日频资金面/筹码：全市场单日帧，kd=T+1
     "moneyflow": ("instrument_id", "trade_date", "knowledge_date"),
     "cyq_perf": ("instrument_id", "trade_date", "knowledge_date"),
@@ -348,6 +349,7 @@ _PROVIDER_DATASETS: dict[str, tuple[str, ...]] = {
     "fund_adj": ("tushare:fund_adj",),
     "etf_nav": ("tushare:fund_nav",),
     "stock_limit": ("tushare:stk_limit",),
+    "etf_limit": ("tushare:etf_limit",),
     "moneyflow": ("tushare:moneyflow",),
     "cyq_perf": ("tushare:cyq_perf",),
     "hk_hold": ("tushare:hk_hold",),
@@ -410,6 +412,7 @@ _BOOTSTRAP_CHUNKS: dict[str, BootstrapChunk] = {
     "fund_adj": "month",
     "etf_nav": "month",
     "stock_limit": "month",
+    "etf_limit": "month",
     "moneyflow": "month",
     "cyq_perf": "month",
     "hk_hold": "month",
@@ -473,6 +476,7 @@ _DATASET_DOMAINS: dict[str, str] = {
     "fund_adj": "market",
     "etf_nav": "market",
     "stock_limit": "market",
+    "etf_limit": "market",
     "limit_list": "market",
     "fund_share": "market",
     "moneyflow": "capital",
@@ -570,6 +574,7 @@ _CNY_DATASETS = frozenset(
         "pledge_ratio",
         "corporate_actions",
         "stock_limit",
+        "etf_limit",
         "moneyflow",
         "cyq_perf",
         "hsgt_top10",
@@ -596,6 +601,7 @@ _APPEND_ONLY_DATASETS = frozenset(
         "fund_adj",
         # #517 涨跌停价格：追加观察行（价格由规则推导，源修订以新 kd 行呈现）
         "stock_limit",
+        "etf_limit",
         # #518-#523 增补：日频观察行 + 披露锚版本行，均追加不改写
         "moneyflow",
         "cyq_perf",
@@ -721,6 +727,7 @@ def _partition_keys(dataset_id: str) -> tuple[str, ...]:
         "adj_factor",
         "fund_adj",
         "stock_limit",
+        "etf_limit",
         "moneyflow",
         "cyq_perf",
         "hk_hold",

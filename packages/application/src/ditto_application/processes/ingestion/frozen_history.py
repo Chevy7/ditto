@@ -71,6 +71,7 @@ from ditto_data.services.issuer_suspensions import (
 from ditto_data.services.market_adjustment import adjust_retained_bars
 from ditto_data.services.market_status import (
     StockExecutionCoverage,
+    attach_native_price_limits,
     effective_list_bound,
     reconcile_bse_status_events,
     stock_execution_bars,
@@ -433,6 +434,23 @@ def _dataset_date_column(dataset: str) -> str:
         "knowledge_date"
         if dataset in {*_FINANCIAL_DATASETS, "dividend", "etf_dividend"}
         else "trade_date"
+    )
+
+
+def _etf_limit_limitations(execution: pl.DataFrame | pl.LazyFrame) -> tuple[str, ...]:
+    frame = execution.lazy() if isinstance(execution, pl.DataFrame) else execution
+    if "price_limit_source" not in frame.collect_schema():
+        return ()
+    derived = (
+        frame.select((pl.col("price_limit_source") == "rule_derived").sum())
+        .collect()
+        .item()
+    )
+    if not derived:
+        return ()
+    return (
+        f"ETF 历史执行有 {derived} 个证券日使用规则推导涨跌停价。"
+        + "逐日来源见 etf_execution.price_limit_source。正式 Paper 须有原生限价。",
     )
 
 
@@ -954,6 +972,7 @@ class FrozenHistoryProvider:
         execution_frames = {
             "stock_status",
             "stock_limit",
+            "etf_limit",
             "etf_reference",
             "execution_gaps",
             "factor_precision_differences",
@@ -1013,6 +1032,7 @@ class FrozenHistoryProvider:
                 + "来源为上交所 2020 年第 189 号存托凭证公告。详见 scope_exclusions。",
             )
         limitations += self._dividend_reference_limitations()
+        limitations += _etf_limit_limitations(execution)
         if "issuer_quote_conflicts" in frames:
             limitations += (
                 "与连续暂停上市公告冲突的报价已隔离。来源见 issuer_quote_conflicts。",
@@ -2101,6 +2121,21 @@ class FrozenHistoryProvider:
         if request.asset_class == "stock":
             self._normalize_stock_quotes(request)
             self._freeze_suspension_anchors(request.start)
+        else:
+            self._freeze_etf_limits(request, market_scope)
+
+    def _freeze_etf_limits(
+        self, request: HistoryFreezeRequest, scope: dict[str, InstrumentId]
+    ) -> None:
+        if not self._dataset_candidates(
+            "etf_limit", scope, start=request.start, end=request.end
+        ):
+            return
+        limits = self._freeze_dataset(
+            "etf_limit", scope, start=request.start, end=request.end, allow_empty=True
+        )
+        if isinstance(limits, pl.LazyFrame) or not limits.is_empty():
+            self._frames["etf_limit"] = limits
 
     def _prepare_source_frame(
         self,
@@ -4984,6 +5019,12 @@ class FrozenHistoryProvider:
                 )
             except ValueError as error:
                 raise AppBuilderError(str(error)) from error
+        elif "etf_limit" in self._frames:
+            bars = attach_native_price_limits(bars, self._range("etf_limit", query))
+        else:
+            bars = bars.with_columns(
+                pl.lit(None, dtype=pl.String).alias("limit_source_snapshot_id")
+            )
         if self.restricted_suspension_valuation:
             bars, factors = research_suspension_factors(
                 bars, factors, self._frame_view("adj_factor")

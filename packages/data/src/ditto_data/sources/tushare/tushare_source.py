@@ -422,6 +422,10 @@ class TushareSource:
         """Fetch stock limit up/down prices. 委托给 stock_source.fetch_stock_limit."""
         return fetch_stock_limit(self._stock, trade_date)
 
+    def fetch_etf_limit(self, trade_date: str) -> pl.DataFrame:
+        """Read native ETF limit prices for one trading day."""
+        return self._stock.fetch_price_limits(trade_date, dataset="etf_limit")
+
     def fetch_stock_status(self, trade_date: str) -> pl.DataFrame:
         """Fetch stock status information. 委托给 stock_source.fetch_stock_status."""
         return fetch_stock_status(self._stock, trade_date)

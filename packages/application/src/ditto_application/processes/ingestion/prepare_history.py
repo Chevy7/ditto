@@ -625,6 +625,19 @@ class PrepareCanonicalHistory:
                 },
             )(execution.filter(pl.col("instrument_id").is_in(affected)))
             provider.retain_reconstructed_paid_rights(supplemented, reconstructed)
+        if request.asset_class == "etf":
+            verified = verified.with_columns(
+                pl.when(
+                    pl.col("limit_up").is_not_null()
+                    & pl.col("limit_down").is_not_null()
+                )
+                .then(
+                    pl.when(pl.col("limit_source_snapshot_id").is_not_null())
+                    .then(pl.lit("native"))
+                    .otherwise(pl.lit("rule_derived"))
+                )
+                .alias("price_limit_source")
+            )
         return verified
 
 

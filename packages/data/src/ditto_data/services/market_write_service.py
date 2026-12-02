@@ -348,21 +348,27 @@ class MarketWriteService:
         )
         return rows_written
 
-    @traced("market.save_stock_limit")
-    def save_stock_limit(
+    @traced("market.save_price_limits")
+    def save_price_limits(
         self,
         df: pl.DataFrame,
         year: int,
         on_duplicate: OnDuplicate = OnDuplicate.ERROR,
+        *,
+        dataset: Literal["stock_limit", "etf_limit"],
     ) -> int:
-        """Save up/down limit prices through the stock-owned writer（#517）."""
-        writer = self._write_ports.stock_limit
+        """Save native limits using the matching asset partition."""
+        writer = (
+            self._write_ports.stock_limit
+            if dataset == "stock_limit"
+            else self._write_ports.etf_limit
+        )
         if writer is None:
-            raise ValueError("stock_limit writer not configured")
+            raise ValueError(f"{dataset} writer not configured")
         logger.info(
-            "Writing stock limit prices",
-            event="market_write_stock_limit_start",
-            dataset="stock_limit",
+            "Writing limit prices",
+            event="market_write_price_limits_start",
+            dataset=dataset,
             year=year,
             row_count=len(df),
         )
@@ -370,13 +376,11 @@ class MarketWriteService:
             df, year, on_duplicate=self._map_on_duplicate(on_duplicate)
         )
         rows_written = write_result.added + write_result.updated
-        Metrics.data_records.add(
-            len(df), {"dataset": "stock_limit", "operation": "write"}
-        )
+        Metrics.data_records.add(len(df), {"dataset": dataset, "operation": "write"})
         logger.info(
-            "Stock limit prices written",
-            event="market_write_stock_limit_complete",
-            dataset="stock_limit",
+            "Limit prices written",
+            event="market_write_price_limits_complete",
+            dataset=dataset,
             year=year,
             rows_written=rows_written,
         )

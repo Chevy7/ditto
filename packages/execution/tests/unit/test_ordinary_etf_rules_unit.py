@@ -233,6 +233,25 @@ def _conversion_row(**overrides: object) -> dict[str, object]:
     return row
 
 
+@pytest.mark.parametrize(("upper", "lower"), [(0.700, 0.500), (0.700, 0.650)])
+def test_native_etf_limit_uses_the_published_prices_when_coherent(upper, lower):
+    rules = _history(_facts("equity"), ["2022-07-05"])[0]
+    row = _conversion_row(
+        limit_source_snapshot_id="native-limit",
+        limit_up=upper,
+        limit_down=lower,
+    )
+    if lower > 0.596:
+        with pytest.raises(ValueError, match="invalid native ETF price limits"):
+            ordinary_execution_fields(
+                row, rules, start_date="2022-07-05", conversion_ratio=4.0
+            )
+    else:
+        assert ordinary_execution_fields(
+            row, rules, start_date="2022-07-05", conversion_ratio=4.0
+        ) == {"is_suspended": False}
+
+
 def test_declared_conversion_reconciles_factor_jump_and_reference_price():
     rules = _history(_facts("equity"), ["2022-07-05"])[0]
     assert ordinary_execution_fields(

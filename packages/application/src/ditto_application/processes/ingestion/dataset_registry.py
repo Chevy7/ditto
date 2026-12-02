@@ -84,7 +84,7 @@ class WriteKind(StrEnum):
     ADJ_FACTOR = "adj_factor"
     FUND_ADJ = "fund_adj"
     ETF_NAV = "etf_nav"
-    STOCK_LIMIT = "stock_limit"
+    PRICE_LIMIT = "price_limit"
     # #518-#523 增补路由
     LIMIT_LIST = "limit_list"
     FUND_SHARE = "fund_share"
@@ -832,8 +832,13 @@ _ADJ_FACTOR_REGISTRATIONS: tuple[DatasetRegistration, ...] = (
     # #517 涨跌停价格：stk_limit 单日全市场抓取
     DatasetRegistration(
         dataset=Dataset.STOCK_LIMIT,
-        write_kind=WriteKind.STOCK_LIMIT,
+        write_kind=WriteKind.PRICE_LIMIT,
         daily_fetch_factory=_daily_fetch("market", "fetch_stock_limit"),
+    ),
+    DatasetRegistration(
+        dataset=Dataset.ETF_LIMIT,
+        write_kind=WriteKind.PRICE_LIMIT,
+        daily_fetch_factory=_daily_fetch("market", "fetch_etf_limit"),
     ),
 )
 

@@ -23,6 +23,7 @@ from ditto_data.catalog.provider_payload import (
     ProviderPayloadArtifact,
     ProviderPayloadReader,
 )
+from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
 from ditto_data.services.metadata_service import MetadataService
 from ditto_data.sources.reference_config import (
@@ -117,6 +118,10 @@ def _response(request: httpx.Request) -> httpx.Response:
             "etf_type",
         ]
         rows = [["510300.SH", "沪深300", "20120528", "L", "000300.SH", "境内"]]
+    elif api == "etf_limit":
+        assert body["params"]["trade_date"] == "20260930"
+        fields = ["ts_code", "trade_date", "up_limit", "down_limit"]
+        rows = [["510300.SH", "20260930", 4.84, 3.96]]
     elif api == "fund_daily":
         fields = [
             "ts_code",
@@ -356,6 +361,31 @@ def configured_etf_reference(
             result = bundle.coordinator.ingest_date(dataset, "2026-09-30")
             assert result.status == "success", result
     return root, config_path
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_native_etf_limit_uses_provider_and_retains_price_evidence(
+    configured_etf_reference: tuple[Path, Path],
+) -> None:
+    with (
+        create_ingestion_bundle("tushare") as bundle,
+        closing(make_app_container()) as container,
+    ):
+        result = bundle.coordinator.ingest_date("etf_limit", "2026-09-30")
+        assert result.status == "success", result
+        snapshots = container.get(ProviderSnapshotReader)
+        (snapshot,) = snapshots.list_snapshots(dataset_id="etf_limit", source="tushare")
+        reader = SnapshotReadService(
+            snapshots, container.get(ProviderPayloadReader), bundle.lifecycle_reader
+        )
+        frame = reader.read(
+            snapshot.snapshot_id, completed_before=datetime.now(UTC)
+        ).frame
+        assert frame.select("source_ticker", "up_limit", "down_limit").rows() == [
+            ("510300.SH", 4.84, 3.96)
+        ]
+        assert str(frame["knowledge_date"][0]) == "2026-10-01"
 
 
 @pytest.mark.integration

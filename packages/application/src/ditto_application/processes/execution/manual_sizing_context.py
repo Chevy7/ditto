@@ -31,6 +31,10 @@ from ditto_application.processes.ingestion.ordinary_market import (
     build_ordinary_rules,
 )
 from ditto_application.queries.account import AccountBaselineReadModel
+from ditto_application.queries.published_paper_inputs import (
+    has_native_etf_price_limits,
+    read_published_etf_price_limits,
+)
 
 
 class _AccountBaselineReader(Protocol):
@@ -265,28 +269,41 @@ class ManualSizingContextBuilder:
                 <= str(scope.get("end"))
             ):
                 raise AppProcessError("published execution does not cover sizing date")
-            frame = (
-                self._canonical_data.read(
-                    bound,
-                    f"{asset}_execution",
-                    CanonicalRead(
-                        start=date.fromisoformat(signal_date),
-                        end=date.fromisoformat(signal_date),
-                        instrument_ids=instrument_ids,
-                    ),
+            day = date.fromisoformat(signal_date)
+            frame = self._canonical_data.read(
+                bound,
+                f"{asset}_execution",
+                CanonicalRead(start=day, end=day, instrument_ids=instrument_ids),
+            ).filter(pl.col("knowledge_date") <= cutoff.date())
+            if asset == "etf":
+                native_limits = read_published_etf_price_limits(
+                    self._canonical_data, bound, day, cutoff.date()
                 )
-                .filter(pl.col("knowledge_date") <= cutoff.date())
-                .with_columns(
-                    (pl.col("close") == pl.col("limit_up"))
-                    .fill_null(False)
-                    .alias("is_limit_up"),
-                    (pl.col("close") == pl.col("limit_down"))
-                    .fill_null(False)
-                    .alias("is_limit_down"),
-                    pl.col("limit_up").alias("up_limit"),
-                    pl.col("limit_down").alias("down_limit"),
+                verified = pl.Series(
+                    [
+                        has_native_etf_price_limits(
+                            bound, row, native_limits.get(int(row["instrument_id"]))
+                        )
+                        for row in frame.iter_rows(named=True)
+                    ],
+                    dtype=pl.Boolean,
                 )
+                # Keep D valuation while price-limit eligibility fails closed.
+                frame = frame.with_columns(
+                    pl.when(verified).then(name).alias(name)
+                    for name in ("limit_up", "limit_down", "pre_close")
+                    if name in frame.columns
+                )
+            frame = frame.with_columns(
+                (pl.col("close") == pl.col("limit_up")).alias("is_limit_up"),
+                (pl.col("close") == pl.col("limit_down")).alias("is_limit_down"),
+                pl.col("limit_up").alias("up_limit"),
+                pl.col("limit_down").alias("down_limit"),
             )
+            if asset == "stock":
+                frame = frame.with_columns(
+                    pl.col("is_limit_up", "is_limit_down").fill_null(False)
+                )
             rules = self._published_rules(bound, request, instrument_ids, frame)
             return frame, rules
         else:

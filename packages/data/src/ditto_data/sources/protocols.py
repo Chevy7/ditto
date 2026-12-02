@@ -150,6 +150,10 @@ class MarketFetcher(Protocol):
         """获取全市场涨跌停价格（#517 stk_limit 单日全市场）."""
         ...
 
+    def fetch_etf_limit(self, trade_date: str) -> pl.DataFrame:
+        """获取当日 ETF 原生涨跌停价格."""
+        ...
+
     def fetch_st_history(
         self,
         ts_code: str | None = None,

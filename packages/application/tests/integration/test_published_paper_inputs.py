@@ -1,13 +1,23 @@
 """Forward Paper consumes exact prepared bars and dated rules, without raw replay."""
 
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 import polars as pl
 import pytest
 from ditto_application.exceptions import AppProcessError
+from ditto_application.processes.execution.manual_sizing_context import (
+    ManualSizingContextBuilder,
+    ManualSizingQuery,
+)
 from ditto_application.queries.published_paper_inputs import PublishedPaperInputs
 from ditto_data.services.canonical_data import CanonicalDataset
 from ditto_kernel.identity import InstrumentId
+from packages.application.tests.unit.process.execution.test_manual_sizing_unit import (
+    _AccountBaselineQuery,
+    _baseline,
+    _MarketQuery,
+)
 from packages.application.tests.unit.process.strategy import (
     test_strategy_slice_builder_unit as daily_support,
 )
@@ -15,7 +25,7 @@ from packages.application.tests.unit.process.strategy import (
 CUTOFF = datetime(2026, 1, 13, 8, tzinfo=UTC)
 
 
-def _publication(tmp_path):
+def _publication(tmp_path, *, native_limits=True):
     _, service, _ = daily_support._published(tmp_path)
     original = service.bind(scope_key="cn_etf")
     datasets = {
@@ -52,6 +62,35 @@ def _publication(tmp_path):
         reference.time_semantics,
     )
     inputs = original.manifest.inputs.model_copy(update={"source_cutoff": CUTOFF})
+    execution = datasets["etf_execution"]
+    assert isinstance(execution.frame, pl.DataFrame)
+    origin = "snapshot:tushare:etf_limit:sha256:" + "d" * 64 if native_limits else None
+    bars = execution.frame.with_columns(
+        pl.lit(origin, dtype=pl.String).alias("limit_source_snapshot_id"),
+        pl.lit("native" if native_limits else "rule_derived").alias(
+            "price_limit_source"
+        ),
+    )
+    datasets["etf_execution"] = CanonicalDataset(
+        bars, execution.date_column, execution.key_columns, execution.time_semantics
+    )
+    if origin is not None:
+        datasets["etf_limit"] = CanonicalDataset(
+            bars.select(
+                "instrument_id",
+                "trade_date",
+                "knowledge_date",
+                pl.col("limit_up").alias("up_limit"),
+                pl.col("limit_down").alias("down_limit"),
+                pl.col("limit_source_snapshot_id").alias("source_snapshot_id"),
+            ),
+            "trade_date",
+            ("instrument_id", "trade_date"),
+            "execution",
+        )
+        inputs = inputs.model_copy(
+            update={"source_observations": (*inputs.source_observations, origin)}
+        )
     return service, service.publish(datasets, inputs), datasets, inputs
 
 
@@ -78,6 +117,65 @@ def test_forward_paper_reads_same_prepared_execution_and_exact_rules(tmp_path):
     service.revoke(identity, "bad source")
     with pytest.raises(ValueError, match="revoked"):
         paper.assert_usable()
+
+
+@pytest.mark.pit
+def test_forward_paper_rejects_a_historical_rule_derived_limit(tmp_path):
+    service, identity, _, _ = _publication(tmp_path, native_limits=False)
+    research = service.read(service.bind(identity), "etf_execution")
+    assert research["limit_up"][0] == 11
+    assert research["price_limit_source"][0] == "rule_derived"
+    paper = PublishedPaperInputs(service, identity, day="2026-01-13", cutoff=CUTOFF)
+    with pytest.raises(AppProcessError, match="native ETF price limits"):
+        paper.market(2_000_001)
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize(
+    ("column", "value"), [("up_limit", 11.1), ("knowledge_date", date(2026, 1, 14))]
+)
+def test_forward_paper_requires_matching_visible_native_limit(tmp_path, column, value):
+    service, _, datasets, inputs = _publication(tmp_path)
+    limit = datasets["etf_limit"]
+    assert isinstance(limit.frame, pl.DataFrame)
+    datasets["etf_limit"] = CanonicalDataset(
+        limit.frame.with_columns(pl.lit(value).alias(column)),
+        limit.date_column,
+        limit.key_columns,
+        limit.time_semantics,
+    )
+    identity = service.publish(datasets, inputs)
+    paper = PublishedPaperInputs(service, identity, day="2026-01-13", cutoff=CUTOFF)
+    with pytest.raises(AppProcessError, match="native ETF price limits"):
+        paper.market(2_000_001)
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize("native_limits", [True, False])
+def test_forward_manual_sizing_requires_the_same_native_etf_prices(
+    tmp_path, native_limits
+):
+    service, identity, _, _ = _publication(tmp_path, native_limits=native_limits)
+    builder = ManualSizingContextBuilder(
+        account_query=_AccountBaselineQuery(replace(_baseline(), positions=())),
+        market_query=_MarketQuery(pl.DataFrame()),
+        canonical_data=service,
+    )
+    contexts = builder.build(
+        ManualSizingQuery(
+            account_id="paper-a",
+            strategy_id="strategy-a",
+            signal_date="2026-01-13",
+            instrument_ids=(2_000_001,),
+            data_version_id=identity,
+            knowledge_cutoff=CUTOFF,
+        )
+    )
+    context = contexts.contexts[2_000_001]
+    assert context.reference_price == 10.0
+    assert context.tradability_reason == (
+        None if native_limits else "tradability_unverified"
+    )
 
 
 @pytest.mark.parametrize(

@@ -31,6 +31,7 @@ from ditto_data.services.canonical_data import (
     CanonicalDataset,
     PublicationInputs,
 )
+from ditto_data.services.market_status import attach_native_price_limits
 from ditto_data.storage.metadata.instrument.instrument_writer import InstrumentWriter
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
@@ -178,6 +179,7 @@ def _paper_version(
     reference: ProviderSnapshot,
     market: ProviderSnapshot,
     calendar: ProviderSnapshot,
+    limits: ProviderSnapshot,
     day: date,
     cutoff: datetime,
 ) -> str:
@@ -231,8 +233,14 @@ def _paper_version(
         pl.lit(day).alias("knowledge_date"),
         pl.lit(market.snapshot_id).alias("source_snapshot_id"),
         pl.lit(False).alias("is_suspended"),
-        pl.lit(11.0).alias("limit_up"),
-        pl.lit(9.0).alias("limit_down"),
+    )
+    limit_rows = reader.read(
+        limits.snapshot_id, completed_before=cutoff
+    ).frame.with_columns(
+        pl.lit(limits.snapshot_id).alias("source_snapshot_id"),
+    )
+    bars = attach_native_price_limits(bars, limit_rows).with_columns(
+        pl.lit("native").alias("price_limit_source")
     )
     sessions = reader.read(
         calendar.snapshot_id, completed_before=cutoff
@@ -244,6 +252,9 @@ def _paper_version(
         {
             "etf_execution": CanonicalDataset(
                 bars, "trade_date", ("instrument_id", "trade_date"), "execution"
+            ),
+            "etf_limit": CanonicalDataset(
+                limit_rows, "trade_date", ("instrument_id", "trade_date"), "execution"
             ),
             "etf_reference": CanonicalDataset(
                 rules,
@@ -258,7 +269,12 @@ def _paper_version(
         PublicationInputs(
             source_observations=tuple(
                 sorted(
-                    {reference.snapshot_id, market.snapshot_id, calendar.snapshot_id}
+                    {
+                        reference.snapshot_id,
+                        market.snapshot_id,
+                        calendar.snapshot_id,
+                        limits.snapshot_id,
+                    }
                 )
             ),
             source_cutoff=cutoff,
@@ -272,7 +288,7 @@ def _paper_version(
                 "asset_class": "etf",
                 "sources": [
                     {"dataset": item.dataset_id, "snapshot_id": item.snapshot_id}
-                    for item in (reference, market, calendar)
+                    for item in (reference, market, calendar, limits)
                 ],
                 "source": _SOURCE,
                 "execution_start": day.isoformat(),
@@ -427,11 +443,42 @@ def _seed() -> dict[str, str]:
             payloads,
             SQLitePartitionLifecycleStore(client),
         )
+
+        def native_limits(day: date, visible: datetime) -> ProviderSnapshot:
+            return _snapshot(
+                client,
+                payloads,
+                dataset="etf_limit",
+                day=day,
+                visible=visible,
+                frame=pl.DataFrame(
+                    {
+                        "instrument_id": [ETF_ID, BLOCKED_ID],
+                        "trade_date": [day] * 2,
+                        "knowledge_date": [day] * 2,
+                        "up_limit": [11.0] * 2,
+                        "down_limit": [9.0] * 2,
+                    }
+                ),
+            )
+
         signal_version = _paper_version(
-            reader, signal, signal_bars, calendar, SIGNAL, SIGNAL_VISIBLE
+            reader,
+            signal,
+            signal_bars,
+            calendar,
+            native_limits(SIGNAL, SIGNAL_VISIBLE),
+            SIGNAL,
+            SIGNAL_VISIBLE,
         )
         execution_version = _paper_version(
-            reader, execution, bar, calendar, TRADE, EXECUTION_VISIBLE
+            reader,
+            execution,
+            bar,
+            calendar,
+            native_limits(TRADE, EXECUTION_VISIBLE),
+            TRADE,
+            EXECUTION_VISIBLE,
         )
         review_day = datetime.now(UTC).date() + timedelta(days=2)
         review_time = datetime.combine(review_day, time(8), tzinfo=UTC)
@@ -460,7 +507,13 @@ def _seed() -> dict[str, str]:
             ),
         )
         review_version = _paper_version(
-            reader, execution, review_bars, review_calendar, review_day, review_time
+            reader,
+            execution,
+            review_bars,
+            review_calendar,
+            native_limits(review_day, review_time),
+            review_day,
+            review_time,
         )
     finally:
         pool.close_all()
