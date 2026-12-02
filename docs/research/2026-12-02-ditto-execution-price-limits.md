@@ -34,7 +34,7 @@ Tushare 的正式更新日志记载，2026 年 9 月 7 日将 ETF 涨跌停数�
 - **ETF。** 11 月 23 日、12 月 1 日和 12 月 2 日的三份留存 `stock_limit`，对 `3bd92492…` 的 13 只名册均覆盖 0/13。12 月 2 日 23:13:20.813 用现有代理只读取 `etf_limit`，返回全市场 2,246 行，固定池 13/13 只均有成对上下限。与当天 `etf_execution` 对照，13/13 只的两项价格全部一致。`510300.SH` 前收 4.159、涨停 4.575、跌停 3.743 元。该次取数属于事后对拍，观察晚于原正式 ETF 版本的 22:11:00.573 来源截止。
 - **历史边界。** 同一代理读取 `159915.SZ` 的 2020-08-21 与 2020-08-24，原生上下限分别为 2.750／2.250 和 3.060／2.040 元，对应 10% 与 20% 两段。该两行的 `pre_close` 源字段为空，历史资格仍按各期实际证明判定。
 
-追加历史全市场抽样。`etf_limit` 在 2014-03-03 和 2019-01-02 均返回成功空集，2022-08-31 和 2026-09-04 分别返回 1,179 和 2,146 行，宽基池两个样本均有 13 个唯一且有效的上下限对。这些点样本给出了接入前需要裁决的历史缺档情形。 [历史覆盖抽样](/Users/chevy/Desktop/code/ditto-local-123/.cache/local-123/etf-limit-historical-samples.json)
+追加历史全市场抽样。`etf_limit` 在 2014-03-03 和 2019-01-02 均返回成功空集，2022-08-31 和 2026-09-04 分别返回 1,179 和 2,146 行，宽基池两个样本均有 13 个唯一且有效的上下限对。这些点样本给出了接入前需要裁决的历史缺档情形。 [历史覆盖抽样](/Users/chevy/Desktop/code/ditto/.cache/local-123-production/evidence/etf-limit-historical-samples.json)
 
 ## 原生限价接入候选
 
@@ -42,6 +42,6 @@ Tushare 的正式更新日志记载，2026 年 9 月 7 日将 ETF 涨跌停数�
 - 新建 ETF 历史研究可在原生缺档时按已核参考价、当日规则和最小档位推导。`etf_execution.price_limit_source` 按证券日写为 `native` 或 `rule_derived`。发布清单列出推导的证券日数。原有固定版本仍可按原身份读回。
 - 新 ETF 正式收盘登记要求当日有成交的标的具备原生两价。缺档留在 ETF 收盘修补，源数据补到后可完成同业务日登记，A 股范围独立推进。ETF Paper 和正式人工建议按固定版本核验原始记录、值、身份和截止。ETF 行情沿既有 D+1 可知口径。真实次日 Paper 读回与人工建议的资格测试使用各自的截止。
 
-逐证券对拍、源截止和历史抽样见下列证据。 [12 月 2 日逐证券对拍](/Users/chevy/Desktop/code/ditto-local-123/.cache/local-123/native-limit-comparison.json) · [原生限价调度与正式登记](../../packages/application/src/ditto_application/processes/ingestion/advance_history.py) · [Paper 原件核验](../../packages/application/src/ditto_application/queries/published_paper_inputs.py)
+逐证券对拍、源截止和历史抽样见下列证据。 [12 月 2 日逐证券对拍](/Users/chevy/Desktop/code/ditto/.cache/local-123-production/evidence/native-limit-comparison.json) · [原生限价调度与正式登记](../../packages/application/src/ditto_application/processes/ingestion/advance_history.py) · [Paper 原件核验](../../packages/application/src/ditto_application/queries/published_paper_inputs.py)
 
-隔离验收使用正常摄取入口留存 12 月 2 日 2,246 行，上游快照为 `snapshot:tushare:etf_limit:sha256:9367d5d353a636412e347cf56e45f857cffa49080f08e3ee616fffac1363bd72`，实际观察时刻为北京时间 23:39:05.881637。候选 `d12193cd2cccfdfcfe347921652e217da9770ad6b723911cdcaa0d09bb8008a0` 的来源截止为 23:55:32.264652。固定宽基池当天 13/13 成对读回原价，前一交易日 13/13 明确标记为 `rule_derived`。候选执行窗共登记 286 个推导证券日。以 12 月 3 日 00:00 的知识截止回放，`510300.SH` 的 Paper 读回为 4.575／3.743 元。前一日的推导、早于限价观察的截止和原正式旧版均被新执行入口拒绝。旧版两日执行表与原发布指针核对一致。 [真实源留存与回放回执](/Users/chevy/Desktop/code/ditto-etf-native-limits/.cache/etf-native-limits/replay-native.json)
+隔离验收使用正常摄取入口留存 12 月 2 日 2,246 行，上游快照为 `snapshot:tushare:etf_limit:sha256:9367d5d353a636412e347cf56e45f857cffa49080f08e3ee616fffac1363bd72`，实际观察时刻为北京时间 23:39:05.881637。候选 `d12193cd2cccfdfcfe347921652e217da9770ad6b723911cdcaa0d09bb8008a0` 的来源截止为 23:55:32.264652。固定宽基池当天 13/13 成对读回原价，前一交易日 13/13 明确标记为 `rule_derived`。候选执行窗共登记 286 个推导证券日。以 12 月 3 日 00:00 的知识截止回放，`510300.SH` 的 Paper 读回为 4.575／3.743 元。前一日的推导、早于限价观察的截止和原正式旧版均被新执行入口拒绝。旧版两日执行表与原发布指针核对一致。 [真实源留存与回放回执](/Users/chevy/Desktop/code/ditto/.cache/local-123-production/evidence/replay-native.json)

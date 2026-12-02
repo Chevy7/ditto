@@ -1,7 +1,7 @@
 # ETF 跨年交易规则、新股首日复权核对与三项验收收口
 
 - 本地 ID　local-123
-- 状态　开放，工程候选和隔离取证完成，正式发布与自然读回待验
+- 状态　开放，工程候选与隔离取证完成。正式切换、自然窗口和本人签收按回执追踪
 - 标签　`ready-for-agent`
 - 负责人　Codex 承接本地实施，正式值守与本人验收沿票面分工
 - 父票　[分用途交付与证据](local-112.md)
@@ -73,7 +73,7 @@ ETF 的配置与复权对账各有独立的消费入口。新版本走已有发�
 
 ### ETF 跨年规则
 
-固定 12 月 2 日正式版 `3bd924923a211b3360f6991548886febcecc06da024b4f20a09163581f8eaaeb` 的 13 只名册。候选由 `source=config` 完成摄取，并沿 `PrepareCanonicalHistory` 生成 `b6be735722438fb038ad91a1d0413ee4b8c17fdadd3d2dac39ceed5d0c78e4c9`。使用的声明快照为 `snapshot:config:etf_reference:sha256:8993f48153999ecb8c85a5e74ee05350e1d5e7671a60d9f636649e533806c188`，候选来源截止为北京时间 2026-12-02 23:17:13.899680。ETF 行业轮动和趋势策略均通过同业务日的普通回测预检。 [逐证券规则、来源和预检回执](/Users/chevy/Desktop/code/ditto-local-123/.cache/local-123/etf-rehearsal.json) · [交易所及品种复核](../../etf-rules-758.md#2026-12-02-宽基池六字段复核)
+固定 12 月 2 日正式版 `3bd924923a211b3360f6991548886febcecc06da024b4f20a09163581f8eaaeb` 的 13 只名册。候选由 `source=config` 完成摄取，并沿 `PrepareCanonicalHistory` 生成 `b6be735722438fb038ad91a1d0413ee4b8c17fdadd3d2dac39ceed5d0c78e4c9`。使用的声明快照为 `snapshot:config:etf_reference:sha256:8993f48153999ecb8c85a5e74ee05350e1d5e7671a60d9f636649e533806c188`，候选来源截止为北京时间 2026-12-02 23:17:13.899680。ETF 行业轮动和趋势策略均通过同业务日的普通回测预检。 [逐证券规则、来源和预检回执](/Users/chevy/Desktop/code/ditto/.cache/local-123-production/evidence/etf-rehearsal.json) · [交易所及品种复核](../../etf-rules-758.md#2026-12-02-宽基池六字段复核)
 
 | 固定版本 | 2026-12-31 规则预检 | 2027-01-04 模拟规则预检 |
 | --- | --- | --- |
@@ -91,9 +91,9 @@ ETF 的配置与复权对账各有独立的消费入口。新版本走已有发�
 | 2026-11-23 | 11-24 17:43:42.662 截止，17:40:32.164 观察。目标日 `stock_basic` 留存为 `510ab401…` | 华晟智能 `920067.BJ` 显示首日说明，原 9/9 对在容差内，零冲突。首次辅源不可用及后续原回执均可重新读回。 |
 | 2026-12-02 | 22:02:56.375 截止，21:55:07.921 观察。目标日 `stock_basic` 留存为 `80ca62fc…` | 傲拓科技 `688845.SH` 在当时主档和映射中缺失，也未找到原截止内已留存的独立上市证明。仍显示缺前值和未映射，原 6/6 对在容差内，零冲突。 |
 
-截止内存在有效上市证明但无映射的合成样本显示首日说明与缺映射，配对、可比和容差内均为原 1。相同证明移至截止后，原回执与原截止读回仍保留缺前值和缺映射。老股、无效或重复因子、当日辅源事件、辅源无当日观察及比例冲突均有反例。两份真实原回执 SHA-256 在隔离重放前后逐一相同。 [原件身份、回放结果及计数](/Users/chevy/Desktop/code/ditto-local-123/.cache/local-123/close-replay.json) · [傲拓科技发行人公告](https://static.cninfo.com.cn/finalpage/2026-12-01/1225697680.PDF)
+截止内存在有效上市证明但无映射的合成样本显示首日说明与缺映射，配对、可比和容差内均为原 1。相同证明移至截止后，原回执与原截止读回仍保留缺前值和缺映射。老股、无效或重复因子、当日辅源事件、辅源无当日观察及比例冲突均有反例。两份真实原回执 SHA-256 在隔离重放前后逐一相同。 [原件身份、回放结果及计数](/Users/chevy/Desktop/code/ditto/.cache/local-123-production/evidence/close-replay.json) · [傲拓科技发行人公告](https://static.cninfo.com.cn/finalpage/2026-12-01/1225697680.PDF)
 
-隔离 API 与生产模式 Web 制品均读回 `a883c8648` 和契约摘要 `62baee08…`。Chromium 打开两个历史日期，逐行显示首日说明、缺映射与缺前值。收盘就绪 API 返回候选 `v5` 和首次 `v4` 回执，ETF 普通预检 HTTP 绑定候选版本且可提交。浏览器页面错误及写请求均为零。 [同版浏览器和 API 回执](/Users/chevy/Desktop/code/ditto-local-123/.cache/local-123/browser-readback.json)
+隔离 API 与生产模式 Web 制品均读回 `a883c8648` 和契约摘要 `62baee08…`。Chromium 打开两个历史日期，逐行显示首日说明、缺映射与缺前值。收盘就绪 API 返回候选 `v5` 和首次 `v4` 回执，ETF 普通预检 HTTP 绑定候选版本且可提交。浏览器页面错误及写请求均为零。 [同版浏览器和 API 回执](/Users/chevy/Desktop/code/ditto/.cache/local-123-production/evidence/browser-readback.json)
 
 两轴独立初审与复审覆盖声明差异、出处、上市区间、时点、辅源原件范围、比较分母和旧回执。已修正 `159949` 的发行人出处、同日退市的矛盾上市行及辅源文案，复审未见代码阻断。
 
@@ -101,10 +101,10 @@ ETF 的配置与复权对账各有独立的消费入口。新版本走已有发�
 
 用户确认统一股票和 ETF 的原生限价读取，采用正式执行严格、历史研究缺档标记推导的口径。Tushare 的股票端点为 `stk_limit`，ETF 端点为 `etf_limit`。ETF 原价绑定已完成的来源快照，规则与成交报价冲突时保留原件及争议证据。新正式收盘的 ETF 交易日缺原价时继续补证，现有固定版本、历史研究以及 A 股范围可各自读取。 [来源、交易所和量化框架验证](../../../research/2026-12-02-ditto-execution-price-limits.md#原生限价接入候选)
 
-隔离真实留存回放确认，12 月 2 日的 13 只宽基 ETF 均精确使用原价，12 月 1 日的同一组证券均明确标记为推导。`510300.SH` 的候选 Paper 上下限为 4.575／3.743 元，推导或过早的截止无法进入新执行。 [原件身份、截止与拒绝回执](/Users/chevy/Desktop/code/ditto-etf-native-limits/.cache/etf-native-limits/replay-native.json)
+隔离真实留存回放确认，12 月 2 日的 13 只宽基 ETF 均精确使用原价，12 月 1 日的同一组证券均明确标记为推导。`510300.SH` 的候选 Paper 上下限为 4.575／3.743 元，推导或过早的截止无法进入新执行。 [原件身份、截止与拒绝回执](/Users/chevy/Desktop/code/ditto/.cache/local-123-production/evidence/replay-native.json)
 
 ### 正式读回与剩余触发
 
-- 正式 Web/API 读回 `50e05306f`，契约摘要 `62baee08…`。12 月 2 日正式 ETF 仍是 `3bd92492…`，正式收盘复权回执仍为 `v4`，两份样本各有 9/9 和 6/6 可比通过。候选正式摄取、发布和自然样本读回待当次授权。
+- 正式 Web/API 读回 `50e05306f`，契约摘要 `62baee08…`。12 月 2 日正式 ETF 仍是 `3bd92492…`，正式收盘复权回执仍为 `v4`，两份样本各有 9/9 和 6/6 可比通过。这是本次切换前的正式基线。12 月 3 日获准切换，正式数据与服务版本以同次回执为准。 [正式切换和读回回执](/Users/chevy/Desktop/code/ditto/.cache/local-123-production/formal-readback.json)
 - 沪深交易所正式公告后，用公告首个开市日复查。`688845.SH` 在 12 月 2 日的 `9aa6f3fa…` 冻结版缺席，下一次例行刷新核证证券、上市日、映射及新冻结池。后续定点补身份按实际用途和观察时点办理。
 - [local-120](local-120.md#2026-12-02-正式冻结版验收) 两笔账户验收已结项。[local-116](local-116.md#2026-12-02-研究与工作台回执) 已登记 Top 10 停止依据和正式短窗操作，样本裁决及本人签收待办。[local-112](local-112.md#2026-12-02-按用途登记) 已登记单基金 142 只覆盖及全市场补证触发。
