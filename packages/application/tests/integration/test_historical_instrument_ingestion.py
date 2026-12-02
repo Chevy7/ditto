@@ -1,5 +1,6 @@
 """Historical identity -> normal DQ/write -> durable provider evidence."""
 
+import sqlite3
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import cast
@@ -10,6 +11,7 @@ import pytest
 import yaml
 from ditto_application.catalog_freshness import (
     covering_snapshots,
+    observed_snapshot_ids,
     source_coverage_evidence,
 )
 from ditto_application.commands.quality_check import CheckDataQualityHandler
@@ -21,6 +23,10 @@ from ditto_application.processes.ingestion.data_writer import IngestionDataWrite
 from ditto_application.processes.ingestion.historical_members import (
     freeze_membership_intervals,
     freeze_roster,
+)
+from ditto_application.processes.ingestion.ingestion_evidence import (
+    CatalogWriteContext,
+    build_evidence_commit_request,
 )
 from ditto_application.processes.ingestion.published_refresh import MarginReadinessQuery
 from ditto_application.processes.ingestion.retry_manager import RetryManager
@@ -41,6 +47,8 @@ from ditto_data.catalog.snapshot_completion import attests_empty_provider_respon
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_observation import SourceObservationArchive
 from ditto_data.catalog.source_snapshot import ProviderSnapshot
+from ditto_data.catalog.source_snapshot_store import verify_recovery_payloads
+from ditto_data.config.dataset_checksum import dataset_sort_keys
 from ditto_data.errors import SourceRateLimitError
 from ditto_data.ingestion.partition_state_store import SQLitePartitionLifecycleStore
 from ditto_data.models.ingestion import IngestionStatus
@@ -86,7 +94,13 @@ from ditto_data.storage.fundamental.specs import (
     INCOME_STATEMENT_SPEC,
 )
 from ditto_kernel.instrument import InstrumentIngestParams
-from ditto_platform.foundation import OnDuplicate, SQLiteClient, SQLitePool
+from ditto_platform.foundation import (
+    ChecksumCompute,
+    OnDuplicate,
+    SQLiteClient,
+    SQLitePool,
+    WriteResult,
+)
 from ditto_platform.foundation.json_types import JsonValue
 from packages.application.tests.integration.test_ingestion_evidence_recovery import (
     _coordinator,
@@ -167,6 +181,146 @@ def margin_capital(metadata_db):
             index_composition=Mock(),
         ),
     )
+
+
+@pytest.mark.pit
+def test_requalify_exact_margin_receipt_without_moving_its_original_cutoff(
+    tmp_path, service, margin_capital, time_machine
+):
+    dataset = "margin_trading"
+    day = "2026-11-27"
+    frame = pl.DataFrame(
+        {
+            "source_ticker": ["600247.SH", "000001.SZ"],
+            "trade_date": [date(2026, 11, 27)] * 2,
+            "knowledge_date": [date(2026, 11, 30)] * 2,
+            "effective_from": [date(2026, 11, 30)] * 2,
+            "effective_to": [None] * 2,
+            "margin_buy_balance": [100.0, 150.0],
+            "short_sell_balance": [200.0, 250.0],
+            "margin_buy_amount": [30.0, 35.0],
+            "short_sell_volume": [40.0, 45.0],
+        }
+    )
+    canonical = frame.with_columns(
+        pl.Series("instrument_id", [4, 5]), pl.lit("tushare").alias("source")
+    )
+    payloads = FilesystemProviderPayloadStore(tmp_path)
+    with _pipeline(
+        tmp_path, dataset, quality_checker=_quality_checker(dataset)
+    ) as runtime:
+        coordinator, _ = _coordinator(
+            runtime, _MarketSource(), service, capital_store=margin_capital
+        )
+        time_machine.move_to("2026-12-01 09:00:00+08:00", tick=False)
+        retained = payloads.retain_payload(
+            dataset_id=dataset, source="tushare", payload=frame
+        )
+        prior = build_evidence_commit_request(
+            CatalogWriteContext(
+                dataset,
+                day,
+                "tushare",
+                WriteResult(
+                    "margin_trading/2026",
+                    ChecksumCompute.from_dataframe(
+                        canonical, dataset_sort_keys(dataset)
+                    ),
+                    2,
+                    2,
+                    False,
+                ),
+                frame,
+                quality_levels=("l1", "l2"),
+                provider_payload=retained,
+            )
+        )
+        committer = runtime.context.evidence_committer
+        assert committer is not None
+        assert committer.commit(prior).completed
+        original_id = prior.provider_snapshot.snapshot_id
+        reader = SnapshotReadService(
+            runtime.ports.snapshot_reader, payloads, runtime.ports.lifecycle_reader
+        )
+        original = reader.read(original_id).snapshot
+        cutoff = datetime.now(UTC)
+        margin_capital.save_margin_trading(canonical.head(1))
+        time_machine.move_to("2026-12-03 06:00:00+08:00", tick=False)
+        with pytest.raises(AppProcessError, match="different values"):
+            coordinator.requalify_margin_session(original_id)
+        margin_capital.save_margin_trading(canonical.tail(1))
+
+        qualified = coordinator.requalify_margin_session(original_id)
+
+        assert reader.read(original_id).snapshot == original
+        contents = reader.read(qualified)
+        assert contents.frame.equals(frame)
+        assert contents.observed_at is None
+        with pytest.raises(ValueError, match="freeze cutoff"):
+            reader.read(qualified, completed_before=cutoff)
+        assert coordinator.requalify_margin_session(original_id) == qualified
+        coverage = source_coverage_evidence(
+            runtime.ports.snapshot_reader,
+            runtime.ports.lifecycle_reader,
+            dataset="margin_trading",
+            source="tushare",
+            trade_date=day,
+        )
+        assert coverage.snapshot is not None
+        assert coverage.snapshot.snapshot_id == qualified
+        assert coverage.latest_observation == original
+        acquisition = MarginReadinessQuery(
+            runtime.ports.snapshot_reader, runtime.ports.lifecycle_reader, reader.read
+        )
+        now = datetime.now(UTC)
+        report = acquisition.read(
+            day, now - timedelta(minutes=1), now + timedelta(minutes=1), cutoff=now
+        )
+        assert report["on_time"] is False
+        assert report["latest_ready"] is False
+        observed = observed_snapshot_ids(
+            runtime.ports.snapshot_reader,
+            runtime.ports.lifecycle_reader,
+            dataset_ids=(dataset,),
+            knowledge_cutoff=now,
+        )
+        assert observed == (original_id,)
+        without_original = Mock(wraps=runtime.ports.snapshot_reader)
+        without_original.get_snapshot.side_effect = lambda identity: (
+            contents.snapshot if identity == qualified else None
+        )
+        without_original.list_snapshots.return_value = (contents.snapshot,)
+        recovery = SnapshotReadService(
+            without_original, payloads, runtime.ports.lifecycle_reader
+        )
+        with pytest.raises(ValueError, match="no COMPLETE checkpoint"):
+            recovery.read(qualified)
+        broken = source_coverage_evidence(
+            without_original,
+            runtime.ports.lifecycle_reader,
+            dataset=dataset,
+            source="tushare",
+            trade_date=day,
+        )
+        assert broken.status == "stale"
+        _assert_margin_recovery_requires_origin(
+            tmp_path / "runtime.sqlite", payloads, original_id, qualified, now
+        )
+
+
+def _assert_margin_recovery_requires_origin(
+    database: Path,
+    payloads: FilesystemProviderPayloadStore,
+    original: str,
+    qualified: str,
+    cutoff: datetime,
+) -> None:
+    verify_recovery_payloads(database, payloads, (qualified,), cutoff)
+    with sqlite3.connect(database) as conn:
+        statement = "DELETE FROM provider_snapshots WHERE snapshot_id = ?"
+        conn.execute(statement, (original,))
+    with pytest.raises(ValueError, match="no COMPLETE checkpoint"):
+        verify_recovery_payloads(database, payloads, (qualified,), cutoff)
 
 
 @pytest.mark.integration
@@ -1265,11 +1419,13 @@ def test_fund_share_market_coverage_uses_quoted_identities(
     metadata_db.execute("""INSERT INTO instrument
         (instrument_id, ticker, exchange, asset_class, list_date, is_active)
         VALUES (7, '562720', 'XSHG', 'etf', '2026-11-19', 1),
-               (8, '159917', 'XSHE', 'etf', '2026-11-19', 1)""")
+               (8, '159917', 'XSHE', 'etf', '2026-11-19', 1),
+               (9, '158079', 'XSHE', 'etf', '2026-12-01', 1)""")
     metadata_db.execute("""INSERT INTO instrument_mapping
-        (instrument_id, source, source_ticker, effective_from, is_primary)
-        VALUES (7, 'tushare', '562720.SH', '2026-11-19', 1),
-               (8, 'tushare', '159917.SZ', '2026-11-19', 1)""")
+        (instrument_id, source, source_ticker, effective_from, is_primary, created_at)
+        VALUES (7, 'tushare', '562720.SH', '2026-11-19', 1, '2026-11-19T00:00:00Z'),
+               (8, 'tushare', '159917.SZ', '2026-11-19', 1, '2026-11-19T00:00:00Z'),
+               (9, 'tushare', '158079.SZ', '2026-12-01', 1, '2026-11-19T00:00:00Z')""")
     metadata_db.commit()
     equal_count = pl.concat(
         [
@@ -1280,6 +1436,16 @@ def test_fund_share_market_coverage_uses_quoted_identities(
         ]
     )
     complete = rows.slice(3, 2)
+    complete_with_prelisting = pl.concat(
+        [
+            complete,
+            complete.head(1).with_columns(
+                pl.lit("158079.SZ").alias("ts_code"),
+                pl.lit("SZ").alias("market"),
+                pl.lit("ETF").alias("fund_type"),
+            ),
+        ]
+    )
     revised = complete.with_columns(
         pl.when(pl.col("ts_code") == "159915.SZ")
         .then(74.0)
@@ -1290,7 +1456,7 @@ def test_fund_share_market_coverage_uses_quoted_identities(
     client.query.side_effect = [
         complete.head(1),
         equal_count,
-        complete,
+        complete_with_prelisting,
         revised.head(1),
         complete,
         revised,

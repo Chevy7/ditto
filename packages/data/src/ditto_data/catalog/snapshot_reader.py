@@ -143,7 +143,10 @@ class SnapshotReadService:
         ):
             raise ValueError("snapshot was not retained at the freeze cutoff")
         if not snapshot_completed(
-            snapshot, self._lifecycle, completed_before=completed_before
+            snapshot,
+            self._lifecycle,
+            completed_before=completed_before,
+            snapshot_reader=self._snapshots,
         ):
             raise ValueError("provider snapshot has no COMPLETE checkpoint")
         if not snapshot.payload_retained or snapshot.payload_uri is None:

@@ -1824,6 +1824,17 @@ class IngestionDataWriter:
 
         return write
 
+    def verify_stored_margin(self, frame: pl.DataFrame, day: str) -> WriteResult:
+        """Resolve the retained session and compare its exact canonical rows."""
+        enriched = self._enrich_fk_dataframe(frame, "margin_trading", "source_ticker")
+        if enriched["instrument_id"].null_count():
+            raise AppProcessError("retained margin rows have unresolved identities")
+        try:
+            self._capital_store.verify_existing_margin_trading_rows(enriched)
+        except ValueError as error:
+            raise AppProcessError(str(error)) from error
+        return _to_write_result("margin_trading", int(day[:4]), enriched, frame.height)
+
     def _write_capital(
         self,
         dataset: str,

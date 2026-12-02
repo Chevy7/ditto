@@ -353,6 +353,7 @@ def _resolve_schedule(dataset_id: str) -> DatasetSchedule:
     if dataset_id in {
         "balance_sheet",
         "income_statement",
+        "cash_flow",
         "fx_daily",
         "dividend",
         "etf_dividend",

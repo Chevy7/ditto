@@ -25,6 +25,7 @@ __all__ = [
 ]
 
 MARGIN_VERIFIED_MARKET_ROWS = "margin_verified_market_rows"
+REQUALIFIED_MARGIN_ORIGIN = "requalified_margin_from_snapshot"
 _LEGACY_MARGIN_MARKET_TRADE_DATES = "margin_market_trade_dates"
 SNAPSHOT_WRITE_QUALITY_BASIS = "write_quality_basis"
 EQUIVALENT_QUALITY_BASIS = "equivalent_constraints"
@@ -143,6 +144,11 @@ class ProviderSnapshot:
         )
 
     @property
+    def margin_requalified_from(self) -> str | None:
+        """Original retained source response of a later margin qualification."""
+        return dict(self.response_metadata).get(REQUALIFIED_MARGIN_ORIGIN)
+
+    @property
     def known_report_period_gaps(self) -> tuple[str, ...]:
         """Known gaps from adjudication of this exact receipt."""
         return report_period_gaps_for_snapshot(self.snapshot_id)
@@ -255,6 +261,8 @@ class ProviderSnapshot:
             scope = f"{_LEGACY_MARGIN_MARKET_TRADE_DATES}={legacy_days}"
         if metadata.get(SNAPSHOT_WRITE_QUALITY_BASIS) == EQUIVALENT_QUALITY_BASIS:
             scope = equivalent_quality_identity_scope(scope)
+        if origin := metadata.get(REQUALIFIED_MARGIN_ORIGIN):
+            scope = f"{scope or ''}:{REQUALIFIED_MARGIN_ORIGIN}={origin}"
         return snapshot_identity(
             self.dataset_id,
             self.source,

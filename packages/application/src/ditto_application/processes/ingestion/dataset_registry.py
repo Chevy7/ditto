@@ -875,6 +875,7 @@ _FUNDAMENTAL_REGISTRATIONS: tuple[DatasetRegistration, ...] = (
     DatasetRegistration(
         dataset=Dataset.CASH_FLOW,
         write_kind=WriteKind.FUNDAMENTAL,
+        date_schedule=DateScheduleType.NATURAL_DAYS,
         daily_fetch_factory=_daily_fetch("fundamental", "fetch_cash_flow"),
         instrument_fetch_factory=_instrument_fetch(
             "fundamental", "fetch_cash_flow"

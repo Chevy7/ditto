@@ -1,6 +1,6 @@
 """Dated ETF share coverage for the verified quoted exchange-traded universe."""
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import polars as pl
 from ditto_data.catalog.provider_payload import ProviderPayloadReader
@@ -20,6 +20,7 @@ from ditto_data.ingestion.partition_state import (
 )
 from ditto_data.services.market_service import MarketService
 from ditto_data.services.metadata_service import MetadataService
+from ditto_platform.foundation import logger
 
 from ditto_application.catalog_freshness import completed_covering_snapshot, observed_at
 
@@ -102,6 +103,78 @@ class FundShareCoverage:
             dataset="etf_daily",
             source=source,
             trade_date=day,
+        )
+
+    def exclude_prelisting_shares(
+        self, frame: pl.DataFrame, day: str, *, source: str
+    ) -> pl.DataFrame:
+        """Remove proven pre-listing ETF shares from a quoted-market request."""
+        if frame.is_empty() or not {
+            "source_ticker",
+            "trade_date",
+            "fund_type",
+            "exchange",
+        }.issubset(frame.columns):
+            return frame
+        ticker = pl.col("source_ticker")
+        venue = pl.col("exchange")
+        reported_etf = frame.filter(
+            pl.col("trade_date").cast(pl.String) == day,
+            pl.col("fund_type") == "ETF",
+            ((venue == "SH") & ticker.str.contains(r"^[0-9]{6}\.SH$"))
+            | ((venue == "SZ") & ticker.str.contains(r"^[0-9]{6}\.SZ$")),
+        )
+        codes = set(reported_etf["source_ticker"])
+        if not codes:
+            return frame
+        identity = self._metadata.instrument
+        trading = identity.resolve_instrument_ids_batch(
+            identifiers=sorted(codes), source=source, asof=day
+        )
+        unresolved = sorted(codes - trading.keys())
+        if not unresolved:
+            return frame
+        registered = identity.resolve_instrument_ids_batch(
+            identifiers=unresolved, source=source, asof=None
+        )
+        known_at = datetime.now(UTC)
+        exclusions: dict[str, str] = {}
+        for code, instrument_id in registered.items():
+            listing = identity.get_instrument(instrument_id)
+            exchanges = ("SSE", "XSHG") if code.endswith(".SH") else ("SZSE", "XSHE")
+            if (
+                listing is None
+                or listing.get("asset_class") != "etf"
+                or listing.get("exchange") not in exchanges
+            ):
+                continue
+            list_date = listing.get("list_date")
+            if (
+                isinstance(list_date, str)
+                and day < list_date
+                and identity.has_etf_identity_during(
+                    code,
+                    list_date=list_date,
+                    start=list_date,
+                    end=(date.fromisoformat(list_date) + timedelta(days=1)).isoformat(),
+                    observed_at=known_at,
+                )
+            ):
+                exclusions[code] = list_date
+        if not exclusions:
+            return frame
+        logger.info(
+            "Excluded certified pre-listing ETF share rows",
+            trade_date=day,
+            listing_dates=exclusions,
+        )
+        return frame.filter(
+            ~(
+                (pl.col("trade_date").cast(pl.String) == day)
+                & ticker.is_in(list(exclusions))
+                & (pl.col("fund_type") == "ETF")
+                & (ticker.str.split(".").list.last() == venue)
+            ).fill_null(False)
         )
 
     def _quoted_ids(self, source: str, day: str) -> tuple[set[int], str]:

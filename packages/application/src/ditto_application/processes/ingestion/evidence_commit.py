@@ -406,9 +406,13 @@ class IngestionEvidenceCommitter:
             return self._fail(request, error_code="SNAPSHOT_CANONICAL_DRIFT")
         except Exception:
             return self._fail(request, error_code="SNAPSHOT_WRITE_FAILED")
-        if request.market_coverage_gaps or (
-            request.dataset_id in MARKET_ONLY_INGESTION_LOG_DATASETS
-            and not request.provider_snapshot.market_wide
+        if (
+            request.provider_snapshot.margin_requalified_from
+            or request.market_coverage_gaps
+            or (
+                request.dataset_id in MARKET_ONLY_INGESTION_LOG_DATASETS
+                and not request.provider_snapshot.market_wide
+            )
         ):
             return None
         try:
@@ -420,7 +424,7 @@ class IngestionEvidenceCommitter:
     def _commit_success_log(
         self, request: EvidenceCommitRequest
     ) -> EvidenceCommitOutcome | None:
-        if (
+        if request.provider_snapshot.margin_requalified_from or (
             request.dataset_id in MARKET_ONLY_INGESTION_LOG_DATASETS
             and not request.provider_snapshot.market_wide
         ):
@@ -642,7 +646,7 @@ class IngestionEvidenceCommitter:
         error_code: str,
         logged_days: frozenset[str],
     ) -> None:
-        if (
+        if request.provider_snapshot.margin_requalified_from or (
             request.dataset_id in MARKET_ONLY_INGESTION_LOG_DATASETS
             and not request.provider_snapshot.market_wide
         ):

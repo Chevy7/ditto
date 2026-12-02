@@ -75,6 +75,7 @@ from ditto_application.processes.ingestion.post_ingest import (
     RequestWindow,
     chunk_day_fetch_failed_result,
     is_sparse_pit_dataset,
+    requalify_margin_session,
     resolve_sparse_asof_snapshot,
 )
 from ditto_application.processes.ingestion.post_ingest import (
@@ -520,6 +521,11 @@ class IngestionCoordinator:
             return self._metadata_service.is_trading_day(trade_date)
         return True
 
+    @source_observation_scope()
+    def requalify_margin_session(self, snapshot_id: str) -> str:
+        """Requalify a retained response without acquiring or inserting market data."""
+        return requalify_margin_session(snapshot_id, self._post_ingest_context())
+
     def _create_skipped_result(
         self, dataset: str, trade_date: str, message: str
     ) -> IngestionResult:
@@ -597,6 +603,14 @@ class IngestionCoordinator:
                 if not set(codes) <= set(self._fundamental_store.list_fund_holders()):
                     self._get_fund_holder_codes()
                 self._fundamental_store.require_fund_holders(codes)
+            if (
+                dataset == "fund_share"
+                and self._source_name == "tushare"
+                and self._fund_share is not None
+            ):
+                frame = self._fund_share.exclude_prelisting_shares(
+                    frame, trade_date, source=self._source_name
+                )
             return frame
         except Exception as e:
             return _handle_fetch_error(

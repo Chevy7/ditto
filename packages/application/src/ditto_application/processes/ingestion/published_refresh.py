@@ -377,6 +377,8 @@ class MarginReadinessQuery:
             source="tushare",
             trade_date=target,
         ):
+            if snapshot.margin_requalified_from is not None:
+                continue  # Archive qualification cannot establish supplier publication.
             observations = [
                 observed
                 for observed in snapshot.observations or (snapshot.created_at,)

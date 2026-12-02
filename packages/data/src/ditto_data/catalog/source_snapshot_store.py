@@ -21,7 +21,7 @@ from ditto_data.catalog.provider_payload import (
 from ditto_data.catalog.snapshot_completion import (
     attests_empty_provider_response,
     attests_empty_ticker_response,
-    is_completed_checkpoint,
+    snapshot_completion_times,
 )
 from ditto_data.catalog.source_health_evidence import SourceHealthFacts
 from ditto_data.catalog.source_observation import source_observation_ids
@@ -109,16 +109,24 @@ def verify_recovery_payloads(
             snapshot = _snapshot_from_row(dict(row))
             if snapshot.expected_snapshot_id() != sid or snapshot.created_at > cutoff:
                 raise ValueError(f"invalid provider snapshot identity or time: {sid}")
-            checkpoints = con.execute(
-                """SELECT * FROM ingestion_partition_checkpoints
-                   WHERE complete_evidence_id=?""",
-                (sid,),
-            )
-            if not any(
-                is_completed_checkpoint(
-                    checkpoint_from_row(dict(record)), snapshot, cutoff
+            candidates = [snapshot]
+            if origin_id := snapshot.margin_requalified_from:
+                origin = con.execute(
+                    "SELECT * FROM provider_snapshots WHERE snapshot_id=?", (origin_id,)
+                ).fetchone()
+                if origin is not None:
+                    candidates.append(_snapshot_from_row(dict(origin)))
+            checkpoints = (
+                checkpoint_from_row(dict(record))
+                for item in candidates
+                for record in con.execute(
+                    """SELECT * FROM ingestion_partition_checkpoints
+                       WHERE complete_evidence_id=?""",
+                    (item.snapshot_id,),
                 )
-                for record in checkpoints
+            )
+            if sid not in snapshot_completion_times(
+                candidates, checkpoints, completed_before=cutoff
             ):
                 raise ValueError(f"provider snapshot has no COMPLETE checkpoint: {sid}")
             if attests_empty_ticker_response(snapshot) or (
@@ -257,16 +265,6 @@ class SQLiteProviderSnapshotStore:
                 raise ValueError(
                     f"immutable provider snapshot conflict: {snapshot.snapshot_id}"
                 )
-            self._backfill_observation(snapshot.snapshot_id)
-            # created_at 保持首次可见时间不可变；更晚的相同内容重观察作为
-            # 有序事件追加到事件表，让 open→closed→open 这类回到旧字节的
-            # 修正对按观察时间排序的消费者可见，且中间事件不被覆盖。
-            if snapshot.created_at > existing.created_at:
-                self._client.execute(
-                    _INSERT_OBSERVATION_EVENT,
-                    [snapshot.snapshot_id, snapshot.created_at.isoformat()],
-                )
-                self._client.commit()
             if existing.schema_fingerprint is None and (
                 snapshot.schema_fingerprint is not None
             ):
@@ -277,7 +275,7 @@ class SQLiteProviderSnapshotStore:
                     [snapshot.schema_fingerprint, snapshot.snapshot_id],
                 )
                 self._client.commit()
-            self._append_raw_observations(snapshot)
+            self._append_observations(snapshot, existing)
             self._client.commit()
             return
         if snapshot.snapshot_id != snapshot.expected_snapshot_id():
@@ -317,17 +315,32 @@ class SQLiteProviderSnapshotStore:
                     snapshot.schema_fingerprint,
                 ],
             )
-            # 首次本地观察即第一条观察事件,时间取追加时钟且不早于内容首次
-            # 可见时间;事件表是观察账本的单一事实。
-            self._client.execute(
-                _INSERT_OBSERVATION_EVENT,
-                [snapshot.snapshot_id, _first_observed_at(self._now(), snapshot)],
-            )
-            self._append_raw_observations(snapshot)
+            self._append_observations(snapshot)
             self._client.commit()
         except Exception:
             self._client.rollback()
             raise
+
+    def _append_observations(
+        self, snapshot: ProviderSnapshot, existing: ProviderSnapshot | None = None
+    ) -> None:
+        if snapshot.margin_requalified_from is not None:
+            return
+        if existing is not None:
+            self._backfill_observation(snapshot.snapshot_id)
+            # Later reacquisitions preserve the original time and intervening revisions.
+            observed = (
+                snapshot.created_at.isoformat()
+                if snapshot.created_at > existing.created_at
+                else None
+            )
+        else:
+            observed = _first_observed_at(self._now(), snapshot)
+        if observed is not None:
+            self._client.execute(
+                _INSERT_OBSERVATION_EVENT, [snapshot.snapshot_id, observed]
+            )
+        self._append_raw_observations(snapshot)
 
     def _append_raw_observations(self, snapshot: ProviderSnapshot) -> None:
         # Acquisition links belong to the append-only observation ledger, never

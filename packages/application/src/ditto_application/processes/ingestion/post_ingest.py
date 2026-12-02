@@ -28,13 +28,18 @@ from ditto_data.catalog.provider_payload import (
     ProviderPayloadReader,
     ProviderPayloadWriter,
 )
-from ditto_data.catalog.snapshot_completion import MARGIN_REQUIRED_EXCHANGES
+from ditto_data.catalog.snapshot_completion import (
+    MARGIN_REQUIRED_EXCHANGES,
+    canonical_write_identity,
+    snapshot_completed,
+)
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_snapshot import (
     ProviderSnapshot,
     ProviderSnapshotReader,
     equivalent_quality_identity_scope,
     margin_market_identity_scope,
+    request_parameters_hash,
     snapshot_identity,
 )
 from ditto_data.catalog.statement_coverage import (
@@ -690,6 +695,99 @@ def _margin_coverage_gaps(
             observed = dict(sorted(counts.items()))
             gaps.append((day, f"两融 {day} 缺少交易所 {missing}, 应答行数 {observed}"))
     return tuple(gaps)
+
+
+def requalify_margin_session(snapshot_id: str, ctx: PostIngestContext) -> str:
+    """Qualify stored margin values from a completed single-session response."""
+    if (
+        ctx.snapshot_reader is None
+        or ctx.provider_payload_reader is None
+        or ctx.lifecycle_reader is None
+        or ctx.quality_checker is None
+        or ctx.evidence_committer is None
+    ):
+        raise AppProcessError(
+            "margin requalification requires persisted evidence and quality rules"
+        )
+    reader = SnapshotReadService(
+        ctx.snapshot_reader, ctx.provider_payload_reader, ctx.lifecycle_reader
+    )
+    try:
+        contents = reader.read(snapshot_id, completed_before=datetime.now(UTC))
+    except (OSError, ValueError) as error:
+        raise AppProcessError(str(error)) from error
+    original, frame = contents.snapshot, contents.frame
+    day = original.request_end
+    if (
+        original.dataset_id != "margin_trading"
+        or original.source != "tushare"
+        or ctx.source_name != original.source
+        or original.request_start != day
+        or not original.market_wide
+        or original.margin_requalified_from is not None
+        or original.payload_uri is None
+        or original.request_parameters_hash
+        != request_parameters_hash(original.dataset_id, original.source, day, day, None)
+    ):
+        raise AppProcessError(
+            "margin requalification requires an original market-wide single day"
+        )
+    counts = _margin_session_rows(frame)
+    if set(counts) != {day} or _margin_coverage_gaps(counts, (day,)):
+        raise AppProcessError(
+            "retained margin session lacks exact two-exchange coverage"
+        )
+    checked, levels, _, failure = run_write_quality_gate(
+        frame,
+        dataset=original.dataset_id,
+        source=original.source,
+        trade_date=day,
+        quality_checker=ctx.quality_checker,
+        result_handler=IngestionResultHandler(None, original.source),
+        require_evidence=True,
+    )
+    if failure is not None or not checked.equals(frame):
+        raise AppProcessError(
+            "retained margin session did not pass quality checks unchanged"
+        )
+    write = ctx.data_writer.verify_stored_margin(frame, day)
+    if canonical_write_identity(original) != (write.checksum, write.rows_written):
+        raise AppProcessError(
+            "retained margin canonical output differs from its original receipt"
+        )
+
+    evidence = build_evidence_commit_request(
+        CatalogWriteContext(
+            dataset=original.dataset_id,
+            trade_date=day,
+            source_name=original.source,
+            write_result=write,
+            df=frame,
+            quality_levels=levels,
+            margin_verified_market_rows=f"{day}:{frame.height}",
+            requalified_margin_origin=snapshot_id,
+            chunk_id=f"margin-requalification:{snapshot_id}",
+            provider_payload=ProviderPayloadArtifact(
+                dataset_id=original.dataset_id,
+                source=original.source,
+                checksum=original.checksum,
+                row_count=original.row_count,
+                uri=original.payload_uri,
+                schema_fingerprint=original.schema_fingerprint,
+            ),
+        )
+    )
+    existing = ctx.snapshot_reader.get_snapshot(evidence.provider_snapshot.snapshot_id)
+    if existing is not None and snapshot_completed(
+        existing, ctx.lifecycle_reader, snapshot_reader=ctx.snapshot_reader
+    ):
+        return existing.snapshot_id
+    outcome = ctx.evidence_committer.commit(evidence)
+    if not outcome.completed:
+        raise AppProcessError(
+            f"could not commit the margin requalification: {outcome.error_code}"
+        )
+    return evidence.provider_snapshot.snapshot_id
 
 
 def _write_etf_observations(

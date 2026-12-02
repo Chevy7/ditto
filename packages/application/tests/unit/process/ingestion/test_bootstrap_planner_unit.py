@@ -93,7 +93,9 @@ class TestBootstrapPlannerSchedules:
         assert all(chunk.execution_mode == "date_range" for chunk in plan.chunks)
         service.list_trading_days.assert_called_once_with("2026-01-30", "2026-02-03")
 
-    @pytest.mark.parametrize("dataset", ["balance_sheet", "income_statement"])
+    @pytest.mark.parametrize(
+        "dataset", ["balance_sheet", "income_statement", "cash_flow"]
+    )
     def test_disclosure_windows_cross_market_closures(self, mocker, dataset):
         service = _metadata_service(mocker)
         service.list_trading_days.return_value = ["2013-03-29", "2013-04-01"]

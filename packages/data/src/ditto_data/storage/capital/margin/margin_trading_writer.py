@@ -36,3 +36,16 @@ class MarginTradingWriter(SqliteTableWriter):
         """Verify accepted rows at the canonical PIT grain after alias resolution."""
         self.validate_rows(df)
         return super().write(df, on_duplicate=on_duplicate)
+
+    def verify_existing_rows(self, df: pl.DataFrame) -> None:
+        """Compare the full stored PIT keys and values without inserting rows."""
+        keys = self._spec.verification_columns
+        if keys is None:
+            raise ValueError(
+                "margin requalification requires canonical verification keys"
+            )
+        self.validate_rows(df)
+        self._verify_same_rows(
+            list(df.select(self._spec.all_columns).iter_rows()),
+            keys,
+        )

@@ -227,7 +227,10 @@ class SnapshotReadinessQuery:
             return ("SNAPSHOT_CONFLICT",)
         reasons: list[str] = []
         if not snapshot_completed(
-            snapshot, self._lifecycle, completed_before=completed_before
+            snapshot,
+            self._lifecycle,
+            completed_before=completed_before,
+            snapshot_reader=self._snapshots,
         ):
             reasons.append("SNAPSHOT_INCOMPLETE")
         if not snapshot.payload_retained:
