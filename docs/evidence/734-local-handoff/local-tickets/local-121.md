@@ -1,13 +1,13 @@
 # 核定并验证普通回测的付费配股会计
 
 - 本地 ID：local-121
-- 状态：已实现付费配股，原长窗复跑待核
+- 状态：已实现付费配股，两组同口径隔离长窗完成
 - 标签：ready-for-agent
 - 负责人：Codex
 - 父票：[数据全链路修复与日用验收](local-107.md)
 - 关联：[动量窗口和组合约束](local-118.md) · [历史估值资格](local-120.md)
-- Blocked by：原长窗的运行结果与其他持仓日数据资格
-- 创建／更新：2026-12-01
+- Blocked by：无
+- 创建／更新：2026-12-01／2026-12-02
 - GitHub 同步：未同步，URL 无
 
 修正后周频动量 Top 20 和 Top 10 各完成 196 个交易日，最后可信净值为 2014-10-23。两组在航天科技 `000901.SZ` 的 2014-10-15 登记收市已分别持有 56 股和 67 股，旧两组均持股为零。三份已存冻结版在 2014-10-24 均标记 `unverified_corporate_action`，两笔新运行在此停止。实际原行情收盘 27.79 元，参考前收 28.37 元，源因子从 `2.951` 变为 `3.611`。 [共同前缀及原冻结缺口](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107-followups/fixed-momentum-prefix-comparison.json)
@@ -40,4 +40,8 @@ Top 20 和 Top 10 同用 20 段收益、30% 目标换手上限、同一份原始
 
 共同底稿 `c42c44c3…` 按原市场数据核准 95 个配股证券日，三笔使用完整发行条款，另一个证券日已有可用报价。底稿保留昆明机床 2017-05-23 的原生停牌因子。Top 20 完成 1,319 日，到 2019-05-31 保存最后可信净值。随后遇到顺灏股份 2019-06-03 的转增估值缺口。原始行情记录参考前收 9.72 元、收盘 8.75 元，已有分红账本和留存事件均记录转增比例 0.5。按股东权益推导的 9.69 元参考前收无法解释实际交易所参考价，因而触发公司行为校验。 [运行诊断](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/matched-original-base/top20-detail.json) · [两版原始行情和因子](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/matched-original-base/top20-1319-suspected-valuation.json)
 
-扣除普通回放已消费的复权精度补充和配股补充，底稿尚有 1,889 个公司行为缺口。隔离研究版本 `17743e40…` 使用已有数据新增核准 1,261 个证券日。其中 1,191 个通过现有执行规则核验原生参考价并保留分红账本，70 个复用原始报价、状态、涨跌停与权益一致的已核证行情。已有补充按证券日去重。151 个对象通过核验，其他原生行、持有人权益和正式指针均保留。Top 20 已通过普通 API 提交，Top 10 将在前者结束后使用同版提交。原长窗完成结果待记。 [共用版本回执](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/prepare-retained-distinct-stock-quotes.json) · [旧请求重开](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/matched-original-base/top20-request-live-readback.json)
+扣除普通回放已消费的复权精度补充和配股补充，底稿尚有 1,889 个公司行为缺口。隔离研究版本 `17743e40…` 使用已有数据新增核准 1,261 个证券日。其中 1,191 个通过现有执行规则核验原生参考价并保留分红账本，70 个复用原始报价、状态、涨跌停与权益一致的已核证行情。已有补充按证券日去重，151 个对象通过校验。Top 20 通过顺灏，保存了截至 2024-12-19 的 2,668 日可信结果，2024-12-20 因持有 3 股有棵树而遇到下一处估值冲突。 [共用版本回执](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/prepare-retained-distinct-stock-quotes.json) · [Top 20 终态](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/matched-distinct-stock-quotes/top20-detail.json)
+
+有棵树重整公告确认 506,528,796 股用于重整投资、偿债及预留偿债资源。普通原股东获得零股、零现金。复牌当日原生参考前收 4.79 元、实际收盘 5.75 元，前一日停牌估值为 6.29 元。固定版 `f90f75cb…` 发布经核证的复牌行情，剔除确认为误标的原股东送转行。正常准备入口已在窄窗读回行情、持股权益和两份原件。原长窗从这一共同固定版提交，报告生成使用 `be53da271`。 [重整实施公告](https://static.cninfo.com.cn/finalpage/2024-12-13/1222018079.PDF) · [复牌公告](https://static.cninfo.com.cn/finalpage/2024-12-20/1222076532.PDF) · [窄窗回执](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/300209-notices/narrow-verification.json) · [长窗固定版回执](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/prepare-retained-nonholder-300209.json)
+
+2026-12-02 完成 Top 20 和 Top 10 的 3,125 日账户回放。两组各有三条登记后的显式放弃认购，认购款与新增股份均为零。Top 10 因磁盘保护在第 1,572 日暂停，随后用原版本从第 1,400 日的检查点恢复。恢复后前 1,572 个净值和 38,945 笔成交的经济字段一致，重算期间少数同一时刻的成交列示顺序不同。两组 API 读回的逐日净值和基准均对回已校验的归档。 [长窗比较](../../../research/2026-12-01-ditto-momentum-long-window.md#2026-12-02-同口径账户长窗) · [对账回执](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/matched-current-account/verified-comparison.json)

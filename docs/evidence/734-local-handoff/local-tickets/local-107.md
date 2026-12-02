@@ -610,3 +610,7 @@ P0 估算 **4.5–9 人日**，P1 **5–9 人日**。人日含开发和技术验
 - 11 月 30 日的首份 22:45 及 12 月 1 日 07:30 读回均达标。02:00 修补因 3 项必需输入未解决而失败，首项为公司行动源鉴权。09:50 两融首抓沪深京齐套，4,492 行。连续三／五日证据与 T4 实际通知仍待相应窗口。 [正式自然样本](local-112.md#2026-12-01-首个正式自然样本)
 - 本批后端全量 19,059 通过、71 按条件跳过，PIT 1,097 通过，Web 单测 2,301 通过。Python 与 Web 类型检查、43 条后端依赖约束、Web 架构及构建预算通过。候选 `ddf8e2da6` 的长窗、成交下钻、对比及费用四条 Chromium 路线共 12 项通过。曾在仓内指定 `pytest` 临时目录，三项夹具因此误识别检出边界，恢复默认临时目录后全量通过。 [后端全量](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107-followups/backend-full-final.log) · [PIT](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107-followups/pit-ddf8e2da6.log) · [Web 单测](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107-followups/web-full-ddf8e2da6.log) · [同版制品构建](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107-followups/web-build-ddf8e2da6.log) · [长窗 Chromium](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107-followups/chromium-fixtures.log) · [其余三条路线](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107-followups/chromium-fixtures-rest.log)
 | 正式交付与本人验收 | 正式切换、T4 到件、连续自然运行、适用账户业务及本人签收继续沿原票分别取证。 |
+
+### 2026-12-02 修正后同口径长窗
+
+Top 20 和 Top 10 均在同一隔离发布版和运行代码下完成原窗 3,125 日。已核对 API 与归档的逐日净值、基准、模拟成交及费用。退市余额继续按末次核证报价留账，并给出期末零残值情形。两组使用显式放弃付费配股的口径。最新候选相关回放、账本、行情及报告测试 1,195 项通过。 [同窗结果](../../../research/2026-12-01-ditto-momentum-long-window.md#2026-12-02-同口径账户长窗) · [退市估值](local-119.md) · [付费配股](local-121.md) · [测试回执](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/matched-current-account/final-replay-tests.log)

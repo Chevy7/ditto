@@ -53,6 +53,12 @@
 
 目前普通分派账本、成功配股的明确认购或放弃和指定退市估值口径已有实现。顺灏一类已由隔离版本批量修补。下一步建议把市场参考价与持有人权益各自核验接入常规发布，并让已验证的事件与行情资格可复用。用一次普通分派、同一配股分别放弃和认购、一次差异化转增和迟到修订对拍原始证据与账户结果。正式发布按项目现有授权办理，任何默认配股选择由策略作者明确，原长窗使用已保存的放弃策略。 [配股验收](../evidence/734-local-handoff/local-tickets/local-121.md) · [隔离批量修补回执](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/prepare-retained-distinct-stock-quotes.json)
 
-### 送转结算的复测
+有棵树把持有人权益与市场参考价分开发布。数据商原记录显示每 10 股转增 12 股，发行人实施公告确认全部新增股份用于重整，普通原股东获配为零。复牌公告与原生行情同证参考前收 4.79 元，实际收盘 5.75 元。回放可直接读取这两类已发布事实，也能核对来源及各自的可知日。 [重整实施公告](https://static.cninfo.com.cn/finalpage/2024-12-13/1222018079.PDF) · [复牌公告](https://static.cninfo.com.cn/finalpage/2024-12-20/1222076532.PDF) · [正常发布入口回执](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/300209-notices/narrow-verification.json)
+
+### 结算与报告生成的复测
 
 Top 20 的真实检查点含 12,819 个已可见分派事件及 856 条已登记权益。旧送转结算逐事件筛选权益，再多次扫描同一份分录。先汇总已登记股数并索引已入账及已解锁事件后，实装函数在同一快照上重复处理 2019-06-03 七次，中位数由 788.9 毫秒降至 5.1 毫秒。同一快照分别用四个会话日期调用，新旧的股份批次和分录完全相同。组合、净值与全窗耗时另按实际回放记录。 [新旧实装对照](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/ledger-index-actual-code-parity.json) · [账本实现](../../packages/portfolio/src/ditto_portfolio/accounting/dividends.py#L367)
+
+旧报告逐个分派事件遍历已登记权益，并为每天的每只持仓重复查找对应证券。以 2024-12-19 的真实检查点对照两版报告函数，输入为 32,616 个可见事件、1,041 条登记权益及当日 63 只持仓。各执行一次，分派报表完全一致，耗时由 24.53 秒降至 0.39 秒。这个计时包括完整事件清单和一天持仓，长窗还包括其他会话及文件写入。 [同快照报告对照](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/300209-notices/report-index-probe.json) · [报告实现](../../packages/application/src/ditto_application/processes/execution/backtest_serialization.py#L592)
+
+2026-12-02 的隔离 Top 20 从 07:11:14 提交到 07:37:48 归档，共 26 分 34 秒，完整覆盖 3,125 个交易日。历史参与表在提交后 1 分 30 秒首次落盘，最后一个例行检查点在 07:37:19 记录到第 3,124 日。与此前在 2024-12-20 停止的同策略运行核对，前 2,668 日的逐日净值、基准和 67,139 笔成交经济字段完全一致。2024-12-20 已恢复可信净值，当天有棵树成交为零。 [完成回执](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/matched-current-account/top20-detail.json) · [共同前缀对账](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/matched-current-account/top20-verified.json)
