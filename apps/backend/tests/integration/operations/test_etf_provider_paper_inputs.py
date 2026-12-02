@@ -119,9 +119,12 @@ def _response(request: httpx.Request) -> httpx.Response:
         ]
         rows = [["510300.SH", "沪深300", "20120528", "L", "000300.SH", "境内"]]
     elif api == "etf_limit":
-        assert body["params"]["trade_date"] == "20260930"
         fields = ["ts_code", "trade_date", "up_limit", "down_limit"]
-        rows = [["510300.SH", "20260930", 4.84, 3.96]]
+        rows = (
+            [["510300.SH", "20260930", 4.84, 3.96]]
+            if body["params"]["trade_date"] == "20260930"
+            else []
+        )
     elif api == "fund_daily":
         fields = [
             "ts_code",
@@ -374,6 +377,8 @@ def test_native_etf_limit_uses_provider_and_retains_price_evidence(
     ):
         result = bundle.coordinator.ingest_date("etf_limit", "2026-09-30")
         assert result.status == "success", result
+        empty = bundle.coordinator.ingest_date("etf_limit", "2026-09-29")
+        assert (empty.status, empty.error) == ("failed", "EMPTY_DATA_UNEXPECTED")
         snapshots = container.get(ProviderSnapshotReader)
         (snapshot,) = snapshots.list_snapshots(dataset_id="etf_limit", source="tushare")
         reader = SnapshotReadService(

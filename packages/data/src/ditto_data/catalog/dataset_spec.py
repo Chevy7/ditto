@@ -65,6 +65,9 @@ _MARKET_ROWS_REQUIRED = frozenset(
 
 
 _MARKET_ROWS_REQUIRED_FROM = {
+    # Tushare moved the current ETF universe from stk_limit to etf_limit on this date.
+    # Earlier market days can have legitimate historical coverage gaps.
+    "etf_limit": "2026-09-07",
     "fund_share": "2014-01-01",
     "valuation_metrics": "2014-01-02",
     # Date-mode pledge_stat resolves each request to its preceding Friday.

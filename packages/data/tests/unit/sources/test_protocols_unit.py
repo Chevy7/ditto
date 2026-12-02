@@ -137,6 +137,9 @@ class _StubMarketFetcher:
     def fetch_stock_limit(self, trade_date: str) -> pl.DataFrame:
         raise AssertionError("stub member not exercised by these tests")
 
+    def fetch_etf_limit(self, trade_date: str) -> pl.DataFrame:
+        raise AssertionError("stub member not exercised by these tests")
+
     def fetch_st_history(
         self,
         ts_code: str | None = None,
