@@ -636,15 +636,26 @@ CHINA_MACRO_CODES = [
 
 
 def _macro_fetch(ctx: DailyFetchContext) -> DailyFetchHandler:
-    """Use the bounded China batch only for Tushare; preserve other providers."""
-    if ctx.source_name == "tushare":
-        return lambda: ctx.fetchers.macro.fetch_macro_indicators_by_codes(
-            CHINA_MACRO_CODES,
-            "2014-01-01",
-            ctx.trade_date,
-            observed_on=date.today(),
+    """Include the overnight rate in the daily Tushare macro observation."""
+    macro = ctx.fetchers.macro
+    if ctx.source_name != "tushare":
+        return lambda: macro.fetch_macro_indicators(ctx.trade_date)
+
+    def fetch() -> pl.DataFrame:
+        return pl.concat(
+            [
+                macro.fetch_macro_indicators_by_codes(
+                    CHINA_MACRO_CODES,
+                    "2014-01-01",
+                    ctx.trade_date,
+                    observed_on=date.today(),
+                ),
+                macro.fetch_macro_indicators(ctx.trade_date),
+            ],
+            how="diagonal_relaxed",
         )
-    return lambda: ctx.fetchers.macro.fetch_macro_indicators(ctx.trade_date)
+
+    return fetch
 
 
 # ---------------------------------------------------------------------------

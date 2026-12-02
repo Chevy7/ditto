@@ -120,11 +120,16 @@ def test_stock_status_has_no_instrument_handler(
 
 
 @pytest.mark.unit
-def test_macro_handler_fetches_the_certified_china_batch(
+def test_daily_tushare_macro_includes_overnight_shibor(
     sources: _MockSources,
 ) -> None:
-    """Daily orchestration snapshots growth, prices, money, and survey data."""
-    sources.macro.fetch_macro_indicators_by_codes.return_value = pl.DataFrame()
+    """A historical SHIBOR catch-up must continue through ordinary daily ingestion."""
+    sources.macro.fetch_macro_indicators_by_codes.return_value = pl.DataFrame(
+        {"indicator_code": ["CN_PMI_MFG"], "value": [50.2]}
+    )
+    sources.macro.fetch_macro_indicators.return_value = pl.DataFrame(
+        {"indicator_code": ["SHIBOR_ON"], "value": [1.298]}
+    )
     handlers = build_daily_fetch_handlers(
         sources.fetchers,
         "2026-09-01",
@@ -134,8 +139,9 @@ def test_macro_handler_fetches_the_certified_china_batch(
         ),
     )
 
-    handlers[Dataset.MACRO_INDICATORS]()
+    result = handlers[Dataset.MACRO_INDICATORS]()
 
+    assert dict(result.iter_rows()) == {"CN_PMI_MFG": 50.2, "SHIBOR_ON": 1.298}
     sources.macro.fetch_macro_indicators_by_codes.assert_called_once_with(
         [
             "CN_GDP_YOY",

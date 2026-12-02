@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 import polars as pl
@@ -67,6 +67,9 @@ _INDEX_DAILY_FIELDS = (
     "ts_code,trade_date,open,high,low,close,pre_close,vol,amount,pct_chg"
 )
 _SW_DAILY_FIELDS = "ts_code,trade_date,open,high,low,close,change,pct_change,vol,amount"
+# local-130: first missing session after the last stored .SH bar, with
+# verified overlapping .CSI OHLCV. Keep the existing .SH instrument identity.
+_CSI_ALL_SHARE_CONTINUATION = "20261123"
 
 
 def _global_session_close_utc(code: str, trade_date: date) -> datetime:
@@ -447,6 +450,36 @@ class IndexTushareAdapter(BaseTushareAdapter):
         end_date: str,
     ) -> pl.DataFrame:
         """Fetch one provider-native index series and normalize its raw columns."""
+        if source_ticker == "000985.SH" and end_date >= _CSI_ALL_SHARE_CONTINUATION:
+            continuation_start = max(start_date, _CSI_ALL_SHARE_CONTINUATION)
+            continuation = self._query_daily("000985.CSI", continuation_start, end_date)
+            if not continuation.is_empty():
+                if continuation.filter(
+                    pl.col("ts_code").ne_missing("000985.CSI")
+                    | ~pl.col("trade_date")
+                    .cast(pl.String)
+                    .is_between(pl.lit(continuation_start), pl.lit(end_date))
+                    .fill_null(False)
+                ).height:
+                    raise SourceFetchError(
+                        message=(
+                            "CSI All Share response falls outside the requested "
+                            "identity or range"
+                        ),
+                        source="tushare",
+                    )
+                continuation = continuation.with_columns(
+                    pl.lit(source_ticker).alias("ts_code")
+                )
+            if start_date >= _CSI_ALL_SHARE_CONTINUATION:
+                return continuation
+            legacy_end = date.fromisoformat(_CSI_ALL_SHARE_CONTINUATION) - timedelta(
+                days=1
+            )
+            legacy = self._query_daily(
+                source_ticker, start_date, legacy_end.strftime("%Y%m%d")
+            )
+            return pl.concat([legacy, continuation], how="diagonal_relaxed")
         api_name = self._daily_api_name(source_ticker)
         response = self._client.query(
             api_name=api_name,

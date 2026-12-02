@@ -214,6 +214,7 @@ def mock_source(mocker):
     from ditto_data.sources.tushare.tushare_source import TushareSource
 
     source = mocker.Mock(spec=TushareSource)
+    source.fetch_macro_indicators.return_value = pl.DataFrame()
     return source
 
 
