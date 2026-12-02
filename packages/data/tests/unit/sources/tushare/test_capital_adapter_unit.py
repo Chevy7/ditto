@@ -851,16 +851,20 @@ class TestRightsBoundaryCodeMatching:
         ]
         return client
 
-    def test_degrades_on_gateway_rejection_for_rights(self, respx_mock) -> None:
+    @pytest.mark.parametrize(
+        ("code", "message"),
+        [(50101, "请指定正确的接口名"), (2002, "token不对")],
+    )
+    def test_degrades_on_gateway_rejection_for_rights(
+        self, respx_mock, code: int, message: str
+    ) -> None:
         from ditto_data.sources.tushare.adapters.capital_corporate import (
             CapitalCorporateTushareAdapter,
         )
 
         def respond(request: httpx.Request) -> httpx.Response:
             if json.loads(request.content)["api_name"] == "rights":
-                return httpx.Response(
-                    200, json={"code": 50101, "msg": "请指定正确的接口名"}
-                )
+                return httpx.Response(200, json={"code": code, "msg": message})
             return httpx.Response(
                 200, json={"code": 0, "data": {"fields": [], "items": []}}
             )
@@ -871,6 +875,25 @@ class TestRightsBoundaryCodeMatching:
             ann_date="20260930"
         )
         assert result.is_empty()
+
+    def test_authentication_failure_on_required_leg_still_blocks(
+        self, respx_mock
+    ) -> None:
+        from ditto_data.errors import SourceAuthenticationError
+        from ditto_data.sources.tushare.adapters.capital_corporate import (
+            CapitalCorporateTushareAdapter,
+        )
+
+        route = respx_mock.post("http://api.tushare.pro").respond(
+            200, json={"code": 2002, "msg": "token rejected"}
+        )
+        client = TushareClient(settings=DataSourceSettings(tushare_token="fixture"))
+        with pytest.raises(SourceAuthenticationError):
+            CapitalCorporateTushareAdapter(_client=client).fetch_corporate_actions(
+                ann_date="20261201"
+            )
+        assert route.call_count == 1
+        assert json.loads(route.calls.last.request.content)["api_name"] == "repurchase"
 
     def test_message_without_code_still_fails_closed(self, mocker) -> None:
         import pytest

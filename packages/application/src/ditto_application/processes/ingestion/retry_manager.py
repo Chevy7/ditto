@@ -451,27 +451,43 @@ class RetryManager:
         start: str | None = None,
         end: str | None = None,
         accepted_gaps: list[dict[str, str]] | None = None,
+        pending_publication: frozenset[tuple[str, str, str]] = frozenset(),
     ) -> dict[str, object]:
-        """完整最终账本判定：必需范围内仍有未解行即阻断。"""
+        """判定本次到期的未解项，等待发布的精确失败键保留在账本。"""
         scope = self.unresolved_by_scope(
             datasets=datasets,
             start=start,
             end=end,
             accepted_gaps=accepted_gaps,
         )
+        blocking: list[IngestionLog] = []
+        waiting: list[dict[str, str | None]] = []
+        for log in scope.required:
+            if (log.dataset, log.trade_date, log.error_code) in pending_publication:
+                waiting.append(
+                    {
+                        "dataset": log.dataset,
+                        "trade_date": log.trade_date,
+                        "error_code": log.error_code,
+                    }
+                )
+            else:
+                blocking.append(log)
         result: dict[str, object] = {
-            "required_unresolved": len(scope.required),
+            "required_unresolved": len(blocking),
             "accepted": scope.accepted,
             "outside_scope": len(scope.outside),
             "datasets": datasets,
             "start": start,
             "end": end,
         }
+        if waiting:
+            result["pending_publication"] = waiting
         logger.info("修补最终必需范围", event="repair_required_final", **result)
-        if scope.required:
-            first = scope.required[0]
+        if blocking:
+            first = blocking[0]
             raise RepairIncomplete(
-                f"{self._source}: {len(scope.required)} required unresolved failures; "
+                f"{self._source}: {len(blocking)} required unresolved failures; "
                 + f"first={first.dataset}/{first.trade_date}"
                 + f"/{first.error_code}"
             )

@@ -12,11 +12,12 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
-from time import perf_counter
+from time import perf_counter, sleep
 from typing import cast
 from zoneinfo import ZoneInfo
 
 from ditto_application.config import TaskTier, get_datasets_by_tier
+from ditto_application.processes.ingestion.published_refresh import MARGIN_FIRST_FETCH
 from ditto_application.processes.ingestion.retry_manager import (
     RepairIncomplete,
     UnresolvedScope,
@@ -533,6 +534,7 @@ def daily_repair_flow(
             start=required_start,
             end=required_end,
             accepted_gaps=accepted_gaps,
+            pending_publication=plan.pending_publication,
         )
     _require_successful_repair(orchestration_errors, close_blocked_dates)
     return {
@@ -577,6 +579,7 @@ class _NightlyRepairPlan:
     holes_datasets: list[str]
     probe_datasets: tuple[str, ...]
     probed: list[dict[str, object]]
+    pending_publication: frozenset[tuple[str, str, str]]
     excluded_groups: list[dict[str, object]]
     excluded_dates: dict[str, set[str]]
     isolated_count: int
@@ -598,6 +601,11 @@ def _plan_nightly_repair(
     day = date.fromisoformat(scheduled_day)
     restrict_margin = effective is not None and day >= effective
     margin_exclusion: str | None = None
+    pending_publication: set[tuple[str, str, str]] = set()
+    if automatic:
+        # 初次正常补齐常在 T+2。只把 T+1 所见的空响应延后判定。
+        previous_day = (day - timedelta(days=1)).isoformat()
+        pending_publication.add(("fund_share", previous_day, "EMPTY_DATA_UNEXPECTED"))
     with create_ingestion_bundle(source=scope.source) as bundle:
         retries, excluded_groups = (
             bundle.retry_manager.compensation_selection(max_attempts=max_attempts)
@@ -616,6 +624,18 @@ def _plan_nightly_repair(
             # near-window refresh only repairs older dates here.
             previous, known = bundle.metadata_facade.previous_session_or_gap(day)
             margin_exclusion = previous.isoformat() if known else None
+            scheduled = flow_run.scheduled_start_time.astimezone(
+                ZoneInfo("Asia/Shanghai")
+            )
+            if (
+                margin_exclusion
+                and scheduled.date() == day
+                and scheduled.time() < MARGIN_FIRST_FETCH
+            ):
+                pending_publication.update(
+                    ("margin_trading", margin_exclusion, code)
+                    for code in ("EMPTY_DATA_UNEXPECTED", "MARGIN_COVERAGE_PENDING")
+                )
             retries = [name for name in retries if name != "margin_trading"]
             probes = tuple(name for name in probes if name != "margin_trading")
         unobserved = _unobserved_keys(
@@ -649,6 +669,7 @@ def _plan_nightly_repair(
         holes,
         probes,
         probed,
+        frozenset(pending_publication),
         excluded_groups,
         isolated,
         isolated_count,
@@ -891,12 +912,19 @@ def _final_unresolved_suffix(final_unresolved: dict[str, object]) -> str:
 )
 def margin_published_refresh_flow(finalize: bool = False) -> dict[str, object]:
     """定时任务以计划日归属证据，迟执行不能把其他日期冒充准时。"""
-    scheduled = flow_run.scheduled_start_time.astimezone(ZoneInfo("Asia/Shanghai"))
+    shanghai = ZoneInfo("Asia/Shanghai")
+    scheduled = flow_run.scheduled_start_time.astimezone(shanghai)
+    effective = margin_first_fetch_effective_on()
+    if not finalize and effective is not None and scheduled.date() >= effective:
+        # Prefect may launch just ahead of the cron boundary. Read the actual
+        # clock again once due so a source event never enters the earlier cutoff.
+        while (remaining := (scheduled - datetime.now(shanghai)).total_seconds()) > 0:
+            sleep(remaining)
     with create_ingestion_bundle(source="tushare") as bundle:
         return bundle.published_refresh.margin(
             scheduled_day=scheduled.date().isoformat(),
             finalize=finalize,
-            first_fetch_on=margin_first_fetch_effective_on(),
+            first_fetch_on=effective,
         )
 
 

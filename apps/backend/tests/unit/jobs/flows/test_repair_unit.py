@@ -43,6 +43,66 @@ def _prefect_runner(entrypoint: Any) -> Any:
     return getattr(entrypoint, "func", getattr(entrypoint, "fn", entrypoint))
 
 
+@pytest.mark.pit
+def test_margin_first_fetch_waits_for_its_scheduled_time(
+    mocker: MockerFixture,
+    tmp_path: Path,
+    time_machine: time_machine.TimeMachineFixture,
+) -> None:
+    from ditto_application.processes.ingestion.published_refresh import (
+        PublishedRefreshProcess,
+    )
+    from ditto_apps.jobs.flows import repair as repair_module
+    from ditto_data.ingestion.published_refresh_evidence import (
+        PublishedRefreshEvidenceStore,
+    )
+
+    early = datetime.fromisoformat("2026-12-02T09:49:59.844780+08:00")
+    scheduled = datetime.fromisoformat("2026-12-02T09:50:00+08:00")
+    time_machine.move_to(early, tick=False)
+    calendar = mocker.Mock()
+    calendar.calendar_status.return_value = "open"
+    calendar.previous_session_or_gap.return_value = (date(2026, 12, 1), True)
+    coordinator = mocker.Mock()
+    coordinator.ingest_date.return_value.status = "success"
+    snapshots = mocker.Mock()
+    snapshots.list_snapshots.return_value = []
+    evidence = PublishedRefreshEvidenceStore(tmp_path)
+    process = PublishedRefreshProcess(
+        coordinator=coordinator,
+        calendar=calendar,
+        snapshots=snapshots,
+        lifecycle=mocker.Mock(),
+        audit=mocker.Mock(),
+        evidence=evidence,
+        fred_series=(),
+    )
+    mocker.patch.object(repair_module, "flow_run", scheduled_start_time=scheduled)
+    mocker.patch.object(
+        repair_module, "margin_first_fetch_effective_on", return_value=date(2026, 12, 1)
+    )
+    mocker.patch.object(
+        repair_module,
+        "create_ingestion_bundle",
+        return_value=nullcontext(SimpleNamespace(published_refresh=process)),
+    )
+
+    def wait(seconds: float) -> None:
+        assert seconds == pytest.approx(0.15522)
+        coordinator.ingest_date.assert_not_called()
+        time_machine.move_to(scheduled, tick=False)
+
+    mocker.patch.object(repair_module, "sleep", side_effect=wait, create=True)
+    result = _prefect_runner(repair_module.margin_published_refresh_flow)()
+
+    assert result["attempted"] is True
+    assert result["trade_date"] == "2026-12-01"
+    assert evidence.read_margin(scheduled.date(), "first_fetch") == result
+    coordinator.ingest_date.assert_called_once_with(
+        "margin_trading", "2026-12-01", force=True
+    )
+
+
 def test_sparse_pit_runner_delegates_to_application_process(
     mocker: MockerFixture,
 ) -> None:
@@ -484,6 +544,7 @@ class _ScriptedSource:
         self.minutes_per_call = minutes_per_call
         self.clock: dict[str, float] = {"now": 0.0}
         self.always_failing: set[tuple[str, str]] = set()
+        self.failure_codes: dict[tuple[str, str], str] = {}
         self.requests: list[tuple[str, str]] = []
 
     def ingest_date(
@@ -491,14 +552,16 @@ class _ScriptedSource:
     ) -> IngestionResult:
         self.requests.append((dataset, trade_date))
         self.clock["now"] += self.minutes_per_call * 60.0
-        failed = (dataset, trade_date) in self.always_failing
+        key = (dataset, trade_date)
+        failed = key in self.always_failing
+        error = self.failure_codes.get(key, "FETCH_ERROR") if failed else None
         self.logs.save_log(
             IngestionLog(
                 dataset=dataset,
                 source="tushare",
                 trade_date=trade_date,
                 status=IngestionStatus.FAIL if failed else IngestionStatus.SUCCESS,
-                error_code="FETCH_ERROR" if failed else None,
+                error_code=error,
                 rows=None if failed else 1,
             )
         )
@@ -507,7 +570,7 @@ class _ScriptedSource:
             trade_date=trade_date,
             status="failed" if failed else "success",
             row_count=None if failed else 1,
-            error="FETCH_ERROR" if failed else None,
+            error=error,
         )
 
 
@@ -573,7 +636,13 @@ def _nightly(
             source_health_reader=read_scope if probe_observations else None,
         ),
         metadata_facade=SimpleNamespace(
-            list_trading_days=metadata_service.list_trading_days
+            list_trading_days=metadata_service.list_trading_days,
+            previous_session_or_gap=lambda day: (
+                date.fromisoformat(
+                    in_range(days[0], (day - timedelta(days=1)).isoformat())[-1]
+                ),
+                True,
+            ),
         ),
     )
     mocker.patch.object(
@@ -604,6 +673,91 @@ def _nightly(
     )
     mocker.patch("ditto_apps.close_events.configured_state_root", return_value=tmp_path)
     return source, logs
+
+
+@pytest.mark.parametrize(
+    ("hour", "blocking_dataset", "blocking_day", "blocking_code"),
+    [
+        (2, None, None, None),
+        (2, "fund_share", "2026-11-23", "EMPTY_DATA_UNEXPECTED"),
+        (2, "fund_share", "2026-11-24", "SOURCE_AUTH_ERROR"),
+        (10, "margin_trading", "2026-11-24", "EMPTY_DATA_UNEXPECTED"),
+    ],
+)
+def test_nightly_repair_defers_only_the_expected_publication_wait(
+    mocker: MockerFixture,
+    tmp_path: Path,
+    hour: int,
+    blocking_dataset: str | None,
+    blocking_day: str | None,
+    blocking_code: str | None,
+) -> None:
+    from ditto_apps.jobs.flows import repair as repair_module
+
+    source, logs = _nightly(mocker, tmp_path)
+    mocker.patch.object(
+        repair_module,
+        "flow_run",
+        scheduled_start_time=datetime.fromisoformat(
+            f"2026-11-25T{hour:02d}:00:00+08:00"
+        ),
+    )
+    mocker.patch.object(
+        repair_module,
+        "margin_first_fetch_effective_on",
+        return_value=date(2026, 11, 25),
+    )
+    mocker.patch.object(repair_module, "close_publication_enabled", return_value=False)
+    target = "2026-11-24"
+    failures = {
+        ("margin_trading", target): "EMPTY_DATA_UNEXPECTED",
+        ("fund_share", target): "EMPTY_DATA_UNEXPECTED",
+    }
+    if blocking_dataset and blocking_day and blocking_code:
+        failures[blocking_dataset, blocking_day] = blocking_code
+    for (dataset, day), code in failures.items():
+        logs.save_log(
+            IngestionLog(
+                dataset=dataset,
+                source="tushare",
+                trade_date=day,
+                status=IngestionStatus.FAIL,
+                error_code=code,
+            )
+        )
+    source.always_failing = set(failures)
+    source.failure_codes = failures
+    run = _prefect_runner(repair_module.daily_repair_flow)
+
+    if blocking_dataset and blocking_day and blocking_code:
+        with pytest.raises(
+            RepairIncomplete,
+            match=(
+                "1 required unresolved failures; "
+                f"first={blocking_dataset}/{blocking_day}/{blocking_code}"
+            ),
+        ):
+            run()
+    else:
+        result = run()
+        assert result["required_state"]["required_unresolved"] == 0
+        assert result["required_state"]["pending_publication"] == [
+            {
+                "dataset": "fund_share",
+                "trade_date": target,
+                "error_code": "EMPTY_DATA_UNEXPECTED",
+            },
+            {
+                "dataset": "margin_trading",
+                "trade_date": target,
+                "error_code": "EMPTY_DATA_UNEXPECTED",
+            },
+        ]
+        assert ("margin_trading", target) not in source.requests
+        for dataset in ("fund_share", "margin_trading"):
+            entry = logs.get_log(dataset, "tushare", target)
+            assert entry is not None
+            assert entry.status is IngestionStatus.FAIL
 
 
 def _close_events(tmp_path: Path) -> list[dict[str, object]]:
