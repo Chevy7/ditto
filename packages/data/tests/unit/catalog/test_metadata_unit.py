@@ -281,6 +281,7 @@ class TestDefaultMetadataMaturityAssignments:
             "etf_nav",
             # #517 涨跌停价格
             "stock_limit",
+            "etf_limit",
             # #518-#523 十数据集增补
             "moneyflow",
             "limit_list",
@@ -577,6 +578,7 @@ class TestR2DataProductContracts:
             "etf_nav",
             # #517 涨跌停价格
             "stock_limit",
+            "etf_limit",
             # #518-#523 十数据集增补
             "moneyflow",
             "limit_list",

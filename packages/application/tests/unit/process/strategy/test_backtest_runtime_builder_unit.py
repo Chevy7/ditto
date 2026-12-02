@@ -235,7 +235,13 @@ class TestBacktestRuntimeBuilder:
         provider = CatalogProvider()
         frame = provider.get_bars(
             BarQuery(instruments=["510300.SH"], start="2026-10-22", end="2026-10-22")
-        ).with_columns(pl.lit(4.185).alias("pre_close"))
+        ).with_columns(
+            pl.lit(4.185).alias("pre_close"),
+            pl.lit(4.185).alias("open"),
+            pl.lit(4.604).alias("high"),
+            pl.lit(4.180).alias("low"),
+            pl.lit(4.601).alias("close"),
+        )
         rules = build_ordinary_rules(
             make_metadata(),
             [2_000_001],

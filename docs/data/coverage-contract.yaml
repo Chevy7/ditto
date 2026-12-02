@@ -22,8 +22,8 @@ meta:
     access_model: 积分=Tushare 15000 档位（档位决定接口权限与限频，非余额）；代理 t.xiaodefa.top 为 HTTP 透传层；实测成功以 probes 逐条为准，普通/VIP选型及独立限制见2026-11-07-source-interface-contract-audit.md；单码权限探针不冒充全历史完整性
     unit_dimension: 本合同单位维度仅记 currency；计量单位（万元/万份/倍/股）核验归 P2 价格口径与 P3c 股数单位反例等 lane 实施票，P0 不伪造
     tushare_proxy: https://t.xiaodefa.top/
-    tushare_probed: 63
-    tushare_ok: 60
+    tushare_probed: 65
+    tushare_ok: 62
     probes:
       tushare:balancesheet_vip:
         result: ok
@@ -100,6 +100,12 @@ meta:
       tushare:stk_limit:
         result: ok
         rows: 5937
+      tushare:etf_limit:
+        result: ok
+        rows: 2246
+        measured_at: '2026-12-02T15:39:05.881637+00:00'
+        params: {trade_date: '20261202'}
+        evidence: docs/research/2026-12-02-ditto-execution-price-limits.md
       tushare:moneyflow:
         result: ok
         rows: 5577
@@ -891,6 +897,43 @@ datasets:
     notes: ETF 后复权图表已实际消费;价格补齐后复测并逐项重取;当前 ETF 残余 30 会话属 512390.SH/560000.SH/560650.SH 原生零响应。21 个已纠正普通基金的旧因子缺口另列,缺因子仍
       fail closed。
     verification_report: docs/data/readiness-708-2026-11.md
+    current_failures: []
+  etf_limit:
+    domain: market
+    tier: t1_incremental
+    sources:
+    - tushare
+    provider_apis:
+    - etf_limit
+    declared:
+      frequency: trading_daily
+      update_frequency: 每交易日
+      coverage_start_rule: 历史按证券交易日核证原件和实际观察截止
+      currency: CNY
+      timezone: Asia/Shanghai
+      typical_available_time: '08:40:00'
+      scope: 沪深 ETF 的当日涨停价和跌停价，单位元每份
+    measured:
+      storage: parquet:market/etf/limit
+      rows: 0
+      instruments: null
+      start: null
+      end: null
+      date_axis: trade_date
+      measured_at: '2026-12-03T00:09:25+08:00'
+    catalog_latest:
+      date: null
+      partition_rows: null
+      status: unmeasured
+      freshness: dataset_metadata_only
+      observations: []
+    status: empty
+    gaps:
+    - 12 月 2 日正式基线的只读副本没有原生限价库存。历史覆盖按证券交易日和观察截止核证。
+    consumers:
+    - ETF 正式收盘、Paper、人工交易建议及普通历史回测
+    notes: 隔离正常摄取 12 月 2 日共 2,246 行,宽基池 13/13 只。正式执行使用可核原价,历史缺档的推导单独标记。
+    verification_report: docs/research/2026-12-02-ditto-execution-price-limits.md
     current_failures: []
   etf_nav:
     domain: market

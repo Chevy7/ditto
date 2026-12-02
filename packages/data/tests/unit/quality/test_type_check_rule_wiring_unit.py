@@ -142,6 +142,7 @@ def _frame_dtype_table() -> dict[str, dict[str, _DType]]:
         "etf_daily": _mapping_schema(DAILY_OHLCV_MAPPING),
         "index_daily": _mapping_schema(DAILY_OHLCV_MAPPING),
         "stock_limit": _mapping_schema(STOCK_LIMIT_MAPPING),
+        "etf_limit": _mapping_schema(STOCK_LIMIT_MAPPING),
         "limit_list": _mapping_schema(LIMIT_LIST_MAPPING),
         "balance_sheet": _mapping_schema(BALANCE_SHEET_MAPPING, add_pit=True),
         "income_statement": _mapping_schema(INCOME_STATEMENT_MAPPING, add_pit=True),

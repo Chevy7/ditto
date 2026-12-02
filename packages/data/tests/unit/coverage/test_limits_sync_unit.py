@@ -89,6 +89,7 @@ def test_knowledge_axis_vocabulary_and_key_datasets() -> None:
     assert classified["fina_indicator"] == "provider_anchor"
     assert classified["top10_holders"] == "provider_anchor"
     assert classified["stock_daily"] == "derived_t1"
+    assert classified["etf_limit"] == "derived_t1"
     assert classified["adj_factor"] == "same_day"
     # #452：观察锚数据集不宣称公告可知性
     assert classified["index_weight"] == "observation"
