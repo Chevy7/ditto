@@ -31,21 +31,17 @@ async function submitHistoricalRun(page: import("@playwright/test").Page) {
 	await form.getByLabel("开始日期").fill("2026-09-29");
 	await form.getByLabel("结束日期").fill("2026-11-06");
 	const submitButton = form.getByRole("button", { name: "提交回测", exact: true });
+	await expect(form.getByText(/可提交验证/)).toBeVisible();
+	const submission = page.waitForResponse((response) =>
+		response.request().method() === "POST" && response.url() === `${apiOrigin}/api/v1/backtests/runs`,
+	);
+	await submitButton.click();
+	const refused = await submission;
+	expect(refused.request().postDataJSON()).toMatchObject({ data_version_id: dataVersionId });
+	expect(refused.status()).toBe(422);
 	const reason = form.getByRole("alert").filter({ hasText: "财务输入缺证" });
 	await expect(reason).toContainText("信息截止 2026-09-28");
-	await expect(submitButton).toBeDisabled();
-	const refused = await page.request.post(`${apiOrigin}/api/v1/backtests/runs`, {
-		data: {
-			strategy_id: "financial_factors_fixture",
-			strategy_version: 1,
-			start_date: "2026-09-29",
-			end_date: "2026-11-06",
-			data_version_id: dataVersionId,
-			historical_reconstruction: true,
-		},
-	});
-	expect(refused.status()).toBe(422);
-	expect(await refused.text()).toContain(await reason.innerText());
+	await expect(form.getByRole("link", { name: "查看本次回测" })).toHaveCount(0);
 
 	await form.getByLabel("开始日期").fill("2026-10-08");
 	await form.getByLabel("初始资金（元）").fill("250000");
