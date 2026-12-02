@@ -21,6 +21,10 @@ from ditto_application.processes.ingestion.advance_history import (
     PublishCloseHistory,
 )
 from ditto_application.processes.ingestion.eod_readiness import EodReadinessReport
+from ditto_application.processes.ingestion.frozen_history import (
+    FrozenHistoryProvider,
+    HistoryFreezeRequest,
+)
 from ditto_application.processes.ingestion.historical_members import (
     FULL_A_SHARE_HISTORY,
 )
@@ -55,6 +59,7 @@ from ditto_data.ingestion.partition_state import (
 )
 from ditto_data.ingestion.partition_state_store import SQLitePartitionLifecycleStore
 from ditto_data.models.ingestion import IngestionResult
+from ditto_data.provider import BarQuery
 from ditto_data.quality.engine import QualityEngine
 from ditto_data.quality.spec import DatasetRules, DQSpec
 from ditto_data.services.canonical_data import (
@@ -63,6 +68,7 @@ from ditto_data.services.canonical_data import (
     PublicationInputs,
 )
 from ditto_data.sources.fuyao.client import date_to_ms
+from ditto_kernel.identity import InstrumentId
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -107,6 +113,7 @@ class Sources:
         at: datetime,
         *,
         day: date | None = None,
+        completed_at: datetime | None = None,
     ) -> str:
         artifact = self.payloads.retain_payload(
             dataset_id=dataset, source="tushare", payload=frame
@@ -133,7 +140,7 @@ class Sources:
                 created_at=at,
             )
         )
-        return self.complete(item)
+        return self.complete(item, at=completed_at)
 
     def observe_empty_calendar(self, day: date, at: datetime) -> str:
         date_key = day.isoformat()
@@ -164,7 +171,7 @@ class Sources:
             )
         )
 
-    def complete(self, item: ProviderSnapshot) -> str:
+    def complete(self, item: ProviderSnapshot, *, at: datetime | None = None) -> str:
         self.snapshots.append_snapshot(item)
         key = item.snapshot_id
         self.lifecycle.plan_partition(
@@ -190,7 +197,7 @@ class Sources:
         self.lifecycle.advance_partition(
             key,
             PartitionLifecycleStatus.COMPLETE,
-            occurred_at=item.created_at,
+            occurred_at=at or item.created_at,
             evidence_id=key,
         )
         return key
@@ -949,6 +956,79 @@ def test_repeated_scope_loss_keeps_its_own_cutoff_with_other_scope_pending(
         FULL_A_SHARE_HISTORY: "published_after_deadline",
         CLOSE_ETF_HISTORY: "open_at_check",
     }
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_frozen_etf_limit_waits_for_the_latest_checkpoint(tmp_path: Path) -> None:
+    ticker = "510300.SH"
+    start, end = _EARLIER.isoformat(), _DAY.isoformat()
+    pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
+    try:
+        sources = Sources(tmp_path, SQLiteClient(pool))
+        canonical = CanonicalDataService(tmp_path / "canonical")
+        days = [_EARLIER, _DAY]
+        keys = pl.DataFrame(
+            {
+                "source_ticker": [ticker, ticker],
+                "trade_date": days,
+                "knowledge_date": [day + timedelta(days=1) for day in days],
+            }
+        )
+        bars = keys.with_columns(
+            open=pl.lit(4.4),
+            close=pl.lit(4.4),
+            pre_close=pl.lit(4.4),
+            high=pl.lit(4.5),
+            low=pl.lit(4.3),
+            volume=pl.lit(100.0),
+            amount=pl.lit(100.0),
+        )
+        sources.retain("etf_daily", bars, _NOW)
+        sources.retain("fund_adj", keys.with_columns(adj_factor=pl.lit(1.0)), _NOW)
+        sources.retain(
+            "calendar",
+            pl.DataFrame({"trade_date": days, "is_open": [True, True]}),
+            _NOW,
+        )
+        limits = keys.with_columns(up_limit=pl.lit(4.84), down_limit=pl.lit(3.96))
+        original = sources.retain("etf_limit", limits.head(1), _NOW)
+        current = sources.retain("etf_limit", limits.tail(1), _NOW)
+        revision = sources.retain(
+            "etf_limit",
+            limits.head(1).with_columns(up_limit=pl.lit(4.841)),
+            _NOW + timedelta(minutes=2),
+            completed_at=_NOW + timedelta(minutes=4),
+        )
+
+        def frozen_prices(minutes: int) -> list[tuple[object, ...]]:
+            cutoff = _NOW + timedelta(minutes=minutes)
+            provider = FrozenHistoryProvider(sources.reader, frozen_at=cutoff)
+            provider.pin_preparation_sources("fixture", canonical, None)
+            provider.freeze(
+                HistoryFreezeRequest(
+                    {ticker: InstrumentId(2_000_001)}, "etf", start, end
+                )
+            )
+            frame = provider.get_bars(
+                BarQuery(
+                    instruments=(ticker,),
+                    start=start,
+                    end=end,
+                    with_execution_state=True,
+                )
+            )
+            return (
+                frame.sort("trade_date")
+                .select("close", "limit_up", "limit_source_snapshot_id")
+                .rows()
+            )
+
+        assert frozen_prices(1) == [(4.4, 4.84, original), (4.4, 4.84, current)]
+        assert frozen_prices(3) == [(4.4, None, None), (4.4, 4.84, current)]
+        assert frozen_prices(5) == [(4.4, 4.841, revision), (4.4, 4.84, current)]
+    finally:
+        pool.close()
 
 
 @pytest.mark.integration

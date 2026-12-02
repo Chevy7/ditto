@@ -2820,6 +2820,17 @@ class FrozenHistoryProvider:
         consumable_ids = [
             snapshot.snapshot_id for snapshot in candidates if snapshot.payload_retained
         ]
+        if dataset == "etf_limit":
+            # An unfinished native revision still shadows older bounds. Leave its
+            # prices absent so research can derive them and close can require proof.
+            completed = (
+                self._completed_ids
+                if self._inventory is not None
+                else self._reader.completed_ids(candidates, self.frozen_at)
+            )
+            consumable_ids = [
+                identity for identity in consumable_ids if identity in completed
+            ]
         chunks = _ticker_chunks(scope, len(dates))
         selection = _LineageSelection(chunk_count=len(chunks))
         boundaries = self._disclosure_boundaries(coverage_starts or {})
