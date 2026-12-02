@@ -302,6 +302,7 @@ it("reads the selected day's adjustment evidence independently of publication", 
 									findings: [
 										{ ticker: "920892.BJ", reason: "primary_only" },
 										{ ticker: "920067.BJ", reason: "first_listing_no_prior_factor" },
+										{ ticker: "600001.SH", reason: "future_rule_reason" },
 									],
 									previous_closes: [{ ticker: "600000.SH", trade_date: "2026-11-16", close: 20 }],
 								}
@@ -320,6 +321,7 @@ it("reads the selected day's adjustment evidence independently of publication", 
 	expect(screen.getByText(/规范发布 有回执，待核验/)).toBeInTheDocument();
 	expect(screen.getByText(/920892.BJ · 仅主源因子变化/)).toBeVisible();
 	expect(screen.getByText("920067.BJ · 上市首日，前值不适用（当日辅源留存未见该证券事件）")).toBeVisible();
+	expect(screen.getByText("600001.SH · future_rule_reason")).toBeVisible();
 	expect(screen.getByText(/主源因子变化 11 · Fuyao 事件 10/)).toBeVisible();
 	expect(screen.getByText(/供应商发布时间 未知/)).toBeVisible();
 	await user.click(screen.getByText("对账使用的原始前收（1）"));
