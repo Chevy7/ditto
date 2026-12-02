@@ -361,6 +361,20 @@ def _required_financial_tables(runtime: PublishedStrategyRuntime) -> tuple[str, 
     )
 
 
+def _ordinary_paid_rights_policy(runtime: PublishedStrategyRuntime) -> PaidRightsPolicy:
+    policy = runtime.spec.params.get("rights_issue_policy")
+    if policy is None:
+        return PaidRightsPolicy.DECLINE
+    if not isinstance(policy, str):
+        raise AppBuilderError("rights_issue_policy requires subscribe or decline")
+    try:
+        return PaidRightsPolicy(policy)
+    except ValueError as exc:
+        raise AppBuilderError(
+            "rights_issue_policy requires subscribe or decline"
+        ) from exc
+
+
 def _historical_freeze_request(
     runtime: PublishedStrategyRuntime,
     *,
@@ -1340,17 +1354,6 @@ class BacktestRuntimeBuilder:
                 raise AppBuilderError(f"missing asset rule: {iid} {trade_date}")
             return rules[iid]
 
-        policy = runtime.spec.params.get("rights_issue_policy")
-        if policy is not None and not isinstance(policy, str):
-            raise AppBuilderError("rights_issue_policy requires subscribe or decline")
-        try:
-            paid_rights_policy = (
-                PaidRightsPolicy(policy) if policy is not None else None
-            )
-        except ValueError as exc:
-            raise AppBuilderError(
-                "rights_issue_policy requires subscribe or decline"
-            ) from exc
         brokerage = BacktestBrokerage(
             account=_build_account(
                 initial_cash=config.initial_cash,
@@ -1394,7 +1397,7 @@ class BacktestRuntimeBuilder:
                     )
                 )
             ),
-            paid_rights_policy=paid_rights_policy,
+            paid_rights_policy=_ordinary_paid_rights_policy(runtime),
         )
         if settlement_state is not None:
             brokerage.restore_settlement_state(settlement_state)
@@ -1497,9 +1500,8 @@ class BacktestRuntimeBuilder:
             calendar_end=calendar_end,
         )
         if (
-            config.historical_reconstruction
-            and runtime.spec.params.get("rights_issue_policy")
-            == PaidRightsPolicy.DECLINE
+            request.asset_class == "stock"
+            and _ordinary_paid_rights_policy(runtime) is PaidRightsPolicy.DECLINE
         ):
             request = replace(request, reconstruct_declined_rights=True)
         day_index = {day: index for index, day in enumerate(days)}

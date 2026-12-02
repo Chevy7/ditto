@@ -1073,7 +1073,7 @@ class FrozenHistoryProvider:
             )
         if "reconstructed_paid_rights" in self._frames:
             limitations += (
-                "留存 Fuyao 纯配股事件可用于显式放弃认购的普通历史重建。"
+                "留存 Fuyao 纯配股事件可用于按放弃认购处理的回测估值。"
                 + "参考前收及实际成交取原生行情。源数据未提供认购及上市时点。",
             )
         return limitations
