@@ -1,6 +1,6 @@
 # local-130 · 补全 49 项历史数据，切换唯一工作台基线并清理旧副本
 
-- 状态　实施中，已验证两融历史市场回执，三表与 ETF 份额等历史欠账待关闭
+- 状态　实施中，ETF 行情与两融历史市场回执已验收，财报三表、ETF 份额及其他历史欠账待关闭
 - 标签　`enhancement`、`ready-for-agent`
 - 负责人　本地实施分支 `codex/local-130`
 - 创建／更新　2026-12-03
@@ -342,3 +342,21 @@ ETF 原生限价新增 55 个已核报价日，计 91,898 条。用完整日页�
 股票自由流通股本追加 2024-09-02 至 09-13 的十个交易日、53,372 个证券日。深交所发行人公告核实 300114 到 302132 的改码边界，行情中两条旧物理身份除来源代码外逐字段等同。应用按当日有效身份验收一次，保留两条旧行情观测和原查询截止。累计净值已从现行工作台读回 167 只基金的 97,819 条补值、498 个回执。见 `bounded-stock-valuation-float-accepted.jsonl`、`stock-300114-302132-issuer-original.json` 与 `fund-nav-accumulated-installed-97819.json`。 [中航成飞改码公告](https://disc.static.szse.cn/disc/disk03/finalpage/2025-02-15/cedb693a-f5ee-4463-9682-ea33d406b569.PDF)
 
 校验进程结束且确认无打开句柄后删除三处任务自建测试临时目录，清理当刻两次合计增加 56,762,368 字节可用空间。ETF 小批写入按每日分区及 2.5 GiB 余量约束串行执行。19:12 写入空闲后的 SQLite 检查点收回 127,748,872 字节的 WAL，卷可用量回升至约 2.67 GiB。系统内存可用比例实测约 75%。熟化份额回执的恢复输入已逐份核验，统一基线激活、实际恢复、在册旧版本退役与纯增量接续继续等待承诺历史范围签结。见 `issuer-last-day-green-temporary-cleanup.json`、`retired-funds-test-temporary-cleanup.json` 与 `live-sqlite-checkpoint-1912.json`。
+
+### 19:19 起的分批验收
+
+最后 499 个 ETF 行情日已取得完整市场页，经正式摄取入口写入回执。候选版复算确认 ETF 行情和两融各 3,140／3,140 日，ETF 份额为 2,425／3,140 日。现行工作台应用入口逐日读回 2014–2016 年的 733 份新增 ETF 行情回执与 81,839 个证券日，历年原价文件的 SHA-256 与补证前一致。见 `market-stock-candidate-local130-stage-1943.json`、`installed-early-etf-quotes-1942.json` 和 `unseen-quotes-bounded-quote-and-share-history.jsonl`。
+
+715 个 ETF 份额待核日中，713 日早于深交所公开日档实测起点 2016-12-05。2025-05-19 的 20 只深市跨境 ETF 仍缺当日原值，存量逐只吻合上一交易日的交易所值。德邦现金宝 2018 年一季报列 E 类 549,819.48 份，按 1 元面值列报。清算报告另记载 2018-01-26 确认净赎回款 9,464.81 元，未分列申赎类别。2018-01-25 的场内份额仍待当日结算原件。季报、分配公告和登记服务终止公告已逐份归档并校验，重复下载件已清理。见 `511760-quarterly-class-e-disposition.json`。 [深交所 ETF 规模](https://www.szse.cn/market/fund/volume/etf/index.html) · [德邦现金宝季报](https://pdf.dfcfw.com/pdf/H2_AN201804191125874707_1.pdf) · [德邦现金宝清算报告](https://pdf.dfcfw.com/pdf/H2_AN201805051138153063_1.pdf#page=6)
+
+51 季独立重扫确认 58 家发行人的 103 个报告期仍缺 303 个表键，分为利润表 100、资产负债表 103 和现金流量表 100。已留档并重新读取 47 份延期、未披露或督导原件，关联其中 61 个报告期、179 个缺键。逐键台账列明已查的目录和原公告状态。奥精医疗 2026 年三季报仍待发行人披露。12 只债券基金的 2021 年报逐一核到期末无直接股票持仓，正式库应用入口逐只读到零条持仓，原件与披露目录已留存。见 `remaining-financial-keys-1946.json`、`independent-statement-recount-1921.json`、`fund-bond-direct-stock-scope-installed.json`。 [奥精医疗延期公告](https://static.cninfo.com.cn/finalpage/2026-10-31/1225650661.PDF#page=1) · [长药原主办券商公告](https://www.neeq.com.cn/disclosure/2026/2026-08-26/65fea13e67244bbca652bcf6165f8da5.pdf)
+
+在册期货审计的最后六个合约日全部入库。广州期交所原件补齐工业硅 `SI2401.GFE` 四个交易日的价格、结算和成交数据。上海国际能源交易中心原件分别记录 `SCTAS2307.INE`、`SCTAS2308.INE` 在 2023-04-25 无结算价指令成交，两条按后续两个对照交易日一致的口径关联同月合约结算价。现行工作台应用逐字段读回六条和三份回执，归档内容、链接及 SHA-256 均通过。审计原有 775 个候选合约日中，755 个有具名排除证据，20 个完成正式补写。见 `futures-2023-six-exchange-installed.json` 和 `futures-historical-candidate-disposition.json`。 [广期所日行情](http://www.gfex.com.cn/gfex/rihq/hqsj_tjsj.shtml) · [上期能源 2023-04-25 日行情](https://www.ine.cn/reports/tradedata/dailyandweeklydata/?query_date=20230425&query_options=1&query_params=kx&query_product_code=sc_f)
+
+截至 19:59，累计净值已补 127,088 条，涉及 321 只 ETF 和 762 份回执。现行工作台逐值读回，与原始公告日、单位净值、原始页和终页一致，早于取得时点的版本仍保留原读数。2024–2026 年所查批次的 21 只普通基金按正式证券主档移出 ETF 补录队列，全部已入库回执逐一核为 ETF 身份。三个货币基金的累计净值沿独立口径保留待核。更早年份和尚无原始匹配的日期仍待补。见 `fund-nav-accumulated-installed-127088.json` 和 `fund-nav-2024-2026-scope-readback.json`。
+
+2024-08-19 至 08-30 的十个交易日补入 53,381 个自由流通股本证券日，逐交易日按原始页校验物理键值。从现行工作台分别读取茅台的代表值与前一日截止值。首个交易日验收后，SQLite 写入日志增至约 63 MiB，卷余量跌破后续批次保留线。后续按单日验收，在正式采集空闲时执行 SQLite 检查点，每次回收约 60–67 MiB 的日志。其余自由流通股本历史仍待补。见 `bounded-stock-valuation-float-accepted.jsonl` 和 `live-stock-batch-checkpoints.jsonl`。
+
+分批清理 321 份已可从正式回执取回、摘要一致且无打开句柄的净值暂存对象，清理时卷余量合计增加 6,586,368 字节。21 只普通基金对应的 63 个未入库临时文件也已核实清理。写入限用单个 Polars 线程，ETF 行情市场补证实测峰值常驻约 350 MiB，期货批次约 436 MiB，净值批次约 519 MiB。验收结束时系统可用内存比例约 75%。见 `fund-nav-readback-preview-cleanup-120984.json`、`fund-nav-readback-preview-cleanup-125860.json`、`fund-nav-readback-preview-cleanup-127088.json` 及 `local130-live-acceptance-state-2000.json`。
+
+20:00 实测正式数据卷可用约 2.51 GiB。按现有恢复配方逐项计量，普通完整复制的恢复输入逻辑量约 19.24 GiB，现存文件占用约 19.98 GiB。本机当时只挂载系统卷。正式 `data/backups` 和 `data/temp` 目录均为空。已安装 Web/API 一致为 `8e87682f0`，两个正式数据指针与 23 个登记版本复查通过。统一基线切换、整库恢复验收、在册旧版本退役和纯增量维护继续等待历史签结及可用恢复容量。见 `restore-input-footprint-2000.json` 与 `local130-live-acceptance-state-2000.json`。
