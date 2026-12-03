@@ -6,6 +6,7 @@ import sqlite3
 from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
@@ -13,6 +14,7 @@ from typing import cast
 from unittest.mock import Mock
 from zipfile import ZipFile
 
+import ditto_data.catalog.exchange_fund_share as exchange_share
 import polars as pl
 import pytest
 import yaml
@@ -2013,6 +2015,64 @@ def _retain_exchange_share_fixture(archive_path: Path, day: str) -> tuple[str, .
         b'[{"metadata":{"recordcount":1}}]',
     )
     return standard, cash, export, count
+
+
+@pytest.mark.pit
+def test_share_archive_accepts_only_verified_liquidation_supplement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, time_machine
+):
+    day = "2023-11-24"
+    time_machine.move_to("2026-11-30 10:00:00+08:00", tick=False)
+    exchange = _retain_exchange_share_fixture(tmp_path, day)
+    archive = SourceObservationArchive(tmp_path, source="nffund")
+    report = b"%PDF-verified liquidation fixture"
+    monkeypatch.setattr(
+        exchange_share,
+        "_NFFUND_LIQUIDATION_SHA256",
+        sha256(report).hexdigest(),
+    )
+
+    def retain(pdf: bytes, ticker: str) -> str:
+        return archive.retain(
+            api_name="etf_liquidation_notice",
+            fields="liquidation_report",
+            parameters={
+                "trade_date": day,
+                "source_ticker": ticker,
+                "url": "https://www.nffund.com/nfwebApi/DownLoader.java?filePath=/main/files/2024/01/05/481067268821.pdf",
+            },
+            data={
+                "encoding": "base64",
+                "format": "pdf",
+                "content": base64.b64encode(pdf).decode("ascii"),
+                "source_sha256": sha256(pdf).hexdigest(),
+                "source_acquired_at": datetime.now(UTC).isoformat(),
+                "source_publication_date": "2024-01-08",
+            },
+        )
+
+    proof = retain(report, "159853.SZ")
+    shares, earliest = exchange_share.read_exchange_fund_shares(
+        archive.read, (*exchange, proof), day
+    )
+    assert shares == {
+        "562720.SH": Decimal("6"),
+        "159915.SZ": Decimal("74"),
+        "159853.SZ": Decimal("925.1992"),
+    }
+    assert earliest == date(2026, 12, 1)
+    with pytest.raises(ValueError, match="Missing SSE ETF share disclosure"):
+        exchange_share.read_exchange_fund_shares(
+            archive.read, (*exchange[1:], proof), day
+        )
+    for invalid in (
+        retain(report, "159915.SZ"),
+        retain(report + b"tampered", "159853.SZ"),
+    ):
+        with pytest.raises(ValueError, match="Unverified ETF liquidation report"):
+            exchange_share.read_exchange_fund_shares(
+                archive.read, (*exchange, invalid), day
+            )
 
 
 @pytest.mark.integration

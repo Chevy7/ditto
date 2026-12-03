@@ -1,4 +1,4 @@
-"""Validate retained SSE and SZSE ETF share disclosures for one trade date."""
+"""Validate retained ETF share disclosures for one trade date."""
 
 from __future__ import annotations
 
@@ -30,12 +30,17 @@ _SZSE_REPORT = "scsj_fund_jjgm"
 _MAX_PAGE_BYTES = 4 * 2**20
 _SHEET_NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 _CHINA = ZoneInfo("Asia/Shanghai")
+# local-130: issuer liquidation report, pp. 2 and 6, for the last operation date.
+_NFFUND_LIQUIDATION_TICKER = "159853.SZ"
+_NFFUND_LIQUIDATION_SHA256 = (
+    "5fb0a8044993fd3bcc8cb65682047fda20ab622d16593d28c49bca7e2f917c30"
+)
 
 
 def read_exchange_fund_shares(
     read: ReadObservation, observation_ids: tuple[str, ...], day: str
 ) -> tuple[dict[str, Decimal], date]:
-    """Read complete, same-date exchange reports and their earliest local visibility."""
+    """Read same-date exchange reports and the verified last-day issuer supplement."""
     try:
         return _read_exchange_fund_shares(read, observation_ids, day)
     except (
@@ -129,8 +134,12 @@ def _read_exchange_fund_shares(
             _add_shares(shares, day, rows)
         elif source == "szse" and url.hostname == "www.szse.cn":
             _register_szse_report(szse_reports, url, form, body, day)
+        elif form == "nffund_liquidation":
+            _add_shares(
+                shares, day, [(day, _NFFUND_LIQUIDATION_TICKER, Decimal("925.1992"))]
+            )
         else:
-            raise ValueError("ETF share observations must originate from SSE and SZSE")
+            raise ValueError("ETF share observation has an unsupported publisher")
     for pages in sse_pages.values():
         _validate_sse_pagination(pages)
     if szse_reports.keys() != {"xlsx", "json"}:
@@ -148,10 +157,7 @@ def _read_observation(
 ) -> tuple[str, SplitResult, str, bytes, date]:
     record, payload = read(observation_id)
     request = cast("dict[str, object]", record["request_parameters"])
-    if (
-        record["api_name"] != "published_etf_share_census"
-        or request["trade_date"] != day
-    ):
+    if request["trade_date"] != day:
         raise ValueError("ETF share observation is outside the requested day")
     acquired = datetime.fromisoformat(cast("str", payload["source_acquired_at"]))
     retained = datetime.fromisoformat(cast("str", record["acquired_at"]))
@@ -161,21 +167,38 @@ def _read_observation(
     if payload["encoding"] != "base64" or len(encoded) > 2 * _MAX_PAGE_BYTES:
         raise ValueError("Invalid exchange share observation content")
     body = base64.b64decode(encoded, validate=True)
-    if (
-        not 0 < len(body) <= _MAX_PAGE_BYTES
-        or sha256(body).hexdigest() != payload["source_sha256"]
-    ):
+    digest = sha256(body).hexdigest()
+    if not 0 < len(body) <= _MAX_PAGE_BYTES or digest != payload["source_sha256"]:
         raise ValueError("Invalid exchange share observation digest")
     url = urlsplit(cast("str", request["url"]))
     if url.scheme != "https":
         raise ValueError("Invalid exchange share observation URL")
-    return (
-        cast("str", record["source"]),
-        url,
-        cast("str", payload["format"]),
-        body,
-        acquired.astimezone(_CHINA).date(),
-    )
+    source = cast("str", record["source"])
+    form = cast("str", payload["format"])
+    observed_on = acquired.astimezone(_CHINA).date()
+    if record["api_name"] == "etf_liquidation_notice":
+        if (
+            day != "2023-11-24"
+            or source != "nffund"
+            or form != "pdf"
+            or request.get("source_ticker") != _NFFUND_LIQUIDATION_TICKER
+            or record.get("request_fields") != "liquidation_report"
+            or url.hostname != "www.nffund.com"
+            or url.path != "/nfwebApi/DownLoader.java"
+            or parse_qs(url.query).get("filePath")
+            != ["/main/files/2024/01/05/481067268821.pdf"]
+            or digest != _NFFUND_LIQUIDATION_SHA256
+            or payload.get("source_publication_date") != "2024-01-08"
+            or observed_on < date(2024, 1, 8)
+        ):
+            raise ValueError("Unverified ETF liquidation report")
+        form = "nffund_liquidation"
+    elif record["api_name"] != "published_etf_share_census" or form not in {
+        "json",
+        "xlsx",
+    }:
+        raise ValueError("ETF share observation has an unsupported report type")
+    return source, url, form, body, observed_on
 
 
 def _register_szse_report(
