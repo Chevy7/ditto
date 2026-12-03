@@ -332,7 +332,7 @@ def _read_szse_export(body: bytes) -> list[tuple[str, str, Decimal]]:
     if not rows or rows[0] != ["日期", "基金代码", "基金简称", "基金规模(份)"]:
         raise ValueError("Unrecognized SZSE ETF share worksheet")
     return [
-        (when, code + ".SZ", Decimal(amount.replace(",", "")) / 10_000)
+        (when, f"{code.rstrip(' ')}.SZ", Decimal(amount.replace(",", "")) / 10_000)
         for when, code, _, amount in rows[1:]
     ]
 

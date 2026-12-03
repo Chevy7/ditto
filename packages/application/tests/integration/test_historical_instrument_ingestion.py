@@ -1995,7 +1995,7 @@ def _retain_exchange_share_fixture(archive_path: Path, day: str) -> tuple[str, .
     workbook = BytesIO()
     rows = [
         ("日期", "基金代码", "基金简称", "基金规模(份)"),
-        (day, "159915", "ETF", "740,000"),
+        (day, "159915  ", "ETF", "740,000"),
     ]
     xml = "".join(
         "<row>" + "".join(f"<c><is><t>{field}</t></is></c>" for field in row) + "</row>"
