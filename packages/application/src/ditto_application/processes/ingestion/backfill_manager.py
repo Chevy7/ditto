@@ -29,6 +29,7 @@ from ditto_application.catalog_freshness import (
     source_coverage_for_scope,
 )
 from ditto_application.exceptions import AppProcessError
+from ditto_application.fund_share_coverage import fund_share_market_sources
 from ditto_application.processes.ingestion.bootstrap_planner import (
     BootstrapChunk,
     BootstrapPlan,
@@ -493,24 +494,25 @@ class BackfillManager:
                 source,
                 expected_dates,
             )
-        evidenced_dates: set[str] = set()
-        for day in expected_dates:
-            snapshot = completed_covering_snapshot(
-                self._snapshot_reader,
-                self._lifecycle_reader,
-                dataset=dataset,
-                source=source,
-                trade_date=day,
-            )
-            if snapshot is not None and (
-                dataset != "fund_share"
-                or (
-                    self._fund_share_qualifies is not None
-                    and self._fund_share_qualifies(snapshot, day)
+        sources = (
+            fund_share_market_sources(source) if dataset == "fund_share" else (source,)
+        )
+        return {
+            day
+            for day in expected_dates
+            for origin in sources
+            if (
+                snapshot := completed_covering_snapshot(
+                    self._snapshot_reader,
+                    self._lifecycle_reader,
+                    dataset=dataset,
+                    source=origin,
+                    trade_date=day,
                 )
-            ):
-                evidenced_dates.add(day)
-        return evidenced_dates
+            )
+            is not None
+            and _qualifies_market_receipt(snapshot, day, self._fund_share_qualifies)
+        }
 
     def _execute_backfill(
         self,
@@ -695,16 +697,31 @@ def _scoped_completed_dates(
     source: str,
     expected: list[str],
 ) -> set[str]:
-    scoped = source_coverage_for_scope(reader, ((dataset, source),), tuple(expected))
+    sources = (
+        fund_share_market_sources(source) if dataset == "fund_share" else (source,)
+    )
+    scoped = source_coverage_for_scope(
+        reader, tuple((dataset, origin) for origin in sources), tuple(expected)
+    )
     return {
         day
         for day in expected
-        if (snapshot := scoped[dataset, source, day].snapshot) is not None
-        and (
-            dataset != "fund_share"
-            or (share_qualifies is not None and share_qualifies(snapshot, day))
+        if any(
+            (snapshot := scoped[dataset, origin, day].snapshot) is not None
+            and _qualifies_market_receipt(snapshot, day, share_qualifies)
+            for origin in sources
         )
     }
+
+
+def _qualifies_market_receipt(
+    snapshot: ProviderSnapshot,
+    day: str,
+    share_qualifies: Callable[[ProviderSnapshot, str], bool] | None,
+) -> bool:
+    return snapshot.dataset_id != "fund_share" or (
+        share_qualifies is not None and share_qualifies(snapshot, day)
+    )
 
 
 def _planned_dates(plan: BootstrapPlan) -> list[str]:

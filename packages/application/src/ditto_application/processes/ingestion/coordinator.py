@@ -15,6 +15,7 @@ import orjson
 import polars as pl
 from ditto_data.catalog.dataset_spec import expects_rows_for_market_request
 from ditto_data.catalog.source_observation import source_observation_scope
+from ditto_data.catalog.source_snapshot import ProviderSnapshot
 from ditto_data.models import Dataset
 from ditto_data.models.ingestion import IngestionResult
 from ditto_data.models.metadata import FundReportEvidence
@@ -29,9 +30,11 @@ from ditto_data.sources.reference_config import EtfReferenceConfigSource
 from ditto_kernel.instrument import InstrumentIngestParams
 from ditto_platform.foundation import OnDuplicate, WriteResult, logger
 
-from ditto_application.catalog_freshness import completed_covering_snapshot
 from ditto_application.exceptions import AppProcessError
-from ditto_application.fund_share_coverage import FundShareCoverage
+from ditto_application.fund_share_coverage import (
+    EXCHANGE_FUND_SHARE_SOURCE,
+    FundShareCoverage,
+)
 from ditto_application.processes.ingestion.commodity_fetcher import (
     FRED_COMMODITY_CODES,
     CommoditySource,
@@ -450,9 +453,29 @@ class IngestionCoordinator:
             source=self._source_name,
             force=force,
         )
+        if (
+            dataset == "fund_share"
+            and self._source_name == "tushare"
+            and not force
+            and (
+                archive := self._qualified_fund_share_receipt(
+                    EXCHANGE_FUND_SHARE_SOURCE, trade_date
+                )
+            )
+            is not None
+        ):
+            return IngestionResult(
+                dataset=dataset,
+                trade_date=trade_date,
+                status="skipped",
+                row_count=archive.row_count,
+                message="已有沪深交易所同日份额市场回执",
+            )
         if decision.should_skip:
-            if dataset == "fund_share" and not self._fund_share_receipt_qualifies(
-                trade_date
+            if (
+                dataset == "fund_share"
+                and self._qualified_fund_share_receipt(self._source_name, trade_date)
+                is None
             ):
                 return None
             if is_sparse_pit_dataset(dataset):
@@ -486,18 +509,17 @@ class IngestionCoordinator:
             )
         return None
 
-    def _fund_share_receipt_qualifies(self, day: str) -> bool:
-        snapshots, lifecycle = self._snapshot_reader, self._lifecycle_reader
-        if snapshots is None or lifecycle is None or self._fund_share is None:
-            return False
-        snapshot = completed_covering_snapshot(
-            snapshots,
-            lifecycle,
-            dataset="fund_share",
-            source=self._source_name,
-            trade_date=day,
+    def _qualified_fund_share_receipt(
+        self, source: str, day: str
+    ) -> ProviderSnapshot | None:
+        if self._fund_share is None:
+            return None
+        snapshot = self._fund_share.market_receipt(source, day)
+        return (
+            snapshot
+            if snapshot is not None and self._fund_share.qualifies(snapshot, day)
+            else None
         )
-        return snapshot is not None and self._fund_share.qualifies(snapshot, day)
 
     def _is_trading_day_for_dataset(self, dataset: str, trade_date: str) -> bool:
         """检查数据集是否需要交易日验证。"""

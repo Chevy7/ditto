@@ -10,6 +10,7 @@ from ditto_data.catalog.snapshot_completion import (
 )
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_snapshot import (
+    FUND_SHARE_QUOTE_SNAPSHOT,
     ProviderSnapshot,
     ProviderSnapshotReader,
     request_parameters_hash,
@@ -23,6 +24,18 @@ from ditto_data.services.metadata_service import MetadataService
 from ditto_platform.foundation import logger
 
 from ditto_application.catalog_freshness import completed_covering_snapshot, observed_at
+
+EXCHANGE_FUND_SHARE_SOURCE = "sse_szse"
+
+
+def fund_share_market_sources(source: str) -> tuple[str, ...]:
+    """Include the official archive when repairing the scheduled share dataset."""
+    return (source, EXCHANGE_FUND_SHARE_SOURCE) if source == "tushare" else (source,)
+
+
+def fund_share_quote_source(source: str) -> str:
+    """Use the certified quote roster to check the independent exchange archive."""
+    return "tushare" if source == EXCHANGE_FUND_SHARE_SOURCE else source
 
 
 class FundShareCoverage:
@@ -101,7 +114,7 @@ class FundShareCoverage:
             self._snapshots,
             self._lifecycle,
             dataset="etf_daily",
-            source=source,
+            source=fund_share_quote_source(source),
             trade_date=day,
         )
 
@@ -183,9 +196,14 @@ class FundShareCoverage:
     def _verified_quoted_ids(
         self, receipt: ProviderSnapshot | None, source: str, day: str
     ) -> tuple[set[int], str]:
+        source = fund_share_quote_source(source)
         identity = canonical_write_identity(receipt) if receipt is not None else None
         if (
             receipt is None
+            or receipt.dataset_id != "etf_daily"
+            or receipt.source != source
+            or not receipt.market_wide
+            or not receipt.request_start <= day <= receipt.request_end
             or identity is None
             or identity[1] != receipt.row_count
             or receipt.request_parameters_hash
@@ -354,7 +372,14 @@ class FundShareCoverage:
             if gap := self._share_gap(current, day, source, expected):
                 return False, gap
             market = self._market_rows(snapshot, day) if snapshot is not None else None
-            if market is None or snapshot is None:
+            if (
+                market is None
+                or snapshot is None
+                or snapshot.source != source
+                or not self._exchange_scope_matches(
+                    snapshot, market, expected, quotes_id
+                )
+            ):
                 gap = "ETF coverage pending: invalid market receipt scope"
                 return False, gap if snapshot is not None else None
             gap = self._market_value_gap(snapshot, day, current, market, quotes_id)
@@ -367,21 +392,22 @@ class FundShareCoverage:
 
     def stored_gap(self, source: str, day: str) -> str | None:
         """Report physical shares separately from market completion evidence."""
-        market = completed_covering_snapshot(
+        return self.catalog_coverage(
+            self.market_receipt(source, day),
+            self._quote_receipt(source, day),
+            source,
+            day,
+        )[1]
+
+    def market_receipt(self, source: str, day: str) -> ProviderSnapshot | None:
+        """Read the latest completed share receipt for the given origin."""
+        return completed_covering_snapshot(
             self._snapshots,
             self._lifecycle,
             dataset="fund_share",
             source=source,
             trade_date=day,
         )
-        quotes = completed_covering_snapshot(
-            self._snapshots,
-            self._lifecycle,
-            dataset="etf_daily",
-            source=source,
-            trade_date=day,
-        )
-        return self.catalog_coverage(market, quotes, source, day)[1]
 
     def _market_value_gap(
         self,
@@ -411,6 +437,10 @@ class FundShareCoverage:
             snapshot.dataset_id != "fund_share"
             or not snapshot.market_wide
             or not snapshot.request_start <= day <= snapshot.request_end
+            or (
+                snapshot.source == EXCHANGE_FUND_SHARE_SOURCE
+                and (snapshot.request_start != day or snapshot.request_end != day)
+            )
             or snapshot.request_parameters_hash
             != request_parameters_hash(
                 "fund_share",
@@ -432,6 +462,19 @@ class FundShareCoverage:
             return None
         return self._share_rows(
             self._reader.read(snapshot.snapshot_id).frame, day, snapshot.source
+        )
+
+    @staticmethod
+    def _exchange_scope_matches(
+        snapshot: ProviderSnapshot,
+        rows: pl.DataFrame,
+        expected: set[int],
+        quote_id: str,
+    ) -> bool:
+        return snapshot.source != EXCHANGE_FUND_SHARE_SOURCE or (
+            dict(snapshot.response_metadata).get(FUND_SHARE_QUOTE_SNAPSHOT) == quote_id
+            and rows.height == len(expected)
+            and set(rows["instrument_id"]) == expected
         )
 
     def _targeted_revisions(
@@ -479,7 +522,9 @@ class FundShareCoverage:
             stored = self._market.get_fund_share(day, day)
             if market is None or stored is None or stored.is_empty():
                 return False
-            expected, _ = self._quoted_ids(snapshot.source, day)
+            expected, quote_id = self._quoted_ids(snapshot.source, day)
+            if not self._exchange_scope_matches(snapshot, market, expected, quote_id):
+                return False
             current = self._current_share_rows(stored, day, snapshot.source)
             return self._share_gap(
                 market, day, snapshot.source, expected

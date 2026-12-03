@@ -1,6 +1,7 @@
 """Historical identity -> normal DQ/write -> durable provider evidence."""
 
 import sqlite3
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import cast
@@ -28,7 +29,9 @@ from ditto_application.processes.ingestion.ingestion_evidence import (
     CatalogWriteContext,
     build_evidence_commit_request,
 )
+from ditto_application.processes.ingestion.post_ingest import process_fetched_data
 from ditto_application.processes.ingestion.published_refresh import MarginReadinessQuery
+from ditto_application.processes.ingestion.result_handler import IngestionResultHandler
 from ditto_application.processes.ingestion.retry_manager import RetryManager
 from ditto_application.providers_selection import (
     _index_universe_discovery,
@@ -41,11 +44,15 @@ from ditto_application.queries.snapshot_readiness import (
     SnapshotReadinessQuery,
     SnapshotReadinessRequest,
 )
+from ditto_data.catalog import DataCatalogReader
 from ditto_data.catalog.dataset_spec import ETF_DAILY_MARKET_RAW_ROWS
 from ditto_data.catalog.provider_payload import FilesystemProviderPayloadStore
 from ditto_data.catalog.snapshot_completion import attests_empty_provider_response
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
-from ditto_data.catalog.source_observation import SourceObservationArchive
+from ditto_data.catalog.source_observation import (
+    SourceObservationArchive,
+    source_observation_scope,
+)
 from ditto_data.catalog.source_snapshot import ProviderSnapshot
 from ditto_data.catalog.source_snapshot_store import verify_recovery_payloads
 from ditto_data.config.dataset_checksum import dataset_sort_keys
@@ -1695,6 +1702,132 @@ def test_fund_share_complete_market_revision_preserves_older_vintage(
         assert result.status == "success", result
         assert not coverage.qualifies(latest, day)
         assert coverage.stored_gap("tushare", day) is not None
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_exchange_share_archive_qualifies_only_with_its_quote_receipt(
+    tmp_path, service, time_machine, fund_share_repair_source
+):
+    dataset, day, _, _, _, market = fund_share_repair_source
+    market.fetch_etf_daily.return_value = _quote_rows(day, ["159915.SZ"]).with_columns(
+        pl.lit(1, dtype=pl.UInt32).alias(ETF_DAILY_MARKET_RAW_ROWS)
+    )
+    share_path = tmp_path / "market/etf/fund_share/2026.parquet"
+    market_query = Mock(
+        get_etf_bars=Mock(return_value=pl.DataFrame({"instrument_id": [5]})),
+        get_fund_share=lambda *_: (
+            pl.read_parquet(share_path) if share_path.exists() else None
+        ),
+    )
+    with _pipeline(
+        tmp_path, dataset, quality_checker=_quality_checker(dataset, "etf_daily")
+    ) as runtime:
+        coordinator, _ = _coordinator(
+            runtime,
+            _MarketSource(),
+            service,
+            market_fetcher=market,
+            market_query=market_query,
+        )
+        assert coordinator.ingest_date("etf_daily", day).status == "success"
+        ports = runtime.ports
+        (quote,) = covering_snapshots(
+            ports.snapshot_reader, dataset="etf_daily", source="tushare", trade_date=day
+        )
+        coverage = FundShareCoverage(
+            market_query,
+            service,
+            ports.snapshot_reader,
+            ports.lifecycle_reader,
+            FilesystemProviderPayloadStore(tmp_path),
+        )
+        archive_source = "sse_szse"
+        archive_path = tmp_path / "source_observations"
+        context = replace(
+            coordinator._post_ingest_context(),
+            source_name=archive_source,
+            result_handler=IngestionResultHandler(None, archive_source),
+            fund_share_quote_snapshot_id=quote.snapshot_id,
+            fund_share_archive=SourceObservationArchive(archive_path),
+        )
+        time_machine.move_to("2026-11-30 10:00:00+08:00", tick=False)
+        shares = pl.DataFrame(
+            {
+                "source_ticker": ["159915.SZ"],
+                "instrument_id": [5],
+                "trade_date": [date.fromisoformat(day)],
+                "knowledge_date": [date(2026, 12, 1)],
+                "fd_share": [74.0],
+                "fund_type": ["ETF"],
+                "exchange": ["SZ"],
+                "source": ["szse"],
+            }
+        )
+        missing = process_fetched_data(
+            shares,
+            dataset,
+            day,
+            False,
+            ctx=context,
+            partition_days=(day,),
+        )
+        assert missing.status == "failed"
+        assert not share_path.exists()
+        with source_observation_scope():
+            for exchange in ("sse", "szse"):
+                SourceObservationArchive(archive_path, source=exchange).retain(
+                    api_name="published_etf_share_census",
+                    fields="units",
+                    parameters={"trade_date": day},
+                    data={"items": [[day, "159915.SZ", 740000]]},
+                )
+            bad = process_fetched_data(
+                shares,
+                dataset,
+                day,
+                False,
+                ctx=replace(context, fund_share_quote_snapshot_id="other"),
+                partition_days=(day,),
+            )
+            assert bad.status == "failed"
+            assert not share_path.exists()
+            result = process_fetched_data(
+                shares, dataset, day, False, ctx=context, partition_days=(day,)
+            )
+        assert result.status == "success", result
+        (receipt,) = covering_snapshots(
+            ports.snapshot_reader,
+            dataset=dataset,
+            source=archive_source,
+            trade_date=day,
+        )
+        assert coverage.qualifies(receipt, day)
+        assert not coverage.qualifies(replace(receipt, response_metadata=()), day)
+        assert coverage.stored_gap(archive_source, day) is None
+        report = CatalogQueryFacade(
+            Mock(spec=DataCatalogReader),
+            snapshot_reader=ports.snapshot_reader,
+            lifecycle_reader=ports.lifecycle_reader,
+            fund_share_assess=coverage.catalog_coverage,
+        ).get_source_health_report(
+            dataset_id=dataset, trade_date=day, available_sources=("tushare",)
+        )
+        assert report.selected_source == archive_source
+        assert report.selected_freshness_status == "fresh"
+        assert coordinator.ingest_date(dataset, day).status == "skipped"
+        assert (
+            BackfillManager(
+                coordinator,
+                service,
+                snapshot_reader=ports.snapshot_reader,
+                lifecycle_reader=ports.lifecycle_reader,
+                fund_share_qualifies=coverage.qualifies,
+            )
+            .backfill_missing(dataset)
+            .total_dates
+            == 0
+        )
 
 
 @pytest.mark.integration

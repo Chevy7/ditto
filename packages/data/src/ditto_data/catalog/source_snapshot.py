@@ -26,6 +26,7 @@ __all__ = [
 
 MARGIN_VERIFIED_MARKET_ROWS = "margin_verified_market_rows"
 REQUALIFIED_MARGIN_ORIGIN = "requalified_margin_from_snapshot"
+FUND_SHARE_QUOTE_SNAPSHOT = "fund_share_quote_snapshot"
 _LEGACY_MARGIN_MARKET_TRADE_DATES = "margin_market_trade_dates"
 SNAPSHOT_WRITE_QUALITY_BASIS = "write_quality_basis"
 EQUIVALENT_QUALITY_BASIS = "equivalent_constraints"
@@ -263,6 +264,8 @@ class ProviderSnapshot:
             scope = equivalent_quality_identity_scope(scope)
         if origin := metadata.get(REQUALIFIED_MARGIN_ORIGIN):
             scope = f"{scope or ''}:{REQUALIFIED_MARGIN_ORIGIN}={origin}"
+        if quote_snapshot := metadata.get(FUND_SHARE_QUOTE_SNAPSHOT):
+            scope = fund_share_quote_scope(quote_snapshot)
         return snapshot_identity(
             self.dataset_id,
             self.source,
@@ -283,6 +286,11 @@ def _validate_observations(
             raise ValueError("provider snapshot observations must be timezone-aware")
         if observed < created_at:
             raise ValueError("provider snapshot observation precedes created_at")
+
+
+def fund_share_quote_scope(quote_snapshot: str) -> str:
+    """Keep a revised quote denominator distinct even for identical share rows."""
+    return f"{FUND_SHARE_QUOTE_SNAPSHOT}={quote_snapshot}"
 
 
 def request_parameters_hash(

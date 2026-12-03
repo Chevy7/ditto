@@ -27,6 +27,7 @@ from ditto_data.catalog.provider_payload import (
 from ditto_data.catalog.snapshot_completion import SNAPSHOT_WRITE_QUALITY_LEVELS
 from ditto_data.catalog.source_snapshot import (
     EQUIVALENT_QUALITY_BASIS,
+    FUND_SHARE_QUOTE_SNAPSHOT,
     MARGIN_VERIFIED_MARKET_ROWS,
     REQUALIFIED_MARGIN_ORIGIN,
     SNAPSHOT_WRITE_QUALITY_BASIS,
@@ -78,6 +79,7 @@ class CatalogWriteContext:
     block_complete_error: str | None = None
     market_coverage_gaps: tuple[tuple[str, str], ...] = ()
     requalified_margin_origin: str | None = None
+    fund_share_quote_snapshot_id: str | None = None
 
 
 def _dataset_namespace(dataset: str) -> str:
@@ -246,6 +248,16 @@ def build_evidence_commit_request(
                         ),
                         *_etf_market_classification(ctx),
                         *_hk_hold_convergence(ctx),
+                        *(
+                            (
+                                (
+                                    FUND_SHARE_QUOTE_SNAPSHOT,
+                                    ctx.fund_share_quote_snapshot_id,
+                                ),
+                            )
+                            if ctx.fund_share_quote_snapshot_id is not None
+                            else ()
+                        ),
                         *(
                             (
                                 (

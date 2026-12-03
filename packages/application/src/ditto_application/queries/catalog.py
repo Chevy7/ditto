@@ -42,6 +42,10 @@ from ditto_application.catalog_freshness import (
     source_coverage_for_scope,
 )
 from ditto_application.exceptions import AppQueryError
+from ditto_application.fund_share_coverage import (
+    EXCHANGE_FUND_SHARE_SOURCE,
+    fund_share_quote_source,
+)
 from ditto_application.queries.catalog_source_health import (
     CatalogCoverageReason,
     CatalogSourceHealth,
@@ -249,6 +253,29 @@ class CatalogQueryFacade:
             )
             for source in candidate_sources
         )
+        if (
+            dataset_id == "fund_share"
+            and (
+                archive := evidence.get(
+                    (dataset_id, EXCHANGE_FUND_SHARE_SOURCE, trade_date)
+                )
+            )
+            is not None
+            and archive.snapshot is not None
+        ):
+            archive_health = self._to_source_health(
+                dataset_id=dataset_id,
+                source=archive.source,
+                trade_date=trade_date,
+                evidence=archive,
+                quote_evidence=evidence.get(
+                    ("etf_daily", fund_share_quote_source(archive.source), trade_date)
+                ),
+            )
+            candidate_sources = (*candidate_sources, archive.source)
+            source_health = (*source_health, archive_health)
+            if archive_health.freshness_status == "fresh":
+                selected_source = archive.source
         fallback_sources = tuple(
             source for source in candidate_sources if source != default_source
         )
@@ -363,6 +390,8 @@ class CatalogQueryFacade:
                 if dataset == "fund_share"
             )
             keys = tuple(dict.fromkeys((*keys, *quote_keys)))
+            if ("fund_share", "tushare") in keys:
+                keys = (*keys, ("fund_share", EXCHANGE_FUND_SHARE_SOURCE))
         if self._source_health_reader is not None:
             evidence = source_coverage_for_scope(self._source_health_reader, keys, days)
         elif self._snapshot_reader is not None and self._lifecycle_reader is not None:
@@ -459,7 +488,8 @@ class CatalogQueryFacade:
         )
         stored_row_count = (
             self._stored_rows(dataset_id, trade_date)
-            if source == "tushare" and self._stored_rows is not None
+            if self._stored_rows is not None
+            and source in ("tushare", EXCHANGE_FUND_SHARE_SOURCE)
             else None
         )
         reason = self._coverage_reason(
