@@ -204,20 +204,20 @@ class IngestionCoordinator:
         self._provider_payload_writer = cfg.provider_payload_writer
         self._provider_payload_reader = cfg.provider_payload_reader
 
-        self._fund_share = (
-            FundShareCoverage(
+        self._fund_share = cfg.fund_share_coverage
+        if (
+            self._fund_share is None
+            and cfg.snapshot_reader is not None
+            and cfg.lifecycle_reader is not None
+            and cfg.provider_payload_reader is not None
+        ):
+            self._fund_share = FundShareCoverage(
                 self._market_service,
                 self._metadata_service,
                 cfg.snapshot_reader,
                 cfg.lifecycle_reader,
                 cfg.provider_payload_reader,
-                source_archive=cfg.fund_share_archive,
             )
-            if cfg.snapshot_reader is not None
-            and cfg.lifecycle_reader is not None
-            and cfg.provider_payload_reader is not None
-            else None
-        )
 
         self._metadata_manager = MetadataManager(
             cfg.ingestion_log_store,

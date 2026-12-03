@@ -17,6 +17,7 @@ from ditto_application.catalog_freshness import PersistedIngestionEvidenceVerifi
 from ditto_application.commands.quality_check import CheckDataQualityHandler
 from ditto_application.contracts import CheckDataQualityCommand
 from ditto_application.exceptions import AppProcessError
+from ditto_application.fund_share_coverage import FundShareCoverage
 from ditto_application.processes.ingestion.backfill_manager import BackfillManager
 from ditto_application.processes.ingestion.bootstrap_planner import BootstrapPlanner
 from ditto_application.processes.ingestion.config import IngestionCoordinatorConfig
@@ -743,6 +744,21 @@ def _coordinator(
             get_last_trading_day=lambda: "2026-07-17",
         ),
     )
+    payloads = runtime.context.provider_payload_reader
+    fund_share_coverage = (
+        FundShareCoverage(
+            market_query,
+            metadata,
+            runtime.ports.snapshot_reader,
+            runtime.ports.lifecycle_reader,
+            payloads,
+            source_archive=fund_share_archive,
+        )
+        if fund_share_archive is not None
+        and payloads is not None
+        and market_query is not None
+        else None
+    )
     coordinator = IngestionCoordinator(
         IngestionServices(
             metadata=metadata,
@@ -772,7 +788,7 @@ def _coordinator(
             provider_payload_reader=runtime.context.provider_payload_reader,
             snapshot_reader=runtime.ports.snapshot_reader,
             lifecycle_reader=runtime.ports.lifecycle_reader,
-            fund_share_archive=fund_share_archive,
+            fund_share_coverage=fund_share_coverage,
         ),
     )
     return coordinator, metadata

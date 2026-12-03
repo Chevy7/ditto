@@ -10,7 +10,6 @@ from ditto_data.catalog.provider_payload import (
     ProviderPayloadReader,
     ProviderPayloadWriter,
 )
-from ditto_data.catalog.source_observation import SourceObservationArchive
 from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
 from ditto_data.ingestion.ingestion_cursor_store import (
     IngestionCursorStore,
@@ -21,6 +20,7 @@ from ditto_data.ingestion.ingestion_log_store import (
 from ditto_data.ingestion.partition_state import PartitionLifecycleReader
 from pydantic import BaseModel, ConfigDict, Field
 
+from ditto_application.fund_share_coverage import FundShareCoverage
 from ditto_application.processes.ingestion.evidence_commit import (
     IngestionEvidenceCommitter,
 )
@@ -55,4 +55,4 @@ class IngestionCoordinatorConfig:
     provider_payload_reader: ProviderPayloadReader | None = None
     snapshot_reader: ProviderSnapshotReader | None = None
     lifecycle_reader: PartitionLifecycleReader | None = None
-    fund_share_archive: SourceObservationArchive | None = None
+    fund_share_coverage: FundShareCoverage | None = None
