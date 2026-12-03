@@ -41,6 +41,10 @@ def known_non_etf(ticker: pl.Expr, trade_date: str) -> pl.Expr:
     legacy_non_etf_variants = (
         (trade_date >= "2013-09-12") & (ticker == "161022!1.SZ")
     ) | ((trade_date >= "2017-11-15") & (ticker == "501049!1.SH"))
+    # Tushare also used these two labels for the listed 161022 LOF share class.
+    chinext_lof_quote_variants = ("2021-01-19" <= trade_date < "2024-01-31") & (
+        ticker.is_in(["161022A.SZ", "1610221.SZ"])
+    )
     otc = ticker.str.contains(r"^[A-Z0-9]+\.OF$")
     # SZSE Ver4.71 designated 150000–151999 for split-fund subshares.
     split_fund = (trade_date <= "2020-12-31") & ticker.str.contains(
@@ -53,6 +57,7 @@ def known_non_etf(ticker: pl.Expr, trade_date: str) -> pl.Expr:
     return (
         lof_or_closed_end
         | legacy_non_etf_variants
+        | chinext_lof_quote_variants
         | otc
         | split_fund
         | penghua_closed_end
