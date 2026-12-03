@@ -1,11 +1,16 @@
 """Historical identity -> normal DQ/write -> durable provider evidence."""
 
+import base64
+import json
 import sqlite3
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 from typing import cast
 from unittest.mock import Mock
+from zipfile import ZipFile
 
 import polars as pl
 import pytest
@@ -1707,13 +1712,15 @@ def test_fund_share_complete_market_revision_preserves_older_vintage(
 @pytest.mark.integration
 @pytest.mark.pit
 def test_exchange_share_archive_qualifies_only_with_its_quote_receipt(
-    tmp_path, service, time_machine, fund_share_repair_source
+    tmp_path, service, time_machine, fund_share_repair_source, monkeypatch
 ):
     dataset, day, _, _, _, market = fund_share_repair_source
     market.fetch_etf_daily.return_value = _quote_rows(day, ["159915.SZ"]).with_columns(
         pl.lit(1, dtype=pl.UInt32).alias(ETF_DAILY_MARKET_RAW_ROWS)
     )
     share_path = tmp_path / "market/etf/fund_share/2026.parquet"
+    archive_path = tmp_path / "source_observations"
+    archive = SourceObservationArchive(archive_path)
     market_query = Mock(
         get_etf_bars=Mock(return_value=pl.DataFrame({"instrument_id": [5]})),
         get_fund_share=lambda *_: (
@@ -1729,6 +1736,7 @@ def test_exchange_share_archive_qualifies_only_with_its_quote_receipt(
             service,
             market_fetcher=market,
             market_query=market_query,
+            fund_share_archive=archive,
         )
         assert coordinator.ingest_date("etf_daily", day).status == "success"
         ports = runtime.ports
@@ -1741,15 +1749,15 @@ def test_exchange_share_archive_qualifies_only_with_its_quote_receipt(
             ports.snapshot_reader,
             ports.lifecycle_reader,
             FilesystemProviderPayloadStore(tmp_path),
+            source_archive=archive,
         )
         archive_source = "sse_szse"
-        archive_path = tmp_path / "source_observations"
         context = replace(
             coordinator._post_ingest_context(),
             source_name=archive_source,
             result_handler=IngestionResultHandler(None, archive_source),
             fund_share_quote_snapshot_id=quote.snapshot_id,
-            fund_share_archive=SourceObservationArchive(archive_path),
+            fund_share_archive=archive,
         )
         time_machine.move_to("2026-11-30 10:00:00+08:00", tick=False)
         shares = pl.DataFrame(
@@ -1775,13 +1783,7 @@ def test_exchange_share_archive_qualifies_only_with_its_quote_receipt(
         assert missing.status == "failed"
         assert not share_path.exists()
         with source_observation_scope():
-            for exchange in ("sse", "szse"):
-                SourceObservationArchive(archive_path, source=exchange).retain(
-                    api_name="published_etf_share_census",
-                    fields="units",
-                    parameters={"trade_date": day},
-                    data={"items": [[day, "159915.SZ", 740000]]},
-                )
+            raw_ids = _retain_exchange_share_fixture(archive_path, day)
             bad = process_fetched_data(
                 shares,
                 dataset,
@@ -1791,6 +1793,17 @@ def test_exchange_share_archive_qualifies_only_with_its_quote_receipt(
                 partition_days=(day,),
             )
             assert bad.status == "failed"
+            for altered in (
+                shares.with_columns(pl.lit(75.0).alias("fd_share")),
+                shares.with_columns(pl.lit(date(2026, 11, 20)).alias("knowledge_date")),
+                shares.with_columns(pl.lit(date(2026, 11, 20)).alias("trade_date")),
+            ):
+                assert (
+                    process_fetched_data(
+                        altered, dataset, day, False, ctx=context, partition_days=(day,)
+                    ).status
+                    == "failed"
+                )
             assert not share_path.exists()
             result = process_fetched_data(
                 shares, dataset, day, False, ctx=context, partition_days=(day,)
@@ -1816,6 +1829,7 @@ def test_exchange_share_archive_qualifies_only_with_its_quote_receipt(
         assert report.selected_source == archive_source
         assert report.selected_freshness_status == "fresh"
         assert coordinator.ingest_date(dataset, day).status == "skipped"
+        assert coordinator.ingest_date(dataset, day, force=True).status == "skipped"
         assert (
             BackfillManager(
                 coordinator,
@@ -1828,6 +1842,72 @@ def test_exchange_share_archive_qualifies_only_with_its_quote_receipt(
             .total_dates
             == 0
         )
+        monkeypatch.setattr(
+            ports.snapshot_reader, "get_raw_observation_ids", lambda *_: raw_ids[:-1]
+        )
+        assert not coverage.qualifies(receipt, day)
+        assert coverage.stored_gap(archive_source, day) is not None
+
+
+def _retain_exchange_share_fixture(archive_path: Path, day: str) -> tuple[str, ...]:
+    def retain(source: str, url: str, body: bytes, form: str = "json") -> str:
+        return SourceObservationArchive(archive_path, source=source).retain(
+            api_name="published_etf_share_census",
+            fields="units",
+            parameters={"trade_date": day, "url": url},
+            data={
+                "encoding": "base64",
+                "format": form,
+                "content": base64.b64encode(body).decode("ascii"),
+                "source_sha256": sha256(body).hexdigest(),
+                "source_acquired_at": datetime.now(UTC).isoformat(),
+            },
+        )
+
+    sse = (
+        "https://query.sse.com.cn/commonQuery.do?"
+        f"isPagination=true&pageHelp.pageNo=1&STAT_DATE={day}&sqlId=COMMON_SSE_ZQPZ_ETFZL_XXPL_ETFGM"
+    )
+    ordinary = [{"STAT_DATE": day, "SEC_CODE": "562720", "TOT_VOL": "6.0"}]
+    standard = retain(
+        "sse",
+        sse + "_SEARCH_L",
+        json.dumps(
+            {"pageHelp": {"pageNo": 1, "pageCount": 1, "total": 1}, "result": ordinary}
+        ).encode(),
+    )
+    cash = retain(
+        "sse",
+        sse + "_JYXJJ_SEARCH_L",
+        json.dumps(
+            {"pageHelp": {"pageNo": 1, "pageCount": 0, "total": 0}, "result": []}
+        ).encode(),
+    )
+    szse = "https://www.szse.cn/api/report/ShowReport"
+    scope = f"CATALOGID=scsj_fund_jjgm&jjlb=ETF&TABKEY=tab1&txtStart={day}&txtEnd={day}"
+    workbook = BytesIO()
+    rows = [
+        ("日期", "基金代码", "基金简称", "基金规模(份)"),
+        (day, "159915", "ETF", "740,000"),
+    ]
+    xml = "".join(
+        "<row>" + "".join(f"<c><is><t>{field}</t></is></c>" for field in row) + "</row>"
+        for row in rows
+    )
+    with ZipFile(workbook, "w") as zipped:
+        zipped.writestr(
+            "xl/worksheets/sheet1.xml",
+            f'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>{xml}</sheetData></worksheet>',
+        )
+    export = retain(
+        "szse", f"{szse}?SHOWTYPE=xlsx&{scope}", workbook.getvalue(), "xlsx"
+    )
+    count = retain(
+        "szse",
+        f"{szse}/data?SHOWTYPE=JSON&{scope}",
+        b'[{"metadata":{"recordcount":1}}]',
+    )
+    return standard, cash, export, count
 
 
 @pytest.mark.integration

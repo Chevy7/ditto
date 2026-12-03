@@ -11,6 +11,7 @@ from ditto_data.catalog.provider_payload import (
     ProviderPayloadWriter,
 )
 from ditto_data.catalog.source_health_evidence import SourceHealthEvidenceReader
+from ditto_data.catalog.source_observation import SourceObservationArchive
 from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
 from ditto_data.ingestion.ingestion_cursor_store import (
     IngestionCursorStore,
@@ -95,6 +96,7 @@ class CoordinatorRuntimeContext:
     snapshot_reader: ProviderSnapshotReader | None = None
     lifecycle_reader: PartitionLifecycleReader | None = None
     source_health_reader: SourceHealthEvidenceReader | None = None
+    fund_share_archive: SourceObservationArchive | None = None
 
 
 def _registered_source_or_default[FetcherT](
@@ -268,6 +270,7 @@ def _build_coordinator(
             provider_payload_reader=runtime.provider_payload_reader,
             snapshot_reader=runtime.snapshot_reader,
             lifecycle_reader=runtime.lifecycle_reader,
+            fund_share_archive=runtime.fund_share_archive,
         ),
     )
 

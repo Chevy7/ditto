@@ -211,15 +211,11 @@ class IngestionCoordinator:
                 cfg.snapshot_reader,
                 cfg.lifecycle_reader,
                 cfg.provider_payload_reader,
+                source_archive=cfg.fund_share_archive,
             )
             if cfg.snapshot_reader is not None
             and cfg.lifecycle_reader is not None
             and cfg.provider_payload_reader is not None
-            else None
-        )
-        self._fund_share_coverage = (
-            partial(self._fund_share.gap, source=cfg.source_name)
-            if self._fund_share is not None
             else None
         )
 
@@ -456,7 +452,6 @@ class IngestionCoordinator:
         if (
             dataset == "fund_share"
             and self._source_name == "tushare"
-            and not force
             and (
                 archive := self._qualified_fund_share_receipt(
                     EXCHANGE_FUND_SHARE_SOURCE, trade_date
@@ -607,7 +602,7 @@ class IngestionCoordinator:
             provider_payload_reader=self._provider_payload_reader,
             snapshot_reader=self._snapshot_reader,
             lifecycle_reader=self._lifecycle_reader,
-            fund_share_coverage=self._fund_share_coverage,
+            fund_share_coverage=self._fund_share,
         )
 
     def _try_fetch_data(

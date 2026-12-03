@@ -23,6 +23,7 @@ from ditto_data.catalog.dataset_spec import (
     FUND_PORTFOLIO_ROSTER_SCOPE,
     expects_rows_for_market_request,
 )
+from ditto_data.catalog.exchange_fund_share import read_exchange_fund_shares
 from ditto_data.catalog.provider_payload import (
     ProviderPayloadArtifact,
     ProviderPayloadReader,
@@ -70,9 +71,11 @@ from ditto_data.models.ingestion import (
 )
 from ditto_platform.foundation import OnDuplicate, WriteResult, logger
 
-from ditto_application.catalog_freshness import completed_covering_snapshot
 from ditto_application.exceptions import AppProcessError
-from ditto_application.fund_share_coverage import EXCHANGE_FUND_SHARE_SOURCE
+from ditto_application.fund_share_coverage import (
+    EXCHANGE_FUND_SHARE_SOURCE,
+    FundShareCoverage,
+)
 from ditto_application.processes.ingestion.data_writer import (
     FundShareWriteError,
     IngestionDataWriter,
@@ -153,7 +156,7 @@ class PostIngestContext:
     provider_payload_reader: ProviderPayloadReader | None = None
     snapshot_reader: ProviderSnapshotReader | None = None
     lifecycle_reader: PartitionLifecycleReader | None = None
-    fund_share_coverage: Callable[[pl.DataFrame, str], str | None] | None = None
+    fund_share_coverage: FundShareCoverage | None = None
     fund_share_quote_snapshot_id: str | None = None
     fund_share_archive: SourceObservationArchive | None = None
 
@@ -289,17 +292,21 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
         and request_end is not None
         else trade_date
     )
-    if ctx.source_name == EXCHANGE_FUND_SHARE_SOURCE and (
-        dataset != "fund_share"
-        or request_window is not None
-        or partition_days != (trade_date,)
-        or ctx.evidence_committer is None
-        or ctx.fund_share_coverage is None
-        or not _exchange_share_evidence_matches(ctx, trade_date)
-    ):
-        return ctx.result_handler.handle_write_error(
-            dataset, trade_date, AppProcessError("交易所份额需要沪深同日原件和行情回执")
+    if ctx.source_name == EXCHANGE_FUND_SHARE_SOURCE:
+        scope_ok = (
+            dataset == "fund_share"
+            and request_window is None
+            and partition_days == (trade_date,)
         )
+        error = (
+            _exchange_share_write_error(ctx, df, trade_date)
+            if scope_ok
+            else ("交易所份额需要绑定单日市场回执")
+        )
+        if error is not None:
+            return ctx.result_handler.handle_write_error(
+                dataset, trade_date, AppProcessError(error)
+            )
     if (
         dataset in STATEMENT_DATASETS
         and ctx.source_name == "tushare"
@@ -539,7 +546,10 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
         )
     if dataset == "fund_share":
         coverage_gaps = _fund_share_coverage_gaps(
-            df, partition_days or (trade_date,), ctx.fund_share_coverage
+            df,
+            partition_days or (trade_date,),
+            ctx.fund_share_coverage,
+            ctx.source_name,
         )
         if coverage_gaps:
             block_complete_error = "ETF_COVERAGE_PENDING"
@@ -673,49 +683,43 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
     return result
 
 
-def _exchange_share_evidence_matches(ctx: PostIngestContext, day: str) -> bool:
+def _exchange_share_write_error(
+    ctx: PostIngestContext, frame: pl.DataFrame, day: str
+) -> str | None:
     archive = ctx.fund_share_archive
-    if ctx.snapshot_reader is None or ctx.lifecycle_reader is None or archive is None:
-        return False
-    quote = completed_covering_snapshot(
-        ctx.snapshot_reader,
-        ctx.lifecycle_reader,
-        dataset="etf_daily",
-        source="tushare",
-        trade_date=day,
-    )
-    if quote is None or quote.snapshot_id != ctx.fund_share_quote_snapshot_id:
-        return False
-    origins: set[str] = set()
+    coverage = ctx.fund_share_coverage
+    if ctx.evidence_committer is None or coverage is None or archive is None:
+        return "交易所份额需要沪深同日原件和行情回执"
     try:
-        for observation_id in source_observation_ids():
-            observation, _ = archive.read(observation_id)
-            request = observation.get("request_parameters")
-            source = observation.get("source")
-            if (
-                not isinstance(request, dict)
-                or cast("dict[str, object]", request).get("trade_date") != day
-                or observation.get("api_name") != "published_etf_share_census"
-                or not isinstance(source, str)
-            ):
-                return False
-            origins.add(source)
-    except (OSError, ValueError):
-        return False
-    return origins == {"sse", "szse"}
+        shares, earliest = read_exchange_fund_shares(
+            archive, source_observation_ids(), day
+        )
+        coverage.verify_exchange_write(
+            frame, day, ctx.fund_share_quote_snapshot_id, shares, earliest
+        )
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        ArithmeticError,
+        pl.exceptions.PolarsError,
+    ) as exc:
+        return f"交易所份额原件待核 ({exc})"
+    return None
 
 
 def _fund_share_coverage_gaps(
     frame: pl.DataFrame,
     days: tuple[str, ...],
-    assess: Callable[[pl.DataFrame, str], str | None] | None,
+    coverage: FundShareCoverage | None,
+    source: str,
 ) -> tuple[tuple[str, str], ...]:
     gaps: list[tuple[str, str]] = []
     for day in days:
         try:
             gap = (
-                assess(frame, day)
-                if assess is not None
+                coverage.gap(frame, day, source=source)
+                if coverage is not None
                 else "ETF coverage pending: quotation evidence unavailable"
             )
         except (OSError, ValueError, pl.exceptions.PolarsError) as exc:

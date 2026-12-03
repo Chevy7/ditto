@@ -10,6 +10,7 @@ from ditto_data.catalog.provider_payload import (
     ProviderPayloadReader,
     ProviderPayloadWriter,
 )
+from ditto_data.catalog.source_observation import SourceObservationArchive
 from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
 from ditto_data.ingestion.ingestion_cursor_store import (
     IngestionCursorStore,
@@ -54,3 +55,4 @@ class IngestionCoordinatorConfig:
     provider_payload_reader: ProviderPayloadReader | None = None
     snapshot_reader: ProviderSnapshotReader | None = None
     lifecycle_reader: PartitionLifecycleReader | None = None
+    fund_share_archive: SourceObservationArchive | None = None

@@ -1,18 +1,22 @@
 """Dated ETF share coverage for the verified quoted exchange-traded universe."""
 
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 
 import polars as pl
+from ditto_data.catalog.exchange_fund_share import read_exchange_fund_shares
 from ditto_data.catalog.provider_payload import ProviderPayloadReader
 from ditto_data.catalog.snapshot_completion import (
     canonical_write_identity,
     completed_snapshots,
 )
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
+from ditto_data.catalog.source_observation import SourceObservationArchive
 from ditto_data.catalog.source_snapshot import (
     FUND_SHARE_QUOTE_SNAPSHOT,
     ProviderSnapshot,
     ProviderSnapshotReader,
+    SourceObservationLinkReader,
     request_parameters_hash,
 )
 from ditto_data.ingestion.partition_state import (
@@ -48,12 +52,15 @@ class FundShareCoverage:
         snapshots: ProviderSnapshotReader,
         lifecycle: PartitionLifecycleReader,
         payloads: ProviderPayloadReader,
+        *,
+        source_archive: SourceObservationArchive | None = None,
     ) -> None:
         self._market = market
         self._metadata = metadata
         self._snapshots = snapshots
         self._lifecycle = lifecycle
         self._reader = SnapshotReadService(snapshots, payloads, lifecycle)
+        self._source_archive = source_archive
 
     def listings(
         self, identities: pl.DataFrame, *, source: str, cutoff: datetime | None = None
@@ -304,6 +311,56 @@ class FundShareCoverage:
             )
         return shares.select("instrument_id", "knowledge_date", "fd_share")
 
+    def verify_exchange_write(
+        self,
+        frame: pl.DataFrame,
+        day: str,
+        quote_id: str | None,
+        shares: dict[str, Decimal],
+        earliest_knowledge: date,
+    ) -> None:
+        """Check the complete payload against the exchange census before any write."""
+        expected, certified_quote = self._quoted_ids(EXCHANGE_FUND_SHARE_SOURCE, day)
+        if quote_id != certified_quote or frame.height != len(expected):
+            raise ValueError("交易所份额与行情回执范围不一致")
+        symbols = frame.get_column("source_ticker").to_list()
+        mapping = self._metadata.instrument.resolve_instrument_ids_batch(
+            identifiers=symbols,
+            source=fund_share_quote_source(EXCHANGE_FUND_SHARE_SOURCE),
+            asof=day,
+        )
+        if len(mapping) != len(expected) or set(mapping.values()) != expected:
+            raise ValueError("交易所份额未覆盖全部有效 ETF 身份")
+        target = date.fromisoformat(day)
+        for ticker, iid, when, units in frame.select(
+            "source_ticker", "instrument_id", "trade_date", "fd_share"
+        ).iter_rows():
+            if (
+                when != target
+                or mapping.get(ticker) != iid
+                or ticker not in shares
+                or Decimal(str(units)) != shares[ticker]
+            ):
+                raise ValueError(f"{ticker} 的交易所份额记录与同日原件不一致")
+        knowledge = frame["knowledge_date"]
+        if knowledge.null_count() or knowledge.dtype != pl.Date:
+            raise ValueError("交易所份额缺少有效知识日")
+        older = frame.filter(pl.col("knowledge_date") < earliest_knowledge)
+        stored = self._market.get_fund_share(day, day)
+        if stored is None or stored.is_empty():
+            if not older.is_empty():
+                raise ValueError("交易所原件的新值早于实际取得后可见日")
+            return
+        matches = frame.join(stored, on=frame.columns, how="semi", nulls_equal=True)
+        if (
+            matches.filter(pl.col("knowledge_date") < earliest_knowledge).height
+            != older.height
+        ):
+            raise ValueError("交易所原件的新值早于实际取得后可见日")
+        vintage = ["instrument_id", "trade_date", "knowledge_date"]
+        if frame.join(stored, on=vintage, how="semi").height != matches.height:
+            raise ValueError("新的修订需要与已存份额使用不同的知识日")
+
     def _current_share_rows(
         self, frame: pl.DataFrame, day: str, source: str
     ) -> pl.DataFrame:
@@ -464,18 +521,42 @@ class FundShareCoverage:
             self._reader.read(snapshot.snapshot_id).frame, day, snapshot.source
         )
 
-    @staticmethod
     def _exchange_scope_matches(
+        self,
         snapshot: ProviderSnapshot,
         rows: pl.DataFrame,
         expected: set[int],
         quote_id: str,
     ) -> bool:
-        return snapshot.source != EXCHANGE_FUND_SHARE_SOURCE or (
-            dict(snapshot.response_metadata).get(FUND_SHARE_QUOTE_SNAPSHOT) == quote_id
-            and rows.height == len(expected)
-            and set(rows["instrument_id"]) == expected
+        if snapshot.source != EXCHANGE_FUND_SHARE_SOURCE:
+            return True
+        if (
+            dict(snapshot.response_metadata).get(FUND_SHARE_QUOTE_SNAPSHOT) != quote_id
+            or rows.height != len(expected)
+            or set(rows["instrument_id"]) != expected
+            or self._source_archive is None
+            or not isinstance(self._snapshots, SourceObservationLinkReader)
+        ):
+            return False
+        day = snapshot.request_start
+        shares, _ = read_exchange_fund_shares(
+            self._source_archive,
+            self._snapshots.get_raw_observation_ids(snapshot.snapshot_id),
+            day,
         )
+        mapping = self._metadata.instrument.resolve_instrument_ids_batch(
+            identifiers=list(shares),
+            source=fund_share_quote_source(snapshot.source),
+            asof=day,
+        )
+        original = {
+            (iid, shares[ticker]) for ticker, iid in mapping.items() if iid in expected
+        }
+        received = {
+            (iid, Decimal(str(units)))
+            for iid, units in rows.select("instrument_id", "fd_share").iter_rows()
+        }
+        return received == original
 
     def _targeted_revisions(
         self, market: ProviderSnapshot, day: str, values: set[tuple[int, date, float]]

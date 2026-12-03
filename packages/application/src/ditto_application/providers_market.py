@@ -12,6 +12,7 @@ from ditto_data.catalog import DataCatalogReader
 from ditto_data.catalog.provider_payload import ProviderPayloadReader
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_health_evidence import SourceHealthEvidenceReader
+from ditto_data.catalog.source_observation import SourceObservationArchive
 from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
 from ditto_data.config.data_source import DataSourceSettings
 from ditto_data.config.data_store import DataStoreSettings
@@ -309,18 +310,39 @@ class AppMarketQueryProvider(Provider):
         )
 
     @provide
+    def fund_share_coverage(
+        self,
+        snapshots: ProviderSnapshotReader,
+        lifecycle: PartitionLifecycleReader,
+        payloads: ProviderPayloadReader,
+        market: MarketService,
+        metadata: MetadataService,
+        settings: DataStoreSettings,
+    ) -> FundShareCoverage:
+        """Supply the same raw evidence to share coverage and repair reads."""
+        return FundShareCoverage(
+            market,
+            metadata,
+            snapshots,
+            lifecycle,
+            payloads,
+            source_archive=SourceObservationArchive(
+                settings.data_root / "source_observations"
+            ),
+        )
+
+    @provide
     def catalog_query_facade(
         self,
         data_catalog_reader: DataCatalogReader,
         snapshots: ProviderSnapshotReader,
         lifecycle: PartitionLifecycleReader,
-        payloads: ProviderPayloadReader,
         source_health_reader: SourceHealthEvidenceReader,
         market: MarketService,
         metadata: MetadataService,
+        coverage: FundShareCoverage,
     ) -> CatalogQueryFacade:
         """DataCatalog 查询 facade — 数据集级列表 + snapshot 完成性 health."""
-        coverage = FundShareCoverage(market, metadata, snapshots, lifecycle, payloads)
         return CatalogQueryFacade(
             data_catalog_reader=data_catalog_reader,
             snapshot_reader=snapshots,

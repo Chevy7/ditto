@@ -65,6 +65,7 @@ from ditto_data.catalog.provider_payload import (
 )
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_health_evidence import SourceHealthEvidenceReader
+from ditto_data.catalog.source_observation import SourceObservationArchive
 from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
 from ditto_data.config.data_store import DataStoreSettings
 from ditto_data.ingestion.ingestion_cursor_store import IngestionCursorStore
@@ -179,6 +180,9 @@ def create_ingestion_bundle(
         provider_payload_reader = container.get(ProviderPayloadReader)
         snapshot_reader = container.get(ProviderSnapshotReader)
         lifecycle_reader = container.get(PartitionLifecycleReader)
+        fund_share_archive = SourceObservationArchive(
+            container.get(DataStoreSettings).data_root / "source_observations"
+        )
         evidence_committer = container.get(IngestionEvidenceCommitter)
         # 维护者确认的 ETF 参考事实声明源（#408）：composition root 按配置根
         # 解析注入摄取协调器；不经过 SourceAccessor（外部源访问器）。
@@ -218,6 +222,7 @@ def create_ingestion_bundle(
                     snapshot_reader=snapshot_reader,
                     lifecycle_reader=lifecycle_reader,
                     source_health_reader=container.get(SourceHealthEvidenceReader),
+                    fund_share_archive=fund_share_archive,
                 ),
             ) as coordinator,
         ):
@@ -229,13 +234,7 @@ def create_ingestion_bundle(
                 snapshot_reader=snapshot_reader,
                 lifecycle_reader=lifecycle_reader,
                 source_health_reader=container.get(SourceHealthEvidenceReader),
-                fund_share_qualifies=FundShareCoverage(
-                    market_service,
-                    metadata_service,
-                    snapshot_reader,
-                    lifecycle_reader,
-                    provider_payload_reader,
-                ).qualifies,
+                fund_share_qualifies=container.get(FundShareCoverage).qualifies,
             )
             retry_manager = RetryManager(
                 coordinator=coordinator,
@@ -290,13 +289,7 @@ def read_repair_holes(
         if not metadata.get_last_trading_day():
             raise ValueError("repair census requires a populated trading calendar")
         planner = container.get(BootstrapPlanner)
-        share_qualifies = FundShareCoverage(
-            container.get(MarketService),
-            metadata,
-            container.get(ProviderSnapshotReader),
-            container.get(PartitionLifecycleReader),
-            container.get(ProviderPayloadReader),
-        ).qualifies
+        share_qualifies = container.get(FundShareCoverage).qualifies
         return {
             dataset: audit_repair_holes(
                 planner,

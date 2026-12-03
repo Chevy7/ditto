@@ -58,6 +58,7 @@ from ditto_data.catalog.provider_payload import (
     ProviderPayloadArtifact,
 )
 from ditto_data.catalog.snapshot_completion import attests_empty_provider_response
+from ditto_data.catalog.source_observation import SourceObservationArchive
 from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotDraft
 from ditto_data.catalog.source_snapshot_store import SQLiteProviderSnapshotStore
 from ditto_data.catalog.sqlite_store import SQLiteDataCatalog
@@ -731,6 +732,7 @@ def _coordinator(
     capital_fetcher: CapitalFetcher | None = None,
     market_fetcher: MarketFetcher | None = None,
     market_query: MarketService | None = None,
+    fund_share_archive: SourceObservationArchive | None = None,
 ):
     metadata = metadata or cast(
         MetadataService,
@@ -770,6 +772,7 @@ def _coordinator(
             provider_payload_reader=runtime.context.provider_payload_reader,
             snapshot_reader=runtime.ports.snapshot_reader,
             lifecycle_reader=runtime.ports.lifecycle_reader,
+            fund_share_archive=fund_share_archive,
         ),
     )
     return coordinator, metadata
