@@ -292,3 +292,27 @@ ETF 原生限价新增 55 个已核报价日，计 91,898 条。用完整日页�
 7 只 ETF 的 2,928 个累计净值缺键已补入，原单位净值与披露日逐键对平，旧披露版本保留，追加值从真实获知后生效。18 个独立标的区间的留存载荷和正式库应用查询逐值一致。见 `fund-nav-accumulated-installed.json`。
 
 退出的测试目录和已核定的下载临时件清理后，卷余量实测增加约 697 MiB。另有 3,154 份及随后 1,595 份下载副本逐份核清 SHA-256、正式归档和打开句柄状态，两次清理前后卷余量实测分别增加约 79、32 MiB。空闲写入间隙的 SQLite 检查点释放约 102 MiB。按用户要求验证了实际恢复所用的输入，本阶段未执行整库恢复演练。统一基线激活、实际恢复、旧版本退役和转入纯增量仍待历史验收签结。清理见 `exchange-passed-test-and-issuer-scratch-cleanup.json`、`exchange-durable-duplicate-cleanup-996.json`、`exchange-durable-duplicate-cleanup-1315.json` 和 `live-sqlite-checkpoint-1315.json`。
+
+### 16:36–17:00 分批验收
+
+16:36 以同一正式数据根复算，候选 ETF 行情为 2,049／3,140 日、ETF 份额为 2,006／3,140 日、两融为 3,140／3,140 日。随后现行工作台 `8e87682f0` 的应用入口又完成逐值验收，累计读回 1,915 个新交易所市场回执的 1,180,037 条份额值。1,915 份回执的正式元数据和原件均通过只读恢复输入核验。见 `market-stock-candidate-local130-stage-1634.json`、`official-exchange-installed-batch-1915.json` 与 `exchange-live-recovery-batch-1915.json`。
+
+59 只 ETF 的 34,886 条累计净值补值已从现行应用逐值读回。174 个标的年分区的来源页、终页、留存载荷和读回一致，旧日期保留原披露版本的单位净值和累计净值缺值。新增 8 个旧交易日的 ETF 原生限价接收后，累计为 63 日、93,554 条。13 只当前宽基标的另按全历史页核了分红，89 条来源行中有 50 个有效现金事件，逐值匹配现存记录。股票自由流通股本增加 2024-09-18 至 09-30 的 9 个交易日、48,087 个证券日，行情有效身份和旧版截止语义也已复核。见 `fund-nav-accumulated-installed-34886.json`、`verified-etf-native-limits-applied.jsonl`、`etf-dividend-priority-terminal.jsonl` 和 `valuation-2024-09-installed-scope.json`。
+
+玉龙股份、经纬纺机和国美通讯新增三份原件。20 份延期或未披露的原件对应 25 个报告期、71 个缺键。现有三表物理缺键仍计 303。海通证券的债券事项披露和并购审阅资料分别确认债务承继和海通独立报表已有审计，拥有三表原值和发行人身份的原件仍待定位。公募基金年度报告在证监会目录的指定日期返回 3,977 份，已从全量分页并集实取 3,962 个唯一报告，按基金类别分拆补核剩余覆盖。见 `verified-additional-financial-notices.json` 与 `fund-holding-csrc-2022-03-30-pages.jsonl`。 [玉龙股份公告](https://static.cninfo.com.cn/finalpage/2025-04-29/1223364517.PDF#page=1) · [经纬纺机公告](https://disc.static.szse.cn/disc/disk03/finalpage/2023-09-21/3f451ef1-a04f-457a-9059-968f789f5f0a.PDF#page=1) · [国美通讯公告原件](https://pdf.dfcfw.com/pdf/H2_AN202608261828474012_1.pdf#page=1) · [海通债券公告](https://static.sse.com.cn/disclosure/bond/announcement/company/c/new/2025-04-03/115004_20250403_CDQL.pdf#page=1) · [证监会基金披露目录](http://eid.csrc.gov.cn/fund/disclose/index.html)
+
+早期深市的发行人份额另取四个定期报告作对照。华夏中小板 ETF 的 2014 年中、2014 年末、2015 年末及 2016 年一季度末的公告原值均吻合库内现有期末值的精度，四个同月交易所规模值各自不同，且发行人报告均在期末后发布。日频回执仍需对应交易日的来源及可见时点。见 `159902-early-manager-share-controls.json`。 [华夏基金 2014 年半年报](https://static.cninfo.com.cn/finalpage/2014-08-25/1200154138.PDF#page=4)
+
+国投瑞银双债丰利 A 的历史代码 `1612301.SZ` 在 169 个有原始报价的日期由发行人资料与原代码独立报价对齐。另四个沪市基金的尾缀代码在 2018-12-20、24、26 共 12 个证券日对齐。候选 `07a75251b` 在已核上市期间和三个具体交易日处理这两组来源标签。新增历史分类的五个正例在修复前失败，修复后适配器文件 51 项用例、Lint、格式及提交时变更类型检查通过。见 `dated-non-etf-*.json`。 [国投瑞银招募说明书](https://static.cninfo.com.cn/finalpage/2018-09-15/1205436329.PDF#page=36) · [国投瑞银终止上市指引](https://static.cninfo.com.cn/finalpage/2018-09-13/1205432902.PDF#page=1)
+
+后续三批逐项删除已在正式库保留原件的重复下载副本，共 2,457 份。见 `exchange-durable-duplicate-cleanup-1635.json`、`exchange-durable-duplicate-cleanup-1791.json` 和 `exchange-durable-duplicate-cleanup-1915.json`。最近一批去重 496 份，卷可用空间增加 6,221,824 字节，回升到约 3.92 GiB。正式备份、临时目录均为空。统一基线、实际恢复和在册旧版本的退役仍待历史签结。
+
+### 17:07–17:36 缩小批次后的实际验收
+
+卷可用空间降到约 2.48 GiB 后，160 日批次在写下一日前停止，原计划 2,465 日中已核到 1,789 日。空闲检查点收回约 92 MiB，再按实测文件大小只处理 3、18、24 日的窄批，每日仍核行情原件、两所份额终页、原值和既有版本。小批写入保留 2.5 GiB 卷空间。45 日均已补入，现行工作台累计逐值读回 1,960 个新市场份额回执、1,187,672 条值，恢复输入逐份核验通过。清理 180 份已归档的下载副本后实测再释放 2,252,800 字节。见 `live-sqlite-checkpoint-1707.json`、`2018-12-low-volume-quote-acceptance.json`、`2018-bounded-quote-and-share-history.jsonl`、`official-exchange-installed-batch-1960.json`、`exchange-live-recovery-batch-1960.json` 与 `exchange-durable-duplicate-cleanup-1960.json`。
+
+证监会 2022-03-30 的 2021 年年报目录已核完 3,977 个披露版本，对应 3,962 个基金代码。全市场和九个基金类别均有终页。初次对账时，原库 3,846 个代码中有 2,496 个与正式年报代码相交，公告类别、份额类别和直接股票持仓口径仍须逐项核。宝盈人工智能 A/C 各 170 条、广发成长优选 1 条已补入，并从现行工作台应用按公告前后读回。年报、供应商终页和单基金回执已绑定。两份年报的数量和市值逐项核平，供应商的股票市值比按年报披露的股票总市值复算，原年报的净值占比留存。华安细分医药 ETF 联接年报确认没有直接持股，供应商的 50 行保留为待定范围。三份临时 PDF 已逐件核明正式留存后清理。见 `fund-holding-csrc-2022-03-30-reconciliation.json`、`fund-portfolio-csrc-issuer-original-reconciliation.json`、`fund-portfolio-csrc-issuer-original-installed.json` 与 `fund-portfolio-csrc-issuer-preview-cleanup.json`。 [证监会基金年报目录](http://eid.csrc.gov.cn/fund/disclose/index.html) · [Tushare 股票持仓字段](https://tushare.pro/document/2?doc_id=121) · [北交所存量证券代码对照](https://www.bseinfo.net/service/code_mapping.html)
+
+神雾环保、三盛教育和越博动力新增五份延期或未按期披露原件，累计 25 份原件对应 31 个报告期、89 个仍缺的物理键。海通证券的债券事项公告正式归档，检索中与海通无关的两份下载件已在核清发行人后删除。现有财报三表缺键仍计 303。见 `verified-additional-financial-notices.json` 与 `finance-source-preview-cleanup-1709.json`。 [神雾监管决定](https://reportdocs.static.szse.cn/UpFiles/cfwj/2020-08-18_300156725.pdf#page=2) · [三盛退市公告](https://www.szse.cn/disclosure/notice/company/t20240619_607778.html) · [越博发行人公告](https://disc.static.szse.cn/disc/disk03/finalpage/2024-05-08/ae28d809-2816-40f9-b966-db4b95da16fa.PDF#page=1)
+
+丰和、久嘉、鸿阳三只封闭基金及封闭期内的工银双债来源别名，按发行人挂牌和终止／转型日期核了 390 个证券日的独立报价。候选 `1f5bef47d` 按精确日期区间分类，初次回归的四个正例在修复前失败，修复后 59 项适配器用例、Lint、格式和变更类型检查通过。见 `early-dated-non-etf-*.json`。 [丰和终止上市公告](https://pdf.dfcfw.com/pdf/H2_AN201703170414101637_1.pdf#page=1) · [久嘉终止上市公告](https://pdf.dfcfw.com/pdf/H2_AN201706290676418790_1.pdf#page=1) · [鸿阳终止上市公告](https://pdf.dfcfw.com/pdf/H2_AN201612300222121520_1.pdf#page=1) · [工银双债转型公告](https://pdf.dfcfw.com/pdf/H2_AN201609280017761999_1.pdf#page=1)
