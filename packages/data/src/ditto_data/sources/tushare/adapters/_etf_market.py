@@ -45,6 +45,14 @@ def known_non_etf(ticker: pl.Expr, trade_date: str) -> pl.Expr:
     chinext_lof_quote_variants = ("2021-01-19" <= trade_date < "2024-01-31") & (
         ticker.is_in(["161022A.SZ", "1610221.SZ"])
     )
+    # 161230 was the listed A share of a bond fund until 2018-09-18.
+    fengli_bond_fund_variant = ("2016-02-25" <= trade_date < "2018-09-18") & (
+        ticker == "1612301.SZ"
+    )
+    # The decorated Shanghai labels matched the listed non-ETF quotes on these days.
+    shanghai_fund_variants = (
+        trade_date in ("2018-12-20", "2018-12-24", "2018-12-26")
+    ) & ticker.is_in(["5010021.SH", "5020001.SH", "5020201.SH", "5020561.SH"])
     otc = ticker.str.contains(r"^[A-Z0-9]+\.OF$")
     # SZSE Ver4.71 designated 150000–151999 for split-fund subshares.
     split_fund = (trade_date <= "2020-12-31") & ticker.str.contains(
@@ -58,6 +66,8 @@ def known_non_etf(ticker: pl.Expr, trade_date: str) -> pl.Expr:
         lof_or_closed_end
         | legacy_non_etf_variants
         | chinext_lof_quote_variants
+        | fengli_bond_fund_variant
+        | shanghai_fund_variants
         | otc
         | split_fund
         | penghua_closed_end
