@@ -205,6 +205,14 @@ class TestFundDailyUniverseIntersection:
             ("2024-01-02", "159915!1.SZ", False),
             ("2025-07-07", "184801.SZ", True),
             ("2025-07-08", "184801.SZ", False),
+            ("2017-03-17", "184721.SZ", True),
+            ("2017-03-20", "184721.SZ", False),
+            ("2017-07-04", "184722.SZ", True),
+            ("2017-07-05", "184722.SZ", False),
+            ("2017-01-03", "184728.SZ", True),
+            ("2017-01-04", "184728.SZ", False),
+            ("2016-09-23", "1648141.SZ", True),
+            ("2016-09-26", "1648141.SZ", False),
         ],
     )
     def test_classifies_historical_non_etf_quotes(self, mocker, day, ticker, excluded):

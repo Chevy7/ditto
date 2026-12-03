@@ -7,6 +7,15 @@ import polars as pl
 
 from ditto_data.errors.network import SourceFetchError
 
+# Issuer listing and exit dates. Tushare used 1648141 for 164814 while closed.
+_CLOSED_FUND_WINDOWS = (
+    ("1648141.SZ", "2013-12-23", "2016-09-26"),
+    ("184721.SZ", "2002-04-04", "2017-03-20"),
+    ("184722.SZ", "2002-08-27", "2017-07-05"),
+    ("184728.SZ", "2001-12-18", "2017-01-04"),
+    ("184801.SZ", "2015-09-30", "2025-07-08"),
+)
+
 
 def _reit_codes(ticker: pl.Expr, compact_day: str) -> pl.Expr:
     """Check known trading ranges from the Shanghai and Shenzhen exchanges."""
@@ -58,9 +67,8 @@ def known_non_etf(ticker: pl.Expr, trade_date: str) -> pl.Expr:
     split_fund = (trade_date <= "2020-12-31") & ticker.str.contains(
         r"^15[01][0-9]{3}\.SZ$"
     )
-    # 184801 was a closed-end mixed fund until its conversion to a bond LOF.
-    penghua_closed_end = ("2015-09-30" <= trade_date < "2025-07-08") & (
-        ticker == "184801.SZ"
+    closed_end = ticker.is_in(
+        [code for code, first, end in _CLOSED_FUND_WINDOWS if first <= trade_date < end]
     )
     return (
         lof_or_closed_end
@@ -70,7 +78,7 @@ def known_non_etf(ticker: pl.Expr, trade_date: str) -> pl.Expr:
         | shanghai_fund_variants
         | otc
         | split_fund
-        | penghua_closed_end
+        | closed_end
         | _reit_codes(ticker, trade_date.replace("-", ""))
     )
 
