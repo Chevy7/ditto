@@ -254,3 +254,41 @@ ETF 行情在 2025-06-24 至 2026-07-09 的 80 个缺回执日补齐原始市场
 标准全量回归采用两个测试工作进程，19,127 个通过、71 个跳过。首次全量设置了提前清理测试目录，导致参数化用例复用仍挂着日志接收器的目录，四个日志回执用例失败。单项复现确认原因后恢复默认设置，受影响的六份测试文件合计 121 个通过，随后标准全量通过。类型检查、43 项架构契约和规范、规格两轴复审通过。标准全量进程退出且无打开句柄后，清理约 645 MiB 的实际卷空间。见 `test-retention-repro.log`、`full-exceptions-recheck.log`、`share-revision-standard-full-resources.json`。
 
 正式写入逐批串行，峰值常驻约 569 MiB。磁盘下探约 1.2 GiB 时写入在提交下一日前暂停，余量恢复后从完成账本续写。退役试跑目录内 547 份同内容副本经 SHA-256 核对后清理，APFS 共享块使这批几乎未释放实际卷空间。空闲时通过 SQLite 正常检查点释放约 110 MiB 日志空间。清理的原件下载副本均有正式留存件，或有已经核过的公开来源及摘要。另去重 369 份回执中已正式留存、SHA-256 一致的临时载荷。正式 `data/backups` 和 `data/temp` 均为空，23 个登记版本及两个当前指针通过复查。卷余量约 5.1 GiB。见 `retired-rehearsal-cleanup.jsonl`、`live-sqlite-checkpoint.json`、`final-temporary-cleanup.json`。
+
+### 沪深市场份额回执与断点保护
+
+在正式数据根分别保存沪市普通 ETF、沪市货币 ETF、深市 ETF 规模原件，逐页核对日期、证券、金额及终页。深市导出行数还需与同日独立目录相符。交易所份额市场回执使用独立的 `sse_szse` 来源身份，并绑定 Tushare 的精确行情分母快照。新值按真实获知时间从 2026-12-04 生效。同值的历史记录继续保留原知识日。
+
+首批 459 日共读回 503,744 条，其中 130,990 条为新版本。2025-07-07 的深市目录复查与原始导出同为 502 行。2026-09-30 的 1,693 个 ETF 行情身份和十个行情字段逐条相符。其余 19 条为归入 ETF 行情的普通基金，修复前以完整原行和原分区摘要保存在来源观察 `e1b52ca2…`。其余同年记录逐行比对一致。这两日均取得市场份额回执。现行工作台的应用查询入口逐条读回这 459 日。现行包仍按旧规则判定交易所回执，候选包的来源待办将两日标为合格。Web、API 及正式发布指针保持原有身份。
+
+续向 2023 年核验的首批 160 个行情日中，159 日核得新的合格行情回执。其后实际写入的 158 个交易所份额回执已逐日读回。2023-11-24 的深市市场原件少 `159853.SZ`，同日定点原件仍为空。2025-05-19 的深市市场原件复查仍少 20 个报价身份。2014-01-02、2015-01-05 和 2016-12-02 的深市规模导出为零行，2016-12-05 与当日报价名册相符。各例均保留日期和市场范围证据。早期专用供应商接口有应答量和档案起点差异，仍需核对业务日期和有效身份。
+
+正式库已有 617 个新交易所份额日期。已读回 637,714 条，其中 163,558 条为新版本。对这 617 个完成回执，用真实 SQLite 链接和归档原件做了只读的恢复输入核验。相同归一载荷可保留多次各自完整的观察。日级和月级重试保护已经完成的历史版本，当前归档证据待核时保留旧值并显式报待核。混合月块的日级成功台账只由实际应答日期承担。代码提交 `98d150b30` 包含完整复审后的修复。
+
+财报三表仍缺 303 份，涉及 103 个证券报告期。重新按发行人、报告期和官方原件查验，深大通和萃华珠宝的对应未按期披露通知，以及奥精医疗的迟发通知，已加到待办证据。康佳和元道的退市公告界定了对应档案的延续范围。通知或继任主体资料只用于裁定来源状态。原报表仍需取得。两融候选通过 3,140 个目标日期，已安装版本仍按原规则运行。 [深大通公告](https://disc.static.szse.cn/disc/disk03/finalpage/2023-04-29/2883f278-d83c-46d8-ae3f-955af2e7e1bb.PDF) · [萃华公告](https://disc.static.szse.cn/disc/disk03/finalpage/2026-07-02/5b71c366-35ea-4de8-b0bc-f6bbd0ed4d0b.PDF) · [奥精医疗公告](https://static.cninfo.com.cn/finalpage/2026-11-19/1225677704.PDF)
+
+逐日数据、差异原因及读回记录在 `.cache/local-130/expanded-20261203/` 的 `official-exchange-market-applied.jsonl`、`reopened-exchange-market-census.jsonl`、`historical-share-source-exceptions.jsonl`、`official-exchange-installed-readback.json` 及 `exchange-archive-live-recovery-inputs.json`。财报状态补证见 `remaining-financial-primary-disposition-20261203.json`。早期行情继续逐批核验。统一基线、正式恢复和旧版本退役仍受全部承诺历史范围签结约束。
+
+### 沪深原件的继续验收
+
+截至 12-02 的实施候选用正式数据根复算，两融 3,140／3,140 日。15:48 的中间复算为 ETF 行情 1,532／3,140 日、ETF 份额 1,482／3,140 日。随后现行工作台 `8e87682f0` 的应用入口已逐值读回 1,635 个新增交易所市场回执的 1,131,868 条值，正式库对应的 1,635 组原件及关联通过只读恢复输入核验。候选 `1e9848356` 通过 19,128 项后端测试、71 项按条件跳过，类型检查及 43 项架构契约通过。见 `market-stock-candidate-local130-stage-1547.json`、`official-exchange-installed-batch-1635.json`、`exchange-live-recovery-batch-1635.json` 与 `exchange-outside-git-full.log`。
+
+南方基金的清算原件确认科技100ETF在 2023-11-24 最后运作日的 925.1992 万份。单标的发行人回执和原供应商值均从正式工作台应用查询读回。深交所当日导出缺这一个身份，市场份额回执继续待验。2025-05-19 缺的 20 个深市身份都是跨境 QDII ETF，库中均已有供应商值。来源日期仍需核对。35 份 2014-01 至 2016-11 的深市月报共列 1,452 条规模值。在 2016-12、2017-01、2018-08、2022-08、2023-09 的可比月份，规模值逐条吻合月底前一交易日的深市日度档案，收市价对应最后交易日。早期规模值的确切来源日期仍待核。深市日档另按 36 个区间核对 2014-01-01 至 2016-12-02，规模原件和独立目录均为零行。对照 2016-12-05 至 12-30，目录和导出一致，共 960 条、20 个交易日。见 `159853-liquidation-installed-readback.json`、`2025-05-19-szse-20-retained-values.json`、`szse-month-end-pilot.json` 和 `szse-early-share-range-census.jsonl`。 [深交所统计月报](https://www.szse.cn/market/periodical/month/index.html) · [科技100ETF清算原件](https://www.nffund.com/nfwebApi/DownLoader.java?fileName=%E5%8D%97%E6%96%B9%E4%B8%AD%E8%AF%81%E7%A7%91%E6%8A%80100%E4%BA%A4%E6%98%93%E5%9E%8B%E5%BC%80%E6%94%BE%E5%BC%8F%E6%8C%87%E6%95%B0%E8%AF%81%E5%88%B8%E6%8A%95%E8%B5%84%E5%9F%BA%E9%87%91%E6%B8%85%E7%AE%97%E6%8A%A5%E5%91%8A&filePath=%2Fmain%2Ffiles%2F2024%2F01%2F05%2F481067268821.pdf&utf8=1#page=6)
+
+申万宏源研究的发布原件补回申万证券Ⅱ `801193.SI` 2015 年二季度 11 个日线键，正式 API 读回日期和四个价格。其余 51 个交易日仍缺当日源记录。富国 A50 增强 ETF `563280.SH` 于 2026-11-24 开市起停牌且未复牌，11-25 进入清算，公告解释了截至 12-02 的七个无报价交易日，正式摘牌日待交易所公告。见 `801193-official-live-http.json` 与 `563280-suspension-official-scope.json`。 [申万发布方日线](https://www.swsresearch.com/institute-sw/api/index_publish/trend/?swindexcode=801193&period=DAY) · [富国公告](https://wap.fullgoal.com.cn/noticedetails/1106934/index.html)
+
+2024 年 10–12 月自由流通股本补入 61 个交易日、326,736 个证券日。以有效证券身份去重后，61 日行情分母全部核平。旧中航电测身份与接续身份的重复行情逐字段相同。正式工作台应用以 12-02 截止时排除新取得的茅台样本，以 12-03 截止时读回 549,136,536 股。见 `valuation-2024-q4-installed-scope.json`。 [发行人代码变更公告](https://disc.static.szse.cn/disc/disk03/finalpage/2025-02-15/cedb693a-f5ee-4463-9682-ea33d406b569.PDF)
+
+中证500、沪深300各有沪深两个发行代码。按发布方代码定义，从保存了终页的 Tushare 原件补回 `399905.SZ` 的 33 个估值交易日及 `399300.SZ` 的 1 日。两组共有 605 个双代码对照日，中证500仅 2025-04-02 的两个市值字段有源版本差异，该日原行保留。34 个补入键逐值匹配本库对应上海代码及本次原始应答，从现行工作台应用读回。国证的深证创新历史接口返回行情字段；Tushare 终页核得 `399016.SZ` 仍缺 11 个估值日。见 `index-valuation-publisher-alias-installed.json` 和 `further-source-range-probes.jsonl`。 [中证500编制方案](https://oss-ch.csindex.com.cn/static/html/csindex/public/uploads/indices/detail/files/zh_CN/000904_Index_Methodology_cn.pdf#page=1) · [沪深300编制方法](https://big5.sse.com.cn/site/cht/www.sse.com.cn/market/sseindex/diclosure/c/c_20150911_3984891.shtml) · [深证创新历史行情](https://www.cnindex.com.cn/module/index-detail.html?act_menu=1&indexCode=399016)
+
+ETF 原生限价新增 55 个已核报价日，计 91,898 条。用完整日页核交易所、产品类型和行情证券身份，按当日正值最高与最低价核上下限，逐值读回规范分区与来源载荷。另对旧源有界试验，2014-01-01 至 2019-06-25 全市场终页只有 2018-01-02 的一个值。2019-06-26 至 27 的对照有 1,558 条。旧范围仍需记录覆盖限制。见 `verified-etf-native-limits-applied.jsonl` 和 `etf-native-limit-source-cutoff.jsonl`。 [Tushare ETF 原生限价](https://tushare.pro/document/2?doc_id=491)
+
+财报另归档 17 份监管或发行人原件，对应 21 个报告期、59 个物理缺键。深交所确认暴风的 2019 年报和 2020 年半年报逾期，湖南证监局确认千山 2020 年半年报未按期披露。长生、紫天、萃华、恒立、华铁、中航产融、华泽和邦讯逐期注明是已证实逾期还是延期提示。现有三表物理缺键数仍按 303 计。见 `verified-additional-financial-notices.json`。 [暴风退市公告](https://www.szse.cn/disclosure/notice/t20200828_581149.html) · [千山监管决定](https://www.csrc.gov.cn/hunan/c104472/c1421906/content.shtml) · [恒立复核决定](https://www.szse.cn/disclosure/supervision/measure/decision/t20250905_615826.html) · [中航产融公告](https://static.cninfo.com.cn/finalpage/2025-04-30/1223420813.PDF#page=1)
+
+期货 775 个原始候选中，755 个已由上期所和上期能源的停牌、终止交易或品种实际启动规则解释。包括上期所 2018-06-27 起终止对应六个 180 燃料油合约交易的 12 个候选日。从上期所、上期能源和大商所 2019 年行情原件补回 14 个合约日。现行工作台逐字段读回，保留 10 个零成交日各自的真实结算价和空开高低。余下六个合约日为 `SI2401.GFE` 四日及两个原油 TAS 合约各一日。见 `futures-historical-candidate-disposition.json`。 [上期所燃料油公告](https://www.shfe.com.cn/publicnotice/notice/201806/t20180626_793285.html) · [上期所历史数据](https://www.shfe.com.cn/reports/tradedata/datadownload/) · [大商所 2019 年聚氯乙烯日表](http://www.dce.com.cn/dalianshangpin/resource/cms/2020/03/2020030415275871266.xlsx)
+
+`161022A.SZ` 和 `1610221.SZ` 由发行人上市资料和原代码的独立行情对照确认指向富国创业板指数 LOF。候选 `0d430ed5d` 仅在已核上市期间识别这两个来源写法，43 项 ETF 适配器测试及提交时类型检查通过。2021-08-16 和 2024-01-30 重跑核平 534 和 896 个 ETF 报价，保留筛选前原始页，两日的市场份额回执也已取得并纳入 1,635 日读回。见 `161022-decorated-quote-accepted-evidence.json`、`lof-quote-actual-retry.log` 和 `official-exchange-installed-batch-1635.json`。 [富国基金转换公告](https://www.fullgoal.com.cn/upload/fck/userfiles/file/1706231668138-gyfgcybzsxzqtzjjbgwfgcybjyxkfszszqtzjjljjj%2Cjjmcjcbg%2Cjdflbxdjjht....pdf#page=1)
+
+7 只 ETF 的 2,928 个累计净值缺键已补入，原单位净值与披露日逐键对平，旧披露版本保留，追加值从真实获知后生效。18 个独立标的区间的留存载荷和正式库应用查询逐值一致。见 `fund-nav-accumulated-installed.json`。
+
+退出的测试目录和已核定的下载临时件清理后，卷余量实测增加约 697 MiB。另有 3,154 份及随后 1,595 份下载副本逐份核清 SHA-256、正式归档和打开句柄状态，两次清理前后卷余量实测分别增加约 79、32 MiB。空闲写入间隙的 SQLite 检查点释放约 102 MiB。按用户要求验证了实际恢复所用的输入，本阶段未执行整库恢复演练。统一基线激活、实际恢复、旧版本退役和转入纯增量仍待历史验收签结。清理见 `exchange-passed-test-and-issuer-scratch-cleanup.json`、`exchange-durable-duplicate-cleanup-996.json`、`exchange-durable-duplicate-cleanup-1315.json` 和 `live-sqlite-checkpoint-1315.json`。
