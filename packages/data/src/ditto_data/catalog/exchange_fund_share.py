@@ -6,6 +6,7 @@ import base64
 import re
 import sqlite3
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
@@ -30,13 +31,55 @@ _SZSE_REPORT = "scsj_fund_jjgm"
 _MAX_PAGE_BYTES = 4 * 2**20
 _SHEET_NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 _CHINA = ZoneInfo("Asia/Shanghai")
-# local-130: issuer liquidation report, pp. 2 and 6, for the last operation date.
-_NFFUND_LIQUIDATION_DAY = "2023-11-24"
-_NFFUND_LIQUIDATION_TICKER = "159853.SZ"
-_NFFUND_LIQUIDATION_UNITS = Decimal("925.1992")
-_NFFUND_LIQUIDATION_SHA256 = (
-    "5fb0a8044993fd3bcc8cb65682047fda20ab622d16593d28c49bca7e2f917c30"
-)
+
+
+@dataclass(frozen=True, slots=True)
+class _FinalShareReport:
+    ticker: str
+    units: Decimal
+    source: str
+    host: str
+    path: str
+    digest: str
+    published: date
+    download_path: str | None = None
+    api: str = "etf_liquidation_notice"
+    fields: str = "liquidation_report"
+
+
+# local-130: exact issuer originals checked against the listing and share periods.
+_FINAL_SHARE_REPORTS = {
+    "2018-02-13": _FinalShareReport(
+        "159927.SZ",
+        Decimal("819.2168"),
+        "cninfo",
+        "static.cninfo.com.cn",
+        "/finalpage/2019-03-28/1205962388.PDF",
+        "21650e342eb65acaf25a684843063889d57ff7d40de6e5dc3b316a37458c8f2a",
+        date(2019, 3, 28),
+        api="etf_final_share_notice",
+        fields="pre_conversion_report",
+    ),
+    "2018-11-05": _FinalShareReport(
+        "159942.SZ",
+        Decimal("1549.3705"),
+        "cninfo",
+        "static.cninfo.com.cn",
+        "/finalpage/2018-12-24/1205685239.PDF",
+        "add0b6f8f7083770d9c953bcf836b2bff0b819fe22e76028f3b965fe832c2b94",
+        date(2018, 12, 24),
+    ),
+    "2023-11-24": _FinalShareReport(
+        "159853.SZ",
+        Decimal("925.1992"),
+        "nffund",
+        "www.nffund.com",
+        "/nfwebApi/DownLoader.java",
+        "5fb0a8044993fd3bcc8cb65682047fda20ab622d16593d28c49bca7e2f917c30",
+        date(2024, 1, 8),
+        download_path="/main/files/2024/01/05/481067268821.pdf",
+    ),
+}
 
 
 def read_exchange_fund_shares(
@@ -120,6 +163,7 @@ def _read_exchange_fund_shares(
     }
     szse_reports: dict[str, bytes] = {}
     acquired_on = date.fromisoformat(day)
+    final_report = _FINAL_SHARE_REPORTS.get(day)
     for observation_id in observation_ids:
         source, url, form, body, observed_on = _read_observation(
             read, observation_id, day
@@ -136,12 +180,8 @@ def _read_exchange_fund_shares(
             _add_shares(shares, day, rows)
         elif source == "szse" and url.hostname == "www.szse.cn":
             _register_szse_report(szse_reports, url, form, body, day)
-        elif form == "nffund_liquidation":
-            _add_shares(
-                shares,
-                day,
-                [(day, _NFFUND_LIQUIDATION_TICKER, _NFFUND_LIQUIDATION_UNITS)],
-            )
+        elif form == "issuer_final_share" and final_report is not None:
+            _add_shares(shares, day, [(day, final_report.ticker, final_report.units)])
         else:
             raise ValueError("ETF share observation has an unsupported publisher")
     for pages in sse_pages.values():
@@ -154,8 +194,8 @@ def _read_exchange_fund_shares(
         raise ValueError("SZSE ETF share export disagrees with its catalogue")
     _add_shares(shares, day, rows)
     if (
-        day == _NFFUND_LIQUIDATION_DAY
-        and shares.get(_NFFUND_LIQUIDATION_TICKER) != _NFFUND_LIQUIDATION_UNITS
+        final_report is not None
+        and shares.get(final_report.ticker) != final_report.units
     ):
         raise ValueError("Missing or inconsistent last-day ETF share disclosure")
     return shares, acquired_on + timedelta(days=1)
@@ -185,23 +225,24 @@ def _read_observation(
     source = cast("str", record["source"])
     form = cast("str", payload["format"])
     observed_on = acquired.astimezone(_CHINA).date()
-    if record["api_name"] == "etf_liquidation_notice":
+    if form == "pdf":
+        report = _FINAL_SHARE_REPORTS.get(day)
         if (
-            day != _NFFUND_LIQUIDATION_DAY
-            or source != "nffund"
-            or form != "pdf"
-            or request.get("source_ticker") != _NFFUND_LIQUIDATION_TICKER
-            or record.get("request_fields") != "liquidation_report"
-            or url.hostname != "www.nffund.com"
-            or url.path != "/nfwebApi/DownLoader.java"
-            or parse_qs(url.query).get("filePath")
-            != ["/main/files/2024/01/05/481067268821.pdf"]
-            or digest != _NFFUND_LIQUIDATION_SHA256
-            or payload.get("source_publication_date") != "2024-01-08"
-            or observed_on < date(2024, 1, 8)
+            report is None
+            or source != report.source
+            or request.get("source_ticker") != report.ticker
+            or record["api_name"] != report.api
+            or record.get("request_fields") != report.fields
+            or url.hostname != report.host
+            or url.path != report.path
+            or parse_qs(url.query).get("filePath", [])
+            != ([report.download_path] if report.download_path else [])
+            or digest != report.digest
+            or payload.get("source_publication_date") != report.published.isoformat()
+            or observed_on < report.published
         ):
-            raise ValueError("Unverified ETF liquidation report")
-        form = "nffund_liquidation"
+            raise ValueError("Unverified ETF final-day share report")
+        form = "issuer_final_share"
     elif record["api_name"] != "published_etf_share_census" or form not in {
         "json",
         "xlsx",

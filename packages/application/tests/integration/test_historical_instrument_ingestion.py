@@ -2018,28 +2018,44 @@ def _retain_exchange_share_fixture(archive_path: Path, day: str) -> tuple[str, .
 
 
 @pytest.mark.pit
-def test_share_archive_accepts_only_verified_liquidation_supplement(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, time_machine
+@pytest.mark.parametrize(
+    ("day", "ticker", "units"),
+    [
+        ("2018-02-13", "159927.SZ", "819.2168"),
+        ("2018-11-05", "159942.SZ", "1549.3705"),
+        ("2023-11-24", "159853.SZ", "925.1992"),
+    ],
+)
+def test_share_archive_accepts_only_verified_issuer_supplement(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    time_machine,
+    day: str,
+    ticker: str,
+    units: str,
 ):
-    day = "2023-11-24"
     time_machine.move_to("2026-11-30 10:00:00+08:00", tick=False)
     exchange = _retain_exchange_share_fixture(tmp_path, day)
-    archive = SourceObservationArchive(tmp_path, source="nffund")
+    document = exchange_share._FINAL_SHARE_REPORTS[day]
+    archive = SourceObservationArchive(tmp_path, source=document.source)
     report = b"%PDF-verified liquidation fixture"
-    monkeypatch.setattr(
-        exchange_share,
-        "_NFFUND_LIQUIDATION_SHA256",
-        sha256(report).hexdigest(),
+    monkeypatch.setitem(
+        exchange_share._FINAL_SHARE_REPORTS,
+        day,
+        replace(document, digest=sha256(report).hexdigest()),
     )
+    url = f"https://{document.host}{document.path}"
+    if document.download_path:
+        url = f"{url}?filePath={document.download_path}"
 
-    def retain(pdf: bytes, ticker: str) -> str:
+    def retain(pdf: bytes, source_ticker: str) -> str:
         return archive.retain(
-            api_name="etf_liquidation_notice",
-            fields="liquidation_report",
+            api_name=document.api,
+            fields=document.fields,
             parameters={
                 "trade_date": day,
-                "source_ticker": ticker,
-                "url": "https://www.nffund.com/nfwebApi/DownLoader.java?filePath=/main/files/2024/01/05/481067268821.pdf",
+                "source_ticker": source_ticker,
+                "url": url,
             },
             data={
                 "encoding": "base64",
@@ -2047,18 +2063,18 @@ def test_share_archive_accepts_only_verified_liquidation_supplement(
                 "content": base64.b64encode(pdf).decode("ascii"),
                 "source_sha256": sha256(pdf).hexdigest(),
                 "source_acquired_at": datetime.now(UTC).isoformat(),
-                "source_publication_date": "2024-01-08",
+                "source_publication_date": document.published.isoformat(),
             },
         )
 
-    proof = retain(report, "159853.SZ")
+    proof = retain(report, ticker)
     shares, earliest = exchange_share.read_exchange_fund_shares(
         archive.read, (*exchange, proof), day
     )
     assert shares == {
         "562720.SH": Decimal("6"),
         "159915.SZ": Decimal("74"),
-        "159853.SZ": Decimal("925.1992"),
+        ticker: Decimal(units),
     }
     assert earliest == date(2026, 12, 1)
     with closing(sqlite3.connect(":memory:")) as connection:
@@ -2099,9 +2115,9 @@ def test_share_archive_accepts_only_verified_liquidation_supplement(
         )
     for invalid in (
         retain(report, "159915.SZ"),
-        retain(report + b"tampered", "159853.SZ"),
+        retain(report + b"tampered", ticker),
     ):
-        with pytest.raises(ValueError, match="Unverified ETF liquidation report"):
+        with pytest.raises(ValueError, match="Unverified ETF final-day share report"):
             exchange_share.read_exchange_fund_shares(
                 archive.read, (*exchange, invalid), day
             )
