@@ -2127,12 +2127,16 @@ class FrozenHistoryProvider:
     def _freeze_etf_limits(
         self, request: HistoryFreezeRequest, scope: dict[str, InstrumentId]
     ) -> None:
-        if not self._dataset_candidates(
-            "etf_limit", scope, start=request.start, end=request.end
+        start = request.start
+        if self._source == "tushare":
+            # Earlier retained Tushare limits only preserve prices to the cent.
+            start = max(start, "2023-06-16")
+        if start > request.end or not self._dataset_candidates(
+            "etf_limit", scope, start=start, end=request.end
         ):
             return
         limits = self._freeze_dataset(
-            "etf_limit", scope, start=request.start, end=request.end, allow_empty=True
+            "etf_limit", scope, start=start, end=request.end, allow_empty=True
         )
         if isinstance(limits, pl.LazyFrame) or not limits.is_empty():
             self._frames["etf_limit"] = limits

@@ -246,6 +246,52 @@ def _provider(
     return provider, snapshots, contents
 
 
+def test_tushare_etf_execution_bounds_require_the_verified_price_precision_window():
+    dates = [date(2023, 6, 15), date(2023, 6, 16)]
+    frame = pl.DataFrame(
+        {
+            "source_ticker": ["510300.SH"] * 2,
+            "trade_date": dates,
+            "knowledge_date": [day + timedelta(days=1) for day in dates],
+            "up_limit": [4.35, 4.351],
+            "down_limit": [3.56, 3.559],
+        }
+    )
+    snapshot = ProviderSnapshot.create(
+        ProviderSnapshotDraft(
+            dataset_id="etf_limit",
+            source="tushare",
+            request_start=dates[0].isoformat(),
+            request_end=dates[-1].isoformat(),
+            schema_version="etf_limit.v1",
+            checksum="a" * 32,
+            canonical_asset=DataAssetRef("etf_limit", "market"),
+            request_parameters_hash="b" * 32,
+            response_metadata=(),
+            row_count=frame.height,
+            payload_uri="limits.parquet",
+            payload_retained=True,
+            created_at=_RECEIPT,
+        )
+    )
+    reader = MagicMock(spec=SnapshotReadService)
+    reader.list_snapshots.return_value = (snapshot,)
+    reader.read.return_value = SnapshotContents(snapshot, None, _RECEIPT, frame)
+    reader.completed_ids.return_value = frozenset({snapshot.snapshot_id})
+    provider = FrozenHistoryProvider(reader, frozen_at=_RECEIPT)
+    scope = {"510300.SH": _IID}
+
+    provider._freeze_etf_limits(
+        HistoryFreezeRequest(scope, "etf", dates[0].isoformat(), dates[-1].isoformat()),
+        scope,
+    )
+
+    limits = _eager(provider._frames["etf_limit"])
+    assert limits.select("trade_date", "up_limit", "down_limit").rows() == [
+        (dates[-1], 4.351, 3.559)
+    ]
+
+
 @pytest.mark.parametrize("stock", [True, False])
 @pytest.mark.parametrize("covered_start", ["2014-10-16", "2014-10-13", "2014-10-01"])
 def test_dividend_coverage_includes_listing_to_run_announcements(covered_start, stock):
