@@ -3,7 +3,7 @@
 - 状态　实施中，ETF 行情与两融历史市场回执已验收，财报三表、ETF 份额及其他历史欠账待关闭
 - 标签　`enhancement`、`ready-for-agent`
 - 负责人　本地实施分支 `codex/local-130`
-- 创建／更新　2026-12-03
+- 创建／更新　2026-12-03／2026-12-04
 - Tracker　本地任务；父票无。关联[数据全链路验收](local-107.md)、[正式增量与分范围交付](local-112.md)、[local-123 运行版 ETF 原价进展与实物核查](../../../research/2026-12-03-ditto-history-completeness.md#须先厘清分母版本或可得来源的历史)。GitHub 未同步。
 - 交付范围　本票安排历史回填、首次切换、一次性清理和增量验收。按根 AGENTS 核对真实写入和删除的精确目标。实施及验收进展见文末。
 
@@ -396,3 +396,17 @@ ETF 原生限价新增 55 个已核报价日，计 91,898 条。用完整日页�
 核对四份闲置隔离样本的同内容副本 SHA-256、权限、时间戳和打开句柄后，以 APFS 克隆共享数据块。原路径及独立 inode 均在，减少 80,228,352 字节私有块，当刻卷余量增加 80,613,376 字节。561860 上市原件正式归档并由现行应用读回后，已清理本次 PDF 和抽取文本。见 `verified-isolated-participation-shared-storage.json` 和 `sse-561860-listing-preview-cleanup.json`。
 
 现行工作台已独立读回 2023 年 242 个交易日、1,258,500 条新增自由流通股本和 2024 年 1 至 8 月中旬的 812,075 条。本轮共验收 394 个交易日、2,070,575 条。来源分页遇到自适应重试时，以最后一轮完整请求和终页验收；跨页重复必须逐字段相同。更早估值仍按同一验法处理，沪深 2014–2022 年的逐年分母、已留存值和缺键见 `remaining-stock-free-float-before-2023h2.json`，现行读回见 `continuation/remaining-valuation-float-installed-394.json`。
+
+### 23:32 股本验收推进到 2022 年末
+
+2022 年 242 个交易日的 1,171,029 条自由流通股本已从现行工作台逐日读回。本轮累计验收 636 个交易日、3,241,604 条。2022 年的剩余已上市目标包括深市 5 个、北交所 4 个证券日，已分别重取当日及适用历史代码，供应商自由流通字段仍为空。另有 7,792 个使用接续代码标记的北交所上市前报价证券日，逐项保留在适用性对账。2021 年正在按同样批次续录，首日旧试点的 4,122 个原始值与本次分页逐键相同，验收时扣除已证旧值。见 `continuation/remaining-valuation-float-installed-117.json`、`continuation/remaining-valuation-float-installed-125.json`、`stock-free-float-2022-source-holes.json` 和 `2021-01-04-existing-stock-value-pilot-recheck.json`。
+
+2021-01-04 至 07-02 的 120 个交易日已通过现行工作台应用逐键复验，读回 507,578 条。23:38 系统卷可用量降至约 2.9 GiB，SQLite 写入日志已回收到零。八日批次停在 07-05 前，按实测 SQLite 日志需求缩为两交易日继续。备份及临时目录空。见 `continuation/remaining-valuation-float-installed-56.json`、`continuation/remaining-valuation-float-installed-64.json` 和 `continuation/remaining-stock-2021-small-batches.log`。
+
+23:59 现行工作台已读回 2021 年全年的 243 个交易日、1,061,867 条股本值。扣除首日已验收的 4,121 条，本轮该年新增 1,057,746 条。沪深未留待核键，北交所开市前使用接续代码的 16,325 个报价证券日留在适用性对账，11-15 开市后的该年上市范围均有值。至此本轮共读回 879 个股本交易日，净增 4,299,350 条。2014–2020 年的沪深范围仍有 5,171,566 个有价股本键待补。系统卷晚间回升至约 3.7 GiB。见 `continuation/remaining-valuation-float-installed-243.json` 和 `remaining-stock-free-float-before-2023h2.json`。 [证监会北交所开市资料](https://www.csrc.gov.cn/csrc/c101800/c7161925/content.shtml)
+
+### 12-04 00:00 ETF 原生限价及股本补录
+
+2026 年 7 月 23 个交易日、36,731 条 ETF 原生限价已从现行应用读回，逐日核对 Tushare 终页、行情名册、物理分区和快照。和此前 8-03 至 9-04 的批次合计新增 48 个交易日、77,574 条。23:55 重查 12-03 两个份额接口仍均为空，继续保留当天份额待到状态。见 `etf-native-limits-2026-07-installed.json` 和 `latest-etf-20261203-share-before-midnight-recheck.json`。
+
+系统卷 23:46 复测可用量约 2.78 GiB，按正式备份配方完整恢复的输入逻辑量约 20.53 GiB，备份和临时目录为空。00:00 卷余量回升到约 4.8 GiB，已续录 2020 年自由流通股本。正式恢复和统一基线仍受历史原件及恢复容量约束。见 `restore-input-footprint-after-low-volume-pause.json` 和 `continuation/remaining-stock-2020.log`。
