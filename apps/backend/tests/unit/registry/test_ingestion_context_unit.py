@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from unittest.mock import MagicMock
 
+from ditto_application.fund_share_coverage import FundShareCoverage
 from ditto_application.processes.ingestion.bootstrap_planner import BootstrapPlanner
 from ditto_apps.registry.contexts import ingestion as ingestion_context
 from ditto_data.catalog import (
@@ -38,6 +39,7 @@ def test_create_ingestion_bundle_wires_runtime_ports(mocker, tmp_path) -> None:
     catalog = InMemoryDataCatalog()
     snapshots = MagicMock(spec=ProviderSnapshotReader)
     lifecycle = MagicMock(spec=PartitionLifecycleReader)
+    coverage = MagicMock(spec=FundShareCoverage)
     source_registry = SourceRegistry()
     services = {
         ingestion_context.ProviderSnapshotQuery: MagicMock(),
@@ -61,6 +63,7 @@ def test_create_ingestion_bundle_wires_runtime_ports(mocker, tmp_path) -> None:
         ProviderPayloadWriter: MagicMock(spec=ProviderPayloadWriter),
         ProviderSnapshotReader: snapshots,
         PartitionLifecycleReader: lifecycle,
+        FundShareCoverage: coverage,
         ingestion_context.SourceHealthEvidenceReader: MagicMock(),
         BootstrapPlanner: MagicMock(),
         ingestion_context.IngestionEvidenceCommitter: MagicMock(),
@@ -125,6 +128,7 @@ def test_create_ingestion_bundle_wires_runtime_ports(mocker, tmp_path) -> None:
     assert runtime.provider_payload_writer is services[ProviderPayloadWriter]
     assert runtime.snapshot_reader is snapshots
     assert runtime.lifecycle_reader is lifecycle
+    assert runtime.fund_share_coverage is coverage
     assert (
         runtime.source_health_reader
         is services[ingestion_context.SourceHealthEvidenceReader]

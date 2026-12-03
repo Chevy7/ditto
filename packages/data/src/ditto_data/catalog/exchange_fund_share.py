@@ -77,11 +77,10 @@ def verify_exchange_share_recovery(
     if "provider_snapshots" not in tables:
         return
     receipts = connection.execute(
-        """SELECT snapshot_id, request_start FROM provider_snapshots
-           WHERE dataset_id='fund_share' AND source=?""",
-        (EXCHANGE_FUND_SHARE_SOURCE,),
+        "SELECT snapshot_id FROM provider_snapshots WHERE snapshot_id GLOB ?",
+        (f"snapshot:{EXCHANGE_FUND_SHARE_SOURCE}:fund_share:sha256:*",),
     )
-    for identity, day in receipts:
+    for (identity,) in receipts:
         complete = connection.execute(
             """SELECT 1 FROM ingestion_partition_checkpoints
                WHERE status='COMPLETE' AND complete_evidence_id=? LIMIT 1""",
@@ -89,6 +88,14 @@ def verify_exchange_share_recovery(
         ).fetchone()
         if complete is None:
             continue
+        scope = connection.execute(
+            """SELECT request_start FROM provider_snapshots
+               WHERE snapshot_id=? AND dataset_id='fund_share' AND source=?""",
+            (identity, EXCHANGE_FUND_SHARE_SOURCE),
+        ).fetchone()
+        if scope is None:
+            raise ValueError(f"Invalid exchange share recovery scope for {identity}")
+        (day,) = scope
         batches = tuple(
             tuple(orjson.loads(row[0]))
             for row in connection.execute(RAW_OBSERVATION_BATCHES, (identity,))
