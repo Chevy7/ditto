@@ -45,6 +45,8 @@ __all__ = [
     "PartitionWriteIntent",
 ]
 
+_ISSUER_FILING_SOURCES = frozenset({"cninfo", "neeq"})
+
 
 def _canonical_binding(metadata: tuple[tuple[str, str], ...]) -> dict[str, str]:
     """Extract the commit-injected canonical write binding keys."""
@@ -113,7 +115,7 @@ class EvidenceCommitRequest:
             self.provider_snapshot.market_wide
             or (
                 self.dataset_id not in MARKET_ONLY_INGESTION_LOG_DATASETS
-                and self.source != "cninfo"
+                and self.source not in _ISSUER_FILING_SOURCES
             )
         )
 
@@ -510,7 +512,7 @@ class IngestionEvidenceCommitter:
         if request.provider_snapshot.source != request.source:
             raise AppProcessError("provider snapshot source does not match request")
         if (
-            request.source == "cninfo"
+            request.source in _ISSUER_FILING_SOURCES
             and len(request.provider_snapshot.source_ticker_scope) != 1
         ):
             raise AppProcessError(

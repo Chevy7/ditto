@@ -495,6 +495,7 @@ def test_no_rules_cannot_complete_write_but_verified_zero_event_can(tmp_path):
         ("fund_adj", "tushare"),
         ("etf_nav", "tushare"),
         ("balance_sheet", "cninfo"),
+        ("balance_sheet", "neeq"),
     ],
 )
 def test_instrument_completion_preserves_market_day_evidence(
@@ -576,7 +577,7 @@ def test_instrument_completion_preserves_market_day_evidence(
         catalog_before = catalog.get_asset(asset)
         assert catalog_before is not None
         instrument = request("000040.SZ" if dataset == "balance_sheet" else "562720.SH")
-        if instrument_source == "cninfo":
+        if instrument_source != "tushare":
             unscoped = replace(
                 instrument,
                 provider_snapshot=replace(
