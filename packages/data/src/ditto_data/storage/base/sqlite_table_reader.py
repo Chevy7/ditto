@@ -56,7 +56,8 @@ class SqliteTableReader:
             params.append(as_of_date)
         params.extend((as_of_date, as_of_date))
         rows = self._client.fetchall(self._sql, params)
-        return self._finalize(pl.DataFrame(rows) if rows else pl.DataFrame(), pit=True)
+        # Nullable SQLite columns can have their first value deep in the history.
+        return self._finalize(pl.DataFrame(rows, infer_schema_length=None), pit=True)
 
     def get_range(
         self,
@@ -103,7 +104,7 @@ class SqliteTableReader:
 
         rows = self._client.fetchall(sql, params)
         return self._finalize(
-            pl.DataFrame(rows) if rows else pl.DataFrame(),
+            pl.DataFrame(rows, infer_schema_length=None),
             pit=as_of_date is not None,
         )
 
