@@ -16,6 +16,7 @@ import pytest
 from ditto_application.catalog_freshness import PersistedIngestionEvidenceVerifier
 from ditto_application.commands.quality_check import CheckDataQualityHandler
 from ditto_application.contracts import CheckDataQualityCommand
+from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.ingestion.backfill_manager import BackfillManager
 from ditto_application.processes.ingestion.bootstrap_planner import BootstrapPlanner
 from ditto_application.processes.ingestion.config import IngestionCoordinatorConfig
@@ -487,8 +488,18 @@ def test_no_rules_cannot_complete_write_but_verified_zero_event_can(tmp_path):
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("dataset", ["etf_daily", "fund_adj", "etf_nav"])
-def test_instrument_completion_preserves_market_day_evidence(tmp_path, dataset):
+@pytest.mark.parametrize(
+    ("dataset", "instrument_source"),
+    [
+        ("etf_daily", "tushare"),
+        ("fund_adj", "tushare"),
+        ("etf_nav", "tushare"),
+        ("balance_sheet", "cninfo"),
+    ],
+)
+def test_instrument_completion_preserves_market_day_evidence(
+    tmp_path, dataset, instrument_source
+):
     original = _request()
     day = original.request_start
     with _pipeline(tmp_path, dataset) as runtime:
@@ -499,12 +510,13 @@ def test_instrument_completion_preserves_market_day_evidence(tmp_path, dataset):
         assert schema_version is not None
 
         def request(ticker=None):
+            source = instrument_source if ticker else "tushare"
             checksum = "instrument" if ticker else "market"
             rows = 1 if ticker else 1721
             snapshot = ProviderSnapshot.create(
                 ProviderSnapshotDraft(
                     dataset_id=dataset,
-                    source="tushare",
+                    source=source,
                     request_start=day,
                     request_end=day,
                     schema_version=schema_version,
@@ -529,11 +541,12 @@ def test_instrument_completion_preserves_market_day_evidence(tmp_path, dataset):
             return replace(
                 original,
                 chunk_id=(
-                    f"partition:tushare:{dataset}:{ticker}:{day}:{day}"
+                    f"partition:{source}:{dataset}:{ticker}:{day}:{day}"
                     if ticker
                     else f"partition:tushare:{dataset}:{day}:{day}"
                 ),
                 dataset_id=dataset,
+                source=source,
                 provider_snapshot=snapshot,
                 catalog_entry=replace(
                     original.catalog_entry,
@@ -543,9 +556,14 @@ def test_instrument_completion_preserves_market_day_evidence(tmp_path, dataset):
                         original.catalog_entry.schema, schema_version=schema_version
                     ),
                     source_snapshot_id=snapshot.snapshot_id,
+                    source=source,
                 ),
                 success_log=replace(
-                    original.success_log, dataset=dataset, checksum=checksum, rows=rows
+                    original.success_log,
+                    dataset=dataset,
+                    source=source,
+                    checksum=checksum,
+                    rows=rows,
                 ),
             )
 
@@ -553,21 +571,42 @@ def test_instrument_completion_preserves_market_day_evidence(tmp_path, dataset):
         assert committer.commit(market).completed
         before = runtime.logs.get_log(dataset, "tushare", day)
         assert before is not None
-        instrument = request("562720.SH")
+        catalog = runtime.context.catalog_reader
+        assert catalog is not None
+        catalog_before = catalog.get_asset(asset)
+        assert catalog_before is not None
+        instrument = request("000040.SZ" if dataset == "balance_sheet" else "562720.SH")
+        if instrument_source == "cninfo":
+            unscoped = replace(
+                instrument,
+                provider_snapshot=replace(
+                    instrument.provider_snapshot, response_metadata=()
+                ),
+            )
+            with pytest.raises(AppProcessError, match="exactly one instrument"):
+                committer.commit(unscoped)
         assert committer.commit(instrument).completed
         assert committer.commit(instrument).completed
+        assert catalog.get_asset(asset) == catalog_before
+        checkpoint = runtime.ports.lifecycle_reader.get_checkpoint(instrument.chunk_id)
+        assert checkpoint is not None
+        assert checkpoint.status is PartitionLifecycleStatus.COMPLETE
         committer.prepare_payload_write(
             PartitionWriteIntent(
                 instrument.chunk_id,
                 day,
                 day,
                 FilesystemProviderPayloadStore(tmp_path).retain_payload(
-                    dataset_id=dataset, source="tushare", payload=_bars().head(1)
+                    dataset_id=dataset,
+                    source=instrument_source,
+                    payload=_bars().head(1),
                 ),
             )
         )
         assert runtime.ports.lifecycle_reader.list_incomplete(dataset_id=dataset)
         assert runtime.logs.get_log(dataset, "tushare", day) == before
+        if instrument_source != "tushare":
+            assert runtime.logs.get_log(dataset, instrument_source, day) is None
         verifier = PersistedIngestionEvidenceVerifier(
             runtime.ports.snapshot_reader,
             runtime.ports.lifecycle_reader,
