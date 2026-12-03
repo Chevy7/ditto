@@ -2061,6 +2061,38 @@ def test_share_archive_accepts_only_verified_liquidation_supplement(
         "159853.SZ": Decimal("925.1992"),
     }
     assert earliest == date(2026, 12, 1)
+    with closing(sqlite3.connect(":memory:")) as connection:
+        connection.executescript("""
+            CREATE TABLE provider_snapshots (
+                snapshot_id, request_start, dataset_id, source
+            );
+            CREATE TABLE ingestion_partition_checkpoints (complete_evidence_id, status);
+            CREATE TABLE provider_snapshot_raw_observations (
+                snapshot_id, observation_id, observed_at
+            );
+        """)
+        snapshot = "snapshot:sse_szse:fund_share:sha256:liquidation"
+        connection.execute(
+            "INSERT INTO provider_snapshots VALUES (?, ?, 'fund_share', 'sse_szse')",
+            (snapshot, day),
+        )
+        connection.execute(
+            "INSERT INTO ingestion_partition_checkpoints VALUES (?, 'COMPLETE')",
+            (snapshot,),
+        )
+        connection.executemany(
+            "INSERT INTO provider_snapshot_raw_observations VALUES (?, ?, ?)",
+            [(snapshot, raw_id, "2026-11-30") for raw_id in (*exchange, proof)],
+        )
+        exchange_share.verify_exchange_share_recovery(connection, archive.read)
+        connection.execute(
+            "DELETE FROM provider_snapshot_raw_observations WHERE observation_id=?",
+            (proof,),
+        )
+        with pytest.raises(
+            ValueError, match="No complete exchange share disclosure batch"
+        ):
+            exchange_share.verify_exchange_share_recovery(connection, archive.read)
     with pytest.raises(ValueError, match="Missing SSE ETF share disclosure"):
         exchange_share.read_exchange_fund_shares(
             archive.read, (*exchange[1:], proof), day

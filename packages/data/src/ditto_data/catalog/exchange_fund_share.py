@@ -31,7 +31,9 @@ _MAX_PAGE_BYTES = 4 * 2**20
 _SHEET_NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 _CHINA = ZoneInfo("Asia/Shanghai")
 # local-130: issuer liquidation report, pp. 2 and 6, for the last operation date.
+_NFFUND_LIQUIDATION_DAY = "2023-11-24"
 _NFFUND_LIQUIDATION_TICKER = "159853.SZ"
+_NFFUND_LIQUIDATION_UNITS = Decimal("925.1992")
 _NFFUND_LIQUIDATION_SHA256 = (
     "5fb0a8044993fd3bcc8cb65682047fda20ab622d16593d28c49bca7e2f917c30"
 )
@@ -136,7 +138,9 @@ def _read_exchange_fund_shares(
             _register_szse_report(szse_reports, url, form, body, day)
         elif form == "nffund_liquidation":
             _add_shares(
-                shares, day, [(day, _NFFUND_LIQUIDATION_TICKER, Decimal("925.1992"))]
+                shares,
+                day,
+                [(day, _NFFUND_LIQUIDATION_TICKER, _NFFUND_LIQUIDATION_UNITS)],
             )
         else:
             raise ValueError("ETF share observation has an unsupported publisher")
@@ -149,6 +153,11 @@ def _read_exchange_fund_shares(
     if not rows or len(rows) != count:
         raise ValueError("SZSE ETF share export disagrees with its catalogue")
     _add_shares(shares, day, rows)
+    if (
+        day == _NFFUND_LIQUIDATION_DAY
+        and shares.get(_NFFUND_LIQUIDATION_TICKER) != _NFFUND_LIQUIDATION_UNITS
+    ):
+        raise ValueError("Missing or inconsistent last-day ETF share disclosure")
     return shares, acquired_on + timedelta(days=1)
 
 
@@ -178,7 +187,7 @@ def _read_observation(
     observed_on = acquired.astimezone(_CHINA).date()
     if record["api_name"] == "etf_liquidation_notice":
         if (
-            day != "2023-11-24"
+            day != _NFFUND_LIQUIDATION_DAY
             or source != "nffund"
             or form != "pdf"
             or request.get("source_ticker") != _NFFUND_LIQUIDATION_TICKER
