@@ -7,9 +7,19 @@ import polars as pl
 
 from ditto_data.errors.network import SourceFetchError
 
-# Issuer listing and exit dates. Tushare used 1648141 for 164814 while closed.
-_CLOSED_FUND_WINDOWS = (
+# Issuer listing and exit dates for retired LOFs and closed-end funds.
+_NON_ETF_WINDOWS = (
+    ("1601231.SZ", "2011-07-25", "2016-08-17"),
+    ("1618111.SZ", "2009-10-30", "2014-01-07"),
+    ("1642051.SZ", "2010-09-17", "2015-05-07"),
     ("1648141.SZ", "2013-12-23", "2016-09-26"),
+    ("184690.SZ", "1999-04-21", "2014-04-04"),
+    ("184691.SZ", "1999-05-18", "2014-04-10"),
+    ("184692.SZ", "1999-06-24", "2014-06-03"),
+    ("184693.SZ", "1999-07-30", "2014-06-10"),
+    ("184698.SZ", "1999-09-20", "2014-07-03"),
+    ("184699.SZ", "1999-11-26", "2014-11-05"),
+    ("184701.SZ", "2000-01-10", "2014-12-26"),
     ("184721.SZ", "2002-04-04", "2017-03-20"),
     ("184722.SZ", "2002-08-27", "2017-07-05"),
     ("184728.SZ", "2001-12-18", "2017-01-04"),
@@ -67,8 +77,8 @@ def known_non_etf(ticker: pl.Expr, trade_date: str) -> pl.Expr:
     split_fund = (trade_date <= "2020-12-31") & ticker.str.contains(
         r"^15[01][0-9]{3}\.SZ$"
     )
-    closed_end = ticker.is_in(
-        [code for code, first, end in _CLOSED_FUND_WINDOWS if first <= trade_date < end]
+    dated_non_etf = ticker.is_in(
+        [code for code, first, end in _NON_ETF_WINDOWS if first <= trade_date < end]
     )
     return (
         lof_or_closed_end
@@ -78,7 +88,7 @@ def known_non_etf(ticker: pl.Expr, trade_date: str) -> pl.Expr:
         | shanghai_fund_variants
         | otc
         | split_fund
-        | closed_end
+        | dated_non_etf
         | _reit_codes(ticker, trade_date.replace("-", ""))
     )
 
