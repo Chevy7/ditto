@@ -16,6 +16,8 @@ from pathlib import Path
 import orjson
 from ditto_platform.foundation import atomic_bytes_write
 
+from ditto_data.catalog.exchange_fund_share import verify_exchange_share_recovery
+
 _observations: ContextVar[list[str] | None] = ContextVar(
     "source_observations", default=None
 )
@@ -157,5 +159,6 @@ class SourceObservationArchive:
                             + "FROM provider_snapshot_raw_observations"
                         )
                     )
+                verify_exchange_share_recovery(connection, self.read)
         for identity in identities:
             self.read(identity)

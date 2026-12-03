@@ -365,9 +365,9 @@ class ProviderSnapshotReader(Protocol):
 class SourceObservationLinkReader(Protocol):
     """Read the raw acquisitions bound to an immutable snapshot."""
 
-    def get_raw_observation_ids(
-        self, snapshot_id: str, *, observed_before: datetime | None = None
-    ) -> tuple[str, ...]: ...
+    def get_raw_observation_batches(
+        self, snapshot_id: str
+    ) -> tuple[tuple[str, ...], ...]: ...
 
 
 @runtime_checkable

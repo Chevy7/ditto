@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import base64
 import re
+import sqlite3
+from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
@@ -16,8 +18,12 @@ from zoneinfo import ZoneInfo
 
 import orjson
 
-from ditto_data.catalog.source_observation import SourceObservationArchive
-
+EXCHANGE_FUND_SHARE_SOURCE = "sse_szse"
+RAW_OBSERVATION_BATCHES = """SELECT json_group_array(observation_id) AS observations
+    FROM provider_snapshot_raw_observations
+    WHERE snapshot_id = ?
+    GROUP BY observed_at ORDER BY observed_at DESC"""
+type ReadObservation = Callable[[str], tuple[dict[str, object], dict[str, object]]]
 _SSE_ORDINARY = "COMMON_SSE_ZQPZ_ETFZL_XXPL_ETFGM_SEARCH_L"
 _SSE_CASH = "COMMON_SSE_ZQPZ_ETFZL_XXPL_ETFGM_JYXJJ_SEARCH_L"
 _SZSE_REPORT = "scsj_fund_jjgm"
@@ -27,11 +33,11 @@ _CHINA = ZoneInfo("Asia/Shanghai")
 
 
 def read_exchange_fund_shares(
-    archive: SourceObservationArchive, observation_ids: tuple[str, ...], day: str
+    read: ReadObservation, observation_ids: tuple[str, ...], day: str
 ) -> tuple[dict[str, Decimal], date]:
     """Read complete, same-date exchange reports and their earliest local visibility."""
     try:
-        return _read_exchange_fund_shares(archive, observation_ids, day)
+        return _read_exchange_fund_shares(read, observation_ids, day)
     except (
         OSError,
         TypeError,
@@ -45,8 +51,53 @@ def read_exchange_fund_shares(
         raise ValueError(f"Unreadable exchange share disclosure: {exc}") from exc
 
 
+def read_exchange_share_batch(
+    read: ReadObservation, batches: tuple[tuple[str, ...], ...], day: str
+) -> dict[str, Decimal]:
+    """Require one complete observation batch without mixing repeat acquisitions."""
+    for batch in batches:
+        try:
+            shares, _ = read_exchange_fund_shares(read, batch, day)
+            return shares
+        except ValueError:
+            continue
+    raise ValueError(f"No complete exchange share disclosure batch for {day}")
+
+
+def verify_exchange_share_recovery(
+    connection: sqlite3.Connection, read: ReadObservation
+) -> None:
+    """Verify complete raw proof for every completed official share snapshot."""
+    tables = {
+        row[0]
+        for row in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        )
+    }
+    if "provider_snapshots" not in tables:
+        return
+    receipts = connection.execute(
+        """SELECT snapshot_id, request_start FROM provider_snapshots
+           WHERE dataset_id='fund_share' AND source=?""",
+        (EXCHANGE_FUND_SHARE_SOURCE,),
+    )
+    for identity, day in receipts:
+        complete = connection.execute(
+            """SELECT 1 FROM ingestion_partition_checkpoints
+               WHERE status='COMPLETE' AND complete_evidence_id=? LIMIT 1""",
+            (identity,),
+        ).fetchone()
+        if complete is None:
+            continue
+        batches = tuple(
+            tuple(orjson.loads(row[0]))
+            for row in connection.execute(RAW_OBSERVATION_BATCHES, (identity,))
+        )
+        read_exchange_share_batch(read, batches, day)
+
+
 def _read_exchange_fund_shares(
-    archive: SourceObservationArchive, observation_ids: tuple[str, ...], day: str
+    read: ReadObservation, observation_ids: tuple[str, ...], day: str
 ) -> tuple[dict[str, Decimal], date]:
     shares: dict[str, Decimal] = {}
     sse_pages: dict[str, list[tuple[int, int, int, int]]] = {
@@ -57,7 +108,7 @@ def _read_exchange_fund_shares(
     acquired_on = date.fromisoformat(day)
     for observation_id in observation_ids:
         source, url, form, body, observed_on = _read_observation(
-            archive, observation_id, day
+            read, observation_id, day
         )
         acquired_on = max(acquired_on, observed_on)
         if (
@@ -86,9 +137,9 @@ def _read_exchange_fund_shares(
 
 
 def _read_observation(
-    archive: SourceObservationArchive, observation_id: str, day: str
+    read: ReadObservation, observation_id: str, day: str
 ) -> tuple[str, SplitResult, str, bytes, date]:
-    record, payload = archive.read(observation_id)
+    record, payload = read(observation_id)
     request = cast("dict[str, object]", record["request_parameters"])
     if (
         record["api_name"] != "published_etf_share_census"

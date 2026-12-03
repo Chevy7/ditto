@@ -4,7 +4,10 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import polars as pl
-from ditto_data.catalog.exchange_fund_share import read_exchange_fund_shares
+from ditto_data.catalog.exchange_fund_share import (
+    EXCHANGE_FUND_SHARE_SOURCE,
+    read_exchange_share_batch,
+)
 from ditto_data.catalog.provider_payload import ProviderPayloadReader
 from ditto_data.catalog.snapshot_completion import (
     canonical_write_identity,
@@ -28,8 +31,6 @@ from ditto_data.services.metadata_service import MetadataService
 from ditto_platform.foundation import logger
 
 from ditto_application.catalog_freshness import completed_covering_snapshot, observed_at
-
-EXCHANGE_FUND_SHARE_SOURCE = "sse_szse"
 
 
 def fund_share_market_sources(source: str) -> tuple[str, ...]:
@@ -539,9 +540,9 @@ class FundShareCoverage:
         ):
             return False
         day = snapshot.request_start
-        shares, _ = read_exchange_fund_shares(
-            self._source_archive,
-            self._snapshots.get_raw_observation_ids(snapshot.snapshot_id),
+        shares = read_exchange_share_batch(
+            self._source_archive.read,
+            self._snapshots.get_raw_observation_batches(snapshot.snapshot_id),
             day,
         )
         mapping = self._metadata.instrument.resolve_instrument_ids_batch(

@@ -14,6 +14,7 @@ import orjson
 from ditto_platform.foundation import SQLiteClient
 
 from ditto_data.catalog.contracts import DataAssetRef
+from ditto_data.catalog.exchange_fund_share import RAW_OBSERVATION_BATCHES
 from ditto_data.catalog.provider_payload import (
     ProviderPayloadArtifact,
     ProviderPayloadReader,
@@ -376,6 +377,16 @@ class SQLiteProviderSnapshotStore:
             ],
         )
         return tuple(str(row["observation_id"]) for row in rows)
+
+    def get_raw_observation_batches(
+        self, snapshot_id: str
+    ) -> tuple[tuple[str, ...], ...]:
+        """Keep separately committed raw acquisitions independent on replay."""
+        rows = self._client.fetchall(RAW_OBSERVATION_BATCHES, [snapshot_id])
+        return tuple(
+            tuple(str(identity) for identity in orjson.loads(str(row["observations"])))
+            for row in rows
+        )
 
     def _predecessor_at(self, snapshot: ProviderSnapshot) -> str | None:
         """Fold the same request scope's events without expanding the catalog."""

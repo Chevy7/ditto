@@ -3,6 +3,7 @@
 import base64
 import json
 import sqlite3
+from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
@@ -1712,7 +1713,7 @@ def test_fund_share_complete_market_revision_preserves_older_vintage(
 @pytest.mark.integration
 @pytest.mark.pit
 def test_exchange_share_archive_qualifies_only_with_its_quote_receipt(
-    tmp_path, service, time_machine, fund_share_repair_source, monkeypatch
+    tmp_path, service, time_machine, fund_share_repair_source
 ):
     dataset, day, _, _, _, market = fund_share_repair_source
     market.fetch_etf_daily.return_value = _quote_rows(day, ["159915.SZ"]).with_columns(
@@ -1809,6 +1810,13 @@ def test_exchange_share_archive_qualifies_only_with_its_quote_receipt(
                 shares, dataset, day, False, ctx=context, partition_days=(day,)
             )
         assert result.status == "success", result
+        time_machine.move_to("2026-11-30 10:01:00+08:00", tick=False)
+        with source_observation_scope():
+            repeat_ids = _retain_exchange_share_fixture(archive_path, day)
+            repeat = process_fetched_data(
+                shares, dataset, day, False, ctx=context, partition_days=(day,)
+            )
+        assert repeat.status == "success", repeat
         (receipt,) = covering_snapshots(
             ports.snapshot_reader,
             dataset=dataset,
@@ -1831,6 +1839,16 @@ def test_exchange_share_archive_qualifies_only_with_its_quote_receipt(
         assert coordinator.ingest_date(dataset, day).status == "skipped"
         assert coordinator.ingest_date(dataset, day, force=True).status == "skipped"
         assert (
+            coordinator.ingest_chunk(
+                dataset,
+                chunk_id="protected-month",
+                request_start=day,
+                request_end=day,
+                partition_dates=(day,),
+            ).status
+            == "skipped"
+        )
+        assert (
             BackfillManager(
                 coordinator,
                 service,
@@ -1842,11 +1860,29 @@ def test_exchange_share_archive_qualifies_only_with_its_quote_receipt(
             .total_dates
             == 0
         )
-        monkeypatch.setattr(
-            ports.snapshot_reader, "get_raw_observation_ids", lambda *_: raw_ids[:-1]
+        _verify_recovery_requires_an_intact_batch(
+            archive, tmp_path / "runtime.sqlite", raw_ids[-1], repeat_ids[-1]
         )
         assert not coverage.qualifies(receipt, day)
         assert coverage.stored_gap(archive_source, day) is not None
+        assert (
+            coordinator.ingest_date(dataset, day, force=True).error
+            == "ETF_COVERAGE_PENDING"
+        )
+
+
+def _verify_recovery_requires_an_intact_batch(
+    archive, database, first_link, repeat_link
+):
+    with closing(sqlite3.connect(database)) as connection:
+        delete = "DELETE FROM provider_snapshot_raw_observations WHERE observation_id=?"
+        with connection:
+            connection.execute(delete, (first_link,))
+        archive.verify(metadata_database=database)
+        with connection:
+            connection.execute(delete, (repeat_link,))
+    with pytest.raises(ValueError, match="No complete exchange share disclosure batch"):
+        archive.verify(metadata_database=database)
 
 
 def _retain_exchange_share_fixture(archive_path: Path, day: str) -> tuple[str, ...]:

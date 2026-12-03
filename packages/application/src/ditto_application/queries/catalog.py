@@ -15,6 +15,7 @@ from ditto_data.catalog import (
     default_dataset_metadata,
 )
 from ditto_data.catalog.dataset_spec import MARKET_ONLY_INGESTION_LOG_DATASETS
+from ditto_data.catalog.exchange_fund_share import EXCHANGE_FUND_SHARE_SOURCE
 from ditto_data.catalog.snapshot_completion import (
     attests_empty_provider_response,
     canonical_write_identity,
@@ -42,10 +43,7 @@ from ditto_application.catalog_freshness import (
     source_coverage_for_scope,
 )
 from ditto_application.exceptions import AppQueryError
-from ditto_application.fund_share_coverage import (
-    EXCHANGE_FUND_SHARE_SOURCE,
-    fund_share_quote_source,
-)
+from ditto_application.fund_share_coverage import fund_share_quote_source
 from ditto_application.queries.catalog_source_health import (
     CatalogCoverageReason,
     CatalogSourceHealth,

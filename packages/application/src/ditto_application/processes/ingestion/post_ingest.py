@@ -23,7 +23,10 @@ from ditto_data.catalog.dataset_spec import (
     FUND_PORTFOLIO_ROSTER_SCOPE,
     expects_rows_for_market_request,
 )
-from ditto_data.catalog.exchange_fund_share import read_exchange_fund_shares
+from ditto_data.catalog.exchange_fund_share import (
+    EXCHANGE_FUND_SHARE_SOURCE,
+    read_exchange_fund_shares,
+)
 from ditto_data.catalog.provider_payload import (
     ProviderPayloadArtifact,
     ProviderPayloadReader,
@@ -72,10 +75,7 @@ from ditto_data.models.ingestion import (
 from ditto_platform.foundation import OnDuplicate, WriteResult, logger
 
 from ditto_application.exceptions import AppProcessError
-from ditto_application.fund_share_coverage import (
-    EXCHANGE_FUND_SHARE_SOURCE,
-    FundShareCoverage,
-)
+from ditto_application.fund_share_coverage import FundShareCoverage
 from ditto_application.processes.ingestion.data_writer import (
     FundShareWriteError,
     IngestionDataWriter,
@@ -692,7 +692,7 @@ def _exchange_share_write_error(
         return "交易所份额需要沪深同日原件和行情回执"
     try:
         shares, earliest = read_exchange_fund_shares(
-            archive, source_observation_ids(), day
+            archive.read, source_observation_ids(), day
         )
         coverage.verify_exchange_write(
             frame, day, ctx.fund_share_quote_snapshot_id, shares, earliest

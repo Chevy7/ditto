@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 import orjson
 import polars as pl
 from ditto_data.catalog.dataset_spec import expects_rows_for_market_request
+from ditto_data.catalog.exchange_fund_share import EXCHANGE_FUND_SHARE_SOURCE
 from ditto_data.catalog.source_observation import source_observation_scope
 from ditto_data.catalog.source_snapshot import ProviderSnapshot
 from ditto_data.models import Dataset
@@ -31,10 +32,7 @@ from ditto_kernel.instrument import InstrumentIngestParams
 from ditto_platform.foundation import OnDuplicate, WriteResult, logger
 
 from ditto_application.exceptions import AppProcessError
-from ditto_application.fund_share_coverage import (
-    EXCHANGE_FUND_SHARE_SOURCE,
-    FundShareCoverage,
-)
+from ditto_application.fund_share_coverage import FundShareCoverage
 from ditto_application.processes.ingestion.commodity_fetcher import (
     FRED_COMMODITY_CODES,
     CommoditySource,
@@ -449,22 +447,18 @@ class IngestionCoordinator:
             source=self._source_name,
             force=force,
         )
-        if (
-            dataset == "fund_share"
-            and self._source_name == "tushare"
-            and (
-                archive := self._qualified_fund_share_receipt(
-                    EXCHANGE_FUND_SHARE_SOURCE, trade_date
-                )
-            )
-            is not None
-        ):
+        archive = self._archived_fund_share_receipt(dataset, trade_date)
+        if archive is not None and self._fund_share is not None:
+            qualified = self._fund_share.qualifies(archive, trade_date)
             return IngestionResult(
                 dataset=dataset,
                 trade_date=trade_date,
-                status="skipped",
-                row_count=archive.row_count,
-                message="已有沪深交易所同日份额市场回执",
+                status="skipped" if qualified else "failed",
+                row_count=archive.row_count if qualified else 0,
+                error=None if qualified else "ETF_COVERAGE_PENDING",
+                message="已有沪深交易所同日份额市场回执"
+                if qualified
+                else "沪深交易所份额回执待复核",
             )
         if decision.should_skip:
             if (
@@ -515,6 +509,17 @@ class IngestionCoordinator:
             if snapshot is not None and self._fund_share.qualifies(snapshot, day)
             else None
         )
+
+    def _archived_fund_share_receipt(
+        self, dataset: str, day: str
+    ) -> ProviderSnapshot | None:
+        if (
+            dataset != "fund_share"
+            or self._source_name != "tushare"
+            or self._fund_share is None
+        ):
+            return None
+        return self._fund_share.market_receipt(EXCHANGE_FUND_SHARE_SOURCE, day)
 
     def _is_trading_day_for_dataset(self, dataset: str, trade_date: str) -> bool:
         """检查数据集是否需要交易日验证。"""
@@ -763,6 +768,15 @@ class IngestionCoordinator:
         if len({value[:4] for value in normalized_dates}) != 1:
             raise AppProcessError("ingestion chunk cannot cross a storage year")
 
+        normalized_dates = tuple(
+            day
+            for day in normalized_dates
+            if self._archived_fund_share_receipt(dataset, day) is None
+        )
+        if not normalized_dates:
+            return self._create_skipped_result(
+                dataset, request_start, "该区间的份额由沪深交易所市场回执维护"
+            )
         combined, failed_days, fetch_error_days = self._fetch_planned_chunk(
             dataset,
             normalized_dates,
