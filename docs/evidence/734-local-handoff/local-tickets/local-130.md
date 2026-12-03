@@ -1,6 +1,6 @@
 # local-130 · 补全 49 项历史数据，切换唯一工作台基线并清理旧副本
 
-- 状态　实施中，两融市场回执通过，三表及 ETF 份额等历史欠账待关闭
+- 状态　实施中，已验证两融历史市场回执，三表与 ETF 份额等历史欠账待关闭
 - 标签　`enhancement`、`ready-for-agent`
 - 负责人　本地实施分支 `codex/local-130`
 - 创建／更新　2026-12-03
@@ -172,3 +172,31 @@
 代码验证以两名 worker 执行全量测试，19,122 通过、71 跳过。类型检查、43 项架构契约及规范／规格两轴复审通过。全量测试退出后清理独占的合成测试目录。本轮各次清理前后实测可用空间增加约 1.32 GiB。生产目录 `data/backups` 和 `data/temp` 实测为空。发布登记中的 23 个版本继续随现行引用供工作台使用。
 
 本轮目录为 `/Users/chevy/Desktop/code/ditto/.cache/local-130/continuation/`，留存业务原件、逐键回执及代码检查记录。清理的精确路径、独占验证及前后卷余量见 `continuation-scratch-cleanup.json`、`verification-fixtures-cleanup.json`、`final-validation-cleanup.json`。当前运行和磁盘实测见 `pointer-disk-readback.json`。
+
+## 2026-12-03 交易所与发行人原件补证
+
+直接取得六份发行人原件，按报告期、发行人身份、合并报表首列和人民币金额核对本地缺键。补入东旭蓝天、东旭光电、普利制药 2024Q1 资产负债表，长航油运 2014Q1 三表，锦州港 2024H1 资产负债表及长城信息 2016 年报三表。长城信息在退市后披露旧主体原报，按报告期有效身份写入 `000748.SZ`。十个键均经原件摘要、独立读回和完成回执核对。合并利润表的额外字段保存在供应商载荷，应用入口读回现有五个利润表字段。 [长航油运原件](https://static.cninfo.com.cn/finalpage/2014-04-15/63840660.PDF) · [锦州港原件](https://static.cninfo.com.cn/finalpage/2024-11-01/1221588529.PDF#page=44) · [长城信息原件](https://static.cninfo.com.cn/finalpage/2017-04-29/1203424321.PDF#page=56)
+
+以 51 季、204,530 个证券季度重算，三表分别余 103 个利润表键、105 个资产负债表键及 103 个现金流键，涉及 105 个证券季度。按源代码和期别逐一检查定期报告档案及不限定公告类别的标题检索，并沿独立原件补查退市后档案。余项检索均到终页。找到 26 个证券季度的相关风险或延报公告，其中 24 份 PDF 正文的代码、期间和披露表述核对通过，另两份公告所指报告期不同。延报和未披露证据按公告日记录，原报欠账与历史使用限制仍在。 [奥精医疗延报公告](https://static.cninfo.com.cn/finalpage/2026-10-31/1225650661.PDF#page=1)
+
+财报和 ETF 份额均保留原披露日或数据日、实际取得时点及原始字节。新取得版本按上海时间 2026-12-04 生效。正式 API 以 12-03 为截止时排除十条财报，应用查询以 12-04 为截止读回并核对金额。现行回测的历史时点资格另行验证。
+
+`159902.SZ` 用深交所原始导出补入 2,373 个报价日，入库区间为 2016-12-05 至 2026-10-22。固定到 12-01 的 3,139 个报价日，现有份额值 2,437 日，尚缺 702 日，均在深交所该标的原件起点前。每个原始工作簿都绑定单标的规范载荷及完成回执，重跑已完成批次直接核验原回执。两融按现行规则复算到 12-01 的 3,139 个市场日全合格。ETF 份额初次复算为 28 日合格、3,111 日欠账，后续完成三份市场回执见下文。12-02 的两融与份额旧接口在 08:53 定点重取时均为空。 [深交所 ETF 规模原件入口](https://www.szse.cn/market/fund/volume/etf/index.html)
+
+上交所的交易型货币基金在独立规模表发布。与沪市普通 ETF 和深市 ETF 的规模表合并后，12-02 的 1,738 个已报价身份全部有交易所份额原值。此前六个 2018 年后的历史样本来源差额归零；2014-01-02 仍差 32 个，2016-01-04 仍差 45 个，均为深市。交易所样本逐页保留来源、字段和终页，按真实报价分母核对。正式份额回执尚需完成规范值、原始精度及旧值差异的对账。 [沪市 ETF 规模](https://www.sse.com.cn/market/funddata/volumn/etfvolumn/) · [沪市交易型货币基金规模](https://www.sse.com.cn/market/funddata/volumn/tcuvolumn/) · [深市 ETF 规模](https://www.szse.cn/market/fund/volume/etf/index.html)
+
+12-02 通过 Tushare 专用 `etf_share_size` 接口取尽沪深两组原件，1,738 个已报价身份逐值与交易所一致。六个额外身份均在本地有有效 ETF 登记，当日无行情。经正常摄取、独立回执及现行版本应用查询读回 1,744 行，实际可知日为 12-03。10-21、10-22 的 1,712 和 1,713 个已报价身份也逐值与两所及专用接口一致，完成回执并保留原有份额和版本日期。 [Tushare 专用 ETF 份额接口](https://tushare.pro/document/2?doc_id=408)
+
+进一步逐日核对 2025-07-08 至 2026-10-22 的 241 个待核日。240 日的已报价身份全部能从交易所原件逐值取到。09-30 的原行情回执有 1,693 个已解析身份，物理 ETF 行情另有 19 个主档标为联接或 LOF 的身份，留待产品分类逐项核证。其余 240 日在 ETF 资格口径下发现 8,708 个候选缺键，另有深市 84,987、沪市 1,605 个同日差值。按正式交易日历配对，其中在相邻两日均有差值的 66,134 个深市样本，本地值全部等于交易所上一交易日的值。沪市同口径的 1,512 个样本无此现象。来源覆盖、存量差值和写入资格分别留在原件和应用回执。证据见 `exchange-market-241-summary.json`、`tail-dedicated-apply.json`、`tail-dedicated-installed-readback.json` 和 `historical-market-apply.json`。
+
+独立扫描物理键后，8,708 个候选中有 7,863 个已有 Tushare `CEF` 份额，涉及 46 只证券。其中 3,743 个与交易所同日值相同，4,120 个有差值。抽取 2025-07-08 的 `511010.SH`、`511360.SH` 再取原页，均明确返回 `CEF`。现行摄取透传该字段，ETF 覆盖规则据此排除这些行。其余 845 个为单标的历史物理空缺。前 637 个顺序写入后，以排除清单重建剩余 208 个的已核范围。磁盘余量恢复后补齐 208 个。全部批次均按实际取得时间新增版本并保留交易所原件，单标的回执可复核。 `market-targeted-physical-collisions.json` 逐键列出源类型和值，`legacy-cef-probe.json` 是供应商复验，`quote-identity-2026-09-30.json` 留有 19 个身份对照。
+
+专用接口为 `159902.SZ` 返回 702 个早期空缺中的 696 个候选。其中早晚交接的 34 个重叠交易日有 31 日与深交所同日份额相异。2014 年末和 2016Q1 的发行人报告也与同日接口量值差异显著。另在 2026Q3 同时观察到基金报告期末总份额和交易所当日规模不同。早期缺口保留，等待区间、时点及份额口径按原件对齐。 [基金 2014 年报摘要](https://static.cninfo.com.cn/finalpage/2015-03-31/1200763413.PDF#page=3) · [基金 2016Q1 报告](https://static.cninfo.com.cn/finalpage/2016-04-20/1202202224.PDF#page=3) · [基金 2026Q3 报告](https://static.cninfo.com.cn/finalpage/2026-10-27/1225624297.PDF#page=3)
+
+12-03 09:50 正常两融首抓因 `688845.SH` 傲拓科技缺主档而拒写。交易所和上市公告都确认其 12-02 上市，Tushare 单只主档返回同日、同代码及首日简称 `N傲拓`。按上市公告登记正式简称及首日有效映射，保留原始名称、上市原件和摘要。09:55 通过正常两融摄取重取，4492 条全部通过。首抓失败回执按原字节保留。正式 API 在 12-02 截止排除该融资行，在 12-03 截止读回原始值。该上市首日行情、复权系数和估值也各补一条。 [上交所上市资料](https://www.sse.com.cn/aboutus/mediacenter/ceremony/flashback/details/index.shtml?companyId=688845) · [上市公告书](https://static.cninfo.com.cn/finalpage/2026-12-01/1225697680.PDF#page=10)
+
+正式工作台的 Web/API 发布身份一致，读取点仍为 `8e87682f0`，23 个发布版本及两个当前指针仍在用。独立运行版本复算截至 12-02，两融候选识别 3,140/3,140 日，当前工作台代码识别 2,027/3,140 日，差额 1,113 日均落在此前逐值补证批次。源载荷保留，后续候选激活验收包含这批回执。ETF 份额截至 12-02 在两个读取入口均确认 31 日合格，另 3,109 日待结。历史完整性和恢复条件尚未满足。统一候选、正式切换、整库离线恢复、旧版本退役及常态增量验收继续受阶段 5–8 的关口约束。实际工作台财报截止和资料消费者读回见 `independent-readback.json`；隔离恢复测试覆盖来源快照和原件、收盘凭据以及回测结果的恢复。
+
+本轮证据在 `/Users/chevy/Desktop/code/ditto/.cache/local-130/official-continuation/`。独立缺键、原件与写入回执见 `independent-readback.json`、`uncategorized-disclosure-results.jsonl`、`issuer-notice-proof.jsonl`、`apply.json`、`issuer-apply.json`、`issuer-post-delisting-apply.json`、`market-targeted-writes.jsonl` 及 `market-targeted-final-apply.json`。交易所双市场逐值对账见 `official-etf-share-1202-with-money.jsonl`、`official-etf-share-sample-money-gap.jsonl` 和 `official-market-qualified-quotes-241.jsonl`。两融及份额的 12-02 补取见 `tail-day-live.jsonl`。两融首抓、主档校正、HTTP 验证及两版最终读回见 `latest-margin-scheduled-readback.json`、`margin-688845-registration.json`、`688845-live-margin-http.json`、`final-live-summary.json`。
+
+本轮对合成测试目录核验独占与无打开句柄后清理，并对六份 PDF 下载副本逐一核对正式原件的字节和 SHA-256，随后移除下载副本及两个可重建预览。清理路径、正式原件身份和卷余量变化见 `focused-scratch-cleanup.json`、`pit-resources.json`、`confirmed-duplicate-cleanup.json`、`post-delisting-duplicate-cleanup.json`。运行数据备份及临时目录实测为空，工作站仍使用正式目录。采集和补入的进程实测峰值常驻约 755 MiB，完整回归单进程峰值常驻约 1.21 GiB。收尾卷余量约 4.0 GiB，正式四棵必需数据树实占约 18.3 GiB。代码针对性测试 72 个、PIT 1,118 个通过。单进程完整回归 19,124 通过、71 跳过，随后将仅用于测试的映射补上类型注解并重跑两份受影响测试文件，25 个通过。类型检查、43 项架构契约、提交钩子及两轴复审通过。完整回归的独占临时目录实测释放约 647 MiB，见 `full-resources.json`。
