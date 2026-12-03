@@ -1609,6 +1609,94 @@ def _verify_share_revision_and_stale_day_repair(
     assert manager.backfill_missing(dataset).total_dates == 0
 
 
+@pytest.mark.pit
+@pytest.mark.integration
+def test_fund_share_complete_market_revision_preserves_older_vintage(
+    tmp_path, service, time_machine, fund_share_repair_source
+):
+    dataset, day, _, _, _, market = fund_share_repair_source
+    legacy = pl.DataFrame(
+        {
+            "source_ticker": ["159915.SZ"],
+            "trade_date": [date.fromisoformat(day)],
+            "knowledge_date": [date(2026, 11, 20)],
+            "fd_share": [4.0],
+            "fund_type": ["ETF"],
+            "exchange": ["SZ"],
+        }
+    )
+    revised = legacy.with_columns(
+        pl.lit(date(2026, 11, 30)).alias("knowledge_date"),
+        pl.lit(74.0).alias("fd_share"),
+    )
+    targeted = revised.with_columns(
+        pl.lit(date(2026, 12, 1)).alias("knowledge_date"),
+        pl.lit(75.0).alias("fd_share"),
+    )
+    market.fetch_fund_share = Mock(side_effect=[legacy, revised, targeted])
+    market.fetch_etf_daily.return_value = _quote_rows(day, ["159915.SZ"]).with_columns(
+        pl.lit(1, dtype=pl.UInt32).alias(ETF_DAILY_MARKET_RAW_ROWS)
+    )
+    with _pipeline(
+        tmp_path, dataset, quality_checker=_quality_checker(dataset, "etf_daily")
+    ) as runtime:
+        market_query = Mock(
+            get_etf_bars=Mock(return_value=pl.DataFrame({"instrument_id": [5]})),
+            get_fund_share=lambda *_: pl.read_parquet(
+                tmp_path / "market/etf/fund_share/2026.parquet"
+            ),
+        )
+        coordinator, _ = _coordinator(
+            runtime,
+            _MarketSource(),
+            service,
+            market_fetcher=market,
+            market_query=market_query,
+        )
+        assert coordinator.ingest_date("etf_daily", day).status == "success"
+        assert coordinator.ingest_date(dataset, day).status == "success"
+        time_machine.move_to("2026-11-30 10:00:00+08:00", tick=False)
+        result = coordinator.ingest_date(dataset, day, force=True)
+        assert result.status == "success", result
+
+        ports = runtime.ports
+        payloads = FilesystemProviderPayloadStore(tmp_path)
+        coverage = FundShareCoverage(
+            market_query,
+            service,
+            ports.snapshot_reader,
+            ports.lifecycle_reader,
+            payloads,
+        )
+        snapshots = covering_snapshots(
+            ports.snapshot_reader, dataset=dataset, source="tushare", trade_date=day
+        )
+        original, latest = sorted(snapshots, key=lambda item: item.created_at)
+        assert coverage.qualifies(latest, day)
+        assert not coverage.qualifies(original, day)
+        assert coverage.stored_gap("tushare", day) is None
+        raw = market_query.get_fund_share(day, day)
+        assert raw.select("knowledge_date", "fd_share").sort(
+            "knowledge_date"
+        ).rows() == [
+            (date(2026, 11, 20), 4.0),
+            (date(2026, 11, 30), 74.0),
+        ]
+        reader = SnapshotReadService(
+            ports.snapshot_reader, payloads, ports.lifecycle_reader
+        )
+        assert reader.read(original.snapshot_id).frame["fd_share"].to_list() == [4.0]
+
+        time_machine.move_to("2026-12-01 10:00:00+08:00", tick=False)
+        result = coordinator.ingest_by_instrument(
+            dataset,
+            InstrumentIngestParams(ticker="159915.SZ", start_date=day, end_date=day),
+        )
+        assert result.status == "success", result
+        assert not coverage.qualifies(latest, day)
+        assert coverage.stored_gap("tushare", day) is not None
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("dataset", ["etf_daily", "fund_adj", "etf_nav"])
 def test_etf_ingestion_rejects_wrong_instrument_on_each_attempt(

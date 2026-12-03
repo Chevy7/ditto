@@ -49,7 +49,10 @@ from ditto_data.catalog import (
     DataSchemaFingerprint,
     default_dataset_metadata,
 )
-from ditto_data.catalog.dataset_spec import ETF_DAILY_MARKET_CLASSIFIED_DATES
+from ditto_data.catalog.dataset_spec import (
+    ETF_DAILY_MARKET_CLASSIFIED_DATES,
+    resolve_dataset_spec,
+)
 from ditto_data.catalog.provider_payload import (
     FilesystemProviderPayloadStore,
     ProviderPayloadArtifact,
@@ -417,7 +420,15 @@ def _pipeline(
             stock_adj=StockAdjFactorWriter(store),
             etf_bars=EtfBarsWriter(store),
             etf_status=EtfStatusWriter(store),
-            fund_share=FundShareWriter(store) if dataset == "fund_share" else None,
+            fund_share=FundShareWriter(
+                ParquetStore(
+                    tmp_path,
+                    key_columns=resolve_dataset_spec(dataset).primary_key,
+                    date_column="trade_date",
+                )
+            )
+            if dataset == "fund_share"
+            else None,
         ),
     )
     writer = IngestionDataWriter(

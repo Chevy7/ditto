@@ -242,7 +242,7 @@ class FundShareCoverage:
             return gap
         stored = self._market.get_fund_share(day, day)
         if stored is None or self._values(provided) != self._values(
-            self._share_rows(stored, day, source), provided
+            self._current_share_rows(stored, day, source), provided
         ):
             return f"{day} ETF coverage pending: response and stored values differ"
         return None
@@ -285,6 +285,16 @@ class FundShareCoverage:
                 .alias("instrument_id")
             )
         return shares.select("instrument_id", "knowledge_date", "fd_share")
+
+    def _current_share_rows(
+        self, frame: pl.DataFrame, day: str, source: str
+    ) -> pl.DataFrame:
+        """Select the stored revisions that a current market receipt must attest."""
+        rows = self._share_rows(frame, day, source)
+        known = pl.col("knowledge_date")
+        return rows.filter(
+            known.is_null() | (known == known.max().over("instrument_id"))
+        )
 
     def _share_gap(
         self, rows: pl.DataFrame, day: str, source: str, expected: set[int]
@@ -340,7 +350,7 @@ class FundShareCoverage:
                     False,
                     f"已存当日份额 {stored.height} 行。{day} ETF 行情分母待验: {exc}",
                 )
-            current = self._share_rows(stored, day, source)
+            current = self._current_share_rows(stored, day, source)
             if gap := self._share_gap(current, day, source, expected):
                 return False, gap
             market = self._market_rows(snapshot, day) if snapshot is not None else None
@@ -470,7 +480,7 @@ class FundShareCoverage:
             if market is None or stored is None or stored.is_empty():
                 return False
             expected, _ = self._quoted_ids(snapshot.source, day)
-            current = self._share_rows(stored, day, snapshot.source)
+            current = self._current_share_rows(stored, day, snapshot.source)
             return self._share_gap(
                 market, day, snapshot.source, expected
             ) is None and self._values(market) == self._values(current, market)
