@@ -447,19 +447,8 @@ class IngestionCoordinator:
             source=self._source_name,
             force=force,
         )
-        archive = self._archived_fund_share_receipt(dataset, trade_date)
-        if archive is not None and self._fund_share is not None:
-            qualified = self._fund_share.qualifies(archive, trade_date)
-            return IngestionResult(
-                dataset=dataset,
-                trade_date=trade_date,
-                status="skipped" if qualified else "failed",
-                row_count=archive.row_count if qualified else 0,
-                error=None if qualified else "ETF_COVERAGE_PENDING",
-                message="已有沪深交易所同日份额市场回执"
-                if qualified
-                else "沪深交易所份额回执待复核",
-            )
+        if archive_result := self._archived_fund_share_result(dataset, trade_date):
+            return archive_result
         if decision.should_skip:
             if (
                 dataset == "fund_share"
@@ -510,16 +499,32 @@ class IngestionCoordinator:
             else None
         )
 
-    def _archived_fund_share_receipt(
+    def _archived_fund_share_result(
         self, dataset: str, day: str
-    ) -> ProviderSnapshot | None:
+    ) -> IngestionResult | None:
         if (
             dataset != "fund_share"
             or self._source_name != "tushare"
             or self._fund_share is None
+            or not self._fund_share.has_exchange_history(day)
         ):
             return None
-        return self._fund_share.market_receipt(EXCHANGE_FUND_SHARE_SOURCE, day)
+        archive = self._qualified_fund_share_receipt(EXCHANGE_FUND_SHARE_SOURCE, day)
+        if archive is None:
+            return IngestionResult(
+                dataset=dataset,
+                trade_date=day,
+                status="failed",
+                error="ETF_COVERAGE_PENDING",
+                message="沪深交易所份额回执待复核",
+            )
+        return IngestionResult(
+            dataset=dataset,
+            trade_date=day,
+            status="skipped",
+            row_count=archive.row_count,
+            message="已有沪深交易所同日份额市场回执",
+        )
 
     def _is_trading_day_for_dataset(self, dataset: str, trade_date: str) -> bool:
         """检查数据集是否需要交易日验证。"""
@@ -768,13 +773,17 @@ class IngestionCoordinator:
         if len({value[:4] for value in normalized_dates}) != 1:
             raise AppProcessError("ingestion chunk cannot cross a storage year")
 
-        normalized_dates = tuple(
-            day
+        archived = {
+            day: found
             for day in normalized_dates
-            if self._archived_fund_share_receipt(dataset, day) is None
+            if (found := self._archived_fund_share_result(dataset, day)) is not None
+        }
+        archive_pending = next(
+            (r for r in archived.values() if r.status == "failed"), None
         )
+        normalized_dates = tuple(day for day in normalized_dates if day not in archived)
         if not normalized_dates:
-            return self._create_skipped_result(
+            return archive_pending or self._create_skipped_result(
                 dataset, request_start, "该区间的份额由沪深交易所市场回执维护"
             )
         combined, failed_days, fetch_error_days = self._fetch_planned_chunk(
@@ -791,6 +800,9 @@ class IngestionCoordinator:
         # a day with no rows (#583 correctness F1).
         answered = [day for day in normalized_dates if day not in failed_days]
         committed_end = answered[-1] if answered else request_end
+        log_day = (
+            answered[0] if request_start in archived and answered else request_start
+        )
         # #640：日级 fetch 失败（代理瞬断等）意味着「未能问到源」，无依据
         # 声明整月完成——证据链照常提交但阻断 COMPLETE，chunk 保持可重试
         # （#626 实证：hsgt 2015-01-22 被块 COMPLETE 吞没后 planner 永不
@@ -799,10 +811,10 @@ class IngestionCoordinator:
         result = _process_fetched_data(
             combined,
             dataset,
-            request_start,
+            log_day,
             force,
             ctx=self._post_ingest_context(),
-            request_window=RequestWindow(None, committed_end),
+            request_window=RequestWindow(request_start, committed_end),
             chunk_id=chunk_id,
             # 稀疏 PIT 数据集的日级证据走 as-of 快照链（#394/#521），
             # 台账维持锚日单行——逐日落账仅适用 covering snapshot 验证
@@ -822,7 +834,11 @@ class IngestionCoordinator:
             # 无 evidence committer 的降级路径没有 checkpoint 可挡——结果
             # 层面判失败，让 BackfillResult/编排层看见可重试缺口。
             return chunk_day_fetch_failed_result(dataset, request_start)
-        return result
+        return (
+            archive_pending
+            if result.status == "success" and archive_pending
+            else result
+        )
 
     def _fetch_planned_chunk(
         self,

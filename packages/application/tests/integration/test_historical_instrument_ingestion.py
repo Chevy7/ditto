@@ -63,6 +63,11 @@ from ditto_data.catalog.source_snapshot import ProviderSnapshot
 from ditto_data.catalog.source_snapshot_store import verify_recovery_payloads
 from ditto_data.config.dataset_checksum import dataset_sort_keys
 from ditto_data.errors import SourceRateLimitError
+from ditto_data.ingestion.partition_state import (
+    PartitionCheckpoint,
+    PartitionLifecycleStatus,
+    ingestion_partition_id,
+)
 from ditto_data.ingestion.partition_state_store import SQLitePartitionLifecycleStore
 from ditto_data.models.ingestion import IngestionStatus
 from ditto_data.quality import QualityEngine
@@ -1713,7 +1718,7 @@ def test_fund_share_complete_market_revision_preserves_older_vintage(
 @pytest.mark.integration
 @pytest.mark.pit
 def test_exchange_share_archive_qualifies_only_with_its_quote_receipt(
-    tmp_path, service, time_machine, fund_share_repair_source
+    tmp_path, service, time_machine, fund_share_repair_source, monkeypatch
 ):
     dataset, day, _, _, _, market = fund_share_repair_source
     market.fetch_etf_daily.return_value = _quote_rows(day, ["159915.SZ"]).with_columns(
@@ -1839,16 +1844,6 @@ def test_exchange_share_archive_qualifies_only_with_its_quote_receipt(
         assert coordinator.ingest_date(dataset, day).status == "skipped"
         assert coordinator.ingest_date(dataset, day, force=True).status == "skipped"
         assert (
-            coordinator.ingest_chunk(
-                dataset,
-                chunk_id="protected-month",
-                request_start=day,
-                request_end=day,
-                partition_dates=(day,),
-            ).status
-            == "skipped"
-        )
-        assert (
             BackfillManager(
                 coordinator,
                 service,
@@ -1860,15 +1855,89 @@ def test_exchange_share_archive_qualifies_only_with_its_quote_receipt(
             .total_dates
             == 0
         )
+        _assert_mixed_share_chunk(
+            coordinator, ports, market, service, shares, day, monkeypatch
+        )
         _verify_recovery_requires_an_intact_batch(
             archive, tmp_path / "runtime.sqlite", raw_ids[-1], repeat_ids[-1]
         )
         assert not coverage.qualifies(receipt, day)
         assert coverage.stored_gap(archive_source, day) is not None
-        assert (
-            coordinator.ingest_date(dataset, day, force=True).error
-            == "ETF_COVERAGE_PENDING"
+        _assert_incomplete_archive_protects_history(
+            coordinator, ports, coverage, day, time_machine
         )
+
+
+def _assert_mixed_share_chunk(
+    coordinator, ports, market, service, shares, day, monkeypatch
+):
+    following = date.fromisoformat(day) + timedelta(days=1)
+    target = following.isoformat()
+    monkeypatch.setattr(
+        service, "is_trading_day", lambda selected: selected in (day, target)
+    )
+    market.fetch_etf_daily.return_value = _quote_rows(
+        target, ["159915.SZ"]
+    ).with_columns(pl.lit(1, dtype=pl.UInt32).alias(ETF_DAILY_MARKET_RAW_ROWS))
+    assert coordinator.ingest_date("etf_daily", target).status == "success"
+    market.fetch_fund_share = Mock(
+        return_value=shares.with_columns(
+            pl.lit(following).alias("trade_date"), pl.lit("tushare").alias("source")
+        )
+    )
+    result = coordinator.ingest_chunk(
+        "fund_share",
+        chunk_id="protected-month",
+        request_start=day,
+        request_end=target,
+        partition_dates=(day, target),
+    )
+    assert result.status == "success", result
+    market.fetch_fund_share.assert_called_once()
+    assert ports.ingestion_log_store.get_log("fund_share", "tushare", day) is None
+    log = ports.ingestion_log_store.get_log("fund_share", "tushare", target)
+    assert log is not None
+    assert log.status is IngestionStatus.SUCCESS
+
+
+def _assert_incomplete_archive_protects_history(
+    coordinator, ports, coverage, day, time_machine
+):
+    source = "sse_szse"
+    dataset = "fund_share"
+    time_machine.move_to("2026-11-30 10:02:00+08:00", tick=False)
+    partition = ingestion_partition_id(
+        source=source, dataset=dataset, start=day, end=day
+    )
+    ports.lifecycle_writer.plan_partition(
+        PartitionCheckpoint(
+            chunk_id=f"{partition}:revision:interrupted",
+            dataset_id=dataset,
+            source=source,
+            request_start=day,
+            request_end=day,
+            status=PartitionLifecycleStatus.PLANNED,
+            payload_id=None,
+            complete_evidence_id=None,
+            error_code=None,
+            updated_at=datetime.now(UTC),
+        )
+    )
+    assert coverage.market_receipt(source, day) is None
+    assert coverage.has_exchange_history(day)
+    assert (
+        coordinator.ingest_date(dataset, day, force=True).error
+        == "ETF_COVERAGE_PENDING"
+    )
+    result = coordinator.ingest_chunk(
+        dataset,
+        chunk_id="pending-archive-month",
+        request_start=day,
+        request_end=day,
+        partition_dates=(day,),
+        force=True,
+    )
+    assert result.error == "ETF_COVERAGE_PENDING"
 
 
 def _verify_recovery_requires_an_intact_batch(

@@ -30,7 +30,11 @@ from ditto_data.services.market_service import MarketService
 from ditto_data.services.metadata_service import MetadataService
 from ditto_platform.foundation import logger
 
-from ditto_application.catalog_freshness import completed_covering_snapshot, observed_at
+from ditto_application.catalog_freshness import (
+    completed_covering_snapshot,
+    covering_snapshots,
+    observed_at,
+)
 
 
 def fund_share_market_sources(source: str) -> tuple[str, ...]:
@@ -465,6 +469,20 @@ class FundShareCoverage:
             dataset="fund_share",
             source=source,
             trade_date=day,
+        )
+
+    def has_exchange_history(self, day: str) -> bool:
+        """Protect completed history while a later exchange revision is pending."""
+        return bool(
+            completed_snapshots(
+                covering_snapshots(
+                    self._snapshots,
+                    dataset="fund_share",
+                    source=EXCHANGE_FUND_SHARE_SOURCE,
+                    trade_date=day,
+                ),
+                self._lifecycle,
+            )
         )
 
     def _market_value_gap(
