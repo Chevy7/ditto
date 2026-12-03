@@ -316,3 +316,15 @@ ETF 原生限价新增 55 个已核报价日，计 91,898 条。用完整日页�
 神雾环保、三盛教育和越博动力新增五份延期或未按期披露原件，累计 25 份原件对应 31 个报告期、89 个仍缺的物理键。海通证券的债券事项公告正式归档，检索中与海通无关的两份下载件已在核清发行人后删除。现有财报三表缺键仍计 303。见 `verified-additional-financial-notices.json` 与 `finance-source-preview-cleanup-1709.json`。 [神雾监管决定](https://reportdocs.static.szse.cn/UpFiles/cfwj/2020-08-18_300156725.pdf#page=2) · [三盛退市公告](https://www.szse.cn/disclosure/notice/company/t20240619_607778.html) · [越博发行人公告](https://disc.static.szse.cn/disc/disk03/finalpage/2024-05-08/ae28d809-2816-40f9-b966-db4b95da16fa.PDF#page=1)
 
 丰和、久嘉、鸿阳三只封闭基金及封闭期内的工银双债来源别名，按发行人挂牌和终止／转型日期核了 390 个证券日的独立报价。候选 `1f5bef47d` 按精确日期区间分类，初次回归的四个正例在修复前失败，修复后 59 项适配器用例、Lint、格式和变更类型检查通过。见 `early-dated-non-etf-*.json`。 [丰和终止上市公告](https://pdf.dfcfw.com/pdf/H2_AN201703170414101637_1.pdf#page=1) · [久嘉终止上市公告](https://pdf.dfcfw.com/pdf/H2_AN201706290676418790_1.pdf#page=1) · [鸿阳终止上市公告](https://pdf.dfcfw.com/pdf/H2_AN201612300222121520_1.pdf#page=1) · [工银双债转型公告](https://pdf.dfcfw.com/pdf/H2_AN201609280017761999_1.pdf#page=1)
+
+### 早期份额、公募持仓与来源差额的继续验收
+
+截至 17:59，现行工作台应用逐值读回 2,080 个新增 ETF 份额市场回执、1,205,800 个证券日值，两所终页、归档实物和实际恢复输入逐份复核。补入了 2017 年上下半年的可证窗口及 2018 年年末部分交易日。已归档的相同下载副本按批清理。见 `official-exchange-installed-batch-2080.json`、`exchange-live-recovery-batch-2080.json` 和 `early-bounded-quote-and-share-history.jsonl`。
+
+2025-05-19 缺少的 20 个深市跨境 ETF 在深交所另一公开规模入口也均缺当日值。将库中该日的 20 条值与已归档的两份相邻交易日深交所原始表逐值比较，20 条均精确等于 05-16，只有五条同时吻合 05-20。05-19 继续列为市场待核日。相同入口仍缺南方科技100ETF最后运作日的单券份额，发行人原件已单独绑定；159902.SZ 的对照查到 2016-12-05 有量，12-02 无应答行。见 `szse-fund-domain-missing-share-controls.json`、`szse-2025-05-19-adjacent-20-exact-exchange-reconciliation.json`。 [深交所基金产品规模查询](https://fund.szse.cn/marketdata/etf/index.html)
+
+证监会同日公募年报目录的原始货币基金分组有 146 个基金代码，报告或基金名逐项确认类别，供给股票持仓表在同披露日均无对应行。依据当时已实施的证监会、人民银行第 120 号令第五条，将这些代码记为无直接股票持仓预期。华安细分医药 ETF 联接的 50 条供应商记录另与目标 ETF `512120.SH` 的持仓数量及市值逐项核平，发行人年报仍证明联接基金自身无直接持股。两种数据含义保留在来源证据内。见 `csrc-money-fund-portfolio-direct-scope.json` 和 `fund-portfolio-000373-target-cross-check.json`。 [货币市场基金监督管理办法](https://www.csrc.gov.cn/csrc/c106256/c1654015/content.shtml)
+
+中航产融已有原公告覆盖 2024 年报和 2025Q1。补取的上交所 2025-08-13 纪律处分决定确认截至该决定日期 2024 年报仍未完成披露。全国股转系统的发行人 2026-04-30 公告确认 2025 年报无法披露，后续报告的可比较数据来源继续受限。登记的 303 个财报物理缺键和已有具名公告对应其中 89 个缺键。退市后目录终页另核亚星、精伦、康佳的对应季度。见 `financial-direct-period-originals-1759.json`、`neeq-new-comparative-calendar-check.json`。 [中航产融原公告](https://static.cninfo.com.cn/finalpage/2025-04-30/1223420813.PDF) · [上交所决定](https://www.sse.com.cn/disclosure/credibility/bonds/disposition/ident/auto/c/10791352/files/4f65fcd2770f47d89ea2157bd79419e0.pdf) · [股转系统发行人原件](https://www.neeq.com.cn/disclosure/2026/2026-04-30/c199640d9efe47128babf987d5888a84.pdf)
+
+在无打开句柄的 `local-107` 隔离试跑数据根处理 12 个有完整 SHA-256 对照的不可变规范数据文件。原路径、文件字节、时间戳和权限逐一复核，使用 APFS 原生克隆共享正式库相同的数据块，隔离文件仍有独立 inode。12 文件独占块减少 294,383,616 字节，卷实际可用空间累计回升 294,211,584 字节。正式备份和临时目录仍为空。逐文件路径、摘要和卷回执见 `equal-isolated-canonical-storage.jsonl`。统一基线激活、实际恢复和在册旧版本清理继续等待历史资格签结。
