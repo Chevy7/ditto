@@ -1,6 +1,6 @@
 # local-130 · 补全 49 项历史数据，切换唯一工作台基线并清理旧副本
 
-- 状态　实施中，ETF 行情与两融历史市场回执已验收，财报三表、ETF 份额及其他历史欠账待关闭
+- 状态　实施中，本轮历史股本、近期 ETF 数据及混合基金持仓已验收，剩余来源缺口与正式恢复容量待解决
 - 标签　`enhancement`、`ready-for-agent`
 - 负责人　本地实施分支 `codex/local-130`
 - 创建／更新　2026-12-03／2026-12-04
@@ -410,3 +410,31 @@ ETF 原生限价新增 55 个已核报价日，计 91,898 条。用完整日页�
 2026 年 7 月 23 个交易日、36,731 条 ETF 原生限价已从现行应用读回，逐日核对 Tushare 终页、行情名册、物理分区和快照。和此前 8-03 至 9-04 的批次合计新增 48 个交易日、77,574 条。23:55 重查 12-03 两个份额接口仍均为空，继续保留当天份额待到状态。见 `etf-native-limits-2026-07-installed.json` 和 `latest-etf-20261203-share-before-midnight-recheck.json`。
 
 系统卷 23:46 复测可用量约 2.78 GiB，按正式备份配方完整恢复的输入逻辑量约 20.53 GiB，备份和临时目录为空。00:00 卷余量回升到约 4.8 GiB，已续录 2020 年自由流通股本。正式恢复和统一基线仍受历史原件及恢复容量约束。见 `restore-input-footprint-after-low-volume-pause.json` 和 `continuation/remaining-stock-2020.log`。
+
+### 12-04 00:32 股本续录与 ETF 限价精度
+
+现行工作台应用完成 2020 年 243 日、2019 年 244 日和 2018 年 243 日的独立读回，分别补入 945,962、884,782 和 816,792 条自由流通股本。本轮累计验收 1,609 个交易日，净增 6,946,886 条。2019 年的 306 个初步缺键中，221 个旧码报价与招商积余延续身份逐字段相同，股本已从延续身份读回。2018 年同法核销中航善达和深赤湾 A 两组共 352 个重复报价键。余下 2019 年 85 个、2018 年 196 个证券日用当期代码分券重查至终页，均无可用自由流通股本。账本保存代码、日期、值为缺或源无行的区别及来源观察。见 `continuation/` 下逐年的 `remaining-valuation-float-installed-*.json`、`older-stock-float-source-2019.json` 和 `older-stock-float-source-2018.json`。 [中航善达改码公告](https://disc.static.szse.cn/download/disc/disk02/finalpage/2019-12-16/a5a3d55e-cc2e-42e6-91c1-ea98235594fb.PDF) · [深赤湾 A 改码公告](https://static.cninfo.com.cn/finalpage/2018-12-26/1205690369.PDF#page=6)
+
+ETF 限价供应商在 2019-06-26 至 12-31 提供 129 个交易日的来源窗口。121 日的 26,963 对上下限已通过原页与工作台物理读回，8 日的报价与上下限冲突通过逐券重查保留待核。后续精度检查发现，这 26,963 对价格以及 2022 年控制日的 721 对都只有两位小数。它们保留来源证据，严格成交回放资格仍待厘位原价。日级原页的 2023-06-15 有 1,252 对且均只到分，06-16 的 1,251 对中有 1,235 对有厘位。此后可取得原件的批次逐市场核厘位，并按成交价严格核上下限。当前生效的宽基 ETF 版预热从 2025-10-15 起，已发布原生限价表仅含 2026-12-02 的 13 条，早期限价补录未进入当前发布。见 `etf-native-limits-installed-2019-06-26-2019-12-31.json`、`etf-native-2019-quote-limit-conflicts-originals.json` 和 `etf-native-limit-precision-transition-2023.jsonl`。 [Tushare ETF 涨跌停接口](https://tushare.pro/document/2?doc_id=491) · [上交所 ETF 最小报价单位](https://edu.sse.com.cn/service/hotline/qa/c/4956495.shtml) · [深交所基金最小报价单位](https://www.szse.cn/www/investor/index/update/t20200408_575791.html)
+
+### 12-04 01:00 股本历史批次、正式份额和公募持仓
+
+2014 至 2017 年的最后四个年度批次均通过现行工作台应用读回。2017 年 244 日、742,589 条；2016 年 244 日、640,893 条；2015 年 244 日、569,407 条；2014 年 245 日、569,476 条。2014 年首两日有 4,691 条已验收试点值，读回检查按原有可见值验证并从新增数扣除。至此本轮年度批次共核验 2,586 个交易日，新增 9,464,560 条。有价证券日的剩余差额继续按代码核验。2016-11-14、11-17 的区间来源遗漏用独立单日市场应答复核，两个请求分别恢复 99、127 条原值，已获得的旧字段和值均与区间原件逐行相同。见 `continuation/remaining-valuation-float-installed-2014-01-01-2014-12-31.json` 和 `continuation/older-stock-201611-full-day-originals.json`。
+
+12-03 的两所 ETF 份额共有 1,745 条出处，覆盖 1,738 个经正常行情回执确认的境内场内 ETF。深交所原表有代码尾部填充空格，候选 `ef01aa40d` 在解码处去除尾部 ASCII 空格，原件摘要、证券身份和重复检查继续适用。1,738 条份额与八份官方原件绑定，已入库并从现行工作台独立读回，首次可见日按现有口径为 12-05。Tushare 的两个份额接口在午夜后复查均无该日值。见 `latest-etf-20261203-exchange-share-applied.jsonl` 与 `share-tail-and-mixed-holdings-installed-20261204.json`。 [沪市 ETF 份额](https://www.sse.com.cn/market/funddata/volumn/etfvolumn/) · [深市 ETF 份额](https://www.szse.cn/market/fund/volume/etf/index.html)
+
+根据证监会目录中 2022-03-30 披露的 2021 年年度报告，9 只混合基金追加 51 条持股，代码、股数、股票市值、合计及供应商市值比已核平。正式工作台在原披露日读回 51 条，在前一日截止下均不可见。另 8 只混合基金以年报证明期末没有直接股票持仓。该披露日整体分母仍需按报告类别、份额身份与持股范围核对。见 `fund-mixed-original-stock-schedules-20220330.json` 和 `share-tail-and-mixed-holdings-installed-20261204.json`。 [证监会公募基金披露目录](http://eid.csrc.gov.cn/fund/disclose/index.html)
+
+候选 `2fea775c9` 限制两位小数的早期 Tushare 限价进入正式执行历史，自 2023-06-16 才采用其原生上下限。复现测试在修复前确实读取两日，随后仅保留有厘位精度的一日。份额历史摄取回归 44 项通过，最新 PIT 套件 1,124 项通过。当前在册 ETF 版本的预热范围均始于 2025-10-15。三份可重建测试临时目录已在任务完成且无打开句柄后清理，读回日志留存。见 `padded-szse-test-scratch-cleanup.json`、`early-limit-test-scratch-cleanup.json` 和相应日志。
+
+### 12-04 01:20 本轮验收及剩余阻断
+
+2016-11-14 和 11-17 的 226 条单日股本补齐，新增累计 9,464,786 条。现行版能读到这批的 106 条，120 条遇到 SQLite 长序列中可空字段的类型推断错误。由 `f1b9f45c8` 修正两个查询形态，在同一正式数据根逐键读回全部 226 条，并验证前一截止日仍无法凭新原件读到这批值。存储单元测试 584 项、PIT 1,124 项通过。2014 至 2019 年逐证券重查后余 2,121 个缺值，分别为 472、291、427、650、196 和 85；2022、2023 年还有 9、2 个已列明上市证券日。本轮尚待来源的股本共 2,132 个证券日，旧代码重复报价由实际接续身份对账处理。见 `continuation/stock-free-float-201611-originals-applied.jsonl`、`continuation/stock-201611-candidate-app-readback.json`、逐年 `older-stock-float-source-*.json` 和 `stock-201611-and-extra-mixed-holdings-installed.json`。
+
+2023-06-16 至 2026-12-02 的 839 个交易日原生限价，从现行工作台应用逐值读回 981,844 对上下限。2023 年批次在空间触及保留线后停住，清理已经结束的测试目录后从回执续写，实际剩余的 84 日均验收。12-03 最初仅缺新上市 `561860.SH` 的限价。原 Tushare 页已含 1.09 元、0.892 元，另有上市公告证明当期证券身份，补入单券回执后该日 1,738 个报价标的均有精确上下限。截止 12-02 历史日历中，更早 2,301 日继续等待可支持厘位回放的历史证据。见 `etf-native-limits-installed-*.json`、`latest-etf-20261203-strict-native-readback-final.json` 和 `etf-limits-date-denominator-20261204.json`。 [大成中证银行 ETF 上市公告](https://www.sse.com.cn/disclosure/announcement/listing/c/c_20261202_10839726.shtml)
+
+2022-03-30 原来待对账的 27 只混合基金均完成年报对账。一只已先期验收，17 只在本轮追加并从现行工作台读回 614 条持股，9 只年报证明期末无直接股票持仓。四份跨页表的 536 行逐行回到报告页，持股市值加总等于年报汇总。三个目录简称与 PDF 标题不同的报告以基金代码、管理人和同一披露日对齐，另补 19 行。全市场报告目录的 3,962 个代码中，有物理持股记录的相交代码为 2,515 个，另有 1,447 个只见于官方目录，包括已证无持股的范围。其余类别和后续披露期的完整分母仍待签结。见 `fund-mixed-holding-20220330-final-workstation-readback.json` 和 `fund-holding-csrc-2022-03-30-reconciliation-final.json`。 [证监会公募基金披露目录](http://eid.csrc.gov.cn/fund/disclose/index.html)
+
+截至 12-02，候选的两融与 ETF 行情均为 3,140／3,140 个合格交易日，ETF 份额为 2,425／3,140 日，余 715 日。财报三表还有 302 个物理缺键，分别为 100、102、100；58 份已核披露状态原件覆盖其中 211 个。ETF 复权因子还有 30 个证券日，29 只货币 ETF 的 81,757 个累计值候选须按其收益口径处理，普通 ETF 累计净值无剩余缺键。两所 12-03 的最新份额及限价另有当日应用回执。证据见 `local-130-remaining-financial.json`、`local-130-remaining-etf-share-days.json`、`remaining-etf-factor-direct-quote-20261203.json` 和 `etf-cumulative-nav-final-key-scope-20261203.json`。
+
+正式数据卷复测可用约 3.8 GiB，按现有恢复配方需复制的输入逻辑量约 22.0 GiB，备份及临时目录均为空。现行 Web、API 同为 `8e87682f0`，登记 24 个版本、两个生效指针。唯一基线、正式恢复、在册旧版本退役和纯增量维护均待验收，当前主要阻断为历史原件与同卷恢复空间。测试临时文件按实际目录及打开句柄清理，正式 SQLite 在采集空闲时正常检查点将最后约 4.8 MiB 写入日志回收到零。见 `restore-input-footprint-final-0122.json`、`final-idle-metadata-checkpoint-0122.json`、`valuation-null-test-scratch-cleanup.json` 和最终工作台读回记录。
