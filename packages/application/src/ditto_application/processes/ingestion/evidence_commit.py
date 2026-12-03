@@ -25,6 +25,7 @@ from ditto_data.catalog.source_snapshot import (
     ProviderSnapshotReader,
     ProviderSnapshotWriter,
 )
+from ditto_data.catalog.statement_coverage import STATEMENT_DATASETS
 from ditto_data.ingestion.partition_state import (
     PartitionCheckpoint,
     PartitionLifecycleReader,
@@ -109,13 +110,21 @@ class EvidenceCommitRequest:
     market_coverage_gaps: tuple[tuple[str, str], ...] = ()
 
     @property
+    def is_issuer_filing(self) -> bool:
+        """Identify filings that only attest one instrument."""
+        return self.source in _ISSUER_FILING_SOURCES or (
+            self.source == "sse" and self.dataset_id in STATEMENT_DATASETS
+        )
+
+    @property
     def writes_day_summary(self) -> bool:
         """Keep individual issuer filings and market repairs in their own receipts."""
-        return self.provider_snapshot.margin_requalified_from is None and (
-            self.provider_snapshot.market_wide
-            or (
-                self.dataset_id not in MARKET_ONLY_INGESTION_LOG_DATASETS
-                and self.source not in _ISSUER_FILING_SOURCES
+        return (
+            not self.is_issuer_filing
+            and self.provider_snapshot.margin_requalified_from is None
+            and (
+                self.provider_snapshot.market_wide
+                or self.dataset_id not in MARKET_ONLY_INGESTION_LOG_DATASETS
             )
         )
 
@@ -512,7 +521,7 @@ class IngestionEvidenceCommitter:
         if request.provider_snapshot.source != request.source:
             raise AppProcessError("provider snapshot source does not match request")
         if (
-            request.source in _ISSUER_FILING_SOURCES
+            request.is_issuer_filing
             and len(request.provider_snapshot.source_ticker_scope) != 1
         ):
             raise AppProcessError(

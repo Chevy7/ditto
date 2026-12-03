@@ -496,6 +496,7 @@ def test_no_rules_cannot_complete_write_but_verified_zero_event_can(tmp_path):
         ("etf_nav", "tushare"),
         ("balance_sheet", "cninfo"),
         ("balance_sheet", "neeq"),
+        ("balance_sheet", "sse"),
     ],
 )
 def test_instrument_completion_preserves_market_day_evidence(
