@@ -292,6 +292,20 @@ async def test_disclosure_routes_read_real_storage(tmp_path: Path) -> None:
             )
             assert indicators.status_code == 200, indicators.text
             assert indicators.json()["data"]["rows"][0]["eps"] == 1.2
+
+            historical = await client.get(
+                "/api/v1/fundamental/indicators",
+                params={
+                    "instrument_id": 1,
+                    "start_date": "2025-01-01",
+                    "end_date": "2025-12-31",
+                    "as_of_date": "2026-04-01",
+                    "allow_experimental_data": True,
+                },
+            )
+            assert historical.status_code in (400, 422), historical.text
+            assert "retained version evidence" in historical.text
+
     finally:
         await container.close()
 

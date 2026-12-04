@@ -346,12 +346,16 @@ class FundamentalQueryFacade:
         *,
         allow_experimental_data: bool = False,
     ) -> pl.DataFrame:
-        """逐标的财务指标窗口读(report_date 窗口;as_of 选版收敛修订)."""
+        """Read the latest financial indicators from the mutable projection."""
         self._assert_dataset_allowed(
             _FINA_INDICATOR_DATASET,
             allow_experimental_data=allow_experimental_data,
         )
-        return self._service.get_fina_indicator(instrument_id, start, end, as_of)
+        if as_of is not None:
+            raise AppQueryError(
+                "fina_indicator historical reads require retained version evidence"
+            )
+        return self._service.get_fina_indicator(instrument_id, start, end)
 
     def get_earnings_express(
         self,

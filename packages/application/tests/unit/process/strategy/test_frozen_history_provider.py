@@ -54,6 +54,7 @@ def _provider(
     revised_eps: float | None = None,
     revision_observed_at: datetime | None = None,
     original_reobserved_at: datetime | None = None,
+    financial_report_types: tuple[str, str] | None = None,
     etf_reference: pl.DataFrame | None = None,
     etf_share_conversions: pl.DataFrame | None = None,
 ):
@@ -131,11 +132,18 @@ def _provider(
         frames["etf_reference"] = etf_reference
     if etf_share_conversions is not None:
         frames["etf_share_conversions"] = etf_share_conversions
+    if financial_report_types is not None:
+        frames["income_statement"] = frames["income_statement"].with_columns(
+            pl.Series("source_report_type", financial_report_types),
+            pl.Series("knowledge_date", [days[0], days[2]]),
+        )
     snapshots = []
     contents = {}
     for index, (dataset, frame) in enumerate(frames.items()):
         receipt = (
-            datetime(2014, 10, 13, 12, tzinfo=UTC)
+            _RECEIPT
+            if financial_report_types is not None and dataset == "income_statement"
+            else datetime(2014, 10, 13, 12, tzinfo=UTC)
             if revised_eps is not None and dataset == "income_statement"
             else datetime(2014, 10, 12, 12, tzinfo=UTC)
             if dataset in {"income_statement", "balance_sheet"}
@@ -457,6 +465,21 @@ def test_financial_versions_follow_recorded_observations():
     )
     assert provider.financial_snapshot([_IID], date(2014, 10, 15))["eps"].item() == 1.0
     assert provider.financial_snapshot([_IID], date(2014, 10, 16))["eps"].item() == 2.0
+
+
+@pytest.mark.parametrize(("revision_type", "later_eps"), [("4", 999.0), ("1", 1.0)])
+def test_financial_history_uses_dated_report_versions(revision_type, later_eps):
+    provider, _, _ = _provider(financial_report_types=("5", revision_type))
+
+    at_announcement = provider.get_income_statement(int(_IID), date(2014, 10, 13))
+    assert at_announcement is not None
+    assert at_announcement.is_empty()
+    before_revision = provider.get_income_statement(int(_IID), date(2014, 10, 15))
+    assert before_revision is not None
+    assert before_revision["eps"].item() == 1.0
+    after_revision = provider.get_income_statement(int(_IID), date(2014, 10, 16))
+    assert after_revision is not None
+    assert after_revision["eps"].item() == later_eps
 
 
 def test_financial_reobservation_restores_previous_values_at_its_own_cutoff():

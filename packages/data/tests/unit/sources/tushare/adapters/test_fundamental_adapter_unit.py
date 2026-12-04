@@ -161,15 +161,26 @@ class TestFundamentalAdapterFetchFinancial:
         """三大报表（标准 + VIP）请求字段以 f_ann_date 为披露锚（ADR 红线 4）。"""
         adapter, client = _adapter_with_client()
         _patch_transform(mocker)
-        client.query.return_value = pl.DataFrame({"raw": ["value"]})
+        client.query.side_effect = [
+            pl.DataFrame({"raw": ["value"]}),
+            pl.DataFrame(),
+            pl.DataFrame(),
+        ]
 
         getattr(adapter, method_name)()
 
-        call_kwargs = client.query.call_args.kwargs
-        assert call_kwargs["api_name"] == client_api
-        requested = call_kwargs["fields"].split(",")
-        assert "f_ann_date" in requested
-        assert "ann_date" not in requested
+        assert [
+            call.kwargs.get("report_type") for call in client.query.call_args_list
+        ] == [
+            None,
+            "5",
+            "11",
+        ]
+        for call in client.query.call_args_list:
+            assert call.kwargs["api_name"] == client_api
+            requested = call.kwargs["fields"].split(",")
+            assert "f_ann_date" in requested
+            assert "ann_date" not in requested
 
     def test_fetch_financial_filters_empty_params_and_adds_pit_columns(
         self,

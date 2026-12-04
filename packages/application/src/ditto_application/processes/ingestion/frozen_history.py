@@ -220,11 +220,14 @@ def _concat_retained[T: (pl.DataFrame, pl.LazyFrame)](frames: list[T]) -> T:
 
 
 def _resolve_financial_versions(frame: pl.DataFrame, cutoff: date) -> pl.DataFrame:
-    """Bind every version to a receipt, including the first retained value."""
+    """Bind each version to its dated publication or actual observation."""
     disclosure_key = ["source_ticker", "report_date", "knowledge_date"]
     receipt = "_observed_at"
+    provenance = "source_report_type"
     payload_columns = [
-        name for name in frame.columns if name not in {receipt, "source_snapshot_id"}
+        name
+        for name in frame.columns
+        if name not in {receipt, "source_snapshot_id", provenance}
     ]
     versions = frame.sort(receipt, "source_snapshot_id").unique(
         subset=[*payload_columns, receipt], keep="first", maintain_order=True
@@ -238,20 +241,53 @@ def _resolve_financial_versions(frame: pl.DataFrame, cutoff: date) -> pl.DataFra
 
     values = pl.struct(payload_columns)
     versions = versions.filter(values.ne_missing(values.shift(1).over(disclosure_key)))
-    # The disclosure anchor identifies the filing. Receipt evidence bounds
-    # the visibility of each value, including the first retained observation.
     observed_next_day = (
         pl.col(receipt)
         .dt.convert_time_zone("Asia/Shanghai")
         .dt.date()
         .dt.offset_by("1d")
     )
+    available = pl.max_horizontal("knowledge_date", observed_next_day)
+    if provenance in versions.columns:
+        # Only explicitly dated originals and adjusted comparatives can
+        # reconstruct publication history. Conflicting values for the same
+        # disclosure retain their actual receipt cutoffs.
+        publications = (
+            frame.with_columns(
+                values.n_unique().over(disclosure_key).alias("_disclosure_values")
+            )
+            .filter(
+                (pl.col("source") == "tushare")
+                & pl.col(provenance).is_in(["4", "5", "11"])
+                & (pl.col("report_date") <= pl.col("knowledge_date"))
+                & (pl.col("_disclosure_values") == 1)
+            )
+            .sort(receipt, "source_snapshot_id")
+            .unique(disclosure_key, keep="first")
+            .select(
+                *disclosure_key,
+                pl.col("source_snapshot_id").alias("_publication_snapshot_id"),
+            )
+        )
+        versions = (
+            versions.join(publications, on=disclosure_key, how="left")
+            .with_columns(
+                pl.coalesce("_publication_snapshot_id", "source_snapshot_id").alias(
+                    "source_snapshot_id"
+                )
+            )
+            .drop(provenance)
+        )
+        available = (
+            pl.when(pl.col("_publication_snapshot_id").is_not_null())
+            .then(pl.col("knowledge_date").dt.offset_by("1d"))
+            .otherwise(available)
+        )
+
     return (
         versions.with_columns(
             pl.col("knowledge_date").alias(_FINANCIAL_DISCLOSURE_COLUMN),
-            pl.max_horizontal("knowledge_date", observed_next_day).alias(
-                "knowledge_date"
-            ),
+            available.alias("knowledge_date"),
         )
         .filter(pl.col("knowledge_date") <= cutoff)
         .unique(
@@ -264,7 +300,7 @@ def _resolve_financial_versions(frame: pl.DataFrame, cutoff: date) -> pl.DataFra
             keep="last",
             maintain_order=True,
         )
-        .drop(receipt)
+        .drop(receipt, "_publication_snapshot_id", strict=False)
         .sort(
             "source_ticker",
             "report_date",
@@ -674,7 +710,7 @@ class FrozenHistoryProvider:
             orjson.dumps(
                 [
                     identity,
-                    "financial-observation-versions-v4",
+                    "financial-observation-versions-v5",
                     visible_references,
                     visible_suspension_records(
                         [int(str(row["instrument_id"])) for row in self.roster],

@@ -373,6 +373,59 @@ class TestFinancialStatementWindowRowIdentity:
             date(2026, 9, 1),
         ]
 
+    @pytest.mark.pit
+    @pytest.mark.parametrize(
+        ("method", "api", "scope"),
+        [
+            (
+                "fetch_income_statement",
+                "income",
+                {
+                    "ts_code": "600565.SH",
+                    "start_date": "20131025",
+                    "end_date": "20141028",
+                },
+            ),
+            ("fetch_income_statement_vip", "income_vip", {"period": "20130930"}),
+        ],
+    )
+    def test_tushare_statement_keeps_original_and_revision(
+        self, method: str, api: str, scope: dict[str, str]
+    ) -> None:
+        revised = {
+            **_income_raw_rows()[0],
+            "ts_code": "600565.SH",
+            "end_date": "20130930",
+            "f_ann_date": "20141028",
+            "basic_eps": 0.11,
+        }
+        original = {
+            **revised,
+            "report_type": "5",
+            "f_ann_date": "20131025",
+            "basic_eps": 0.043,
+        }
+        adapter = self._adapter([revised])
+        adapter._client.query.side_effect = [
+            pl.DataFrame([revised]),
+            pl.DataFrame([original]),
+            pl.DataFrame(),
+            pl.DataFrame([{**revised, "report_type": "4"}]),
+        ]
+
+        frame = getattr(adapter, method)(**scope).sort("knowledge_date")
+
+        assert frame["knowledge_date"].to_list() == [
+            date(2013, 10, 25),
+            date(2014, 10, 28),
+        ]
+        assert frame["eps"].to_list() == [0.043, 0.11]
+        assert frame["source_report_type"].to_list() == ["5", "4"]
+        calls = [call.kwargs for call in adapter._client.query.call_args_list]
+        assert [call.get("report_type") for call in calls] == [None, "5", "11", "4"]
+        assert all(call["api_name"] == api for call in calls)
+        assert all(call[key] == value for call in calls for key, value in scope.items())
+
 
 @pytest.mark.unit
 class TestFetchFundNavDelegation:

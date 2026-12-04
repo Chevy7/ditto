@@ -1,6 +1,6 @@
 # local-130 · 按用途验收历史数据，切换唯一工作台基线并转入增量维护
 
-- 状态　正式切换已读回。等待首个自然增量、分批退役及 local-112 五个适用交易日取证。
+- 状态　正式切换已读回。财报版本摄取修复与 60 季回补进行中。自然增量、退役及 local-112 五个适用交易日单列验收。
 - 标签　`enhancement`、`ready-for-agent`
 - 负责人　本地实施分支 `codex/local-130`
 - 创建／更新　2026-12-03／2026-12-04
@@ -78,6 +78,31 @@ Ditto 需要一套可恢复的工作台基线，交易日常、财务查询和�
 | 5　逐批退役与增量接续 | 正式读回和首个适用的自然增量通过后，按活跃引用、独有内容、打开句柄和可恢复性退役旧试验版本、临时回退件及备份。可重建且已结批的暂存随批清。 | 保留当前经验证的灾备及受引用证据。实际逐批记录释放量，复核生效基线、旧身份结果和灾备可用性。其余自然到期沿 local-112 继续记账。 |
 
 实施时以串行写入为主，监测单批内存、SQLite 日志、暂存和目标卷实际余量。每批先验收，可证明冗余且可恢复的暂存和临时备份按精确路径、引用与摘要随批清退。作为唯一恢复输入或实际回退件的备份连同受引用的规范分区、不可重拉的原件、账本、在途及固定研究输入须验证可靠留存。存储与恢复资源不足时暂停对应写入和退役，优先完成可独立验收的工作。
+
+### 财报版本摄取与全受影响范围回补（2026-12-04）
+
+三表的默认请求只取最新合并报表，适配器又排除了类型 5、11 的留存原版。修复共用适配器后，按报告期批量取原版，取得原版的范围复用调整合并表确认带披露日期的修订。按证券、报告期和实际公告日留存来源、日期和内容身份。冻结时同时保留实际收到时间。不同日期的有证版本可用于历史信息重建，同日期内容冲突及仅有最新标志的行继续沿实际收到时间限制。
+
+本次回补覆盖正式库存的 60 个报告期（2011-12-31 至 2026-09-30），逐表对账 API 原始页、原库存和补后 PIT。原版、后来版、当日不可知及仅有最新值四个分支分别验收。逐件原件留给接口重取后仍无法解决且影响已承诺用途的键。
+
+邻接审计发现，财务指标的同公告键更正可通过覆盖写入替换原值，而读侧只按公告日筛选。先拒绝从可变投影签发历史 PIT。完整修复需用既有原始观察和快照复原同键变化，逐键确认缺失窗口和受影响使用。最新值读取仍有明确用途。
+
+### 49 项同类问题筛查（2026-12-04）
+
+按源取数、版本写入键和消费资格筛查。财报三表有真实接口对照。财务指标对比 11-25 与 12-03 的留存快照，六个抽取字段在 49,485 个共有键中有四个同公告日变化。例如 600356.SH EPS 从 0.46 变到 0.47，报告期和公告日保持一致。其他组的结论据现有写入与消费规则，逐键全史资格沿原清单另行核证。 [财务指标快照差异](/Users/chevy/Desktop/code/ditto/.cache/local-130/financial-vintages-20261204/fina-indicator-vintage-audit.json)
+
+| 检查对象 | 已有保障和待处置 |
+| --- | --- |
+| income_statement、balance_sheet、cash_flow | 明确存在统一摄取漏版。默认只取 1，原入口还去掉 5 和 11。新入口保留有日期的原版与调整版。实际累计报告期及两种时间各自保留。 |
+| fina_indicator | 同公告键会覆盖。历史读取须绑定留存观察才可重开，当前最新读取单独适用。 |
+| fx_daily、commodity_daily | 同业务日期终值更新，参考用途接受重算。尝试用于严格历史时，须先证明当时可见的截止和来源版本。 |
+| index_weight、fund_share、global_index_daily、macro_indicators | 指数权重区分观察和正式可得。场内份额、全球指数各有实际覆盖及旧快照资格。宏观按版本区间，但写入仍有同有效日期更新分支，保持按日期粒度及实收证据核用。 |
+| corporate_actions、dividend、etf_dividend、earnings_express、earnings_forecast、fund_portfolio、top10_floatholders、top10_holders、etf_nav | 核对公告与事件发生的分离及各自合格回执。正式使用所需的公司行动与 ETF 净值同键拒绝冲突，迟发按各自时点。持仓、榜单与业绩事件的全版本历史继续按用途取证。 |
+| calendar、stock_basic、etf_basic、etf_reference、index_basic、futures_basic、industry_classification、industry_mapping、namechange、st_history | 日历、生命周期及有效期沿固定名册和来源身份。存在当前清单与历史时点名册差异时，严格消费者仍需当时成员证据。 |
+| stock_daily、etf_daily、index_daily、futures_daily、stock_limit、etf_limit、stock_status、adj_factor、fund_adj | 行情和规则的假期、生效、修订及源口径依各自合同。冻结版本走固定留存快照和用途中约定的价格、状态、执行证据门。 |
+| valuation_metrics、index_valuation、margin_trading、moneyflow、pledge_ratio、hk_hold、hsgt_top10、cyq_perf、limit_list、top_list、top_inst | 分辨参考统计、事件覆盖和按时点可用。采用各自市场、事件日期和已有回执。缺少独立版本史的窗口保留用途限制。 |
+
+TuAlpha 共用按期取数和按公告时点读回的思路。其当前财务读取默认选择类型 1。Ditto 补取原版并保留明确修订证据，同时记录实际观察，以处理回填和固定历史重放的不同截止。 [TuAlpha 增量](https://github.com/joshuaxql/tualpha/blob/e45f2030ff6f27ae75dc5c1e0299594c916f413a/README.md#L237-L259) · [TuAlpha 报表选择](https://github.com/joshuaxql/tualpha/blob/e45f2030ff6f27ae75dc5c1e0299594c916f413a/src/tualpha/data/portal.py#L1483)
 
 ## Testing Decisions
 
