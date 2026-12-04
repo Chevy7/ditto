@@ -364,17 +364,16 @@ CASH_FLOW_MAPPING = ColumnMapping(
     float_columns=[
         "n_cashflow_act",
         "n_cashflow_inv_act",
-        "n_cashflow_fnc_act",
+        "n_cash_flows_fnc_act",
+        "n_incr_cash_cash_equ",
     ],
     computed_columns={
         "report_date": pl.col("end_date"),
         "knowledge_date": pl.col("f_ann_date"),
         "operating_cash_flow": pl.col("n_cashflow_act"),
         "investing_cash_flow": pl.col("n_cashflow_inv_act"),
-        "financing_cash_flow": pl.col("n_cashflow_fnc_act"),
-        "net_cash_flow": pl.col("n_cashflow_act")
-        + pl.col("n_cashflow_inv_act")
-        + pl.col("n_cashflow_fnc_act"),
+        "financing_cash_flow": pl.col("n_cash_flows_fnc_act"),
+        "net_cash_flow": pl.col("n_incr_cash_cash_equ"),
     },
     output_columns=(
         "source_ticker",

@@ -53,12 +53,9 @@ _INCOME_STATEMENT_FIELDS = (
     "operate_profit,total_profit,income_tax,n_income,"
     "basic_eps,diluted_eps"
 )
-# 官方字段名为 n_cashflow_inv_act/n_cashflow_fnc_act（doc_id=44）；
-# 旧的 n_cash_flows_* 拼写取不回值。depreciation/interest_paid/tax_paid
-# 在官方端点已无同名字段且无消费者，不再请求。
 _CASH_FLOW_FIELDS = (
     "ts_code,end_date,f_ann_date,report_type,update_flag,"
-    "n_cashflow_act,n_cashflow_inv_act,n_cashflow_fnc_act"
+    "n_cashflow_act,n_cashflow_inv_act,n_cash_flows_fnc_act,n_incr_cash_cash_equ"
 )
 
 # 业绩预告（doc_id=45）：上下界型预告，净利润上下限单位万元。
