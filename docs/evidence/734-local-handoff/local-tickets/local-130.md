@@ -1,6 +1,6 @@
 # local-130 · 按用途验收历史数据，切换唯一工作台基线并转入增量维护
 
-- 状态　实施中。已确认批次已写入并读回。按 2026-12-04 裁决调整剩余工作及切换门槛。
+- 状态　正式切换已读回。等待首个自然增量、分批退役及 local-112 五个适用交易日取证。
 - 标签　`enhancement`、`ready-for-agent`
 - 负责人　本地实施分支 `codex/local-130`
 - 创建／更新　2026-12-03／2026-12-04
@@ -566,9 +566,21 @@ ETF 限价供应商在 2019-06-26 至 12-31 提供 129 个交易日的来源窗�
 
 冻结树先行在旧根及网络受限的进程中读回八项附属观察，12 月 3 日 600519.SH 和 510300.SH 执行价分别为 1,485 元和 4.129 元。600519.SH 三表各 8 行，最新报告期 2026-09-30。510300.SH 最近合格份额为 5,562,408.77 万份，较上一合格相邻交易日减少 47,880 万份。保存的研究报告读回 10 个净值点与 4 笔交易。 [冻结输入读回](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/stopped-root-final-candidate-smoke.json)
 
+18:00:46 封存实际 v4 备份清单，SHA-256 为 `c6072e055f446021d46e0c661092354a598403bf397c1a8692db1d31cc6653ab`。4 个已初始化库通过完整性及逻辑身份校验，7 棵证据树合计 297,992 个文件。清单登记 24 个收盘回执引用版本及 8 份 Fuyao 原件，无法读取的收盘回执和当前缺证均为 0。生成用时约 88 分钟，元数据库副本为 9,955,946,496 字节。18:01:01 核对清单摘要后启动恢复，恢复进程禁读原正式根和停写副本并禁用网络。 [实际灾备清单](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/retained/manifest.json) · [清单摘要](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/retained-manifest.sha256) · [资源回执](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/retained-backup-profile.log)
+
+19:14:37 完成同一灾备的实际异根恢复，实际用时约 74 分钟。元数据库备份和恢复件有不同 inode，恢复流程核对了数据库逻辑摘要。19:14:41 通过同时禁读原正式根、停写副本及备份路径的进程，在恢复根读到同一候选和八项附属观察。股票、ETF、财报三表、全球指数、场内份额及固定报告与冻结样本一致，九张撤出快照仍可审计。恢复根清单摘要为 `5b741c11e9c904402190629f18236c64916a3fe52351cf8e0b47d1950be198e6`。独立 `verify` 于 19:14:44 启动。 [恢复回执](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/restore-output.json) · [文件身份](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/restore-clone-inodes.json) · [恢复根消费者读回](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/restored-consumers.json)
+
+19:45:55 独立 `verify` 完成，30 项通过、0 项失败、11 项 WARN。提示涉及 3 个未初始化 Agent 库、无记录的 holdout、一个旧实验文件树及 6 笔旧回测报告。逐笔对照正式旧根后，6 笔原有缺报告和 3 笔可读报告的状态与恢复根一致。两市场规范身份、24 个收盘引用版本和 8 份 Fuyao 原件核对通过。 [独立全库校验](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/restored-verify.json) · [报告可用性对拍](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/restored-report-availability-compare.json)
+
+### 正式切换
+
+19:47:54 Web、API 和 14 条 Prefect 部署及 worker 绑定 `9e09050ba0de575d851d967862a7d9e49bb6e2bb`，原排程及 4 条暂停定义逐项对照一致。两处规范发布仍对应停写点的确切身份。19:47:58，复用独立 `verify` 的通过回执执行同一应用激活用例，同时核对恢复根与正式根的候选和附属证据，在目录事务内将 `504bea6c2900a6ce8d2264280532ef88c1f8049059fdbc51d8ec1501be04e691` 设置为唯一生效基线。回退制品、启动配置与 Prefect 数据库快照留存。 [运行切换](/Users/chevy/Desktop/code/ditto/.cache/local-123-production/9e09050ba/cutover.json) · [原子激活](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/activation.json)
+
+正式 HTTP 完成 23 项读回。股票与 ETF 收盘同日联合放行，休市日、超出 ETF 窗口、目标日无值的指数和迟到的当日份额均拒绝联合读取。2025-05-19 的份额显示超出支持范围，行情仍返回该交易日。策略预检按新基线绑定的股票版本读到近期财务分母，并保留 2018 年的拒绝。Chromium 正式首页显示基线、A 股及 ETF 12-03、场内份额 12-02，展开后读到完整身份。 [正式 HTTP](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/formal-workstation-readback.json) · [正式首页](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/formal-browser-readback.json)
+
 ### 自然增量与退役
 
-按正式交易日历，若 12 月 4 日 21:55 前切换并从该夜链起连续达标，第五个适用交易日为 12 月 10 日。两个收盘检查点的账分别最早于 12 月 10 日 22:45、12 月 11 日 07:30 集齐。两融、季报和事件按各自到期时点取证。 [正式交易日历](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/planned-natural-session-calendar.json) · [正式观察口径](local-112.md)
+12 月 4 日 21:55 夜链和两融已由 Prefect 自动登记同版运行，22:45 与次晨窗口保留。按正式交易日历，若从该夜链起连续达标，第五个适用交易日为 12 月 10 日。两个收盘检查点的账分别最早于 12 月 10 日 22:45、12 月 11 日 07:30 集齐。两融、季报和事件按各自到期时点取证。 [正式排程](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/formal-scheduled-windows.json) · [正式交易日历](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/planned-natural-session-calendar.json) · [正式观察口径](local-112.md)
 
 正式规范库只读盘点有 25 个登记版本，无未登记发布残留。21 个版本在当前、收盘登记或基线目录可查到绑定，另三处旧身份仍由原收盘回执引用。切换后按实际引用、打开句柄和恢复输入复查，已结批且可重建的试制品纳入清理。 [登记引用盘点](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/retirement-registered-reference-preview.json) · [未登记残留预览](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/retirement-unregistered-preview.json)
 
