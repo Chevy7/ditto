@@ -1,6 +1,6 @@
 # local-130 · 补全 49 项历史数据，切换唯一工作台基线并清理旧副本
 
-- 状态　实施中，本轮历史股本、近期 ETF 数据及混合基金持仓已验收，剩余来源缺口与正式恢复容量待解决
+- 状态　实施中，本轮公募年报持仓和场内货币收益已分批读回，剩余来源缺口与正式恢复容量待解决
 - 标签　`enhancement`、`ready-for-agent`
 - 负责人　本地实施分支 `codex/local-130`
 - 创建／更新　2026-12-03／2026-12-04
@@ -444,3 +444,27 @@ ETF 限价供应商在 2019-06-26 至 12-31 提供 129 个交易日的来源窗�
 29 只固定净值货币 ETF 的 81,757 个日期键移出普通 ETF 累计净值补值清单。依据沪市 23 只存续品种的申赎原表、深市 3 只品种的披露和沪市 3 只终止品种的发行人文件，按各份额规则验收每百份已实现收益或已收现收益及七日年化收益率。实际收益序列仍待验收。81,757 个存量单位值均为 1 元，其中 743 个键早于上市。德邦现金宝的场内 E 类净值基准为 100 元，2018-01-25 的现行工作台却读到 1 元。截至 12-02，26 只存续品种的库内末日均为 06-12。浮动净值对照 `511880.SH` 的 3,154 行均有累计净值。证据见 `verified-scope-20261204/etf-money-market-nav-scope-final.json` 和 `sse-trading-money-market-fund-pcf-roster.json`。 [上交所申赎清单](https://www.sse.com.cn/disclosure/fund/tcurrencyfund/) · [德邦 E 类招募说明书](https://www.sse.com.cn/disclosure/fund/announcement/c/2016-11-06/511760_20161107_1.pdf#page=52)
 
 2022-03-30 公布的 2021 年年报，1,447 个目录差额代码均有结论。1,335 个期末无直接股票持仓，111 个有直接股票或存托凭证且同披露日同代码在库无行，1 个的直接权益为美国房地产信托凭证。债基的 1,010 个差额中，21 个有直接股票。111 个有持仓的代码中，71 个的年报市场分布已核平，其中 20 个只列 A 股和港股以外的市场。39 个差额代码有同一报告期更早的存储观察，年报披露批次单独对账。易方达优质精选转型前后的两份组合沿年末定点核年报。复用 167 个按法规或已存原件验收的结论，其余逐份读取证监会目录链接指向的 PDF，保留原件链接、摘要及页码。其他披露日期仍待验收。见 `verified-scope-20261204/fund-holding-csrc-20220330-classified.jsonl` 和 `fund-holding-csrc-20220330-scope-summary.json`。 [华夏聚利年报](http://eid.csrc.gov.cn/fund/disclose/instance_show_pdf_id.do?instanceid=711224#page=40) · [广发美国房地产指数年报](http://eid.csrc.gov.cn/fund/disclose/instance_show_pdf_id.do?instanceid=707604#page=49)
+
+### 12-04 公募年报持仓补写和正式读回
+
+针对 2022-03-30 披露的 2021 年年报，本轮共补入 40,769 条持仓。原来同日无持仓行的 111 个基金代码补入 6,418 条，另从相邻日期目录查到 17 个同为 03-30 实际披露的代码，补入 171 条。披露日和实际获取原件的时间分别保留。新增行在 03-29 截止的历史查询中均不可见。见 `backfill-20261204/installed-backfill-readback.json`。 [证监会公募基金披露目录](http://eid.csrc.gov.cn/fund/disclose/index.html) · [中银年报披露日期表](https://www.bocim.com/newsite/upload/zy/jj/nb/1680088198925.pdf#page=71)
+
+3,422 个同日缺前十持仓的候选分别用基金代码、披露日与报告期定点取数。Tushare 两轮补入 3,030 组、30,300 条，新行与已有同日记录、同报告期更早观察逐键核对。现行版读回 50 个摄取回执及全部新增数据，工作台业务查询另查五个分层样本。待发行人裁定的队列中，389 个年度报告组已按原件逐分核平，合计含 46,617 条完整持仓。该阶段新增 3,780 条，通过 27 个独立回执读回，另有 10 组 100 条先核实前十后验完原表。华夏中证 5G 通信主题 ETF 联接 `008086.OF` 自身年报有 53 条直接持仓，供应商另外返回的 60 条未通过同一组合核验。部分千行年报的序号用逗号并在页边拆开，收录前核对原页、完整行数、证券代码和市值合计。见 `backfill-20261204/annual-holdings-final-backfill-coverage.json`、`installed-vendor-annual-top10-readback.json`、`installed-issuer-residual-holdings-readback.json` 与 `installed-partial-original-top10-readback.json`。 [华夏原件](http://eid.csrc.gov.cn/fund/disclose/instance_show_pdf_id.do?instanceid=711417)
+
+原待核队列余三项为当期不适用。博时优势企业 C 类 `007234.OF` 于 2022-06-07 首次确认，博时医疗保健 `F050026.OF` 的 R 类 2021 年末无余额，融通医疗 H 类 `F161616.OF` 当时尚未正式开通申赎。`051011.OF` 依据博时原公告确认为同一 A/B 类的后端收费代码，和该组合年报核平后补入 10 条。该队列仍待定的是博时精选 R 类 `F050004.OF`，原年报只有整体份额余额，尚无该类当期单列余额或持仓凭证。其他披露日期的市场分母仍在本票范围。见 `backfill-20261204/verified-last-annual-share-classes-archived.json`。 [博时优势企业下一期年报](https://static.cninfo.com.cn/finalpage/2023-03-30/1216256777.PDF#page=8) · [博时后端代码原公告](https://static.cninfo.com.cn/finalpage/2021-10-27/1211395916.PDF#page=3) · [融通原年报](https://static.cninfo.com.cn/finalpage/2022-03-30/1212732886.PDF#page=21)
+
+### 12-04 货币 ETF 收益、复权与停牌
+
+29 只货币 ETF 的 92,915 条供应商收益和发行人补证的一条收益均已写入独立的 `fund_money_income` 来源快照，现行版的存储读取服务逐行核对两项字段、原始单位和回执，工作台目前尚无这张收益表的普通查询入口。其中 3 只终止产品的每百份计量口径用发行人同日同值核准。原先重分类的 81,757 个日期键中，80,925 个找到同日同单位的收益，743 个早于上市，3 个在最后运作日后，86 个仍待同口径原值。南方场内份额 `511910.SH` 2017-12-31 的年度日末净值公告标为每万份收益，原件已保存，该日仍未取得每百份口径。见 `backfill-20261204/money-income-pending-operation-days.json` 和 `money-issuer-date-supplement.json`。 [安信原披露](https://static.cninfo.com.cn/finalpage/2018-07-02/1205117733.PDF#page=5) · [华泰柏瑞原披露](https://pdf.dfcfw.com/pdf/H2_AN201801021071817967_1.pdf#page=3) · [南方原披露](https://static.cninfo.com.cn/finalpage/2018-01-03/1204303775.PDF#page=3)
+
+3 只 ETF 的 30 个复权差额日均晚于最后运作日，旧报价为零成交、零金额的延续价格。已归档清算和摘牌公告，按实际摘牌日更新并从现行版读回了证券主数据。近期 14 个估值交易日剩余的 92 个有价键均与正式停牌业务表逐键吻合，行情成交量为零。两项按各自的证券生命周期或停牌事实签结。见 `backfill-20261204/post-operation-etf-factor-dispositions.json` 和 `installed-backfill-readback.json`。 [上交所终止上市公告](https://www.sse.com.cn/disclosure/announcement/listing/c/c_20260714_10825449.shtml) · [Tushare 停复牌接口](https://tushare.pro/document/2?doc_id=214)
+
+### 12-04 财报三表、两融及 ETF 份额
+
+财报三表重新核对 51 季，仍缺 302 个物理键，涉及 58 家发行人、103 个报告期，利润表、资产负债表、现金流量表分别缺 100、102、100 个。原逐项台账已有公告定位能解释其中 211 个键的披露状态。康佳与元道 2026 年三季度补证了 10-23、10-28 摘牌事实及 400308、400309 的确权代码，尚无截至 09-30 的合并三表原值。海通独立审计原件仍待，外查检出的相似标题原件实际属河钢。见 `backfill-20261204/financial-census-20261204.json`、`financial-primary/2026q3-stock-transition-sources.json`、`financial-primary/haitong-source-rejection.json` 和 `expanded-20261203/local-130-历史缺口.md`。 [康佳摘牌公告](https://static.cninfo.com.cn/finalpage/2026-10-23/1225615607.PDF#page=1) · [康佳定期报告目录](https://www.konka.com/n-35-alist.html) · [元道摘牌公告](https://static.cninfo.com.cn/finalpage/2026-10-28/1225629444.PDF#page=1) · [元道确权公告](https://www.cs.ecitic.com/newsite/tzgg/ywgg/202611/t20261110_1218625.html)
+
+12-02 截止的成熟交易日中，两融、ETF 行情均为 3,140／3,140 个合格日。ETF 份额为 2,425／3,140，715 日仍缺合格回执，包括 713 个早期市场日、2018-01-25 的 `511760.SH` E 类及 2025-05-19 的深市 20 只 ETF。12-03 已按自然收盘流程发布，两市场最新份额另有独立回执。其他尚待原值的历史包括 2,132 个有成交证券日的自由流通股本、2,301 个早期 ETF 厘位限价日，以及 `801193.SI` 的 51 个日线、`399016.SZ` 的 11 个估值日和 `399673.SZ` 的 2015-08 权重。财报首报和修订时点仍需发行人来源支持。见 `expanded-20261203/local-130-remaining-etf-share-days.json`、逐表清单与上文各批回执。
+
+### 12-04 资源和唯一基线进度
+
+现行 Web 与 API 同为 `8e87682f0`，两个当前指针对应 12-03 已发布收盘，登记 25 个版本。摄取空闲时原生 SQLite 检查点已回收约 47.7 MiB 写入日志。55 个重复预览文件逐件核过可恢复来源后删除，分批测得可用空间增加约 32.8 MiB。重批次限用一个计算线程，已测最高进程 RSS 约 1.0 GiB，最后检查内存空闲 81%。数据备份及临时目录为空。同卷可用约 19.94 GiB，现有恢复配方的输入逻辑量约 22.99 GiB，相差约 3.05 GiB。唯一基线、正式恢复和在册旧版本退役仍待剩余来源与容量条件达成。见 `backfill-20261204/latest-formal-runtime-and-resources.json`、四份预览清理回执和 `expanded-20261203/restore-input-footprint-20261204-backfill-final.json`。
