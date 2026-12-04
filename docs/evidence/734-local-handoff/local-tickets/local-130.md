@@ -89,7 +89,7 @@ Ditto 需要一套可恢复的工作台基线，交易日常、财务查询和�
 
 ### 49 项同类问题筛查（2026-12-04）
 
-按源取数、版本写入键和消费资格筛查。财报三表有真实接口对照。财务指标对比 11-25 与 12-03 的留存快照，六个抽取字段在 49,485 个共有键中有四个同公告日变化。例如 600356.SH EPS 从 0.46 变到 0.47，报告期和公告日保持一致。其他组的结论据现有写入与消费规则，逐键全史资格沿原清单另行核证。 [财务指标快照差异](/Users/chevy/Desktop/code/ditto/.cache/local-130/financial-vintages-20261204/fina-indicator-vintage-audit.json)
+按源取数、版本写入键和消费资格筛查。财报三表有真实接口对照。财务指标对比 11-25 与 12-03 的留存快照，六个抽取字段在 49,485 个共有键中有四个同公告日变化。例如 600356.SH EPS 从 0.46 变到 0.47，报告期和公告日保持一致。其他组的结论据现有写入与消费规则，逐键全史资格沿原清单另行核证。 [财务指标快照差异](/Users/chevy/Desktop/code/ditto/data/operations/local-130/financial-vintages-20261204/fina-indicator-vintage-audit.json)
 
 | 检查对象 | 已有保障和待处置 |
 | --- | --- |
@@ -103,6 +103,22 @@ Ditto 需要一套可恢复的工作台基线，交易日常、财务查询和�
 | valuation_metrics、index_valuation、margin_trading、moneyflow、pledge_ratio、hk_hold、hsgt_top10、cyq_perf、limit_list、top_list、top_inst | 分辨参考统计、事件覆盖和按时点可用。采用各自市场、事件日期和已有回执。缺少独立版本史的窗口保留用途限制。 |
 
 TuAlpha 共用按期取数和按公告时点读回的思路。其当前财务读取默认选择类型 1。Ditto 补取原版并保留明确修订证据，同时记录实际观察，以处理回填和固定历史重放的不同截止。 [TuAlpha 增量](https://github.com/joshuaxql/tualpha/blob/e45f2030ff6f27ae75dc5c1e0299594c916f413a/README.md#L237-L259) · [TuAlpha 报表选择](https://github.com/joshuaxql/tualpha/blob/e45f2030ff6f27ae75dc5c1e0299594c916f413a/src/tualpha/data/portal.py#L1483)
+
+### 2026-12-04 财报版本回补验收
+
+正式数据根覆盖 2011-12-31 至 2026-09-30 共 60 个报告期。三表完成 715 个源请求范围，包括全量默认合并表、两类原版，以及有原版报告期的调整对比表。1,372 个原始应答回执通过摘要校验并留在正式归档。 [源端回执](/Users/chevy/Desktop/code/ditto/data/operations/local-130/financial-vintages-20261204/raw-retention.json)
+
+4,753 个表与证券范围全部完成。逐份从落盘快照读回 20,273 条，利润表 8,531 条，资产负债表 6,693 条，现金流量表 5,049 条。回补前 15,573 条缺版本，4,678 条已有同值并补留证，22 条与旧物理记录有差异并保留原记录。批处理曾在重建数据帧时丢失全空列类型，按源 schema 重建后，24 个范围的 62 条通过原质量门并补齐。 [写入与读回](/Users/chevy/Desktop/code/ditto/data/operations/local-130/financial-vintages-20261204/backfill-acceptance.json)
+
+保留未获历史资格的逐键原因。13,430 条缺可用公告或版本证据，1,068 条公告键异值，15,565 条早于上市，5,601 条缺时点有效的证券身份。用 Tushare 上市名册和北交所换码表核对过未映射范围，主体为 `.BJ` 后缀但缺对应上市身份，`302132.SZ` 两条使用换码后的代码回标旧期。原始应答随批留存。 [剩余逐键记录](/Users/chevy/Desktop/code/ditto/data/operations/local-130/financial-vintages-20261204/recovery-residual.jsonl) · [上市名册回执](/Users/chevy/Desktop/code/ditto/data/operations/local-130/financial-vintages-20261204/stock-roster-receipts.json)
+
+候选 HTTP 使用正式数据根。迪马股份 2013 年三季报在首次公告日仍不可见，2014-10-28 截止读首报 EPS 0.043，2014-10-29 截止读修订版 0.11。上交所、股转及既验 CNINFO 原件保留原生效日，新动力 2022 年报在 2025-04-29 返回更正版经营现金流 10,469,767.81 元。过滤读取按文件身份复用验证结果，样本同股票同表首次查询 3.72 秒，后续 0.38 至 0.39 秒。正式工作台服务版本及当前基线用运行回执单独确认。 [候选 HTTP 实测](/Users/chevy/Desktop/code/ditto/data/operations/local-130/financial-vintages-20261204/candidate-http-readback.json)
+
+PIT 门 1,140 项通过，随后对更新后的冻结、留存校验和筛选读取追加跑 111 项通过。代码归档、版本选取与诊断约定见 ADR 0019。财务指标另有四个同公告键异值样本。当前候选拒绝从可变指标投影给出历史结果，原版本还需通过留存回执重建。 [项目决策](../../../adr/0019-data-availability-by-use.md) · [财务指标差异](/Users/chevy/Desktop/code/ditto/data/operations/local-130/financial-vintages-20261204/fina-indicator-vintage-audit.json)
+
+本轮实际回补写入正式数据根，服务修正提交为 `3bb70ff77`。正式 API 当前运行 `9e09050ba`。清理了经实际恢复验收的两个工作副本、已结束的测试暂存和校验一致的源端暂存，逐次实测释放约 796 MiB。核对保留的灾备摘要，源原件和新回执留在正式数据根。 [运行与清理回执](/Users/chevy/Desktop/code/ditto/data/operations/local-130/financial-vintages-20261204/workstation-and-cleanup.json)
+
+正常现金流入口用候选代码重跑 12 月 4 日实际任务。此前使整批失败的 `002538.SZ` 同公告键保留净现金流 73,907,794.88 元，新增实收值 73,907,794.89 元。正式摄取台账记录成功、45,568 条已接受，留存源快照 50,358 条并形成 COMPLETE 回执。8 个报告窗共发出 62 个 HTTP 请求，总用时约 5 分 12 秒。输出包装在写后误将字典作模型序列化，写入及实际落盘由正式台账与独立回读确认。 [实际现金流续写](/Users/chevy/Desktop/code/ditto/data/operations/local-130/financial-vintages-20261204/cash-flow-2026-12-04-increment.json)
 
 ## Testing Decisions
 
