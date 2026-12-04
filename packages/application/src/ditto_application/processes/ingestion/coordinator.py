@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import nullcontext
 from datetime import UTC, date, datetime
 from functools import partial
 from hashlib import sha256
@@ -201,6 +202,7 @@ class IngestionCoordinator:
         self._evidence_committer = cfg.evidence_committer
         self._provider_payload_writer = cfg.provider_payload_writer
         self._provider_payload_reader = cfg.provider_payload_reader
+        self._file_locks = cfg.file_locks
 
         self._fund_share = cfg.fund_share_coverage
         if (
@@ -396,7 +398,14 @@ class IngestionCoordinator:
                 started_at=started_at,
             )
             try:
-                result = run()
+                # ponytail: serialize shares; use range locks if backfills contend.
+                guard = (
+                    self._file_locks.acquire("fund_share_ingestion", timeout=60.0)
+                    if dataset == "fund_share" and self._file_locks is not None
+                    else nullcontext()
+                )
+                with guard:
+                    result = run()
             except Exception:
                 logger.info(
                     "Ingestion attempt ended",

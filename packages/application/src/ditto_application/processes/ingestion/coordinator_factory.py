@@ -35,7 +35,7 @@ from ditto_data.sources.protocols import (
     MetadataFetcher,
 )
 from ditto_data.sources.reference_config import EtfReferenceConfigSource
-from ditto_platform.foundation import logger
+from ditto_platform.foundation import FileLockManager, logger
 
 from ditto_application.exceptions import AppProcessError
 from ditto_application.fund_share_coverage import FundShareCoverage
@@ -97,6 +97,7 @@ class CoordinatorRuntimeContext:
     lifecycle_reader: PartitionLifecycleReader | None = None
     source_health_reader: SourceHealthEvidenceReader | None = None
     fund_share_coverage: FundShareCoverage | None = None
+    file_locks: FileLockManager | None = None
 
 
 def _registered_source_or_default[FetcherT](
@@ -271,6 +272,7 @@ def _build_coordinator(
             snapshot_reader=runtime.snapshot_reader,
             lifecycle_reader=runtime.lifecycle_reader,
             fund_share_coverage=runtime.fund_share_coverage,
+            file_locks=runtime.file_locks,
         ),
     )
 
