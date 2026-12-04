@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 3d96cef1705010bc895df3f297205bd04e2e1ee0f7218699af446831307a5e5f
+ * Schema SHA-256: 55796970313d13646a7921d85281a03acc87b87e61b513bbd2bb05198c5bb5a6
  * Generator: ditto-operation-response-contracts 4
  */
 
@@ -2641,7 +2641,7 @@ export const operationRequestContracts = {
   "get /api/v1/metadata/industries": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
-      "query": ["industry_level", "is_active"],
+      "query": ["industry_level", "is_active", "source"],
     },
   },
   "get /api/v1/metadata/instruments": {

@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 3d96cef1705010bc895df3f297205bd04e2e1ee0f7218699af446831307a5e5f
+ * Schema SHA-256: 55796970313d13646a7921d85281a03acc87b87e61b513bbd2bb05198c5bb5a6
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -2528,7 +2528,7 @@ export interface paths {
         };
         /**
          * List Industries
-         * @description 申万行业分类目录，支持一级、二级及三级筛选，返回父级 ID。
+         * @description 行业分类目录。日常更新申万 2021 三级分类，可按级别与来源筛选。
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
@@ -14604,7 +14604,7 @@ export interface components {
         };
         /**
          * IndustryClassificationResponse
-         * @description A Shenwan industry and its parent, if any.
+         * @description An industry classification and its parent, if recorded.
          */
         IndustryClassificationResponse: {
             /** Industry Id */
@@ -14618,7 +14618,7 @@ export interface components {
             /** Parent Id */
             parent_id: string | null;
             /** Source */
-            source: string;
+            source: string | null;
         };
         /**
          * IndustryRotationContributionResponse
@@ -29647,6 +29647,7 @@ export interface operations {
             query?: {
                 is_active?: boolean;
                 industry_level?: string | null;
+                source?: ("sw" | "csrc") | null;
             };
             header?: {
                 /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */

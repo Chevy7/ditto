@@ -72,13 +72,13 @@ class Instrument(BaseModel):
 
 
 class IndustryClassificationResponse(BaseModel):
-    """A Shenwan industry and its parent, if any."""
+    """An industry classification and its parent, if recorded."""
 
     industry_id: str
     industry_name: str
     industry_level: str
     parent_id: str | None
-    source: str
+    source: str | None
     is_active: int
 
 

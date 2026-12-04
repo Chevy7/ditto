@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import asdict
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
@@ -171,12 +171,14 @@ async def list_industries(
     facade: Annotated[MetadataQueryFacade, FromComponent()],
     is_active: bool = True,
     industry_level: str | None = None,
+    source: Literal["sw", "csrc"] | None = None,
 ) -> APIResponse[list[IndustryClassificationResponse]]:
-    """申万行业分类目录，支持一级、二级及三级筛选，返回父级 ID。"""
+    """行业分类目录。日常更新申万 2021 三级分类，可按级别与来源筛选。"""
     df = await asyncio.to_thread(
         facade.list_industries,
         is_active=is_active,
         industry_level=industry_level,
+        source=source,
     )
     return APIResponse(
         data=[

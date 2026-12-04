@@ -8,14 +8,18 @@ import polars as pl
 from ditto_application.queries.metadata import MetadataQueryFacade
 
 
-def test_list_industries_selects_shenwan() -> None:
+def test_list_industries_passes_through_optional_source() -> None:
     service = MagicMock()
     facade = MetadataQueryFacade(metadata_service=service)
 
-    facade.list_industries(industry_level="L3")
+    facade.list_industries(industry_level="L3", source="sw")
 
     service.instrument.find_industries.assert_called_once_with(
         is_active=True, industry_level="L3", source="sw"
+    )
+    facade.list_industries()
+    service.instrument.find_industries.assert_called_with(
+        is_active=True, industry_level=None, source=None
     )
 
 

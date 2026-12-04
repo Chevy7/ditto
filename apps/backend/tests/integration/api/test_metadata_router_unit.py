@@ -58,8 +58,9 @@ def client(app: FastAPI) -> TestClient:
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("source", [None, "sw"])
 def test_list_industries_returns_parent_ids(
-    client: TestClient, mock_facade: MagicMock
+    client: TestClient, mock_facade: MagicMock, source: str | None
 ) -> None:
     rows = [
         {
@@ -81,11 +82,15 @@ def test_list_industries_returns_parent_ids(
     ]
     mock_facade.list_industries.return_value = pl.DataFrame(rows)
 
-    response = client.get("/api/v1/metadata/industries")
+    params = {} if source is None else {"source": source}
+    response = client.get("/api/v1/metadata/industries", params=params)
 
     assert response.status_code == 200
     assert response.json()["data"] == rows
     assert type(response.json()["data"][0]["is_active"]) is int
+    mock_facade.list_industries.assert_called_once_with(
+        is_active=True, industry_level=None, source=source
+    )
 
 
 @pytest.mark.integration

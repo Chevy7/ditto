@@ -635,7 +635,7 @@ ETF 限价供应商在 2019-06-26 至 12-31 提供 129 个交易日的来源窗�
 
 22:59 用隔离数据根和同一正式供应商网关，通过正常摄取入口串行核对两项修改。申万 2021 全量分类 511 行写入并读回，一级 31、二级 134、三级 346。原始返回包含 97 个未发布行业指数的分类，全部保留。480 条父子关系逐条核了父级，行业码表使用一次事务更新。公司行动成功摄取 18 行。留存请求表明，行业分类只调用 `index_classify`，公司行动只调用 `repurchase` 和 `share_float`。两项孤立运行的响应快照分别为 `8c3f67fd9479…` 和 `f5759cd77f16…`。独立审查补充了按发布版的 31／134／346 分级核对，少一条末级分类的反例复现后已拦截。 [日常分类入口](../../../../packages/application/src/ditto_application/processes/ingestion/dataset_registry.py#L568) · [申万父级与完整性校验](../../../../packages/data/src/ditto_data/sources/tushare/adapters/industry.py#L48) · [申万 2021 版说明](https://wxweb.swsresearch.com/swsreport/2021_08/328340.pdf#page=1)
 
-23:19 用同一网关和独立数据根复验修正后的候选。行业目录 HTTP 接口读回 511 项，分别按 L1、L2、L3 筛选也得到 31、134、346 项，480 条父级 ID 均指向上一层。测试数据库中的存量证监会分类保留在库中，目录只返回申万。供应商回执仍只有 `index_classify`、`repurchase` 和 `share_float`。该次公司行动成功快照记 63 行，快照摘要 `756a79a2aea5…`。正式服务身份复查仍为 `9e09050ba`。 [HTTP 行业目录](../../../../apps/backend/src/ditto_apps/api/routes/metadata.py#L164)
+23:24 用同一网关和独立数据根复验最终摄取与读取路径。行业目录 HTTP 接口按 `source=sw` 读回 511 项，按 L1、L2、L3 筛选分别是 31、134、346 项，480 条父级 ID 均指向上一层。混存验证中，v1 默认查询仍能读到存量证监会和来源为空的分类。供应商回执只有 `index_classify`、`repurchase` 和 `share_float`。公司行动成功写入 63 条 12 月 4 日公告，其中回购 45 条、解禁 18 条，快照摘要 `efb05c45203c…`。正式服务身份复查仍为 `9e09050ba`。 [HTTP 行业目录](../../../../apps/backend/src/ditto_apps/api/routes/metadata.py#L164)
 
 正式规范库只读盘点有 25 个登记版本，无未登记发布残留。21 个版本在当前、收盘登记或基线目录可查到绑定，另三处旧身份仍由原收盘回执引用。切换后按实际引用、打开句柄和恢复输入复查，已结批且可重建的试制品纳入清理。 [登记引用盘点](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/retirement-registered-reference-preview.json) · [未登记残留预览](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/retirement-unregistered-preview.json)
 

@@ -24250,7 +24250,7 @@
         "type": "object"
       },
       "IndustryClassificationResponse": {
-        "description": "A Shenwan industry and its parent, if any.",
+        "description": "An industry classification and its parent, if recorded.",
         "properties": {
           "industry_id": {
             "title": "Industry Id",
@@ -24280,8 +24280,15 @@
             "title": "Parent Id"
           },
           "source": {
-            "title": "Source",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
           }
         },
         "required": [
@@ -50874,7 +50881,7 @@
     },
     "/api/v1/metadata/industries": {
       "get": {
-        "description": "申万行业分类目录，支持一级、二级及三级筛选，返回父级 ID。\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "description": "行业分类目录。日常更新申万 2021 三级分类，可按级别与来源筛选。\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "metadata_list_industries",
         "parameters": [
           {
@@ -50901,6 +50908,26 @@
                 }
               ],
               "title": "Industry Level"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "sw",
+                    "csrc"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
             }
           },
           {
