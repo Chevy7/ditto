@@ -5763,6 +5763,51 @@
         "title": "APIResponse[list[Indicator]]",
         "type": "object"
       },
+      "APIResponse_list_IndustryClassificationResponse__": {
+        "properties": {
+          "data": {
+            "description": "响应数据",
+            "items": {
+              "$ref": "#/components/schemas/IndustryClassificationResponse"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[list[IndustryClassificationResponse]]",
+        "type": "object"
+      },
       "APIResponse_list_IngestionHistoryItem__": {
         "properties": {
           "data": {
@@ -6481,52 +6526,6 @@
           "data"
         ],
         "title": "APIResponse[list[Valuation]]",
-        "type": "object"
-      },
-      "APIResponse_list_dict_str__object___": {
-        "properties": {
-          "data": {
-            "description": "响应数据",
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Data",
-            "type": "array"
-          },
-          "pagination": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/PaginationResponse"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "分页信息(可选)"
-          },
-          "read_semantics": {
-            "anyOf": [
-              {
-                "enum": [
-                  "latest_available",
-                  "pit_asof",
-                  "frozen_snapshot"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
-            "title": "Read Semantics"
-          }
-        },
-        "required": [
-          "data"
-        ],
-        "title": "APIResponse[list[dict[str, object]]]",
         "type": "object"
       },
       "APIResponse_list_str__": {
@@ -24248,6 +24247,52 @@
           "series"
         ],
         "title": "IndicatorSeriesResponse",
+        "type": "object"
+      },
+      "IndustryClassificationResponse": {
+        "description": "A Shenwan industry and its parent, if any.",
+        "properties": {
+          "industry_id": {
+            "title": "Industry Id",
+            "type": "string"
+          },
+          "industry_level": {
+            "title": "Industry Level",
+            "type": "string"
+          },
+          "industry_name": {
+            "title": "Industry Name",
+            "type": "string"
+          },
+          "is_active": {
+            "title": "Is Active",
+            "type": "integer"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "industry_id",
+          "industry_name",
+          "industry_level",
+          "parent_id",
+          "source",
+          "is_active"
+        ],
+        "title": "IndustryClassificationResponse",
         "type": "object"
       },
       "IndustryRotationContributionResponse": {
@@ -50876,7 +50921,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/APIResponse_list_dict_str__object___"
+                  "$ref": "#/components/schemas/APIResponse_list_IndustryClassificationResponse__"
                 }
               }
             },

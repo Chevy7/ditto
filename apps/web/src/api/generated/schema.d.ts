@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 97cb8285234902c82c456c73535c2545135045f99f84fd552d6d53c5ef168d75
+ * Schema SHA-256: 3d96cef1705010bc895df3f297205bd04e2e1ee0f7218699af446831307a5e5f
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -6389,6 +6389,21 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
+        /** APIResponse[list[IndustryClassificationResponse]] */
+        APIResponse_list_IndustryClassificationResponse__: {
+            /**
+             * Data
+             * @description 响应数据
+             */
+            data: components["schemas"]["IndustryClassificationResponse"][];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
         /** APIResponse[list[IngestionHistoryItem]] */
         APIResponse_list_IngestionHistoryItem__: {
             /**
@@ -6621,23 +6636,6 @@ export interface components {
              * @description 响应数据
              */
             data: components["schemas"]["Valuation"][];
-            /** @description 分页信息(可选) */
-            pagination?: components["schemas"]["PaginationResponse"] | null;
-            /**
-             * Read Semantics
-             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
-             */
-            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
-        };
-        /** APIResponse[list[dict[str, object]]] */
-        APIResponse_list_dict_str__object___: {
-            /**
-             * Data
-             * @description 响应数据
-             */
-            data: {
-                [key: string]: unknown;
-            }[];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -14603,6 +14601,24 @@ export interface components {
              * @description 交易日列表 (YYYY-MM-DD)
              */
             trade_dates: string[];
+        };
+        /**
+         * IndustryClassificationResponse
+         * @description A Shenwan industry and its parent, if any.
+         */
+        IndustryClassificationResponse: {
+            /** Industry Id */
+            industry_id: string;
+            /** Industry Level */
+            industry_level: string;
+            /** Industry Name */
+            industry_name: string;
+            /** Is Active */
+            is_active: number;
+            /** Parent Id */
+            parent_id: string | null;
+            /** Source */
+            source: string;
         };
         /**
          * IndustryRotationContributionResponse
@@ -29647,7 +29663,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["APIResponse_list_dict_str__object___"];
+                    "application/json": components["schemas"]["APIResponse_list_IndustryClassificationResponse__"];
                 };
             };
             /** @description Bad request */

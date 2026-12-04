@@ -736,6 +736,8 @@ class InstrumentService:
         self,
         is_active: bool = True,
         industry_level: str | None = None,
+        *,
+        source: str | None = None,
     ) -> pl.DataFrame:
         """
         多维查询行业数据.
@@ -743,12 +745,13 @@ class InstrumentService:
         Args:
             is_active: 是否只返回活跃行业.
             industry_level: 行业级别过滤.
+            source: 行业分类来源过滤.
 
         Returns:
             行业数据 DataFrame.
 
         """
-        return self._industry_reader.get_all(is_active, industry_level)
+        return self._industry_reader.get_all(is_active, industry_level, source=source)
 
     @traced("metadata.industry.list_industry_stocks")
     def list_industry_stocks(

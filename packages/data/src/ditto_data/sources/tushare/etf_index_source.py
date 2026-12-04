@@ -267,7 +267,7 @@ def fetch_sw_industry(
 
 def fetch_csrc_industry(industry: IndustryTushareAdapter) -> pl.DataFrame:
     """
-    获取证监会行业分类（#517：csrc_industrial 接入 industry_classification）.
+    按需查询证监会行业分类.
 
     Args:
         industry: Industry 数据适配器.

@@ -73,10 +73,11 @@ class MetadataQueryFacade:
         is_active: bool = True,
         industry_level: str | None = None,
     ) -> pl.DataFrame:
-        """Read industry definitions, including the parent of each classification."""
+        """Read Shenwan industry definitions and their parent IDs."""
         return self._service.instrument.find_industries(
             is_active=is_active,
             industry_level=industry_level,
+            source="sw",
         )
 
     def get_stock_names(

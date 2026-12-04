@@ -36,6 +36,8 @@ _SW_INDUSTRY_CONCEPTS_SCHEMA: dict[str, pl.DataType | type[pl.DataType]] = {
     "classification_version": pl.String,
     "source": pl.String,
 }
+# Published SW2021 hierarchy sizes, including classifications without an index.
+_SW2021_LEVEL_COUNTS = {"L1": 31, "L2": 134, "L3": 346}
 
 
 def _provider_level(level: int) -> str:
@@ -47,8 +49,13 @@ def _provider_level(level: int) -> str:
 
 def _sw_industry_tree(response: pl.DataFrame) -> pl.DataFrame:
     """Resolve the provider's parent codes to canonical industry index IDs."""
-    if response.is_empty() or set(response["level"]) != {"L1", "L2", "L3"}:
-        raise ValueError("SW2021 classification must include L1, L2 and L3")
+    counts = (
+        {} if response.is_empty() else dict(response.group_by("level").len().rows())
+    )
+    if counts != _SW2021_LEVEL_COUNTS:
+        raise ValueError(
+            f"incomplete SW2021 classification: {counts} vs {_SW2021_LEVEL_COUNTS}"
+        )
     if set(response["src"]) != {"SW2021"}:
         raise ValueError("Unexpected source version for SW2021 classification")
 

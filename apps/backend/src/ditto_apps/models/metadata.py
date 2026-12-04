@@ -71,6 +71,17 @@ class Instrument(BaseModel):
     )
 
 
+class IndustryClassificationResponse(BaseModel):
+    """A Shenwan industry and its parent, if any."""
+
+    industry_id: str
+    industry_name: str
+    industry_level: str
+    parent_id: str | None
+    source: str
+    is_active: int
+
+
 class ETFFieldResponse(BaseModel):
     """One ETF comparison field and its source and availability."""
 

@@ -40,7 +40,7 @@ class MetadataFetcher(Protocol):
         ...
 
     def fetch_csrc_industry(self) -> pl.DataFrame:
-        """获取证监会行业分类（#517 industry_classification 第二来源）."""
+        """按需查询证监会行业分类."""
         ...
 
     def fetch_sw_industry_concepts(

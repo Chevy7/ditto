@@ -23,6 +23,7 @@ from ditto_apps.models.common import (
 from ditto_apps.models.metadata import (
     ETFCandidateQueryParams,
     ETFCandidateResponse,
+    IndustryClassificationResponse,
     Instrument,
     to_instrument,
     to_instrument_list,
@@ -162,7 +163,7 @@ async def list_instruments(
 
 @router.get(
     "/industries",
-    response_model=APIResponse[list[dict[str, object]]],
+    response_model=APIResponse[list[IndustryClassificationResponse]],
     operation_id="metadata_list_industries",
 )
 @inject
@@ -170,23 +171,15 @@ async def list_industries(
     facade: Annotated[MetadataQueryFacade, FromComponent()],
     is_active: bool = True,
     industry_level: str | None = None,
-) -> APIResponse[list[dict[str, object]]]:
+) -> APIResponse[list[IndustryClassificationResponse]]:
     """申万行业分类目录，支持一级、二级及三级筛选，返回父级 ID。"""
     df = await asyncio.to_thread(
         facade.list_industries,
         is_active=is_active,
         industry_level=industry_level,
     )
-    rows: list[dict[str, object]] = []
-    for row in df.to_dicts():
-        rows.append(
-            {
-                "industry_id": row.get("industry_id"),
-                "industry_name": row.get("industry_name"),
-                "industry_level": row.get("industry_level"),
-                "parent_id": row.get("parent_id"),
-                "source": row.get("source"),
-                "is_active": row.get("is_active"),
-            }
-        )
-    return APIResponse(data=rows)
+    return APIResponse(
+        data=[
+            IndustryClassificationResponse.model_validate(row) for row in df.to_dicts()
+        ]
+    )

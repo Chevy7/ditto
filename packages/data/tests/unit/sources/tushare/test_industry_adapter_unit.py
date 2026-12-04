@@ -89,21 +89,35 @@ class TestIndustryTushareAdapterFetchSWIndustry:
         assert "industry_name" in result.columns
 
 
+@pytest.fixture
+def sw2021_catalog() -> pl.DataFrame:
+    return pl.DataFrame(
+        [
+            {
+                "index_code": f"{level}{index:05d}.SI",
+                "industry_name": f"行业 {level}-{index}",
+                "level": f"L{level}",
+                "industry_code": f"{level}{index:05d}",
+                "parent_code": parent,
+                "is_pub": "0" if level == 3 else "1",
+                "src": "SW2021",
+            }
+            for level, count, parent in (
+                (1, 31, "0"),
+                (2, 134, "100000"),
+                (3, 346, "200000"),
+            )
+            for index in range(count)
+        ]
+    )
+
+
 def test_sw_catalog_resolves_parent_indexes_and_includes_unpublished_industries(
     mocker: pytest_mock.MockFixture,
+    sw2021_catalog: pl.DataFrame,
 ) -> None:
     client = mocker.Mock()
-    client.query.return_value = pl.DataFrame(
-        {
-            "index_code": ["801010.SI", "801012.SI", "850111.SI"],
-            "industry_name": ["农林牧渔", "种植业", "种子"],
-            "level": ["L1", "L2", "L3"],
-            "industry_code": ["110000", "110100", "110101"],
-            "parent_code": ["0", "110000", "110100"],
-            "is_pub": ["1", "1", "0"],
-            "src": ["SW2021"] * 3,
-        }
-    )
+    client.query.return_value = sw2021_catalog
 
     result = IndustryTushareAdapter(_client=client).fetch_sw_industry(level=None)
 
@@ -112,39 +126,39 @@ def test_sw_catalog_resolves_parent_indexes_and_includes_unpublished_industries(
         src="SW2021",
         fields="index_code,industry_name,level,industry_code,parent_code,is_pub,src",
     )
-    assert result.select("source_ticker", "industry_level", "parent_id").rows() == [
-        ("801010.SI", 1, None),
-        ("801012.SI", 2, "801010.SI"),
-        ("850111.SI", 3, "801012.SI"),
-    ]
+    assert result.height == 511
+    assert result.filter(pl.col("industry_level") == 1)["parent_id"].null_count() == 31
+    assert result.filter(pl.col("industry_level") == 3)[
+        "parent_id"
+    ].unique().to_list() == ["200000.SI"]
 
 
 @pytest.mark.parametrize(
-    ("levels", "parent_codes", "message"),
+    ("defect", "message"),
     [
-        (["L1", "L2", "L2"], ["0", "110000", "110000"], "must include L1"),
-        (["L1", "L2", "L3"], ["0", "110000", "110000"], "missing or invalid parent"),
+        ("missing_leaf", "incomplete SW2021 classification"),
+        ("invalid_parent", "missing or invalid parent"),
     ],
 )
 def test_sw_catalog_rejects_an_incomplete_tree(
     mocker: pytest_mock.MockFixture,
-    levels: list[str],
-    parent_codes: list[str],
+    sw2021_catalog: pl.DataFrame,
+    defect: str,
     message: str,
 ) -> None:
     from ditto_data.errors import SourceFetchError
 
     client = mocker.Mock()
-    client.query.return_value = pl.DataFrame(
-        {
-            "index_code": ["801010.SI", "801012.SI", "850111.SI"],
-            "industry_name": ["农林牧渔", "种植业", "种子"],
-            "level": levels,
-            "industry_code": ["110000", "110100", "110101"],
-            "parent_code": parent_codes,
-            "src": ["SW2021"] * 3,
-        }
-    )
+    if defect == "missing_leaf":
+        catalog = sw2021_catalog.filter(pl.col("index_code") != "300000.SI")
+    else:
+        catalog = sw2021_catalog.with_columns(
+            pl.when(pl.col("index_code") == "300000.SI")
+            .then(pl.lit("100000"))
+            .otherwise(pl.col("parent_code"))
+            .alias("parent_code")
+        )
+    client.query.return_value = catalog
 
     with pytest.raises(SourceFetchError, match=message):
         IndustryTushareAdapter(_client=client).fetch_sw_industry(level=None)
