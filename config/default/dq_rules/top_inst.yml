@@ -1,17 +1,17 @@
 # 龙虎榜席位明细 DQ 规则（#519）
-# 单位：金额元、比率 %；side '0'=买 '1'=卖。exalter+side+reason 进主键。
+# 单位：金额元、比率 %。同名席位在同一披露内以 seat_ordinal 区分。
 # 事件型，勿套用日历完整性。
 dataset: top_inst
 description: "top_inst 数据质量检查规则"
 
 technical:
   - rule: not_null
-    columns: [source_ticker, trade_date, exalter, side, reason, knowledge_date]
+    columns: [source_ticker, trade_date, exalter, side, reason, knowledge_date, seat_ordinal]
     message: "必填字段不能为空"
 
   - rule: unique
-    columns: [source_ticker, trade_date, exalter, side, reason, knowledge_date]
-    message: "主键 (source_ticker, trade_date, exalter, side, reason, knowledge_date) 重复"
+    columns: [source_ticker, trade_date, exalter, side, reason, knowledge_date, seat_ordinal]
+    message: "同一披露中的席位序号重复"
 
   - rule: type_check
     columns:
@@ -21,6 +21,7 @@ technical:
       side: string
       reason: string
       buy: float
+      seat_ordinal: uint
     message: "字段类型不匹配"
 
 # 业务类: 业务规则（写入时警告但不阻断）

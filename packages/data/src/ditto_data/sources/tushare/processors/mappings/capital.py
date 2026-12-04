@@ -634,9 +634,7 @@ TOP_LIST_MAPPING = ColumnMapping(
     ),
 )
 
-# 龙虎榜席位明细（top_inst：side '0'=买 '1'=卖，exalter=席位名称；
-# 「机构专用」共用席位名同键多行=多家机构，适配器确定性收敛单行，
-# 合并损失留档——席位不推导整体仓位，#621/#626 语义）
+# 龙虎榜席位明细（side '0'=买 '1'=卖，exalter 是可重复的席位名称）。
 TOP_INST_MAPPING = ColumnMapping(
     rename={"ts_code": "source_ticker"},
     date_columns={"trade_date": "%Y%m%d"},

@@ -20,7 +20,7 @@ def normalize_filters(
 
 
 def scan_parquet(
-    paths: list[str],
+    lf: pl.LazyFrame,
     filters: list[pl.Expr],
     start_date: str | None,
     end_date: str | None,
@@ -32,7 +32,7 @@ def scan_parquet(
     Scan parquet files with optional date range and dedup.
 
     Args:
-        paths: Parquet file paths to scan.
+        lf: Lazy scan of the selected Parquet partitions.
         filters: Polars filter expressions.
         start_date: Start date (YYYY-MM-DD).
         end_date: End date (YYYY-MM-DD).
@@ -45,8 +45,6 @@ def scan_parquet(
         Filtered, deduped, sorted DataFrame.
 
     """
-    lf = pl.scan_parquet(paths)
-
     for expr in filters:
         lf = lf.filter(expr)
 
