@@ -374,6 +374,7 @@ class TestFinancialStatementWindowRowIdentity:
         ]
 
     @pytest.mark.pit
+    @pytest.mark.parametrize("original_type", ["5", "11"])
     @pytest.mark.parametrize(
         ("method", "api", "scope"),
         [
@@ -390,7 +391,7 @@ class TestFinancialStatementWindowRowIdentity:
         ],
     )
     def test_tushare_statement_keeps_original_and_revision(
-        self, method: str, api: str, scope: dict[str, str]
+        self, method: str, api: str, scope: dict[str, str], original_type: str
     ) -> None:
         revised = {
             **_income_raw_rows()[0],
@@ -401,15 +402,16 @@ class TestFinancialStatementWindowRowIdentity:
         }
         original = {
             **revised,
-            "report_type": "5",
+            "report_type": original_type,
             "f_ann_date": "20131025",
             "basic_eps": 0.043,
         }
-        adapter = self._adapter([revised])
+        default_rows = [revised, {**original, "report_type": "1"}]
+        adapter = self._adapter(default_rows)
         adapter._client.query.side_effect = [
-            pl.DataFrame([revised]),
-            pl.DataFrame([original]),
-            pl.DataFrame(),
+            pl.DataFrame(default_rows),
+            pl.DataFrame([original]) if original_type == "5" else pl.DataFrame(),
+            pl.DataFrame([original]) if original_type == "11" else pl.DataFrame(),
             pl.DataFrame([{**revised, "report_type": "4"}]),
         ]
 
@@ -420,11 +422,34 @@ class TestFinancialStatementWindowRowIdentity:
             date(2014, 10, 28),
         ]
         assert frame["eps"].to_list() == [0.043, 0.11]
-        assert frame["source_report_type"].to_list() == ["5", "4"]
+        assert frame["source_report_type"].to_list() == [original_type, "4"]
         calls = [call.kwargs for call in adapter._client.query.call_args_list]
         assert [call.get("report_type") for call in calls] == [None, "5", "11", "4"]
         assert all(call["api_name"] == api for call in calls)
         assert all(call[key] == value for call in calls for key, value in scope.items())
+
+    @pytest.mark.pit
+    @pytest.mark.parametrize("reverse", [False, True])
+    @pytest.mark.parametrize("report_types", [("1", "1"), ("5", "11")])
+    def test_tushare_statement_marks_ambiguous_versions(
+        self, reverse: bool, report_types: tuple[str, str]
+    ) -> None:
+        first = _income_raw_rows()[0]
+        other = {**first, "f_ann_date": "20260817"}
+        rows = [
+            {**first, "report_type": report_types[0]},
+            {**first, "report_type": report_types[1], "basic_eps": 999.0},
+            other,
+        ]
+        if reverse:
+            rows.reverse()
+        adapter = self._adapter(rows)
+
+        frame = adapter.fetch_income_statement_vip(period="20260630").sort(
+            "knowledge_date"
+        )
+        assert frame["source_report_ambiguous"].to_list() == [True, False]
+        assert frame["source_report_type"].to_list() == [None, "1"]
 
 
 @pytest.mark.unit

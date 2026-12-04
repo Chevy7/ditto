@@ -420,10 +420,15 @@ class AppMarketQueryProvider(Provider):
         snapshots: ProviderSnapshotReader,
         lifecycle: PartitionLifecycleReader,
         snapshot_reads: SnapshotReadService,
+        metadata_service: MetadataService,
     ) -> FundamentalQueryFacade:
         """基本面查询 facade — 隐藏 CQRS 端口类型."""
         return FundamentalQueryFacade(
-            fundamental_store, snapshots, lifecycle, snapshot_reads
+            fundamental_store,
+            snapshots,
+            lifecycle,
+            snapshot_reads,
+            metadata_service.instrument,
         )
 
     @provide

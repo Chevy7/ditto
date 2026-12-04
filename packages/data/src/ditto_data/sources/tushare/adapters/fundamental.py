@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date
 from hashlib import sha256
 from itertools import batched
+from typing import cast
 
 import polars as pl
 from ditto_platform.foundation import Metrics, logger, traced
@@ -33,6 +34,7 @@ from ditto_data.sources.tushare.processors.transformer import (
     ColumnMapping,
     TushareDataTransformer,
 )
+from ditto_data.sources.tushare.utils.http_utils import response_to_dataframe
 
 # ── 财务报表字段定义 ──────────────────────────────────────────────
 # 披露锚 = f_ann_date（实际公告日，ADR 红线 4）；ann_date 可被 Tushare
@@ -219,6 +221,17 @@ def _row_hash_expr(frame: pl.DataFrame) -> pl.Expr:
     return pl.struct(pl.all()).hash()
 
 
+def _ambiguous_statement_amounts(
+    response: pl.DataFrame, disclosure: list[str], values: list[str]
+) -> pl.Expr:
+    latest = pl.col("report_type").eq("1").fill_null(True)
+    preferred = latest == latest.max().over(disclosure)
+    if "update_flag" in response.columns:
+        flag = pl.col("update_flag")
+        preferred &= flag.eq_missing(flag.filter(preferred).max().over(disclosure))
+    return pl.struct(values).filter(preferred).n_unique().over(disclosure) > 1
+
+
 def normalize_financial_disclosures(
     response: pl.DataFrame,
     dataset: str,
@@ -255,12 +268,19 @@ def normalize_financial_disclosures(
             dated_type = (
                 pl.when((report_type == "4").any().over(disclosure))
                 .then(pl.lit("4"))
+                .when((report_type == "5").any().over(disclosure))
+                .then(pl.lit("5"))
+                .when((report_type == "11").any().over(disclosure))
+                .then(pl.lit("11"))
                 .otherwise(report_type)
             )
+            conflict = pl.struct(values).n_unique().over(disclosure) > 1
             response = response.with_columns(
-                pl.when(pl.struct(values).n_unique().over(disclosure) == 1)
-                .then(dated_type)
-                .alias("source_report_type")
+                pl.when(~conflict).then(dated_type).alias("source_report_type"),
+                conflict.alias("source_report_conflict"),
+                _ambiguous_statement_amounts(response, disclosure, values).alias(
+                    "source_report_ambiguous"
+                ),
             )
     if {*disclosure, "update_flag"} <= set(response.columns):
         response = response.sort(order, maintain_order=True).unique(
@@ -269,9 +289,40 @@ def normalize_financial_disclosures(
 
     result = TushareDataTransformer.transform(response, dataset, mapping)
     if "source_report_type" in response.columns:
-        result = result.with_columns(response["source_report_type"])
+        result = result.with_columns(
+            response["source_report_type"],
+            response["source_report_conflict"],
+            response["source_report_ambiguous"],
+        )
 
     return result
+
+
+def statement_publication_rows(
+    dataset: str, record: dict[str, object], body: dict[str, object]
+) -> pl.DataFrame:
+    """Recover the exact normalized amounts of a dated source report page."""
+    api, mapping = {
+        "income_statement": ("income", INCOME_STATEMENT_MAPPING),
+        "balance_sheet": ("balancesheet", BALANCE_SHEET_MAPPING),
+        "cash_flow": ("cashflow", CASH_FLOW_MAPPING),
+    }[dataset]
+    parameters = record.get("request_parameters")
+    if (
+        record.get("source") != "tushare"
+        or record.get("api_name") not in (api, f"{api}_vip")
+        or not isinstance(parameters, dict)
+        or not isinstance(
+            (kind := cast(dict[str, object], parameters).get("report_type")), str
+        )
+        or kind not in ("4", "5", "11")
+        or not body.get("items")
+    ):
+        return pl.DataFrame()
+    frame = response_to_dataframe(body).filter(pl.col("report_type") == kind)
+    return TushareDataTransformer.transform(frame, dataset, mapping).with_columns(
+        pl.lit(kind).alias("source_report_type")
+    )
 
 
 class FundamentalTushareAdapter(BaseTushareAdapter):

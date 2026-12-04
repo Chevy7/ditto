@@ -127,6 +127,27 @@ def test_close_health_payload_checks_changes_after_cache_hit(tmp_path: Path) -> 
         reader.read_payload(artifact)
 
 
+@pytest.mark.pit
+def test_filtered_payload_rejects_drift_outside_requested_rows(tmp_path: Path) -> None:
+    store = FilesystemProviderPayloadStore(tmp_path)
+    frame = _payload(include_future=True)
+    artifact = store.retain_payload(
+        dataset_id="stock_daily", source="tushare", payload=frame
+    )
+    selected = pl.col("trade_date") == "2026-08-28"
+    assert store.read_filtered_payload(artifact, selected).equals(_payload())
+    assert store.read_filtered_payload(artifact, selected).equals(_payload())
+
+    path = tmp_path / artifact.uri
+    dates = path.stat()
+    frame.with_columns(
+        pl.when(selected).then(pl.col("close")).otherwise(999.0).alias("close")
+    ).write_parquet(path)
+    os.utime(path, ns=(dates.st_atime_ns, dates.st_mtime_ns))
+    with pytest.raises(ValueError, match="checksum or row count drifted"):
+        store.read_filtered_payload(artifact, selected)
+
+
 @pytest.mark.unit
 @pytest.mark.pit
 def test_provider_payload_rejects_tampered_content(tmp_path: Path) -> None:

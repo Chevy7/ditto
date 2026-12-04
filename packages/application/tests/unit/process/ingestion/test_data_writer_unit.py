@@ -9,6 +9,7 @@ from ditto_application.processes.ingestion.data_writer import IngestionDataWrite
 from ditto_platform.foundation import (
     Environment,
     ObservabilityConfig,
+    OnDuplicate,
     init,
     reset_for_testing,
 )
@@ -569,6 +570,51 @@ class TestWriteCapital:
 class TestWriteFundamental:
     """测试基本面写入路径。"""
 
+    @pytest.mark.pit
+    @pytest.mark.parametrize("dataset", ["balance_sheet", "cash_flow"])
+    def test_statement_receipt_does_not_rewrite_or_backdate_legacy_projection(
+        self,
+        data_writer,
+        mock_metadata_service,
+        mock_fundamental_store,
+        monkeypatch,
+        dataset,
+    ) -> None:
+        monkeypatch.setattr(
+            "ditto_application.processes.ingestion.data_writer.source_observation_ids",
+            lambda: ("retained-response",),
+        )
+        mock_metadata_service.instrument.resolve_instrument_ids_batch.return_value = {
+            "600000.SH": 1_000_001,
+            "600036.SH": 1_000_002,
+        }
+        report = date(2024, 12, 31)
+        announced = date(2025, 1, 8)
+        frame = pl.DataFrame(
+            {
+                "source_ticker": ["600000.SH", "600036.SH"],
+                "report_date": [report, report],
+                "knowledge_date": [announced, announced],
+                "effective_from": [announced, announced],
+                "effective_to": [None, None],
+                "source_report_type": ["1", None],
+                "source_report_ambiguous": [False, True],
+            }
+        )
+
+        result = data_writer.write_data(
+            dataset,
+            frame,
+            announced.isoformat(),
+            on_duplicate=OnDuplicate.VERIFY_IDENTICAL,
+        )
+
+        args, kwargs = getattr(mock_fundamental_store, f"save_{dataset}").call_args
+        assert result.rows_written == 2
+        assert kwargs["on_duplicate"] is OnDuplicate.KEEP_FIRST
+        assert args[0]["instrument_id"].to_list() == [1_000_001]
+        assert args[0]["effective_from"].item() > announced
+
     def test_write_fundamental_all_filtered_raises_typed_error(
         self,
         data_writer,
@@ -685,7 +731,6 @@ class TestToWriteResult:
         canonical_row_count 随历史漂移（local-101 正确性轴 W1）。
         """
         from ditto_application.processes.ingestion.data_writer import _to_write_result
-        from ditto_platform.foundation import OnDuplicate
 
         df = pl.DataFrame({"a": [1, 2, 3]})
         for strategy in (OnDuplicate.VERIFY_IDENTICAL, OnDuplicate.KEEP_FIRST):

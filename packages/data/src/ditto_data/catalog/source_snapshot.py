@@ -30,6 +30,7 @@ REQUALIFIED_MARGIN_ORIGIN = "requalified_margin_from_snapshot"
 FUND_SHARE_QUOTE_SNAPSHOT = "fund_share_quote_snapshot"
 _LEGACY_MARGIN_MARKET_TRADE_DATES = "margin_market_trade_dates"
 SNAPSHOT_WRITE_QUALITY_BASIS = "write_quality_basis"
+ISSUER_PUBLICATION_VERIFIED = "source_issuer_publication_verified"
 EQUIVALENT_QUALITY_BASIS = "equivalent_constraints"
 # local-130: issuer totals without dated proof of listed-only share scope.
 # Keep the original immutable payloads and COMPLETE receipts for audit.
@@ -391,6 +392,10 @@ class ProviderSnapshotReader(Protocol):
 @runtime_checkable
 class SourceObservationLinkReader(Protocol):
     """Read the raw acquisitions bound to an immutable snapshot."""
+
+    def get_raw_observation_ids(
+        self, snapshot_id: str, *, observed_before: datetime | None = None
+    ) -> tuple[str, ...]: ...
 
     def get_raw_observation_batches(
         self, snapshot_id: str

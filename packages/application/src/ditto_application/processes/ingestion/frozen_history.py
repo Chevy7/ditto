@@ -61,6 +61,9 @@ from ditto_data.services.cash_dividends import (
     implemented_cash_dividends,
     reviewed_nonholder_distributions,
 )
+from ditto_data.services.financial_statement_evidence import (
+    verify_statement_publications,
+)
 from ditto_data.services.income_statement_disclosures import reviewed_income_statements
 from ditto_data.services.issuer_suspensions import (
     issuer_quote_conflicts,
@@ -114,6 +117,10 @@ from ditto_application.financial_factors import (
     qualified_roe,
     statement_factor_values,
 )
+from ditto_application.financial_versions import (
+    FINANCIAL_DISCLOSURE_COLUMN,
+    resolve_financial_versions,
+)
 from ditto_application.processes.ingestion.data_provider import (
     frozen_interval_grid,
     resolve_frozen_snapshot_rows,
@@ -132,7 +139,6 @@ from ditto_application.published_history import (
 # 直接归并全部可见 payload（票 765 F1），不随其余数据集走拉取窗格子 lineage。
 _FINANCIAL_DATASETS = frozenset({"income_statement", "balance_sheet"})
 _LONG_FINANCIAL_WINDOWS = 8
-_FINANCIAL_DISCLOSURE_COLUMN = "source_disclosure_date"
 
 # 票 local-002：cross-grid lineage 按标的分块解析。块预算是「日历日 × 标的」
 # 格点数；lineage 逐行独立（exact 走 join、ranged 批量取每行覆盖窗最新者，
@@ -219,101 +225,10 @@ def _concat_retained[T: (pl.DataFrame, pl.LazyFrame)](frames: list[T]) -> T:
     return merged
 
 
-def _resolve_financial_versions(frame: pl.DataFrame, cutoff: date) -> pl.DataFrame:
-    """Bind each version to its dated publication or actual observation."""
-    disclosure_key = ["source_ticker", "report_date", "knowledge_date"]
-    receipt = "_observed_at"
-    provenance = "source_report_type"
-    payload_columns = [
-        name
-        for name in frame.columns
-        if name not in {receipt, "source_snapshot_id", provenance}
-    ]
-    versions = frame.sort(receipt, "source_snapshot_id").unique(
-        subset=[*payload_columns, receipt], keep="first", maintain_order=True
-    )
-    if versions.select(
-        pl.struct(*disclosure_key, receipt).is_duplicated().any()
-    ).item():
-        raise AppBuilderError(
-            "financial disclosure has conflicting values at one receipt time"
-        )
-
-    values = pl.struct(payload_columns)
-    versions = versions.filter(values.ne_missing(values.shift(1).over(disclosure_key)))
-    observed_next_day = (
-        pl.col(receipt)
-        .dt.convert_time_zone("Asia/Shanghai")
-        .dt.date()
-        .dt.offset_by("1d")
-    )
-    available = pl.max_horizontal("knowledge_date", observed_next_day)
-    if provenance in versions.columns:
-        # Only explicitly dated originals and adjusted comparatives can
-        # reconstruct publication history. Conflicting values for the same
-        # disclosure retain their actual receipt cutoffs.
-        publications = (
-            frame.with_columns(
-                values.n_unique().over(disclosure_key).alias("_disclosure_values")
-            )
-            .filter(
-                (pl.col("source") == "tushare")
-                & pl.col(provenance).is_in(["4", "5", "11"])
-                & (pl.col("report_date") <= pl.col("knowledge_date"))
-                & (pl.col("_disclosure_values") == 1)
-            )
-            .sort(receipt, "source_snapshot_id")
-            .unique(disclosure_key, keep="first")
-            .select(
-                *disclosure_key,
-                pl.col("source_snapshot_id").alias("_publication_snapshot_id"),
-            )
-        )
-        versions = (
-            versions.join(publications, on=disclosure_key, how="left")
-            .with_columns(
-                pl.coalesce("_publication_snapshot_id", "source_snapshot_id").alias(
-                    "source_snapshot_id"
-                )
-            )
-            .drop(provenance)
-        )
-        available = (
-            pl.when(pl.col("_publication_snapshot_id").is_not_null())
-            .then(pl.col("knowledge_date").dt.offset_by("1d"))
-            .otherwise(available)
-        )
-
-    return (
-        versions.with_columns(
-            pl.col("knowledge_date").alias(_FINANCIAL_DISCLOSURE_COLUMN),
-            available.alias("knowledge_date"),
-        )
-        .filter(pl.col("knowledge_date") <= cutoff)
-        .unique(
-            subset=[
-                "source_ticker",
-                "report_date",
-                _FINANCIAL_DISCLOSURE_COLUMN,
-                "knowledge_date",
-            ],
-            keep="last",
-            maintain_order=True,
-        )
-        .drop(receipt, "_publication_snapshot_id", strict=False)
-        .sort(
-            "source_ticker",
-            "report_date",
-            _FINANCIAL_DISCLOSURE_COLUMN,
-            "knowledge_date",
-        )
-    )
-
-
 def _financial_order(columns: Collection[str]) -> list[str]:
     order = ["report_date"]
-    if _FINANCIAL_DISCLOSURE_COLUMN in columns:
-        order.append(_FINANCIAL_DISCLOSURE_COLUMN)
+    if FINANCIAL_DISCLOSURE_COLUMN in columns:
+        order.append(FINANCIAL_DISCLOSURE_COLUMN)
     return [*order, "knowledge_date"]
 
 
@@ -710,7 +625,7 @@ class FrozenHistoryProvider:
             orjson.dumps(
                 [
                     identity,
-                    "financial-observation-versions-v5",
+                    "financial-observation-versions-v6",
                     visible_references,
                     visible_suspension_records(
                         [int(str(row["instrument_id"])) for row in self.roster],
@@ -2250,6 +2165,13 @@ class FrozenHistoryProvider:
                 prior is not None
                 and prior.recipe == recipe
                 and not (dataset == "income_statement" and self._income_disclosures)
+                and not (
+                    dataset in _FINANCIAL_DATASETS
+                    and any(
+                        '"source_report_type"' in (item.schema_fingerprint or "")
+                        for item in candidates
+                    )
+                )
                 and prior.native_schema
                 == bound.manifest.datasets[dataset].schema_fingerprint
             ):
@@ -3173,10 +3095,11 @@ class FrozenHistoryProvider:
                 )
             )
             self._check_disclosure_identity(frame, dataset)
+            frame = frame.filter(
+                pl.col("source_ticker") == self._disclosure_ticker("knowledge_date")
+            )
             frames.append(
-                frame.filter(
-                    pl.col("source_ticker") == self._disclosure_ticker("knowledge_date")
-                )
+                self._verify_statement_evidence(snapshot, frame)
                 .with_columns(pl.lit(list(observations)).alias("_observed_at"))
                 .explode("_observed_at")
             )
@@ -3191,16 +3114,25 @@ class FrozenHistoryProvider:
             raise AppBuilderError(
                 f"missing retained {dataset}: {sorted(scope)} ..{end}"
             )
-        provider = _resolve_financial_versions(_concat_retained(frames), disclosed)
+        provider = resolve_financial_versions(_concat_retained(frames), disclosed)
         if verified.is_empty():
             return provider
-        disclosure_key = ["instrument_id", "report_date", _FINANCIAL_DISCLOSURE_COLUMN]
+        disclosure_key = ["instrument_id", "report_date", FINANCIAL_DISCLOSURE_COLUMN]
         # The issuer's reviewed consolidated statement controls that disclosure.
         # Tushare observations remain in the source ledger for audit and repair.
         observed = provider.join(
             verified.select(disclosure_key), on=disclosure_key, how="anti"
         )
         return _concat_retained([observed, verified])
+
+    def _verify_statement_evidence(
+        self, snapshot: ProviderSnapshot, frame: pl.DataFrame
+    ) -> pl.DataFrame:
+        if "source_report_type" not in frame.columns:
+            return frame
+        return verify_statement_publications(
+            self._reader, snapshot, frame, cutoff=self.frozen_at
+        )
 
     def _issuer_income_frame(
         self, scope: dict[str, InstrumentId], cutoff: date
@@ -3223,7 +3155,7 @@ class FrozenHistoryProvider:
                         "effective_from": available,
                         "effective_to": None,
                         "knowledge_date": item.notice_date,
-                        _FINANCIAL_DISCLOSURE_COLUMN: item.notice_date,
+                        FINANCIAL_DISCLOSURE_COLUMN: item.notice_date,
                         "source_snapshot_id": identity,
                         "source": "cninfo:issuer-disclosure",
                         **item.values,

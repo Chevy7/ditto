@@ -12,6 +12,20 @@ from ditto_platform.foundation import OnDuplicate, logger
 from ditto_data.models.metadata import FundReportEvidence
 from ditto_data.services.deps import FundamentalReaders, FundamentalWriters
 from ditto_data.storage.fundamental.fund_portfolio.identity import FundIdentityStore
+from ditto_data.storage.fundamental.specs import (
+    BALANCE_SHEET_SPEC,
+    CASH_FLOW_SPEC,
+    INCOME_STATEMENT_SPEC,
+)
+
+
+def statement_query_columns(dataset: str) -> tuple[str, ...]:
+    """Return the workbench's public projection for a financial statement."""
+    return {
+        "balance_sheet": BALANCE_SHEET_SPEC,
+        "cash_flow": CASH_FLOW_SPEC,
+        "income_statement": INCOME_STATEMENT_SPEC,
+    }[dataset].all_columns
 
 
 class FundamentalStore:

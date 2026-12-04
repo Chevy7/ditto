@@ -468,7 +468,13 @@ def test_financial_versions_follow_recorded_observations():
 
 
 @pytest.mark.parametrize(("revision_type", "later_eps"), [("4", 999.0), ("1", 1.0)])
-def test_financial_history_uses_dated_report_versions(revision_type, later_eps):
+def test_financial_history_uses_dated_report_versions(
+    revision_type, later_eps, monkeypatch
+):
+    monkeypatch.setattr(
+        "ditto_application.processes.ingestion.frozen_history.verify_statement_publications",
+        lambda _reader, _snapshot, frame, **_kwargs: frame,
+    )
     provider, _, _ = _provider(financial_report_types=("5", revision_type))
 
     at_announcement = provider.get_income_statement(int(_IID), date(2014, 10, 13))
