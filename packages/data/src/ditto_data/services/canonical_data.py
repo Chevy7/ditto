@@ -57,6 +57,10 @@ RESTRICTED_VALUATION_PREFIX = "restricted-valuation."
 _DEFAULT_CACHE_BYTES = 256 * 1024 * 1024
 
 
+class CanonicalPublicationBusy(ValueError):
+    """A publisher or maintenance process temporarily owns the writer lock."""
+
+
 class PublicationInputs(BaseModel):
     """Fixed source, interpretation and implementation identities for a build."""
 
@@ -310,7 +314,9 @@ class CanonicalDataService:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as exc:
-                raise ValueError("canonical publication already in progress") from exc
+                raise CanonicalPublicationBusy(
+                    "canonical publication already in progress"
+                ) from exc
             yield
 
     @contextmanager

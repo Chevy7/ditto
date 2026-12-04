@@ -66,6 +66,7 @@ class ClosePublicationReceipt(BaseModel):
     scope_issue_details: dict[str, str] | None = None
     invalidated_at: datetime | None = None
     recovered_at: datetime | None = None
+    workstation_baseline_issue: str | None = None
 
 
 class CloseDatasetEvidence(BaseModel):

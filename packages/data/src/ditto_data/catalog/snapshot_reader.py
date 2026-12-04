@@ -21,9 +21,14 @@ from ditto_data.ingestion.partition_state import PartitionLifecycleReader
 
 __all__ = [
     "SnapshotContents",
+    "SnapshotInstrumentUnavailable",
     "SnapshotReadService",
     "SourceTickerResolver",
 ]
+
+
+class SnapshotInstrumentUnavailable(ValueError):
+    """The instrument had no visible identity in the ticker-keyed observation."""
 
 
 class SourceTickerResolver(Protocol):
@@ -246,7 +251,7 @@ class SnapshotReadService:
         ]
         if unresolved:
             rendered = ", ".join(str(item) for item in unresolved)
-            raise ValueError(
+            raise SnapshotInstrumentUnavailable(
                 "snapshot replay cannot resolve instrument identities: " + rendered
             )
         pairs = pl.DataFrame(

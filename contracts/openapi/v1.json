@@ -13650,6 +13650,17 @@
             "format": "date",
             "title": "Trade Date",
             "type": "string"
+          },
+          "workstation_baseline_issue": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workstation Baseline Issue"
           }
         },
         "required": [

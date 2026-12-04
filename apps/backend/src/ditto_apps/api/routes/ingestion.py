@@ -127,8 +127,13 @@ async def get_workstation_input(
         baseline = await run_blocking(service.baseline, query.baseline_id)
         if baseline is None:
             raise NotFoundError("no active workstation baseline")
+        joint_day = (
+            (query.trade_date or baseline.publications[0].through)
+            if query.joint
+            else None
+        )
         versions = (
-            await run_blocking(service.joint_versions, baseline)
+            await run_blocking(service.joint_versions, baseline, joint_day)
             if query.joint
             else None
         )
@@ -142,6 +147,12 @@ async def get_workstation_input(
             share = await run_blocking(
                 service.listed_share, baseline, query.instrument_id, query.trade_date
             )
+            if joint_day is not None and (
+                share is None or share.trade_date != joint_day
+            ):
+                raise AppQueryError(
+                    f"listed shares are pending for the same business date {joint_day}"
+                )
             return APIResponse(
                 data=WorkstationInputResponse(
                     baseline_id=baseline.baseline_id,
@@ -167,6 +178,16 @@ async def get_workstation_input(
             instrument_id=query.instrument_id,
             source_ticker=query.source_ticker,
         )
+        if joint_day is not None and (
+            result.through != joint_day
+            or (
+                result.frame.is_empty()
+                and result.empty_reason != "VERIFIED_EMPTY_OBSERVATION"
+            )
+        ):
+            raise AppQueryError(
+                f"requested input is unavailable for the same business date {joint_day}"
+            )
         return APIResponse(
             data=WorkstationInputResponse(
                 baseline_id=baseline.baseline_id,
@@ -174,6 +195,7 @@ async def get_workstation_input(
                 through=result.through,
                 source_cutoff=result.cutoff,
                 joint_versions=versions,
+                reason=result.empty_reason,
                 rows=result.frame.to_dicts(),
             )
         )

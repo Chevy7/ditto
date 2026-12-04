@@ -670,16 +670,31 @@ def _observe_committed_publication(
             update={"recovered_at": observed.recovered_at or datetime.now(UTC)}
         )
     recorded = store.record_publication(original, observed)
+    issue = None
     try:
-        if (
-            qualified := _published_versions(recorded)
-        ) and verifications.has_active_baseline():
-            container.get(WorkstationBaselineService).advance(qualified)
+        if verifications.has_active_baseline():
+            invalidated = frozenset(
+                version
+                for scope, version in (
+                    (FULL_A_SHARE_HISTORY, recorded.data_version_id),
+                    (CLOSE_ETF_HISTORY, recorded.etf_data_version_id),
+                )
+                if version
+                and (recorded.scope_issues or {}).get(scope) == "VERSION_UNAVAILABLE"
+            )
+            container.get(WorkstationBaselineService).advance(
+                _published_versions(recorded), invalidated=invalidated
+            )
     except (AppError, OSError, ValueError) as error:
+        issue = type(error).__name__
         logger.warning(
             "Workstation baseline advancement pending",
             trade_date=day.isoformat(),
             reason=str(error),
+        )
+    if issue != recorded.workstation_baseline_issue:
+        recorded = store.record_publication(
+            recorded, recorded.model_copy(update={"workstation_baseline_issue": issue})
         )
     return recorded, outcome
 
@@ -1006,9 +1021,13 @@ def _notify(
 
 def close_needs_followup(receipt: ClosePublicationReceipt) -> bool:
     """Return whether the data release or its registered factors remain open."""
-    return receipt.status in {"waiting", "blocked"} or (
-        receipt.status == "published"
-        and receipt.factor_status in {"waiting", "blocked"}
+    return (
+        receipt.workstation_baseline_issue is not None
+        or receipt.status in {"waiting", "blocked"}
+        or (
+            receipt.status == "published"
+            and receipt.factor_status in {"waiting", "blocked"}
+        )
     )
 
 
