@@ -669,7 +669,19 @@ def _observe_committed_publication(
         observed = observed.model_copy(
             update={"recovered_at": observed.recovered_at or datetime.now(UTC)}
         )
-    return store.record_publication(original, observed), outcome
+    recorded = store.record_publication(original, observed)
+    try:
+        if (
+            qualified := _published_versions(recorded)
+        ) and verifications.has_active_baseline():
+            container.get(WorkstationBaselineService).advance(qualified)
+    except (AppError, OSError, ValueError) as error:
+        logger.warning(
+            "Workstation baseline advancement pending",
+            trade_date=day.isoformat(),
+            reason=str(error),
+        )
+    return recorded, outcome
 
 
 def _check_close_deadline(
@@ -911,15 +923,6 @@ def _run_locked_close(
         container, store, report, prior, reconcile_publication=reconcile_publication
     )
     receipt = store.record_publication(store.read(day), receipt)
-    if qualified := _published_versions(receipt):
-        try:
-            container.get(WorkstationBaselineService).advance(qualified)
-        except (OSError, ValueError) as error:
-            logger.warning(
-                "Workstation baseline advancement pending",
-                trade_date=day.isoformat(),
-                reason=str(error),
-            )
     if FULL_A_SHARE_HISTORY in _published_versions(
         receipt
     ) and receipt.factor_status in {
@@ -1348,6 +1351,7 @@ def read_close_session(
             last_available_release=release,
             last_available_etf_release=etf_release,
             scope_verified_at=verified_at,
+            workstation_baseline=verifications.baseline_status(),
             margin=CloseMarginEvidence.model_validate(margin(day)),
             deadlines=store.read_cutoffs(day),
             schedule=store.read_schedule(day),

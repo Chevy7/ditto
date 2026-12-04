@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from dataclasses import asdict
 from datetime import date
 from typing import Annotated, Literal
 
 from dishka import AsyncContainer, FromComponent
 from dishka.integrations.fastapi import inject
 from ditto_application.config import get_all_datasets
+from ditto_application.exceptions import AppQueryError
 from ditto_application.processes.ingestion.workstation_baseline import (
     WorkstationBaselineService,
 )
@@ -25,10 +27,10 @@ from ditto_application.queries.ingestion_status import (
     IngestionStatusQueryFacade,
     summarize_status_by_maturity,
 )
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Path, Query
 
 from ditto_apps.api.deps import paginate, pagination_params
-from ditto_apps.api.errors import NotFoundError
+from ditto_apps.api.errors import NotFoundError, raise_business_error
 from ditto_apps.api.routes.ingestion_source_health_mapping import (
     to_catalog_source_health_report_response,
     to_catalog_source_health_summary_report_response,
@@ -36,7 +38,8 @@ from ditto_apps.api.routes.ingestion_source_health_mapping import (
 from ditto_apps.jobs.close_session import read_close_session
 from ditto_apps.models.close_session import (
     CloseReadinessResponse,
-    WorkstationBaselineStatus,
+    WorkstationInputQuery,
+    WorkstationInputResponse,
 )
 from ditto_apps.models.common import APIResponse, PaginationRequest
 from ditto_apps.models.ingestion import (
@@ -105,23 +108,77 @@ async def get_close_readiness(
     """Show retained close evidence for the selected trading session."""
     receipts = await close_receipt_context(container) if view == "receipt" else None
     report = await run_blocking(read_close_session, trade_date, receipts=receipts)
-    service = await container.get(WorkstationBaselineService)
-    if baseline := await run_blocking(service.baseline):
-        report.workstation_baseline = WorkstationBaselineStatus(
-            baseline_id=baseline.baseline_id,
-            scope_through={
-                item.scope_key: item.through for item in baseline.publications
-            },
-            listed_share_through=max(
-                (
-                    item.through
-                    for item in baseline.observations
-                    if item.dataset == "fund_share"
-                ),
-                default=None,
-            ),
-        )
     return APIResponse(data=report)
+
+
+@router.get(
+    "/workstation-inputs/{dataset}",
+    response_model=APIResponse[WorkstationInputResponse],
+    operation_id="ingestion_get_workstation_input",
+)
+@inject
+async def get_workstation_input(
+    service: Annotated[WorkstationBaselineService, FromComponent()],
+    dataset: Annotated[str, Path(min_length=1, max_length=64)],
+    query: Annotated[WorkstationInputQuery, Query()],
+) -> APIResponse[WorkstationInputResponse]:
+    """Read a canonical session or retained source input from one baseline."""
+    try:
+        baseline = await run_blocking(service.baseline, query.baseline_id)
+        if baseline is None:
+            raise NotFoundError("no active workstation baseline")
+        versions = (
+            await run_blocking(service.joint_versions, baseline)
+            if query.joint
+            else None
+        )
+        if (
+            dataset == "fund_share"
+            and query.scope is None
+            and query.instrument_id is not None
+        ):
+            if query.trade_date is None:
+                raise AppQueryError("listed share reads require trade_date")
+            share = await run_blocking(
+                service.listed_share, baseline, query.instrument_id, query.trade_date
+            )
+            return APIResponse(
+                data=WorkstationInputResponse(
+                    baseline_id=baseline.baseline_id,
+                    input_identity=share.snapshot_id if share else None,
+                    through=share.trade_date if share else None,
+                    joint_versions=versions,
+                    reason=(
+                        "LISTED_SHARE_SCOPE_UNAVAILABLE"
+                        if share is None
+                        else "LISTED_SHARE_TARGET_PENDING"
+                        if share.trade_date < query.trade_date
+                        else None
+                    ),
+                    rows=[asdict(share)] if share else [],
+                )
+            )
+        result = await run_blocking(
+            service.read_input,
+            baseline,
+            dataset,
+            scope=query.scope,
+            day=query.trade_date,
+            instrument_id=query.instrument_id,
+            source_ticker=query.source_ticker,
+        )
+        return APIResponse(
+            data=WorkstationInputResponse(
+                baseline_id=baseline.baseline_id,
+                input_identity=result.identity,
+                through=result.through,
+                source_cutoff=result.cutoff,
+                joint_versions=versions,
+                rows=result.frame.to_dicts(),
+            )
+        )
+    except (AppQueryError, OSError, ValueError) as error:
+        raise_business_error(error, conflict_keywords=("same business date",))
 
 
 @router.get(

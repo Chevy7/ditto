@@ -821,14 +821,7 @@ class BacktestRuntimeBuilder:
             universe = runtime.spec.universe
             explicit_version = data_version_id is not None
             if not explicit_version and (baseline := canonical.workstation_baseline()):
-                data_version_id = next(
-                    (
-                        item.version_id
-                        for item in baseline.publications
-                        if item.scope_key == universe
-                    ),
-                    None,
-                )
+                data_version_id = baseline.select((universe,))[universe]
             return canonical.bind(
                 data_version_id,
                 scope_key=universe,

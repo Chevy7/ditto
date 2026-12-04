@@ -277,7 +277,7 @@ def workstation_baseline(
             )
             result["listed_share"] = asdict(share) if share is not None else None
         output_json_dict(result)
-    except (OSError, ValueError) as error:
+    except (AppQueryError, OSError, ValueError) as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(2) from error
     finally:
@@ -294,7 +294,7 @@ def stage_workstation_baseline() -> None:
                 container, close_operations_root(container)
             )
         )
-    except (OSError, ValueError) as error:
+    except (AppQueryError, OSError, ValueError) as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(2) from error
     finally:

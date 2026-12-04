@@ -10,6 +10,10 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 _Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 
 
+class WorkstationBaselineChanged(ValueError):
+    """A publication or the active combination advanced concurrently."""
+
+
 class BaselinePublication(BaseModel):
     """One qualified canonical scope and its actual business-date window."""
 

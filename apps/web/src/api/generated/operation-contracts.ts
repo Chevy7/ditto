@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: f00402f7d6533a0cadb0e71038eceadf4adbccbd9174c76f2e400194d6d095de
+ * Schema SHA-256: d9763b6ec3316fe7157b40b4f9d57213ce977c17fb3342f4504d22b6ca42c8bc
  * Generator: ditto-operation-response-contracts 4
  */
 
@@ -538,6 +538,16 @@ export const operationResponseContracts = {
     "default": ["application/json"],
   },
   "get /api/v1/ingestion/status": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "get /api/v1/ingestion/workstation-inputs/{dataset}": {
     "200": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
@@ -2473,6 +2483,13 @@ export const operationRequestContracts = {
   "get /api/v1/ingestion/status": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
+    },
+  },
+  "get /api/v1/ingestion/workstation-inputs/{dataset}": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["dataset"],
+      "query": ["baseline_id", "instrument_id", "joint", "scope", "source_ticker", "trade_date"],
     },
   },
   "get /api/v1/macro/indicators/metadata": {

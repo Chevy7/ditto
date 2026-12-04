@@ -47,6 +47,7 @@ from ditto_data.catalog.workstation_baseline import (
     BaselineObservation,
     BaselinePublication,
     WorkstationBaseline,
+    WorkstationBaselineChanged,
 )
 from ditto_data.services.issuer_suspensions import verify_issuer_status_rows
 from ditto_data.services.paid_rights import RETAINED_FUYAO_PREFIX
@@ -888,14 +889,28 @@ class CanonicalDataService:
             return self._baseline_from(connection, baseline_id)
 
     def activate_workstation_baseline(
-        self, baseline_id: str, *, previous: str | None
+        self,
+        baseline_id: str,
+        *,
+        previous: str | None,
+        expected_versions: Mapping[str, str] | None = None,
     ) -> None:
         """Atomically replace the default only if the expected baseline still wins."""
         with self.maintenance(), self._registration_writer() as connection:
             connection.execute("BEGIN IMMEDIATE")
             active = self._baseline_from(connection, None)
             if (active.baseline_id if active else None) != previous:
-                raise ValueError("active workstation baseline changed")
+                raise WorkstationBaselineChanged("active workstation baseline changed")
+            current = dict(
+                connection.execute("SELECT scope_key, version_id FROM current")
+            )
+            if expected_versions and any(
+                current.get(scope) != version
+                for scope, version in expected_versions.items()
+            ):
+                raise WorkstationBaselineChanged(
+                    "qualified canonical publication changed"
+                )
             baseline = self._baseline_from(connection, baseline_id)
             if baseline is None:
                 raise ValueError("workstation baseline is not registered")
@@ -908,6 +923,22 @@ class CanonicalDataService:
             connection.execute(
                 "UPDATE workstation_baselines SET active = 1 WHERE id = ?",
                 (baseline_id,),
+            )
+
+    def verify_baseline_observations(
+        self, evidence_root: Path, baseline: WorkstationBaseline
+    ) -> None:
+        """Prove that the bound canonical identities and supplementary bytes survive."""
+        for item in baseline.publications:
+            self.bind(item.version_id, scope_key=item.scope_key)
+        payloads = FilesystemProviderPayloadStore(evidence_root)
+        for binding in baseline.observations:
+            verify_recovery_payloads(
+                evidence_root / "metadata/metadata.sqlite",
+                payloads,
+                (binding.snapshot_id,),
+                binding.knowledge_cutoff,
+                binding=binding,
             )
 
     @classmethod
@@ -1177,6 +1208,8 @@ class CanonicalDataService:
                     _recovery_provider_sources(inputs, verify_retained_adjustments),
                     inputs.source_cutoff,
                 )
+            if baseline := self.workstation_baseline():
+                self.verify_baseline_observations(evidence_root, baseline)
         return current
 
     def _verify_registered_files(

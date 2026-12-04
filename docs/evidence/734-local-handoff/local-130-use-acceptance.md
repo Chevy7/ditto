@@ -63,3 +63,14 @@
 | `macro_indicators` | 名册、基金和其他市场 | 隔夜 SHIBOR 已补已知尾差。60 条序列的历史修订、发布制度、合法停采和迟发还需按系列签结。 |
 
 三表 302 个整表键、ETF 份额 715 日和 2,301 个早期原生限价日继续逐项保留。前两类差额的物理分母、状态原件和非适用项见逐键清单。样本读取只证明所用身份与日期，严格研究的有效窗口从该策略的版本资格与分母读回。 [逐键余项](/Users/chevy/Desktop/code/ditto/.cache/local-130/issuer-archive-20261204/remaining-originals-current.json)
+
+## 固定读回入口
+
+首页收盘核验区展示当前基线、A 股及 ETF 实际交易日、场内份额最近合格日。
+`GET /api/v1/ingestion/workstation-inputs/{dataset}` 默认从生效组合读回，显式使用
+`baseline_id` 可原样重开。行情和执行输入以 `scope`、`instrument_id`、`trade_date`
+选定交易日。财报及全球指数以 `source_ticker` 读取组合所绑来源观察并返回其信息截止。
+场内份额以 `instrument_id`、`trade_date` 读取最后合格值及适用的相邻日变动，
+必要时显示请求日仍待到件或不在当前支持窗。联合用途传 `joint=true`，两市场需有同日合格输入。
+回测发布资格默认解析基线中的适用范围，明确指定的旧运行继续使用记录身份。财报历史可见性与
+严格执行资格沿各自策略的现有预检。

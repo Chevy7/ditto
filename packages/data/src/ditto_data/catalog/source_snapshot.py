@@ -21,6 +21,7 @@ __all__ = [
     "margin_market_identity_scope",
     "report_period_gaps_for_snapshot",
     "request_parameters_hash",
+    "research_withdrawn_for_snapshot",
     "snapshot_identity",
 ]
 
@@ -64,6 +65,11 @@ def report_period_gaps_for_snapshot(snapshot_id: str) -> tuple[str, ...]:
     ):
         return ("2025-12-31", "2026-06-30")
     return ()
+
+
+def research_withdrawn_for_snapshot(snapshot_id: str) -> bool:
+    """Test consumption eligibility without changing the retained observation."""
+    return snapshot_id in _WITHDRAWN_FUND_SHARE_SNAPSHOTS
 
 
 def _validate_text(field: str, value: str) -> None:
@@ -173,7 +179,7 @@ class ProviderSnapshot:
     @property
     def research_withdrawn(self) -> bool:
         """Deny new consumption of the exact adjudicated snapshot."""
-        return self.snapshot_id in _WITHDRAWN_FUND_SHARE_SNAPSHOTS
+        return research_withdrawn_for_snapshot(self.snapshot_id)
 
     @property
     def ambiguous_dividend_day(self) -> bool:

@@ -27,6 +27,7 @@ from ditto_data.catalog.snapshot_completion import (
 from ditto_data.catalog.source_health_evidence import SourceHealthFacts
 from ditto_data.catalog.source_observation import source_observation_ids
 from ditto_data.catalog.source_snapshot import ProviderSnapshot
+from ditto_data.catalog.workstation_baseline import BaselineObservation
 from ditto_data.ingestion.partition_state_store import (
     SQLitePartitionLifecycleStore,
     checkpoint_from_row,
@@ -90,6 +91,8 @@ def verify_recovery_payloads(
     payloads: ProviderPayloadReader,
     sources: tuple[str, ...],
     cutoff: datetime,
+    *,
+    binding: BaselineObservation | None = None,
 ) -> None:
     """Read the normalized provider objects named by current publications."""
     required = [
@@ -110,6 +113,7 @@ def verify_recovery_payloads(
             snapshot = _snapshot_from_row(dict(row))
             if snapshot.expected_snapshot_id() != sid or snapshot.created_at > cutoff:
                 raise ValueError(f"invalid provider snapshot identity or time: {sid}")
+            _verify_workstation_observation(snapshot, binding)
             candidates = [snapshot]
             if origin_id := snapshot.margin_requalified_from:
                 origin = con.execute(
@@ -131,7 +135,13 @@ def verify_recovery_payloads(
             ):
                 raise ValueError(f"provider snapshot has no COMPLETE checkpoint: {sid}")
             if attests_empty_ticker_response(snapshot) or (
-                snapshot.dataset_id in {"income_statement", "balance_sheet"}
+                snapshot.dataset_id
+                in {
+                    "income_statement",
+                    "balance_sheet",
+                    "earnings_forecast",
+                    "earnings_express",
+                }
                 and attests_empty_provider_response(snapshot)
             ):
                 continue
@@ -147,6 +157,33 @@ def verify_recovery_payloads(
                     schema_fingerprint=snapshot.schema_fingerprint,
                 )
             )
+
+
+def _verify_workstation_observation(
+    snapshot: ProviderSnapshot, binding: BaselineObservation | None
+) -> None:
+    if binding is None:
+        return
+    identity = (
+        snapshot.snapshot_id,
+        snapshot.dataset_id,
+        snapshot.source,
+        snapshot.checksum,
+    )
+    expected = (binding.snapshot_id, binding.dataset, binding.source, binding.checksum)
+    if (
+        snapshot.research_withdrawn
+        or identity != expected
+        or not (
+            date.fromisoformat(snapshot.request_start)
+            <= binding.first
+            <= binding.through
+            <= date.fromisoformat(snapshot.request_end)
+        )
+    ):
+        raise ValueError(
+            f"invalid workstation observation binding: {binding.snapshot_id}"
+        )
 
 
 class SQLiteProviderSnapshotStore:

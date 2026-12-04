@@ -17,16 +17,23 @@ from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapsho
 from ditto_data.catalog.workstation_baseline import (
     BaselineObservation,
     WorkstationBaseline,
+    WorkstationBaselineChanged,
 )
 from ditto_data.ingestion.partition_state import PartitionLifecycleReader
 from ditto_data.services.canonical_data import CanonicalDataService, CanonicalRead
 
+from ditto_application.exceptions import AppQueryError
 from ditto_application.fund_share_coverage import FundShareCoverage
 from ditto_application.processes.ingestion.advance_history import CLOSE_ETF_HISTORY
 from ditto_application.processes.ingestion.historical_members import (
     FULL_A_SHARE_HISTORY,
 )
 from ditto_application.published_history import PublishedHistoryScope
+from ditto_application.queries.provider_snapshot import (
+    ProviderSnapshotQuery,
+    SnapshotReplayRequest,
+)
+from ditto_application.queries.snapshot_readiness import FieldRequirement
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 _OBSERVATION_DATASETS = (
@@ -50,6 +57,16 @@ class ListedShareObservation:
     change_10k: float | None
 
 
+@dataclass(frozen=True, slots=True)
+class WorkstationInput:
+    """A fixed data projection with the exact input identity and selected date."""
+
+    identity: str
+    through: date
+    cutoff: datetime
+    frame: pl.DataFrame
+
+
 class WorkstationBaselineService:
     """Use existing canonical and snapshot readers for one fixed workstation input."""
 
@@ -60,53 +77,83 @@ class WorkstationBaselineService:
         lifecycle: PartitionLifecycleReader,
         reads: SnapshotReadService,
         shares: FundShareCoverage,
+        replay: ProviderSnapshotQuery,
     ) -> None:
         self._canonical = canonical
         self._snapshots = snapshots
         self._lifecycle = lifecycle
         self._reads = reads
         self._shares = shares
+        self._replay = replay
 
     def baseline(self, baseline_id: str | None = None) -> WorkstationBaseline | None:
         """Resolve the current or explicitly named baseline once for an operation."""
         return self._canonical.workstation_baseline(baseline_id)
 
+    def joint_versions(self, baseline: WorkstationBaseline) -> dict[str, str]:
+        """Qualify both current business dates together for joint consumption."""
+        versions = baseline.select((FULL_A_SHARE_HISTORY, CLOSE_ETF_HISTORY))
+        self._canonical.assert_usable(
+            versions[FULL_A_SHARE_HISTORY], versions[CLOSE_ETF_HISTORY]
+        )
+        return versions
+
     def stage(self, versions: dict[str, str]) -> WorkstationBaseline:
-        """Freeze the two qualified scopes and their independently available inputs."""
-        stock = self._canonical.bind(
-            versions[FULL_A_SHARE_HISTORY], scope_key=FULL_A_SHARE_HISTORY
-        )
-        stock_day = PublishedHistoryScope.model_validate(
-            stock.manifest.inputs.context
-        ).end
-        observations = tuple(
-            self._binding(snapshot)
-            for dataset in _OBSERVATION_DATASETS
-            if (snapshot := self._latest_market_observation(dataset, stock_day))
-            is not None
-        )
-        shares = self._share_bindings(versions[CLOSE_ETF_HISTORY], datetime.now(UTC))
-        return self._canonical.stage_workstation_baseline(
-            versions, (*observations, *shares)
-        )
+        """Freeze qualified scopes and their independently available inputs."""
+        observations: tuple[BaselineObservation, ...] = ()
+        if stock_version := versions.get(FULL_A_SHARE_HISTORY):
+            stock = self._canonical.bind(stock_version, scope_key=FULL_A_SHARE_HISTORY)
+            stock_day = PublishedHistoryScope.model_validate(
+                stock.manifest.inputs.context
+            ).end
+            observations = tuple(
+                self._binding(snapshot)
+                for dataset in _OBSERVATION_DATASETS
+                if (snapshot := self._latest_market_observation(dataset, stock_day))
+                is not None
+            )
+        if etf_version := versions.get(CLOSE_ETF_HISTORY):
+            observations += self._share_bindings(etf_version, datetime.now(UTC))
+        for binding in observations:
+            self.read_observation(binding)
+        return self._canonical.stage_workstation_baseline(versions, observations)
 
     def advance(self, qualified: dict[str, str]) -> None:
         """Advance after close readback while keeping the first activation explicit."""
-        active = self.baseline()
-        if active is None or not qualified:
-            return
-        current = self._canonical.current_version_ids()
-        versions = {item.scope_key: item.version_id for item in active.publications}
-        versions.update(
-            (scope, version)
-            for scope, version in qualified.items()
-            if scope in versions and current.get(scope) == version
-        )
-        candidate = self.stage(versions)
-        if candidate != active:
-            self._canonical.activate_workstation_baseline(
-                candidate.baseline_id, previous=active.baseline_id
+        for attempt in range(2):
+            active = self.baseline()
+            if active is None:
+                return
+            current = self._canonical.current_version_ids()
+            expected = {
+                scope: version
+                for scope, version in qualified.items()
+                if current.get(scope) == version
+            }
+            unavailable = self._canonical.unusable_versions(
+                {item.version_id for item in active.publications}
             )
+            versions = {
+                item.scope_key: item.version_id
+                for item in active.publications
+                if item.version_id not in unavailable
+            } | expected
+            if not versions:
+                return
+            candidate = self.stage(versions)
+            if candidate == active:
+                return
+            try:
+                self._canonical.activate_workstation_baseline(
+                    candidate.baseline_id,
+                    previous=active.baseline_id,
+                    expected_versions=expected,
+                )
+            except WorkstationBaselineChanged:
+                if attempt:
+                    raise
+            else:
+                return
 
     def read_observation(self, binding: BaselineObservation) -> pl.DataFrame:
         """Read exact retained bytes under their completion and acquisition cutoff."""
@@ -117,11 +164,11 @@ class WorkstationBaselineService:
             or (snapshot.dataset_id, snapshot.source, snapshot.checksum)
             != (binding.dataset, binding.source, binding.checksum)
         ):
-            raise ValueError("workstation observation is unavailable")
+            raise AppQueryError("workstation observation is unavailable")
         if not snapshot.payload_retained:
             if self._is_verified_empty(snapshot) and self._binding(snapshot) == binding:
                 return pl.DataFrame()
-            raise ValueError("workstation observation payload is unavailable")
+            raise AppQueryError("workstation observation payload is unavailable")
         frame = self._reads.read(
             binding.snapshot_id, completed_before=binding.knowledge_cutoff
         ).frame
@@ -135,6 +182,71 @@ class WorkstationBaselineService:
                 pl.col("trade_date").is_between(binding.first, binding.through)
             )
         return frame
+
+    def read_input(
+        self,
+        baseline: WorkstationBaseline,
+        dataset: str,
+        *,
+        scope: str | None,
+        day: date | None,
+        instrument_id: int | None,
+        source_ticker: str | None,
+    ) -> WorkstationInput:
+        """Read a canonical session or the latest bound source observation by date."""
+        if scope is not None:
+            version = baseline.select((scope,))[scope]
+            publication = next(
+                item for item in baseline.publications if item.scope_key == scope
+            )
+            target = day or publication.through
+            if not publication.first <= target <= publication.through:
+                raise AppQueryError(
+                    f"available from {publication.first} through {publication.through}"
+                )
+            if instrument_id is None:
+                raise AppQueryError(
+                    "a canonical workstation read requires an instrument ID"
+                )
+            bound = self._canonical.bind(version, scope_key=scope)
+            if dataset not in bound.manifest.datasets:
+                raise AppQueryError(f"{dataset} is not in the requested publication")
+            return WorkstationInput(
+                version,
+                target,
+                publication.source_cutoff,
+                self._canonical.read(
+                    bound,
+                    dataset,
+                    CanonicalRead(
+                        start=target, end=target, instrument_ids=(instrument_id,)
+                    ),
+                ),
+            )
+        if source_ticker is None:
+            raise AppQueryError("a workstation source read requires a source ticker")
+        observation = max(
+            (
+                item
+                for item in baseline.observations
+                if item.dataset == dataset and (day is None or item.through <= day)
+            ),
+            key=lambda item: item.through,
+            default=None,
+        )
+        if observation is None:
+            raise AppQueryError(f"no bound {dataset} by the requested date")
+        frame = self.read_observation(observation)
+        if not frame.is_empty():
+            if "source_ticker" not in frame.columns:
+                raise AppQueryError("workstation observation has no source ticker")
+            frame = frame.filter(pl.col("source_ticker") == source_ticker)
+        return WorkstationInput(
+            observation.snapshot_id,
+            observation.through,
+            observation.knowledge_cutoff,
+            frame,
+        )
 
     def listed_share(
         self, baseline: WorkstationBaseline, instrument_id: int, through: date
@@ -173,14 +285,19 @@ class WorkstationBaselineService:
     def _share_value(
         self, item: BaselineObservation, instrument_id: int
     ) -> float | None:
-        frame = self.read_observation(item).filter(
-            pl.col("instrument_id") == instrument_id,
-            pl.col("trade_date") == item.through,
-        )
+        frame = self._replay.replay(
+            SnapshotReplayRequest(
+                (FieldRequirement("fund_share", "fd_share", item.snapshot_id),),
+                (instrument_id,),
+                item.through,
+                item.through,
+                item.knowledge_cutoff,
+            )
+        ).frames[item.snapshot_id]
         value = frame.item(0, "fd_share") if frame.height == 1 else None
         return (
             float(value)
-            if isinstance(value, (int, float)) and isfinite(value) and value > 0
+            if isinstance(value, (int, float)) and isfinite(value) and value >= 0
             else None
         )
 
@@ -277,7 +394,7 @@ class WorkstationBaselineService:
             default=None,
         )
         if completed is None:
-            raise ValueError("workstation observation has no exact completion")
+            raise AppQueryError("workstation observation has no exact completion")
         return BaselineObservation(
             dataset=snapshot.dataset_id,
             source=snapshot.source,

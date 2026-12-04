@@ -27,7 +27,10 @@ from ditto_data.services.canonical_data import (
 )
 from ditto_platform.foundation.util.io import atomic_bytes_write
 
-from ditto_apps.models.close_session import CloseReleaseVerification
+from ditto_apps.models.close_session import (
+    CloseReleaseVerification,
+    WorkstationBaselineStatus,
+)
 from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.infra.retained_fuyao import verify_retained_adjustment_snapshot
 
@@ -60,11 +63,20 @@ def activate_restored_workstation_baseline(
     restored = CanonicalDataService(restored_root / "canonical")
     if restored.root == canonical.root:
         raise ValueError("workstation activation requires a separate restored root")
-    if restored.workstation_baseline(baseline_id) != canonical.workstation_baseline(
-        baseline_id
-    ):
+    candidate = canonical.workstation_baseline(baseline_id)
+    if candidate is None or restored.workstation_baseline(baseline_id) != candidate:
         raise ValueError("restored workstation baseline differs from the candidate")
-    canonical.activate_workstation_baseline(baseline_id, previous=previous)
+    restored.verify_baseline_observations(restored_root, candidate)
+    canonical.verify_baseline_observations(canonical.root.parent, candidate)
+    versions = {item.scope_key: item.version_id for item in candidate.publications}
+    if any(
+        restored.current_version_ids().get(scope) != version
+        for scope, version in versions.items()
+    ):
+        raise ValueError("restored scopes differ from the candidate")
+    canonical.activate_workstation_baseline(
+        baseline_id, previous=previous, expected_versions=versions
+    )
 
 
 @contextmanager
@@ -235,6 +247,35 @@ class CloseReleaseVerifications:
     def current_versions(self) -> dict[str, str]:
         """Read the currently registered version IDs for all scopes."""
         return self._canonical.current_version_ids()
+
+    def has_active_baseline(self) -> bool:
+        """Tell close processing whether an initial activation has occurred."""
+        return self._canonical.workstation_baseline() is not None
+
+    def baseline_status(self) -> WorkstationBaselineStatus | None:
+        """Report one fixed combination and dates of the available scope bindings."""
+        baseline = self._canonical.workstation_baseline()
+        if baseline is None:
+            return None
+        unavailable = self._canonical.unusable_versions(
+            {item.version_id for item in baseline.publications}
+        )
+        return WorkstationBaselineStatus(
+            baseline_id=baseline.baseline_id,
+            scope_through={
+                item.scope_key: item.through
+                for item in baseline.publications
+                if item.version_id not in unavailable
+            },
+            listed_share_through=max(
+                (
+                    item.through
+                    for item in baseline.observations
+                    if item.dataset == "fund_share"
+                ),
+                default=None,
+            ),
+        )
 
     def registrations(self, day: date) -> dict[str, PublicationRegistration]:
         """Read the close pair's original durable catalog facts."""

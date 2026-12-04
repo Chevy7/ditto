@@ -10,6 +10,7 @@ from tempfile import TemporaryFile
 import orjson
 import polars as pl
 import pytest
+from ditto_data.catalog.workstation_baseline import BaselineObservation
 from ditto_data.services.canonical_data import (
     CanonicalDataService,
     CanonicalDataset,
@@ -72,6 +73,12 @@ def test_workstation_baseline_pins_independent_scopes_until_same_day(tmp_path):
     canonical.activate_workstation_baseline(first.baseline_id, previous=None)
 
     stock_next = publish("csi_a_share", "2026-01-06", 100.0)
+    with pytest.raises(ValueError, match="qualified canonical publication changed"):
+        canonical.activate_workstation_baseline(
+            first.baseline_id,
+            previous=first.baseline_id,
+            expected_versions={"csi_a_share": stock},
+        )
     second = canonical.stage_workstation_baseline(
         {"csi_a_share": stock_next, "csi_etf_broad": etf}
     )
@@ -103,6 +110,42 @@ def test_workstation_baseline_pins_independent_scopes_until_same_day(tmp_path):
         "csi_a_share": stock_next,
         "csi_etf_broad": etf_next,
     }
+    etf_latest = publish("csi_etf_broad", "2026-01-07", 300.0)
+    fourth = canonical.stage_workstation_baseline(
+        {"csi_a_share": stock_next, "csi_etf_broad": etf_latest}
+    )
+    canonical.activate_workstation_baseline(
+        fourth.baseline_id, previous=third.baseline_id
+    )
+    assert fourth.select(("csi_etf_broad",)) == {"csi_etf_broad": etf_latest}
+    with pytest.raises(ValueError, match="same business date"):
+        fourth.select(("csi_a_share", "csi_etf_broad"))
+
+
+@pytest.mark.integration
+def test_workstation_candidate_requires_its_own_supplementary_evidence(tmp_path):
+    canonical = CanonicalDataService(tmp_path / "canonical")
+    inputs = _inputs().model_copy(
+        update={"context": {"execution_start": "2025-12-31", "end": "2026-01-05"}}
+    )
+    version = canonical.publish({"quotes": _dataset()}, inputs)
+    metadata = tmp_path / "metadata/metadata.sqlite"
+    metadata.parent.mkdir()
+    with sqlite3.connect(metadata) as db:
+        db.execute("CREATE TABLE provider_snapshots(snapshot_id TEXT PRIMARY KEY)")
+    missing = BaselineObservation(
+        dataset="global_index_daily",
+        source="tushare",
+        snapshot_id="snapshot:tushare:global_index_daily:sha256:" + "1" * 64,
+        checksum="a" * 32,
+        first=date(2026, 1, 5),
+        through=date(2026, 1, 5),
+        knowledge_cutoff=inputs.source_cutoff,
+    )
+    candidate = canonical.stage_workstation_baseline({"market": version}, (missing,))
+    with pytest.raises(ValueError, match="missing provider snapshot"):
+        canonical.verify_baseline_observations(tmp_path, candidate)
+    assert canonical.workstation_baseline() is None
 
 
 @pytest.mark.integration

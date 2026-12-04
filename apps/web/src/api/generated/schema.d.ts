@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: f00402f7d6533a0cadb0e71038eceadf4adbccbd9174c76f2e400194d6d095de
+ * Schema SHA-256: d9763b6ec3316fe7157b40b4f9d57213ce977c17fb3342f4504d22b6ca42c8bc
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -1647,6 +1647,28 @@ export interface paths {
          *     Capability maturity: `infrastructure`. Foundation surface supporting product workflows.
          */
         get: operations["ingestion_get_ingestion_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ingestion/workstation-inputs/{dataset}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Workstation Input
+         * @description Read a canonical session or retained source input from one baseline.
+         *
+         *     Capability maturity: `infrastructure`. Foundation surface supporting product workflows.
+         */
+        get: operations["ingestion_get_workstation_input"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5973,6 +5995,18 @@ export interface components {
         APIResponse_UniverseResponse_: {
             /** @description 响应数据 */
             data: components["schemas"]["UniverseResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
+        /** APIResponse[WorkstationInputResponse] */
+        APIResponse_WorkstationInputResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["WorkstationInputResponse"];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -19348,6 +19382,30 @@ export interface components {
             };
         };
         /**
+         * WorkstationInputResponse
+         * @description Rows and provenance from one fixed workstation combination.
+         */
+        WorkstationInputResponse: {
+            /** Baseline Id */
+            baseline_id: string;
+            /** Input Identity */
+            input_identity?: string | null;
+            /** Joint Versions */
+            joint_versions?: {
+                [key: string]: string;
+            } | null;
+            /** Reason */
+            reason?: string | null;
+            /** Rows */
+            rows: {
+                [key: string]: unknown;
+            }[];
+            /** Source Cutoff */
+            source_cutoff?: string | null;
+            /** Through */
+            through?: string | null;
+        };
+        /**
          * YearlyPerformanceResponse
          * @description 读取时按日历年度派生的表现行；与已保存产物同源，不在客户端重算.
          */
@@ -25815,6 +25873,102 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIResponse_IngestionStatusResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    ingestion_get_workstation_input: {
+        parameters: {
+            query?: {
+                baseline_id?: string | null;
+                scope?: ("csi_a_share" | "csi_etf_broad") | null;
+                trade_date?: string | null;
+                instrument_id?: number | null;
+                source_ticker?: string | null;
+                /** @description Require the same business date in both markets */
+                joint?: boolean;
+            };
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path: {
+                dataset: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_WorkstationInputResponse_"];
                 };
             };
             /** @description Bad request */
