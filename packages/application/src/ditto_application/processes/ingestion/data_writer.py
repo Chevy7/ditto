@@ -134,6 +134,15 @@ def _to_write_result(
     )
 
 
+def _unambiguous_statement_rows(frame: pl.DataFrame) -> pl.DataFrame:
+    marker = "source_report_ambiguous"
+    return (
+        frame.filter(~pl.col(marker).fill_null(False))
+        if marker in frame.columns
+        else frame
+    )
+
+
 def _normalize_iso_date(value: str) -> str:
     """把 YYYYMMDD / YYYY-MM-DD 统一为 YYYY-MM-DD。"""
     compact = value.replace("-", "")
@@ -1759,10 +1768,26 @@ class IngestionDataWriter:
                 # 证据 checksum 按落库形状计算——瞬态标记列已在合并中消费。
                 enriched_df = enriched_df.drop(CORRECTION_FLAG_COLUMN)
         elif dataset_enum is Dataset.INCOME_STATEMENT:
+            statement = _unambiguous_statement_rows(enriched_df)
             records_written = self._fundamental_store.save_income_statement(
-                enriched_df,
+                statement,
                 on_duplicate=on_duplicate,
                 observation_ids=source_observation_ids(),
+            )
+        elif self._has_archived_statement(dataset_enum, enriched_df, on_duplicate):
+            # Retain each response in the evidence layer. The older SQLite
+            # projection has one slot per effective day and preserves earlier rows.
+            statement = _unambiguous_statement_rows(enriched_df)
+            received = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+            statement = statement.with_columns(
+                pl.when(pl.col("source_report_type").is_in(["4", "5", "11"]))
+                .then(pl.col("effective_from"))
+                .otherwise(pl.max_horizontal("effective_from", pl.lit(received)))
+                .alias("effective_from")
+            )
+            records_written = save_methods[dataset_enum](
+                statement.sort("knowledge_date", descending=True),
+                on_duplicate=OnDuplicate.KEEP_FIRST,
             )
         else:
             save_method = save_methods[dataset_enum]
@@ -1776,6 +1801,17 @@ class IngestionDataWriter:
             enriched_df,
             records_written,
             on_duplicate=on_duplicate,
+        )
+
+    def _has_archived_statement(
+        self, dataset: Dataset, frame: pl.DataFrame, on_duplicate: OnDuplicate
+    ) -> bool:
+        return (
+            dataset in (Dataset.BALANCE_SHEET, Dataset.CASH_FLOW)
+            and self._source_name == "tushare"
+            and on_duplicate is OnDuplicate.VERIFY_IDENTICAL
+            and "source_report_type" in frame.columns
+            and bool(source_observation_ids())
         )
 
     def _settle_fund_portfolio_dual_code(

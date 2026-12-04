@@ -421,10 +421,7 @@ class TestDefaultMetadataDomainAssignments:
         mapping_spec = _spec(mapping)
         assert classification.domain == mapping.domain == "metadata"
         assert classification.schedule == mapping.schedule == "source_defined"
-        assert classification_spec.provider_datasets == (
-            "tushare:index_classify",
-            "tushare:csrc_industrial",  # #517 证监会分类第二来源
-        )
+        assert classification_spec.provider_datasets == ("tushare:index_classify",)
         assert mapping_spec.provider_datasets == ("tushare:index_member_all",)
         assert classification_spec.knowledge_date_field == "knowledge_date"
         assert mapping_spec.knowledge_date_field == "knowledge_date"

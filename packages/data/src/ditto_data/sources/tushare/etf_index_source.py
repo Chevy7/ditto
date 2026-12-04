@@ -243,20 +243,20 @@ def fetch_global_index_daily(
 
 def fetch_sw_industry(
     industry: IndustryTushareAdapter,
-    level: int = 1,
+    level: int | None = 1,
 ) -> pl.DataFrame:
     """
     获取申万行业分类.
 
     Args:
         industry: Industry 数据适配器.
-        level: 行业级别 (1=一级行业, 2=二级行业).
+        level: 行业级别 (1、2、3)，None 取完整申万分类。
 
     Returns:
         DataFrame with columns:
         - source_ticker: 行业代码 (e.g., "801010.SI")
         - industry_name: 行业名称
-        - level: 行业级别 (1 or 2)
+        - level: 行业级别 (1、2、3)
 
     Raises:
         SourceFetchError: If fetch fails.
@@ -267,7 +267,7 @@ def fetch_sw_industry(
 
 def fetch_csrc_industry(industry: IndustryTushareAdapter) -> pl.DataFrame:
     """
-    获取证监会行业分类（#517：csrc_industrial 接入 industry_classification）.
+    按需查询证监会行业分类.
 
     Args:
         industry: Industry 数据适配器.

@@ -1,7 +1,7 @@
 """Qualification of actual sessions and source inputs in one workstation baseline."""
 
 from datetime import UTC, date, datetime
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import polars as pl
 import pytest
@@ -17,6 +17,7 @@ from ditto_data.catalog.workstation_baseline import (
     BaselineObservation,
     BaselinePublication,
     WorkstationBaseline,
+    WorkstationBaselineChanged,
 )
 from ditto_data.services.canonical_data import CanonicalDataService
 
@@ -63,6 +64,70 @@ def test_joint_qualification_checks_both_live_archives_and_calendars(problem):
 
     with pytest.raises(AppQueryError, match="same business date"):
         service.joint_versions(_baseline(), _DAY)
+
+
+@pytest.mark.pit
+def test_morning_share_only_refresh_uses_actual_cutoff_and_reloads_newer_baseline(
+    monkeypatch, time_machine
+):
+    canonical = Mock(spec=CanonicalDataService)
+    financial = BaselineObservation(
+        dataset="income_statement",
+        source="tushare",
+        snapshot_id="financial",
+        checksum="financial-checksum",
+        first=_DAY,
+        through=_DAY,
+        knowledge_cutoff=_CUTOFF,
+    )
+    ready_at = datetime.fromisoformat("2026-12-04T10:46:00+08:00")
+    share = financial.model_copy(
+        update={
+            "dataset": "fund_share",
+            "snapshot_id": "late-share",
+            "knowledge_cutoff": ready_at,
+        }
+    )
+    active = _baseline(financial)
+    canonical.workstation_baseline.return_value = active
+    shares, reads = Mock(), Mock()
+    shares.market_receipt.side_effect = lambda source, _: (
+        share if source == "tushare" else None
+    )
+    reads.read.return_value.frame = pl.DataFrame(
+        {"trade_date": [_DAY], "knowledge_date": [ready_at.date()], "fd_share": [999.0]}
+    )
+    service = WorkstationBaselineService(
+        canonical, Mock(), Mock(), reads, shares, Mock()
+    )
+    monkeypatch.setattr(service, "_etf_sessions", lambda _: [_DAY])
+    monkeypatch.setattr(service, "_binding", lambda snapshot, *, session: snapshot)
+
+    time_machine.move_to("2026-12-04T08:45:00+08:00", tick=False)
+    service.refresh_listed_share()
+    canonical.stage_workstation_baseline.assert_not_called()
+    canonical.activate_workstation_baseline.assert_not_called()
+
+    newer_financial = financial.model_copy(update={"snapshot_id": "financial-newer"})
+    concurrent = _baseline(newer_financial)
+    candidates = [_baseline(financial, share), _baseline(newer_financial, share)]
+    canonical.workstation_baseline.side_effect = [active, concurrent]
+    canonical.stage_workstation_baseline.side_effect = candidates
+    canonical.activate_workstation_baseline.side_effect = [
+        WorkstationBaselineChanged("active baseline advanced"),
+        None,
+    ]
+    time_machine.move_to(ready_at, tick=False)
+    service.refresh_listed_share()
+    versions = {FULL_A_SHARE_HISTORY: "a" * 64, CLOSE_ETF_HISTORY: "b" * 64}
+    assert canonical.stage_workstation_baseline.call_args_list == [
+        call(versions, (financial, share)),
+        call(versions, (newer_financial, share)),
+    ]
+    assert canonical.activate_workstation_baseline.call_args_list == [
+        call(candidates[0].baseline_id, previous=active.baseline_id),
+        call(candidates[1].baseline_id, previous=concurrent.baseline_id),
+    ]
 
 
 @pytest.mark.pit

@@ -522,17 +522,18 @@ class TestFundNavUniverseIntersection:
 
 @pytest.mark.unit
 class TestFundShareAdapter:
-    """#522 fund_share：fd_share 万份，market→exchange 重命名，kd=T+1."""
+    """日份额保留业务日、实际观察日和规范单位。"""
 
-    def test_fetch_fund_share_market_wide_day(self) -> None:
+    @pytest.mark.pit
+    def test_fetch_fund_share_market_wide_day(self, time_machine) -> None:
+        time_machine.move_to("2026-10-03T10:45:00+08:00", tick=False)
         client = MagicMock()
         client.query.return_value = pl.DataFrame(
             {
-                "ts_code": ["551300.SH", "510300.SH"],
+                "ts_code": ["159919.SZ", "510300.SH"],
                 "trade_date": ["20260930", "20260930"],
-                "fd_share": [7040.75, 2411958.77],
-                "fund_type": ["ETF", "ETF"],
-                "market": ["SH", "SH"],
+                "total_share": [7040.75, 2411958.77],
+                "exchange": ["SZSE", "SSE"],
             }
         )
         adapter = ETFTushareAdapter(_client=client)
@@ -540,7 +541,8 @@ class TestFundShareAdapter:
         frame = adapter.fetch_fund_share(trade_date="2026-09-30")
 
         kwargs = client.query.call_args.kwargs
-        assert kwargs["api_name"] == "fund_share"
+        assert kwargs["api_name"] == "etf_share_size"
+        assert kwargs["fields"] == "ts_code,trade_date,total_share,exchange"
         assert kwargs["trade_date"] == "20260930"
         assert frame.columns == [
             "source_ticker",
@@ -553,7 +555,32 @@ class TestFundShareAdapter:
         rows = {r["source_ticker"]: r for r in frame.to_dicts()}
         assert rows["510300.SH"]["fd_share"] == pytest.approx(2411958.77)
         assert rows["510300.SH"]["exchange"] == "SH"
-        assert rows["510300.SH"]["knowledge_date"] == date(2026, 10, 1)
+        assert rows["159919.SZ"]["exchange"] == "SZ"
+        assert rows["510300.SH"]["fund_type"] == "ETF"
+        assert rows["510300.SH"]["trade_date"] == date(2026, 9, 30)
+        assert rows["510300.SH"]["knowledge_date"] == date(2026, 10, 3)
+
+    @pytest.mark.parametrize(
+        ("response_date", "exchange", "message"),
+        [
+            ("20261118", "SZSE", "requested trade date"),
+            ("20261119", "SSE", "exchange"),
+        ],
+    )
+    def test_market_share_rejects_wrong_session_or_exchange(
+        self, response_date, exchange, message
+    ) -> None:
+        client = MagicMock()
+        client.query.return_value = pl.DataFrame(
+            {
+                "ts_code": ["159915.SZ"],
+                "trade_date": [response_date],
+                "total_share": [1.0],
+                "exchange": [exchange],
+            }
+        )
+        with pytest.raises(SourceFetchError, match=message):
+            ETFTushareAdapter(_client=client).fetch_fund_share(trade_date="2026-11-19")
 
     def test_market_share_retries_reit_only_and_preserves_unknown_codes(self) -> None:
         client = MagicMock()
@@ -565,12 +592,11 @@ class TestFundShareAdapter:
                     "181001.SZ",
                     "159915.SZ",
                     "199999.SZ",
-                    "027944.OF",
+                    "920001.BJ",
                 ],
                 "trade_date": ["20261119"] * 5,
-                "fd_share": [1.0, 2.0, 3.0, 4.0, 5.0],
-                "fund_type": [None, None, "ETF", None, None],
-                "market": ["SZ"] * 4 + ["O"],
+                "total_share": [1.0, 2.0, 3.0, 4.0, 5.0],
+                "exchange": ["SZSE"] * 4 + ["BSE"],
             }
         )
         client.query.side_effect = [rows.head(2), rows]

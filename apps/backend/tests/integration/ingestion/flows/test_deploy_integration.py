@@ -87,8 +87,7 @@ class TestDeployFunctions:
 
         configs = _get_flow_configs()
 
-        # 两融晨间四次补取，另有 21:55 的晚间补取。
-        assert len(configs) == 13
+        assert len(configs) == 14
 
         # 验证每个配置都有必需的字段
         for config in configs:

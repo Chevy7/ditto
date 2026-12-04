@@ -27,6 +27,7 @@ CLOSE_EVENTS = frozenset(
         "ingestion_stage_start",
         "ingestion_stage_end",
         "daily_ingestion_outcome",
+        "etf_share_refresh_outcome",
         "repair_stage_outcome",
         "repair_nightly_summary",
         "close_publication_start",

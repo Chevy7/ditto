@@ -736,6 +736,8 @@ class InstrumentService:
         self,
         is_active: bool = True,
         industry_level: str | None = None,
+        *,
+        source: str | None = None,
     ) -> pl.DataFrame:
         """
         多维查询行业数据.
@@ -743,12 +745,13 @@ class InstrumentService:
         Args:
             is_active: 是否只返回活跃行业.
             industry_level: 行业级别过滤.
+            source: 行业分类来源过滤.
 
         Returns:
             行业数据 DataFrame.
 
         """
-        return self._industry_reader.get_all(is_active, industry_level)
+        return self._industry_reader.get_all(is_active, industry_level, source=source)
 
     @traced("metadata.industry.list_industry_stocks")
     def list_industry_stocks(
@@ -806,6 +809,7 @@ class InstrumentService:
             raise ValueError("industry classification has null required values")
         if df["industry_id"].cast(pl.String).str.strip_chars().eq("").any():
             raise ValueError("industry classification has blank industry_id")
+        industries: list[IndustryBasic] = []
         for row in df.to_dicts():
             raw_level = row["industry_level"]
             level = (
@@ -813,15 +817,18 @@ class InstrumentService:
                 if str(raw_level).startswith("L")
                 else f"L{int(raw_level)}"
             )
-            self._industry_writer.register(
+            parent_id = row.get("parent_id")
+            industries.append(
                 IndustryBasic(
                     industry_id=str(row["industry_id"]),
                     industry_name=str(row["industry_name"]),
                     industry_level=level,
+                    parent_id=None if parent_id is None else str(parent_id),
                     source=str(row.get("source") or source),
                 )
             )
-        return len(df)
+        self._industry_writer.register_many(industries)
+        return len(industries)
 
     @traced("metadata.industry.save_mapping")
     def save_industry_mapping(

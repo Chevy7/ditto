@@ -215,9 +215,10 @@ def _daily_metadata_source(dataset: DatasetRef, source: str) -> str:
 def _daily_ingestion_scope(
     required_datasets: tuple[str, ...] | None,
     *,
-    defer_margin: bool = False,
+    scheduled_tushare: bool = False,
+    force: bool = False,
 ) -> IngestionScope:
-    """Select the required closure, reserving active margin refreshes for T+1."""
+    """Select the required closure and omit observations with their own schedule."""
     scope = (
         resolve_ingestion_scope(required_datasets)
         if required_datasets is not None
@@ -228,12 +229,21 @@ def _daily_ingestion_scope(
             ),
         )
     )
-    if not defer_margin:
+    if not scheduled_tushare:
         return scope
+    deferred: set[str] = set()
+    effective = margin_first_fetch_effective_on()
+    if (
+        effective is not None
+        and datetime.now(ZoneInfo("Asia/Shanghai")).date() >= effective
+    ):
+        deferred.add("margin_trading")
+    if required_datasets is None and not force:
+        deferred.add("fund_share")
     return IngestionScope(
         t0_datasets=scope.t0_datasets,
         t1_levels=tuple(
-            tuple(dataset for dataset in level if dataset.value != "margin_trading")
+            tuple(dataset for dataset in level if dataset.value not in deferred)
             for level in scope.t1_levels
         ),
     )
@@ -344,7 +354,7 @@ def _raise_on_business_failure(
     *,
     fail_on_business_failure: bool,
 ) -> None:
-    """业务 FAIL 时使 flow 状态与业务结果一致（#623）。"""
+    """Propagate business failures from the datasets selected for this run."""
     if not fail_on_business_failure:
         return
     summary = cast(dict[str, object], result.get("summary", {}))
@@ -456,7 +466,7 @@ def daily_ingestion_flow(
         source: 数据源名称
         force: 是否强制重新摄取
         required_datasets: 显式策略依赖；提供时仅执行其依赖闭包。
-        fail_on_business_failure: 存在业务 FAIL 时抛
+        fail_on_business_failure: 存在阻断本次用途的业务 FAIL 时抛
             :class:`DailyIngestionBusinessFailure` 使 flow run 状态与
             业务结果一致（#623）。消费摄取结果自行降级告警的编排
             （EOD pipeline）显式传 False。
@@ -486,12 +496,8 @@ def daily_ingestion_flow(
     if not is_trading:
         return _record_skipped_ingestion(trade_date)
 
-    effective = margin_first_fetch_effective_on()
     scope = _daily_ingestion_scope(
-        required_datasets,
-        defer_margin=source == "tushare"
-        and effective is not None
-        and datetime.now(ZoneInfo("Asia/Shanghai")).date() >= effective,
+        required_datasets, scheduled_tushare=source == "tushare", force=force
     )
 
     # 1.5 例行 fuyao adjustment-factors dump 刷新（#617）：纯源下载，与
@@ -628,15 +634,22 @@ def daily_ingestion_flow(
 
     # 7. 业务 FAIL 不冒充可用：编排状态与业务结果一致传播（#623）。
     #    全部任务已跑完、汇总已构建留痕后才抛出——不牺牲兄弟数据集。
-    return _finish_daily_ingestion(result, trade_date, fail_on_business_failure)
+    return _finish_daily_ingestion(
+        result,
+        trade_date,
+        fail_on_business_failure,
+    )
 
 
 def _finish_daily_ingestion(
-    result: dict[str, object], trade_date: str, fail_on_business_failure: bool
+    result: dict[str, object],
+    trade_date: str,
+    fail_on_business_failure: bool,
 ) -> dict[str, object]:
     _log_ingestion_outcome(result, trade_date)
     _raise_on_business_failure(
-        result, fail_on_business_failure=fail_on_business_failure
+        result,
+        fail_on_business_failure=fail_on_business_failure,
     )
     return result
 

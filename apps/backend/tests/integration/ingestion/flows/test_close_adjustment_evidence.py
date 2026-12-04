@@ -65,6 +65,7 @@ from ditto_data.quality.spec import DatasetRules, DQSpec
 from ditto_data.services.canonical_data import (
     CanonicalDataService,
     CanonicalDataset,
+    CanonicalRead,
     PublicationInputs,
 )
 from ditto_data.sources.fuyao.client import date_to_ms
@@ -753,7 +754,16 @@ def _assert_legacy_publication(report, store, publication):
 
 
 def _publish_fixture_scope(
-    canonical, scope_key, asset, iid, *, day=_DAY, start=None, native_limits=True
+    canonical,
+    scope_key,
+    asset,
+    iid,
+    *,
+    day=_DAY,
+    start=None,
+    native_limits=True,
+    execution_gap=None,
+    source_cutoff=None,
 ):
     past = day.replace(year=2025)
     frame = pl.DataFrame(
@@ -794,6 +804,7 @@ def _publish_fixture_scope(
     if asset == "etf":
         origin = "snapshot:tushare:etf_limit:sha256:" + "e" * 64
         execution = frame.with_columns(
+            pl.lit(f"{iid:06d}.SH").alias("source_ticker"),
             pl.lit(100.0).alias("volume"),
             pl.lit(11.0).alias("limit_up"),
             pl.lit(9.0).alias("limit_down"),
@@ -803,6 +814,7 @@ def _publish_fixture_scope(
             pl.lit("native" if native_limits else "rule_derived").alias(
                 "price_limit_source"
             ),
+            pl.lit(execution_gap, dtype=pl.String).alias("execution_gap"),
         )
         datasets["etf_execution"] = CanonicalDataset(
             execution, "trade_date", ("instrument_id", "trade_date"), "execution"
@@ -826,7 +838,7 @@ def _publish_fixture_scope(
         datasets,
         PublicationInputs(
             source_observations=observations,
-            source_cutoff=_NOW + (day - _DAY),
+            source_cutoff=source_cutoff or _NOW + (day - _DAY),
             mapping_hash="a" * 64,
             rules_hash="b" * 64,
             code_hash="c" * 64,
@@ -1033,7 +1045,7 @@ def test_frozen_etf_limit_waits_for_the_latest_checkpoint(tmp_path: Path) -> Non
 
 @pytest.mark.integration
 @pytest.mark.pit
-def test_etf_close_waits_for_current_native_limits_and_can_retry_same_day(
+def test_etf_close_accepts_verified_derived_limits_after_an_execution_conflict(
     close_publications,
     time_machine,
 ):
@@ -1049,12 +1061,18 @@ def test_etf_close_waits_for_current_native_limits_and_can_retry_same_day(
         Mock(),
     )
     candidate.run.side_effect = lambda _: _publish_fixture_scope(
-        canonical, CLOSE_ETF_HISTORY, "etf", 4, day=day, native_limits=False
+        canonical,
+        CLOSE_ETF_HISTORY,
+        "etf",
+        4,
+        day=day,
+        native_limits=False,
+        execution_gap="unverified_price_limit",
     )
     verify = Mock()
-    with pytest.raises(AppBuilderError, match="ETF 当日原生涨跌停价") as raised:
+    with pytest.raises(AppBuilderError, match="ETF 当日涨跌停价") as raised:
         publisher.run_scope(day.isoformat(), CLOSE_ETF_HISTORY, verify)
-    assert raised.value.details["close_inputs_pending"] is True
+    assert raised.value.details["close_inputs_pending"] is False
     verify.assert_not_called()
     assert canonical.bind(scope_key=CLOSE_ETF_HISTORY).version_id == old_etf
     assert canonical.release_registrations(day) == {}
@@ -1063,7 +1081,7 @@ def test_etf_close_waits_for_current_native_limits_and_can_retry_same_day(
     )
 
     candidate.run.side_effect = lambda _: _publish_fixture_scope(
-        canonical, CLOSE_ETF_HISTORY, "etf", 4, day=day
+        canonical, CLOSE_ETF_HISTORY, "etf", 4, day=day, native_limits=False
     )
     latest = publisher.run_scope(day.isoformat(), CLOSE_ETF_HISTORY, verify)
     verify.assert_called_once_with(latest)
@@ -1073,6 +1091,113 @@ def test_etf_close_waits_for_current_native_limits_and_can_retry_same_day(
     )
     assert canonical.bind(old_etf).version_id == old_etf
     assert canonical.bind(research).version_id == research
+    assert canonical.read(
+        canonical.bind(latest[CLOSE_ETF_HISTORY]),
+        "etf_execution",
+        CanonicalRead(start=day, end=day),
+    )["price_limit_source"].to_list() == ["rule_derived"]
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_close_repair_upgrades_a_derived_release_only_after_native_arrival(
+    close_publications, time_machine, monkeypatch
+):
+    canonical, stock, _ = close_publications
+    day = _DAY + timedelta(days=1)
+    first_cutoff = _NOW + timedelta(days=1)
+    received_at = first_cutoff + timedelta(minutes=5)
+    origin = "snapshot:tushare:etf_limit:sha256:" + "e" * 64
+    source_reader = Mock(spec=SnapshotReadService)
+    source_reader.list_snapshots.return_value = (
+        Mock(
+            market_wide=True,
+            request_start=day.isoformat(),
+            request_end=day.isoformat(),
+            payload_retained=True,
+            snapshot_id=origin,
+        ),
+    )
+    source_reader.completed_ids.side_effect = lambda _, cutoff: (
+        frozenset({origin}) if cutoff >= received_at else frozenset()
+    )
+    source_reader.read.return_value.frame = pl.DataFrame(
+        {
+            "source_ticker": ["000004.SH"],
+            "trade_date": [day],
+            "up_limit": [11.0],
+            "down_limit": [9.0],
+        }
+    )
+    candidate = Mock()
+    candidate.run.side_effect = lambda _: _publish_fixture_scope(
+        canonical, CLOSE_ETF_HISTORY, "etf", 4, day=day, native_limits=False
+    )
+    publisher = PublishCloseHistory(
+        canonical,
+        Mock(is_trading_session=Mock(return_value=True)),
+        candidate,
+        Mock(),
+        source_reader,
+    )
+    verify = Mock()
+    time_machine.move_to(first_cutoff, tick=False)
+    derived = publisher.run_scope(day.isoformat(), CLOSE_ETF_HISTORY, verify)
+    derived_id = derived[CLOSE_ETF_HISTORY]
+    candidate.run.side_effect = lambda _: _publish_fixture_scope(
+        canonical, CLOSE_ETF_HISTORY, "etf", 4, day=day, source_cutoff=received_at
+    )
+    assert publisher.run_scope(day.isoformat(), CLOSE_ETF_HISTORY, verify) == derived
+    source_reader.read.assert_not_called()
+
+    time_machine.move_to(received_at, tick=False)
+    late_snapshots = source_reader.list_snapshots.return_value
+    source_reader.list_snapshots.return_value = ()
+
+    def ingest_native(*_, **__):
+        source_reader.list_snapshots.return_value = late_snapshots
+        return ("etf_limit",)
+
+    repair = Mock(side_effect=ingest_native)
+    monkeypatch.setattr(close_session, "repair_missing_close_inputs", repair)
+    prior = ClosePublicationReceipt(
+        trade_date=day,
+        checked_at=first_cutoff,
+        status="published",
+        data_version_id=stock,
+        etf_data_version_id=derived_id,
+    )
+    monkeypatch.setattr(close_session, "_stale_code_identity", lambda: None)
+    monkeypatch.setattr(
+        close_session,
+        "publish_close_history",
+        lambda trade_date, scope_key: publisher.run_scope(
+            trade_date, scope_key, verify
+        ),
+    )
+
+    def observe(*_, scopes):
+        assert scopes == (close_session.CloseScope.ETF,)
+        version = canonical.release_registrations(day)[CLOSE_ETF_HISTORY].version_id
+        return prior.model_copy(update={"etf_data_version_id": version}), None
+
+    monkeypatch.setattr(close_session, "_observe_committed_publication", observe)
+    container = Mock(get=Mock(return_value=publisher))
+    report = EodReadinessReport(day, "open", received_at, (), ())
+    recovered = close_session._recover_published_etf_limits(
+        container,
+        Mock(),
+        report,
+        prior,
+        3,
+    )
+    assert recovered is not None
+    assert recovered.etf_data_version_id != derived_id
+    assert recovered.data_version_id == stock
+    assert canonical.bind(derived_id).version_id == derived_id
+    repair.assert_called_once_with(
+        container, report, 3, stock_current=True, etf_limits_pending=True
+    )
 
 
 @pytest.mark.integration

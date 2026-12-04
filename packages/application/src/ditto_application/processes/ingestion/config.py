@@ -18,6 +18,7 @@ from ditto_data.ingestion.ingestion_log_store import (
     IngestionLogStore,
 )
 from ditto_data.ingestion.partition_state import PartitionLifecycleReader
+from ditto_platform.foundation import FileLockManager
 from pydantic import BaseModel, ConfigDict, Field
 
 from ditto_application.fund_share_coverage import FundShareCoverage
@@ -56,3 +57,4 @@ class IngestionCoordinatorConfig:
     snapshot_reader: ProviderSnapshotReader | None = None
     lifecycle_reader: PartitionLifecycleReader | None = None
     fund_share_coverage: FundShareCoverage | None = None
+    file_locks: FileLockManager | None = None

@@ -28,25 +28,28 @@ def _service() -> tuple[InstrumentService, dict[str, MagicMock]]:
 
 
 @pytest.mark.unit
-def test_save_industry_classification_normalizes_level_and_source() -> None:
+def test_save_industry_classification_preserves_parent_ids() -> None:
     service, ports = _service()
     frame = pl.DataFrame(
         {
-            "industry_id": ["801010.SI"],
-            "industry_name": ["农林牧渔"],
-            "industry_level": [1],
-            "source": ["sw"],
-            "classification_version": ["SW2021"],
-            "knowledge_date": [date(2026, 9, 1)],
+            "industry_id": ["801010.SI", "801012.SI"],
+            "industry_name": ["农林牧渔", "种植业"],
+            "industry_level": [1, 2],
+            "parent_id": [None, "801010.SI"],
+            "source": ["sw", "sw"],
+            "classification_version": ["SW2021", "SW2021"],
+            "knowledge_date": [date(2026, 9, 1)] * 2,
         }
     )
 
-    assert service.save_industry_classification(frame, source="tushare") == 1
+    assert service.save_industry_classification(frame, source="tushare") == 2
 
-    industry = ports["industry_writer"].register.call_args.args[0]
+    industry, child = ports["industry_writer"].register_many.call_args.args[0]
     assert industry.industry_id == "801010.SI"
     assert industry.industry_level == "L1"
     assert industry.source == "sw"
+    assert child.industry_level == "L2"
+    assert child.parent_id == industry.industry_id
 
 
 @pytest.mark.parametrize(
@@ -70,7 +73,7 @@ def test_industry_classification_rejects_empty_code_before_any_registration(
     )
     with pytest.raises(ValueError, match=error):
         service.save_industry_classification(frame, source="tushare")
-    ports["industry_writer"].register.assert_not_called()
+    ports["industry_writer"].register_many.assert_not_called()
 
 
 @pytest.mark.unit

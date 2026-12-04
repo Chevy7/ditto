@@ -107,6 +107,7 @@ class FilesystemProviderPayloadStore:
     def __init__(self, data_root: Path) -> None:
         self._data_root = data_root.expanduser().resolve(strict=False)
         self._close_payload = lru_cache(maxsize=24)(self._read_close_payload)
+        self._verified_projection = lru_cache(maxsize=512)(self._verify_projection)
 
     def close_health_reader(self) -> ProviderPayloadReader:
         """Reuse only small verified payloads for the close health projection."""
@@ -191,6 +192,26 @@ class FilesystemProviderPayloadStore:
                 f"provider payload schema fingerprint mismatch: {artifact.uri}"
             )
         return frame
+
+    def read_filtered_payload(
+        self, artifact: ProviderPayloadArtifact, predicate: pl.Expr
+    ) -> pl.DataFrame:
+        """Filter a verified file without holding its full decoded frame."""
+        path = self._resolve_uri(artifact.uri)
+        fingerprint = path.with_name(f"{path.name}.schema")
+        identity = (*_file_identity(path), *_file_identity(fingerprint))
+        self._verified_projection(artifact, identity)
+        selected = pl.scan_parquet(path).filter(predicate).collect(engine="streaming")
+        if identity != (*_file_identity(path), *_file_identity(fingerprint)):
+            raise ValueError(
+                "immutable provider payload changed during a filtered read"
+            )
+        return selected
+
+    def _verify_projection(
+        self, artifact: ProviderPayloadArtifact, _identity: tuple[int, ...]
+    ) -> None:
+        self.read_payload(artifact)
 
     def _close_health_frame(self, artifact: ProviderPayloadArtifact) -> pl.DataFrame:
         if artifact.row_count > _MAX_CACHED_CLOSE_ROWS:

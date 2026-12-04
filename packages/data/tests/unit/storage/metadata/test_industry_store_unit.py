@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from unittest.mock import MagicMock
 
 import pytest
@@ -105,6 +106,21 @@ class TestIndustryWriterSource:
         )
         assert row is not None
         assert row["source"] == "csrc"
+
+    def test_failed_catalog_write_rolls_back_the_entire_tree(self) -> None:
+        self.client.execute(
+            """CREATE TRIGGER reject_child BEFORE INSERT ON industry_basic
+            WHEN NEW.industry_id = '801012.SI'
+            BEGIN SELECT RAISE(ABORT, 'test child failure'); END"""
+        )
+        root = IndustryBasic("801010.SI", "农林牧渔", "L1")
+        child = IndustryBasic("801012.SI", "种植业", "L2", parent_id="801010.SI")
+
+        with pytest.raises(sqlite3.IntegrityError, match="test child failure"):
+            self.writer.register_many((root, child))
+
+        assert self.client.fetchall("SELECT industry_id FROM industry_basic") == []
+        self.cache.invalidate_pattern.assert_not_called()
 
 
 class TestIndustryReaderSource:

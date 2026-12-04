@@ -72,7 +72,7 @@
 | [local-121 普通回测付费配股](local-tickets/local-121.md) | 已实现显式认购或放弃及缴款、持仓与上市解锁。同版隔离回放两组均完成 3,125 日，已逐日对平净值和基准。 |
 | [local-122 普通 A 股回测的对照基准与提交预览](local-tickets/local-122.md) | 已合并至本地 `main`（实现提交 `5ab573ecf`）。隔离回放逐日对账一致，长窗预览省去 81 个行情分区的验真。 |
 | [local-123 ETF 跨年规则、新股首日对账与验收收口](local-tickets/local-123.md) | ETF 与复权已通过正式读回，历史限价补修已提交。交易所年历、名册刷新及本人研究按各自条件取证。 |
-| [local-130 按用途验收与唯一工作台基线](local-tickets/local-130.md) | 按 [ADR 0019](../../adr/0019-data-availability-by-use.md) 调整。先隔离份额候选快照并追平承诺范围，再实际恢复、切换和分批清理。 |
+| [local-130 按用途验收与唯一工作台基线](local-tickets/local-130.md) | 按 [ADR 0019](../../adr/0019-data-availability-by-use.md) 收口。实际灾备已独立恢复并通过全库校验。12 月 4 日 19:47 正式切换至 `9e09050ba`，同一基线已读回。首个自然增量及旧版退役、五个适用交易日继续取证。 |
 | [local-112](local-tickets/local-112.md) | 11 月 30 日双范围两个截止达标，次日 09:50 两融 4,492 行，02:00 修补仍有源端鉴权失败。连续样本、ETF 年度规则和整版签收分别跟踪。 |
 
 - [local-037](local-tickets/local-037.md) 和 [local-045](local-tickets/local-045.md) 已完成关闭。对应修订已进入本地 `main`，分别保留浏览器和隔离 CLI 验收证据。

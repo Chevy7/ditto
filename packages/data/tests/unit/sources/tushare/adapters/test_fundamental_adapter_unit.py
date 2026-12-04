@@ -161,15 +161,26 @@ class TestFundamentalAdapterFetchFinancial:
         """三大报表（标准 + VIP）请求字段以 f_ann_date 为披露锚（ADR 红线 4）。"""
         adapter, client = _adapter_with_client()
         _patch_transform(mocker)
-        client.query.return_value = pl.DataFrame({"raw": ["value"]})
+        client.query.side_effect = [
+            pl.DataFrame({"raw": ["value"]}),
+            pl.DataFrame(),
+            pl.DataFrame(),
+        ]
 
         getattr(adapter, method_name)()
 
-        call_kwargs = client.query.call_args.kwargs
-        assert call_kwargs["api_name"] == client_api
-        requested = call_kwargs["fields"].split(",")
-        assert "f_ann_date" in requested
-        assert "ann_date" not in requested
+        assert [
+            call.kwargs.get("report_type") for call in client.query.call_args_list
+        ] == [
+            None,
+            "5",
+            "11",
+        ]
+        for call in client.query.call_args_list:
+            assert call.kwargs["api_name"] == client_api
+            requested = call.kwargs["fields"].split(",")
+            assert "f_ann_date" in requested
+            assert "ann_date" not in requested
 
     def test_fetch_financial_filters_empty_params_and_adds_pit_columns(
         self,
@@ -450,8 +461,6 @@ class TestFundamentalAdapterDividendAndActions:
                     "share_type": [],
                 }
             ),
-            # #517：第三路 rights（配股）空响应
-            pl.DataFrame(),
         ]
 
         result = adapter.fetch_corporate_actions(
@@ -460,11 +469,9 @@ class TestFundamentalAdapterDividendAndActions:
             end_date="20240531",
         )
 
-        assert client.query.call_count == 3
         assert [call.kwargs["api_name"] for call in client.query.call_args_list] == [
             "repurchase",
             "share_float",
-            "rights",
         ]
         assert all(
             call.kwargs["start_date"] == "20240501"
@@ -480,7 +487,7 @@ class TestFundamentalAdapterDividendAndActions:
 
         result = adapter.fetch_corporate_actions()
 
-        assert client.query.call_count == 3
+        assert client.query.call_count == 2
         assert all("ts_code" not in call.kwargs for call in client.query.call_args_list)
         assert result.is_empty()
         assert result.columns == [

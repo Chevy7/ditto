@@ -2,7 +2,6 @@
 
 import json
 from datetime import date, datetime
-from unittest.mock import MagicMock
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -425,9 +424,8 @@ class TestCapitalTushareAdapterFetchCorporateActions:
             }
         )
 
-        # #517：第三路 rights（配股）也并入公司行为组合；此处给空帧
         mock_client = mocker.Mock()
-        mock_client.query.side_effect = [repurchase, share_float, pl.DataFrame()]
+        mock_client.query.side_effect = [repurchase, share_float]
 
         # Act
         adapter = CapitalTushareAdapter(_client=mock_client)
@@ -472,7 +470,6 @@ class TestCapitalTushareAdapterFetchCorporateActions:
         assert api_names == [
             "repurchase",
             "share_float",
-            "rights",
         ]
 
     def test_fetch_corporate_actions_fills_missing_provider_dates_without_lookahead(
@@ -503,7 +500,7 @@ class TestCapitalTushareAdapterFetchCorporateActions:
             }
         )
         mock_client = mocker.Mock()
-        mock_client.query.side_effect = [repurchase, share_float, pl.DataFrame()]
+        mock_client.query.side_effect = [repurchase, share_float]
 
         result = CapitalTushareAdapter(_client=mock_client).fetch_corporate_actions(
             start_date="20240101",
@@ -530,11 +527,7 @@ class TestCapitalTushareAdapterFetchCorporateActions:
     ) -> None:
         """Both constituent APIs are bounded by the same exact knowledge date."""
         mock_client = mocker.Mock()
-        mock_client.query.side_effect = [
-            pl.DataFrame(),
-            pl.DataFrame(),
-            pl.DataFrame(),
-        ]
+        mock_client.query.side_effect = [pl.DataFrame(), pl.DataFrame()]
 
         CapitalTushareAdapter(_client=mock_client).fetch_corporate_actions(
             ann_date="20240102"
@@ -551,14 +544,6 @@ class TestCapitalTushareAdapterFetchCorporateActions:
                 "fields": (
                     "ts_code,ann_date,float_date,float_share,float_ratio,"
                     "holder_name,share_type"
-                ),
-                "ann_date": "20240102",
-            },
-            {
-                "api_name": "rights",
-                "fields": (
-                    "ts_code,rights_type,ann_date,reg_date,ex_date,"
-                    "rights_price,rights_ratio"
                 ),
                 "ann_date": "20240102",
             },
@@ -671,242 +656,24 @@ class TestCapitalTushareAdapterFetchShareBuyback:
         assert "source_ticker" in result.columns
 
 
-class TestCapitalTushareAdapterFetchRightsIssue:
-    """Tests for fetch_rights_issue method."""
-
-    def test_fetch_rights_issue_returns_dataframe(
-        self,
-        mocker: pytest_mock.MockFixture,
-    ) -> None:
-        """Test fetching rights issue data returns valid DataFrame."""
-        # Arrange - Mock Tushare rights API response
-        mock_response = pl.DataFrame(
-            {
-                "ts_code": ["000001.SZ"],
-                "rights_type": ["A"],
-                "ann_date": ["20240101"],
-                "reg_date": ["20240110"],
-                "ex_date": ["20240111"],
-                "rights_price": [5.0],
-                "rights_ratio": [0.3],
-            }
-        )
-
-        mock_client = mocker.Mock()
-        mock_client.query.return_value = mock_response
-
-        # Act
-        adapter = CapitalTushareAdapter(_client=mock_client)
-        result = adapter.fetch_rights_issue(ts_code="000001.SZ")
-
-        # Assert
-        assert len(result) > 0
-        assert "source_ticker" in result.columns
-        assert "rights_type" in result.columns
-        assert "announcement_date" in result.columns
-        assert "record_date" in result.columns
-        assert "ex_rights_date" in result.columns
-        assert "rights_price" in result.columns
-        assert "rights_ratio" in result.columns
-
-    def test_fetch_rights_issue_empty_response(
-        self,
-        mocker: pytest_mock.MockFixture,
-    ) -> None:
-        """Test fetching rights issue with empty response returns empty DataFrame."""
-        # Arrange
-        mock_response = pl.DataFrame()
-
-        mock_client = mocker.Mock()
-        mock_client.query.return_value = mock_response
-
-        # Act
-        adapter = CapitalTushareAdapter(_client=mock_client)
-        result = adapter.fetch_rights_issue(ts_code="000001.SZ")
-
-        # Assert
-        assert len(result) == 0
-        assert "source_ticker" in result.columns
-
-
-class TestCorporateActionsRightsComposition:
-    """#517：rights（配股）并入公司行为组合的归一锁定."""
-
-    def test_rights_row_normalized_with_ex_date_anchor(
-        self, mocker: pytest_mock.MockFixture
-    ) -> None:
-        repurchase = pl.DataFrame()
-        share_float = pl.DataFrame()
-        rights = pl.DataFrame(
-            {
-                "ts_code": ["600000.SH"],
-                "rights_type": ["A"],
-                "ann_date": ["20240101"],
-                "reg_date": ["20240110"],
-                "ex_date": ["20240115"],
-                "rights_price": [5.0],
-                "rights_ratio": [0.3],
-            }
-        )
-        mock_client = mocker.Mock()
-        mock_client.query.side_effect = [repurchase, share_float, rights]
-
-        result = CapitalTushareAdapter(_client=mock_client).fetch_corporate_actions(
-            ann_date="20240101"
-        )
-
-        assert result.height == 1
-        row = result.row(0, named=True)
-        assert row["source_ticker"] == "600000.SH"
-        assert row["action_type"] == "rights_issue"
-        # 行为日=除权日（真实生效锚），知识日=公告日
-        assert row["action_date"] == date(2024, 1, 15)
-        assert row["knowledge_date"] == date(2024, 1, 1)
-        assert "rights_type=A" in row["description"]
-        assert "rights_price=5.0" in row["description"]
-
-    def test_rights_missing_ex_date_falls_back_to_reg_then_ann(
-        self, mocker: pytest_mock.MockFixture
-    ) -> None:
-        rights = pl.DataFrame(
-            {
-                "ts_code": ["600000.SH"],
-                "rights_type": ["A"],
-                "ann_date": ["20240101"],
-                "reg_date": [None],
-                "ex_date": [None],
-                "rights_price": [None],
-                "rights_ratio": [None],
-            }
-        )
-        mock_client = mocker.Mock()
-        mock_client.query.side_effect = [pl.DataFrame(), pl.DataFrame(), rights]
-
-        result = CapitalTushareAdapter(_client=mock_client).fetch_corporate_actions(
-            ann_date="20240101"
-        )
-
-        row = result.row(0, named=True)
-        # 除权/登记日缺失 → 回退公告日，不用未来日期冒充生效锚
-        assert row["action_date"] == date(2024, 1, 1)
-        assert "rights_price=unknown" in row["description"]
-
-
-class TestCorporateActionsRightsTransportBoundary:
-    """#517：代理未开通 rights 端点（50101）时组合降级留痕."""
-
-    def test_rights_50101_degrades_to_two_legs(self, mocker) -> None:
-        from ditto_data.errors import SourceFetchError
-        from ditto_data.sources.tushare.adapters.capital_corporate import (
-            CapitalCorporateTushareAdapter,
-        )
-
-        mock_client = mocker.Mock()
-        mock_client.query.side_effect = [
-            pl.DataFrame(),
-            pl.DataFrame(),
-            SourceFetchError(
-                message="请指定正确的接口名",
-                source="tushare",
-                details={"code": 50101},
-            ),
-        ]
-        result = CapitalCorporateTushareAdapter(
-            _client=mock_client
-        ).fetch_corporate_actions(ann_date="20260930")
-        assert result.is_empty()
-        assert mock_client.query.call_count == 3
-
-    def test_rights_other_errors_still_fail_closed(
-        self, mocker: pytest_mock.MockFixture
-    ) -> None:
-        from ditto_data.errors import SourceFetchError
-        from ditto_data.sources.tushare.adapters.capital_corporate import (
-            CapitalCorporateTushareAdapter,
-        )
-
-        mock_client = mocker.Mock()
-        mock_client.query.side_effect = [
-            pl.DataFrame(),
-            pl.DataFrame(),
-            SourceFetchError(message="network error", source="tushare"),
-        ]
-        with pytest.raises(SourceFetchError, match="Failed to fetch"):
-            CapitalCorporateTushareAdapter(_client=mock_client).fetch_corporate_actions(
-                ann_date="20260930"
-            )
-
-
-class TestRightsBoundaryCodeMatching:
-    """rights 降级判别走结构化错误码（details.code==50101）."""
-
-    def _client_with_rights_error(self, message: str, details: dict | None):
-        from ditto_data.errors import SourceFetchError
-
-        client = MagicMock()
-        client.query.side_effect = [
-            pl.DataFrame(),
-            pl.DataFrame(),
-            SourceFetchError(message=message, source="tushare", details=details),
-        ]
-        return client
-
-    @pytest.mark.parametrize(
-        ("code", "message"),
-        [(50101, "请指定正确的接口名"), (2002, "token不对")],
+def test_corporate_actions_authentication_failure_on_required_leg_still_blocks(
+    respx_mock,
+) -> None:
+    from ditto_data.errors import SourceAuthenticationError
+    from ditto_data.sources.tushare.adapters.capital_corporate import (
+        CapitalCorporateTushareAdapter,
     )
-    def test_degrades_on_gateway_rejection_for_rights(
-        self, respx_mock, code: int, message: str
-    ) -> None:
-        from ditto_data.sources.tushare.adapters.capital_corporate import (
-            CapitalCorporateTushareAdapter,
-        )
 
-        def respond(request: httpx.Request) -> httpx.Response:
-            if json.loads(request.content)["api_name"] == "rights":
-                return httpx.Response(200, json={"code": code, "msg": message})
-            return httpx.Response(
-                200, json={"code": 0, "data": {"fields": [], "items": []}}
-            )
-
-        respx_mock.post("http://api.tushare.pro").mock(side_effect=respond)
-        client = TushareClient(settings=DataSourceSettings(tushare_token="fixture"))
-        result = CapitalCorporateTushareAdapter(_client=client).fetch_corporate_actions(
-            ann_date="20260930"
-        )
-        assert result.is_empty()
-
-    def test_authentication_failure_on_required_leg_still_blocks(
-        self, respx_mock
-    ) -> None:
-        from ditto_data.errors import SourceAuthenticationError
-        from ditto_data.sources.tushare.adapters.capital_corporate import (
-            CapitalCorporateTushareAdapter,
-        )
-
-        route = respx_mock.post("http://api.tushare.pro").respond(
-            200, json={"code": 2002, "msg": "token rejected"}
-        )
-        client = TushareClient(settings=DataSourceSettings(tushare_token="fixture"))
+    route = respx_mock.post("http://api.tushare.pro").respond(
+        200, json={"code": 2002, "msg": "token rejected"}
+    )
+    with TushareClient(settings=DataSourceSettings(tushare_token="fixture")) as client:
         with pytest.raises(SourceAuthenticationError):
             CapitalCorporateTushareAdapter(_client=client).fetch_corporate_actions(
                 ann_date="20261201"
             )
-        assert route.call_count == 1
-        assert json.loads(route.calls.last.request.content)["api_name"] == "repurchase"
-
-    def test_message_without_code_still_fails_closed(self, mocker) -> None:
-        import pytest
-        from ditto_data.errors import SourceFetchError
-        from ditto_data.sources.tushare.adapters.capital_corporate import (
-            CapitalCorporateTushareAdapter,
-        )
-
-        client = self._client_with_rights_error("请指定正确的接口名", None)
-        with pytest.raises(SourceFetchError, match="Failed to fetch"):
-            CapitalCorporateTushareAdapter(_client=client).fetch_corporate_actions(
-                ann_date="20260930"
-            )
+    assert route.call_count == 1
+    assert json.loads(route.calls.last.request.content)["api_name"] == "repurchase"
 
 
 @pytest.mark.parametrize("code", ["", "000300.SH,000905.SH"])
@@ -930,11 +697,12 @@ def test_corporate_actions_range_preserves_actual_page_and_row(
     responses = {
         "repurchase": [["600000.SH", "20261119", "20261118", "完成", None, 3.0, 7.0]],
         "share_float": releases,
-        "rights": [],
     }
 
     def respond(request: httpx.Request) -> httpx.Response:
         submitted = json.loads(request.content)
+        if submitted["api_name"] not in responses:
+            return httpx.Response(502, text="Bad Gateway")
         offset, limit = (submitted["params"][value] for value in ("offset", "limit"))
         return httpx.Response(
             200,
@@ -947,7 +715,7 @@ def test_corporate_actions_range_preserves_actual_page_and_row(
             },
         )
 
-    respx_mock.post("https://tushare.test/").mock(side_effect=respond)
+    route = respx_mock.post("https://tushare.test/").mock(side_effect=respond)
     client = TushareClient(
         DataSourceSettings(http_base_url="https://tushare.test"),
         token="fixture-not-a-token",
@@ -982,6 +750,9 @@ def test_corporate_actions_range_preserves_actual_page_and_row(
         ("share_float", 0, 2),
         ("share_float", 2, 1),
     }
+    assert {
+        json.loads(call.request.content)["api_name"] for call in route.calls
+    } == responses.keys()
 
 
 @pytest.mark.parametrize("provider_cap", [500, 501])

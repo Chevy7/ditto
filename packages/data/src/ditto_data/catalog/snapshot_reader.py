@@ -1,6 +1,6 @@
 """Exact immutable snapshot reads; never fall back to the mutable canonical asset."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Protocol
@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 import polars as pl
 
 from ditto_data.catalog.provider_payload import (
+    FilesystemProviderPayloadStore,
     ProviderPayloadArtifact,
     ProviderPayloadReader,
 )
@@ -16,7 +17,12 @@ from ditto_data.catalog.snapshot_completion import (
     completed_snapshots,
     snapshot_completed,
 )
-from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotReader
+from ditto_data.catalog.source_observation import SourceObservationArchive
+from ditto_data.catalog.source_snapshot import (
+    ProviderSnapshot,
+    ProviderSnapshotReader,
+    SourceObservationLinkReader,
+)
 from ditto_data.ingestion.partition_state import PartitionLifecycleReader
 
 __all__ = [
@@ -73,10 +79,32 @@ class SnapshotReadService:
         snapshots: ProviderSnapshotReader,
         payloads: ProviderPayloadReader,
         lifecycle: PartitionLifecycleReader,
+        *,
+        source_archive: SourceObservationArchive | None = None,
     ) -> None:
         self._snapshots = snapshots
         self._payloads = payloads
         self._lifecycle = lifecycle
+        self._source_archive = source_archive
+
+    def linked_source_pages(
+        self, snapshot_id: str, *, cutoff: datetime
+    ) -> Iterator[tuple[dict[str, object], dict[str, object]]]:
+        """Read hash-verified acquisitions linked by the requested cutoff."""
+        archive = self._source_archive
+        if archive is None or not isinstance(
+            self._snapshots, SourceObservationLinkReader
+        ):
+            return
+        for identity in self._snapshots.get_raw_observation_ids(
+            snapshot_id, observed_before=cutoff
+        ):
+            try:
+                record, body = archive.read(identity)
+                if datetime.fromisoformat(str(record["acquired_at"])) <= cutoff:
+                    yield record, body
+            except (OSError, ValueError):
+                continue
 
     def list_snapshots(
         self, *, dataset_id: str | None = None, source: str | None = None
@@ -138,7 +166,11 @@ class SnapshotReadService:
         return (pl.concat(frames) if frames else pl.DataFrame()), tuple(sources)
 
     def read(
-        self, snapshot_id: str, *, completed_before: datetime | None = None
+        self,
+        snapshot_id: str,
+        *,
+        completed_before: datetime | None = None,
+        row_filter: pl.Expr | None = None,
     ) -> SnapshotContents:
         """Verify the exact content identity and completion before reading bytes."""
         snapshot = self._snapshots.get_snapshot(snapshot_id)
@@ -160,16 +192,22 @@ class SnapshotReadService:
         # Sharing one artifact across schema versions is legitimate when the
         # physical bytes are the schema; the payload read pins them via the
         # persisted schema fingerprint, so exactness is proven there.
-        frame = self._payloads.read_payload(
-            ProviderPayloadArtifact(
-                dataset_id=snapshot.dataset_id,
-                source=snapshot.source,
-                checksum=snapshot.checksum,
-                row_count=snapshot.row_count,
-                uri=snapshot.payload_uri,
-                schema_fingerprint=snapshot.schema_fingerprint,
-            )
+        artifact = ProviderPayloadArtifact(
+            dataset_id=snapshot.dataset_id,
+            source=snapshot.source,
+            checksum=snapshot.checksum,
+            row_count=snapshot.row_count,
+            uri=snapshot.payload_uri,
+            schema_fingerprint=snapshot.schema_fingerprint,
         )
+        if row_filter is not None and isinstance(
+            self._payloads, FilesystemProviderPayloadStore
+        ):
+            frame = self._payloads.read_filtered_payload(artifact, row_filter)
+        else:
+            frame = self._payloads.read_payload(artifact)
+            if row_filter is not None:
+                frame = frame.filter(row_filter)
         return SnapshotContents(
             snapshot,
             self._snapshots.get_predecessor(snapshot_id),

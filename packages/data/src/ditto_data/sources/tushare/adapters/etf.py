@@ -51,6 +51,44 @@ def _yyyymmdd_range(ts_start: str, ts_end: str) -> list[str]:
     return days
 
 
+def _listed_fund_shares(result: pl.DataFrame, market_day: str | None) -> pl.DataFrame:
+    if result.is_empty():
+        return result
+    ticker = pl.col("source_ticker")
+    market = pl.col("exchange")
+    venue_matches = market == ticker.str.extract(r"\.([A-Z]+)$", 1)
+    if not result.select(venue_matches.fill_null(False).all()).item():
+        raise SourceFetchError(
+            message="etf_share_size returned inconsistent ticker or exchange",
+            source="tushare",
+        )
+    out_of_scope = market == "BJ"
+    if market_day is not None:
+        out_of_scope |= known_non_etf(ticker, market_day)
+    shares = result.filter(~out_of_scope.fill_null(False))
+    if excluded := result.height - shares.height:
+        observations = source_observation_ids()
+        logger.info(
+            "Fund share response scope",
+            event="fund_share_response_scope",
+            trade_date=market_day,
+            out_of_scope_rows=excluded,
+            candidate_rows=shares.height,
+            source_observations=observations,
+        )
+        if shares.is_empty():
+            raise SourceFetchError(
+                message=(
+                    "ETF coverage pending: "
+                    f"received only {excluded} out-of-scope fund rows. "
+                    f"Source observations: {', '.join(observations) or 'none'}"
+                ),
+                source="tushare",
+                details={"failure_code": "ETF_COVERAGE_PENDING"},
+            )
+    return shares
+
+
 class ETFTushareAdapter(BaseTushareAdapter):
     """
     ETF Tushare 适配器.
@@ -682,17 +720,9 @@ class ETFTushareAdapter(BaseTushareAdapter):
         end_date: str | None = None,
     ) -> pl.DataFrame:
         """
-        获取基金份额 (#522, fd_share 万份).
+        从 etf_share_size 取沪深日份额，支持市场单日和标的区间。
 
-        支持两种查询模式：
-        - 按日期：trade_date 全市场单日（ETF 逐日申报，OF 基金节奏不定，
-          申报节奏口径勿套用日历期望）；
-        - 按标的+时间段：source_ticker + start_date/end_date.
-
-        Returns:
-            [source_ticker, trade_date, knowledge_date(T+1), fd_share,
-            fund_type, exchange].
-
+        份额业务日沿响应 trade_date，可知日取完整响应实际收到的上海日期。
         """
         logger.info(
             "Fetching Tushare fund share",
@@ -703,10 +733,10 @@ class ETFTushareAdapter(BaseTushareAdapter):
         market_day = (
             trade_date if not (source_ticker or start_date or end_date) else None
         )
-        with tushare_fetch_error_handler("fund_share", "fund_share"):
+        with tushare_fetch_error_handler("fund_share", "etf_share_size"):
             params: dict[str, str] = {
-                "api_name": "fund_share",
-                "fields": "ts_code,trade_date,fd_share,fund_type,market",
+                "api_name": "etf_share_size",
+                "fields": "ts_code,trade_date,total_share,exchange",
             }
             if trade_date:
                 params["trade_date"] = trade_date.replace("-", "")
@@ -722,46 +752,17 @@ class ETFTushareAdapter(BaseTushareAdapter):
                 assert_single_trade_date(
                     response,
                     expected=trade_date.replace("-", ""),
-                    dataset="fund_share",
+                    dataset="etf_share_size",
+                )
+            if not response.is_empty():
+                observed_on = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+                response = response.with_columns(
+                    pl.lit(observed_on).alias("knowledge_date")
                 )
             result = TushareDataTransformer.transform(
                 response, "fund_share", FUND_SHARE_MAPPING
             )
-        if market_day is not None and not result.is_empty():
-            ticker = pl.col("source_ticker")
-            market = pl.col("exchange")
-            venue_matches = (
-                ((market == "SH") & ticker.str.ends_with(".SH"))
-                | ((market == "SZ") & ticker.str.ends_with(".SZ"))
-                | ((market == "O") & ticker.str.ends_with(".OF"))
-            )
-            out_of_scope = (
-                known_non_etf(ticker, market_day)
-                & venue_matches
-                & (pl.col("fund_type") != "ETF").fill_null(True)
-            )
-            source_rows = result.height
-            result = result.filter(~out_of_scope.fill_null(False))
-            excluded = source_rows - result.height
-            if excluded:
-                observations = source_observation_ids()
-                logger.info(
-                    "Fund share response scope",
-                    event="fund_share_response_scope",
-                    trade_date=market_day,
-                    out_of_scope_rows=excluded,
-                    candidate_rows=result.height,
-                    source_observations=observations,
-                )
-                if result.is_empty():
-                    raise SourceFetchError(
-                        message=(
-                            "ETF coverage pending: received only "
-                            f"{excluded} out-of-scope fund rows. "
-                            f"Source observations: {', '.join(observations) or 'none'}"
-                        ),
-                        source="tushare",
-                    )
+        result = _listed_fund_shares(result, market_day)
         Metrics.data_records.add(
             len(result),
             {"source": "tushare", "dataset": "fund_share", "status": "success"},

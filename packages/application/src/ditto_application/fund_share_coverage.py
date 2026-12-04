@@ -36,6 +36,8 @@ from ditto_application.catalog_freshness import (
     observed_at,
 )
 
+FUND_SHARE_PENDING_ERRORS = frozenset({"EMPTY_DATA_UNEXPECTED", "ETF_COVERAGE_PENDING"})
+
 
 def fund_share_market_sources(source: str) -> tuple[str, ...]:
     """Include the official archive when repairing the scheduled share dataset."""
@@ -473,12 +475,29 @@ class FundShareCoverage:
 
     def has_exchange_history(self, day: str) -> bool:
         """Protect completed history while a later exchange revision is pending."""
+        return self._has_market_history(EXCHANGE_FUND_SHARE_SOURCE, day)
+
+    def can_replace_pending_tushare_rows(self, day: str) -> bool:
+        """Revise an unqualified first snapshot without changing completed history."""
+        source = "tushare"
+        latest = self._lifecycle.get_latest_checkpoint(
+            ingestion_partition_id(
+                source=source, dataset="fund_share", start=day, end=day
+            )
+        )
+        return (
+            latest is not None
+            and latest.error_code == "ETF_COVERAGE_PENDING"
+            and not self._has_market_history(source, day)
+        )
+
+    def _has_market_history(self, source: str, day: str) -> bool:
         return bool(
             completed_snapshots(
                 covering_snapshots(
                     self._snapshots,
                     dataset="fund_share",
-                    source=EXCHANGE_FUND_SHARE_SOURCE,
+                    source=source,
                     trade_date=day,
                 ),
                 self._lifecycle,

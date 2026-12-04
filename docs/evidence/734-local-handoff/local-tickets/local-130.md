@@ -1,6 +1,6 @@
 # local-130 · 按用途验收历史数据，切换唯一工作台基线并转入增量维护
 
-- 状态　实施中。已确认批次已写入并读回。按 2026-12-04 裁决调整剩余工作及切换门槛。
+- 状态　正式切换已读回。财报版本摄取修复与 60 季回补进行中。自然增量、退役及 local-112 五个适用交易日单列验收。
 - 标签　`enhancement`、`ready-for-agent`
 - 负责人　本地实施分支 `codex/local-130`
 - 创建／更新　2026-12-03／2026-12-04
@@ -78,6 +78,127 @@ Ditto 需要一套可恢复的工作台基线，交易日常、财务查询和�
 | 5　逐批退役与增量接续 | 正式读回和首个适用的自然增量通过后，按活跃引用、独有内容、打开句柄和可恢复性退役旧试验版本、临时回退件及备份。可重建且已结批的暂存随批清。 | 保留当前经验证的灾备及受引用证据。实际逐批记录释放量，复核生效基线、旧身份结果和灾备可用性。其余自然到期沿 local-112 继续记账。 |
 
 实施时以串行写入为主，监测单批内存、SQLite 日志、暂存和目标卷实际余量。每批先验收，可证明冗余且可恢复的暂存和临时备份按精确路径、引用与摘要随批清退。作为唯一恢复输入或实际回退件的备份连同受引用的规范分区、不可重拉的原件、账本、在途及固定研究输入须验证可靠留存。存储与恢复资源不足时暂停对应写入和退役，优先完成可独立验收的工作。
+
+### 财报版本摄取与全受影响范围回补（2026-12-04）
+
+三表的默认请求只取最新合并报表，适配器又排除了类型 5、11 的留存原版。修复共用适配器后，按报告期批量取原版，取得原版的范围复用调整合并表确认带披露日期的修订。按证券、报告期和实际公告日留存来源、日期和内容身份。冻结时同时保留实际收到时间。不同日期的有证版本可用于历史信息重建，同日期内容冲突及仅有最新标志的行继续沿实际收到时间限制。
+
+本次回补覆盖正式库存的 60 个报告期（2011-12-31 至 2026-09-30），逐表对账 API 原始页、原库存和补后 PIT。原版、后来版、当日不可知及仅有最新值四个分支分别验收。逐件原件留给接口重取后仍无法解决且影响已承诺用途的键。
+
+邻接审计发现，财务指标的同公告键更正可通过覆盖写入替换原值，而读侧只按公告日筛选。先拒绝从可变投影签发历史 PIT。完整修复需用既有原始观察和快照复原同键变化，逐键确认缺失窗口和受影响使用。最新值读取仍有明确用途。
+
+### 49 项同类问题筛查（2026-12-04）
+
+按源取数、版本写入键和消费资格筛查。财报三表有真实接口对照。财务指标对比 11-25 与 12-03 的留存快照，六个抽取字段在 49,485 个共有键中有四个同公告日变化。例如 600356.SH EPS 从 0.46 变到 0.47，报告期和公告日保持一致。其他组的结论据现有写入与消费规则，逐键全史资格沿原清单另行核证。 [财务指标快照差异](/Users/chevy/Desktop/code/ditto/data/operations/local-130/financial-vintages-20261204/fina-indicator-vintage-audit.json)
+
+| 检查对象 | 已有保障和待处置 |
+| --- | --- |
+| income_statement、balance_sheet、cash_flow | 明确存在统一摄取漏版。默认只取 1，原入口还去掉 5 和 11。新入口保留有日期的原版与调整版。实际累计报告期及两种时间各自保留。 |
+| fina_indicator | 同公告键会覆盖。历史读取须绑定留存观察才可重开，当前最新读取单独适用。 |
+| fx_daily、commodity_daily | 同业务日期终值更新，参考用途接受重算。尝试用于严格历史时，须先证明当时可见的截止和来源版本。 |
+| index_weight、fund_share、global_index_daily、macro_indicators | 指数权重区分观察和正式可得。场内份额、全球指数各有实际覆盖及旧快照资格。宏观按版本区间，但写入仍有同有效日期更新分支，保持按日期粒度及实收证据核用。 |
+| corporate_actions、dividend、etf_dividend、earnings_express、earnings_forecast、fund_portfolio、top10_floatholders、top10_holders、etf_nav | 核对公告与事件发生的分离及各自合格回执。正式使用所需的公司行动与 ETF 净值同键拒绝冲突，迟发按各自时点。持仓、榜单与业绩事件的全版本历史继续按用途取证。 |
+| calendar、stock_basic、etf_basic、etf_reference、index_basic、futures_basic、industry_classification、industry_mapping、namechange、st_history | 日历、生命周期及有效期沿固定名册和来源身份。存在当前清单与历史时点名册差异时，严格消费者仍需当时成员证据。 |
+| stock_daily、etf_daily、index_daily、futures_daily、stock_limit、etf_limit、stock_status、adj_factor、fund_adj | 行情和规则的假期、生效、修订及源口径依各自合同。冻结版本走固定留存快照和用途中约定的价格、状态、执行证据门。 |
+| valuation_metrics、index_valuation、margin_trading、moneyflow、pledge_ratio、hk_hold、hsgt_top10、cyq_perf、limit_list、top_list、top_inst | 分辨参考统计、事件覆盖和按时点可用。采用各自市场、事件日期和已有回执。缺少独立版本史的窗口保留用途限制。 |
+
+TuAlpha 共用按期取数和按公告时点读回的思路。其当前财务读取默认选择类型 1。Ditto 补取原版并保留明确修订证据，同时记录实际观察，以处理回填和固定历史重放的不同截止。 [TuAlpha 增量](https://github.com/joshuaxql/tualpha/blob/e45f2030ff6f27ae75dc5c1e0299594c916f413a/README.md#L237-L259) · [TuAlpha 报表选择](https://github.com/joshuaxql/tualpha/blob/e45f2030ff6f27ae75dc5c1e0299594c916f413a/src/tualpha/data/portal.py#L1483)
+
+### 2026-12-04 财报版本回补验收
+
+正式数据根覆盖 2011-12-31 至 2026-09-30 共 60 个报告期。三表完成 715 个源请求范围，包括全量默认合并表、两类原版，以及有原版报告期的调整对比表。1,372 个原始应答回执通过摘要校验并留在正式归档。 [源端回执](/Users/chevy/Desktop/code/ditto/data/operations/local-130/financial-vintages-20261204/raw-retention.json)
+
+4,753 个表与证券范围全部完成。逐份从落盘快照读回 20,273 条，利润表 8,531 条，资产负债表 6,693 条，现金流量表 5,049 条。回补前 15,573 条缺版本，4,678 条已有同值并补留证，22 条与旧物理记录有差异并保留原记录。批处理曾在重建数据帧时丢失全空列类型，按源 schema 重建后，24 个范围的 62 条通过原质量门并补齐。 [写入与读回](/Users/chevy/Desktop/code/ditto/data/operations/local-130/financial-vintages-20261204/backfill-acceptance.json)
+
+保留未获历史资格的逐键原因。13,430 条缺可用公告或版本证据，1,068 条公告键异值，15,565 条早于上市，5,601 条缺时点有效的证券身份。用 Tushare 上市名册和北交所换码表核对过未映射范围，主体为 `.BJ` 后缀但缺对应上市身份，`302132.SZ` 两条使用换码后的代码回标旧期。原始应答随批留存。 [剩余逐键记录](/Users/chevy/Desktop/code/ditto/data/operations/local-130/financial-vintages-20261204/recovery-residual.jsonl) · [上市名册回执](/Users/chevy/Desktop/code/ditto/data/operations/local-130/financial-vintages-20261204/stock-roster-receipts.json)
+
+候选 HTTP 使用正式数据根。迪马股份 2013 年三季报在首次公告日仍不可见，2014-10-28 截止读首报 EPS 0.043，2014-10-29 截止读修订版 0.11。上交所、股转及既验 CNINFO 原件保留原生效日，新动力 2022 年报在 2025-04-29 返回更正版经营现金流 10,469,767.81 元。过滤读取按文件身份复用验证结果，样本同股票同表首次查询 3.72 秒，后续 0.38 至 0.39 秒。正式工作台服务版本及当前基线用运行回执单独确认。 [候选 HTTP 实测](/Users/chevy/Desktop/code/ditto/data/operations/local-130/financial-vintages-20261204/candidate-http-readback.json)
+
+PIT 门 1,140 项通过，随后对更新后的冻结、留存校验和筛选读取追加跑 111 项通过。代码归档、版本选取与诊断约定见 ADR 0019。财务指标另有四个同公告键异值样本。当前候选拒绝从可变指标投影给出历史结果，原版本还需通过留存回执重建。 [项目决策](../../../adr/0019-data-availability-by-use.md) · [财务指标差异](/Users/chevy/Desktop/code/ditto/data/operations/local-130/financial-vintages-20261204/fina-indicator-vintage-audit.json)
+
+本轮实际回补写入正式数据根，服务修正提交为 `3bb70ff77`。正式 API 当前运行 `9e09050ba`。清理了经实际恢复验收的两个工作副本、已结束的测试暂存和校验一致的源端暂存，逐次实测释放约 796 MiB。核对保留的灾备摘要，源原件和新回执留在正式数据根。 [运行与清理回执](/Users/chevy/Desktop/code/ditto/data/operations/local-130/financial-vintages-20261204/workstation-and-cleanup.json)
+
+正常现金流入口用候选代码重跑 12 月 4 日实际任务。此前使整批失败的 `002538.SZ` 同公告键保留净现金流 73,907,794.88 元，新增实收值 73,907,794.89 元。正式摄取台账记录成功、45,568 条已接受，留存源快照 50,358 条并形成 COMPLETE 回执。8 个报告窗共发出 62 个 HTTP 请求，总用时约 5 分 12 秒。输出包装在写后误将字典作模型序列化，写入及实际落盘由正式台账与独立回读确认。 [实际现金流续写](/Users/chevy/Desktop/code/ditto/data/operations/local-130/financial-vintages-20261204/cash-flow-2026-12-04-increment.json)
+
+### 2026-12-04 其他数据集的版本与时点复核
+
+盘点正式留存目录中的 51 项数据，对 20 项输入抽取已完成的快照配对。使用原始应答、留存文件校验及正常入口读回固定截止。正式 HTTP 运行 `9e09050ba`，候选 `3bb70ff77` 已封住财务指标历史查询。配对计数是样本中的键出现数。 [机器可查证据](../../../research/2026-12-04-ditto-dataset-pit-audit.json)
+
+| 待修范围 | 已复现 | 修复验收 |
+| --- | --- | --- |
+| 股票复权因子 `adj_factor` | 建冻结先按构建时刻选版，前复权再按行内 `knowledge_date` 筛决策截止。广咨国际 `920892.BJ` 固定 11-20 决策日及 11-16 至 11-19 的原始行情，11-20 构建得到区间前复权收益 -7.64%，11-28 构建采用 11-27 实收的因子后为 -3.50%，相差 4.14 个百分点。 | 同一决策截止选择当时可见的因子版本。保留相同的四天原始行情，验证晚版在实收前不进入计算，更新截止后可见。记录所用快照，盘点依赖这一段的研究产物。 |
+| 财务指标 `fina_indicator` | `600356.SH` 2026 年三季报同公告键在 11-25 的原始页为 EPS 0.46。12-03 的一个原始页同时返回 `update_flag=0` 的 0.46 和 `update_flag=1` 的 0.47。适配器保留修订版，写入覆盖旧值，正式 `/fundamental/indicators` 在 11-26 截止返回 0.47 并标 `pit_asof`。 | 使用留存原页重建原版、修订版和各自的实收记录。11-26 的历史查询返回 0.46，更新截止后才可选 0.47。按发现的重复版本键确定回补分母。 |
+| 指数权重 `index_weight` | 23 只指数的 11-30 权重共 16,007 行。正式归档首见在上海时间 12-03 02:35 至 02:38。运行版 `get_index_weights(as_of_date=11-30)` 已返回这批权重。沪深 300 的共有成分中有 294 个权重变化。 | 同时落实权重归属日和来源获知时间。到件前返回最近已知权重或明确缺值，12-03 到件后可选 11-30 版本。复用已完成的月度快照。 |
+
+复权因子和财务指标优先处理。指数权重已有完整回执，主要修查询选版。共同验收是固定已有输入和历史截止，加入晚版后早期结果仍一致，更新截止后能读到修订。
+
+ETF 份额样本 `158000.SZ` 2026-10-20 的 3,592.5835 万份和 3,492.5835 万份均保留，获知日分别为 10-21 和 12-04。2025-05-19 的 20 只深市 ETF 继续按当日场内份额覆盖缺口处理。两融 11-13 的上海时间 11-16 08:35 回执只有上海 2,019 行，21:55 已有沪深北 4,490 行。平安银行样本在 11-15 日期截止为空，11-16 日终可见。开市前用途须受实际到件时刻与市场覆盖约束。估值的股本补值样本在 11-30 起可见，11-29 截止保留空值。
+
+外汇、商品及宏观都有实际修订。当前参考显示采用最新口径。用于严格历史因子时启用有证版本读取。
+
+### 补查其余 31 个数据集（2026-12-04）
+
+正式归档仍有 51 个数据集。上轮抽取 20 项，本轮覆盖余下 31 项的留存和消费风险筛查。25 项取得可配对的共有业务键。其余 6 项依据既有版本验收、单版原始回执或正式摄取台账判断，证据范围见下表。配对只比较共同字段、同一业务身份和值，重叠不代表整个历史期已验收。正式 API SHA 为 `9e09050ba`。 [本轮证据](../../../research/2026-12-04-ditto-dataset-pit-followup.json)
+
+`top_inst` 的丢行已从正式应用复现。12-04 原始应答 870 行、归一后 811 行，有 32 个同披露键的组包含不同金额。中国长城 `000066.SZ` 同一原因、方向及「机构专用」名称下，三条源记录的买入额分别为 10,473,151.46、7,453,810.28 和 73,825,288.19 元。`/capital/profile` 只返回最后一个金额。工作台要展示席位明细，应保留同名异值行和源行身份，按回执重建已有原页支持的历史，避免用显示名称推断席位身份或机构总仓位。 [摄取键](../../../../packages/data/src/ditto_data/sources/tushare/adapters/capital_flows.py#L357) · [正式读回与源页身份](../../../research/2026-12-04-ditto-dataset-pit-followup.json)
+
+12-04 `corporate_actions` 和 `industry_classification` 的正式增量均因附带端点 HTTP 502 失败。前者是 `rights`，后者是 `csrc_industrial`。已有候选在隔离数据根读回 63 条当日公司行动及 511 项申万分类。按已有候选处理两处耦合，发布后以各自正式摄取回执验收。 [候选隔离读回](#自然增量与退役)
+
+| 数据集 | 实测结果与处置 |
+| --- | --- |
+| `balance_sheet` | 同证券样本未找到可配对的同报告类型和公告日。旧版摄取缺陷、补写及候选 PIT 读回沿上文财报版本验收，正式切换另验。 |
+| `calendar` | 2026 年上交所两份已核同市场原始回执的 365 个日期开市标志全部一致。 |
+| `cash_flow` | `600565.SH` 同范围的五个可配对披露键同值。旧版摄取缺陷和当日现金流同键修订沿财报版专项。 |
+| `corporate_actions` | 12-04 正式增量因 `rights` 502 失败。候选按回购和解禁的独立正常应答读回 63 条。 |
+| `cyq_perf` | 抽到 8,447 个共有键同值。 |
+| `dividend` | 抽到 1 个共有键同值，其他同披露组合的金额资格沿股票分红原有规则。 |
+| `etf_basic` | 配对见证券名称变化。作为现行名册读取，固定旧名册仍按原快照。 |
+| `etf_daily` | 抽到 17,193 个共有键，比较的行情字段同值。 |
+| `etf_dividend` | 对八只基金配对，`510180.SH` 2026-04-16 的 `base_unit`、`net_ex_date` 由空变有，分红金额一致。 |
+| `etf_limit` | 抽到 8,702 个共有键同值，早期未获交易所原生证据的日期沿原清单。 |
+| `etf_reference` | 配对见涨跌停、交收周期及最小价位等配置的区间终点调整。当前配置与固定旧快照各有用途。 |
+| `etf_share_conversions` | `510500.SH` 份额折算率从四位近似更新为公告精确值，已有账本修正决策。 [ADR 0017](../../../adr/0017-etf-share-conversion-drift-and-odd-lot-accounting.md) |
+| `fund_money_income` | 归档正值样本分属于不同基金或日期，缺同键双版样本。当前专项覆盖和实际读取路径见货币 ETF 验收。 |
+| `futures_basic` | 配对见远月合约终止日期更新。以到期日驱动历史换月时须固定当时的合约名册。 |
+| `futures_daily` | 抽到 48,330 个共有键同值。 |
+| `global_index_daily` | 确认旧行情会改值。罗素 2000 2026-12-02 的 2,781.240 和 2,781.239 分别按 12-03、12-04 的获知日入库，两版物理行均在。 |
+| `hk_hold` | 抽到 1,014 个共有键同值，观察频率沿已登记披露制度。 |
+| `hsgt_top10` | 12-04 留存两市场各 10 行，缺同键双版样本。 |
+| `income_statement` | 同证券样本未找到可配对的同报告类型和公告日。旧版摄取、回补与候选 PIT 证据见财报版本专项。 |
+| `index_basic` | 抽到 209,313 个共有键同值。目录数量与行情订阅范围分别核算。 |
+| `index_daily` | 抽到 67 个共有键同值。申万存量范围和最新正式读回见下一节。 |
+| `industry_classification` | 10 组旧下载的 31 个一级分类均同值。12-04 整组失败已定位到附带的证监会请求。 |
+| `limit_list` | 12-04 快照有涨停、跌停及炸板共 121 行，缺同键双版样本。 |
+| `moneyflow` | 仅一个共有键可比且同值，结论限于样本。 |
+| `namechange` | `688225.SH` 同一更名键的旧名称在晚版置空。历史身份按源版本和公告时间核用。 |
+| `st_history` | 抽到 123 个共有事件键同值。 |
+| `stock_basic` | 配对见名称、除权日名称前缀和上市状态等元数据变化。生产用途按当时名册、时点身份和变更事件走原有路径。 |
+| `stock_daily` | 抽到 5,577 个共有键，比较的行情字段同值。 |
+| `stock_limit` | 抽到 227,415 个共有键同值。 |
+| `top_inst` | 确认同名机构席位丢行。历史留存样本还有同键选中值变化，先修共用归一入口。 |
+| `top_list` | 抽到 6,834 个共有键同值，披露原因纳入样本键。 |
+
+### 申万行业成分与日线的获取决定（2026-12-04）
+
+正式目录 HTTP 返回申万 2021 版一级 31 项。二、三级分类已在候选验证，候选合计一级 31、二级 134、三级 346。基础分类目录成本低，可随已验候选接续正式发布。Tushare 的 `is_pub` 与各指数发布日期决定日线分母。 [分类来源和层级](../../../research/2026-12-04-ditto-shenwan-source-contract.md)
+
+**成分维持一级增量。** 来源为 `index_member_all`，逐个一级行业显式取 `is_new=Y/N`。12-04 原始应答 7,932 行，归一 7,931 行，正式映射 7,930 个有效期记录。活跃且已上市的 A 股快照覆盖 5,581/5,582，只缺 12-03 北交所新股 `920319.BJ`，当晚源快照也无此代码。该供给可支撑已定的行业热力图，且适用于有证期间的行业分组和中性化。二级成员映射在细行业对照或中性化确定使用时再补，三级随实际策略需要。当前已启用的 ETF 行业轮动策略只声明 `etf_daily` 为必需。 [工作台行业热力图](local-058.md) · [成分接口](https://tushare.pro/document/2?doc_id=335)
+
+严格成分历史以来源获知时间和生效区间共同选版。首份正式留存时间为上海时间 10-24 00:02。`301139.SZ` 的旧区间在 11-30 留存时未结束，12-01 留存才补写 `out_date=10-27`。在正式安装版的冻结成分读取中，加入晚版前后，11-30 截止均读 `801770.SI`，12-01 截止按后来证据认定该区间已结束。10-23 截止的平安银行样本因缺当时留存而拒绝。若研究需要更早的严格成分历史，再按策略区间取得可追溯的变更公告或历史版本；仅需回溯分析时可明确采用事后复原的有效期口径。 [成分读回样本](../../../research/2026-12-04-ditto-dataset-pit-followup.json)
+
+**日线维持已订阅的 155 只。** `sw_daily` 进入 `index_daily`。正式库申万部分有 485,133 行，整体覆盖起止为 2014-01-02 至 2026-12-04，含全部 31 个一级行业。最近五个交易日各存 155 只，工作台读回 `801010.SI` 12-04 收盘 2,455.47。同期 Tushare 原始日包每天已有 439 行，12-04 余下 284 个代码已留存原始日包。若有实际页面或策略要用新代码，先复用日包扩充同一张行情表并按其发行、停发日期验收覆盖。现有目录规模和日包返回数各按自己的分母核对。 [日线接口](https://tushare.pro/document/2?doc_id=327) · [原始日包与工作台读回](../../../research/2026-12-04-ditto-dataset-pit-followup.json)
+
+申万证券Ⅱ `801193.SI` 2015 年第二季的 62 个上交所开市日中，发布方现在仍只返回 11 天。已逐一核对四个价格和正式 API 对应行。其余 51 天记录为来源缺口，严格用途待新的当日行情证据。 [发布方日线原始应答](https://www.swsresearch.com/institute-sw/api/index_publish/trend/?swindexcode=801193&period=DAY)
+
+### 龙虎榜席位丢行修复（2026-12-05）
+
+候选移除 `top_inst` 的同披露组选一规则。每条源明细按金额和比率在披露组内取得稳定序号，组内完全相同的重复行也保留。数据质量门、物理键、资金画像 API 和 Web 列表共同承接多行。旧年分区按兼容路径读取。补跑只在原有每条明细仍有证据时扩充同组，同值重跑保持数量，删改场景继续走有意的更正通道。 [归一入口](../../../../packages/data/src/ditto_data/sources/tushare/adapters/capital_flows.py#L352) · [存储与重跑规则](../../../../packages/data/src/ditto_data/storage/capital/top_inst/store.py#L18)
+
+2026-11-04 至 12-04 之间有 15 个交易日带完整原始分页回执。候选使用正式库存的 2026 年分区副本和证券名册，逐日走正常摄取及验收路径。12738 条原始明细全部进入各日归一快照，其中 12178 条有当日证券身份并写入可查询库存，补回 1263 条。余下 560 条没有当日证券映射，原始回执仍保留。范围外 152225 条与原分区逐行一致。资金画像实际读回中国长城三条同名机构席位，含买入额 7453810.28、10473151.46、73825288.19 元。 [逐日回执与读回](../../../research/2026-12-05-ditto-top-inst-replay.json)
+
+12 月 5 日正式切换完成。候选修复提交 `4414fdeff`，从已运行的 `9e09050ba` 取正式发布底座，龙虎榜修复以 `73238d089` 合并到本地 `main`。精确发布提交通过 205 项专项测试和 Web 制品构建。正式 API、Web、采集 worker 和 14 个 Prefect 部署均校验为 `73238d089`，队列恢复 `READY`。工作台使用截至 12 月 4 日的双范围基线 `8a3c32b3…`。 [正式切换记录](/Users/chevy/Desktop/code/ditto/data/operations/local-130/top-inst-formal-20261205/maintenance.json)
+
+正式回补逐日通过正常质检和 COMPLETE 登记，15 天均绑定已有原始分页回执。可查明细从 10,915 条补到 12,178 条，新增 1,263 条。12 月 4 日完整读回 870 条。Chromium 在中国长城资金画像显示当日 10 条席位明细，其中同一披露组的三个机构专用买入金额与正式 API 一致。其他历史日按已保存原页或重取完整日包取得可核分母。 [逐日正式回补](/Users/chevy/Desktop/code/ditto/data/operations/local-130/top-inst-formal-20261205/official-backfill.json) · [Chromium 读回](/Users/chevy/Desktop/code/ditto/data/operations/local-130/top-inst-formal-20261205/browser-readback.json)
 
 ## Testing Decisions
 
@@ -549,3 +670,59 @@ ETF 限价供应商在 2019-06-26 至 12-31 提供 129 个交易日的来源窗�
 ### 12-04 资源和基线
 
 清除 14 个可从正式归档或公开原件逐字节恢复的临时下载及可再生字节码，移除文件占用 4,423,680 字节，清理前后卷可用空间净增 2,818,048 字节。单写进程最高常驻 394,231,808 字节，系统内存实测可用 57%。15:22 复测正式数据卷可用 16.14 GiB，单份恢复配方输入的逻辑量为 23.95 GiB，差约 7.81 GiB。正式备份及临时目录均为空，空闲时将 SQLite 写入日志由 4,161,232 字节归零。正式 Web 和 API 同为 `8e87682f0`，在册 25 个版本，两处生效指针对应 12-03 收盘。唯一基线切换、正式恢复及旧版本退役仍待完整历史来源和容量。见 `issuer-archive-20261204/verified-temporary-cleanup.json`、`live-runtime-and-resource-status.json` 和 `live-recovery-input-footprint-after-scope-correction.json`。逐表余项见 `issuer-archive-20261204/local-130-49项未完成清单.md`。
+
+## 12-04 按用途验收及切换回执
+
+### 候选资格
+
+- 发布候选 `9e09050ba`，待切换的唯一基线 `504bea6c2900a6ce8d2264280532ef88c1f8049059fdbc51d8ec1501be04e691`。基线绑定 12 月 3 日 A 股 `ffe64d8ff`、ETF `487bab94f` 与八项附属观察。最近合格场内份额日期为 12 月 2 日。12 月 3 日份额已有来源回执，登记知识日为 12 月 5 日。 [实际基线绑定](/Users/chevy/Desktop/code/ditto-local-130/.cache/local-130-implementation/staged-baseline.json) · [场内份额读回](/Users/chevy/Desktop/code/ditto-local-130/.cache/local-130-implementation/formal-share-candidate.json)
+- 九张快照涉及 33 个证券日。固定快照重放逐一拒绝，原始快照均可审计，16 张合格回执的 39 个证券日逐一读回。历史余项按 49 项台账的用途与重开条件继续留存。 [正式数据读回](/Users/chevy/Desktop/code/ditto-local-130/.cache/local-130-implementation/etf-withdrawal-readback.json) · [使用边界](../local-130-use-acceptance.md)
+- 切换前正式策略预检用同一 A 股规范版本查选股轮动。11 月 2 日和 12 月 1 日财务共同覆盖分别为 5,532／5,576 和 5,571／5,580。后一日 E/P 所需利润、EPS 为 5,579／5,580，ROE 同报告期亦为 5,579／5,580。2018 窗口在首个决策日 01-02 因当时可知财务共同覆盖 0／3,467 拒绝。 [近期策略分母](/Users/chevy/Desktop/code/ditto-local-130/.cache/local-130-implementation/precutover-selection-recent.json) · [历史拒绝](/Users/chevy/Desktop/code/ditto-local-130/.cache/local-130-implementation/precutover-selection-historical.json)
+- 联合读检查两市场在目标日期开市、归档对象可用及日级观察实际日期。冻结副本上检出 11 条全球指数序列只到 12 月 2 日，联合请求按证券剔除旧行。份额最新值和同源相邻日变化保留使用的截止和两端身份。收盘争用保留可重试回执，两个市场等待期间合格财务仍可登记。基线接续沿收盘进程的运行版本校验。 [联合日期读回](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/frozen-joint-daily-readback.json) · [接续与运行身份回归](/Users/chevy/Desktop/code/ditto-local-130/.cache/local-130-implementation/identity-and-qualification.log)
+- `9e09050ba` 独立检出后端全量 19,178 项通过、71 项按门禁条件跳过，类型 0 错误、0 警告，43 项导入契约和 4 项 OpenAPI 契约测试通过。Web 生产构建制品登记同一提交。并行验收一次健康检查超时，随后在相同制品上串行重跑，39 组 122 项系统测试通过。 [后端全量](/Users/chevy/Desktop/code/ditto-local-130/.cache/local-130-implementation/backend-final-candidate.log) · [类型](/Users/chevy/Desktop/code/ditto-local-130/.cache/local-130-implementation/type-final-candidate.log) · [架构](/Users/chevy/Desktop/code/ditto-local-130/.cache/local-130-implementation/arch-final-candidate.log) · [契约](/Users/chevy/Desktop/code/ditto-local-130/.cache/local-130-implementation/contract-final-candidate.log) · [生产构建](/Users/chevy/Desktop/code/ditto-local-130/.cache/local-130-implementation/identity-release-build.log) · [系统测试](/Users/chevy/Desktop/code/ditto-local-130/.cache/local-130-implementation/identity-system-retry.log)
+
+### 停写和恢复
+
+北京时间 16:21:06 停写，16:21:19 确认正式写者已退出。16:30:00 至 16:31:28 冻结 11 个配方物理输入，采用同卷 APFS 独立文件。16:31:59 恢复原服务。配方从冻结副本生成正式备份，恢复隔离核对要求正式旧根与冻结源均不可访问。此次操作验证新根可独立恢复，同一 APFS 卷物理故障仍属于共同故障域。 [停写回执](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/pause-and-backup.json) · [冻结输入](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/stopped-root-receipt.json)
+
+冻结树先行在旧根及网络受限的进程中读回八项附属观察，12 月 3 日 600519.SH 和 510300.SH 执行价分别为 1,485 元和 4.129 元。600519.SH 三表各 8 行，最新报告期 2026-09-30。510300.SH 最近合格份额为 5,562,408.77 万份，较上一合格相邻交易日减少 47,880 万份。保存的研究报告读回 10 个净值点与 4 笔交易。 [冻结输入读回](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/stopped-root-final-candidate-smoke.json)
+
+18:00:46 封存实际 v4 备份清单，SHA-256 为 `c6072e055f446021d46e0c661092354a598403bf397c1a8692db1d31cc6653ab`。4 个已初始化库通过完整性及逻辑身份校验，7 棵证据树合计 297,992 个文件。清单登记 24 个收盘回执引用版本及 8 份 Fuyao 原件，无法读取的收盘回执和当前缺证均为 0。生成用时约 88 分钟，元数据库副本为 9,955,946,496 字节。18:01:01 核对清单摘要后启动恢复，恢复进程禁读原正式根和停写副本并禁用网络。 [实际灾备清单](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/retained/manifest.json) · [清单摘要](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/retained-manifest.sha256) · [资源回执](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/retained-backup-profile.log)
+
+19:14:37 完成同一灾备的实际异根恢复，实际用时约 74 分钟。元数据库备份和恢复件有不同 inode，恢复流程核对了数据库逻辑摘要。19:14:41 通过同时禁读原正式根、停写副本及备份路径的进程，在恢复根读到同一候选和八项附属观察。股票、ETF、财报三表、全球指数、场内份额及固定报告与冻结样本一致，九张撤出快照仍可审计。恢复根清单摘要为 `5b741c11e9c904402190629f18236c64916a3fe52351cf8e0b47d1950be198e6`。独立 `verify` 于 19:14:44 启动。 [恢复回执](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/restore-output.json) · [文件身份](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/restore-clone-inodes.json) · [恢复根消费者读回](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/restored-consumers.json)
+
+19:45:55 独立 `verify` 完成，30 项通过、0 项失败、11 项 WARN。提示涉及 3 个未初始化 Agent 库、无记录的 holdout、一个旧实验文件树及 6 笔旧回测报告。逐笔对照正式旧根后，6 笔原有缺报告和 3 笔可读报告的状态与恢复根一致。两市场规范身份、24 个收盘引用版本和 8 份 Fuyao 原件核对通过。 [独立全库校验](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/restored-verify.json) · [报告可用性对拍](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/restored-report-availability-compare.json)
+
+### 正式切换
+
+19:47:54 Web、API 和 14 条 Prefect 部署及 worker 绑定 `9e09050ba0de575d851d967862a7d9e49bb6e2bb`，原排程及 4 条暂停定义逐项对照一致。两处规范发布仍对应停写点的确切身份。19:47:58，复用独立 `verify` 的通过回执执行同一应用激活用例，同时核对恢复根与正式根的候选和附属证据，在目录事务内将 `504bea6c2900a6ce8d2264280532ef88c1f8049059fdbc51d8ec1501be04e691` 设置为唯一生效基线。回退制品、启动配置与 Prefect 数据库快照留存。 [运行切换](/Users/chevy/Desktop/code/ditto/.cache/local-123-production/9e09050ba/cutover.json) · [原子激活](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/activation.json)
+
+正式 HTTP 完成 23 项读回。股票与 ETF 收盘同日联合放行，休市日、超出 ETF 窗口、目标日无值的指数和迟到的当日份额均拒绝联合读取。2025-05-19 的份额显示超出支持范围，行情仍返回该交易日。策略预检按新基线绑定的股票版本读到近期财务分母，并保留 2018 年的拒绝。Chromium 正式首页显示基线、A 股及 ETF 12-03、场内份额 12-02，展开后读到完整身份。 [正式 HTTP](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/formal-workstation-readback.json) · [正式首页](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/formal-browser-readback.json)
+
+### 自然增量与退役
+
+12 月 4 日 21:55 夜链和两融已由 Prefect 自动登记同版运行，22:45 与次晨窗口保留。按正式交易日历，若从该夜链起连续达标，第五个适用交易日为 12 月 10 日。两个收盘检查点的账分别最早于 12 月 10 日 22:45、12 月 11 日 07:30 集齐。两融、季报和事件按各自到期时点取证。 [正式排程](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/formal-scheduled-windows.json) · [正式交易日历](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/planned-natural-session-calendar.json) · [正式观察口径](local-112.md)
+
+12 月 4 日 21:55:00.303，Prefect 自动领取原运行 `01a240e1-e655-732f-9da7-8b47b1c2df74`，执行身份为 `9e09050ba`，22:14:53.629 正常结束。A 股 `e21ca7145…` 于 22:14:09 发布，ETF `690192fe6…` 于 22:14:49 发布，新基线 `8a3c32b345026d63acb2c0249098e4ba9dc813872ed42ae8799c89a238ea91fa` 双范围均到 12 月 4 日。正式 HTTP 通过联合版读回贵州茅台收盘 1,513.00 元和 `510300.SH` 收盘 4.080 元，ETF 限价 4.542／3.716 元带原生快照。股票选股轮动和 ETF 趋势短窗的完整预检通过。22:23:34 正式 Chromium 首页显示同一基线与两处 12 月 4 日。Fuyao 对拍 6 项均在容差内。排程回执保留 `NIGHTLY_WORKER_POLL_MISSING`，实际领取与原计划为同一运行，复核时 worker 在线。 [原排程与执行身份](/Users/chevy/Desktop/code/ditto/data/operations/close-session/schedule/2026-12-04.json) · [正式发布回执](/Users/chevy/Desktop/code/ditto/data/operations/close-session/2026-12-04.json) · [Fuyao 对拍](/Users/chevy/Desktop/code/ditto/data/operations/close-session/adjustments/2026-12-04/dd3e09be8e61e14feec07bf1ce70505b766c972c3c761bbfe4bc4ae0fb91fbcd.json)
+
+本次采集子任务以 5 项异常结束。场内份额和质押比例返回空，`corporate_actions` 的 `rights` 请求及行业分类返回 HTTP 502，现金流表的同生效日版本键遇到不同值并被标为永久错误。正式基线的利润表和资产负债表取到 12 月 4 日观察，现金流仍读 12 月 3 日最近合格观察。场内份额展示停在 12 月 2 日，目标日期的联合请求返回 409。两融兜底作业已结束，12 月 4 日两融首抓适用下个开市日 12 月 7 日 09:50。22:45、次日 02:00 与 07:30 仍待原排程回执。 [正式摄取台账](/Users/chevy/Desktop/code/ditto/data/metadata/metadata.sqlite)
+
+22:33–22:34 用正式 Tushare 网关只读复查，`fund_share` 的 12 月 4 日仍为 HTTP 200、业务成功零行，12 月 3 日已返回 1,745 行，仍待正式摄取和覆盖校验。`pledge_stat` 的 12 月 4 日新周五快照也是业务成功零行，11 月 27 日对照第一页满 1,000 行。上周五首跑亦为空，周一 02:01 台账补到 2,267 行。两个当前空响应均按到件待查处理。 `rights` 改查前一公告日或将页宽降到 1 仍返回 Nginx 502，`csrc_industrial` 降页宽同样复现。相同网关和凭据下，当日回购与解禁请求均为业务成功，解禁返回 18 行。行业分类 12 月 3 日曾落账 31 行。此次故障定位到两个端点的网关或上游链路，代理上游日志仍是进一步定因的依据。现行聚合只对 `rights` 的已知业务拒绝码 `50101`、`2002` 降级，因此此次 502 使整组公司行动落账失败。 [份额接口](https://tushare.pro/document/2?doc_id=207) · [质押周快照解析](../../../../packages/data/src/ditto_data/sources/tushare/fundamental_source.py#L233) · [公司行动适配器](../../../../packages/data/src/ditto_data/sources/tushare/adapters/capital_corporate.py#L271) · [配股接口前期复查](../../../research/2026-12-02-ditto-tushare-rights-endpoint.md)
+
+22:40 逐接口对照，`index_classify(src=SW2021, level=L1)` 返回 HTTP 200、31 行，`csrc_industrial` 仍返回 502。库中现存行业码表 31 行和行业成员记录都标为 `sw`。29 份行业码表发布每份均为 31 行，其中保留原始请求的 10 份只绑定 `index_classify`。11 月 25 日到 12 月 3 日七份成功回执的正常数据页摘要完全一致。现行聚合先取申万，证监会分支仅遇已识别的认证拒绝才保留申万结果，这次 502 使码表任务整体失败。例行行业码表可直接使用申万公开接口。证监会口径如有实际消费者，按证监会或中上协正式分类原件独立核证。 [申万公开接口](https://tushare.pro/document/2?doc_id=181) · [12 月 3 日原始返回](/Users/chevy/Desktop/code/ditto/data/source_observations/objects/9a094ebcbab42e7b92328a5a9cd1eda522687fdcc73003d2c1068594f5458802.json) · [现行行业采集](/Users/chevy/Desktop/code/ditto/.cache/workstation-releases/9e09050ba/packages/application/src/ditto_application/processes/ingestion/dataset_registry.py#L568)
+
+按已定口径从本地候选移除 Tushare `rights` 调用、单独入口和能力声明。原公告、已有公司行动记录和配股执行仍走存量路径。公司行动的正常公告范围入口已先复现 `rights` 502，再通过回购与解禁两条公开接口的分页、原始观察及行序号断言，关联专项 118 项通过。22:44:34 用修改后的入口对正式网关只读取 12 月 4 日，公司行动返回 18 条解禁，实际请求为 1 次回购、2 次解禁。12 月 4 日正式夜链的运行身份为 `9e09050ba`，本次新候选结论来自本地验证。 [修复入口](../../../../packages/data/src/ditto_data/sources/tushare/adapters/capital_corporate.py#L146) · [回归用例](../../../../packages/data/tests/unit/sources/tushare/test_capital_adapter_unit.py#L688)
+
+22:59 用隔离数据根和同一正式供应商网关，通过正常摄取入口串行核对两项修改。申万 2021 全量分类 511 行写入并读回，一级 31、二级 134、三级 346。原始返回包含 97 个未发布行业指数的分类，全部保留。480 条父子关系逐条核了父级，行业码表使用一次事务更新。公司行动成功摄取 18 行。留存请求表明，行业分类只调用 `index_classify`，公司行动只调用 `repurchase` 和 `share_float`。两项孤立运行的响应快照分别为 `8c3f67fd9479…` 和 `f5759cd77f16…`。独立审查补充了按发布版的 31／134／346 分级核对，少一条末级分类的反例复现后已拦截。 [日常分类入口](../../../../packages/application/src/ditto_application/processes/ingestion/dataset_registry.py#L568) · [申万父级与完整性校验](../../../../packages/data/src/ditto_data/sources/tushare/adapters/industry.py#L48) · [申万 2021 版说明](https://wxweb.swsresearch.com/swsreport/2021_08/328340.pdf#page=1)
+
+23:24 用同一网关和独立数据根复验最终摄取与读取路径。行业目录 HTTP 接口按 `source=sw` 读回 511 项，按 L1、L2、L3 筛选分别是 31、134、346 项，480 条父级 ID 均指向上一层。混存验证中，v1 默认查询仍能读到存量证监会和来源为空的分类。供应商回执只有 `index_classify`、`repurchase` 和 `share_float`。公司行动成功写入 63 条 12 月 4 日公告，其中回购 45 条、解禁 18 条，快照摘要 `efb05c45203c…`。正式服务身份复查仍为 `9e09050ba`。 [HTTP 行业目录](../../../../apps/backend/src/ditto_apps/api/routes/metadata.py#L164)
+
+23:49 用同一网关在独立数据根摄取 12 月 3 日行情 1,738 条和 `fund_share` 1,745 条。市场份额资格通过。同日 `510300.SH` 的 5,573,118.77 万份与原响应相同，业务日为 12 月 3 日，知识日为 12 月 4 日。12 月 4 日份额返回空，来源台账保留待补。回归验证例行摄取对这类待到件继续其余流程，近窗重取仍使用供应商的业务日期。 [份额到件时间和缺测处理](../../../research/2026-12-04-ditto-etf-share-availability.md)
+
+普通 ETF 收盘接受已有执行校验确认的 `rule_derived`，有原生记录时仍核实际两价及来源。报价或有效规则冲突继续阻止该份执行输入。重算 2019 年留证的 8 个例子，按当日参考价、10% 限幅和 `0.001` 元档位得到的区间均容纳实际高低价。8 组供应商两位小数原价全部被严格执行校验拒绝。`510440.SH` 在 2019-08-15 的推导跌停价与实际最低价均为 1.306 元，供应商值为 1.31 元。 [普通收盘资格](../../../../packages/application/src/ditto_application/processes/ingestion/advance_history.py) · [历史原件回执](/Users/chevy/Desktop/code/ditto/.cache/local-130/expanded-20261203/etf-native-2019-quote-limit-conflicts-originals.json)
+
+独立复核后补上同一业务日的原生限价恢复。已有普通发布使用推导价时，当前活动范围仍可有界补取原价。在新回执实际完成前保持原版本；完成且新价格覆盖当日需要的证券、与执行校验一致时，以新截止发布 ETF 版本。原普通版本可按身份读回。例行份额的待件豁免仅适用业务日和次日，较早日期的显式补抓仍报告失败。 [补偿及截止反例](../../../../apps/backend/tests/integration/ingestion/flows/test_close_adjustment_evidence.py)
+
+正式规范库只读盘点有 25 个登记版本，无未登记发布残留。21 个版本在当前、收盘登记或基线目录可查到绑定，另三处旧身份仍由原收盘回执引用。切换后按实际引用、打开句柄和恢复输入复查，已结批且可重建的试制品纳入清理。 [登记引用盘点](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/retirement-registered-reference-preview.json) · [未登记残留预览](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/retirement-unregistered-preview.json)
+
+备份副本写入后，同卷可用空间降至约 3.1 GiB。按随批清理规则移除已结束的三个试制检出 `df2474069`、`1afbd7571`、`de4e4db85`。清理前核对生产启动配置、句柄、工作树内容及 Git 祖先，试制代码和测试回执仍可取。卷可用空间从 3,272,568 KiB 净增至 4,274,924 KiB，原工作台健康检查通过。 [第一批](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/released-df2474069-test-copy.json) · [第二批](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/released-1afbd7571-test-copy.json) · [第三批](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/released-de4e4db85-test-copy.json)

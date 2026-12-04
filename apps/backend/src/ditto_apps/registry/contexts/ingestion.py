@@ -86,7 +86,7 @@ from ditto_data.sources.fuyao.source import FuyaoDailyKDumpFetcher
 from ditto_data.sources.protocols import MarketFetcher
 from ditto_data.sources.reference_config import EtfReferenceConfigSource
 from ditto_data.sources.registry import SourceRegistry
-from ditto_platform.foundation import logger
+from ditto_platform.foundation import FileLockManager, logger
 from prefect.runtime import flow_run, task_run
 
 from ditto_apps.close_events import close_event_scope
@@ -220,6 +220,7 @@ def create_ingestion_bundle(
                     lifecycle_reader=lifecycle_reader,
                     source_health_reader=container.get(SourceHealthEvidenceReader),
                     fund_share_coverage=fund_share_coverage,
+                    file_locks=container.get(FileLockManager),
                 ),
             ) as coordinator,
         ):

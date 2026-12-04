@@ -35,12 +35,12 @@ class MetadataFetcher(Protocol):
         """获取交易日历."""
         ...
 
-    def fetch_sw_industry(self, level: int = 1) -> pl.DataFrame:
+    def fetch_sw_industry(self, level: int | None = 1) -> pl.DataFrame:
         """获取申万行业分类."""
         ...
 
     def fetch_csrc_industry(self) -> pl.DataFrame:
-        """获取证监会行业分类（#517 industry_classification 第二来源）."""
+        """按需查询证监会行业分类."""
         ...
 
     def fetch_sw_industry_concepts(

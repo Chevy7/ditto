@@ -36,6 +36,8 @@ _SW_INDUSTRY_CONCEPTS_SCHEMA: dict[str, pl.DataType | type[pl.DataType]] = {
     "classification_version": pl.String,
     "source": pl.String,
 }
+# Published SW2021 hierarchy sizes, including classifications without an index.
+_SW2021_LEVEL_COUNTS = {"L1": 31, "L2": 134, "L3": 346}
 
 
 def _provider_level(level: int) -> str:
@@ -43,6 +45,57 @@ def _provider_level(level: int) -> str:
     if level not in {1, 2, 3}:
         raise ValueError("level must be one of 1, 2, or 3")
     return f"L{level}"
+
+
+def _sw_industry_tree(response: pl.DataFrame) -> pl.DataFrame:
+    """Resolve the provider's parent codes to canonical industry index IDs."""
+    counts = (
+        {} if response.is_empty() else dict(response.group_by("level").len().rows())
+    )
+    if counts != _SW2021_LEVEL_COUNTS:
+        raise ValueError(
+            f"incomplete SW2021 classification: {counts} vs {_SW2021_LEVEL_COUNTS}"
+        )
+    if set(response["src"]) != {"SW2021"}:
+        raise ValueError("Unexpected source version for SW2021 classification")
+
+    frame = response.select(
+        pl.col("index_code").cast(pl.String).str.strip_chars().alias("source_ticker"),
+        pl.col("industry_name").cast(pl.String).str.strip_chars(),
+        pl.col("level").str.strip_prefix("L").cast(pl.Int32),
+        pl.col("industry_code").cast(pl.String).str.strip_chars(),
+        pl.col("parent_code").cast(pl.String).str.strip_chars(),
+    )
+    if any(
+        frame[column].null_count() or frame[column].eq("").any()
+        for column in ("source_ticker", "industry_code", "industry_name")
+    ):
+        raise ValueError(
+            "SW2021 classification has missing industry identifiers or names"
+        )
+    if any(
+        frame[column].n_unique() != frame.height
+        for column in ("source_ticker", "industry_code")
+    ):
+        raise ValueError("SW2021 classification has duplicate industry identifiers")
+
+    parents = frame.select(
+        pl.col("industry_code").alias("parent_code"),
+        (pl.col("level") + 1).alias("level"),
+        pl.col("source_ticker").alias("parent_id"),
+    )
+    tree = frame.join(parents, on=["parent_code", "level"], how="left")
+    if not tree.filter(
+        (pl.col("level") > 1) & pl.col("parent_id").is_null()
+    ).is_empty():
+        raise ValueError("SW2021 classification has a missing or invalid parent")
+    return tree.select(
+        "source_ticker",
+        "industry_name",
+        "level",
+        pl.col("level").alias("industry_level"),
+        "parent_id",
+    )
 
 
 def _record_metrics(row_count: int, dataset: str) -> None:
@@ -82,12 +135,12 @@ class IndustryTushareAdapter(BaseTushareAdapter):
     """
 
     @traced("source.tushare.fetch_sw_industry")
-    def fetch_sw_industry(self, level: int = 1) -> pl.DataFrame:
+    def fetch_sw_industry(self, level: int | None = 1) -> pl.DataFrame:
         """
         获取申万行业分类.
 
         Args:
-            level: 行业级别 (1=一级行业, 2=二级行业, 3=三级行业)
+            level: 1、2、3 读取单层，None 读取带父级的完整申万 2021 码表。
 
         Returns:
             DataFrame with columns:
@@ -106,26 +159,30 @@ class IndustryTushareAdapter(BaseTushareAdapter):
         )
 
         with tushare_fetch_error_handler("sw_industry", "index_classify"):
+            fields = "index_code,industry_name,level"
+            if level is None:
+                fields += ",industry_code,parent_code,is_pub,src"
+            params = {} if level is None else {"level": _provider_level(level)}
             response = self._client.query(
                 api_name="index_classify",
-                level=_provider_level(level),
                 src="SW2021",
-                fields="index_code,industry_name,level",
+                fields=fields,
+                **params,
             )
 
-            if response.height > 0:
-                response = response.with_columns(
-                    pl.col("level").cast(pl.String).str.strip_prefix("L").cast(pl.Int64)
-                )
-
-            result = TushareDataTransformer.transform(
-                response, "sw_industry", SW_INDUSTRY_CLASSIFY_MAPPING
-            )
-
-            # 添加 industry_level 列（符合 INDUSTRY_SOURCE_SCHEMA）
-            result = result.with_columns(
-                pl.col("level").cast(pl.Int32).alias("industry_level")
-            )
+            if level is None:
+                result = _sw_industry_tree(response)
+            else:
+                if not response.is_empty():
+                    response = response.with_columns(
+                        pl.col("level")
+                        .cast(pl.String)
+                        .str.strip_prefix("L")
+                        .cast(pl.Int64)
+                    )
+                result = TushareDataTransformer.transform(
+                    response, "sw_industry", SW_INDUSTRY_CLASSIFY_MAPPING
+                ).with_columns(pl.col("level").cast(pl.Int32).alias("industry_level"))
 
             row_count = len(result)
             logger.info(

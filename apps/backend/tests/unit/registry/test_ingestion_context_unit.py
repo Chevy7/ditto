@@ -20,6 +20,7 @@ from ditto_data.catalog.provider_payload import (
 from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
 from ditto_data.ingestion.partition_state import PartitionLifecycleReader
 from ditto_data.sources.registry import SourceRegistry
+from ditto_platform.foundation import FileLockManager
 
 
 class _FakeContainer:
@@ -40,6 +41,7 @@ def test_create_ingestion_bundle_wires_runtime_ports(mocker, tmp_path) -> None:
     snapshots = MagicMock(spec=ProviderSnapshotReader)
     lifecycle = MagicMock(spec=PartitionLifecycleReader)
     coverage = MagicMock(spec=FundShareCoverage)
+    file_locks = FileLockManager(tmp_path / "locks")
     source_registry = SourceRegistry()
     services = {
         ingestion_context.ProviderSnapshotQuery: MagicMock(),
@@ -64,6 +66,7 @@ def test_create_ingestion_bundle_wires_runtime_ports(mocker, tmp_path) -> None:
         ProviderSnapshotReader: snapshots,
         PartitionLifecycleReader: lifecycle,
         FundShareCoverage: coverage,
+        FileLockManager: file_locks,
         ingestion_context.SourceHealthEvidenceReader: MagicMock(),
         BootstrapPlanner: MagicMock(),
         ingestion_context.IngestionEvidenceCommitter: MagicMock(),
@@ -129,6 +132,7 @@ def test_create_ingestion_bundle_wires_runtime_ports(mocker, tmp_path) -> None:
     assert runtime.snapshot_reader is snapshots
     assert runtime.lifecycle_reader is lifecycle
     assert runtime.fund_share_coverage is coverage
+    assert runtime.file_locks is file_locks
     assert (
         runtime.source_health_reader
         is services[ingestion_context.SourceHealthEvidenceReader]

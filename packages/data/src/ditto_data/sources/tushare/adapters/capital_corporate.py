@@ -1,21 +1,16 @@
-"""Capital corporate actions: corporate actions, share buyback, rights issue."""
+"""Tushare corporate actions from repurchase and restricted-share release."""
 
 from __future__ import annotations
 
 import polars as pl
-from ditto_kernel.exceptions import DittoError
 from ditto_platform.foundation import Metrics, logger, traced
 
-from ditto_data.sources.base import SourceAuthenticationError
 from ditto_data.sources.tushare.adapters.base import BaseTushareAdapter
 from ditto_data.sources.tushare.client import retain_tushare_row_identity
 from ditto_data.sources.tushare.processors.error_handler import (
     tushare_fetch_error_handler,
 )
-from ditto_data.sources.tushare.processors.mappings import (
-    RIGHTS_ISSUE_MAPPING,
-    SHARE_BUYBACK_MAPPING,
-)
+from ditto_data.sources.tushare.processors.mappings import SHARE_BUYBACK_MAPPING
 from ditto_data.sources.tushare.processors.transformer import TushareDataTransformer
 
 _CORPORATE_ACTION_COLUMNS = (
@@ -47,20 +42,6 @@ def _empty_corporate_actions() -> pl.DataFrame:
             "observation_ordinal": pl.UInt32,
         }
     )
-
-
-_RIGHTS_ENDPOINT_UNKNOWN_CODE = 50101  # 代理未开通端点：请指定正确的接口名
-_RIGHTS_ENDPOINT_TOKEN_REJECTED_CODE = 2002
-
-
-def _exception_chain(error: BaseException) -> list[BaseException]:
-    """异常及其全部 __cause__ 链（tenacity RetryError 包装下取原始层）."""
-    chain = [error]
-    inner = getattr(error, "__cause__", None)
-    while inner is not None:
-        chain.append(inner)
-        inner = getattr(inner, "__cause__", None)
-    return chain
 
 
 def _date(name: str) -> pl.Expr:
@@ -136,43 +117,12 @@ def _normalized_share_float(value: pl.DataFrame) -> pl.DataFrame:
     )
 
 
-def _normalized_rights_issue(value: pl.DataFrame) -> pl.DataFrame:
-    """配股 → corporate_actions 行（#517：rights 接入公司行为组合）."""
-    if value.is_empty():
-        return _empty_corporate_actions()
-    knowledge_date = _date("ann_date")
-    # 行为日取除权日（真实生效锚），缺失回退股权登记日/公告日
-    action_date = pl.coalesce(_date("ex_date"), _date("reg_date"), _date("ann_date"))
-    return value.select(
-        pl.col("ts_code").cast(pl.String).alias("source_ticker"),
-        pl.lit("rights_issue").alias("action_type"),
-        action_date.alias("action_date"),
-        knowledge_date.alias("knowledge_date"),
-        knowledge_date.alias("effective_from"),
-        pl.lit(None, dtype=pl.Date).alias("effective_to"),
-        pl.concat_str(
-            pl.lit("rights_type="),
-            pl.col("rights_type").cast(pl.String).fill_null("unknown"),
-            pl.lit(";rights_price="),
-            pl.col("rights_price").cast(pl.String).fill_null("unknown"),
-            pl.lit(";rights_ratio="),
-            pl.col("rights_ratio").cast(pl.String).fill_null("unknown"),
-        ).alias("description"),
-        *_source_row_identity(value),
-    )
-
-
 def _normalized_corporate_actions(
     repurchase: pl.DataFrame,
     share_float: pl.DataFrame,
-    rights: pl.DataFrame,
 ) -> pl.DataFrame:
     normalized = pl.concat(
-        (
-            _normalized_repurchase(repurchase),
-            _normalized_share_float(share_float),
-            _normalized_rights_issue(rights),
-        )
+        (_normalized_repurchase(repurchase), _normalized_share_float(share_float))
     )
     if normalized.is_empty():
         return _empty_corporate_actions()
@@ -190,15 +140,7 @@ def _normalized_corporate_actions(
 
 
 class CapitalCorporateTushareAdapter(BaseTushareAdapter):
-    """
-    Capital corporate actions Tushare adapter.
-
-    提供公司行为相关数据的 Tushare API 访问，包括：
-    - 公司行为
-    - 限售解禁
-    - 配股
-
-    """
+    """Read Tushare repurchase and restricted-share release announcements."""
 
     @traced("source.tushare.fetch_corporate_actions")
     def fetch_corporate_actions(
@@ -240,9 +182,7 @@ class CapitalCorporateTushareAdapter(BaseTushareAdapter):
         )
 
         with (
-            tushare_fetch_error_handler(
-                "corporate_actions", "repurchase+share_float+rights"
-            ),
+            tushare_fetch_error_handler("corporate_actions", "repurchase+share_float"),
             retain_tushare_row_identity(),
         ):
             common = {
@@ -268,58 +208,7 @@ class CapitalCorporateTushareAdapter(BaseTushareAdapter):
                 ),
                 **common,
             )
-            rights: pl.DataFrame
-            try:
-                rights = self._client.query(
-                    api_name="rights",
-                    fields=(
-                        "ts_code,rights_type,ann_date,reg_date,ex_date,"
-                        "rights_price,rights_ratio"
-                    ),
-                    **common,
-                )
-            except Exception as error:
-                # #517: The aggregate can retain buybacks and unlocks when the
-                # optional rights leg is unavailable. Both required queries have
-                # already authenticated with this client. The gateway also returns
-                # business code 2002 for rights alone (observed 2026-12-02).
-                rejection = next(
-                    (
-                        item
-                        for item in _exception_chain(error)
-                        if isinstance(item, DittoError)
-                        and (
-                            (
-                                item.details.get("code")
-                                == _RIGHTS_ENDPOINT_UNKNOWN_CODE
-                                and item.details.get("failure_code")
-                                in (
-                                    None,
-                                    "SOURCE_PERMISSION_DENIED",
-                                    "SOURCE_UNSUPPORTED",
-                                )
-                            )
-                            or (
-                                isinstance(item, SourceAuthenticationError)
-                                and item.details.get("api_name") == "rights"
-                                and item.details.get("code")
-                                == _RIGHTS_ENDPOINT_TOKEN_REJECTED_CODE
-                            )
-                        )
-                    ),
-                    None,
-                )
-                if rejection is None:
-                    raise
-                logger.warning(
-                    "rights endpoint unavailable on this transport; "
-                    + "corporate_actions degraded to repurchase+share_float",
-                    event="tushare_rights_endpoint_unavailable",
-                    provider_code=rejection.details.get("code"),
-                    reason=str(error)[:120],
-                )
-                rights = pl.DataFrame()
-            result = _normalized_corporate_actions(repurchase, share_float, rights)
+            result = _normalized_corporate_actions(repurchase, share_float)
 
             row_count = len(result)
             logger.info(
@@ -415,82 +304,6 @@ class CapitalCorporateTushareAdapter(BaseTushareAdapter):
                 {
                     "source": "tushare",
                     "dataset": "share_buyback",
-                    "status": "success",
-                },
-            )
-
-            return result
-
-    @traced("source.tushare.fetch_rights_issue")
-    def fetch_rights_issue(
-        self,
-        ts_code: str | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
-    ) -> pl.DataFrame:
-        """
-        获取配股数据.
-
-        Args:
-            ts_code: 股票代码 (e.g., "000001.SZ")
-            start_date: 开始日期 (YYYYMMDD)
-            end_date: 结束日期 (YYYYMMDD)
-
-        Returns:
-            DataFrame with columns:
-            - source_ticker: 股票代码
-            - rights_type: 配股类型
-            - announcement_date: 公告日期
-            - record_date: 股权登记日
-            - ex_rights_date: 除权日
-            - rights_price: 配股价
-            - rights_ratio: 配股比例
-
-        Raises:
-            SourceFetchError: If fetch fails.
-
-        """
-        logger.info(
-            "Fetching Tushare rights issue data",
-            event="tushare_rights_issue_fetch_start",
-            ts_code=ts_code,
-            start_date=start_date,
-            end_date=end_date,
-        )
-
-        with tushare_fetch_error_handler("rights_issue", "rights"):
-            params: dict[str, str] = {
-                "api_name": "rights",
-                "fields": (
-                    "ts_code,rights_type,ann_date,reg_date,"
-                    "ex_date,rights_price,rights_ratio"
-                ),
-            }
-
-            if ts_code:
-                params["ts_code"] = ts_code
-            if start_date:
-                params["start_date"] = start_date
-            if end_date:
-                params["end_date"] = end_date
-
-            response = self._client.query(**params)
-
-            result = TushareDataTransformer.transform(
-                response, "rights_issue", RIGHTS_ISSUE_MAPPING
-            )
-
-            row_count = len(result)
-            logger.info(
-                "Tushare rights issue data fetched",
-                event="tushare_rights_issue_fetch_complete",
-                row_count=row_count,
-            )
-            Metrics.data_records.add(
-                row_count,
-                {
-                    "source": "tushare",
-                    "dataset": "rights_issue",
                     "status": "success",
                 },
             )
