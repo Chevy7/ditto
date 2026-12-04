@@ -29,6 +29,7 @@ from ditto_application.processes.ingestion.sparse_recovery_models import (
 from ditto_application.processes.ingestion.workstation_baseline import (
     WorkstationBaselineService,
 )
+from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_platform.foundation import logger
 from prefect import flow
 from prefect.runtime import flow_run
@@ -611,21 +612,21 @@ def _plan_nightly_repair(
             accepted_gaps=scope.accepted_gaps,
         )
         probes = _observation_datasets(datasets)
-        previous_session: str | None = None
         if automatic:
-            previous, known = bundle.metadata_facade.previous_session_or_gap(day)
-            if known:
-                previous_session = previous.isoformat()
-                pending_publication.update(
-                    ("fund_share", previous_session, code)
-                    for code in FUND_SHARE_PENDING_ERRORS
+            pending_publication.update(
+                ("fund_share", session, code)
+                for session in bundle.metadata_facade.list_trading_days(
+                    scope.start, scope.end
                 )
+                for code in FUND_SHARE_PENDING_ERRORS
+            )
             retries = [name for name in retries if name != "fund_share"]
             probes = tuple(name for name in probes if name != "fund_share")
         if restrict_margin:
             # The dedicated 09:50 deployment owns the first attempt. The
             # near-window refresh only repairs older dates here.
-            margin_exclusion = previous_session
+            previous, known = bundle.metadata_facade.previous_session_or_gap(day)
+            margin_exclusion = previous.isoformat() if known else None
             scheduled = flow_run.scheduled_start_time.astimezone(
                 ZoneInfo("Asia/Shanghai")
             )
@@ -930,6 +931,20 @@ def margin_published_refresh_flow(finalize: bool = False) -> dict[str, object]:
         )
 
 
+def _etf_share_sessions(
+    calendar: MetadataQueryFacade, scheduled_day: date
+) -> tuple[list[str], date | None]:
+    """Select known recent sessions without searching past a calendar gap."""
+    day = scheduled_day
+    sessions: list[str] = []
+    for _ in range(LATE_PUBLISHING_REFRESH_WINDOW_DAYS):
+        day, known = calendar.previous_session_or_gap(day)
+        if not known:
+            return sessions, day
+        sessions.append(day.isoformat())
+    return sessions, None
+
+
 @flow(name="etf-share-published-refresh", description="早间补取未齐的沪深 ETF 日份额")
 def etf_share_published_refresh_flow() -> dict[str, object]:
     """Use the scheduled day to select sessions and the actual clock for evidence."""
@@ -943,19 +958,13 @@ def etf_share_published_refresh_flow() -> dict[str, object]:
     container = make_app_container()
     try:
         with create_ingestion_bundle(source="tushare", _container=container) as bundle:
-            target, known = bundle.metadata_facade.previous_session_or_gap(
-                scheduled.date()
+            sessions, calendar_gap = _etf_share_sessions(
+                bundle.metadata_facade, scheduled.date()
             )
-            if not known:
-                raise RuntimeError(f"ETF share calendar missing at {target}")
-            sessions = bundle.metadata_facade.list_trading_days(
-                (target - timedelta(days=30)).isoformat(), target.isoformat()
-            )[-LATE_PUBLISHING_REFRESH_WINDOW_DAYS:]
-            if not sessions or sessions[-1] != target.isoformat():
-                raise RuntimeError(f"ETF share calendar does not cover {target}")
+            if not sessions:
+                raise RuntimeError(f"ETF share calendar missing at {calendar_gap}")
             results = [
-                bundle.coordinator.ingest_date("fund_share", day)
-                for day in reversed(sessions)
+                bundle.coordinator.ingest_date("fund_share", day) for day in sessions
             ]
             if close_publication_enabled():
                 container.get(WorkstationBaselineService).refresh_listed_share()
@@ -966,8 +975,18 @@ def etf_share_published_refresh_flow() -> dict[str, object]:
     unexpected = [
         item for item in failures if item.error not in FUND_SHARE_PENDING_ERRORS
     ]
+    failure_detail = None
+    if calendar_gap is not None:
+        failure_detail = f"ETF share calendar missing at {calendar_gap}"
+    elif unexpected:
+        first = unexpected[0]
+        failure_detail = f"ETF share {first.trade_date}: {first.error or first.message}"
     status = (
-        "failed" if unexpected else "pending_publication" if failures else "complete"
+        "failed"
+        if failure_detail
+        else "pending_publication"
+        if failures
+        else "complete"
     )
     log_scheduled_outcome(
         "ETF share morning refresh",
@@ -976,19 +995,17 @@ def etf_share_published_refresh_flow() -> dict[str, object]:
         source="tushare",
         flow_run_id=flow_run.id,
         scheduled_date=scheduled_day,
-        trade_date=target.isoformat(),
+        trade_date=sessions[0],
         outcome=status,
         failed_count=len(failures),
+        failure_detail=failure_detail,
     )
-    if unexpected:
-        first = unexpected[0]
-        raise RuntimeError(
-            f"ETF share {first.trade_date}: {first.error or first.message}"
-        )
+    if failure_detail:
+        raise RuntimeError(failure_detail)
     return {
         "status": status,
         "scheduled_day": scheduled_day,
-        "trade_date": target.isoformat(),
+        "trade_date": sessions[0],
         "sessions": [
             {"trade_date": item.trade_date, "status": item.status, "error": item.error}
             for item in results

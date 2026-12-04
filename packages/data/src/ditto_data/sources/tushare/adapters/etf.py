@@ -84,6 +84,7 @@ def _listed_fund_shares(result: pl.DataFrame, market_day: str | None) -> pl.Data
                     f"Source observations: {', '.join(observations) or 'none'}"
                 ),
                 source="tushare",
+                details={"failure_code": "ETF_COVERAGE_PENDING"},
             )
     return shares
 

@@ -448,6 +448,14 @@ def process_fetched_data(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 - fa
             )
     # #661 permits rolling-window revisions for fx/commodity without force.
     on_duplicate = nightly_on_duplicate(dataset, force=force)
+    if (
+        dataset == "fund_share"
+        and ctx.source_name == "tushare"
+        and chunk_id is None
+        and ctx.fund_share_coverage is not None
+        and ctx.fund_share_coverage.can_replace_pending_tushare_rows(trade_date)
+    ):
+        on_duplicate = OnDuplicate.KEEP_LAST
     prepared_write: Callable[[], WriteResult] | None = None
     try:
         if margin_verified_rows is not None:

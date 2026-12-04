@@ -19,6 +19,7 @@ import polars as pl
 import pytest
 import yaml
 from ditto_application.catalog_freshness import (
+    completed_covering_snapshot,
     covering_snapshots,
     observed_snapshot_ids,
     source_coverage_evidence,
@@ -1180,7 +1181,7 @@ def test_fund_share_repair_waits_for_etf_coverage(
             == ()
         )
         pending = coordinator.ingest_date(dataset, day)
-        assert pending.error == "FETCH_ERROR"
+        assert pending.error == "ETF_COVERAGE_PENDING"
         assert "ETF coverage pending" in pending.message
         assert "3 out-of-scope fund rows" in pending.message
         assert observations[1] in pending.message
@@ -1448,9 +1449,15 @@ def test_fund_share_market_coverage_uses_quoted_identities(
                (8, 'tushare', '159917.SZ', '2026-11-19', 1, '2026-11-19T00:00:00Z'),
                (9, 'tushare', '158079.SZ', '2026-12-01', 1, '2026-11-19T00:00:00Z')""")
     metadata_db.commit()
+    early = rows.with_columns(
+        pl.when(pl.col("ts_code") == "159915.SZ")
+        .then(3.0)
+        .otherwise(pl.col("total_share"))
+        .alias("total_share")
+    )
     equal_count = pl.concat(
         [
-            rows.head(4),
+            early.head(4),
             rows.slice(4, 1).with_columns(
                 pl.lit("159917.SZ").alias("ts_code"), pl.lit("SZSE").alias("exchange")
             ),
@@ -1474,7 +1481,7 @@ def test_fund_share_market_coverage_uses_quoted_identities(
     )
     client = Mock()
     client.query.side_effect = [
-        complete.head(1),
+        early.slice(3, 1),
         equal_count,
         complete_with_prelisting,
         revised.head(1),
@@ -1505,23 +1512,24 @@ def test_fund_share_market_coverage_uses_quoted_identities(
         unverified = coordinator.ingest_date(dataset, day)
         assert unverified.error == "ETF_COVERAGE_PENDING"
         assert "行情分母待验" in unverified.message
-        assert runtime.store.read("market/etf/fund_share").height == 1
+        assert runtime.store.read("market/etf/fund_share")["fd_share"].to_list() == [
+            3.0
+        ]
         assert not runtime.ports.lifecycle_reader.list_complete(dataset_id=dataset)
         quotes = coordinator.ingest_date("etf_daily", day)
         assert quotes.status == "success", quotes
         stored_quotes.return_value = pl.DataFrame({"instrument_id": [5, 7]})
         partial = coordinator.ingest_date(dataset, day)
         assert partial.error == "ETF_COVERAGE_PENDING"
-        assert partial.row_count == 2
         assert "1/2" in partial.message
         assert "562720.SH" in partial.message
         logs = runtime.ports.ingestion_log_store
         partial_log = logs.get_log(dataset, "tushare", day)
         assert partial_log is not None
         assert partial_log.error_message == partial.message
-        assert runtime.store.read("market/etf/fund_share").height == 2
         assert not runtime.ports.lifecycle_reader.list_complete(dataset_id=dataset)
 
+        time_machine.move_to("2026-11-20 10:45:00+08:00", tick=False)
         repaired = coordinator.ingest_date(dataset, day)
         assert repaired.status == "success", repaired
         assert repaired.row_count == 2
@@ -1531,12 +1539,14 @@ def test_fund_share_market_coverage_uses_quoted_identities(
         assert market_log.first_attempt_at is not None
         assert coordinator.ingest_date(dataset, day).status == "skipped"
 
-        original = covering_snapshots(
+        original = completed_covering_snapshot(
             runtime.ports.snapshot_reader,
+            runtime.ports.lifecycle_reader,
             dataset=dataset,
             source="tushare",
             trade_date=day,
-        )[0]
+        )
+        assert original is not None
         time_machine.move_to("2026-11-30 02:00:00+08:00", tick=False)
         targeted = coordinator.ingest_by_instrument(
             dataset,

@@ -207,29 +207,36 @@ class WorkstationBaselineService:
 
     def refresh_listed_share(self) -> None:
         """Bind newly qualified shares to the active workstation combination."""
-        active = self.baseline()
-        if active is None:
-            return
-        versions = {item.scope_key: item.version_id for item in active.publications}
-        if (etf_version := versions.get(CLOSE_ETF_HISTORY)) is None:
-            return
-        shares = self._share_bindings(etf_version, datetime.now(UTC))
-        current_shares = {
-            item.snapshot_id: item
-            for item in active.observations
-            if item.dataset == "fund_share"
-        }
-        if {item.snapshot_id: item for item in shares} == current_shares:
-            return
-        other_observations = tuple(
-            item for item in active.observations if item.dataset != "fund_share"
-        )
-        candidate = self._canonical.stage_workstation_baseline(
-            versions, other_observations + shares
-        )
-        self._canonical.activate_workstation_baseline(
-            candidate.baseline_id, previous=active.baseline_id
-        )
+        for attempt in range(2):
+            active = self.baseline()
+            if active is None:
+                return
+            versions = {item.scope_key: item.version_id for item in active.publications}
+            if (etf_version := versions.get(CLOSE_ETF_HISTORY)) is None:
+                return
+            shares = self._share_bindings(etf_version, datetime.now(UTC))
+            current_shares = {
+                item.snapshot_id: item
+                for item in active.observations
+                if item.dataset == "fund_share"
+            }
+            if {item.snapshot_id: item for item in shares} == current_shares:
+                return
+            other_observations = tuple(
+                item for item in active.observations if item.dataset != "fund_share"
+            )
+            try:
+                candidate = self._canonical.stage_workstation_baseline(
+                    versions, other_observations + shares
+                )
+                self._canonical.activate_workstation_baseline(
+                    candidate.baseline_id, previous=active.baseline_id
+                )
+            except (CanonicalPublicationBusy, WorkstationBaselineChanged):
+                if attempt:
+                    raise
+            else:
+                return
 
     def _publication_present(self, version: str, scope: str) -> bool:
         try:

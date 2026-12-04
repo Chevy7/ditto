@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 from datetime import UTC, date, datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -115,16 +116,23 @@ def test_etf_share_morning_uses_planned_day_and_retries_without_force(
         repair_module, "flow_run", scheduled_start_time=planned
     )
     metadata = mocker.Mock()
-    metadata.previous_session_or_gap.return_value = (date(2026, 12, 4), True)
-    days = [f"2026-12-0{i}" for i in range(1, 5)]
-    metadata.list_trading_days.return_value = ["2026-11-27", "2026-11-30", *days]
+    calendar = [
+        date(2026, 12, 5),
+        date(2026, 12, 4),
+        date(2026, 12, 3),
+        date(2026, 12, 2),
+        date(2026, 12, 1),
+        date(2026, 11, 30),
+    ]
+    previous = dict(pairwise(calendar))
+    metadata.previous_session_or_gap.side_effect = lambda day: (previous[day], True)
+    target, *completed_days = (day.isoformat() for day in calendar[1:])
     coordinator = mocker.Mock()
-    completed_days = (*reversed(days[:-1]), "2026-11-30")
     skipped = [IngestionResult("fund_share", day, "skipped") for day in completed_days]
     coordinator.ingest_date.side_effect = [
-        IngestionResult("fund_share", days[-1], "failed", error="ETF_COVERAGE_PENDING"),
+        IngestionResult("fund_share", target, "failed", error="ETF_COVERAGE_PENDING"),
         *skipped,
-        IngestionResult("fund_share", days[-1], "success"),
+        IngestionResult("fund_share", target, "success"),
         *skipped,
     ]
     container = mocker.patch.object(repair_module, "make_app_container").return_value
@@ -146,15 +154,53 @@ def test_etf_share_morning_uses_planned_day_and_retries_without_force(
     assert first["status"] == "pending_publication"
     assert second["status"] == "complete"
     assert first["trade_date"] == second["trade_date"] == "2026-12-04"
-    assert metadata.previous_session_or_gap.call_args_list == [
-        mocker.call(date(2026, 12, 5)),
-        mocker.call(date(2026, 12, 5)),
-    ]
+    assert (
+        metadata.previous_session_or_gap.call_args_list
+        == [mocker.call(day) for day in calendar[:-1]] * 2
+    )
     assert (
         coordinator.ingest_date.call_args_list
-        == [mocker.call("fund_share", day) for day in (days[-1], *completed_days)] * 2
+        == [mocker.call("fund_share", day) for day in (target, *completed_days)] * 2
     )
     assert container.get.return_value.refresh_listed_share.call_count == 2
+
+
+def test_etf_share_morning_recovers_known_sessions_and_reports_calendar_gap(
+    mocker: MockerFixture, time_machine: time_machine.TimeMachineFixture
+) -> None:
+    from ditto_apps.jobs.flows import repair as repair_module
+
+    planned = datetime.fromisoformat("2026-12-05T08:45:00+08:00")
+    time_machine.move_to(planned, tick=False)
+    mocker.patch.object(repair_module, "flow_run", scheduled_start_time=planned)
+    metadata = mocker.Mock()
+    metadata.previous_session_or_gap.side_effect = [
+        (date(2026, 12, 4), True),
+        (date(2026, 12, 3), True),
+        (date(2026, 12, 2), False),
+    ]
+    coordinator = mocker.Mock()
+    coordinator.ingest_date.side_effect = lambda dataset, day: IngestionResult(
+        dataset, day, "success"
+    )
+    mocker.patch.object(repair_module, "make_app_container")
+    mocker.patch.object(
+        repair_module,
+        "create_ingestion_bundle",
+        return_value=nullcontext(
+            SimpleNamespace(coordinator=coordinator, metadata_facade=metadata)
+        ),
+    )
+    mocker.patch.object(repair_module, "close_publication_enabled", return_value=False)
+    log = mocker.patch.object(repair_module, "log_scheduled_outcome")
+
+    with pytest.raises(RuntimeError, match="calendar missing at 2026-12-02"):
+        _prefect_runner(repair_module.etf_share_published_refresh_flow)()
+
+    assert coordinator.ingest_date.call_args_list == [
+        mocker.call("fund_share", day) for day in ("2026-12-04", "2026-12-03")
+    ]
+    assert log.call_args.kwargs["outcome"] == "failed"
 
 
 def test_sparse_pit_runner_delegates_to_application_process(
@@ -743,7 +789,7 @@ def _nightly(
             "EMPTY_DATA_UNEXPECTED",
             "fund_share",
             "2026-11-23",
-            "EMPTY_DATA_UNEXPECTED",
+            "SOURCE_CONTRACT_ERROR",
         ),
         (2, "EMPTY_DATA_UNEXPECTED", "fund_share", "2026-11-24", "SOURCE_AUTH_ERROR"),
         (
@@ -783,6 +829,7 @@ def test_nightly_repair_defers_only_the_expected_publication_wait(
     target = "2026-11-24"
     failures = {
         ("margin_trading", target): "EMPTY_DATA_UNEXPECTED",
+        ("fund_share", "2026-11-23"): "ETF_COVERAGE_PENDING",
         ("fund_share", target): share_error,
     }
     if blocking_dataset and blocking_day and blocking_code:
@@ -816,6 +863,11 @@ def test_nightly_repair_defers_only_the_expected_publication_wait(
         assert result["required_state"]["pending_publication"] == [
             {
                 "dataset": "fund_share",
+                "trade_date": "2026-11-23",
+                "error_code": "ETF_COVERAGE_PENDING",
+            },
+            {
+                "dataset": "fund_share",
                 "trade_date": target,
                 "error_code": share_error,
             },
@@ -826,6 +878,7 @@ def test_nightly_repair_defers_only_the_expected_publication_wait(
             },
         ]
         assert ("margin_trading", target) not in source.requests
+        assert ("fund_share", "2026-11-23") not in source.requests
         assert ("fund_share", target) not in source.requests
         for dataset in ("fund_share", "margin_trading"):
             entry = logs.get_log(dataset, "tushare", target)
