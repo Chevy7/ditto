@@ -1,6 +1,6 @@
 # local-130 · 补全 49 项历史数据，切换唯一工作台基线并清理旧副本
 
-- 状态　实施中，本轮公募年报持仓和场内货币收益已分批读回，剩余来源缺口与正式恢复容量待解决
+- 状态　实施中，现金流量字段、股票历史字段和公募年报持仓已分批补写并读回，剩余原件与正式恢复容量待解决
 - 标签　`enhancement`、`ready-for-agent`
 - 负责人　本地实施分支 `codex/local-130`
 - 创建／更新　2026-12-03／2026-12-04
@@ -468,3 +468,41 @@ ETF 限价供应商在 2019-06-26 至 12-31 提供 129 个交易日的来源窗�
 ### 12-04 资源和唯一基线进度
 
 现行 Web 与 API 同为 `8e87682f0`，两个当前指针对应 12-03 已发布收盘，登记 25 个版本。摄取空闲时原生 SQLite 检查点已回收约 47.7 MiB 写入日志。55 个重复预览文件逐件核过可恢复来源后删除，分批测得可用空间增加约 32.8 MiB。重批次限用一个计算线程，已测最高进程 RSS 约 1.0 GiB，最后检查内存空闲 81%。数据备份及临时目录为空。同卷可用约 19.94 GiB，现有恢复配方的输入逻辑量约 22.99 GiB，相差约 3.05 GiB。唯一基线、正式恢复和在册旧版本退役仍待剩余来源与容量条件达成。见 `backfill-20261204/latest-formal-runtime-and-resources.json`、四份预览清理回执和 `expanded-20261203/restore-input-footprint-20261204-backfill-final.json`。
+
+### 12-04 股票状态、限价与资金流
+
+用沪深实际上市区间和有价日线独立复算至 12-03。四组历史改码均按原公告和旧代码应答核对，收录 1,372 对限价、3,450 条交易状态和 4,886 条资金流。另从同日 ST、停复牌应答和有成交的原始行情核定并补入 2,813 条状态。现行应用读取了 204 个标的范围回执和全部新增记录。状态表复扫余零个有价缺键。限价表余两个旧身份重复键和四个首发无限价日，均有依据。见 `followup-20261204/stock-market-fields-installed-readback.json`、`stock-priced-field-census-after.json` 和改码逐组回执。 [招商积余改码公告](https://disc.static.szse.cn/download/disc/disk02/finalpage/2019-12-16/a5a3d55e-cc2e-42e6-91c1-ea98235594fb.PDF) · [中航成飞证券代码变更](https://disc.static.szse.cn/download/disc/disk03/finalpage/2025-02-15/cedb693a-f5ee-4463-9682-ea33d406b569.PDF)
+
+资金流余 3,040 个物理键。109 个已对到延续证券身份的真实值，245 个零成交键逐日匹配全天停牌原表，2,686 个有成交键仍缺同口径原值。其中 2,408 个日内只有一个成交价，其余 278 个已带同日对照标的重取，至终页均缺目标键。见 `followup-20261204/stock-flow-same-date-source.jsonl` 和 `stock-market-reviewed-source-pages.jsonl`。 [Tushare 个股资金流向](https://tushare.pro/document/2?doc_id=170) · [停复牌原表字段](https://tushare.pro/document/2?doc_id=214)
+
+### 12-04 现金流字段与可知时点
+
+现金流普通和 VIP 摄取改读原报筹资净额与现金及现金等价物净增加额。质量规则取消三类现金流相加的旧等式，保留对账和字段校验。日常同键重取继续严格拒绝异值。候选提交 `c910755a8` 的数据包测试 2,808 项、历史可知性测试 1,124 项通过，规范和规格均通过复审。 [Tushare 现金流量表原始字段](https://tushare.pro/document/2?doc_id=44)
+
+用已保留的 404 页原始应答，按发行人、报告期、实际披露日期、报表版本及已有两项金额，核准 51 季的 238,489 个报表版本，补入 470,188 个字段。每季沪、深、北三个范围共 153 个回执，逐值由现行应用读回。另按同份原表的明确小计或期初期末余额推导 54 个字段，两个同花顺原报版本补回 4 个字段。两批新增分别通过 36 和 2 个范围回执读回，源取得时间和历史披露时间分别留存。见 `followup-20261204/cashflow-columns-installed-readback.json` 和 `cashflow-final-supplement-readback.json`。
+
+发行人合并现金流原表又核准了 15 个存量版本的 30 个字段，并恢复凤凰航运 2023 年报的 2024-04-26 首报。实际 API 在 04-25 排除首报，04-26 读到首报，2026-11-21 读到保留的后续供应商版本。16 份原件均已复核归档摘要，截在本次取得前的来源快照读取均被排除。现金流库内余 6,953 个筹资净额和 279 个现金净增加额为空，248 个版本两列皆空，其中包括更名证券的影子键及早已退市主体的空壳记录。三表整张缺失仍为 302 个物理键。套用现行业务字段清单统计，各表 DDL 预留字段另列于库存清点。见 `followup-20261204/cashflow-official-originals-installed-readback.json`、`cashflow-residual-identity-and-empty-rows.json` 和 `final-statement-required-field-census.json`。 [凤凰航运首报合并现金流表](https://static.cninfo.com.cn/finalpage/2024-04-26/1219826516.PDF#page=92)
+
+### 12-04 正式回执、剩余历史与容量
+
+截至 12-03，候选复算两融与 ETF 行情各 3,141／3,141 日，ETF 份额 2,426／3,141 日。现行版的旧资格规则还有两融 1,113 日、ETF 份额 3,110 日未标合格。实际运行 API 能按 12-04 截止读回 12-03 的沪深两融样本，12-03 两所 ETF 份额已有独立原件和物理读回。ETF 份额仍有 715 日待合格，包括 713 个早期市场日、2018-01-25 德邦场内 E 类和 2025-05-19 深市 20 只。国证官网按目标月和相邻月请求创业板50权重均返回 2026-12-03 最新表，历史下载返回 2026-11 月末表。早期原始权重、股本、限价、指数日线与估值继续按各自缺键留账。见 `followup-20261204/margin-etf-coverage-candidate-20261203.json`、`margin-etf-coverage-installed-20261203.json` 和国证原始应答。 [国证创业板50样本权重](https://www.cnindex.com.cn/module/index-detail.html?act_menu=1&indexCode=399673) · [深交所基金规模原表](https://www.szse.cn/market/fund/volume/etf/index.html)
+
+现行 Web 与 API 同为 `8e87682f0`，当前两范围指针对应 12-03 已发布收盘。已按原件和归档摘要逐件核准后清除重复预览与可重建工具，实际释放空间两批合计约 138 MiB。备份目录和暂存目录为空。唯一基线、正式恢复和旧版退役仍待历史原件及容量达到验收条件。见 `followup-20261204/verified-cashflow-preview-cleanup.json`、`verified-cashflow-supplement-cleanup.json` 及运行测量。
+
+### 12-04 公募 2025 年年报持仓
+
+对 2026-03-31 披露的 2025 年报完成总目录、分类型目录和分管理人核查。总目录标称 8,358 条。按基金代码重取，6 个基金的同一公告编号下共有 8 条额外上传操作明细，核定分母为 8,350 个唯一公告。最初其中 5,508 个基金代码已有同日持仓，2,842 个只有目录记录。Tushare 按基金代码、披露日及报告期分 120 批重新取数，目录差额中未找到可用于补写的同日应答。 [证监会公募基金披露目录](http://eid.csrc.gov.cn/fund/disclose/index.html)
+
+从原件补入 155 个基金代码的 11,309 条持仓。逐份复核原表总额、股票身份、历史披露日与本次取得时间。分列的指数和主动持仓按原表对账，跨页金额按原件拼接。华安 DAX 的资产组合说明列出可退替代款估值调整，按原表市场分布核对真正的证券持仓市值。现行工作台查询服务读回 155 个摄取回执、每条新增持仓和原件摘要，并验证 2026-03-30 截止未提前显示这些年报。见 `followup-20261204/fund-20260331-issuer-originals-installed-readback.json`。 [华安 DAX 年报原件](http://eid.csrc.gov.cn/fund/disclose/instance_show_pdf_id.do?instanceid=1459948#page=49)
+
+224 只货币基金及 55 只基础设施基金的直接股票持仓义务已按报告目录和适用投资规则核定为不适用。2,408 个代码由年报的持仓明细或附注证实期末无直接股票持仓。原先的 2,842 个同日无行代码全部有结论，未决代码为零。见 `followup-20261204/fund-20260331-final-original-coverage.json`，内含各代码所用原件和页码。 [货币基金监督管理办法第五条](https://www.csrc.gov.cn/csrc/c106256/c1654015/content.shtml) · [公开募集基础设施证券投资基金指引第二十六条](https://www.csrc.gov.cn/csrc/c101877/c1029531/content.shtml)
+
+### 12-04 深市 20 只跨境 ETF 份额补查
+
+对 2025-05-16、05-19、05-20 的深市申赎清单和基金净值逐只补查。目标 20 只均有按日列示的最小申赎单位净值和基金单位净值。三天的目标代码在净值原始应答中均缺总净资产字段，申赎清单也未报告期末总份额。这批原件可校验净值口径，20 个份额键仍待同日总份额。见 `followup-20261204/etf-20250519-net-asset-pcf-source-check.json`。 [Tushare 深市 ETF 申赎清单](https://tushare.pro/document/2?doc_id=536) · [Tushare 基金净值字段](https://tushare.pro/document/2?doc_id=119)
+
+### 12-04 早期公募份额类与最终容量
+
+博时精选 `F050004.OF` 的同期招募说明书确有 R 类条款。Tushare 在 2021-12-31 对 R 类代码和主代码均返回 115,072.9875 万份，与发行人 2021 年报的全基金 1,150,729,875.44 份吻合至供应商精度。R 类代码同期无净值应答，仍待 R 类自己的期末余额。见 `followup-20261204/fund-2021-bosera-r-class-adjacent-shares.json`。 [博时精选同期招募说明书](https://static.cninfo.com.cn/finalpage/2021-09-30/1211189116.PDF#page=113) · [博时精选 2021 年报](http://eid.csrc.gov.cn/fund/disclose/instance_show_pdf_id.do?instanceid=709484#page=5)
+
+12:54 实测正式数据卷可用 17.72 GiB。现有配方的一份完整复制输入逻辑量为 23.41 GiB，差 5.70 GiB。正式备份和临时目录均为空。清理前两批经摘要验证的重复原件及可重建工具，另以可还原的压缩副本替换两份调试日志，实测合计释放约 168 MiB。本次另清除 9 个任务临时文件及 6 个已结束的工作进程残留。采集空闲时 SQLite 写入日志由 6,740,352 字节归零。正式 Web 和 API 均为 `8e87682f0`，两处生效指针对应 12-03 收盘，在册 25 个版本。唯一基线激活、正式恢复、旧版退役和纯增量验收仍待其余历史来源及容量条件达成。见 `expanded-20261203/restore-input-footprint-20261204-followup-after-cleanup.json`、`followup-20261204/latest-formal-runtime-and-resources.json`、`verified-coverage-log-compression.json` 与 `verified-fund-file-temporary-cleanup.json`。
