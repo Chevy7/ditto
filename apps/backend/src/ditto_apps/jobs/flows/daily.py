@@ -17,7 +17,7 @@ Flow 功能：
 from __future__ import annotations
 
 from collections.abc import Iterable
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from itertools import chain
 from typing import Any, cast
 from zoneinfo import ZoneInfo
@@ -346,7 +346,7 @@ def _raise_on_business_failure(
     fail_on_business_failure: bool,
     allow_pending_fund_share: bool,
 ) -> None:
-    """业务 FAIL 时使 flow 状态与业务结果一致（#623）。"""
+    """Propagate blockers while allowing recent optional shares to arrive later."""
     if not fail_on_business_failure:
         return
     summary = cast(dict[str, object], result.get("summary", {}))
@@ -384,6 +384,11 @@ def _raise_on_business_failure(
         f"[dataset(error/kind)]: {digest}"
     )
     raise DailyIngestionBusinessFailure(msg)
+
+
+def _recent_fund_share_day(trade_date: str) -> bool:
+    today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+    return (today - date.fromisoformat(trade_date)).days in (0, 1)
 
 
 def run_daily_ingestion(
@@ -469,7 +474,7 @@ def daily_ingestion_flow(
         source: 数据源名称
         force: 是否强制重新摄取
         required_datasets: 显式策略依赖；提供时仅执行其依赖闭包。
-        fail_on_business_failure: 存在业务 FAIL 时抛
+        fail_on_business_failure: 存在阻断本次用途的业务 FAIL 时抛
             :class:`DailyIngestionBusinessFailure` 使 flow run 状态与
             业务结果一致（#623）。消费摄取结果自行降级告警的编排
             （EOD pipeline）显式传 False。
@@ -645,7 +650,11 @@ def daily_ingestion_flow(
         result,
         trade_date,
         fail_on_business_failure,
-        allow_pending_fund_share=source == "tushare" and required_datasets is None,
+        allow_pending_fund_share=(
+            source == "tushare"
+            and required_datasets is None
+            and _recent_fund_share_day(trade_date)
+        ),
     )
 
 

@@ -641,6 +641,8 @@ ETF 限价供应商在 2019-06-26 至 12-31 提供 129 个交易日的来源窗�
 
 普通 ETF 收盘接受已有执行校验确认的 `rule_derived`，有原生记录时仍核实际两价及来源。报价或有效规则冲突继续阻止该份执行输入。重算 2019 年留证的 8 个例子，按当日参考价、10% 限幅和 `0.001` 元档位得到的区间均容纳实际高低价。8 组供应商两位小数原价全部被严格执行校验拒绝。`510440.SH` 在 2019-08-15 的推导跌停价与实际最低价均为 1.306 元，供应商值为 1.31 元。 [普通收盘资格](../../../../packages/application/src/ditto_application/processes/ingestion/advance_history.py) · [历史原件回执](/Users/chevy/Desktop/code/ditto/.cache/local-130/expanded-20261203/etf-native-2019-quote-limit-conflicts-originals.json)
 
+独立复核后补上同一业务日的原生限价恢复。已有普通发布使用推导价时，当前活动范围仍可有界补取原价。在新回执实际完成前保持原版本；完成且新价格覆盖当日需要的证券、与执行校验一致时，以新截止发布 ETF 版本。原普通版本可按身份读回。例行份额的待件豁免仅适用业务日和次日，较早日期的显式补抓仍报告失败。 [补偿及截止反例](../../../../apps/backend/tests/integration/ingestion/flows/test_close_adjustment_evidence.py)
+
 正式规范库只读盘点有 25 个登记版本，无未登记发布残留。21 个版本在当前、收盘登记或基线目录可查到绑定，另三处旧身份仍由原收盘回执引用。切换后按实际引用、打开句柄和恢复输入复查，已结批且可重建的试制品纳入清理。 [登记引用盘点](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/retirement-registered-reference-preview.json) · [未登记残留预览](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/retirement-unregistered-preview.json)
 
 备份副本写入后，同卷可用空间降至约 3.1 GiB。按随批清理规则移除已结束的三个试制检出 `df2474069`、`1afbd7571`、`de4e4db85`。清理前核对生产启动配置、句柄、工作树内容及 Git 祖先，试制代码和测试回执仍可取。卷可用空间从 3,272,568 KiB 净增至 4,274,924 KiB，原工作台健康检查通过。 [第一批](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/released-df2474069-test-copy.json) · [第二批](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/released-1afbd7571-test-copy.json) · [第三批](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/released-de4e4db85-test-copy.json)

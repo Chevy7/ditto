@@ -353,7 +353,9 @@ def test_repair_carries_invalidated_scope_across_trading_days(
     day = date(2026, 11, 20)
     first = datetime(2026, 11, 20, 14, 40, tzinfo=UTC)
     retry = datetime(2026, 11, 23, 18, 0, tzinfo=UTC)
-    container = Mock()
+    container = Mock(
+        get=Mock(return_value=Mock(etf_native_limits_pending=Mock(return_value=False)))
+    )
     monkeypatch.setattr(close_session, "make_app_container", lambda: container)
     monkeypatch.setattr(close_session, "close_operations_root", lambda _: tmp_path)
     verifier = Mock()

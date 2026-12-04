@@ -338,7 +338,11 @@ class PublishCloseHistory:
         self, day: date, bound: BoundPublication, *, allow_derived: bool = False
     ) -> None:
         registered = self._canonical.release_registrations(day).get(CLOSE_ETF_HISTORY)
-        if registered is not None and registered.version_id == bound.version_id:
+        if (
+            allow_derived
+            and registered is not None
+            and registered.version_id == bound.version_id
+        ):
             return
         # Native observations are pinned at the publication cutoff. The existing
         # execution bars and price limits carry the next calendar day's knowledge date.
@@ -373,10 +377,91 @@ class PublishCloseHistory:
                 },
             )
 
+    def _registered_derived_etf_session(
+        self, day: date
+    ) -> tuple[BoundPublication, pl.DataFrame] | None:
+        current = self._canonical.current_for_preparation(CLOSE_ETF_HISTORY)
+        registered = self._canonical.release_registrations(day).get(CLOSE_ETF_HISTORY)
+        if (
+            current is None
+            or registered is None
+            or registered.version_id != current.version_id
+        ):
+            return None
+        traded = self._canonical.read(
+            current, "etf_execution", CanonicalRead(start=day, end=day)
+        ).filter(pl.col("volume") > 0)
+        if (
+            "price_limit_source" not in traded.columns
+            or not traded.select(
+                pl.col("price_limit_source").eq("rule_derived").any()
+            ).item()
+        ):
+            return None
+        return current, traded
+
+    def etf_native_limits_pending(self, day: date) -> bool:
+        """Report whether the active ordinary release still uses derived bands."""
+        return self._registered_derived_etf_session(day) is not None
+
+    def can_refresh_etf_native_limits(self, day: date) -> bool:
+        """Check fresh native prices for every traded ETF in the active release."""
+        pending = self._registered_derived_etf_session(day)
+        if pending is None:
+            return False
+        current, traded = pending
+        if "source_ticker" not in traded.columns:
+            return False
+        expected = set(traded.select("source_ticker", "limit_up", "limit_down").rows())
+        target = day.isoformat()
+        candidates = tuple(
+            snapshot
+            for snapshot in self._snapshots.list_snapshots(
+                dataset_id="etf_limit", source="tushare"
+            )
+            if snapshot.market_wide
+            and snapshot.request_start <= target <= snapshot.request_end
+            and snapshot.payload_retained
+            and snapshot.snapshot_id not in current.manifest.inputs.source_observations
+        )
+        if not candidates:
+            return False
+        cutoff = datetime.now(UTC)
+        completed = self._snapshots.completed_ids(candidates, cutoff)
+        earlier = self._snapshots.completed_ids(
+            candidates, current.manifest.inputs.source_cutoff
+        )
+        for identity in completed - earlier:
+            frame = self._snapshots.read(identity, completed_before=cutoff).frame
+            if not {"trade_date", "source_ticker", "up_limit", "down_limit"}.issubset(
+                frame.columns
+            ):
+                continue
+            prices = frame.filter(pl.col("trade_date") == day).select(
+                "source_ticker", "up_limit", "down_limit"
+            )
+            if prices[
+                "source_ticker"
+            ].n_unique() == prices.height and expected.issubset(prices.iter_rows()):
+                return True
+        return False
+
+    def _qualified_same_day_etf(self, day: date, previous: BoundPublication) -> bool:
+        registered = self._canonical.release_registrations(day).get(CLOSE_ETF_HISTORY)
+        if registered is not None and registered.version_id == previous.version_id:
+            return True
+        try:
+            self._require_etf_price_limits(day, previous)
+        except AppBuilderError:
+            # Same-day research may have been staged before the close inputs arrived.
+            return False
+        return True
+
     def _prepare_etf(
         self, trade_date: str, stock: str | None = None, *, archive: bool = False
     ) -> str:
         day = date.fromisoformat(trade_date)
+        native_refresh = False
         previous = self._canonical.current_for_preparation(CLOSE_ETF_HISTORY)
         if previous is not None:
             scope = PublishedHistoryScope.model_validate(
@@ -389,12 +474,8 @@ class PublishCloseHistory:
             if day <= scope.end and not archive:
                 if day < scope.end:
                     return previous.version_id
-                try:
-                    self._require_etf_price_limits(day, previous)
-                except AppBuilderError:
-                    # A same-day research version may predate native limit evidence.
-                    pass
-                else:
+                native_refresh = self.can_refresh_etf_native_limits(day)
+                if not native_refresh and self._qualified_same_day_etf(day, previous):
                     return previous.version_id
             start, trading_from = scope.start, scope.execution_start
             benchmark = scope.benchmark_ids.get("000300.SH")
@@ -411,7 +492,7 @@ class PublishCloseHistory:
             )
         if benchmark is None:
             raise AppProcessError("close ETF publication lacks the CSI 300 benchmark")
-        return self._prepare.run(
+        version = self._prepare.run(
             HistoryPreparationRequest(
                 universe=CLOSE_ETF_HISTORY,
                 asset_class="etf",
@@ -421,3 +502,8 @@ class PublishCloseHistory:
                 benchmark={"000300.SH": InstrumentId(benchmark)},
             )
         )
+        if native_refresh:
+            self._require_etf_price_limits(
+                day, self._canonical.bind(version, scope_key=CLOSE_ETF_HISTORY)
+            )
+        return version
