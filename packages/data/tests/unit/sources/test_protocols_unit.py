@@ -36,7 +36,7 @@ class _StubMetadataFetcher:
     def fetch_calendar(self, start_date: str, end_date: str) -> pl.DataFrame:
         return pl.DataFrame()
 
-    def fetch_sw_industry(self, level: int = 1) -> pl.DataFrame:
+    def fetch_sw_industry(self, level: int | None = 1) -> pl.DataFrame:
         return pl.DataFrame()
 
     def fetch_csrc_industry(self) -> pl.DataFrame:
