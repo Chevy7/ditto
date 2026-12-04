@@ -11,6 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from ditto_data.config.data_source import IssuerNotice, SuspendedStockReference
 
+RETAINED_FUYAO_PREFIX = "snapshot:fuyao:adjustment_events:sha256:"
+
 
 @dataclass(frozen=True, slots=True)
 class RetainedPaidRightsSnapshot:
@@ -23,7 +25,7 @@ class RetainedPaidRightsSnapshot:
     @property
     def source_snapshot_id(self) -> str:
         """Use the exact retained observation bytes as lineage."""
-        return f"snapshot:fuyao:adjustment_events:sha256:{self.checksum}"
+        return RETAINED_FUYAO_PREFIX + self.checksum
 
 
 def matches_paid_rights_quote(

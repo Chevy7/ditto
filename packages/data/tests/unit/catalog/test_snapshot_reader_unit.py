@@ -25,21 +25,21 @@ _OTHER_DAY = date(2026, 9, 17)
 _VISIBLE = datetime(2026, 9, 30, 9, tzinfo=UTC)
 
 
-def _snapshot() -> ProviderSnapshot:
+def _snapshot(dataset: str = "stock_daily") -> ProviderSnapshot:
     return ProviderSnapshot.create(
         ProviderSnapshotDraft(
-            dataset_id="stock_daily",
+            dataset_id=dataset,
             source="tushare",
             request_start="2026-09-17",
             request_end="2026-09-18",
-            schema_version="market.stock_daily.v1",
+            schema_version=f"market.{dataset}.v1",
             checksum="a" * 32,
-            canonical_asset=DataAssetRef("stock_daily", "market"),
+            canonical_asset=DataAssetRef(dataset, "market"),
             request_parameters_hash="a" * 32,
             response_metadata=(),
             row_count=4,
             payload_uri=(
-                "provider_payloads/tushare/stock_daily/" + "a" * 32 + ".parquet"
+                f"provider_payloads/tushare/{dataset}/" + "a" * 32 + ".parquet"
             ),
             payload_retained=True,
             created_at=_VISIBLE,
@@ -258,3 +258,33 @@ def test_instrument_keyed_payload_keeps_direct_filter() -> None:
     )
     assert frame.columns == ["instrument_id", "trade_date", "close"]
     assert frame.height == 1
+
+
+def test_fund_share_replay_waits_for_row_knowledge_date() -> None:
+    snapshot = _snapshot("fund_share")
+    day_after_observation = date(2026, 10, 1)
+    frame = pl.DataFrame(
+        {
+            "instrument_id": [1_000_001, 1_000_001],
+            "trade_date": [_OTHER_DAY, _DAY],
+            "knowledge_date": [_OTHER_DAY, day_after_observation],
+            "fd_share": [10.0, 900.0],
+        }
+    )
+    service = _service(frame, snapshot)
+    early = service.read_fields(
+        snapshot.snapshot_id,
+        ("fd_share",),
+        instrument_ids=(1_000_001,),
+        date_range=(_OTHER_DAY, _DAY),
+        knowledge_cutoff=_VISIBLE,
+    )
+    late = service.read_fields(
+        snapshot.snapshot_id,
+        ("fd_share",),
+        instrument_ids=(1_000_001,),
+        date_range=(_OTHER_DAY, _DAY),
+        knowledge_cutoff=datetime(2026, 10, 1, tzinfo=UTC),
+    )
+    assert early["fd_share"].to_list() == [10.0]
+    assert late["fd_share"].to_list() == [10.0, 900.0]

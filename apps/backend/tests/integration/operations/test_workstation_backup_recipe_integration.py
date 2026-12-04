@@ -6,6 +6,7 @@ import multiprocessing
 import os
 import shutil
 import sqlite3
+import sys
 from contextlib import contextmanager
 from dataclasses import asdict, replace
 from datetime import UTC, date, datetime, timedelta
@@ -170,6 +171,28 @@ def _seed_non_empty_root(root: Path, *, with_artifacts: bool = True) -> None:
     payloads = root / "provider_payloads" / "tushare" / "stock_daily"
     payloads.mkdir(parents=True)
     (payloads / "abc.parquet").write_bytes(b"raw-provider-payload")
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="requires APFS clonefile")
+def test_clone_restore_is_independent_of_the_original_and_of_later_writes(tmp_path):
+    source = tmp_path / "state"
+    backup = tmp_path / "backup"
+    restored = tmp_path / "restored"
+    _seed_non_empty_root(source)
+    backup_workstation_state(data_root=source, backup_dir=backup, clone=True)
+    source.rename(tmp_path / "offline")
+    restore_workstation_state(backup_dir=backup, data_root=restored, clone=True)
+    assert verify_workstation_state(data_root=restored)["passed"]
+
+    relative = Path("metadata/metadata.sqlite")
+    assert (restored / relative).stat().st_ino != (backup / relative).stat().st_ino
+    with sqlite3.connect(restored / relative) as db:
+        db.execute("INSERT INTO instrument VALUES (2)")
+    with sqlite3.connect(backup / relative) as db:
+        assert db.execute("SELECT instrument_id FROM instrument").fetchall() == [(1,)]
+    payload = Path("provider_payloads/tushare/stock_daily/abc.parquet")
+    (restored / payload).write_bytes(b"changed after restore")
+    assert (backup / payload).read_bytes() == b"raw-provider-payload"
 
 
 class TestWorkstationBackupRecipeDrill:
@@ -1388,6 +1411,52 @@ def test_backup_checks_fuyao_original_referenced_only_by_deadline(tmp_path):
 
     with pytest.raises(RecipeError, match="close Fuyao original missing"):
         backup_workstation_state(data_root=source, backup_dir=tmp_path / "backup")
+
+
+def test_backup_recovers_exact_fuyao_input_under_publication_cutoff(tmp_path):
+    from ditto_data.services.canonical_data import CanonicalDataService
+    from packages.data.tests.integration.test_canonical_publication import (
+        _dataset,
+        _inputs,
+    )
+
+    source, backup, restored = (
+        tmp_path / name for name in ("source", "backup", "restored")
+    )
+    root, _, day = _close_evidence_fixture(
+        source, date(2026, 11, 20), datetime(2026, 11, 19, 14, 10, tzinfo=UTC)
+    )
+    (path,) = (root / "adjustments" / day.isoformat()).glob("*.json")
+    receipt = CloseAdjustmentReceipt.model_validate_json(path.read_bytes())
+    digest = receipt.fuyao_sha256
+    identity = f"snapshot:fuyao:adjustment_events:sha256:{digest}"
+    canonical = CanonicalDataService(source / "canonical")
+    inputs = _inputs().model_copy(
+        update={
+            "source_observations": (identity,),
+            "source_cutoff": receipt.completed_at,
+        }
+    )
+    dataset = _dataset()
+    dataset = replace(
+        dataset,
+        frame=dataset.frame.with_columns(pl.lit(identity).alias("source_snapshot_id")),
+    )
+    canonical.publish({"reconstructed_paid_rights": dataset}, inputs)
+
+    backup_workstation_state(data_root=source, backup_dir=backup)
+    source.rename(tmp_path / "offline")
+    restore_workstation_state(backup_dir=backup, data_root=restored)
+    assert verify_workstation_state(data_root=restored)["passed"]
+
+    path = restored / path.relative_to(source)
+    path.write_text(
+        receipt.model_copy(
+            update={"completed_at": receipt.completed_at + timedelta(seconds=1)}
+        ).model_dump_json()
+    )
+    with pytest.raises(RecipeError, match=r"Fuyao.*cutoff"):
+        backup_workstation_state(data_root=restored, backup_dir=tmp_path / "invalid")
 
 
 def _install_backtest_report_and_exit(

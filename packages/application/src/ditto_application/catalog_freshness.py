@@ -42,7 +42,6 @@ from ditto_data.catalog.source_snapshot import (
     EQUIVALENT_QUALITY_BASIS,
     ProviderSnapshot,
     ProviderSnapshotReader,
-    report_period_gaps_for_snapshot,
 )
 from ditto_data.ingestion.partition_state import (
     PartitionCheckpoint,
@@ -670,6 +669,7 @@ def visible_completed_snapshots(
         if (
             snapshot.ambiguous_dividend_day
             or snapshot.known_report_period_gaps
+            or snapshot.research_withdrawn
             or not snapshot.observations
         ):
             continue
@@ -756,7 +756,8 @@ def observed_snapshot_ids(
                 )
             )
             and snapshot.payload_retained
-            and not report_period_gaps_for_snapshot(snapshot.snapshot_id)
+            and not snapshot.known_report_period_gaps
+            and not snapshot.research_withdrawn
             and _overlaps_request_window(snapshot, window)
         )
         identities.update(

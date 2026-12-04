@@ -411,7 +411,7 @@ def _pipeline(
         catalog_writer=catalog,
         ingestion_log_store=logs,
     )
-    committer = IngestionEvidenceCommitter(ports=ports)
+    committer = IngestionEvidenceCommitter(ports=ports, now=snapshot_now)
     store = ParquetStore(
         tmp_path, key_columns=("instrument_id", "trade_date"), date_column="trade_date"
     )

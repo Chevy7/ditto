@@ -288,6 +288,14 @@ export function CloseDataHealth() {
 						{" · "}
 						因子 {displayReceipt ? FACTOR_LABELS[displayReceipt.factor_status] : "待核验"}
 					</p>
+					{data.workstationBaseline && (
+						<p>
+							工作台基线 <IdentityText value={data.workstationBaseline.baseline_id} />
+							{" · "}A 股 {data.workstationBaseline.scope_through["csi_a_share"] ?? "待核验"}
+							{" · "}ETF {data.workstationBaseline.scope_through["csi_etf_broad"] ?? "待核验"}
+							{" · "}场内份额 {data.workstationBaseline.listed_share_through ?? "待核验"}
+						</p>
+					)}
 					<ul aria-label="分范围可用日期" className="space-y-1">
 						{scopes.map(({ key, label, version, through, verifiedAt, publishedAt, issue }) => {
 							const usable = Boolean(through && verifiedAt);

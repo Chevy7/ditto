@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 62baee084829a3f191729ad9e0dd46ab9a86a9e6250aa305f4827e17190f51f3
+ * Schema SHA-256: f00402f7d6533a0cadb0e71038eceadf4adbccbd9174c76f2e400194d6d095de
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -9782,6 +9782,7 @@ export interface components {
              * Format: date
              */
             trade_date: string;
+            workstation_baseline?: components["schemas"]["WorkstationBaselineStatus"] | null;
         };
         /**
          * CloseReleaseReference
@@ -19331,6 +19332,20 @@ export interface components {
             adjustment_id: components["schemas"]["NonBlankStr"];
             /** @description 人工修正原因 */
             reason: components["schemas"]["NonBlankStr"];
+        };
+        /**
+         * WorkstationBaselineStatus
+         * @description Active fixed combination and the actual dates of its inputs.
+         */
+        WorkstationBaselineStatus: {
+            /** Baseline Id */
+            baseline_id: string;
+            /** Listed Share Through */
+            listed_share_through?: string | null;
+            /** Scope Through */
+            scope_through: {
+                [key: string]: string;
+            };
         };
         /**
          * YearlyPerformanceResponse

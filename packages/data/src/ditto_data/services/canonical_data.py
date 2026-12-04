@@ -43,7 +43,13 @@ from ditto_data.catalog.provider_payload import (
     schema_fingerprint,
 )
 from ditto_data.catalog.source_snapshot_store import verify_recovery_payloads
+from ditto_data.catalog.workstation_baseline import (
+    BaselineObservation,
+    BaselinePublication,
+    WorkstationBaseline,
+)
 from ditto_data.services.issuer_suspensions import verify_issuer_status_rows
+from ditto_data.services.paid_rights import RETAINED_FUYAO_PREFIX
 
 _Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 RESTRICTED_VALUATION_PREFIX = "restricted-valuation."
@@ -182,6 +188,24 @@ def _verify_issuer_status_inputs(
 
 def _digest(payload: bytes) -> str:
     return hashlib.sha256(payload).hexdigest()
+
+
+def _recovery_provider_sources(
+    inputs: PublicationInputs,
+    verify_retained_adjustments: Callable[[str, datetime], None] | None,
+) -> tuple[str, ...]:
+    """Verify separately retained Fuyao dumps, then return catalog references."""
+    provider_sources: list[str] = []
+    for source in inputs.source_observations:
+        if source.startswith(RETAINED_FUYAO_PREFIX):
+            if verify_retained_adjustments is None:
+                raise ValueError("missing Fuyao recovery verification")
+            verify_retained_adjustments(
+                source.removeprefix(RETAINED_FUYAO_PREFIX), inputs.source_cutoff
+            )
+        else:
+            provider_sources.append(source)
+    return tuple(provider_sources)
 
 
 def _encode(manifest: PublicationManifest) -> bytes:
@@ -784,6 +808,108 @@ class CanonicalDataService:
         with self._reader() as connection:
             return dict(connection.execute("SELECT scope_key, version_id FROM current"))
 
+    def stage_workstation_baseline(
+        self,
+        versions: Mapping[str, str],
+        observations: tuple[BaselineObservation, ...] = (),
+    ) -> WorkstationBaseline:
+        """Register a recoverable combination before changing the default."""
+        publications: list[BaselinePublication] = []
+        for scope, version in sorted(versions.items()):
+            inputs = self.bind(version, scope_key=scope).manifest.inputs
+            first = date.fromisoformat(str(inputs.context.get("execution_start")))
+            through = date.fromisoformat(str(inputs.context.get("end")))
+            if first > through:
+                raise ValueError("workstation baseline publication window is reversed")
+            publications.append(
+                BaselinePublication(
+                    scope_key=scope,
+                    version_id=version,
+                    first=first,
+                    through=through,
+                    source_cutoff=inputs.source_cutoff,
+                )
+            )
+        baseline = WorkstationBaseline(
+            publications=tuple(publications),
+            observations=tuple(
+                sorted(observations, key=lambda item: (item.dataset, item.snapshot_id))
+            ),
+        )
+        with self._registration_writer() as connection:
+            connection.execute("""CREATE TABLE IF NOT EXISTS workstation_baselines (
+                id TEXT PRIMARY KEY, manifest BLOB NOT NULL,
+                active INTEGER NOT NULL DEFAULT 0 CHECK (active IN (0, 1))
+            )""")
+            connection.execute("""CREATE UNIQUE INDEX IF NOT EXISTS workstation_active
+                ON workstation_baselines(active) WHERE active = 1""")
+            self._assert_versions(connection, set(versions.values()))
+            connection.execute(
+                """INSERT OR IGNORE INTO workstation_baselines (id, manifest)
+                   VALUES (?, ?)""",
+                (baseline.baseline_id, baseline.content()),
+            )
+            self._baseline_from(connection, baseline.baseline_id)
+        return baseline
+
+    @staticmethod
+    def _baseline_from(
+        connection: sqlite3.Connection, baseline_id: str | None
+    ) -> WorkstationBaseline | None:
+        exists = connection.execute(
+            "SELECT 1 FROM sqlite_schema WHERE name = 'workstation_baselines'"
+        ).fetchone()
+        row = (
+            connection.execute(
+                "SELECT id, manifest FROM workstation_baselines WHERE active = 1"
+                if baseline_id is None
+                else "SELECT id, manifest FROM workstation_baselines WHERE id = ?",
+                () if baseline_id is None else (baseline_id,),
+            ).fetchone()
+            if exists
+            else None
+        )
+        if row is None:
+            if baseline_id is not None:
+                raise ValueError("workstation baseline is not registered")
+            return None
+        baseline = WorkstationBaseline.model_validate_json(row[1])
+        if baseline.baseline_id != row[0]:
+            raise ValueError("workstation baseline manifest integrity failed")
+        return baseline
+
+    def workstation_baseline(
+        self, baseline_id: str | None = None
+    ) -> WorkstationBaseline | None:
+        """Reopen the default or exact recorded combination without changing it."""
+        if baseline_id is None and not (self.root / "catalog.sqlite").is_file():
+            return None
+        with self._reader() as connection:
+            return self._baseline_from(connection, baseline_id)
+
+    def activate_workstation_baseline(
+        self, baseline_id: str, *, previous: str | None
+    ) -> None:
+        """Atomically replace the default only if the expected baseline still wins."""
+        with self.maintenance(), self._registration_writer() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            active = self._baseline_from(connection, None)
+            if (active.baseline_id if active else None) != previous:
+                raise ValueError("active workstation baseline changed")
+            baseline = self._baseline_from(connection, baseline_id)
+            if baseline is None:
+                raise ValueError("workstation baseline is not registered")
+            self._assert_versions(
+                connection, {item.version_id for item in baseline.publications}
+            )
+            connection.execute(
+                "UPDATE workstation_baselines SET active = 0 WHERE active = 1"
+            )
+            connection.execute(
+                "UPDATE workstation_baselines SET active = 1 WHERE id = ?",
+                (baseline_id,),
+            )
+
     @classmethod
     def _assert_versions(cls, connection: sqlite3.Connection, ids: set[str]) -> None:
         issues = cls._version_issues(connection, ids)
@@ -979,6 +1105,7 @@ class CanonicalDataService:
         self,
         *,
         evidence_root: Path | None = None,
+        verify_retained_adjustments: Callable[[str, datetime], None] | None = None,
     ) -> dict[str, str]:
         """Verify registered inputs, including versions bound by active runs."""
         with self._reader() as connection:
@@ -1047,7 +1174,7 @@ class CanonicalDataService:
                 verify_recovery_payloads(
                     evidence_root / "metadata/metadata.sqlite",
                     store,
-                    inputs.source_observations,
+                    _recovery_provider_sources(inputs, verify_retained_adjustments),
                     inputs.source_cutoff,
                 )
         return current

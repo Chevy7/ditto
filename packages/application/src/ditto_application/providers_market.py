@@ -38,6 +38,9 @@ from ditto_features.storage.sqlite.evaluation_run_store import (
 from ditto_features.technical_analysis.service import TechnicalAnalysisService
 
 from ditto_application.fund_share_coverage import FundShareCoverage
+from ditto_application.processes.ingestion.workstation_baseline import (
+    WorkstationBaselineService,
+)
 from ditto_application.processes.research.create_factor_evaluation_run import (
     CreateFactorEvaluationRun,
 )
@@ -329,6 +332,24 @@ class AppMarketQueryProvider(Provider):
             source_archive=SourceObservationArchive(
                 settings.data_root / "source_observations"
             ),
+        )
+
+    @provide
+    def workstation_baseline(
+        self,
+        canonical: CanonicalDataService,
+        snapshots: ProviderSnapshotReader,
+        lifecycle: PartitionLifecycleReader,
+        payloads: ProviderPayloadReader,
+        shares: FundShareCoverage,
+    ) -> WorkstationBaselineService:
+        """Bind the baseline to the same source and market readers as close checks."""
+        return WorkstationBaselineService(
+            canonical,
+            snapshots,
+            lifecycle,
+            SnapshotReadService(snapshots, payloads, lifecycle),
+            shares,
         )
 
     @provide

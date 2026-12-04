@@ -225,6 +225,8 @@ class SnapshotReadinessQuery:
             return ("SNAPSHOT_MISSING",)
         if snapshot.dataset_id != dataset_id:
             return ("SNAPSHOT_CONFLICT",)
+        if snapshot.research_withdrawn:
+            return ("SNAPSHOT_RESEARCH_WITHDRAWN",)
         reasons: list[str] = []
         if not snapshot_completed(
             snapshot,

@@ -14,6 +14,9 @@ from typing import Annotated, Literal
 from dishka import AsyncContainer, FromComponent
 from dishka.integrations.fastapi import inject
 from ditto_application.config import get_all_datasets
+from ditto_application.processes.ingestion.workstation_baseline import (
+    WorkstationBaselineService,
+)
 from ditto_application.queries.catalog import (
     CatalogAsset,
     CatalogQueryFacade,
@@ -31,7 +34,10 @@ from ditto_apps.api.routes.ingestion_source_health_mapping import (
     to_catalog_source_health_summary_report_response,
 )
 from ditto_apps.jobs.close_session import read_close_session
-from ditto_apps.models.close_session import CloseReadinessResponse
+from ditto_apps.models.close_session import (
+    CloseReadinessResponse,
+    WorkstationBaselineStatus,
+)
 from ditto_apps.models.common import APIResponse, PaginationRequest
 from ditto_apps.models.ingestion import (
     CatalogAssetRefResponse,
@@ -97,15 +103,25 @@ async def get_close_readiness(
     ] = "live",
 ) -> APIResponse[CloseReadinessResponse]:
     """Show retained close evidence for the selected trading session."""
-    if view == "receipt":
-        return APIResponse(
-            data=await run_blocking(
-                read_close_session,
-                trade_date,
-                receipts=await close_receipt_context(container),
-            )
+    receipts = await close_receipt_context(container) if view == "receipt" else None
+    report = await run_blocking(read_close_session, trade_date, receipts=receipts)
+    service = await container.get(WorkstationBaselineService)
+    if baseline := await run_blocking(service.baseline):
+        report.workstation_baseline = WorkstationBaselineStatus(
+            baseline_id=baseline.baseline_id,
+            scope_through={
+                item.scope_key: item.through for item in baseline.publications
+            },
+            listed_share_through=max(
+                (
+                    item.through
+                    for item in baseline.observations
+                    if item.dataset == "fund_share"
+                ),
+                default=None,
+            ),
         )
-    return APIResponse(data=await run_blocking(read_close_session, trade_date))
+    return APIResponse(data=report)
 
 
 @router.get(

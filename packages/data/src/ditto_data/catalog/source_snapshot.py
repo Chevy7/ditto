@@ -30,6 +30,22 @@ FUND_SHARE_QUOTE_SNAPSHOT = "fund_share_quote_snapshot"
 _LEGACY_MARGIN_MARKET_TRADE_DATES = "margin_market_trade_dates"
 SNAPSHOT_WRITE_QUALITY_BASIS = "write_quality_basis"
 EQUIVALENT_QUALITY_BASIS = "equivalent_constraints"
+# local-130: issuer totals without dated proof of listed-only share scope.
+# Keep the original immutable payloads and COMPLETE receipts for audit.
+_WITHDRAWN_FUND_SHARE_SNAPSHOTS = frozenset(
+    f"snapshot:cninfo:fund_share:sha256:{digest}"
+    for digest in (
+        "68db5614c50e6896cda419a9a4aace7e43c23f4fc58ea60b3d9e666fbe3de27c",
+        "6ac038f2ca0145dee5df8ab07450436161c74f1fb0a06065e456f307ee520c26",
+        "0d283545bf3bb5d166e5c1afd917a44f6ae8e28c61903a557e2c6ed185031e20",
+        "b9fc408b34526dbee22edd51c121b0ace4b407acc071cb1b84593decf4a6f603",
+        "fbb3ccce93a784edcb4977b795fd2d4457c4a5fd094959427e0910b725d0217f",
+        "3769948d39ab29a86ed795b8931af5d38413000ac6827808fb40db4a20935b8f",
+        "c3bd80eb29d0d0d48e22a12a8c47657df5a56f4b02ab276f2ff1e4e3aa41e8ed",
+        "c67407d0c99d58989493eb1cb04875ba6571dc9e6ff783b7b84ce87b6ff9aa4f",
+        "096ace053ec4080d0a8ba1dd29f557aee6d6c0a3dda2946ff4d74f89bfd51783",
+    )
+)
 _SECRET_MARKERS: tuple[str, ...] = (
     "api_key",
     "authorization",
@@ -153,6 +169,11 @@ class ProviderSnapshot:
     def known_report_period_gaps(self) -> tuple[str, ...]:
         """Known gaps from adjudication of this exact receipt."""
         return report_period_gaps_for_snapshot(self.snapshot_id)
+
+    @property
+    def research_withdrawn(self) -> bool:
+        """Deny new consumption of the exact adjudicated snapshot."""
+        return self.snapshot_id in _WITHDRAWN_FUND_SHARE_SNAPSHOTS
 
     @property
     def ambiguous_dividend_day(self) -> bool:

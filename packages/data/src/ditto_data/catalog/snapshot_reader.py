@@ -4,6 +4,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Protocol
+from zoneinfo import ZoneInfo
 
 import polars as pl
 
@@ -191,13 +192,20 @@ class SnapshotReadService:
         without a resolver the read fails closed because the qualified scope
         cannot be expressed.
         """
-        contents = self.read(snapshot_id)
-        if knowledge_cutoff is not None and (
-            knowledge_cutoff.tzinfo is None
-            or contents.snapshot.created_at > knowledge_cutoff
-        ):
-            raise ValueError("snapshot was not observable at the knowledge cutoff")
+        contents = self.read(snapshot_id, completed_before=knowledge_cutoff)
+        if contents.snapshot.research_withdrawn:
+            raise ValueError("snapshot research qualification was withdrawn")
         frame = contents.frame
+        if contents.snapshot.dataset_id == "fund_share":
+            if (
+                knowledge_cutoff is None
+                or frame.schema.get("knowledge_date") != pl.Date
+            ):
+                raise ValueError(
+                    "fund share replay requires a cutoff and dated observations"
+                )
+            local_day = knowledge_cutoff.astimezone(ZoneInfo("Asia/Shanghai")).date()
+            frame = frame.filter(pl.col("knowledge_date") <= local_day)
         if not {"trade_date", *columns}.issubset(frame.columns):
             raise ValueError(
                 "snapshot replay requires retained instrument/date/field columns"

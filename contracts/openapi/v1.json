@@ -13757,6 +13757,16 @@
             "format": "date",
             "title": "Trade Date",
             "type": "string"
+          },
+          "workstation_baseline": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkstationBaselineStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -34491,6 +34501,42 @@
           "reason"
         ],
         "title": "VoidFillRequest",
+        "type": "object"
+      },
+      "WorkstationBaselineStatus": {
+        "description": "Active fixed combination and the actual dates of its inputs.",
+        "properties": {
+          "baseline_id": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Baseline Id",
+            "type": "string"
+          },
+          "listed_share_through": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Listed Share Through"
+          },
+          "scope_through": {
+            "additionalProperties": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Scope Through",
+            "type": "object"
+          }
+        },
+        "required": [
+          "baseline_id",
+          "scope_through"
+        ],
+        "title": "WorkstationBaselineStatus",
         "type": "object"
       },
       "YearlyPerformanceResponse": {

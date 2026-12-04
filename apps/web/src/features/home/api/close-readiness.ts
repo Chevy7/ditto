@@ -134,6 +134,7 @@ export async function fetchCloseReadiness(day: string) {
 		publicationHistory: report.publication_history ?? [],
 		lastRelease: report.last_available_release,
 		lastETFRelease: report.last_available_etf_release,
+		workstationBaseline: report.workstation_baseline,
 		scopeVerifiedAt: report.scope_verified_at ?? {},
 		margin: report.margin,
 		schedule: report.schedule,

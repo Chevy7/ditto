@@ -218,6 +218,14 @@ class CloseScheduleEvidence(BaseModel):
     issues: tuple[str, ...] = ()
 
 
+class WorkstationBaselineStatus(BaseModel):
+    """Active fixed combination and the actual dates of its inputs."""
+
+    baseline_id: _ArchiveDigest
+    scope_through: dict[str, date]
+    listed_share_through: date | None = None
+
+
 class CloseReadinessResponse(BaseModel):
     """Core data arrival, publication, factors and email for one business date."""
 
@@ -239,3 +247,4 @@ class CloseReadinessResponse(BaseModel):
     schedule: CloseScheduleEvidence | None = None
     adjustment_reconciliation: CloseAdjustmentReceipt | None = None
     first_adjustment_reconciliation: CloseAdjustmentReceipt | None = None
+    workstation_baseline: WorkstationBaselineStatus | None = None

@@ -39,10 +39,10 @@ def read_retained_adjustment_dump(data_root: Path, digest: str) -> pl.DataFrame:
     return events
 
 
-def read_fuyao_paid_rights(
+def _observed_adjustments(
     data_root: Path, cutoff: datetime
-) -> RetainedPaidRightsSnapshot | None:
-    """Select one observed, retained snapshot available by the preparation cutoff."""
+) -> list[tuple[datetime, str]]:
+    """Find the original receipts establishing local visibility."""
     if cutoff.utcoffset() is None:
         raise ValueError("fuyao preparation cutoff requires a timezone")
     root = data_root / "operations" / "close-session" / "adjustments"
@@ -65,6 +65,25 @@ def read_fuyao_paid_rights(
             and observed <= receipt.completed_at <= cutoff
         ):
             observations.append((observed, digest))
+    return observations
+
+
+def verify_retained_adjustment_snapshot(
+    data_root: Path, digest: str, cutoff: datetime
+) -> None:
+    """Require the exact dump and its retained timely acquisition receipt."""
+    if not any(
+        checksum == digest for _, checksum in _observed_adjustments(data_root, cutoff)
+    ):
+        raise ValueError(f"Fuyao dump {digest} has no observation by the cutoff")
+    read_retained_adjustment_dump(data_root, digest)
+
+
+def read_fuyao_paid_rights(
+    data_root: Path, cutoff: datetime
+) -> RetainedPaidRightsSnapshot | None:
+    """Select one observed, retained snapshot available by the preparation cutoff."""
+    observations = _observed_adjustments(data_root, cutoff)
     if not observations:
         return None
     observed, digest = max(observations)

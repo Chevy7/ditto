@@ -51,6 +51,61 @@ def _dataset(value=10.0):
 
 
 @pytest.mark.integration
+def test_workstation_baseline_pins_independent_scopes_until_same_day(tmp_path):
+    canonical = CanonicalDataService(tmp_path)
+
+    def publish(scope_key, through, value):
+        inputs = _inputs().model_copy(
+            update={
+                "scope_key": scope_key,
+                "context": {"execution_start": "2025-12-31", "end": through},
+            }
+        )
+        return canonical.publish({"quotes": _dataset(value)}, inputs)
+
+    stock = publish("csi_a_share", "2026-01-05", 10.0)
+    etf = publish("csi_etf_broad", "2026-01-05", 20.0)
+    first = canonical.stage_workstation_baseline(
+        {"csi_a_share": stock, "csi_etf_broad": etf}
+    )
+    assert canonical.workstation_baseline() is None
+    canonical.activate_workstation_baseline(first.baseline_id, previous=None)
+
+    stock_next = publish("csi_a_share", "2026-01-06", 100.0)
+    second = canonical.stage_workstation_baseline(
+        {"csi_a_share": stock_next, "csi_etf_broad": etf}
+    )
+    canonical.activate_workstation_baseline(
+        second.baseline_id, previous=first.baseline_id
+    )
+    restarted = CanonicalDataService(tmp_path)
+    assert restarted.workstation_baseline() == second
+    assert second.select(("csi_a_share",)) == {"csi_a_share": stock_next}
+    with pytest.raises(ValueError, match="same business date"):
+        second.select(("csi_a_share", "csi_etf_broad"))
+    with pytest.raises(ValueError, match="changed"):
+        restarted.activate_workstation_baseline(
+            first.baseline_id, previous=first.baseline_id
+        )
+    assert restarted.workstation_baseline() == second
+    assert restarted.workstation_baseline(first.baseline_id) == first
+    bound = restarted.bind(first.select(("csi_a_share",))["csi_a_share"])
+    assert restarted.read(bound, "quotes")["close"].to_list() == [9.0, 10.0, 20.0]
+
+    etf_next = publish("csi_etf_broad", "2026-01-06", 200.0)
+    third = canonical.stage_workstation_baseline(
+        {"csi_a_share": stock_next, "csi_etf_broad": etf_next}
+    )
+    canonical.activate_workstation_baseline(
+        third.baseline_id, previous=second.baseline_id
+    )
+    assert third.select(("csi_a_share", "csi_etf_broad")) == {
+        "csi_a_share": stock_next,
+        "csi_etf_broad": etf_next,
+    }
+
+
+@pytest.mark.integration
 def test_manifest_identity_preserves_nested_json_and_rejects_tampering(tmp_path):
     service = CanonicalDataService(tmp_path)
     inputs = _inputs().model_copy(

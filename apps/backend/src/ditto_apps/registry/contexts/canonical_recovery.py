@@ -6,12 +6,17 @@ import re
 from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
+from functools import partial
 from hashlib import sha256
 from pathlib import Path
 
 from dishka import AsyncContainer, Container
+from ditto_application.processes.ingestion.advance_history import CLOSE_ETF_HISTORY
 from ditto_application.processes.ingestion.historical_members import (
     FULL_A_SHARE_HISTORY,
+)
+from ditto_application.processes.ingestion.workstation_baseline import (
+    WorkstationBaselineService,
 )
 from ditto_application.published_history import PublishedHistoryScope
 from ditto_data.catalog.source_observation import SourceObservationArchive
@@ -24,6 +29,42 @@ from ditto_platform.foundation.util.io import atomic_bytes_write
 
 from ditto_apps.models.close_session import CloseReleaseVerification
 from ditto_apps.registry.container import make_app_container
+from ditto_apps.registry.infra.retained_fuyao import verify_retained_adjustment_snapshot
+
+
+def stage_current_workstation_baseline(
+    container: Container, close_root: Path
+) -> dict[str, object]:
+    """Require the exact, verified close receipts before staging the combination."""
+    verifications = CloseReleaseVerifications.from_container(container, close_root)
+    current = verifications.current_versions()
+    versions = {}
+    for scope in (FULL_A_SHARE_HISTORY, CLOSE_ETF_HISTORY):
+        version = current.get(scope)
+        if version is None:
+            raise ValueError(f"missing current close scope: {scope}")
+        proof = verifications.read(version, scope)
+        registration = verifications.registrations(proof.trade_date).get(scope)
+        if registration is None or registration.version_id != version:
+            raise ValueError(f"missing exact close registration: {scope}")
+        versions[scope] = version
+    baseline = container.get(WorkstationBaselineService).stage(versions)
+    return {"baseline_id": baseline.baseline_id, **baseline.model_dump(mode="json")}
+
+
+def activate_restored_workstation_baseline(
+    container: Container, restored_root: Path, baseline_id: str, previous: str | None
+) -> None:
+    """Activate the exact candidate contained in the independently verified restore."""
+    canonical = container.get(CanonicalDataService)
+    restored = CanonicalDataService(restored_root / "canonical")
+    if restored.root == canonical.root:
+        raise ValueError("workstation activation requires a separate restored root")
+    if restored.workstation_baseline(baseline_id) != canonical.workstation_baseline(
+        baseline_id
+    ):
+        raise ValueError("restored workstation baseline differs from the candidate")
+    canonical.activate_workstation_baseline(baseline_id, previous=previous)
 
 
 @contextmanager
@@ -45,7 +86,12 @@ def inspect_canonical_recovery(data_root: Path) -> dict[str, str]:
     )
     canonical = CanonicalDataService(data_root / "canonical")
     return (
-        canonical.inspect_current(evidence_root=data_root)
+        canonical.inspect_current(
+            evidence_root=data_root,
+            verify_retained_adjustments=partial(
+                verify_retained_adjustment_snapshot, data_root
+            ),
+        )
         if canonical.root.exists()
         else {}
     )

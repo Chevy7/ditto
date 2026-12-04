@@ -25,6 +25,9 @@ from ditto_application.processes.ingestion.frozen_history import peak_rss_bytes
 from ditto_application.processes.ingestion.historical_members import (
     FULL_A_SHARE_HISTORY,
 )
+from ditto_application.processes.ingestion.workstation_baseline import (
+    WorkstationBaselineService,
+)
 from ditto_platform.foundation import logger
 from ditto_platform.foundation.concurrency.filelock import (
     FileLockManager,
@@ -908,6 +911,15 @@ def _run_locked_close(
         container, store, report, prior, reconcile_publication=reconcile_publication
     )
     receipt = store.record_publication(store.read(day), receipt)
+    if qualified := _published_versions(receipt):
+        try:
+            container.get(WorkstationBaselineService).advance(qualified)
+        except (OSError, ValueError) as error:
+            logger.warning(
+                "Workstation baseline advancement pending",
+                trade_date=day.isoformat(),
+                reason=str(error),
+            )
     if FULL_A_SHARE_HISTORY in _published_versions(
         receipt
     ) and receipt.factor_status in {
