@@ -33,9 +33,9 @@ inference is forbidden.
 
 For prelaunch workstation changes, follow the maintainer's scoped
 [in-place v1 approval](openapi/README.md#prelaunch-workstation-api-changes).
-For other v1 changes, apply the supported-line compatibility policy above.
-Never generate from a running
-server or network URL, never create broad lint ignores, and never use mock-only
-evidence for live behavior.
+Other `/api/v1` changes must preserve compatibility. Follow the
+[breaking change policy](openapi/README.md#breaking-changes) for approved
+exceptions. Never generate from a running server or network URL, never create
+broad lint ignores, and never use mock-only evidence for live behavior.
 
 Run `task check-contract` before completion.

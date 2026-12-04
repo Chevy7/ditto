@@ -43,10 +43,9 @@ layouts, in the same candidate. This scope requires neither an old-client
 adapter nor a deprecation window. The first released contract becomes the
 baseline for subsequent compatibility decisions.
 
-Run the required checks below. For actual breaking findings, use the exact
-registry matches below and cite the local ticket decision and affected batch
-as the approval reference. Web/API artifact identity, data provenance,
-authorization and the ability to reopen saved business records still apply.
+Run the required checks below and match actual breaking findings in the
+registry. Web/API artifact identity, data provenance, authorization and the
+ability to reopen saved business records still apply.
 
 ### Approved break window (2026-10 data-layer reset, #390)
 
@@ -71,9 +70,10 @@ no wildcard or rule-level suppression exists.
 
 Rules of use:
 
-- An entry may only be added with an explicit maintainer approval reference
-  (issue or PR where the break was ruled on) and the failure list quoted in the
-  PR description.
+- Cite explicit maintainer approval in the issue or PR that rules on the
+  break. For the [prelaunch workstation scope](#prelaunch-workstation-api-changes),
+  cite the maintainer decision in the local ticket and identify the affected
+  batch. Quote the failure list in the PR description.
 - Entries are consumed exactly once per gate run; oasdiff fingerprints are
   content-addressed, so a leftover entry would silently re-approve an
   identical future change. The gate therefore fails on any unconsumed entry:
