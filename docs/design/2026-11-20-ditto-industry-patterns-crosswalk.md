@@ -2,6 +2,8 @@
 
 2026-11-20 · 原调研回看 · 源码抽查基线 `cc1047512`
 
+2026-12-03 补入 [ChartingLens 与 LuxAlgo Vela 的十项公开交互机制](../research/2026-12-03-chartinglens-vela-workstation-ux.md)。新增参照在[工作站五域复评与首屏设计](2026-12-03-personal-quant-workstation-review.md)中与现行界面逐项对照。
+
 目标是让本人在本地工作台更顺畅地完成盘后发现、A 股与 ETF 研究、次日计划及账户复盘。本页把先前调研中的界面、布局、交互、图表和功能落回原改造目标。正式范围以[改版分期与体验验收](../evidence/734-local-handoff/local-tickets/local-056.md#2026-11-20-resolution)为准。
 
 ## 先前改造票覆盖到哪里

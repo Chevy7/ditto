@@ -27,6 +27,8 @@
 
 [Ditto 行情图表引擎选型地图](local-tickets/local-108.md)已完成研究。[选型报告](../../research/2026-11-29-ditto-chart-engine-selection.md)建议继续使用 Chart Cockpit，Vela 留作独立个股研究工作区的条件候选。
 
+2026 年 12 月 3 日，[个人量化工作站全站设计复评与试用决策地图](local-tickets/local-125.md)已转入[全站 PC 体验实施规格](local-tickets/local-058.md)，标签为 `ready-for-agent`。[完整任务清单](local-tickets/local-058.md#交付顺序与工作包)列明 18 项任务的先后、并行条件、验收结果和对应的 64 条用户故事。首批做 Graphite G 回测比较与 Today 续做，次批接 Markets、次日计划和 System 恢复，Portfolio 周复盘 B 可独立验收。手机专项后置。[各批验收场景](local-tickets/local-058.md#testing-decisions)、[待本人试用的回测比较](local-tickets/local-128.md)、[待修复的市场日期误标](local-tickets/local-129.md)各有入口。竞品研究、原型和成稿评价在决策地图内索引。
+
 ### 当前开放队列（2026-11-20）
 
 11 月 17 日已核查 49 张现存本地票、7 张远端票本地副本、28 个计划文件和长期路线图，逐项处置见[归整记录](architecture-reconciliation-2026-11-17.md)。本轮数据层条目按正式 Web/API `eff69fb2d` 与收盘部署 `84189289b` 更新。 [整体复评证据](../../research/2026-11-20-ditto-data-platform-assessment.md)

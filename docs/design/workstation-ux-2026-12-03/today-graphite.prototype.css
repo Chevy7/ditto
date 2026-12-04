@@ -1,0 +1,159 @@
+/* The structural rules here place the original Graphite components within the selected Today layout. */
+html[data-embedded] .top { display: none; }
+html[data-embedded] .home, html[data-embedded] #research-view {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+}
+html[data-embedded] .workspace {
+  padding-inline: var(--density-gutter);
+  padding-bottom: var(--density-gutter);
+}
+html[data-embedded] #research-view { padding: var(--density-gutter); }
+#research-view #rs-title:focus { outline: none; box-shadow: none; }
+html[data-embedded] .dayline h1 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+body { font-size: var(--font-size-13); }
+.dayline { gap: var(--space-12); }
+html[data-embedded] .dayline {
+  min-height: var(--density-strip-height);
+  padding: 0 var(--space-12);
+  margin-bottom: var(--density-section-gap);
+  background: var(--surface-strip);
+  border-block: var(--section-divider);
+}
+.dayline .intro { gap: var(--space-8); font-size: var(--font-size-12); }
+html[data-embedded] .dayline .intro { margin-top: 0; }
+.demo-source { color: var(--text-tertiary); }
+.demo-source::before { content: '·'; margin-right: var(--space-8); }
+.dayline .as-of { color: var(--text-secondary); background: none; border-color: transparent; padding: var(--space-2) var(--space-6); }
+.as-of:hover { color: var(--text-primary); background: var(--interaction-hover-subtle-bg); }
+.workspace {
+  grid-template-columns: minmax(0,1fr) clamp(222px, 23%, 320px);
+  gap: var(--density-gutter);
+  align-items: stretch;
+}
+.day-sheet.panel {
+  padding: 0;
+  border: var(--panel-border);
+  border-radius: var(--panel-radius);
+}
+.day-section {
+  display: grid;
+  grid-template-columns: clamp(154px, 18%, 210px) minmax(0,1fr);
+  gap: var(--density-gutter);
+  padding: var(--density-panel-padding);
+}
+.day-section + .day-section { border-top: var(--section-divider); }
+.day-section.market {
+  background: color-mix(in oklch, var(--brand-signature-fg) 3%, var(--surface-panel-base));
+  box-shadow: inset 1px 0 color-mix(in oklch, var(--brand-signature-fg) 36%, var(--border-subtle));
+}
+.section-lead h2.panel-title { font-size: var(--font-size-13); letter-spacing: .01em; }
+.day-sheet .plate-heading { gap: var(--space-6); }
+.day-sheet .glyph { width: var(--space-16); height: var(--space-16); }
+.day-sheet .market .glyph { color: var(--brand-signature-fg); }
+.section-lead .panel-action { margin: var(--space-6) 0 0; padding-inline: 0 var(--space-4); gap: var(--space-4); }
+.panel-action .icon { width: var(--space-12); height: var(--space-12); }
+.lead-value { margin-top: var(--space-8); }
+.day-sheet .indices { margin-top: var(--space-8); padding-top: var(--space-8); }
+.distribution .band { height: var(--space-8); }
+.distribution .legend > span { display: inline-flex; align-items: center; gap: var(--space-4); }
+.distribution .legend > span::before {
+  content: '';
+  width: var(--space-6);
+  height: var(--space-6);
+  border-radius: var(--radius-2);
+}
+.distribution .legend > span:nth-child(1)::before { background: var(--market-up-fg); }
+.distribution .legend > span:nth-child(2)::before { background: var(--market-flat-fg); }
+.distribution .legend > span:nth-child(3)::before { background: var(--market-down-fg); }
+.day-sheet .data-table { width: 100%; min-width: 0; table-layout: fixed; }
+.close-table thead th, .close-table tbody td, .close-table tbody th {
+  padding-inline: var(--space-6); border-bottom: var(--section-divider);
+}
+.close-table thead th {
+  position: static; cursor: default; background: var(--surface-strip); padding-block: var(--space-4);
+  font-size: var(--font-size-12); color: var(--text-secondary); letter-spacing: 0; user-select: text;
+}
+.close-table tbody th { position: static; z-index: auto; background: transparent; cursor: inherit; color: var(--text-primary); }
+.close-table tbody td, .close-table tbody th { height: var(--density-row-height); font-size: var(--font-size-13); padding-block: 0; }
+.close-table tbody th { text-transform: none; letter-spacing: 0; }
+.close-table tbody tr:last-child > :is(td,th) { border-bottom: 0; }
+.position-table thead th:nth-child(1) { width: 41%; }
+.position-table thead th:nth-child(2) { width: 38%; }
+.position-table thead th:nth-child(3) { width: 21%; }
+.watch-table thead th:first-child { width: 29%; }
+.watch-table thead th:nth-child(2) { width: 32%; }
+.holding-toggle {
+  display: inline-flex; gap: var(--space-4); padding: 0; color: inherit; font: inherit;
+  min-height: var(--space-24); align-items: center; white-space: nowrap;
+}
+.holding-toggle::before {
+  content: ''; display: block; width: var(--space-6); height: var(--space-6); margin-right: var(--space-4);
+  border: solid var(--text-tertiary); border-width: 1px 1px 0 0; transform: rotate(45deg);
+}
+.holding-toggle[aria-expanded=true]::before { transform: rotate(135deg); border-color: var(--brand-accent); }
+.holding-row { cursor: pointer; }
+.close-table .holding-row:is(:hover,:focus-within) { background: var(--interaction-hover-subtle-bg); }
+.close-table .holding-row:has([aria-expanded=true]) { background: var(--interaction-selected-bg); }
+.holding-row:has([aria-expanded=true]) .contribution i { background: var(--brand-accent); }
+.close-table .holding-detail td {
+  text-align: left; background: var(--surface-strip); padding: var(--space-8) var(--space-12);
+  border-left: 2px solid var(--brand-accent); white-space: normal;
+}
+.holding-detail dl { display: flex; flex-wrap: wrap; gap: var(--space-8) var(--space-24); }
+.holding-detail dt, .holding-detail p, .holding-detail small { font: var(--font-size-12)/1.5 var(--font-family-ui); color: var(--text-secondary); }
+.holding-detail dd { margin-top: var(--space-2); }
+.holding-detail p { margin-top: var(--space-6); }
+.holding-detail strong { color: var(--text-primary); }
+.day-sheet .foot { margin-top: var(--space-6); color: var(--text-tertiary); }
+.workspace .resume.context-section {
+  align-self: stretch; padding: 0 var(--space-12);
+  border: 0; border-left: var(--section-divider); border-radius: 0;
+  background: var(--surface-app);
+}
+.resume .context-section-header { padding: var(--space-8) 0; margin-bottom: var(--space-12); border-bottom: var(--section-divider); }
+.resume .context-section-title { font-size: var(--font-size-12); }
+.resume .mhead h2 { font-size: var(--font-size-12); }
+.resume h3 { font-size: var(--font-size-14); }
+.resume .context-section-header .glyph { color: var(--brand-signature-fg); }
+.resume .preview { padding-block: var(--space-8); margin-block: var(--space-8); border-block: var(--section-divider); }
+.resume .primary.btn { min-height: var(--space-24); gap: var(--space-4); font-size: var(--font-size-12); color: var(--text-secondary); }
+.resume .primary:focus-visible, .holding-toggle:focus-visible { outline: 2px solid var(--border-focus); }
+@media (max-width: 900px) {
+  .workspace .resume.context-section {
+    padding: var(--space-6) var(--space-12); border: var(--panel-border);
+    border-radius: var(--panel-radius); background: var(--surface-panel-base);
+  }
+}
+@media (max-width: 600px) {
+  html[data-embedded] .workspace { padding-inline: var(--space-8); }
+  html[data-embedded] #research-view { padding: var(--space-8); }
+  html[data-embedded] .dayline { margin-bottom: var(--space-8); padding-inline: var(--space-6); }
+  .dayline .intro { gap: var(--space-4); }
+  html[data-embedded] .dayline .intro {
+    display: grid; grid-template-columns: auto auto; justify-content: start; gap: 0 var(--space-6);
+  }
+  html[data-embedded] .dayline .intro .date { grid-column: 1 / -1; }
+  html[data-embedded] .dayline .intro > span:nth-child(2) { display: none; }
+  .dayline .as-of .icon, .demo-source::before { display: none; }
+  .dayline .as-of { font-size: var(--font-size-11); }
+  .dayline .demo-source { font-size: var(--font-size-11); }
+  .workspace { gap: var(--space-8); }
+  .day-section { display: block; padding: var(--space-8); }
+  .section-lead .panel-action { grid-area: 1 / 3; margin: 0; }
+  .section-lead .lead-value { margin: 0; }
+  .close-table td, .close-table thead th, .close-table tbody th { padding-inline: var(--space-2); }
+  .close-table tbody td, .close-table tbody th { font-size: var(--font-size-12); height: var(--density-action-height); }
+  .watch-table tbody td { white-space: normal; }
+  .close-table .reading span { display: inline-block; }
+  .watch-table thead th:first-child { width: 25%; }
+  .watch-table thead th:nth-child(2) { width: 35%; }
+  .holding-detail dl { gap: var(--space-8); }
+}

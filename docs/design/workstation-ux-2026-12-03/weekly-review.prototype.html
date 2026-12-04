@@ -1,0 +1,558 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>账户周复盘 · Ditto 布局对照</title>
+<style id="layout-comparison-styles">
+:root{
+  color-scheme:dark;--bg:#11151a;--panel:#191e25;--raised:#202731;--soft:#1b222b;
+  --text:#edf1f6;--muted:#a5b2c2;--dim:#94a1b1;--stroke:#35404d;
+  --hair:#2a333e;--blue:#95c6fa;--blue-fill:#759ecb;--gold:#e6bd83;--gold-fill:#c8a471;
+  --body:Inter,-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+  --num:"Geist Mono","SFMono-Regular",Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.55 var(--body);-webkit-font-smoothing:antialiased}
+h1,h2,h3,p{margin:0} button,a{font:inherit}button{color:inherit;cursor:pointer}a{color:inherit;text-decoration:none}
+button:focus-visible,a:focus-visible{outline:2px solid var(--blue);outline-offset:4px}
+button{border:0;background:transparent}button:hover,a:hover{color:white}::selection{background:#345477;color:white}
+.num,time,.code{font-family:var(--num);font-variant-numeric:tabular-nums;letter-spacing:-.025em}
+.icon{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;flex:none;vertical-align:middle}
+.shell{border-bottom:1px solid var(--hair);background:#161b21}.shell-in,.page{width:min(1220px,calc(100% - 80px));margin:auto}
+.shell-in{height:54px;display:flex;align-items:center;gap:26px}.brand{font-size:22px;font-weight:700;letter-spacing:-.065em;display:flex;align-items:center;gap:9px}
+.brand svg{width:22px;height:22px;color:var(--blue)}.crumb{border-left:1px solid var(--stroke);padding-left:24px;color:var(--muted);font-size:13px}
+.crumb i{font-style:normal;color:#647181;margin:0 9px}.crumb strong{color:var(--text);font-weight:500}
+.sample{margin-left:auto;display:flex;gap:7px;align-items:center;color:var(--muted);font-size:12px}
+.page{padding-bottom:100px}.title-row{display:flex;justify-content:space-between;align-items:center;padding:31px 0 23px;gap:15px}
+h1{font-size:clamp(28px,3vw,39px);font-weight:630;line-height:1.23;letter-spacing:-.04em}
+.period,.account,.title-meta,.head,.plain,.label,.tap,.chip,.choices,.plan-id,.stage-label,.strip-key,.dock,.links{display:flex;align-items:center}
+.title-meta{gap:17px;flex-wrap:wrap;margin-top:9px;font-size:13px;color:var(--muted)}.account,.period{gap:8px}.period{border-left:1px solid var(--stroke);padding-left:17px}
+.unit{color:var(--muted);font-size:12px;border:1px solid var(--stroke);padding:4px 9px;border-radius:5px;white-space:nowrap}
+.work{display:grid;gap:20px}.box{min-width:0;border:1px solid var(--stroke);border-radius:12px;background:var(--panel);overflow:hidden}
+.head{justify-content:space-between;gap:12px}.head h2{font-size:19px;font-weight:620;letter-spacing:-.02em}
+.plain,.tap{gap:7px;padding:5px 0;color:var(--blue);font-size:13px;line-height:1.5}.plain:hover,.tap:hover{text-decoration:underline;text-underline-offset:4px}.plain .icon,.tap .icon{width:15px;height:15px}
+.funds{padding:19px 25px 17px}.formula{display:grid;grid-template-columns:1.14fr 1fr 1fr;align-items:center;margin:16px 0 14px;gap:28px}
+.metric{min-width:0;position:relative}.metric:not(:first-child)::before{content:attr(data-op);position:absolute;top:52%;left:-23px;color:var(--dim);font:19px var(--num)}
+.label{font-size:13px;color:var(--muted);gap:8px}.metric strong{display:block;margin-top:2px;color:var(--text);font:500 clamp(27px,3.3vw,45px)/1.12 var(--num);letter-spacing:-.045em;white-space:nowrap}
+.metric.flow strong,.cash-color{color:var(--blue)}.metric.gain strong,.gain-color{color:var(--gold)}
+.key{width:9px;height:9px;flex:none;background:var(--blue-fill);border-radius:2px}
+.key.gain{background:var(--gold-fill);border-radius:50%}
+.stripe{display:flex;gap:3px;height:7px;border-radius:2px;overflow:hidden}.stripe .flow{background:var(--blue-fill)}.stripe .gain{background:var(--gold-fill)}
+.strip-key{justify-content:space-between;gap:8px;margin-top:8px;color:var(--muted);font-size:12px}.strip-key .num{color:var(--text)}
+.balance{color:var(--muted);font-size:12px}
+.plans{padding:19px 25px 20px}.count{color:var(--muted);font-size:12px}
+.choices{gap:8px;margin:15px 0 20px;flex-wrap:wrap}
+.choice{display:inline-flex;align-items:center;gap:9px;min-height:34px;border:1px solid var(--stroke);border-radius:5px;padding:5px 10px;color:var(--muted);font-size:13px}
+.choice:hover{background:var(--raised)}.choice[aria-pressed=true]{background:#263749;border-color:#577696;color:#e7f1ff}.choice[aria-pressed=true] .code{color:#c1d3e7}
+.choice .code{color:var(--dim);font-size:11px}.choice-state{border-left:1px solid #445364;padding-left:8px;font-size:12px}
+.timeline{display:grid;grid-template-columns:1fr 1fr 1.12fr;gap:22px}.step{position:relative;min-width:0}
+.stage-label{gap:8px;font-size:13px;color:var(--muted)}.stage-label .marker{border:1px solid #495564;color:var(--muted);background:var(--panel);width:28px;height:28px;border-radius:50%;display:grid;place-items:center}
+.marker .icon{height:14px;width:14px}.stage-label::after{content:"";height:1px;background:var(--stroke);flex:1;margin-left:3px}
+.step:last-child .stage-label::after{display:none}.step:last-child .marker{color:var(--blue);border-color:#4b6c8c}
+.when{display:block;color:var(--dim);font-size:12px;margin:10px 0 4px}
+.step h3{font-size:17px;font-weight:580;line-height:1.4;letter-spacing:-.015em}
+.step p,.note p{font-size:14px;color:#c3ccd7;line-height:1.65}.step p{margin-top:4px}
+.note{border-top:1px solid var(--hair);margin-top:16px;padding-top:12px;display:flex;align-items:baseline;gap:12px}
+.note span{font-size:12px;color:var(--gold);white-space:nowrap}.links{gap:22px;flex-wrap:wrap;margin-top:6px}
+.links .tap{min-height:32px}
+.dock{position:fixed;z-index:2;bottom:15px;left:50%;transform:translateX(-50%);gap:3px;background:#232b34;border:1px solid #445262;border-radius:9px;padding:4px;box-shadow:0 5px 16px #06090d55;white-space:nowrap}
+.dock span{padding:0 9px;color:var(--muted);font-size:12px}.dock button,.dock a{display:inline-flex;align-items:center;justify-content:center;gap:7px;font-size:13px;border-radius:5px;padding:5px 10px;min-height:31px}
+.dock button[aria-pressed=true]{background:#405268;color:white}.dock a{color:var(--muted);border-left:1px solid var(--stroke);border-radius:0;padding:5px 9px}
+.dock a .icon{height:15px;width:15px}
+dialog{max-width:min(560px,calc(100% - 30px));width:100%;max-height:80dvh;background:var(--panel);color:var(--text);border:1px solid #495564;padding:25px;border-radius:12px}
+dialog::backdrop{background:#080b10b8}dialog .head{align-items:flex-start}dialog h2{font-size:22px}
+dialog button{padding:4px;color:var(--muted)}dialog button:hover{background:var(--raised)}
+dl{margin:14px 0 0}dl div{display:grid;grid-template-columns:minmax(90px,.55fr) minmax(0,1fr);gap:15px;padding:9px 0;border-top:1px solid var(--hair)}
+dt{color:var(--muted)}dd{margin:0;text-align:right}dialog .expl{font-size:13px;color:#bac6d3;margin:14px 0 0}
+@media(min-width:1550px){.title-row{padding:37px 0 28px}.plans,.funds{padding-left:30px;padding-right:30px}.formula{margin:21px 0}.step p,.note p{font-size:15px}}
+@media(max-width:1080px){.page,.shell-in{width:calc(100% - 48px)}.title-row{padding:22px 0 19px}}
+@media(max-width:760px){.shell-in,.page{width:calc(100% - 32px)}.shell-in{height:45px;gap:16px}.crumb{padding-left:14px}.title-row{padding:19px 0 14px}.unit{display:none}.title-meta{gap:7px;font-size:12px}.period{padding-left:8px}.title-meta .icon{width:14px;height:14px}.work{display:block}.funds,.plans{padding:15px}.plans{margin-top:12px}.formula{gap:17px;margin:12px 0}.metric:not(:first-child)::before{left:-13px;font-size:13px}.metric strong{font-size:clamp(19px,5vw,34px)}.label{font-size:12px;gap:4px}.timeline{gap:14px}.step h3{font-size:16px}.head h2{font-size:17px}.choices{margin:11px 0 13px}.note{gap:7px}.dock{bottom:8px}.dock span{display:none}}
+@media(max-width:540px){.timeline{display:block}.step{margin-bottom:13px}.when{margin:4px 0 1px}.step p{margin-top:2px}.stage-label::after{display:none}.stage-label .marker{width:22px;height:22px}.choices{gap:5px}.choice{gap:5px;padding:4px 6px}.choice-state{padding-left:5px}.choice .code{display:none}.balance-a{display:block}.strip-key{align-items:flex-start;flex-wrap:wrap}.note{display:block}.sample,.crumb{font-size:11px}.brand{font-size:20px}.stage-label{font-size:12px}.note span{display:block;margin-bottom:2px}.dock a .link-text{display:none}}
+@media(min-width:761px){
+  .title-row{padding:22px 0 18px}.title-meta{margin-top:6px}.work{gap:16px}
+  body[data-variant=A] .plans{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:19px 22px}
+  body[data-variant=A] .plans .head{display:contents}
+  body[data-variant=A] .plans .head h2{grid-area:1/1}
+  body[data-variant=A] .plans .count{grid-area:1/3}
+  body[data-variant=A] .choices{grid-area:1/2;margin:0}
+  body[data-variant=A] #story{grid-area:2/1/3/4}
+  body[data-variant=A] .step{display:grid;grid-template-columns:1fr auto;align-content:start}
+  body[data-variant=A] .when{margin:0;align-self:center;padding-left:8px}
+  body[data-variant=A] .step h3{grid-column:1/-1;margin-top:9px}
+  body[data-variant=A] .step p{grid-column:1/-1}
+  body[data-variant=A] .step:last-child .stage-label::after{display:block}
+  .step h3{font-size:19px}.plans .head h2,.funds .head h2{font-size:20px}
+  .timeline{gap:26px}.note{margin-top:14px}
+}
+@media(max-width:760px){
+ .funds .head h2:after{content:"元";font-size:11px;font-weight:400;color:var(--dim);margin-left:6px}
+ .unit{display:none}
+}
+@media(max-width:540px){
+  .sample{gap:4px}.choice-state{font-size:11px}
+  body[data-variant=A] .step{display:grid;grid-template-columns:1fr auto;align-items:center;margin-bottom:10px}
+  body[data-variant=A] .step .when{margin:0}
+  body[data-variant=A] .step h3,body[data-variant=A] .step p{grid-column:1/-1}
+  body[data-variant=A] .step h3{margin-top:3px}
+  .stage-label,.choices,.note p,.step p{line-height:1.5}
+  .plans .count{font-size:11px}.dock{border-radius:8px}
+}
+/* B uses the same account and plan records as the horizontal overview. */
+body[data-variant=B] {
+  --folio:#171d24; --well:#121820; --rule:#303b48; --ink:#eff4fa;
+  --flow:#9ac9f2; --profit:#e9c183;
+}
+body[data-variant=B] .work {
+  grid-template-columns:minmax(300px,.8fr) minmax(0,1.48fr);
+  align-items:stretch; gap:18px;
+}
+body[data-variant=B] .box {background:var(--folio);border-color:#34404d;border-radius:12px}
+body[data-variant=B] .funds {padding:22px 26px 17px}
+body[data-variant=B] .plans {padding:22px 26px 20px}
+body[data-variant=B] .head h2 {font-size:21px;line-height:1.35;letter-spacing:-.025em}
+body[data-variant=B] .head .plain {padding:5px 0 5px 6px;gap:5px}
+body[data-variant=B] .unit {display:none}
+body[data-variant=B] .title-row {padding:21px 0 18px}
+body[data-variant=B] .title-row::after {content:"";height:1px;flex:1;margin-left:22px;background:var(--hair)}
+body[data-variant=B] .title-row h1 {font-size:clamp(29px,2.5vw,37px)}
+body[data-variant=B] .title-meta {margin-top:7px}
+.b-total {margin:19px 0 15px}
+.b-total dt {font-size:13px;color:var(--muted)}
+.b-total dd {display:flex;align-items:baseline;gap:10px;text-align:left;margin:4px 0 0}
+.b-total strong {font:540 clamp(39px,4.4vw,62px)/1.03 var(--body);font-variant-numeric:tabular-nums;letter-spacing:-.04em;color:var(--ink)}
+.b-total small {font-size:13px;color:var(--muted)}
+.composition {margin:0}
+.composition figcaption {display:flex;justify-content:space-between;align-items:baseline;gap:6px;font-size:12px;color:var(--muted)}
+.composition .ruler {display:block;width:100%;height:28px;overflow:visible;margin:6px 0 0}
+.composition .scale {display:flex;justify-content:space-between;color:var(--dim);font:11px/1.3 var(--num)}
+.fund-lines {margin:10px 0 0}
+.fund-lines .fund-line {display:grid;grid-template-columns:auto 1fr auto;align-items:center;column-gap:11px;padding:12px 0;border:0;border-bottom:1px solid var(--hair)}
+.fund-line dt {margin:0;font-size:14px;color:var(--ink)}
+.fund-line dt small {display:block;font:12px/1.35 var(--num);color:var(--dim);margin-top:3px}
+.fund-line dd {font:550 clamp(23px,2.1vw,30px)/1.12 var(--body);font-variant-numeric:tabular-nums;letter-spacing:-.035em;color:var(--flow)}
+.fund-line.earned dd {color:var(--profit)}
+.fund-line .swatch {display:grid;place-items:center;width:30px;height:30px;border-radius:7px;color:var(--flow);background:#213244}
+.fund-line.earned .swatch {color:var(--profit);background:#342d24}
+.swatch .icon {width:17px;height:17px}
+.bookends {display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px;margin-top:17px}
+.bookends div:last-child {text-align:right}
+.bookends span,.book-check {font-size:12px;color:var(--muted)}
+.bookends strong {display:block;font:500 17px/1.5 var(--num);color:var(--text);letter-spacing:-.025em}
+.bookends>.icon {color:var(--dim)}
+.book-check {display:flex;align-items:center;gap:6px;margin:12px 0 0}
+.book-check .icon {width:14px;height:14px}
+.book-check b {font-weight:500;color:var(--text)}
+body[data-variant=B] .choices {margin:13px 0 0;gap:15px;border-bottom:1px solid var(--rule);border-radius:0}
+body[data-variant=B] .choice {
+  position:relative;min-height:39px;padding:5px 0 9px;gap:7px;border:0;
+  background:transparent;border-radius:0;color:var(--muted);font-size:14px;
+}
+body[data-variant=B] .choice[aria-pressed=true] {color:var(--ink);font-weight:600}
+body[data-variant=B] .choice[aria-pressed=true]::after {content:"";position:absolute;bottom:-1px;left:0;right:0;height:2px;background:var(--blue)}
+body[data-variant=B] .choice .code {font-weight:400}
+body[data-variant=B] .choice-state {border:0;padding:2px 5px;border-radius:4px;background:#222b35;color:var(--muted);font-size:11px;font-weight:450}
+body[data-variant=B] .choice[aria-pressed=true] .choice-state {color:#c8daed;background:#263544}
+.journal-entry {position:relative;display:grid;grid-template-columns:31px minmax(0,1fr);gap:0 12px;padding:16px 0 0}
+.journal-entry:first-child::before {content:"";position:absolute;top:49px;left:15px;bottom:-14px;width:1px;background:var(--rule)}
+.journal-glyph {width:31px;height:31px;display:grid;place-items:center;border:1px solid #475667;border-radius:9px;color:#bac6d5;background:var(--folio)}
+.journal-glyph .icon {width:18px;height:18px;stroke-width:1.6}
+.journal-glyph.executed {background:#202f40;color:#a9cdef;border-color:#3e5771}
+.journal-body {min-width:0}
+.journal-meta {display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-height:22px}
+.journal-meta h3 {font-size:14px;line-height:1.4;font-weight:630;color:var(--ink)}
+.journal-meta time,.evidence time {color:var(--dim);font-size:11px}
+.journal-meta .tap {margin-left:auto;padding:2px 0 2px 6px;font-size:12px;gap:4px}
+.journal-meta .tap .icon {width:13px;height:13px}
+.journal-text {margin:4px 0 0;color:#d4dce5;font-size:16px;line-height:1.55}
+.journal-text strong {color:var(--ink);font-variant-numeric:tabular-nums;font-weight:660;white-space:nowrap}
+.evidence {display:flex;align-items:flex-start;gap:7px;margin:8px 0 1px;color:var(--muted);font-size:12px;line-height:1.55}
+.evidence>.icon {width:15px;height:15px;margin-top:2px;color:#97acc2}
+.evidence b {color:#ced8e4;font-weight:570}
+.evidence summary {cursor:pointer;list-style:none;width:fit-content}
+.evidence summary::-webkit-details-marker {display:none}
+.evidence summary:focus-visible {outline:2px solid var(--blue);outline-offset:3px}
+.evidence summary .icon {width:12px;height:12px;margin-left:4px}
+.evidence details[open] summary .icon {transform:rotate(180deg)}
+.evidence p {margin:4px 0 0;font-size:12px;color:var(--muted)}
+.plan-title,.action-title {margin-top:2px;font-size:clamp(21px,1.75vw,25px);font-weight:620;letter-spacing:-.025em;line-height:1.35;font-variant-numeric:tabular-nums}
+.action-text {margin-top:2px;color:#c4cfdc;font-size:14px;line-height:1.5}
+.rationale {display:grid;grid-template-columns:29px 1fr;gap:10px;margin:16px 0 0;padding:13px 15px;border:1px solid #514738;border-radius:8px;background:#24231f}
+.rationale>.icon {width:20px;height:20px;margin:0 auto;color:var(--profit)}
+.rationale h3 {font-size:13px;line-height:1.5;font-weight:630;color:#e9c99b}
+.rationale p {margin:4px 0 0;font-size:16px;line-height:1.5;color:#f0e8da}
+dialog dd {font-variant-numeric:tabular-nums}
+@media(min-width:761px){
+  body[data-variant=B] .plans{display:flex;flex-direction:column}
+  body[data-variant=B] #story{flex:1;display:flex;flex-direction:column}
+  .journal-entry{padding-top:18px}
+  .journal-entry + .journal-entry{padding-bottom:18px}
+  .rationale{margin-top:auto;padding:14px 15px}
+}
+@media(min-width:761px) and (max-width:1100px){
+ body[data-variant=B] .work{grid-template-columns:minmax(255px,.73fr) minmax(0,1.4fr);gap:14px}
+ body[data-variant=B] .funds,body[data-variant=B] .plans{padding:18px}
+ body[data-variant=B] .choices{gap:12px}body[data-variant=B] .choice{gap:4px}
+ .b-total strong{font-size:42px}.journal-entry{column-gap:9px}
+}
+@media(max-width:760px){
+ body[data-variant=B] .work{display:block}
+ body[data-variant=B] .title-row::after{display:none}
+ body[data-variant=B] .title-row{padding:13px 0}
+ body[data-variant=B] .funds,body[data-variant=B] .plans{padding:14px 16px}
+ body[data-variant=B] .head h2{font-size:17px}
+ body[data-variant=B] .funds .head h2::after{display:none}
+ #money .b-total{display:flex;align-items:baseline;gap:10px;margin:6px 0}
+ .b-total strong{font-size:33px}.b-total dd{margin:0;gap:5px}
+ .b-total small{font-size:11px}.b-total dt,.fund-line dt{font-size:12px}
+ .composition figcaption,.composition .scale{display:none}
+ .composition .ruler{height:14px;margin:2px 0}
+ .fund-lines{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:4px 0 0}
+ .fund-lines .fund-line{grid-template-columns:1fr;padding:3px 0 6px;gap:1px}
+ .fund-line .swatch{display:none}.fund-line dt small{display:inline;font-size:10px;margin-left:5px}
+ .fund-line dd{text-align:left;font-size:20px}
+ .bookends{display:flex;gap:8px;margin-top:6px}.bookends>div{display:flex;gap:5px;align-items:center}
+ .bookends span,.bookends strong{font-size:11px}.bookends .icon{width:12px}
+ .book-check{display:none}
+ body[data-variant=B] .choices{margin-top:5px;gap:10px}
+ body[data-variant=B] .choice{font-size:13px;min-height:34px;gap:4px}
+ body[data-variant=B] .choice .code{display:none}
+ .journal-entry{grid-template-columns:24px 1fr;column-gap:8px;padding-top:12px}
+ .journal-glyph{width:24px;height:24px;border-radius:6px}
+ .journal-glyph .icon{width:15px;height:15px}
+ .journal-entry:first-child::before{top:38px;left:11px;bottom:-10px}
+ .journal-text,.rationale p{font-size:14px;line-height:1.5}.journal-meta{gap:6px}
+ .journal-meta h3{font-size:13px}.journal-meta time{font-size:10px}
+ .plan-title,.action-title{font-size:20px}.action-text{font-size:13px}
+ .evidence{margin-top:5px}.rationale{margin-top:11px;grid-template-columns:20px 1fr;gap:6px;padding:9px 10px}
+ .rationale>.icon{width:16px;height:16px}
+}
+@media(max-height:720px) and (min-width:761px){
+ body[data-variant=B] .title-row{padding:14px 0}
+ .journal-entry{padding-top:13px}.journal-entry + .journal-entry{padding-bottom:13px}
+}
+</style>
+<script>
+const reviewOptions = new URLSearchParams(location.search);
+const graphite = reviewOptions.get('style') === 'graphite';
+if (graphite) {
+  document.querySelector('#layout-comparison-styles').media = 'not all';
+  document.documentElement.dataset.theme = reviewOptions.get('theme') === 'light' ? 'light' : 'dark';
+  const density = reviewOptions.get('density');
+  document.documentElement.dataset.density = ['dense', 'comfortable'].includes(density) ? density : 'compact';
+  document.documentElement.dataset.embedded = String(reviewOptions.get('embedded') === '1');
+  const style = document.createElement('link');
+  style.rel = 'stylesheet';
+  style.href = 'weekly-graphite.prototype.css';
+  document.head.append(style);
+}
+</script>
+</head>
+<body>
+<header class="shell"><div class="shell-in"><div class="brand"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 4h4v16H3zM10 4h4v16h-4zM17 4h4v10l-4 6z" fill="currentColor"/></svg>Ditto</div><div class="crumb">投资组合<i>/</i><strong>账户复盘</strong></div><div class="sample"><span data-icon="layers"></span>样例账户</div></div></header>
+<main class="page">
+  <div class="title-row"><div><h1>账户周复盘</h1><div class="title-meta"><span class="account"><span data-icon="wallet"></span>本地手工账户</span><span class="period"><span data-icon="calendar"></span><time id="period"></time></span></div></div><span class="unit">人民币 · 元</span></div>
+  <div class="work">
+    <section class="box funds" aria-labelledby="fund-heading"><div class="head"><h2 id="fund-heading">资金变化</h2><button class="plain" data-detail="funds">核对明细<span data-icon="arrow"></span></button></div><div id="money"></div></section>
+    <section class="box plans" aria-labelledby="plans-heading"><div class="head"><h2 id="plans-heading">计划与行动</h2><span class="count" id="count"></span></div><div id="choices" class="choices" role="group" aria-label="选择本周计划"></div><div id="story" aria-live="polite"></div></section>
+  </div>
+</main>
+<nav class="dock" aria-label="比较原型布局"><span>布局对照</span><button data-layout="A">A · 横向总览</button><button data-layout="B">B · 分栏对照</button><a id="other" target="_blank" rel="noopener" aria-label="在新标签页打开另一版" title="在新标签页打开另一版"><i data-icon="external"></i><span class="link-text" style="padding:0">另一版</span></a></nav>
+<dialog id="details" aria-labelledby="detail-heading"><div class="head"><h2 id="detail-heading"></h2><button type="button" aria-label="关闭明细" id="close-detail"><span data-icon="close"></span></button></div><div id="detail-body"></div></dialog>
+<script>
+'use strict';
+// Layout comparison fixture. All amounts, prices, market readings and notes are illustrative.
+const week = {
+  period:'2026.11.23 — 11.27', opening:240000, closing:252000, deposit:10000, valuation:2005,
+  plans:[
+    {id:'hs300', name:'沪深300ETF', code:'510300', status:'部分执行',
+     condition:{at:'11.23 17:40', title:'放量后再加仓', targetQty:4000, trigger:'周二成交额高于此前 5 日均值', get text(){return '若'+this.trigger+'，周三计划买入 '+num(this.targetQty)+' 份。'}},
+     reading:{at:'11.24 15:10',title:'收盘成交额高出 20%',text:'当日 32.4 亿元，此前 5 个交易日日均 27.0 亿元。'},
+     action:{at:'11.25 10:12',title:'买入 2,000 份',text:'成交价 4.160 元，完成计划量的一半。'},
+     note:'开盘后波动放大，先买一半，余下 2,000 份继续观察。',
+     fill:{qty:2000,price:4.160,fee:5}},
+    {id:'gold',name:'黄金ETF',code:'518880',status:'确认未行动',
+     condition:{at:'11.25 17:20',title:'等价格回到观察位',priceLimit:8, get text(){return '若周四收盘价回到 '+this.priceLimit.toFixed(3)+' 元或以下，再考虑次日买入。'}},
+     reading:{at:'11.26 15:10',title:'收盘仍高于观察位',close:8.120,text:'当日收盘 8.120 元，高于原观察位 0.120 元。'},
+     action:{at:'11.27 15:30',title:'本人确认未买入',text:'周五收盘后记录了本次决定，保留原观察位。'},
+     note:'价格没有回到预设区间，继续等，不上调买入价。',fill:null}
+  ]
+};
+const paths={
+ wallet:'<path d="M3 7V5a2 2 0 0 1 2-2h12v4M3 7h17v13H5a2 2 0 0 1-2-2z"/><path d="M20 12h-5v4h5"/>',
+ calendar:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/>',
+ layers:'<path d="m12 3 9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5"/>',
+ arrow:'<path d="M4 12h15m-6-6 6 6-6 6"/>',external:'<path d="M14 4h6v6m0-6-9 9M10 6H5a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5"/>',
+ plan:'<path d="m4 16 10-10 4 4L8 20l-5 1zM13 7l4 4m-1-7 2-2 4 4-2 2"/>',
+ read:'<path d="M4 19V5m0 14h16M7 15l4-5 3 2 5-7"/>',
+ action:'<path d="m4 12 5 5L20 6"/>',receipt:'<path d="M5 3h14v18l-3-2-4 2-4-2-3 2zM8 8h8m-8 4h6"/>',
+ document:'<path d="M6 3h8l4 4v13H6zM14 3v5h4M9 12h6m-6 4h4"/>',
+ execution:'<path d="M5 4h14v16l-3-2-4 2-4-2-3 2z"/><path d="m8 11 2.5 2.5L16 8"/>',
+ comment:'<path d="M20 5H4v12h4v4l5-4h7z"/><path d="M8 9h8m-8 4h5"/>',
+ funding:'<path d="M12 3v10m-4-4 4 4 4-4M4 14v5h16v-5"/>',
+ pnl:'<path d="M4 4v15h16M7 14l4-5 3 2 5-7"/>',
+ pause:'<path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM10 8v6m4-6v6"/>',
+ checkBook:'<path d="M4 4h13v15H6a2 2 0 0 1-2-2zM4 16h5m2-7 2 2 5-5"/>',
+ chevron:'<path d="m6 9 6 6 6-6"/>',
+ close:'<path d="m6 6 12 12M6 18 18 6"/>'
+};
+function icon(name){return '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">'+paths[name]+'</svg>'}
+document.querySelectorAll('[data-icon]').forEach(el=>el.replaceWith(document.createRange().createContextualFragment(icon(el.dataset.icon))));
+const $=s=>document.querySelector(s);
+const num=n=>Math.abs(n).toLocaleString('en-US');
+const signed=n=>(n<0?'−':n>0?'+':'')+num(n);
+const trades=week.plans.filter(p=>p.fill);
+const fees=trades.reduce((sum,p)=>sum+p.fill.fee,0);
+// Independent sample ledger balances are checked against the same plan and fee records.
+const fundsSamples = {
+  profit: {closing: week.closing, valuation: week.valuation},
+  loss: {closing: 248000, valuation: -1995},
+  flat: {closing: 240000, valuation: -9995},
+};
+let sampleName = graphite && Object.hasOwn(fundsSamples, reviewOptions.get('sample'))
+  ? reviewOptions.get('sample') : 'profit';
+let net, pnl, outstanding;
+function readFundsSample() {
+  Object.assign(week, fundsSamples[sampleName]);
+  net = week.closing - week.opening;
+  pnl = week.valuation - fees;
+  outstanding = net - week.deposit - pnl;
+}
+readFundsSample();
+const share=(value)=>(100*value/net).toFixed(1);
+let params=new URLSearchParams(location.search);
+let variant=!graphite && params.get('variant')==='A'?'A':'B';
+let plan=week.plans.find(p=>p.id===params.get('plan'))||week.plans[0];
+const stages=[['condition','原计划','plan'],['reading','条件验证','read'],['action','实际行动','action']];
+if (graphite) {
+  $('#choices').setAttribute('role', 'tablist');
+  $('#story').setAttribute('role', 'tabpanel');
+  $('#story').removeAttribute('aria-live');
+}
+function compositionChart(){
+  const totalWidth=320;
+  const depositWidth=totalWidth*week.deposit/net;
+  const gainsWidth=totalWidth-depositWidth;
+  return `<figure class="composition">
+    <figcaption>资产增量构成</figcaption>
+    <svg class="ruler" viewBox="0 0 320 28" preserveAspectRatio="none" role="img"
+         aria-label="本周资产增量中外部净入金占 ${share(week.deposit)}%，扣费后投资损益占 ${share(pnl)}%">
+      <defs>
+        <pattern id="gain-hatch" width="5" height="5" patternUnits="userSpaceOnUse"><rect width="5" height="5" fill="#dfbc87"/><path d="m-1 1 2-2m-1 6 5-5m-1 6 2-2" stroke="#93764f" stroke-width=".85"/></pattern>
+        <clipPath id="bar-clip"><rect y="4" width="320" height="14" rx="2"/></clipPath>
+      </defs>
+      <g clip-path="url(#bar-clip)">
+        <rect y="4" width="${depositWidth}" height="14" fill="#94bfe6"/>
+        <rect x="${depositWidth}" y="4" width="${gainsWidth}" height="14" fill="url(#gain-hatch)"/>
+      </g>
+      <path d="M${depositWidth} 2v18" stroke="#151b22" stroke-width="2"/>
+      <path d="M.5 21v5M80 21v3m80-3v5m80-5v3m79.5-3v5" fill="none" stroke="#6b7989"/>
+    </svg>
+    <div class="scale" aria-hidden="true"><span>0%</span><span>50%</span><span>100%</span></div>
+  </figure>`;
+}
+function renderSplitMoney(){
+  const parts=[['external','funding','外部净入金',week.deposit],['earned','pnl','投资损益（扣费后）',pnl]];
+  return `<dl class="b-total"><dt>总资产变化</dt><dd><strong>${signed(net)}</strong><small>元</small></dd></dl>
+    ${compositionChart()}
+    <dl class="fund-lines">${parts.map(([kind,symbol,label,value])=>`
+      <div class="fund-line ${kind}"><span class="swatch" aria-hidden="true">${icon(symbol)}</span>
+        <dt>${label}<small>${share(value)}%</small></dt><dd>${signed(value)}</dd></div>`).join('')}
+    </dl>
+    <div class="bookends"><div><span>期初资产</span><strong>${num(week.opening)}</strong></div>
+      ${icon('arrow')}<div><span>期末资产</span><strong>${num(week.closing)}</strong></div></div>
+    <p class="book-check">${icon('checkBook')}待解释差额 <b class="num">${signed(outstanding)} 元</b></p>`;
+}
+function amountBreakdown() {
+  const parts = [
+    ['deposit', '外部净入金', week.deposit],
+    ['pnl', '投资损益（扣费后）', pnl],
+  ];
+  return `<div class="amount-summary"><h3>总资产变化</h3><p><strong>${signed(net)}</strong><span>元</span></p></div>
+    <div class="amount-parts">${parts.map(([detail,label,value]) =>
+      `<button type="button" class="amount-detail" data-detail="${detail}" aria-label="核对${label} ${signed(value)} 元"><span>${label}</span><span class="amount">${signed(value)}<small>元</small>${icon('chevron')}</span></button>`).join('')}</div>
+    <dl class="balance-check"><div><dt>期初资产</dt><dd>${num(week.opening)} 元</dd></div>
+      <div><dt>期末资产</dt><dd>${num(week.closing)} 元</dd></div>
+      <div><dt>待解释差额</dt><dd>${signed(outstanding)} 元</dd></div></dl>`;
+}
+function renderMoney(){
+  if (graphite) {
+    $('#money').innerHTML = amountBreakdown();
+    return;
+  }
+  if(variant==='B'){
+    $('#money').innerHTML=renderSplitMoney();
+    return;
+  }
+  const m=[['总资产变化',net,'total',''],['外部净入金',week.deposit,'flow','='],['投资损益',pnl,'gain','+']];
+  $('#money').innerHTML='<div class="formula">'+m.map(([label,value,k,op])=>
+    '<div class="metric '+k+'" data-op="'+op+'"><div class="label">'+(k==='total'?'':'<i class="key '+k+'"></i>')+label+'</div><strong>'+signed(value)+'</strong></div>'
+  ).join('')+'</div><div class="stripe" role="img" aria-label="净入金占资产增量 '+share(week.deposit)+'%，投资损益占 '+share(pnl)+'%"><i class="flow" style="flex:'+week.deposit+'"></i><i class="gain" style="flex:'+pnl+'"></i></div>'+
+    '<div class="strip-key"><span>净入金占增量 <b class="num">'+share(week.deposit)+'%</b></span><span class="balance balance-a">期初 <b class="num">'+num(week.opening)+'</b> → 期末 <b class="num">'+num(week.closing)+'</b></span></div>';
+}
+function sync(){
+  const address=new URL(location.href);address.searchParams.set('variant',variant);address.searchParams.set('plan',plan.id);
+  if(address.href!==location.href)history.replaceState(null,'',address);
+  address.searchParams.set('variant',variant==='A'?'B':'A');$('#other').href=address.href;
+  document.body.dataset.variant=variant;document.title=graphite?'账户周复盘 · Ditto':variant+' · 账户周复盘 · Ditto';
+  document.querySelectorAll('[data-layout]').forEach(el=>el.setAttribute('aria-pressed',String(el.dataset.layout===variant)));
+}
+function planComparison({condition, reading, fill}) {
+  let cells, track = '';
+  if (condition.targetQty > 0 && fill) {
+    const ratio = fill.qty / condition.targetQty;
+    cells = [['计划买入',num(condition.targetQty),'份'], ['实际买入',num(fill.qty),'份'],
+      ['执行比例',new Intl.NumberFormat('zh-CN',{style:'percent', maximumFractionDigits:1}).format(ratio),'']];
+    track = `<div class="execution-track" aria-hidden="true"><i style="width:${100 * Math.min(ratio, 1)}%"></i></div>`;
+  } else if (Number.isFinite(condition.priceLimit) && Number.isFinite(reading.close)) {
+    cells = [['原观察条件','≤ '+condition.priceLimit.toFixed(3),'元'], ['实际收盘',reading.close.toFixed(3),'元'],
+      ['条件核对',reading.close <= condition.priceLimit ? '已触发' : '未触发','']];
+  } else return '';
+  return `<div class="plan-comparison"><dl>${cells.map(([label, value, unit]) =>
+    `<div><dt>${label}</dt><dd>${value}<small>${unit}</small></dd></div>`).join('')}</dl>${track}</div>`;
+}
+function journal(){
+  const {condition,reading,action,fill}=plan;
+  const original=condition.text.replace(/[\d,]+(?:\.\d+)?\s*(?:份|元)/g,'<strong>$&</strong>');
+  const openEvidence=window.matchMedia('(min-width: 761px)').matches?' open':'';
+  const firstText = graphite ? (condition.trigger ? '若'+condition.trigger+'，周三执行。' : '条件达到后，再考虑次日买入。') : original;
+  const execution = graphite && fill
+    ? `<p class="action-title">买入成交</p><p class="action-text">成交价 <span class="num">${fill.price.toFixed(3)}</span> 元 · 交易费用 <span class="num">${num(fill.fee)}</span> 元</p>`
+    : `<p class="action-title">${action.title}</p><p class="action-text">${action.text}</p>`;
+  return `${graphite ? planComparison(plan) : ''}<article class="journal-entry">
+    <div class="journal-glyph">${icon('document')}</div>
+    <div class="journal-body">
+      <div class="journal-meta"><h3>原计划</h3><time>${condition.at}</time>
+        <button class="tap" data-detail="plan">原计划全文 ${icon('arrow')}</button></div>
+      <p class="plan-title">${condition.title}</p><p class="journal-text">${firstText}</p>
+      <div class="evidence">${icon('read')}<details${openEvidence}><summary>条件核对 · <b>${reading.title}</b>${icon('chevron')}</summary>
+        <p><time>${reading.at}</time> · ${reading.text}</p></details></div>
+    </div></article>
+    <article class="journal-entry">
+      <div class="journal-glyph executed">${icon(fill?'execution':'pause')}</div>
+      <div class="journal-body"><div class="journal-meta"><h3>实际行动</h3><time>${action.at}</time>
+        <button class="tap" data-detail="action">${fill?'成交流水':'未行动记录'} ${icon('arrow')}</button></div>
+      ${execution}</div>
+    </article>
+    <section class="rationale">${icon('comment')}<div><h3>${fill?'偏差理由':'未行动理由'}</h3>
+      <p>${plan.note}</p></div></section>`;
+}
+function renderPlan(){
+  document.querySelectorAll('[data-plan]').forEach(el => {
+    const selected = el.dataset.plan === plan.id;
+    if (graphite) {
+      el.id = 'plan-' + el.dataset.plan;
+      el.setAttribute('role', 'tab');
+      el.setAttribute('aria-selected', String(selected));
+      el.setAttribute('aria-controls', 'story');
+      el.tabIndex = selected ? 0 : -1;
+    } else el.setAttribute('aria-pressed', String(selected));
+  });
+  if (graphite) $('#story').setAttribute('aria-labelledby', 'plan-' + plan.id);
+  if(variant==='B'){
+    $('#story').innerHTML=journal();
+    return;
+  }
+  $('#story').innerHTML='<div class="timeline">'+stages.map(([key,label,symbol])=>{
+    const s=plan[key];return '<article class="step"><div class="stage-label"><span class="marker">'+icon(symbol)+'</span>'+label+'</div><time class="when">'+s.at+'</time><h3>'+s.title+'</h3><p>'+s.text+'</p></article>';
+  }).join('')+'</div><div class="note"><span>本人复盘</span><p>'+plan.note+'</p></div><div class="links"><button class="tap" data-detail="plan">'+icon('plan')+'查看原计划</button><button class="tap" data-detail="action">'+icon('receipt')+(plan.fill?'查看成交流水':'查看未行动记录')+'</button></div>';
+}
+function showDetail(type){
+  let title,rows,text;
+  const funding = ['funds','deposit','pnl'].includes(type);
+  if(funding){
+    title='资金变动明细'; rows=[['期初资产',num(week.opening)+' 元'],['11.24 银行转入',signed(week.deposit)+' 元'],['持仓估值变动（费用前）',signed(week.valuation)+' 元'],['本周交易费用',signed(-fees)+' 元'],['投资损益（扣费后）',signed(pnl)+' 元'],['待解释差额',signed(outstanding)+' 元'],['期末资产',num(week.closing)+' 元']];
+    text='买入 ETF 时，现金转为持仓。成交本金留在账户内，外部资金流只计银行转入。';
+  }else if(type==='plan'){
+    title=plan.name+' · 原计划';rows=[['标的代码',plan.code],['记录时间','2026.'+plan.condition.at],['原观察条件',plan.condition.text],['后续核对',plan.reading.text]];
+    text='原计划保留当时的条件与计划量，后续决定单独记录。';
+  }else{
+    title=plan.name+(plan.fill?' · 手工成交流水':' · 未行动记录');rows=[['标的代码',plan.code],['记录时间','2026.'+plan.action.at]];
+    if(plan.fill){const f=plan.fill;rows.push(['方向 / 数量','买入 '+num(f.qty)+' 份'],['成交单价',f.price.toFixed(3)+' 元'],['成交本金',num(f.qty*f.price)+' 元'],['交易费用',num(f.fee)+' 元'],['现金变动',signed(-(f.qty*f.price+f.fee))+' 元']);}
+    else rows.push(['本人确认',plan.action.title]);
+    text='本人记录 · '+plan.note;
+  }
+  $('#detail-heading').textContent=title;$('#detail-body').innerHTML='<dl>'+rows.map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+v+'</dd></div>').join('')+'</dl><p class="expl">'+text+'</p>';
+  const dialog = $('#details');
+  if (graphite && funding && type !== 'funds') {
+    const lines = $('#detail-body').querySelectorAll('dl > div');
+    const selectedRows = type === 'deposit' ? [1] : [2, 3, 4];
+    selectedRows.forEach(index => lines[index].classList.add('source-row'));
+    title = type === 'deposit' ? '外部净入金 · 对应分录' : '投资损益 · 估值与费用';
+    $('#detail-heading').textContent = title;
+  }
+  if (graphite && !funding) {
+    const next = type === 'plan' ? 'action' : 'plan';
+    const label = next === 'plan' ? '查看当时的原计划' : plan.fill ? '查看对应成交流水' : '查看本人未行动记录';
+    $('#detail-body').insertAdjacentHTML('beforeend',
+      `<button type="button" class="tap source-link" data-detail="${next}">${label} ${icon('arrow')}</button>`);
+  }
+  if (!dialog.open) dialog.showModal();
+  else {
+    $('#detail-heading').tabIndex = -1;
+    $('#detail-heading').focus({preventScroll: true});
+  }
+}
+if (graphite) {
+  for (const box of document.querySelectorAll('.box')) {
+    box.classList.add('panel');
+    box.querySelector('.head').classList.add('panel-header');
+    box.querySelector('h2').classList.add('panel-title');
+  }
+  $('.funds .plain').classList.add('panel-action');
+  $('.account').textContent = 'MANUAL 手工实际账户';
+  $('#money').setAttribute('aria-live', 'polite');
+  $('.title-meta').insertAdjacentHTML('beforeend', `<label class="sample-switch">演示样例
+    <select aria-label="资金样例">
+      <option value="profit">投资盈利</option>
+      <option value="loss">投资亏损</option>
+      <option value="flat">资产持平</option>
+    </select></label>`);
+  const selector = $('.sample-switch select');
+  selector.value = sampleName;
+  selector.addEventListener('change', () => {
+    const destination = new URL(location.href);
+    sampleName = selector.value;
+    destination.searchParams.set('sample', sampleName);
+    history.replaceState(null, '', destination);
+    readFundsSample();
+    renderMoney();
+  });
+  const tabs = $('#choices');
+  tabs.addEventListener('keydown', event => {
+    const keys = ['ArrowLeft','ArrowRight','Home','End'];
+    if (!keys.includes(event.key) || !event.target.matches('[data-plan]')) return;
+    event.preventDefault();
+    const buttons = [...tabs.querySelectorAll('[data-plan]')];
+    const index = buttons.indexOf(event.target);
+    const offset = event.key === 'ArrowLeft' ? -1 : 1;
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
+      : (index + offset + buttons.length) % buttons.length;
+    buttons[next].click();
+    buttons[next].focus();
+  });
+}
+$('#period').textContent=week.period;$('#count').textContent=week.plans.length+' 项本周计划';
+$('#choices').innerHTML=week.plans.map(p=>'<button class="choice" data-plan="'+p.id+'">'+p.name+' <span class="code">'+p.code+'</span><span class="choice-state">'+p.status+'</span></button>').join('');
+function setLayout(next){
+  variant=next;
+  renderMoney();
+  renderPlan();
+  sync();
+}
+setLayout(variant);
+document.addEventListener('click',e=>{
+  const el=e.target.closest('button');if(!el)return;
+  if(el.dataset.layout){setLayout(el.dataset.layout);}
+  else if(el.dataset.plan){plan=week.plans.find(p=>p.id===el.dataset.plan);renderPlan();sync();}
+  else if(el.dataset.detail)showDetail(el.dataset.detail);
+  else if(el.id==='close-detail')$('#details').close();
+});
+document.addEventListener('keydown',e=>{
+  if(graphite||$('#details').open||e.altKey||e.ctrlKey||e.metaKey||!['ArrowLeft','ArrowRight'].includes(e.key)||e.target.closest('input,textarea,select,[contenteditable]'))return;
+  e.preventDefault();setLayout(variant==='A'?'B':'A');
+});
+</script>
+</body>
+</html>
