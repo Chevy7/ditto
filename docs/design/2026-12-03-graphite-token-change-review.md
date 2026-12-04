@@ -42,7 +42,7 @@
 ### 第一性原则与行业原件
 
 - **颜色的权重取决于面积与邻色。** 占整个视野的背景即使彩度低，也足以给产品定调。鲜明红绿留给市场，小面积暖色才有余地表达操作或判断。KovaView 的 iPad 工作界面把黄色环、市场判断及相关分项放在一起，密集资产读数回到稳定的列位。它支持有意集中用色；D 的墨蓝仍是本项目设计选择。[KovaView 官方应用图](https://apps.apple.com/us/app/kovaview-find-the-best-stocks/id6787616899)
-- **冷暖关系可以承担品牌，不必靠发光。** 暖白纸面与深墨字有阅读感，冷链接与其构成清楚的温差。Financial Times 的 Origami 在发行的基础样式里将页面映射到暖纸色、链接及默认按钮映射到冷青。Koyfin 的实测画面采取另一条浅色路线，深色导航围住白色研究面，蓝线末端写明同一个 AAPL 价格。前者是出版设计参照，后者是金融工作面参照。[FT Origami 发行样式](https://unpkg.com/@financial-times/o3-foundation@3.14.0/css/core.css) · [Koyfin 实测原图](../../.cache/research/align-r3-shots/18-snapshot-overview.png)
+- **冷暖关系可以承担品牌，不必靠发光。** 暖白纸面与深墨字有阅读感，冷链接与其构成清楚的温差。Financial Times 的 Origami 在发行的基础样式里将页面映射到暖纸色、链接及默认按钮映射到冷青。Koyfin 的实测画面采取另一条浅色路线，深色导航围住白色研究面，蓝线末端写明同一个 AAPL 价格。前者是出版设计参照，后者是金融工作面参照。[FT Origami 发行样式](https://unpkg.com/@financial-times/o3-foundation@3.14.0/css/core.css) · [归档的 Koyfin 实测局部](workstation-ux-2026-12-03/competitor-visual-details.png)
 - **同一种颜色需要稳定的含义。** Bloomberg 的历史终端指南把琥珀字段用于可更改的输入或菜单，读者由颜色能预测可执行什么操作。Ditto 的行情、风险、账户身份和策略身份有各自含义，直接借来黑金形象会付出语义成本。Vela 在 Journal 上用图形、连线和盈亏数字认出同一成交，为资金记录提供了实物参照。[Bloomberg 官方指南，PDF 第 15 页](https://data.bloomberglp.com/professional/sites/10/Getting-Started-Guide-for-Students-English.pdf#page=15) · [Vela Journal](https://docs.luxalgo.com/platform/workspaces/journal)
 - **明度支撑阅读，色相辅助识别。** 可读的两条线不一定能彼此区分。IBM Carbon 将类别、顺序和告警色分开，并在分类色的排列中考虑相邻辨识。对两条研究曲线，保留可读图例、实虚、固定日期和直接标注比追求一组漂亮双色更可靠。[IBM Carbon 数据配色](https://carbondesignsystem.com/data-visualization/color-palettes/)
 

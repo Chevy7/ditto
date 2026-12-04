@@ -55,15 +55,17 @@ ChartingLens 和 Vela 的界面结论来自公开演示图与功能说明。没�
 
 这四张局部来自不同日期、设备和任务，适合观察颜色给了谁、文字靠近哪个图形、哪组数值可以沿一条线读。左下两处裁自 Vela 同一张 Journal 官方图。右下是使用演示收盘数据的 Ditto 原型。图像比较不能证明哪家操作更快。
 
-**KovaView 最值得学的有两层。** 官网展示 Kova AI 时，浅色大留白里只有一块深色图形，蓝绿短柱与一条细线构成视觉中心，两侧只留名称和功能。这里看到的是一个被精心呈现的产品形象。官方 iPad 工作界面换了手法。黄色环和同色判断句先给总体读数 71，右侧趋势 100、宽度 51、领涨 25 等细条马上解释为什么各项并不一致。下方密集的跨资产报价又回到小字号与固定列位。品牌展示和日用终端各用了一种合适的密度。Ditto 最值得借的是同一屏有疏有密，以及为自己的研究问题设计图形。[Kova AI 官网留图](<../../.cache/research/kovaview-shots/kv-03-Kova AI.png>) · [KovaView 官方应用图](https://apps.apple.com/us/app/id6787616899)
+**KovaView 最值得学的有两层。** 官网展示 Kova AI 时，浅色大留白里只有一块深色图形，蓝绿短柱与一条细线构成视觉中心，两侧只留名称和功能。这里看到的是一个被精心呈现的产品形象。官方 iPad 工作界面换了手法。黄色环和同色判断句先给总体读数 71，右侧趋势 100、宽度 51、领涨 25 等细条马上解释为什么各项并不一致。下方密集的跨资产报价又回到小字号与固定列位。品牌展示和日用终端各用了一种合适的密度。Ditto 最值得借的是同一屏有疏有密，以及为自己的研究问题设计图形。[归档对照图](workstation-ux-2026-12-03/competitor-visual-details.png) · [KovaView 官方应用图](https://apps.apple.com/us/app/id6787616899)
 
 | 设计参照 | 从旧材料中可以指出的做法 | 回看 Ditto 的设计判断 |
 | --- | --- | --- |
-| Koyfin | AAPL、355.63 USD 和当日涨幅沿同一基线排列，更新时间退到下一层；曲线右端再标出 AAPL 355.63。浅色画布同样能做出专业的读数层次。[当时的 Snapshot 实测截图](../../.cache/research/align-r3-shots/18-snapshot-overview.png) | 24px 已经足够承担主金额。把对象、金额、单位、比较期排成一句可扫读的话，把总额和最大贡献项摆在同一条阅读路径上。 |
-| Deepvue、TradingView、ChartingLens | Deepvue 的收盘区间列在百分数旁放一条小条，选中行决定旁边读哪只股票。TradingView 允许对同一批候选切换表格和图形视图。ChartingLens 的价格、成交量与最新价共用图面坐标。[Deepvue 筛选说明](https://deepvue.com/features/core-features/screeners/) · [TradingView 视图留证](../../.cache/research/align-r4-tradingview.md) · [ChartingLens 官方导览](https://chartinglens.com/blog/platform-walkthrough) | 持仓的共用零线、研究图的端点直标已经有价值。自选的阈值、昨值和今值还分到两个远隔的列，读者得自己把它们拼起来。 |
+| Koyfin | AAPL、355.63 USD 和当日涨幅沿同一基线排列，更新时间退到下一层；曲线右端再标出 AAPL 355.63。浅色画布同样能做出专业的读数层次。[归档 Snapshot 局部](workstation-ux-2026-12-03/competitor-visual-details.png) | 24px 已经足够承担主金额。把对象、金额、单位、比较期排成一句可扫读的话，把总额和最大贡献项摆在同一条阅读路径上。 |
+| Deepvue、TradingView、ChartingLens | Deepvue 的收盘区间列在百分数旁放一条小条，选中行决定旁边读哪只股票。TradingView 允许对同一批候选切换表格和图形视图。ChartingLens 的价格、成交量与最新价共用图面坐标。[Deepvue 筛选说明](https://deepvue.com/features/core-features/screeners/) · [ChartingLens 官方导览](https://chartinglens.com/blog/platform-walkthrough) | 持仓的共用零线、研究图的端点直标已经有价值。自选的阈值、昨值和今值还分到两个远隔的列，读者得自己把它们拼起来。 |
 | Vela、Composer、Portfolio Performance | Vela 图上的 −136.1 和 AAPL 成交行的 −136.10 互相定位；账户净盈亏 −110.51 占另一个位置。Composer 提供调仓前后配置与历史权重，Portfolio Performance 解释外部现金流和投资表现的区别。[Vela Journal](https://docs.luxalgo.com/platform/workspaces/journal) · [Composer 与账户表现的历史对照](2026-11-20-ditto-industry-patterns-crosswalk.md) | 周复盘 B 的左栏已经能把入金 10,000 元、投资亏损 2,000 元、账户增加 8,000 元拆清。右栏最清楚的是 50% 进度条，最值得看的却是为什么只买了一半。「少买 2,000 份」和当时的理由应紧邻，成交日期及凭证接在下面。 |
-| Simply Wall St、StockAnalysis、TIKR | Snowflake 固定用五个维度画公司画像，熟悉后仅凭轮廓也能认出产品。StockAnalysis 的组合摘要点名驱动变化的持仓，TIKR 的估值情景让人比较假设对应的结果。这组资料支持选择产品专属的数据图形和内容。[11 月行业横评，第 1 节](../../.cache/research/industry-ui-benchmark-2026-11.md) | Ditto 有三个可发展成自己识别特征的图形：全市场涨跌分布、持仓正负贡献、观察条件跨线。各自回答一个清楚的问题，三种图都要能在行内直接读数。 |
-| Linear、Vercel、Raycast | 四月把三者列作灰阶和表面节奏参照；十一月又具体看了 Linear 的键盘操作与焦点保持、Vercel 的导航层级、Raycast 的上下文命令。它们能帮助处理金融图表周围的工具外壳。[早期设计参照](../../apps/web/docs/research/competitive/landscape.md) · [后续对照，第 3 节](../../.cache/research/industry-ui-benchmark-2026-11.md) | 导航图标在实际显示尺寸下校准视觉重量，图旁工具降一级，选中和键盘焦点都要看得见。首屏的最强对比留给当天要识别的变化。 |
+| Simply Wall St、StockAnalysis、TIKR | Snowflake 固定用五个维度画公司画像，熟悉后仅凭轮廓也能认出产品。StockAnalysis 的组合摘要点名驱动变化的持仓，TIKR 的估值情景让人比较假设对应的结果。这组资料支持选择产品专属的数据图形和内容。详见本机留存的 11 月行业横评第 1 节。 | Ditto 有三个可发展成自己识别特征的图形：全市场涨跌分布、持仓正负贡献、观察条件跨线。各自回答一个清楚的问题，三种图都要能在行内直接读数。 |
+| Linear、Vercel、Raycast | 四月把三者列作灰阶和表面节奏参照；十一月又具体看了 Linear 的键盘操作与焦点保持、Vercel 的导航层级、Raycast 的上下文命令。它们能帮助处理金融图表周围的工具外壳。[早期设计参照](../../apps/web/docs/research/competitive/landscape.md) · 本机行业横评第 3 节 | 导航图标在实际显示尺寸下校准视觉重量，图旁工具降一级，选中和键盘焦点都要看得见。首屏的最强对比留给当天要识别的变化。 |
+
+原始采样留在本机 `.cache/research/`。可按 `kovaview-shots/kv-03-Kova AI.png`、`align-r3-shots/18-snapshot-overview.png`、`align-r4-tradingview.md` 和 `industry-ui-benchmark-2026-11.md` 复查。
 
 原调研还看过 Bloomberg Terminal、Grafana、VS Code 的工作区参照，也覆盖 Portfolio123 的规则与相对排名、RiceQuant／JoinQuant 的本地研究流程，以及 QuantConnect 的回测结果和证据组织。它们影响页面该显示什么、怎么核对。判断某家字体、图标或表面材质时，仍需有对应的产品画面。Fiscal.ai 的早期记录包含二手材料，同样适合当功能线索。[四月竞品分层](../../apps/web/docs/research/competitive/landscape.md) · [九月产品复审](../research/2026-09-20-product-benchmark.md) · [十一月工作站核查](../research/2026-11-19-quant-workstation-ui-patterns.md)
 
