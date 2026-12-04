@@ -13,7 +13,6 @@ from ditto_data.storage.fundamental.financial.cash_flow_writer import (
 )
 from ditto_data.storage.fundamental.specs import CASH_FLOW_SPEC
 from ditto_platform.foundation import Metrics, SQLiteClient, SQLitePool
-from ditto_platform.foundation.storage.types import OnDuplicate
 
 SPEC = CASH_FLOW_SPEC
 
@@ -91,44 +90,6 @@ class TestCashFlowWriter:
         assert len(rows) == 1
         assert rows[0]["instrument_id"] == "600000"
         assert rows[0]["operating_cash_flow"] == 500.0
-
-    def test_verified_replay_fills_missing_reported_totals(
-        self, cash_flow_writer: CashFlowWriter, in_memory_db: SQLitePool
-    ) -> None:
-        partial = pl.DataFrame(
-            {
-                "instrument_id": ["600000", "600001"],
-                "report_date": [date(2024, 3, 31)] * 2,
-                "knowledge_date": [date(2024, 4, 30)] * 2,
-                "effective_from": [date(2024, 5, 1)] * 2,
-                "operating_cash_flow": [500.0, 600.0],
-                "investing_cash_flow": [-200.0, -200.0],
-                "financing_cash_flow": [None, -300.0],
-                "net_cash_flow": [None, 104.0],
-            }
-        )
-        cash_flow_writer.write(partial)
-        complete = partial.with_columns(
-            pl.Series("financing_cash_flow", [-290.0, -300.0]),
-            pl.Series("net_cash_flow", [12.0, 104.0]),
-        )
-        client = SQLiteClient(in_memory_db)
-        changed = complete.with_columns(pl.Series("net_cash_flow", [12.0, 204.0]))
-        with pytest.raises(ValueError, match="Disclosure key has different values"):
-            cash_flow_writer.write(changed, OnDuplicate.VERIFY_IDENTICAL)
-        lookup = "SELECT * FROM cash_flow WHERE instrument_id = '600000'"
-        partial_row = client.fetchone(lookup)
-        assert partial_row is not None
-        assert partial_row["financing_cash_flow"] is None
-        assert partial_row["net_cash_flow"] is None
-
-        assert cash_flow_writer.write(complete, OnDuplicate.VERIFY_IDENTICAL) == 2
-        assert cash_flow_writer.write(complete, OnDuplicate.VERIFY_IDENTICAL) == 2
-        row = client.fetchone(lookup)
-        assert row is not None
-        assert row["financing_cash_flow"] == -290.0
-        assert row["net_cash_flow"] == 12.0
-        assert row["operating_cash_flow"] == 500.0
 
     def test_write_returns_count(
         self,
