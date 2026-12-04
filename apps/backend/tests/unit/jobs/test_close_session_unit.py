@@ -34,6 +34,12 @@ def empty_release_registrations(monkeypatch):
     monkeypatch.setattr(
         close_session.CloseReleaseVerifications, "registered_days", lambda *_: ()
     )
+    monkeypatch.setattr(
+        close_session.CloseReleaseVerifications, "baseline_status", lambda _: None
+    )
+    monkeypatch.setattr(
+        close_session.CloseReleaseVerifications, "has_active_baseline", lambda _: False
+    )
 
 
 @pytest.mark.parametrize(
@@ -98,6 +104,8 @@ def close_verified_archive(monkeypatch):
 
     archive = Mock()
     archive.registrations.return_value = {}
+    archive.baseline_status.return_value = None
+    archive.has_active_baseline.return_value = False
 
     def read(version, scope):
         if (version, scope) not in first:
@@ -111,6 +119,32 @@ def close_verified_archive(monkeypatch):
         close_session.CloseReleaseVerifications, "from_container", lambda *_: archive
     )
     return archive
+
+
+def test_pending_markets_can_bind_independent_financial_observations(
+    tmp_path, monkeypatch, time_machine, close_verified_archive
+):
+    day = date(2026, 11, 20)
+    checked = datetime(2026, 11, 20, 14, tzinfo=UTC)
+    time_machine.move_to(checked, tick=False)
+    container = Mock()
+    close_verified_archive.has_active_baseline.return_value = True
+    monkeypatch.setattr(close_session, "make_app_container", lambda: container)
+    monkeypatch.setattr(close_session, "close_operations_root", lambda _: tmp_path)
+    verifier = Mock()
+    verifier.verify.return_value = EodReadinessReport(day, "open", checked, (), ())
+    monkeypatch.setattr(
+        close_session, "build_eod_readiness_verifier", lambda _: verifier
+    )
+    waiting = ClosePublicationReceipt(
+        trade_date=day, checked_at=checked, status="waiting"
+    )
+    monkeypatch.setattr(close_session, "_advance_session", Mock(return_value=waiting))
+
+    assert run_close_session(day) == waiting
+    container.get.return_value.advance.assert_called_once_with(
+        {}, day=day, invalidated=frozenset()
+    )
 
 
 @pytest.mark.parametrize("repaired_inline", [True, False])

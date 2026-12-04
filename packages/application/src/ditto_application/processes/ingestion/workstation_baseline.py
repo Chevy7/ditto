@@ -60,6 +60,8 @@ class ListedShareObservation:
     source: str
     shares_10k: float
     change_10k: float | None
+    knowledge_cutoff: datetime
+    previous_snapshot_id: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,16 +103,36 @@ class WorkstationBaselineService:
     ) -> dict[str, str]:
         """Qualify both current business dates together for joint consumption."""
         versions = baseline.select((FULL_A_SHARE_HISTORY, CLOSE_ETF_HISTORY))
-        if day is not None and any(
-            not item.first <= day <= item.through for item in baseline.publications
-        ):
+        day = day or baseline.publications[0].through
+        if any(not item.first <= day <= item.through for item in baseline.publications):
             raise AppQueryError(f"both scopes must cover the same business date {day}")
+        for scope, version in versions.items():
+            if not self._publication_present(version, scope):
+                raise AppQueryError(
+                    f"{scope} is unavailable for the same business date {day}"
+                )
+            bound = self._canonical.bind(version, scope_key=scope)
+            days = self._canonical.read(
+                bound,
+                "calendar",
+                CanonicalRead(start=day, end=day, columns=("is_open",)),
+            )
+            if (
+                days.is_empty()
+                or days["is_open"].null_count()
+                or not days["is_open"].all()
+            ):
+                raise AppQueryError(
+                    f"{scope} must be open on the same business date {day}"
+                )
         self._canonical.assert_usable(
             versions[FULL_A_SHARE_HISTORY], versions[CLOSE_ETF_HISTORY]
         )
         return versions
 
-    def stage(self, versions: dict[str, str]) -> WorkstationBaseline:
+    def stage(
+        self, versions: dict[str, str], *, observation_through: date | None = None
+    ) -> WorkstationBaseline:
         """Freeze qualified scopes and their independently available inputs."""
         day = max(
             PublishedHistoryScope.model_validate(
@@ -118,6 +140,8 @@ class WorkstationBaselineService:
             ).end
             for scope, version in versions.items()
         )
+        if observation_through is not None:
+            day = max(day, observation_through)
         observations: list[BaselineObservation] = []
         for dataset in _OBSERVATION_DATASETS:
             if snapshot := self._latest_market_observation(dataset, day):
@@ -137,7 +161,11 @@ class WorkstationBaselineService:
         return self._canonical.stage_workstation_baseline(versions, tuple(observations))
 
     def advance(
-        self, qualified: dict[str, str], *, invalidated: frozenset[str] = frozenset()
+        self,
+        qualified: dict[str, str],
+        *,
+        day: date,
+        invalidated: frozenset[str] = frozenset(),
     ) -> None:
         """Advance after close readback while keeping the first activation explicit."""
         for attempt in range(2):
@@ -159,7 +187,10 @@ class WorkstationBaselineService:
             } | expected
             if not versions:
                 return
-            candidate = self.stage(versions)
+            observation_through = max(
+                day, max((item.through for item in active.observations), default=day)
+            )
+            candidate = self.stage(versions, observation_through=observation_through)
             if candidate == active:
                 return
             try:
@@ -226,36 +257,16 @@ class WorkstationBaselineService:
         day: date | None,
         instrument_id: int | None,
         source_ticker: str | None,
+        same_session: bool = False,
     ) -> WorkstationInput:
         """Read a canonical session or the latest bound source observation by date."""
         if scope is not None:
-            version = baseline.select((scope,))[scope]
-            publication = next(
-                item for item in baseline.publications if item.scope_key == scope
-            )
-            target = day or publication.through
-            if not publication.first <= target <= publication.through:
-                raise AppQueryError(
-                    f"available from {publication.first} through {publication.through}"
-                )
             if instrument_id is None:
                 raise AppQueryError(
                     "a canonical workstation read requires an instrument ID"
                 )
-            bound = self._canonical.bind(version, scope_key=scope)
-            if dataset not in bound.manifest.datasets:
-                raise AppQueryError(f"{dataset} is not in the requested publication")
-            return WorkstationInput(
-                version,
-                target,
-                publication.source_cutoff,
-                self._canonical.read(
-                    bound,
-                    dataset,
-                    CanonicalRead(
-                        start=target, end=target, instrument_ids=(instrument_id,)
-                    ),
-                ),
+            return self._read_canonical_input(
+                baseline, dataset, scope, day, instrument_id
             )
         if source_ticker is None:
             raise AppQueryError("a workstation source read requires a source ticker")
@@ -275,7 +286,10 @@ class WorkstationBaselineService:
         if not frame.is_empty():
             if "source_ticker" not in frame.columns:
                 raise AppQueryError("workstation observation has no source ticker")
-            frame = frame.filter(pl.col("source_ticker") == source_ticker)
+            identity = pl.col("source_ticker") == source_ticker
+            if same_session and "trade_date" in frame.columns:
+                identity &= pl.col("trade_date") == (day or observation.through)
+            frame = frame.filter(identity)
         reason = None
         if frame.is_empty():
             reason = (
@@ -289,6 +303,39 @@ class WorkstationBaselineService:
             observation.knowledge_cutoff,
             frame,
             reason,
+        )
+
+    def _read_canonical_input(
+        self,
+        baseline: WorkstationBaseline,
+        dataset: str,
+        scope: str,
+        day: date | None,
+        instrument_id: int,
+    ) -> WorkstationInput:
+        version = baseline.select((scope,))[scope]
+        publication = next(
+            item for item in baseline.publications if item.scope_key == scope
+        )
+        target = day or publication.through
+        if not publication.first <= target <= publication.through:
+            raise AppQueryError(
+                f"available from {publication.first} through {publication.through}"
+            )
+        bound = self._canonical.bind(version, scope_key=scope)
+        if dataset not in bound.manifest.datasets:
+            raise AppQueryError(f"{dataset} is not in the requested publication")
+        return WorkstationInput(
+            version,
+            target,
+            publication.source_cutoff,
+            self._canonical.read(
+                bound,
+                dataset,
+                CanonicalRead(
+                    start=target, end=target, instrument_ids=(instrument_id,)
+                ),
+            ),
         )
 
     def listed_share(
@@ -312,6 +359,8 @@ class WorkstationBaselineService:
             return None
         latest, shares = values[0]
         change = None
+        cutoff = latest.knowledge_cutoff
+        previous_snapshot_id = None
         if len(values) > 1:
             previous, prior_shares = values[1]
             day_index = sessions.index(latest.through)
@@ -321,8 +370,16 @@ class WorkstationBaselineService:
                 and previous.source == latest.source
             ):
                 change = shares - prior_shares
+                cutoff = max(cutoff, previous.knowledge_cutoff)
+                previous_snapshot_id = previous.snapshot_id
         return ListedShareObservation(
-            latest.snapshot_id, latest.through, latest.source, shares, change
+            latest.snapshot_id,
+            latest.through,
+            latest.source,
+            shares,
+            change,
+            cutoff,
+            previous_snapshot_id,
         )
 
     def _share_value(

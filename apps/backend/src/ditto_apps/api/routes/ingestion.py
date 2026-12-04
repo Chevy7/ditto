@@ -158,6 +158,7 @@ async def get_workstation_input(
                     baseline_id=baseline.baseline_id,
                     input_identity=share.snapshot_id if share else None,
                     through=share.trade_date if share else None,
+                    source_cutoff=share.knowledge_cutoff if share else None,
                     joint_versions=versions,
                     reason=(
                         "LISTED_SHARE_SCOPE_UNAVAILABLE"
@@ -174,9 +175,10 @@ async def get_workstation_input(
             baseline,
             dataset,
             scope=query.scope,
-            day=query.trade_date,
+            day=joint_day or query.trade_date,
             instrument_id=query.instrument_id,
             source_ticker=query.source_ticker,
+            same_session=query.joint,
         )
         if joint_day is not None and (
             result.through != joint_day

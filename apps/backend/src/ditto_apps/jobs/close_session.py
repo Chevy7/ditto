@@ -670,6 +670,17 @@ def _observe_committed_publication(
             update={"recovered_at": observed.recovered_at or datetime.now(UTC)}
         )
     recorded = store.record_publication(original, observed)
+    return _advance_workstation_baseline(
+        container, store, verifications, recorded
+    ), outcome
+
+
+def _advance_workstation_baseline(
+    container: Container,
+    store: CloseSessionEvidence,
+    verifications: CloseReleaseVerifications,
+    recorded: ClosePublicationReceipt,
+) -> ClosePublicationReceipt:
     issue = None
     try:
         if verifications.has_active_baseline():
@@ -683,20 +694,22 @@ def _observe_committed_publication(
                 and (recorded.scope_issues or {}).get(scope) == "VERSION_UNAVAILABLE"
             )
             container.get(WorkstationBaselineService).advance(
-                _published_versions(recorded), invalidated=invalidated
+                _published_versions(recorded),
+                day=recorded.trade_date,
+                invalidated=invalidated,
             )
     except (AppError, OSError, ValueError) as error:
         issue = type(error).__name__
         logger.warning(
             "Workstation baseline advancement pending",
-            trade_date=day.isoformat(),
+            trade_date=recorded.trade_date.isoformat(),
             reason=str(error),
         )
     if issue != recorded.workstation_baseline_issue:
         recorded = store.record_publication(
             recorded, recorded.model_copy(update={"workstation_baseline_issue": issue})
         )
-    return recorded, outcome
+    return recorded
 
 
 def _check_close_deadline(
@@ -938,6 +951,16 @@ def _run_locked_close(
         container, store, report, prior, reconcile_publication=reconcile_publication
     )
     receipt = store.record_publication(store.read(day), receipt)
+    if (
+        prior is None
+        and not _published_versions(receipt)
+        and report.calendar_status == "open"
+        and report.checked_at >= datetime.combine(day, time(15), _SHANGHAI)
+    ):
+        verifications = CloseReleaseVerifications.from_container(container, store.root)
+        receipt = _advance_workstation_baseline(
+            container, store, verifications, receipt
+        )
     if FULL_A_SHARE_HISTORY in _published_versions(
         receipt
     ) and receipt.factor_status in {
