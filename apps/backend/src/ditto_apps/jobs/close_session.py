@@ -671,18 +671,25 @@ def _observe_committed_publication(
         )
     recorded = store.record_publication(original, observed)
     return _advance_workstation_baseline(
-        container, store, verifications, recorded
+        container, store, recorded, verifications=verifications
     ), outcome
 
 
 def _advance_workstation_baseline(
     container: Container,
     store: CloseSessionEvidence,
-    verifications: CloseReleaseVerifications,
     recorded: ClosePublicationReceipt,
+    *,
+    verifications: CloseReleaseVerifications | None = None,
 ) -> ClosePublicationReceipt:
+    if _stale_code_identity() is not None:
+        return recorded
     issue = None
     try:
+        if verifications is None:
+            verifications = CloseReleaseVerifications.from_container(
+                container, store.root
+            )
         if verifications.has_active_baseline():
             invalidated = frozenset(
                 version
@@ -957,10 +964,7 @@ def _run_locked_close(
         and report.calendar_status == "open"
         and report.checked_at >= datetime.combine(day, time(15), _SHANGHAI)
     ):
-        verifications = CloseReleaseVerifications.from_container(container, store.root)
-        receipt = _advance_workstation_baseline(
-            container, store, verifications, receipt
-        )
+        receipt = _advance_workstation_baseline(container, store, receipt)
     if FULL_A_SHARE_HISTORY in _published_versions(
         receipt
     ) and receipt.factor_status in {
