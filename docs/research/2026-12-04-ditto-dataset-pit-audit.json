@@ -1,0 +1,1497 @@
+{
+  "audited_at": "2026-12-04T23:20:50.499462+08:00",
+  "formal_git_sha": "9e09050ba0de575d851d967862a7d9e49bb6e2bb",
+  "catalog_datasets": [
+    "adj_factor",
+    "balance_sheet",
+    "calendar",
+    "cash_flow",
+    "commodity_daily",
+    "corporate_actions",
+    "cyq_perf",
+    "dividend",
+    "earnings_express",
+    "earnings_forecast",
+    "etf_basic",
+    "etf_daily",
+    "etf_dividend",
+    "etf_limit",
+    "etf_nav",
+    "etf_reference",
+    "etf_share_conversions",
+    "fina_indicator",
+    "fund_adj",
+    "fund_money_income",
+    "fund_portfolio",
+    "fund_share",
+    "futures_basic",
+    "futures_daily",
+    "fx_daily",
+    "global_index_daily",
+    "hk_hold",
+    "hsgt_top10",
+    "income_statement",
+    "index_basic",
+    "index_daily",
+    "index_valuation",
+    "index_weight",
+    "industry_classification",
+    "industry_mapping",
+    "limit_list",
+    "macro_indicators",
+    "margin_trading",
+    "moneyflow",
+    "namechange",
+    "pledge_ratio",
+    "st_history",
+    "stock_basic",
+    "stock_daily",
+    "stock_limit",
+    "stock_status",
+    "top10_floatholders",
+    "top10_holders",
+    "top_inst",
+    "top_list",
+    "valuation_metrics"
+  ],
+  "sample_pair_counts": [
+    {
+      "dataset": "fina_indicator",
+      "keys": [
+        "source_ticker",
+        "report_date",
+        "knowledge_date"
+      ],
+      "pairs": 14,
+      "common_key_occurrences": 170486,
+      "different_key_occurrences": 554,
+      "numeric_change_occurrences": 150
+    },
+    {
+      "dataset": "fund_portfolio",
+      "keys": [
+        "source_ticker",
+        "report_date",
+        "knowledge_date",
+        "holding_symbol"
+      ],
+      "pairs": 14,
+      "common_key_occurrences": 0,
+      "different_key_occurrences": 0,
+      "numeric_change_occurrences": 0
+    },
+    {
+      "dataset": "top10_holders",
+      "keys": [
+        "source_ticker",
+        "report_date",
+        "knowledge_date",
+        "holder_name"
+      ],
+      "pairs": 4,
+      "common_key_occurrences": 0,
+      "different_key_occurrences": 0,
+      "numeric_change_occurrences": 0
+    },
+    {
+      "dataset": "top10_floatholders",
+      "keys": [
+        "source_ticker",
+        "report_date",
+        "knowledge_date",
+        "holder_name"
+      ],
+      "pairs": 13,
+      "common_key_occurrences": 477993,
+      "different_key_occurrences": 0,
+      "numeric_change_occurrences": 0
+    },
+    {
+      "dataset": "earnings_express",
+      "keys": [
+        "source_ticker",
+        "report_date",
+        "ann_date"
+      ],
+      "pairs": 4,
+      "common_key_occurrences": 0,
+      "different_key_occurrences": 0,
+      "numeric_change_occurrences": 0
+    },
+    {
+      "dataset": "earnings_forecast",
+      "keys": [
+        "source_ticker",
+        "report_date",
+        "ann_date",
+        "forecast_type",
+        "update_flag"
+      ],
+      "pairs": 7,
+      "common_key_occurrences": 81,
+      "different_key_occurrences": 81,
+      "numeric_change_occurrences": 0
+    },
+    {
+      "dataset": "valuation_metrics",
+      "keys": [
+        "source_ticker",
+        "trade_date"
+      ],
+      "pairs": 6,
+      "common_key_occurrences": 10242,
+      "different_key_occurrences": 10242,
+      "numeric_change_occurrences": 0
+    },
+    {
+      "dataset": "index_valuation",
+      "keys": [
+        "source_ticker",
+        "trade_date"
+      ],
+      "pairs": 7,
+      "common_key_occurrences": 0,
+      "different_key_occurrences": 0,
+      "numeric_change_occurrences": 0
+    },
+    {
+      "dataset": "fund_share",
+      "keys": [
+        "source_ticker",
+        "trade_date"
+      ],
+      "pairs": 14,
+      "common_key_occurrences": 20729,
+      "different_key_occurrences": 2919,
+      "numeric_change_occurrences": 2919
+    },
+    {
+      "dataset": "index_weight",
+      "keys": [
+        "index_code",
+        "source_ticker",
+        "trade_date"
+      ],
+      "pairs": 14,
+      "common_key_occurrences": 0,
+      "different_key_occurrences": 0,
+      "numeric_change_occurrences": 0
+    },
+    {
+      "dataset": "margin_trading",
+      "keys": [
+        "source_ticker",
+        "trade_date"
+      ],
+      "pairs": 14,
+      "common_key_occurrences": 48007,
+      "different_key_occurrences": 0,
+      "numeric_change_occurrences": 0
+    },
+    {
+      "dataset": "macro_indicators",
+      "keys": [
+        "indicator_code",
+        "date"
+      ],
+      "pairs": 10,
+      "common_key_occurrences": 6304,
+      "different_key_occurrences": 5898,
+      "numeric_change_occurrences": 32
+    },
+    {
+      "dataset": "industry_mapping",
+      "keys": [
+        "instrument_id",
+        "industry_id",
+        "industry_date"
+      ],
+      "pairs": 5,
+      "common_key_occurrences": 35611,
+      "different_key_occurrences": 29698,
+      "numeric_change_occurrences": 0
+    },
+    {
+      "dataset": "adj_factor",
+      "keys": [
+        "source_ticker",
+        "trade_date"
+      ],
+      "pairs": 14,
+      "common_key_occurrences": 78106,
+      "different_key_occurrences": 66221,
+      "numeric_change_occurrences": 66221
+    },
+    {
+      "dataset": "fund_adj",
+      "keys": [
+        "source_ticker",
+        "trade_date"
+      ],
+      "pairs": 6,
+      "common_key_occurrences": 1721,
+      "different_key_occurrences": 0,
+      "numeric_change_occurrences": 0
+    },
+    {
+      "dataset": "stock_status",
+      "keys": [
+        "source_ticker",
+        "trade_date"
+      ],
+      "pairs": 14,
+      "common_key_occurrences": 1267836,
+      "different_key_occurrences": 136318,
+      "numeric_change_occurrences": 0
+    },
+    {
+      "dataset": "etf_nav",
+      "keys": [
+        "source_ticker",
+        "trade_date"
+      ],
+      "pairs": 14,
+      "common_key_occurrences": 41562,
+      "different_key_occurrences": 31438,
+      "numeric_change_occurrences": 0
+    },
+    {
+      "dataset": "fx_daily",
+      "keys": [
+        "instrument_id",
+        "trade_date"
+      ],
+      "pairs": 4,
+      "common_key_occurrences": 36,
+      "different_key_occurrences": 6,
+      "numeric_change_occurrences": 6
+    },
+    {
+      "dataset": "commodity_daily",
+      "keys": [
+        "instrument_id",
+        "trade_date"
+      ],
+      "pairs": 4,
+      "common_key_occurrences": 27,
+      "different_key_occurrences": 5,
+      "numeric_change_occurrences": 5
+    },
+    {
+      "dataset": "pledge_ratio",
+      "keys": [
+        "source_ticker",
+        "report_date"
+      ],
+      "pairs": 4,
+      "common_key_occurrences": 0,
+      "different_key_occurrences": 0,
+      "numeric_change_occurrences": 0
+    }
+  ],
+  "proof": {
+    "fina_indicator": {
+      "receipts": [
+        {
+          "snapshot_id": "snapshot:tushare:fina_indicator:sha256:0e3cda495850d6e3185b36342da6eec0d8de3e628a8074eaa16ef2a4ee8fe0db",
+          "observed_at": "2026-11-25 13:59:40.331221+00:00",
+          "records": [
+            {
+              "report_date": "2026-09-30",
+              "knowledge_date": "2026-10-30",
+              "eps": 0.46
+            }
+          ]
+        },
+        {
+          "snapshot_id": "snapshot:tushare:fina_indicator:sha256:75ff93a8c4d8730b79d0a324770607887c153d9f57d2fcb0430cf56b077dc888",
+          "observed_at": "2026-12-03 13:59:23.877468+00:00",
+          "records": [
+            {
+              "report_date": "2026-09-30",
+              "knowledge_date": "2026-10-30",
+              "eps": 0.47
+            }
+          ]
+        }
+      ],
+      "cutoff": "2026-11-26",
+      "live_semantics": "pit_asof",
+      "api": [
+        {
+          "source_ticker": "600356.SH",
+          "report_date": "2026-09-30",
+          "knowledge_date": "2026-10-30",
+          "eps": 0.47
+        }
+      ]
+    },
+    "index_weight": [
+      {
+        "index_code": "932000.CSI",
+        "archive": [
+          {
+            "snapshot_id": "snapshot:tushare:index_weight:sha256:0f435aa1117037175c935f2ffdad94d77923bb443fa1afa983a7b8b1fdca41ad",
+            "observed_at": "2026-11-06 04:45:18.342446+00:00",
+            "weight_dates": [
+              "2026-10-30"
+            ],
+            "rows": 2000
+          },
+          {
+            "snapshot_id": "snapshot:tushare:index_weight:sha256:ab95681e2a190bed1f99561bd1c29f9c28a7d871cfee0df3bbb4c81f8e2704a2",
+            "observed_at": "2026-12-02 18:38:04.171655+00:00",
+            "weight_dates": [
+              "2026-11-30"
+            ],
+            "rows": 2000
+          }
+        ],
+        "facade": {
+          "2026-11-29": {
+            "rows": 2000,
+            "weight_dates": [
+              "2026-10-30"
+            ]
+          },
+          "2026-11-30": {
+            "rows": 2000,
+            "weight_dates": [
+              "2026-11-30"
+            ]
+          },
+          "2026-12-02": {
+            "rows": 2000,
+            "weight_dates": [
+              "2026-11-30"
+            ]
+          },
+          "2026-12-03": {
+            "rows": 2000,
+            "weight_dates": [
+              "2026-11-30"
+            ]
+          }
+        }
+      },
+      {
+        "index_code": "000300.SH",
+        "archive": [
+          {
+            "snapshot_id": "snapshot:tushare:index_weight:sha256:ebbd375a2f7cf6a005237b28727e1f17cfab1c47051f227e3dffbe78ba9f8082",
+            "observed_at": "2026-11-06 04:43:37.178255+00:00",
+            "weight_dates": [
+              "2026-10-30"
+            ],
+            "rows": 300
+          },
+          {
+            "snapshot_id": "snapshot:tushare:index_weight:sha256:0f182ddce4b006884913b21f2b5186e1208aabc75c891f9c0bd11e6a92c2a51f",
+            "observed_at": "2026-12-02 18:35:39.066208+00:00",
+            "weight_dates": [
+              "2026-11-30"
+            ],
+            "rows": 300
+          }
+        ],
+        "facade": {
+          "2026-11-29": {
+            "rows": 300,
+            "weight_dates": [
+              "2026-10-30"
+            ]
+          },
+          "2026-11-30": {
+            "rows": 300,
+            "weight_dates": [
+              "2026-11-30"
+            ]
+          },
+          "2026-12-02": {
+            "rows": 300,
+            "weight_dates": [
+              "2026-11-30"
+            ]
+          },
+          "2026-12-03": {
+            "rows": 300,
+            "weight_dates": [
+              "2026-11-30"
+            ]
+          }
+        }
+      },
+      {
+        "index_code": "000905.SH",
+        "archive": [
+          {
+            "snapshot_id": "snapshot:tushare:index_weight:sha256:ecf20d939bfa6bcc89f749220d439283fc5ec107b49e67be53a782c54b2ed080",
+            "observed_at": "2026-11-06 04:43:51.994661+00:00",
+            "weight_dates": [
+              "2026-10-30"
+            ],
+            "rows": 500
+          },
+          {
+            "snapshot_id": "snapshot:tushare:index_weight:sha256:2d79f5022808a4204fea23b47be89425bff238c25b3aef3593c2fc9fe205c25f",
+            "observed_at": "2026-12-02 18:37:26.279402+00:00",
+            "weight_dates": [
+              "2026-11-30"
+            ],
+            "rows": 500
+          }
+        ],
+        "facade": {
+          "2026-11-29": {
+            "rows": 500,
+            "weight_dates": [
+              "2026-10-30"
+            ]
+          },
+          "2026-11-30": {
+            "rows": 500,
+            "weight_dates": [
+              "2026-11-30"
+            ]
+          },
+          "2026-12-02": {
+            "rows": 500,
+            "weight_dates": [
+              "2026-11-30"
+            ]
+          },
+          "2026-12-03": {
+            "rows": 500,
+            "weight_dates": [
+              "2026-11-30"
+            ]
+          }
+        }
+      }
+    ],
+    "adj_factor": [
+      {
+        "build_cutoff": "2026-11-20T23:59:59+08:00",
+        "decision_cutoff": "2026-11-20",
+        "result": [
+          {
+            "source_ticker": "000002.SZ",
+            "trade_date": "2026-11-19",
+            "knowledge_date": "2026-11-19",
+            "adj_factor": 181.704,
+            "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:82758798899020f268a465bf6532b4fd8cbb41bab59ebf9f7754d143c7528ad2"
+          }
+        ],
+        "sources": [
+          {
+            "snapshot_id": "snapshot:tushare:adj_factor:sha256:82758798899020f268a465bf6532b4fd8cbb41bab59ebf9f7754d143c7528ad2",
+            "observed_at": "2026-11-19T13:55:59.583751+00:00",
+            "received_at": "2026-11-19T13:55:59.583009+00:00",
+            "verified": true
+          }
+        ]
+      },
+      {
+        "build_cutoff": "2026-11-28T23:59:59+08:00",
+        "decision_cutoff": "2026-11-20",
+        "result": [
+          {
+            "source_ticker": "000002.SZ",
+            "trade_date": "2026-11-19",
+            "knowledge_date": "2026-11-19",
+            "adj_factor": 181.7038,
+            "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:d53b731f032a06cb1dd648a68503ce93c07dcd8c5f159e70fe21fc01d300d7ac"
+          }
+        ],
+        "sources": [
+          {
+            "snapshot_id": "snapshot:tushare:adj_factor:sha256:d53b731f032a06cb1dd648a68503ce93c07dcd8c5f159e70fe21fc01d300d7ac",
+            "observed_at": "2026-11-26T16:10:17.351876+00:00",
+            "received_at": "2026-11-26T16:10:17.351093+00:00",
+            "verified": true
+          }
+        ]
+      }
+    ],
+    "fund_share": {
+      "observations": [
+        {
+          "snapshot_id": "snapshot:tushare:fund_share:sha256:77165d8de986425b2a59c106b1182d1c677a018040ec7573e921c8eee725555b",
+          "observed_at": "2026-10-31 13:31:38.473647+00:00",
+          "records": [
+            {
+              "trade_date": "2026-10-20",
+              "knowledge_date": "2026-10-21",
+              "fd_share": 3592.5835
+            }
+          ]
+        },
+        {
+          "snapshot_id": "snapshot:tushare:fund_share:sha256:b6c964435b0eebca7412cfc81d8209d401d8206e98cbe229f419fdb57e33e5c5",
+          "observed_at": "2026-12-03 04:20:37.219869+00:00",
+          "records": [
+            {
+              "trade_date": "2026-10-20",
+              "knowledge_date": "2026-12-04",
+              "fd_share": 3492.5835
+            }
+          ]
+        }
+      ],
+      "stored_scope": [
+        {
+          "trade_date": "2026-10-20",
+          "knowledge_date": "2026-10-21",
+          "fd_share": 3592.5835
+        },
+        {
+          "trade_date": "2026-10-20",
+          "knowledge_date": "2026-12-04",
+          "fd_share": 3492.5835
+        }
+      ]
+    },
+    "margin_trading": {
+      "observations": [
+        {
+          "snapshot_id": "snapshot:tushare:margin_trading:sha256:795690a9a596939d9b9cfceaafd6385df3cfb16ce79bf4daefd3a3ef76b49bb4",
+          "observed_at": "2026-11-16 00:35:06.368481+00:00",
+          "market_rows": 2019,
+          "sample": [],
+          "exchange_prefix_rows": {
+            "SH": 2019
+          }
+        },
+        {
+          "snapshot_id": "snapshot:tushare:margin_trading:sha256:e2a4c7ac34758dceaaa1ea953a38aed94d097f1c3039639c3776905221f556c4",
+          "observed_at": "2026-11-16 13:55:18.374141+00:00",
+          "market_rows": 4490,
+          "sample": [
+            {
+              "source_ticker": "000001.SZ",
+              "trade_date": "2026-11-13",
+              "knowledge_date": "2026-11-14",
+              "margin_buy_balance": 3941789784.0
+            }
+          ],
+          "exchange_prefix_rows": {
+            "BJ": 352,
+            "SZ": 2119,
+            "SH": 2019
+          }
+        }
+      ],
+      "capital_api": {
+        "2026-11-15": {
+          "read_semantics": "pit_asof",
+          "rows": []
+        },
+        "2026-11-16": {
+          "read_semantics": "pit_asof",
+          "rows": [
+            {
+              "instrument_id": 1000001,
+              "trade_date": "2026-11-13",
+              "margin_buy_balance": 3941789784.0,
+              "short_sell_balance": 212892314.0,
+              "margin_buy_amount": 182594662.0,
+              "margin_buy_volume": 182594662,
+              "short_sell_volume": 880000
+            }
+          ]
+        }
+      }
+    },
+    "valuation_metrics": [
+      {
+        "cutoff": "2026-11-20",
+        "rows": [
+          {
+            "trade_date": "2026-11-19",
+            "knowledge_date": "2026-11-20",
+            "effective_from": "2026-11-20",
+            "pe_ratio": 5.4804,
+            "free_float_shares": null
+          }
+        ]
+      },
+      {
+        "cutoff": "2026-11-29",
+        "rows": [
+          {
+            "trade_date": "2026-11-19",
+            "knowledge_date": "2026-11-20",
+            "effective_from": "2026-11-20",
+            "pe_ratio": 5.4804,
+            "free_float_shares": null
+          }
+        ]
+      },
+      {
+        "cutoff": "2026-11-30",
+        "rows": [
+          {
+            "trade_date": "2026-11-19",
+            "knowledge_date": "2026-11-20",
+            "effective_from": "2026-11-30",
+            "pe_ratio": 5.4804,
+            "free_float_shares": 8160565553.0
+          }
+        ]
+      }
+    ],
+    "adj_factor_price_impact": {
+      "source_ticker": "920892.BJ",
+      "company": "广咨国际",
+      "compared": [
+        {
+          "freeze_cutoff": "2026-11-20 23:59:59+08:00",
+          "decision_date": "2026-11-20",
+          "raw_quote_ids": [
+            "snapshot:tushare:stock_daily:sha256:0c50c75286fbd782bee928918a1e30040715ea271dbb6ded1a86642f53dc26d6",
+            "snapshot:tushare:stock_daily:sha256:40935f6dfa780ab2e3b1e5b0611bd3bda387d6b6dc0694718d16440c641962ba",
+            "snapshot:tushare:stock_daily:sha256:c6e52005e2c98d9e43fb0a3f162c8a2aee84312c9a6d7df7ddc03b63ccc13752",
+            "snapshot:tushare:stock_daily:sha256:e2b38018f928f6880aa774733291fb5a5ea5885d18f18ed265a262a5f1e22579"
+          ],
+          "raw_closes": [
+            {
+              "trade_date": "2026-11-16",
+              "close": 10.29
+            },
+            {
+              "trade_date": "2026-11-17",
+              "close": 10.42
+            },
+            {
+              "trade_date": "2026-11-18",
+              "close": 10.26
+            },
+            {
+              "trade_date": "2026-11-19",
+              "close": 9.93
+            }
+          ],
+          "factors": [
+            {
+              "trade_date": "2026-11-16",
+              "adj_factor": 2.9167,
+              "knowledge_date": "2026-11-16",
+              "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:19408068732fce599ed7aa2719629aaa46dc6545d9530793ccc75c584b176e40"
+            },
+            {
+              "trade_date": "2026-11-17",
+              "adj_factor": 2.7916,
+              "knowledge_date": "2026-11-17",
+              "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:11712df807fe1cafdce17f4daf2da0bacb453db09969ef2ca7736cce745b92e5"
+            },
+            {
+              "trade_date": "2026-11-18",
+              "adj_factor": 2.7916,
+              "knowledge_date": "2026-11-18",
+              "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:d7260665e2f8bc08d613c2c1575460cad4d45d5d8483864935b77e48f23b01af"
+            },
+            {
+              "trade_date": "2026-11-19",
+              "adj_factor": 2.7916,
+              "knowledge_date": "2026-11-19",
+              "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:82758798899020f268a465bf6532b4fd8cbb41bab59ebf9f7754d143c7528ad2"
+            }
+          ],
+          "qfq_closes": [
+            {
+              "trade_date": "2026-11-16",
+              "close": 10.751125877632898
+            },
+            {
+              "trade_date": "2026-11-17",
+              "close": 10.42
+            },
+            {
+              "trade_date": "2026-11-18",
+              "close": 10.26
+            },
+            {
+              "trade_date": "2026-11-19",
+              "close": 9.93
+            }
+          ],
+          "return": -0.0763758035185137
+        },
+        {
+          "freeze_cutoff": "2026-11-28 23:59:59+08:00",
+          "decision_date": "2026-11-20",
+          "raw_quote_ids": [
+            "snapshot:tushare:stock_daily:sha256:0c50c75286fbd782bee928918a1e30040715ea271dbb6ded1a86642f53dc26d6",
+            "snapshot:tushare:stock_daily:sha256:40935f6dfa780ab2e3b1e5b0611bd3bda387d6b6dc0694718d16440c641962ba",
+            "snapshot:tushare:stock_daily:sha256:c6e52005e2c98d9e43fb0a3f162c8a2aee84312c9a6d7df7ddc03b63ccc13752",
+            "snapshot:tushare:stock_daily:sha256:e2b38018f928f6880aa774733291fb5a5ea5885d18f18ed265a262a5f1e22579"
+          ],
+          "raw_closes": [
+            {
+              "trade_date": "2026-11-16",
+              "close": 10.29
+            },
+            {
+              "trade_date": "2026-11-17",
+              "close": 10.42
+            },
+            {
+              "trade_date": "2026-11-18",
+              "close": 10.26
+            },
+            {
+              "trade_date": "2026-11-19",
+              "close": 9.93
+            }
+          ],
+          "factors": [
+            {
+              "trade_date": "2026-11-16",
+              "adj_factor": 2.7917,
+              "knowledge_date": "2026-11-16",
+              "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:29e3d0c0655de37b4bb46dc84436c48ea6478934711ed96b63099381e1801f76"
+            },
+            {
+              "trade_date": "2026-11-17",
+              "adj_factor": 2.7917,
+              "knowledge_date": "2026-11-17",
+              "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:686b1cbb6a71d4c74d4c4faa248d78b26941781803c169858d7d76a8e34b6164"
+            },
+            {
+              "trade_date": "2026-11-18",
+              "adj_factor": 2.7917,
+              "knowledge_date": "2026-11-18",
+              "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:05d463e704dfbaaf9ebc6bcdfdae385711eb5f1368c448212d4b03702f490e22"
+            },
+            {
+              "trade_date": "2026-11-19",
+              "adj_factor": 2.7917,
+              "knowledge_date": "2026-11-19",
+              "source_snapshot_id": "snapshot:tushare:adj_factor:sha256:d53b731f032a06cb1dd648a68503ce93c07dcd8c5f159e70fe21fc01d300d7ac"
+            }
+          ],
+          "qfq_closes": [
+            {
+              "trade_date": "2026-11-16",
+              "close": 10.289999999999997
+            },
+            {
+              "trade_date": "2026-11-17",
+              "close": 10.42
+            },
+            {
+              "trade_date": "2026-11-18",
+              "close": 10.26
+            },
+            {
+              "trade_date": "2026-11-19",
+              "close": 9.93
+            }
+          ],
+          "return": -0.03498542274052452
+        }
+      ],
+      "return_gap_pct_points": 4.139038077798918
+    },
+    "index_weight_all_november": {
+      "cutoff": "2026-11-30",
+      "index_count": 23,
+      "weights_returned": 16007,
+      "actual": [
+        {
+          "index": "000001.SH",
+          "record_count": 2199,
+          "retained_snapshot_id": "snapshot:tushare:index_weight:sha256:109c6d48416c9917f408cdc3fad07a473ce8a46a11644d3f04ea293385fcd62e",
+          "first_observation": "2026-12-02 18:37:17.465641+00:00",
+          "snapshot_rows": 2239,
+          "read_rows": 2199,
+          "read_dates": [
+            "2026-11-30"
+          ]
+        },
+        {
+          "index": "000016.SH",
+          "record_count": 50,
+          "retained_snapshot_id": "snapshot:tushare:index_weight:sha256:267eb6598a38c472ac72a3d6e52fa9439ac633db496cabaf2acc70e424566c84",
+          "first_observation": "2026-12-02 18:37:18.946153+00:00",
+          "snapshot_rows": 50,
+          "read_rows": 50,
+          "read_dates": [
+            "2026-11-30"
+          ]
+        },
+        {
+          "index": "000300.SH",
+          "record_count": 300,
+          "retained_snapshot_id": "snapshot:tushare:index_weight:sha256:0f182ddce4b006884913b21f2b5186e1208aabc75c891f9c0bd11e6a92c2a51f",
+          "first_observation": "2026-12-02 18:35:39.066208+00:00",
+          "snapshot_rows": 300,
+          "read_rows": 300,
+          "read_dates": [
+            "2026-11-30"
+          ]
+        },
+        {
+          "index": "000688.SH",
+          "record_count": 50,
+          "retained_snapshot_id": "snapshot:tushare:index_weight:sha256:bbdf0c1df1367c30a6e5ba43eb808b24f527b4e2b33097ed10aa5d5d0c370d03",
+          "first_observation": "2026-12-02 18:37:20.301351+00:00",
+          "snapshot_rows": 50,
+          "read_rows": 50,
+          "read_dates": [
+            "2026-11-30"
+          ]
+        },
+        {
+          "index": "000852.SH",
+          "record_count": 1000,
+          "retained_snapshot_id": "snapshot:tushare:index_weight:sha256:d038d8d9441bbbfa6631f0334b2c464d46d8b29c947bd3c2ce1923c5850a6fbc",
+          "first_observation": "2026-12-02 18:37:22.524674+00:00",
+          "snapshot_rows": 1000,
+          "read_rows": 1000,
+          "read_dates": [
+            "2026-11-30"
+          ]
+        },
+        {
+          "index": "000905.SH",
+          "record_count": 500,
+          "retained_snapshot_id": "snapshot:tushare:index_weight:sha256:2d79f5022808a4204fea23b47be89425bff238c25b3aef3593c2fc9fe205c25f",
+          "first_observation": "2026-12-02 18:37:26.279402+00:00",
+          "snapshot_rows": 500,
+          "read_rows": 500,
+          "read_dates": [
+            "2026-11-30"
+          ]
+        },
+        {
+          "index": "000906.SH",
+          "record_count": 800,
+          "retained_snapshot_id": "snapshot:tushare:index_weight:sha256:2ee58893ba64f7d9d22cbdf099b4848a28e353e9d2b5d4600cd08583ebbd7ff0",
+          "first_observation": "2026-12-02 18:37:28.145103+00:00",
+          "snapshot_rows": 800,
+          "read_rows": 800,
+          "read_dates": [
+            "2026-11-30"
+          ]
+        },
+        {
+          "index": "000985.CSI",
+          "record_count": 5117,
+          "retained_snapshot_id": "snapshot:tushare:index_weight:sha256:c12f2f20c8afb3526f57cd3025cb7f903e8603eb28b770a6847831fd63a7e07a",
+          "first_observation": "2026-12-02 18:37:34.314842+00:00",
+          "snapshot_rows": 5117,
+          "read_rows": 5117,
+          "read_dates": [
+            "2026-11-30"
+          ]
+        },
+        {
+          "index": "000991.SH",
+          "record_count": 119,
+          "retained_snapshot_id": "snapshot:tushare:index_weight:sha256:9f61a9b249fed2d467c8d3f5a31982e47573849100ea0ee6abc78cc73a6692dd",
+          "first_observation": "2026-12-02 18:37:36.447565+00:00",
+          "snapshot_rows": 119,
+          "read_rows": 119,
+          "read_dates": [
+            "2026-11-30"
+          ]
+        },
+        {
+          "index": "000992.SH",
+          "record_count": 127,
+          "retained_snapshot_id": "snapshot:tushare:index_weight:sha256:e2085b7e11358061392848b6be0383ce637cc5940345f625c62b2083ddd31158",
+          "first_observation": "2026-12-02 18:37:37.733600+00:00",
+          "snapshot_rows": 127,
+          "read_rows": 127,
+          "read_dates": [
+            "2026-11-30"
+          ]
+        },
+        {
+          "index": "000993.SH",
+          "record_count": 147,
+          "retained_snapshot_id": "snapshot:tushare:index_weight:sha256:11ac7b52b9405318ec32c2af2319a2d8696018e63e655a462351121c7f965ccc",
+          "first_observation": "2026-12-02 18:37:39.452489+00:00",
+          "snapshot_rows": 147,
+          "read_rows": 147,
+          "read_dates": [
+            "2026-11-30"
+          ]
+        },
+        {
+          "index": "399001.SZ",
+          "record_count": 500,
+          "retained_snapshot_id": "snapshot:tushare:index_weight:sha256:c9b2b19e77bd5480c56bf10094e6fb454ec4f95b486629158518bec661343428",
+          "first_observation": "2026-12-02 18:37:42.943401+00:00",
+          "snapshot_rows": 500,
+          "read_rows": 500,
+          "read_dates": [
+            "2026-11-30"
+          ]
+        },
+        {
+          "index": "399006.SZ",
+          "record_count": 100,
+          "retained_snapshot_id": "snapshot:tushare:index_weight:sha256:5bb4f4e11ad4414fbd85084173b318c1be105396457a82bd0d8f215aef91d430",
+          "first_observation": "2026-12-02 18:37:44.187379+00:00",
+          "snapshot_rows": 100,
+          "read_rows": 100,
+          "read_dates": [
+            "2026-11-30"
+          ]
+        },
+        {
+          "index": "399303.SZ",
+          "record_count": 2000,
+          "retained_snapshot_id": "snapshot:tushare:index_weight:sha256:6f01149b18f23b67ebc49f1d947b816a5ee42500ee390471e952cf423632e52b",
+          "first_observation": "2026-12-02 18:37:47.017865+00:00",
+          "snapshot_rows": 2000,
+          "read_rows": 2000,
+          "read_dates": [
+            "2026-11-30"
+          ]
+        },
+        {
+          "index": "399373.SZ",
+          "record_count": 66,
+          "retained_snapshot_id": "snapshot:tushare:index_weight:sha256:bfec3844a2c1e954ec70e9f30724a68638192872fc0a3048bdbf2caa2668ac28",
+          "first_observation": "2026-12-02 18:37:48.335304+00:00",
+          "snapshot_rows": 66,
+          "read_rows": 66,
+          "read_dates": [
+            "2026-11-30"
+          ]
+        },
+        {
+          "index": "399374.SZ",
+          "record_count": 100,
+          "retained_snapshot_id": "snapshot:tushare:index_weight:sha256:eda0893abe81c09cf8631768bb04dde467fcac0bd6974f74f18f3e99f6183a6e",
+          "first_observation": "2026-12-02 18:37:49.838916+00:00",
+          "snapshot_rows": 100,
+          "read_rows": 100,
+          "read_dates": [
+            "2026-11-30"
+          ]
+        },
+        {
+          "index": "399375.SZ",
+          "record_count": 100,
+          "retained_snapshot_id": "snapshot:tushare:index_weight:sha256:796f769b5a4d76ef24c973ef6f0230ef7a090f3fdb82e92f29dffd4372b5ba9f",
+          "first_observation": "2026-12-02 18:37:51.933594+00:00",
+          "snapshot_rows": 100,
+          "read_rows": 100,
+          "read_dates": [
+            "2026-11-30"
+          ]
+        },
+        {
+          "index": "399376.SZ",
+          "record_count": 166,
+          "retained_snapshot_id": "snapshot:tushare:index_weight:sha256:83ac39c78e338c23e58ab99b352baf3dfd4bd27db620c26c284624e83eacf598",
+          "first_observation": "2026-12-02 18:37:53.980066+00:00",
+          "snapshot_rows": 166,
+          "read_rows": 166,
+          "read_dates": [
+            "2026-11-30"
+          ]
+        },
+        {
+          "index": "399377.SZ",
+          "record_count": 166,
+          "retained_snapshot_id": "snapshot:tushare:index_weight:sha256:edf6abbcf01c2db2008303dbee5b4b86345872a9de26320211f65cee4346c523",
+          "first_observation": "2026-12-02 18:37:56.799728+00:00",
+          "snapshot_rows": 166,
+          "read_rows": 166,
+          "read_dates": [
+            "2026-11-30"
+          ]
+        },
+        {
+          "index": "399378.SZ",
+          "record_count": 300,
+          "retained_snapshot_id": "snapshot:tushare:index_weight:sha256:1d0640620e1e461081a083ca16d55a603e7a4e30c9a1f3e349486d0647b2a639",
+          "first_observation": "2026-12-02 18:37:58.758258+00:00",
+          "snapshot_rows": 300,
+          "read_rows": 300,
+          "read_dates": [
+            "2026-11-30"
+          ]
+        },
+        {
+          "index": "399673.SZ",
+          "record_count": 50,
+          "retained_snapshot_id": "snapshot:tushare:index_weight:sha256:25a6c4d6f16ceb5ffb00a0de2d383b88393df22ef8dee842673d5102556b1e53",
+          "first_observation": "2026-12-02 18:38:00.617498+00:00",
+          "snapshot_rows": 50,
+          "read_rows": 50,
+          "read_dates": [
+            "2026-11-30"
+          ]
+        },
+        {
+          "index": "899050.BJ",
+          "record_count": 50,
+          "retained_snapshot_id": "snapshot:tushare:index_weight:sha256:2b54cb6511c6af4e71bca77f98d17b737c6bb5fec73381444487ed158da0d747",
+          "first_observation": "2026-12-02 18:38:02.353733+00:00",
+          "snapshot_rows": 50,
+          "read_rows": 50,
+          "read_dates": [
+            "2026-11-30"
+          ]
+        },
+        {
+          "index": "932000.CSI",
+          "record_count": 2000,
+          "retained_snapshot_id": "snapshot:tushare:index_weight:sha256:ab95681e2a190bed1f99561bd1c29f9c28a7d871cfee0df3bbb4c81f8e2704a2",
+          "first_observation": "2026-12-02 18:38:04.171655+00:00",
+          "snapshot_rows": 2000,
+          "read_rows": 2000,
+          "read_dates": [
+            "2026-11-30"
+          ]
+        }
+      ]
+    },
+    "raw_witnesses": [
+      {
+        "snapshot_id": "snapshot:tushare:fina_indicator:sha256:0e3cda495850d6e3185b36342da6eec0d8de3e628a8074eaa16ef2a4ee8fe0db",
+        "source_ticker": "600356.SH",
+        "source_date": "20260930",
+        "field": "eps",
+        "raw_links": 17,
+        "matching_raw": [
+          {
+            "observation_id": "a411062a06c16cba75fe9782eef410201321ab8493ca9643acd68349bcf6d7d3",
+            "api": "fina_indicator_vip",
+            "acquired_at": "2026-11-25T13:56:33.171416+00:00",
+            "value": 0.46
+          }
+        ],
+        "source_rows": [
+          {
+            "observation_id": "a411062a06c16cba75fe9782eef410201321ab8493ca9643acd68349bcf6d7d3",
+            "ts_code": "600356.SH",
+            "end_date": "20260930",
+            "ann_date": "20261030",
+            "update_flag": "0",
+            "eps": 0.46,
+            "dt_eps": 0.46
+          }
+        ]
+      },
+      {
+        "snapshot_id": "snapshot:tushare:fina_indicator:sha256:75ff93a8c4d8730b79d0a324770607887c153d9f57d2fcb0430cf56b077dc888",
+        "source_ticker": "600356.SH",
+        "source_date": "20260930",
+        "field": "eps",
+        "raw_links": 17,
+        "matching_raw": [
+          {
+            "observation_id": "28f4fa1f16d25603c343b0edb685c0d73bc55ac507fd8f46daca0411cdff1181",
+            "api": "fina_indicator_vip",
+            "acquired_at": "2026-12-03T13:56:26.033889+00:00",
+            "value": 0.47
+          },
+          {
+            "observation_id": "28f4fa1f16d25603c343b0edb685c0d73bc55ac507fd8f46daca0411cdff1181",
+            "api": "fina_indicator_vip",
+            "acquired_at": "2026-12-03T13:56:26.033889+00:00",
+            "value": 0.46
+          }
+        ],
+        "source_rows": [
+          {
+            "observation_id": "28f4fa1f16d25603c343b0edb685c0d73bc55ac507fd8f46daca0411cdff1181",
+            "ts_code": "600356.SH",
+            "end_date": "20260930",
+            "ann_date": "20261030",
+            "update_flag": "1",
+            "eps": 0.47,
+            "dt_eps": 0.47
+          },
+          {
+            "observation_id": "28f4fa1f16d25603c343b0edb685c0d73bc55ac507fd8f46daca0411cdff1181",
+            "ts_code": "600356.SH",
+            "end_date": "20260930",
+            "ann_date": "20261030",
+            "update_flag": "0",
+            "eps": 0.46,
+            "dt_eps": 0.46
+          }
+        ]
+      },
+      {
+        "snapshot_id": "snapshot:tushare:adj_factor:sha256:82758798899020f268a465bf6532b4fd8cbb41bab59ebf9f7754d143c7528ad2",
+        "source_ticker": "000002.SZ",
+        "source_date": "20261119",
+        "field": "adj_factor",
+        "raw_links": 2,
+        "matching_raw": [
+          {
+            "observation_id": "bb2ae93335e511f1462a8f753a1739a768844cf3022ef010fa59dc132405bb9e",
+            "api": "adj_factor",
+            "acquired_at": "2026-11-19T13:55:58.421886+00:00",
+            "value": 181.704
+          }
+        ]
+      },
+      {
+        "snapshot_id": "snapshot:tushare:adj_factor:sha256:d53b731f032a06cb1dd648a68503ce93c07dcd8c5f159e70fe21fc01d300d7ac",
+        "source_ticker": "000002.SZ",
+        "source_date": "20261119",
+        "field": "adj_factor",
+        "raw_links": 2,
+        "matching_raw": [
+          {
+            "observation_id": "6f016480c4ea5168ec0d0f20f53ddb6ac59a40cbaac4aebd9cc5656729f7b8db",
+            "api": "adj_factor",
+            "acquired_at": "2026-11-26T16:10:16.372892+00:00",
+            "value": 181.7038
+          }
+        ]
+      }
+    ]
+  },
+  "reference_dataset_examples": {
+    "macro_indicators": {
+      "older_rows": 401,
+      "later_rows": 399,
+      "common": 203,
+      "changed": 203,
+      "numeric_changes": 19,
+      "added": 196,
+      "dropped": 198,
+      "witnesses": [
+        {
+          "indicator_code": "COMMOD_ALLFNF_IMF",
+          "date": "2026-05-01",
+          "value": 214.4682294310177,
+          "knowledge_date": "2026-11-11",
+          "value_later": 214.4716304353,
+          "knowledge_date_later": "2026-12-03"
+        },
+        {
+          "indicator_code": "COMMOD_ALLFNF_IMF",
+          "date": "2026-06-01",
+          "value": 194.6421096464038,
+          "knowledge_date": "2026-11-11",
+          "value_later": 194.6281581252,
+          "knowledge_date_later": "2026-12-03"
+        },
+        {
+          "indicator_code": "COMMOD_ALLFNF_IMF",
+          "date": "2026-07-01",
+          "value": 193.9107053646128,
+          "knowledge_date": "2026-11-11",
+          "value_later": 193.6225317353,
+          "knowledge_date_later": "2026-12-03"
+        },
+        {
+          "indicator_code": "COMMOD_ALLFNF_IMF",
+          "date": "2026-08-01",
+          "value": 205.5899609293761,
+          "knowledge_date": "2026-11-11",
+          "value_later": 205.5307448048,
+          "knowledge_date_later": "2026-12-03"
+        },
+        {
+          "indicator_code": "COMMOD_ALLFNF_IMF",
+          "date": "2026-09-01",
+          "value": 222.4285486100514,
+          "knowledge_date": "2026-11-11",
+          "value_later": 223.1414335319,
+          "knowledge_date_later": "2026-12-03"
+        },
+        {
+          "indicator_code": "COMMOD_ALUMINUM_IMF",
+          "date": "2026-09-01",
+          "value": 3283.054285714286,
+          "knowledge_date": "2026-11-11",
+          "value_later": 3277.4281818182,
+          "knowledge_date_later": "2026-12-03"
+        },
+        {
+          "indicator_code": "COMMOD_WTI_IMF",
+          "date": "2026-09-01",
+          "value": 97.0942857142857,
+          "knowledge_date": "2026-11-11",
+          "value_later": 96.3454545455,
+          "knowledge_date_later": "2026-12-03"
+        }
+      ],
+      "new_keys": [
+        {
+          "indicator_code": "COMMOD_ALLFNF_IMF",
+          "date": "2026-10-01"
+        },
+        {
+          "indicator_code": "COMMOD_ALUMINUM_IMF",
+          "date": "2026-10-01"
+        },
+        {
+          "indicator_code": "COMMOD_BRENT",
+          "date": "2026-11-24"
+        },
+        {
+          "indicator_code": "COMMOD_BRENT",
+          "date": "2026-11-25"
+        }
+      ],
+      "earlier": {
+        "snapshot_id": "snapshot:fred:macro_indicators:sha256:d8801a1ffbcb3a7483e8e62dd5c4a9247f0cb22b3850112aea8fc83d805cdcdb",
+        "source": "fred",
+        "request_start": "2026-11-12",
+        "request_end": "2026-11-12",
+        "created_at": "2026-11-11T23:31:10.192129+00:00",
+        "payload_uri": "provider_payloads/fred/macro_indicators/fcb042a131ed0bd20f98fc900e321ef6.parquet",
+        "ticker": null
+      },
+      "later": {
+        "snapshot_id": "snapshot:fred:macro_indicators:sha256:db363284091a03b95693cb2eb190d1a49cd2d9a5d3f38a8aae0a58c3e6146e5e",
+        "source": "fred",
+        "request_start": "2026-12-04",
+        "request_end": "2026-12-04",
+        "created_at": "2026-12-03T23:31:04.229866+00:00",
+        "payload_uri": "provider_payloads/fred/macro_indicators/5dda01f831e9550b32997068ed2a5123.parquet",
+        "ticker": null
+      }
+    },
+    "fx_daily": {
+      "older_rows": 42,
+      "later_rows": 42,
+      "common": 36,
+      "changed": 6,
+      "numeric_changes": 6,
+      "added": 6,
+      "dropped": 6,
+      "witnesses": [
+        {
+          "instrument_id": 4000001,
+          "trade_date": "2026-12-02",
+          "open": 6.66292,
+          "high": 6.6632,
+          "low": 6.66073,
+          "close": 6.66149,
+          "open_later": 6.66292,
+          "high_later": 6.66559,
+          "low_later": 6.65672,
+          "close_later": 6.65987
+        },
+        {
+          "instrument_id": 4000002,
+          "trade_date": "2026-12-02",
+          "open": 1.08369,
+          "high": 1.08433,
+          "low": 1.08335,
+          "close": 1.08412,
+          "open_later": 1.08369,
+          "high_later": 1.08433,
+          "low_later": 1.08056,
+          "close_later": 1.08167
+        },
+        {
+          "instrument_id": 4000003,
+          "trade_date": "2026-12-02",
+          "open": 1.30117,
+          "high": 1.30174,
+          "low": 1.30049,
+          "close": 1.3014,
+          "open_later": 1.30117,
+          "high_later": 1.30174,
+          "low_later": 1.2952,
+          "close_later": 1.29694
+        },
+        {
+          "instrument_id": 4000004,
+          "trade_date": "2026-12-02",
+          "open": 160.809,
+          "high": 160.842,
+          "low": 160.581,
+          "close": 160.656,
+          "open_later": 160.809,
+          "high_later": 161.04,
+          "low_later": 160.179,
+          "close_later": 160.872
+        },
+        {
+          "instrument_id": 4000005,
+          "trade_date": "2026-12-02",
+          "open": 0.66405,
+          "high": 0.66448,
+          "low": 0.66343,
+          "close": 0.6636,
+          "open_later": 0.66405,
+          "high_later": 0.66448,
+          "low_later": 0.66028,
+          "close_later": 0.6624
+        },
+        {
+          "instrument_id": 4000006,
+          "trade_date": "2026-12-02",
+          "open": 1.42324,
+          "high": 1.42355,
+          "low": 1.42278,
+          "close": 1.42318,
+          "open_later": 1.42324,
+          "high_later": 1.42823,
+          "low_later": 1.42278,
+          "close_later": 1.42674
+        }
+      ],
+      "new_keys": [
+        {
+          "instrument_id": 4000001,
+          "trade_date": "2026-12-03"
+        },
+        {
+          "instrument_id": 4000002,
+          "trade_date": "2026-12-03"
+        },
+        {
+          "instrument_id": 4000003,
+          "trade_date": "2026-12-03"
+        },
+        {
+          "instrument_id": 4000004,
+          "trade_date": "2026-12-03"
+        }
+      ],
+      "earlier": {
+        "snapshot_id": "snapshot:tushare:fx_daily:sha256:8aa6ef0b2e6f34c02f5f64cede41b349a87098ed7666a897742f8441d7fe9f96",
+        "source": "tushare",
+        "request_start": "2026-11-26",
+        "request_end": "2026-12-03",
+        "created_at": "2026-12-03T13:56:24.124899+00:00",
+        "payload_uri": "provider_payloads/tushare/fx_daily/fd013fbc1607753742ac195713e9d649.parquet",
+        "ticker": null
+      },
+      "later": {
+        "snapshot_id": "snapshot:tushare:fx_daily:sha256:15b46acc94db36968885135960a5a7762c0b9de1b1671ef316c3109c77414b51",
+        "source": "tushare",
+        "request_start": "2026-11-27",
+        "request_end": "2026-12-04",
+        "created_at": "2026-12-04T13:56:32.299693+00:00",
+        "payload_uri": "provider_payloads/tushare/fx_daily/d2429c1e17237597be903c1fae7597a1.parquet",
+        "ticker": null
+      }
+    },
+    "commodity_daily": {
+      "older_rows": 32,
+      "later_rows": 32,
+      "common": 27,
+      "changed": 5,
+      "numeric_changes": 5,
+      "added": 5,
+      "dropped": 5,
+      "witnesses": [
+        {
+          "instrument_id": 5000003,
+          "trade_date": "2026-12-02",
+          "open": 3659.9,
+          "high": 3662.54,
+          "low": 3641.36,
+          "close": 3643.99,
+          "open_later": 3659.9,
+          "high_later": 3778.02,
+          "low_later": 3637.59,
+          "close_later": 3733.01
+        },
+        {
+          "instrument_id": 5000004,
+          "trade_date": "2026-12-02",
+          "open": 44.358,
+          "high": 44.387,
+          "low": 44.066,
+          "close": 44.083,
+          "open_later": 44.358,
+          "high_later": 46.677,
+          "low_later": 43.961,
+          "close_later": 45.769
+        },
+        {
+          "instrument_id": 5000005,
+          "trade_date": "2026-12-03",
+          "open": 87.42,
+          "high": 87.54,
+          "low": 84.67,
+          "close": 85.1,
+          "open_later": 87.42,
+          "high_later": 87.54,
+          "low_later": 84.14,
+          "close_later": 84.36
+        },
+        {
+          "instrument_id": 5000006,
+          "trade_date": "2026-12-03",
+          "open": 3687.1,
+          "high": 3803.6,
+          "low": 3662.9,
+          "close": 3778.8,
+          "open_later": 3687.1,
+          "high_later": 3803.6,
+          "low_later": 3662.9,
+          "close_later": 3758.4
+        },
+        {
+          "instrument_id": 5000007,
+          "trade_date": "2026-12-03",
+          "open": 44.725,
+          "high": 46.81,
+          "low": 44.32,
+          "close": 46.31,
+          "open_later": 44.725,
+          "high_later": 47.005,
+          "low_later": 44.32,
+          "close_later": 46.1
+        }
+      ],
+      "new_keys": [
+        {
+          "instrument_id": 5000003,
+          "trade_date": "2026-12-03"
+        },
+        {
+          "instrument_id": 5000004,
+          "trade_date": "2026-12-03"
+        },
+        {
+          "instrument_id": 5000005,
+          "trade_date": "2026-12-04"
+        },
+        {
+          "instrument_id": 5000006,
+          "trade_date": "2026-12-04"
+        }
+      ],
+      "earlier": {
+        "snapshot_id": "snapshot:tushare:commodity_daily:sha256:51c99e47935f741acfa0a9920dc2909078727ec4dcba444535798c22a3203898",
+        "source": "tushare",
+        "request_start": "2026-11-26",
+        "request_end": "2026-12-03",
+        "created_at": "2026-12-03T13:56:19.199444+00:00",
+        "payload_uri": "provider_payloads/tushare/commodity_daily/1e87fe8cf1fc3fce3eb33fcd588b89c3.parquet",
+        "ticker": null
+      },
+      "later": {
+        "snapshot_id": "snapshot:tushare:commodity_daily:sha256:a44cbe555cfc09987ad5ba0a63028b8f9f9188cf03de13c127d55afecda3f2e3",
+        "source": "tushare",
+        "request_start": "2026-11-27",
+        "request_end": "2026-12-04",
+        "created_at": "2026-12-04T13:56:09.903713+00:00",
+        "payload_uri": "provider_payloads/tushare/commodity_daily/4ea13bc6267dd48f196c729a4dd0db18.parquet",
+        "ticker": null
+      }
+    }
+  },
+  "prior_exchange_coverage_case": {
+    "at": "2026-12-03T17:56:53.868087+08:00",
+    "target": "2025-05-19",
+    "official_originals": {
+      "2025-05-16": "65fd500466502df893d226ace3d8830c830ecb8299cec36c45552418448f7233",
+      "2025-05-20": "7b5aa22937985efe7c79d07d724f3d5f6c8966ca52ead9e7aa4d484b76bdd28c"
+    },
+    "exact_previous": 20,
+    "exact_next": 5
+  }
+}
