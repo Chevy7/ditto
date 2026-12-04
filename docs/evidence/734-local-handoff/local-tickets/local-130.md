@@ -506,3 +506,27 @@ ETF 限价供应商在 2019-06-26 至 12-31 提供 129 个交易日的来源窗�
 博时精选 `F050004.OF` 的同期招募说明书确有 R 类条款。Tushare 在 2021-12-31 对 R 类代码和主代码均返回 115,072.9875 万份，与发行人 2021 年报的全基金 1,150,729,875.44 份吻合至供应商精度。R 类代码同期无净值应答，仍待 R 类自己的期末余额。见 `followup-20261204/fund-2021-bosera-r-class-adjacent-shares.json`。 [博时精选同期招募说明书](https://static.cninfo.com.cn/finalpage/2021-09-30/1211189116.PDF#page=113) · [博时精选 2021 年报](http://eid.csrc.gov.cn/fund/disclose/instance_show_pdf_id.do?instanceid=709484#page=5)
 
 12:54 实测正式数据卷可用 17.72 GiB。现有配方的一份完整复制输入逻辑量为 23.41 GiB，差 5.70 GiB。正式备份和临时目录均为空。清理前两批经摘要验证的重复原件及可重建工具，另以可还原的压缩副本替换两份调试日志，实测合计释放约 168 MiB。本次另清除 9 个任务临时文件及 6 个已结束的工作进程残留。采集空闲时 SQLite 写入日志由 6,740,352 字节归零。正式 Web 和 API 均为 `8e87682f0`，两处生效指针对应 12-03 收盘，在册 25 个版本。唯一基线激活、正式恢复、旧版退役和纯增量验收仍待其余历史来源及容量条件达成。见 `expanded-20261203/restore-input-footprint-20261204-followup-after-cleanup.json`、`followup-20261204/latest-formal-runtime-and-resources.json`、`verified-coverage-log-compression.json` 与 `verified-fund-file-temporary-cleanup.json`。
+
+### 12-04 财报及公告续补
+
+按公告自然日复核 10-28 至 12-03 的业绩预告与业绩快报，共 74 个接口日，取得 81 页原始应答。业绩预告补入 11-02、11-04、11-09、11-27、12-01 的 6 条记录，均有历史空回执和本次重新取得的非空原页。现行工作台 HTTP 开启实验数据后，按最新可用口径逐条读回，新快照逐日绑定原始数据页及空终页，本次获知日记为 12-04。业绩快报同窗口唯一一个有记录的日期已在库。见 `followup-20261204-annual-2024/earnings-forecast-installed-evidence.json` 和 `earnings-tail-preview.jsonl`。 [业绩预告](https://tushare.pro/document/2?doc_id=45) · [业绩快报](https://tushare.pro/document/2?doc_id=46)
+
+按发行人、报告期、披露日期和存量金额对照东方财富合并现金流。同一披露日且金额吻合的本票期间候选有 14 个，复查发行人原件后核准新动力 2022 年度的 2025-04-29 更正版本。分别补入筹资活动现金流量净额 -22,605,602.56 元、现金及现金等价物净增加额 48,185,051.36 元。按 2025-04-29 的更正公告重建可见性。原件实际于 2026-12-04 取得。现行工作台 HTTP 开启实验数据后，在披露日前后查询均符合预期，归档 PDF 摘要和快照登记前一秒的冻结拒读均通过。盈方微等表中的空白筹资栏及其余待证数值留在清单。按 51 季范围复算，库内剩余空值为筹资净额 6,952 个、现金净增加额 278 个，247 个版本两项皆空。三表整表缺口仍为 302 个键。见 `followup-20261204-annual-2024/cashflow-official-originals-installed-readback.json`、`cashflow-eastmoney-plan-summary.json` 及 `cashflow-issuer-verified-lines.jsonl`。 [新动力更正原件](https://static.cninfo.com.cn/finalpage/2025-04-29/1223390264.PDF#page=102) · [盈方微年报](https://static.cninfo.com.cn/finalpage/2020-04-28/1207638298.PDF#page=75)
+
+### 12-04 公募 2024 年年报持仓与更早补件
+
+2025-03-31 披露的 2024 年报目录标称 6,199 条，7 条为同一公告下的重复上传操作，实际 6,192 个唯一公告。原有 4,021 个基金代码具备同日持仓。全部 2,171 个原差额已签结。其中 140 个代码补入 11,260 条股票持仓，1,807 个代码从原报核定无直接股票持仓，192 个货币基金和 32 个基础设施基金依据投资范围退出直接股票分母。使用现行安装版应用查询服务和实验数据开关读回全部 140 份回执、原件和 11,260 个持仓键，并逐份确认公告前一天尚不可见。原件实际取得日为 2026-12-04。长盛中证800同时核对指数持仓与主动持仓，华安 DAX 复核了应退现金替代款引起的账面差额。见 `followup-20261204-annual-2024/fund-20250331-final-original-coverage.json`。 [证监会基金披露目录](http://eid.csrc.gov.cn/fund/disclose/index.html)
+
+另核尽 2024-04-01 披露的 4 份 2023 年报。华安证券汇赢增利 `970006.OF` 补入 48 条，并经现行安装版应用查询开启实验数据后读回，2 份原报确认没有直接股票持仓，1 份基础设施基金报告不适用。2025-03-27 的目录也按代码查明 1 条重复上传操作，并有 6 个基金的 24 条实际持仓通过同样的读回。日内目录共有 123 个唯一公告，初始 49 个差额均已核定，其中 40 份年报确认无直接股票持仓，3 个是货币基金。见 `followup-20261204-annual-2023-tail/fund-20240401-issuer-originals-installed-readback.json` 和 `followup-20261204-annual-2024-march27/fund-20250327-issuer-originals-installed-readback.json`。 [汇赢增利年报](http://eid.csrc.gov.cn/fund/disclose/instance_show_pdf_id.do?instanceid=1059951)
+
+2024 年报在 2025-03-21 至 04-04 的逐日目录里有六个披露日。继续补入 03-26 的 2 份 8 条、03-28 的 88 份 5,141 条和 03-29 的 25 份 2,081 条。03-25 的原差额为 5 份无股票持仓和 1 份货币基金。六日合计 12,120 个公告，再核明 15 条重复上传操作。原有 4,427 个差额均已签结，261 个基金披露键共新增 18,514 条，另有 3,749 份原报无直接股票持仓，368 份货币基金和 49 份基础设施基金不适用。持仓原值用现行安装版的应用查询服务和实验数据开关逐条读回。03-28 的原件中，融通增辉的资产组合和经审计的股票成本、公允价值均为空。天和磁材的原报持仓按上市前已配售记录识别，公告日与上市日分别留存。见 `followup-20261204-annual-2024/annual-2024-six-disclosure-days-installed.json`。 [天和磁材配售记录](https://www.sse.com.cn/disclosure/fund/announcement/c/new/2025-03-31/563220_20250331_QSB4.pdf#page=46) · [上交所上市公告](https://www.sse.com.cn/disclosure/announcement/listing/ipo/c/c_20250102_10767594.shtml)
+
+2024-03-31 披露的 27 份 2023 年报也已查到终页。12 个原差额中有 1 份基金原件补入 7 条持仓，9 份原件确认无直接股票持仓，2 只货币基金不适用。2024-03-31 与 04-01 两日累计补入 55 条，现行安装版按公告日及前一日读回。更早年度的其他披露日期继续按档案列待核。见 `followup-20261204-annual-2024/annual-2023-two-disclosure-days-installed.json`。
+
+### 12-04 两融和 ETF 份额复验
+
+以 12-03 为截止重新跑两版覆盖。候选两融与 ETF 行情各通过 3,141／3,141 日，ETF 份额通过 2,426／3,141 日。现行版的两融和 ETF 份额资格规则仍分别有 1,113 日、3,110 日未标合格。深交所基金门户另以两个历史日期请求，返回与默认查询逐字节相同的 12-04 当期快照。早期公开存档可提供两只 ETF 的 162 个历史候选值。在 2016-12-05 至 12-30 的 40 个重合样本中，公开存档显示精度有舍入，40 项均与原表精确值相异。本轮仍余 715 个市场份额日。见 `followup-20261204-annual-2024/margin-etf-coverage-candidate-20261203.json`、`margin-etf-coverage-installed-20261203.json`、`szse-fund-portal-historical-scope-check.json` 与 `early-szse-public-etf-archive-and-exchange-overlap.json`。 [深交所基金门户](https://fund.szse.cn/marketdata/fundslist/index.html) · [深交所日原表](https://www.szse.cn/market/fund/volume/etf/index.html)
+
+### 12-04 容量及切换状态
+
+压缩两份复验日志并逐份核对解压摘要，实测回收 31,518,720 字节卷空间。新动力原件的 3,090,314 字节下载副本已与正式归档逐字节核对后删除。另清掉 7 个已退出进程的可再生字节码文件。摄取空闲时 SQLite 写入日志由 7,819,792 字节归零。本轮单写进程峰值常驻约 1.26 GiB。14:16 系统内存可用 58%，数据卷可用 16.79 GiB。正式备份和临时目录均为空。按现有配方计量，完整恢复输入逻辑量约 23.87 GiB，差 7.08 GiB。现行 Web 和 API 同为 `8e87682f0`，登记 25 个版本、两个生效指针对应 12-03 收盘。统一基线切换、正式恢复与旧版本退役待历史来源和容量条件达成。见 `followup-20261204-annual-2024/latest-formal-runtime-and-resources.json`、`verified-diagnostic-log-compression.json`、`cashflow-verified-pdf-cleanup.json`、`finished-workers-temporary-cleanup.json` 和 `expanded-20261203/restore-input-footprint-20261204-six-disclosure-days.json`。
