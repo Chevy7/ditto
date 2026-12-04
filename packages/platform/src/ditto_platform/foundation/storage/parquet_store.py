@@ -116,6 +116,9 @@ class ParquetStore:
     def _get_date_column(self) -> str | None:
         return self._date_column
 
+    def _scan_paths(self, paths: list[Path]) -> pl.LazyFrame:
+        return pl.scan_parquet(paths)
+
     def _require_date_column(self) -> str:
         date_column = self._get_date_column()
         if date_column is None:
@@ -178,9 +181,8 @@ class ParquetStore:
             )
             return pl.DataFrame()
 
-        str_paths = [str(p) for p in paths]
         result = _scan_parquet(
-            str_paths,
+            self._scan_paths(paths),
             _normalize_filters(filters),
             start_date,
             end_date,

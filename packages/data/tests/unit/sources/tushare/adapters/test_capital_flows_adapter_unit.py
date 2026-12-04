@@ -254,7 +254,7 @@ class TestEventKeyCollapse:
         )
         assert forward.equals(reversed_)
 
-    def test_top_inst_shared_collapse_dedupes_same_seat_key(self) -> None:
+    def test_top_inst_preserves_same_name_seats_and_exact_repeats(self) -> None:
         rows = pl.DataFrame(
             {
                 "trade_date": ["20260922", "20260922"],
@@ -269,10 +269,12 @@ class TestEventKeyCollapse:
                 "reason": ["日涨幅偏离值达到7%的前5只证券"] * 2,
             }
         )
+        rows = pl.concat([rows, rows.head(1)])
         forward, reversed_ = (
             self._frame_rows_order("top_inst", rows, rev) for rev in (False, True)
         )
-        assert forward.height == 1
+        assert forward["seat_ordinal"].to_list() == [1, 2, 3]
+        assert forward["buy"].to_list() == [19999999.99, 27461627.53, 27461627.53]
         assert forward.equals(reversed_)
 
     def test_hsgt_top10_exact_duplicate_rows_collapse(self) -> None:

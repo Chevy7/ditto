@@ -12,7 +12,10 @@ from datetime import date, timedelta
 import polars as pl
 from ditto_platform.foundation import Metrics, logger, traced
 
-from ditto_data.catalog.dataset_spec import HK_HOLD_ROWS_BEFORE_COLLAPSE
+from ditto_data.catalog.dataset_spec import (
+    HK_HOLD_ROWS_BEFORE_COLLAPSE,
+    TOP_INST_DISCLOSURE_COLUMNS,
+)
 from ditto_data.sources.tushare.adapters._guards import assert_single_trade_date
 from ditto_data.sources.tushare.adapters.base import BaseTushareAdapter
 from ditto_data.sources.tushare.processors.column_mapping import ColumnMapping
@@ -354,15 +357,8 @@ class CapitalFlowsTushareAdapter(BaseTushareAdapter):
         start_date: str | None = None,
         end_date: str | None = None,
     ) -> pl.DataFrame:
-        """
-        龙虎榜席位明细（金额元；exalter+side 进主键，#519）.
-
-        源端「机构专用」是多家机构的共用席位名，同 (标的, 日, 席位, 方向,
-        原因) 可出现多行；存储主键无席位 ID 维度，按身份键去重
-        （#482 同披露键去重先例；#626 下沉为四事件接口共用收敛），
-        同名多机构的合并损失在 mapping 头注释留档。
-        """
-        return self._fetch_daily_frame(
+        """Preserve every seat line, including repeats under one display name."""
+        frame = self._fetch_daily_frame(
             "top_inst",
             "top_inst",
             _TOP_INST_FIELDS,
@@ -373,14 +369,15 @@ class CapitalFlowsTushareAdapter(BaseTushareAdapter):
                 "start_date": start_date,
                 "end_date": end_date,
             },
-            dedupe_subset=(
-                "source_ticker",
-                "trade_date",
-                "exalter",
-                "side",
-                "reason",
-            ),
         )
+        disclosure = ("source_ticker", *TOP_INST_DISCLOSURE_COLUMNS)
+        # Tushare has no seat ID. Rank the amounts and rates within the
+        # disclosure so reordered retries produce the same set of rows.
+        return frame.with_columns(
+            seat_ordinal=pl.struct(TOP_INST_MAPPING.float_columns)
+            .rank(method="ordinal")
+            .over(*disclosure)
+        ).sort(*disclosure, "seat_ordinal")
 
     @traced("source.tushare.fetch_top10_holders")
     def fetch_top10_holders(

@@ -14,6 +14,7 @@ __all__ = [
     "HK_HOLD_QUARTERLY_REGIME_START",
     "HK_HOLD_ROWS_BEFORE_COLLAPSE",
     "REQUIRED_REFERENCE_MARKET_DATASETS",
+    "TOP_INST_DISCLOSURE_COLUMNS",
     "DatasetSpec",
     "expects_rows_for_market_request",
     "resolve_dataset_spec",
@@ -33,6 +34,7 @@ MARKET_ONLY_INGESTION_LOG_DATASETS = frozenset(
 ETF_DAILY_MARKET_CLASSIFIED_DATES = "etf_market_classified_dates"
 ETF_DAILY_MARKET_RAW_ROWS = "etf_market_raw_rows"
 HK_HOLD_ROWS_BEFORE_COLLAPSE = "hk_hold_rows_before_collapse"
+TOP_INST_DISCLOSURE_COLUMNS = ("trade_date", "exalter", "side", "reason")
 FUND_PORTFOLIO_ROSTER_SCOPE = "fund_portfolio_roster_scope"
 ETF_TRADE_IDENTITY_REQUIRED_DATASETS = frozenset({"etf_daily", "fund_adj"})
 # 2024-08-19 is the first day under the quarterly Northbound disclosure regime.
@@ -211,11 +213,9 @@ _PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "top_list": ("instrument_id", "trade_date", "reason", "knowledge_date"),
     "top_inst": (
         "instrument_id",
-        "trade_date",
-        "exalter",
-        "side",
-        "reason",
+        *TOP_INST_DISCLOSURE_COLUMNS,
         "knowledge_date",
+        "seat_ordinal",
     ),
     # #627 前十股东两榜：披露键（标的, 报告期, 持有人名, 公告日）；
     # 修订=新公告日版本行，holder_name 是唯一持有人维度（无持有人 ID）

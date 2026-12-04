@@ -156,7 +156,7 @@ def _frame_dtype_table() -> dict[str, dict[str, _DType]]:
         "hk_hold": _mapping_schema(HK_HOLD_MAPPING),
         "hsgt_top10": _mapping_schema(HSGT_TOP10_MAPPING),
         "top_list": _mapping_schema(TOP_LIST_MAPPING),
-        "top_inst": _mapping_schema(TOP_INST_MAPPING),
+        "top_inst": {**_mapping_schema(TOP_INST_MAPPING), "seat_ordinal": pl.UInt32},
         "fund_portfolio": _mapping_schema(FUND_PORTFOLIO_MAPPING),
         "corporate_actions": dict(_empty_corporate_actions().schema),
         "fx_daily": dict(FX_SOURCE_SCHEMA.schema),
