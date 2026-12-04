@@ -676,18 +676,32 @@ def _nightly(
 
 
 @pytest.mark.parametrize(
-    ("hour", "blocking_dataset", "blocking_day", "blocking_code"),
+    ("hour", "share_error", "blocking_dataset", "blocking_day", "blocking_code"),
     [
-        (2, None, None, None),
-        (2, "fund_share", "2026-11-23", "EMPTY_DATA_UNEXPECTED"),
-        (2, "fund_share", "2026-11-24", "SOURCE_AUTH_ERROR"),
-        (10, "margin_trading", "2026-11-24", "EMPTY_DATA_UNEXPECTED"),
+        (2, "EMPTY_DATA_UNEXPECTED", None, None, None),
+        (2, "ETF_COVERAGE_PENDING", None, None, None),
+        (
+            2,
+            "EMPTY_DATA_UNEXPECTED",
+            "fund_share",
+            "2026-11-23",
+            "EMPTY_DATA_UNEXPECTED",
+        ),
+        (2, "EMPTY_DATA_UNEXPECTED", "fund_share", "2026-11-24", "SOURCE_AUTH_ERROR"),
+        (
+            10,
+            "EMPTY_DATA_UNEXPECTED",
+            "margin_trading",
+            "2026-11-24",
+            "EMPTY_DATA_UNEXPECTED",
+        ),
     ],
 )
 def test_nightly_repair_defers_only_the_expected_publication_wait(
     mocker: MockerFixture,
     tmp_path: Path,
     hour: int,
+    share_error: str,
     blocking_dataset: str | None,
     blocking_day: str | None,
     blocking_code: str | None,
@@ -711,7 +725,7 @@ def test_nightly_repair_defers_only_the_expected_publication_wait(
     target = "2026-11-24"
     failures = {
         ("margin_trading", target): "EMPTY_DATA_UNEXPECTED",
-        ("fund_share", target): "EMPTY_DATA_UNEXPECTED",
+        ("fund_share", target): share_error,
     }
     if blocking_dataset and blocking_day and blocking_code:
         failures[blocking_dataset, blocking_day] = blocking_code
@@ -745,7 +759,7 @@ def test_nightly_repair_defers_only_the_expected_publication_wait(
             {
                 "dataset": "fund_share",
                 "trade_date": target,
-                "error_code": "EMPTY_DATA_UNEXPECTED",
+                "error_code": share_error,
             },
             {
                 "dataset": "margin_trading",

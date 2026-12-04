@@ -17,6 +17,7 @@ from typing import cast
 from zoneinfo import ZoneInfo
 
 from ditto_application.config import TaskTier, get_datasets_by_tier
+from ditto_application.fund_share_coverage import FUND_SHARE_PENDING_ERRORS
 from ditto_application.processes.ingestion.published_refresh import MARGIN_FIRST_FETCH
 from ditto_application.processes.ingestion.retry_manager import (
     RepairIncomplete,
@@ -603,9 +604,11 @@ def _plan_nightly_repair(
     margin_exclusion: str | None = None
     pending_publication: set[tuple[str, str, str]] = set()
     if automatic:
-        # 初次正常补齐常在 T+2。只把 T+1 所见的空响应延后判定。
+        # 保留迟发和部分响应供近窗重取，完整市场资格由摄取覆盖核验。
         previous_day = (day - timedelta(days=1)).isoformat()
-        pending_publication.add(("fund_share", previous_day, "EMPTY_DATA_UNEXPECTED"))
+        pending_publication.update(
+            ("fund_share", previous_day, code) for code in FUND_SHARE_PENDING_ERRORS
+        )
     with create_ingestion_bundle(source=scope.source) as bundle:
         retries, excluded_groups = (
             bundle.retry_manager.compensation_selection(max_attempts=max_attempts)

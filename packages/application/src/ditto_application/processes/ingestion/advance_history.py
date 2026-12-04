@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
+from math import isfinite
 from time import perf_counter
 from zoneinfo import ZoneInfo
 
@@ -35,6 +36,20 @@ from ditto_application.queries.published_paper_inputs import (
 
 CLOSE_ETF_HISTORY = "csi_etf_broad"
 _ETF_INITIAL_WARMUP = timedelta(days=400)
+
+
+def _has_rule_derived_etf_limits(row: dict[str, object]) -> bool:
+    """Recognize bands already checked by ordinary ETF execution preparation."""
+    up, down = row.get("limit_up"), row.get("limit_down")
+    return (
+        row.get("price_limit_source") == "rule_derived"
+        and row.get("execution_gap") is None
+        and row.get("limit_source_snapshot_id") is None
+        and isinstance(up, (float, int))
+        and isinstance(down, (float, int))
+        and isfinite(up)
+        and 0 < down < up
+    )
 
 
 class AdvanceAShareHistory:
@@ -317,9 +332,11 @@ class PublishCloseHistory:
                 raise AppProcessError(f"{scope_key} has no exact release for {day}")
             self._canonical.verify_objects(bound)
             if scope_key == CLOSE_ETF_HISTORY and not archive:
-                self._require_etf_price_limits(day, bound)
+                self._require_etf_price_limits(day, bound, allow_derived=True)
 
-    def _require_etf_price_limits(self, day: date, bound: BoundPublication) -> None:
+    def _require_etf_price_limits(
+        self, day: date, bound: BoundPublication, *, allow_derived: bool = False
+    ) -> None:
         registered = self._canonical.release_registrations(day).get(CLOSE_ETF_HISTORY)
         if registered is not None and registered.version_id == bound.version_id:
             return
@@ -331,13 +348,14 @@ class PublishCloseHistory:
         session = self._canonical.read(
             bound, "etf_execution", CanonicalRead(start=day, end=day)
         )
-        missing = [
-            row
-            for row in session.filter(pl.col("volume") > 0).iter_rows(named=True)
-            if not has_native_etf_price_limits(
-                bound, row, native.get(int(row["instrument_id"]))
-            )
-        ]
+        missing: list[dict[str, object]] = []
+        for row in session.filter(pl.col("volume") > 0).iter_rows(named=True):
+            limits = native.get(int(row["instrument_id"]))
+            if has_native_etf_price_limits(bound, row, limits):
+                continue
+            if allow_derived and limits is None and _has_rule_derived_etf_limits(row):
+                continue
+            missing.append(row)
         if missing:
             affected = ", ".join(
                 str(row.get("source_ticker", row["instrument_id"]))
@@ -347,7 +365,7 @@ class PublishCloseHistory:
                 row.get("execution_gap") != "unverified_price_limit" for row in missing
             )
             raise AppBuilderError(
-                f"ETF 当日原生涨跌停价未通过核验 · {len(missing)} 只"
+                f"ETF 当日涨跌停价未通过核验 · {len(missing)} 只"
                 + f" · {day} · {affected}",
                 details={
                     "close_inputs_pending": pending,

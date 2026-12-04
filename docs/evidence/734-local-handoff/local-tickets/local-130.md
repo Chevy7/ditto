@@ -637,6 +637,10 @@ ETF 限价供应商在 2019-06-26 至 12-31 提供 129 个交易日的来源窗�
 
 23:24 用同一网关和独立数据根复验最终摄取与读取路径。行业目录 HTTP 接口按 `source=sw` 读回 511 项，按 L1、L2、L3 筛选分别是 31、134、346 项，480 条父级 ID 均指向上一层。混存验证中，v1 默认查询仍能读到存量证监会和来源为空的分类。供应商回执只有 `index_classify`、`repurchase` 和 `share_float`。公司行动成功写入 63 条 12 月 4 日公告，其中回购 45 条、解禁 18 条，快照摘要 `efb05c45203c…`。正式服务身份复查仍为 `9e09050ba`。 [HTTP 行业目录](../../../../apps/backend/src/ditto_apps/api/routes/metadata.py#L164)
 
+23:49 用同一网关在独立数据根摄取 12 月 3 日行情 1,738 条和 `fund_share` 1,745 条。市场份额资格通过。同日 `510300.SH` 的 5,573,118.77 万份与原响应相同，业务日为 12 月 3 日，知识日为 12 月 4 日。12 月 4 日份额返回空，来源台账保留待补。回归验证例行摄取对这类待到件继续其余流程，近窗重取仍使用供应商的业务日期。 [份额到件时间和缺测处理](../../../research/2026-12-04-ditto-etf-share-availability.md)
+
+普通 ETF 收盘接受已有执行校验确认的 `rule_derived`，有原生记录时仍核实际两价及来源。报价或有效规则冲突继续阻止该份执行输入。重算 2019 年留证的 8 个例子，按当日参考价、10% 限幅和 `0.001` 元档位得到的区间均容纳实际高低价。8 组供应商两位小数原价全部被严格执行校验拒绝。`510440.SH` 在 2019-08-15 的推导跌停价与实际最低价均为 1.306 元，供应商值为 1.31 元。 [普通收盘资格](../../../../packages/application/src/ditto_application/processes/ingestion/advance_history.py) · [历史原件回执](/Users/chevy/Desktop/code/ditto/.cache/local-130/expanded-20261203/etf-native-2019-quote-limit-conflicts-originals.json)
+
 正式规范库只读盘点有 25 个登记版本，无未登记发布残留。21 个版本在当前、收盘登记或基线目录可查到绑定，另三处旧身份仍由原收盘回执引用。切换后按实际引用、打开句柄和恢复输入复查，已结批且可重建的试制品纳入清理。 [登记引用盘点](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/retirement-registered-reference-preview.json) · [未登记残留预览](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/retirement-unregistered-preview.json)
 
 备份副本写入后，同卷可用空间降至约 3.1 GiB。按随批清理规则移除已结束的三个试制检出 `df2474069`、`1afbd7571`、`de4e4db85`。清理前核对生产启动配置、句柄、工作树内容及 Git 祖先，试制代码和测试回执仍可取。卷可用空间从 3,272,568 KiB 净增至 4,274,924 KiB，原工作台健康检查通过。 [第一批](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/released-df2474069-test-copy.json) · [第二批](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/released-1afbd7571-test-copy.json) · [第三批](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/released-de4e4db85-test-copy.json)

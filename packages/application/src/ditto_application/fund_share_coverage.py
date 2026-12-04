@@ -36,6 +36,8 @@ from ditto_application.catalog_freshness import (
     observed_at,
 )
 
+FUND_SHARE_PENDING_ERRORS = frozenset({"EMPTY_DATA_UNEXPECTED", "ETF_COVERAGE_PENDING"})
+
 
 def fund_share_market_sources(source: str) -> tuple[str, ...]:
     """Include the official archive when repairing the scheduled share dataset."""

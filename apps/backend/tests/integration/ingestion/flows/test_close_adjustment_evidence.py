@@ -65,6 +65,7 @@ from ditto_data.quality.spec import DatasetRules, DQSpec
 from ditto_data.services.canonical_data import (
     CanonicalDataService,
     CanonicalDataset,
+    CanonicalRead,
     PublicationInputs,
 )
 from ditto_data.sources.fuyao.client import date_to_ms
@@ -753,7 +754,15 @@ def _assert_legacy_publication(report, store, publication):
 
 
 def _publish_fixture_scope(
-    canonical, scope_key, asset, iid, *, day=_DAY, start=None, native_limits=True
+    canonical,
+    scope_key,
+    asset,
+    iid,
+    *,
+    day=_DAY,
+    start=None,
+    native_limits=True,
+    execution_gap=None,
 ):
     past = day.replace(year=2025)
     frame = pl.DataFrame(
@@ -803,6 +812,7 @@ def _publish_fixture_scope(
             pl.lit("native" if native_limits else "rule_derived").alias(
                 "price_limit_source"
             ),
+            pl.lit(execution_gap, dtype=pl.String).alias("execution_gap"),
         )
         datasets["etf_execution"] = CanonicalDataset(
             execution, "trade_date", ("instrument_id", "trade_date"), "execution"
@@ -1033,7 +1043,7 @@ def test_frozen_etf_limit_waits_for_the_latest_checkpoint(tmp_path: Path) -> Non
 
 @pytest.mark.integration
 @pytest.mark.pit
-def test_etf_close_waits_for_current_native_limits_and_can_retry_same_day(
+def test_etf_close_accepts_verified_derived_limits_after_an_execution_conflict(
     close_publications,
     time_machine,
 ):
@@ -1049,12 +1059,18 @@ def test_etf_close_waits_for_current_native_limits_and_can_retry_same_day(
         Mock(),
     )
     candidate.run.side_effect = lambda _: _publish_fixture_scope(
-        canonical, CLOSE_ETF_HISTORY, "etf", 4, day=day, native_limits=False
+        canonical,
+        CLOSE_ETF_HISTORY,
+        "etf",
+        4,
+        day=day,
+        native_limits=False,
+        execution_gap="unverified_price_limit",
     )
     verify = Mock()
-    with pytest.raises(AppBuilderError, match="ETF 当日原生涨跌停价") as raised:
+    with pytest.raises(AppBuilderError, match="ETF 当日涨跌停价") as raised:
         publisher.run_scope(day.isoformat(), CLOSE_ETF_HISTORY, verify)
-    assert raised.value.details["close_inputs_pending"] is True
+    assert raised.value.details["close_inputs_pending"] is False
     verify.assert_not_called()
     assert canonical.bind(scope_key=CLOSE_ETF_HISTORY).version_id == old_etf
     assert canonical.release_registrations(day) == {}
@@ -1063,7 +1079,7 @@ def test_etf_close_waits_for_current_native_limits_and_can_retry_same_day(
     )
 
     candidate.run.side_effect = lambda _: _publish_fixture_scope(
-        canonical, CLOSE_ETF_HISTORY, "etf", 4, day=day
+        canonical, CLOSE_ETF_HISTORY, "etf", 4, day=day, native_limits=False
     )
     latest = publisher.run_scope(day.isoformat(), CLOSE_ETF_HISTORY, verify)
     verify.assert_called_once_with(latest)
@@ -1073,6 +1089,11 @@ def test_etf_close_waits_for_current_native_limits_and_can_retry_same_day(
     )
     assert canonical.bind(old_etf).version_id == old_etf
     assert canonical.bind(research).version_id == research
+    assert canonical.read(
+        canonical.bind(latest[CLOSE_ETF_HISTORY]),
+        "etf_execution",
+        CanonicalRead(start=day, end=day),
+    )["price_limit_source"].to_list() == ["rule_derived"]
 
 
 @pytest.mark.integration

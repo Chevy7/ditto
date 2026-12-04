@@ -1402,6 +1402,19 @@ class TestDailyIngestionBusinessFailurePropagation:
         ):
             DAILY_INGESTION_FLOW_RUNNER(trade_date="2026-10-29", source="tushare")
 
+    @pytest.mark.parametrize("error", ["EMPTY_DATA_UNEXPECTED", "ETF_COVERAGE_PENDING"])
+    def test_late_fund_share_preserves_its_gap_without_failing_daily_collection(
+        self, mocker: MockerFixture, error: str
+    ) -> None:
+        self._wire_single_result(
+            mocker, {"dataset": "fund_share", "status": "failed", "error": error}
+        )
+
+        result = DAILY_INGESTION_FLOW_RUNNER(trade_date="2026-10-29", source="tushare")
+
+        assert result["t1_results"]["fund_share"]["error"] == error
+        assert result["summary"]["failed_datasets"][0]["dataset"] == "fund_share"
+
     def test_eod_opt_out_returns_summary(self, mocker: MockerFixture):
         """EOD 编排 opt-out：返回完整 summary 自行降级，不抛异常。"""
         self._wire_single_result(

@@ -31,6 +31,7 @@ from ditto_application.config import (
     get_parallel_datasets,
     resolve_ingestion_scope,
 )
+from ditto_application.fund_share_coverage import FUND_SHARE_PENDING_ERRORS
 from ditto_application.processes.ingestion.result_handler import (
     count_results,
     ingestion_failure_details,
@@ -343,6 +344,7 @@ def _raise_on_business_failure(
     result: dict[str, object],
     *,
     fail_on_business_failure: bool,
+    allow_pending_fund_share: bool,
 ) -> None:
     """业务 FAIL 时使 flow 状态与业务结果一致（#623）。"""
     if not fail_on_business_failure:
@@ -355,6 +357,17 @@ def _raise_on_business_failure(
         list[dict[str, str]],
         summary.get("failed_datasets", []),
     )
+    if allow_pending_fund_share:
+        blockers = [
+            item
+            for item in details
+            if item["dataset"] != "fund_share"
+            or item["error"] not in FUND_SHARE_PENDING_ERRORS
+        ]
+        failed_count -= len(details) - len(blockers)
+        details = blockers
+    if failed_count <= 0:
+        return
     trade_date = cast(str, result.get("trade_date", ""))
     digest = ", ".join(
         f"{item['dataset']}({item['error']}/{item['kind']})" for item in details
@@ -628,15 +641,26 @@ def daily_ingestion_flow(
 
     # 7. 业务 FAIL 不冒充可用：编排状态与业务结果一致传播（#623）。
     #    全部任务已跑完、汇总已构建留痕后才抛出——不牺牲兄弟数据集。
-    return _finish_daily_ingestion(result, trade_date, fail_on_business_failure)
+    return _finish_daily_ingestion(
+        result,
+        trade_date,
+        fail_on_business_failure,
+        allow_pending_fund_share=source == "tushare" and required_datasets is None,
+    )
 
 
 def _finish_daily_ingestion(
-    result: dict[str, object], trade_date: str, fail_on_business_failure: bool
+    result: dict[str, object],
+    trade_date: str,
+    fail_on_business_failure: bool,
+    *,
+    allow_pending_fund_share: bool,
 ) -> dict[str, object]:
     _log_ingestion_outcome(result, trade_date)
     _raise_on_business_failure(
-        result, fail_on_business_failure=fail_on_business_failure
+        result,
+        fail_on_business_failure=fail_on_business_failure,
+        allow_pending_fund_share=allow_pending_fund_share,
     )
     return result
 
