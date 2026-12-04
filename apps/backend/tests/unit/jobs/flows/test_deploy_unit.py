@@ -55,7 +55,7 @@ class TestGetFlowConfigs:
         """测试返回配置列表。"""
         configs = _get_flow_configs()
         assert isinstance(configs, list)
-        assert len(configs) == 13
+        assert len(configs) == 14
 
     def test_get_flow_configs_contains_all_flows(self):
         """测试包含所有 flow 配置。"""
@@ -73,6 +73,7 @@ class TestGetFlowConfigs:
             "margin-published-0905",
             "margin-published-0915",
             "margin-published-2155",
+            "etf-share-published-morning",
             "fred-published-daily",
             "backtest-prod",
         ]
@@ -95,6 +96,17 @@ class TestGetFlowConfigs:
         # 所有配置都应该有 schedule 属性（dataclass 默认值为 None）
         for config in configs:
             assert hasattr(config, "schedule")
+
+    def test_etf_share_morning_deployment_uses_one_serial_two_window_schedule(self):
+        morning = next(
+            item
+            for item in _get_flow_configs("ingestion")
+            if item.deployment_name == "etf-share-published-morning"
+        )
+        assert morning.schedule is not None
+        assert morning.schedule.cron == "45 8,10 * * *"
+        assert morning.schedule.timezone == "Asia/Shanghai"
+        assert morning.concurrency_limit == 1
 
     def test_eod_selection_is_explicitly_injected_from_deployment_config(
         self,
@@ -217,6 +229,7 @@ class TestDeployScope:
             "margin-published-0905",
             "margin-published-0915",
             "margin-published-2155",
+            "etf-share-published-morning",
             "fred-published-daily",
         ]
 
@@ -225,7 +238,7 @@ class TestDeployScope:
         configs = _get_flow_configs("ingestion", include_backtest=True)
         names = [c.deployment_name for c in configs]
 
-        assert len(names) == 12
+        assert len(names) == 13
         assert names[-1] == "backtest-prod"
         assert "eod-pipeline-prod" not in names
 
@@ -412,6 +425,7 @@ class TestDeployAllFlows:
         mock_config.tags = ["test"]
         mock_config.parameters = {}
         mock_config.schedule = SCHEDULE_EOD
+        mock_config.concurrency_limit = None
         # _resolve_flow 检查 hasattr(flow, "name") 和 hasattr(flow, "to_deployment")
         # Mock 对象自动创建这些属性，所以 _resolve_flow 会直接返回 config.flow
         mock_config.flow.to_deployment.return_value = mocker.Mock()
@@ -439,6 +453,7 @@ class TestDeployAllFlows:
             tags=["test"],
             parameters={},
             schedule=SCHEDULE_EOD,
+            concurrency_limit=None,
             entrypoint_type=EntrypointType.MODULE_PATH,
             version=sha if alerts else None,
         )

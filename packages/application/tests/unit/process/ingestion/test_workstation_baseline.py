@@ -66,6 +66,61 @@ def test_joint_qualification_checks_both_live_archives_and_calendars(problem):
 
 
 @pytest.mark.pit
+def test_morning_share_only_refresh_waits_for_its_actual_cutoff(
+    monkeypatch, time_machine
+):
+    canonical = Mock(spec=CanonicalDataService)
+    financial = BaselineObservation(
+        dataset="income_statement",
+        source="tushare",
+        snapshot_id="financial",
+        checksum="financial-checksum",
+        first=_DAY,
+        through=_DAY,
+        knowledge_cutoff=_CUTOFF,
+    )
+    ready_at = datetime.fromisoformat("2026-12-04T10:46:00+08:00")
+    share = financial.model_copy(
+        update={
+            "dataset": "fund_share",
+            "snapshot_id": "late-share",
+            "knowledge_cutoff": ready_at,
+        }
+    )
+    active = _baseline(financial)
+    canonical.workstation_baseline.return_value = active
+    candidate = _baseline(financial, share)
+    canonical.stage_workstation_baseline.return_value = candidate
+    shares, reads = Mock(), Mock()
+    shares.market_receipt.side_effect = lambda source, _: (
+        share if source == "tushare" else None
+    )
+    reads.read.return_value.frame = pl.DataFrame(
+        {"trade_date": [_DAY], "knowledge_date": [ready_at.date()], "fd_share": [999.0]}
+    )
+    service = WorkstationBaselineService(
+        canonical, Mock(), Mock(), reads, shares, Mock()
+    )
+    monkeypatch.setattr(service, "_etf_sessions", lambda _: [_DAY])
+    monkeypatch.setattr(service, "_binding", lambda snapshot, *, session: snapshot)
+
+    time_machine.move_to("2026-12-04T08:45:00+08:00", tick=False)
+    service.refresh_listed_share()
+    canonical.stage_workstation_baseline.assert_not_called()
+    canonical.activate_workstation_baseline.assert_not_called()
+
+    time_machine.move_to(ready_at, tick=False)
+    service.refresh_listed_share()
+    canonical.stage_workstation_baseline.assert_called_once_with(
+        {FULL_A_SHARE_HISTORY: "a" * 64, CLOSE_ETF_HISTORY: "b" * 64},
+        (financial, share),
+    )
+    canonical.activate_workstation_baseline.assert_called_once_with(
+        candidate.baseline_id, previous=active.baseline_id
+    )
+
+
+@pytest.mark.pit
 def test_older_index_row_cannot_be_taken_as_a_same_day_workstation_input(monkeypatch):
     service = WorkstationBaselineService(Mock(), Mock(), Mock(), Mock(), Mock(), Mock())
     binding = BaselineObservation(

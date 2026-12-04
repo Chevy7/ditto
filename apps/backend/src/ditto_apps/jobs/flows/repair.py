@@ -26,6 +26,9 @@ from ditto_application.processes.ingestion.retry_manager import (
 from ditto_application.processes.ingestion.sparse_recovery_models import (
     SparsePITReattestationRequest,
 )
+from ditto_application.processes.ingestion.workstation_baseline import (
+    WorkstationBaselineService,
+)
 from ditto_platform.foundation import logger
 from prefect import flow
 from prefect.runtime import flow_run
@@ -39,6 +42,7 @@ from ditto_apps.jobs.close_session import (
 )
 from ditto_apps.jobs.flows.daily import resolve_trade_date
 from ditto_apps.registry import create_ingestion_bundle
+from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.contexts.bundle import IngestionBundle
 
 __all__ = [
@@ -64,23 +68,14 @@ CONSUMER_CRITICAL_HOLE_DATASETS: tuple[str, ...] = (
     "fund_adj",
 )
 
-# 晚发布数据集（#625）：源侧 T 日数据在当日 21:55 EOD 波尚未发布——
-# margin_detail 官方口径为「交易所 T+1 上午 ~8:30 更新上一交易日，深市/
-# 北交所周五数据下周一上午更新」（tushare doc_id=59）；fund_share 源侧
-# 批量补发（2026-10-26 实测仅 765/1807 行部分发布，10-28~30 当晚全空）。
-# 当晚摄取固化为 SUCCESS/0 或 SUCCESS/部分行后，skip 决策与完成事实
-# 都判定已覆盖，空洞扫描不可见。修补方式：nightly repair 对这些数据集
-# force 重取近 N 个交易日——同业务键幂等合并（SQLite ON CONFLICT /
-# Parquet 同 kd upsert），源侧补全后自然收敛；空观察重取经 evidence
-# revision 检查点留痕。
-LATE_PUBLISHING_REFRESH_DATASETS: tuple[str, ...] = (
-    "margin_trading",
-    "fund_share",
-)
+# 两融仍保留夜间近窗重取。ETF 份额由早间任务按合格回执补缺。
+LATE_PUBLISHING_REFRESH_DATASETS: tuple[str, ...] = ("margin_trading",)
 # ponytail: 窗口=5 交易日是经验值（实测补发 ≤2 交易日），非源契约——源侧
 # 补发晚于窗口的部分行日会滑出重取范围，出窗残检由 ops audit-capital-coverage
 # 按需复跑承担；若源侧节奏劣化再扩窗或加出窗告警。
 LATE_PUBLISHING_REFRESH_WINDOW_DAYS = 5
+ETF_SHARE_FIRST_FETCH = time(8, 45)
+ETF_SHARE_RETRY_FETCH = time(10, 45)
 
 # local-095 T1：夜链空洞枚举窗口默认同必需窗口宽度，上限 20。窗口外的历史日
 # 不再夜扫，转为历史债（显式回补与已接受缺口承担）——两轮资格收紧曾让约
@@ -337,7 +332,7 @@ def daily_repair_flow(
 
     该流程按近端优先运行三个步骤（local-095 T1）：
     1. 重试失败的任务（仅瞬态失败，#623 失败分类）
-    2. 晚发布数据集近窗 force 重取（#625：margin_trading/fund_share 的
+    2. 晚发布数据集近窗 force 重取（#625：margin_trading 的
        SUCCESS/空帧或部分行观察被固化，须 force 重取直至源侧补全）
     3. 扫描并修补数据空洞（仅消费者关键数据集，仅近枚举窗口内的交易日，
        日期降序）
@@ -603,12 +598,6 @@ def _plan_nightly_repair(
     restrict_margin = effective is not None and day >= effective
     margin_exclusion: str | None = None
     pending_publication: set[tuple[str, str, str]] = set()
-    if automatic:
-        # 保留迟发和部分响应供近窗重取，完整市场资格由摄取覆盖核验。
-        previous_day = (day - timedelta(days=1)).isoformat()
-        pending_publication.update(
-            ("fund_share", previous_day, code) for code in FUND_SHARE_PENDING_ERRORS
-        )
     with create_ingestion_bundle(source=scope.source) as bundle:
         retries, excluded_groups = (
             bundle.retry_manager.compensation_selection(max_attempts=max_attempts)
@@ -622,11 +611,21 @@ def _plan_nightly_repair(
             accepted_gaps=scope.accepted_gaps,
         )
         probes = _observation_datasets(datasets)
+        previous_session: str | None = None
+        if automatic:
+            previous, known = bundle.metadata_facade.previous_session_or_gap(day)
+            if known:
+                previous_session = previous.isoformat()
+                pending_publication.update(
+                    ("fund_share", previous_session, code)
+                    for code in FUND_SHARE_PENDING_ERRORS
+                )
+            retries = [name for name in retries if name != "fund_share"]
+            probes = tuple(name for name in probes if name != "fund_share")
         if restrict_margin:
             # The dedicated 09:50 deployment owns the first attempt. The
             # near-window refresh only repairs older dates here.
-            previous, known = bundle.metadata_facade.previous_session_or_gap(day)
-            margin_exclusion = previous.isoformat() if known else None
+            margin_exclusion = previous_session
             scheduled = flow_run.scheduled_start_time.astimezone(
                 ZoneInfo("Asia/Shanghai")
             )
@@ -929,6 +928,72 @@ def margin_published_refresh_flow(finalize: bool = False) -> dict[str, object]:
             finalize=finalize,
             first_fetch_on=effective,
         )
+
+
+@flow(name="etf-share-published-refresh", description="早间补取未齐的沪深 ETF 日份额")
+def etf_share_published_refresh_flow() -> dict[str, object]:
+    """Use the scheduled day to select sessions and the actual clock for evidence."""
+    shanghai = ZoneInfo("Asia/Shanghai")
+    scheduled = flow_run.scheduled_start_time.astimezone(shanghai)
+    scheduled_day = scheduled.date().isoformat()
+    if scheduled.time() < ETF_SHARE_FIRST_FETCH:
+        return {"status": "not_due", "scheduled_day": scheduled_day}
+    while (remaining := (scheduled - datetime.now(shanghai)).total_seconds()) > 0:
+        sleep(remaining)
+    container = make_app_container()
+    try:
+        with create_ingestion_bundle(source="tushare", _container=container) as bundle:
+            target, known = bundle.metadata_facade.previous_session_or_gap(
+                scheduled.date()
+            )
+            if not known:
+                raise RuntimeError(f"ETF share calendar missing at {target}")
+            sessions = bundle.metadata_facade.list_trading_days(
+                (target - timedelta(days=30)).isoformat(), target.isoformat()
+            )[-LATE_PUBLISHING_REFRESH_WINDOW_DAYS:]
+            if not sessions or sessions[-1] != target.isoformat():
+                raise RuntimeError(f"ETF share calendar does not cover {target}")
+            results = [
+                bundle.coordinator.ingest_date("fund_share", day)
+                for day in reversed(sessions)
+            ]
+            if close_publication_enabled():
+                container.get(WorkstationBaselineService).refresh_listed_share()
+    finally:
+        container.close()
+
+    failures = [item for item in results if item.status == "failed"]
+    unexpected = [
+        item for item in failures if item.error not in FUND_SHARE_PENDING_ERRORS
+    ]
+    status = (
+        "failed" if unexpected else "pending_publication" if failures else "complete"
+    )
+    log_scheduled_outcome(
+        "ETF share morning refresh",
+        event="etf_share_refresh_outcome",
+        dataset="fund_share",
+        source="tushare",
+        flow_run_id=flow_run.id,
+        scheduled_date=scheduled_day,
+        trade_date=target.isoformat(),
+        outcome=status,
+        failed_count=len(failures),
+    )
+    if unexpected:
+        first = unexpected[0]
+        raise RuntimeError(
+            f"ETF share {first.trade_date}: {first.error or first.message}"
+        )
+    return {
+        "status": status,
+        "scheduled_day": scheduled_day,
+        "trade_date": target.isoformat(),
+        "sessions": [
+            {"trade_date": item.trade_date, "status": item.status, "error": item.error}
+            for item in results
+        ],
+    }
 
 
 @flow(name="fred-published-refresh", description="FRED按既定系列频率有界回看")

@@ -103,6 +103,60 @@ def test_margin_first_fetch_waits_for_its_scheduled_time(
     )
 
 
+@pytest.mark.pit
+def test_etf_share_morning_uses_planned_day_and_retries_without_force(
+    mocker: MockerFixture, time_machine: time_machine.TimeMachineFixture
+) -> None:
+    from ditto_apps.jobs.flows import repair as repair_module
+
+    planned = datetime.fromisoformat("2026-12-05T08:45:00+08:00")
+    time_machine.move_to("2026-12-07T11:30:00+08:00", tick=False)
+    runtime = mocker.patch.object(
+        repair_module, "flow_run", scheduled_start_time=planned
+    )
+    metadata = mocker.Mock()
+    metadata.previous_session_or_gap.return_value = (date(2026, 12, 4), True)
+    days = [f"2026-12-0{i}" for i in range(1, 5)]
+    metadata.list_trading_days.return_value = ["2026-11-27", "2026-11-30", *days]
+    coordinator = mocker.Mock()
+    completed_days = (*reversed(days[:-1]), "2026-11-30")
+    skipped = [IngestionResult("fund_share", day, "skipped") for day in completed_days]
+    coordinator.ingest_date.side_effect = [
+        IngestionResult("fund_share", days[-1], "failed", error="ETF_COVERAGE_PENDING"),
+        *skipped,
+        IngestionResult("fund_share", days[-1], "success"),
+        *skipped,
+    ]
+    container = mocker.patch.object(repair_module, "make_app_container").return_value
+    mocker.patch.object(
+        repair_module,
+        "create_ingestion_bundle",
+        return_value=nullcontext(
+            SimpleNamespace(coordinator=coordinator, metadata_facade=metadata)
+        ),
+    )
+    mocker.patch.object(repair_module, "close_publication_enabled", return_value=True)
+    mocker.patch.object(repair_module, "log_scheduled_outcome")
+
+    run = _prefect_runner(repair_module.etf_share_published_refresh_flow)
+    first = run()
+    runtime.scheduled_start_time = planned.replace(hour=10)
+    second = run()
+
+    assert first["status"] == "pending_publication"
+    assert second["status"] == "complete"
+    assert first["trade_date"] == second["trade_date"] == "2026-12-04"
+    assert metadata.previous_session_or_gap.call_args_list == [
+        mocker.call(date(2026, 12, 5)),
+        mocker.call(date(2026, 12, 5)),
+    ]
+    assert (
+        coordinator.ingest_date.call_args_list
+        == [mocker.call("fund_share", day) for day in (days[-1], *completed_days)] * 2
+    )
+    assert container.get.return_value.refresh_listed_share.call_count == 2
+
+
 def test_sparse_pit_runner_delegates_to_application_process(
     mocker: MockerFixture,
 ) -> None:
@@ -216,6 +270,10 @@ def _mock_bundle_context(mocker: MockerFixture, bundle: Any) -> None:
         required=(), accepted=0, outside=()
     )
     bundle.metadata_facade.list_trading_days.return_value = ["2026-11-05"]
+    bundle.metadata_facade.previous_session_or_gap.return_value = (
+        date(2026, 11, 5),
+        True,
+    )
     context = mocker.MagicMock()
     context.__enter__.return_value = bundle
     context.__exit__.return_value = None
@@ -292,7 +350,7 @@ class TestDailyRepairCompensationSelection:
         assert [c.kwargs["dataset"] for c in hole_calls] == list(
             repair_module.CONSUMER_CRITICAL_HOLE_DATASETS
         )
-        # #625 晚发布数据集近窗 force 重取：margin_trading/fund_share
+        # 两融还在夜间重取，ETF 份额已移入早间任务。
         assert [c.kwargs["dataset"] for c in refresh_calls] == list(
             repair_module.LATE_PUBLISHING_REFRESH_DATASETS
         )
@@ -768,6 +826,7 @@ def test_nightly_repair_defers_only_the_expected_publication_wait(
             },
         ]
         assert ("margin_trading", target) not in source.requests
+        assert ("fund_share", target) not in source.requests
         for dataset in ("fund_share", "margin_trading"):
             entry = logs.get_log(dataset, "tushare", target)
             assert entry is not None
@@ -1010,7 +1069,7 @@ class TestDailyRepairWindowAndBudget:
         # 写入方插入时 attempts 固定为 1、同键每次落账加一：重复三次才是「尝试耗尽」
         for _ in range(3):
             logs.save_log(_fail("2012-01-04", dataset="etf_daily"))
-            logs.save_log(_fail("2026-11-18", dataset="fund_share"))
+            logs.save_log(_fail("2026-11-18", dataset="margin_trading"))
             logs.save_log(_fail("2026-11-24", dataset="margin_trading"))
         source.always_failing = {("margin_trading", "2026-11-24")}
         logs.save_log(_fail("2026-11-24", dataset="pledge_ratio"))
@@ -1023,7 +1082,7 @@ class TestDailyRepairWindowAndBudget:
                 required_dates=("2026-11-19", "2026-11-24")
             )
 
-        assert ("fund_share", "2026-11-18") not in source.requests
+        assert ("margin_trading", "2026-11-18") not in source.requests
         assert ("etf_daily", "2012-01-04") not in source.requests
         assert ("margin_trading", "2026-11-24") in source.requests
         assert ("pledge_ratio", "2026-11-24") in source.requests
@@ -1039,11 +1098,11 @@ class TestDailyRepairWindowAndBudget:
         assert summary["history_debt"] == 2
         assert summary["max_nights_since_first_attempt"] == 4
         assert summary["pending_beyond_budget"] == 0
-        # 以阻断收场的那一步（margin_trading）已修补的 4 日照样计入：4 + 4
+        # 两融在 5 日窗口内有一个隔离日和一个失败日，三个已修补日照样计入。
         (refresh_stage,) = [
             event for event in events if event.get("stage") == "late_refresh"
         ]
-        assert refresh_stage["work_count"] == 8
+        assert refresh_stage["work_count"] == 3
 
     def test_explicit_datasets_keep_the_summary_to_their_own_scope(
         self, mocker: MockerFixture, tmp_path: Path
@@ -1086,10 +1145,9 @@ class TestDailyRepairWindowAndBudget:
         summary = result["summary"]
         assert summary["pending_beyond_budget"] == 2
         assert summary["budget_deferred_datasets"] == [
-            "fund_share",
             *repair_module.CONSUMER_CRITICAL_HOLE_DATASETS,
         ]
-        assert "预算耗尽, 剩余 2 项待办, 顺延 5 个数据集" in summary["message"]
+        assert "预算耗尽, 剩余 2 项待办, 顺延 4 个数据集" in summary["message"]
 
     @pytest.mark.parametrize(
         "override",

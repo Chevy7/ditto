@@ -23,7 +23,7 @@
 
 ## Ditto 的处理边界
 
-正常的 T+1 凌晨空响应或部分市场响应继续留作等待，使用既有近窗补偿。行情及现有合格用途独立推进。份额页面可显示最近已核值及业务日期。正式份额变化和资金流需实际达到所声明的截止与覆盖，使用同口径的相邻有效观察，确认拆分、合并等事件。只有具体用途持续等不到时，才按待补业务日尝试现有交易所原件或对拍 ETF 专用接口，在源到件前保持未就绪。 [迟发补偿入口](../../apps/backend/src/ditto_apps/jobs/flows/repair.py#L601) · [份额使用边界](../../packages/application/src/ditto_application/processes/ingestion/workstation_baseline.py#L341)
+本轮对照时的例行采集仍使用 `fund_share`。T+1 凌晨空响应或部分市场响应留作等待。行情及现有合格用途独立推进。份额页面可显示最近已核值及业务日期。正式份额变化和资金流需实际达到所声明的截止与覆盖，使用同口径的相邻有效观察，确认拆分、合并等事件。具体用途持续等不到时，可按待补业务日核对交易所原件。 [份额采集与补偿运行手册](../operations/r2-data-product-runbook.md#15-518-523-十数据集增补资金面情绪席位北向财务指标基金)
 
 ## 12 月 5 日专用接口对照
 
@@ -38,4 +38,14 @@
 
 2025-05-19 留存另有 20 个跨境 ETF 的同日归属疑点。两个 Tushare 端点曾给出相同值，且与深交所前一交易日的值一致。专用接口补齐声称的日期键，仍需独立证据判断这些键的正确日期。 [历史同日归属核验](../evidence/734-local-handoff/local-tickets/local-130.md#L416)
 
-`etf_share_size` 的字段和单页容量适合做日常沪深 ETF 主源候选。已有对照显示部分历史行情身份覆盖更广，也显示同值缺档及早期口径差异。继续留存各自的来源、日期和实际到件时点，使用同日交易所原件核对分歧，再按具体用途决定切换范围。已归档的固定版本继续读取各自绑定的原件。 [ETF 专用接口](https://tushare.pro/document/2?doc_id=408) · [基金规模接口](https://tushare.pro/document/2?doc_id=207)
+专用接口在部分历史日覆盖更多已报价 ETF。早期数值差异和跨境 ETF 的业务日疑点仍要用同日交易所原件核对。已归档的固定版本继续读取各自绑定的原件。 [ETF 专用接口](https://tushare.pro/document/2?doc_id=408) · [基金规模接口](https://tushare.pro/document/2?doc_id=207)
+
+## 上交所披露时钟与业界接入
+
+上交所逐券 ETF 规模页说明统计源于当日清算后，该页未列固定更新时间。基金市场总览的 23:00 用于页面上的市场总规模。上交所明确写出的交易日上午 08:30 则是 ETF 申购赎回清单（PCF）网页披露时点。PCF 可以核对字段明载的业务归属日和净值，逐券总份额应取同日规模表。 [上交所 ETF 规模](https://www.sse.com.cn/market/funddata/volumn/etfvolumn/) · [基金市场总览](https://etf.sse.com.cn/) · [PCF 披露页](https://www.sse.com.cn/disclosure/fund/etflist/) · [PCF 发布时间通知](https://www.sse.com.cn/assortment/fund/etf/rules/c/c_20150911_3985184.shtml)
+
+现行 Tushare 408 文档把次日约 08:30 写为交易所更新上一交易日数据的通常时间，并注明供应商分批入库、部分海外 ETF 更晚。Tushare 官方 GitHub 的 2026-03-24 接口目录仍写 ETF 专用端点建议 19:00 后取数，两处文字分别是交易所更新描述与接口提取建议。生产可用时间以网关实际齐备、覆盖验收通过为准。 [现行 408 文档](https://tushare.pro/wctapi/documents/408.md) · [Tushare 接口目录当时版本](https://github.com/waditu/tushare-data/blob/32be0baad5026e8777f8b63ffc1c05d9a2df0fad/tushare/references/%E6%95%B0%E6%8D%AE%E6%8E%A5%E5%8F%A3.md#L16)
+
+DolphinDB EasyTushare 分别接入 `etf_share_size` 与 `fund_share`。官方附件的 `EtfScheduleJob.dos` 第 39–50、86–93 行每天 20:00 执行，专门给 `etf_share_size` 使用 `today() - 1`，其余 ETF 表仍用 `today()`。`EtfLoadData.dos` 第 121–138 行再按沪市日历过滤并逐 `trade_date` 请求。这是业界在次日补取前一自然日份额的可核实实现。Ditto 若在下一交易日运行，应通过交易日历选上一交易日，周一即对应上周五。AKShare 的沪市规模封装按统计日取数并转换份额单位，适合作同日对拍。 [DolphinDB 接入文档](https://docs.dolphindb.cn/zh/tutorials/easy_tushare.html) · [DolphinDB 官方代码附件](https://docs.dolphindb.cn/zh/tutorials/script/easy_tushare/EasyTushare.zip) · [AKShare 沪市规模代码](https://github.com/akfamily/akshare/blob/0aa4d480560b67493da1af3ef40055c1d0590beb/akshare/fund/fund_etf_sse.py#L14-L65)
+
+专用接口已在 12-02、10-21 与 10-22 三个业务日逐值和双所原件核对，12-02 的 1,738 个报价身份全匹配并从正式应用读回。12-05 决定以 `etf_share_size` 作为新增沪深场内 ETF 份额主源。按 `trade_date` 取 `total_share`，以实际到件和完成回执限定可用时点。沪深有效 ETF 覆盖齐备后绑定对应业务日份额，晚到项走独立的早间补偿，行情按原有门槛推进。交易所原件用于定点差异核查及补证。 [三个业务日的专用接口对拍](../evidence/734-local-handoff/local-tickets/local-130.md#L234)

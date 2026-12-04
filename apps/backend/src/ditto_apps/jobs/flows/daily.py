@@ -17,7 +17,7 @@ Flow 功能：
 from __future__ import annotations
 
 from collections.abc import Iterable
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from itertools import chain
 from typing import Any, cast
 from zoneinfo import ZoneInfo
@@ -31,7 +31,6 @@ from ditto_application.config import (
     get_parallel_datasets,
     resolve_ingestion_scope,
 )
-from ditto_application.fund_share_coverage import FUND_SHARE_PENDING_ERRORS
 from ditto_application.processes.ingestion.result_handler import (
     count_results,
     ingestion_failure_details,
@@ -216,9 +215,10 @@ def _daily_metadata_source(dataset: DatasetRef, source: str) -> str:
 def _daily_ingestion_scope(
     required_datasets: tuple[str, ...] | None,
     *,
-    defer_margin: bool = False,
+    scheduled_tushare: bool = False,
+    force: bool = False,
 ) -> IngestionScope:
-    """Select the required closure, reserving active margin refreshes for T+1."""
+    """Select the required closure and omit observations with their own schedule."""
     scope = (
         resolve_ingestion_scope(required_datasets)
         if required_datasets is not None
@@ -229,12 +229,21 @@ def _daily_ingestion_scope(
             ),
         )
     )
-    if not defer_margin:
+    if not scheduled_tushare:
         return scope
+    deferred: set[str] = set()
+    effective = margin_first_fetch_effective_on()
+    if (
+        effective is not None
+        and datetime.now(ZoneInfo("Asia/Shanghai")).date() >= effective
+    ):
+        deferred.add("margin_trading")
+    if required_datasets is None and not force:
+        deferred.add("fund_share")
     return IngestionScope(
         t0_datasets=scope.t0_datasets,
         t1_levels=tuple(
-            tuple(dataset for dataset in level if dataset.value != "margin_trading")
+            tuple(dataset for dataset in level if dataset.value not in deferred)
             for level in scope.t1_levels
         ),
     )
@@ -344,9 +353,8 @@ def _raise_on_business_failure(
     result: dict[str, object],
     *,
     fail_on_business_failure: bool,
-    allow_pending_fund_share: bool,
 ) -> None:
-    """Propagate blockers while allowing recent optional shares to arrive later."""
+    """Propagate business failures from the datasets selected for this run."""
     if not fail_on_business_failure:
         return
     summary = cast(dict[str, object], result.get("summary", {}))
@@ -357,17 +365,6 @@ def _raise_on_business_failure(
         list[dict[str, str]],
         summary.get("failed_datasets", []),
     )
-    if allow_pending_fund_share:
-        blockers = [
-            item
-            for item in details
-            if item["dataset"] != "fund_share"
-            or item["error"] not in FUND_SHARE_PENDING_ERRORS
-        ]
-        failed_count -= len(details) - len(blockers)
-        details = blockers
-    if failed_count <= 0:
-        return
     trade_date = cast(str, result.get("trade_date", ""))
     digest = ", ".join(
         f"{item['dataset']}({item['error']}/{item['kind']})" for item in details
@@ -384,11 +381,6 @@ def _raise_on_business_failure(
         f"[dataset(error/kind)]: {digest}"
     )
     raise DailyIngestionBusinessFailure(msg)
-
-
-def _recent_fund_share_day(trade_date: str) -> bool:
-    today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
-    return (today - date.fromisoformat(trade_date)).days in (0, 1)
 
 
 def run_daily_ingestion(
@@ -504,12 +496,8 @@ def daily_ingestion_flow(
     if not is_trading:
         return _record_skipped_ingestion(trade_date)
 
-    effective = margin_first_fetch_effective_on()
     scope = _daily_ingestion_scope(
-        required_datasets,
-        defer_margin=source == "tushare"
-        and effective is not None
-        and datetime.now(ZoneInfo("Asia/Shanghai")).date() >= effective,
+        required_datasets, scheduled_tushare=source == "tushare", force=force
     )
 
     # 1.5 例行 fuyao adjustment-factors dump 刷新（#617）：纯源下载，与
@@ -650,11 +638,6 @@ def daily_ingestion_flow(
         result,
         trade_date,
         fail_on_business_failure,
-        allow_pending_fund_share=(
-            source == "tushare"
-            and required_datasets is None
-            and _recent_fund_share_day(trade_date)
-        ),
     )
 
 
@@ -662,14 +645,11 @@ def _finish_daily_ingestion(
     result: dict[str, object],
     trade_date: str,
     fail_on_business_failure: bool,
-    *,
-    allow_pending_fund_share: bool,
 ) -> dict[str, object]:
     _log_ingestion_outcome(result, trade_date)
     _raise_on_business_failure(
         result,
         fail_on_business_failure=fail_on_business_failure,
-        allow_pending_fund_share=allow_pending_fund_share,
     )
     return result
 

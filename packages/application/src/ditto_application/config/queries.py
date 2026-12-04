@@ -286,11 +286,11 @@ INGESTION_SPECS: dict[_Dataset, DatasetSpec] = {
         priority=40,
         timeout_seconds=900,
     ),
-    # #522 基金份额（ETF 逐日申报）
+    # 场内 ETF 份额，时间为 etf_share_size 次日的通常更新窗口。
     _Dataset.FUND_SHARE: create_t1_config(
         dataset=_Dataset.FUND_SHARE,
-        description="基金份额",
-        typical_available_time=time(21, 0),
+        description="沪深场内 ETF 日份额",
+        typical_available_time=time(8, 30),
         depends_on=[_Dataset.ETF_BASIC],
         critical_fields=["instrument_id", "trade_date", "fd_share"],
         task_name="ingest_fund_share",

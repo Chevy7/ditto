@@ -363,7 +363,7 @@ _PROVIDER_DATASETS: dict[str, tuple[str, ...]] = {
     "top10_holders": ("tushare:top10_holders",),
     "top10_floatholders": ("tushare:top10_floatholders",),
     "fina_indicator": ("tushare:fina_indicator",),
-    "fund_share": ("tushare:fund_share",),
+    "fund_share": ("tushare:etf_share_size",),
     "fund_portfolio": ("tushare:fund_portfolio",),
     "etf_reference": ("config:etf_reference",),
     "balance_sheet": ("tushare:balancesheet",),

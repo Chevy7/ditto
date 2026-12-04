@@ -1078,9 +1078,8 @@ def fund_share_repair_source(
                 "159916.SZ",
             ],
             "trade_date": ["20261119"] * 7,
-            "fd_share": [2.0, 3.0, 5.0, 4.0, 6.0, 7.0, 8.0],
-            "fund_type": [None, None, None, "ETF", "ETF", None, "ETF"],
-            "market": ["SH", "SH", "SZ", "SZ", "SH", "SH", "SZ"],
+            "total_share": [2.0, 3.0, 5.0, 4.0, 6.0, 7.0, 8.0],
+            "exchange": ["SSE", "SSE", "SZSE", "SZSE", "SSE", "SSE", "SZSE"],
         }
     )
     metadata_db.execute("""INSERT INTO instrument
@@ -1098,12 +1097,13 @@ def fund_share_repair_source(
             rows.head(3),
             rows.head(0),
             rows,
-            rows.head(4).with_columns(pl.lit(float("inf")).alias("fd_share")),
+            rows.head(4).with_columns(pl.lit(float("inf")).alias("total_share")),
             rows.head(4),
         ]
     )
 
     def query(*, api_name, fields, **params):
+        assert api_name == "etf_share_size"
         response = next(responses)
         observations.append(
             archive.retain(
@@ -1203,9 +1203,8 @@ def test_fund_share_repair_waits_for_etf_coverage(
         assert all(
             count in bad_identity.message
             for count in (
-                "unmapped_etf_rows=1",
+                "unmapped_etf_rows=2",
                 "invalid_listing_rows=1",
-                "unknown_type_rows=1",
             )
         )
         assert all(
@@ -1282,7 +1281,9 @@ def test_unresolved_fund_daily_roster_prevents_legacy_market_receipt_reuse(
         else:
             response = shares.slice(3, 2)
             if not observations.get(api_name):
-                response = response.drop("fd_share")
+                response = response.with_columns(
+                    pl.lit(None, dtype=pl.Float64).alias("total_share")
+                )
         observations.setdefault(api_name, []).append(
             archive.retain(
                 api_name=api_name,
@@ -1451,7 +1452,7 @@ def test_fund_share_market_coverage_uses_quoted_identities(
         [
             rows.head(4),
             rows.slice(4, 1).with_columns(
-                pl.lit("159917.SZ").alias("ts_code"), pl.lit("SZ").alias("market")
+                pl.lit("159917.SZ").alias("ts_code"), pl.lit("SZSE").alias("exchange")
             ),
         ]
     )
@@ -1461,16 +1462,15 @@ def test_fund_share_market_coverage_uses_quoted_identities(
             complete,
             complete.head(1).with_columns(
                 pl.lit("158079.SZ").alias("ts_code"),
-                pl.lit("SZ").alias("market"),
-                pl.lit("ETF").alias("fund_type"),
+                pl.lit("SZSE").alias("exchange"),
             ),
         ]
     )
     revised = complete.with_columns(
         pl.when(pl.col("ts_code") == "159915.SZ")
         .then(74.0)
-        .otherwise(pl.col("fd_share"))
-        .alias("fd_share")
+        .otherwise(pl.col("total_share"))
+        .alias("total_share")
     )
     client = Mock()
     client.query.side_effect = [
@@ -1599,12 +1599,12 @@ def _verify_share_revision_and_stale_day_repair(
     assert not coverage.qualifies(original, day)
     assert revised_snapshot.snapshot_id in (coverage.stored_gap("tushare", day) or "")
     assert coordinator.ingest_date(dataset, day).status == "failed"
-    assert (
-        runtime.store.read("market/etf/fund_share").filter(
-            pl.col("instrument_id") == 5
-        )["fd_share"][0]
-        == 74.0
-    )
+    assert pl.read_parquet(tmp_path / "market/etf/fund_share/2026.parquet").filter(
+        pl.col("instrument_id") == 5
+    ).sort("knowledge_date").select("knowledge_date", "fd_share").rows() == [
+        (date(2026, 11, 20), 4.0),
+        (date(2026, 11, 30), 74.0),
+    ]
 
     manager = BackfillManager(
         coordinator,

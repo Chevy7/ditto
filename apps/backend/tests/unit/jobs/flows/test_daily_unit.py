@@ -1402,20 +1402,36 @@ class TestDailyIngestionBusinessFailurePropagation:
         ):
             DAILY_INGESTION_FLOW_RUNNER(trade_date="2026-10-29", source="tushare")
 
+    def test_regular_daily_collection_leaves_etf_shares_to_morning(self, mocker):
+        self._wire_single_result(
+            mocker, {"dataset": "fund_share", "status": "failed", "error": "RATE_LIMIT"}
+        )
+
+        result = DAILY_INGESTION_FLOW_RUNNER(trade_date="2026-10-29", source="tushare")
+
+        assert result["t1_results"] == {}
+
     @pytest.mark.parametrize("error", ["EMPTY_DATA_UNEXPECTED", "ETF_COVERAGE_PENDING"])
     @pytest.mark.parametrize("run_date", ["2026-10-29", "2026-10-30"])
-    def test_late_fund_share_preserves_its_gap_without_failing_daily_collection(
+    def test_explicitly_required_fund_share_preserves_its_business_failure(
         self, mocker: MockerFixture, time_machine, error: str, run_date: str
     ) -> None:
         time_machine.move_to(f"{run_date}T22:00:00+08:00", tick=False)
         self._wire_single_result(
             mocker, {"dataset": "fund_share", "status": "failed", "error": error}
         )
+        scope = daily_module.IngestionScope(
+            t0_datasets=(),
+            t1_levels=((Dataset.FUND_SHARE,),),
+        )
+        mocker.patch.object(daily_module, "resolve_ingestion_scope", return_value=scope)
 
-        result = DAILY_INGESTION_FLOW_RUNNER(trade_date="2026-10-29", source="tushare")
-
-        assert result["t1_results"]["fund_share"]["error"] == error
-        assert result["summary"]["failed_datasets"][0]["dataset"] == "fund_share"
+        with pytest.raises(DailyIngestionBusinessFailure, match=f"fund_share.*{error}"):
+            DAILY_INGESTION_FLOW_RUNNER(
+                trade_date="2026-10-29",
+                source="tushare",
+                required_datasets=("fund_share",),
+            )
 
     def test_historical_fund_share_repair_keeps_its_failure(self, mocker, time_machine):
         time_machine.move_to("2026-11-02T22:00:00+08:00", tick=False)

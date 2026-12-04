@@ -331,14 +331,17 @@ uv run --no-sync ditto backfill market limit -s 2024-01-01 -e 2024-12-31 -p 2
 - `fina_indicator`：官方口径财务指标 118 列透传；每股指标**元/股**、
   比率 **%**、绝对额**元**；kd=ann_date 披露锚，修订=新公告日版本；
   与自算三表衍生指标是对照关系不是替换（比例比较参照 #476）。
-- `fund_share`：基金份额 fd_share**万份**；ETF 逐日申报（OF 节奏不定），
-  申报节奏口径；kd=T+1。
+- `fund_share` 记录沪深场内 ETF 日份额。Tushare `etf_share_size.total_share`
+  按万份写入既有 `fd_share`，业务日按原始 `trade_date`，可知日按实收的上海日期。
+  历史快照保留各自来源和可知时间。 [专用接口](https://tushare.pro/wctapi/documents/408.md)
 - `fund_portfolio`：基金季度持仓 market_value**元**/holding_shares**股**；
   kd=ann_date 公告日驱动（NATURAL_DAYS）；修订以新公告日版本追加
   （#452 观察事实语义）。
-- **etf_share_size 未接入**（#522 裁决留档）：其实 total_share 与
-  fund_share.fd_share 逐字节相同（510300.SH 2026-09 全月 21 个交易日
-  实测一致），total_size=份额×净值可推导；双源同值摄取徒增对账面。
+
+ETF 份额由 Prefect `etf-share-published-refresh/etf-share-published-morning`
+在北京时间每日 08:45 和 10:45 独立刷新。两拍都按计划日找上一交易日，并用既有覆盖回执检查
+最近五个交易日。已核齐的交易日复用回执，空响应和部分市场保留待补。单部署串行执行，
+保留实际到件和完成时间。行情发布沿自己的截止，工作台在份额合格后更新绑定。
 
 cyq_chips（筹码分布）未接入（#523 裁决留档）：逐价档位分布数据量
 ~200×日行×universe，无当前消费者，避免为假想需求扩表。
