@@ -7,9 +7,10 @@ Following design document at docs/plans/2026-02-09-data-metadata-cqrs-design.md
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
-from ditto_platform.foundation import DataCache, SQLiteClient, logger, traced
+from ditto_platform.foundation import DataCache, SQLiteClient, traced
 
 from ditto_data.models.metadata import IndustryBasic
 
@@ -40,55 +41,30 @@ class IndustryWriter:
 
     @traced("data.industry.register")
     def register(self, industry: IndustryBasic) -> None:
-        """
-        注册或更新行业信息.
+        """Register or update one industry."""
+        self.register_many((industry,))
 
-        Args:
-            industry: 行业基本信息.
-
-        Raises:
-            Exception: 数据库操作失败时传播异常.
-
-        """
-        logger.info(
-            "Starting industry registration",
-            event="industry_register_start",
-            industry_id=industry.industry_id,
-            industry_name=industry.industry_name,
-        )
-
-        try:
-            self._client.execute(
+    @traced("data.industry.register_many")
+    def register_many(self, industries: Sequence[IndustryBasic]) -> None:
+        """Update a classification snapshot in one SQLite transaction."""
+        if not industries:
+            return
+        with self._client.conn:
+            self._client.executemany(
                 """INSERT OR REPLACE INTO industry_basic
                 (industry_id, industry_name, industry_level,
                  parent_id, is_active, source)
                 VALUES (?, ?, ?, ?, ?, ?)""",
                 [
-                    industry.industry_id,
-                    industry.industry_name,
-                    industry.industry_level,
-                    industry.parent_id,
-                    1 if industry.is_active else 0,
-                    industry.source,
+                    (
+                        industry.industry_id,
+                        industry.industry_name,
+                        industry.industry_level,
+                        industry.parent_id,
+                        int(industry.is_active),
+                        industry.source,
+                    )
+                    for industry in industries
                 ],
             )
-            self._client.commit()
-
-            # 失效相关缓存
-            self._cache.invalidate_pattern("industry:*")
-
-            logger.info(
-                "Industry registered successfully",
-                event="industry_register_complete",
-                industry_id=industry.industry_id,
-            )
-
-        except Exception as e:
-            logger.error(
-                "Industry registration failed",
-                event="industry_register_failed",
-                industry_id=industry.industry_id,
-                error_type=type(e).__name__,
-                error_message=str(e),
-            )
-            raise
+        self._cache.invalidate_pattern("industry:*")

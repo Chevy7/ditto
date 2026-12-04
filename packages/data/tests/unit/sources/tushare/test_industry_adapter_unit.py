@@ -3,6 +3,7 @@
 from datetime import date
 
 import polars as pl
+import pytest
 import pytest_mock
 from ditto_data.sources.tushare.adapters.industry import IndustryTushareAdapter
 
@@ -86,6 +87,67 @@ class TestIndustryTushareAdapterFetchSWIndustry:
         # Assert
         assert len(result) == 0
         assert "industry_name" in result.columns
+
+
+def test_sw_catalog_resolves_parent_indexes_and_includes_unpublished_industries(
+    mocker: pytest_mock.MockFixture,
+) -> None:
+    client = mocker.Mock()
+    client.query.return_value = pl.DataFrame(
+        {
+            "index_code": ["801010.SI", "801012.SI", "850111.SI"],
+            "industry_name": ["农林牧渔", "种植业", "种子"],
+            "level": ["L1", "L2", "L3"],
+            "industry_code": ["110000", "110100", "110101"],
+            "parent_code": ["0", "110000", "110100"],
+            "is_pub": ["1", "1", "0"],
+            "src": ["SW2021"] * 3,
+        }
+    )
+
+    result = IndustryTushareAdapter(_client=client).fetch_sw_industry(level=None)
+
+    client.query.assert_called_once_with(
+        api_name="index_classify",
+        src="SW2021",
+        fields="index_code,industry_name,level,industry_code,parent_code,is_pub,src",
+    )
+    assert result.select("source_ticker", "industry_level", "parent_id").rows() == [
+        ("801010.SI", 1, None),
+        ("801012.SI", 2, "801010.SI"),
+        ("850111.SI", 3, "801012.SI"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("levels", "parent_codes", "message"),
+    [
+        (["L1", "L2", "L2"], ["0", "110000", "110000"], "must include L1"),
+        (["L1", "L2", "L3"], ["0", "110000", "110000"], "missing or invalid parent"),
+    ],
+)
+def test_sw_catalog_rejects_an_incomplete_tree(
+    mocker: pytest_mock.MockFixture,
+    levels: list[str],
+    parent_codes: list[str],
+    message: str,
+) -> None:
+    from ditto_data.errors import SourceFetchError
+
+    client = mocker.Mock()
+    client.query.return_value = pl.DataFrame(
+        {
+            "index_code": ["801010.SI", "801012.SI", "850111.SI"],
+            "industry_name": ["农林牧渔", "种植业", "种子"],
+            "level": levels,
+            "industry_code": ["110000", "110100", "110101"],
+            "parent_code": parent_codes,
+            "src": ["SW2021"] * 3,
+        }
+    )
+
+    with pytest.raises(SourceFetchError, match=message):
+        IndustryTushareAdapter(_client=client).fetch_sw_industry(level=None)
 
 
 class TestIndustryTushareAdapterFetchSWIndustryConcepts:

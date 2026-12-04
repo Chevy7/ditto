@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 59a7b9488764075f8737ecdd929673255062e24d155e85b1ca8913c29a5abe35
+ * Schema SHA-256: 97cb8285234902c82c456c73535c2545135045f99f84fd552d6d53c5ef168d75
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -2528,7 +2528,7 @@ export interface paths {
         };
         /**
          * List Industries
-         * @description 行业分类目录（SW;CSRC 2002 权限不足→coverage partial）.
+         * @description 申万行业分类目录，支持一级、二级及三级筛选，返回父级 ID。
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */

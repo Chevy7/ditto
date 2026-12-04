@@ -213,7 +213,7 @@ class EtfIndexFacade:
             end_date=end_date,
         )
 
-    def fetch_sw_industry(self, level: int = 1) -> pl.DataFrame:
+    def fetch_sw_industry(self, level: int | None = 1) -> pl.DataFrame:
         """获取申万行业分类."""
         return fetch_sw_industry(self._industry, level)
 

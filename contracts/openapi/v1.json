@@ -50829,7 +50829,7 @@
     },
     "/api/v1/metadata/industries": {
       "get": {
-        "description": "行业分类目录（SW;CSRC 2002 权限不足→coverage partial）.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "description": "申万行业分类目录，支持一级、二级及三级筛选，返回父级 ID。\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "metadata_list_industries",
         "parameters": [
           {

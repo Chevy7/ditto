@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from typing import NamedTuple
 from unittest.mock import MagicMock
+from zoneinfo import ZoneInfo
 
 import polars as pl
 import pytest
@@ -206,26 +207,18 @@ def test_industry_mapping_handler_fetches_full_ledger(
 
 
 @pytest.mark.unit
-def test_industry_classification_handler_concats_sw_and_csrc(
+def test_industry_classification_handler_publishes_the_sw_tree_when_csrc_is_down(
     sources: _MockSources,
 ) -> None:
-    """#517：分类快照 = 申万 L1 + 证监会两源拼接，级别统一 L 前缀。"""
     sources.metadata.fetch_sw_industry.return_value = pl.DataFrame(
         {
-            "source_ticker": ["801010.SI"],
-            "industry_name": ["农林牧渔"],
-            "level": [1],
-            "industry_level": [1],
+            "source_ticker": ["801010.SI", "801012.SI", "850111.SI"],
+            "industry_name": ["农林牧渔", "种植业", "种子"],
+            "industry_level": [1, 2, 3],
+            "parent_id": [None, "801010.SI", "801012.SI"],
         }
     )
-    sources.metadata.fetch_csrc_industry.return_value = pl.DataFrame(
-        {
-            "industry_id": ["C39"],
-            "industry_name": ["计算机、通信和其他电子设备制造业"],
-            "industry_level": ["L2"],
-            "source": ["csrc"],
-        }
-    )
+    sources.metadata.fetch_csrc_industry.side_effect = RuntimeError("HTTP 502")
     handlers = build_daily_fetch_handlers(
         sources.fetchers,
         "2026-09-01",
@@ -237,52 +230,12 @@ def test_industry_classification_handler_concats_sw_and_csrc(
 
     frame = handlers[Dataset.INDUSTRY_CLASSIFICATION]()
 
-    assert frame.columns == [
-        "industry_id",
-        "industry_name",
-        "industry_level",
-        "knowledge_date",
-        "classification_version",
-        "source",
+    sources.metadata.fetch_sw_industry.assert_called_once_with(level=None)
+    sources.metadata.fetch_csrc_industry.assert_not_called()
+    assert frame["industry_level"].to_list() == ["L1", "L2", "L3"]
+    assert frame["parent_id"].to_list() == [None, "801010.SI", "801012.SI"]
+    assert frame["source"].unique().to_list() == ["sw"]
+    assert frame["classification_version"].unique().to_list() == ["SW2021"]
+    assert frame["knowledge_date"].unique().to_list() == [
+        datetime.now(ZoneInfo("Asia/Shanghai")).date()
     ]
-    rows = frame.sort("industry_id").to_dicts()
-    assert [row["industry_id"] for row in rows] == ["801010.SI", "C39"]
-    assert [row["industry_level"] for row in rows] == ["L1", "L2"]
-    assert [row["source"] for row in rows] == ["sw", "csrc"]
-    assert [row["classification_version"] for row in rows] == [
-        "SW2021",
-        "CSRC2012",
-    ]
-
-
-@pytest.mark.unit
-def test_industry_classification_degrades_to_sw_on_csrc_auth_reject(
-    sources: _MockSources,
-) -> None:
-    """#517：csrc 端点被 transport 权限拒（2002）时降级 SW-only 留痕."""
-    from ditto_data.errors import SourceAuthenticationError
-
-    sources.metadata.fetch_sw_industry.return_value = pl.DataFrame(
-        {
-            "source_ticker": ["801010.SI"],
-            "industry_name": ["农林牧渔"],
-            "level": [1],
-            "industry_level": [1],
-        }
-    )
-    sources.metadata.fetch_csrc_industry.side_effect = SourceAuthenticationError(
-        message="token不对", source="tushare"
-    )
-    handlers = build_daily_fetch_handlers(
-        sources.fetchers,
-        "2026-09-01",
-        DailyContextCallbacks(
-            fetch_commodity_daily=lambda _trade_date: pl.DataFrame(),
-            get_cached_index_codes=lambda: [],
-        ),
-    )
-
-    frame = handlers[Dataset.INDUSTRY_CLASSIFICATION]()
-
-    assert frame.height == 1
-    assert frame.row(0, named=True)["source"] == "sw"

@@ -171,7 +171,7 @@ async def list_industries(
     is_active: bool = True,
     industry_level: str | None = None,
 ) -> APIResponse[list[dict[str, object]]]:
-    """行业分类目录（SW;CSRC 2002 权限不足→coverage partial）."""
+    """申万行业分类目录，支持一级、二级及三级筛选，返回父级 ID。"""
     df = await asyncio.to_thread(
         facade.list_industries,
         is_active=is_active,
@@ -184,6 +184,7 @@ async def list_industries(
                 "industry_id": row.get("industry_id"),
                 "industry_name": row.get("industry_name"),
                 "industry_level": row.get("industry_level"),
+                "parent_id": row.get("parent_id"),
                 "source": row.get("source"),
                 "is_active": row.get("is_active"),
             }
