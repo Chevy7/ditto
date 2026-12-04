@@ -549,3 +549,25 @@ ETF 限价供应商在 2019-06-26 至 12-31 提供 129 个交易日的来源窗�
 ### 12-04 资源和基线
 
 清除 14 个可从正式归档或公开原件逐字节恢复的临时下载及可再生字节码，移除文件占用 4,423,680 字节，清理前后卷可用空间净增 2,818,048 字节。单写进程最高常驻 394,231,808 字节，系统内存实测可用 57%。15:22 复测正式数据卷可用 16.14 GiB，单份恢复配方输入的逻辑量为 23.95 GiB，差约 7.81 GiB。正式备份及临时目录均为空，空闲时将 SQLite 写入日志由 4,161,232 字节归零。正式 Web 和 API 同为 `8e87682f0`，在册 25 个版本，两处生效指针对应 12-03 收盘。唯一基线切换、正式恢复及旧版本退役仍待完整历史来源和容量。见 `issuer-archive-20261204/verified-temporary-cleanup.json`、`live-runtime-and-resource-status.json` 和 `live-recovery-input-footprint-after-scope-correction.json`。逐表余项见 `issuer-archive-20261204/local-130-49项未完成清单.md`。
+
+## 12-04 按用途验收及切换回执
+
+### 候选资格
+
+- 发布候选 `9e09050ba`，待切换的唯一基线 `504bea6c2900a6ce8d2264280532ef88c1f8049059fdbc51d8ec1501be04e691`。基线绑定 12 月 3 日 A 股 `ffe64d8ff`、ETF `487bab94f` 与八项附属观察。最近合格场内份额日期为 12 月 2 日。12 月 3 日份额已有来源回执，登记知识日为 12 月 5 日。 [实际基线绑定](/Users/chevy/Desktop/code/ditto-local-130/.cache/local-130-implementation/staged-baseline.json) · [场内份额读回](/Users/chevy/Desktop/code/ditto-local-130/.cache/local-130-implementation/formal-share-candidate.json)
+- 九张快照涉及 33 个证券日。固定快照重放逐一拒绝，原始快照均可审计，16 张合格回执的 39 个证券日逐一读回。历史余项按 49 项台账的用途与重开条件继续留存。 [正式数据读回](/Users/chevy/Desktop/code/ditto-local-130/.cache/local-130-implementation/etf-withdrawal-readback.json) · [使用边界](../local-130-use-acceptance.md)
+- 切换前正式策略预检用同一 A 股规范版本查选股轮动。11 月 2 日和 12 月 1 日财务共同覆盖分别为 5,532／5,576 和 5,571／5,580。后一日 E/P 所需利润、EPS 为 5,579／5,580，ROE 同报告期亦为 5,579／5,580。2018 窗口在首个决策日 01-02 因当时可知财务共同覆盖 0／3,467 拒绝。 [近期策略分母](/Users/chevy/Desktop/code/ditto-local-130/.cache/local-130-implementation/precutover-selection-recent.json) · [历史拒绝](/Users/chevy/Desktop/code/ditto-local-130/.cache/local-130-implementation/precutover-selection-historical.json)
+- 联合读检查两市场在目标日期开市、归档对象可用及日级观察实际日期。冻结副本上检出 11 条全球指数序列只到 12 月 2 日，联合请求按证券剔除旧行。份额最新值和同源相邻日变化保留使用的截止和两端身份。收盘争用保留可重试回执，两个市场等待期间合格财务仍可登记。基线接续沿收盘进程的运行版本校验。 [联合日期读回](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/frozen-joint-daily-readback.json) · [接续与运行身份回归](/Users/chevy/Desktop/code/ditto-local-130/.cache/local-130-implementation/identity-and-qualification.log)
+- `9e09050ba` 独立检出后端全量 19,178 项通过、71 项按门禁条件跳过，类型 0 错误、0 警告，43 项导入契约和 4 项 OpenAPI 契约测试通过。Web 生产构建制品登记同一提交。 [后端全量](/Users/chevy/Desktop/code/ditto-local-130/.cache/local-130-implementation/backend-final-candidate.log) · [类型](/Users/chevy/Desktop/code/ditto-local-130/.cache/local-130-implementation/type-final-candidate.log) · [架构](/Users/chevy/Desktop/code/ditto-local-130/.cache/local-130-implementation/arch-final-candidate.log) · [契约](/Users/chevy/Desktop/code/ditto-local-130/.cache/local-130-implementation/contract-final-candidate.log) · [生产构建](/Users/chevy/Desktop/code/ditto-local-130/.cache/local-130-implementation/identity-release-build.log)
+
+### 停写和恢复
+
+北京时间 16:21:06 停写，16:21:19 确认正式写者已退出。16:30:00 至 16:31:28 冻结 11 个配方物理输入，采用同卷 APFS 独立文件。16:31:59 恢复原服务。配方从冻结副本生成正式备份，恢复隔离核对要求正式旧根与冻结源均不可访问。此次操作验证新根可独立恢复，同一 APFS 卷物理故障仍属于共同故障域。 [停写回执](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/pause-and-backup.json) · [冻结输入](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/stopped-root-receipt.json)
+
+冻结树先行在旧根及网络受限的进程中读回八项附属观察，12 月 3 日 600519.SH 和 510300.SH 执行价分别为 1,485 元和 4.129 元。600519.SH 三表各 8 行，最新报告期 2026-09-30。510300.SH 最近合格份额为 5,562,408.77 万份，较上一合格相邻交易日减少 47,880 万份。保存的研究报告读回 10 个净值点与 4 笔交易。 [冻结输入读回](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/stopped-root-final-candidate-smoke.json)
+
+### 自然增量与退役
+
+按正式交易日历，若 12 月 4 日 21:55 前切换并从该夜链起连续达标，第五个适用交易日为 12 月 10 日。两个收盘检查点的账分别最早于 12 月 10 日 22:45、12 月 11 日 07:30 集齐。两融、季报和事件按各自到期时点取证。 [正式交易日历](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/planned-natural-session-calendar.json) · [正式观察口径](local-112.md)
+
+正式规范库只读盘点有 25 个登记版本，无未登记发布残留。21 个版本在当前、收盘登记或基线目录可查到绑定，另三处旧身份仍由原收盘回执引用。切换后按实际引用、打开句柄和恢复输入复查，已结批且可重建的试制品纳入清理。 [登记引用盘点](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/retirement-registered-reference-preview.json) · [未登记残留预览](/Users/chevy/Desktop/code/ditto/.cache/local-130/recovery-20261204-162105/retirement-unregistered-preview.json)
