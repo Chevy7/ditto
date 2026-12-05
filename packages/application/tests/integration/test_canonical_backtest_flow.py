@@ -57,7 +57,11 @@ from ditto_data.ingestion.partition_state import (
 )
 from ditto_data.ingestion.partition_state_store import SQLitePartitionLifecycleStore
 from ditto_data.provider import BarQuery
-from ditto_data.services.canonical_data import CanonicalDataService, CanonicalDataset
+from ditto_data.services.canonical_data import (
+    CanonicalDataService,
+    CanonicalDataset,
+    PublicationInputs,
+)
 from ditto_data.services.paid_rights import RetainedPaidRightsSnapshot
 from ditto_kernel.identity import InstrumentId
 from ditto_platform.foundation import SQLiteClient, SQLitePool
@@ -94,7 +98,22 @@ class _HoldHalf:
         return frame.with_columns(pl.lit(0.5).alias("weight"))
 
 
-def _retain(client, root, frames, *, receipt=_RECEIPT, window=None):
+def _retain(client, root, frames, *, receipt=_RECEIPT, window=None, complete_at=None):
+    # Default 2014 fixtures include real-time factor evidence as well as the
+    # later bulk response. Explicitly dated receipts use only the supplied time.
+    if (
+        window is None
+        and receipt == _RECEIPT
+        and (factors := frames.get("adj_factor")) is not None
+    ):
+        for (day,), daily in factors.group_by("trade_date"):
+            _retain(
+                client,
+                root,
+                {"adj_factor": daily},
+                receipt=datetime(day.year, day.month, day.day, 10, tzinfo=UTC),
+                window=(day.isoformat(), day.isoformat()),
+            )
     snapshots = SQLiteProviderSnapshotStore(client, now=lambda: receipt)
     lifecycle = SQLitePartitionLifecycleStore(client)
     payloads = FilesystemProviderPayloadStore(root)
@@ -167,7 +186,7 @@ def _retain(client, root, frames, *, receipt=_RECEIPT, window=None):
         lifecycle.advance_partition(
             snapshot.snapshot_id,
             PartitionLifecycleStatus.COMPLETE,
-            occurred_at=receipt,
+            occurred_at=complete_at or receipt,
             evidence_id=snapshot.snapshot_id,
         )
     return SnapshotReadService(snapshots, payloads, lifecycle)
@@ -273,6 +292,174 @@ def _frames_with_execution_conflict(gap_day, reason):
             .alias("adj_factor")
         )
     return frames
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+@pytest.mark.parametrize("nonempty_omission", [False, True])
+def test_published_stock_history_keeps_the_factor_known_at_each_decision(
+    tmp_path, nonempty_omission
+):
+    first, last = "2026-11-16", "2026-11-19"
+    ticker, iid = "920892.BJ", InstrumentId(7_000_001)
+    days = pl.date_range(
+        date.fromisoformat(first), date.fromisoformat(last), eager=True
+    )
+    prices = [10.29, 10.42, 10.26, 9.93]
+    keys = pl.DataFrame({"source_ticker": [ticker] * 4, "trade_date": days})
+    dated = keys.with_columns(pl.col("trade_date").alias("knowledge_date"))
+    prior_factors = [2.9167, 2.7916, 2.7916, 2.7916]
+    frames = {
+        "calendar": keys.select("trade_date").with_columns(
+            pl.lit(True).alias("is_open")
+        ),
+        "stock_daily": dated.with_columns(
+            *(
+                pl.Series(name, prices)
+                for name in ("open", "high", "low", "close", "pre_close")
+            ),
+            pl.lit(1000.0).alias("volume"),
+            pl.lit(10000.0).alias("amount"),
+        ),
+        "adj_factor": dated.with_columns(pl.Series("adj_factor", prior_factors)),
+        "stock_status": keys.with_columns(
+            pl.lit(False).alias("is_suspended"),
+            pl.lit(False).alias("is_st"),
+            pl.lit("L").alias("list_status"),
+        ),
+        "stock_limit": keys.with_columns(
+            pl.lit(12.0).alias("up_limit"), pl.lit(8.0).alias("down_limit")
+        ),
+    }
+    pool = SQLitePool(str(tmp_path / "catalog.sqlite"))
+    try:
+        client = SQLiteClient(pool)
+        root = tmp_path / "retained"
+        _retain(
+            client,
+            root,
+            frames,
+            window=(first, last),
+            receipt=datetime(2026, 11, 19, 13, tzinfo=UTC),
+        )
+        _retain(
+            client,
+            root,
+            {
+                "adj_factor": frames["adj_factor"]
+                .head(1)
+                .with_columns(pl.lit("OTHER.SH").alias("source_ticker"))
+                if nonempty_omission
+                else None
+            },
+            window=(first, first),
+            receipt=datetime(2026, 11, 21, 13, tzinfo=UTC),
+        )
+        _retain(
+            client,
+            root,
+            {
+                "adj_factor": dated.with_columns(
+                    (pl.col("trade_date").dt.day() * 1.0).alias("adj_factor")
+                )
+            },
+            window=(first, last),
+            receipt=datetime(2026, 11, 23, 16, tzinfo=UTC),
+            complete_at=datetime(2026, 11, 27, 12, tzinfo=UTC),
+        )
+        reader = _retain(
+            client,
+            root,
+            {"adj_factor": dated.with_columns(pl.lit(2.7917).alias("adj_factor"))},
+            window=(first, last),
+            receipt=datetime(2026, 11, 26, 15, 59, 59, tzinfo=UTC),
+            complete_at=datetime(2026, 11, 26, 16, tzinfo=UTC),
+        )
+        service = CanonicalDataService(tmp_path / "canonical")
+        prepared = FrozenHistoryProvider(
+            reader, frozen_at=datetime(2026, 11, 29, tzinfo=UTC)
+        )
+        request = HistoryFreezeRequest({ticker: iid}, "stock", first, last)
+        prepared.freeze(request)
+        query = BarQuery(instruments=(ticker,), start=first, end=last)
+        exec_query = replace(query, with_execution_state=True)
+        datasets, inputs = prepared.publication(
+            PublicationInputs(
+                source_observations=tuple(
+                    str(row["snapshot_id"]) for row in prepared.sources
+                ),
+                source_cutoff=prepared.frozen_at,
+                mapping_hash="1" * 64,
+                rules_hash="2" * 64,
+                code_hash="3" * 64,
+                environment_hash="4" * 64,
+                limitations=(),
+            ),
+            start=first,
+            end=last,
+            execution=prepared.get_bars(exec_query),
+        )
+        version = service.publish(datasets, inputs)
+    finally:
+        pool.close()
+    prepared.release()
+    root.rename(tmp_path / "retained-unavailable")
+
+    restarted = CanonicalDataService(service.root)
+    provider = FrozenHistoryProvider.from_publication(
+        restarted, restarted.bind(version)
+    )
+    provider.freeze(request)
+    feed = ProviderBackedDataFeed(
+        provider,
+        tickers=(ticker,),
+        start_date=first,
+        end_date=last,
+        id_map={ticker: iid},
+        snapshot_providers=SnapshotProviders(
+            requirements=FeedInputRequirements(first, 4)
+        ),
+    )
+    expected = [
+        price * factor / prior_factors[-1]
+        for price, factor in zip(prices, prior_factors, strict=True)
+    ]
+    early = feed.get_history([iid], "2026-11-20", 4)
+    assert early["close"].to_list() == pytest.approx(expected)
+    with pytest.raises(
+        AppBuilderError, match="missing verified stock factor before 2026-11-19"
+    ):
+        provider.get_bars(replace(query, adj="qfq", asof="2026-11-19"))
+    with pytest.raises(
+        AppBuilderError, match="missing verified stock factor before 2026-11-27"
+    ):
+        feed.get_history([iid], "2026-11-27", 4)
+    revised = feed.get_history([iid], "2026-11-28", 4)
+    assert revised["close"].to_list() == pytest.approx(prices)
+    assert (
+        early["adjustment_source_snapshot_id"][0]
+        != revised["adjustment_source_snapshot_id"][0]
+    )
+    assert provider.get_bars(exec_query)["close"].to_list() == prices
+    prior_source = early["adjustment_baseline_source_snapshot_id"][0]
+    assert {
+        str(row["dataset"])
+        for row in provider.published_scope.sources
+        if row["snapshot_id"] == prior_source
+    } == {"adj_factor_versions"}
+
+    legacy = restarted.bind(
+        restarted.publish(
+            {
+                name: data
+                for name, data in datasets.items()
+                if name != "adj_factor_versions"
+            },
+            inputs,
+        )
+    )
+    with pytest.raises(AppBuilderError, match="adj_factor_versions"):
+        FrozenHistoryProvider.from_publication(restarted, legacy).freeze(request)
 
 
 @pytest.mark.integration

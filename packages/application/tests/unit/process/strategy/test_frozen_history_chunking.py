@@ -317,6 +317,11 @@ def _reader(
         s for s in snapshots if s.dataset_id == kw.get("dataset_id", s.dataset_id)
     )
     reader.read.side_effect = lambda identity, **_: contents[identity]
+    reader.completion_times.side_effect = lambda candidates, cutoff: {
+        snapshot.snapshot_id: snapshot.created_at
+        for snapshot in candidates
+        if snapshot.created_at <= cutoff
+    }
     return reader
 
 

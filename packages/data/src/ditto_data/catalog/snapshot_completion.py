@@ -1,7 +1,7 @@
 """Bind durable ingestion evidence to exact provider content."""
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import datetime
 
 from ditto_data.catalog.dataset_spec import REQUIRED_REFERENCE_MARKET_DATASETS
@@ -160,15 +160,24 @@ def completed_snapshots(
 ) -> tuple[ProviderSnapshot, ...]:
     """Bind a batch with one completion read per dataset, without caching state."""
     candidates = tuple(snapshots)
+    completed = retained_completion_times(candidates, lifecycle, completed_before)
+    return tuple(item for item in candidates if item.snapshot_id in completed)
+
+
+def retained_completion_times(
+    snapshots: Sequence[ProviderSnapshot],
+    lifecycle: PartitionLifecycleReader,
+    completed_before: datetime | None,
+) -> dict[str, datetime]:
+    """Read the earliest exact COMPLETE receipt for each retained candidate."""
     checkpoints = (
         checkpoint
-        for dataset_id in {snapshot.dataset_id for snapshot in candidates}
+        for dataset_id in {snapshot.dataset_id for snapshot in snapshots}
         for checkpoint in lifecycle.list_complete(dataset_id=dataset_id)
     )
-    completed = snapshot_completion_times(
-        candidates, checkpoints, completed_before=completed_before
+    return snapshot_completion_times(
+        snapshots, checkpoints, completed_before=completed_before
     )
-    return tuple(item for item in candidates if item.snapshot_id in completed)
 
 
 def snapshot_completion_times(
