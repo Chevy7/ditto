@@ -157,6 +157,40 @@ def _query(
     )
 
 
+@pytest.mark.pit
+def test_published_selection_qualifies_the_dates_each_dataset_serves() -> None:
+    friday = date(2026, 10, 16)
+    monday = date(2026, 10, 19)
+    first = _block("first", friday.isoformat(), friday.isoformat())
+    last = _block("last", monday.isoformat(), monday.isoformat())
+    status = _block(
+        "status", monday.isoformat(), monday.isoformat(), dataset_id="stock_status"
+    )
+    query = _query(first, last, status)
+    request = SnapshotReadinessRequest(
+        fields=(
+            FieldRequirement("stock_daily", "close", first[0].snapshot_id),
+            FieldRequirement("stock_daily", "close", last[0].snapshot_id),
+            FieldRequirement("stock_status", "is_suspended", status[0].snapshot_id),
+        ),
+        required_from=friday,
+        required_to=monday,
+        required_dates_by_dataset={
+            "stock_daily": (friday, monday),
+            "stock_status": (monday,),
+        },
+    )
+    report = query.assess(request)
+    assert report.ready
+    assert report.rule_version == "snapshot-readiness-v3"
+
+    missing_quote = query.assess(
+        replace(request, fields=(request.fields[0], request.fields[2]))
+    )
+    assert missing_quote.fields[0].reason_codes == ("SNAPSHOT_COVERAGE_MISSING",)
+    assert missing_quote.fields[1].ready
+
+
 def _patchwork() -> tuple[tuple[ProviderSnapshot, PartitionCheckpoint], ...]:
     """Backfilled shape: month block, week block, single day, weekend gaps."""
     return (

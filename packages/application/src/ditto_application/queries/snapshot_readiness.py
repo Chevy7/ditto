@@ -80,6 +80,7 @@ class SnapshotReadinessRequest:
     fields: tuple[FieldRequirement, ...]
     required_from: date
     required_to: date
+    required_dates_by_dataset: Mapping[str, tuple[date, ...]] | None = None
 
     def __post_init__(self) -> None:
         """Fail closed on ambiguous or empty input scopes."""
@@ -87,6 +88,10 @@ class SnapshotReadinessRequest:
             raise AppQueryError("snapshot readiness interval is reversed")
         if not self.fields:
             raise AppQueryError("snapshot readiness requires fields")
+        if self.required_dates_by_dataset and not all(
+            self.required_dates_by_dataset.values()
+        ):
+            raise AppQueryError("snapshot readiness requires observation dates")
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,6 +190,11 @@ class SnapshotReadinessQuery:
         return SnapshotReadinessReport(
             ready=all(item.ready for item in fields),
             fields=fields,
+            rule_version=(
+                "snapshot-readiness-v3"
+                if request.required_dates_by_dataset
+                else "snapshot-readiness-v2"
+            ),
         )
 
     def snapshot_reasons(
@@ -264,22 +274,37 @@ class SnapshotReadinessQuery:
         retention already attested per snapshot, and time visibility belongs
         to the caller's cutoff — no coverage reason applies.
         """
-        by_dataset: dict[str, list[ProviderSnapshot]] = {}
+        by_dataset: dict[str, dict[str, ProviderSnapshot]] = {}
+        date_partitioned = {
+            dataset_id
+            for dataset_id in {item.dataset_id for item in request.fields}
+            if self._date_partitioned(dataset_id)
+        }
         for item in request.fields:
             snapshot = snapshots.get(item.snapshot_id)
             if (
-                self._date_partitioned(item.dataset_id)
+                item.dataset_id in date_partitioned
                 and snapshot is not None
                 and snapshot.dataset_id == item.dataset_id
             ):
-                by_dataset.setdefault(item.dataset_id, []).append(snapshot)
-        return frozenset(
-            dataset_id
-            for dataset_id, group in by_dataset.items()
-            if self._union_uncovered(
-                dataset_id, group, request.required_from, request.required_to
-            )
-        )
+                by_dataset.setdefault(item.dataset_id, {})[item.snapshot_id] = snapshot
+        required_dates = request.required_dates_by_dataset or {}
+        uncovered: set[str] = set()
+        for dataset_id, candidates in by_dataset.items():
+            group = list(candidates.values())
+            if dates := required_dates.get(dataset_id):
+                intervals = tuple(_interval(item) for item in group)
+                missing = any(
+                    not any(start <= day <= end for start, end in intervals)
+                    for day in dates
+                )
+            else:
+                missing = self._union_uncovered(
+                    dataset_id, group, request.required_from, request.required_to
+                )
+            if missing:
+                uncovered.add(dataset_id)
+        return frozenset(uncovered)
 
     def _union_uncovered(
         self,

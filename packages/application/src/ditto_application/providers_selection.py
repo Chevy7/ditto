@@ -349,10 +349,14 @@ class AppSelectionProvider(Provider):
         process: RunIndustryAndSecuritySelection,
         readiness: SnapshotReadinessQuery,
         historical_universe: HistoricalUniverseQuery,
+        canonical: CanonicalDataService,
     ) -> SelectionWorkspaceFacade:
         """Expose typed create-selection requests to transport adapters."""
         return SelectionWorkspaceFacade(
-            process, readiness=readiness, historical_universe=historical_universe
+            process,
+            readiness=readiness,
+            historical_universe=historical_universe,
+            canonical=canonical,
         )
 
     @provide
@@ -483,6 +487,7 @@ class AppSelectionProvider(Provider):
         lifecycle: PartitionLifecycleReader,
         readiness: SnapshotReadinessQuery,
         metadata: MetadataService,
+        canonical: CanonicalDataService,
     ) -> HistoricalUniverseQuery:
         """Resolve qualified historical scopes from completed retained evidence."""
 
@@ -497,4 +502,5 @@ class AppSelectionProvider(Provider):
             SnapshotReadService(snapshots, payloads, lifecycle),
             readiness,
             ticker_resolver=resolve_tickers,
+            canonical=canonical,
         )

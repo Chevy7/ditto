@@ -2,13 +2,15 @@
 
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from hashlib import sha256
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 import orjson
 import polars as pl
 from ditto_data.catalog.snapshot_reader import SnapshotContents, SnapshotReadService
+from ditto_data.services.canonical_data import CanonicalDataService, CanonicalRead
 from ditto_data.services.historical_universe import (
     MASTER_FIELDS,
     MEMBERSHIP_FIELDS,
@@ -19,12 +21,21 @@ from ditto_data.services.historical_universe import (
     visible_history,
 )
 
+from ditto_application.canonical_market import CanonicalMarket
 from ditto_application.exceptions import AppQueryError
+from ditto_application.published_history import (
+    PublishedHistoryScope,
+    publication_dataset_sources,
+)
+from ditto_application.published_membership import member_at, membership_timeline
 from ditto_application.queries.snapshot_readiness import (
     FieldRequirement,
     SnapshotReadinessQuery,
     SnapshotReadinessRequest,
 )
+
+CANONICAL_MEMBERSHIP_PREFIX = "canonical:"
+_SHANGHAI = ZoneInfo("Asia/Shanghai")
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,6 +103,7 @@ class HistoricalUniverseResult:
 
     frame: pl.DataFrame
     evidence: dict[str, object]
+    source_snapshot_ids: tuple[str, ...] = ()
 
     @property
     def snapshot_id(self) -> str:
@@ -343,10 +355,103 @@ class HistoricalUniverseQuery:
         readiness: SnapshotReadinessQuery,
         *,
         ticker_resolver: Callable[..., dict[str, int]] | None = None,
+        canonical: CanonicalDataService | None = None,
     ) -> None:
         self._reader = reader
         self._readiness = readiness
         self._ticker_resolver = ticker_resolver
+        self._canonical = canonical
+
+    def resolve_published_stock(
+        self,
+        version_id: str,
+        *,
+        as_of: datetime,
+        knowledge_cutoff: datetime,
+        publication_cutoff: datetime,
+    ) -> HistoricalUniverseResult:
+        """Resolve the exact roster and status published alongside market prices."""
+        if self._canonical is None:
+            raise AppQueryError("HISTORY_PUBLICATION_MISSING")
+        if (
+            any(
+                value.utcoffset() is None
+                for value in (as_of, knowledge_cutoff, publication_cutoff)
+            )
+            or publication_cutoff > knowledge_cutoff
+        ):
+            raise AppQueryError("HISTORY_CUTOFF_INVALID")
+        try:
+            bound = self._canonical.bind(version_id, scope_key="csi_a_share")
+            freeze = bound.manifest.inputs.source_cutoff.astimezone(UTC)
+            if freeze > publication_cutoff:
+                raise ValueError("HISTORY_PUBLICATION_NOT_VISIBLE")
+            scope = PublishedHistoryScope.model_validate(bound.manifest.inputs.context)
+            day = as_of.astimezone(_SHANGHAI).date()
+            if not scope.start <= day <= scope.end:
+                raise ValueError("HISTORY_PUBLICATION_COVERAGE_MISSING")
+            members = (
+                membership_timeline(scope)
+                .filter(
+                    member_at(pl.lit(min(as_of, publication_cutoff).astimezone(UTC)))
+                )
+                .select("instrument_id")
+            )
+            if members.is_empty():
+                raise ValueError("HISTORY_SCOPE_EMPTY")
+            identities = (
+                pl.DataFrame(
+                    scope.roster,
+                    schema={
+                        "instrument_id": pl.Int64,
+                        "list_date": pl.String,
+                        "delist_date": pl.String,
+                    },
+                )
+                .join(members, on="instrument_id", how="semi")
+                .with_columns(pl.col("list_date", "delist_date").cast(pl.Date))
+                .with_columns(
+                    pl.col("list_date").alias("effective_from"),
+                    pl.lit(None, dtype=pl.Date).alias("effective_to"),
+                    pl.lit(freeze).alias("publication_at"),
+                    pl.lit(freeze).alias("available_at"),
+                )
+            )
+            market = CanonicalMarket(
+                self._canonical, bound, publication_cutoff, "stock"
+            )
+            status_sources = publication_dataset_sources(scope.sources).get(
+                "stock_status", set()
+            )
+            status = _published_stock_status(market, day, status_sources).join(
+                members, on="instrument_id", how="semi"
+            )
+            frame = project_historical_universe(
+                identities,
+                status,
+                as_of=day,
+                knowledge_cutoff=knowledge_cutoff,
+                publication_cutoff=publication_cutoff,
+            )
+            self._canonical.assert_usable(bound.version_id)
+        except (OSError, ValueError, pl.exceptions.PolarsError) as error:
+            raise AppQueryError(str(error)) from error
+        status_ids = tuple(sorted(set(status["source_snapshot_id"])))
+        return HistoricalUniverseResult(
+            frame,
+            {
+                "data_version_id": bound.version_id,
+                "universe_id": bound.manifest.inputs.scope_key,
+                "source_snapshot_ids": list(status_ids),
+                "as_of": as_of.isoformat(),
+                "knowledge_cutoff": knowledge_cutoff.isoformat(),
+                "publication_cutoff": publication_cutoff.isoformat(),
+                "rule_version": "published-stock-universe-v1",
+                "observation_count": frame.height,
+                "investable_count": frame.filter(pl.col("investable")).height,
+            },
+            status_ids,
+        )
 
     def pin(self, sources: HistoricalUniverseSources) -> PinnedHistoricalUniverse:
         """Load and structurally validate every pinned member exactly once."""
@@ -410,3 +515,42 @@ class HistoricalUniverseQuery:
             knowledge_cutoff=knowledge_cutoff,
             publication_cutoff=publication_cutoff,
         )
+
+
+def _published_stock_status(
+    market: CanonicalMarket, day: date, status_sources: set[str]
+) -> pl.DataFrame:
+    """Keep attributable daily observations and leave uncovered identities unknown."""
+    dataset = market.publication.manifest.datasets.get("stock_status")
+    schema = {
+        "source_snapshot_id": pl.String,
+        "instrument_id": pl.Int64,
+        "trade_date": pl.Date,
+        "is_suspended": pl.Boolean,
+    }
+    status = (
+        market.read(
+            "stock_status", CanonicalRead(start=day, end=day, columns=tuple(schema))
+        )
+        if dataset is not None and dataset.files_for_window(day, day)
+        else pl.DataFrame(schema=schema)
+    )
+    declared = set(market.publication.manifest.inputs.source_observations)
+    observations = {
+        key: received.astimezone(UTC)
+        for key, received in market.source_observations().items()
+        if key in status_sources and key in declared
+    }
+    return (
+        status.with_columns(
+            pl.col("trade_date").alias("effective_from"),
+            (pl.col("trade_date") + pl.duration(days=1)).alias("effective_to"),
+            pl.col("source_snapshot_id")
+            .replace_strict(
+                observations, default=None, return_dtype=pl.Datetime(time_zone="UTC")
+            )
+            .alias("publication_at"),
+        )
+        .filter(pl.col("publication_at") <= market.cutoff)
+        .with_columns(pl.col("publication_at").alias("available_at"))
+    )

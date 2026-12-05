@@ -66,6 +66,7 @@ from ditto_application.processes.selection.facade import (
     derive_limit_state,
 )
 from ditto_application.queries.historical_universe import (
+    CANONICAL_MEMBERSHIP_PREFIX,
     HistoricalUniverseQuery,
     HistoricalUniverseResult,
     HistoricalUniverseSources,
@@ -443,8 +444,9 @@ class AssembleSelectionFacts:
             ("stock_daily", "stock_status", "stock_basic", _ADJUSTMENT_DATASET),
         )
         as_of_date = request.as_of.astimezone(_SHANGHAI).date()
-        sources = self._roster_sources(request, knowledge)
-        roster = self._resolve_roster(request, sources, knowledge, publication)
+        roster, sources, membership_version = self._resolve_roster(
+            request, market, knowledge, publication
+        )
         nodes = self._plan_factors(request)
         evaluation, tickers = self._load_bars(
             market=market,
@@ -480,6 +482,12 @@ class AssembleSelectionFacts:
             as_of_date=as_of_date,
             catalog=catalog,
         )
+        if isinstance(market, CanonicalMarket):
+            windows["stock_status"] = tuple(
+                row
+                for row in windows["stock_status"]
+                if row.snapshot_id in roster.source_snapshot_ids
+            )
         market_sources = (
             _consumed_market_sources(market, evaluation, raw_cross)
             if isinstance(market, CanonicalMarket)
@@ -496,7 +504,7 @@ class AssembleSelectionFacts:
                 window.snapshot_id for window in windows["stock_daily"]
             ),
             market_context_feature_set_id=None,
-            membership_version="catalog",
+            membership_version=membership_version,
             rotation_algorithm_version=_ROTATION_ALGORITHM_VERSION,
             industries=(),
             rotation_missing_inputs=("industries",),
@@ -514,7 +522,8 @@ class AssembleSelectionFacts:
                             for window in group
                         ),
                         *market_sources,
-                        *sources.snapshot_ids,
+                        *(sources.snapshot_ids if sources is not None else ()),
+                        *roster.source_snapshot_ids,
                     }
                 )
             ),
@@ -675,17 +684,39 @@ class AssembleSelectionFacts:
     def _resolve_roster(
         self,
         request: AssembleSelectionFactsRequest,
-        sources: HistoricalUniverseSources,
+        market: _SelectionMarket,
         knowledge: datetime,
         publication: datetime,
-    ) -> HistoricalUniverseResult:
+    ) -> tuple[HistoricalUniverseResult, HistoricalUniverseSources | None, str]:
         try:
-            return self._history.resolve(
+            if isinstance(market, CanonicalMarket):
+                version = market.publication.version_id
+                if request.universe_id != market.publication.manifest.inputs.scope_key:
+                    # Discovery admits aliases of the full registry roster.
+                    alias = self._roster_sources(request, knowledge)
+                    if (
+                        alias.index_id is not None
+                        or alias.registry_member_ids is not None
+                    ):
+                        raise AppQueryError(
+                            "requested roster differs from the market publication",
+                            details={"reason": "ASSEMBLY_UNIVERSE_SCOPE_UNSUPPORTED"},
+                        )
+                roster = self._history.resolve_published_stock(
+                    version,
+                    as_of=request.as_of,
+                    knowledge_cutoff=knowledge,
+                    publication_cutoff=publication,
+                )
+                return roster, None, f"{CANONICAL_MEMBERSHIP_PREFIX}{version}"
+            sources = self._roster_sources(request, knowledge)
+            roster = self._history.resolve(
                 sources,
                 as_of=request.as_of.astimezone(_SHANGHAI).date(),
                 knowledge_cutoff=knowledge,
                 publication_cutoff=publication,
             )
+            return roster, sources, "catalog"
         except AppQueryError as error:
             raise AppProcessError(str(error), details=error.details) from error
 
@@ -735,6 +766,9 @@ class AssembleSelectionFacts:
             request_lookback=request.lookback_days,
             as_of=as_of_date,
         )
+        needed_leaves = {
+            leaf for node in nodes if node.requested for leaf in node.leaves
+        }
         frame = market.get_bars(
             BarQuery(
                 instruments=tuple(
@@ -743,9 +777,11 @@ class AssembleSelectionFacts:
                 start=start.isoformat(),
                 end=as_of_date.isoformat(),
                 asof=as_of_date.isoformat(),
-                # Governed stock-lane price factors require adjusted prices;
-                # the adjustment lineage binds separately below.
-                adj=ALPHAS["momentum_1m"].price_adjustment,
+                adj=(
+                    ALPHAS["momentum_1m"].price_adjustment
+                    if needed_leaves & _PRICE_LEAVES
+                    else "none"
+                ),
                 # Lineage must come from this dataset's catalog entries, not
                 # any daily-bar dataset sharing the source/ticker/date keys.
                 dataset_id="stock_daily",
@@ -767,9 +803,6 @@ class AssembleSelectionFacts:
                     "assembled selection bars resolved to unexpected identities",
                     details={"reason": "ASSEMBLY_BARS_MISSING"},
                 )
-        needed_leaves = {
-            leaf for node in nodes if node.requested for leaf in node.leaves
-        }
         self._validate_bar_schema(frame, needed_leaves)
         frame = _without_future_knowledge(frame, cutoff)
         if frame.is_empty():
@@ -778,6 +811,8 @@ class AssembleSelectionFacts:
                 details={"reason": "ASSEMBLY_BARS_MISSING"},
             )
         evaluation = frame.sort(["instrument_id", "trade_date"])
+        if isinstance(market, CanonicalMarket):
+            market.require_price_sessions(evaluation, start, as_of_date)
         for leaf in sorted(needed_leaves):
             column = MARKET_BAR_COLUMNS[leaf]
             evaluation = evaluation.with_columns(
@@ -1201,14 +1236,18 @@ def _consumed_market_sources(
     """Bind the publication and the actual receipts behind the selected facts."""
     receipts = {
         *evaluation[_BAR_LINEAGE_COLUMN].drop_nulls().unique(),
-        *evaluation["adjustment_source_snapshot_id"].drop_nulls().unique(),
         *(
             sid
             for row in raw_cross.values()
             if isinstance(sid := row.get(_BAR_LINEAGE_COLUMN), str)
         ),
     }
-    if receipts - market.source_observations().keys():
+    if "adjustment_source_snapshot_id" in evaluation.columns:
+        receipts.update(
+            evaluation["adjustment_source_snapshot_id"].drop_nulls().unique()
+        )
+    declared = set(market.publication.manifest.inputs.source_observations)
+    if receipts - (market.source_observations().keys() & declared):
         raise AppProcessError(
             "canonical selection used unbound market revisions",
             details={"reason": "ASSEMBLY_SNAPSHOT_COVERAGE_MISSING"},

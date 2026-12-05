@@ -112,6 +112,18 @@ class CanonicalMarket:
             self.dates(date.fromisoformat(start), date.fromisoformat(end)), start, end
         )
 
+    def require_price_sessions(
+        self, prices: pl.DataFrame, first: date, last: date
+    ) -> None:
+        """Require a published price observation for each open session."""
+        seen = {day.isoformat() for day in prices["trade_date"].unique()}
+        schedule = self.get_schedule(first.isoformat(), last.isoformat())
+        if set(schedule["trade_date"]) - seen:
+            raise AppProcessError(
+                "published selection prices omit an open session",
+                details={"reason": "ASSEMBLY_SNAPSHOT_COVERAGE_MISSING"},
+            )
+
     def get_bars(self, query: BarQuery) -> pl.DataFrame:
         """Read the same raw and adjusted rows for a stock selection request."""
         if (
