@@ -74,7 +74,6 @@ from ditto_application.queries.market_context_source import (
     PublishedMarketContextSource,
 )
 from ditto_application.queries.metadata import MetadataQueryFacade
-from ditto_application.queries.provider_snapshot import ProviderSnapshotQuery
 from ditto_application.queries.research import ResearchDatasetQuery
 from ditto_application.queries.selection_runs import SelectionRunQueryService
 from ditto_application.queries.snapshot_readiness import SnapshotReadinessQuery
@@ -92,6 +91,7 @@ from ditto_application.queries.technical_analysis_source import (
     PublishedTechnicalAnalysisSource,
 )
 from ditto_application.queries.universe import UniverseQueryFacade
+from ditto_application.settings import ResearchExecutionSettings
 
 __all__ = ["AppMarketQueryProvider"]
 
@@ -340,18 +340,18 @@ class AppMarketQueryProvider(Provider):
         canonical: CanonicalDataService,
         snapshots: ProviderSnapshotReader,
         lifecycle: PartitionLifecycleReader,
-        payloads: ProviderPayloadReader,
+        reads: SnapshotReadService,
         shares: FundShareCoverage,
-        replay: ProviderSnapshotQuery,
+        implementation: ResearchExecutionSettings,
     ) -> WorkstationBaselineService:
         """Bind the baseline to the same source and market readers as close checks."""
         return WorkstationBaselineService(
             canonical,
             snapshots,
             lifecycle,
-            SnapshotReadService(snapshots, payloads, lifecycle),
+            reads,
             shares,
-            replay,
+            implementation,
         )
 
     @provide

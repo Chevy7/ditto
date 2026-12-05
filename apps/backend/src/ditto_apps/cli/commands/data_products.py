@@ -376,6 +376,31 @@ def workstation_baseline(
         container.close()
 
 
+@app.command("publish-workstation-observations")
+def publish_workstation_observations(
+    baseline_id: str | None = typer.Option(None, "--baseline-id"),
+) -> None:
+    """Publish the exact supplementary receipts of a recorded workstation baseline."""
+    container = make_app_container(read_only_metadata=True)
+    try:
+        service = container.get(WorkstationBaselineService)
+        baseline = service.baseline(baseline_id)
+        if baseline is None:
+            raise ValueError("no active workstation baseline")
+        observations = service.prepare_bound_observations(baseline)
+        output_json_dict(
+            {
+                "baseline_id": baseline.baseline_id,
+                "observations": [item.model_dump(mode="json") for item in observations],
+            }
+        )
+    except (AppQueryError, OSError, ValueError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(2) from error
+    finally:
+        container.close()
+
+
 @app.command("stage-workstation-baseline")
 def stage_workstation_baseline() -> None:
     """Register a candidate from the verified current close scopes."""

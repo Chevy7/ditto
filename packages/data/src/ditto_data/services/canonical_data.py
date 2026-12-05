@@ -843,6 +843,18 @@ class CanonicalDataService:
                 sorted(observations, key=lambda item: (item.dataset, item.snapshot_id))
             ),
         )
+        for item in baseline.observations:
+            if item.version_id is not None:
+                inputs = self.bind(
+                    item.version_id, scope_key=item.scope_key
+                ).manifest.inputs
+                if (
+                    inputs.source_observations != (item.snapshot_id,)
+                    or inputs.source_cutoff != item.knowledge_cutoff
+                ):
+                    raise ValueError(
+                        "workstation publication does not match its observation"
+                    )
         with self._registration_writer() as connection:
             connection.execute("""CREATE TABLE IF NOT EXISTS workstation_baselines (
                 id TEXT PRIMARY KEY, manifest BLOB NOT NULL,
@@ -850,7 +862,7 @@ class CanonicalDataService:
             )""")
             connection.execute("""CREATE UNIQUE INDEX IF NOT EXISTS workstation_active
                 ON workstation_baselines(active) WHERE active = 1""")
-            self._assert_versions(connection, set(versions.values()))
+            self._assert_versions(connection, baseline.version_ids)
             connection.execute(
                 """INSERT OR IGNORE INTO workstation_baselines (id, manifest)
                    VALUES (?, ?)""",
@@ -920,9 +932,7 @@ class CanonicalDataService:
             baseline = self._baseline_from(connection, baseline_id)
             if baseline is None:
                 raise ValueError("workstation baseline is not registered")
-            self._assert_versions(
-                connection, {item.version_id for item in baseline.publications}
-            )
+            self._assert_versions(connection, baseline.version_ids)
             connection.execute(
                 "UPDATE workstation_baselines SET active = 0 WHERE active = 1"
             )
@@ -939,6 +949,10 @@ class CanonicalDataService:
             self.bind(item.version_id, scope_key=item.scope_key)
         payloads = FilesystemProviderPayloadStore(evidence_root)
         for binding in baseline.observations:
+            if binding.version_id is not None:
+                self.verify_objects(
+                    self.bind(binding.version_id, scope_key=binding.scope_key)
+                )
             verify_recovery_payloads(
                 evidence_root / "metadata/metadata.sqlite",
                 payloads,

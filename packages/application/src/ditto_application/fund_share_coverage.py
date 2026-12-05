@@ -290,6 +290,19 @@ class FundShareCoverage:
         return set(rows.iter_rows())
 
     def _share_rows(self, frame: pl.DataFrame, day: str, source: str) -> pl.DataFrame:
+        return self.resolve_share_rows(frame, day, source).select(
+            "instrument_id", "knowledge_date", "fd_share"
+        )
+
+    def resolve_share_rows(
+        self,
+        frame: pl.DataFrame,
+        day: str,
+        source: str,
+        *,
+        cutoff: datetime | None = None,
+    ) -> pl.DataFrame:
+        """Project listing identities on the target session using eligible mappings."""
         if frame.is_empty():
             return pl.DataFrame(
                 schema={
@@ -310,13 +323,14 @@ class FundShareCoverage:
                 identifiers=shares["source_ticker"].unique().to_list(),
                 source=source,
                 asof=day,
+                cutoff=cutoff.isoformat() if cutoff is not None else None,
             )
             shares = shares.with_columns(
                 pl.col("source_ticker")
                 .replace_strict(mapping, default=None, return_dtype=pl.Int64)
                 .alias("instrument_id")
             )
-        return shares.select("instrument_id", "knowledge_date", "fd_share")
+        return shares
 
     def verify_exchange_write(
         self,

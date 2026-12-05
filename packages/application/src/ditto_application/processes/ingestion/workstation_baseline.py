@@ -1,7 +1,8 @@
 """Bind qualified close releases and retained observations for workstation use."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time
+from hashlib import sha256
 from math import isfinite
 from zoneinfo import ZoneInfo
 
@@ -21,10 +22,14 @@ from ditto_data.catalog.workstation_baseline import (
 )
 from ditto_data.ingestion.partition_state import PartitionLifecycleReader
 from ditto_data.services.canonical_data import (
+    BoundPublication,
     CanonicalDataService,
+    CanonicalDataset,
     CanonicalPublicationBusy,
     CanonicalRead,
+    PublicationInputs,
 )
+from ditto_data.services.financial_statement_evidence import consolidated_statement_rows
 from ditto_platform.foundation import logger
 
 from ditto_application.exceptions import AppQueryError
@@ -34,21 +39,17 @@ from ditto_application.processes.ingestion.historical_members import (
     FULL_A_SHARE_HISTORY,
 )
 from ditto_application.published_history import PublishedHistoryScope
-from ditto_application.queries.provider_snapshot import (
-    ProviderSnapshotQuery,
-    SnapshotReplayRequest,
-)
-from ditto_application.queries.snapshot_readiness import FieldRequirement
+from ditto_application.settings import ResearchExecutionSettings
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
+_STATEMENTS = ("income_statement", "balance_sheet", "cash_flow")
 _OBSERVATION_DATASETS = (
-    "income_statement",
-    "balance_sheet",
-    "cash_flow",
+    *_STATEMENTS,
     "earnings_forecast",
     "earnings_express",
     "global_index_daily",
 )
+_OBSERVATION_RULES = sha256(b"workstation-observation-v1").hexdigest()
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +63,8 @@ class ListedShareObservation:
     change_10k: float | None
     knowledge_cutoff: datetime
     previous_snapshot_id: str | None
+    data_version_id: str
+    previous_data_version_id: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,7 +79,7 @@ class WorkstationInput:
 
 
 class WorkstationBaselineService:
-    """Use existing canonical and snapshot readers for one fixed workstation input."""
+    """Publish or read the exact standard inputs in one workstation baseline."""
 
     def __init__(
         self,
@@ -85,14 +88,14 @@ class WorkstationBaselineService:
         lifecycle: PartitionLifecycleReader,
         reads: SnapshotReadService,
         shares: FundShareCoverage,
-        replay: ProviderSnapshotQuery,
+        implementation: ResearchExecutionSettings,
     ) -> None:
         self._canonical = canonical
         self._snapshots = snapshots
         self._lifecycle = lifecycle
         self._reads = reads
         self._shares = shares
-        self._replay = replay
+        self._implementation = implementation
 
     def baseline(self, baseline_id: str | None = None) -> WorkstationBaseline | None:
         """Resolve the current or explicitly named baseline once for an operation."""
@@ -146,8 +149,9 @@ class WorkstationBaselineService:
         for dataset in _OBSERVATION_DATASETS:
             if snapshot := self._latest_market_observation(dataset, day):
                 try:
-                    binding = self._binding(snapshot)
-                    self.read_observation(binding)
+                    binding = self._publish_observation(self._binding(snapshot))
+                except CanonicalPublicationBusy:
+                    raise
                 except (AppQueryError, OSError, ValueError) as error:
                     logger.warning(
                         "Workstation observation unavailable",
@@ -190,10 +194,12 @@ class WorkstationBaselineService:
             observation_through = max(
                 day, max((item.through for item in active.observations), default=day)
             )
-            candidate = self.stage(versions, observation_through=observation_through)
-            if candidate == active:
-                return
             try:
+                candidate = self.stage(
+                    versions, observation_through=observation_through
+                )
+                if candidate == active:
+                    return
                 self._canonical.activate_workstation_baseline(
                     candidate.baseline_id,
                     previous=active.baseline_id,
@@ -214,18 +220,18 @@ class WorkstationBaselineService:
             versions = {item.scope_key: item.version_id for item in active.publications}
             if (etf_version := versions.get(CLOSE_ETF_HISTORY)) is None:
                 return
-            shares = self._share_bindings(etf_version, datetime.now(UTC))
             current_shares = {
                 item.snapshot_id: item
                 for item in active.observations
                 if item.dataset == "fund_share"
             }
-            if {item.snapshot_id: item for item in shares} == current_shares:
-                return
             other_observations = tuple(
                 item for item in active.observations if item.dataset != "fund_share"
             )
             try:
+                shares = self._share_bindings(etf_version, datetime.now(UTC))
+                if {item.snapshot_id: item for item in shares} == current_shares:
+                    return
                 candidate = self._canonical.stage_workstation_baseline(
                     versions, other_observations + shares
                 )
@@ -253,8 +259,13 @@ class WorkstationBaselineService:
             return False
         return True
 
-    def read_observation(self, binding: BaselineObservation) -> pl.DataFrame:
-        """Read exact retained bytes under their completion and acquisition cutoff."""
+    def prepare_bound_observations(
+        self, baseline: WorkstationBaseline
+    ) -> tuple[BaselineObservation, ...]:
+        """Publish the exact supplementary inputs of a registered baseline."""
+        return tuple(self._publish_observation(item) for item in baseline.observations)
+
+    def _observation_snapshot(self, binding: BaselineObservation) -> ProviderSnapshot:
         snapshot = self._snapshots.get_snapshot(binding.snapshot_id)
         if (
             snapshot is None
@@ -263,16 +274,133 @@ class WorkstationBaselineService:
             != (binding.dataset, binding.source, binding.checksum)
         ):
             raise AppQueryError("workstation observation is unavailable")
+        return snapshot
+
+    def _publish_observation(
+        self, binding: BaselineObservation, *, retained: pl.DataFrame | None = None
+    ) -> BaselineObservation:
+        snapshot = self._observation_snapshot(binding)
+        if self._is_verified_empty(snapshot) and self._binding(snapshot) == binding:
+            return binding
+        if not snapshot.payload_retained:
+            raise AppQueryError("workstation observation payload is unavailable")
+        if binding.version_id is not None:
+            self._bind_observation(binding)
+            return binding
+        version = self._canonical.publish_from(
+            lambda: self._prepare_observation(binding, retained)
+        )
+        return binding.model_copy(update={"version_id": version})
+
+    def _prepare_observation(
+        self, binding: BaselineObservation, retained: pl.DataFrame | None
+    ) -> tuple[dict[str, CanonicalDataset], PublicationInputs] | BoundPublication:
+        current = self._canonical.current_for_preparation(binding.scope_key)
+        if current is not None:
+            self._check_observation_publication(binding, current)
+            return current
+        source = (
+            retained
+            if retained is not None
+            else self._reads.read(
+                binding.snapshot_id, completed_before=binding.knowledge_cutoff
+            ).frame
+        )
+        frame = self._visible_observation_rows(binding, source)
+        if binding.dataset in _STATEMENTS:
+            frame = consolidated_statement_rows(frame)
+        if binding.dataset == "fund_share":
+            frame = self._shares.resolve_share_rows(
+                frame,
+                binding.through.isoformat(),
+                binding.source,
+                cutoff=binding.knowledge_cutoff,
+            ).drop_nulls("instrument_id")
+        if frame.is_empty():
+            raise AppQueryError("workstation observation has no qualified rows")
+        if "knowledge_date" not in frame.columns:
+            frame = frame.with_columns(
+                pl.lit(binding.knowledge_cutoff.astimezone(_SHANGHAI).date()).alias(
+                    "knowledge_date"
+                )
+            )
+        frame = frame.with_columns(
+            pl.lit(binding.through).alias("_workstation_date"),
+            pl.lit(binding.snapshot_id).alias("source_snapshot_id"),
+        ).with_row_index("_workstation_row")
+        return {
+            binding.dataset: CanonicalDataset(
+                frame, "_workstation_date", ("_workstation_row",)
+            )
+        }, PublicationInputs(
+            scope_key=binding.scope_key,
+            source_observations=(binding.snapshot_id,),
+            source_cutoff=binding.knowledge_cutoff,
+            mapping_hash=_OBSERVATION_RULES,
+            rules_hash=_OBSERVATION_RULES,
+            code_hash=sha256(self._implementation.code_version.encode()).hexdigest(),
+            environment_hash=self._implementation.environment_lock_hash,
+            limitations=(
+                "Workstation observations use their recorded receipt cutoff.",
+            ),
+        )
+
+    @staticmethod
+    def _check_observation_publication(
+        binding: BaselineObservation, bound: BoundPublication
+    ) -> None:
+        inputs = bound.manifest.inputs
+        if (
+            inputs.source_observations != (binding.snapshot_id,)
+            or inputs.source_cutoff != binding.knowledge_cutoff
+            or set(bound.manifest.datasets) != {binding.dataset}
+        ):
+            raise AppQueryError(
+                "workstation observation publication does not match its receipt"
+            )
+
+    def _bind_observation(self, binding: BaselineObservation) -> BoundPublication:
+        bound = self._canonical.bind(binding.version_id, scope_key=binding.scope_key)
+        self._check_observation_publication(binding, bound)
+        return bound
+
+    def read_observation(
+        self, binding: BaselineObservation, *, instrument_id: int | None = None
+    ) -> WorkstationInput:
+        """Read the standardized projection and preserve the selected cutoff."""
+        snapshot = self._observation_snapshot(binding)
         if not snapshot.payload_retained:
             if self._is_verified_empty(snapshot) and self._binding(snapshot) == binding:
-                return pl.DataFrame()
+                return WorkstationInput(
+                    binding.snapshot_id,
+                    binding.through,
+                    binding.knowledge_cutoff,
+                    pl.DataFrame(),
+                    "VERIFIED_EMPTY_OBSERVATION",
+                )
             raise AppQueryError("workstation observation payload is unavailable")
-        frame = self._reads.read(
-            binding.snapshot_id, completed_before=binding.knowledge_cutoff
-        ).frame
+        bound = self._bind_observation(binding)
+        frame = self._canonical.read(
+            bound,
+            binding.dataset,
+            CanonicalRead(
+                instrument_ids=(instrument_id,) if instrument_id is not None else None
+            ),
+        ).drop("_workstation_date", "_workstation_row")
+        return WorkstationInput(
+            bound.version_id, binding.through, binding.knowledge_cutoff, frame
+        )
+
+    @staticmethod
+    def _visible_observation_rows(
+        binding: BaselineObservation, frame: pl.DataFrame
+    ) -> pl.DataFrame:
+        """Filter business dates and publication clocks at an exact receipt cutoff."""
         if "knowledge_date" in frame.columns:
             cutoff = binding.knowledge_cutoff.astimezone(_SHANGHAI).date()
-            frame = frame.filter(pl.col("knowledge_date").cast(pl.Date) <= cutoff)
+            frame = frame.with_columns(pl.col("knowledge_date").cast(pl.Date)).filter(
+                pl.col("knowledge_date") <= cutoff
+            )
         if "available_at" in frame.columns:
             frame = frame.filter(pl.col("available_at") <= binding.knowledge_cutoff)
         if "trade_date" in frame.columns:
@@ -314,8 +442,8 @@ class WorkstationBaselineService:
         )
         if observation is None:
             raise AppQueryError(f"no bound {dataset} by the requested date")
-        frame = self.read_observation(observation)
-        snapshot = self._snapshots.get_snapshot(observation.snapshot_id)
+        result = self.read_observation(observation)
+        frame = result.frame
         if not frame.is_empty():
             if "source_ticker" not in frame.columns:
                 raise AppQueryError("workstation observation has no source ticker")
@@ -323,19 +451,14 @@ class WorkstationBaselineService:
             if same_session and "trade_date" in frame.columns:
                 identity &= pl.col("trade_date") == (day or observation.through)
             frame = frame.filter(identity)
-        reason = None
-        if frame.is_empty():
-            reason = (
-                "VERIFIED_EMPTY_OBSERVATION"
-                if snapshot is not None and self._is_verified_empty(snapshot)
-                else "REQUESTED_IDENTITY_NOT_IN_OBSERVATION"
+        return replace(
+            result,
+            frame=frame,
+            empty_reason=(
+                result.empty_reason or "REQUESTED_IDENTITY_NOT_IN_OBSERVATION"
             )
-        return WorkstationInput(
-            observation.snapshot_id,
-            observation.through,
-            observation.knowledge_cutoff,
-            frame,
-            reason,
+            if frame.is_empty()
+            else None,
         )
 
     def _read_canonical_input(
@@ -390,12 +513,13 @@ class WorkstationBaselineService:
         ]
         if not values:
             return None
-        latest, shares = values[0]
+        latest, (shares, version) = values[0]
         change = None
         cutoff = latest.knowledge_cutoff
         previous_snapshot_id = None
+        previous_version = None
         if len(values) > 1:
-            previous, prior_shares = values[1]
+            previous, (prior_shares, prior_version) = values[1]
             day_index = sessions.index(latest.through)
             if (
                 day_index > 0
@@ -405,6 +529,7 @@ class WorkstationBaselineService:
                 change = shares - prior_shares
                 cutoff = max(cutoff, previous.knowledge_cutoff)
                 previous_snapshot_id = previous.snapshot_id
+                previous_version = prior_version
         return ListedShareObservation(
             latest.snapshot_id,
             latest.through,
@@ -413,28 +538,18 @@ class WorkstationBaselineService:
             change,
             cutoff,
             previous_snapshot_id,
+            version,
+            previous_version,
         )
 
     def _share_value(
         self, item: BaselineObservation, instrument_id: int
-    ) -> float | None:
-        try:
-            frame = self._replay.replay(
-                SnapshotReplayRequest(
-                    (FieldRequirement("fund_share", "fd_share", item.snapshot_id),),
-                    (instrument_id,),
-                    item.through,
-                    item.through,
-                    item.knowledge_cutoff,
-                )
-            ).frames[item.snapshot_id]
-        except AppQueryError as error:
-            if error.details.get("code") == "SNAPSHOT_INSTRUMENT_UNAVAILABLE":
-                return None
-            raise
+    ) -> tuple[float, str] | None:
+        result = self.read_observation(item, instrument_id=instrument_id)
+        frame = result.frame
         value = frame.item(0, "fd_share") if frame.height == 1 else None
         return (
-            float(value)
+            (float(value), result.identity)
             if isinstance(value, (int, float)) and isfinite(value) and value >= 0
             else None
         )
@@ -480,6 +595,7 @@ class WorkstationBaselineService:
                 if cutoff > checked_at:
                     continue
                 binding = binding.model_copy(update={"knowledge_cutoff": cutoff})
+                binding = self._publish_observation(binding, retained=retained)
                 if latest is not None:
                     return (latest, binding)
                 latest = binding
@@ -540,5 +656,10 @@ class WorkstationBaselineService:
             checksum=snapshot.checksum,
             first=session or date.fromisoformat(snapshot.request_start),
             through=session or date.fromisoformat(snapshot.request_end),
-            knowledge_cutoff=max(completed, snapshot.created_at),
+            knowledge_cutoff=max(
+                completed,
+                snapshot.created_at,
+                self._snapshots.get_observed_at(snapshot.snapshot_id)
+                or snapshot.created_at,
+            ),
         )

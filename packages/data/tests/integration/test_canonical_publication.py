@@ -142,6 +142,11 @@ def test_workstation_candidate_requires_its_own_supplementary_evidence(tmp_path)
         through=date(2026, 1, 5),
         knowledge_cutoff=inputs.source_cutoff,
     )
+    with pytest.raises(ValueError, match="scope"):
+        canonical.stage_workstation_baseline(
+            {"market": version},
+            (missing.model_copy(update={"version_id": version}),),
+        )
     candidate = canonical.stage_workstation_baseline({"market": version}, (missing,))
     with pytest.raises(ValueError, match="missing provider snapshot"):
         canonical.verify_baseline_observations(tmp_path, candidate)

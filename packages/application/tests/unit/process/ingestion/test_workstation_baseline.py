@@ -1,6 +1,6 @@
 """Qualification of actual sessions and source inputs in one workstation baseline."""
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from unittest.mock import Mock, call
 
 import polars as pl
@@ -13,6 +13,7 @@ from ditto_application.processes.ingestion.historical_members import (
 from ditto_application.processes.ingestion.workstation_baseline import (
     WorkstationBaselineService,
 )
+from ditto_application.settings import ResearchExecutionSettings
 from ditto_data.catalog.workstation_baseline import (
     BaselineObservation,
     BaselinePublication,
@@ -102,6 +103,7 @@ def test_morning_share_only_refresh_uses_actual_cutoff_and_reloads_newer_baselin
     )
     monkeypatch.setattr(service, "_etf_sessions", lambda _: [_DAY])
     monkeypatch.setattr(service, "_binding", lambda snapshot, *, session: snapshot)
+    monkeypatch.setattr(service, "_publish_observation", lambda item, **_: item)
 
     time_machine.move_to("2026-12-04T08:45:00+08:00", tick=False)
     service.refresh_listed_share()
@@ -131,8 +133,9 @@ def test_morning_share_only_refresh_uses_actual_cutoff_and_reloads_newer_baselin
 
 
 @pytest.mark.pit
-def test_older_index_row_cannot_be_taken_as_a_same_day_workstation_input(monkeypatch):
-    service = WorkstationBaselineService(Mock(), Mock(), Mock(), Mock(), Mock(), Mock())
+def test_published_index_rows_preserve_the_receipt_cutoff_and_same_day_qualification(
+    tmp_path,
+):
     binding = BaselineObservation(
         dataset="global_index_daily",
         source="tushare",
@@ -144,12 +147,31 @@ def test_older_index_row_cannot_be_taken_as_a_same_day_workstation_input(monkeyp
     )
     raw = pl.DataFrame(
         {
-            "source_ticker": ["XIN9", "SPX"],
-            "trade_date": [_PREVIOUS, _DAY],
-            "close": [3000.0, 4000.0],
+            "source_ticker": ["XIN9", "SPX", "SPX"],
+            "trade_date": [_PREVIOUS, _DAY, _DAY],
+            "available_at": [_CUTOFF, _CUTOFF, _CUTOFF + timedelta(microseconds=1)],
+            "close": [3000.0, 4000.0, 999999.0],
         }
     )
-    monkeypatch.setattr(service, "read_observation", lambda _: raw)
+    snapshots, reads = Mock(), Mock()
+    snapshots.get_snapshot.return_value = Mock(
+        dataset_id=binding.dataset,
+        source=binding.source,
+        checksum=binding.checksum,
+        payload_retained=True,
+        research_withdrawn=False,
+    )
+    reads.read.return_value.frame = raw
+    service = WorkstationBaselineService(
+        CanonicalDataService(tmp_path),
+        snapshots,
+        Mock(),
+        reads,
+        Mock(),
+        ResearchExecutionSettings(),
+    )
+    (published,) = service.prepare_bound_observations(_baseline(binding))
+    reads.read.side_effect = AssertionError("consumer opened provider payload")
     for ticker, expected in (("XIN9", []), ("SPX", [_DAY])):
         result = service.read_input(
             _baseline(binding),
@@ -160,7 +182,10 @@ def test_older_index_row_cannot_be_taken_as_a_same_day_workstation_input(monkeyp
             source_ticker=ticker,
             same_session=True,
         )
+        assert result.identity == published.version_id
         assert result.frame["trade_date"].to_list() == expected
+        if ticker == "SPX":
+            assert result.frame["close"].to_list() == [4000.0]
     stale = service.read_input(
         _baseline(binding),
         "global_index_daily",
@@ -170,3 +195,4 @@ def test_older_index_row_cannot_be_taken_as_a_same_day_workstation_input(monkeyp
         source_ticker="XIN9",
     )
     assert stale.frame["trade_date"].to_list() == [_PREVIOUS]
+    assert reads.read.call_count == 1
