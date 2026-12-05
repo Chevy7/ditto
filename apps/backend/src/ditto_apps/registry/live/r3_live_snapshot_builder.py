@@ -35,6 +35,7 @@ from ditto_application.processes.experiments.research_data_artifacts import (
 from ditto_application.processes.experiments.research_policy_artifact import (
     VerifiedInstrumentRulesArtifact,
 )
+from ditto_application.queries.index_weights import read_index_weight_observations
 from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotReader
 from ditto_data.ingestion.partition_state import PartitionLifecycleReader
 from ditto_data.services.canonical_data import CanonicalDataService
@@ -90,6 +91,7 @@ __all__ = [
 # 其冻结时的合成语义，不回写。
 _BUILDER_VERSION = "r3-live-research-snapshot-v7"
 _BENCHMARK_INSTRUMENT_ID = 3_000_149
+_STOCK_INDEX = "000300.SH"
 _CONTROL_PLANE_CREATED_AT = "2026-07-30T00:00:00Z"
 _FACTOR_ARTIFACT_SCHEMA = "ditto.r3-live-factor-registration.v1"
 _PRIMARY_DATASET = {"stock": "stock_daily", "etf": "etf_daily"}
@@ -577,8 +579,11 @@ def _live_membership(
     observed_cutoff: datetime,
 ) -> pl.DataFrame:
     if lane == "stock":
+        observations = read_index_weight_observations(
+            CanonicalDataService(root / "canonical"), _STOCK_INDEX, sessions[-1]
+        )
         return _stock_membership(
-            CanonicalDataService(root / "canonical"),
+            observations,
             sessions,
             observed_cutoff=observed_cutoff,
         )

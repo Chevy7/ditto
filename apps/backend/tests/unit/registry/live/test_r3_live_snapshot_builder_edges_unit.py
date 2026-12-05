@@ -224,8 +224,13 @@ def test_live_membership_dispatches_only_to_the_selected_lane(
         calls.append(("etf", kwargs.get("tickers")))
         return frame
 
+    def read_weights(_canonical: object, index: str, through: date) -> pl.DataFrame:
+        calls.append(("weights", (index, through)))
+        return frame
+
     monkeypatch.setattr(subject, "_stock_membership", stock)
     monkeypatch.setattr(subject, "_etf_membership", etf)
+    monkeypatch.setattr(subject, "read_index_weight_observations", read_weights)
     selected_lane: subject.LiveLane = "stock" if lane == "stock" else "etf"
     tickers = ("510300.SH",) if lane == "etf-explicit" else None
 
@@ -240,7 +245,10 @@ def test_live_membership_dispatches_only_to_the_selected_lane(
     )
 
     assert result.equals(frame)
-    assert calls == [("stock", None) if lane == "stock" else ("etf", tickers)]
+    if lane == "stock":
+        assert calls == [("weights", ("000300.SH", date(2026, 8, 1))), ("stock", None)]
+    else:
+        assert calls == [("etf", tickers)]
 
 
 @dataclass

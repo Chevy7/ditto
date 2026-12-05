@@ -10,17 +10,12 @@ from typing import Literal, cast
 from zoneinfo import ZoneInfo
 
 import polars as pl
-from ditto_application.queries.index_weights import (
-    read_index_weight_observations,
-    visible_index_weight_basket,
-)
-from ditto_data.services.canonical_data import CanonicalDataService
+from ditto_application.queries.index_weights import visible_index_weight_basket
 
 type LiveLane = Literal["stock", "etf"]
 
 LIVE_START = date(2015, 2, 1)
 LIVE_END = date(2026, 7, 31)
-_STOCK_INDEX = "000300.SH"
 _ETF_TICKERS = ("510050", "510300", "510500")
 
 
@@ -78,14 +73,13 @@ def build_calendar_frame(
 
 
 def build_stock_membership_frame(
-    canonical: CanonicalDataService,
+    observations: pl.DataFrame,
     sessions: tuple[date, ...],
     *,
     observed_cutoff: datetime,
 ) -> pl.DataFrame:
     """Project full CSI300 baskets using receipts known before each session."""
     shanghai = ZoneInfo("Asia/Shanghai")
-    observations = read_index_weight_observations(canonical, _STOCK_INDEX, sessions[-1])
     parts: list[pl.DataFrame] = []
     for session in sessions:
         basket = visible_index_weight_basket(
