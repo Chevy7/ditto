@@ -16,6 +16,8 @@ from pydantic import BaseModel, ConfigDict, JsonValue
 from ditto_application.exceptions import AppBuilderError
 
 STOCK_FACTOR_VERSIONS = "adj_factor_versions"
+FUND_FACTOR_VERSIONS = "fund_adj_versions"
+ETF_CHART_SCOPE = "etf_market_chart"
 INDEX_WEIGHT_DATASET = "index_weight"
 FINANCIAL_INDICATOR_DATASET = "fina_indicator"
 

@@ -3,6 +3,9 @@
 from datetime import date
 from os import getenv
 
+from ditto_application.processes.ingestion.prepare_etf_chart_history import (
+    PrepareEtfChartHistory,
+)
 from prefect import flow
 
 from ditto_apps.jobs.close_session import (
@@ -13,6 +16,7 @@ from ditto_apps.jobs.close_session import (
 )
 from ditto_apps.jobs.flows.daily import daily_ingestion_flow, resolve_trade_date
 from ditto_apps.models.close_session import ClosePublicationReceipt
+from ditto_apps.registry.container import make_app_container
 
 
 @flow(
@@ -59,10 +63,20 @@ def nightly_close_flow(trade_date: str = "") -> dict[str, object]:
             if close_needs_followup(ClosePublicationReceipt.model_validate(initial))
             else initial
         )
+        chart_version = None
+        if publication.get("etf_data_version_id"):
+            container = make_app_container(read_only_metadata=True)
+            try:
+                chart_version = container.get(PrepareEtfChartHistory).run(
+                    date.fromisoformat(trade_date)
+                )
+            finally:
+                container.close()
     return {
         "trade_date": trade_date,
         "status": publication["status"],
         "ingestion_state": ingestion.name,
         "initial_publication": initial,
         "publication": publication,
+        "etf_chart_data_version_id": chart_version,
     }

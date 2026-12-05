@@ -1,7 +1,8 @@
-"""Verified stock reads pinned to one market publication and cutoff."""
+"""Verified market reads pinned to one canonical publication and cutoff."""
 
 from dataclasses import dataclass
 from datetime import date, datetime
+from typing import Literal
 from zoneinfo import ZoneInfo
 
 import polars as pl
@@ -17,6 +18,8 @@ from ditto_data.services.market_types import AdjType
 
 from ditto_application.exceptions import AppProcessError
 from ditto_application.published_history import (
+    ETF_CHART_SCOPE,
+    FUND_FACTOR_VERSIONS,
     STOCK_FACTOR_VERSIONS,
     open_trading_schedule,
     visible_daily_facts,
@@ -25,25 +28,33 @@ from ditto_application.published_history import (
 
 
 @dataclass(frozen=True)
-class CanonicalStockMarket:
-    """One immutable stock publication bound to the consumer's time."""
+class CanonicalMarket:
+    """One immutable market publication bound to the consumer's time."""
 
     service: CanonicalDataService
     publication: BoundPublication
     cutoff: datetime
+    asset_class: Literal["stock", "etf"]
 
     @classmethod
     def bind(
-        cls, service: CanonicalDataService, cutoff: datetime
-    ) -> "CanonicalStockMarket":
+        cls,
+        service: CanonicalDataService,
+        cutoff: datetime,
+        *,
+        asset_class: Literal["stock", "etf"] = "stock",
+    ) -> "CanonicalMarket":
         """Bind once and reject a release carrying later inputs."""
-        publication = service.bind(scope_key="csi_a_share")
+        scope = ETF_CHART_SCOPE if asset_class == "etf" else "csi_a_share"
+        publication = service.bind(scope_key=scope)
         if (
             cutoff.utcoffset() is None
             or publication.manifest.inputs.source_cutoff > cutoff
         ):
-            raise ValueError("stock publication is not visible at the requested cutoff")
-        return cls(service, publication, cutoff)
+            raise ValueError(
+                "market publication is not visible at the requested cutoff"
+            )
+        return cls(service, publication, cutoff, asset_class)
 
     def read(self, dataset: str, query: CanonicalRead) -> pl.DataFrame:
         """Read raw standard rows from the bound publication."""
@@ -53,7 +64,7 @@ class CanonicalStockMarket:
         """Return verified receipts bound to this publication."""
         records = self.publication.manifest.inputs.context.get("sources")
         if not isinstance(records, list):
-            raise ValueError("canonical stock source evidence is missing")
+            raise ValueError("canonical market source evidence is missing")
         observed: dict[str, datetime] = {}
         for row in records:
             if not isinstance(row, dict) or not row.get("verified"):
@@ -70,12 +81,17 @@ class CanonicalStockMarket:
 
     def prices(self, query: CanonicalRead) -> pl.DataFrame:
         """Enforce the market close and publication clocks on price rows."""
-        return visible_daily_facts(self.read("stock_daily", query), self.cutoff)
+        return visible_daily_facts(
+            self.read(f"{self.asset_class}_daily", query), self.cutoff
+        )
 
     def factors(self, query: CanonicalRead) -> pl.DataFrame:
         """Read the latest qualified adjustment factor for each key."""
+        dataset = (
+            FUND_FACTOR_VERSIONS if self.asset_class == "etf" else STOCK_FACTOR_VERSIONS
+        )
         return visible_stock_factor_versions(
-            self.read(STOCK_FACTOR_VERSIONS, query),
+            self.read(dataset, query),
             knowledge_date=self.cutoff.astimezone(ZoneInfo("Asia/Shanghai")).date(),
             publication_cutoff=self.cutoff,
             inclusive=True,
@@ -93,7 +109,11 @@ class CanonicalStockMarket:
 
     def get_bars(self, query: BarQuery) -> pl.DataFrame:
         """Read the same raw and adjusted rows for a stock selection request."""
-        if query.dataset_id not in (None, "stock_daily") or query.with_execution_state:
+        if (
+            self.asset_class != "stock"
+            or query.dataset_id not in (None, "stock_daily")
+            or query.with_execution_state
+        ):
             raise ValueError("unsupported selection market dataset")
         mapping = self.publication.manifest.inputs.context.get("ticker_ids")
         if not isinstance(mapping, dict):

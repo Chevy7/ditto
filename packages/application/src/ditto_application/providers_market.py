@@ -109,7 +109,7 @@ class AppMarketQueryProvider(Provider):
         market: MarketQueryFacade,
         canonical: CanonicalDataService,
     ) -> MarketChartQueryFacade:
-        """Wire the stock chart to the same canonical market as strategy reads."""
+        """Wire both market charts to verified publication inputs."""
         return MarketChartQueryFacade(
             snapshot_reader, payload_reader, metadata, market, canonical=canonical
         )

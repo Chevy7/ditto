@@ -1,0 +1,186 @@
+"""Publish ETF chart inputs for the entire registered ETF market."""
+
+from contextlib import ExitStack
+from datetime import UTC, date, datetime, time, timedelta
+from hashlib import sha256
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+
+import orjson
+import polars as pl
+from ditto_data.catalog.dataset_spec import ETF_DAILY_MARKET_CLASSIFIED_DATES
+from ditto_data.catalog.snapshot_reader import SnapshotReadService
+from ditto_data.services.canonical_data import (
+    BoundPublication,
+    CanonicalDataService,
+    CanonicalDataset,
+    PublicationInputs,
+)
+from ditto_data.services.metadata.instrument import SecurityQuery
+from ditto_data.services.metadata_service import MetadataService
+from ditto_kernel.identity import InstrumentId
+
+from ditto_application.processes.ingestion.frozen_history import (
+    FreezeScratchLayout,
+    FrozenHistoryProvider,
+    HistoryFreezeRequest,
+)
+from ditto_application.published_history import (
+    ETF_CHART_SCOPE,
+    FUND_FACTOR_VERSIONS,
+    visible_daily_facts,
+    visible_stock_factor_versions,
+)
+from ditto_application.settings import ResearchExecutionSettings
+
+_EARLIEST = "2014-01-01"
+_SHANGHAI = ZoneInfo("Asia/Shanghai")
+
+
+class PrepareEtfChartHistory:
+    """Publish the verified market-wide quotes and adjustment observations."""
+
+    def __init__(
+        self,
+        snapshots: SnapshotReadService,
+        metadata: MetadataService,
+        canonical: CanonicalDataService,
+        implementation: ResearchExecutionSettings,
+        scratch: FreezeScratchLayout,
+    ) -> None:
+        self._snapshots = snapshots
+        self._metadata = metadata
+        self._canonical = canonical
+        self._implementation = implementation
+        self._scratch = scratch
+
+    def run(self, through: date) -> str:
+        """Prepare one all-market binding through the requested closed session."""
+        close = datetime.combine(through, time(15), _SHANGHAI)
+        if close > datetime.now(UTC):
+            raise ValueError("ETF chart publication requires a closed date")
+        scratch = self._scratch.run_dir(f"etf-charts-{uuid4()}")
+        with ExitStack() as resources:
+
+            def build() -> (
+                tuple[dict[str, CanonicalDataset], PublicationInputs] | BoundPublication
+            ):
+                provider = FrozenHistoryProvider(
+                    self._snapshots, frozen_at=datetime.now(UTC), scratch_root=scratch
+                )
+                resources.callback(provider.release)
+                return self._build(provider, through)
+
+            return self._canonical.publish_from(build)
+
+    def _build(
+        self, provider: FrozenHistoryProvider, through: date
+    ) -> tuple[dict[str, CanonicalDataset], PublicationInputs] | BoundPublication:
+        previous = self._canonical.current_for_preparation(ETF_CHART_SCOPE)
+        if previous is not None and str(previous.manifest.inputs.context["end"]) > str(
+            through
+        ):
+            raise ValueError("ETF chart publication cannot move the active date back")
+        universe = self._metadata.instrument.find_securities(
+            SecurityQuery(asset_class="etf", is_active=None)
+        )
+        aliases = self._metadata.instrument.get_ticker_aliases(
+            universe["instrument_id"].to_list(), source="tushare"
+        )
+        tickers = {ticker: InstrumentId(iid) for ticker, iid, main in aliases if main}
+        alternate = {
+            ticker: InstrumentId(iid)
+            for ticker, iid, main in aliases
+            if not main and ticker not in tickers
+        }
+        if set(tickers.values()) != set(universe["instrument_id"]):
+            raise ValueError("ETF chart market has unbound instrument identities")
+        calendar_end = (through + timedelta(days=31)).isoformat()
+        mapping_hash = sha256(orjson.dumps(sorted(aliases))).hexdigest()
+        code_hash = sha256(self._implementation.code_version.encode()).hexdigest()
+        environment = self._implementation.environment_lock_hash
+        rules = sha256(b"etf-chart-observed-quotes-and-factors/v1").hexdigest()
+        identity = sha256(
+            orjson.dumps([ETF_CHART_SCOPE, mapping_hash, code_hash, environment, rules])
+        ).hexdigest()
+        inventory = provider.pin_preparation_sources(
+            identity, self._canonical, previous
+        )
+        preparation_hash = sha256(
+            orjson.dumps([_EARLIEST, str(through), calendar_end, inventory])
+        ).hexdigest()
+        cached = self._canonical.find_prepared(ETF_CHART_SCOPE, preparation_hash)
+        if cached is not None:
+            return cached
+        provider.freeze(
+            HistoryFreezeRequest(
+                ticker_ids=tickers,
+                asset_class="etf",
+                start=_EARLIEST,
+                end=through.isoformat(),
+                calendar_end=calendar_end,
+                alias_ticker_ids=alternate,
+                primary_tickers=frozenset(tickers),
+                charts_only=True,
+            )
+        )
+        if provider.get_schedule(str(through), str(through)).is_empty():
+            raise ValueError("ETF chart publication end is outside the open sessions")
+        datasets, inputs = provider.publication(
+            PublicationInputs(
+                scope_key=ETF_CHART_SCOPE,
+                source_observations=tuple(
+                    sorted({str(row["snapshot_id"]) for row in provider.sources})
+                ),
+                source_cutoff=provider.frozen_at,
+                mapping_hash=mapping_hash,
+                rules_hash=rules,
+                code_hash=code_hash,
+                environment_hash=environment,
+                limitations=(
+                    "ETF OHLC and adjustment observations support chart reads. "
+                    + "Adjustment requires a visible quote and factor.",
+                ),
+                preparation_hash=preparation_hash,
+            ),
+            start=_EARLIEST,
+            end=through.isoformat(),
+            execution=None,
+        )
+        self._require_closed_market(datasets, through, provider.frozen_at)
+        return datasets, inputs
+
+    def _require_closed_market(
+        self, datasets: dict[str, CanonicalDataset], through: date, cutoff: datetime
+    ) -> None:
+        latest = pl.col("trade_date") == through
+        quotes = visible_daily_facts(
+            datasets["etf_daily"].frame.lazy().filter(latest).collect(), cutoff
+        )
+        sources = quotes["source_snapshot_id"].unique()
+        if len(sources) != 1:
+            raise ValueError("ETF chart end requires one complete market quote receipt")
+        receipt = self._snapshots.read(
+            sources.item(), completed_before=cutoff, row_filter=latest
+        )
+        classified_days = dict(receipt.snapshot.response_metadata).get(
+            ETF_DAILY_MARKET_CLASSIFIED_DATES, ""
+        )
+        if (
+            not receipt.snapshot.market_wide
+            or through.isoformat() not in classified_days.split(",")
+            or quotes.height != receipt.frame.height
+            or set(quotes["source_ticker"]) != set(receipt.frame["source_ticker"])
+        ):
+            raise ValueError("ETF chart end differs from the classified market scope")
+        factors = visible_stock_factor_versions(
+            datasets[FUND_FACTOR_VERSIONS].frame.lazy().filter(latest).collect(),
+            knowledge_date=cutoff.astimezone(_SHANGHAI).date(),
+            publication_cutoff=cutoff,
+            inclusive=True,
+        )
+        missing = quotes.join(
+            factors.select("instrument_id"), on="instrument_id", how="anti"
+        )
+        if not missing.is_empty():
+            raise ValueError(f"ETF chart end has {missing.height} unqualified factors")

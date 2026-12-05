@@ -19,7 +19,7 @@ from ditto_data.services.market_status import is_full_day_suspension
 from ditto_features.technical_analysis.contracts import TechnicalBar
 from ditto_kernel.identity import InstrumentId
 
-from ditto_application.canonical_stock_market import CanonicalStockMarket
+from ditto_application.canonical_market import CanonicalMarket
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_application.queries.metadata import MetadataQueryFacade
@@ -164,7 +164,7 @@ class _SnapshotIndex(NamedTuple):
 
 
 def _published_chart_calendar(
-    market: CanonicalStockMarket, first: date, last: date
+    market: CanonicalMarket, first: date, last: date
 ) -> RetainedCalendarWindow:
     sessions = market.dates(first, last)
     if sessions["is_open"].null_count():
@@ -186,7 +186,7 @@ def _published_chart_calendar(
 
 
 def _published_chart_suspensions(
-    market: CanonicalStockMarket,
+    market: CanonicalMarket,
     query: CanonicalRead,
     first: date,
     last: date,
@@ -203,7 +203,7 @@ def _published_chart_suspensions(
 
 
 def _published_chart_factors(
-    market: CanonicalStockMarket, query: CanonicalRead, observed: dict[str, datetime]
+    market: CanonicalMarket, query: CanonicalRead, observed: dict[str, datetime]
 ) -> dict[str, AdjustmentFactor]:
     return {
         day.isoformat(): AdjustmentFactor(value, sid, available, observed[sid])
@@ -690,18 +690,22 @@ class MarketChartQueryFacade:
             snapshot_reader=snapshots, payload_reader=payloads
         )
 
-    def _published_stock_chart(
+    def _published_market_chart(
         self,
         service: CanonicalDataService,
         request: MarketChartRequest,
         cutoff: datetime,
     ) -> MarketChartView:
         self._market.assert_bars_allowed(
-            asset_class="stock",
+            asset_class=request.asset_class,
             instrument_id=request.instrument_id,
             allow_experimental_data=request.allow_experimental_data,
         )
-        market = CanonicalStockMarket.bind(service, cutoff)
+        market = CanonicalMarket.bind(
+            service,
+            cutoff,
+            asset_class="etf" if request.asset_class == "etf" else "stock",
+        )
         first, last = _status_window(request)
         calendar = _published_chart_calendar(market, first, last)
         if not calendar_has_complete_authority(
@@ -731,7 +735,11 @@ class MarketChartQueryFacade:
             )
             for row in market.prices(query).iter_rows(named=True)
         )
-        suspensions = _published_chart_suspensions(market, query, first, last, observed)
+        suspensions = (
+            _published_chart_suspensions(market, query, first, last, observed)
+            if request.asset_class == "stock"
+            else {}
+        )
         factors = (
             _published_chart_factors(market, query, observed)
             if (raw and request.adjustment != "none")
@@ -739,7 +747,10 @@ class MarketChartQueryFacade:
         )
         if factors:
             self._market.assert_adjustment_allowed(
-                allow_experimental_data=request.allow_experimental_data
+                allow_experimental_data=request.allow_experimental_data,
+                datasets=(
+                    "fund_adj" if request.asset_class == "etf" else "adj_factor",
+                ),
             )
         bars, missing, latest = _chart_rows(
             raw,
@@ -1300,13 +1311,15 @@ class MarketChartQueryFacade:
                 missing_sessions=(),
                 bars=(),
             )
-        if asset_class == "stock" and self._canonical is not None:
+        if self._canonical is not None:
             try:
-                return self._published_stock_chart(self._canonical, request, cutoff)
+                return self._published_market_chart(self._canonical, request, cutoff)
             except KeyError as exc:
                 raise AppQueryError(
                     "canonical chart has unbound source evidence"
                 ) from exc
+            except ValueError as exc:
+                raise AppQueryError(str(exc)) from exc
         calendar, used_calendar_ids = self._load_calendar(request, cutoff)
         if not any(
             max(start_date, request.listed_on or start_date).isoformat()

@@ -134,6 +134,7 @@ from ditto_application.processes.ingestion.stock_valuation_references import (
     verified_suspension_execution_marks,
 )
 from ditto_application.published_history import (
+    FUND_FACTOR_VERSIONS,
     STOCK_FACTOR_VERSIONS,
     LateCashClaim,
     PreparedSourcePart,
@@ -462,6 +463,7 @@ class HistoryFreezeRequest:
     financial_lookback: int = 0
     rank_available: bool = False
     reconstruct_declined_rights: bool = False
+    charts_only: bool = False
 
 
 class FrozenHistoryProvider:
@@ -890,7 +892,7 @@ class FrozenHistoryProvider:
         *,
         start: str,
         end: str,
-        execution: pl.DataFrame | pl.LazyFrame,
+        execution: pl.DataFrame | pl.LazyFrame | None,
     ) -> tuple[dict[str, CanonicalDataset], PublicationInputs]:
         """Describe prepared facts while their private staging remains available."""
         frames = self._publication_datasets(start, end, execution)
@@ -935,7 +937,9 @@ class FrozenHistoryProvider:
             raise AppBuilderError(
                 "publication source cutoff differs from prepared inputs"
             )
-        limitations = inputs.limitations + self._publication_limitations(execution)
+        limitations = inputs.limitations
+        if execution is not None:
+            limitations += self._publication_limitations(execution)
         sources = set(inputs.source_observations)
         sources.update(str(row["snapshot_id"]) for row in self.sources)
         sources.update(ending for endings in end_notices.values() for ending in endings)
@@ -950,7 +954,10 @@ class FrozenHistoryProvider:
         )
 
     def _publication_datasets(
-        self, start: str, end: str, execution: pl.DataFrame | pl.LazyFrame
+        self,
+        start: str,
+        end: str,
+        execution: pl.DataFrame | pl.LazyFrame | None,
     ) -> dict[str, CanonicalDataset]:
         if self._asset_class == "stock" and STOCK_FACTOR_VERSIONS not in self._frames:
             scope = {
@@ -998,7 +1005,7 @@ class FrozenHistoryProvider:
                 else ("instrument_id", "trade_date", "source_snapshot_id")
                 if name == "valuation_metrics"
                 else _STOCK_FACTOR_KEYS
-                if name == STOCK_FACTOR_VERSIONS
+                if name in {STOCK_FACTOR_VERSIONS, FUND_FACTOR_VERSIONS}
                 else (
                     ("trade_date",)
                     if name == "calendar"
@@ -1012,12 +1019,13 @@ class FrozenHistoryProvider:
             )
             for name, frame in self._frames.items()
         }
-        frames[f"{self._asset_class}_execution"] = CanonicalDataset(
-            frame=execution,
-            date_column="trade_date",
-            key_columns=("instrument_id", "trade_date"),
-            time_semantics="execution",
-        )
+        if execution is not None:
+            frames[f"{self._asset_class}_execution"] = CanonicalDataset(
+                frame=execution,
+                date_column="trade_date",
+                key_columns=("instrument_id", "trade_date"),
+                time_semantics="execution",
+            )
         return frames
 
     def _publication_limitations(
@@ -2196,9 +2204,13 @@ class FrozenHistoryProvider:
         self.instrument_ids = tuple(int(iid) for iid in request.ticker_ids.values())
         self._benchmark_ids = dict(request.benchmark or {})
         self._ticker_ids = {**market_scope, **self._benchmark_ids}
+        factor_dataset = {
+            "stock": "adj_factor",
+            "etf": FUND_FACTOR_VERSIONS if request.charts_only else "fund_adj",
+        }[request.asset_class]
         datasets = {
             f"{request.asset_class}_daily": market_scope,
-            "fund_adj" if request.asset_class == "etf" else "adj_factor": market_scope,
+            factor_dataset: market_scope,
             "calendar": {"": InstrumentId(0)},
         }
         if request.asset_class == "stock":
@@ -2235,11 +2247,17 @@ class FrozenHistoryProvider:
                 )
         if request.include_classification:
             self._frames["industry_mapping"] = self._freeze_classification(request)
+        if not request.charts_only:
+            self._freeze_execution_sources(request, market_scope)
+
+    def _freeze_execution_sources(
+        self, request: HistoryFreezeRequest, scope: dict[str, InstrumentId]
+    ) -> None:
         if request.asset_class == "stock":
             self._normalize_stock_quotes(request)
             self._freeze_suspension_anchors(request.start)
         else:
-            self._freeze_etf_limits(request, market_scope)
+            self._freeze_etf_limits(request, scope)
 
     def _freeze_etf_limits(
         self, request: HistoryFreezeRequest, scope: dict[str, InstrumentId]
@@ -2267,7 +2285,11 @@ class FrozenHistoryProvider:
         end: str,
     ) -> pl.DataFrame | pl.LazyFrame:
         # Stock quotes carry cross-year suspension anchors and independent status facts.
-        source_dataset = "adj_factor" if dataset == STOCK_FACTOR_VERSIONS else dataset
+        factor_sources = {
+            STOCK_FACTOR_VERSIONS: "adj_factor",
+            FUND_FACTOR_VERSIONS: "fund_adj",
+        }
+        source_dataset = factor_sources.get(dataset, dataset)
         if dataset == "stock_daily" or (
             self._inventory is None and source_dataset == dataset
         ):
@@ -2275,7 +2297,7 @@ class FrozenHistoryProvider:
         candidates = self._dataset_candidates(
             source_dataset, scope, start=start, end=end
         )
-        if not candidates and dataset != STOCK_FACTOR_VERSIONS:
+        if not candidates and dataset not in factor_sources:
             return self._freeze_dataset(dataset, scope, start=start, end=end)
         if start is None or any(
             s.request_start[:4] != s.request_end[:4] for s in candidates
@@ -2330,7 +2352,7 @@ class FrozenHistoryProvider:
         key = f"{dataset}/{start}/{end}"
         recipe = self._recipe(candidates, start, end)
         completions = None
-        if dataset == STOCK_FACTOR_VERSIONS:
+        if dataset in {STOCK_FACTOR_VERSIONS, FUND_FACTOR_VERSIONS}:
             completions = self._reader.completion_times(candidates, self.frozen_at)
             recipe = hashlib.sha256(
                 orjson.dumps([recipe, completions], option=orjson.OPT_SORT_KEYS)
@@ -2373,7 +2395,7 @@ class FrozenHistoryProvider:
         try:
             frame = (
                 self._freeze_stock_factor_versions(
-                    scope, candidates, completions, start, end
+                    scope, candidates, completions, start, end, evidence_dataset=dataset
                 )
                 if completions is not None
                 else self._freeze_dataset(
@@ -2403,6 +2425,8 @@ class FrozenHistoryProvider:
         completions: dict[str, datetime],
         start: str | None,
         end: str,
+        *,
+        evidence_dataset: str = STOCK_FACTOR_VERSIONS,
     ) -> pl.DataFrame:
         """Keep completed native values and omissions within their request scope."""
         keys = ("source_ticker", "trade_date")
@@ -2413,7 +2437,7 @@ class FrozenHistoryProvider:
             if snapshot.payload_retained:
                 frame = (
                     self._read_verified_snapshot(
-                        snapshot, evidence_dataset=STOCK_FACTOR_VERSIONS
+                        snapshot, evidence_dataset=evidence_dataset
                     )
                     .select(
                         "source_ticker",
@@ -2435,7 +2459,7 @@ class FrozenHistoryProvider:
                     continue
                 if snapshot.snapshot_id != snapshot.expected_snapshot_id():
                     raise AppBuilderError("invalid stock factor window identity")
-                self._source_evidence(snapshot, evidence_dataset=STOCK_FACTOR_VERSIONS)[
+                self._source_evidence(snapshot, evidence_dataset=evidence_dataset)[
                     "verified"
                 ] = empty
                 if self._record_part is not None:

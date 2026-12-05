@@ -19,6 +19,9 @@ from ditto_application.exceptions import (
     AppProcessError,
     AppQueryError,
 )
+from ditto_application.processes.ingestion.prepare_etf_chart_history import (
+    PrepareEtfChartHistory,
+)
 from ditto_application.processes.ingestion.prepare_financial_indicators import (
     PrepareFinancialIndicators,
 )
@@ -91,6 +94,19 @@ def publish_financial_indicators() -> None:
     container = make_app_container(read_only_metadata=True)
     try:
         version_id = container.get(PrepareFinancialIndicators).run()
+        output_json_dict({"data_version_id": version_id, "status": "completed"})
+    finally:
+        container.close()
+
+
+@app.command("publish-etf-chart-history")
+def publish_etf_chart_history(through: str = typer.Option(..., "--through")) -> None:
+    """用留存回执发布全市场 ETF 图表数据。"""
+    container = make_app_container(read_only_metadata=True)
+    try:
+        version_id = container.get(PrepareEtfChartHistory).run(
+            date.fromisoformat(through)
+        )
         output_json_dict({"data_version_id": version_id, "status": "completed"})
     finally:
         container.close()

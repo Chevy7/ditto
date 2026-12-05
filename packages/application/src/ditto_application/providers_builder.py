@@ -55,6 +55,9 @@ from ditto_application.processes.ingestion.data_provider import (
     ServiceBackedDataProvider,
 )
 from ditto_application.processes.ingestion.frozen_history import FreezeScratchLayout
+from ditto_application.processes.ingestion.prepare_etf_chart_history import (
+    PrepareEtfChartHistory,
+)
 from ditto_application.processes.ingestion.prepare_financial_indicators import (
     PrepareFinancialIndicators,
 )
@@ -231,6 +234,7 @@ class AppBuilderFactory(Provider):
     publish_close_history = provide(PublishCloseHistory)
     prepare_index_weights = provide(PrepareIndexWeights)
     prepare_financial_indicators = provide(PrepareFinancialIndicators)
+    prepare_etf_chart_history = provide(PrepareEtfChartHistory)
 
     @provide
     def prepare_strategy_inputs(

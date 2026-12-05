@@ -47,7 +47,7 @@ from ditto_features.factors.alpha import ALPHAS
 from ditto_features.factors.spec import FactorSpec
 from ditto_kernel.identity import InstrumentId
 
-from ditto_application.canonical_stock_market import CanonicalStockMarket
+from ditto_application.canonical_market import CanonicalMarket
 from ditto_application.exceptions import AppProcessError, AppQueryError
 from ditto_application.factor_assembly import (
     MARKET_BAR_COLUMNS,
@@ -425,7 +425,7 @@ class AssembleSelectionFacts:
         knowledge, publication = self._resolve_cutoffs(request, session=session)
         try:
             market = (
-                CanonicalStockMarket.bind(self._provider, publication)
+                CanonicalMarket.bind(self._provider, publication)
                 if isinstance(self._provider, CanonicalDataService)
                 else self._provider
             )
@@ -482,7 +482,7 @@ class AssembleSelectionFacts:
         )
         market_sources = (
             _consumed_market_sources(market, evaluation, raw_cross)
-            if isinstance(market, CanonicalStockMarket)
+            if isinstance(market, CanonicalMarket)
             else ()
         )
         consumes_adjustment = any(
@@ -1194,7 +1194,7 @@ def _covering_chain(
 
 
 def _consumed_market_sources(
-    market: CanonicalStockMarket,
+    market: CanonicalMarket,
     evaluation: pl.DataFrame,
     raw_cross: Mapping[int, Mapping[str, object]],
 ) -> tuple[str, ...]:

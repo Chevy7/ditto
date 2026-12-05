@@ -6,7 +6,7 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from typing import cast
+from typing import Literal, cast
 from unittest.mock import Mock
 
 import polars as pl
@@ -14,6 +14,11 @@ import pytest
 from dishka import Provider, Scope, make_async_container, provide
 from dishka.integrations.fastapi import setup_dishka
 from ditto_application.exceptions import AppQueryError
+from ditto_application.published_history import (
+    ETF_CHART_SCOPE,
+    FUND_FACTOR_VERSIONS,
+    STOCK_FACTOR_VERSIONS,
+)
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_application.queries.market_chart import (
     MarketChartQueryFacade,
@@ -299,8 +304,9 @@ def test_chart_adjustment_uses_visible_exact_factors(tmp_path: Path) -> None:
 
 
 @pytest.mark.pit
-def test_stock_chart_reads_bound_publication_without_loading_provider_payloads(
-    tmp_path: Path,
+@pytest.mark.parametrize("asset_class", ["stock", "etf"])
+def test_chart_reads_bound_publication_without_loading_provider_payloads(
+    tmp_path: Path, asset_class: Literal["stock", "etf"]
 ) -> None:
     first, last = date(2026, 3, 9), date(2026, 3, 10)
     receipt = datetime(2026, 3, 10, 10, tzinfo=UTC)
@@ -344,19 +350,25 @@ def test_stock_chart_reads_bound_publication_without_loading_provider_payloads(
         }
     )
     store = CanonicalDataService(tmp_path / "canonical")
-    identities = ("bars", "calendar", "status", "factors")
     keys = ("instrument_id", "trade_date")
+    factor_dataset = (
+        STOCK_FACTOR_VERSIONS if asset_class == "stock" else FUND_FACTOR_VERSIONS
+    )
+    datasets = {
+        "calendar": CanonicalDataset(
+            calendar, "trade_date", ("trade_date",), "calendar"
+        ),
+        f"{asset_class}_daily": CanonicalDataset(price, "trade_date", keys),
+        factor_dataset: CanonicalDataset(factors, "trade_date", (*keys, "observed_at")),
+    }
+    identities = ("bars", "calendar", "factors")
+    if asset_class == "stock":
+        identities += ("status",)
+        datasets["stock_status"] = CanonicalDataset(
+            status, "trade_date", keys, "execution"
+        )
     store.publish(
-        {
-            "calendar": CanonicalDataset(
-                calendar, "trade_date", ("trade_date",), "calendar"
-            ),
-            "stock_daily": CanonicalDataset(price, "trade_date", keys),
-            "stock_status": CanonicalDataset(status, "trade_date", keys, "execution"),
-            "adj_factor_versions": CanonicalDataset(
-                factors, "trade_date", (*keys, "observed_at")
-            ),
-        },
+        datasets,
         PublicationInputs(
             source_observations=identities,
             source_cutoff=receipt + timedelta(seconds=1),
@@ -365,7 +377,7 @@ def test_stock_chart_reads_bound_publication_without_loading_provider_payloads(
             code_hash="3" * 64,
             environment_hash="4" * 64,
             limitations=(),
-            scope_key="csi_a_share",
+            scope_key="csi_a_share" if asset_class == "stock" else ETF_CHART_SCOPE,
             context={
                 "sources": [
                     {
@@ -385,7 +397,7 @@ def test_stock_chart_reads_bound_publication_without_loading_provider_payloads(
         legacy._snapshots, deny, metadata, legacy._market, canonical=store
     )
     query = MarketChartRequest(
-        1000001, "stock", first, last, "daily", "qfq", False, cutoff
+        1000001, asset_class, first, last, "daily", "qfq", False, cutoff
     )
     assert chart.get_chart(query).bars[0].close == pytest.approx(10.0 / 1.1)
     later = chart.get_chart(replace(query, now=cutoff + timedelta(seconds=1)))
