@@ -18,6 +18,7 @@ from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotReader
 from ditto_data.catalog.workstation_baseline import (
     BaselineObservation,
+    BaselinePublication,
     WorkstationBaseline,
     WorkstationBaselineChanged,
 )
@@ -495,10 +496,20 @@ class WorkstationBaselineService:
         bound = self._canonical.bind(version, scope_key=scope)
         if dataset not in bound.manifest.datasets:
             raise AppQueryError(f"{dataset} is not in the requested publication")
-        frame = self._canonical.read(
-            bound,
-            dataset,
-            CanonicalRead(start=target, end=target, instrument_ids=(instrument_id,)),
+        frame = (
+            pl.DataFrame()
+            if scope == FUND_SHARE_HISTORY_SCOPE
+            and not any(
+                part.start <= target <= part.end
+                for part in bound.manifest.datasets[dataset].files
+            )
+            else self._canonical.read(
+                bound,
+                dataset,
+                CanonicalRead(
+                    start=target, end=target, instrument_ids=(instrument_id,)
+                ),
+            )
         )
         return WorkstationInput(
             version,
@@ -556,31 +567,11 @@ class WorkstationBaselineService:
             len(values) < _SHARE_OBSERVATIONS_FOR_CHANGE
             or values[-1].trade_date <= history.through
         ):
-            bound = self._canonical.bind(
-                history.version_id, scope_key=history.scope_key
-            )
-            archived = (
-                self._canonical.read(
-                    bound,
-                    "fund_share",
-                    CanonicalRead(end=through, instrument_ids=(instrument_id,)),
-                )
-                .sort("trade_date", descending=True)
-                .head(_SHARE_OBSERVATIONS_FOR_CHANGE)
-            )
             by_day = {
-                row["trade_date"]: ListedShareObservation(
-                    row["source_snapshot_id"],
-                    row["trade_date"],
-                    row["source"],
-                    row["fd_share"],
-                    None,
-                    row["available_at"],
-                    None,
-                    history.version_id,
-                    None,
+                row.trade_date: row
+                for row in self._historical_share_values(
+                    history, instrument_id, through
                 )
-                for row in archived.iter_rows(named=True)
             }
             by_day.update({row.trade_date: row for row in values})
             days = sorted(by_day, reverse=True)[:_SHARE_OBSERVATIONS_FOR_CHANGE]
@@ -619,6 +610,39 @@ class WorkstationBaselineService:
             previous_snapshot_id=previous.snapshot_id,
             previous_data_version_id=previous.data_version_id,
         )
+
+    def _historical_share_values(
+        self, history: BaselinePublication, instrument_id: int, through: date
+    ) -> list[ListedShareObservation]:
+        bound = self._canonical.bind(history.version_id, scope_key=history.scope_key)
+        if not any(
+            part.start <= through
+            for part in bound.manifest.datasets["fund_share"].files
+        ):
+            return []
+        archived = (
+            self._canonical.read(
+                bound,
+                "fund_share",
+                CanonicalRead(end=through, instrument_ids=(instrument_id,)),
+            )
+            .sort("trade_date", descending=True)
+            .head(_SHARE_OBSERVATIONS_FOR_CHANGE)
+        )
+        return [
+            ListedShareObservation(
+                row["source_snapshot_id"],
+                row["trade_date"],
+                row["source"],
+                row["fd_share"],
+                None,
+                row["available_at"],
+                None,
+                history.version_id,
+                None,
+            )
+            for row in archived.iter_rows(named=True)
+        ]
 
     def _share_value(
         self, item: BaselineObservation, instrument_id: int

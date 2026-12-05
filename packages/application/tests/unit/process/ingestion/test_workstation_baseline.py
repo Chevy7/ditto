@@ -216,7 +216,11 @@ def test_listed_share_history_uses_its_fixed_publication_without_bridging_a_gap(
         date(2025, 5, 20),
     )
     observed = {first: 80.0, previous: 100.0, last: 120.0}
-    days = [first + timedelta(days=i) for i in range((last - first).days + 1)]
+    calendar_start = first - timedelta(days=1)
+    days = [
+        calendar_start + timedelta(days=i)
+        for i in range((last - calendar_start).days + 1)
+    ]
     source = EXCHANGE_FUND_SHARE_SOURCE
     snapshots = {
         day: BaselineObservation(
@@ -277,7 +281,7 @@ def test_listed_share_history_uses_its_fixed_publication_without_bridging_a_gap(
             code_hash="3" * 64,
             environment_hash="4" * 64,
             limitations=(),
-            context={"execution_start": str(first), "end": str(last)},
+            context={"execution_start": str(calendar_start), "end": str(last)},
         ),
     )
     service = WorkstationBaselineService(
@@ -295,7 +299,7 @@ def test_listed_share_history_uses_its_fixed_publication_without_bridging_a_gap(
     history = BaselinePublication(
         scope_key=FUND_SHARE_HISTORY_SCOPE,
         version_id=version,
-        first=first,
+        first=calendar_start,
         through=last,
         source_cutoff=inputs.source_cutoff,
     )
@@ -304,6 +308,7 @@ def test_listed_share_history_uses_its_fixed_publication_without_bridging_a_gap(
     )
     assert service.listed_share(baseline, 1, last) is None
     reads.read.side_effect = AssertionError("the consumer opened a provider payload")
+    assert service.listed_share(with_history, 1, calendar_start) is None
     for target, business_day, units, change in (
         (previous, previous, 100.0, 20.0),
         (missing, previous, 100.0, None),
@@ -318,13 +323,14 @@ def test_listed_share_history_uses_its_fixed_publication_without_bridging_a_gap(
         )
         assert result.data_version_id == version
         assert result.knowledge_cutoff == _CUTOFF
-    exact_missing = service.read_input(
-        with_history,
-        "fund_share",
-        scope=FUND_SHARE_HISTORY_SCOPE,
-        day=missing,
-        instrument_id=1,
-        source_ticker=None,
-    )
-    assert exact_missing.empty_reason == "LISTED_SHARE_TARGET_PENDING"
-    assert exact_missing.frame.is_empty()
+    for target in (calendar_start, missing):
+        exact_missing = service.read_input(
+            with_history,
+            "fund_share",
+            scope=FUND_SHARE_HISTORY_SCOPE,
+            day=target,
+            instrument_id=1,
+            source_ticker=None,
+        )
+        assert exact_missing.empty_reason == "LISTED_SHARE_TARGET_PENDING"
+        assert exact_missing.frame.is_empty()
