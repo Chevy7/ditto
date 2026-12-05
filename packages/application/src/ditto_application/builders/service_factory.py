@@ -936,7 +936,16 @@ class BacktestRuntimeBuilder:
                 history_request, verify_financial_coverage=not coverage.preview_only
             )
             if not coverage.preview_only:
-                history.verify_published_readability(history_request, requested)
+                history.verify_published_readability(
+                    history_request,
+                    requested,
+                    stock_lookback=(
+                        _compute_max_lookback(runtime.compiled_expressions)
+                        if runtime.compiled_expressions is not None
+                        else 0
+                    ),
+                    knowledge_lag_days=config.knowledge_lag_days,
+                )
         except (AppError, ValueError, OSError, pl.exceptions.PolarsError) as exc:
             return replace(
                 coverage,

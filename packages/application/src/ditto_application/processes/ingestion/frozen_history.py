@@ -1791,20 +1791,75 @@ class FrozenHistoryProvider:
         )
 
     def verify_published_readability(
-        self, request: HistoryFreezeRequest, requested: dict[str, InstrumentId]
+        self,
+        request: HistoryFreezeRequest,
+        requested: dict[str, InstrumentId],
+        *,
+        stock_lookback: int = 0,
+        knowledge_lag_days: int = 0,
     ) -> None:
         """Read the exact persisted bytes a dated preflight would consume."""
         if self._publication is None:
             raise AppBuilderError("canonical scope is not bound")
         service, bound = self._publication
+        check_adjusted = (
+            request.asset_class == "stock"
+            and stock_lookback > 0
+            and bool(self.decision_dates)
+        )
         for dataset, query in self._published_reads(request, requested):
             if request.financial_decisions and dataset in _FINANCIAL_DATASETS:
                 continue  # Already checked by the shared dated qualification.
+            if check_adjusted and dataset in {"stock_daily", _STOCK_FACTOR_VERSIONS}:
+                self._frames[dataset] = service.scan_verified(bound, dataset, query)
+                continue
             schema = service.verify_readable(bound, dataset, query)
             if dataset == f"{request.asset_class}_execution":
                 self._validate_execution_schema(schema, request)
         if request.asset_class == "etf":
             service.verify_readable(bound, "etf_reference")
+        if check_adjusted:
+            self._verify_stock_adjustment_decisions(
+                request, stock_lookback, knowledge_lag_days
+            )
+
+    def _verify_stock_adjustment_decisions(
+        self, request: HistoryFreezeRequest, lookback: int, lag_days: int
+    ) -> None:
+        """Apply the normal adjusted-price reader to the requested decisions."""
+        for day in self.decision_dates:
+            active = {
+                int(str(row["instrument_id"]))
+                for row in self.membership_intervals
+                if str(row["effective_from"]) <= day
+                and (row.get("effective_to") is None or day < str(row["effective_to"]))
+            }
+            tickers = tuple(t for t, iid in request.ticker_ids.items() if iid in active)
+            cutoff = date.fromisoformat(day) - timedelta(days=lag_days)
+            end = (cutoff - timedelta(days=1)).isoformat()
+            if not tickers or end < request.start:
+                continue
+            try:
+                self.recent_bars(
+                    BarQuery(
+                        instruments=tickers,
+                        start=request.start,
+                        end=end,
+                        adj="qfq",
+                        asof=cutoff.isoformat(),
+                    ),
+                    lookback,
+                )
+            except AppBuilderError as exc:
+                if not isinstance(exc.__cause__, AdjustmentFactorMissingError):
+                    raise
+                raise AppBuilderError(
+                    f"决策日 {day} 缺少已核验股票复权因子。信息截止 {cutoff}。",
+                    details={
+                        "decision_date": day,
+                        "knowledge_cutoff": cutoff.isoformat(),
+                    },
+                ) from exc
 
     def _published_reads(
         self, request: HistoryFreezeRequest, requested: dict[str, InstrumentId]

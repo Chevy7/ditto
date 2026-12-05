@@ -294,6 +294,26 @@ def _frames_with_execution_conflict(gap_day, reason):
     return frames
 
 
+def _assert_stock_preflight_uses_factor_vintage(service, version, request, iid):
+    provider = FrozenHistoryProvider.from_publication(service, service.bind(version))
+    provider.membership_intervals = [
+        {
+            "instrument_id": int(iid),
+            "effective_from": request.start,
+            "effective_to": None,
+        }
+    ]
+    provider.decision_dates = ("2026-11-20",)
+    provider.verify_published_readability(request, request.ticker_ids, stock_lookback=4)
+    provider.decision_dates = ("2026-11-27",)
+    with pytest.raises(
+        AppBuilderError, match="决策日 2026-11-27 缺少已核验股票复权因子"
+    ):
+        provider.verify_published_readability(
+            request, request.ticker_ids, stock_lookback=4
+        )
+
+
 @pytest.mark.integration
 @pytest.mark.pit
 @pytest.mark.parametrize("nonempty_omission", [False, True])
@@ -406,6 +426,7 @@ def test_published_stock_history_keeps_the_factor_known_at_each_decision(
     root.rename(tmp_path / "retained-unavailable")
 
     restarted = CanonicalDataService(service.root)
+    _assert_stock_preflight_uses_factor_vintage(restarted, version, request, iid)
     provider = FrozenHistoryProvider.from_publication(
         restarted, restarted.bind(version)
     )
