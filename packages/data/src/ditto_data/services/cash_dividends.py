@@ -63,6 +63,77 @@ DIFFERENTIAL_DISTRIBUTION_REFERENCES = (
             "observed_at": "2026-11-18T23:59:22.879856+00:00",
         }
     ),
+    DifferentialDistributionReference.model_validate(
+        {
+            "source_ticker": "601222.SH",
+            "notice_date": "2026-10-16",
+            "record_date": "2026-10-21",
+            "ex_date": "2026-10-22",
+            "pay_date": "2026-10-22",
+            "cash_per_share": 0.106,
+            "reference_cash": 0.104,
+            "notice_url": "https://static.cninfo.com.cn/finalpage/2026-10-16/1225606600.PDF",
+            "notice_sha256": (
+                "f6bff6896252556d31cd3830f566877f1f2e8d3ea3c3d9b79bb7bb59c9ad6cc8"
+            ),
+            "observed_at": "2026-12-05T02:23:36.358386+00:00",
+        }
+    ),
+    DifferentialDistributionReference.model_validate(
+        {
+            "source_ticker": "603858.SH",
+            "notice_date": "2026-10-28",
+            "record_date": "2026-11-04",
+            "ex_date": "2026-11-05",
+            "pay_date": "2026-11-05",
+            "cash_per_share": 0.48,
+            "reference_cash": 0.47,
+            "notice_url": (
+                "https://file.finance.sina.com.cn/"
+                "211.154.219.97:9494/MRGG/CNSESH_STOCK/2026/2026-10/2026-10-28/"
+                "12665924.PDF"
+            ),
+            "notice_sha256": (
+                "b8248df115c290989a58b9cf1bf0a8ccfc6283cb909eadaac4c35f9564d289a5"
+            ),
+            "observed_at": "2026-12-05T02:23:36.350279+00:00",
+        }
+    ),
+    DifferentialDistributionReference.model_validate(
+        {
+            "source_ticker": "601618.SH",
+            "notice_date": "2026-11-20",
+            "record_date": "2026-11-25",
+            "ex_date": "2026-11-26",
+            "pay_date": "2026-11-26",
+            "cash_per_share": 0.056,
+            "reference_cash": 0.055,
+            "notice_url": (
+                "https://big5.sse.com.cn/site/cht/www.sse.com.cn/disclosure/listedinfo/"
+                "announcement/c/new/2026-11-20/601618_20261120_TYYA.pdf"
+            ),
+            "notice_sha256": (
+                "76521e94d836bc5b3397e619a2537ceba04995f998bd81a57f45d414af401176"
+            ),
+            "observed_at": "2026-12-05T02:23:36.367737+00:00",
+        }
+    ),
+    DifferentialDistributionReference.model_validate(
+        {
+            "source_ticker": "002601.SZ",
+            "notice_date": "2026-11-20",
+            "record_date": "2026-11-26",
+            "ex_date": "2026-11-27",
+            "pay_date": "2026-11-27",
+            "cash_per_share": 0.3,
+            "reference_cash": 0.2917475,
+            "notice_url": "https://static.cninfo.com.cn/finalpage/2026-11-20/1225679899.PDF",
+            "notice_sha256": (
+                "d1b4b6e5b9e0b944de4a13dc5aa6b935bfe514926325d02a339b621b63fc451d"
+            ),
+            "observed_at": "2026-12-05T02:23:36.343436+00:00",
+        }
+    ),
 )
 
 

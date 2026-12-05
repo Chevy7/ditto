@@ -25,6 +25,7 @@ from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapsho
 from ditto_data.config.data_source import DividendAmountRuling
 from ditto_data.provider import BarQuery
 from ditto_data.services.canonical_data import PublicationInputs
+from ditto_data.services.cash_dividends import DIFFERENTIAL_DISTRIBUTION_REFERENCES
 from ditto_data.storage.fundamental.financial.income_statement_reader import (
     IncomeStatementReader,
 )
@@ -2910,11 +2911,12 @@ def test_unverified_dividend_is_visible_on_affected_sessions_only():
     ]
 
 
-def test_differential_reference_requires_an_exact_event_and_visible_receipt():
-    from ditto_data.services.cash_dividends import DIFFERENTIAL_DISTRIBUTION_REFERENCES
+@pytest.mark.parametrize(
+    "ref", DIFFERENTIAL_DISTRIBUTION_REFERENCES, ids=lambda ref: ref.source_ticker
+)
+def test_differential_reference_requires_an_exact_event_and_visible_receipt(ref):
     from ditto_portfolio.accounting.dividends import Distribution
 
-    (ref,) = DIFFERENTIAL_DISTRIBUTION_REFERENCES
     iid = InstrumentId(1000954)
     scope = {ref.source_ticker: iid}
     event = Distribution(
@@ -2950,10 +2952,12 @@ def test_differential_reference_requires_an_exact_event_and_visible_receipt():
     assert old != new
     assert not absent
     assert not old_sources
-    assert reference == {(iid, str(ref.ex_date)): (0.5472, 0.397966)}
+    assert reference == {
+        (iid, str(ref.ex_date)): (ref.reference_cash, ref.reference_share_ratio)
+    }
     assert [item["snapshot_id"] for item in sources] == [ref.source_snapshot_id]
     _, conflict, conflict_sources = prepare(
-        ref.observed_at, replace(event, gross_per_share=0.56)
+        ref.observed_at, replace(event, gross_per_share=event.gross_per_share + 0.01)
     )
     assert not conflict
     assert not conflict_sources
