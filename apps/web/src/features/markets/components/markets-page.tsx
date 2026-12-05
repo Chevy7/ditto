@@ -319,7 +319,7 @@ export function MarketsPage({
 								<p className="text-sm font-medium text-(--color-foreground)">市场覆盖</p>
 								<p className="mt-0.5 text-xs text-(--color-foreground-tertiary)">
 									{contextQuery.isError ? "市场上下文加载失败，当前用途不可用。" : contextSummary(context)}{" "}
-									标的行情、资金流和相关性仍待接入。
+									市场上下文仍未加载价格、涨跌、资金流或相关性。
 								</p>
 							</div>
 							<PageActionBar ariaLabel="市场页面操作" actions={marketsOverviewActions} onOpen={setActiveOverlay} />
