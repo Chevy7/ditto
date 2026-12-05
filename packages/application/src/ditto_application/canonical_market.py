@@ -14,6 +14,7 @@ from ditto_data.services.canonical_data import (
     CanonicalRead,
 )
 from ditto_data.services.market_adjustment import adjust_retained_bars
+from ditto_data.services.market_status import etf_quote_history
 from ditto_data.services.market_types import AdjType
 
 from ditto_application.exceptions import AppProcessError
@@ -93,9 +94,10 @@ class CanonicalMarket:
 
     def prices(self, query: CanonicalRead) -> pl.DataFrame:
         """Enforce the market close and publication clocks on price rows."""
-        return visible_daily_facts(
+        prices = visible_daily_facts(
             self.read(f"{self.asset_class}_daily", query), self.cutoff
         )
+        return etf_quote_history(prices) if self.asset_class == "etf" else prices
 
     def factors(self, query: CanonicalRead) -> pl.DataFrame:
         """Read the latest qualified adjustment factor for each key."""
@@ -108,6 +110,19 @@ class CanonicalMarket:
             publication_cutoff=self.cutoff,
             inclusive=True,
         )
+
+    def adjusted_prices(
+        self, query: CanonicalRead, adjustment: AdjType
+    ) -> pl.DataFrame:
+        """Adjust quotes using factors visible in the same publication."""
+        prices = self.prices(query)
+        if prices.is_empty() or adjustment == AdjType.NONE:
+            return prices
+        factors = self.factors(query).rename({"available_at": "availability_time"})
+        if self.asset_class == "etf":
+            keys = ["instrument_id", "trade_date"]
+            factors = factors.join(prices.select(keys), on=keys, how="semi")
+        return adjust_retained_bars(prices, factors, adj=adjustment, asof=None)
 
     def dates(self, first: date, last: date) -> pl.DataFrame:
         """Read the bound market calendar including closed days."""
@@ -153,13 +168,7 @@ class CanonicalMarket:
             instrument_ids=ids,
         )
         try:
-            prices = self.prices(window)
-            if prices.is_empty() or query.adj == "none":
-                return prices
-            factors = self.factors(window).rename({"available_at": "availability_time"})
-            return adjust_retained_bars(
-                prices, factors, adj=AdjType(query.adj), asof=None
-            )
+            return self.adjusted_prices(window, AdjType(query.adj))
         except (AdjustmentFactorMissingError, ValueError) as exc:
             raise AppProcessError(
                 "stock selection lacks verified market input for the requested window",

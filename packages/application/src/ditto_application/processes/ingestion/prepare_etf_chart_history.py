@@ -16,6 +16,7 @@ from ditto_data.services.canonical_data import (
     CanonicalDataset,
     PublicationInputs,
 )
+from ditto_data.services.market_status import etf_quote_history, invalid_quote
 from ditto_data.services.metadata.instrument import SecurityQuery
 from ditto_data.services.metadata_service import MetadataService
 from ditto_kernel.identity import InstrumentId
@@ -102,7 +103,7 @@ class PrepareEtfChartHistory:
         mapping_hash = sha256(orjson.dumps(sorted(aliases))).hexdigest()
         code_hash = sha256(self._implementation.code_version.encode()).hexdigest()
         environment = self._implementation.environment_lock_hash
-        rules = sha256(b"etf-chart-observed-quotes-and-factors/v1").hexdigest()
+        rules = sha256(b"etf-chart-observed-quotes-and-factors/v2").hexdigest()
         identity = sha256(
             orjson.dumps([ETF_CHART_SCOPE, mapping_hash, code_hash, environment, rules])
         ).hexdigest()
@@ -143,8 +144,9 @@ class PrepareEtfChartHistory:
                 code_hash=code_hash,
                 environment_hash=environment,
                 limitations=(
-                    "ETF OHLC and adjustment observations support chart reads. "
-                    + "Adjustment requires a visible quote and factor.",
+                    "ETF chart bars require observed OHLC and a visible factor "
+                    + "for adjustment. Carried closes without a quote remain "
+                    + "in the source receipt.",
                 ),
                 preparation_hash=preparation_hash,
             ),
@@ -159,10 +161,18 @@ class PrepareEtfChartHistory:
         self, datasets: dict[str, CanonicalDataset], through: date, cutoff: datetime
     ) -> None:
         latest = pl.col("trade_date") == through
-        quotes = visible_daily_facts(
-            datasets["etf_daily"].frame.lazy().filter(latest).collect(), cutoff
-        )
-        sources = quotes["source_snapshot_id"].unique()
+        raw_quotes = datasets["etf_daily"].frame
+        if isinstance(raw_quotes, pl.LazyFrame):
+            raw_quotes = raw_quotes.collect()
+        invalid = raw_quotes.filter(invalid_quote())
+        if invalid.height:
+            raise AppProcessError(
+                "ETF chart history has invalid price or activity: "
+                + invalid.select("source_ticker", "trade_date").head(5).write_json()
+            )
+        quotes = visible_daily_facts(raw_quotes, cutoff)
+        latest_quotes = quotes.filter(latest)
+        sources = latest_quotes["source_snapshot_id"].unique()
         if len(sources) != 1:
             raise AppProcessError(
                 "ETF chart end requires one complete market quote receipt"
@@ -173,25 +183,31 @@ class PrepareEtfChartHistory:
         classified_days = dict(receipt.snapshot.response_metadata).get(
             ETF_DAILY_MARKET_CLASSIFIED_DATES, ""
         )
+        receipt_quotes = etf_quote_history(receipt.frame)
         if (
             not receipt.snapshot.market_wide
             or through.isoformat() not in classified_days.split(",")
-            or quotes.height != receipt.frame.height
-            or set(quotes["source_ticker"]) != set(receipt.frame["source_ticker"])
+            or latest_quotes.height != receipt_quotes.height
+            or set(latest_quotes["source_ticker"])
+            != set(receipt_quotes["source_ticker"])
         ):
             raise AppProcessError(
                 "ETF chart end differs from the classified market scope"
             )
+        raw_factors = datasets[FUND_FACTOR_VERSIONS].frame
+        if isinstance(raw_factors, pl.LazyFrame):
+            raw_factors = raw_factors.collect()
         factors = visible_stock_factor_versions(
-            datasets[FUND_FACTOR_VERSIONS].frame.lazy().filter(latest).collect(),
+            raw_factors,
             knowledge_date=cutoff.astimezone(_SHANGHAI).date(),
             publication_cutoff=cutoff,
             inclusive=True,
-        )
+        ).filter(pl.col("adj_factor").is_finite(), pl.col("adj_factor") > 0)
         missing = quotes.join(
             factors.select("instrument_id"), on="instrument_id", how="anti"
         )
         if not missing.is_empty():
             raise AppProcessError(
-                f"ETF chart end has {missing.height} unqualified factors"
+                f"ETF chart history has {missing.height} unqualified factors: "
+                + missing.select("source_ticker", "trade_date").head(5).write_json()
             )

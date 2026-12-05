@@ -438,8 +438,12 @@ def _chart_rows(
         raise AppQueryError("exact adjustment factor missing for a chart price day")
     # A full-day suspension has no price bar, so it cannot anchor the QFQ
     # baseline; factor authority already excludes suspended sessions.
-    baseline_day = _qfq_baseline_day(
-        request, set(calendar.days) - suspensions.keys(), as_of, factors
+    baseline_day = (
+        max(by_day, default=None)
+        if request.asset_class == "etf" and request.adjustment == "qfq"
+        else _qfq_baseline_day(
+            request, set(calendar.days) - suspensions.keys(), as_of, factors
+        )
     )
     baseline = factors[baseline_day].value if baseline_day else 1.0
 

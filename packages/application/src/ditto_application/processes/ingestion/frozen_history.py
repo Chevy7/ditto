@@ -78,6 +78,8 @@ from ditto_data.services.market_status import (
     StockExecutionCoverage,
     attach_native_price_limits,
     effective_list_bound,
+    etf_quote_history,
+    invalid_quote,
     reconcile_bse_status_events,
     stock_execution_bars,
     stock_halt_placeholder,
@@ -2698,27 +2700,16 @@ class FrozenHistoryProvider:
         """Isolate invalid prints before selecting valuation anchors."""
         keys = ["instrument_id", "trade_date"]
         active = quotes.filter(pl.col("trade_date") >= date.fromisoformat(start))
-        invalid = (
-            pl.any_horizontal(
-                pl.col(col).is_null() | ~pl.col(col).is_finite() | (pl.col(col) <= 0)
-                for col in ("open", "high", "low", "close")
-            )
-            | (pl.col("high") < pl.max_horizontal("open", "low", "close"))
-            | (pl.col("low") > pl.min_horizontal("open", "high", "close"))
-        )
-        bad_activity = pl.any_horizontal(
-            pl.col(col).is_null() | ~pl.col(col).is_finite() | (pl.col(col) < 0)
-            for col in ("volume", "amount")
-        )
+        invalid = invalid_quote()
         factors = factors.filter(
             pl.col("adj_factor").is_finite(), pl.col("adj_factor") > 0
         ).select(keys)
         rejected = pl.concat(
             [
-                active.filter(invalid | bad_activity).with_columns(
+                active.filter(invalid).with_columns(
                     pl.lit("invalid_quote").alias("execution_gap")
                 ),
-                active.filter(~(invalid | bad_activity))
+                active.filter(~invalid)
                 .join(factors, on=keys, how="anti")
                 .with_columns(pl.lit("missing_quote_factor").alias("execution_gap")),
             ]
@@ -3659,7 +3650,7 @@ class FrozenHistoryProvider:
                 )
             # Daily status/limits are realized execution facts only. Do not invent
             # a publication/receipt timestamp for provider rows that lack one.
-        return frame
+        return etf_quote_history(frame) if dataset == "etf_daily" else frame
 
     def _source_evidence(
         self, snapshot: ProviderSnapshot, *, evidence_dataset: str | None = None

@@ -311,20 +311,34 @@ def test_chart_reads_bound_publication_without_loading_provider_payloads(
     first, last = date(2026, 3, 9), date(2026, 3, 10)
     receipt = datetime(2026, 3, 10, 10, tzinfo=UTC)
     cutoff = datetime(2026, 3, 11, 8, tzinfo=UTC)
+    instrument_id = 1000001 if asset_class == "stock" else 2000001
     price = pl.DataFrame(
         {
             "trade_date": [first, last],
             "knowledge_date": [last, cutoff.date()],
             "source_snapshot_id": ["bars", "bars"],
-            "instrument_id": [1000001, 1000001],
+            "instrument_id": [instrument_id, instrument_id],
             "open": [10.0, 11.0],
             "high": [10.0, 11.0],
             "low": [10.0, 11.0],
             "close": [10.0, 11.0],
-            "volume": [1.0, 1.0],
-            "amount": [1.0, 1.0],
+            "pre_close": [9.0, 10.0],
+            "volume": [0.0, 1.0],
+            "amount": [0.0, 1.0],
         }
     )
+    end = last
+    if asset_class == "etf":
+        end = cutoff.date()
+        carry = price.tail(1).with_columns(
+            pl.lit(end).alias("trade_date"),
+            *(
+                pl.lit(0.0).alias(column)
+                for column in ("open", "high", "low", "volume", "amount")
+            ),
+            pl.lit(11.0).alias("pre_close"),
+        )
+        price = pl.concat([price, carry])
     calendar = price.select("trade_date").with_columns(
         pl.lit(True).alias("is_open"),
         pl.lit("calendar").alias("source_snapshot_id"),
@@ -339,7 +353,7 @@ def test_chart_reads_bound_publication_without_loading_provider_payloads(
         {
             "trade_date": [first, last, first],
             "knowledge_date": [first, last, first],
-            "instrument_id": [1000001] * 3,
+            "instrument_id": [instrument_id] * 3,
             "source_ticker": ["600519.SH"] * 3,
             "source_snapshot_id": ["factors"] * 3,
             "factor_present": [True] * 3,
@@ -397,12 +411,41 @@ def test_chart_reads_bound_publication_without_loading_provider_payloads(
         legacy._snapshots, deny, metadata, legacy._market, canonical=store
     )
     query = MarketChartRequest(
-        1000001, asset_class, first, last, "daily", "qfq", False, cutoff
+        instrument_id, asset_class, first, end, "daily", "qfq", False, cutoff
     )
-    assert chart.get_chart(query).bars[0].close == pytest.approx(10.0 / 1.1)
+    early = chart.get_chart(query)
+    assert early.bars[0].close == pytest.approx(10.0 / 1.1)
     later = chart.get_chart(replace(query, now=cutoff + timedelta(seconds=1)))
     assert later.bars[0].close == pytest.approx(10.0 * 9_999.0 / 1.1)
     deny.read_payload.assert_not_called()
+    if asset_class == "etf":
+        assert early.latest_price_date == last.isoformat()
+        mature = chart.get_chart(replace(query, now=cutoff + timedelta(days=1)))
+        assert mature.missing_sessions == (end.isoformat(),)
+        assert mature.latest_price_date == last.isoformat()
+        deny_latest = Mock(spec=MarketService)
+        deny_latest.find_bars.side_effect = AssertionError("read the publication")
+        market = MarketQueryFacade(deny_latest, canonical=store)
+        bars = market.find_bars(
+            instrument_ids=[instrument_id],
+            start=first.isoformat(),
+            end=end.isoformat(),
+            adj="qfq",
+        )
+        series = market.indicator_series(
+            instrument_id=instrument_id,
+            start=first.isoformat(),
+            end=end.isoformat(),
+            adj="qfq",
+            include={"ma"},
+            ma_windows=(2,),
+        )
+        assert bars["trade_date"].to_list() == [first, last]
+        assert bars["volume"].to_list() == [0.0, 1.0]
+        assert bars["close"].to_list() == pytest.approx(
+            [bar.close for bar in later.bars]
+        )
+        assert series["trade_date"].to_list() == [first.isoformat(), last.isoformat()]
 
 
 def test_chart_fails_closed_without_calendar(tmp_path: Path) -> None:

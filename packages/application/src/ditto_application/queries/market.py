@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import polars as pl
+from ditto_data.errors.integrity import AdjustmentFactorMissingError
 from ditto_data.models import InstrumentIdRange
 from ditto_data.services.canonical_data import CanonicalDataService, CanonicalRead
 from ditto_data.services.market_service import AdjType, MarketBarsQuery, MarketService
@@ -17,6 +18,7 @@ from ditto_features.technical_analysis.series import (
     compute_overlay_series,
 )
 
+from ditto_application.canonical_market import CanonicalMarket
 from ditto_application.catalog_maturity import blocked_catalog_datasets
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries._maturity_gate import assert_query_datasets_allowed
@@ -125,6 +127,28 @@ class MarketQueryFacade:
             asset_class=asset_class,
             limit=limit,
         )
+        if (
+            self._canonical is not None
+            and not market_wide
+            and instrument_ids
+            and asset_class in (None, "etf")
+            and InstrumentIdRange.detect_asset_class(instrument_ids) == "etf"
+        ):
+            try:
+                market = CanonicalMarket.bind(
+                    self._canonical, datetime.now(UTC), asset_class="etf"
+                )
+                prices = market.adjusted_prices(
+                    CanonicalRead(
+                        start=date.fromisoformat(start) if start else None,
+                        end=date.fromisoformat(end) if end else None,
+                        instrument_ids=tuple(sorted(set(instrument_ids))),
+                    ),
+                    query.adj,
+                )
+            except (AdjustmentFactorMissingError, ValueError) as exc:
+                raise AppQueryError(str(exc)) from exc
+            return prices.head(limit) if limit is not None else prices
         return self._service.find_bars(query)
 
     def list_bars(
