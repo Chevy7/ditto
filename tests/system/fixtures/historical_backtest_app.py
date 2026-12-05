@@ -51,7 +51,15 @@ def retain_history_payload(
     *,
     period: tuple[str, str] = ("2014-01-01", "2014-12-31"),
     source: str = "tushare",
+    factor_observation_time: time = time(hour=9),
 ) -> None:
+    if dataset == "adj_factor":
+        # Simulate a completed daily factor receipt, normally at 17:00 China time.
+        for (trade_date,), rows in frame.group_by("trade_date"):
+            day = trade_date.isoformat()
+            received = datetime.combine(trade_date, factor_observation_time, UTC)
+            _retain_history_observation(dataset, rows, (day, day), source, received)
+        return
     if dataset in {"income_statement", "balance_sheet"}:
         # Fixture dates denote the first day the simulated amount is knowable.
         for (knowledge_date,), rows in frame.group_by("knowledge_date"):

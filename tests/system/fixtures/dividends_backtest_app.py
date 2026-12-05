@@ -1,7 +1,7 @@
 """Synthetic cash distributions exercise the ordinary retained-input pipeline."""
 
 import os
-from datetime import date, timedelta
+from datetime import date, time, timedelta
 from pathlib import Path
 
 import polars as pl
@@ -70,7 +70,7 @@ def _seed_prices() -> None:
         ),
     )
 
-    _retain(
+    retain_history_payload(
         "adj_factor",
         frame.select("source_ticker", "trade_date", "knowledge_date").with_columns(
             pl.when(pl.col("trade_date") < _EX)
@@ -78,6 +78,8 @@ def _seed_prices() -> None:
             .otherwise(10 / 9)
             .alias("adj_factor")
         ),
+        period=_PERIOD,
+        factor_observation_time=time(hour=10),
     )
     _retain(
         "stock_limit",
