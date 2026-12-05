@@ -385,6 +385,7 @@ class AppMarketQueryProvider(Provider):
         readiness: SnapshotReadinessQuery,
         snapshots: ProviderSnapshotReader,
         payload_reader: ProviderPayloadReader,
+        canonical: CanonicalDataService,
     ) -> MetadataQueryFacade:
         """元数据查询 facade — 隐藏 SecurityQuery 和内部类型."""
         return MetadataQueryFacade(
@@ -392,6 +393,7 @@ class AppMarketQueryProvider(Provider):
             readiness=readiness,
             snapshots=snapshots,
             payloads=payload_reader,
+            canonical=canonical,
         )
 
     @provide

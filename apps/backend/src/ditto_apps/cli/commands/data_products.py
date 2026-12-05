@@ -25,6 +25,9 @@ from ditto_application.processes.ingestion.prepare_context_observations import (
 from ditto_application.processes.ingestion.prepare_etf_chart_history import (
     PrepareEtfChartHistory,
 )
+from ditto_application.processes.ingestion.prepare_etf_listings import (
+    PrepareETFListings,
+)
 from ditto_application.processes.ingestion.prepare_financial_indicators import (
     PrepareFinancialIndicators,
 )
@@ -145,6 +148,17 @@ def publish_pledge_history() -> None:
     container = make_app_container(read_only_metadata=True)
     try:
         version_id = container.get(PreparePledgeHistory).run()
+        output_json_dict({"data_version_id": version_id, "status": "completed"})
+    finally:
+        container.close()
+
+
+@app.command("publish-etf-listings")
+def publish_etf_listings() -> None:
+    """用已完成的市场回执发布 ETF 上市和退市状态。"""
+    container = make_app_container(read_only_metadata=True)
+    try:
+        version_id = container.get(PrepareETFListings).run()
         output_json_dict({"data_version_id": version_id, "status": "completed"})
     finally:
         container.close()

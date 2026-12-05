@@ -815,6 +815,18 @@ class CanonicalDataService:
         with self._reader() as connection:
             return dict(connection.execute("SELECT scope_key, version_id FROM current"))
 
+    def current_version_id(self, scope_key: str) -> str | None:
+        """Look up one published scope, including on an uninitialized workstation."""
+        try:
+            (self.root / "catalog.sqlite").stat()
+        except FileNotFoundError:
+            return None
+        with self._reader() as connection:
+            row = connection.execute(
+                "SELECT version_id FROM current WHERE scope_key=?", (scope_key,)
+            ).fetchone()
+        return str(row[0]) if row is not None else None
+
     def stage_workstation_baseline(
         self,
         versions: Mapping[str, str],
