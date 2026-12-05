@@ -13,6 +13,7 @@ from ditto_data.config.data_source import (
     DifferentialDistributionReference,
     DividendAmountRuling,
     DividendDistributionRuling,
+    IssuerCashDividend,
 )
 
 _RATIO_EPSILON = 1e-10
@@ -132,6 +133,70 @@ DIFFERENTIAL_DISTRIBUTION_REFERENCES = (
                 "d1b4b6e5b9e0b944de4a13dc5aa6b935bfe514926325d02a339b621b63fc451d"
             ),
             "observed_at": "2026-12-05T02:23:36.343436+00:00",
+        }
+    ),
+)
+
+
+ISSUER_CASH_DIVIDENDS = (
+    IssuerCashDividend.model_validate(
+        {
+            "source_ticker": "600882.SH",
+            "report_date": "2026-06-30",
+            "notice_date": "2026-11-23",
+            "record_date": "2026-11-26",
+            "ex_date": "2026-11-27",
+            "pay_date": "2026-11-27",
+            "cash_per_share": 0.2,
+            "reference_cash": 0.2,
+            "notice_url": (
+                "https://file.finance.sina.com.cn/211.154.219.97:9494/MRGG/CNSESH_"
+                "STOCK/2026/2026-11/2026-11-23/12717877.PDF"
+            ),
+            "notice_sha256": (
+                "e6031d78477a0a4a2d23f95860fd10e2e4dc21d4a0bc0fa84ad05c6737e34639"
+            ),
+            "observed_at": "2026-12-05T02:21:05.480394+00:00",
+        }
+    ),
+    IssuerCashDividend.model_validate(
+        {
+            "source_ticker": "000333.SZ",
+            "report_date": "2026-06-30",
+            "notice_date": "2026-11-23",
+            "record_date": "2026-11-27",
+            "ex_date": "2026-11-30",
+            "pay_date": "2026-11-30",
+            "cash_per_share": 0.5,
+            "reference_cash": 0.4847312,
+            "notice_url": (
+                "https://www1.hkexnews.hk/listedco/listconews/sehk/2026/1123/20261"
+                "12301326_c.pdf"
+            ),
+            "notice_sha256": (
+                "aa7d848a2292b644721c2e1b4eefb02c7692cd2389f0d4474a7dd05622b3bf2d"
+            ),
+            "observed_at": "2026-12-05T02:21:06.450960+00:00",
+        }
+    ),
+    IssuerCashDividend.model_validate(
+        {
+            "source_ticker": "601816.SH",
+            "report_date": "2026-06-30",
+            "notice_date": "2026-11-27",
+            "record_date": "2026-12-02",
+            "ex_date": "2026-12-03",
+            "pay_date": "2026-12-03",
+            "cash_per_share": 0.0789,
+            "reference_cash": 0.0789,
+            "notice_url": (
+                "https://big5.sse.com.cn/site/cht/www.sse.com.cn/disclosure/listed"
+                "info/announcement/c/new/2026-11-27/601816_20261127_CE11.pdf"
+            ),
+            "notice_sha256": (
+                "7b805c31cd2e694a5a87c715018420061a8d9ea52178159590b25af4b8e97900"
+            ),
+            "observed_at": "2026-12-05T02:21:05.743190+00:00",
         }
     ),
 )

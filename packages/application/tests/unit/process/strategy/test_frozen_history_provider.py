@@ -25,7 +25,11 @@ from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapsho
 from ditto_data.config.data_source import DividendAmountRuling
 from ditto_data.provider import BarQuery
 from ditto_data.services.canonical_data import PublicationInputs
-from ditto_data.services.cash_dividends import DIFFERENTIAL_DISTRIBUTION_REFERENCES
+from ditto_data.services.cash_dividends import (
+    DIFFERENTIAL_DISTRIBUTION_REFERENCES,
+    ISSUER_CASH_DIVIDENDS,
+    implemented_cash_dividends,
+)
 from ditto_data.storage.fundamental.financial.income_statement_reader import (
     IncomeStatementReader,
 )
@@ -2974,6 +2978,43 @@ def test_differential_reference_requires_an_exact_event_and_visible_receipt(ref)
     )
     assert not conflict
     assert not conflict_sources
+
+
+def test_issuer_cash_dividend_is_frozen_from_verified_notice_and_never_counted_twice():
+    ref = next(r for r in ISSUER_CASH_DIVIDENDS if r.source_ticker == "000333.SZ")
+    scope = {ref.source_ticker: InstrumentId(1_002_380)}
+    empty = pl.DataFrame(
+        schema={
+            "instrument_id": pl.Int64,
+            "report_date": pl.Date,
+            "div_proc": pl.String,
+            "record_date": pl.Date,
+            "ex_dividend_date": pl.Date,
+            "pay_date": pl.Date,
+            "gross_dividend_per_share": pl.Float64,
+            "stock_dividend_ratio": pl.Float64,
+        }
+    )
+    early = FrozenHistoryProvider(
+        None, frozen_at=ref.observed_at - timedelta(seconds=1)
+    )
+    assert early._append_issuer_cash_dividends(empty, scope, ref.ex_date).is_empty()
+    provider = FrozenHistoryProvider(None, frozen_at=ref.observed_at)
+    supplemented = provider._append_issuer_cash_dividends(empty, scope, ref.ex_date)
+    frozen = implemented_cash_dividends(
+        supplemented, start=ref.ex_date.isoformat(), end=ref.ex_date.isoformat()
+    )
+    assert frozen.select("gross_dividend_per_share", "source_snapshot_id").rows() == [
+        (0.5, ref.source_snapshot_id)
+    ]
+    assert provider._append_issuer_cash_dividends(frozen, scope, ref.ex_date).equals(
+        frozen
+    )
+    contradictory = frozen.with_columns(pl.lit(0.7).alias("gross_dividend_per_share"))
+    with pytest.raises(
+        AppBuilderError, match="issuer and provider cash terms conflict"
+    ):
+        provider._append_issuer_cash_dividends(contradictory, scope, ref.ex_date)
 
 
 @pytest.mark.parametrize("ticker", ["300159.SZ", "300209.SZ"])

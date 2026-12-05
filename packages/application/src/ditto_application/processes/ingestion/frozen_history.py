@@ -56,6 +56,7 @@ from ditto_data.services.canonical_data import (
 )
 from ditto_data.services.cash_dividends import (
     DIFFERENTIAL_DISTRIBUTION_REFERENCES,
+    ISSUER_CASH_DIVIDENDS,
     apply_dividend_amount_rulings,
     apply_dividend_distribution_rulings,
     cash_adjusted_suspension_marks,
@@ -610,7 +611,7 @@ class FrozenHistoryProvider:
         )
         visible_references.extend(
             ref.model_dump_json()
-            for ref in DIFFERENTIAL_DISTRIBUTION_REFERENCES
+            for ref in (*DIFFERENTIAL_DISTRIBUTION_REFERENCES, *ISSUER_CASH_DIVIDENDS)
             if ref.observed_at <= self.frozen_at
             and (not scope_tickers or ref.source_ticker in scope_tickers)
         )
@@ -1247,6 +1248,9 @@ class FrozenHistoryProvider:
             # 大池 dividend 帧落盘物化；分红事实行数有界，按查询整体收集。
             frame = frame.collect()
         if dataset == "dividend":
+            frame = self._append_issuer_cash_dividends(
+                frame, scope, date.fromisoformat(end)
+            )
             self._check_disclosure_identity(frame, dataset)
             self._record_reference_notices(scope, date.fromisoformat(end))
         if dataset == "dividend" and "ex_dividend_date" in frame.columns:
@@ -1336,6 +1340,70 @@ class FrozenHistoryProvider:
             )
         except ValueError as exc:
             raise AppBuilderError(str(exc)) from exc
+
+    def _append_issuer_cash_dividends(
+        self, frame: pl.DataFrame, scope: dict[str, InstrumentId], end: date
+    ) -> pl.DataFrame:
+        """Publish verified issuer terms when the preceding source omits them."""
+        supplements: list[dict[str, object]] = []
+        for ref in ISSUER_CASH_DIVIDENDS:
+            iid = scope.get(ref.source_ticker)
+            if iid is None or ref.notice_date > end or ref.observed_at > self.frozen_at:
+                continue
+            existing = frame.filter(
+                (pl.col("instrument_id") == iid)
+                & (pl.col("report_date") == ref.report_date)
+                & (pl.col("div_proc") == "实施")
+            )
+            matching = existing.filter(
+                (pl.col("record_date") == ref.record_date)
+                & (pl.col("ex_dividend_date") == ref.ex_date)
+                & (pl.col("pay_date") == ref.pay_date)
+                & (pl.col("gross_dividend_per_share") == ref.cash_per_share)
+                & (pl.col("stock_dividend_ratio") == 0)
+            )
+            if matching.height != existing.height:
+                raise AppBuilderError(
+                    f"{ref.source_ticker}: issuer and provider cash terms conflict"
+                )
+            ref.verify_notice()
+            self.sources.append(
+                {
+                    "snapshot_id": ref.source_snapshot_id,
+                    "source": "cninfo:issuer-disclosure",
+                    "dataset": "dividend",
+                    "source_ticker": ref.source_ticker,
+                    "treatment": "issuer_cash_implementation",
+                    "notice_url": str(ref.notice_url),
+                    "checksum": ref.notice_sha256,
+                    "knowledge_date": ref.notice_date.isoformat(),
+                    "observed_at": ref.observed_at.isoformat(),
+                    "received_at": ref.observed_at.isoformat(),
+                    "verified": True,
+                }
+            )
+            if existing.is_empty():
+                supplements.append(
+                    {
+                        "instrument_id": int(iid),
+                        "source_ticker": ref.source_ticker,
+                        "source_snapshot_id": ref.source_snapshot_id,
+                        "div_proc": "实施",
+                        "report_date": ref.report_date,
+                        "knowledge_date": ref.notice_date,
+                        "implementation_date": ref.notice_date,
+                        "record_date": ref.record_date,
+                        "ex_dividend_date": ref.ex_date,
+                        "pay_date": ref.pay_date,
+                        "gross_dividend_per_share": ref.cash_per_share,
+                        "stock_dividend_ratio": 0.0,
+                    }
+                )
+        return (
+            pl.concat([frame, pl.DataFrame(supplements)], how="diagonal_relaxed")
+            if supplements
+            else frame
+        )
 
     def _latest_config_snapshots(
         self, dataset_id: str
@@ -4121,7 +4189,18 @@ class FrozenHistoryProvider:
         self, ticker_ids: dict[str, InstrumentId], *, start: str, end: str
     ) -> dict[tuple[InstrumentId, str], tuple[float, float]]:
         """Use the issuer's exchange formula only for the matching ledger event."""
-        references: dict[tuple[InstrumentId, str], tuple[float, float]] = {}
+        issuer_ids = {row["snapshot_id"] for row in self.sources}
+        references = {
+            (event.instrument_id, event.ex_date.isoformat()): (ref.reference_cash, 0.0)
+            for ref in ISSUER_CASH_DIVIDENDS
+            if ref.source_snapshot_id in issuer_ids
+            and ref.reference_cash < ref.cash_per_share
+            for event in self.cash_dividends
+            if event.instrument_id == ticker_ids.get(ref.source_ticker)
+            and event.ex_date == ref.ex_date
+            and event.gross_per_share == ref.cash_per_share
+            and start <= event.ex_date.isoformat() <= end
+        }
         for ref in DIFFERENTIAL_DISTRIBUTION_REFERENCES:
             iid = ticker_ids.get(ref.source_ticker)
             ex_date = ref.ex_date.isoformat()

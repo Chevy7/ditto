@@ -107,6 +107,31 @@ class SuspendedStockReference(IssuerNotice):
     reference_close: float = Field(gt=0, allow_inf_nan=False)
 
 
+class IssuerCashDividend(IssuerNotice):
+    """Cash-only terms transcribed from an implementation notice."""
+
+    source_ticker: str
+    report_date: date
+    record_date: date
+    ex_date: date
+    pay_date: date
+    cash_per_share: float = Field(gt=0, allow_inf_nan=False)
+    reference_cash: float = Field(gt=0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _validate_disclosure(self) -> "IssuerCashDividend":
+        if not (
+            self.report_date
+            < self.notice_date
+            < self.record_date
+            < self.ex_date
+            <= self.pay_date
+            and self.reference_cash <= self.cash_per_share
+        ):
+            raise ValueError("invalid issuer cash dividend")
+        return self
+
+
 class DifferentialDistributionReference(IssuerNotice):
     """Issuer terms for an exchange reference diluted by nonparticipating shares."""
 
