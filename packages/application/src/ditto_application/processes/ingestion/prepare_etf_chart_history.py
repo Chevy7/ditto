@@ -10,6 +10,7 @@ import orjson
 import polars as pl
 from ditto_data.catalog.dataset_spec import ETF_DAILY_MARKET_CLASSIFIED_DATES
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
+from ditto_data.catalog.source_snapshot import ProviderSnapshot
 from ditto_data.services.canonical_data import (
     BoundPublication,
     CanonicalDataService,
@@ -27,6 +28,9 @@ from ditto_application.processes.ingestion.frozen_history import (
     FrozenHistoryProvider,
     HistoryFreezeRequest,
 )
+from ditto_application.processes.ingestion.workstation_baseline import (
+    WorkstationBaselineService,
+)
 from ditto_application.published_history import (
     ETF_CHART_SCOPE,
     FUND_FACTOR_VERSIONS,
@@ -36,11 +40,21 @@ from ditto_application.published_history import (
 from ditto_application.settings import ResearchExecutionSettings
 
 _EARLIEST = "2014-01-01"
+_TICK_ROUNDING_TOLERANCE = 1e-7
+_LIMITS_ORIGIN = "rqalpha"
+_LIMIT_COLUMNS = (
+    "instrument_id",
+    "source_ticker",
+    "trade_date",
+    "knowledge_date",
+    "up_limit",
+    "down_limit",
+)
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 
 
 class PrepareEtfChartHistory:
-    """Publish the verified market-wide quotes and adjustment observations."""
+    """Publish market-wide quotes, factors, and independently qualified limits."""
 
     def __init__(
         self,
@@ -49,12 +63,14 @@ class PrepareEtfChartHistory:
         canonical: CanonicalDataService,
         implementation: ResearchExecutionSettings,
         scratch: FreezeScratchLayout,
+        workstation: WorkstationBaselineService,
     ) -> None:
         self._snapshots = snapshots
         self._metadata = metadata
         self._canonical = canonical
         self._implementation = implementation
         self._scratch = scratch
+        self._workstation = workstation
 
     def run(self, through: date) -> str:
         """Prepare one all-market binding through the requested closed session."""
@@ -62,7 +78,7 @@ class PrepareEtfChartHistory:
         if close > datetime.now(UTC):
             raise AppProcessError("ETF chart publication requires a closed date")
         scratch = self._scratch.run_dir(f"etf-charts-{uuid4()}")
-        with ExitStack() as resources:
+        with ExitStack() as resources, self._canonical.publication_batch():
 
             def build() -> (
                 tuple[dict[str, CanonicalDataset], PublicationInputs] | BoundPublication
@@ -73,7 +89,9 @@ class PrepareEtfChartHistory:
                 resources.callback(provider.release)
                 return self._build(provider, through)
 
-            return self._canonical.publish_from(build)
+            version_id = self._canonical.publish_from(build)
+            self._workstation.advance({ETF_CHART_SCOPE: version_id}, day=through)
+            return version_id
 
     def _build(
         self, provider: FrozenHistoryProvider, through: date
@@ -103,7 +121,9 @@ class PrepareEtfChartHistory:
         mapping_hash = sha256(orjson.dumps(sorted(aliases))).hexdigest()
         code_hash = sha256(self._implementation.code_version.encode()).hexdigest()
         environment = self._implementation.environment_lock_hash
-        rules = sha256(b"etf-chart-observed-quotes-and-factors/v2").hexdigest()
+        rules = sha256(
+            b"etf-chart-observed-quotes-factors-and-native-limits/v4"
+        ).hexdigest()
         identity = sha256(
             orjson.dumps([ETF_CHART_SCOPE, mapping_hash, code_hash, environment, rules])
         ).hexdigest()
@@ -147,6 +167,8 @@ class PrepareEtfChartHistory:
                     "ETF chart bars require observed OHLC and a visible factor "
                     + "for adjustment. Carried closes without a quote remain "
                     + "in the source receipt.",
+                    "Historical ETF native limits carry the completed receipt time. "
+                    + "Execution eligibility is checked in its execution scope.",
                 ),
                 preparation_hash=preparation_hash,
             ),
@@ -154,12 +176,126 @@ class PrepareEtfChartHistory:
             end=through.isoformat(),
             execution=None,
         )
-        self._require_closed_market(datasets, through, provider.frozen_at)
-        return datasets, inputs
+        quotes = self._require_closed_market(datasets, through, provider.frozen_at)
+        limit_sources = self._qualify_native_limits(
+            datasets, quotes, provider.frozen_at
+        )
+        return datasets, inputs.model_copy(
+            update={
+                "source_observations": tuple(
+                    sorted(set(inputs.source_observations) | limit_sources)
+                ),
+            }
+        )
+
+    def _qualify_native_limits(
+        self,
+        datasets: dict[str, CanonicalDataset],
+        quotes: pl.DataFrame,
+        cutoff: datetime,
+    ) -> set[str]:
+        """Publish priced market bounds with completion time and native provenance."""
+        primary = datasets.pop("etf_limit", None)
+        frames = [] if primary is None else [primary.frame.lazy()]
+        archived = self._archived_limits(cutoff)
+        if archived is not None:
+            frames.append(archived)
+        if not frames:
+            return set()
+        keys = ["instrument_id", "trade_date"]
+        priced = quotes.filter(pl.col("volume") > 0).select(
+            *keys, "source_ticker", "high", "low"
+        )
+        candidates = (
+            pl.concat(frames, how="diagonal_relaxed")
+            .collect()
+            .join(priced, on=[*keys, "source_ticker"], how="inner", validate="m:1")
+            .filter(
+                pl.col("up_limit").is_finite(),
+                pl.col("down_limit").is_finite(),
+                pl.col("down_limit") > 0,
+                pl.col("up_limit") > pl.col("down_limit"),
+                pl.all_horizontal(
+                    ((pl.col(name) * 1000).round() - pl.col(name) * 1000).abs()
+                    < _TICK_ROUNDING_TOLERANCE
+                    for name in ("up_limit", "down_limit")
+                ),
+                pl.col("high") <= pl.col("up_limit") + 1e-9,
+                pl.col("low") >= pl.col("down_limit") - 1e-9,
+            )
+        )
+        if candidates.is_empty():
+            return set()
+        clocks = self._receipt_clocks(candidates, cutoff)
+        selected = (
+            candidates.drop("high", "low")
+            .join(
+                clocks,
+                on="source_snapshot_id",
+                how="inner",
+                validate="m:1",
+            )
+            .sort(
+                pl.col("source").eq("tushare"),
+                "available_at",
+                "source_snapshot_id",
+                descending=True,
+            )
+            .unique(keys, keep="first")
+        )
+        datasets["etf_limit"] = CanonicalDataset(selected, "trade_date", tuple(keys))
+        return set(selected["source_snapshot_id"])
+
+    def _archived_limits(self, cutoff: datetime) -> pl.LazyFrame | None:
+        """Read completed archival limits, preserving their actual observation clock."""
+        receipts = tuple(
+            snapshot
+            for snapshot in self._snapshots.list_snapshots(
+                dataset_id="etf_limit", source=_LIMITS_ORIGIN
+            )
+            if snapshot.created_at <= cutoff
+            and snapshot.payload_retained
+            and not snapshot.research_withdrawn
+        )
+        complete = self._snapshots.completion_times(receipts, cutoff)
+        frames = [
+            self._snapshots.read(item.snapshot_id, completed_before=cutoff)
+            .frame.lazy()
+            .select(_LIMIT_COLUMNS)
+            .with_columns(
+                pl.lit(item.source).alias("source"),
+                pl.lit(item.snapshot_id).alias("source_snapshot_id"),
+            )
+            for item in receipts
+            if item.snapshot_id in complete
+        ]
+        return pl.concat(frames) if frames else None
+
+    def _receipt_clocks(self, rows: pl.DataFrame, cutoff: datetime) -> pl.DataFrame:
+        ids = set(rows["source_snapshot_id"])
+        receipts: list[ProviderSnapshot] = [
+            item
+            for item in self._snapshots.list_snapshots(dataset_id="etf_limit")
+            if item.snapshot_id in ids
+        ]
+        completed = self._snapshots.completion_times(receipts, cutoff)
+        if completed.keys() != ids:
+            raise AppProcessError(
+                "ETF limit publication lacks completed receipt clocks"
+            )
+        return pl.DataFrame(
+            {
+                "source_snapshot_id": [item.snapshot_id for item in receipts],
+                "available_at": [
+                    max(item.created_at, completed[item.snapshot_id]).astimezone(UTC)
+                    for item in receipts
+                ],
+            }
+        )
 
     def _require_closed_market(
         self, datasets: dict[str, CanonicalDataset], through: date, cutoff: datetime
-    ) -> None:
+    ) -> pl.DataFrame:
         latest = pl.col("trade_date") == through
         raw_quotes = datasets["etf_daily"].frame
         if isinstance(raw_quotes, pl.LazyFrame):
@@ -211,3 +347,4 @@ class PrepareEtfChartHistory:
                 f"ETF chart history has {missing.height} unqualified factors: "
                 + missing.select("source_ticker", "trade_date").head(5).write_json()
             )
+        return quotes

@@ -2276,17 +2276,16 @@ class FrozenHistoryProvider:
                 )
         if request.include_classification:
             self._frames["industry_mapping"] = self._freeze_classification(request)
-        if not request.charts_only:
-            self._freeze_execution_sources(request, market_scope)
+        self._freeze_execution_sources(request, market_scope)
 
     def _freeze_execution_sources(
         self, request: HistoryFreezeRequest, scope: dict[str, InstrumentId]
     ) -> None:
-        if request.asset_class == "stock":
+        if request.asset_class == "etf":
+            self._freeze_etf_limits(request, scope)
+        elif not request.charts_only:
             self._normalize_stock_quotes(request)
             self._freeze_suspension_anchors(request.start)
-        else:
-            self._freeze_etf_limits(request, scope)
 
     def _freeze_etf_limits(
         self, request: HistoryFreezeRequest, scope: dict[str, InstrumentId]

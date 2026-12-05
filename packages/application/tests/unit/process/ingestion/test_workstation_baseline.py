@@ -1,5 +1,6 @@
 """Qualification of actual sessions and source inputs in one workstation baseline."""
 
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from unittest.mock import Mock, call
 
@@ -334,3 +335,87 @@ def test_listed_share_history_uses_its_fixed_publication_without_bridging_a_gap(
         )
         assert exact_missing.empty_reason == "LISTED_SHARE_TARGET_PENDING"
         assert exact_missing.frame.is_empty()
+
+
+@pytest.mark.pit
+def test_market_etf_limits_use_pinned_cutoff_and_report_absence(tmp_path):
+    canonical = CanonicalDataService(tmp_path)
+    late = _CUTOFF + timedelta(microseconds=1)
+    limits = CanonicalDataset(
+        pl.DataFrame(
+            {
+                "trade_date": [_DAY, _DAY],
+                "instrument_id": [1, 2],
+                "up_limit": [1.103, 999.999],
+                "down_limit": [0.903, 0.111],
+                "available_at": [_CUTOFF, late],
+                "source_snapshot_id": ["on-time", "late"],
+            }
+        ),
+        "trade_date",
+        ("instrument_id", "trade_date"),
+        time_semantics="execution",
+    )
+    inputs = PublicationInputs(
+        scope_key=ETF_CHART_SCOPE,
+        source_observations=("on-time", "late"),
+        source_cutoff=_CUTOFF,
+        mapping_hash="1" * 64,
+        rules_hash="2" * 64,
+        code_hash="3" * 64,
+        environment_hash="4" * 64,
+        limitations=(),
+        context={"execution_start": str(_PREVIOUS), "end": str(_DAY)},
+    )
+    service = WorkstationBaselineService(
+        canonical,
+        Mock(),
+        Mock(),
+        Mock(),
+        Mock(),
+        ResearchExecutionSettings(),
+    )
+    later = replace(
+        limits,
+        frame=limits.frame.with_columns(
+            pl.when(pl.col("instrument_id") == 1)
+            .then(pl.lit(1.104))
+            .otherwise(pl.col("up_limit"))
+            .alias("up_limit")
+        ),
+    )
+    versions = (
+        canonical.publish({"etf_limit": limits}, inputs),
+        canonical.publish(
+            {"etf_limit": later}, inputs.model_copy(update={"source_cutoff": late})
+        ),
+    )
+    assert versions[0] != versions[1]
+
+    def read(version, cutoff, instrument_id, day):
+        return service.read_input(
+            WorkstationBaseline(
+                publications=(
+                    BaselinePublication(
+                        scope_key=ETF_CHART_SCOPE,
+                        version_id=version,
+                        first=_PREVIOUS,
+                        through=_DAY,
+                        source_cutoff=cutoff,
+                    ),
+                ),
+            ),
+            "etf_limit",
+            scope=None,
+            day=day,
+            instrument_id=instrument_id,
+            source_ticker=None,
+        )
+
+    assert read(versions[0], _CUTOFF, 1, _DAY).frame["up_limit"].to_list() == [1.103]
+    assert read(versions[1], late, 2, _DAY).frame["up_limit"].to_list() == [999.999]
+    for iid, target in ((2, _DAY), (1, _PREVIOUS)):
+        missing = read(versions[0], _CUTOFF, iid, target)
+        assert missing.identity == versions[0]
+        assert missing.empty_reason == "ETF_NATIVE_LIMIT_UNAVAILABLE"
+        assert missing.frame.is_empty()

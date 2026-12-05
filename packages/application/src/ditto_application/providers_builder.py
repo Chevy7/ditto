@@ -58,9 +58,6 @@ from ditto_application.processes.ingestion.frozen_history import FreezeScratchLa
 from ditto_application.processes.ingestion.prepare_context_observations import (
     PrepareContextObservations,
 )
-from ditto_application.processes.ingestion.prepare_etf_chart_history import (
-    PrepareEtfChartHistory,
-)
 from ditto_application.processes.ingestion.prepare_etf_listings import (
     PrepareETFListings,
 )
@@ -255,7 +252,6 @@ class AppBuilderFactory(Provider):
     prepare_financial_indicators = provide(PrepareFinancialIndicators)
     prepare_financial_statements = provide(PrepareFinancialStatements)
     prepare_historical_universe = provide(PrepareHistoricalUniverse)
-    prepare_etf_chart_history = provide(PrepareEtfChartHistory)
     prepare_context_observations = provide(PrepareContextObservations)
 
     @provide

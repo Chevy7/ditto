@@ -134,6 +134,9 @@ from ditto_application.processes.ingestion.evidence_commit import (
     EvidenceCommitPorts,
     IngestionEvidenceCommitter,
 )
+from ditto_application.processes.ingestion.prepare_etf_chart_history import (
+    PrepareEtfChartHistory,
+)
 from ditto_application.processes.ingestion.prepare_historical_universe import (
     PrepareHistoricalUniverse,
 )
@@ -179,6 +182,8 @@ class AppProcessProvider(Provider):
     """App Process 层 DI Provider — 编排/物化/质量服务注册。"""
 
     scope = Scope.APP
+
+    prepare_etf_chart_history = provide(PrepareEtfChartHistory)
 
     @provide
     def research_dataset_build(

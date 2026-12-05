@@ -152,7 +152,7 @@ class WorkstationBaselineService:
                 self._canonical.bind(version, scope_key=scope).manifest.inputs.context
             ).end
             for scope, version in versions.items()
-            if scope != FUND_SHARE_HISTORY_SCOPE
+            if scope not in {FUND_SHARE_HISTORY_SCOPE, ETF_CHART_SCOPE}
         )
         if observation_through is not None:
             day = max(day, observation_through)
@@ -436,6 +436,8 @@ class WorkstationBaselineService:
         same_session: bool = False,
     ) -> WorkstationInput:
         """Read a canonical session or the latest bound source observation by date."""
+        if dataset == "etf_limit" and scope is None:
+            scope = ETF_CHART_SCOPE
         if scope is not None:
             if instrument_id is None:
                 raise AppQueryError(
@@ -494,31 +496,40 @@ class WorkstationBaselineService:
                 f"available from {publication.first} through {publication.through}"
             )
         bound = self._canonical.bind(version, scope_key=scope)
-        if dataset not in bound.manifest.datasets:
+        definition = bound.manifest.datasets.get(dataset)
+        empty_reason = {
+            (FUND_SHARE_HISTORY_SCOPE, "fund_share"): "LISTED_SHARE_TARGET_PENDING",
+            (ETF_CHART_SCOPE, "etf_limit"): "ETF_NATIVE_LIMIT_UNAVAILABLE",
+        }.get((scope, dataset))
+        if definition is None and empty_reason is None:
             raise AppQueryError(f"{dataset} is not in the requested publication")
-        frame = (
-            pl.DataFrame()
-            if scope == FUND_SHARE_HISTORY_SCOPE
-            and not any(
-                part.start <= target <= part.end
-                for part in bound.manifest.datasets[dataset].files
+        if empty_reason is not None and (
+            definition is None or not definition.files_for_window(target, target)
+        ):
+            return WorkstationInput(
+                version, target, publication.source_cutoff, pl.DataFrame(), empty_reason
             )
-            else self._canonical.read(
-                bound,
-                dataset,
-                CanonicalRead(
-                    start=target, end=target, instrument_ids=(instrument_id,)
-                ),
-            )
+        frame = self._canonical.read(
+            bound,
+            dataset,
+            CanonicalRead(start=target, end=target, instrument_ids=(instrument_id,)),
         )
+        if scope == ETF_CHART_SCOPE and dataset == "etf_limit":
+            availability = frame.schema.get("available_at")
+            if (
+                not isinstance(availability, pl.Datetime)
+                or availability.time_zone != "UTC"
+            ):
+                raise AppQueryError(
+                    "ETF limit publication lacks UTC receipt availability"
+                )
+            frame = frame.filter(pl.col("available_at") <= publication.source_cutoff)
         return WorkstationInput(
             version,
             target,
             publication.source_cutoff,
             frame,
-            "LISTED_SHARE_TARGET_PENDING"
-            if scope == FUND_SHARE_HISTORY_SCOPE and frame.is_empty()
-            else None,
+            empty_reason if frame.is_empty() else None,
         )
 
     def listed_share(
@@ -738,7 +749,7 @@ class WorkstationBaselineService:
     ) -> tuple[dict[str, CanonicalDataset], PublicationInputs]:
         """Prepare the complete market receipts in the verified ETF chart calendar."""
         if checked_at.utcoffset() is None:
-            raise ValueError("listed share history requires an aware cutoff")
+            raise AppQueryError("listed share history requires an aware cutoff")
         chart = self._canonical.bind(chart_version, scope_key=ETF_CHART_SCOPE)
         context = chart.manifest.inputs.context
         first = date.fromisoformat(str(context["execution_start"]))

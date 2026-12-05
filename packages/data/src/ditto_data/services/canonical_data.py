@@ -934,8 +934,12 @@ class CanonicalDataService:
         expected_versions: Mapping[str, str] | None = None,
     ) -> None:
         """Atomically replace the default only if the expected baseline still wins."""
-        with self.maintenance(), self._registration_writer() as connection:
-            connection.execute("BEGIN IMMEDIATE")
+        with (
+            self._publication_lock(requests_timestamp=False),
+            self._registration_writer() as connection,
+        ):
+            if not connection.in_transaction:
+                connection.execute("BEGIN IMMEDIATE")
             active = self._baseline_from(connection, None)
             if (active.baseline_id if active else None) != previous:
                 raise WorkstationBaselineChanged("active workstation baseline changed")
