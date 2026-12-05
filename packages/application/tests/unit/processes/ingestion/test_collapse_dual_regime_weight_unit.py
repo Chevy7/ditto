@@ -124,10 +124,10 @@ def test_complementary_month_keeps_union() -> None:
 
 
 @pytest.mark.unit
-def test_settle_same_issuer_dual_code_keeps_new_regime() -> None:
+def testsettle_same_issuer_dual_code_keeps_new_regime() -> None:
     # #592 correctness F2：富化后同 instrument 双码行保 920 新码行
     from ditto_application.processes.ingestion.data_writer import (
-        _settle_same_issuer_dual_code,
+        settle_same_issuer_dual_code,
     )
 
     frame = pl.DataFrame(
@@ -139,7 +139,7 @@ def test_settle_same_issuer_dual_code_keeps_new_regime() -> None:
             "weight": [3.0, 4.0, 5.0],
         }
     )
-    out = _settle_same_issuer_dual_code(frame, "source_ticker")
+    out = settle_same_issuer_dual_code(frame, "source_ticker")
     assert out.height == 2
     kept = out.filter(pl.col("instrument_id") == 1004807)
     assert kept["source_ticker"].to_list() == ["920418.BJ"]
@@ -148,7 +148,7 @@ def test_settle_same_issuer_dual_code_keeps_new_regime() -> None:
 @pytest.mark.unit
 def test_settle_no_op_without_dupes() -> None:
     from ditto_application.processes.ingestion.data_writer import (
-        _settle_same_issuer_dual_code,
+        settle_same_issuer_dual_code,
     )
 
     frame = pl.DataFrame(
@@ -160,4 +160,4 @@ def test_settle_no_op_without_dupes() -> None:
             "weight": [3.0, 5.0],
         }
     )
-    assert _settle_same_issuer_dual_code(frame, "source_ticker").equals(frame)
+    assert settle_same_issuer_dual_code(frame, "source_ticker").equals(frame)

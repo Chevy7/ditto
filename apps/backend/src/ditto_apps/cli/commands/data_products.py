@@ -23,6 +23,9 @@ from ditto_application.processes.ingestion.prepare_history import (
     HistoryPreparationRequest,
     PrepareCanonicalHistory,
 )
+from ditto_application.processes.ingestion.prepare_index_weights import (
+    PrepareIndexWeights,
+)
 from ditto_application.processes.ingestion.workstation_baseline import (
     WorkstationBaselineService,
 )
@@ -63,6 +66,17 @@ def prepare_history(
     container = make_app_container()
     try:
         version_id = container.get(PrepareCanonicalHistory).run(request)
+        output_json_dict({"data_version_id": version_id, "status": "completed"})
+    finally:
+        container.close()
+
+
+@app.command("publish-index-weights")
+def publish_index_weights() -> None:
+    """用已完成的留存回执发布规范指数权重。"""
+    container = make_app_container(read_only_metadata=True)
+    try:
+        version_id = container.get(PrepareIndexWeights).run()
         output_json_dict({"data_version_id": version_id, "status": "completed"})
     finally:
         container.close()

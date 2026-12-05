@@ -276,13 +276,13 @@ class AppMarketQueryProvider(Provider):
     def market_query_facade(
         self,
         market_service: MarketService,
-        capital_store: CapitalStore,
+        canonical: CanonicalDataService,
         settings: DataSourceSettings,
     ) -> MarketQueryFacade:
         """行情数据查询 facade — 隐藏内部查询类型."""
         return MarketQueryFacade(
             market_service=market_service,
-            capital_store=capital_store,
+            canonical=canonical,
             status_coverage={
                 ruling.source_ticker: ruling.coverage_from.isoformat()
                 for ruling in settings.stock_status_coverage_rulings

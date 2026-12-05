@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import date
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import polars as pl
 from ditto_data.models import InstrumentIdRange
-from ditto_data.services.capital_store import CapitalStore
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_data.services.market_service import AdjType, MarketBarsQuery, MarketService
 from ditto_data.services.preflight_axes import run_preflight
 from ditto_features.technical_analysis.series import (
@@ -19,6 +20,10 @@ from ditto_features.technical_analysis.series import (
 from ditto_application.catalog_maturity import blocked_catalog_datasets
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries._maturity_gate import assert_query_datasets_allowed
+from ditto_application.queries.index_weights import (
+    read_index_weight_observations,
+    visible_index_weight_basket,
+)
 
 __all__ = ["MarketQueryFacade"]
 
@@ -44,11 +49,11 @@ class MarketQueryFacade:
     def __init__(
         self,
         market_service: MarketService,
-        capital_store: CapitalStore | None = None,
+        canonical: CanonicalDataService | None = None,
         status_coverage: dict[str, str] | None = None,
     ) -> None:
         self._service = market_service
-        self._capital_store = capital_store
+        self._canonical = canonical
         self._status_coverage = status_coverage
 
     def preflight(
@@ -293,15 +298,27 @@ class MarketQueryFacade:
                 "index_weight"
             )
             raise AppQueryError(msg)
-        if self._capital_store is None:
-            raise AppQueryError("index-weight query store is not configured")
         try:
             cutoff = date.fromisoformat(as_of_date)
         except ValueError as error:
             raise AppQueryError(
                 f"as_of_date must be ISO YYYY-MM-DD, got '{as_of_date}'"
             ) from error
-        return self._capital_store.get_index_composition(index_id, cutoff)
+        if self._canonical is None:
+            raise AppQueryError("index-weight publication store is not configured")
+        try:
+            observations = read_index_weight_observations(
+                self._canonical, index_id, cutoff
+            )
+            return visible_index_weight_basket(
+                observations,
+                cutoff,
+                before=datetime.combine(
+                    cutoff + timedelta(days=1), time.min, ZoneInfo("Asia/Shanghai")
+                ),
+            )
+        except ValueError as error:
+            raise AppQueryError(str(error)) from error
 
     def get_adj_factors(
         self,

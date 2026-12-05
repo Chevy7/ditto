@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 
@@ -210,6 +211,7 @@ def test_instrument_rules_require_every_member_and_benchmark() -> None:
 def test_live_membership_dispatches_only_to_the_selected_lane(
     monkeypatch: pytest.MonkeyPatch,
     lane: str,
+    tmp_path: Path,
 ) -> None:
     calls: list[tuple[str, object]] = []
     frame = pl.DataFrame({"instrument_id": [1]})
@@ -233,6 +235,8 @@ def test_live_membership_dispatches_only_to_the_selected_lane(
         sessions=(date(2026, 8, 1),),
         authority_snapshot_id="snapshot-1",
         options=subject.LiveResearchSnapshotOptions(etf_tickers=tickers),
+        root=tmp_path,
+        observed_cutoff=_CUTOFF,
     )
 
     assert result.equals(frame)

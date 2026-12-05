@@ -35,6 +35,9 @@ from ditto_application.processes.experiments.planning_process import (
 )
 from ditto_application.processes.experiments.worker import ResearchExperimentWorker
 from ditto_application.processes.ingestion.backfill_manager import BackfillManager
+from ditto_application.processes.ingestion.prepare_index_weights import (
+    PrepareIndexWeights,
+)
 from ditto_application.processes.ingestion.published_refresh import (
     PublishedRefreshProcess,
 )
@@ -82,6 +85,7 @@ class IngestionBundle:
     # 账本证据读取口（#583 EOD 就绪核验等宿主能力复用）。
     snapshot_reader: ProviderSnapshotReader
     lifecycle_reader: PartitionLifecycleReader
+    prepare_index_weights: PrepareIndexWeights
 
 
 @dataclass(frozen=True)

@@ -149,6 +149,45 @@ def _normalize_iso_date(value: str) -> str:
     return f"{compact[:4]}-{compact[4:6]}-{compact[6:8]}"
 
 
+def normalize_index_weight_rows(
+    df: pl.DataFrame, source_ticker_col: str = "source_ticker"
+) -> pl.DataFrame:
+    """Qualify the complete provider weights before resolving constituent IDs."""
+    if "index_code" in df.columns and "index_id" not in df.columns:
+        df = df.rename({"index_code": "index_id"})
+    if "index_id" not in df.columns:
+        raise AppProcessError(
+            "index_weight requires index_code",
+            field="index_code",
+            value=None,
+        )
+    if "trade_date" not in df.columns:
+        raise AppProcessError(
+            "index_weight requires trade_date",
+            field="trade_date",
+            value=None,
+        )
+    # 同源键不同值（上游修订同披露键）保留后见者，与写侧同键替换
+    # last-wins 语义同向（correctness review #196：keep=first 依赖页序
+    # 稳定，重试可落不同值）。
+    deduped = df.unique(
+        subset=["index_id", source_ticker_col, "trade_date"],
+        keep="last",
+        maintain_order=True,
+    )
+    if deduped.height != df.height:
+        logger.warning(
+            "index_weight dropped source-key duplicate rows before validation",
+            event="index_weight_source_key_dedup",
+            merged_rows=df.height,
+            deduped_rows=deduped.height,
+        )
+    df = deduped
+    df = _collapse_dual_regime_weight_month(df, source_ticker_col)
+    _validate_index_weight_totals(df)
+    return df
+
+
 def _validate_index_weight_totals(df: pl.DataFrame) -> None:
     """
     Reject incomplete index snapshots using provider percentage tolerance.
@@ -164,6 +203,8 @@ def _validate_index_weight_totals(df: pl.DataFrame) -> None:
             field="columns",
             value=tuple(sorted(missing)),
         )
+    if df.filter(~pl.col("weight").is_finite().fill_null(False)).height:
+        raise AppProcessError("index_weight contains unavailable or non-finite weights")
     totals = df.group_by("index_id", "trade_date").agg(
         pl.col("weight").sum().alias("weight_total")
     )
@@ -269,7 +310,7 @@ def _collapse_dual_regime_weight_month(
     )
 
 
-def _settle_same_issuer_dual_code(
+def settle_same_issuer_dual_code(
     enriched_df: pl.DataFrame, source_ticker_col: str
 ) -> pl.DataFrame:
     """
@@ -1500,39 +1541,7 @@ class IngestionDataWriter:
         完整性问题；上游偶发整月重复行先按源键去重（#196：899050.BJ
         2023-11 双份行，写侧 PK 本就是同键替换语义）。
         """
-        if "index_code" in df.columns and "index_id" not in df.columns:
-            df = df.rename({"index_code": "index_id"})
-        if "index_id" not in df.columns:
-            raise AppProcessError(
-                "index_weight requires index_code",
-                field="index_code",
-                value=None,
-            )
-        if "trade_date" not in df.columns:
-            raise AppProcessError(
-                "index_weight requires trade_date",
-                field="trade_date",
-                value=None,
-            )
-        # 同源键不同值（上游修订同披露键）保留后见者，与写侧同键替换
-        # last-wins 语义同向（correctness review #196：keep=first 依赖页序
-        # 稳定，重试可落不同值）。
-        deduped = df.unique(
-            subset=["index_id", source_ticker_col, "trade_date"],
-            keep="last",
-            maintain_order=True,
-        )
-        if deduped.height != df.height:
-            logger.warning(
-                "index_weight dropped source-key duplicate rows before validation",
-                event="index_weight_source_key_dedup",
-                year=year,
-                merged_rows=df.height,
-                deduped_rows=deduped.height,
-            )
-        df = deduped
-        df = _collapse_dual_regime_weight_month(df, source_ticker_col)
-        _validate_index_weight_totals(df)
+        df = normalize_index_weight_rows(df, source_ticker_col)
         enriched_df = self._enrich_and_filter_fk_dataframe(
             df,
             dataset,
@@ -1544,7 +1553,7 @@ class IngestionDataWriter:
         # #592 correctness F2：互补形月里同一发行人可同时以新旧两码出现
         # （FK 富化后同 instrument_id 双行，命中写侧 PK 会被 ON CONFLICT
         # 静默吞行）。确定性收敛见 _settle_same_issuer_dual_code。
-        enriched_df = _settle_same_issuer_dual_code(enriched_df, source_ticker_col)
+        enriched_df = settle_same_issuer_dual_code(enriched_df, source_ticker_col)
         rows_written = self._capital_store.save_index_weight(enriched_df)
         return _to_write_result(dataset, year, enriched_df, rows_written)
 

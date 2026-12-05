@@ -70,7 +70,7 @@ def repair_scan_horizon(now: datetime | None = None) -> str:
 class BackfillManager:
     """全量回补管理器。"""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - composition root injects ingestion evidence and publishers
         self,
         coordinator: IngestionCoordinatorLike,
         metadata_service: MetadataService,
@@ -80,6 +80,7 @@ class BackfillManager:
         lifecycle_reader: PartitionLifecycleReader | None = None,
         fund_share_qualifies: Callable[[ProviderSnapshot, str], bool] | None = None,
         source_health_reader: SourceHealthEvidenceReader | None = None,
+        publish_index_weights: Callable[[], str] | None = None,
     ) -> None:
         """
         初始化 BackfillManager。
@@ -93,6 +94,7 @@ class BackfillManager:
             lifecycle_reader: 分区生命周期读端口。
             fund_share_qualifies: 基金份额市场回执与现行值的资格判断。
             source_health_reader: 目标范围内的原件、检查点与摄取尝试。
+            publish_index_weights: 回补完成后发布规范指数权重。
 
         """
         self._coordinator = coordinator
@@ -104,6 +106,7 @@ class BackfillManager:
         self._lifecycle_reader = lifecycle_reader
         self._fund_share_qualifies = fund_share_qualifies
         self._source_health_reader = source_health_reader
+        self._publish_index_weights = publish_index_weights
 
     def unobserved_required_keys(
         self, datasets: Collection[str], source: str, start: str, end: str
@@ -191,7 +194,22 @@ class BackfillManager:
             parallel=parallel,
             log_event="backfill_range_complete",
         )
+        self._publish_index_weight_results(dataset, source, result.success_count)
         return result
+
+    def _publish_index_weight_results(
+        self, dataset: str, source: str, successful: int
+    ) -> None:
+        if (
+            dataset == "index_weight"
+            and source == "tushare"
+            and successful
+            and self._publish_index_weights is not None
+        ):
+            data_version_id = self._publish_index_weights()
+            logger.info(
+                "Published backfilled index weights", data_version_id=data_version_id
+            )
 
     def backfill_index_weight(
         self,
@@ -392,6 +410,7 @@ class BackfillManager:
             deadline=deadline,
         )
         counts = count_results([*replay_results, *part.results])
+        self._publish_index_weight_results(dataset, source, counts.success)
         return BackfillResult(
             dataset=dataset,
             total_dates=len(part.results) + len(pending_chunk_dates),

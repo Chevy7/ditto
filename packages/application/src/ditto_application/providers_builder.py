@@ -59,6 +59,9 @@ from ditto_application.processes.ingestion.prepare_history import (
     PaidRightsSnapshotReader,
     PrepareCanonicalHistory,
 )
+from ditto_application.processes.ingestion.prepare_index_weights import (
+    PrepareIndexWeights,
+)
 from ditto_application.settings import ResearchExecutionSettings, TradingSettings
 
 
@@ -223,6 +226,7 @@ class AppBuilderFactory(Provider):
 
     advance_a_share_history = provide(AdvanceAShareHistory)
     publish_close_history = provide(PublishCloseHistory)
+    prepare_index_weights = provide(PrepareIndexWeights)
 
     @provide
     def prepare_strategy_inputs(

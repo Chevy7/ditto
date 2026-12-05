@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, JsonValue
 from ditto_application.exceptions import AppBuilderError
 
 STOCK_FACTOR_VERSIONS = "adj_factor_versions"
+INDEX_WEIGHT_DATASET = "index_weight"
 
 
 def visible_stock_factor_versions(

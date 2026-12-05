@@ -37,6 +37,7 @@ from ditto_application.processes.experiments.research_policy_artifact import (
 )
 from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotReader
 from ditto_data.ingestion.partition_state import PartitionLifecycleReader
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_platform.foundation.util.io import canonical_json_bytes
 
 from ditto_apps.registry.container import make_app_container
@@ -572,12 +573,14 @@ def _live_membership(
     sessions: tuple[date, ...],
     authority_snapshot_id: str,
     options: LiveResearchSnapshotOptions,
+    root: Path,
+    observed_cutoff: datetime,
 ) -> pl.DataFrame:
     if lane == "stock":
         return _stock_membership(
-            connection,
+            CanonicalDataService(root / "canonical"),
             sessions,
-            authority_snapshot_id=authority_snapshot_id,
+            observed_cutoff=observed_cutoff,
         )
     if options.etf_tickers is None:
         return _etf_membership(
@@ -628,6 +631,8 @@ def build_live_research_snapshot(
             sessions=sessions,
             authority_snapshot_id=authority_source,
             options=options,
+            root=root,
+            observed_cutoff=observed_cutoff,
         )
         membership = align_live_membership(root, lane, membership)
         membership = _membership_with_instrument_lifecycle(connection, membership)

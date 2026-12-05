@@ -292,6 +292,8 @@ class InstrumentReader:
         source_tickers: list[str],
         source: str = "tushare",
         asof: str | None = None,
+        *,
+        cutoff: str | None = None,
     ) -> dict[str, int]:
         """
         批量解析 source_tickers 为 instrument_ids。
@@ -302,6 +304,7 @@ class InstrumentReader:
             source_tickers: 源代码列表
             source: 数据源标识符
             asof: Point-in-Time 日期
+            cutoff: 可选的映射记录时间上界，同秒内未知。
 
         Returns:
             source_ticker 到 instrument_id 的映射（仅包含找到的代码）
@@ -336,6 +339,10 @@ class InstrumentReader:
         else:
             sql += " AND effective_to IS NULL"
 
+        if cutoff is not None:
+            # Match the PIT ticker lookup's fail-closed same-second boundary.
+            sql += " AND datetime(created_at) < datetime(?)"
+            query_params.append(cutoff)
         rows = self._client.fetchall(sql, query_params)
         result: dict[str, int] = {}
         for row in rows:
