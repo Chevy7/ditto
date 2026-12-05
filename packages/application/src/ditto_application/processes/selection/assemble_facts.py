@@ -41,7 +41,7 @@ from zoneinfo import ZoneInfo
 
 import polars as pl
 from ditto_data.provider import BarQuery
-from ditto_data.services.canonical_data import CanonicalDataService
+from ditto_data.services.canonical_data import BoundPublication, CanonicalDataService
 from ditto_features.expression.compiler import ExpressionCompiler
 from ditto_features.factors.alpha import ALPHAS
 from ditto_features.factors.spec import FactorSpec
@@ -65,6 +65,7 @@ from ditto_application.processes.selection.facade import (
     StockSelectionSpecDraft,
     derive_limit_state,
 )
+from ditto_application.published_history import PublishedHistoryScope
 from ditto_application.queries.historical_universe import (
     CANONICAL_MEMBERSHIP_PREFIX,
     HistoricalUniverseQuery,
@@ -422,11 +423,16 @@ class AssembleSelectionFacts:
                 "assembled selection as-of must carry a timezone",
                 details={"reason": "ASSEMBLY_TIME_INVALID"},
             )
-        session = self.latest_complete_session()
-        knowledge, publication = self._resolve_cutoffs(request, session=session)
         try:
+            anchor = (
+                self._provider.bind_workstation(scope_key="csi_a_share")
+                if isinstance(self._provider, CanonicalDataService)
+                else None
+            )
+            session = self.latest_complete_session(anchor=anchor)
+            knowledge, publication = self._resolve_cutoffs(request, session=session)
             market = (
-                CanonicalMarket.bind(self._provider, publication)
+                CanonicalMarket.bind(self._provider, publication, anchor=anchor)
                 if isinstance(self._provider, CanonicalDataService)
                 else self._provider
             )
@@ -545,13 +551,22 @@ class AssembleSelectionFacts:
             universe_sources=sources,
         )
 
-    def latest_complete_session(self) -> date:
-        """
-        The latest trading day every prerequisite dataset attests with rows.
-
-        Delegates per-dataset attestation to ``latest_row_attested_day`` —
-        the same rule the EOD readiness verification applies (#583).
-        """
+    def latest_complete_session(
+        self, *, anchor: BoundPublication | None = None
+    ) -> date:
+        """Use the approved business day for an ordinary stock selection."""
+        if isinstance(self._provider, CanonicalDataService):
+            try:
+                bound = anchor or self._provider.bind_workstation(
+                    scope_key="csi_a_share"
+                )
+                return PublishedHistoryScope.model_validate(
+                    bound.manifest.inputs.context
+                ).end
+            except ValueError as exc:
+                raise AppProcessError(
+                    str(exc), details={"reason": "ASSEMBLY_PUBLICATION_UNAVAILABLE"}
+                ) from exc
         today = self._clock().astimezone(_SHANGHAI).date()
         latest: date | None = None
         for dataset_id in _LIVE_SESSION_DATASETS:

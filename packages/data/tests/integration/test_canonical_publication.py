@@ -73,6 +73,8 @@ def test_workstation_baseline_pins_independent_scopes_until_same_day(tmp_path):
     canonical.activate_workstation_baseline(first.baseline_id, previous=None)
 
     stock_next = publish("csi_a_share", "2026-01-06", 100.0)
+    assert canonical.bind(scope_key="csi_a_share").version_id == stock_next
+    assert canonical.bind_workstation(scope_key="csi_a_share").version_id == stock
     with pytest.raises(ValueError, match="qualified canonical publication changed"):
         canonical.activate_workstation_baseline(
             first.baseline_id,
@@ -87,6 +89,7 @@ def test_workstation_baseline_pins_independent_scopes_until_same_day(tmp_path):
     )
     restarted = CanonicalDataService(tmp_path)
     assert restarted.workstation_baseline() == second
+    assert restarted.bind_workstation(scope_key="csi_a_share").version_id == stock_next
     assert second.select(("csi_a_share",)) == {"csi_a_share": stock_next}
     with pytest.raises(ValueError, match="same business date"):
         second.select(("csi_a_share", "csi_etf_broad"))

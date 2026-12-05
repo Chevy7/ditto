@@ -819,13 +819,12 @@ class BacktestRuntimeBuilder:
         try:
             canonical = self._canonical_service()
             universe = runtime.spec.universe
-            explicit_version = data_version_id is not None
-            if not explicit_version and (baseline := canonical.workstation_baseline()):
-                data_version_id = baseline.select((universe,))[universe]
+            if data_version_id is None:
+                return canonical.bind_workstation(scope_key=universe)
             return canonical.bind(
                 data_version_id,
                 scope_key=universe,
-                historical_valuation=explicit_version and historical_reconstruction,
+                historical_valuation=historical_reconstruction,
             )
         except ValueError as exc:
             raise AppBuilderError(

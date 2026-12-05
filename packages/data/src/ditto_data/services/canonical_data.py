@@ -906,6 +906,14 @@ class CanonicalDataService:
         with self._reader() as connection:
             return self._baseline_from(connection, baseline_id)
 
+    def bind_workstation(self, *, scope_key: str) -> BoundPublication:
+        """Use the active baseline version for a default workstation input."""
+        baseline = self.workstation_baseline()
+        version = (
+            baseline.select((scope_key,))[scope_key] if baseline is not None else None
+        )
+        return self.bind(version, scope_key=scope_key)
+
     def activate_workstation_baseline(
         self,
         baseline_id: str,
