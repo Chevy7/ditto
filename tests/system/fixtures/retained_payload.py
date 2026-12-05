@@ -52,15 +52,17 @@ def retain_fixture_payload(
     return snapshot
 
 
-def publish_fixture_chart(
+def publish_fixture_market(
     state_root: Path,
     rows: dict[str, tuple[ProviderSnapshot, pl.DataFrame]],
     *,
     asset_class: str,
+    roster: list[dict[str, JsonValue]] | None = None,
 ) -> None:
-    """Publish the fixture's retained chart receipts as ordinary canonical inputs."""
+    """Publish retained fixture receipts as ordinary canonical market inputs."""
     frames: dict[str, pl.DataFrame] = {}
     observations: list[dict[str, JsonValue]] = []
+    ticker_ids: dict[str, int] = {}
     for dataset, (receipt, frame) in rows.items():
         normalized = frame.with_columns(
             pl.col("trade_date").cast(pl.Date),
@@ -69,6 +71,10 @@ def publish_fixture_chart(
         )
         if "knowledge_date" in normalized.columns:
             normalized = normalized.with_columns(pl.col("knowledge_date").cast(pl.Date))
+        if {"source_ticker", "instrument_id"}.issubset(normalized.columns):
+            ticker_ids.update(
+                normalized.select("source_ticker", "instrument_id").unique().iter_rows()
+            )
         name = STOCK_FACTOR_VERSIONS if dataset == "adj_factor" else dataset
         if name == STOCK_FACTOR_VERSIONS:
             normalized = normalized.with_columns(
@@ -90,6 +96,8 @@ def publish_fixture_chart(
         CanonicalDataService(state_root / "canonical"),
         frames,
         asset_class=asset_class,
+        roster=roster,
+        ticker_ids=ticker_ids or None,
         scope_key="csi_a_share" if asset_class == "stock" else ETF_CHART_SCOPE,
         sources=observations,
         source_observations=tuple(

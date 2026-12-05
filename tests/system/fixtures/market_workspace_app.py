@@ -15,6 +15,7 @@ from pathlib import Path
 
 import polars as pl
 from ditto_apps.registry.fresh_runtime import create_fresh_runtime
+from ditto_data.catalog.source_snapshot import ProviderSnapshot
 from ditto_data.ingestion.ingestion_log_store import IngestionLogStore
 from ditto_data.models.ingestion import IngestionLog, IngestionStatus
 from ditto_data.models.metadata import InstrumentRegistration
@@ -28,7 +29,10 @@ from ditto_platform.foundation import (
     SQLitePool,
 )
 
-from tests.system.fixtures.retained_payload import retain_fixture_payload
+from tests.system.fixtures.retained_payload import (
+    publish_fixture_market,
+    retain_fixture_payload,
+)
 
 if os.environ.get("DITTO_ENVIRONMENT") != "testing":
     raise RuntimeError("market workspace fixture requires testing mode")
@@ -150,8 +154,9 @@ def _seed(root: Path) -> None:
         ),
     )
 
-    # 行情证据走与生产一致的 retained payload 链（etf_daily/stock_daily）；
-    # 每个标的用自己的 source_ticker，避免跨标的串行归属。
+    # 保留行情和日历回执，供两组标准图表发布。
+    retained: dict[str, tuple[ProviderSnapshot, pl.DataFrame]] = {}
+    observed = datetime(2026, 11, 10, 15, 30, tzinfo=UTC)
     stock_ticker = "600779.SH"
     suspended_ticker = "600781.SH"
     etf_ticker = "510888.SH"
@@ -173,14 +178,15 @@ def _seed(root: Path) -> None:
             .alias("source_ticker"),
             pl.col("trade_date").alias("event_time"),
         )
-        retain_fixture_payload(
+        receipt = retain_fixture_payload(
             client,
             root / "state",
             dataset_id=dataset,
             source="tushare",
             payload=payload,
-            created_at=datetime(2026, 11, 10, 15, 30, tzinfo=UTC),
+            created_at=observed,
         )
+        retained[dataset] = receipt, payload
 
     # ETF 净值走本地净值库（披露口径），覆盖至锚点日：价格与净值各自日期可见。
     disclosed_store = ParquetStore(
@@ -217,13 +223,43 @@ def _seed(root: Path) -> None:
         calendar_days.append(day_cursor.isoformat())
         calendar_open.append(day_cursor.isoformat() in open_days)
         day_cursor += timedelta(days=1)
-    retain_fixture_payload(
+    calendar = pl.DataFrame({"trade_date": calendar_days, "is_open": calendar_open})
+    calendar_receipt = retain_fixture_payload(
         client,
         root / "state",
         dataset_id="calendar",
         source="recorded",
-        payload=pl.DataFrame({"trade_date": calendar_days, "is_open": calendar_open}),
-        created_at=datetime(2026, 11, 10, 15, 30, tzinfo=UTC),
+        payload=calendar,
+        created_at=observed,
+    )
+    retained["calendar"] = calendar_receipt, calendar
+    # 有报价的日期有可交易观察，空格按缺失状态留存。
+    status = (
+        retained["stock_daily"][1]
+        .select("instrument_id", "source_ticker", "trade_date")
+        .with_columns(
+            pl.lit(False).alias("is_suspended"),
+            pl.lit(None, dtype=pl.String).alias("suspend_timing"),
+        )
+    )
+    status_receipt = retain_fixture_payload(
+        client,
+        root / "state",
+        dataset_id="stock_status",
+        source="tushare",
+        payload=status,
+        created_at=observed,
+    )
+    retained["stock_status"] = status_receipt, status
+    publish_fixture_market(
+        root / "state",
+        {name: retained[name] for name in ("calendar", "stock_daily", "stock_status")},
+        asset_class="stock",
+    )
+    publish_fixture_market(
+        root / "state",
+        {name: retained[name] for name in ("calendar", "etf_daily")},
+        asset_class="etf",
     )
     client.executemany(
         "INSERT OR IGNORE INTO trading_calendar (trade_date, is_open) VALUES (?, 1)",

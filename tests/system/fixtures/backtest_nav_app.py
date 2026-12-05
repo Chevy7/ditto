@@ -92,7 +92,7 @@ from ditto_strategy.storage.sqlite.services.strategy_run_service import (
 )
 
 from tests.system.fixtures.retained_payload import (
-    publish_fixture_chart,
+    publish_fixture_market,
     retain_fixture_payload,
 )
 
@@ -424,7 +424,7 @@ def _retain_chart_evidence(client: SQLiteClient, prices: pl.DataFrame) -> None:
         payload=calendar,
         created_at=observed,
     )
-    publish_fixture_chart(
+    publish_fixture_market(
         _state,
         {"etf_daily": (quotes, bars), "calendar": (calendar_receipt, calendar)},
         asset_class="etf",

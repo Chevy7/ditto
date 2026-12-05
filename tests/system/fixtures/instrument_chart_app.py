@@ -30,7 +30,7 @@ from ditto_platform.foundation import (
 )
 
 from tests.system.fixtures.retained_payload import (
-    publish_fixture_chart,
+    publish_fixture_market,
     retain_fixture_payload,
 )
 
@@ -176,7 +176,7 @@ def _seed_retained_charts(
             created_at=datetime(2026, 5, 21, 9, tzinfo=UTC),
         )
         retained[dataset] = receipt, frame
-    publish_fixture_chart(
+    publish_fixture_market(
         state_root,
         {
             name: retained[name]
@@ -184,7 +184,7 @@ def _seed_retained_charts(
         },
         asset_class="stock",
     )
-    publish_fixture_chart(
+    publish_fixture_market(
         state_root,
         {name: retained[name] for name in ("calendar", "etf_daily")},
         asset_class="etf",

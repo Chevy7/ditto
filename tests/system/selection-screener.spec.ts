@@ -155,7 +155,7 @@ test.describe.serial("visual conditions and factor weights produce saved fixed r
 		const response = await page.request.post(`${apiOrigin}/api/v1/selections/runs`, {
 			headers: API_HEADERS,
 			data: {
-				universe_id: "screener-fixture-market",
+				universe_id: "csi_a_share",
 				asset_kind: "stock",
 				spec_id: SPEC_ID,
 				spec_version: "4",
