@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
+from unittest.mock import Mock
 
 import polars as pl
 import pytest
@@ -32,6 +33,11 @@ from ditto_data.catalog.source_snapshot import (
     ProviderSnapshotReader,
 )
 from ditto_data.query.contracts import DatasetSnapshot, PITQueryContext
+from ditto_data.services.canonical_data import (
+    CanonicalDataService,
+    CanonicalDataset,
+    PublicationInputs,
+)
 from ditto_data.services.market_service import MarketService
 from ditto_kernel.identity import InstrumentId
 from fastapi import FastAPI
@@ -290,6 +296,101 @@ def test_chart_adjustment_uses_visible_exact_factors(tmp_path: Path) -> None:
     assert chart.get_chart(
         MarketChartRequest(**{**vars(base), "adjustment": "hfq"})
     ).bars[0].close == pytest.approx(11.88)
+
+
+@pytest.mark.pit
+def test_stock_chart_reads_bound_publication_without_loading_provider_payloads(
+    tmp_path: Path,
+) -> None:
+    first, last = date(2026, 3, 9), date(2026, 3, 10)
+    receipt = datetime(2026, 3, 10, 10, tzinfo=UTC)
+    cutoff = datetime(2026, 3, 11, 8, tzinfo=UTC)
+    price = pl.DataFrame(
+        {
+            "trade_date": [first, last],
+            "knowledge_date": [last, cutoff.date()],
+            "source_snapshot_id": ["bars", "bars"],
+            "instrument_id": [1000001, 1000001],
+            "open": [10.0, 11.0],
+            "high": [10.0, 11.0],
+            "low": [10.0, 11.0],
+            "close": [10.0, 11.0],
+            "volume": [1.0, 1.0],
+            "amount": [1.0, 1.0],
+        }
+    )
+    calendar = price.select("trade_date").with_columns(
+        pl.lit(True).alias("is_open"),
+        pl.lit("calendar").alias("source_snapshot_id"),
+        pl.lit("tushare").alias("source"),
+    )
+    status = price.select("trade_date", "instrument_id").with_columns(
+        pl.lit(False).alias("is_suspended"),
+        pl.lit("").alias("suspend_timing"),
+        pl.lit("status").alias("source_snapshot_id"),
+    )
+    factors = pl.DataFrame(
+        {
+            "trade_date": [first, last, first],
+            "knowledge_date": [first, last, first],
+            "instrument_id": [1000001] * 3,
+            "source_ticker": ["600519.SH"] * 3,
+            "source_snapshot_id": ["factors"] * 3,
+            "factor_present": [True] * 3,
+            "priority": [1] * 3,
+            "adj_factor": [1.0, 1.1, 9_999.0],
+            "observed_at": [receipt, receipt, receipt + timedelta(seconds=1)],
+            "available_at": [receipt, receipt, cutoff + timedelta(seconds=1)],
+        }
+    )
+    store = CanonicalDataService(tmp_path / "canonical")
+    identities = ("bars", "calendar", "status", "factors")
+    keys = ("instrument_id", "trade_date")
+    store.publish(
+        {
+            "calendar": CanonicalDataset(
+                calendar, "trade_date", ("trade_date",), "calendar"
+            ),
+            "stock_daily": CanonicalDataset(price, "trade_date", keys),
+            "stock_status": CanonicalDataset(status, "trade_date", keys, "execution"),
+            "adj_factor_versions": CanonicalDataset(
+                factors, "trade_date", (*keys, "observed_at")
+            ),
+        },
+        PublicationInputs(
+            source_observations=identities,
+            source_cutoff=receipt + timedelta(seconds=1),
+            mapping_hash="1" * 64,
+            rules_hash="2" * 64,
+            code_hash="3" * 64,
+            environment_hash="4" * 64,
+            limitations=(),
+            scope_key="csi_a_share",
+            context={
+                "sources": [
+                    {
+                        "snapshot_id": sid,
+                        "received_at": receipt.isoformat(),
+                        "verified": True,
+                    }
+                    for sid in identities
+                ],
+            },
+        ),
+    )
+    legacy, _, metadata = _chart(tmp_path / "legacy")
+    deny = Mock(spec=FilesystemProviderPayloadStore)
+    deny.read_payload.side_effect = AssertionError("provider payload must stay unread")
+    chart = MarketChartQueryFacade(
+        legacy._snapshots, deny, metadata, legacy._market, canonical=store
+    )
+    query = MarketChartRequest(
+        1000001, "stock", first, last, "daily", "qfq", False, cutoff
+    )
+    assert chart.get_chart(query).bars[0].close == pytest.approx(10.0 / 1.1)
+    later = chart.get_chart(replace(query, now=cutoff + timedelta(seconds=1)))
+    assert later.bars[0].close == pytest.approx(10.0 * 9_999.0 / 1.1)
+    deny.read_payload.assert_not_called()
 
 
 def test_chart_fails_closed_without_calendar(tmp_path: Path) -> None:

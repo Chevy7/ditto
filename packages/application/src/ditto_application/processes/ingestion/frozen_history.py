@@ -131,17 +131,18 @@ from ditto_application.processes.ingestion.ordinary_market import (
     historical_precision_bounds,
 )
 from ditto_application.published_history import (
+    STOCK_FACTOR_VERSIONS,
     LateCashClaim,
     PreparedSourcePart,
     PublishedHistoryScope,
     open_trading_schedule,
+    visible_stock_factor_versions,
 )
 
 # 财务披露数据集：披露锚（公告日）与快照拉取窗是两个时间轴，冻结按披露键
 # 直接归并全部可见 payload（票 765 F1），不随其余数据集走拉取窗格子 lineage。
 _FINANCIAL_DATASETS = frozenset({"income_statement", "balance_sheet"})
 _LONG_FINANCIAL_WINDOWS = 8
-_STOCK_FACTOR_VERSIONS = "adj_factor_versions"
 _STOCK_FACTOR_KEYS = (
     "instrument_id",
     "trade_date",
@@ -948,14 +949,14 @@ class FrozenHistoryProvider:
     def _publication_datasets(
         self, start: str, end: str, execution: pl.DataFrame | pl.LazyFrame
     ) -> dict[str, CanonicalDataset]:
-        if self._asset_class == "stock" and _STOCK_FACTOR_VERSIONS not in self._frames:
+        if self._asset_class == "stock" and STOCK_FACTOR_VERSIONS not in self._frames:
             scope = {
                 t: iid
                 for t, iid in self._ticker_ids.items()
                 if t not in self._benchmark_ids
             }
-            self._frames[_STOCK_FACTOR_VERSIONS] = self._prepare_source_frame(
-                _STOCK_FACTOR_VERSIONS, scope, start=start, end=end
+            self._frames[STOCK_FACTOR_VERSIONS] = self._prepare_source_frame(
+                STOCK_FACTOR_VERSIONS, scope, start=start, end=end
             )
         execution_frames = {
             "stock_status",
@@ -994,7 +995,7 @@ class FrozenHistoryProvider:
                 else ("instrument_id", "trade_date", "source_snapshot_id")
                 if name == "valuation_metrics"
                 else _STOCK_FACTOR_KEYS
-                if name == _STOCK_FACTOR_VERSIONS
+                if name == STOCK_FACTOR_VERSIONS
                 else (
                     ("trade_date",)
                     if name == "calendar"
@@ -1020,7 +1021,7 @@ class FrozenHistoryProvider:
         self, execution: pl.DataFrame | pl.LazyFrame
     ) -> tuple[str, ...]:
         limitations: tuple[str, ...] = ()
-        if _STOCK_FACTOR_VERSIONS in self._frames:
+        if STOCK_FACTOR_VERSIONS in self._frames:
             limitations += (
                 "股票复权信号按决策前已完成且留存的因子版本计算。"
                 + "缺少当时证据的证券日无法用于复权回看。",
@@ -1878,7 +1879,7 @@ class FrozenHistoryProvider:
         for dataset, query in self._published_reads(request, requested):
             if request.financial_decisions and dataset in _FINANCIAL_DATASETS:
                 continue  # Already checked by the shared dated qualification.
-            if check_adjusted and dataset in {"stock_daily", _STOCK_FACTOR_VERSIONS}:
+            if check_adjusted and dataset in {"stock_daily", STOCK_FACTOR_VERSIONS}:
                 self._frames[dataset] = service.scan_verified(bound, dataset, query)
                 continue
             schema = service.verify_readable(bound, dataset, query)
@@ -2157,7 +2158,7 @@ class FrozenHistoryProvider:
             f"{request.asset_class}_daily",
             f"{request.asset_class}_execution",
             "fund_adj" if request.asset_class == "etf" else "adj_factor",
-            *((_STOCK_FACTOR_VERSIONS,) if request.asset_class == "stock" else ()),
+            *((STOCK_FACTOR_VERSIONS,) if request.asset_class == "stock" else ()),
             *gaps,
             *financials,
             *(("index_daily",) if request.benchmark else ()),
@@ -2263,7 +2264,7 @@ class FrozenHistoryProvider:
         end: str,
     ) -> pl.DataFrame | pl.LazyFrame:
         # Stock quotes carry cross-year suspension anchors and independent status facts.
-        source_dataset = "adj_factor" if dataset == _STOCK_FACTOR_VERSIONS else dataset
+        source_dataset = "adj_factor" if dataset == STOCK_FACTOR_VERSIONS else dataset
         if dataset == "stock_daily" or (
             self._inventory is None and source_dataset == dataset
         ):
@@ -2271,7 +2272,7 @@ class FrozenHistoryProvider:
         candidates = self._dataset_candidates(
             source_dataset, scope, start=start, end=end
         )
-        if not candidates and dataset != _STOCK_FACTOR_VERSIONS:
+        if not candidates and dataset != STOCK_FACTOR_VERSIONS:
             return self._freeze_dataset(dataset, scope, start=start, end=end)
         if start is None or any(
             s.request_start[:4] != s.request_end[:4] for s in candidates
@@ -2326,7 +2327,7 @@ class FrozenHistoryProvider:
         key = f"{dataset}/{start}/{end}"
         recipe = self._recipe(candidates, start, end)
         completions = None
-        if dataset == _STOCK_FACTOR_VERSIONS:
+        if dataset == STOCK_FACTOR_VERSIONS:
             completions = self._reader.completion_times(candidates, self.frozen_at)
             recipe = hashlib.sha256(
                 orjson.dumps([recipe, completions], option=orjson.OPT_SORT_KEYS)
@@ -2409,7 +2410,7 @@ class FrozenHistoryProvider:
             if snapshot.payload_retained:
                 frame = (
                     self._read_verified_snapshot(
-                        snapshot, evidence_dataset=_STOCK_FACTOR_VERSIONS
+                        snapshot, evidence_dataset=STOCK_FACTOR_VERSIONS
                     )
                     .select(
                         "source_ticker",
@@ -2431,9 +2432,9 @@ class FrozenHistoryProvider:
                     continue
                 if snapshot.snapshot_id != snapshot.expected_snapshot_id():
                     raise AppBuilderError("invalid stock factor window identity")
-                self._source_evidence(
-                    snapshot, evidence_dataset=_STOCK_FACTOR_VERSIONS
-                )["verified"] = empty
+                self._source_evidence(snapshot, evidence_dataset=STOCK_FACTOR_VERSIONS)[
+                    "verified"
+                ] = empty
                 if self._record_part is not None:
                     self._record_part.add(snapshot.snapshot_id)
                 frame = pl.DataFrame(
@@ -5217,27 +5218,22 @@ class FrozenHistoryProvider:
         return self._publication is not None and self._asset_class == "stock"
 
     def _stock_factors_asof(self, query: BarQuery, cutoff: date) -> pl.DataFrame:
-        if _STOCK_FACTOR_VERSIONS not in self._frames:
+        if STOCK_FACTOR_VERSIONS not in self._frames:
             raise AppBuilderError(
                 "stock adjustment requires published factor versions; "
                 + "prepare data first"
             )
         # BarQuery.asof names a day-exclusive cutoff in the exchange timezone.
         midnight = datetime.combine(cutoff, clock_time.min, ZoneInfo("Asia/Shanghai"))
-        return (
-            self._range(_STOCK_FACTOR_VERSIONS, query)
-            .filter(
-                pl.col("trade_date") < cutoff,
-                pl.col("knowledge_date") <= cutoff,
-                pl.col("available_at") < midnight.astimezone(UTC),
-            )
-            .sort("priority", "observed_at", descending=[False, True])
-            .unique(["source_ticker", "trade_date"], keep="first", maintain_order=True)
-            .filter(pl.col("factor_present"))
-            .unique(["instrument_id", "trade_date"], keep="first")
-            .sort("instrument_id", "trade_date")
-            .rename({"available_at": "availability_time"})
+        factors = self._range(STOCK_FACTOR_VERSIONS, query).filter(
+            pl.col("trade_date") < cutoff
         )
+        return visible_stock_factor_versions(
+            factors,
+            knowledge_date=cutoff,
+            publication_cutoff=midnight,
+            inclusive=False,
+        ).rename({"available_at": "availability_time"})
 
     def _read_bars(self, query: BarQuery, lookback: int | None) -> pl.DataFrame:
         if query.frequency != "daily" or query.adj not in {"none", "qfq", "hfq"}:

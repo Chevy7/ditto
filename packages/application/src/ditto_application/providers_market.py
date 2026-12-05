@@ -107,9 +107,12 @@ class AppMarketQueryProvider(Provider):
         payload_reader: ProviderPayloadReader,
         metadata: MetadataQueryFacade,
         market: MarketQueryFacade,
+        canonical: CanonicalDataService,
     ) -> MarketChartQueryFacade:
-        """Wire exact retained market and calendar evidence for charts."""
-        return MarketChartQueryFacade(snapshot_reader, payload_reader, metadata, market)
+        """Wire the stock chart to the same canonical market as strategy reads."""
+        return MarketChartQueryFacade(
+            snapshot_reader, payload_reader, metadata, market, canonical=canonical
+        )
 
     @provide
     def technical_analysis_source(

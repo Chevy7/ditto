@@ -15,6 +15,33 @@ from pydantic import BaseModel, ConfigDict, JsonValue
 
 from ditto_application.exceptions import AppBuilderError
 
+STOCK_FACTOR_VERSIONS = "adj_factor_versions"
+
+
+def visible_stock_factor_versions(
+    frame: pl.DataFrame,
+    *,
+    knowledge_date: date,
+    publication_cutoff: datetime,
+    inclusive: bool,
+) -> pl.DataFrame:
+    """Resolve each price key within its published observation history."""
+    if publication_cutoff.utcoffset() is None:
+        raise ValueError("stock factor cutoff requires a timezone")
+    available = pl.col("available_at")
+    cutoff = publication_cutoff.astimezone(UTC)
+    return (
+        frame.filter(
+            pl.col("knowledge_date") <= knowledge_date,
+            available <= cutoff if inclusive else available < cutoff,
+        )
+        .sort("priority", "observed_at", descending=[False, True])
+        .unique(["source_ticker", "trade_date"], keep="first", maintain_order=True)
+        .filter(pl.col("factor_present"))
+        .unique(["instrument_id", "trade_date"], keep="first")
+        .sort("instrument_id", "trade_date")
+    )
+
 
 @dataclass(frozen=True, slots=True)
 class BacktestPublicationRequest:
