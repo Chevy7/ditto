@@ -316,6 +316,7 @@ class MarketQueryFacade:
                 before=datetime.combine(
                     cutoff + timedelta(days=1), time.min, ZoneInfo("Asia/Shanghai")
                 ),
+                allow_external_sse_members=index_id == "000001.SH",
             )
         except ValueError as error:
             raise AppQueryError(str(error)) from error

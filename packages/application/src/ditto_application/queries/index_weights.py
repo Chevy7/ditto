@@ -24,7 +24,11 @@ def read_index_weight_observations(
 
 
 def visible_index_weight_basket(
-    observations: pl.DataFrame, as_of: date, *, before: datetime
+    observations: pl.DataFrame,
+    as_of: date,
+    *,
+    before: datetime,
+    allow_external_sse_members: bool = False,
 ) -> pl.DataFrame:
     """Choose a single complete monthly basket at an exclusive cutoff."""
     if before.utcoffset() is None:
@@ -40,7 +44,17 @@ def visible_index_weight_basket(
     if latest["source_snapshot_id"].n_unique() != 1:
         raise ValueError("index weight observations have ambiguous receipt precedence")
     if latest["instrument_id"].null_count():
-        raise ValueError(
-            "index weight basket has constituents without verified identity"
-        )
+        unbound = latest.filter(pl.col("instrument_id").is_null())
+        # The cash A-share registry deliberately excludes Shanghai B shares.
+        # They remain in the exchange index's source weights and denominator.
+        if allow_external_sse_members:
+            unbound = unbound.filter(
+                ~(pl.col("source_ticker").str.contains(r"^900\d{3}\.SH$")).fill_null(
+                    True
+                )
+            )
+        if unbound.height:
+            raise ValueError(
+                "index weight basket has unverified constituent identities"
+            )
     return latest.sort("instrument_id")

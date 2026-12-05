@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 import polars as pl
 import pytest
 from ditto_application.exceptions import AppQueryError
+from ditto_application.queries.index_weights import visible_index_weight_basket
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_data.services.canonical_data import (
     CanonicalDataService,
@@ -219,6 +220,29 @@ class TestMarketQueryFacadeGetConstituents:
 
 class TestMarketQueryFacadeGetIndexWeights:
     """MarketQueryFacade.get_index_weights — explicit PIT and maturity gate."""
+
+    def test_sse_composite_preserves_b_share_weights_with_no_a_share_identity(self):
+        day = date(2026, 11, 30)
+        stamp = datetime(2026, 12, 2, 18, tzinfo=UTC)
+        basket = pl.DataFrame(
+            {
+                "instrument_id": [1, None],
+                "source_ticker": ["600001.SH", "900901.SH"],
+                "trade_date": [day, day],
+                "source_snapshot_id": ["complete", "complete"],
+                "weight": [99.99, 0.01],
+                "available_at": [stamp, stamp],
+                "observed_at": [stamp, stamp],
+            }
+        )
+        before = datetime(2026, 12, 3, tzinfo=UTC)
+        with pytest.raises(ValueError, match="unverified constituent"):
+            visible_index_weight_basket(basket, day, before=before)
+        observed = visible_index_weight_basket(
+            basket, day, before=before, allow_external_sse_members=True
+        )
+        assert observed["weight"].sum() == 100
+        assert observed["instrument_id"].null_count() == 1
 
     def test_index_weight_selects_whole_baskets_by_receipt(
         self, tmp_path: Path
