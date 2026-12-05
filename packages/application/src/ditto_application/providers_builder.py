@@ -64,6 +64,9 @@ from ditto_application.processes.ingestion.prepare_etf_chart_history import (
 from ditto_application.processes.ingestion.prepare_financial_indicators import (
     PrepareFinancialIndicators,
 )
+from ditto_application.processes.ingestion.prepare_financial_statements import (
+    PrepareFinancialStatements,
+)
 from ditto_application.processes.ingestion.prepare_history import (
     PaidRightsSnapshotReader,
     PrepareCanonicalHistory,
@@ -237,6 +240,7 @@ class AppBuilderFactory(Provider):
     publish_close_history = provide(PublishCloseHistory)
     prepare_index_weights = provide(PrepareIndexWeights)
     prepare_financial_indicators = provide(PrepareFinancialIndicators)
+    prepare_financial_statements = provide(PrepareFinancialStatements)
     prepare_etf_chart_history = provide(PrepareEtfChartHistory)
     prepare_context_observations = provide(PrepareContextObservations)
 

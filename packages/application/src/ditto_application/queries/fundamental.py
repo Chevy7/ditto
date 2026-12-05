@@ -203,14 +203,8 @@ class FundamentalQueryFacade:
             _BALANCE_SHEET_DATASET,
             allow_experimental_data=allow_experimental_data,
         )
-        if self._snapshot_reads is not None and self._instruments is not None:
-            return read_financial_history(
-                self._snapshot_reads,
-                self._instruments,
-                _BALANCE_SHEET_DATASET,
-                instrument_id,
-                as_of_date,
-            )
+        if self._canonical is not None:
+            return self._statement(_BALANCE_SHEET_DATASET, instrument_id, as_of_date)
         return self._service.get_balance_sheet(instrument_id, as_of_date)
 
     def get_income_statement(
@@ -236,14 +230,8 @@ class FundamentalQueryFacade:
             _INCOME_STATEMENT_DATASET,
             allow_experimental_data=allow_experimental_data,
         )
-        if self._snapshot_reads is not None and self._instruments is not None:
-            return read_financial_history(
-                self._snapshot_reads,
-                self._instruments,
-                _INCOME_STATEMENT_DATASET,
-                instrument_id,
-                as_of_date,
-            )
+        if self._canonical is not None:
+            return self._statement(_INCOME_STATEMENT_DATASET, instrument_id, as_of_date)
         return self._service.get_income_statement(instrument_id, as_of_date)
 
     def get_cash_flow(
@@ -269,15 +257,20 @@ class FundamentalQueryFacade:
             _CASH_FLOW_DATASET,
             allow_experimental_data=allow_experimental_data,
         )
-        if self._snapshot_reads is not None and self._instruments is not None:
-            return read_financial_history(
-                self._snapshot_reads,
-                self._instruments,
-                _CASH_FLOW_DATASET,
-                instrument_id,
-                as_of_date,
-            )
+        if self._canonical is not None:
+            return self._statement(_CASH_FLOW_DATASET, instrument_id, as_of_date)
         return self._service.get_cash_flow(instrument_id, as_of_date)
+
+    def _statement(
+        self, dataset: str, instrument_id: int, as_of_date: date
+    ) -> pl.DataFrame | None:
+        if self._canonical is None or self._instruments is None:
+            raise AppQueryError(
+                "financial statements require canonical instrument identity"
+            )
+        return read_financial_history(
+            self._canonical, self._instruments, dataset, instrument_id, as_of_date
+        )
 
     def get_dividend(
         self,

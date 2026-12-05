@@ -28,6 +28,9 @@ from ditto_application.processes.ingestion.prepare_etf_chart_history import (
 from ditto_application.processes.ingestion.prepare_financial_indicators import (
     PrepareFinancialIndicators,
 )
+from ditto_application.processes.ingestion.prepare_financial_statements import (
+    PrepareFinancialStatements,
+)
 from ditto_application.processes.ingestion.prepare_history import (
     HistoryPreparationRequest,
     PrepareCanonicalHistory,
@@ -97,6 +100,17 @@ def publish_financial_indicators() -> None:
     container = make_app_container(read_only_metadata=True)
     try:
         version_id = container.get(PrepareFinancialIndicators).run()
+        output_json_dict({"data_version_id": version_id, "status": "completed"})
+    finally:
+        container.close()
+
+
+@app.command("publish-financial-statements")
+def publish_financial_statements() -> None:
+    """用已完成的留存回执发布合并报表历史版本。"""
+    container = make_app_container(read_only_metadata=True)
+    try:
+        version_id = container.get(PrepareFinancialStatements).run()
         output_json_dict({"data_version_id": version_id, "status": "completed"})
     finally:
         container.close()
