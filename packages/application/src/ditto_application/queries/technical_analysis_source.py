@@ -1,4 +1,4 @@
-"""Technical bars loaded from exact immutable provider payloads."""
+"""Technical bars loaded from published history, with legacy artifact audit."""
 
 from __future__ import annotations
 
@@ -19,15 +19,17 @@ from ditto_data.catalog.source_snapshot import (
 )
 from ditto_data.query.contracts import DatasetSnapshot, PITQueryContext
 from ditto_data.query.service import PITDatasetReader, PITQueryService
+from ditto_data.services.canonical_data import CanonicalDataService, CanonicalRead
 from ditto_data.services.market_status import is_full_day_suspension
 from ditto_features.technical_analysis.contracts import TechnicalBar
 from ditto_kernel.identity import InstrumentId
 
+from ditto_application.canonical_market import CanonicalMarket
 from ditto_application.exceptions import AppQueryError
 from ditto_application.paper_contracts import PaperMarketSnapshotInput
 from ditto_application.queries.retained_calendar import snapshot_observed_by
 
-__all__ = ["ProviderPayloadTechnicalAnalysisSource"]
+__all__ = ["ProviderPayloadTechnicalAnalysisSource", "PublishedTechnicalAnalysisSource"]
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 _COMPACT_DATE_LENGTH = 8
@@ -623,6 +625,75 @@ def _apply_same_snapshot_status_row(
             "TECHNICAL_SOURCE_REVISION_CONFLICT",
             "tied same-snapshot status rows",
             day=day,
+        )
+
+
+class PublishedTechnicalAnalysisSource:
+    """Consume normalized quotes under the request's exact source identities."""
+
+    def __init__(self, canonical: CanonicalDataService) -> None:
+        self._canonical = canonical
+
+    def load(
+        self,
+        context: PITQueryContext,
+        *,
+        instrument_id: InstrumentId,
+        instrument_code: str,
+    ) -> tuple[TechnicalBar, ...]:
+        """Use only quotes pinned to the authorized, cutoff-visible sources."""
+        if len(context.source_snapshots) != 1:
+            raise AppQueryError(
+                "technical analysis requires one published quote dataset"
+            )
+        (snapshot,) = context.source_snapshots
+        dataset = snapshot.dataset_id
+        if dataset not in {"stock_daily", "etf_daily"}:
+            raise AppQueryError(f"no technical quote publication for {dataset!r}")
+        market = CanonicalMarket.bind(
+            self._canonical,
+            context.publication_cutoff,
+            asset_class="etf" if dataset == "etf_daily" else "stock",
+        )
+        market_tickers = market.publication.manifest.inputs.context.get("ticker_ids")
+        if (
+            not isinstance(market_tickers, dict)
+            or market_tickers.get(instrument_code) != instrument_id
+        ):
+            raise AppQueryError(
+                "technical analysis instrument identity is not published"
+            )
+        cutoff = context.as_of.astimezone(_SHANGHAI).date()
+        prices = market.prices(
+            CanonicalRead(end=cutoff, instrument_ids=(instrument_id,))
+        )
+        observed = market.source_observations()
+        permitted = set(snapshot.source_snapshot_ids).intersection(observed)
+        if not permitted:
+            raise AppQueryError(
+                "requested technical snapshots are outside the publication"
+            )
+        frame = prices.filter(pl.col("source_snapshot_id").is_in(sorted(permitted)))
+        if frame.is_empty():
+            return ()
+        event_time = (
+            (pl.col("trade_date").cast(pl.Datetime("us")) + pl.duration(hours=15))
+            .dt.replace_time_zone(_SHANGHAI.key)
+            .dt.convert_time_zone("UTC")
+        )
+        return _bars(
+            frame.with_columns(
+                event_time.alias("event_time"),
+                pl.col("availability_time").alias("available_at"),
+                pl.col("source_snapshot_id")
+                .replace_strict(observed, return_dtype=pl.Datetime("us", "UTC"))
+                .alias("published_at"),
+            )
+            .filter(
+                (pl.col("event_time") <= context.as_of)
+                & (pl.col("published_at") <= context.publication_cutoff)
+            )
+            .sort("event_time")
         )
 
 

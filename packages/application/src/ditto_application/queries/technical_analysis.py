@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Literal, Protocol, runtime_checkable
 
@@ -21,6 +21,7 @@ from ditto_features.technical_analysis.contracts import (
 from ditto_kernel.identity import InstrumentId
 
 from ditto_application.exceptions import AppQueryError
+from ditto_application.queries.selection_runs import SelectionRunQueryService
 
 __all__ = [
     "TechnicalAnalysisEvaluator",
@@ -73,6 +74,7 @@ class TechnicalAnalysisRequest:
     selection_run_id: str | None = None
     research_case_id: str | None = None
     portfolio_snapshot_id: str | None = None
+    observation_cutoff: datetime | None = None
 
 
 @runtime_checkable
@@ -178,6 +180,11 @@ class TechnicalAnalysisQueryService:
                 instrument_id=request.instrument_id,
                 instrument_code=request.instrument_code,
             )
+            observation_cutoff = request.observation_cutoff
+            if observation_cutoff is not None:
+                bars = tuple(
+                    bar for bar in bars if bar.occurred_at <= observation_cutoff
+                )
             return self._evaluator.analyze(
                 TechnicalAnalysisInput(
                     instrument_id=request.instrument_id,
@@ -229,9 +236,39 @@ class TechnicalAnalysisFacade:
         *,
         snapshot_reader: ProviderSnapshotReader,
         query: TechnicalAnalysisQueryPort,
+        selection_runs: SelectionRunQueryService | None = None,
     ) -> None:
         self._snapshot_reader = snapshot_reader
         self._query = query
+        self._selection_runs = selection_runs
+
+    def _selection_decision(
+        self, request: TechnicalAnalysisRequest
+    ) -> TechnicalAnalysisRequest:
+        if request.selection_run_id is None or self._selection_runs is None:
+            return request
+        if (
+            request.as_of.utcoffset() is None
+            or request.knowledge_cutoff.utcoffset() is None
+        ):
+            raise ValueError("technical analysis selection clocks require timezones")
+        if request.as_of >= request.knowledge_cutoff:
+            return request
+        run = self._selection_runs.get(request.selection_run_id)
+        if (run.as_of, run.knowledge_cutoff, run.publication_cutoff) != (
+            request.as_of,
+            request.knowledge_cutoff,
+            request.publication_cutoff,
+        ) or not any(
+            item.instrument_id == request.instrument_id
+            for item in (*run.candidates, *run.exclusions)
+        ):
+            raise AppQueryError("technical analysis does not match the saved selection")
+        return replace(
+            request,
+            as_of=run.knowledge_cutoff,
+            observation_cutoff=run.as_of,
+        )
 
     def get_snapshot(
         self,
@@ -261,6 +298,7 @@ class TechnicalAnalysisFacade:
                 )
             snapshots.append(snapshot)
         try:
+            request = self._selection_decision(request)
             context = PITQueryContext(
                 as_of=request.as_of,
                 knowledge_cutoff=request.knowledge_cutoff,

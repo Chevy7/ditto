@@ -45,12 +45,17 @@ class CanonicalMarket:
         asset_class: Literal["stock", "etf"] = "stock",
     ) -> "CanonicalMarket":
         """Bind once and reject a release carrying later inputs."""
+        if cutoff.utcoffset() is None:
+            raise ValueError("market cutoff requires a timezone")
         scope = ETF_CHART_SCOPE if asset_class == "etf" else "csi_a_share"
         publication = service.bind(scope_key=scope)
-        if (
-            cutoff.utcoffset() is None
-            or publication.manifest.inputs.source_cutoff > cutoff
-        ):
+        if publication.manifest.inputs.source_cutoff > cutoff:
+            retained = service.iter_usable_publications(
+                scope, historical_valuation=False, exclude=publication.version_id
+            )
+            for earlier in retained:
+                if earlier.manifest.inputs.source_cutoff <= cutoff:
+                    return cls(service, earlier, cutoff, asset_class)
             raise ValueError(
                 "market publication is not visible at the requested cutoff"
             )

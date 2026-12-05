@@ -76,6 +76,7 @@ from ditto_application.queries.market_context_source import (
 from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_application.queries.provider_snapshot import ProviderSnapshotQuery
 from ditto_application.queries.research import ResearchDatasetQuery
+from ditto_application.queries.selection_runs import SelectionRunQueryService
 from ditto_application.queries.snapshot_readiness import SnapshotReadinessQuery
 from ditto_application.queries.source import SourceDataPort, SourceQueryFacade
 from ditto_application.queries.technical_analysis import (
@@ -88,7 +89,7 @@ from ditto_application.queries.technical_analysis_evidence import (
     InstrumentTechnicalEvidenceQueryFacade,
 )
 from ditto_application.queries.technical_analysis_source import (
-    ProviderPayloadTechnicalAnalysisSource,
+    PublishedTechnicalAnalysisSource,
 )
 from ditto_application.queries.universe import UniverseQueryFacade
 
@@ -117,14 +118,10 @@ class AppMarketQueryProvider(Provider):
     @provide
     def technical_analysis_source(
         self,
-        snapshot_reader: ProviderSnapshotReader,
-        payload_reader: ProviderPayloadReader,
+        canonical: CanonicalDataService,
     ) -> TechnicalAnalysisSourcePort:
-        """Load exact technical bars from retained provider payloads."""
-        return ProviderPayloadTechnicalAnalysisSource(
-            snapshot_reader=snapshot_reader,
-            payload_reader=payload_reader,
-        )
+        """Load technical bars from verified quote publications."""
+        return PublishedTechnicalAnalysisSource(canonical)
 
     @provide
     def technical_analysis_query(
@@ -139,9 +136,12 @@ class AppMarketQueryProvider(Provider):
         self,
         snapshot_reader: ProviderSnapshotReader,
         query: TechnicalAnalysisQueryPort,
+        selection_runs: SelectionRunQueryService,
     ) -> TechnicalAnalysisFacade:
         """Resolve exact source identities before technical evaluation."""
-        return TechnicalAnalysisFacade(snapshot_reader=snapshot_reader, query=query)
+        return TechnicalAnalysisFacade(
+            snapshot_reader=snapshot_reader, query=query, selection_runs=selection_runs
+        )
 
     @provide
     def instrument_technical_evidence_query_facade(
