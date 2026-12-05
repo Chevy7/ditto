@@ -202,6 +202,14 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 	const stale = query.data?.stale_reason != null;
 	const missingSessions = query.data?.missing_sessions ?? [];
 	const partial = query.data?.bars.some((bar) => bar.partial) ?? false;
+	const snapshotCount = query.data?.source_snapshot_ids.length ?? 0;
+	const calendarCount = query.data?.calendar_snapshot_ids.length ?? 0;
+	const sourceIdentities = query.data && (
+		<>
+			快照 <IdentityText value={query.data.source_snapshot_ids.join(", ")} /> · 日历{" "}
+			<IdentityText value={query.data.calendar_snapshot_ids.join(", ")} />
+		</>
+	);
 
 	const indicatorOverlaysList = useMemo(
 		() => (indicatorsEnabled && indicatorQuery.data ? indicatorOverlays(indicatorQuery.data, toggles) : []),
@@ -307,10 +315,6 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 							/>
 						</label>
 					</div>
-					{/* 身份串（snapshot:...:sha256:...）不可在右缘切半：break-all
-					    安全换行，完整身份始终可见可下钻（视觉门 V2）。ISO 时间戳
-					    是不可拆 token：nowrap 让换行只发生在 token 之间，数值
-					    中间不断行。 */}
 					<div className="max-w-lg break-all text-right text-xs leading-5 text-(--color-foreground-tertiary)">
 						复权：{effectiveAdjustment} · experimental：{includeExperimental ? "开" : "关"}
 						<br />
@@ -324,14 +328,20 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 							"读取图表来源中"
 						)}
 						<br />
-						{query.data ? (
+						{query.data && (
 							<>
-								来源 {query.data.sources.join(", ")} · 快照{" "}
-								<IdentityText value={query.data.source_snapshot_ids.join(", ")} /> · 日历{" "}
-								<IdentityText value={query.data.calendar_snapshot_ids.join(", ")} />
+								来源 {query.data.sources.join(", ")}
+								{snapshotCount + calendarCount > 2 ? (
+									<details>
+										<summary className="cursor-pointer underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2">
+											行情快照 {snapshotCount} · 日历快照 {calendarCount}
+										</summary>
+										<div className="mt-1 max-h-48 overflow-auto text-left">{sourceIdentities}</div>
+									</details>
+								) : (
+									<> · {sourceIdentities}</>
+								)}
 							</>
-						) : (
-							""
 						)}
 					</div>
 				</div>
