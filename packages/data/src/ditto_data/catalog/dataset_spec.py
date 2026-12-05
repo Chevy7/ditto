@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from typing import Literal
 
 __all__ = [
@@ -19,8 +19,15 @@ __all__ = [
     "TUSHARE_DATED_CONSOLIDATED_REPORT_TYPES",
     "DatasetSpec",
     "expects_rows_for_market_request",
+    "pledge_report_date",
     "resolve_dataset_spec",
 ]
+
+
+def pledge_report_date(day: date) -> date:
+    """Return the Friday reference date requested from Tushare pledge_stat."""
+    return day - timedelta(days=(day.weekday() - 4) % 7)
+
 
 # Instrument repairs carry their own snapshot and lifecycle, separate from the day log.
 MARKET_ONLY_INGESTION_LOG_DATASETS = frozenset(

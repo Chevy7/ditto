@@ -28,6 +28,7 @@ from ditto_data.catalog.dataset_spec import (
     HK_HOLD_QUARTERLY_REGIME_START,
     MARKET_ONLY_INGESTION_LOG_DATASETS,
     expects_rows_for_market_request,
+    pledge_report_date,
 )
 from ditto_data.catalog.snapshot_completion import (
     SNAPSHOT_WRITE_QUALITY_LEVELS,
@@ -79,6 +80,7 @@ __all__ = [
     "market_context_snapshot_ids",
     "observed_at",
     "observed_snapshot_ids",
+    "pledge_report_pending",
     "select_ingestion_source",
     "select_source_from_coverage",
     "snapshot_asof_evidence",
@@ -175,6 +177,12 @@ def observation_exemption(
         if next_days and next_days[0][:7] == day.isoformat()[:7]:
             return "cycle_not_applicable"
     return None
+
+
+def pledge_report_pending(trade_date: str, today: date) -> bool:
+    """Keep the Friday report pending through the following publication week."""
+    period = pledge_report_date(date.fromisoformat(trade_date))
+    return period <= today < period + timedelta(days=10)
 
 
 def assess_catalog_freshness(

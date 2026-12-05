@@ -28,6 +28,7 @@ from ditto_data.models.ingestion import IngestionLog, IngestionStatus
 from packages.application.tests.unit.process.ingestion import (
     snapshot_evidence_support as _evidence_support,
 )
+from time_machine import TimeMachineFixture
 
 
 def _entry(
@@ -156,6 +157,54 @@ class TestCatalogQueryFacadeGetAsset:
 
 
 class TestCatalogQueryFacadeSourceHealth:
+    @pytest.mark.parametrize(
+        ("today", "error", "expected_status", "expected_reason"),
+        [
+            (
+                "2026-12-05",
+                "EMPTY_DATA_UNEXPECTED",
+                "not_applicable",
+                "pending_publication",
+            ),
+            (
+                "2026-12-09",
+                "EMPTY_DATA_UNEXPECTED",
+                "not_applicable",
+                "pending_publication",
+            ),
+            ("2026-12-14", "EMPTY_DATA_UNEXPECTED", "missing", "suspected_supply_stop"),
+            ("2026-12-05", "NETWORK_ERROR", "missing", "fetch_failed"),
+        ],
+    )
+    def test_pledge_health_distinguishes_the_publication_week_from_failure(
+        self,
+        today: str,
+        error: str,
+        expected_status: str,
+        expected_reason: str,
+        time_machine: TimeMachineFixture,
+    ) -> None:
+        time_machine.move_to(
+            datetime.fromisoformat(f"{today}T18:00:00+08:00"), tick=False
+        )
+        day = "2026-12-04"
+        log = IngestionLog(
+            "pledge_ratio", "tushare", day, IngestionStatus.FAIL, error_code=error
+        )
+        facade = CatalogQueryFacade(
+            InMemoryDataCatalog(),
+            source_health_reader=lambda keys, trade_dates: SourceHealthFacts(
+                (), (), (), (log,)
+            ),
+        )
+        report = facade.get_source_health_report(
+            dataset_id="pledge_ratio", trade_date=day, available_sources=("tushare",)
+        )
+        assert report.selected_freshness_status == expected_status
+        assert report.selected_source_health.coverage_reason == expected_reason
+        assert report.selected_source_health.row_count is None
+        assert report.selected_source_health.last_error_code == error
+
     @pytest.mark.parametrize(
         ("error_code", "permanent"),
         [

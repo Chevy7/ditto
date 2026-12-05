@@ -412,12 +412,16 @@ class TestBacktestRuntimeBuilder:
             "parameter_hash",
             "effective_parameters",
             "sample_pool",
+            "requested_start_date",
+            "requested_end_date",
         }
         for field_name in request_fields - {"strategy_version", "benchmark_id"}:
             assert getattr(resolved, field_name) == getattr(request, field_name)
         assert resolved.strategy_version == "7"
         assert resolved.benchmark_id == InstrumentId(3_000_001)
         assert resolved.spec_hash == "b" * 64
+        assert resolved.requested_start_date is None
+        assert resolved.requested_end_date is None
 
     def test_build_published_runtime_creates_minimal_backtest_components(
         self, tmp_path

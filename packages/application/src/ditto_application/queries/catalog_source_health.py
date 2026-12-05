@@ -29,6 +29,7 @@ type CatalogCoverageReason = Literal[
     "partial_market",
     "fetch_failed",
     "never_attempted",
+    "pending_publication",
     "suspected_supply_stop",
     "registered_not_live",
     "unknown",
