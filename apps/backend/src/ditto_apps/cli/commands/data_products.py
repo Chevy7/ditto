@@ -19,6 +19,9 @@ from ditto_application.exceptions import (
     AppProcessError,
     AppQueryError,
 )
+from ditto_application.processes.ingestion.prepare_context_observations import (
+    PrepareContextObservations,
+)
 from ditto_application.processes.ingestion.prepare_etf_chart_history import (
     PrepareEtfChartHistory,
 )
@@ -107,6 +110,17 @@ def publish_etf_chart_history(through: str = typer.Option(..., "--through")) -> 
         version_id = container.get(PrepareEtfChartHistory).run(
             date.fromisoformat(through)
         )
+        output_json_dict({"data_version_id": version_id, "status": "completed"})
+    finally:
+        container.close()
+
+
+@app.command("publish-market-context-observations")
+def publish_market_context_observations() -> None:
+    """用已完成回执发布市场概况所需的指数和宏观历史观察。"""
+    container = make_app_container(read_only_metadata=True)
+    try:
+        version_id = container.get(PrepareContextObservations).run()
         output_json_dict({"data_version_id": version_id, "status": "completed"})
     finally:
         container.close()

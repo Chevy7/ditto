@@ -71,7 +71,7 @@ from ditto_application.queries.market_context_evidence import (
     MarketContextEvidenceQueryFacade,
 )
 from ditto_application.queries.market_context_source import (
-    ProviderPayloadMarketContextSource,
+    PublishedMarketContextSource,
 )
 from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_application.queries.provider_snapshot import ProviderSnapshotQuery
@@ -160,14 +160,10 @@ class AppMarketQueryProvider(Provider):
     @provide
     def market_context_source(
         self,
-        snapshot_reader: ProviderSnapshotReader,
-        payload_reader: ProviderPayloadReader,
+        canonical: CanonicalDataService,
     ) -> MarketContextSourcePort:
-        """Load exact PIT facts from immutable provider payload artifacts."""
-        return ProviderPayloadMarketContextSource(
-            snapshot_reader=snapshot_reader,
-            payload_reader=payload_reader,
-        )
+        """Load exact PIT facts from canonical publications."""
+        return PublishedMarketContextSource(canonical)
 
     @provide
     def market_context_query(

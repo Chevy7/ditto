@@ -12,6 +12,7 @@ from ditto_application.catalog_freshness import PersistedIngestionEvidenceVerifi
 from ditto_application.commands.quality_check import CheckDataQualityHandler
 from ditto_application.exceptions import AppBuilderError
 from ditto_application.fund_share_coverage import FundShareCoverage
+from ditto_application.market_context_observations import CONTEXT_OBSERVATION_KEYS
 from ditto_application.processes.ingestion.advance_history import (
     CLOSE_ETF_HISTORY,
     PublishCloseHistory,
@@ -34,6 +35,9 @@ from ditto_application.processes.ingestion.eod_readiness import (
 )
 from ditto_application.processes.ingestion.evidence_commit import (
     IngestionEvidenceCommitter,
+)
+from ditto_application.processes.ingestion.prepare_context_observations import (
+    PrepareContextObservations,
 )
 from ditto_application.processes.ingestion.prepare_financial_indicators import (
     PrepareFinancialIndicators,
@@ -190,9 +194,11 @@ def create_ingestion_bundle(
         snapshot_reader = container.get(ProviderSnapshotReader)
         lifecycle_reader = container.get(PartitionLifecycleReader)
         fund_share_coverage = container.get(FundShareCoverage)
+        prepare_context = container.get(PrepareContextObservations)
         publish_observations = {
             INDEX_WEIGHT_DATASET: container.get(PrepareIndexWeights).run,
             FINANCIAL_INDICATOR_DATASET: container.get(PrepareFinancialIndicators).run,
+            **dict.fromkeys(CONTEXT_OBSERVATION_KEYS, prepare_context.run),
         }
         evidence_committer = container.get(IngestionEvidenceCommitter)
         # 维护者确认的 ETF 参考事实声明源（#408）：composition root 按配置根
