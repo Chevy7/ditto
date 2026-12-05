@@ -11,16 +11,23 @@ from ditto_application.processes.ingestion.historical_members import (
     FULL_A_SHARE_HISTORY,
 )
 from ditto_application.processes.ingestion.workstation_baseline import (
+    FUND_SHARE_HISTORY_SCOPE,
     WorkstationBaselineService,
 )
+from ditto_application.published_history import ETF_CHART_SCOPE
 from ditto_application.settings import ResearchExecutionSettings
+from ditto_data.catalog.exchange_fund_share import EXCHANGE_FUND_SHARE_SOURCE
 from ditto_data.catalog.workstation_baseline import (
     BaselineObservation,
     BaselinePublication,
     WorkstationBaseline,
     WorkstationBaselineChanged,
 )
-from ditto_data.services.canonical_data import CanonicalDataService
+from ditto_data.services.canonical_data import (
+    CanonicalDataService,
+    CanonicalDataset,
+    PublicationInputs,
+)
 
 _PREVIOUS = date(2026, 12, 2)
 _DAY = date(2026, 12, 3)
@@ -196,3 +203,128 @@ def test_published_index_rows_preserve_the_receipt_cutoff_and_same_day_qualifica
     )
     assert stale.frame["trade_date"].to_list() == [_PREVIOUS]
     assert reads.read.call_count == 1
+
+
+@pytest.mark.pit
+def test_listed_share_history_uses_its_fixed_publication_without_bridging_a_gap(
+    tmp_path, monkeypatch
+):
+    first, previous, missing, last = (
+        date(2025, 5, 15),
+        date(2025, 5, 16),
+        date(2025, 5, 19),
+        date(2025, 5, 20),
+    )
+    observed = {first: 80.0, previous: 100.0, last: 120.0}
+    days = [first + timedelta(days=i) for i in range((last - first).days + 1)]
+    source = EXCHANGE_FUND_SHARE_SOURCE
+    snapshots = {
+        day: BaselineObservation(
+            dataset="fund_share",
+            source=source,
+            snapshot_id=f"shares-{day}",
+            checksum="checksum",
+            first=day,
+            through=day,
+            knowledge_cutoff=_CUTOFF,
+        )
+        for day in observed
+    }
+    shares, reads = Mock(), Mock()
+    shares.market_receipt.side_effect = lambda origin, day: (
+        snapshots.get(date.fromisoformat(day)) if origin == source else None
+    )
+    shares.qualifies.return_value = True
+    shares.resolve_share_rows.side_effect = lambda frame, *args, **kwargs: frame
+
+    def retained_share(snapshot_id, **_):
+        day = date.fromisoformat(snapshot_id.removeprefix("shares-"))
+        return Mock(
+            frame=pl.DataFrame(
+                {
+                    "trade_date": [day, day],
+                    "instrument_id": [1, 1],
+                    "fd_share": [observed[day], 9999.0],
+                    "knowledge_date": [_DAY, _DAY],
+                    "available_at": [_CUTOFF, _CUTOFF + timedelta(microseconds=1)],
+                }
+            )
+        )
+
+    reads.read.side_effect = retained_share
+    canonical = CanonicalDataService(tmp_path)
+    chart = canonical.publish(
+        {
+            "calendar": CanonicalDataset(
+                pl.DataFrame(
+                    {
+                        "trade_date": days,
+                        "is_open": [day in observed or day == missing for day in days],
+                        "source_snapshot_id": ["calendar"] * len(days),
+                    }
+                ),
+                "trade_date",
+                ("trade_date",),
+                time_semantics="calendar",
+            )
+        },
+        PublicationInputs(
+            scope_key=ETF_CHART_SCOPE,
+            source_observations=("calendar",),
+            source_cutoff=_CUTOFF - timedelta(days=1),
+            mapping_hash="1" * 64,
+            rules_hash="2" * 64,
+            code_hash="3" * 64,
+            environment_hash="4" * 64,
+            limitations=(),
+            context={"execution_start": str(first), "end": str(last)},
+        ),
+    )
+    service = WorkstationBaselineService(
+        canonical, Mock(), Mock(), reads, shares, ResearchExecutionSettings()
+    )
+    monkeypatch.setattr(service, "_binding", lambda snapshot, *, session: snapshot)
+    monkeypatch.setattr(service, "_etf_sessions", lambda _: [_PREVIOUS, _DAY])
+    with pytest.raises(AppQueryError, match="no qualified receipts"):
+        service.prepare_listed_share_history(
+            chart, checked_at=_CUTOFF - timedelta(microseconds=1)
+        )
+    datasets, inputs = service.prepare_listed_share_history(chart, checked_at=_CUTOFF)
+    version = canonical.publish(datasets, inputs)
+    baseline = _baseline()
+    history = BaselinePublication(
+        scope_key=FUND_SHARE_HISTORY_SCOPE,
+        version_id=version,
+        first=first,
+        through=last,
+        source_cutoff=inputs.source_cutoff,
+    )
+    with_history = baseline.model_copy(
+        update={"publications": (*baseline.publications, history)}
+    )
+    assert service.listed_share(baseline, 1, last) is None
+    reads.read.side_effect = AssertionError("the consumer opened a provider payload")
+    for target, business_day, units, change in (
+        (previous, previous, 100.0, 20.0),
+        (missing, previous, 100.0, None),
+        (last, last, 120.0, None),
+    ):
+        result = service.listed_share(with_history, 1, target)
+        assert result is not None
+        assert (result.trade_date, result.shares_10k, result.change_10k) == (
+            business_day,
+            units,
+            change,
+        )
+        assert result.data_version_id == version
+        assert result.knowledge_cutoff == _CUTOFF
+    exact_missing = service.read_input(
+        with_history,
+        "fund_share",
+        scope=FUND_SHARE_HISTORY_SCOPE,
+        day=missing,
+        instrument_id=1,
+        source_ticker=None,
+    )
+    assert exact_missing.empty_reason == "LISTED_SHARE_TARGET_PENDING"
+    assert exact_missing.frame.is_empty()

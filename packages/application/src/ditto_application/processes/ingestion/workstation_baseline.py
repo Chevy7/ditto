@@ -3,6 +3,7 @@
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time
 from hashlib import sha256
+from itertools import islice
 from math import isfinite
 from zoneinfo import ZoneInfo
 
@@ -38,7 +39,7 @@ from ditto_application.processes.ingestion.advance_history import CLOSE_ETF_HIST
 from ditto_application.processes.ingestion.historical_members import (
     FULL_A_SHARE_HISTORY,
 )
-from ditto_application.published_history import PublishedHistoryScope
+from ditto_application.published_history import ETF_CHART_SCOPE, PublishedHistoryScope
 from ditto_application.settings import ResearchExecutionSettings
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -50,6 +51,9 @@ _OBSERVATION_DATASETS = (
     "global_index_daily",
 )
 _OBSERVATION_RULES = sha256(b"workstation-observation-v1").hexdigest()
+FUND_SHARE_HISTORY_SCOPE = "fund_share_history"
+_SHARE_HISTORY_RULES = sha256(b"workstation-listed-share-history-v1").hexdigest()
+_SHARE_OBSERVATIONS_FOR_CHANGE = 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,8 +110,9 @@ class WorkstationBaselineService:
     ) -> dict[str, str]:
         """Qualify both current business dates together for joint consumption."""
         versions = baseline.select((FULL_A_SHARE_HISTORY, CLOSE_ETF_HISTORY))
-        day = day or baseline.publications[0].through
-        if any(not item.first <= day <= item.through for item in baseline.publications):
+        market = [item for item in baseline.publications if item.scope_key in versions]
+        day = day or market[0].through
+        if any(not item.first <= day <= item.through for item in market):
             raise AppQueryError(f"both scopes must cover the same business date {day}")
         for scope, version in versions.items():
             if not self._publication_present(version, scope):
@@ -134,7 +139,11 @@ class WorkstationBaselineService:
         return versions
 
     def stage(
-        self, versions: dict[str, str], *, observation_through: date | None = None
+        self,
+        versions: dict[str, str],
+        *,
+        observation_through: date | None = None,
+        previous: WorkstationBaseline | None = None,
     ) -> WorkstationBaseline:
         """Freeze qualified scopes and their independently available inputs."""
         day = max(
@@ -142,6 +151,7 @@ class WorkstationBaselineService:
                 self._canonical.bind(version, scope_key=scope).manifest.inputs.context
             ).end
             for scope, version in versions.items()
+            if scope != FUND_SHARE_HISTORY_SCOPE
         )
         if observation_through is not None:
             day = max(day, observation_through)
@@ -161,7 +171,9 @@ class WorkstationBaselineService:
                 else:
                     observations.append(binding)
         if etf_version := versions.get(CLOSE_ETF_HISTORY):
-            observations.extend(self._share_bindings(etf_version, datetime.now(UTC)))
+            observations.extend(
+                self._share_bindings_for_baseline(versions, etf_version, previous)
+            )
         return self._canonical.stage_workstation_baseline(versions, tuple(observations))
 
     def advance(
@@ -196,7 +208,7 @@ class WorkstationBaselineService:
             )
             try:
                 candidate = self.stage(
-                    versions, observation_through=observation_through
+                    versions, observation_through=observation_through, previous=active
                 )
                 if candidate == active:
                     return
@@ -229,7 +241,9 @@ class WorkstationBaselineService:
                 item for item in active.observations if item.dataset != "fund_share"
             )
             try:
-                shares = self._share_bindings(etf_version, datetime.now(UTC))
+                shares = self._share_bindings_for_baseline(
+                    versions, etf_version, active
+                )
                 if {item.snapshot_id: item for item in shares} == current_shares:
                     return
                 candidate = self._canonical.stage_workstation_baseline(
@@ -481,17 +495,19 @@ class WorkstationBaselineService:
         bound = self._canonical.bind(version, scope_key=scope)
         if dataset not in bound.manifest.datasets:
             raise AppQueryError(f"{dataset} is not in the requested publication")
+        frame = self._canonical.read(
+            bound,
+            dataset,
+            CanonicalRead(start=target, end=target, instrument_ids=(instrument_id,)),
+        )
         return WorkstationInput(
             version,
             target,
             publication.source_cutoff,
-            self._canonical.read(
-                bound,
-                dataset,
-                CanonicalRead(
-                    start=target, end=target, instrument_ids=(instrument_id,)
-                ),
-            ),
+            frame,
+            "LISTED_SHARE_TARGET_PENDING"
+            if scope == FUND_SHARE_HISTORY_SCOPE and frame.is_empty()
+            else None,
         )
 
     def listed_share(
@@ -499,47 +515,109 @@ class WorkstationBaselineService:
     ) -> ListedShareObservation | None:
         """Return the latest bound listed share value through the requested session."""
         etf_version = baseline.select((CLOSE_ETF_HISTORY,))[CLOSE_ETF_HISTORY]
-        sessions = self._etf_sessions(etf_version)
         bindings = sorted(
-            (item for item in baseline.observations if item.dataset == "fund_share"),
+            (
+                item
+                for item in baseline.observations
+                if item.dataset == "fund_share" and item.through <= through
+            ),
             key=lambda item: item.through,
             reverse=True,
         )
-        values = [
-            (item, value)
-            for item in bindings
-            if item.through <= through
-            and (value := self._share_value(item, instrument_id)) is not None
-        ]
+        values = list(
+            islice(
+                (
+                    ListedShareObservation(
+                        item.snapshot_id,
+                        item.through,
+                        item.source,
+                        value[0],
+                        None,
+                        item.knowledge_cutoff,
+                        None,
+                        value[1],
+                        None,
+                    )
+                    for item in bindings
+                    if (value := self._share_value(item, instrument_id)) is not None
+                ),
+                _SHARE_OBSERVATIONS_FOR_CHANGE,
+            )
+        )
+        history = next(
+            (
+                item
+                for item in baseline.publications
+                if item.scope_key == FUND_SHARE_HISTORY_SCOPE and item.first <= through
+            ),
+            None,
+        )
+        if history is not None and (
+            len(values) < _SHARE_OBSERVATIONS_FOR_CHANGE
+            or values[-1].trade_date <= history.through
+        ):
+            bound = self._canonical.bind(
+                history.version_id, scope_key=history.scope_key
+            )
+            archived = (
+                self._canonical.read(
+                    bound,
+                    "fund_share",
+                    CanonicalRead(end=through, instrument_ids=(instrument_id,)),
+                )
+                .sort("trade_date", descending=True)
+                .head(_SHARE_OBSERVATIONS_FOR_CHANGE)
+            )
+            by_day = {
+                row["trade_date"]: ListedShareObservation(
+                    row["source_snapshot_id"],
+                    row["trade_date"],
+                    row["source"],
+                    row["fd_share"],
+                    None,
+                    row["available_at"],
+                    None,
+                    history.version_id,
+                    None,
+                )
+                for row in archived.iter_rows(named=True)
+            }
+            by_day.update({row.trade_date: row for row in values})
+            days = sorted(by_day, reverse=True)[:_SHARE_OBSERVATIONS_FOR_CHANGE]
+            values = [by_day[day] for day in days]
         if not values:
             return None
-        latest, (shares, version) = values[0]
-        change = None
-        cutoff = latest.knowledge_cutoff
-        previous_snapshot_id = None
-        previous_version = None
-        if len(values) > 1:
-            previous, (prior_shares, prior_version) = values[1]
-            day_index = sessions.index(latest.through)
-            if (
-                day_index > 0
-                and sessions[day_index - 1] == previous.through
-                and previous.source == latest.source
-            ):
-                change = shares - prior_shares
-                cutoff = max(cutoff, previous.knowledge_cutoff)
-                previous_snapshot_id = previous.snapshot_id
-                previous_version = prior_version
-        return ListedShareObservation(
-            latest.snapshot_id,
-            latest.through,
-            latest.source,
-            shares,
-            change,
-            cutoff,
-            previous_snapshot_id,
-            version,
-            previous_version,
+        latest = values[0]
+        if (
+            latest.trade_date != through
+            or len(values) == 1
+            or latest.source != values[1].source
+        ):
+            return latest
+        previous = values[1]
+        if history is not None and latest.trade_date <= history.through:
+            bound = self._canonical.bind(
+                history.version_id, scope_key=history.scope_key
+            )
+            calendar = self._canonical.read(
+                bound,
+                "calendar",
+                CanonicalRead(start=previous.trade_date, end=latest.trade_date),
+            )
+            sessions = calendar.filter(pl.col("is_open"))["trade_date"].to_list()
+        else:
+            sessions = self._etf_sessions(etf_version)
+        covered = {
+            day for day in sessions if previous.trade_date <= day <= latest.trade_date
+        }
+        if covered != {previous.trade_date, latest.trade_date}:
+            return latest
+        return replace(
+            latest,
+            change_10k=latest.shares_10k - previous.shares_10k,
+            knowledge_cutoff=max(latest.knowledge_cutoff, previous.knowledge_cutoff),
+            previous_snapshot_id=previous.snapshot_id,
+            previous_data_version_id=previous.data_version_id,
         )
 
     def _share_value(
@@ -568,42 +646,162 @@ class WorkstationBaselineService:
         )
         return sorted(days.filter(pl.col("is_open"))["trade_date"].unique().to_list())
 
+    def _share_bindings_for_baseline(
+        self,
+        versions: dict[str, str],
+        etf_version: str,
+        previous: WorkstationBaseline | None,
+    ) -> tuple[BaselineObservation, ...]:
+        recent = self._share_bindings(etf_version, datetime.now(UTC))
+        if (
+            previous is None
+            or (version := versions.get(FUND_SHARE_HISTORY_SCOPE)) is None
+        ):
+            return recent
+        history = self._canonical.bind(version, scope_key=FUND_SHARE_HISTORY_SCOPE)
+        through = date.fromisoformat(str(history.manifest.inputs.context["end"]))
+        bindings = {
+            item.through: item
+            for item in previous.observations
+            if item.dataset == "fund_share" and item.through > through
+        }
+        bindings.update({item.through: item for item in recent})
+        return tuple(bindings[day] for day in sorted(bindings))
+
     def _share_bindings(
         self, version: str, checked_at: datetime
     ) -> tuple[BaselineObservation, ...]:
         # Seek the latest qualified date, then try its immediate predecessor.
         latest: BaselineObservation | None = None
         for day in reversed(self._etf_sessions(version)):
-            for source in (EXCHANGE_FUND_SHARE_SOURCE, "tushare"):
-                snapshot = self._shares.market_receipt(source, day.isoformat())
-                if snapshot is None or not self._shares.qualifies(
-                    snapshot, day.isoformat()
-                ):
-                    continue
-                binding = self._binding(snapshot, session=day)
-                retained = self._reads.read(
-                    snapshot.snapshot_id, completed_before=binding.knowledge_cutoff
-                ).frame.filter(pl.col("trade_date") == day)
-                known = retained["knowledge_date"]
-                last = known.max()
-                if known.null_count() or not isinstance(last, date):
-                    continue
-                cutoff = max(
-                    binding.knowledge_cutoff,
-                    datetime.combine(last, time.min, _SHANGHAI),
-                )
-                if cutoff > checked_at:
-                    continue
-                binding = binding.model_copy(update={"knowledge_cutoff": cutoff})
+            if candidate := self._qualified_share_observation(day, checked_at):
+                binding, retained = candidate
                 binding = self._publish_observation(binding, retained=retained)
                 if latest is not None:
                     return (latest, binding)
                 latest = binding
-                break
-            else:
-                if latest is not None:
-                    return (latest,)
+            elif latest is not None:
+                return (latest,)
         return (latest,) if latest is not None else ()
+
+    def _qualified_share_observation(
+        self, day: date, checked_at: datetime
+    ) -> tuple[BaselineObservation, pl.DataFrame] | None:
+        for source in (EXCHANGE_FUND_SHARE_SOURCE, "tushare"):
+            snapshot = self._shares.market_receipt(source, day.isoformat())
+            if snapshot is None or not self._shares.qualifies(
+                snapshot, day.isoformat()
+            ):
+                continue
+            binding = self._binding(snapshot, session=day)
+            retained = self._reads.read(
+                snapshot.snapshot_id, completed_before=binding.knowledge_cutoff
+            ).frame.filter(pl.col("trade_date") == day)
+            known = retained["knowledge_date"]
+            last = known.max()
+            if known.null_count() or not isinstance(last, date):
+                continue
+            cutoff = max(
+                binding.knowledge_cutoff,
+                datetime.combine(last, time.min, _SHANGHAI),
+            )
+            if cutoff <= checked_at:
+                return binding.model_copy(update={"knowledge_cutoff": cutoff}), retained
+        return None
+
+    def prepare_listed_share_history(
+        self, chart_version: str, *, checked_at: datetime
+    ) -> tuple[dict[str, CanonicalDataset], PublicationInputs]:
+        """Prepare the complete market receipts in the verified ETF chart calendar."""
+        if checked_at.utcoffset() is None:
+            raise ValueError("listed share history requires an aware cutoff")
+        chart = self._canonical.bind(chart_version, scope_key=ETF_CHART_SCOPE)
+        context = chart.manifest.inputs.context
+        first = date.fromisoformat(str(context["execution_start"]))
+        through = date.fromisoformat(str(context["end"]))
+        if chart.manifest.inputs.source_cutoff > checked_at:
+            raise AppQueryError("ETF calendar publication is beyond the share cutoff")
+        calendar = self._canonical.read(
+            chart, "calendar", CanonicalRead(start=first, end=through)
+        )
+        calendar_keys = calendar.select("trade_date", "is_open").unique()
+        if (
+            calendar_keys.height != (through - first).days + 1
+            or calendar_keys["trade_date"].n_unique() != calendar_keys.height
+            or calendar_keys["is_open"].null_count()
+            or calendar["source_snapshot_id"].null_count()
+        ):
+            raise AppQueryError("listed share history requires a complete ETF calendar")
+        sessions = sorted(calendar_keys.filter(pl.col("is_open"))["trade_date"])
+        published_calendar = (
+            calendar.select("trade_date", "is_open", "source_snapshot_id")
+            .sort("trade_date", "source_snapshot_id")
+            .unique("trade_date", keep="first", maintain_order=True)
+        )
+        frames: list[pl.DataFrame] = []
+        observations = set(calendar["source_snapshot_id"].to_list())
+        source_cutoff = chart.manifest.inputs.source_cutoff
+        for day in sessions:
+            if (
+                candidate := self._qualified_share_observation(day, checked_at)
+            ) is None:
+                continue
+            binding, retained = candidate
+            rows = self._shares.resolve_share_rows(
+                self._visible_observation_rows(binding, retained),
+                day.isoformat(),
+                binding.source,
+                cutoff=binding.knowledge_cutoff,
+            ).drop_nulls("instrument_id")
+            if rows.is_empty():
+                raise AppQueryError(
+                    f"qualified listed share receipt has no rows on {day}"
+                )
+            frames.append(
+                rows.select(
+                    "trade_date", "instrument_id", "fd_share", "knowledge_date"
+                ).with_columns(
+                    pl.lit(binding.source).alias("source"),
+                    pl.lit(binding.snapshot_id).alias("source_snapshot_id"),
+                    pl.lit(binding.knowledge_cutoff.astimezone(UTC)).alias(
+                        "available_at"
+                    ),
+                )
+            )
+            observations.add(binding.snapshot_id)
+            source_cutoff = max(source_cutoff, binding.knowledge_cutoff)
+        if not frames:
+            raise AppQueryError("listed share history has no qualified receipts")
+        return {
+            "fund_share": CanonicalDataset(
+                pl.concat(frames), "trade_date", ("instrument_id", "trade_date")
+            ),
+            "calendar": CanonicalDataset(
+                published_calendar,
+                "trade_date",
+                ("trade_date",),
+                time_semantics="calendar",
+            ),
+        }, PublicationInputs(
+            scope_key=FUND_SHARE_HISTORY_SCOPE,
+            source_observations=tuple(sorted(observations)),
+            source_cutoff=source_cutoff,
+            mapping_hash=_SHARE_HISTORY_RULES,
+            rules_hash=_SHARE_HISTORY_RULES,
+            code_hash=sha256(self._implementation.code_version.encode()).hexdigest(),
+            environment_hash=self._implementation.environment_lock_hash,
+            context={
+                "execution_start": first.isoformat(),
+                "end": str(frames[-1]["trade_date"].item(0)),
+                "scanned_through": through.isoformat(),
+                "calendar_publication": chart_version,
+                "qualified_days": len(frames),
+                "market_sessions": len(sessions),
+            },
+            limitations=(
+                "Market receipts only. Rows retain their actual receipt cutoffs.",
+            ),
+        )
 
     def _latest_market_observation(
         self, dataset: str, through: date
