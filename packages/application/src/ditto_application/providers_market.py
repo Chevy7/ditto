@@ -452,9 +452,10 @@ class AppMarketQueryProvider(Provider):
     def macro_query_facade(
         self,
         macro_service: MacroService,
+        canonical: CanonicalDataService,
     ) -> MacroQueryFacade:
         """宏观查询 facade — 隐藏 MacroQuery 和枚举类型."""
-        return MacroQueryFacade(macro_service=macro_service)
+        return MacroQueryFacade(macro_service=macro_service, canonical=canonical)
 
     @provide
     def fx_query_facade(

@@ -2,15 +2,39 @@
 
 from __future__ import annotations
 
+from datetime import UTC, date, datetime
+
 import polars as pl
+from ditto_data.services.canonical_data import CanonicalDataService, CanonicalRead
 from ditto_data.services.macro_service import MacroQuery, MacroService
 from ditto_kernel.market import MacroCategory, MacroFrequency
 
+from ditto_application.exceptions import AppQueryError
 from ditto_application.queries._maturity_gate import assert_query_datasets_allowed
 
-__all__ = ["MacroQueryFacade"]
+__all__ = ["H10_DISPLAY_SCOPE", "MacroQueryFacade", "read_h10_display"]
 
 _MACRO_INDICATORS_DATASET = "macro_indicators"
+H10_DISPLAY_SCOPE = "h10_display"
+
+
+def read_h10_display(
+    canonical: CanonicalDataService, *, window: CanonicalRead, cutoff: datetime
+) -> pl.DataFrame:
+    """Read the verified Board supplement from its actual availability time."""
+    if cutoff.utcoffset() is None:
+        raise AppQueryError("H.10 display requires an aware publication cutoff")
+    version = canonical.current_version_id(H10_DISPLAY_SCOPE)
+    if version is None:
+        return pl.DataFrame()
+    publication = canonical.bind(version, scope_key=H10_DISPLAY_SCOPE)
+    dataset = publication.manifest.datasets[H10_DISPLAY_SCOPE]
+    if not dataset.files_for_window(window.start, window.end):
+        canonical.assert_usable(version)
+        return pl.DataFrame()
+    return canonical.read(publication, H10_DISPLAY_SCOPE, window).filter(
+        pl.col("available_at") <= cutoff.astimezone(UTC)
+    )
 
 
 class MacroQueryFacade:
@@ -24,8 +48,10 @@ class MacroQueryFacade:
     def __init__(
         self,
         macro_service: MacroService,
+        canonical: CanonicalDataService | None = None,
     ) -> None:
         self._service = macro_service
+        self._canonical = canonical
 
     def find_indicators(
         self,
@@ -62,7 +88,7 @@ class MacroQueryFacade:
             category=MacroCategory(category) if category is not None else None,
             frequency=MacroFrequency(frequency) if frequency is not None else None,
         )
-        return self._service.find_indicators(query)
+        return self._with_h10_display(self._service.find_indicators(query), query)
 
     def list_indicators(
         self,
@@ -88,10 +114,49 @@ class MacroQueryFacade:
         self._assert_macro_indicators_allowed(
             allow_experimental_data=allow_experimental_data,
         )
-        return self._service.list_indicators(
-            start=start,
-            end=end,
-            category=MacroCategory(category) if category is not None else None,
+        macro_category = MacroCategory(category) if category is not None else None
+        frame = self._service.list_indicators(
+            start=start, end=end, category=macro_category
+        )
+        return self._with_h10_display(
+            frame, MacroQuery(start=start, end=end, category=macro_category)
+        )
+
+    def _with_h10_display(
+        self, primary: pl.DataFrame, query: MacroQuery
+    ) -> pl.DataFrame:
+        if (
+            self._canonical is None
+            or query.category not in (None, MacroCategory.EXCHANGE_RATE)
+            or query.frequency not in (None, MacroFrequency.DAILY)
+        ):
+            return primary
+        supplement = read_h10_display(
+            self._canonical,
+            window=CanonicalRead(
+                start=date.fromisoformat(query.start) if query.start else None,
+                end=date.fromisoformat(query.end) if query.end else None,
+            ),
+            cutoff=datetime.now(UTC),
+        )
+        if supplement.is_empty():
+            return primary
+        if query.indicators is not None:
+            identity = (
+                "code"
+                if query.indicators and isinstance(query.indicators[0], str)
+                else "indicator_id"
+            )
+            supplement = supplement.filter(pl.col(identity).is_in(query.indicators))
+        if supplement.is_empty():
+            return primary
+        if primary.is_empty():
+            return supplement.sort("date", "indicator_id")
+        missing = supplement.join(primary, on=("indicator_id", "date"), how="anti")
+        if missing.is_empty():
+            return primary
+        return pl.concat((primary, missing), how="diagonal_relaxed").sort(
+            "date", "indicator_id"
         )
 
     def _assert_macro_indicators_allowed(
