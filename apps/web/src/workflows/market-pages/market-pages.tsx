@@ -10,6 +10,7 @@ import {
 	ASharesPage as ASharesView,
 	CalendarPage as CalendarView,
 	fetchCalendarStatus,
+	H10RatesPanel,
 	type MarketCatalog,
 	type MarketCatalogInstrument,
 	type MarketQuoteSnapshot,
@@ -66,12 +67,16 @@ export function MarketsPage() {
 	const contextQuery = useCurrentMarketContext();
 	// 盘后落地锚点：最近完整交易日来自 calendar 数据集真实摄取结果。
 	const calendarQuery = useCalendarStatus();
+	const today = new Intl.DateTimeFormat("sv-SE", {
+		timeZone: "Asia/Shanghai",
+	}).format(new Date());
 	return (
 		<MarketsView
 			calendarQuery={calendarQuery}
 			catalogQuery={catalogQuery}
 			contextQuery={contextQuery}
 			etfCandidates={<ETFCandidates />}
+			h10Rates={<H10RatesPanel startDate={dateDaysBefore(today, 27)} endDate={today} />}
 		/>
 	);
 }

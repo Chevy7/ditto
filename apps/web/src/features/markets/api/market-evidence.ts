@@ -75,3 +75,28 @@ export function fetchMacroEvidence(range: MacroEvidenceRange): Promise<readonly 
 		},
 	});
 }
+
+export const H10_RATE_COLUMNS = [
+	{ code: "FX_USDCNY_H10", label: "人民币/美元" },
+	{ code: "FX_JPYUSD_H10", label: "日元/美元" },
+	{ code: "FX_EURUSD_H10", label: "美元/欧元" },
+	{ code: "FX_GBPUSD_H10", label: "美元/英镑" },
+] as const;
+
+export async function fetchH10Rates(startDate: string, endDate: string) {
+	const rows = await apiClient.post("/api/v1/macro/indicators", {
+		body: {
+			indicators: H10_RATE_COLUMNS.map(({ code }) => code),
+			start_date: startDate,
+			end_date: endDate,
+			allow_experimental_data: true,
+		},
+	});
+	return [...new Set(rows.map((row) => row.date))]
+		.sort((left, right) => right.localeCompare(left))
+		.slice(0, 5)
+		.map((date) => ({
+			date,
+			values: H10_RATE_COLUMNS.map(({ code }) => rows.find((row) => row.date === date && row.code === code)?.value),
+		}));
+}
