@@ -134,6 +134,7 @@ def build_ordinary_rules(
             first = effective_list_bound(listing.list_date, listing.exchange)
             if first > end:
                 continue
+            opening = record.get("delisting_first_session")
             rules[InstrumentId(iid)] = stock_rule_history(
                 listing,
                 commission_rate=commission_rate,
@@ -147,6 +148,7 @@ def build_ordinary_rules(
                 )
                 if (iid,) in status_by_id
                 else None,
+                delisting_first_session=opening if isinstance(opening, str) else None,
             )
             continue
         rules[InstrumentId(iid)] = (
@@ -179,7 +181,9 @@ def _price_band_description(rules: InstrumentRules) -> str:
     registration = (
         "2020-08-24" if definition.board_segment == "chinext" else "2023-04-10"
     )
-    if trading.share_reform_rule:
+    if trading.delisting_first_session:
+        band = "退市整理期首日无日涨跌幅限制"
+    elif trading.share_reform_rule:
         band = (
             "股改复牌首日无日涨跌幅限制"
             if trading.price_limit_pct is None

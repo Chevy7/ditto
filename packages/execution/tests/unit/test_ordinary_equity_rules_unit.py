@@ -15,6 +15,50 @@ from ditto_execution.reality.ordinary_equity import (
 from ditto_kernel.identity import InstrumentId
 
 
+def test_delisting_no_limit_rule_expires_before_next_session():
+    listing = CashEquityListing(
+        InstrumentId(1), "002731", "stock", "SZSE", "2014-11-04", "2026-11-13"
+    )
+    days = [
+        "2026-10-15",
+        "2026-10-16",
+        "2026-10-19",
+        "2026-10-20",
+        "2026-10-21",
+        "2026-10-22",
+        "2026-10-23",
+        "2026-10-26",
+    ]
+    history = stock_rule_history(
+        listing,
+        commission_rate=0,
+        start=days[-2],
+        end=days[-1],
+        trading_days=days,
+        risk_warning=dict.fromkeys(days[-2:], True),
+        delisting_first_session=days[-2],
+    )
+    first, following = history[-2:]
+    assert (first[1].as_of_date, first[1].price_limit_pct) == (days[-2], None)
+    assert (following[1].as_of_date, following[1].price_limit_pct) == (days[-1], 0.1)
+    row = {
+        "trade_date": days[-2],
+        "is_suspended": False,
+        "is_st": True,
+        "pre_close": 1.0,
+        "limit_up": 999_999.999,
+        "limit_down": 0.01,
+    }
+    assert ordinary_execution_fields(row, first, start_date=days[-2]) == {
+        "limit_up": None,
+        "limit_down": None,
+    }
+    with pytest.raises(ValueError, match="price band disagrees"):
+        ordinary_execution_fields(
+            {**row, "trade_date": days[-1]}, following, start_date=days[-2]
+        )
+
+
 def test_cash_event_reconciles_rounded_ex_reference_and_rejects_other_actions():
     rules = ordinary_equity_rules(
         CashEquityListing(

@@ -139,6 +139,7 @@ def stock_rule_history(
     end: str,
     trading_days: list[str],
     risk_warning: Mapping[str, bool] | None = None,
+    delisting_first_session: str | None = None,
 ) -> tuple[_InstrumentRules, ...]:
     """Bind independent trading and fee effective dates to the same consumer."""
     if cash_stock_board(listing.asset_class, listing.exchange, listing.ticker) is None:
@@ -157,6 +158,10 @@ def stock_rule_history(
         trading_days=trading_days,
         risk_warning=risk_warning,
     )
+    if delisting_first_session is not None and start <= delisting_first_session <= end:
+        trading = _delisting_opening(
+            listing, trading, trading_days, delisting_first_session, end
+        )
     fees = _stock_fee_history(listing, commission_rate=commission_rate)
     dates = sorted({row.as_of_date for row in (*trading, *fees)})
     return tuple(
@@ -338,6 +343,40 @@ def stock_trading_history(
         )
     dated = _risk_warning_history(listing, history, risk_warning or {})
     return _share_reform_history(listing, dated, end)
+
+
+def _delisting_opening(
+    listing: CashEquityListing,
+    dated: tuple[_TradingRuleSet, ...],
+    trading_days: list[str],
+    first: str,
+    end: str,
+) -> tuple[_TradingRuleSet, ...]:
+    """Apply the certified opening terms for one trading session."""
+    if first not in trading_days or not (
+        listing.delist_date and listing.list_date < first < listing.delist_date
+    ):
+        raise ValueError(
+            f"invalid delisting first session: {listing.instrument_id} {first}"
+        )
+    versions_by_date = {rule.as_of_date: rule for rule in dated}
+    first_rule = max(
+        (rule for rule in dated if rule.as_of_date <= first),
+        key=lambda rule: rule.as_of_date,
+    )
+    versions_by_date[first] = replace(
+        first_rule,
+        as_of_date=first,
+        price_limit_pct=None,
+        delisting_first_session=True,
+        order_types_supported=tuple(
+            kind for kind in first_rule.order_types_supported if kind != "market"
+        ),
+    )
+    after = next((day for day in trading_days if first < day <= end), None)
+    if after is not None and after not in versions_by_date:
+        versions_by_date[after] = replace(first_rule, as_of_date=after)
+    return tuple(versions_by_date[day] for day in sorted(versions_by_date))
 
 
 def _share_reform_history(
@@ -919,15 +958,17 @@ def stock_execution_bounds(
     beijing_exempt = (
         definition.board_segment == "beijing" and rule.price_limit_pct is None
     )
+    delisting_exempt = rule.delisting_first_session and rule.as_of_date == day
     if (
         row.get("is_st")
-        and not (beijing_exempt or rule.share_reform_rule)
+        and not (beijing_exempt or rule.share_reform_rule or delisting_exempt)
         and rule.price_limit_pct != expected_st_band
     ):
         raise ValueError(f"unverified risk-warning rule/status: {iid} {day}")
     if (
         row["is_suspended"]
         or beijing_exempt
+        or delisting_exempt
         or (rule.share_reform_rule and rule.price_limit_pct is None)
     ):
         return {"limit_up": None, "limit_down": None}

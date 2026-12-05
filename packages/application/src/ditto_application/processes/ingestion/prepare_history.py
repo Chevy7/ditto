@@ -16,7 +16,7 @@ import orjson
 import polars as pl
 from ditto_backtest.participation import daily_participation
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
-from ditto_data.config.data_source import DataSourceSettings
+from ditto_data.config.data_source import DataSourceSettings, IssuerNotice
 from ditto_data.provider import BarQuery
 from ditto_data.services.canonical_data import (
     RESTRICTED_VALUATION_PREFIX,
@@ -58,6 +58,19 @@ from ditto_application.published_history import open_trading_schedule
 from ditto_application.settings import ResearchExecutionSettings
 
 _EXECUTION_BATCH_CELLS = 400_000
+_DELISTING_002731 = IssuerNotice.model_validate(
+    {
+        "notice_date": "2026-10-16",
+        "observed_at": "2026-12-05T10:29:18+08:00",
+        "notice_url": (
+            "https://disc.static.szse.cn/download/disc/disk03/finalpage/"
+            "2026-10-16/e695f581-792d-47ed-a33d-2a35d2ea0905.PDF"
+        ),
+        "notice_sha256": (
+            "c3dc233140e5637d9769991b3ecee4c32d457d35a12b9ac4a5ef01d2f16efdfa"
+        ),
+    }
+)
 type PaidRightsSnapshotReader = Callable[[datetime], RetainedPaidRightsSnapshot | None]
 
 
@@ -450,6 +463,7 @@ class PrepareCanonicalHistory:
         trading_days = provider.get_schedule(request.start, request.end)[
             "trade_date"
         ].to_list()
+        _bind_delisting_opening(provider, trading_days)
         # One verified session seeds the first execution day's factor/price QC.
         # Earlier warmup is actual quote history, without synthetic executions.
         execution_start = max(
@@ -641,6 +655,39 @@ class PrepareCanonicalHistory:
                 .alias("price_limit_source")
             )
         return verified
+
+
+def _bind_delisting_opening(
+    provider: FrozenHistoryProvider, trading_days: list[str]
+) -> None:
+    first = "2026-10-23"
+    if first not in trading_days or _DELISTING_002731.observed_at > provider.frozen_at:
+        return
+    for row in provider.roster:
+        if (row.get("source_ticker"), row.get("delist_date"), row.get("exchange")) != (
+            "002731.SZ",
+            "2026-11-13",
+            "SZSE",
+        ):
+            continue
+        notice = _DELISTING_002731
+        notice.verify_notice()
+        row["delisting_first_session"] = first
+        row["delisting_rule_source_snapshot_id"] = notice.source_snapshot_id
+        provider.sources.append(
+            {
+                "dataset": "stock_trading_rule",
+                "source": "szse:issuer-disclosure",
+                "source_ticker": "002731.SZ",
+                "snapshot_id": notice.source_snapshot_id,
+                "checksum": notice.notice_sha256,
+                "notice_url": str(notice.notice_url),
+                "knowledge_date": notice.notice_date.isoformat(),
+                "observed_at": notice.observed_at.isoformat(),
+                "received_at": notice.observed_at.isoformat(),
+                "verified": True,
+            }
+        )
 
 
 def _check_restricted_distributions(
