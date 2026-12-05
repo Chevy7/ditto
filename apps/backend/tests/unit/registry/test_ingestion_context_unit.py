@@ -35,6 +35,24 @@ class _FakeContainer:
         self.closed = True
 
 
+def _assert_reattestation_wiring(
+    dependencies: dict[str, object],
+    *,
+    coordinator: object,
+    snapshots: object,
+    lifecycle: object,
+    ingestion_logs: object,
+) -> None:
+    assert dependencies["ingestion"] is coordinator
+    assert dependencies["snapshots"] is snapshots
+    assert dependencies["lifecycle"] is lifecycle
+    verifier = dependencies["verifier"]
+    assert isinstance(verifier, ingestion_context.PersistedIngestionEvidenceVerifier)
+    assert verifier.snapshots is snapshots
+    assert verifier.lifecycle is lifecycle
+    assert verifier.ingestion_logs is ingestion_logs
+
+
 def test_create_ingestion_bundle_wires_runtime_ports(mocker, tmp_path) -> None:
     """Composition root should wire catalog/snapshot/lifecycle ports into evidence."""
     catalog = InMemoryDataCatalog()
@@ -43,6 +61,9 @@ def test_create_ingestion_bundle_wires_runtime_ports(mocker, tmp_path) -> None:
     coverage = MagicMock(spec=FundShareCoverage)
     file_locks = FileLockManager(tmp_path / "locks")
     source_registry = SourceRegistry()
+    prepare_context = MagicMock(spec=ingestion_context.PrepareContextObservations)
+    prepare_index = MagicMock(spec=ingestion_context.PrepareIndexWeights)
+    prepare_indicators = MagicMock(spec=ingestion_context.PrepareFinancialIndicators)
     services = {
         ingestion_context.ProviderSnapshotQuery: MagicMock(),
         ingestion_context.DataStoreSettings: MagicMock(data_root=tmp_path),
@@ -70,6 +91,9 @@ def test_create_ingestion_bundle_wires_runtime_ports(mocker, tmp_path) -> None:
         ingestion_context.SourceHealthEvidenceReader: MagicMock(),
         BootstrapPlanner: MagicMock(),
         ingestion_context.IngestionEvidenceCommitter: MagicMock(),
+        ingestion_context.PrepareContextObservations: prepare_context,
+        ingestion_context.PrepareIndexWeights: prepare_index,
+        ingestion_context.PrepareFinancialIndicators: prepare_indicators,
     }
     container = _FakeContainer(services)
     coordinator = MagicMock()
@@ -92,7 +116,9 @@ def test_create_ingestion_bundle_wires_runtime_ports(mocker, tmp_path) -> None:
         "create_coordinator",
         side_effect=fake_create_coordinator,
     )
-    mocker.patch.object(ingestion_context, "BackfillManager", return_value=MagicMock())
+    manager = mocker.patch.object(
+        ingestion_context, "BackfillManager", return_value=MagicMock()
+    )
     mocker.patch.object(
         ingestion_context,
         "MetadataQueryFacade",
@@ -133,16 +159,23 @@ def test_create_ingestion_bundle_wires_runtime_ports(mocker, tmp_path) -> None:
     assert runtime.lifecycle_reader is lifecycle
     assert runtime.fund_share_coverage is coverage
     assert runtime.file_locks is file_locks
+    assert manager.call_args.kwargs["publish_observations"] == {
+        ingestion_context.INDEX_WEIGHT_DATASET: prepare_index.run,
+        ingestion_context.FINANCIAL_INDICATOR_DATASET: prepare_indicators.run,
+        **dict.fromkeys(
+            ingestion_context.CONTEXT_OBSERVATION_KEYS, prepare_context.run
+        ),
+    }
     assert (
         runtime.source_health_reader
         is services[ingestion_context.SourceHealthEvidenceReader]
     )
     assert "data_catalog_reader" not in retry_manager_cls.call_args.kwargs
-    assert reattestation_cls.call_args.kwargs["ingestion"] is coordinator
-    assert reattestation_cls.call_args.kwargs["snapshots"] is snapshots
-    assert reattestation_cls.call_args.kwargs["lifecycle"] is lifecycle
-    verifier = reattestation_cls.call_args.kwargs["verifier"]
-    assert verifier.snapshots is snapshots
-    assert verifier.lifecycle is lifecycle
-    assert verifier.ingestion_logs is services[ingestion_context.IngestionLogStore]
+    _assert_reattestation_wiring(
+        reattestation_cls.call_args.kwargs,
+        coordinator=coordinator,
+        snapshots=snapshots,
+        lifecycle=lifecycle,
+        ingestion_logs=services[ingestion_context.IngestionLogStore],
+    )
     assert container.closed

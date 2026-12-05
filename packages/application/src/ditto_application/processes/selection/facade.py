@@ -443,7 +443,7 @@ class SelectionWorkspaceFacade:
             schedule = market.get_schedule(start.isoformat(), end.isoformat())
             days = tuple(date.fromisoformat(value) for value in schedule["trade_date"])
             if not days:
-                raise ValueError("HISTORY_CALENDAR_EMPTY")
+                raise AppProcessError("HISTORY_CALENDAR_EMPTY")
             observed = market.source_observations().keys()
         except (ValueError, OSError) as error:
             raise AppProcessError(str(error)) from error

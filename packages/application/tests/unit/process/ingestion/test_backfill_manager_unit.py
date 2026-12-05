@@ -6,7 +6,10 @@ from typing import Any, cast
 import pytest
 from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.ingestion import backfill_manager as backfill_module
-from ditto_application.processes.ingestion.backfill_manager import BackfillManager
+from ditto_application.processes.ingestion.backfill_manager import (
+    BackfillCompletionReaders,
+    BackfillManager,
+)
 from ditto_application.processes.ingestion.bootstrap_planner import BootstrapPlanner
 from ditto_data.models.ingestion import (
     BackfillResult,
@@ -81,8 +84,9 @@ def backfill_manager(mock_coordinator, mock_metadata_service, evidence):
     return BackfillManager(
         coordinator=mock_coordinator,
         metadata_service=mock_metadata_service,
-        snapshot_reader=evidence.snapshots,
-        lifecycle_reader=evidence.lifecycle,
+        completion_readers=BackfillCompletionReaders(
+            evidence.snapshots, evidence.lifecycle
+        ),
     )
 
 
@@ -1029,8 +1033,9 @@ class TestBackfillMissing:
             manager = BackfillManager(
                 coordinator=mock_coordinator,
                 metadata_service=mock_metadata_service,
-                snapshot_reader=stores.snapshots,
-                lifecycle_reader=stores.lifecycle,
+                completion_readers=BackfillCompletionReaders(
+                    stores.snapshots, stores.lifecycle
+                ),
             )
             mock_coordinator.ingest_date.return_value = IngestionResult(
                 dataset="stock_daily",
@@ -1761,8 +1766,9 @@ class TestBackfillMissingChunkReplay:
         manager = BackfillManager(
             coordinator=coordinator,
             metadata_service=mock_metadata_service,
-            snapshot_reader=evidence.snapshots,
-            lifecycle_reader=evidence.lifecycle,
+            completion_readers=BackfillCompletionReaders(
+                evidence.snapshots, evidence.lifecycle
+            ),
         )
 
         result = manager.backfill_missing(dataset="stock_daily")
@@ -1839,8 +1845,9 @@ class TestBackfillMissingChunkReplay:
         manager = BackfillManager(
             coordinator=cast(Any, _ChunkCoordinator()),
             metadata_service=mock_metadata_service,
-            snapshot_reader=evidence.snapshots,
-            lifecycle_reader=evidence.lifecycle,
+            completion_readers=BackfillCompletionReaders(
+                evidence.snapshots, evidence.lifecycle
+            ),
         )
 
         manager.backfill_missing(dataset="stock_daily", scan_window_days=5)
@@ -1910,8 +1917,9 @@ class TestBackfillMissingChunkReplay:
         manager = BackfillManager(
             coordinator=cast(Any, _FailingReplayCoordinator()),
             metadata_service=mock_metadata_service,
-            snapshot_reader=evidence.snapshots,
-            lifecycle_reader=evidence.lifecycle,
+            completion_readers=BackfillCompletionReaders(
+                evidence.snapshots, evidence.lifecycle
+            ),
         )
 
         result = manager.backfill_missing(dataset="stock_daily")

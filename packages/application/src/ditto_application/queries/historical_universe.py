@@ -477,11 +477,11 @@ class HistoricalUniverseQuery:
             bound = self._canonical.bind(version_id, scope_key="csi_a_share")
             freeze = bound.manifest.inputs.source_cutoff.astimezone(UTC)
             if freeze > publication_cutoff:
-                raise ValueError("HISTORY_PUBLICATION_NOT_VISIBLE")
+                raise AppQueryError("HISTORY_PUBLICATION_NOT_VISIBLE")
             scope = PublishedHistoryScope.model_validate(bound.manifest.inputs.context)
             day = as_of.astimezone(_SHANGHAI).date()
             if not scope.start <= day <= scope.end:
-                raise ValueError("HISTORY_PUBLICATION_COVERAGE_MISSING")
+                raise AppQueryError("HISTORY_PUBLICATION_COVERAGE_MISSING")
             members = (
                 membership_timeline(scope)
                 .filter(
@@ -490,7 +490,7 @@ class HistoricalUniverseQuery:
                 .select("instrument_id")
             )
             if members.is_empty():
-                raise ValueError("HISTORY_SCOPE_EMPTY")
+                raise AppQueryError("HISTORY_SCOPE_EMPTY")
             identities = (
                 pl.DataFrame(
                     scope.roster,
@@ -583,12 +583,12 @@ class HistoricalUniverseQuery:
             bound = canonical.bind(version_id, scope_key=sources.publication_scope)
             inputs = bound.manifest.inputs
             if inputs.source_observations != sources.snapshot_ids:
-                raise ValueError("HISTORY_SNAPSHOT_CONFLICT")
+                raise AppQueryError("HISTORY_SNAPSHOT_CONFLICT")
             receipt_times = inputs.context.get("receipt_times")
             if not isinstance(receipt_times, dict) or set(receipt_times) != set(
                 sources.snapshot_ids
             ):
-                raise ValueError("HISTORY_TIME_EVIDENCE_MISSING")
+                raise AppQueryError("HISTORY_TIME_EVIDENCE_MISSING")
             raw_unmapped = inputs.context.get("unmapped_tickers", {})
             unmapped = (
                 {
@@ -613,14 +613,14 @@ class HistoricalUniverseQuery:
                 )
                 groups = frame.partition_by("source_snapshot_id", as_dict=True)
                 if set(groups) - {(sid,) for sid in ids}:
-                    raise ValueError("HISTORY_SNAPSHOT_CONFLICT")
+                    raise AppQueryError("HISTORY_SNAPSHOT_CONFLICT")
                 observations: list[SnapshotContents] = []
                 for sid in dict.fromkeys(ids):
                     if sid not in catalog:
-                        raise ValueError("HISTORY_SNAPSHOT_MISSING")
+                        raise AppQueryError("HISTORY_SNAPSHOT_MISSING")
                     stamp = datetime.fromisoformat(str(receipt_times[sid]))
                     if stamp.utcoffset() is None or stamp > inputs.source_cutoff:
-                        raise ValueError("HISTORY_TIME_EVIDENCE_MISSING")
+                        raise AppQueryError("HISTORY_TIME_EVIDENCE_MISSING")
                     contents = SnapshotContents(
                         catalog[sid], None, stamp, groups.get((sid,), frame.head(0))
                     )

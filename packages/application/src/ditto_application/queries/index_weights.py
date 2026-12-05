@@ -5,6 +5,7 @@ from datetime import UTC, date, datetime
 import polars as pl
 from ditto_data.services.canonical_data import CanonicalDataService, CanonicalRead
 
+from ditto_application.exceptions import AppQueryError
 from ditto_application.published_history import INDEX_WEIGHT_DATASET
 
 
@@ -32,7 +33,7 @@ def visible_index_weight_basket(
 ) -> pl.DataFrame:
     """Choose a single complete monthly basket at an exclusive cutoff."""
     if before.utcoffset() is None:
-        raise ValueError("index weight cutoff requires a timezone")
+        raise AppQueryError("index weight cutoff requires a timezone")
     eligible = observations.filter(
         pl.col("trade_date") <= as_of, pl.col("available_at") < before.astimezone(UTC)
     )
@@ -42,7 +43,9 @@ def visible_index_weight_basket(
     latest = latest.filter(pl.col("available_at") == pl.col("available_at").max())
     latest = latest.filter(pl.col("observed_at") == pl.col("observed_at").max())
     if latest["source_snapshot_id"].n_unique() != 1:
-        raise ValueError("index weight observations have ambiguous receipt precedence")
+        raise AppQueryError(
+            "index weight observations have ambiguous receipt precedence"
+        )
     if latest["instrument_id"].null_count():
         unbound = latest.filter(pl.col("instrument_id").is_null())
         # The cash A-share registry deliberately excludes Shanghai B shares.
@@ -54,7 +57,7 @@ def visible_index_weight_basket(
                 )
             )
         if unbound.height:
-            raise ValueError(
+            raise AppQueryError(
                 "index weight basket has unverified constituent identities"
             )
     return latest.sort("instrument_id")

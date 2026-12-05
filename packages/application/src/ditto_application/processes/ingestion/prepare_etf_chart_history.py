@@ -20,6 +20,7 @@ from ditto_data.services.metadata.instrument import SecurityQuery
 from ditto_data.services.metadata_service import MetadataService
 from ditto_kernel.identity import InstrumentId
 
+from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.ingestion.frozen_history import (
     FreezeScratchLayout,
     FrozenHistoryProvider,
@@ -58,7 +59,7 @@ class PrepareEtfChartHistory:
         """Prepare one all-market binding through the requested closed session."""
         close = datetime.combine(through, time(15), _SHANGHAI)
         if close > datetime.now(UTC):
-            raise ValueError("ETF chart publication requires a closed date")
+            raise AppProcessError("ETF chart publication requires a closed date")
         scratch = self._scratch.run_dir(f"etf-charts-{uuid4()}")
         with ExitStack() as resources:
 
@@ -80,7 +81,9 @@ class PrepareEtfChartHistory:
         if previous is not None and str(previous.manifest.inputs.context["end"]) > str(
             through
         ):
-            raise ValueError("ETF chart publication cannot move the active date back")
+            raise AppProcessError(
+                "ETF chart publication cannot move the active date back"
+            )
         universe = self._metadata.instrument.find_securities(
             SecurityQuery(asset_class="etf", is_active=None)
         )
@@ -94,7 +97,7 @@ class PrepareEtfChartHistory:
             if not main and ticker not in tickers
         }
         if set(tickers.values()) != set(universe["instrument_id"]):
-            raise ValueError("ETF chart market has unbound instrument identities")
+            raise AppProcessError("ETF chart market has unbound instrument identities")
         calendar_end = (through + timedelta(days=31)).isoformat()
         mapping_hash = sha256(orjson.dumps(sorted(aliases))).hexdigest()
         code_hash = sha256(self._implementation.code_version.encode()).hexdigest()
@@ -125,7 +128,9 @@ class PrepareEtfChartHistory:
             )
         )
         if provider.get_schedule(str(through), str(through)).is_empty():
-            raise ValueError("ETF chart publication end is outside the open sessions")
+            raise AppProcessError(
+                "ETF chart publication end is outside the open sessions"
+            )
         datasets, inputs = provider.publication(
             PublicationInputs(
                 scope_key=ETF_CHART_SCOPE,
@@ -159,7 +164,9 @@ class PrepareEtfChartHistory:
         )
         sources = quotes["source_snapshot_id"].unique()
         if len(sources) != 1:
-            raise ValueError("ETF chart end requires one complete market quote receipt")
+            raise AppProcessError(
+                "ETF chart end requires one complete market quote receipt"
+            )
         receipt = self._snapshots.read(
             sources.item(), completed_before=cutoff, row_filter=latest
         )
@@ -172,7 +179,9 @@ class PrepareEtfChartHistory:
             or quotes.height != receipt.frame.height
             or set(quotes["source_ticker"]) != set(receipt.frame["source_ticker"])
         ):
-            raise ValueError("ETF chart end differs from the classified market scope")
+            raise AppProcessError(
+                "ETF chart end differs from the classified market scope"
+            )
         factors = visible_stock_factor_versions(
             datasets[FUND_FACTOR_VERSIONS].frame.lazy().filter(latest).collect(),
             knowledge_date=cutoff.astimezone(_SHANGHAI).date(),
@@ -183,4 +192,6 @@ class PrepareEtfChartHistory:
             factors.select("instrument_id"), on="instrument_id", how="anti"
         )
         if not missing.is_empty():
-            raise ValueError(f"ETF chart end has {missing.height} unqualified factors")
+            raise AppProcessError(
+                f"ETF chart end has {missing.height} unqualified factors"
+            )

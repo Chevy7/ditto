@@ -15,6 +15,7 @@ from ditto_data.services.canonical_data import (
 )
 from ditto_data.services.metadata_service import MetadataService
 
+from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.ingestion.data_writer import (
     normalize_index_weight_rows,
     settle_same_issuer_dual_code,
@@ -60,7 +61,7 @@ class PrepareIndexWeights:
             completed = self._snapshots.completion_times(snapshots, cutoff)
             sources = tuple(sorted(completed))
             if not sources:
-                raise ValueError("no completed index-weight observations")
+                raise AppProcessError("no completed index-weight observations")
             current = self._canonical.current_for_preparation(INDEX_WEIGHT_DATASET)
             if current is not None:
                 inputs = current.manifest.inputs

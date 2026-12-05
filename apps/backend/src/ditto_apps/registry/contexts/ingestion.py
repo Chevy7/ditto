@@ -18,6 +18,7 @@ from ditto_application.processes.ingestion.advance_history import (
     PublishCloseHistory,
 )
 from ditto_application.processes.ingestion.backfill_manager import (
+    BackfillCompletionReaders,
     BackfillManager,
     audit_repair_holes,
 )
@@ -249,8 +250,9 @@ def create_ingestion_bundle(
                 coordinator=coordinator,
                 metadata_service=metadata_service,
                 bootstrap_planner=container.get(BootstrapPlanner),
-                snapshot_reader=snapshot_reader,
-                lifecycle_reader=lifecycle_reader,
+                completion_readers=BackfillCompletionReaders(
+                    snapshot_reader, lifecycle_reader
+                ),
                 source_health_reader=container.get(SourceHealthEvidenceReader),
                 fund_share_qualifies=fund_share_coverage.qualifies,
                 publish_observations=publish_observations,

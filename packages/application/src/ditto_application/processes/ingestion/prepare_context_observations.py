@@ -13,6 +13,7 @@ from ditto_data.services.canonical_data import (
     PublicationInputs,
 )
 
+from ditto_application.exceptions import AppProcessError
 from ditto_application.market_context_observations import (
     CONTEXT_OBSERVATION_KEYS,
     CONTEXT_OBSERVATION_SCOPE,
@@ -87,7 +88,7 @@ class PrepareContextObservations:
             for name, parts in frames.items()
         }
         if "index_daily" not in datasets:
-            raise ValueError("market context has no completed index quotes")
+            raise AppProcessError("market context has no completed index quotes")
         return datasets, PublicationInputs(
             scope_key=CONTEXT_OBSERVATION_SCOPE,
             source_observations=sources,

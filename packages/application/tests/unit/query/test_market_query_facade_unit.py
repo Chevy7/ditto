@@ -236,7 +236,7 @@ class TestMarketQueryFacadeGetIndexWeights:
             }
         )
         before = datetime(2026, 12, 3, tzinfo=UTC)
-        with pytest.raises(ValueError, match="unverified constituent"):
+        with pytest.raises(AppQueryError, match="unverified constituent"):
             visible_index_weight_basket(basket, day, before=before)
         observed = visible_index_weight_basket(
             basket, day, before=before, allow_external_sse_members=True

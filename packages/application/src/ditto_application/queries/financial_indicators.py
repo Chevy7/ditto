@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 import polars as pl
 from ditto_data.services.canonical_data import CanonicalDataService, CanonicalRead
 
+from ditto_application.exceptions import AppQueryError
 from ditto_application.published_history import FINANCIAL_INDICATOR_DATASET
 
 _VERSION_ORDER = (
@@ -30,7 +31,9 @@ def financial_indicators_as_of(
         pl.col("available_at") < before.astimezone(UTC),
     )
     if visible.is_empty():
-        raise ValueError("financial indicators have no verified version at this cutoff")
+        raise AppQueryError(
+            "financial indicators have no verified version at this cutoff"
+        )
     key = ("instrument_id", "report_date")
     latest = visible.sort(_VERSION_ORDER, descending=True, nulls_last=True).unique(
         key, keep="first"
@@ -42,7 +45,7 @@ def financial_indicators_as_of(
         nulls_equal=True,
     )
     if tied.height != latest.height:
-        raise ValueError("financial indicator revision precedence is ambiguous")
+        raise AppQueryError("financial indicator revision precedence is ambiguous")
     return (
         latest.drop("values_sha256")
         .with_columns(pl.lit(publication.version_id).alias("data_version_id"))

@@ -550,7 +550,7 @@ class PublishedMarketContextSource:
                     frames[dataset] = self._reference_input(
                         references, context, snapshot
                     )
-        except (OSError, ValueError, pl.exceptions.PolarsError) as exc:
+        except (AppQueryError, OSError, ValueError, pl.exceptions.PolarsError) as exc:
             raise AppQueryError(
                 f"market context publication failed closed: {exc}"
             ) from exc
@@ -578,7 +578,7 @@ class PublishedMarketContextSource:
         latest = pl.col("event_time") == selected["event_time"].max()
         breadth_day = selected.filter(latest)
         if breadth_day.height != visible.filter(latest).height:
-            raise ValueError("requested market breadth omits published stock quotes")
+            raise AppQueryError("requested market breadth omits published stock quotes")
         return breadth_day
 
     def _reference_input(
@@ -590,7 +590,7 @@ class PublishedMarketContextSource:
         if not set(snapshot.source_snapshot_ids).issubset(
             publication.manifest.inputs.source_observations
         ):
-            raise ValueError(
+            raise AppQueryError(
                 f"requested {snapshot.dataset_id} observations are unpublished"
             )
         day = context.as_of.astimezone(_SHANGHAI).date()
@@ -619,7 +619,7 @@ class PublishedMarketContextSource:
         ]
         distinct = latest.select(*keys, *metric_columns).unique()
         if distinct.select(keys).is_duplicated().any():
-            raise ValueError(f"tied {snapshot.dataset_id} observations disagree")
+            raise AppQueryError(f"tied {snapshot.dataset_id} observations disagree")
         return latest.sort("source_snapshot_id").unique(subset=keys)
 
 

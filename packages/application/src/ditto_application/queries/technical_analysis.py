@@ -251,7 +251,7 @@ class TechnicalAnalysisFacade:
             request.as_of.utcoffset() is None
             or request.knowledge_cutoff.utcoffset() is None
         ):
-            raise ValueError("technical analysis selection clocks require timezones")
+            raise AppQueryError("technical analysis selection clocks require timezones")
         if request.as_of >= request.knowledge_cutoff:
             return request
         run = self._selection_runs.get(request.selection_run_id)

@@ -17,6 +17,7 @@ from ditto_data.services.financial_statement_evidence import (
 )
 from ditto_data.services.fundamental_store import statement_query_columns
 
+from ditto_application.exceptions import AppProcessError
 from ditto_application.financial_versions import (
     FINANCIAL_DISCLOSURE_COLUMN,
     resolve_financial_versions,
@@ -146,7 +147,7 @@ class PrepareFinancialStatements:
             )
             sources.add(snapshot_id)
         if not observations:
-            raise ValueError(f"{dataset} has no completed statement receipts")
+            raise AppProcessError(f"{dataset} has no completed statement receipts")
         versions = pl.concat(
             [
                 resolve_financial_versions(
@@ -159,7 +160,7 @@ class PrepareFinancialStatements:
             how="diagonal_relaxed",
         )
         if versions.is_empty():
-            raise ValueError(f"{dataset} has no qualified statement versions")
+            raise AppProcessError(f"{dataset} has no qualified statement versions")
         value_columns = tuple(
             name
             for name in statement_query_columns(dataset)

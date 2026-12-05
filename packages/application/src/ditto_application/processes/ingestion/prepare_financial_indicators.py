@@ -19,6 +19,7 @@ from ditto_data.services.metadata_service import MetadataService
 from ditto_platform.foundation.storage import CORRECTION_FLAG_COLUMN
 from pydantic import JsonValue
 
+from ditto_application.exceptions import AppProcessError
 from ditto_application.published_history import FINANCIAL_INDICATOR_DATASET
 from ditto_application.settings import ResearchExecutionSettings
 
@@ -76,7 +77,7 @@ class PrepareFinancialIndicators:
         cutoff = datetime.now(UTC)
         receipts = self._receipts(cutoff)
         if not receipts:
-            raise ValueError("no completed financial indicator observations")
+            raise AppProcessError("no completed financial indicator observations")
         sources = tuple(snapshot.snapshot_id for _, snapshot in receipts)
         code_hash = sha256(self._implementation.code_version.encode()).hexdigest()
         environment_hash = self._implementation.environment_lock_hash
@@ -133,7 +134,9 @@ class PrepareFinancialIndicators:
                     )
                 )
         if not frames:
-            raise ValueError("financial indicator receipts contain no usable values")
+            raise AppProcessError(
+                "financial indicator receipts contain no usable values"
+            )
         frame = pl.concat(frames, how="diagonal_relaxed")
         mapping = (
             frame.select("source_ticker", "instrument_id")

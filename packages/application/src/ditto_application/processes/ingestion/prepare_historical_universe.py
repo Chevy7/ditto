@@ -86,7 +86,7 @@ class PrepareHistoricalUniverse:
             receipts.update(times)
             unmapped.update(missing)
         if "master" not in datasets:
-            raise ValueError("HISTORY_SCOPE_EMPTY")
+            raise AppQueryError("HISTORY_SCOPE_EMPTY")
         clock_metadata: dict[str, JsonValue] = {
             sid: stamp.isoformat() for sid, stamp in receipts.items()
         }
@@ -132,7 +132,7 @@ class PrepareHistoricalUniverse:
         )
         completed = self._snapshots.completion_times(candidates, cutoff)
         if set(completed) != set(ids):
-            raise ValueError(f"HISTORY_DATA_INCOMPLETE: {dataset}")
+            raise AppQueryError(f"HISTORY_DATA_INCOMPLETE: {dataset}")
         rows: list[pl.DataFrame] = []
         clocks: dict[str, datetime] = {}
         missing: dict[str, list[str]] = {}
@@ -182,7 +182,7 @@ class PrepareHistoricalUniverse:
                     )
                 )
         if len(source_versions) > 1:
-            raise ValueError("HISTORY_INDEX_PUBLICATION_CONFLICT")
+            raise AppQueryError("HISTORY_INDEX_PUBLICATION_CONFLICT")
         prepared = (
             CanonicalDataset(
                 pl.concat(rows, how="vertical_relaxed"),
@@ -217,7 +217,7 @@ class PrepareHistoricalUniverse:
             return frame, None
         if slot == "membership":
             if index_id is None:
-                raise ValueError("MEMBERSHIP_SCOPE_MISSING")
+                raise AppQueryError("MEMBERSHIP_SCOPE_MISSING")
             return self._published_membership(
                 index_id, contents.snapshot.snapshot_id, observed
             )
@@ -259,7 +259,7 @@ class PrepareHistoricalUniverse:
             self._canonical, index_id, observed.astimezone(_SHANGHAI).date()
         ).filter(pl.col("source_snapshot_id") == snapshot_id)
         if weights.is_empty():
-            raise ValueError("HISTORY_INDEX_WEIGHT_SOURCE_MISSING")
+            raise AppQueryError("HISTORY_INDEX_WEIGHT_SOURCE_MISSING")
         version_id: str = weights["data_version_id"][0]
         dates: list[date] = sorted(weights["trade_date"].unique())
         parts: list[pl.DataFrame] = []
@@ -270,7 +270,7 @@ class PrepareHistoricalUniverse:
                 not isinstance(basket_available, datetime)
                 or basket_available.utcoffset() is None
             ):
-                raise ValueError("HISTORY_TIME_EVIDENCE_MISSING")
+                raise AppQueryError("HISTORY_TIME_EVIDENCE_MISSING")
             available = max(observed, basket_available)
             basket = visible_index_weight_basket(
                 batch,
