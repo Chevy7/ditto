@@ -498,7 +498,6 @@ async def get_top10_floatholders(
 @inject
 async def get_pledge_ratio(
     capital_facade: Annotated[CapitalQueryFacade, FromComponent()],
-    coverage_facade: Annotated[DatasetCoverageQueryFacade, FromComponent()],
     metadata_facade: Annotated[MetadataQueryFacade, FromComponent()],
     params: Annotated[PITQueryParams, Depends()],
 ) -> APIResponse[DisclosureRowsResponse]:
@@ -518,11 +517,23 @@ async def get_pledge_ratio(
         params.as_of_date,
         **_experimental_kwargs(params.allow_experimental_data),
     )
+    rows = to_disclosure_rows(df)
+    periods = [str(row["report_date"]) for row in rows]
     return APIResponse(
         data=DisclosureRowsResponse(
-            rows=to_disclosure_rows(df),
+            rows=rows,
             read_semantics="pit_asof",
-            data_coverage=_coverage(coverage_facade, "pledge_ratio"),
+            data_coverage=DataCoverageInfo(
+                dataset="pledge_ratio",
+                domain="capital",
+                status="partial",
+                measured_start=min(periods, default=None),
+                measured_end=max(periods, default=None),
+                measured_at=params.as_of_date.isoformat(),
+                knowledge_axis="observation",
+                notes="按本标的在查询截止前可见的质押统计期计算。",
+                gaps=("尚无合格到件的统计期保留缺测。",),
+            ),
         ),
     )
 

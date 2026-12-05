@@ -8,7 +8,7 @@ docstring/coverage。
 
 from datetime import UTC, date, datetime
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import polars as pl
 import pytest
@@ -316,6 +316,48 @@ async def test_disclosure_routes_read_real_storage(tmp_path: Path) -> None:
             assert historical.status_code in (400, 422), historical.text
             assert "retained version evidence" in historical.text
 
+    finally:
+        await container.close()
+
+
+@pytest.mark.asyncio
+async def test_pledge_coverage_uses_the_returned_periods(tmp_path: Path) -> None:
+    app, container = _build_app(
+        _make_capital_store(tmp_path), _make_fundamental_store(tmp_path)
+    )
+    period = date(2024, 11, 22)
+    revealed = pl.DataFrame({"report_date": [period], "pledge_ratio": [9.63]})
+    try:
+        with patch.object(
+            CapitalQueryFacade,
+            "get_pledge_ratio",
+            side_effect=[pl.DataFrame(), revealed],
+        ):
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                for cutoff, measured_end in (
+                    ("2024-11-22", None),
+                    ("2024-11-25", period.isoformat()),
+                ):
+                    response = await client.get(
+                        "/api/v1/capital/pledge-ratio",
+                        params={
+                            "instrument_id": 1,
+                            "as_of_date": cutoff,
+                            "allow_experimental_data": True,
+                        },
+                    )
+                    assert response.status_code == 200, response.text
+                    data = response.json()["data"]
+                    coverage = data["data_coverage"]
+                    assert coverage["knowledge_axis"] == "observation"
+                    assert coverage["measured_at"] == cutoff
+                    assert (
+                        coverage["measured_start"]
+                        == coverage["measured_end"]
+                        == measured_end
+                    )
     finally:
         await container.close()
 
