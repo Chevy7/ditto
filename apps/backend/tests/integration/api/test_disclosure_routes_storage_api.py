@@ -6,7 +6,7 @@ earnings_express）→ Store → facade → GET 路由。锁定：行透传（IS
 docstring/coverage。
 """
 
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -22,6 +22,11 @@ from ditto_apps.api.routes import capital as capital_routes
 from ditto_apps.api.routes import fundamental as fundamental_routes
 from ditto_apps.middleware import configure_exception_handlers
 from ditto_data.observability.metrics import register_metrics
+from ditto_data.services.canonical_data import (
+    CanonicalDataService,
+    CanonicalDataset,
+    PublicationInputs,
+)
 from ditto_data.services.capital_store import CapitalStore
 from ditto_data.services.deps import CapitalReaders, CapitalWriters
 from ditto_data.services.fundamental_store import FundamentalStore
@@ -179,10 +184,15 @@ def _make_fundamental_store(tmp_path: Path) -> FundamentalStore:
 
 
 def _build_app(
-    capital: CapitalStore, fundamental: FundamentalStore
+    capital: CapitalStore,
+    fundamental: FundamentalStore,
+    *,
+    canonical: CanonicalDataService | None = None,
 ) -> tuple[FastAPI, AsyncContainer]:
     capital_facade = CapitalQueryFacade(capital_store=capital)
-    fundamental_facade = FundamentalQueryFacade(fundamental_store=fundamental)
+    fundamental_facade = FundamentalQueryFacade(
+        fundamental_store=fundamental, canonical=canonical
+    )
     metadata_facade = MagicMock(spec=MetadataQueryFacade)
     metadata_facade.resolve_instrument_identifier.return_value = 1
 
@@ -418,3 +428,90 @@ def test_fina_indicator_asof_converges_revisions(tmp_path: Path) -> None:
     )
     assert between.height == 1
     assert between["eps"].to_list() == [1.2]
+
+
+@pytest.mark.asyncio
+async def test_indicator_route_limits_same_disclosure_revision_by_receipt(
+    tmp_path: Path,
+) -> None:
+    register_metrics()
+    canonical = CanonicalDataService(tmp_path / "canonical")
+    old = datetime(2026, 11, 25, 14, tzinfo=UTC)
+    revised = datetime(2026, 12, 2, 14, tzinfo=UTC)
+    rows = pl.DataFrame(
+        {
+            "instrument_id": [1, 1],
+            "source_ticker": ["600356.SH"] * 2,
+            "source_snapshot_id": ["original", "revised"],
+            "report_date": [date(2026, 9, 30)] * 2,
+            "knowledge_date": [date(2026, 10, 30)] * 2,
+            "eps": [0.46, 0.47],
+            "provider_correction": [False, True],
+            "available_at": [old, revised],
+            "observed_at": [old, revised],
+            "values_sha256": ["a" * 64, "b" * 64],
+        }
+    )
+    version = canonical.publish(
+        {
+            "fina_indicator": CanonicalDataset(
+                rows,
+                "report_date",
+                (
+                    "instrument_id",
+                    "report_date",
+                    "knowledge_date",
+                    "source_snapshot_id",
+                ),
+            )
+        },
+        PublicationInputs(
+            scope_key="fina_indicator",
+            source_observations=("original", "revised"),
+            source_cutoff=revised,
+            mapping_hash="0" * 64,
+            rules_hash="1" * 64,
+            code_hash="2" * 64,
+            environment_hash="3" * 64,
+            limitations=(),
+        ),
+    )
+    app, container = _build_app(
+        _make_capital_store(tmp_path),
+        _make_fundamental_store(tmp_path),
+        canonical=canonical,
+    )
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            params = {
+                "instrument_id": "1",
+                "start_date": "2026-07-01",
+                "end_date": "2026-09-30",
+                "allow_experimental_data": "true",
+            }
+            for as_of, value, identity in (
+                ("2026-11-26", 0.46, "original"),
+                ("2026-12-02", 0.47, "revised"),
+            ):
+                response = await client.get(
+                    "/api/v1/fundamental/indicators",
+                    params=params | {"as_of_date": as_of},
+                )
+                assert response.status_code == 200, response.text
+                data = response.json()["data"]
+                assert data["read_semantics"] == "pit_asof"
+                (row,) = data["rows"]
+                assert row["eps"] == value
+                assert row["data_version_id"] == version
+                assert row["source_snapshot_id"] == identity
+
+            missing = await client.get(
+                "/api/v1/fundamental/indicators",
+                params=params | {"as_of_date": "2026-11-24"},
+            )
+            assert missing.status_code == 400, missing.text
+            assert "no verified version" in missing.json()["detail"]
+    finally:
+        await container.close()

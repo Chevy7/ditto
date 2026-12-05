@@ -14,7 +14,6 @@ from ditto_application.config import DatasetRef, get_dataset_config_by_value
 from ditto_application.processes.ingestion.source_capability import (
     UnsupportedIngestionSourceError,
 )
-from ditto_application.published_history import INDEX_WEIGHT_DATASET
 from prefect import task
 from prefect.cache_policies import NO_CACHE
 
@@ -45,13 +44,14 @@ def run_ingest_dataset(
                 trade_date=trade_date,
                 force=force,
             )
+            publish = bundle.publish_observations.get(dataset.value)
             if (
-                dataset.value == INDEX_WEIGHT_DATASET
+                publish is not None
                 and source == "tushare"
                 and result.status in {"success", "skipped"}
                 and result.row_count
             ):
-                published_version = bundle.prepare_index_weights.run()
+                published_version = publish()
     except UnsupportedIngestionSourceError as exc:
         return {
             "dataset": dataset.value,

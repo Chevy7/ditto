@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta
 from time import perf_counter
@@ -80,7 +80,7 @@ class BackfillManager:
         lifecycle_reader: PartitionLifecycleReader | None = None,
         fund_share_qualifies: Callable[[ProviderSnapshot, str], bool] | None = None,
         source_health_reader: SourceHealthEvidenceReader | None = None,
-        publish_index_weights: Callable[[], str] | None = None,
+        publish_observations: Mapping[str, Callable[[], str]] | None = None,
     ) -> None:
         """
         初始化 BackfillManager。
@@ -94,7 +94,7 @@ class BackfillManager:
             lifecycle_reader: 分区生命周期读端口。
             fund_share_qualifies: 基金份额市场回执与现行值的资格判断。
             source_health_reader: 目标范围内的原件、检查点与摄取尝试。
-            publish_index_weights: 回补完成后发布规范指数权重。
+            publish_observations: 数据集回补完成后发布规范观测版本。
 
         """
         self._coordinator = coordinator
@@ -106,7 +106,7 @@ class BackfillManager:
         self._lifecycle_reader = lifecycle_reader
         self._fund_share_qualifies = fund_share_qualifies
         self._source_health_reader = source_health_reader
-        self._publish_index_weights = publish_index_weights
+        self._publish_observations = dict(publish_observations or {})
 
     def unobserved_required_keys(
         self, datasets: Collection[str], source: str, start: str, end: str
@@ -194,21 +194,18 @@ class BackfillManager:
             parallel=parallel,
             log_event="backfill_range_complete",
         )
-        self._publish_index_weight_results(dataset, source, result.success_count)
+        self._publish_completed_observations(dataset, source, result.success_count)
         return result
 
-    def _publish_index_weight_results(
+    def _publish_completed_observations(
         self, dataset: str, source: str, successful: int
     ) -> None:
-        if (
-            dataset == "index_weight"
-            and source == "tushare"
-            and successful
-            and self._publish_index_weights is not None
-        ):
-            data_version_id = self._publish_index_weights()
+        publish = self._publish_observations.get(dataset)
+        if source == "tushare" and successful and publish is not None:
             logger.info(
-                "Published backfilled index weights", data_version_id=data_version_id
+                "Published completed backfill observations",
+                dataset=dataset,
+                data_version_id=publish(),
             )
 
     def backfill_index_weight(
@@ -410,7 +407,7 @@ class BackfillManager:
             deadline=deadline,
         )
         counts = count_results([*replay_results, *part.results])
-        self._publish_index_weight_results(dataset, source, counts.success)
+        self._publish_completed_observations(dataset, source, counts.success)
         return BackfillResult(
             dataset=dataset,
             total_dates=len(part.results) + len(pending_chunk_dates),

@@ -17,6 +17,7 @@ from ditto_application.exceptions import AppBuilderError
 
 STOCK_FACTOR_VERSIONS = "adj_factor_versions"
 INDEX_WEIGHT_DATASET = "index_weight"
+FINANCIAL_INDICATOR_DATASET = "fina_indicator"
 
 
 def visible_stock_factor_versions(

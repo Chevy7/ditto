@@ -331,7 +331,7 @@ async def get_indicators(
     return APIResponse(
         data=DisclosureRowsResponse(
             rows=to_disclosure_rows(df),
-            read_semantics="latest_available",
+            read_semantics="pit_asof" if params.as_of_date else "latest_available",
             data_coverage=_disclosure_coverage(coverage_facade, "fina_indicator"),
         ),
     )

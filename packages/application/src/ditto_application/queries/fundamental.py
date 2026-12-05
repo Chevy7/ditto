@@ -11,11 +11,14 @@ from ditto_data.catalog.snapshot_completion import completed_snapshots
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotReader
 from ditto_data.ingestion.partition_state import PartitionLifecycleReader
+from ditto_data.services.canonical_data import CanonicalDataService, CanonicalRead
 from ditto_data.services.metadata.instrument import InstrumentService
 
 from ditto_application.exceptions import AppQueryError
+from ditto_application.published_history import FINANCIAL_INDICATOR_DATASET
 from ditto_application.queries._financial_history import read_financial_history
 from ditto_application.queries._maturity_gate import assert_query_datasets_allowed
+from ditto_application.queries.financial_indicators import financial_indicators_as_of
 
 __all__ = ["FundamentalDataPort", "FundamentalQueryFacade"]
 
@@ -24,7 +27,6 @@ _INCOME_STATEMENT_DATASET = "income_statement"
 _CASH_FLOW_DATASET = "cash_flow"
 _DIVIDEND_DATASET = "dividend"
 _CORPORATE_ACTIONS_DATASET = "corporate_actions"
-_FINA_INDICATOR_DATASET = "fina_indicator"
 _EARNINGS_EXPRESS_DATASET = "earnings_express"
 _EARNINGS_FORECAST_DATASET = "earnings_forecast"
 
@@ -122,12 +124,14 @@ class FundamentalQueryFacade:
         lifecycle: PartitionLifecycleReader | None = None,
         snapshot_reads: SnapshotReadService | None = None,
         instruments: InstrumentService | None = None,
+        canonical: CanonicalDataService | None = None,
     ) -> None:
         self._service = fundamental_store
         self._snapshots = snapshots
         self._lifecycle = lifecycle
         self._snapshot_reads = snapshot_reads
         self._instruments = instruments
+        self._canonical = canonical
 
     def list_fund_portfolio_observations(
         self, source_ticker: str
@@ -374,16 +378,29 @@ class FundamentalQueryFacade:
         *,
         allow_experimental_data: bool = False,
     ) -> pl.DataFrame:
-        """Read the latest financial indicators from the mutable projection."""
+        """Read the current values or an explicitly qualified historical version."""
         self._assert_dataset_allowed(
-            _FINA_INDICATOR_DATASET,
+            FINANCIAL_INDICATOR_DATASET,
             allow_experimental_data=allow_experimental_data,
         )
-        if as_of is not None:
+        if as_of is None:
+            return self._service.get_fina_indicator(instrument_id, start, end)
+        if self._canonical is None:
             raise AppQueryError(
                 "fina_indicator historical reads require retained version evidence"
             )
-        return self._service.get_fina_indicator(instrument_id, start, end)
+        try:
+            return financial_indicators_as_of(
+                self._canonical,
+                CanonicalRead(
+                    start=date.fromisoformat(start),
+                    end=date.fromisoformat(end),
+                    instrument_ids=(instrument_id,),
+                ),
+                date.fromisoformat(as_of),
+            )
+        except ValueError as error:
+            raise AppQueryError(str(error)) from error
 
     def get_earnings_express(
         self,

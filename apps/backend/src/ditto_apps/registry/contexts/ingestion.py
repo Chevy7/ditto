@@ -35,6 +35,9 @@ from ditto_application.processes.ingestion.eod_readiness import (
 from ditto_application.processes.ingestion.evidence_commit import (
     IngestionEvidenceCommitter,
 )
+from ditto_application.processes.ingestion.prepare_financial_indicators import (
+    PrepareFinancialIndicators,
+)
 from ditto_application.processes.ingestion.prepare_index_weights import (
     PrepareIndexWeights,
 )
@@ -48,6 +51,10 @@ from ditto_application.processes.ingestion.published_refresh import (
 from ditto_application.processes.ingestion.retry_manager import RetryManager
 from ditto_application.processes.ingestion.sparse_recovery import (
     SparsePITReattestationProcess,
+)
+from ditto_application.published_history import (
+    FINANCIAL_INDICATOR_DATASET,
+    INDEX_WEIGHT_DATASET,
 )
 from ditto_application.queries.backtest import BacktestHistoricalCoverageQuery
 from ditto_application.queries.metadata import MetadataQueryFacade
@@ -183,7 +190,10 @@ def create_ingestion_bundle(
         snapshot_reader = container.get(ProviderSnapshotReader)
         lifecycle_reader = container.get(PartitionLifecycleReader)
         fund_share_coverage = container.get(FundShareCoverage)
-        prepare_index_weights = container.get(PrepareIndexWeights)
+        publish_observations = {
+            INDEX_WEIGHT_DATASET: container.get(PrepareIndexWeights).run,
+            FINANCIAL_INDICATOR_DATASET: container.get(PrepareFinancialIndicators).run,
+        }
         evidence_committer = container.get(IngestionEvidenceCommitter)
         # 维护者确认的 ETF 参考事实声明源（#408）：composition root 按配置根
         # 解析注入摄取协调器；不经过 SourceAccessor（外部源访问器）。
@@ -237,7 +247,7 @@ def create_ingestion_bundle(
                 lifecycle_reader=lifecycle_reader,
                 source_health_reader=container.get(SourceHealthEvidenceReader),
                 fund_share_qualifies=fund_share_coverage.qualifies,
-                publish_index_weights=prepare_index_weights.run,
+                publish_observations=publish_observations,
             )
             retry_manager = RetryManager(
                 coordinator=coordinator,
@@ -275,7 +285,7 @@ def create_ingestion_bundle(
                 exchange_transformers=exchange_transformers,
                 snapshot_reader=snapshot_reader,
                 lifecycle_reader=lifecycle_reader,
-                prepare_index_weights=prepare_index_weights,
+                publish_observations=publish_observations,
             )
     finally:
         if _container is None:

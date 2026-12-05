@@ -424,6 +424,7 @@ class AppMarketQueryProvider(Provider):
         lifecycle: PartitionLifecycleReader,
         snapshot_reads: SnapshotReadService,
         metadata_service: MetadataService,
+        canonical: CanonicalDataService,
     ) -> FundamentalQueryFacade:
         """基本面查询 facade — 隐藏 CQRS 端口类型."""
         return FundamentalQueryFacade(
@@ -432,6 +433,7 @@ class AppMarketQueryProvider(Provider):
             lifecycle,
             snapshot_reads,
             metadata_service.instrument,
+            canonical=canonical,
         )
 
     @provide

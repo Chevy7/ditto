@@ -19,6 +19,9 @@ from ditto_application.exceptions import (
     AppProcessError,
     AppQueryError,
 )
+from ditto_application.processes.ingestion.prepare_financial_indicators import (
+    PrepareFinancialIndicators,
+)
 from ditto_application.processes.ingestion.prepare_history import (
     HistoryPreparationRequest,
     PrepareCanonicalHistory,
@@ -77,6 +80,17 @@ def publish_index_weights() -> None:
     container = make_app_container(read_only_metadata=True)
     try:
         version_id = container.get(PrepareIndexWeights).run()
+        output_json_dict({"data_version_id": version_id, "status": "completed"})
+    finally:
+        container.close()
+
+
+@app.command("publish-financial-indicators")
+def publish_financial_indicators() -> None:
+    """用已完成的留存回执发布财务指标历史版本。"""
+    container = make_app_container(read_only_metadata=True)
+    try:
+        version_id = container.get(PrepareFinancialIndicators).run()
         output_json_dict({"data_version_id": version_id, "status": "completed"})
     finally:
         container.close()
