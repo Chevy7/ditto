@@ -21,6 +21,7 @@ ETF_CHART_SCOPE = "etf_market_chart"
 INDEX_WEIGHT_DATASET = "index_weight"
 FINANCIAL_INDICATOR_DATASET = "fina_indicator"
 FINANCIAL_STATEMENT_SCOPE = "financial_statements"
+PLEDGE_RATIO_DATASET = "pledge_ratio"
 
 
 def visible_stock_factor_versions(

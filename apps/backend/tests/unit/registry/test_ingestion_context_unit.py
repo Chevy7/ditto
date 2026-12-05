@@ -64,6 +64,7 @@ def test_create_ingestion_bundle_wires_runtime_ports(mocker, tmp_path) -> None:
     prepare_context = MagicMock(spec=ingestion_context.PrepareContextObservations)
     prepare_index = MagicMock(spec=ingestion_context.PrepareIndexWeights)
     prepare_indicators = MagicMock(spec=ingestion_context.PrepareFinancialIndicators)
+    prepare_pledge = MagicMock(spec=ingestion_context.PreparePledgeHistory)
     services = {
         ingestion_context.ProviderSnapshotQuery: MagicMock(),
         ingestion_context.DataStoreSettings: MagicMock(data_root=tmp_path),
@@ -94,6 +95,7 @@ def test_create_ingestion_bundle_wires_runtime_ports(mocker, tmp_path) -> None:
         ingestion_context.PrepareContextObservations: prepare_context,
         ingestion_context.PrepareIndexWeights: prepare_index,
         ingestion_context.PrepareFinancialIndicators: prepare_indicators,
+        ingestion_context.PreparePledgeHistory: prepare_pledge,
     }
     container = _FakeContainer(services)
     coordinator = MagicMock()
@@ -162,6 +164,7 @@ def test_create_ingestion_bundle_wires_runtime_ports(mocker, tmp_path) -> None:
     assert manager.call_args.kwargs["publish_observations"] == {
         ingestion_context.INDEX_WEIGHT_DATASET: prepare_index.run,
         ingestion_context.FINANCIAL_INDICATOR_DATASET: prepare_indicators.run,
+        ingestion_context.PLEDGE_RATIO_DATASET: prepare_pledge.run,
         **dict.fromkeys(
             ingestion_context.CONTEXT_OBSERVATION_KEYS, prepare_context.run
         ),

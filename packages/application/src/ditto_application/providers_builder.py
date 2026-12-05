@@ -77,6 +77,9 @@ from ditto_application.processes.ingestion.prepare_history import (
 from ditto_application.processes.ingestion.prepare_index_weights import (
     PrepareIndexWeights,
 )
+from ditto_application.processes.ingestion.prepare_pledge_history import (
+    PreparePledgeHistory,
+)
 from ditto_application.settings import ResearchExecutionSettings, TradingSettings
 
 
@@ -242,6 +245,7 @@ class AppBuilderFactory(Provider):
     advance_a_share_history = provide(AdvanceAShareHistory)
     publish_close_history = provide(PublishCloseHistory)
     prepare_index_weights = provide(PrepareIndexWeights)
+    prepare_pledge_history = provide(PreparePledgeHistory)
     prepare_financial_indicators = provide(PrepareFinancialIndicators)
     prepare_financial_statements = provide(PrepareFinancialStatements)
     prepare_historical_universe = provide(PrepareHistoricalUniverse)

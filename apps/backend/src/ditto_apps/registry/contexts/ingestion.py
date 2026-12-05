@@ -46,6 +46,9 @@ from ditto_application.processes.ingestion.prepare_financial_indicators import (
 from ditto_application.processes.ingestion.prepare_index_weights import (
     PrepareIndexWeights,
 )
+from ditto_application.processes.ingestion.prepare_pledge_history import (
+    PreparePledgeHistory,
+)
 from ditto_application.processes.ingestion.published_refresh import (
     MARGIN_FIRST_FETCH,
     MARGIN_MORNING_WINDOW,
@@ -60,6 +63,7 @@ from ditto_application.processes.ingestion.sparse_recovery import (
 from ditto_application.published_history import (
     FINANCIAL_INDICATOR_DATASET,
     INDEX_WEIGHT_DATASET,
+    PLEDGE_RATIO_DATASET,
 )
 from ditto_application.queries.backtest import BacktestHistoricalCoverageQuery
 from ditto_application.queries.metadata import MetadataQueryFacade
@@ -199,6 +203,7 @@ def create_ingestion_bundle(
         publish_observations = {
             INDEX_WEIGHT_DATASET: container.get(PrepareIndexWeights).run,
             FINANCIAL_INDICATOR_DATASET: container.get(PrepareFinancialIndicators).run,
+            PLEDGE_RATIO_DATASET: container.get(PreparePledgeHistory).run,
             **dict.fromkeys(CONTEXT_OBSERVATION_KEYS, prepare_context.run),
         }
         evidence_committer = container.get(IngestionEvidenceCommitter)

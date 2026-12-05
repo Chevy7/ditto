@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
 from dishka import Provider, Scope, provide
@@ -74,6 +75,7 @@ from ditto_application.queries.market_context_source import (
     PublishedMarketContextSource,
 )
 from ditto_application.queries.metadata import MetadataQueryFacade
+from ditto_application.queries.pledge_history import read_pledge_history
 from ditto_application.queries.research import ResearchDatasetQuery
 from ditto_application.queries.selection_runs import SelectionRunQueryService
 from ditto_application.queries.snapshot_readiness import SnapshotReadinessQuery
@@ -396,9 +398,16 @@ class AppMarketQueryProvider(Provider):
     def capital_query_facade(
         self,
         capital_store: CapitalStore,
+        canonical: CanonicalDataService,
+        metadata_service: MetadataService,
     ) -> CapitalQueryFacade:
         """资金查询 facade — 隐藏 CQRS 端口类型."""
-        return CapitalQueryFacade(capital_store=capital_store)
+        return CapitalQueryFacade(
+            capital_store=capital_store,
+            pledge_history=partial(
+                read_pledge_history, canonical, metadata_service.instrument
+            ),
+        )
 
     @provide
     def capital_profile_query_facade(

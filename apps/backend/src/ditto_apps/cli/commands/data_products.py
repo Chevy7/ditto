@@ -41,6 +41,9 @@ from ditto_application.processes.ingestion.prepare_history import (
 from ditto_application.processes.ingestion.prepare_index_weights import (
     PrepareIndexWeights,
 )
+from ditto_application.processes.ingestion.prepare_pledge_history import (
+    PreparePledgeHistory,
+)
 from ditto_application.processes.ingestion.workstation_baseline import (
     WorkstationBaselineService,
 )
@@ -131,6 +134,17 @@ def publish_financial_statements() -> None:
     container = make_app_container(read_only_metadata=True)
     try:
         version_id = container.get(PrepareFinancialStatements).run()
+        output_json_dict({"data_version_id": version_id, "status": "completed"})
+    finally:
+        container.close()
+
+
+@app.command("publish-pledge-history")
+def publish_pledge_history() -> None:
+    """按留存完成回执发布规范质押统计版本。"""
+    container = make_app_container(read_only_metadata=True)
+    try:
+        version_id = container.get(PreparePledgeHistory).run()
         output_json_dict({"data_version_id": version_id, "status": "completed"})
     finally:
         container.close()

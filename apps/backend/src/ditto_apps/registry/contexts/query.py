@@ -9,7 +9,6 @@ from ditto_application.queries.fundamental import FundamentalQueryFacade
 from ditto_application.queries.macro import MacroQueryFacade
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_application.queries.metadata import MetadataQueryFacade
-from ditto_data.services.capital_store import CapitalStore
 from ditto_data.services.macro_service import MacroService
 from ditto_data.services.metadata_service import MetadataService
 
@@ -33,13 +32,12 @@ def create_query_context() -> Generator[QueryContext]:
     container = make_app_container()
     try:
         metadata_service = container.get(MetadataService)
-        capital_store = container.get(CapitalStore)
         macro_service = container.get(MacroService)
 
         yield QueryContext(
             metadata=MetadataQueryFacade(metadata_service=metadata_service),
             market=container.get(MarketQueryFacade),
-            capital=CapitalQueryFacade(capital_store=capital_store),
+            capital=container.get(CapitalQueryFacade),
             fundamental=container.get(FundamentalQueryFacade),
             macro=MacroQueryFacade(macro_service=macro_service),
         )
