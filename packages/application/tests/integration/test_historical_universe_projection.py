@@ -9,9 +9,16 @@ from zoneinfo import ZoneInfo
 import polars as pl
 import pytest
 from ditto_application.exceptions import AppQueryError
+from ditto_application.processes.ingestion.prepare_historical_universe import (
+    PrepareHistoricalUniverse,
+)
 from ditto_application.published_history import PublishedHistoryScope
-from ditto_application.queries.historical_universe import HistoricalUniverseQuery
+from ditto_application.queries.historical_universe import (
+    HistoricalUniverseQuery,
+    HistoricalUniverseSources,
+)
 from ditto_application.queries.snapshot_readiness import SnapshotReadinessQuery
+from ditto_application.settings import ResearchExecutionSettings
 from ditto_data.catalog.provider_payload import FilesystemProviderPayloadStore
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_snapshot_store import SQLiteProviderSnapshotStore
@@ -21,10 +28,12 @@ from ditto_data.services.canonical_data import (
     CanonicalDataset,
     PublicationInputs,
 )
+from ditto_data.services.metadata_service import MetadataService
 from ditto_data.storage.metadata.universe.universe_reader import UniverseReader
 from ditto_platform.foundation import DataCache, SQLiteClient, SQLitePool
 from ditto_platform.foundation.json_types import JsonValue
 from packages.application.tests.integration.historical_universe_support import (
+    history_frames,
     retain_history,
 )
 from packages.data.tests.integration.test_historical_identifier import (
@@ -33,6 +42,73 @@ from packages.data.tests.integration.test_historical_identifier import (
 
 _AS_OF = date(2026, 9, 30)
 _CUTOFF = datetime(2026, 10, 3, 12, tzinfo=UTC)
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_explicit_publication_gates_status_at_complete_without_reading_payloads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pool = SQLitePool(str(tmp_path / "history.sqlite"))
+    try:
+        client = SQLiteClient(pool)
+        master, status = history_frames((1, 2))
+        basic = retain_history(client, tmp_path, "stock_basic", master)
+        trading = retain_history(
+            client,
+            tmp_path,
+            "stock_status",
+            status.filter(pl.col("instrument_id") == 1),
+            observed=_CUTOFF - timedelta(minutes=1),
+            completed_at=_CUTOFF,
+        )
+        sources = HistoricalUniverseSources(
+            "universe.cn.all", "stock", (basic.snapshot_id,), (trading.snapshot_id,)
+        )
+        catalog = SQLiteProviderSnapshotStore(client)
+        lifecycle = SQLitePartitionLifecycleStore(client)
+        reader = SnapshotReadService(
+            catalog, FilesystemProviderPayloadStore(tmp_path), lifecycle
+        )
+        canonical = CanonicalDataService(tmp_path / "canonical")
+        publisher = PrepareHistoricalUniverse(
+            reader,
+            MagicMock(spec=MetadataService),
+            canonical,
+            ResearchExecutionSettings(
+                code_version="test",
+                environment_lock_hash="0" * 64,
+            ),
+        )
+        version = publisher.run(sources)
+        read_payload = MagicMock(
+            side_effect=AssertionError("consumer opened a payload")
+        )
+        monkeypatch.setattr(reader, "read", read_payload)
+        query = HistoricalUniverseQuery(
+            reader, SnapshotReadinessQuery(catalog, lifecycle), canonical=canonical
+        )
+        pinned = query.pin(sources, data_version_id=version)
+        for cutoff, observed in [
+            (_CUTOFF - timedelta(microseconds=1), None),
+            (_CUTOFF, False),
+        ]:
+            result = pinned.resolve(
+                as_of=_AS_OF, knowledge_cutoff=cutoff, publication_cutoff=cutoff
+            )
+            assert result.evidence["data_version_id"] == version
+            assert result.frame.select("instrument_id", "is_suspended").rows() == [
+                (1, observed),
+                (2, None),
+            ]
+            assert result.source_snapshot_ids == (
+                (basic.snapshot_id,)
+                if observed is None
+                else (basic.snapshot_id, trading.snapshot_id)
+            )
+        read_payload.assert_not_called()
+    finally:
+        pool.close_all()
 
 
 @pytest.mark.pit

@@ -134,6 +134,9 @@ from ditto_application.processes.ingestion.evidence_commit import (
     EvidenceCommitPorts,
     IngestionEvidenceCommitter,
 )
+from ditto_application.processes.ingestion.prepare_historical_universe import (
+    PrepareHistoricalUniverse,
+)
 from ditto_application.processes.ingestion.r2_preflight import (
     R2AcceptanceRuntimeEvidence,
 )
@@ -185,6 +188,7 @@ class AppProcessProvider(Provider):
         artifact_reader: DerivedArtifactReader,
         research_artifact_service: ResearchArtifactService,
         historical_universe: HistoricalUniverseQuery,
+        prepare_historical_universe: PrepareHistoricalUniverse,
     ) -> ResearchDatasetBuildProcess:
         """研究数据集快照构建 facade."""
         return ResearchDatasetBuildProcess(
@@ -193,6 +197,7 @@ class AppProcessProvider(Provider):
             artifact_reader=artifact_reader,
             research_artifact_service=research_artifact_service,
             historical_universe=historical_universe,
+            prepare_universe=prepare_historical_universe,
         )
 
     @provide

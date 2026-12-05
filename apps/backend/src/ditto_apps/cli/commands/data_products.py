@@ -31,6 +31,9 @@ from ditto_application.processes.ingestion.prepare_financial_indicators import (
 from ditto_application.processes.ingestion.prepare_financial_statements import (
     PrepareFinancialStatements,
 )
+from ditto_application.processes.ingestion.prepare_historical_universe import (
+    PrepareHistoricalUniverse,
+)
 from ditto_application.processes.ingestion.prepare_history import (
     HistoryPreparationRequest,
     PrepareCanonicalHistory,
@@ -49,6 +52,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from ditto_apps.cli.utils.output import output_json_dict
 from ditto_apps.jobs.close_session import archive_closed_history, run_close_session
+from ditto_apps.models.universe import HistoricalUniverseSourcesBody
 from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.contexts.canonical_recovery import (
     activate_restored_workstation_baseline,
@@ -89,6 +93,22 @@ def publish_index_weights() -> None:
     container = make_app_container(read_only_metadata=True)
     try:
         version_id = container.get(PrepareIndexWeights).run()
+        output_json_dict({"data_version_id": version_id, "status": "completed"})
+    finally:
+        container.close()
+
+
+@app.command("publish-historical-universe")
+def publish_historical_universe(
+    request_file: Path = typer.Argument(..., help="历史名册来源回执 JSON"),
+) -> None:
+    """用指定的已完成回执发布历史名册标准版本。"""
+    sources = HistoricalUniverseSourcesBody.model_validate_json(
+        request_file.read_bytes()
+    ).to_application()
+    container = make_app_container(read_only_metadata=True)
+    try:
+        version_id = container.get(PrepareHistoricalUniverse).run(sources)
         output_json_dict({"data_version_id": version_id, "status": "completed"})
     finally:
         container.close()

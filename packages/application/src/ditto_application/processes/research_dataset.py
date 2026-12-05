@@ -38,6 +38,9 @@ from ditto_kernel.exceptions import DittoError
 
 from ditto_application.config import now_iso
 from ditto_application.exceptions import AppProcessError, AppQueryError
+from ditto_application.processes.ingestion.prepare_historical_universe import (
+    PrepareHistoricalUniverse,
+)
 from ditto_application.processes.research_dataset_helpers import (
     _attach_known_at,
     _build_dataset_report,
@@ -56,6 +59,7 @@ from ditto_application.published_membership import uses_decision_membership
 from ditto_application.queries.historical_universe import (
     HistoricalUniverseQuery,
     HistoricalUniverseSources,
+    PinnedHistoricalUniverse,
 )
 from ditto_application.research_dataset_inputs import validate_research_input_versions
 
@@ -101,12 +105,14 @@ class ResearchDatasetBuildProcess:
         artifact_reader: DerivedArtifactReader,
         research_artifact_service: ResearchArtifactService,
         historical_universe: HistoricalUniverseQuery,
+        prepare_universe: PrepareHistoricalUniverse | None = None,
     ) -> None:
         self._canonical = canonical
         self._research_catalog_service = research_catalog_service
         self._artifact_reader = artifact_reader
         self._artifact_service = research_artifact_service
         self._historical_universe = historical_universe
+        self._prepare_universe = prepare_universe
 
     def build(
         self,
@@ -151,12 +157,19 @@ class ResearchDatasetBuildProcess:
             dataset_spec.derived_ids, version_overrides or {}
         )
         calendar_frame = self._read_calendar(publications, start, end)
+        universe_version = None
+        if self._prepare_universe is not None:
+            with _build_stage("universe_publication", universe_sources.universe_id):
+                universe_version = self._prepare_universe.run(universe_sources)
+        pinned_universe = self._historical_universe.pin(
+            universe_sources, data_version_id=universe_version
+        )
         spine_snapshot = self._build_spine_snapshot(
             spine_spec=spine_spec,
             calendar_frame=calendar_frame,
             start=start,
             end=end,
-            sources=universe_sources,
+            pinned_sources=pinned_universe,
             explicit_cutoff=explicit_cutoff,
         )
         spine_frame = self._artifact_service.read_parquet(spine_snapshot.data_path)
@@ -187,6 +200,11 @@ class ResearchDatasetBuildProcess:
                     "input_kind": "universe",
                     "universe_id": universe_sources.universe_id,
                     "source_snapshot_ids": list(universe_sources.snapshot_ids),
+                    **(
+                        {"data_version_id": pinned_universe.publication_version_id}
+                        if pinned_universe.publication_version_id is not None
+                        else {}
+                    ),
                 },
             ),
             source_snapshot_ids=tuple(
@@ -312,13 +330,10 @@ class ResearchDatasetBuildProcess:
         calendar_frame: pl.DataFrame,
         start: str,
         end: str,
-        sources: HistoricalUniverseSources,
+        pinned_sources: PinnedHistoricalUniverse,
         explicit_cutoff: str | None,
     ) -> SpineSnapshot:
         trade_dates = _normalize_trade_dates(calendar_frame)
-        # One immutable source set per build: pinned payloads are read once and
-        # each day resolves only the members its own cutoff had observed.
-        pinned_sources = self._historical_universe.pin(sources)
         daily_frames: list[pl.DataFrame] = []
         daily_evidence: list[dict[str, object]] = []
         for day in trade_dates["trade_date"].to_list():
