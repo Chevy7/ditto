@@ -59,6 +59,45 @@ def test_delisting_no_limit_rule_expires_before_next_session():
         )
 
 
+def test_reviewed_halt_factor_revision_keeps_mark_and_checks_distributions():
+    rules = ordinary_equity_rules(
+        CashEquityListing(
+            InstrumentId(1), "600185", "stock", "SSE", "1999-06-11", None
+        ),
+        commission_rate=0,
+        start="2026-11-20",
+        end="2026-11-23",
+        historical_reconstruction=True,
+    )
+    row = {
+        "trade_date": "2026-11-23",
+        "_previous_close": 4.28,
+        "close": 4.28,
+        "pre_close": 4.28,
+        "_previous_adj": 7.3041,
+        "adj_factor": 7.304,
+        "valuation_prior_factor_for_revision": 7.3041,
+        "is_st": False,
+        "is_suspended": True,
+        "is_valuation_only": True,
+        "volume": 0,
+    }
+    assert ordinary_execution_fields(row, rules, start_date="2026-11-20") == {
+        "limit_up": None,
+        "limit_down": None,
+    }
+    with pytest.raises(ValueError, match="corporate action"):
+        ordinary_execution_fields(
+            row, rules, start_date="2026-11-20", distribution=ExecutionDistribution(0.1)
+        )
+    with pytest.raises(ValueError, match="corporate action"):
+        ordinary_execution_fields(
+            {**row, "valuation_prior_factor_for_revision": None},
+            rules,
+            start_date="2026-11-20",
+        )
+
+
 def test_cash_event_reconciles_rounded_ex_reference_and_rejects_other_actions():
     rules = ordinary_equity_rules(
         CashEquityListing(

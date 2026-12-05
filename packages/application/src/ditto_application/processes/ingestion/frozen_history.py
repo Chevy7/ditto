@@ -130,6 +130,9 @@ from ditto_application.processes.ingestion.data_provider import (
 from ditto_application.processes.ingestion.ordinary_market import (
     historical_precision_bounds,
 )
+from ditto_application.processes.ingestion.stock_valuation_references import (
+    verified_suspension_execution_marks,
+)
 from ditto_application.published_history import (
     STOCK_FACTOR_VERSIONS,
     LateCashClaim,
@@ -5434,6 +5437,14 @@ class FrozenHistoryProvider:
             bars, factors = self._reviewed_huangtai_suspension_factors(
                 bars, factors, query
             )
+            bars, factors, valuation_sources = verified_suspension_execution_marks(
+                bars, factors, cutoff=self.frozen_at
+            )
+            if valuation_sources:
+                known = {row["snapshot_id"] for row in self.sources}
+                self.sources.extend(
+                    row for row in valuation_sources if row["snapshot_id"] not in known
+                )
         if "execution_gaps" in self._frames:
             keys = ["instrument_id", "trade_date"]
             unresolved = self._frame_view("execution_gaps").filter(

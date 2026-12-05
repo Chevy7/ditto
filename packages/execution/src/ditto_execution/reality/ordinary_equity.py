@@ -811,6 +811,15 @@ def ordinary_execution_fields(
         )
     )
     previous_close = row.get("_previous_close")
+    previous_factor = row.get("_previous_adj")
+    reviewed_halt_revision = (
+        previous_factor is not None
+        and row.get("valuation_prior_factor_for_revision") == previous_factor
+        and row.get("is_suspended") is True
+        and row.get("is_valuation_only") is True
+        and row.get("volume") == 0
+        and row.get("close") == previous_close
+    )
     issuer_reference = row.get("pre_close")
     reference_explains = (
         bool(row.get("issuer_reference_source_snapshot_id"))
@@ -827,12 +836,12 @@ def ordinary_execution_fields(
     )
     if (
         day >= start_date
-        and (row.get("_previous_adj") is not None or stock_reference_terms is not None)
+        and (previous_factor is not None or stock_reference_terms is not None)
         and (
             cash_dividend is not None
             or stock_reference_terms is not None
             or conversion_ratio != 0
-            or row.get("adj_factor") != row["_previous_adj"]
+            or (row.get("adj_factor") != previous_factor and not reviewed_halt_revision)
         )
         and not (
             (definition.asset_class == "stock" or share_ratio == 0)

@@ -399,6 +399,7 @@ def ordinary_market_transform(
             "status_source_snapshot_id",
             "limit_source_snapshot_id",
             "issuer_reference_source_snapshot_id",
+            "valuation_prior_factor_for_revision",
             *derived,
         ]
         rules_on = _dated_rule_lookup(provider)
