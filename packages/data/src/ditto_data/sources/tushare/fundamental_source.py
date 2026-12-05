@@ -231,6 +231,11 @@ def fetch_margin_trading(
     )
 
 
+def _pledge_snapshot_date(trade_date: str) -> str:
+    """Format the Friday reference date as Tushare's exact period token."""
+    return pledge_report_date(date.fromisoformat(trade_date)).strftime("%Y%m%d")
+
+
 def fetch_pledge_ratio(
     capital: CapitalTushareAdapter,
     *,
@@ -270,8 +275,7 @@ def fetch_pledge_ratio(
         # 按日期批量查询：解析为 ≤trade_date 的最近周快照日（#512），
         # 同一快照日被重复拉取时由 (instrument_id, report_date, knowledge_date)
         # 主键幂等去重。
-        period = pledge_report_date(date.fromisoformat(trade_date))
-        return capital.fetch_pledge_ratio(report_date=period.strftime("%Y%m%d"))
+        return capital.fetch_pledge_ratio(report_date=_pledge_snapshot_date(trade_date))
 
     # 按标的查询（pledge_ratio API 不支持日期范围）
     return capital.fetch_pledge_ratio(ts_code=source_ticker)
