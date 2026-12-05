@@ -606,7 +606,9 @@ class PrepareCanonicalHistory:
             start_date=request.trading_from,
             participation=participation,
             share_conversions=provider.share_conversions,
-            retain_stock_conflicts=provider.isolate_active_gaps,
+            retain_execution_conflicts=(
+                provider.isolate_active_gaps or request.asset_class == "etf"
+            ),
             source_cutoff=provider.frozen_at,
         )
         verified = provider.isolate_execution_conflicts(
@@ -625,6 +627,19 @@ class PrepareCanonicalHistory:
                 },
             )(execution.filter(pl.col("instrument_id").is_in(affected)))
             provider.retain_reconstructed_paid_rights(supplemented, reconstructed)
+        if request.asset_class == "etf":
+            verified = verified.with_columns(
+                pl.when(
+                    pl.col("limit_up").is_not_null()
+                    & pl.col("limit_down").is_not_null()
+                )
+                .then(
+                    pl.when(pl.col("limit_source_snapshot_id").is_not_null())
+                    .then(pl.lit("native"))
+                    .otherwise(pl.lit("rule_derived"))
+                )
+                .alias("price_limit_source")
+            )
         return verified
 
 

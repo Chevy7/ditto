@@ -23,6 +23,9 @@ from ditto_application.processes.ingestion.prepare_history import (
     HistoryPreparationRequest,
     PrepareCanonicalHistory,
 )
+from ditto_application.processes.ingestion.workstation_baseline import (
+    WorkstationBaselineService,
+)
 from ditto_application.queries.provider_snapshot import (
     ProviderSnapshotQuery,
     SnapshotReplayRequest,
@@ -32,8 +35,19 @@ from pydantic import TypeAdapter, ValidationError
 from ditto_apps.cli.utils.output import output_json_dict
 from ditto_apps.jobs.close_session import archive_closed_history, run_close_session
 from ditto_apps.registry.container import make_app_container
-from ditto_apps.registry.contexts.canonical_recovery import prune_canonical_orphans
-from ditto_apps.registry.contexts.ingestion import create_ingestion_bundle
+from ditto_apps.registry.contexts.canonical_recovery import (
+    activate_restored_workstation_baseline,
+    prune_canonical_orphans,
+    stage_current_workstation_baseline,
+)
+from ditto_apps.registry.contexts.ingestion import (
+    close_operations_root,
+    create_ingestion_bundle,
+)
+from ditto_apps.scripts.workstation_backup_recipe import (
+    RecipeError,
+    verify_workstation_state,
+)
 
 app = typer.Typer(help="R2 数据产品回补与修复")
 
@@ -232,6 +246,81 @@ def read_snapshot(snapshot_id: str = typer.Argument(...)) -> None:
             }
         )
     except AppQueryError as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(2) from error
+    finally:
+        container.close()
+
+
+@app.command("workstation-baseline")
+def workstation_baseline(
+    baseline_id: str | None = typer.Option(None, "--baseline-id"),
+    instrument_id: int | None = typer.Option(None, "--listed-share-instrument-id"),
+    through: str | None = typer.Option(None, "--through"),
+) -> None:
+    """Read the fixed data bindings and optionally the latest eligible ETF size."""
+    container = make_app_container(read_only_metadata=True)
+    try:
+        service = container.get(WorkstationBaselineService)
+        baseline = service.baseline(baseline_id)
+        if baseline is None:
+            raise ValueError("no active workstation baseline")
+        result = {
+            "baseline_id": baseline.baseline_id,
+            **baseline.model_dump(mode="json"),
+        }
+        if instrument_id is not None:
+            if through is None:
+                raise ValueError("--through is required for listed shares")
+            share = service.listed_share(
+                baseline, instrument_id, date.fromisoformat(through)
+            )
+            result["listed_share"] = asdict(share) if share is not None else None
+        output_json_dict(result)
+    except (AppQueryError, OSError, ValueError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(2) from error
+    finally:
+        container.close()
+
+
+@app.command("stage-workstation-baseline")
+def stage_workstation_baseline() -> None:
+    """Register a candidate from the verified current close scopes."""
+    container = make_app_container(read_only_metadata=True)
+    try:
+        output_json_dict(
+            stage_current_workstation_baseline(
+                container, close_operations_root(container)
+            )
+        )
+    except (AppQueryError, OSError, ValueError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(2) from error
+    finally:
+        container.close()
+
+
+@app.command("activate-workstation-baseline")
+def activate_workstation_baseline(
+    baseline_id: str,
+    restored_root: Path = typer.Option(
+        ..., "--restored-root", exists=True, file_okay=False
+    ),
+    previous: str | None = typer.Option(None, "--previous"),
+) -> None:
+    """Switch to an exact candidate after verifying the separate restored root."""
+    container = make_app_container(read_only_metadata=True)
+    try:
+        if not (restored_root / "restore-manifest.json").is_file():
+            raise ValueError("verified workstation restore manifest is required")
+        if not verify_workstation_state(data_root=restored_root)["passed"]:
+            raise ValueError("workstation restore verification failed")
+        activate_restored_workstation_baseline(
+            container, restored_root, baseline_id, previous
+        )
+        output_json_dict({"baseline_id": baseline_id, "status": "active"})
+    except (OSError, RecipeError, ValueError) as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(2) from error
     finally:

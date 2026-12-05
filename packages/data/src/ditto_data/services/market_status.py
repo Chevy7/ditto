@@ -10,6 +10,24 @@ BSE_EXCHANGE_OPEN_DATE = "2021-11-15"
 """北交所开市日: 此前精选层/新三板行不是交易所挂牌事实(票 local-043 第六层)."""
 
 
+def attach_native_price_limits(
+    bars: pl.DataFrame, limits: pl.DataFrame
+) -> pl.DataFrame:
+    """Attach the original values and source identity to the exact security day."""
+    keys = ["instrument_id", "trade_date"]
+    return bars.join(
+        limits.select(
+            *keys,
+            pl.col("up_limit").alias("limit_up"),
+            pl.col("down_limit").alias("limit_down"),
+            pl.col("source_snapshot_id").alias("limit_source_snapshot_id"),
+        ),
+        on=keys,
+        how="left",
+        validate="1:1",
+    )
+
+
 def is_full_day_suspension(suspended: object, timing: object) -> bool:
     """Interpret explicit full-day suspension in normalized provider status."""
     return suspended is True and timing in (None, "", "09:30-15:00")
@@ -300,17 +318,8 @@ def stock_execution_bars(
         on=keys,
         how="left",
         validate="1:1",
-    ).join(
-        limits.select(
-            *keys,
-            pl.col("up_limit").alias("limit_up"),
-            pl.col("down_limit").alias("limit_down"),
-            pl.col("source_snapshot_id").alias("limit_source_snapshot_id"),
-        ),
-        on=keys,
-        how="left",
-        validate="1:1",
     )
+    joined = attach_native_price_limits(joined, limits)
     joined = _fill_declared_status_gaps(joined, coverage.status_coverage)
     joined = _with_pre_listing(joined, coverage.list_dates)
     issuer_mark = issuer_valuation_mark() if not missing.is_empty() else pl.lit(False)

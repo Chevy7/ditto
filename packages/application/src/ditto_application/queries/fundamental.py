@@ -11,8 +11,10 @@ from ditto_data.catalog.snapshot_completion import completed_snapshots
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotReader
 from ditto_data.ingestion.partition_state import PartitionLifecycleReader
+from ditto_data.services.metadata.instrument import InstrumentService
 
 from ditto_application.exceptions import AppQueryError
+from ditto_application.queries._financial_history import read_financial_history
 from ditto_application.queries._maturity_gate import assert_query_datasets_allowed
 
 __all__ = ["FundamentalDataPort", "FundamentalQueryFacade"]
@@ -119,11 +121,13 @@ class FundamentalQueryFacade:
         snapshots: ProviderSnapshotReader | None = None,
         lifecycle: PartitionLifecycleReader | None = None,
         snapshot_reads: SnapshotReadService | None = None,
+        instruments: InstrumentService | None = None,
     ) -> None:
         self._service = fundamental_store
         self._snapshots = snapshots
         self._lifecycle = lifecycle
         self._snapshot_reads = snapshot_reads
+        self._instruments = instruments
 
     def list_fund_portfolio_observations(
         self, source_ticker: str
@@ -195,6 +199,14 @@ class FundamentalQueryFacade:
             _BALANCE_SHEET_DATASET,
             allow_experimental_data=allow_experimental_data,
         )
+        if self._snapshot_reads is not None and self._instruments is not None:
+            return read_financial_history(
+                self._snapshot_reads,
+                self._instruments,
+                _BALANCE_SHEET_DATASET,
+                instrument_id,
+                as_of_date,
+            )
         return self._service.get_balance_sheet(instrument_id, as_of_date)
 
     def get_income_statement(
@@ -220,6 +232,14 @@ class FundamentalQueryFacade:
             _INCOME_STATEMENT_DATASET,
             allow_experimental_data=allow_experimental_data,
         )
+        if self._snapshot_reads is not None and self._instruments is not None:
+            return read_financial_history(
+                self._snapshot_reads,
+                self._instruments,
+                _INCOME_STATEMENT_DATASET,
+                instrument_id,
+                as_of_date,
+            )
         return self._service.get_income_statement(instrument_id, as_of_date)
 
     def get_cash_flow(
@@ -245,6 +265,14 @@ class FundamentalQueryFacade:
             _CASH_FLOW_DATASET,
             allow_experimental_data=allow_experimental_data,
         )
+        if self._snapshot_reads is not None and self._instruments is not None:
+            return read_financial_history(
+                self._snapshot_reads,
+                self._instruments,
+                _CASH_FLOW_DATASET,
+                instrument_id,
+                as_of_date,
+            )
         return self._service.get_cash_flow(instrument_id, as_of_date)
 
     def get_dividend(
@@ -346,12 +374,16 @@ class FundamentalQueryFacade:
         *,
         allow_experimental_data: bool = False,
     ) -> pl.DataFrame:
-        """逐标的财务指标窗口读(report_date 窗口;as_of 选版收敛修订)."""
+        """Read the latest financial indicators from the mutable projection."""
         self._assert_dataset_allowed(
             _FINA_INDICATOR_DATASET,
             allow_experimental_data=allow_experimental_data,
         )
-        return self._service.get_fina_indicator(instrument_id, start, end, as_of)
+        if as_of is not None:
+            raise AppQueryError(
+                "fina_indicator historical reads require retained version evidence"
+            )
+        return self._service.get_fina_indicator(instrument_id, start, end)
 
     def get_earnings_express(
         self,

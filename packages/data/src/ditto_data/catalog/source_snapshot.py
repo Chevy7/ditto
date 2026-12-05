@@ -21,13 +21,33 @@ __all__ = [
     "margin_market_identity_scope",
     "report_period_gaps_for_snapshot",
     "request_parameters_hash",
+    "research_withdrawn_for_snapshot",
     "snapshot_identity",
 ]
 
 MARGIN_VERIFIED_MARKET_ROWS = "margin_verified_market_rows"
+REQUALIFIED_MARGIN_ORIGIN = "requalified_margin_from_snapshot"
+FUND_SHARE_QUOTE_SNAPSHOT = "fund_share_quote_snapshot"
 _LEGACY_MARGIN_MARKET_TRADE_DATES = "margin_market_trade_dates"
 SNAPSHOT_WRITE_QUALITY_BASIS = "write_quality_basis"
+ISSUER_PUBLICATION_VERIFIED = "source_issuer_publication_verified"
 EQUIVALENT_QUALITY_BASIS = "equivalent_constraints"
+# local-130: issuer totals without dated proof of listed-only share scope.
+# Keep the original immutable payloads and COMPLETE receipts for audit.
+_WITHDRAWN_FUND_SHARE_SNAPSHOTS = frozenset(
+    f"snapshot:cninfo:fund_share:sha256:{digest}"
+    for digest in (
+        "68db5614c50e6896cda419a9a4aace7e43c23f4fc58ea60b3d9e666fbe3de27c",
+        "6ac038f2ca0145dee5df8ab07450436161c74f1fb0a06065e456f307ee520c26",
+        "0d283545bf3bb5d166e5c1afd917a44f6ae8e28c61903a557e2c6ed185031e20",
+        "b9fc408b34526dbee22edd51c121b0ace4b407acc071cb1b84593decf4a6f603",
+        "fbb3ccce93a784edcb4977b795fd2d4457c4a5fd094959427e0910b725d0217f",
+        "3769948d39ab29a86ed795b8931af5d38413000ac6827808fb40db4a20935b8f",
+        "c3bd80eb29d0d0d48e22a12a8c47657df5a56f4b02ab276f2ff1e4e3aa41e8ed",
+        "c67407d0c99d58989493eb1cb04875ba6571dc9e6ff783b7b84ce87b6ff9aa4f",
+        "096ace053ec4080d0a8ba1dd29f557aee6d6c0a3dda2946ff4d74f89bfd51783",
+    )
+)
 _SECRET_MARKERS: tuple[str, ...] = (
     "api_key",
     "authorization",
@@ -46,6 +66,11 @@ def report_period_gaps_for_snapshot(snapshot_id: str) -> tuple[str, ...]:
     ):
         return ("2025-12-31", "2026-06-30")
     return ()
+
+
+def research_withdrawn_for_snapshot(snapshot_id: str) -> bool:
+    """Test consumption eligibility without changing the retained observation."""
+    return snapshot_id in _WITHDRAWN_FUND_SHARE_SNAPSHOTS
 
 
 def _validate_text(field: str, value: str) -> None:
@@ -143,9 +168,19 @@ class ProviderSnapshot:
         )
 
     @property
+    def margin_requalified_from(self) -> str | None:
+        """Original retained source response of a later margin qualification."""
+        return dict(self.response_metadata).get(REQUALIFIED_MARGIN_ORIGIN)
+
+    @property
     def known_report_period_gaps(self) -> tuple[str, ...]:
         """Known gaps from adjudication of this exact receipt."""
         return report_period_gaps_for_snapshot(self.snapshot_id)
+
+    @property
+    def research_withdrawn(self) -> bool:
+        """Deny new consumption of the exact adjudicated snapshot."""
+        return research_withdrawn_for_snapshot(self.snapshot_id)
 
     @property
     def ambiguous_dividend_day(self) -> bool:
@@ -255,6 +290,10 @@ class ProviderSnapshot:
             scope = f"{_LEGACY_MARGIN_MARKET_TRADE_DATES}={legacy_days}"
         if metadata.get(SNAPSHOT_WRITE_QUALITY_BASIS) == EQUIVALENT_QUALITY_BASIS:
             scope = equivalent_quality_identity_scope(scope)
+        if origin := metadata.get(REQUALIFIED_MARGIN_ORIGIN):
+            scope = f"{scope or ''}:{REQUALIFIED_MARGIN_ORIGIN}={origin}"
+        if quote_snapshot := metadata.get(FUND_SHARE_QUOTE_SNAPSHOT):
+            scope = fund_share_quote_scope(quote_snapshot)
         return snapshot_identity(
             self.dataset_id,
             self.source,
@@ -275,6 +314,11 @@ def _validate_observations(
             raise ValueError("provider snapshot observations must be timezone-aware")
         if observed < created_at:
             raise ValueError("provider snapshot observation precedes created_at")
+
+
+def fund_share_quote_scope(quote_snapshot: str) -> str:
+    """Keep a revised quote denominator distinct even for identical share rows."""
+    return f"{FUND_SHARE_QUOTE_SNAPSHOT}={quote_snapshot}"
 
 
 def request_parameters_hash(
@@ -343,6 +387,19 @@ class ProviderSnapshotReader(Protocol):
     ) -> tuple[ProviderSnapshot, ...]:
         """List snapshots filtered by identity and inclusive request date."""
         ...
+
+
+@runtime_checkable
+class SourceObservationLinkReader(Protocol):
+    """Read the raw acquisitions bound to an immutable snapshot."""
+
+    def get_raw_observation_ids(
+        self, snapshot_id: str, *, observed_before: datetime | None = None
+    ) -> tuple[str, ...]: ...
+
+    def get_raw_observation_batches(
+        self, snapshot_id: str
+    ) -> tuple[tuple[str, ...], ...]: ...
 
 
 @runtime_checkable

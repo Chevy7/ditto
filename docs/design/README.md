@@ -7,6 +7,10 @@
 
 | 文档 | 用途 |
 |------|------|
+| [Graphite 全站 Design Token 调整建议](2026-12-03-graphite-token-change-review.md) | 新版已选 G「矿蓝 × 中性灰」，含日夜参考色、图标与选中行实测，以及其他 Token 调整建议 |
+| [当前设计 Token 与工作站成稿差距](2026-12-03-workstation-design-token-assessment.md) | 三稿同视口、官方竞品证据、实际字体与对比度、跨零资金图及分步对照 |
+| [全站产品设计与功能评估](2026-12-03-workstation-product-assessment.md) | 39 个业务入口、五域功能取舍、五项产品机会与日用验收顺序 |
+| [个人量化工作站设计复评](2026-12-03-personal-quant-workstation-review.md) | 五域 UI/UX、ChartingLens 与 Vela、回测比较首屏图稿，以及正式入口发现和逐批验法 |
 | [2026-11-17-personal-quant-data-architecture.md](2026-11-17-personal-quant-data-architecture.md) | 数据架构设计依据；纯 A 股普通研究已实施，当前范围和验收进度见 [local-050](../evidence/734-local-handoff/local-tickets/local-050.md) |
 | [2026-08-31-ditto-personal-quant-workstation-system-design.md](2026-08-31-ditto-personal-quant-workstation-system-design.md) | 历史产品/系统设计来源；旧绿地重建和 Agent 排期不覆盖后续已确认边界 |
 | [unified-feature-factor-engine/](../../packages/features/docs/design/unified-feature-factor-engine/README.md) | 统一因子/特征引擎设计（表达式编译、物化、IC、PIT 一致性） |

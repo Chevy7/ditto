@@ -12,6 +12,7 @@ from ditto_data.catalog import DataCatalogReader
 from ditto_data.catalog.provider_payload import ProviderPayloadReader
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_health_evidence import SourceHealthEvidenceReader
+from ditto_data.catalog.source_observation import SourceObservationArchive
 from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
 from ditto_data.config.data_source import DataSourceSettings
 from ditto_data.config.data_store import DataStoreSettings
@@ -37,6 +38,9 @@ from ditto_features.storage.sqlite.evaluation_run_store import (
 from ditto_features.technical_analysis.service import TechnicalAnalysisService
 
 from ditto_application.fund_share_coverage import FundShareCoverage
+from ditto_application.processes.ingestion.workstation_baseline import (
+    WorkstationBaselineService,
+)
 from ditto_application.processes.research.create_factor_evaluation_run import (
     CreateFactorEvaluationRun,
 )
@@ -70,6 +74,7 @@ from ditto_application.queries.market_context_source import (
     ProviderPayloadMarketContextSource,
 )
 from ditto_application.queries.metadata import MetadataQueryFacade
+from ditto_application.queries.provider_snapshot import ProviderSnapshotQuery
 from ditto_application.queries.research import ResearchDatasetQuery
 from ditto_application.queries.snapshot_readiness import SnapshotReadinessQuery
 from ditto_application.queries.source import SourceDataPort, SourceQueryFacade
@@ -309,18 +314,59 @@ class AppMarketQueryProvider(Provider):
         )
 
     @provide
+    def fund_share_coverage(
+        self,
+        snapshots: ProviderSnapshotReader,
+        lifecycle: PartitionLifecycleReader,
+        payloads: ProviderPayloadReader,
+        market: MarketService,
+        metadata: MetadataService,
+        settings: DataStoreSettings,
+    ) -> FundShareCoverage:
+        """Supply the same raw evidence to share coverage and repair reads."""
+        return FundShareCoverage(
+            market,
+            metadata,
+            snapshots,
+            lifecycle,
+            payloads,
+            source_archive=SourceObservationArchive(
+                settings.data_root / "source_observations"
+            ),
+        )
+
+    @provide
+    def workstation_baseline(
+        self,
+        canonical: CanonicalDataService,
+        snapshots: ProviderSnapshotReader,
+        lifecycle: PartitionLifecycleReader,
+        payloads: ProviderPayloadReader,
+        shares: FundShareCoverage,
+        replay: ProviderSnapshotQuery,
+    ) -> WorkstationBaselineService:
+        """Bind the baseline to the same source and market readers as close checks."""
+        return WorkstationBaselineService(
+            canonical,
+            snapshots,
+            lifecycle,
+            SnapshotReadService(snapshots, payloads, lifecycle),
+            shares,
+            replay,
+        )
+
+    @provide
     def catalog_query_facade(
         self,
         data_catalog_reader: DataCatalogReader,
         snapshots: ProviderSnapshotReader,
         lifecycle: PartitionLifecycleReader,
-        payloads: ProviderPayloadReader,
         source_health_reader: SourceHealthEvidenceReader,
         market: MarketService,
         metadata: MetadataService,
+        coverage: FundShareCoverage,
     ) -> CatalogQueryFacade:
         """DataCatalog 查询 facade — 数据集级列表 + snapshot 完成性 health."""
-        coverage = FundShareCoverage(market, metadata, snapshots, lifecycle, payloads)
         return CatalogQueryFacade(
             data_catalog_reader=data_catalog_reader,
             snapshot_reader=snapshots,
@@ -374,10 +420,15 @@ class AppMarketQueryProvider(Provider):
         snapshots: ProviderSnapshotReader,
         lifecycle: PartitionLifecycleReader,
         snapshot_reads: SnapshotReadService,
+        metadata_service: MetadataService,
     ) -> FundamentalQueryFacade:
         """基本面查询 facade — 隐藏 CQRS 端口类型."""
         return FundamentalQueryFacade(
-            fundamental_store, snapshots, lifecycle, snapshot_reads
+            fundamental_store,
+            snapshots,
+            lifecycle,
+            snapshot_reads,
+            metadata_service.instrument,
         )
 
     @provide

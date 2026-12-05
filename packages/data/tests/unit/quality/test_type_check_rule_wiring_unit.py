@@ -142,6 +142,7 @@ def _frame_dtype_table() -> dict[str, dict[str, _DType]]:
         "etf_daily": _mapping_schema(DAILY_OHLCV_MAPPING),
         "index_daily": _mapping_schema(DAILY_OHLCV_MAPPING),
         "stock_limit": _mapping_schema(STOCK_LIMIT_MAPPING),
+        "etf_limit": _mapping_schema(STOCK_LIMIT_MAPPING),
         "limit_list": _mapping_schema(LIMIT_LIST_MAPPING),
         "balance_sheet": _mapping_schema(BALANCE_SHEET_MAPPING, add_pit=True),
         "income_statement": _mapping_schema(INCOME_STATEMENT_MAPPING, add_pit=True),
@@ -155,7 +156,7 @@ def _frame_dtype_table() -> dict[str, dict[str, _DType]]:
         "hk_hold": _mapping_schema(HK_HOLD_MAPPING),
         "hsgt_top10": _mapping_schema(HSGT_TOP10_MAPPING),
         "top_list": _mapping_schema(TOP_LIST_MAPPING),
-        "top_inst": _mapping_schema(TOP_INST_MAPPING),
+        "top_inst": {**_mapping_schema(TOP_INST_MAPPING), "seat_ordinal": pl.UInt32},
         "fund_portfolio": _mapping_schema(FUND_PORTFOLIO_MAPPING),
         "corporate_actions": dict(_empty_corporate_actions().schema),
         "fx_daily": dict(FX_SOURCE_SCHEMA.schema),
@@ -339,26 +340,19 @@ class TestTypeCheckWiring:
         )
         assert engine.check(df=frame, dataset="stock_daily").passed
 
-    def test_all_null_passthrough_column_passes_gate(self) -> None:
-        """全 null 透传列（合法可选，如 fund_share.fund_type）不得被误阻断.
-
-        #529 correctness-review F1 复现收口：透传列非空批次全 null 时
-        JSON 推断 Null dtype，靠 mapping 计算列显式 cast 归一为 String
-        后过闸。空帧契约（String 兜底）与非空路径（JSON 推断）在此对齐。
-        """
-        raw = pl.DataFrame(
+    def test_legacy_fund_share_with_unknown_type_passes_gate(self) -> None:
+        """已存的通用端点份额可以保留未知基金类型。"""
+        frame = pl.DataFrame(
             {
-                "ts_code": ["510300.SH"],
-                "trade_date": ["20260930"],
+                "source_ticker": ["510300.SH"],
+                "trade_date": [date(2026, 9, 30)],
+                "knowledge_date": [date(2026, 10, 1)],
                 "fd_share": [1_000_000.0],
                 "fund_type": [None],
-                "market": ["SH"],
-            }
+                "exchange": ["SH"],
+            },
+            schema_overrides={"fund_type": pl.String},
         )
-        from ditto_data.sources.tushare.processors.mappings import FUND_SHARE_MAPPING
-
-        frame = TushareDataTransformer.transform(raw, "fund_share", FUND_SHARE_MAPPING)
-        assert str(frame.schema["fund_type"]) == "String"
         rules = _load_yml_specs()["fund_share"]
         engine = QualityEngine(config=DQSpec(datasets={"fund_share": rules}))
         assert engine.check(df=frame, dataset="fund_share").passed

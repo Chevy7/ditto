@@ -134,6 +134,15 @@ def _to_write_result(
     )
 
 
+def _unambiguous_statement_rows(frame: pl.DataFrame) -> pl.DataFrame:
+    marker = "source_report_ambiguous"
+    return (
+        frame.filter(~pl.col(marker).fill_null(False))
+        if marker in frame.columns
+        else frame
+    )
+
+
 def _normalize_iso_date(value: str) -> str:
     """把 YYYYMMDD / YYYY-MM-DD 统一为 YYYY-MM-DD。"""
     compact = value.replace("-", "")
@@ -591,7 +600,7 @@ class IngestionDataWriter:
         WriteKind.ADJ_FACTOR: "_handler_adj_factor",
         WriteKind.FUND_ADJ: "_handler_fund_adj",
         WriteKind.ETF_NAV: "_handler_etf_nav",
-        WriteKind.STOCK_LIMIT: "_handler_stock_limit",
+        WriteKind.PRICE_LIMIT: "_handler_price_limits",
         WriteKind.LIMIT_LIST: "_handler_limit_list",
         WriteKind.FUND_SHARE: "_handler_fund_share",
         WriteKind.INDEX_WEIGHT: "_handler_index_weight",
@@ -674,8 +683,8 @@ class IngestionDataWriter:
             ctx.dataset, ctx.df, ctx.year, ctx.on_duplicate, ctx.source_ticker_col
         )
 
-    def _handler_stock_limit(self, ctx: _WriteContext) -> Callable[[], WriteResult]:
-        return lambda: self._write_stock_limit(
+    def _handler_price_limits(self, ctx: _WriteContext) -> Callable[[], WriteResult]:
+        return lambda: self._write_price_limits(
             ctx.dataset, ctx.df, ctx.year, ctx.on_duplicate, ctx.source_ticker_col
         )
 
@@ -1337,7 +1346,7 @@ class IngestionDataWriter:
             dataset, year, enriched_df, rows_written, on_duplicate=on_duplicate
         )
 
-    def _write_stock_limit(
+    def _write_price_limits(
         self,
         dataset: str,
         df: pl.DataFrame,
@@ -1345,7 +1354,7 @@ class IngestionDataWriter:
         on_duplicate: OnDuplicate,
         source_ticker_col: str,
     ) -> WriteResult:
-        """Write up/down limit prices（元）through the stock-owned port（#517）."""
+        """Write native price limits for the mapped instrument and session."""
         enriched_df = self._enrich_and_filter_fk_dataframe(
             df,
             dataset,
@@ -1354,10 +1363,11 @@ class IngestionDataWriter:
         )
         if enriched_df is None:
             return _to_write_result(dataset, year, df, 0)
-        rows_written = self._market_write_service.save_stock_limit(
+        rows_written = self._market_write_service.save_price_limits(
             df=enriched_df,
             year=year,
             on_duplicate=on_duplicate,
+            dataset=cast(Literal["stock_limit", "etf_limit"], dataset),
         )
         return _to_write_result(
             dataset, year, enriched_df, rows_written, on_duplicate=on_duplicate
@@ -1758,10 +1768,26 @@ class IngestionDataWriter:
                 # 证据 checksum 按落库形状计算——瞬态标记列已在合并中消费。
                 enriched_df = enriched_df.drop(CORRECTION_FLAG_COLUMN)
         elif dataset_enum is Dataset.INCOME_STATEMENT:
+            statement = _unambiguous_statement_rows(enriched_df)
             records_written = self._fundamental_store.save_income_statement(
-                enriched_df,
+                statement,
                 on_duplicate=on_duplicate,
                 observation_ids=source_observation_ids(),
+            )
+        elif self._has_archived_statement(dataset_enum, enriched_df, on_duplicate):
+            # Retain each response in the evidence layer. The older SQLite
+            # projection has one slot per effective day and preserves earlier rows.
+            statement = _unambiguous_statement_rows(enriched_df)
+            received = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+            statement = statement.with_columns(
+                pl.when(pl.col("source_report_type").is_in(["4", "5", "11"]))
+                .then(pl.col("effective_from"))
+                .otherwise(pl.max_horizontal("effective_from", pl.lit(received)))
+                .alias("effective_from")
+            )
+            records_written = save_methods[dataset_enum](
+                statement.sort("knowledge_date", descending=True),
+                on_duplicate=OnDuplicate.KEEP_FIRST,
             )
         else:
             save_method = save_methods[dataset_enum]
@@ -1775,6 +1801,17 @@ class IngestionDataWriter:
             enriched_df,
             records_written,
             on_duplicate=on_duplicate,
+        )
+
+    def _has_archived_statement(
+        self, dataset: Dataset, frame: pl.DataFrame, on_duplicate: OnDuplicate
+    ) -> bool:
+        return (
+            dataset in (Dataset.BALANCE_SHEET, Dataset.CASH_FLOW)
+            and self._source_name == "tushare"
+            and on_duplicate is OnDuplicate.VERIFY_IDENTICAL
+            and "source_report_type" in frame.columns
+            and bool(source_observation_ids())
         )
 
     def _settle_fund_portfolio_dual_code(
@@ -1822,6 +1859,17 @@ class IngestionDataWriter:
             return _to_write_result(ctx.dataset, ctx.year, enriched, count)
 
         return write
+
+    def verify_stored_margin(self, frame: pl.DataFrame, day: str) -> WriteResult:
+        """Resolve the retained session and compare its exact canonical rows."""
+        enriched = self._enrich_fk_dataframe(frame, "margin_trading", "source_ticker")
+        if enriched["instrument_id"].null_count():
+            raise AppProcessError("retained margin rows have unresolved identities")
+        try:
+            self._capital_store.verify_existing_margin_trading_rows(enriched)
+        except ValueError as error:
+            raise AppProcessError(str(error)) from error
+        return _to_write_result("margin_trading", int(day[:4]), enriched, frame.height)
 
     def _write_capital(
         self,
@@ -1878,7 +1926,12 @@ class IngestionDataWriter:
                 enriched_df,
                 records_written,
                 on_duplicate=on_duplicate
-                if capital_dataset in {"top10_holders", "top10_floatholders"}
+                if capital_dataset
+                in {
+                    "top_inst",
+                    "top10_holders",
+                    "top10_floatholders",
+                }
                 else OnDuplicate.ERROR,
             )
         # Valuation writes bind retries to the exact PIT key.

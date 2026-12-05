@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import nullcontext
 from datetime import UTC, date, datetime
 from functools import partial
 from hashlib import sha256
@@ -14,7 +15,9 @@ from zoneinfo import ZoneInfo
 import orjson
 import polars as pl
 from ditto_data.catalog.dataset_spec import expects_rows_for_market_request
+from ditto_data.catalog.exchange_fund_share import EXCHANGE_FUND_SHARE_SOURCE
 from ditto_data.catalog.source_observation import source_observation_scope
+from ditto_data.catalog.source_snapshot import ProviderSnapshot
 from ditto_data.models import Dataset
 from ditto_data.models.ingestion import IngestionResult
 from ditto_data.models.metadata import FundReportEvidence
@@ -29,7 +32,6 @@ from ditto_data.sources.reference_config import EtfReferenceConfigSource
 from ditto_kernel.instrument import InstrumentIngestParams
 from ditto_platform.foundation import OnDuplicate, WriteResult, logger
 
-from ditto_application.catalog_freshness import completed_covering_snapshot
 from ditto_application.exceptions import AppProcessError
 from ditto_application.fund_share_coverage import FundShareCoverage
 from ditto_application.processes.ingestion.commodity_fetcher import (
@@ -75,6 +77,7 @@ from ditto_application.processes.ingestion.post_ingest import (
     RequestWindow,
     chunk_day_fetch_failed_result,
     is_sparse_pit_dataset,
+    requalify_margin_session,
     resolve_sparse_asof_snapshot,
 )
 from ditto_application.processes.ingestion.post_ingest import (
@@ -199,25 +202,22 @@ class IngestionCoordinator:
         self._evidence_committer = cfg.evidence_committer
         self._provider_payload_writer = cfg.provider_payload_writer
         self._provider_payload_reader = cfg.provider_payload_reader
+        self._file_locks = cfg.file_locks
 
-        self._fund_share = (
-            FundShareCoverage(
+        self._fund_share = cfg.fund_share_coverage
+        if (
+            self._fund_share is None
+            and cfg.snapshot_reader is not None
+            and cfg.lifecycle_reader is not None
+            and cfg.provider_payload_reader is not None
+        ):
+            self._fund_share = FundShareCoverage(
                 self._market_service,
                 self._metadata_service,
                 cfg.snapshot_reader,
                 cfg.lifecycle_reader,
                 cfg.provider_payload_reader,
             )
-            if cfg.snapshot_reader is not None
-            and cfg.lifecycle_reader is not None
-            and cfg.provider_payload_reader is not None
-            else None
-        )
-        self._fund_share_coverage = (
-            partial(self._fund_share.gap, source=cfg.source_name)
-            if self._fund_share is not None
-            else None
-        )
 
         self._metadata_manager = MetadataManager(
             cfg.ingestion_log_store,
@@ -398,7 +398,14 @@ class IngestionCoordinator:
                 started_at=started_at,
             )
             try:
-                result = run()
+                # ponytail: serialize shares; use range locks if backfills contend.
+                guard = (
+                    self._file_locks.acquire("fund_share_ingestion", timeout=60.0)
+                    if dataset == "fund_share" and self._file_locks is not None
+                    else nullcontext()
+                )
+                with guard:
+                    result = run()
             except Exception:
                 logger.info(
                     "Ingestion attempt ended",
@@ -449,9 +456,13 @@ class IngestionCoordinator:
             source=self._source_name,
             force=force,
         )
+        if archive_result := self._archived_fund_share_result(dataset, trade_date):
+            return archive_result
         if decision.should_skip:
-            if dataset == "fund_share" and not self._fund_share_receipt_qualifies(
-                trade_date
+            if (
+                dataset == "fund_share"
+                and self._qualified_fund_share_receipt(self._source_name, trade_date)
+                is None
             ):
                 return None
             if is_sparse_pit_dataset(dataset):
@@ -485,18 +496,44 @@ class IngestionCoordinator:
             )
         return None
 
-    def _fund_share_receipt_qualifies(self, day: str) -> bool:
-        snapshots, lifecycle = self._snapshot_reader, self._lifecycle_reader
-        if snapshots is None or lifecycle is None or self._fund_share is None:
-            return False
-        snapshot = completed_covering_snapshot(
-            snapshots,
-            lifecycle,
-            dataset="fund_share",
-            source=self._source_name,
-            trade_date=day,
+    def _qualified_fund_share_receipt(
+        self, source: str, day: str
+    ) -> ProviderSnapshot | None:
+        if self._fund_share is None:
+            return None
+        snapshot = self._fund_share.market_receipt(source, day)
+        return (
+            snapshot
+            if snapshot is not None and self._fund_share.qualifies(snapshot, day)
+            else None
         )
-        return snapshot is not None and self._fund_share.qualifies(snapshot, day)
+
+    def _archived_fund_share_result(
+        self, dataset: str, day: str
+    ) -> IngestionResult | None:
+        if (
+            dataset != "fund_share"
+            or self._source_name != "tushare"
+            or self._fund_share is None
+            or not self._fund_share.has_exchange_history(day)
+        ):
+            return None
+        archive = self._qualified_fund_share_receipt(EXCHANGE_FUND_SHARE_SOURCE, day)
+        if archive is None:
+            return IngestionResult(
+                dataset=dataset,
+                trade_date=day,
+                status="failed",
+                error="ETF_COVERAGE_PENDING",
+                message="沪深交易所份额回执待复核",
+            )
+        return IngestionResult(
+            dataset=dataset,
+            trade_date=day,
+            status="skipped",
+            row_count=archive.row_count,
+            message="已有沪深交易所同日份额市场回执",
+        )
 
     def _is_trading_day_for_dataset(self, dataset: str, trade_date: str) -> bool:
         """检查数据集是否需要交易日验证。"""
@@ -519,6 +556,11 @@ class IngestionCoordinator:
         ):
             return self._metadata_service.is_trading_day(trade_date)
         return True
+
+    @source_observation_scope()
+    def requalify_margin_session(self, snapshot_id: str) -> str:
+        """Requalify a retained response without acquiring or inserting market data."""
+        return requalify_margin_session(snapshot_id, self._post_ingest_context())
 
     def _create_skipped_result(
         self, dataset: str, trade_date: str, message: str
@@ -579,7 +621,7 @@ class IngestionCoordinator:
             provider_payload_reader=self._provider_payload_reader,
             snapshot_reader=self._snapshot_reader,
             lifecycle_reader=self._lifecycle_reader,
-            fund_share_coverage=self._fund_share_coverage,
+            fund_share_coverage=self._fund_share,
         )
 
     def _try_fetch_data(
@@ -597,6 +639,14 @@ class IngestionCoordinator:
                 if not set(codes) <= set(self._fundamental_store.list_fund_holders()):
                     self._get_fund_holder_codes()
                 self._fundamental_store.require_fund_holders(codes)
+            if (
+                dataset == "fund_share"
+                and self._source_name == "tushare"
+                and self._fund_share is not None
+            ):
+                frame = self._fund_share.exclude_prelisting_shares(
+                    frame, trade_date, source=self._source_name
+                )
             return frame
         except Exception as e:
             return _handle_fetch_error(
@@ -732,6 +782,19 @@ class IngestionCoordinator:
         if len({value[:4] for value in normalized_dates}) != 1:
             raise AppProcessError("ingestion chunk cannot cross a storage year")
 
+        archived = {
+            day: found
+            for day in normalized_dates
+            if (found := self._archived_fund_share_result(dataset, day)) is not None
+        }
+        archive_pending = next(
+            (r for r in archived.values() if r.status == "failed"), None
+        )
+        normalized_dates = tuple(day for day in normalized_dates if day not in archived)
+        if not normalized_dates:
+            return archive_pending or self._create_skipped_result(
+                dataset, request_start, "该区间的份额由沪深交易所市场回执维护"
+            )
         combined, failed_days, fetch_error_days = self._fetch_planned_chunk(
             dataset,
             normalized_dates,
@@ -746,6 +809,9 @@ class IngestionCoordinator:
         # a day with no rows (#583 correctness F1).
         answered = [day for day in normalized_dates if day not in failed_days]
         committed_end = answered[-1] if answered else request_end
+        log_day = (
+            answered[0] if request_start in archived and answered else request_start
+        )
         # #640：日级 fetch 失败（代理瞬断等）意味着「未能问到源」，无依据
         # 声明整月完成——证据链照常提交但阻断 COMPLETE，chunk 保持可重试
         # （#626 实证：hsgt 2015-01-22 被块 COMPLETE 吞没后 planner 永不
@@ -754,10 +820,10 @@ class IngestionCoordinator:
         result = _process_fetched_data(
             combined,
             dataset,
-            request_start,
+            log_day,
             force,
             ctx=self._post_ingest_context(),
-            request_window=RequestWindow(None, committed_end),
+            request_window=RequestWindow(request_start, committed_end),
             chunk_id=chunk_id,
             # 稀疏 PIT 数据集的日级证据走 as-of 快照链（#394/#521），
             # 台账维持锚日单行——逐日落账仅适用 covering snapshot 验证
@@ -777,7 +843,11 @@ class IngestionCoordinator:
             # 无 evidence committer 的降级路径没有 checkpoint 可挡——结果
             # 层面判失败，让 BackfillResult/编排层看见可重试缺口。
             return chunk_day_fetch_failed_result(dataset, request_start)
-        return result
+        return (
+            archive_pending
+            if result.status == "success" and archive_pending
+            else result
+        )
 
     def _fetch_planned_chunk(
         self,

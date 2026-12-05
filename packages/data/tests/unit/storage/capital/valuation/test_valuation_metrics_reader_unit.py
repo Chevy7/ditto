@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
 import polars as pl
 import pytest
@@ -80,6 +80,31 @@ def test_get_empty_table(reader: ValuationMetricsReader) -> None:
     result = reader.get("600000.SH", date(2024, 1, 5))
     assert len(result) == 0
     assert isinstance(result, pl.DataFrame)
+
+
+def test_valuation_history_keeps_values_after_a_long_run_of_nulls(
+    reader: ValuationMetricsReader, in_memory_db: SQLiteClient
+) -> None:
+    first = date(2024, 1, 1)
+    days = [first + timedelta(days=offset) for offset in range(105)]
+    in_memory_db.executemany(
+        """INSERT INTO valuation_metrics
+        (instrument_id, trade_date, knowledge_date, effective_from, free_float_shares)
+        VALUES (?, ?, ?, ?, ?)""",
+        [
+            ("600000.SH", day, day, day, 1500000.0 if day == first else None)
+            for day in days
+        ],
+    )
+    in_memory_db.commit()
+
+    for frame in (
+        reader.get("600000.SH", days[-1]),
+        reader.get_range("600000.SH", first, days[-1], as_of_date=days[-1]),
+    ):
+        values = frame["free_float_shares"]
+        assert values.null_count() == 104
+        assert values.drop_nulls().to_list() == [1500000.0]
 
 
 def test_get_no_data(

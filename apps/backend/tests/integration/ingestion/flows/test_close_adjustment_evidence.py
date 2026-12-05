@@ -21,6 +21,10 @@ from ditto_application.processes.ingestion.advance_history import (
     PublishCloseHistory,
 )
 from ditto_application.processes.ingestion.eod_readiness import EodReadinessReport
+from ditto_application.processes.ingestion.frozen_history import (
+    FrozenHistoryProvider,
+    HistoryFreezeRequest,
+)
 from ditto_application.processes.ingestion.historical_members import (
     FULL_A_SHARE_HISTORY,
 )
@@ -55,14 +59,17 @@ from ditto_data.ingestion.partition_state import (
 )
 from ditto_data.ingestion.partition_state_store import SQLitePartitionLifecycleStore
 from ditto_data.models.ingestion import IngestionResult
+from ditto_data.provider import BarQuery
 from ditto_data.quality.engine import QualityEngine
 from ditto_data.quality.spec import DatasetRules, DQSpec
 from ditto_data.services.canonical_data import (
     CanonicalDataService,
     CanonicalDataset,
+    CanonicalRead,
     PublicationInputs,
 )
 from ditto_data.sources.fuyao.client import date_to_ms
+from ditto_kernel.identity import InstrumentId
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -100,14 +107,23 @@ class Sources:
         )
         return self.retain(dataset, frame, at)
 
-    def retain(self, dataset: str, frame: pl.DataFrame, at: datetime) -> str:
+    def retain(
+        self,
+        dataset: str,
+        frame: pl.DataFrame,
+        at: datetime,
+        *,
+        day: date | None = None,
+        completed_at: datetime | None = None,
+    ) -> str:
         artifact = self.payloads.retain_payload(
             dataset_id=dataset, source="tushare", payload=frame
         )
-        start, end = (
-            min(frame["trade_date"]).isoformat(),
-            max(frame["trade_date"]).isoformat(),
-        )
+        if day is None:
+            start = min(frame["trade_date"]).isoformat()
+            end = max(frame["trade_date"]).isoformat()
+        else:
+            start = end = day.isoformat()
         item = ProviderSnapshot.create(
             ProviderSnapshotDraft(
                 dataset_id=dataset,
@@ -125,7 +141,7 @@ class Sources:
                 created_at=at,
             )
         )
-        return self.complete(item)
+        return self.complete(item, at=completed_at)
 
     def observe_empty_calendar(self, day: date, at: datetime) -> str:
         date_key = day.isoformat()
@@ -156,7 +172,7 @@ class Sources:
             )
         )
 
-    def complete(self, item: ProviderSnapshot) -> str:
+    def complete(self, item: ProviderSnapshot, *, at: datetime | None = None) -> str:
         self.snapshots.append_snapshot(item)
         key = item.snapshot_id
         self.lifecycle.plan_partition(
@@ -182,7 +198,7 @@ class Sources:
         self.lifecycle.advance_partition(
             key,
             PartitionLifecycleStatus.COMPLETE,
-            occurred_at=item.created_at,
+            occurred_at=at or item.created_at,
             evidence_id=key,
         )
         return key
@@ -279,6 +295,137 @@ def _assert_original_receipt(report: CloseReadinessResponse, digest: object) -> 
     assert report.first_adjustment_reconciliation.status == "conflict"
     assert report.deadlines[0].adjustment_reconciliation is not None
     assert report.deadlines[0].adjustment_reconciliation.fuyao_sha256 == digest
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize(
+    ("other_list_date", "other_delist_date"),
+    [(_EARLIER, None), (_DAY, _DAY)],
+    ids=["already_listed", "contradictory_listing"],
+)
+def test_close_first_listing_evidence_is_cutoff_bound_and_keeps_pair_counts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    time_machine,
+    other_list_date: date,
+    other_delist_date: date | None,
+) -> None:
+    time_machine.move_to(_NOW, tick=False)
+    pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
+    try:
+        sources = Sources(tmp_path, SQLiteClient(pool))
+        before = _NOW - timedelta(minutes=4)
+        later = _NOW + timedelta(minutes=10)
+        paired, ipo, listed_earlier, invalid, duplicate, same_day_event = _CODES
+        unmapped = "688845.SH"
+        sources.snapshot(
+            "adj_factor",
+            "adj_factor",
+            [(paired, _EARLIER, 10.0), (paired, _DAY, 10.0 / 0.95)]
+            + [
+                (ticker, _DAY, 1.0)
+                for ticker in (ipo, listed_earlier, duplicate, same_day_event, unmapped)
+            ]
+            + [(invalid, _DAY, 0.0), (duplicate, _DAY, 2.0)],
+            before,
+        )
+        sources.snapshot("stock_daily", "close", [(paired, _EARLIER, 10.0)], before)
+        sources.retain(
+            "calendar",
+            pl.DataFrame({"trade_date": [_EARLIER], "is_open": [True]}),
+            before,
+        )
+        listings = pl.DataFrame(
+            {
+                "source_ticker": _CODES[1:],
+                "list_date": [_DAY, other_list_date, _DAY, _DAY, _DAY],
+                "list_status": ["L"] * 5,
+                "delist_date": [None, other_delist_date, None, None, None],
+            },
+            schema_overrides={"delist_date": pl.Date},
+        )
+        stock_basic = sources.retain("stock_basic", listings, before, day=_DAY)
+        late_listing = sources.retain(
+            "stock_basic",
+            listings.vstack(
+                pl.DataFrame(
+                    {
+                        "source_ticker": [unmapped],
+                        "list_date": [_DAY],
+                        "list_status": ["L"],
+                        "delist_date": [None],
+                    },
+                    schema_overrides={"delist_date": pl.Date},
+                )
+            ),
+            later,
+            day=_DAY,
+        )
+        _wire_close(monkeypatch, tmp_path, sources.reader)
+        dump = _retain_dump(
+            tmp_path, [(paired, _DAY, 0.5), (same_day_event, _DAY, 0.5)], before
+        )
+        result = dq_reconcile.run_close_dq_reconcile(_DAY.isoformat(), dump)
+        assert result["status"] == "partial"
+        assert stock_basic in result["primary_snapshot_ids"]
+        assert late_listing not in result["primary_snapshot_ids"]
+        assert (
+            result["paired"],
+            result["comparable"],
+            result["within_tolerance"],
+            result["conflicts"],
+        ) == (1, 1, 1, 0)
+        assert {(row["ticker"], row["reason"]) for row in result["findings"]} == {
+            (ipo, "first_listing_no_prior_factor"),
+            (listed_earlier, "primary_underivable"),
+            (invalid, "primary_underivable"),
+            (duplicate, "primary_underivable"),
+            (duplicate, "primary_duplicate"),
+            (same_day_event, "primary_underivable"),
+            (same_day_event, "secondary_only"),
+            (same_day_event, "missing_prev_close"),
+            (unmapped, "primary_underivable"),
+            (unmapped, "primary_unmapped"),
+        }
+
+        store = CloseSessionEvidence(tmp_path)
+        publication = ClosePublicationReceipt(
+            trade_date=_DAY, checked_at=_NOW, status="waiting", factor_status="waiting"
+        )
+        store.write(publication)
+        store.record_cutoff(publication, _NOW, _NOW, ())
+        time_machine.move_to(later, tick=False)
+        recovered = dq_reconcile.run_close_dq_reconcile(_DAY.isoformat(), dump)
+        assert late_listing in recovered["primary_snapshot_ids"]
+        assert (
+            recovered["paired"],
+            recovered["comparable"],
+            recovered["within_tolerance"],
+        ) == (1, 1, 1)
+        result_by_ticker = {
+            row["reason"] for row in recovered["findings"] if row["ticker"] == unmapped
+        }
+        assert result_by_ticker == {"first_listing_no_prior_factor", "primary_unmapped"}
+        report = close_session.read_close_session(_DAY)
+        original = report.first_adjustment_reconciliation
+        assert original is not None
+        assert original.primary_cutoff == _NOW
+        assert report.deadlines[0].adjustment_reconciliation == original
+        assert {row.reason for row in original.findings if row.ticker == unmapped} == {
+            "primary_underivable",
+            "primary_unmapped",
+        }
+
+        # A valid retained dump covering other dates alone cannot vouch for D.
+        no_coverage = _retain_dump(tmp_path, [(paired, _EARLIER, 0.5)], later)
+        quiet = dq_reconcile.run_close_dq_reconcile(_DAY.isoformat(), no_coverage)
+        assert quiet["comparable"] == 0
+        assert not quiet["passed"]
+        assert (ipo, "primary_underivable") in {
+            (row["ticker"], row["reason"]) for row in quiet["findings"]
+        }
+    finally:
+        pool.close_all()
 
 
 @pytest.mark.pit
@@ -606,7 +753,18 @@ def _assert_legacy_publication(report, store, publication):
     }
 
 
-def _publish_fixture_scope(canonical, scope_key, asset, iid, *, day=_DAY, start=None):
+def _publish_fixture_scope(
+    canonical,
+    scope_key,
+    asset,
+    iid,
+    *,
+    day=_DAY,
+    start=None,
+    native_limits=True,
+    execution_gap=None,
+    source_cutoff=None,
+):
     past = day.replace(year=2025)
     frame = pl.DataFrame(
         {
@@ -633,19 +791,54 @@ def _publish_fixture_scope(canonical, scope_key, asset, iid, *, day=_DAY, start=
         cash_dividends=(),
         share_conversions=(),
     )
-    return canonical.publish(
-        {
-            name: CanonicalDataset(frame, "trade_date", ("instrument_id", "trade_date"))
-            for name in (
-                "calendar",
-                f"{asset}_daily",
-                f"{asset}_execution",
-                "fund_adj" if asset == "etf" else "adj_factor",
+    observations = ("fixture",)
+    datasets = {
+        name: CanonicalDataset(frame, "trade_date", ("instrument_id", "trade_date"))
+        for name in (
+            "calendar",
+            f"{asset}_daily",
+            f"{asset}_execution",
+            "fund_adj" if asset == "etf" else "adj_factor",
+        )
+    }
+    if asset == "etf":
+        origin = "snapshot:tushare:etf_limit:sha256:" + "e" * 64
+        execution = frame.with_columns(
+            pl.lit(f"{iid:06d}.SH").alias("source_ticker"),
+            pl.lit(100.0).alias("volume"),
+            pl.lit(11.0).alias("limit_up"),
+            pl.lit(9.0).alias("limit_down"),
+            pl.lit(origin if native_limits else None, dtype=pl.String).alias(
+                "limit_source_snapshot_id"
+            ),
+            pl.lit("native" if native_limits else "rule_derived").alias(
+                "price_limit_source"
+            ),
+            pl.lit(execution_gap, dtype=pl.String).alias("execution_gap"),
+        )
+        datasets["etf_execution"] = CanonicalDataset(
+            execution, "trade_date", ("instrument_id", "trade_date"), "execution"
+        )
+        if native_limits:
+            datasets["etf_limit"] = CanonicalDataset(
+                frame.select(
+                    "instrument_id",
+                    "trade_date",
+                    "knowledge_date",
+                    pl.lit(origin).alias("source_snapshot_id"),
+                    pl.lit(11.0).alias("up_limit"),
+                    pl.lit(9.0).alias("down_limit"),
+                ),
+                "trade_date",
+                ("instrument_id", "trade_date"),
+                "execution",
             )
-        },
+            observations += (origin,)
+    return canonical.publish(
+        datasets,
         PublicationInputs(
-            source_observations=("fixture",),
-            source_cutoff=_NOW + (day - _DAY),
+            source_observations=observations,
+            source_cutoff=source_cutoff or _NOW + (day - _DAY),
             mapping_hash="a" * 64,
             rules_hash="b" * 64,
             code_hash="c" * 64,
@@ -775,6 +968,236 @@ def test_repeated_scope_loss_keeps_its_own_cutoff_with_other_scope_pending(
         FULL_A_SHARE_HISTORY: "published_after_deadline",
         CLOSE_ETF_HISTORY: "open_at_check",
     }
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_frozen_etf_limit_waits_for_the_latest_checkpoint(tmp_path: Path) -> None:
+    ticker = "510300.SH"
+    start, end = _EARLIER.isoformat(), _DAY.isoformat()
+    pool = SQLitePool(str(tmp_path / "metadata.sqlite"))
+    try:
+        sources = Sources(tmp_path, SQLiteClient(pool))
+        canonical = CanonicalDataService(tmp_path / "canonical")
+        days = [_EARLIER, _DAY]
+        keys = pl.DataFrame(
+            {
+                "source_ticker": [ticker, ticker],
+                "trade_date": days,
+                "knowledge_date": [day + timedelta(days=1) for day in days],
+            }
+        )
+        bars = keys.with_columns(
+            open=pl.lit(4.4),
+            close=pl.lit(4.4),
+            pre_close=pl.lit(4.4),
+            high=pl.lit(4.5),
+            low=pl.lit(4.3),
+            volume=pl.lit(100.0),
+            amount=pl.lit(100.0),
+        )
+        sources.retain("etf_daily", bars, _NOW)
+        sources.retain("fund_adj", keys.with_columns(adj_factor=pl.lit(1.0)), _NOW)
+        sources.retain(
+            "calendar",
+            pl.DataFrame({"trade_date": days, "is_open": [True, True]}),
+            _NOW,
+        )
+        limits = keys.with_columns(up_limit=pl.lit(4.84), down_limit=pl.lit(3.96))
+        original = sources.retain("etf_limit", limits.head(1), _NOW)
+        current = sources.retain("etf_limit", limits.tail(1), _NOW)
+        revision = sources.retain(
+            "etf_limit",
+            limits.head(1).with_columns(up_limit=pl.lit(4.841)),
+            _NOW + timedelta(minutes=2),
+            completed_at=_NOW + timedelta(minutes=4),
+        )
+
+        def frozen_prices(minutes: int) -> list[tuple[object, ...]]:
+            cutoff = _NOW + timedelta(minutes=minutes)
+            provider = FrozenHistoryProvider(sources.reader, frozen_at=cutoff)
+            provider.pin_preparation_sources("fixture", canonical, None)
+            provider.freeze(
+                HistoryFreezeRequest(
+                    {ticker: InstrumentId(2_000_001)}, "etf", start, end
+                )
+            )
+            frame = provider.get_bars(
+                BarQuery(
+                    instruments=(ticker,),
+                    start=start,
+                    end=end,
+                    with_execution_state=True,
+                )
+            )
+            return (
+                frame.sort("trade_date")
+                .select("close", "limit_up", "limit_source_snapshot_id")
+                .rows()
+            )
+
+        assert frozen_prices(1) == [(4.4, 4.84, original), (4.4, 4.84, current)]
+        assert frozen_prices(3) == [(4.4, None, None), (4.4, 4.84, current)]
+        assert frozen_prices(5) == [(4.4, 4.841, revision), (4.4, 4.84, current)]
+    finally:
+        pool.close()
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_etf_close_accepts_verified_derived_limits_after_an_execution_conflict(
+    close_publications,
+    time_machine,
+):
+    canonical, _, old_etf = close_publications
+    day = _DAY + timedelta(days=1)
+    time_machine.move_to(_NOW + timedelta(days=1), tick=False)
+    candidate = Mock()
+    publisher = PublishCloseHistory(
+        canonical,
+        Mock(is_trading_session=Mock(return_value=True)),
+        candidate,
+        Mock(),
+        Mock(),
+    )
+    candidate.run.side_effect = lambda _: _publish_fixture_scope(
+        canonical,
+        CLOSE_ETF_HISTORY,
+        "etf",
+        4,
+        day=day,
+        native_limits=False,
+        execution_gap="unverified_price_limit",
+    )
+    verify = Mock()
+    with pytest.raises(AppBuilderError, match="ETF 当日涨跌停价") as raised:
+        publisher.run_scope(day.isoformat(), CLOSE_ETF_HISTORY, verify)
+    assert raised.value.details["close_inputs_pending"] is False
+    verify.assert_not_called()
+    assert canonical.bind(scope_key=CLOSE_ETF_HISTORY).version_id == old_etf
+    assert canonical.release_registrations(day) == {}
+    research = _publish_fixture_scope(
+        canonical, CLOSE_ETF_HISTORY, "etf", 4, day=day, native_limits=False
+    )
+
+    candidate.run.side_effect = lambda _: _publish_fixture_scope(
+        canonical, CLOSE_ETF_HISTORY, "etf", 4, day=day, native_limits=False
+    )
+    latest = publisher.run_scope(day.isoformat(), CLOSE_ETF_HISTORY, verify)
+    verify.assert_called_once_with(latest)
+    assert (
+        canonical.release_registrations(day)[CLOSE_ETF_HISTORY].version_id
+        == latest[CLOSE_ETF_HISTORY]
+    )
+    assert canonical.bind(old_etf).version_id == old_etf
+    assert canonical.bind(research).version_id == research
+    assert canonical.read(
+        canonical.bind(latest[CLOSE_ETF_HISTORY]),
+        "etf_execution",
+        CanonicalRead(start=day, end=day),
+    )["price_limit_source"].to_list() == ["rule_derived"]
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_close_repair_upgrades_a_derived_release_only_after_native_arrival(
+    close_publications, time_machine, monkeypatch
+):
+    canonical, stock, _ = close_publications
+    day = _DAY + timedelta(days=1)
+    first_cutoff = _NOW + timedelta(days=1)
+    received_at = first_cutoff + timedelta(minutes=5)
+    origin = "snapshot:tushare:etf_limit:sha256:" + "e" * 64
+    source_reader = Mock(spec=SnapshotReadService)
+    source_reader.list_snapshots.return_value = (
+        Mock(
+            market_wide=True,
+            request_start=day.isoformat(),
+            request_end=day.isoformat(),
+            payload_retained=True,
+            snapshot_id=origin,
+        ),
+    )
+    source_reader.completed_ids.side_effect = lambda _, cutoff: (
+        frozenset({origin}) if cutoff >= received_at else frozenset()
+    )
+    source_reader.read.return_value.frame = pl.DataFrame(
+        {
+            "source_ticker": ["000004.SH"],
+            "trade_date": [day],
+            "up_limit": [11.0],
+            "down_limit": [9.0],
+        }
+    )
+    candidate = Mock()
+    candidate.run.side_effect = lambda _: _publish_fixture_scope(
+        canonical, CLOSE_ETF_HISTORY, "etf", 4, day=day, native_limits=False
+    )
+    publisher = PublishCloseHistory(
+        canonical,
+        Mock(is_trading_session=Mock(return_value=True)),
+        candidate,
+        Mock(),
+        source_reader,
+    )
+    verify = Mock()
+    time_machine.move_to(first_cutoff, tick=False)
+    derived = publisher.run_scope(day.isoformat(), CLOSE_ETF_HISTORY, verify)
+    derived_id = derived[CLOSE_ETF_HISTORY]
+    candidate.run.side_effect = lambda _: _publish_fixture_scope(
+        canonical, CLOSE_ETF_HISTORY, "etf", 4, day=day, source_cutoff=received_at
+    )
+    assert publisher.run_scope(day.isoformat(), CLOSE_ETF_HISTORY, verify) == derived
+    source_reader.read.assert_not_called()
+
+    time_machine.move_to(received_at, tick=False)
+    late_snapshots = source_reader.list_snapshots.return_value
+    source_reader.list_snapshots.return_value = ()
+
+    def ingest_native(*_, **__):
+        source_reader.list_snapshots.return_value = late_snapshots
+        return ("etf_limit",)
+
+    repair = Mock(side_effect=ingest_native)
+    monkeypatch.setattr(close_session, "repair_missing_close_inputs", repair)
+    prior = ClosePublicationReceipt(
+        trade_date=day,
+        checked_at=first_cutoff,
+        status="published",
+        data_version_id=stock,
+        etf_data_version_id=derived_id,
+    )
+    monkeypatch.setattr(close_session, "_stale_code_identity", lambda: None)
+    monkeypatch.setattr(
+        close_session,
+        "publish_close_history",
+        lambda trade_date, scope_key: publisher.run_scope(
+            trade_date, scope_key, verify
+        ),
+    )
+
+    def observe(*_, scopes):
+        assert scopes == (close_session.CloseScope.ETF,)
+        version = canonical.release_registrations(day)[CLOSE_ETF_HISTORY].version_id
+        return prior.model_copy(update={"etf_data_version_id": version}), None
+
+    monkeypatch.setattr(close_session, "_observe_committed_publication", observe)
+    container = Mock(get=Mock(return_value=publisher))
+    report = EodReadinessReport(day, "open", received_at, (), ())
+    recovered = close_session._recover_published_etf_limits(
+        container,
+        Mock(),
+        report,
+        prior,
+        3,
+    )
+    assert recovered is not None
+    assert recovered.etf_data_version_id != derived_id
+    assert recovered.data_version_id == stock
+    assert canonical.bind(derived_id).version_id == derived_id
+    repair.assert_called_once_with(
+        container, report, 3, stock_current=True, etf_limits_pending=True
+    )
 
 
 @pytest.mark.integration

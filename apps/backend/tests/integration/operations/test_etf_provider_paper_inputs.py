@@ -23,8 +23,78 @@ from ditto_data.catalog.provider_payload import (
     ProviderPayloadArtifact,
     ProviderPayloadReader,
 )
+from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
 from ditto_data.services.metadata_service import MetadataService
+from ditto_data.sources.reference_config import (
+    EtfReferenceConfigSource,
+    get_default_etf_reference_config_path,
+)
+from ditto_execution.reality.ordinary_equity import CashEquityListing
+from ditto_execution.reality.ordinary_etf import etf_rule_history
+from ditto_kernel.identity import InstrumentId
+
+
+@pytest.mark.pit
+def test_broad_etf_declarations_cover_year_boundary_and_keep_historical_band() -> None:
+    repo = Path(__file__).parents[5]
+    facts = EtfReferenceConfigSource(
+        get_default_etf_reference_config_path(repo)
+    ).fetch_etf_reference()
+    roster = {
+        "159901.SZ": 0.10,
+        "159902.SZ": 0.10,
+        "159903.SZ": 0.10,
+        "159915.SZ": 0.20,
+        "159949.SZ": 0.20,
+        "510050.SH": 0.10,
+        "510180.SH": 0.10,
+        "510210.SH": 0.10,
+        "510290.SH": 0.10,
+        "510300.SH": 0.10,
+        "510500.SH": 0.10,
+        "512100.SH": 0.10,
+        "588000.SH": 0.20,
+    }
+    for iid, (ticker, band) in enumerate(roster.items(), 1):
+        code, suffix = ticker.split(".")
+        listing = CashEquityListing(
+            InstrumentId(iid),
+            code,
+            "etf",
+            {"SH": "SSE", "SZ": "SZSE"}[suffix],
+            "2011-12-09" if code == "159915" else "2021-01-01",
+            None,
+        )
+        declarations = facts.filter(pl.col("source_ticker") == ticker).to_dicts()
+        # The 2027 date exercises rule validity using a simulated open session.
+        for day in ("2026-12-31", "2027-01-04"):
+            ((definition, rule, _),) = etf_rule_history(
+                listing,
+                facts=declarations,
+                commission_rate=0.0003,
+                start=day,
+                end=day,
+                trading_days=[day],
+            )
+            assert (
+                definition.board_segment,
+                definition.currency,
+                definition.lot_size,
+                definition.tick_size,
+                rule.settlement_cycle,
+                rule.price_limit_pct,
+            ) == ("equity_etf", "CNY", 100, 0.001, 1, band), (ticker, day)
+        if code == "159915":
+            historical = etf_rule_history(
+                listing,
+                facts=declarations,
+                commission_rate=0.0003,
+                start="2020-08-21",
+                end="2020-08-24",
+                trading_days=["2020-08-21", "2020-08-24"],
+            )
+            assert [rule.price_limit_pct for _, rule, _ in historical] == [0.10, 0.20]
 
 
 def _response(request: httpx.Request) -> httpx.Response:
@@ -48,6 +118,13 @@ def _response(request: httpx.Request) -> httpx.Response:
             "etf_type",
         ]
         rows = [["510300.SH", "沪深300", "20120528", "L", "000300.SH", "境内"]]
+    elif api == "etf_limit":
+        fields = ["ts_code", "trade_date", "up_limit", "down_limit"]
+        rows = (
+            [["510300.SH", "20260930", 4.84, 3.96]]
+            if body["params"]["trade_date"] == "20260930"
+            else []
+        )
     elif api == "fund_daily":
         fields = [
             "ts_code",
@@ -287,6 +364,33 @@ def configured_etf_reference(
             result = bundle.coordinator.ingest_date(dataset, "2026-09-30")
             assert result.status == "success", result
     return root, config_path
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_native_etf_limit_uses_provider_and_retains_price_evidence(
+    configured_etf_reference: tuple[Path, Path],
+) -> None:
+    with (
+        create_ingestion_bundle("tushare") as bundle,
+        closing(make_app_container()) as container,
+    ):
+        result = bundle.coordinator.ingest_date("etf_limit", "2026-09-30")
+        assert result.status == "success", result
+        empty = bundle.coordinator.ingest_date("etf_limit", "2026-09-29")
+        assert (empty.status, empty.error) == ("failed", "EMPTY_DATA_UNEXPECTED")
+        snapshots = container.get(ProviderSnapshotReader)
+        (snapshot,) = snapshots.list_snapshots(dataset_id="etf_limit", source="tushare")
+        reader = SnapshotReadService(
+            snapshots, container.get(ProviderPayloadReader), bundle.lifecycle_reader
+        )
+        frame = reader.read(
+            snapshot.snapshot_id, completed_before=datetime.now(UTC)
+        ).frame
+        assert frame.select("source_ticker", "up_limit", "down_limit").rows() == [
+            ("510300.SH", 4.84, 3.96)
+        ]
+        assert str(frame["knowledge_date"][0]) == "2026-10-01"
 
 
 @pytest.mark.integration

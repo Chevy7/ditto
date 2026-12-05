@@ -54,6 +54,7 @@ def _provider(
     revised_eps: float | None = None,
     revision_observed_at: datetime | None = None,
     original_reobserved_at: datetime | None = None,
+    financial_report_types: tuple[str, str] | None = None,
     etf_reference: pl.DataFrame | None = None,
     etf_share_conversions: pl.DataFrame | None = None,
 ):
@@ -131,11 +132,18 @@ def _provider(
         frames["etf_reference"] = etf_reference
     if etf_share_conversions is not None:
         frames["etf_share_conversions"] = etf_share_conversions
+    if financial_report_types is not None:
+        frames["income_statement"] = frames["income_statement"].with_columns(
+            pl.Series("source_report_type", financial_report_types),
+            pl.Series("knowledge_date", [days[0], days[2]]),
+        )
     snapshots = []
     contents = {}
     for index, (dataset, frame) in enumerate(frames.items()):
         receipt = (
-            datetime(2014, 10, 13, 12, tzinfo=UTC)
+            _RECEIPT
+            if financial_report_types is not None and dataset == "income_statement"
+            else datetime(2014, 10, 13, 12, tzinfo=UTC)
             if revised_eps is not None and dataset == "income_statement"
             else datetime(2014, 10, 12, 12, tzinfo=UTC)
             if dataset in {"income_statement", "balance_sheet"}
@@ -244,6 +252,52 @@ def _provider(
         )
     )
     return provider, snapshots, contents
+
+
+def test_tushare_etf_execution_bounds_require_the_verified_price_precision_window():
+    dates = [date(2023, 6, 15), date(2023, 6, 16)]
+    frame = pl.DataFrame(
+        {
+            "source_ticker": ["510300.SH"] * 2,
+            "trade_date": dates,
+            "knowledge_date": [day + timedelta(days=1) for day in dates],
+            "up_limit": [4.35, 4.351],
+            "down_limit": [3.56, 3.559],
+        }
+    )
+    snapshot = ProviderSnapshot.create(
+        ProviderSnapshotDraft(
+            dataset_id="etf_limit",
+            source="tushare",
+            request_start=dates[0].isoformat(),
+            request_end=dates[-1].isoformat(),
+            schema_version="etf_limit.v1",
+            checksum="a" * 32,
+            canonical_asset=DataAssetRef("etf_limit", "market"),
+            request_parameters_hash="b" * 32,
+            response_metadata=(),
+            row_count=frame.height,
+            payload_uri="limits.parquet",
+            payload_retained=True,
+            created_at=_RECEIPT,
+        )
+    )
+    reader = MagicMock(spec=SnapshotReadService)
+    reader.list_snapshots.return_value = (snapshot,)
+    reader.read.return_value = SnapshotContents(snapshot, None, _RECEIPT, frame)
+    reader.completed_ids.return_value = frozenset({snapshot.snapshot_id})
+    provider = FrozenHistoryProvider(reader, frozen_at=_RECEIPT)
+    scope = {"510300.SH": _IID}
+
+    provider._freeze_etf_limits(
+        HistoryFreezeRequest(scope, "etf", dates[0].isoformat(), dates[-1].isoformat()),
+        scope,
+    )
+
+    limits = _eager(provider._frames["etf_limit"])
+    assert limits.select("trade_date", "up_limit", "down_limit").rows() == [
+        (dates[-1], 4.351, 3.559)
+    ]
 
 
 @pytest.mark.parametrize("stock", [True, False])
@@ -411,6 +465,27 @@ def test_financial_versions_follow_recorded_observations():
     )
     assert provider.financial_snapshot([_IID], date(2014, 10, 15))["eps"].item() == 1.0
     assert provider.financial_snapshot([_IID], date(2014, 10, 16))["eps"].item() == 2.0
+
+
+@pytest.mark.parametrize(("revision_type", "later_eps"), [("4", 999.0), ("1", 1.0)])
+def test_financial_history_uses_dated_report_versions(
+    revision_type, later_eps, monkeypatch
+):
+    monkeypatch.setattr(
+        "ditto_application.processes.ingestion.frozen_history.verify_statement_publications",
+        lambda _reader, _snapshot, frame, **_kwargs: frame,
+    )
+    provider, _, _ = _provider(financial_report_types=("5", revision_type))
+
+    at_announcement = provider.get_income_statement(int(_IID), date(2014, 10, 13))
+    assert at_announcement is not None
+    assert at_announcement.is_empty()
+    before_revision = provider.get_income_statement(int(_IID), date(2014, 10, 15))
+    assert before_revision is not None
+    assert before_revision["eps"].item() == 1.0
+    after_revision = provider.get_income_statement(int(_IID), date(2014, 10, 16))
+    assert after_revision is not None
+    assert after_revision["eps"].item() == later_eps
 
 
 def test_financial_reobservation_restores_previous_values_at_its_own_cutoff():
@@ -714,7 +789,7 @@ def test_huangtai_retained_halt_factors_require_a_same_source_predecessor(
     )
     rules = InMemoryRuleProvider({iid: definition}, {iid: [trading]}, {iid: [fees]})
     verified = ordinary_market_transform(
-        rules, start_date=query.start, retain_stock_conflicts=True
+        rules, start_date=query.start, retain_execution_conflicts=True
     )(execution)
     assert verified["adj_factor"].to_list() == [1.6856, 1.686, 1.686]
     assert verified["adjustment_source_snapshot_id"].to_list() == [

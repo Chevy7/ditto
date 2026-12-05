@@ -20,14 +20,17 @@ artifact 与 payload 留存是证据树，缺失不阻断恢复但对应历史�
 from __future__ import annotations
 
 import argparse
+import ctypes
+import os
 import re
 import sqlite3
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import closing
 from datetime import date
 from hashlib import file_digest
 from pathlib import Path
+from shutil import copy2
 from typing import Any
 
 import orjson
@@ -201,7 +204,25 @@ def _database_presence(data_root: Path, relative: str) -> Path | None:
     return None
 
 
-def backup_workstation_state(*, data_root: Path, backup_dir: Path) -> dict[str, Any]:
+def _apfs_clone_copy() -> Callable[[Path, Path], None]:
+    """Use independent APFS inodes with shared extents, with no full-copy fallback."""
+    if sys.platform != "darwin":
+        raise RecipeError("APFS clone mode requires macOS")
+    clonefile = ctypes.CDLL(None, use_errno=True).clonefile
+    clonefile.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int]
+    clonefile.restype = ctypes.c_int
+
+    def copy(source: Path, target: Path) -> None:
+        if clonefile(os.fsencode(source), os.fsencode(target), 0) != 0:
+            error = ctypes.get_errno()
+            raise OSError(error, os.strerror(error), target)
+
+    return copy
+
+
+def backup_workstation_state(
+    *, data_root: Path, backup_dir: Path, clone: bool = False
+) -> dict[str, Any]:
     """Back up stopped writers while excluding canonical publication."""
     data_root = _require_dir(data_root)
     try:
@@ -212,6 +233,7 @@ def backup_workstation_state(*, data_root: Path, backup_dir: Path) -> dict[str, 
                 data_root=data_root,
                 backup_dir=backup_dir,
                 close_evidence=close_evidence,
+                copy_file=_apfs_clone_copy() if clone else copy2,
             )
     except ValueError as error:
         raise RecipeError(str(error)) from error
@@ -341,6 +363,7 @@ def _backup_stopped_state(
     data_root: Path,
     backup_dir: Path,
     close_evidence: dict[str, Any],
+    copy_file: Callable[[Path, Path], object],
 ) -> dict[str, Any]:
     """按清单备份全部物理库与证据树，写 manifest 并逐项校验."""
     data_root = _require_dir(data_root)
@@ -379,7 +402,9 @@ def _backup_stopped_state(
                     {"kind": "evidence_tree", "path": relative, "present": False}
                 )
                 continue
-            report = backup_payload_tree(source, backup_dir / relative)
+            report = backup_payload_tree(
+                source, backup_dir / relative, copy_file=copy_file
+            )
             entries.append(
                 {
                     "kind": "evidence_tree",
@@ -413,6 +438,7 @@ def restore_workstation_state(
     *,
     backup_dir: Path,
     data_root: Path,
+    clone: bool = False,
 ) -> dict[str, Any]:
     """按 manifest 恢复全部物理库；证据树缺失时显式声明不可重放."""
     backup_dir = _require_dir(backup_dir)
@@ -429,6 +455,7 @@ def restore_workstation_state(
             f"restore target must be empty: {data_root} "
             + "(move the old root aside, verify after restore)"
         )
+    clone_file = _apfs_clone_copy() if clone else None
     restored: list[dict[str, Any]] = []
     for entry in entries:
         if not isinstance(entry, dict):
@@ -438,13 +465,19 @@ def restore_workstation_state(
         if entry.get("kind") == "database":
             restored.append(
                 _restore_database_entry(
-                    entry=entry, source=source, target=data_root / relative
+                    entry=entry,
+                    source=source,
+                    target=data_root / relative,
+                    clone_file=clone_file,
                 )
             )
         elif entry.get("kind") == "evidence_tree":
             restored.append(
                 _restore_tree_entry(
-                    entry=entry, source=source, target=data_root / relative
+                    entry=entry,
+                    source=source,
+                    target=data_root / relative,
+                    copy_file=clone_file or copy2,
                 )
             )
         else:
@@ -459,6 +492,7 @@ def _restore_database_entry(
     entry: dict[str, Any],
     source: Path,
     target: Path,
+    clone_file: Callable[[Path, Path], None] | None,
 ) -> dict[str, Any]:
     """恢复一个必需库；未初始化域零写入并留痕."""
     if entry.get("present") is False:
@@ -469,7 +503,20 @@ def _restore_database_entry(
         }
     if not source.exists():
         raise RecipeError(f"required backup missing: {source}")
-    report = restore_database(source, target)
+    if clone_file is None:
+        report = restore_database(source, target)
+    else:
+        wal = source.with_name(source.name + "-wal")
+        if wal.exists() and wal.stat().st_size:
+            raise RecipeError(f"backup has a nonempty SQLite WAL: {entry['path']}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            clone_file(source, target)
+        except OSError as error:
+            raise RecipeError(
+                f"database clone failed: {entry['path']}: {error}"
+            ) from error
+        report = inspect_database(target)
     if report.logical_sha256 != entry["logical_sha256"]:
         raise RecipeError(f"restored business facts mismatch: {entry['path']}")
     return {
@@ -484,12 +531,13 @@ def _restore_tree_entry(
     entry: dict[str, Any],
     source: Path,
     target: Path,
+    copy_file: Callable[[Path, Path], object],
 ) -> dict[str, Any]:
     """恢复一个证据树；缺失时按树记录不可重放声明."""
     note = entry.get("note") or _evidence_tree_note(str(entry.get("path")))
     if entry.get("present") is False or not source.exists():
         return {"path": entry["path"], "restored": False, "note": note}
-    restore_payload_tree(source, target)
+    restore_payload_tree(source, target, copy_file=copy_file)
     return {"path": entry["path"], "restored": True}
 
 
@@ -887,9 +935,13 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     backup = sub.add_parser("backup", help="停写后按清单备份")
     backup.add_argument("--data-root", type=Path, required=True)
     backup.add_argument("--backup-dir", type=Path, required=True)
+    backup.add_argument("--clone", action="store_true", help="同一 APFS 卷克隆证据树")
     restore = sub.add_parser("restore", help="恢复到空目标根")
     restore.add_argument("--backup-dir", type=Path, required=True)
     restore.add_argument("--data-root", type=Path, required=True)
+    restore.add_argument(
+        "--clone", action="store_true", help="同一 APFS 卷克隆已核验的备份"
+    )
     verify = sub.add_parser("verify", help="校验恢复结果")
     verify.add_argument("--data-root", type=Path, required=True)
     return parser.parse_args(argv)
@@ -901,15 +953,15 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "backup":
             payload = backup_workstation_state(
-                data_root=args.data_root, backup_dir=args.backup_dir
+                data_root=args.data_root, backup_dir=args.backup_dir, clone=args.clone
             )
         elif args.command == "restore":
             payload = restore_workstation_state(
-                backup_dir=args.backup_dir, data_root=args.data_root
+                backup_dir=args.backup_dir, data_root=args.data_root, clone=args.clone
             )
         else:
             payload = verify_workstation_state(data_root=args.data_root)
-    except RecipeError as exc:
+    except (RecipeError, SQLiteBackupError, PayloadBackupError) as exc:
         sys.stderr.write(f"FAIL: {exc}\n")
         return 1
     sys.stdout.write(orjson.dumps(payload, option=orjson.OPT_INDENT_2).decode() + "\n")

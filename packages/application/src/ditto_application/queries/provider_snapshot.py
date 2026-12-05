@@ -7,6 +7,7 @@ import polars as pl
 from ditto_data.catalog.metadata import default_dataset_metadata
 from ditto_data.catalog.snapshot_reader import (
     SnapshotContents,
+    SnapshotInstrumentUnavailable,
     SnapshotReadService,
     SourceTickerResolver,
 )
@@ -113,6 +114,10 @@ class ProviderSnapshotQuery:
                     knowledge_cutoff=request.knowledge_cutoff,
                     ticker_resolver=self._ticker_resolver,
                 )
+            except SnapshotInstrumentUnavailable as error:
+                raise AppQueryError(
+                    str(error), code="SNAPSHOT_INSTRUMENT_UNAVAILABLE"
+                ) from error
             except ValueError as error:
                 raise AppQueryError(str(error)) from error
         return SnapshotReplay(report, frames)

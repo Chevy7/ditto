@@ -8,7 +8,11 @@ from math import isfinite
 from zoneinfo import ZoneInfo
 
 import polars as pl
-from ditto_data.services.canonical_data import CanonicalDataService, CanonicalRead
+from ditto_data.services.canonical_data import (
+    BoundPublication,
+    CanonicalDataService,
+    CanonicalRead,
+)
 from ditto_execution.reality.ordinary_equity import CashEquityListing
 from ditto_execution.reality.ordinary_etf import forward_etf_rules
 from ditto_kernel.identity import InstrumentId
@@ -64,13 +68,14 @@ class PublishedPaperInputs:
         )
         if "knowledge_date" not in bars.columns:
             raise AppProcessError("Paper execution bars lack knowledge dates")
-        visible = bars.filter(
-            pl.col("knowledge_date")
-            <= cutoff.astimezone(ZoneInfo("Asia/Shanghai")).date()
-        )
+        cutoff_day = cutoff.astimezone(ZoneInfo("Asia/Shanghai")).date()
+        visible = bars.filter(pl.col("knowledge_date") <= cutoff_day)
         self._bars = {
             int(row["instrument_id"]): row for row in visible.iter_rows(named=True)
         }
+        self._limits = read_published_etf_price_limits(
+            service, self._bound, self.day, cutoff_day
+        )
         reference = service.read(self._bound, "etf_reference").filter(
             (pl.col("effective_from") <= self.day)
             & (
@@ -202,6 +207,13 @@ class PublishedPaperInputs:
             raise AppProcessError(
                 "Paper publication lacks the requested instrument bar"
             )
+        if not has_native_etf_price_limits(
+            self._bound, row, self._limits.get(instrument_id)
+        ):
+            raise AppProcessError(
+                "missing or unverified native ETF price limits: "
+                + f"{self.ticker(instrument_id)} {self.day}"
+            )
         return PaperMarketSnapshotInput(
             dataset_id="etf_daily",
             source=str(self._bound.manifest.inputs.context["source"]),
@@ -219,6 +231,56 @@ class PublishedPaperInputs:
             limit_up=_number(row.get("limit_up"), "limit_up"),
             limit_down=_number(row.get("limit_down"), "limit_down"),
         )
+
+
+def read_published_etf_price_limits(
+    service: CanonicalDataService,
+    bound: BoundPublication,
+    day: date,
+    cutoff_day: date,
+) -> dict[int, dict[str, object]]:
+    """Read only native limit facts visible on the requested decision date."""
+    dataset = bound.manifest.datasets.get("etf_limit")
+    if dataset is None or not dataset.files_for_window(day, day):
+        return {}
+    limits = service.read(bound, "etf_limit", CanonicalRead(start=day, end=day))
+    required = {
+        "instrument_id",
+        "knowledge_date",
+        "source_snapshot_id",
+        "up_limit",
+        "down_limit",
+    }
+    if not required.issubset(limits.columns):
+        raise AppProcessError("published ETF limits lack price or provenance evidence")
+    visible = limits.filter(pl.col("knowledge_date") <= cutoff_day)
+    return {int(row["instrument_id"]): row for row in visible.iter_rows(named=True)}
+
+
+def has_native_etf_price_limits(
+    bound: BoundPublication,
+    row: dict[str, object],
+    limits: dict[str, object] | None,
+) -> bool:
+    """Require exact bounds and origin in the version's retained native table."""
+    inputs = bound.manifest.inputs
+    source = inputs.context.get("source")
+    identity = row.get("limit_source_snapshot_id")
+    up, down = row.get("limit_up"), row.get("limit_down")
+    return (
+        limits is not None
+        and row.get("price_limit_source") == "native"
+        and isinstance(identity, str)
+        and identity.startswith(f"snapshot:{source}:etf_limit:sha256:")
+        and identity in inputs.source_observations
+        and identity == limits.get("source_snapshot_id")
+        and up == limits.get("up_limit")
+        and down == limits.get("down_limit")
+        and isinstance(up, (float, int))
+        and isinstance(down, (float, int))
+        and isfinite(up)
+        and 0 < down < up
+    )
 
 
 def _number(value: object, name: str) -> float:

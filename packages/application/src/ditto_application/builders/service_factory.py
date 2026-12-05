@@ -817,12 +817,15 @@ class BacktestRuntimeBuilder:
         historical_reconstruction: bool,
     ) -> BoundPublication:
         try:
-            return self._canonical_service().bind(
+            canonical = self._canonical_service()
+            universe = runtime.spec.universe
+            explicit_version = data_version_id is not None
+            if not explicit_version and (baseline := canonical.workstation_baseline()):
+                data_version_id = baseline.select((universe,))[universe]
+            return canonical.bind(
                 data_version_id,
-                scope_key=runtime.spec.universe,
-                historical_valuation=(
-                    data_version_id is not None and historical_reconstruction
-                ),
+                scope_key=universe,
+                historical_valuation=explicit_version and historical_reconstruction,
             )
         except ValueError as exc:
             raise AppBuilderError(

@@ -26,7 +26,7 @@ def test_date_filtered_scan_requires_an_explicit_date_column(tmp_path: Path) -> 
 
     with pytest.raises(ValueError, match="date_column is required"):
         scan_parquet(
-            [str(path)],
+            pl.scan_parquet(path),
             [],
             "2024-01-01",
             None,
@@ -40,7 +40,7 @@ def test_scan_supports_start_only_without_sort_or_dedup(tmp_path: Path) -> None:
     path = _write_dates(tmp_path)
 
     result = scan_parquet(
-        [str(path)],
+        pl.scan_parquet(path),
         [],
         "2024-01-02",
         None,
@@ -56,7 +56,7 @@ def test_scan_supports_end_only_without_sort_or_dedup(tmp_path: Path) -> None:
     path = _write_dates(tmp_path)
 
     result = scan_parquet(
-        [str(path)],
+        pl.scan_parquet(path),
         [],
         None,
         "2024-01-02",

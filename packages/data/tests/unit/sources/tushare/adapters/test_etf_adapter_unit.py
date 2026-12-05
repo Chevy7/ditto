@@ -189,10 +189,46 @@ class TestFundDailyUniverseIntersection:
             ("2021-01-05", "150012.SZ", False),
             ("2020-12-31", "1500011.SZ", False),
             ("2024-01-02", "161022!1.SZ", True),
+            ("2021-01-18", "161022A.SZ", False),
+            ("2021-08-16", "161022A.SZ", True),
+            ("2024-01-30", "1610221.SZ", True),
+            ("2024-01-31", "1610221.SZ", False),
+            ("2016-02-24", "1612301.SZ", False),
+            ("2017-12-19", "1612301.SZ", True),
+            ("2018-09-18", "1612301.SZ", False),
+            ("2018-12-20", "5010021.SH", True),
+            ("2018-12-24", "5020001.SH", True),
+            ("2018-12-24", "5020201.SH", True),
+            ("2018-12-26", "5020561.SH", True),
+            ("2018-12-25", "5020561.SH", False),
             ("2024-01-02", "501049!1.SH", True),
             ("2024-01-02", "159915!1.SZ", False),
             ("2025-07-07", "184801.SZ", True),
             ("2025-07-08", "184801.SZ", False),
+            ("2017-03-17", "184721.SZ", True),
+            ("2017-03-20", "184721.SZ", False),
+            ("2017-07-04", "184722.SZ", True),
+            ("2017-07-05", "184722.SZ", False),
+            ("2017-01-03", "184728.SZ", True),
+            ("2017-01-04", "184728.SZ", False),
+            ("2016-09-23", "1648141.SZ", True),
+            ("2016-09-26", "1648141.SZ", False),
+            ("2011-07-24", "1601231.SZ", False),
+            ("2014-01-02", "1601231.SZ", True),
+            ("2016-08-16", "1601231.SZ", True),
+            ("2016-08-17", "1601231.SZ", False),
+            ("2014-01-02", "1618111.SZ", True),
+            ("2014-01-07", "1618111.SZ", False),
+            ("2015-05-06", "1642051.SZ", True),
+            ("2015-05-07", "1642051.SZ", False),
+            ("2014-01-02", "184690.SZ", True),
+            ("2014-01-02", "184691.SZ", True),
+            ("2014-01-02", "184692.SZ", True),
+            ("2014-01-02", "184693.SZ", True),
+            ("2014-01-02", "184698.SZ", True),
+            ("2014-01-02", "184699.SZ", True),
+            ("2014-12-25", "184701.SZ", True),
+            ("2014-12-26", "184701.SZ", False),
         ],
     )
     def test_classifies_historical_non_etf_quotes(self, mocker, day, ticker, excluded):
@@ -486,17 +522,18 @@ class TestFundNavUniverseIntersection:
 
 @pytest.mark.unit
 class TestFundShareAdapter:
-    """#522 fund_share：fd_share 万份，market→exchange 重命名，kd=T+1."""
+    """日份额保留业务日、实际观察日和规范单位。"""
 
-    def test_fetch_fund_share_market_wide_day(self) -> None:
+    @pytest.mark.pit
+    def test_fetch_fund_share_market_wide_day(self, time_machine) -> None:
+        time_machine.move_to("2026-10-03T10:45:00+08:00", tick=False)
         client = MagicMock()
         client.query.return_value = pl.DataFrame(
             {
-                "ts_code": ["551300.SH", "510300.SH"],
+                "ts_code": ["159919.SZ", "510300.SH"],
                 "trade_date": ["20260930", "20260930"],
-                "fd_share": [7040.75, 2411958.77],
-                "fund_type": ["ETF", "ETF"],
-                "market": ["SH", "SH"],
+                "total_share": [7040.75, 2411958.77],
+                "exchange": ["SZSE", "SSE"],
             }
         )
         adapter = ETFTushareAdapter(_client=client)
@@ -504,7 +541,8 @@ class TestFundShareAdapter:
         frame = adapter.fetch_fund_share(trade_date="2026-09-30")
 
         kwargs = client.query.call_args.kwargs
-        assert kwargs["api_name"] == "fund_share"
+        assert kwargs["api_name"] == "etf_share_size"
+        assert kwargs["fields"] == "ts_code,trade_date,total_share,exchange"
         assert kwargs["trade_date"] == "20260930"
         assert frame.columns == [
             "source_ticker",
@@ -517,7 +555,32 @@ class TestFundShareAdapter:
         rows = {r["source_ticker"]: r for r in frame.to_dicts()}
         assert rows["510300.SH"]["fd_share"] == pytest.approx(2411958.77)
         assert rows["510300.SH"]["exchange"] == "SH"
-        assert rows["510300.SH"]["knowledge_date"] == date(2026, 10, 1)
+        assert rows["159919.SZ"]["exchange"] == "SZ"
+        assert rows["510300.SH"]["fund_type"] == "ETF"
+        assert rows["510300.SH"]["trade_date"] == date(2026, 9, 30)
+        assert rows["510300.SH"]["knowledge_date"] == date(2026, 10, 3)
+
+    @pytest.mark.parametrize(
+        ("response_date", "exchange", "message"),
+        [
+            ("20261118", "SZSE", "requested trade date"),
+            ("20261119", "SSE", "exchange"),
+        ],
+    )
+    def test_market_share_rejects_wrong_session_or_exchange(
+        self, response_date, exchange, message
+    ) -> None:
+        client = MagicMock()
+        client.query.return_value = pl.DataFrame(
+            {
+                "ts_code": ["159915.SZ"],
+                "trade_date": [response_date],
+                "total_share": [1.0],
+                "exchange": [exchange],
+            }
+        )
+        with pytest.raises(SourceFetchError, match=message):
+            ETFTushareAdapter(_client=client).fetch_fund_share(trade_date="2026-11-19")
 
     def test_market_share_retries_reit_only_and_preserves_unknown_codes(self) -> None:
         client = MagicMock()
@@ -529,12 +592,11 @@ class TestFundShareAdapter:
                     "181001.SZ",
                     "159915.SZ",
                     "199999.SZ",
-                    "027944.OF",
+                    "920001.BJ",
                 ],
                 "trade_date": ["20261119"] * 5,
-                "fd_share": [1.0, 2.0, 3.0, 4.0, 5.0],
-                "fund_type": [None, None, "ETF", None, None],
-                "market": ["SZ"] * 4 + ["O"],
+                "total_share": [1.0, 2.0, 3.0, 4.0, 5.0],
+                "exchange": ["SZSE"] * 4 + ["BSE"],
             }
         )
         client.query.side_effect = [rows.head(2), rows]

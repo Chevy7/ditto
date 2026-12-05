@@ -364,17 +364,16 @@ CASH_FLOW_MAPPING = ColumnMapping(
     float_columns=[
         "n_cashflow_act",
         "n_cashflow_inv_act",
-        "n_cashflow_fnc_act",
+        "n_cash_flows_fnc_act",
+        "n_incr_cash_cash_equ",
     ],
     computed_columns={
         "report_date": pl.col("end_date"),
         "knowledge_date": pl.col("f_ann_date"),
         "operating_cash_flow": pl.col("n_cashflow_act"),
         "investing_cash_flow": pl.col("n_cashflow_inv_act"),
-        "financing_cash_flow": pl.col("n_cashflow_fnc_act"),
-        "net_cash_flow": pl.col("n_cashflow_act")
-        + pl.col("n_cashflow_inv_act")
-        + pl.col("n_cashflow_fnc_act"),
+        "financing_cash_flow": pl.col("n_cash_flows_fnc_act"),
+        "net_cash_flow": pl.col("n_incr_cash_cash_equ"),
     },
     output_columns=(
         "source_ticker",
@@ -409,31 +408,6 @@ SHARE_BUYBACK_MAPPING = ColumnMapping(
         "float_ratio",
         "holder_name",
         "share_type",
-    ),
-)
-
-# Rights Issue (配股) - Non-PIT data
-RIGHTS_ISSUE_MAPPING = ColumnMapping(
-    rename={
-        "ts_code": "source_ticker",
-        "ann_date": "announcement_date",
-        "reg_date": "record_date",
-        "ex_date": "ex_rights_date",
-    },
-    date_columns={
-        "announcement_date": "%Y%m%d",
-        "record_date": "%Y%m%d",
-        "ex_rights_date": "%Y%m%d",
-    },
-    float_columns=["rights_price", "rights_ratio"],
-    output_columns=(
-        "source_ticker",
-        "rights_type",
-        "announcement_date",
-        "record_date",
-        "ex_rights_date",
-        "rights_price",
-        "rights_ratio",
     ),
 )
 
@@ -635,9 +609,7 @@ TOP_LIST_MAPPING = ColumnMapping(
     ),
 )
 
-# 龙虎榜席位明细（top_inst：side '0'=买 '1'=卖，exalter=席位名称；
-# 「机构专用」共用席位名同键多行=多家机构，适配器确定性收敛单行，
-# 合并损失留档——席位不推导整体仓位，#621/#626 语义）
+# 龙虎榜席位明细（side '0'=买 '1'=卖，exalter 是可重复的席位名称）。
 TOP_INST_MAPPING = ColumnMapping(
     rename={"ts_code": "source_ticker"},
     date_columns={"trade_date": "%Y%m%d"},
@@ -786,7 +758,6 @@ __all__ = [
     "MARGIN_TRADING_MAPPING",
     "MONEYFLOW_MAPPING",
     "PLEDGE_RATIO_MAPPING",
-    "RIGHTS_ISSUE_MAPPING",
     "SHARE_BUYBACK_MAPPING",
     "TOP10_FLOATHOLDERS_MAPPING",
     "TOP10_HOLDERS_MAPPING",

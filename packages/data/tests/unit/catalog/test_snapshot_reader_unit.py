@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
+from pathlib import Path
 
 import polars as pl
 import pytest
 from ditto_data.catalog.contracts import DataAssetRef
 from ditto_data.catalog.snapshot_completion import PartitionLifecycleStatus
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
+from ditto_data.catalog.source_observation import SourceObservationArchive
 from ditto_data.catalog.source_snapshot import (
     ProviderSnapshot,
     ProviderSnapshotDraft,
@@ -17,6 +19,10 @@ from ditto_data.ingestion.partition_state import (
     PartitionCheckpoint,
     PartitionLifecycleEvent,
 )
+from ditto_data.services.financial_statement_evidence import (
+    verify_statement_publications,
+)
+from ditto_data.sources.tushare.adapters.fundamental import statement_publication_rows
 
 pytestmark = pytest.mark.pit
 
@@ -25,21 +31,21 @@ _OTHER_DAY = date(2026, 9, 17)
 _VISIBLE = datetime(2026, 9, 30, 9, tzinfo=UTC)
 
 
-def _snapshot() -> ProviderSnapshot:
+def _snapshot(dataset: str = "stock_daily") -> ProviderSnapshot:
     return ProviderSnapshot.create(
         ProviderSnapshotDraft(
-            dataset_id="stock_daily",
+            dataset_id=dataset,
             source="tushare",
             request_start="2026-09-17",
             request_end="2026-09-18",
-            schema_version="market.stock_daily.v1",
+            schema_version=f"market.{dataset}.v1",
             checksum="a" * 32,
-            canonical_asset=DataAssetRef("stock_daily", "market"),
+            canonical_asset=DataAssetRef(dataset, "market"),
             request_parameters_hash="a" * 32,
             response_metadata=(),
             row_count=4,
             payload_uri=(
-                "provider_payloads/tushare/stock_daily/" + "a" * 32 + ".parquet"
+                f"provider_payloads/tushare/{dataset}/" + "a" * 32 + ".parquet"
             ),
             payload_retained=True,
             created_at=_VISIBLE,
@@ -92,7 +98,13 @@ def _lifecycle(snapshot: ProviderSnapshot):
     return _Lifecycle()
 
 
-def _service(frame: pl.DataFrame, snapshot: ProviderSnapshot) -> SnapshotReadService:
+def _service(
+    frame: pl.DataFrame,
+    snapshot: ProviderSnapshot,
+    *,
+    archive: SourceObservationArchive | None = None,
+    observation_ids: tuple[str, ...] = (),
+) -> SnapshotReadService:
     class _Snapshots:
         def get_snapshot(self, snapshot_id: str) -> ProviderSnapshot | None:
             return snapshot if snapshot_id == snapshot.snapshot_id else None
@@ -102,6 +114,12 @@ def _service(frame: pl.DataFrame, snapshot: ProviderSnapshot) -> SnapshotReadSer
 
         def get_predecessor(self, snapshot_id: str) -> str | None:
             return None
+
+        def get_raw_observation_ids(self, snapshot_id, *, observed_before=None):
+            return observation_ids if snapshot_id == snapshot.snapshot_id else ()
+
+        def get_raw_observation_batches(self, snapshot_id):
+            return (self.get_raw_observation_ids(snapshot_id),)
 
         def list_snapshots(
             self,
@@ -118,7 +136,71 @@ def _service(frame: pl.DataFrame, snapshot: ProviderSnapshot) -> SnapshotReadSer
         def read_payload(self, artifact):
             return frame
 
-    return SnapshotReadService(_Snapshots(), _Payloads(), _lifecycle(snapshot))
+    return SnapshotReadService(
+        _Snapshots(), _Payloads(), _lifecycle(snapshot), source_archive=archive
+    )
+
+
+def test_statement_publication_requires_a_linked_original_with_matching_amounts(
+    tmp_path: Path,
+) -> None:
+    snapshot = _snapshot("cash_flow")
+    archive = SourceObservationArchive(tmp_path)
+    fields = [
+        "ts_code",
+        "end_date",
+        "f_ann_date",
+        "report_type",
+        "update_flag",
+        "n_cashflow_act",
+        "n_cashflow_inv_act",
+        "n_cash_flows_fnc_act",
+        "n_incr_cash_cash_equ",
+    ]
+    identity = archive.retain(
+        api_name="cashflow_vip",
+        fields=",".join(fields),
+        parameters={"period": "20130930", "report_type": "5"},
+        data={
+            "fields": fields,
+            "items": [
+                [
+                    "600565.SH",
+                    "20130930",
+                    "20131025",
+                    "5",
+                    "0",
+                    -908871628.83,
+                    1.0,
+                    2.0,
+                    3.0,
+                ]
+            ],
+        },
+    )
+    frame = statement_publication_rows("cash_flow", *archive.read(identity))
+    valid = _service(frame, snapshot, archive=archive, observation_ids=(identity,))
+    unlinked = _service(frame, snapshot, archive=archive)
+    cutoff = datetime.now(UTC)
+    changed = frame.with_columns(pl.lit(999.0).alias("operating_cash_flow"))
+    assert (
+        verify_statement_publications(valid, snapshot, frame, cutoff=cutoff)[
+            "source_report_type"
+        ].item()
+        == "5"
+    )
+    assert (
+        verify_statement_publications(valid, snapshot, changed, cutoff=cutoff)[
+            "source_report_type"
+        ].item()
+        is None
+    )
+    assert (
+        verify_statement_publications(unlinked, snapshot, frame, cutoff=cutoff)[
+            "source_report_type"
+        ].item()
+        is None
+    )
 
 
 _TICKER_FRAME = pl.DataFrame(
@@ -258,3 +340,33 @@ def test_instrument_keyed_payload_keeps_direct_filter() -> None:
     )
     assert frame.columns == ["instrument_id", "trade_date", "close"]
     assert frame.height == 1
+
+
+def test_fund_share_replay_waits_for_row_knowledge_date() -> None:
+    snapshot = _snapshot("fund_share")
+    day_after_observation = date(2026, 10, 1)
+    frame = pl.DataFrame(
+        {
+            "instrument_id": [1_000_001, 1_000_001],
+            "trade_date": [_OTHER_DAY, _DAY],
+            "knowledge_date": [_OTHER_DAY, day_after_observation],
+            "fd_share": [10.0, 900.0],
+        }
+    )
+    service = _service(frame, snapshot)
+    early = service.read_fields(
+        snapshot.snapshot_id,
+        ("fd_share",),
+        instrument_ids=(1_000_001,),
+        date_range=(_OTHER_DAY, _DAY),
+        knowledge_cutoff=_VISIBLE,
+    )
+    late = service.read_fields(
+        snapshot.snapshot_id,
+        ("fd_share",),
+        instrument_ids=(1_000_001,),
+        date_range=(_OTHER_DAY, _DAY),
+        knowledge_cutoff=datetime(2026, 10, 1, tzinfo=UTC),
+    )
+    assert early["fd_share"].to_list() == [10.0]
+    assert late["fd_share"].to_list() == [10.0, 900.0]

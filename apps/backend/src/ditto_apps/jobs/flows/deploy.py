@@ -52,6 +52,9 @@ from ditto_apps.jobs.flows.history_publication import (
     nightly_close_flow,
 )
 from ditto_apps.jobs.flows.repair import (
+    ETF_SHARE_FIRST_FETCH,
+    ETF_SHARE_RETRY_FETCH,
+    etf_share_published_refresh_flow,
     fred_published_refresh_flow,
     margin_published_refresh_flow,
 )
@@ -86,6 +89,10 @@ _LEGACY_MARGIN_MORNING = (
 )
 _MARGIN_FIRST_LABEL = MARGIN_FIRST_FETCH.strftime("%H%M")
 _MARGIN_FIRST_CRON = f"{MARGIN_FIRST_FETCH.minute} {MARGIN_FIRST_FETCH.hour} * * 1-5"
+_ETF_SHARE_MORNING_CRON = (
+    f"{ETF_SHARE_FIRST_FETCH.minute} {ETF_SHARE_FIRST_FETCH.hour},"
+    f"{ETF_SHARE_RETRY_FETCH.hour} * * *"
+)
 
 
 @dataclass(frozen=True)
@@ -104,6 +111,7 @@ class FlowDeploymentConfig:
     """标签"""
     schedule: Schedule | None = None
     """可选的 cron 调度, None 表示仅手动触发"""
+    concurrency_limit: int | None = None
 
 
 def _get_flow(name: str) -> Flow[Any, Any]:
@@ -319,6 +327,17 @@ def _get_flow_configs(
         )
     configs.append(
         FlowDeploymentConfig(
+            flow=etf_share_published_refresh_flow,
+            deployment_name="etf-share-published-morning",
+            description="沪深 ETF 份额次晨首抓和近窗补偿",
+            parameters={},
+            tags=["production", "ingestion", "etf"],
+            schedule=Cron(_ETF_SHARE_MORNING_CRON, timezone="Asia/Shanghai"),
+            concurrency_limit=1,
+        )
+    )
+    configs.append(
+        FlowDeploymentConfig(
             flow=fred_published_refresh_flow,
             deployment_name="fred-published-daily",
             description="FRED配置系列日常刷新",
@@ -429,6 +448,7 @@ def deploy_all_flows(
             tags=config.tags,
             parameters=config.parameters,
             schedule=config.schedule,
+            concurrency_limit=config.concurrency_limit,
             entrypoint_type=EntrypointType.MODULE_PATH,
             version=version,
         )

@@ -58,6 +58,7 @@ _KNOWLEDGE_AXES: dict[str, str] = {
     "index_daily": "derived_t1",
     "moneyflow": "derived_t1",
     "stock_limit": "derived_t1",
+    "etf_limit": "derived_t1",
     "limit_list": "derived_t1",
     "fund_share": "derived_t1",
     "valuation_metrics": "derived_t1",
@@ -253,6 +254,20 @@ _DATASET_COVERAGE: dict[str, DatasetCoverageLimit] = {
             "子逐值审计另列。4 个转型日误作首次上市日已按交易所原文纠正,上市前价异常清零。当前 162,2"
             "44 个缺价会话均与 fund_daily 原生请求精确匹配,源返回未补入为 0;无状态全集,源"
             "空不推断停牌。"
+        ),
+    ),
+    "etf_limit": DatasetCoverageLimit(
+        dataset="etf_limit",
+        domain="market",
+        status="empty",
+        measured_start=None,
+        measured_end=None,
+        gaps=(
+            "12 月 2 日正式基线的只读副本没有原生限价库存。历史覆盖按证券交易日和观察截止核证。",
+        ),
+        notes=(
+            "隔离正常摄取 12 月 2 日共 2,246 行,宽基池 13/13 只。正式执行使用可核原价,"
+            + "历史缺档的推导单独标记。"
         ),
     ),
     "etf_nav": DatasetCoverageLimit(

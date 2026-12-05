@@ -1,0 +1,722 @@
+{
+  "checked_at": "2026-12-05T00:19:02.553247+08:00",
+  "mode": "isolated archived response replay",
+  "original_partition_sha256": "da7218890187da71fa899acfde247a7ff0e8a596ff1df491c9b551b19a171b59",
+  "candidate_partition_sha256": "d51b16f37d8151ed8ed383d530d695b58ad69a60959f6c43b557b0be0544d372",
+  "prior_rows_in_scope": 10915,
+  "new_rows_in_scope": 12178,
+  "added": 1263,
+  "unaffected_rows_unchanged": 152225,
+  "replayed_days": {
+    "2026-11-04": {
+      "old_snapshot_id": "snapshot:tushare:top_inst:sha256:4eca7f626bf660dbb9a64370d757409e4ed0a5f105401279824f031017104fc2",
+      "raw_observation_ids": [
+        "e004afb50c017de38b9ac13a9e2e790caf5333083082cc0a4a8082bacf6648ab",
+        "b59bfb2d16af87cfcf636add54dd71c4b6f8d98fd4a8f534f703011218047835"
+      ],
+      "original_row_count": 840,
+      "not_in_instrument_mapping": {
+        "900939.SH": 10,
+        "123255.SZ": 10,
+        "123176.SZ": 10,
+        "118059.SH": 10,
+        "118058.SH": 10
+      },
+      "new_observations_in_candidate": {
+        "dataset": "top_inst",
+        "trade_date": "2026-11-04",
+        "status": "success",
+        "row_count": 790,
+        "checksum": "49ca146482f592859639f9ce3d33716e",
+        "message": "数据摄取成功",
+        "error": null,
+        "snapshot_evidence": null,
+        "quality_evidence": {
+          "kind": "write_time_l1_l2",
+          "status": "passed",
+          "source": "tushare",
+          "trade_date": "2026-11-04",
+          "levels": [
+            "l1"
+          ],
+          "row_count": 790,
+          "checksum": "49ca146482f592859639f9ce3d33716e"
+        }
+      },
+      "old_stored_rows": 680,
+      "new_stored_rows": 790,
+      "candidate_snapshot": {
+        "id": "snapshot:tushare:top_inst:sha256:eb0f565621f5811208fa3c3fd6da5f08826d11298e2f41c279fb20aa7ca69714",
+        "normalized_rows": 840,
+        "canonical_rows": 790,
+        "payload_byte_sha256": "f2c93297605da840bedb78582ae4765a6a30d7f19f7be074212e4ff3141559a5"
+      }
+    },
+    "2026-11-06": {
+      "old_snapshot_id": "snapshot:tushare:top_inst:sha256:eb2726027ea3ae835919365283224af89f9ced0e228130e65eced21fde462c2c",
+      "raw_observation_ids": [
+        "7ffde21ed6fcd07685d5d0699d03752688d59407645ab1fdbbf042f5ec07e325",
+        "bf79e60053c64790623634f7c5b06f882247df00d42f758175fa458268a242c4"
+      ],
+      "original_row_count": 790,
+      "not_in_instrument_mapping": {
+        "123290.SZ": 10
+      },
+      "new_observations_in_candidate": {
+        "dataset": "top_inst",
+        "trade_date": "2026-11-06",
+        "status": "success",
+        "row_count": 780,
+        "checksum": "cd9f772b43eb6915369eafb9f782fa06",
+        "message": "数据摄取成功",
+        "error": null,
+        "snapshot_evidence": null,
+        "quality_evidence": {
+          "kind": "write_time_l1_l2",
+          "status": "passed",
+          "source": "tushare",
+          "trade_date": "2026-11-06",
+          "levels": [
+            "l1"
+          ],
+          "row_count": 780,
+          "checksum": "cd9f772b43eb6915369eafb9f782fa06"
+        }
+      },
+      "old_stored_rows": 683,
+      "new_stored_rows": 780,
+      "candidate_snapshot": {
+        "id": "snapshot:tushare:top_inst:sha256:076373969528843474f4a748634fdcc3751e27205a2ddbe85f04c7d0abcda08d",
+        "normalized_rows": 790,
+        "canonical_rows": 780,
+        "payload_byte_sha256": "363bfcf63c8d917226a04219673c940427d8c2eac116ae9f94909c3a736043fd"
+      }
+    },
+    "2026-11-13": {
+      "old_snapshot_id": "snapshot:tushare:top_inst:sha256:3296b19e5e22f2101770113d293fdd5a3428f3ccc550195aa949f06bbfa5067e",
+      "raw_observation_ids": [
+        "5f608d24df8c0e590a638db35c95cf323f861109686d01b27c7a474a6b454ef6",
+        "2d00de99231f8740263d8131c88276b148a74c14092cd68e47424606e8328ca6"
+      ],
+      "original_row_count": 690,
+      "not_in_instrument_mapping": {
+        "123291.SZ": 10,
+        "127117.SZ": 10,
+        "127120.SZ": 10,
+        "118064.SH": 10,
+        "118069.SH": 10
+      },
+      "new_observations_in_candidate": {
+        "dataset": "top_inst",
+        "trade_date": "2026-11-13",
+        "status": "success",
+        "row_count": 640,
+        "checksum": "dc6e3729475be83e4cb810b6bbeb98d2",
+        "message": "数据摄取成功",
+        "error": null,
+        "snapshot_evidence": null,
+        "quality_evidence": {
+          "kind": "write_time_l1_l2",
+          "status": "passed",
+          "source": "tushare",
+          "trade_date": "2026-11-13",
+          "levels": [
+            "l1"
+          ],
+          "row_count": 640,
+          "checksum": "dc6e3729475be83e4cb810b6bbeb98d2"
+        }
+      },
+      "old_stored_rows": 584,
+      "new_stored_rows": 640,
+      "candidate_snapshot": {
+        "id": "snapshot:tushare:top_inst:sha256:f61acf56f92d17c311a78d3f96bf50814cca518ad21f2e8d966c881d9eff7e2a",
+        "normalized_rows": 690,
+        "canonical_rows": 640,
+        "payload_byte_sha256": "0a5171489824b1cd4393435d54f2f3ce69f7311f9518447fd3eee2e0be11b075"
+      }
+    },
+    "2026-11-19": {
+      "old_snapshot_id": "snapshot:tushare:top_inst:sha256:2f11bca2cce945412dc6b2f1ced876d5467e623ba1b05d0d7766e8035f470d86",
+      "raw_observation_ids": [
+        "6af5a372ff4a089e28f23a21284295fd78f92e90c5e62e3dec8e66b2dd48625a",
+        "4c490730025c1e45ef6d8a622aa818ab30435035f0801602125fc52f1b058b85"
+      ],
+      "original_row_count": 900,
+      "not_in_instrument_mapping": {
+        "200488.SZ": 20,
+        "123255.SZ": 10
+      },
+      "new_observations_in_candidate": {
+        "dataset": "top_inst",
+        "trade_date": "2026-11-19",
+        "status": "success",
+        "row_count": 870,
+        "checksum": "0124388e3107857269e3f2f3a3768183",
+        "message": "数据摄取成功",
+        "error": null,
+        "snapshot_evidence": null,
+        "quality_evidence": {
+          "kind": "write_time_l1_l2",
+          "status": "passed",
+          "source": "tushare",
+          "trade_date": "2026-11-19",
+          "levels": [
+            "l1"
+          ],
+          "row_count": 870,
+          "checksum": "0124388e3107857269e3f2f3a3768183"
+        }
+      },
+      "old_stored_rows": 753,
+      "new_stored_rows": 870,
+      "candidate_snapshot": {
+        "id": "snapshot:tushare:top_inst:sha256:826e92d810aaa69ef2d50d421b3d7e9919d57e899877f0f0022bcd5c45799ba7",
+        "normalized_rows": 900,
+        "canonical_rows": 870,
+        "payload_byte_sha256": "f80d639cbdcc7128be3cd0e5dadc10aa59b0a56092ad4b53cf1b6ab5903e56a6"
+      }
+    },
+    "2026-11-20": {
+      "old_snapshot_id": "snapshot:tushare:top_inst:sha256:31ba83d45ab1af630f2589b2fdf1bf82ff7d4036a9a301f89fab7d118acd86b7",
+      "raw_observation_ids": [
+        "a6dec584e1a2710278d8ea4c0f1937003eade1add091f2a392344d5a62665ddc",
+        "bf948e8a6c5a462093f40ec7a6c50ae3a0ce6b884e0aeb6ee5a0beb8ffd6bcc8"
+      ],
+      "original_row_count": 730,
+      "not_in_instrument_mapping": {
+        "111024.SH": 10
+      },
+      "new_observations_in_candidate": {
+        "dataset": "top_inst",
+        "trade_date": "2026-11-20",
+        "status": "success",
+        "row_count": 720,
+        "checksum": "3e53e284bbfc9ddb18618f92d50f2649",
+        "message": "数据摄取成功",
+        "error": null,
+        "snapshot_evidence": null,
+        "quality_evidence": {
+          "kind": "write_time_l1_l2",
+          "status": "passed",
+          "source": "tushare",
+          "trade_date": "2026-11-20",
+          "levels": [
+            "l1"
+          ],
+          "row_count": 720,
+          "checksum": "3e53e284bbfc9ddb18618f92d50f2649"
+        }
+      },
+      "old_stored_rows": 617,
+      "new_stored_rows": 720,
+      "candidate_snapshot": {
+        "id": "snapshot:tushare:top_inst:sha256:82802535595effd079c0ef8c731ed01eddafcb5311432428ba942f5b7a10ee0c",
+        "normalized_rows": 730,
+        "canonical_rows": 720,
+        "payload_byte_sha256": "fab3b2d74cdc891d833944a6436aa305f78a5e961dff5c5d1b16c5b62048363b"
+      }
+    },
+    "2026-11-23": {
+      "old_snapshot_id": "snapshot:tushare:top_inst:sha256:f94710ca9cfeafbf208c2f2fd7c6b63480f8790f90ebae8b2b7c9138f98b6f40",
+      "raw_observation_ids": [
+        "bf2d322980eb2857fd52b469393f8804dca31bf1fd4c56f3d091009f188629cd",
+        "a2cfdb2bc3e86bbbe63c10afb23077b560b12c09440906b3c50bc2934675a000"
+      ],
+      "original_row_count": 920,
+      "not_in_instrument_mapping": {
+        "900939.SH": 20,
+        "127117.SZ": 10,
+        "123275.SZ": 10,
+        "118075.SH": 10,
+        "111012.SH": 10
+      },
+      "new_observations_in_candidate": {
+        "dataset": "top_inst",
+        "trade_date": "2026-11-23",
+        "status": "success",
+        "row_count": 860,
+        "checksum": "5c1b8d7c17477c2efcd68eb455182caa",
+        "message": "数据摄取成功",
+        "error": null,
+        "snapshot_evidence": null,
+        "quality_evidence": {
+          "kind": "write_time_l1_l2",
+          "status": "passed",
+          "source": "tushare",
+          "trade_date": "2026-11-23",
+          "levels": [
+            "l1"
+          ],
+          "row_count": 860,
+          "checksum": "5c1b8d7c17477c2efcd68eb455182caa"
+        }
+      },
+      "old_stored_rows": 727,
+      "new_stored_rows": 860,
+      "candidate_snapshot": {
+        "id": "snapshot:tushare:top_inst:sha256:5f2d73f7693bfcfe811e4fce3cde77c1d33a2a38d39ad498909080ae51dd8699",
+        "normalized_rows": 920,
+        "canonical_rows": 860,
+        "payload_byte_sha256": "6d409c9826af5c1658b93f5937c847c117f0b783723625bdd88e889e0168dab4"
+      }
+    },
+    "2026-11-24": {
+      "old_snapshot_id": "snapshot:tushare:top_inst:sha256:4c13c50959cb2b406de94d7db7a35b86cccd88db348ac293890879b5d683a85a",
+      "raw_observation_ids": [
+        "f3d6229ade944598dd81deee8b16a7a65216c874e048ded9b9061e0ce85ec2c4",
+        "f3d2f296849296539a4fd388b3901e81c98c3cf13cc9886451f5c81cdc990695"
+      ],
+      "original_row_count": 720,
+      "not_in_instrument_mapping": {
+        "900915.SH": 10,
+        "123283.SZ": 10
+      },
+      "new_observations_in_candidate": {
+        "dataset": "top_inst",
+        "trade_date": "2026-11-24",
+        "status": "success",
+        "row_count": 700,
+        "checksum": "bcdfad804a0ebb5090028afd96e32f0b",
+        "message": "数据摄取成功",
+        "error": null,
+        "snapshot_evidence": null,
+        "quality_evidence": {
+          "kind": "write_time_l1_l2",
+          "status": "passed",
+          "source": "tushare",
+          "trade_date": "2026-11-24",
+          "levels": [
+            "l1"
+          ],
+          "row_count": 700,
+          "checksum": "bcdfad804a0ebb5090028afd96e32f0b"
+        }
+      },
+      "old_stored_rows": 642,
+      "new_stored_rows": 700,
+      "candidate_snapshot": {
+        "id": "snapshot:tushare:top_inst:sha256:19623f7332fb6ce62b94305681ebe1849cbb65eb5dd43faca1802b19fc66a234",
+        "normalized_rows": 720,
+        "canonical_rows": 700,
+        "payload_byte_sha256": "99df94cd58700f609038a0792598763fe72955a8ffb68e612a994cb69bf16737"
+      }
+    },
+    "2026-11-25": {
+      "old_snapshot_id": "snapshot:tushare:top_inst:sha256:7df056eda2e5d7ae508571a6af41d1a03eba8b026564845b9f6349f228f0949d",
+      "raw_observation_ids": [
+        "774d7dfee045d3e8223fcfcdd45cece7e176daa628bb651b0e85c9a363c6b70e",
+        "5f87f64fe40ae8e38ae9bbb92d6105d3042bbbaf1624c085677e58d95ce5459e"
+      ],
+      "original_row_count": 770,
+      "not_in_instrument_mapping": {
+        "200725.SZ": 10,
+        "123283.SZ": 10,
+        "123273.SZ": 20,
+        "123118.SZ": 10,
+        "118027.SH": 10
+      },
+      "new_observations_in_candidate": {
+        "dataset": "top_inst",
+        "trade_date": "2026-11-25",
+        "status": "success",
+        "row_count": 710,
+        "checksum": "184fa28ad8caa177faf74f9d32cf15c9",
+        "message": "数据摄取成功",
+        "error": null,
+        "snapshot_evidence": null,
+        "quality_evidence": {
+          "kind": "write_time_l1_l2",
+          "status": "passed",
+          "source": "tushare",
+          "trade_date": "2026-11-25",
+          "levels": [
+            "l1"
+          ],
+          "row_count": 710,
+          "checksum": "184fa28ad8caa177faf74f9d32cf15c9"
+        }
+      },
+      "old_stored_rows": 623,
+      "new_stored_rows": 710,
+      "candidate_snapshot": {
+        "id": "snapshot:tushare:top_inst:sha256:07d46d770c45c243643f135be53613c5652e2a49e187aac54b5b3f6e21d0213c",
+        "normalized_rows": 770,
+        "canonical_rows": 710,
+        "payload_byte_sha256": "09e90710abd2144b8ba249f2fccff07294a4851942b9f20fc968038396071f05"
+      }
+    },
+    "2026-11-26": {
+      "old_snapshot_id": "snapshot:tushare:top_inst:sha256:8397683128365c0d801fd0b8dab0eb60dc9179388f88a9845563f4c5aee76a25",
+      "raw_observation_ids": [
+        "4176c859200f396e41ece32e903f9606d6107da71adf7c3675b28752e911f39f",
+        "8b3fcb21d4317d804eeaf2fd19e58ee3ea554ab72935cf359286612220611e18"
+      ],
+      "original_row_count": 880,
+      "not_in_instrument_mapping": {
+        "200512.SZ": 10,
+        "123270.SZ": 10,
+        "123118.SZ": 10,
+        "111024.SH": 10
+      },
+      "new_observations_in_candidate": {
+        "dataset": "top_inst",
+        "trade_date": "2026-11-26",
+        "status": "success",
+        "row_count": 840,
+        "checksum": "c2126e7a5048831de6bbe11e50d83337",
+        "message": "数据摄取成功",
+        "error": null,
+        "snapshot_evidence": null,
+        "quality_evidence": {
+          "kind": "write_time_l1_l2",
+          "status": "passed",
+          "source": "tushare",
+          "trade_date": "2026-11-26",
+          "levels": [
+            "l1"
+          ],
+          "row_count": 840,
+          "checksum": "c2126e7a5048831de6bbe11e50d83337"
+        }
+      },
+      "old_stored_rows": 762,
+      "new_stored_rows": 840,
+      "candidate_snapshot": {
+        "id": "snapshot:tushare:top_inst:sha256:f01e7fd13f59f01de949c8b04ae204cd38d5eb86450d1c95c9bb5e462234accb",
+        "normalized_rows": 880,
+        "canonical_rows": 840,
+        "payload_byte_sha256": "49e40c90799c86b84a9fc2fadc6c52b51d92a3fa7dfbb0dd8ae3efbfae58a4ed"
+      }
+    },
+    "2026-11-27": {
+      "old_snapshot_id": "snapshot:tushare:top_inst:sha256:16a0bc7d20ac20ec1d69e8b17f19b3d8220b68b4acf0186dde7df639b69aefc5",
+      "raw_observation_ids": [
+        "7653c6ca56940d163b71ddb27a4a3d0d8465bf8ad0a600d6ae30935c8c43764e",
+        "9f57245ef2a5a570de0f1ec06d75f73d0566c739db24412990b3ed7f174c7245"
+      ],
+      "original_row_count": 860,
+      "not_in_instrument_mapping": {
+        "200488.SZ": 10,
+        "200056.SZ": 10,
+        "123255.SZ": 10,
+        "123241.SZ": 10,
+        "123176.SZ": 10,
+        "118064.SH": 10,
+        "118058.SH": 10,
+        "118030.SH": 10,
+        "113678.SH": 10,
+        "113677.SH": 10
+      },
+      "new_observations_in_candidate": {
+        "dataset": "top_inst",
+        "trade_date": "2026-11-27",
+        "status": "success",
+        "row_count": 760,
+        "checksum": "cdf33ef9df9f0a3cbb830bd88cc630b1",
+        "message": "数据摄取成功",
+        "error": null,
+        "snapshot_evidence": null,
+        "quality_evidence": {
+          "kind": "write_time_l1_l2",
+          "status": "passed",
+          "source": "tushare",
+          "trade_date": "2026-11-27",
+          "levels": [
+            "l1"
+          ],
+          "row_count": 760,
+          "checksum": "cdf33ef9df9f0a3cbb830bd88cc630b1"
+        }
+      },
+      "old_stored_rows": 691,
+      "new_stored_rows": 760,
+      "candidate_snapshot": {
+        "id": "snapshot:tushare:top_inst:sha256:dfb6b6f384d1507ee6c65a6c14cd2e9ca9c72097778589535b6bea76928834e4",
+        "normalized_rows": 860,
+        "canonical_rows": 760,
+        "payload_byte_sha256": "5f4f95c2f297e4a269cd98ada64cdad14ca3377892c12622d63750ba7b0af261"
+      }
+    },
+    "2026-11-30": {
+      "old_snapshot_id": "snapshot:tushare:top_inst:sha256:30a6901cf346a9077ee5df1741e3eb6dd59176f3d4f26a463abb668289e7df93",
+      "raw_observation_ids": [
+        "fc9000599ba9561de2fa91955bcfabb81a101d47b1332040e640dac9091b495f",
+        "fbb431745d3128f6871a076a5cccf299d54741719d55a9fec9b7bb22c01240e1"
+      ],
+      "original_row_count": 1008,
+      "not_in_instrument_mapping": {
+        "900925.SH": 10,
+        "200488.SZ": 10,
+        "123157.SZ": 10,
+        "123118.SZ": 10,
+        "118077.SH": 10,
+        "118064.SH": 10,
+        "113678.SH": 10
+      },
+      "new_observations_in_candidate": {
+        "dataset": "top_inst",
+        "trade_date": "2026-11-30",
+        "status": "success",
+        "row_count": 938,
+        "checksum": "74a0a50416c63b8fffaf161f32052b2b",
+        "message": "数据摄取成功",
+        "error": null,
+        "snapshot_evidence": null,
+        "quality_evidence": {
+          "kind": "write_time_l1_l2",
+          "status": "passed",
+          "source": "tushare",
+          "trade_date": "2026-11-30",
+          "levels": [
+            "l1"
+          ],
+          "row_count": 938,
+          "checksum": "74a0a50416c63b8fffaf161f32052b2b"
+        }
+      },
+      "old_stored_rows": 872,
+      "new_stored_rows": 938,
+      "candidate_snapshot": {
+        "id": "snapshot:tushare:top_inst:sha256:6b3ad38b453d948c4f7011b14c83fd8359f6c5f7307d8e261cc53d542ff9d20c",
+        "normalized_rows": 1008,
+        "canonical_rows": 938,
+        "payload_byte_sha256": "a895a717dc6d913d306baaac6bc8ff6c0f1a1d632e85b1f6f3d542e69d47f375"
+      }
+    },
+    "2026-12-01": {
+      "old_snapshot_id": "snapshot:tushare:top_inst:sha256:45002f057b35897ed2887f8834dc18f455f51d7e098debff282b90566344d54b",
+      "raw_observation_ids": [
+        "5f2cdd822442fc66cfc06be4835472f4f597849d6729bddb81e06a1733bd4cf5",
+        "72d5a6396dda15944a9ef0ec3185399bc17fb43b0ac74ce469d8843129ce2da8"
+      ],
+      "original_row_count": 1040,
+      "not_in_instrument_mapping": {
+        "200725.SZ": 10
+      },
+      "new_observations_in_candidate": {
+        "dataset": "top_inst",
+        "trade_date": "2026-12-01",
+        "status": "success",
+        "row_count": 1030,
+        "checksum": "225f68f62e303cb798a151615780a3c0",
+        "message": "数据摄取成功",
+        "error": null,
+        "snapshot_evidence": null,
+        "quality_evidence": {
+          "kind": "write_time_l1_l2",
+          "status": "passed",
+          "source": "tushare",
+          "trade_date": "2026-12-01",
+          "levels": [
+            "l1"
+          ],
+          "row_count": 1030,
+          "checksum": "225f68f62e303cb798a151615780a3c0"
+        }
+      },
+      "old_stored_rows": 944,
+      "new_stored_rows": 1030,
+      "candidate_snapshot": {
+        "id": "snapshot:tushare:top_inst:sha256:4227033c51bcaeb5019e4753ccd4ae59c8c7696982c594bd763946c364d5e0a8",
+        "normalized_rows": 1040,
+        "canonical_rows": 1030,
+        "payload_byte_sha256": "8eb09d447f77321672f0f0082da8f6099acb8a58daecb6b79a7b1476dd9cd02e"
+      }
+    },
+    "2026-12-02": {
+      "old_snapshot_id": "snapshot:tushare:top_inst:sha256:d3121d820ff60b646d7a79526f29cf34e12dc5485fedd04c712ffac29863ec28",
+      "raw_observation_ids": [
+        "3cd229db86828851c597a03e5e503ccdf69284bade598aa606d2a2795f93f961",
+        "5d1267cb4ed10d6f93f84084d2101506cbf850f1af31a44902ff5250806fc08e"
+      ],
+      "original_row_count": 870,
+      "not_in_instrument_mapping": {
+        "200056.SZ": 10,
+        "123157.SZ": 10
+      },
+      "new_observations_in_candidate": {
+        "dataset": "top_inst",
+        "trade_date": "2026-12-02",
+        "status": "success",
+        "row_count": 850,
+        "checksum": "78a4b00976fa814edf445aceff907ac3",
+        "message": "数据摄取成功",
+        "error": null,
+        "snapshot_evidence": null,
+        "quality_evidence": {
+          "kind": "write_time_l1_l2",
+          "status": "passed",
+          "source": "tushare",
+          "trade_date": "2026-12-02",
+          "levels": [
+            "l1"
+          ],
+          "row_count": 850,
+          "checksum": "78a4b00976fa814edf445aceff907ac3"
+        }
+      },
+      "old_stored_rows": 761,
+      "new_stored_rows": 850,
+      "candidate_snapshot": {
+        "id": "snapshot:tushare:top_inst:sha256:b2a6adb11e53d77b5a51ed2158d619aed519fa5993485f3befabb3492a2dd1a8",
+        "normalized_rows": 870,
+        "canonical_rows": 850,
+        "payload_byte_sha256": "9e98c907f9a6e74b453714fd222b19f5c3f31a2228920109ddcaf870919a09f6"
+      }
+    },
+    "2026-12-03": {
+      "old_snapshot_id": "snapshot:tushare:top_inst:sha256:4f025c2c4904fa188a1dc1cd3130352702f4d1d61a8f2f14fa431ddbacfc6075",
+      "raw_observation_ids": [
+        "44e6539868ec5cea7d497394675a8c0bda643e5c4d37acf46fd60f1b0b4e091d",
+        "f69113e2193336b521534e3cad60825a99d3ebce0482e8694f1282456ffcd27d"
+      ],
+      "original_row_count": 850,
+      "not_in_instrument_mapping": {
+        "200488.SZ": 20,
+        "111027.SH": 10
+      },
+      "new_observations_in_candidate": {
+        "dataset": "top_inst",
+        "trade_date": "2026-12-03",
+        "status": "success",
+        "row_count": 820,
+        "checksum": "0d23ec1b54c89b0b1752d1fab9d516d4",
+        "message": "数据摄取成功",
+        "error": null,
+        "snapshot_evidence": null,
+        "quality_evidence": {
+          "kind": "write_time_l1_l2",
+          "status": "passed",
+          "source": "tushare",
+          "trade_date": "2026-12-03",
+          "levels": [
+            "l1"
+          ],
+          "row_count": 820,
+          "checksum": "0d23ec1b54c89b0b1752d1fab9d516d4"
+        }
+      },
+      "old_stored_rows": 765,
+      "new_stored_rows": 820,
+      "candidate_snapshot": {
+        "id": "snapshot:tushare:top_inst:sha256:2718594d7e16247ab09a8b96019c1efb3854bcccce6cde9014b5beb52b299b11",
+        "normalized_rows": 850,
+        "canonical_rows": 820,
+        "payload_byte_sha256": "bf831a793eb88b08b8df58e2aab18639e220e1a1584d122d1f580326ad036ee3"
+      }
+    },
+    "2026-12-04": {
+      "old_snapshot_id": "snapshot:tushare:top_inst:sha256:d972dd53be0c3f51bc843145f96d183cf8ecc2881c73768f6c957f65fe51e90d",
+      "raw_observation_ids": [
+        "e184be8e39f5338d7baaff1623baadfdb74bda402892cda2e13882347ad4a8a9",
+        "9ea46acd0aa40815f88466802be30d1d6d388f64f6cb43b617ffd6440f420560"
+      ],
+      "original_row_count": 870,
+      "not_in_instrument_mapping": {},
+      "new_observations_in_candidate": {
+        "dataset": "top_inst",
+        "trade_date": "2026-12-04",
+        "status": "success",
+        "row_count": 870,
+        "checksum": "8d196adca8dcf4667087d46e54d6d6f8",
+        "message": "数据摄取成功",
+        "error": null,
+        "snapshot_evidence": null,
+        "quality_evidence": {
+          "kind": "write_time_l1_l2",
+          "status": "passed",
+          "source": "tushare",
+          "trade_date": "2026-12-04",
+          "levels": [
+            "l1"
+          ],
+          "row_count": 870,
+          "checksum": "8d196adca8dcf4667087d46e54d6d6f8"
+        }
+      },
+      "old_stored_rows": 811,
+      "new_stored_rows": 870,
+      "candidate_snapshot": {
+        "id": "snapshot:tushare:top_inst:sha256:898b2b7f1e4fd15ad1f8c6a9bfb7242cfd81f54eea7f4fd5ade921fd72ac98ca",
+        "normalized_rows": 870,
+        "canonical_rows": 870,
+        "payload_byte_sha256": "a4d016de2bf645196991776df0af1ce2b073fc37e08363c027b4c54095976218"
+      }
+    }
+  },
+  "candidate_capital_profile_rows": [
+    {
+      "trade_date": "2026-12-04",
+      "reason": "日涨幅偏离值达到7%的前5只证券",
+      "exalter": "机构专用",
+      "side": "1",
+      "buy": 7453810.28,
+      "buy_rate": 0.22,
+      "sell": 42468915.8,
+      "sell_rate": 1.27,
+      "net_buy": -35015105.52
+    },
+    {
+      "trade_date": "2026-12-04",
+      "reason": "日涨幅偏离值达到7%的前5只证券",
+      "exalter": "机构专用",
+      "side": "1",
+      "buy": 10473151.46,
+      "buy_rate": 0.31,
+      "sell": 29041649.0,
+      "sell_rate": 0.87,
+      "net_buy": -18568497.54
+    },
+    {
+      "trade_date": "2026-12-04",
+      "reason": "日涨幅偏离值达到7%的前5只证券",
+      "exalter": "机构专用",
+      "side": "1",
+      "buy": 73825288.19,
+      "buy_rate": 2.2,
+      "sell": 60237958.59,
+      "sell_rate": 1.79,
+      "net_buy": 13587329.6
+    }
+  ],
+  "peak_rss_bytes": 643268608,
+  "raw_rows_in_scope": 12738,
+  "unmapped_rows_in_scope": 560,
+  "candidate_base_revision": "8b06f749d",
+  "candidate_file_sha256": {
+    "packages/data/src/ditto_data/catalog/dataset_spec.py": "bf2c5ce805f5497508fe349a1546eb1b62376b8ab7211d6c7866dbf4c0919b13",
+    "packages/data/src/ditto_data/di/capital.py": "203c2dc1ba8d2dd12ca4637f0d67d0ff89cb9abd69601cead27dbc8f8c9283e8",
+    "packages/data/src/ditto_data/storage/capital/top_inst/store.py": "b138aa08ca6cbdff84a85f78eaeddac0660085eec57fea12eddc2265862d5130",
+    "packages/data/src/ditto_data/sources/tushare/adapters/capital_flows.py": "7cbee21fe65c96df2152cb5049b2976471275675ec67658c77e60d13173c8d99",
+    "packages/data/src/ditto_data/sources/tushare/processors/mappings/capital.py": "be852134619e74603e3e40908295684c042b51a7736486352f1bdaa63fc45437",
+    "packages/platform/src/ditto_platform/foundation/storage/parquet_read.py": "b5c19b2e47698c2029697f088a996a1b1c6b060ecd49bf5c0db73af70fead60b",
+    "packages/platform/src/ditto_platform/foundation/storage/parquet_store.py": "a13ddfe32603b5ab9af71d6c4ccd65a5111302df0b1d6b02d8a8eb1109f6cbb9",
+    "packages/application/src/ditto_application/processes/ingestion/data_writer.py": "d190463e52ececee934b66935bfe731081df62e9abf0d1b4081f219a7c0f9d3b",
+    "config/default/dq_rules/top_inst.yml": "430550507fd7b2e0fb5934aa46bb83fbf564f4b3eb8204897a0b8f5c035ab53a",
+    "apps/web/src/features/instruments/components/instrument-capital-view.tsx": "4c7c67dbc433fed005a553d93b0a8bb5d67ad256485f99cf3f8fe0648a028356"
+  },
+  "validation": {
+    "targeted_backend_passed": 207,
+    "pit_passed": 1140,
+    "pit_context": "Completed before moving the same storage key declaration to the composition root; targeted suite and receipt replay repeated after the move.",
+    "arch_contracts_kept": 43,
+    "web_vitest_passed": 1,
+    "ruff_checked": true,
+    "biome_checked": true
+  },
+  "formal_revision_at_review": "9e09050ba0de575d851d967862a7d9e49bb6e2bb",
+  "formal_existing_china_great_wall_example": [
+    {
+      "trade_date": "2026-12-04",
+      "reason": "日涨幅偏离值达到7%的前5只证券",
+      "exalter": "机构专用",
+      "side": "1",
+      "buy": 73825288.19,
+      "buy_rate": 2.2,
+      "sell": 60237958.59,
+      "sell_rate": 1.79,
+      "net_buy": 13587329.6
+    }
+  ]
+}

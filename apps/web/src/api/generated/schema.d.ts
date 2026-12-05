@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 62baee084829a3f191729ad9e0dd46ab9a86a9e6250aa305f4827e17190f51f3
+ * Schema SHA-256: 55796970313d13646a7921d85281a03acc87b87e61b513bbd2bb05198c5bb5a6
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -1320,15 +1320,15 @@ export interface paths {
         };
         /**
          * Get Financials
-         * @description 获取财务报表数据（pit_asof：as_of 可见版本，日粒度 as_of=上海日终）.
+         * @description 获取财务报表的留存可见版本（pit_asof，日期使用上海时区）.
          *
          *     标识符三选一（优先级: instrument_id > standard_ticker > ticker）:
          *     - instrument_id: 内部 ID，如 1000001
          *     - standard_ticker: Ditto 标准格式，如 "000001.XSHE"
          *     - ticker: 裸代码，如 "000001"
          *
-         *     修订多版本收敛到 as_of 可见的最新披露版本；行级透出
-         *     knowledge_date/effective_from/effective_to（#628 事实/公告/版本分开）.
+         *     有原始版本证据时自实际公告次日可见，其余以实际收到的上海日期为下限。
+         *     同报告期取截止前最新可见版本，返回公告日与版本生效日。
          *
          *     Raises:
          *         FutureDateError: 400 如果 as_of_date 为未来日期
@@ -1356,8 +1356,7 @@ export interface paths {
          * Get Indicators
          * @description 逐标的财务指标窗口读(report_date 窗口;110 指标列透传).
          *
-         *     knowledge_date=公告日;as_of 给定时按 knowledge_date<=as_of 收敛到
-         *     最新公告版本(修订选版);跨年错位已由 #620 修复。
+         *     knowledge_date 为公告日。当前提供最新版本，带 as_of 的历史查询需有留存版本证据。
          *
          *     Capability maturity: `experimental`. Implemented or partly implemented; not production scope.
          */
@@ -1647,6 +1646,28 @@ export interface paths {
          *     Capability maturity: `infrastructure`. Foundation surface supporting product workflows.
          */
         get: operations["ingestion_get_ingestion_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ingestion/workstation-inputs/{dataset}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Workstation Input
+         * @description Read a canonical session or retained source input from one baseline.
+         *
+         *     Capability maturity: `infrastructure`. Foundation surface supporting product workflows.
+         */
+        get: operations["ingestion_get_workstation_input"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2507,7 +2528,7 @@ export interface paths {
         };
         /**
          * List Industries
-         * @description 行业分类目录（SW;CSRC 2002 权限不足→coverage partial）.
+         * @description 行业分类目录。日常更新申万 2021 三级分类，可按级别与来源筛选。
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
@@ -5981,6 +6002,18 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
+        /** APIResponse[WorkstationInputResponse] */
+        APIResponse_WorkstationInputResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["WorkstationInputResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
         /** APIResponse[bool] */
         APIResponse_bool_: {
             /**
@@ -6356,6 +6389,21 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
+        /** APIResponse[list[IndustryClassificationResponse]] */
+        APIResponse_list_IndustryClassificationResponse__: {
+            /**
+             * Data
+             * @description 响应数据
+             */
+            data: components["schemas"]["IndustryClassificationResponse"][];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
         /** APIResponse[list[IngestionHistoryItem]] */
         APIResponse_list_IngestionHistoryItem__: {
             /**
@@ -6588,23 +6636,6 @@ export interface components {
              * @description 响应数据
              */
             data: components["schemas"]["Valuation"][];
-            /** @description 分页信息(可选) */
-            pagination?: components["schemas"]["PaginationResponse"] | null;
-            /**
-             * Read Semantics
-             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
-             */
-            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
-        };
-        /** APIResponse[list[dict[str, object]]] */
-        APIResponse_list_dict_str__object___: {
-            /**
-             * Data
-             * @description 响应数据
-             */
-            data: {
-                [key: string]: unknown;
-            }[];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -9730,6 +9761,8 @@ export interface components {
              * Format: date
              */
             trade_date: string;
+            /** Workstation Baseline Issue */
+            workstation_baseline_issue?: string | null;
         };
         /**
          * CloseReadinessResponse
@@ -9782,6 +9815,7 @@ export interface components {
              * Format: date
              */
             trade_date: string;
+            workstation_baseline?: components["schemas"]["WorkstationBaselineStatus"] | null;
         };
         /**
          * CloseReleaseReference
@@ -14569,6 +14603,24 @@ export interface components {
             trade_dates: string[];
         };
         /**
+         * IndustryClassificationResponse
+         * @description An industry classification and its parent, if recorded.
+         */
+        IndustryClassificationResponse: {
+            /** Industry Id */
+            industry_id: string;
+            /** Industry Level */
+            industry_level: string;
+            /** Industry Name */
+            industry_name: string;
+            /** Is Active */
+            is_active: number;
+            /** Parent Id */
+            parent_id: string | null;
+            /** Source */
+            source: string | null;
+        };
+        /**
          * IndustryRotationContributionResponse
          * @description One additive industry score contribution.
          */
@@ -19331,6 +19383,44 @@ export interface components {
             adjustment_id: components["schemas"]["NonBlankStr"];
             /** @description 人工修正原因 */
             reason: components["schemas"]["NonBlankStr"];
+        };
+        /**
+         * WorkstationBaselineStatus
+         * @description Active fixed combination and the actual dates of its inputs.
+         */
+        WorkstationBaselineStatus: {
+            /** Baseline Id */
+            baseline_id: string;
+            /** Listed Share Through */
+            listed_share_through?: string | null;
+            /** Scope Through */
+            scope_through: {
+                [key: string]: string;
+            };
+        };
+        /**
+         * WorkstationInputResponse
+         * @description Rows and provenance from one fixed workstation combination.
+         */
+        WorkstationInputResponse: {
+            /** Baseline Id */
+            baseline_id: string;
+            /** Input Identity */
+            input_identity?: string | null;
+            /** Joint Versions */
+            joint_versions?: {
+                [key: string]: string;
+            } | null;
+            /** Reason */
+            reason?: string | null;
+            /** Rows */
+            rows: {
+                [key: string]: unknown;
+            }[];
+            /** Source Cutoff */
+            source_cutoff?: string | null;
+            /** Through */
+            through?: string | null;
         };
         /**
          * YearlyPerformanceResponse
@@ -25867,6 +25957,102 @@ export interface operations {
             };
         };
     };
+    ingestion_get_workstation_input: {
+        parameters: {
+            query?: {
+                baseline_id?: string | null;
+                scope?: ("csi_a_share" | "csi_etf_broad") | null;
+                trade_date?: string | null;
+                instrument_id?: number | null;
+                source_ticker?: string | null;
+                /** @description Require the same business date in both markets */
+                joint?: boolean;
+            };
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path: {
+                dataset: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_WorkstationInputResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     macro_post_indicators: {
         parameters: {
             query?: never;
@@ -29461,6 +29647,7 @@ export interface operations {
             query?: {
                 is_active?: boolean;
                 industry_level?: string | null;
+                source?: ("sw" | "csrc") | null;
             };
             header?: {
                 /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
@@ -29477,7 +29664,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["APIResponse_list_dict_str__object___"];
+                    "application/json": components["schemas"]["APIResponse_list_IndustryClassificationResponse__"];
                 };
             };
             /** @description Bad request */

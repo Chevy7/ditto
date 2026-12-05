@@ -70,10 +70,9 @@ _R2_HARD_DATASET_PROVIDER_CONTRACTS = {
         "alfred:vintages",
     ),
     "commodity_daily": ("fred:commodity_series", "tushare:commodity_reference"),
-    # #534：dataset_spec 扩展 provider 面（#517 rights 配股/csrc 行业第二来源）
-    "corporate_actions": ("tushare:corporate_actions", "tushare:rights"),
+    "corporate_actions": ("tushare:corporate_actions",),
     "index_weight": ("tushare:index_weight",),
-    "industry_classification": ("tushare:index_classify", "tushare:csrc_industrial"),
+    "industry_classification": ("tushare:index_classify",),
     "industry_mapping": ("tushare:index_member_all",),
 }
 _REPRESENTATIVE_DATASETS = frozenset(

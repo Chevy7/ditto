@@ -31,9 +31,11 @@ inference is forbidden.
    statuses, never an undeclared 2xx response.
 7. Verify feature adapter tests and production-mode system E2E.
 
-`/api/v1` permits compatible additions only. Breaking changes require a new API
-version or explicit deprecation and approval. Never generate from a running
-server or network URL, never create broad lint ignores, and never use mock-only
-evidence for live behavior.
+For prelaunch workstation changes, follow the maintainer's scoped
+[in-place v1 approval](openapi/README.md#prelaunch-workstation-api-changes).
+Other `/api/v1` changes must preserve compatibility. Follow the
+[breaking change policy](openapi/README.md#breaking-changes) for approved
+exceptions. Never generate from a running server or network URL, never create
+broad lint ignores, and never use mock-only evidence for live behavior.
 
 Run `task check-contract` before completion.

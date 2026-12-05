@@ -301,7 +301,7 @@ class CapitalTushareAdapter(BaseTushareAdapter):
             with_weight=with_weight,
         )
 
-    # --- corporate: actions / buyback / rights issue ---
+    # --- corporate actions ---
 
     def fetch_corporate_actions(
         self,
@@ -326,19 +326,6 @@ class CapitalTushareAdapter(BaseTushareAdapter):
     ) -> pl.DataFrame:
         """获取限售解禁数据."""
         return self._corporate.fetch_share_buyback(
-            ts_code=ts_code,
-            start_date=start_date,
-            end_date=end_date,
-        )
-
-    def fetch_rights_issue(
-        self,
-        ts_code: str | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
-    ) -> pl.DataFrame:
-        """获取配股数据."""
-        return self._corporate.fetch_rights_issue(
             ts_code=ts_code,
             start_date=start_date,
             end_date=end_date,

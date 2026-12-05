@@ -5,6 +5,7 @@ from __future__ import annotations
 from dishka import Provider, Scope, provide
 from ditto_platform.foundation import FileLockManager, ParquetStore, SQLiteClient
 
+from ditto_data.catalog.dataset_spec import resolve_dataset_spec
 from ditto_data.config.data_store import DataStoreSettings
 from ditto_data.services.capital_store import CapitalStore
 from ditto_data.services.deps import CapitalReaders, CapitalWriters
@@ -47,6 +48,7 @@ from ditto_data.storage.capital.top10_holders import (
     Top10HoldersWriter,
 )
 from ditto_data.storage.capital.top_inst import TopInstReader, TopInstWriter
+from ditto_data.storage.capital.top_inst.store import TopInstStore
 from ditto_data.storage.capital.top_list import TopListReader, TopListWriter
 from ditto_data.storage.capital.valuation.valuation_metrics_reader import (
     ValuationMetricsReader,
@@ -247,9 +249,9 @@ def _top_list_parquet_store(
 def _top_inst_parquet_store(
     settings: DataStoreSettings, *, file_lock: FileLockManager | None = None
 ) -> ParquetStore:
-    return _daily_factor_parquet_store(
-        settings,
-        ("instrument_id", "trade_date", "exalter", "side", "reason", "knowledge_date"),
+    return TopInstStore(
+        settings.data_root,
+        resolve_dataset_spec("top_inst").primary_key,
         file_lock=file_lock,
     )
 

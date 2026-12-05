@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-density="compact" data-domain="home" data-market-region="cn">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>今日工作台 · Ditto</title>
+<link rel="stylesheet" href="../../../apps/web/prototype/shared/fonts.css">
+<link rel="stylesheet" href="../../../apps/web/src/styles/design-tokens/tokens-base.css">
+<link rel="stylesheet" href="../../../apps/web/src/styles/design-tokens/tokens-semantic.css">
+<link rel="stylesheet" href="../../../apps/web/src/styles/design-tokens/tokens-interaction.css">
+<link rel="stylesheet" href="../../../apps/web/src/styles/design-tokens/tokens-density.css">
+<link rel="stylesheet" href="../../../apps/web/src/styles/design-tokens/tokens-shell.css">
+<link rel="stylesheet" href="../../../apps/web/src/styles/design-tokens/tokens-component.css">
+<link rel="stylesheet" href="../../../apps/web/prototype/tokens-style.css">
+<link rel="stylesheet" href="../../../apps/web/prototype/shared/layout-shell.css">
+<style>
+body { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+.shell-header { gap: var(--space-16); padding: 0 var(--space-16); background: var(--surface-frosted); }
+.identity { display: inline-flex; align-items: center; gap: var(--space-8); text-decoration: none; color: var(--text-primary); }
+.identity .rail-logo { margin: 0; width: var(--space-24); color: var(--brand-accent); }
+.identity strong { font: var(--font-weight-semibold) var(--font-size-18)/1 var(--font-family-heading); }
+.header-title-group { padding-left: var(--space-16); border-left: 1px solid var(--border-default); }
+.domains { display: flex; align-items: stretch; gap: var(--space-4); align-self: stretch; }
+.domains a { padding: 0 var(--space-12); gap: var(--space-6); color: var(--text-secondary); text-decoration: none; font-size: var(--font-size-13); position: relative; }
+.domains a:hover { color: var(--text-primary); background: var(--interaction-hover-subtle-bg); }
+.domains [aria-current="page"] { color: var(--text-primary); font-weight: var(--font-weight-semibold); }
+.domains [aria-current="page"]::after {
+  content: ''; position: absolute; inset: auto var(--space-8) 0;
+  height: var(--space-2); background: var(--brand-signature-fg);
+}
+.domains svg { width: var(--space-16); height: var(--space-16); }
+.shell-header .header-utility-bar { margin-left: auto; }
+.shell-header .header-command-trigger.header-command-trigger { width: auto; }
+iframe { width: 100%; flex: 1; min-height: 0; display: block; border: 0; color-scheme: dark; background: var(--surface-app); }
+dialog { position: fixed; margin: auto; width: min(430px,calc(100% - 2 * var(--space-16))); padding: var(--space-16); background: var(--surface-modal); color: var(--text-primary); border: 1px solid var(--border-default); border-radius: var(--panel-radius); }
+dialog::backdrop { background: var(--surface-frosted-subtle); }
+dialog h2 { font: var(--font-weight-semibold) var(--font-size-16)/1.4 var(--font-family-heading); }
+dialog .dialog-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--space-8); }
+dialog button { color: var(--text-secondary); cursor: pointer; }
+dialog input { width: 100%; padding: var(--space-8); border: 1px solid var(--border-default); color: var(--text-primary); background: var(--surface-app); border-radius: var(--btn-radius); font: inherit; }
+dialog ul { list-style: none; margin-top: var(--space-8); }
+dialog li a { display: flex; min-height: var(--density-row-height); justify-content: space-between; padding: 0 var(--space-8); color: var(--text-primary); text-decoration: none; }
+dialog li a:hover, dialog li a:focus-visible { background: var(--interaction-hover-subtle-bg); }
+dialog small { color: var(--text-secondary); font-family: var(--font-family-numeric); }
+:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+@media (max-width: 860px) {
+  .shell-header { gap: var(--space-8); }
+  .domains a { padding: 0 var(--space-8); }
+  .header-title-group { padding-left: var(--space-8); }
+}
+@media (max-width: 675px) {
+  .shell-header { height: auto; flex-wrap: wrap; gap: 0 var(--space-12); padding: 0 var(--space-12); }
+  .identity, .header-title-group { height: var(--density-strip-height); }
+  .domains { order: 1; flex: 0 0 100%; justify-content: space-between; }
+  .domains a { justify-content: center; padding: var(--space-6) var(--space-4); font-size: var(--font-size-12); gap: var(--space-4); }
+  .domains svg { width: var(--space-12); height: var(--space-12); }
+  .command-shortcut { display: none; }
+  .shell-header .header-command-trigger.header-command-trigger { height: var(--space-24); }
+}
+</style>
+</head>
+<body>
+<header class="shell-header">
+  <a href="?view=today" class="identity" aria-label="Ditto 今日工作台"><span class="rail-logo" aria-hidden="true">D</span><strong>Ditto</strong></a>
+  <div class="header-title-group"><h1 class="header-title" id="view-title">今日工作台</h1></div>
+  <nav class="domains" aria-label="工作站五域导航"></nav>
+  <div class="header-utility-bar" data-header-utility-bar>
+    <button type="button" class="header-utility-btn header-command-trigger" data-shell-utility="command" id="open-nav" aria-haspopup="dialog">
+      <span class="command-prompt" aria-hidden="true">&gt;</span><span class="command-query">查找工作面</span><kbd class="command-shortcut">⌘ K</kbd>
+    </button>
+  </div>
+</header>
+<iframe title="今日工作台" id="work"></iframe>
+<dialog id="navigate" aria-labelledby="dialog-title">
+  <div class="dialog-head"><h2 id="dialog-title">查找工作面</h2><button type="button" id="close-nav" aria-label="关闭查找">Esc</button></div>
+  <input type="search" id="search" placeholder="输入页面名称" aria-label="按名称筛选工作面" autofocus>
+  <ul id="destinations"></ul><p id="no-results" hidden>没有匹配的工作面</p>
+</dialog>
+<script>
+const original = '../../../apps/web/prototype/';
+const views = {
+  today: { title:'今日工作台', domain:'home', original:'page-home.html' },
+  research: { title:'回测比较', domain:'research', original:'page-backtest-result.html' },
+  weekly: { title:'账户周复盘', domain:'portfolio', original:'page-portfolio.html' },
+};
+const params = new URLSearchParams(location.search);
+const requested = params.get('view');
+let view = Object.hasOwn(views, requested) ? requested : 'today';
+const domains = [
+  ['home','今日','?view=today','<path d="M3 10.5V17a1 1 0 001 1h4v-5h4v5h4a1 1 0 001-1v-6.5L10 3 3 10.5z"/>'],
+  ['markets','市场',original+'page-markets-screener.html','<path d="M3 17l4-4 3 2 7-8"/><circle cx="17" cy="7" r="1.5" fill="currentColor"/>'],
+  ['research','研究','?view=research','<circle cx="9" cy="9" r="5.5"/><path d="M13 13l4 4"/>'],
+  ['portfolio','组合','?view=weekly','<rect x="3" y="6" width="14" height="10" rx="1"/><path d="M3 10h14M7 6v10M13 6v10"/>'],
+  ['system','系统',original+'page-platform.html','<rect x="3" y="3" width="6" height="6" rx="1"/><rect x="11" y="3" width="6" height="6" rx="1"/><rect x="3" y="11" width="6" height="6" rx="1"/><rect x="11" y="11" width="6" height="6" rx="1"/>'],
+];
+const get = id => document.getElementById(id);
+const frame = get('work');
+const dialog = get('navigate');
+document.querySelector('.domains').innerHTML = domains.map(([id,label,href,paths]) =>
+  `<a href="${href}" data-domain-link="${id}" title="${label}${href.startsWith(original)?' · 原型页':''}"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">${paths}</svg>${label}</a>`).join('');
+
+function updateTitle() {
+  const page = views[view];
+  document.title = page.title+' · Ditto';
+  frame.title = get('view-title').textContent = page.title;
+  document.documentElement.dataset.domain = page.domain;
+  for (const link of document.querySelectorAll('[data-domain-link]')) {
+    if (link.dataset.domainLink === page.domain) link.setAttribute('aria-current','page');
+    else link.removeAttribute('aria-current');
+  }
+}
+function openCommand() {
+  if (dialog.open) return;
+  const entries = [
+    ['今日工作台','Today','?view=today'],['回测比较','Research','?view=research'],['账户周复盘','Portfolio','?view=weekly'],
+    ['当前工作面的原设计稿','原型', original+views[view].original],
+  ];
+  get('destinations').replaceChildren(...entries.map(([name,tag,href]) => {
+    const li = document.createElement('li'), link = document.createElement('a'), note = document.createElement('small');
+    link.href = href; link.append(name); note.textContent = tag; link.append(note); li.append(link); return li;
+  }));
+  get('search').value = ''; get('no-results').hidden = true; dialog.showModal(); get('search').focus();
+}
+get('open-nav').addEventListener('click',openCommand);
+get('close-nav').addEventListener('click',()=>dialog.close());
+if (!/Mac/i.test(navigator.platform)) document.querySelector('.command-shortcut').textContent='Ctrl K';
+get('search').addEventListener('input',e=>{
+  const rows = [...get('destinations').children];
+  for (const row of rows) row.hidden = !row.textContent.toLowerCase().includes(e.target.value.trim().toLowerCase());
+  get('no-results').hidden = rows.some(row=>!row.hidden);
+});
+get('search').addEventListener('keydown',e=>{
+  if (e.key === 'Enter') get('destinations').querySelector('li:not([hidden]) a')?.click();
+});
+function commandKey(e) {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if(dialog.open) dialog.close(); else openCommand(); }
+}
+document.addEventListener('keydown',commandKey);
+frame.addEventListener('load',()=>{
+  let inner;
+  try { inner = frame.contentWindow; if (!inner.document) return; } catch { return; }
+  inner.document.addEventListener('keydown',commandKey);
+  function reflectLocation() {
+    const address = new URL(location.href);
+    const child = new URL(inner.location.href);
+    if (child.pathname.endsWith('/weekly-review.prototype.html')) {
+      view = 'weekly';
+      for(const field of ['sample','plan']) {
+        if(child.searchParams.has(field)) address.searchParams.set(field,child.searchParams.get(field));
+        else address.searchParams.delete(field);
+      }
+    } else {
+      view = child.hash === '#research' ? 'research' : 'today';
+    }
+    address.searchParams.set('view',view);
+    if(location.href !== address.href) history.replaceState(null,'',address);
+    updateTitle();
+  }
+  inner.addEventListener('hashchange',reflectLocation);
+  for(const event of ['change','click','keyup']) inner.document.addEventListener(event,()=>queueMicrotask(reflectLocation));
+  reflectLocation();
+});
+updateTitle();
+const child = new URL(view === 'weekly' ? 'weekly-review.prototype.html' : 'today.prototype.html',location.href);
+child.searchParams.set(view === 'weekly' ? 'variant' : 'layout',view === 'weekly' ? 'B' : 'A');
+child.searchParams.set('style','graphite'); child.searchParams.set('embedded','1');
+if(view === 'research') child.hash='research';
+if(view === 'weekly') {
+  for (const field of ['sample','plan']) if (params.has(field)) child.searchParams.set(field,params.get(field));
+}
+frame.src = child;
+</script>
+</body></html>

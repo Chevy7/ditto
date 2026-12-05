@@ -422,6 +422,10 @@ class TushareSource:
         """Fetch stock limit up/down prices. 委托给 stock_source.fetch_stock_limit."""
         return fetch_stock_limit(self._stock, trade_date)
 
+    def fetch_etf_limit(self, trade_date: str) -> pl.DataFrame:
+        """Read native ETF limit prices for one trading day."""
+        return self._stock.fetch_price_limits(trade_date, dataset="etf_limit")
+
     def fetch_stock_status(self, trade_date: str) -> pl.DataFrame:
         """Fetch stock status information. 委托给 stock_source.fetch_stock_status."""
         return fetch_stock_status(self._stock, trade_date)
@@ -545,7 +549,7 @@ class TushareSource:
             end_date=end_date,
         )
 
-    def fetch_sw_industry(self, level: int = 1) -> pl.DataFrame:
+    def fetch_sw_industry(self, level: int | None = 1) -> pl.DataFrame:
         """获取申万行业分类. 委托给 etf_index_source.fetch_sw_industry."""
         return fetch_sw_industry(self._industry, level)
 

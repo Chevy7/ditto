@@ -72,16 +72,13 @@ class MetadataQueryFacade:
         *,
         is_active: bool = True,
         industry_level: str | None = None,
+        source: str | None = None,
     ) -> pl.DataFrame:
-        """
-        行业分类目录（#658 批次4b 应用目录消费）.
-
-        返回列:industry_id/industry_name/industry_level/source/is_active;
-        SW 可用,CSRC 2002 权限不足（coverage partial）。
-        """
+        """Read stored industry definitions and their parent IDs."""
         return self._service.instrument.find_industries(
             is_active=is_active,
             industry_level=industry_level,
+            source=source,
         )
 
     def get_stock_names(

@@ -34,8 +34,8 @@ from ditto_data.catalog.snapshot_completion import (
     attests_equivalent_quality,
     canonical_write_identity,
     completed_snapshots,
-    is_completed_checkpoint,
     margin_market_covers_date,
+    snapshot_completion_times,
 )
 from ditto_data.catalog.source_health_evidence import SourceHealthEvidenceReader
 from ditto_data.catalog.source_snapshot import (
@@ -43,6 +43,7 @@ from ditto_data.catalog.source_snapshot import (
     ProviderSnapshot,
     ProviderSnapshotReader,
     report_period_gaps_for_snapshot,
+    research_withdrawn_for_snapshot,
 )
 from ditto_data.ingestion.partition_state import (
     PartitionCheckpoint,
@@ -264,7 +265,7 @@ def has_pending_date(
     covering = covering_snapshots(
         snapshots, dataset=dataset, source=source, trade_date=trade_date
     )
-    completed = _completion_times(
+    completed = snapshot_completion_times(
         covering, lifecycle.list_complete(dataset_id=dataset, source=source)
     )
     return _pending_after_repair(
@@ -273,6 +274,8 @@ def has_pending_date(
 
 
 def _pending_for_date(item: PartitionCheckpoint, trade_date: str) -> bool:
+    if item.chunk_id.startswith("margin-requalification:"):
+        return False
     if item.status is PartitionLifecycleStatus.PLANNED:
         if item.error_code in {"DQ_BLOCKED", "WRITE_REJECTED"}:
             return False
@@ -311,6 +314,7 @@ def _pending_after_repair(
             completed[item.snapshot_id]
             for item in covering
             if item.snapshot_id in completed
+            and not _is_margin_requalification(item)
             and _market_scope_qualified(item, trade_date)
         ),
         default=datetime.min.replace(tzinfo=UTC),
@@ -437,7 +441,7 @@ def completed_covering_snapshot(
     )
     return max(
         (item for item in completed if _market_scope_qualified(item, trade_date)),
-        key=lambda item: (observed_at(item), item.snapshot_id),
+        key=_market_receipt_order,
         default=None,
     )
 
@@ -474,7 +478,7 @@ def source_coverage_evidence(
         if target is not None
         else ()
     )
-    completed = _completion_times(
+    completed = snapshot_completion_times(
         candidates, lifecycle.list_complete(dataset_id=dataset) if candidates else ()
     )
     return _assess_source_coverage(
@@ -492,24 +496,6 @@ def source_coverage_evidence(
             snapshots=snapshots,
         ),
     )
-
-
-def _completion_times(
-    snapshots: tuple[ProviderSnapshot, ...],
-    checkpoints: tuple[PartitionCheckpoint, ...],
-) -> dict[str, datetime]:
-    """Use the first receipt attesting the exact persisted content."""
-    snapshots_by_id = {snapshot.snapshot_id: snapshot for snapshot in snapshots}
-    completed: dict[str, datetime] = {}
-    for item in checkpoints:
-        evidence_id = item.complete_evidence_id
-        if evidence_id is None or evidence_id not in snapshots_by_id:
-            continue
-        if is_completed_checkpoint(item, snapshots_by_id[evidence_id], None):
-            completed[evidence_id] = min(
-                completed.get(evidence_id, item.updated_at), item.updated_at
-            )
-    return completed
 
 
 def _assess_source_coverage(
@@ -532,8 +518,9 @@ def _assess_source_coverage(
         and (end := _parse_iso_date(item.request_end)) is not None
         and start <= target <= end
     )
-    latest = max(market, key=_source_observation_order, default=None)
-    exact = any(item.request_end == trade_date for item in market)
+    actual = tuple(item for item in market if not _is_margin_requalification(item))
+    latest = max(actual, key=_source_observation_order, default=None)
+    exact = any(item.request_end == trade_date for item in actual)
     if pending:
         return SourceCoverageEvidence(
             source,
@@ -559,7 +546,7 @@ def _assess_source_coverage(
             if item.snapshot_id in completed
             and _market_scope_qualified(item, trade_date)
         ),
-        key=_source_observation_order,
+        key=_market_receipt_order,
         default=None,
     )
     if snapshot is None:
@@ -585,6 +572,20 @@ def _source_observation_order(snapshot: ProviderSnapshot) -> tuple[datetime, str
     return observed_at(snapshot), snapshot.snapshot_id
 
 
+def _is_margin_requalification(snapshot: ProviderSnapshot) -> bool:
+    return (
+        snapshot.dataset_id == "margin_trading"
+        and snapshot.margin_requalified_from is not None
+    )
+
+
+def _market_receipt_order(snapshot: ProviderSnapshot) -> tuple[bool, datetime, str]:
+    """Prefer a direct supplier receipt to a later qualification of older bytes."""
+    return not _is_margin_requalification(snapshot), *_source_observation_order(
+        snapshot
+    )
+
+
 def source_coverage_for_scope(
     reader: SourceHealthEvidenceReader,
     keys: tuple[tuple[str, str], ...],
@@ -599,7 +600,7 @@ def source_coverage_for_scope(
         pending[item.dataset_id, item.source].append(item)
     for item in facts.snapshots:
         snapshots[item.dataset_id, item.source].append(item)
-    completed = _completion_times(facts.snapshots, facts.completions)
+    completed = snapshot_completion_times(facts.snapshots, facts.completions)
     logs = {(log.dataset, log.source, log.trade_date): log for log in facts.logs}
     assessments: dict[tuple[str, str, str], SourceCoverageEvidence] = {}
     for dataset, source in keys:
@@ -670,6 +671,7 @@ def visible_completed_snapshots(
         if (
             snapshot.ambiguous_dividend_day
             or snapshot.known_report_period_gaps
+            or snapshot.research_withdrawn
             or not snapshot.observations
         ):
             continue
@@ -748,6 +750,7 @@ def observed_snapshot_ids(
             snapshot
             for snapshot in snapshots.list_snapshots(dataset_id=dataset_id)
             if snapshot.created_at <= knowledge_cutoff
+            and not _is_margin_requalification(snapshot)
             and (
                 not snapshot.observations
                 or any(
@@ -756,6 +759,7 @@ def observed_snapshot_ids(
             )
             and snapshot.payload_retained
             and not report_period_gaps_for_snapshot(snapshot.snapshot_id)
+            and not research_withdrawn_for_snapshot(snapshot.snapshot_id)
             and _overlaps_request_window(snapshot, window)
         )
         identities.update(

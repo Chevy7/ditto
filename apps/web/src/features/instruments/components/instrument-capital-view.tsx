@@ -96,6 +96,7 @@ export function InstrumentCapitalView({ id }: { readonly id: string }) {
 		allowExperimental: includeExperimental,
 	});
 	const profile = query.data as CapitalProfile | undefined;
+	const seatOccurrences = new Map<string, number>();
 	// 资金面四数据集均为沪深个股数据集:其他资产类显式不适用(correctness F5)。
 	const notApplicable = assetClass != null && assetClass !== "stock";
 
@@ -213,12 +214,17 @@ export function InstrumentCapitalView({ id }: { readonly id: string }) {
 								<p>窗口内无席位明细（席位≠机构总仓位）。</p>
 							) : (
 								<ul className="grid gap-1.5">
-									{profile.top_inst.rows.map((row) => (
-										<li key={`${row.trade_date}-${row.exalter}-${row.side ?? "?"}`}>
-											<span className="font-data text-(--color-foreground-tertiary)">{row.trade_date}</span>{" "}
-											{row.side === "0" ? "买" : "卖"} · {row.exalter}
-										</li>
-									))}
+									{profile.top_inst.rows.map((row) => {
+										const line = JSON.stringify(row);
+										const occurrence = (seatOccurrences.get(line) ?? 0) + 1;
+										seatOccurrences.set(line, occurrence);
+										return (
+											<li key={`${line}:${occurrence}`}>
+												<span className="font-data text-(--color-foreground-tertiary)">{row.trade_date}</span>{" "}
+												{row.side === "0" ? "买" : "卖"} · {row.exalter}
+											</li>
+										);
+									})}
 								</ul>
 							)}
 						</BlockShell>

@@ -210,8 +210,14 @@ def test_stale_identity_blocks_the_publication_but_not_the_repair(
     repaired: list[int | None] = []
 
     def repair(
-        container: object, report: object, attempts: int, through: str | None
+        container: object,
+        report: object,
+        attempts: int,
+        through: str | None,
+        *,
+        etf_limits_pending: bool,
     ) -> bool:
+        assert etf_limits_pending
         repaired.append(attempts)
         return False
 

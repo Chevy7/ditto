@@ -196,6 +196,15 @@ INGESTION_SPECS: dict[_Dataset, DatasetSpec] = {
         task_name="ingest_stock_limit",
         priority=32,
     ),
+    _Dataset.ETF_LIMIT: create_t1_config(
+        dataset=_Dataset.ETF_LIMIT,
+        description="ETF 涨跌停价格",
+        typical_available_time=time(8, 40),  # Tushare etf_limit 接口说明
+        depends_on=[_Dataset.ETF_BASIC],
+        critical_fields=["instrument_id", "trade_date", "up_limit", "down_limit"],
+        task_name="ingest_etf_limit",
+        priority=32,
+    ),
     # #518 个股资金流向：唯一缺失的核心个股资金面因子
     _Dataset.MONEYFLOW: create_t1_config(
         dataset=_Dataset.MONEYFLOW,
@@ -277,11 +286,11 @@ INGESTION_SPECS: dict[_Dataset, DatasetSpec] = {
         priority=40,
         timeout_seconds=900,
     ),
-    # #522 基金份额（ETF 逐日申报）
+    # 场内 ETF 份额，时间为 etf_share_size 次日的通常更新窗口。
     _Dataset.FUND_SHARE: create_t1_config(
         dataset=_Dataset.FUND_SHARE,
-        description="基金份额",
-        typical_available_time=time(21, 0),
+        description="沪深场内 ETF 日份额",
+        typical_available_time=time(8, 30),
         depends_on=[_Dataset.ETF_BASIC],
         critical_fields=["instrument_id", "trade_date", "fd_share"],
         task_name="ingest_fund_share",

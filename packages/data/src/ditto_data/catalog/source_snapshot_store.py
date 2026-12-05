@@ -14,6 +14,7 @@ import orjson
 from ditto_platform.foundation import SQLiteClient
 
 from ditto_data.catalog.contracts import DataAssetRef
+from ditto_data.catalog.exchange_fund_share import RAW_OBSERVATION_BATCHES
 from ditto_data.catalog.provider_payload import (
     ProviderPayloadArtifact,
     ProviderPayloadReader,
@@ -21,11 +22,12 @@ from ditto_data.catalog.provider_payload import (
 from ditto_data.catalog.snapshot_completion import (
     attests_empty_provider_response,
     attests_empty_ticker_response,
-    is_completed_checkpoint,
+    snapshot_completion_times,
 )
 from ditto_data.catalog.source_health_evidence import SourceHealthFacts
 from ditto_data.catalog.source_observation import source_observation_ids
 from ditto_data.catalog.source_snapshot import ProviderSnapshot
+from ditto_data.catalog.workstation_baseline import BaselineObservation
 from ditto_data.ingestion.partition_state_store import (
     SQLitePartitionLifecycleStore,
     checkpoint_from_row,
@@ -89,6 +91,8 @@ def verify_recovery_payloads(
     payloads: ProviderPayloadReader,
     sources: tuple[str, ...],
     cutoff: datetime,
+    *,
+    binding: BaselineObservation | None = None,
 ) -> None:
     """Read the normalized provider objects named by current publications."""
     required = [
@@ -109,20 +113,35 @@ def verify_recovery_payloads(
             snapshot = _snapshot_from_row(dict(row))
             if snapshot.expected_snapshot_id() != sid or snapshot.created_at > cutoff:
                 raise ValueError(f"invalid provider snapshot identity or time: {sid}")
-            checkpoints = con.execute(
-                """SELECT * FROM ingestion_partition_checkpoints
-                   WHERE complete_evidence_id=?""",
-                (sid,),
-            )
-            if not any(
-                is_completed_checkpoint(
-                    checkpoint_from_row(dict(record)), snapshot, cutoff
+            _verify_workstation_observation(snapshot, binding)
+            candidates = [snapshot]
+            if origin_id := snapshot.margin_requalified_from:
+                origin = con.execute(
+                    "SELECT * FROM provider_snapshots WHERE snapshot_id=?", (origin_id,)
+                ).fetchone()
+                if origin is not None:
+                    candidates.append(_snapshot_from_row(dict(origin)))
+            checkpoints = (
+                checkpoint_from_row(dict(record))
+                for item in candidates
+                for record in con.execute(
+                    """SELECT * FROM ingestion_partition_checkpoints
+                       WHERE complete_evidence_id=?""",
+                    (item.snapshot_id,),
                 )
-                for record in checkpoints
+            )
+            if sid not in snapshot_completion_times(
+                candidates, checkpoints, completed_before=cutoff
             ):
                 raise ValueError(f"provider snapshot has no COMPLETE checkpoint: {sid}")
             if attests_empty_ticker_response(snapshot) or (
-                snapshot.dataset_id in {"income_statement", "balance_sheet"}
+                snapshot.dataset_id
+                in {
+                    "income_statement",
+                    "balance_sheet",
+                    "earnings_forecast",
+                    "earnings_express",
+                }
                 and attests_empty_provider_response(snapshot)
             ):
                 continue
@@ -138,6 +157,33 @@ def verify_recovery_payloads(
                     schema_fingerprint=snapshot.schema_fingerprint,
                 )
             )
+
+
+def _verify_workstation_observation(
+    snapshot: ProviderSnapshot, binding: BaselineObservation | None
+) -> None:
+    if binding is None:
+        return
+    identity = (
+        snapshot.snapshot_id,
+        snapshot.dataset_id,
+        snapshot.source,
+        snapshot.checksum,
+    )
+    expected = (binding.snapshot_id, binding.dataset, binding.source, binding.checksum)
+    if (
+        snapshot.research_withdrawn
+        or identity != expected
+        or not (
+            date.fromisoformat(snapshot.request_start)
+            <= binding.first
+            <= binding.through
+            <= date.fromisoformat(snapshot.request_end)
+        )
+    ):
+        raise ValueError(
+            f"invalid workstation observation binding: {binding.snapshot_id}"
+        )
 
 
 class SQLiteProviderSnapshotStore:
@@ -257,16 +303,6 @@ class SQLiteProviderSnapshotStore:
                 raise ValueError(
                     f"immutable provider snapshot conflict: {snapshot.snapshot_id}"
                 )
-            self._backfill_observation(snapshot.snapshot_id)
-            # created_at 保持首次可见时间不可变；更晚的相同内容重观察作为
-            # 有序事件追加到事件表，让 open→closed→open 这类回到旧字节的
-            # 修正对按观察时间排序的消费者可见，且中间事件不被覆盖。
-            if snapshot.created_at > existing.created_at:
-                self._client.execute(
-                    _INSERT_OBSERVATION_EVENT,
-                    [snapshot.snapshot_id, snapshot.created_at.isoformat()],
-                )
-                self._client.commit()
             if existing.schema_fingerprint is None and (
                 snapshot.schema_fingerprint is not None
             ):
@@ -277,7 +313,7 @@ class SQLiteProviderSnapshotStore:
                     [snapshot.schema_fingerprint, snapshot.snapshot_id],
                 )
                 self._client.commit()
-            self._append_raw_observations(snapshot)
+            self._append_observations(snapshot, existing)
             self._client.commit()
             return
         if snapshot.snapshot_id != snapshot.expected_snapshot_id():
@@ -317,17 +353,32 @@ class SQLiteProviderSnapshotStore:
                     snapshot.schema_fingerprint,
                 ],
             )
-            # 首次本地观察即第一条观察事件,时间取追加时钟且不早于内容首次
-            # 可见时间;事件表是观察账本的单一事实。
-            self._client.execute(
-                _INSERT_OBSERVATION_EVENT,
-                [snapshot.snapshot_id, _first_observed_at(self._now(), snapshot)],
-            )
-            self._append_raw_observations(snapshot)
+            self._append_observations(snapshot)
             self._client.commit()
         except Exception:
             self._client.rollback()
             raise
+
+    def _append_observations(
+        self, snapshot: ProviderSnapshot, existing: ProviderSnapshot | None = None
+    ) -> None:
+        if snapshot.margin_requalified_from is not None:
+            return
+        if existing is not None:
+            self._backfill_observation(snapshot.snapshot_id)
+            # Later reacquisitions preserve the original time and intervening revisions.
+            observed = (
+                snapshot.created_at.isoformat()
+                if snapshot.created_at > existing.created_at
+                else None
+            )
+        else:
+            observed = _first_observed_at(self._now(), snapshot)
+        if observed is not None:
+            self._client.execute(
+                _INSERT_OBSERVATION_EVENT, [snapshot.snapshot_id, observed]
+            )
+        self._append_raw_observations(snapshot)
 
     def _append_raw_observations(self, snapshot: ProviderSnapshot) -> None:
         # Acquisition links belong to the append-only observation ledger, never
@@ -363,6 +414,16 @@ class SQLiteProviderSnapshotStore:
             ],
         )
         return tuple(str(row["observation_id"]) for row in rows)
+
+    def get_raw_observation_batches(
+        self, snapshot_id: str
+    ) -> tuple[tuple[str, ...], ...]:
+        """Keep separately committed raw acquisitions independent on replay."""
+        rows = self._client.fetchall(RAW_OBSERVATION_BATCHES, [snapshot_id])
+        return tuple(
+            tuple(str(identity) for identity in orjson.loads(str(row["observations"])))
+            for row in rows
+        )
 
     def _predecessor_at(self, snapshot: ProviderSnapshot) -> str | None:
         """Fold the same request scope's events without expanding the catalog."""

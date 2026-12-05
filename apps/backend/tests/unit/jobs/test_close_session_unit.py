@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import ANY, Mock, call
 
 import pytest
+from ditto_application.exceptions import AppBuilderError
 from ditto_application.processes.ingestion.advance_history import CLOSE_ETF_HISTORY
 from ditto_application.processes.ingestion.eod_readiness import (
     EodDatasetReadiness,
@@ -32,6 +33,12 @@ def empty_release_registrations(monkeypatch):
     )
     monkeypatch.setattr(
         close_session.CloseReleaseVerifications, "registered_days", lambda *_: ()
+    )
+    monkeypatch.setattr(
+        close_session.CloseReleaseVerifications, "baseline_status", lambda _: None
+    )
+    monkeypatch.setattr(
+        close_session.CloseReleaseVerifications, "has_active_baseline", lambda _: False
     )
 
 
@@ -97,6 +104,8 @@ def close_verified_archive(monkeypatch):
 
     archive = Mock()
     archive.registrations.return_value = {}
+    archive.baseline_status.return_value = None
+    archive.has_active_baseline.return_value = False
 
     def read(version, scope):
         if (version, scope) not in first:
@@ -110,6 +119,32 @@ def close_verified_archive(monkeypatch):
         close_session.CloseReleaseVerifications, "from_container", lambda *_: archive
     )
     return archive
+
+
+def test_pending_markets_can_bind_independent_financial_observations(
+    tmp_path, monkeypatch, time_machine, close_verified_archive
+):
+    day = date(2026, 11, 20)
+    checked = datetime(2026, 11, 20, 14, tzinfo=UTC)
+    time_machine.move_to(checked, tick=False)
+    container = Mock()
+    close_verified_archive.has_active_baseline.return_value = True
+    monkeypatch.setattr(close_session, "make_app_container", lambda: container)
+    monkeypatch.setattr(close_session, "close_operations_root", lambda _: tmp_path)
+    verifier = Mock()
+    verifier.verify.return_value = EodReadinessReport(day, "open", checked, (), ())
+    monkeypatch.setattr(
+        close_session, "build_eod_readiness_verifier", lambda _: verifier
+    )
+    waiting = ClosePublicationReceipt(
+        trade_date=day, checked_at=checked, status="waiting"
+    )
+    monkeypatch.setattr(close_session, "_advance_session", Mock(return_value=waiting))
+
+    assert run_close_session(day) == waiting
+    container.get.return_value.advance.assert_called_once_with(
+        {}, day=day, invalidated=frozenset()
+    )
 
 
 @pytest.mark.parametrize("repaired_inline", [True, False])
@@ -212,7 +247,11 @@ def test_open_cutoff_remains_after_original_day_is_published(
 
     published = run_close_session(day, repair_attempts=1)
     repair.assert_called_once_with(
-        container, verifier.verify.return_value, 1, last_release
+        container,
+        verifier.verify.return_value,
+        1,
+        last_release,
+        etf_limits_pending=True,
     )
     recheck.assert_called_once_with(
         container,
@@ -314,7 +353,9 @@ def test_repair_carries_invalidated_scope_across_trading_days(
     day = date(2026, 11, 20)
     first = datetime(2026, 11, 20, 14, 40, tzinfo=UTC)
     retry = datetime(2026, 11, 23, 18, 0, tzinfo=UTC)
-    container = Mock()
+    container = Mock(
+        get=Mock(return_value=Mock(etf_native_limits_pending=Mock(return_value=False)))
+    )
     monkeypatch.setattr(close_session, "make_app_container", lambda: container)
     monkeypatch.setattr(close_session, "close_operations_root", lambda _: tmp_path)
     verifier = Mock()
@@ -605,3 +646,55 @@ def test_close_repair_handles_dividend_when_core_is_ready(monkeypatch, should_re
         if should_repair
         else []
     )
+
+
+@pytest.mark.parametrize("etf_limits_pending", [True, False])
+def test_close_repairs_etf_limits_separately_from_qualified_stock(
+    monkeypatch, etf_limits_pending
+):
+    day = date(2026, 11, 23)
+    checked = datetime(2026, 11, 23, 14, tzinfo=UTC)
+    report = EodReadinessReport(
+        day, "open", checked, (EodDatasetReadiness("stock_daily", ready=True),), ()
+    )
+    container = Mock()
+    container.get.return_value.get_log.return_value = None
+    coordinator = Mock()
+    monkeypatch.setattr(
+        ingestion,
+        "create_ingestion_bundle",
+        lambda **_: nullcontext(SimpleNamespace(coordinator=coordinator)),
+    )
+    repaired = ingestion.repair_missing_close_inputs(
+        container, report, 3, stock_current=True, etf_limits_pending=etf_limits_pending
+    )
+    assert repaired == (("etf_limit",) if etf_limits_pending else ())
+    if etf_limits_pending:
+        coordinator.ingest_date.assert_called_once_with(
+            "etf_limit", str(day), force=True
+        )
+    else:
+        coordinator.ingest_date.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("provider_code", "pending"),
+    [("EMPTY_DATA_UNEXPECTED", True), ("SOURCE_PERMISSION_DENIED", False)],
+)
+def test_close_reports_permanent_etf_limit_failure(provider_code, pending):
+    trade_date = "2026-12-02"
+    publisher = Mock()
+    publisher.run_scope.side_effect = AppBuilderError(
+        "ETF limits missing",
+        details={"missing_etf_limit_day": trade_date, "close_inputs_pending": True},
+    )
+    container = Mock()
+    log = container.get.return_value.get_log
+    log.return_value = SimpleNamespace(error_code=provider_code)
+    with pytest.raises(AppBuilderError) as raised:
+        ingestion._publish_close_scope(
+            container, publisher, trade_date, CLOSE_ETF_HISTORY, Mock()
+        )
+    assert raised.value.details["close_inputs_pending"] is pending
+    assert (provider_code in str(raised.value)) is not pending
+    log.assert_called_once_with("etf_limit", "tushare", trade_date)

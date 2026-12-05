@@ -233,6 +233,40 @@ def _conversion_row(**overrides: object) -> dict[str, object]:
     return row
 
 
+@pytest.mark.parametrize(
+    ("source", "upper", "high", "close", "conflicting"),
+    [
+        ("native-limit", 0.656, 0.650, 0.640, False),
+        ("native-limit", 0.700, 0.650, 0.640, True),
+        ("native-limit", 0.656, 0.660, 0.640, True),
+        ("native-limit", 0.656, 0.650, 0.660, True),
+        (None, None, 0.660, 0.640, True),
+    ],
+)
+def test_etf_limits_conflict_with_the_dated_rule_or_actual_range(
+    source, upper, high, close, conflicting
+):
+    rules = _history(_facts("equity"), ["2022-07-05"])[0]
+    row = _conversion_row(
+        limit_source_snapshot_id=source,
+        limit_up=upper,
+        limit_down=0.536,
+        open=0.596,
+        high=high,
+        low=0.550,
+        close=close,
+    )
+    if conflicting:
+        with pytest.raises(ValueError, match="ETF price limits conflict"):
+            ordinary_execution_fields(
+                row, rules, start_date="2022-07-05", conversion_ratio=4.0
+            )
+    else:
+        assert ordinary_execution_fields(
+            row, rules, start_date="2022-07-05", conversion_ratio=4.0
+        ) == {"is_suspended": False}
+
+
 def test_declared_conversion_reconciles_factor_jump_and_reference_price():
     rules = _history(_facts("equity"), ["2022-07-05"])[0]
     assert ordinary_execution_fields(

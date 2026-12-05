@@ -13,6 +13,22 @@ from ditto_data.sources.tushare.adapters.stock import StockTushareAdapter
 from ditto_data.sources.tushare.client import TushareClient
 
 
+def test_official_document_keeps_its_source_and_bytes(tmp_path):
+    archive = SourceObservationArchive(tmp_path, source="cninfo")
+    document: dict[str, object] = {"encoding": "base64", "content": "JVBERi0xLjc="}
+    with source_observation_scope():
+        observation = archive.retain(
+            api_name="issuer_filing",
+            fields="",
+            parameters={"announcement_id": "20240705001"},
+            data=document,
+        )
+        assert source_observation_ids() == (observation,)
+    record, body = SourceObservationArchive(tmp_path).read(observation)
+    assert record["source"] == "cninfo"
+    assert body == document
+
+
 def test_raw_response_survives_lossy_transform_and_repeated_acquisition(tmp_path):
     archive = SourceObservationArchive(tmp_path)
     payload = {

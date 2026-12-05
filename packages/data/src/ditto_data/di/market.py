@@ -7,6 +7,7 @@ from ditto_data.config.data_store import DataStoreSettings
 from ditto_data.services.deps import MarketReaders, MarketWriters
 from ditto_data.services.market_service import MarketService
 from ditto_data.services.market_write_service import MarketWriteService
+from ditto_data.storage.base.dataset_writer import ParquetDatasetWriter
 from ditto_data.storage.market.commodity.bars import (
     CommodityBarsReader,
     CommodityBarsWriter,
@@ -147,6 +148,10 @@ class MarketProvider(Provider):
             ),
             stock_limit=StockLimitWriter(
                 _disclosed_market_parquet_store(settings, file_lock=file_lock_manager)
+            ),
+            etf_limit=ParquetDatasetWriter(
+                _disclosed_market_parquet_store(settings, file_lock=file_lock_manager),
+                "market/etf/limit",
             ),
             index_bars=IndexBarsWriter(store),
             global_index_bars=GlobalIndexBarsWriter(global_store),

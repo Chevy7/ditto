@@ -1,0 +1,524 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-density="compact">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Today · Ditto 工作站</title>
+<!-- Shared Graphite tokens and themes. The original unqualified URL remains the historical prototype. -->
+<link rel="stylesheet" href="../../../apps/web/src/styles/design-tokens/tokens-base.css">
+<link rel="stylesheet" href="../../../apps/web/src/styles/design-tokens/tokens-semantic.css">
+<link rel="stylesheet" href="../../../apps/web/src/styles/design-tokens/tokens-atmosphere.css">
+<link rel="stylesheet" href="../../../apps/web/src/styles/design-tokens/tokens-shell.css">
+<link rel="stylesheet" href="../../../apps/web/src/styles/design-tokens/tokens-data-viz.css">
+<link rel="stylesheet" href="../../../apps/web/src/styles/design-tokens/tokens-component.css">
+<link rel="stylesheet" href="../../../apps/web/src/styles/design-tokens/tokens-interaction.css">
+<link rel="stylesheet" href="../../../apps/web/src/styles/design-tokens/tokens-domain.css">
+<link rel="stylesheet" href="../../../apps/web/src/styles/design-tokens/tokens-density.css">
+<link rel="stylesheet" href="../../../apps/web/src/styles/themes/dark.css">
+<link rel="stylesheet" href="../../../apps/web/src/styles/themes/light.css">
+<link rel="stylesheet" href="../../../apps/web/src/styles/themes/market-intl.css">
+<style>
+*{box-sizing:border-box} [hidden],.symbol-bank{display:none!important}
+body{margin:0;background:var(--surface-app);color:var(--text-primary);font:var(--font-weight-regular) var(--font-size-14)/1.5 var(--font-family-ui)}
+h1,h2,h3,p,ul,dl,dd,figure{margin:0} button,a,select{font:inherit} a,button{color:inherit}
+button{cursor:pointer;background:none;border:0}a{text-decoration:none}button,a,select,summary{touch-action:manipulation}
+:focus-visible{outline:2px solid var(--interaction-focus-border);outline-offset:var(--space-3)}
+::selection{background:var(--interaction-selected-bg);color:var(--interaction-selected-text)}
+.num,.code,time,.pct{font-family:var(--font-family-numeric);font-variant-numeric:tabular-nums slashed-zero}
+h1,h2,h3{font-family:var(--font-family-heading);font-weight:var(--font-weight-semibold);letter-spacing:var(--letter-spacing-heading);line-height:1.3}
+.icon{width:var(--space-16);height:var(--space-16);fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;flex:none}
+header.top{background:var(--surface-strip);border-bottom:1px solid var(--border-default)}
+.topin,.home{width:min(1280px,calc(100% - 2 * var(--space-32)));margin:auto}
+.topin{display:flex;align-items:center;gap:var(--space-32);height:var(--shell-header-height)}
+.brand{display:inline-flex;align-items:center;gap:var(--space-8);font:var(--font-weight-semibold) var(--font-size-24)/1 var(--font-family-heading)}
+.brand svg{width:var(--space-24);height:var(--space-24);color:var(--brand-accent)}
+.domains{display:flex;align-self:stretch;gap:var(--space-4);align-items:stretch}
+.domains button,.domains a{display:inline-flex;align-items:center;justify-content:center;gap:var(--space-6);padding:0 var(--space-12);color:var(--text-secondary);border-bottom:var(--tab-indicator-width) solid transparent;font-size:var(--font-size-13)}
+.domains :is(a,button):hover{color:var(--text-primary);background:var(--interaction-hover-subtle-bg)}
+.domains [aria-current=page]{color:var(--text-primary);border-color:var(--brand-accent)}
+.sample,.inline,.legend,.as-of,.mhead,.row,.details-link,.primary,.dayline,.status,.compact-action,.plate-heading,.chart-legend,.shell-nav{display:flex;align-items:center}
+.sample{margin-left:auto;gap:var(--space-6);font-size:var(--font-size-12);color:var(--text-secondary);white-space:nowrap}
+.sample:hover,.as-of:hover,.details-link:hover{color:var(--text-link-hover)}
+.home{padding:var(--space-24) 0 var(--space-32)}
+.dayline{justify-content:space-between;gap:var(--space-12);margin-bottom:var(--space-20)}
+.dayline h1{font-size:var(--font-size-24);line-height:1.25}
+.intro{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-10);margin-top:var(--space-6);font-size:var(--font-size-13);color:var(--text-secondary)}
+.intro .icon{width:var(--space-16);height:var(--space-16)}.intro .date{display:inline-flex;align-items:center;gap:var(--space-6)}
+.as-of{gap:var(--space-6);min-height:var(--btn-height);padding:var(--btn-padding-y) var(--btn-padding-x);border:1px solid var(--border-default);border-radius:var(--btn-radius);font-size:var(--btn-font-size);color:var(--text-secondary)}
+.workspace{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1.1fr) minmax(280px,.94fr);gap:var(--density-gutter);align-items:stretch}
+.panel{min-width:0;border:var(--panel-border);border-radius:var(--panel-radius);background:var(--surface-panel-base);padding:var(--space-20)}
+.market{grid-column:1/3;grid-row:1}.hold{grid-column:1;grid-row:2}.watch{grid-column:2;grid-row:2}.resume{grid-column:3;grid-row:1/span 2;display:flex;flex-direction:column}
+.mhead{justify-content:space-between;gap:var(--space-8);margin-bottom:var(--space-16)}
+.plate-heading{gap:var(--space-8)}.mhead h2,.compact-action h2{font-size:var(--font-size-18)}
+.glyph{display:inline-grid;place-items:center;width:var(--space-24);height:var(--space-24);color:var(--icon-primary)}
+.glyph .icon{width:var(--space-20);height:var(--space-20)}
+.details-link{min-height:var(--btn-height);gap:var(--space-4);padding:0;color:var(--text-link);font-size:var(--font-size-12);white-space:nowrap}
+.details-link .icon{width:var(--space-12);height:var(--space-12)}
+.market-content{display:grid;grid-template-columns:1fr 1fr;gap:var(--space-24);align-items:center}
+.indices{display:grid;gap:var(--space-10)}.index-row{display:grid;grid-template-columns:1fr auto auto;gap:var(--space-12);align-items:baseline}
+.index-name{font-size:var(--font-size-14);font-weight:var(--font-weight-medium)}
+.index-price{font-size:var(--font-size-14);color:var(--text-secondary)}.pct{font-size:var(--font-size-20);font-weight:var(--font-weight-medium);text-align:right}
+.up{color:var(--market-up-fg)}.down{color:var(--market-down-fg)}
+.breadth{border-left:1px solid var(--border-default);padding-left:var(--space-24);min-width:0}
+.breadth figcaption{display:flex;justify-content:space-between;gap:var(--space-6);align-items:center;color:var(--text-secondary);font-size:var(--font-size-12)}
+.breadth figcaption strong{color:var(--text-primary);font-weight:var(--font-weight-medium)}
+.band{display:flex;gap:var(--space-2);height:var(--space-10);margin:var(--space-10) 0 var(--space-6);overflow:hidden;border-radius:var(--radius-2)}
+.band span:nth-child(1){background:var(--market-up-fg)}.band span:nth-child(2){background:var(--market-flat-fg)}.band span:nth-child(3){background:var(--market-down-fg)}
+.legend{justify-content:space-between;gap:var(--space-4);font-size:var(--font-size-11);color:var(--text-secondary)}
+.legend b{font-weight:var(--font-weight-medium)}
+.context{font-size:var(--font-size-12);color:var(--text-secondary)}.metric{display:flex;align-items:baseline;gap:var(--space-6);margin:var(--space-4) 0 var(--space-6)}
+.metric strong{font:var(--font-weight-semibold) var(--font-size-24)/1.3 var(--font-family-numeric)}
+.metric .unit{color:var(--text-secondary);font-size:var(--font-size-12)}
+.bigchange{font-size:var(--font-size-14);font-weight:var(--font-weight-medium);color:var(--text-primary)}
+.entries{list-style:none;padding:0;margin-top:var(--space-16);border-top:1px solid var(--border-default)}
+.entries li{min-height:var(--density-row-height);display:flex;justify-content:space-between;align-items:center;gap:var(--space-6);border-bottom:var(--section-divider)}
+.entries li:last-child{border-bottom:0}.row-label{display:flex;align-items:baseline;gap:var(--space-6)}
+.entries .num{font-size:var(--font-size-14);white-space:nowrap}.code,.minor{font-size:var(--font-size-11);color:var(--text-tertiary)}
+.threshold{display:flex;align-items:baseline;justify-content:space-between;width:100%;gap:var(--space-6);color:var(--text-secondary);font-size:var(--font-size-12)}
+.threshold>span{text-align:right}.watch-readings{display:block;color:var(--text-secondary);font-size:var(--font-size-11)}.watch .entries li{padding:var(--space-4) 0}.threshold b{color:var(--text-primary);font-size:var(--font-size-14);font-weight:var(--font-weight-medium)}
+.foot{border-top:var(--section-divider);margin-top:var(--space-8);padding-top:var(--space-8);font-size:var(--font-size-12);color:var(--text-secondary)}
+.resume{background:var(--surface-panel-elevated)}
+.resume .mhead{padding-bottom:var(--space-12);border-bottom:1px solid var(--border-default);margin-bottom:var(--space-16)}
+.resume h3{font-size:var(--font-size-20);margin:var(--space-6) 0}.resume .glyph{color:var(--brand-signature-fg)}
+.status{gap:var(--space-4);color:var(--text-secondary);font-size:var(--font-size-11)}
+.resume-meta{color:var(--text-secondary);font-size:var(--font-size-12)}
+.preview{margin:var(--space-16) 0 var(--space-12);padding:var(--space-10) var(--space-12);border:1px solid var(--border-subtle);border-radius:var(--radius-6);background:var(--chart-bg)}
+.preview figcaption{color:var(--text-secondary);font-size:var(--font-size-11)}
+#preview-chart{margin:var(--space-8) 0 var(--space-4)}
+.chart-legend{gap:var(--space-16);font-size:var(--font-size-11);color:var(--text-secondary)}
+.chart-legend span{display:flex;align-items:center;gap:var(--space-4)}
+.chart-legend i{width:var(--space-16);border-top:2px solid var(--chart-run-1)}
+.chart-legend span+span i{border-top:2px dashed var(--chart-run-2)}
+.saved{margin:0 0 var(--space-16);display:grid;gap:var(--space-6)}
+.saved div{display:flex;justify-content:space-between;align-items:center;gap:var(--space-8)}
+.saved dt{color:var(--text-secondary);font-size:var(--font-size-12)}.saved dd{font-size:var(--font-size-12)}
+.primary{align-self:stretch;justify-content:center;gap:var(--space-8);min-height:var(--density-strip-height);padding:var(--space-6) var(--btn-cta-padding-x);background:var(--brand-accent);color:var(--text-inverse);font-size:var(--font-size-14);font-weight:var(--font-weight-semibold);border-radius:var(--btn-radius);margin-top:auto}
+.primary:hover{background:var(--brand-accent-hover)}.compact-action{display:none}
+dialog{background:var(--surface-modal);color:var(--text-primary);border:1px solid var(--border-strong);border-radius:var(--panel-radius);width:min(600px,calc(100% - var(--space-24)));padding:var(--space-20);max-height:80dvh}
+dialog::backdrop{background:var(--surface-frosted)}
+dialog .mhead{margin-bottom:var(--space-10)}
+dialog h2{font-size:var(--font-size-20)}dialog button{display:grid;place-items:center;width:var(--btn-height);height:var(--btn-height);border-radius:var(--btn-radius);color:var(--text-secondary)}
+dialog button:hover{background:var(--interaction-hover-subtle-bg)}dialog p{color:var(--text-secondary);margin:var(--space-8) 0}
+.dialog-table{width:100%;border-collapse:collapse;font-size:var(--font-size-13)}
+.dialog-table th,.dialog-table td{padding:var(--space-8) var(--space-4);text-align:right;border-bottom:var(--section-divider)}
+.dialog-table th{font-weight:var(--font-weight-medium);color:var(--text-secondary)}.dialog-table :is(td,th):first-child{text-align:left}
+@media(max-width:1100px){.topin,.home{width:calc(100% - 2 * var(--space-20))}.workspace{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(235px,.84fr);gap:var(--space-12)}.panel{padding:var(--space-16)}.market-content{gap:var(--space-12)}.breadth{padding-left:var(--space-12)}.index-row{gap:var(--space-8)}.entries .code{display:none}}
+@media(min-width:761px) and (max-width:890px){
+ .workspace{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(212px,.9fr)}
+ .panel{padding:var(--space-12)}.market-content{grid-template-columns:1fr}
+ .indices{grid-template-columns:1fr 1fr;gap:var(--space-16)}
+ .index-row{grid-template-columns:1fr auto}.index-price{display:none}.pct{font-size:var(--font-size-16)}
+ .breadth{border-left:0;border-top:var(--section-divider);padding:var(--space-8) 0 0}
+ .mhead{margin-bottom:var(--space-8)}.mhead h2{font-size:var(--font-size-16)}
+ .threshold{flex-wrap:wrap}.threshold>span{text-align:left}
+ .resume h3{font-size:var(--font-size-18)}
+}
+@media(max-width:760px){
+ .workspace{grid-template-columns:1fr 1fr}.market{grid-column:1/-1}.hold{grid-column:1}.watch{grid-column:2}.resume{grid-column:1/-1;grid-row:3}
+ .resume .preview,.resume .saved,.resume>.mhead,.resume>.resume-meta,.resume>h3{display:none}
+ .resume{display:grid;grid-template-columns:1fr auto;gap:var(--space-12);align-items:center}.compact-action{display:block}.compact-action p{margin-top:var(--space-4);font-size:var(--font-size-13)}
+ .primary{align-self:center;margin:0}.topin{gap:var(--space-16)}
+}
+@media(max-width:660px){
+ .topin,.home{width:calc(100% - 2 * var(--space-12))}
+ .topin{flex-wrap:wrap;gap:0;align-items:center;height:auto}.brand{font-size:var(--font-size-20);height:var(--density-strip-height)}.brand svg{width:var(--space-20)}
+ .domains{order:1;flex:1 0 100%;justify-content:space-between;gap:0}
+ .domains :is(a,button){padding:var(--space-6) var(--space-4);font-size:var(--font-size-12);gap:var(--space-4)}
+ .domains .icon{width:var(--space-12);height:var(--space-12)}
+ .home{padding:var(--space-12) 0 var(--space-24)}.dayline{margin-bottom:var(--space-10)}.dayline h1{font-size:var(--font-size-20)}
+ .intro{gap:var(--space-6);font-size:var(--font-size-11);margin-top:var(--space-4)}.as-of{display:none}
+ .workspace{grid-template-columns:minmax(0,1fr);gap:var(--space-8)}
+ .panel{padding:var(--space-10) var(--space-12)}.mhead{margin-bottom:var(--space-4)}.mhead h2,.compact-action h2{font-size:var(--font-size-16)}
+ .plate-heading{gap:var(--space-4)}.glyph{width:var(--space-20);height:var(--space-20)}.glyph .icon{width:var(--space-16);height:var(--space-16)}
+ .market,.hold,.watch,.resume{grid-column:1;grid-row:auto}.market-content{grid-template-columns:1fr;gap:var(--space-6)}
+ .indices{display:flex;justify-content:space-between;gap:var(--space-8)}.index-row{display:flex;align-items:baseline;gap:var(--space-6)}
+ .index-price{display:none}.index-name,.pct{font-size:var(--font-size-13)}.breadth{border:0;padding:0}
+ .breadth figcaption{display:none}.band{height:var(--space-6);margin:var(--space-4) 0}
+ .metric{margin:0;gap:var(--space-6)}.metric strong{font-size:var(--font-size-20)}
+ .panel.hold,.panel.watch{display:grid;grid-template-columns:1fr auto;align-items:center;gap:0 var(--space-6)}
+ .hold .mhead,.watch .mhead{grid-column:1/-1}.context{font-size:var(--font-size-11)}
+ .hold>.context,.watch>.context{grid-area:2/1}.hold>.metric,.watch>.metric{grid-area:2/2}.hold>.entries,.watch>.entries,.foot{grid-column:1/-1}
+ .entries{margin-top:var(--space-6);display:grid;gap:var(--space-2)}.entries li{min-height:var(--space-24)}.entries .num,.threshold,.entries li{font-size:var(--font-size-12)}
+ .hold .foot,.watch .foot{display:none}.threshold b{font-size:var(--font-size-13)}
+ .resume{padding:var(--space-12);gap:var(--space-8)}.primary{font-size:var(--font-size-13);gap:var(--space-4)}
+ .compact-action p{font-size:var(--font-size-12);margin-top:var(--space-2)}
+ .dialog-table{font-size:var(--font-size-12)}
+}
+</style>
+<style>
+#research-view {width:min(1196px,calc(100% - 2 * var(--space-32)));margin:0 auto;padding:var(--space-24) 0 var(--space-32);font-family:var(--font-family-ui);color:var(--text-primary)}
+#research-view[hidden] {display:none}
+#research-view * {box-sizing:border-box}
+#research-view a {color:var(--text-link);text-decoration:none;font-size:var(--font-size-13)}
+#research-view a:hover {color:var(--text-link-hover);text-decoration:underline}
+#research-view .rs-back {display:inline-flex;align-items:center;gap:var(--space-8);padding:var(--space-4) 0}
+#research-view h1,#research-view h2 {font-family:var(--font-family-heading);font-weight:var(--font-weight-semibold);letter-spacing:var(--letter-spacing-heading);line-height:1.35}
+#research-view h1 {font-size:var(--font-size-24);margin:var(--space-12) 0 var(--space-6)}
+#research-view .rs-meta {display:flex;gap:var(--space-8) var(--space-16);flex-wrap:wrap;font-size:var(--font-size-13);color:var(--text-secondary);margin:0 0 var(--space-24)}
+#research-view .rs-grid {display:grid;grid-template-columns:minmax(0,1.55fr) minmax(280px,.85fr);gap:var(--density-section-gap);align-items:start}
+#research-view .rs-pane {padding:var(--density-panel-padding);background:var(--surface-panel-base);border:var(--panel-border);border-radius:var(--panel-radius);min-width:0}
+#research-view h2 {font-size:var(--font-size-18);margin:0 0 var(--space-6)}
+#research-view .rs-hint {font-size:var(--font-size-13);color:var(--text-secondary);margin:0 0 var(--space-16);line-height:1.5}
+#research-view .rs-keys {display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-16);font-size:var(--font-size-13);margin:var(--space-8) 0}
+#research-view .rs-keys span {display:flex;gap:var(--space-8);align-items:center}
+#research-view .rs-keys i {display:block;width:var(--space-24);border-top:2px solid var(--chart-run-1)}
+#research-view .rs-keys span+span i {border-top:2px dashed var(--chart-run-2)}
+#research-view .rs-day {display:flex;align-items:center;justify-content:space-between;gap:var(--space-8);margin:var(--space-12) 0 var(--space-16)}
+#research-view select {font-family:var(--font-family-ui);font-size:var(--input-font-size);color:var(--text-primary);background:var(--surface-muted);border:1px solid var(--border-default);padding:var(--input-padding-y) var(--input-padding-x);border-radius:var(--input-radius);min-height:var(--density-input-height);max-width:100%}
+#research-view table {width:100%;border-collapse:collapse;font-size:var(--font-size-13);font-variant-numeric:tabular-nums}
+#research-view th,#research-view td {padding:var(--density-cell-padding-y) var(--space-2);text-align:right;border-bottom:var(--section-divider);white-space:nowrap}
+#research-view th {font-weight:var(--font-weight-medium);color:var(--text-secondary)}
+#research-view td:not(:first-child) {font-family:var(--font-family-numeric)}
+#research-view th:first-child,#research-view td:first-child {text-align:left}
+#research-view .rs-runs {display:grid;grid-template-columns:1fr 1fr;gap:var(--space-8);margin:var(--space-16) 0 0;padding-top:var(--space-12);border-top:var(--section-divider)}
+#research-view .rs-runs div {min-width:0}
+#research-view .rs-runs dt {color:var(--text-secondary);font-size:var(--font-size-12)}
+#research-view .rs-runs dd {margin:var(--space-4) 0 0;font:var(--font-size-12)/1.4 var(--font-family-code);color:var(--text-primary)}
+#research-view .rs-return {display:flex;align-items:baseline;gap:var(--space-8);flex-wrap:wrap;margin-top:var(--space-12);font-size:var(--font-size-13);color:var(--text-secondary)}
+#research-view .rs-return strong {color:var(--text-primary);font-size:var(--font-size-18);font-weight:var(--font-weight-semibold);letter-spacing:var(--letter-spacing-tight)}
+.rs-chart {display:block;width:100%;height:auto;color:var(--chart-axis-text)}
+.rs-chart text {font:var(--font-size-11) var(--font-family-numeric);fill:currentColor;font-variant-numeric:tabular-nums}
+.rs-chart .rs-rule {stroke:var(--chart-grid);stroke-width:1;vector-effect:non-scaling-stroke}
+.rs-chart .rs-axis {stroke:var(--chart-axis-line)}
+.rs-chart .rs-curve {fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.rs-chart .rs-pin {fill:none;stroke:var(--chart-crosshair);stroke-dasharray:2 4;vector-effect:non-scaling-stroke}
+.rs-chart .rs-hit {cursor:crosshair;fill:transparent}
+#research-view :focus-visible {outline:2px solid var(--border-focus);outline-offset:var(--space-2);box-shadow:var(--focus-ring-shadow)}
+@media(max-width:760px){
+ #research-view {width:calc(100% - 2 * var(--density-gutter));padding-top:var(--space-12)}
+ #research-view .rs-grid {grid-template-columns:1fr}
+ #research-view .rs-meta {margin-bottom:var(--space-16)}
+}
+</style>
+<script>
+const options = new URLSearchParams(location.search);
+const layout = options.get('layout');
+const graphite = layout === 'A' && options.get('style') === 'graphite';
+if (graphite) {
+  document.documentElement.dataset.domain = 'home';
+  if (options.get('embedded') === '1') document.documentElement.dataset.embedded = 'true';
+}
+if (!graphite && layout === 'A' && options.get('amount') === '36') document.documentElement.dataset.amount = '36';
+if (layout === 'A' || layout === 'B') {
+  document.documentElement.dataset.layout = layout;
+  const styles = ['../../../apps/web/prototype/shared/fonts.css'];
+  if (graphite) styles.push('../../../apps/web/prototype/shared/layout-components.css');
+  if (layout === 'A') styles.push('today-continuous.prototype.css');
+  if (graphite) styles.push('today-graphite.prototype.css');
+  for (const href of styles) {
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = href;
+    document.head.append(link);
+  }
+}
+</script>
+</head>
+<body>
+<svg class="symbol-bank" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><symbol id="i-home" viewBox="0 0 20 20"><path d="M3 10.5V17a1 1 0 001 1h4v-5h4v5h4a1 1 0 001-1v-6.5L10 3 3 10.5z" /></symbol><symbol id="i-markets" viewBox="0 0 20 20"><path d="M3 17l4-4 3 2 7-8" /><circle cx="17" cy="7" r="1.5" fill="currentColor" /></symbol><symbol id="i-research" viewBox="0 0 20 20"><circle cx="9" cy="9" r="5.5" /><path d="M13 13l4 4" /></symbol><symbol id="i-portfolio" viewBox="0 0 20 20"><rect x="3" y="6" width="14" height="10" rx="1" /><path d="M3 10h14M7 6v10M13 6v10" /></symbol><symbol id="i-system" viewBox="0 0 20 20"><rect x="3" y="3" width="6" height="6" rx="1" /><rect x="11" y="3" width="6" height="6" rx="1" /><rect x="3" y="11" width="6" height="6" rx="1" /><rect x="11" y="11" width="6" height="6" rx="1" /></symbol><symbol id="i-star" viewBox="0 0 20 20"><path d="m10 2 2.3 4.8 5.3.8-3.8 3.7.9 5.2-4.7-2.5-4.7 2.5.9-5.2-3.8-3.7 5.3-.8z"/></symbol><symbol id="i-forward" viewBox="0 0 20 20"><path d="M3 10h13m-5-5 5 5-5 5"/></symbol><symbol id="i-calendar" viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="13" rx="2"/><path d="M6 2v4m8-4v4M3 8h14"/></symbol><symbol id="i-layers" viewBox="0 0 20 20"><path d="m10 2 8 4-8 4-8-4zm-8 8 8 4 8-4m-16 4 8 4 8-4"/></symbol><symbol id="i-clock" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7.2"/><path d="M10 5v5l3 2"/></symbol><symbol id="i-pin" viewBox="0 0 20 20"><path d="m7 2 7 3-2 3 1 4-8-3 3-2zM9 11l-3 7"/></symbol><symbol id="i-cross" viewBox="0 0 20 20"><path d="m5 5 10 10M5 15 15 5"/></symbol><symbol id="i-check" viewBox="0 0 20 20"><path d="m4 10 4 4 8-9"/></symbol></svg>
+<header class="top"><div class="topin"><a class="brand" href="#today" aria-label="Ditto 今日工作台"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 4h4v16H3zM10 4h4v16h-4zM17 4h4v10l-4 6z" fill="currentColor"/></svg>Ditto</a>
+<nav class="domains" aria-label="工作站导航"><a class="nav-home" href="#today" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg>今日</a><button data-detail="market"><svg class="icon" aria-hidden="true"><use href="#i-markets"/></svg>市场</button><a class="nav-research" href="#research"><svg class="icon" aria-hidden="true"><use href="#i-research"/></svg>研究</a><a href="weekly-review.prototype.html?variant=B"><svg class="icon" aria-hidden="true"><use href="#i-portfolio"/></svg>组合</a><button data-detail="data"><svg class="icon" aria-hidden="true"><use href="#i-system"/></svg>系统</button></nav>
+<button class="sample" data-detail="data"><svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg>演示数据</button></div></header>
+<main id="today" class="home" aria-labelledby="today-title">
+<div class="dayline"><div><h1 id="today-title" tabindex="-1">今日工作台</h1><div class="intro"><span class="date"><svg class="icon" aria-hidden="true"><use href="#i-calendar"/></svg><time datetime="2026-11-27">2026.11.27</time> 周五收盘</span><span>·</span><span>较 11.26 收盘</span></div></div><button class="as-of" data-detail="data"><svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg>收盘数据范围</button></div>
+<div class="workspace">
+<section class="panel market" aria-labelledby="market-title"><div class="mhead"><div class="plate-heading"><span class="glyph"><svg class="icon" aria-hidden="true"><use href="#i-markets"/></svg></span><h2 id="market-title">市场变化</h2></div><button class="details-link" data-detail="market">行情明细 <svg class="icon" aria-hidden="true"><use href="#i-forward"/></svg></button></div>
+<div class="market-content"><div id="indices" class="indices"></div><figure class="breadth"><figcaption><span>A 股涨跌分布</span><strong id="breadth-share"></strong></figcaption><div class="band" id="breadth-bar" aria-hidden="true"></div><div class="legend" id="breadth-legend"></div></figure></div></section>
+<section class="panel hold" aria-labelledby="hold-title"><div class="mhead"><div class="plate-heading"><span class="glyph"><svg class="icon" aria-hidden="true"><use href="#i-portfolio"/></svg></span><h2 id="hold-title">持仓变化</h2></div><button class="details-link" data-detail="hold">持仓明细 <svg class="icon" aria-hidden="true"><use href="#i-forward"/></svg></button></div>
+<p class="context">手工账户 · 今日持仓损益</p><div class="metric"><strong id="pnl"></strong><span class="unit">元</span></div>
+<ul class="entries" id="positions"></ul><p class="foot" id="account-end"></p></section>
+<section class="panel watch" aria-labelledby="watch-title"><div class="mhead"><div class="plate-heading"><span class="glyph"><svg class="icon" aria-hidden="true"><use href="#i-star"/></svg></span><h2 id="watch-title">自选变化</h2></div><button class="details-link" data-detail="watch">观察明细 <svg class="icon" aria-hidden="true"><use href="#i-forward"/></svg></button></div>
+<p class="context">我的自选 · 较上次收盘</p><div class="metric"><strong id="n-changes"></strong><span class="unit">项条件新触发</span></div>
+<ul class="entries" id="alerts"></ul><p class="foot" id="watch-end"></p></section>
+<aside class="panel resume" aria-label="继续昨天的研究"><div class="mhead"><div class="plate-heading"><span class="glyph"><svg class="icon" aria-hidden="true"><use href="#i-research"/></svg></span><h2 class="resume-heading">继续昨天的研究</h2></div></div>
+<p class="resume-meta">A 股回测比较</p><h3>价格动量 Top 20 / Top 10</h3><p class="resume-meta" id="resume-stamp">昨天 <time datetime="2026-11-26T19:42">19:42</time> 离开比较页</p>
+<figure class="preview"><figcaption>区间净值 · 起点 100</figcaption><div id="preview-chart"></div><div class="chart-legend"><span><i></i>Top 20</span><span><i></i>Top 10</span></div></figure>
+<dl class="saved"><div><dt>比较区间</dt><dd class="num">11.02 — 11.06</dd></div><div><dt>上次查看</dt><dd><span id="selected-label" class="num">11.05</span> 成交与费用</dd></div></dl>
+<div class="compact-action"><h2 class="resume-heading">继续昨天的研究</h2><p>价格动量 Top 20 / Top 10</p></div><a class="primary" href="#research" id="resume">继续比较 <svg class="icon" aria-hidden="true"><use href="#i-forward"/></svg></a></aside>
+</div></main>
+
+<section id="research-view" aria-labelledby="rs-title" hidden>
+  <a class="rs-back" href="#today"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65"><path d="m10 5-7 7 7 7M3 12h18"/></svg>返回 Today</a>
+  <h1 id="rs-title" tabindex="-1">价格动量 Top 20 / Top 10</h1>
+  <p class="rs-meta"><span>A 股回测比较 · 样例研究</span><span>初始研究现场 · 11.26 19:42</span></p>
+  <div class="rs-grid">
+    <section class="rs-pane">
+      <h2>区间净值</h2>
+      <p class="rs-hint">2026.11.02 — 11.06 · 区间起点均为 100</p>
+      <div class="rs-keys"><span><i></i>Top 20 基线</span><span><i></i>Top 10 变体</span></div>
+      <div id="rs-chartbox"></div>
+      <div class="rs-return" id="rs-gap"></div>
+      <dl class="rs-runs"><div><dt>Top 20 · 原始样例运行</dt><dd>mom20-1106-A</dd></div><div><dt>Top 10 · 原始样例运行</dt><dd>mom10-1106-B</dd></div></dl>
+    </section>
+    <section class="rs-pane">
+      <h2>单日成交与成本</h2>
+      <div class="rs-day"><label for="rs-day">固定交易日</label><select id="rs-day"></select></div>
+      <div id="rs-fills" aria-live="polite"></div>
+    </section>
+  </div>
+</section>
+<script>
+(() => {
+  const runs=[
+    {name:'Top 20',role:'基线',color:'var(--chart-run-1)',nav:[100,100.22,100.13,100.74,101.00],trades:[2,1,3,4,1],fees:[20.50,11.20,33.40,46.80,12.30]},
+    {name:'Top 10',role:'变体',color:'var(--chart-run-2)',nav:[100,100.19,100.09,100.35,100.50],trades:[2,1,1,2,2],fees:[24.40,12.60,14.20,28.40,25.50]}
+  ];
+  const dates=['2026-11-02','2026-11-03','2026-11-04','2026-11-05','2026-11-06'];
+  const bookmarkKey='ditto.today.prototype.mom20-1106-A.mom10-1106-B.day';
+  let savedDay=3, revisited=false;
+  try {
+    const stored=dates.indexOf(sessionStorage.getItem(bookmarkKey));
+    if(stored>=0){savedDay=stored;revisited=true;}
+  } catch { /* Browsers may disable session storage for local files. */ }
+  const root=document.getElementById('research-view');
+  const day=root.querySelector('#rs-day');
+  const chartBox=root.querySelector('#rs-chartbox');
+  day.innerHTML=dates.map((date,i)=>`<option value="${i}">${date}</option>`).join('');
+  function chart(selected,small){
+    const w=small?300:570, h=small?78:220;
+    const x0=small?5:44, x1=w-(small && graphite?45:small?5:16), y0=small?h-9:h-31, y1=small?8:14;
+    const x=i=>x0+i*(x1-x0)/(dates.length-1);
+    const y=v=>y0-(v-100)*(y0-y1)/1.05;
+    const rules=[100,100.5,101].map(v=>`<line class="rs-rule${v===100?' rs-axis':''}" x1="${x0}" x2="${x1}" y1="${y(v)}" y2="${y(v)}"/>${small?'':`<text x="${x0-6}" y="${y(v)+4}" text-anchor="end">${v.toFixed(1)}</text>`}`).join('');
+    const series=runs.map((run,n)=>`<polyline class="rs-curve" stroke="${run.color}" ${n?'stroke-dasharray="5 4"':''} points="${run.nav.map((v,i)=>x(i)+','+y(v)).join(' ')}"/><circle cx="${x(selected)}" cy="${y(run.nav[selected])}" r="${small?2.5:3.5}" fill="${run.color}" stroke="var(--surface-panel-base)" stroke-width="1"/>`).join('');
+    const labels=small?'':dates.map((date,i)=>`<text x="${x(i)}" y="${h-7}" text-anchor="${i===4?'end':i===0?'start':'middle'}">${date.slice(5).replace('-','.')}</text>`).join('');
+    const endValues=small && graphite ? runs.map(run => {
+      const value = run.nav.at(-1);
+      return `<text x="${w-1}" y="${y(value)+4}" text-anchor="end" style="color:${run.color}">${value.toFixed(2)}</text>`;
+    }).join('') : '';
+    const hits=small?'':dates.map((date,i)=>{
+      const half=(x1-x0)/8, left=Math.max(x0,x(i)-half),right=Math.min(x1,x(i)+half);
+      return `<rect class="rs-hit" x="${left}" y="0" width="${right-left}" height="${y0+5}" data-rs-index="${i}"><title>${date}</title></rect>`;
+    }).join('');
+    return `<svg class="rs-chart" viewBox="0 0 ${w} ${h}" role="img" ${small?'':'tabindex="0"'} aria-label="Top 20 基线为实线，Top 10 变体为虚线，固定日期 ${dates[selected]}${small?'':'。可用左右方向键查看前后交易日'}"><title>两次价格动量回测的区间净值，区间起点为 100</title>${rules}<path class="rs-pin" d="M${x(selected)} ${y1}V${y0}"/>${series}${labels}${endValues}${hits}</svg>`;
+  }
+  function inspect(i){
+    if(i!==savedDay){
+      savedDay=i;revisited=true;
+      try {sessionStorage.setItem(bookmarkKey, dates[i]);} catch { /* In-memory continuation still works. */ }
+    }
+    day.value=String(i);
+    chartBox.innerHTML=chart(i,false);
+    root.querySelector('#rs-fills').innerHTML=`<table><thead><tr><th scope="col">原运行</th><th scope="col">成交笔数</th><th scope="col">交易费用</th></tr></thead><tbody>${runs.map(run=>`<tr><td>${run.name} ${run.role}</td><td>${run.trades[i]} 笔</td><td>¥${run.fees[i].toFixed(2)}</td></tr>`).join('')}</tbody></table>`;
+  }
+  day.addEventListener('change',()=>inspect(Number(day.value)));
+  chartBox.addEventListener('click',e=>{
+    const point=e.target.closest('[data-rs-index]');
+    if(point)inspect(Number(point.dataset.rsIndex));
+  });
+  chartBox.addEventListener('keydown',e=>{
+    if(!['ArrowLeft','ArrowRight'].includes(e.key))return;
+    e.preventDefault();
+    inspect(Math.max(0,Math.min(dates.length-1,Number(day.value)+(e.key==='ArrowRight'?1:-1))));
+    chartBox.querySelector('svg').focus();
+  });
+  const rr=run=>100*(run.nav.at(-1)/run.nav[0]-1);
+  root.querySelector('#rs-gap').innerHTML=`区间收益差 · Top 20 − Top 10 <strong>+${(rr(runs[0])-rr(runs[1])).toFixed(2)} 个百分点</strong>`;
+  window.todayResearch={
+    preview:()=>chart(savedDay,true),
+    date:()=>dates[savedDay],
+    revisited:()=>revisited,
+    open(){root.hidden=false;inspect(savedDay);root.querySelector('h1').focus({preventScroll:true});}
+  };
+  if (graphite) {
+    const inspectionScript = document.createElement('script');
+    inspectionScript.src = 'research-inspect.prototype.js';
+    inspectionScript.onload = () => window.enhanceResearchInspect({chartBox, root, dates, runs, getFixedIndex: () => savedDay});
+    document.head.append(inspectionScript);
+  }
+})();
+</script>
+
+<dialog id="details" aria-labelledby="detail-title"><div class="mhead"><h2 id="detail-title"></h2><button id="close" aria-label="关闭明细"><svg class="icon" aria-hidden="true"><use href="#i-cross"/></svg></button></div><div id="detail-body"></div></dialog>
+<script>
+'use strict';
+// Illustrative data for the Friday close. Monetary values in CNY; ETF prices in CNY per share.
+const sample={
+  indices:[{name:'沪深300',prev:4206.30,close:4242.47},{name:'中证1000',prev:6150.70,close:6180.84}],
+  breadth:[{name:'上涨',count:3246},{name:'平盘',count:152},{name:'下跌',count:1702}],
+  holdings:[
+    {name:'沪深300ETF',code:'510300',qty:20000,prev:4.180,close:4.216},
+    {name:'中证500ETF',code:'510500',qty:10000,prev:5.812,close:5.830},
+    {name:'红利ETF',code:'510880',qty:2000,prev:3.112,close:3.082}
+  ],
+  cash:103216,
+  watch:[
+    {name:'科创50ETF',label:'量能越过 5 日均值',rule:'成交额 / 此前 5 日均额 ≥ 1',unit:'倍',digits:2,prev:.91,now:1.18,threshold:1,above:true},
+    {name:'红利ETF',label:'跌破 3.100 元',rule:'收盘价 < 3.100 元',unit:'元',digits:3,prev:3.112,now:3.082,threshold:3.1,above:false,strict:true},
+    {name:'黄金ETF',label:'仍高于观察价',rule:'收盘价 ≤ 8.000 元',unit:'元',digits:3,prev:8.120,now:8.075,threshold:8,above:false}
+  ]
+};
+const find=s=>document.querySelector(s);
+const fmt=(n,d=0)=>n.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
+const sign=(n,d=0)=>(n<0?'−':n>0?'+':'')+fmt(Math.abs(n),d);
+const delta=h=>Math.round(h.qty*(h.close-h.prev));
+const pnl=sample.holdings.reduce((s,h)=>s+delta(h),0);
+const assets=sample.cash+sample.holdings.reduce((s,h)=>s+Math.round(h.qty*h.close),0);
+const breadthTotal=sample.breadth.reduce((s,v)=>s+v.count,0);
+const pct=i=>(i.close/i.prev-1)*100;
+function met(w,n){return w.above?n>=w.threshold:w.strict?n<w.threshold:n<=w.threshold}
+const newly=w=>!met(w,w.prev)&&met(w,w.now);
+const changed=sample.watch.filter(newly);
+find('#indices').innerHTML=sample.indices.map(i=>`<div class="index-row"><span class="index-name">${i.name}</span><span class="index-price num">${fmt(i.close,2)}</span><span class="pct ${pct(i)>=0?'up':'down'}">${sign(pct(i),2)}%</span></div>`).join('');
+find('#breadth-share').textContent='上涨占 '+fmt(sample.breadth[0].count/breadthTotal*100,1)+'%';
+find('#breadth-bar').innerHTML=sample.breadth.map(v=>`<span style="flex:${v.count}"></span>`).join('');
+find('#breadth-legend').innerHTML=sample.breadth.map(v=>`<span>${v.name} <b class="num">${fmt(v.count)}</b></span>`).join('');
+find('#pnl').textContent=sign(pnl);find('#positions').innerHTML=sample.holdings.map(h=>`<li><span class="row-label">${h.name} <small class="code">${h.code}</small></span><span class="num">${sign(delta(h))}</span></li>`).join('');
+find('#account-end').innerHTML='期末资产 <span class="num">'+fmt(assets)+'</span> 元';
+find('#n-changes').textContent=changed.length;
+find('#alerts').innerHTML=changed.map(w=>`<li><span class="threshold"><b>${w.name}</b><span>${w.label}<small class="watch-readings num">${fmt(w.prev,w.digits)} → ${fmt(w.now,w.digits)} ${w.unit}</small></span></span></li>`).join('');
+find('#watch-end').textContent='共 '+sample.watch.length+' 只自选 · '+(sample.watch.length-changed.length)+' 项条件无变化';
+// Same close, benchmark and saved research for both layout variants.
+function renderContinuous() {
+  const sheet = document.createElement('div');
+  sheet.className = 'day-sheet';
+  find('.workspace').prepend(sheet);
+  for (const name of ['market', 'hold', 'watch']) {
+    const section = find('.panel.' + name);
+    const heading = section.querySelector('.plate-heading');
+    const detail = section.querySelector('.details-link');
+    const lead = document.createElement('div');
+    lead.className = 'section-lead';
+    lead.append(heading);
+    const evidence = document.createElement('div');
+    evidence.className = 'section-evidence';
+    if (name === 'market') {
+      const rising = fmt(sample.breadth[0].count * 100 / breadthTotal, 1);
+      lead.insertAdjacentHTML('beforeend', `<p class="lead-value"><strong class="num" id="breadth-share">${rising}%</strong><span>上涨占比</span></p><p class="section-note">可比 A 股 <span class="num">${fmt(breadthTotal)}</span> 只</p>`);
+      const distribution = document.createElement('figure');
+      distribution.className = 'distribution';
+      distribution.innerHTML = '<figcaption>A 股涨跌分布</figcaption>';
+      distribution.append(find('#breadth-bar'), find('#breadth-legend'));
+      const indices = find('#indices');
+      evidence.append(distribution, indices);
+    } else if (name === 'hold') {
+      const metric = section.querySelector('.metric');
+      metric.className = 'lead-value';
+      lead.append(metric);
+      lead.insertAdjacentHTML('beforeend', '<p class="section-note">手工账户 · 当日持仓损益</p>');
+      const max = Math.max(1, ...sample.holdings.map(h => Math.abs(delta(h))));
+      const rows = sample.holdings.map(h => {
+        const amount = delta(h);
+        const width = 50 * Math.abs(amount) / max;
+        return `<tr><th scope="row">${h.name} <small class="code">${h.code}</small></th><td class="plot-cell"><div class="contribution" aria-hidden="true"><i class="${amount < 0 ? 'negative' : 'positive'}" style="width:${width}%"></i></div></td><td class="num">${sign(amount)}</td></tr>`;
+      }).join('');
+      evidence.innerHTML = `<table class="close-table position-table" id="positions" aria-label="按标的列出的持仓损益贡献"><thead><tr><th scope="col">持仓标的</th><th scope="col" class="axis-head"><span>0</span></th><th scope="col">贡献（元）</th></tr></thead><tbody>${rows}</tbody></table>`;
+      evidence.append(find('#account-end'));
+    } else {
+      const metric = section.querySelector('.metric');
+      metric.className = 'lead-value trigger-value';
+      lead.append(metric);
+      lead.insertAdjacentHTML('beforeend', '<p class="section-note">与前一交易日收盘比较</p>');
+      const rows = changed.map(w => `<tr><th scope="row">${w.name}</th><td>${w.label}</td><td class="reading"><span class="num previous">${fmt(w.prev, w.digits)}</span><span class="direction" aria-label="至">→</span><span class="num">${fmt(w.now, w.digits)}</span><small>${w.unit}</small></td></tr>`).join('');
+      evidence.innerHTML = `<table class="close-table watch-table" id="alerts" aria-label="自选中刚触发的观察条件"><thead><tr><th scope="col">自选标的</th><th scope="col">观察条件</th><th scope="col">前值 → 收盘</th></tr></thead><tbody>${rows}</tbody></table>`;
+      evidence.append(find('#watch-end'));
+    }
+    lead.append(detail);
+    section.replaceChildren(lead, evidence);
+    sheet.append(section);
+  }
+  const aside = find('.resume');
+  aside.querySelector('.preview figcaption').textContent = '比较区间净值 · 起点 100';
+}
+function setupGraphite() {
+  const sheet = find('.day-sheet');
+  sheet.classList.add('panel');
+  sheet.querySelectorAll('section').forEach(section => {
+    // The uninterrupted panel uses the original prototype's heading and action components.
+    section.classList.remove('panel');
+    section.classList.add('day-section');
+    section.querySelector('h2').classList.add('panel-title');
+    const action = section.querySelector('.details-link');
+    action.classList.replace('details-link', 'panel-action');
+  });
+  sheet.querySelectorAll('.close-table').forEach(table => table.classList.add('data-table'));
+  find('.resume').classList.replace('panel', 'context-section');
+  find('.resume .mhead').classList.add('context-section-header');
+  find('.resume-heading').classList.add('context-section-title');
+  find('#resume').classList.add('btn');
+  find('.as-of').classList.add('panel-action');
+  find('.intro').insertAdjacentHTML('beforeend','<span class="demo-source">演示收盘快照</span>');
+  const positions = find('#positions');
+  const rows = Array.from(positions.tBodies[0].rows);
+  for (const [index, row] of rows.entries()) {
+    const holding = sample.holdings[index];
+    const detailId = 'contribution-' + holding.code;
+    const identity = row.querySelector('th');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'holding-toggle';
+    button.setAttribute('aria-expanded', 'false');
+    button.setAttribute('aria-controls', detailId);
+    button.append(...identity.childNodes);
+    identity.append(button);
+    row.className = 'holding-row';
+    const detail = document.createElement('tr');
+    detail.id = detailId;
+    detail.className = 'holding-detail';
+    detail.hidden = true;
+    detail.innerHTML = `<td colspan="3"><dl><div><dt>持有份额</dt><dd class="num">${fmt(holding.qty)} <small>份</small></dd></div><div><dt>11.26 昨收</dt><dd class="num">${fmt(holding.prev,3)} <small>元</small></dd></div><div><dt>11.27 今收</dt><dd class="num">${fmt(holding.close,3)} <small>元</small></dd></div></dl><p>对当日损益的贡献 <span class="num">(${fmt(holding.close,3)} − ${fmt(holding.prev,3)}) × ${fmt(holding.qty)} = <strong>${sign(delta(holding))}</strong></span> 元</p></td>`;
+    row.after(detail);
+  }
+  function setExpanded(button, expanded) {
+    button.setAttribute('aria-expanded', String(expanded));
+    document.getElementById(button.getAttribute('aria-controls')).hidden = !expanded;
+  }
+  positions.addEventListener('click', event => {
+    const row = event.target.closest('.holding-row');
+    if (!row) return;
+    const current = row.querySelector('button');
+    const previous = positions.querySelector('[aria-expanded="true"]');
+    if (previous) setExpanded(previous, false);
+    if (current !== previous) setExpanded(current, true);
+    current.focus({preventScroll:true});
+  });
+  positions.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && event.target.matches('[aria-expanded="true"]')) {
+      setExpanded(event.target, false);
+      event.preventDefault();
+    }
+  });
+}
+if (layout === 'A') renderContinuous();
+if (graphite) setupGraphite();
+function showBookmark(){
+ const research=window.todayResearch;
+ find('#preview-chart').innerHTML=research.preview();
+ find('#selected-label').textContent=research.date().slice(5).replace('-','.');
+ if(research.revisited()){
+   document.querySelectorAll('.resume-heading').forEach(h=>h.textContent='继续上次的研究');
+   find('.resume').setAttribute('aria-label','继续上次的研究');
+   find('#resume-stamp').textContent='已保留本次试用的固定交易日';
+ }
+}
+showBookmark();
+function table(headers,rows){
+ return '<table class="dialog-table"><thead><tr>'+headers.map(h=>'<th scope="col">'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(cell=>'<td>'+cell+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+}
+function details(key){
+ let title,html;
+ if(key==='market'){
+   title='市场收盘明细';html='<p>2026.11.27 · 指数点位与上一个交易日收盘比较。</p>'+table(['指数','11.26','11.27','涨跌幅'],sample.indices.map(i=>[i.name,fmt(i.prev,2),fmt(i.close,2),sign(pct(i),2)+'%']))+
+   '<p>样例中两日均有有效收盘的 A 股共 '+fmt(breadthTotal)+' 只。涨跌家数按证券计，ETF 和指数另计。</p>'+table(['涨跌分布','家数'],sample.breadth.map(v=>[v.name,fmt(v.count)]));
+ }else if(key==='hold'){
+   title='今日持仓损益';html='<p>手工账户 · 11.27 当天无成交、费用或外部资金流。各标的持有份额乘以两日收盘价之差。</p>'+table(['持仓','份额','昨收 / 今收','贡献（元）'],sample.holdings.map(h=>[h.name,fmt(h.qty),fmt(h.prev,3)+' / '+fmt(h.close,3),sign(delta(h))]))+
+   '<p>持仓损益 '+sign(pnl)+' 元 · 资产从 '+fmt(assets-pnl)+' 元变为 '+fmt(assets)+' 元。</p>';
+ }else if(key==='watch'){
+   title='自选观察条件';html='<p>沿用同一条观察规则，比对 11.26 与 11.27 的收盘记录。</p>'+table(['自选 / 观察条件','11.26','11.27','变化'],sample.watch.map(w=>[w.name+'<br>'+w.rule,fmt(w.prev,w.digits)+w.unit,fmt(w.now,w.digits)+w.unit,newly(w)?'新触发':'未触发']));
+ }else{
+   title='收盘数据范围';html='<p>本原型使用一组演示快照。首页固定在 2026.11.27，研究区间沿用上次比较的历史窗口。</p>'+table(['数据','观察范围'],[['A 股与指数','11.27 收盘，比较日 11.26'],['手工账户','3 只持仓，11.27 收盘估值'],['个人自选','3 条已保存观察条件'],['研究现场','11.26 19:42 保存的工作位置']]);
+ }
+ find('#detail-title').textContent=title;find('#detail-body').innerHTML=html;find('#details').showModal();
+}
+document.querySelectorAll('[data-detail]').forEach(b=>b.addEventListener('click',()=>details(b.dataset.detail)));
+find('#close').addEventListener('click',()=>find('#details').close());
+function route(focusBack){
+ const inResearch=location.hash==='#research';find('#today').hidden=inResearch;find('#research-view').hidden=!inResearch;
+ document.querySelectorAll('.domains a[aria-current]').forEach(a=>a.removeAttribute('aria-current'));find(inResearch?'.nav-research':'.nav-home').setAttribute('aria-current','page');
+ document.title=inResearch?'价格动量回测比较 · Ditto':'Today · Ditto 工作站';
+ if(inResearch)window.todayResearch.open();
+ else{showBookmark();if(focusBack)find('#resume').focus({preventScroll:true});}
+ window.scrollTo(0,0);
+}
+window.addEventListener('hashchange',()=>route(true));route(false);
+</script>
+</body></html>

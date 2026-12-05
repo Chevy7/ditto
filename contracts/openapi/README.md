@@ -33,6 +33,20 @@ Breaking changes require `/api/v2` or an explicit deprecation window, migration
 tests, and owner approval. `oasdiff` is a minimum detector, not authority to
 declare a change compatible; domain semantic changes still require review.
 
+### Prelaunch workstation API changes
+
+On 2026-12-03 the maintainer approved in-place changes to `/api/v1` for
+[the workstation redesign](../../docs/evidence/734-local-handoff/local-tickets/local-058.md#页面定稿前的-api-变更规划)
+until the first product release. A batch may change, introduce, merge or
+remove operations and fields. Update all current consumers, including both UI
+layouts, in the same candidate. This scope requires neither an old-client
+adapter nor a deprecation window. The first released contract becomes the
+baseline for subsequent compatibility decisions.
+
+Run the required checks below and match actual breaking findings in the
+registry. Web/API artifact identity, data provenance, authorization and the
+ability to reopen saved business records still apply.
+
 ### Approved break window (2026-10 data-layer reset, #390)
 
 The maintainer approved destructive contract changes for the data-layer
@@ -56,9 +70,10 @@ no wildcard or rule-level suppression exists.
 
 Rules of use:
 
-- An entry may only be added with an explicit maintainer approval reference
-  (issue or PR where the break was ruled on) and the failure list quoted in the
-  PR description.
+- Cite explicit maintainer approval in the issue or PR that rules on the
+  break. For the [prelaunch workstation scope](#prelaunch-workstation-api-changes),
+  cite the maintainer decision in the local ticket and identify the affected
+  batch. Quote the failure list in the PR description.
 - Entries are consumed exactly once per gate run; oasdiff fingerprints are
   content-addressed, so a leftover entry would silently re-approve an
   identical future change. The gate therefore fails on any unconsumed entry:

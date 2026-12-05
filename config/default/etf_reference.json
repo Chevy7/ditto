@@ -1,7 +1,7 @@
 {
-  "confirmed_at": "2026-11-25",
-  "confirmed_by": "Public exchange/issuer evidence reviewed for #758; account-specific #408 declarations retain their original attribution; 票 766-768 批次补全宽基池 7 名成员并延展池内引擎事实确认地平至 2026-11-12（docs/evidence/research-2014-766-768/README.md）；2026-11-25 复核后将池内引擎事实确认地平由 2026-11-21 延至 2027-01-01（docs/evidence/etf-rules-758.md）",
-  "notes": "六类境内 ETF 二级市场历史规则；精确名单、生效切换和来源见 docs/evidence/etf-rules-758.md。来源观察与历史生效日分开，完整版本保留在 source=config 的 etf_reference 快照；不推断未声明证券。账户费率不用于普通研究，普通研究沿用请求佣金与最低 5 元假设。 票 766-768：为 2014 起十年宽基池研究补 510180/159902/159903/510210/510290/512100/159949 七名成员（上市区间为 instrument_registry 冻结事实）；池内成员引擎事实覆盖到 2026-12-31（核对依据见 docs/evidence/etf-rules-758.md）。",
+  "confirmed_at": "2026-12-02",
+  "confirmed_by": "Public exchange/issuer evidence reviewed for #758; account-specific #408 declarations retain their original attribution; 票 766-768 批次补全宽基池 7 名成员并延展池内引擎事实确认地平至 2026-11-12（docs/evidence/research-2014-766-768/README.md）；2026-12-02 按沪深现行规则与品种复核宽基池 13 只 ETF，确认 73 条持续有效的末段适用开放终点（docs/evidence/etf-rules-758.md）",
+  "notes": "六类境内 ETF 二级市场历史规则；精确名单、生效切换和来源见 docs/evidence/etf-rules-758.md。来源观察与历史生效日分开，完整版本保留在 source=config 的 etf_reference 快照；不推断未声明证券。账户费率不用于普通研究，普通研究沿用请求佣金与最低 5 元假设。 票 766-768：为 2014 起十年宽基池研究补 510180/159902/159903/510210/510290/512100/159949 七名成员（上市区间为 instrument_registry 冻结事实）；复核日期记录于 confirmed_at；规则实际有效期由各段的 effective_from 和 effective_to 表达。",
   "instruments": [
     {
       "source_ticker": "510300.SH",
@@ -70,7 +70,6 @@
           "value": "equity",
           "unit": "text",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "华泰柏瑞沪深300ETF原上市声明（保留本文件 #408 依据）；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/ ; 二级市场报价人民币/份，100 份，0.001 元；不采用申赎单位或标的市场日历。 ; https://epaper.stcn.com/paper/zqsb/page/1/2012-05/23/D006/20120523D006_pdf.pdf （发行人2012-05-23上市公告）"
         }
       }
@@ -82,42 +81,36 @@
           "value": "equity",
           "unit": "text",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "华夏上证50ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/ ; 二级市场报价人民币/份，100 份，0.001 元；不采用申赎单位或标的市场日历。 ; https://www.sse.com.cn/assortment/fund/etf/home/c/c_20151111_4011009.shtml （原文2005-02-22）"
         },
         "trading_currency": {
           "value": "CNY",
           "unit": "text",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "华夏上证50ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/ ; 二级市场报价人民币/份，100 份，0.001 元；不采用申赎单位或标的市场日历。 ; https://www.sse.com.cn/assortment/fund/etf/home/c/c_20151111_4011009.shtml （原文2005-02-22）"
         },
         "lot_size": {
           "value": "100",
           "unit": "count",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "华夏上证50ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/ ; 二级市场报价人民币/份，100 份，0.001 元；不采用申赎单位或标的市场日历。 ; https://www.sse.com.cn/assortment/fund/etf/home/c/c_20151111_4011009.shtml （原文2005-02-22）"
         },
         "tick_size": {
           "value": "0.001",
           "unit": "price",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "华夏上证50ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/ ; 二级市场报价人民币/份，100 份，0.001 元；不采用申赎单位或标的市场日历。 ; https://www.sse.com.cn/assortment/fund/etf/home/c/c_20151111_4011009.shtml （原文2005-02-22）"
         },
         "settlement_cycle": {
           "value": "1",
           "unit": "days",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "华夏上证50ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/ ; 二级市场报价人民币/份，100 份，0.001 元；不采用申赎单位或标的市场日历。 ; https://www.sse.com.cn/assortment/fund/etf/home/c/c_20151111_4011009.shtml （原文2005-02-22）"
         },
         "price_limit_pct": {
           "value": "0.1",
           "unit": "ratio",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "华夏上证50ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/ ; 二级市场报价人民币/份，100 份，0.001 元；不采用申赎单位或标的市场日历。 ; https://www.sse.com.cn/assortment/fund/etf/home/c/c_20151111_4011009.shtml （原文2005-02-22）"
         }
       }
@@ -129,42 +122,36 @@
           "value": "equity",
           "unit": "text",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "南方中证500ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/ ; 二级市场报价人民币/份，100 份，0.001 元；不采用申赎单位或标的市场日历。 ; https://www.p5w.net/fund/jjgg/201303/t20130312_61969.htm （发行人2013-03-12上市公告）"
         },
         "trading_currency": {
           "value": "CNY",
           "unit": "text",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "南方中证500ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/ ; 二级市场报价人民币/份，100 份，0.001 元；不采用申赎单位或标的市场日历。 ; https://www.p5w.net/fund/jjgg/201303/t20130312_61969.htm （发行人2013-03-12上市公告）"
         },
         "lot_size": {
           "value": "100",
           "unit": "count",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "南方中证500ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/ ; 二级市场报价人民币/份，100 份，0.001 元；不采用申赎单位或标的市场日历。 ; https://www.p5w.net/fund/jjgg/201303/t20130312_61969.htm （发行人2013-03-12上市公告）"
         },
         "tick_size": {
           "value": "0.001",
           "unit": "price",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "南方中证500ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/ ; 二级市场报价人民币/份，100 份，0.001 元；不采用申赎单位或标的市场日历。 ; https://www.p5w.net/fund/jjgg/201303/t20130312_61969.htm （发行人2013-03-12上市公告）"
         },
         "settlement_cycle": {
           "value": "1",
           "unit": "days",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "南方中证500ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/ ; 二级市场报价人民币/份，100 份，0.001 元；不采用申赎单位或标的市场日历。 ; https://www.p5w.net/fund/jjgg/201303/t20130312_61969.htm （发行人2013-03-12上市公告）"
         },
         "price_limit_pct": {
           "value": "0.1",
           "unit": "ratio",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "南方中证500ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/ ; 二级市场报价人民币/份，100 份，0.001 元；不采用申赎单位或标的市场日历。 ; https://www.p5w.net/fund/jjgg/201303/t20130312_61969.htm （发行人2013-03-12上市公告）"
         }
       }
@@ -176,42 +163,36 @@
           "value": "equity",
           "unit": "text",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "易方达深证100ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/ ; 二级市场报价人民币/份，100 份，0.001 元；不采用申赎单位或标的市场日历。 ; https://www.szse.cn/aboutus/trends/news/t20060417_517445.html （交易所2006-04-17上市说明）"
         },
         "trading_currency": {
           "value": "CNY",
           "unit": "text",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "易方达深证100ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/ ; 二级市场报价人民币/份，100 份，0.001 元；不采用申赎单位或标的市场日历。 ; https://www.szse.cn/aboutus/trends/news/t20060417_517445.html （交易所2006-04-17上市说明）"
         },
         "lot_size": {
           "value": "100",
           "unit": "count",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "易方达深证100ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/ ; 二级市场报价人民币/份，100 份，0.001 元；不采用申赎单位或标的市场日历。 ; https://www.szse.cn/aboutus/trends/news/t20060417_517445.html （交易所2006-04-17上市说明）"
         },
         "tick_size": {
           "value": "0.001",
           "unit": "price",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "易方达深证100ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/ ; 二级市场报价人民币/份，100 份，0.001 元；不采用申赎单位或标的市场日历。 ; https://www.szse.cn/aboutus/trends/news/t20060417_517445.html （交易所2006-04-17上市说明）"
         },
         "settlement_cycle": {
           "value": "1",
           "unit": "days",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "易方达深证100ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/ ; 二级市场报价人民币/份，100 份，0.001 元；不采用申赎单位或标的市场日历。 ; https://www.szse.cn/aboutus/trends/news/t20060417_517445.html （交易所2006-04-17上市说明）"
         },
         "price_limit_pct": {
           "value": "0.1",
           "unit": "ratio",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "易方达深证100ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/ ; 二级市场报价人民币/份，100 份，0.001 元；不采用申赎单位或标的市场日历。 ; https://www.szse.cn/aboutus/trends/news/t20060417_517445.html （交易所2006-04-17上市说明）"
         }
       }
@@ -223,35 +204,30 @@
           "value": "equity",
           "unit": "text",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "易方达创业板ETF，2020-08-24前适用10%；https://docs.static.szse.cn/www/aboutus/trends/conference/W020200821767425488573.pdf ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/ ; 二级市场报价人民币/份，100 份，0.001 元；不采用申赎单位或标的市场日历。 ; https://www.szse.cn/disclosure/notice/fund/t20111207_516231.html （交易所2011-12-06上市通知）"
         },
         "trading_currency": {
           "value": "CNY",
           "unit": "text",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "易方达创业板ETF，2020-08-24前适用10%；https://docs.static.szse.cn/www/aboutus/trends/conference/W020200821767425488573.pdf ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/ ; 二级市场报价人民币/份，100 份，0.001 元；不采用申赎单位或标的市场日历。 ; https://www.szse.cn/disclosure/notice/fund/t20111207_516231.html （交易所2011-12-06上市通知）"
         },
         "lot_size": {
           "value": "100",
           "unit": "count",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "易方达创业板ETF，2020-08-24前适用10%；https://docs.static.szse.cn/www/aboutus/trends/conference/W020200821767425488573.pdf ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/ ; 二级市场报价人民币/份，100 份，0.001 元；不采用申赎单位或标的市场日历。 ; https://www.szse.cn/disclosure/notice/fund/t20111207_516231.html （交易所2011-12-06上市通知）"
         },
         "tick_size": {
           "value": "0.001",
           "unit": "price",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "易方达创业板ETF，2020-08-24前适用10%；https://docs.static.szse.cn/www/aboutus/trends/conference/W020200821767425488573.pdf ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/ ; 二级市场报价人民币/份，100 份，0.001 元；不采用申赎单位或标的市场日历。 ; https://www.szse.cn/disclosure/notice/fund/t20111207_516231.html （交易所2011-12-06上市通知）"
         },
         "settlement_cycle": {
           "value": "1",
           "unit": "days",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "易方达创业板ETF，2020-08-24前适用10%；https://docs.static.szse.cn/www/aboutus/trends/conference/W020200821767425488573.pdf ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/ ; 二级市场报价人民币/份，100 份，0.001 元；不采用申赎单位或标的市场日历。 ; https://www.szse.cn/disclosure/notice/fund/t20111207_516231.html （交易所2011-12-06上市通知）"
         },
         "price_limit_pct": {
@@ -270,7 +246,6 @@
           "value": "0.2",
           "unit": "ratio",
           "effective_from": "2020-08-24",
-          "effective_to": "2027-01-01",
           "basis": "https://docs.static.szse.cn/www/aboutus/trends/conference/W020200821767425488573.pdf ; 名单明确包含159915，不按159前缀推断。"
         }
       }
@@ -282,42 +257,36 @@
           "value": "equity",
           "unit": "text",
           "effective_from": "2020-11-16",
-          "effective_to": "2027-01-01",
           "basis": "https://etf.sse.com.cn/ruleguide/business/c/5287913.shtml ; https://www.sse.com.cn/disclosure/fund/announcement/c/new/2022-05-31/588000_20220531_2_5YSO9H55.pdf ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/ ; 二级市场报价人民币/份，100 份，0.001 元；不采用申赎单位或标的市场日历。"
         },
         "trading_currency": {
           "value": "CNY",
           "unit": "text",
           "effective_from": "2020-11-16",
-          "effective_to": "2027-01-01",
           "basis": "https://etf.sse.com.cn/ruleguide/business/c/5287913.shtml ; https://www.sse.com.cn/disclosure/fund/announcement/c/new/2022-05-31/588000_20220531_2_5YSO9H55.pdf ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/ ; 二级市场报价人民币/份，100 份，0.001 元；不采用申赎单位或标的市场日历。"
         },
         "lot_size": {
           "value": "100",
           "unit": "count",
           "effective_from": "2020-11-16",
-          "effective_to": "2027-01-01",
           "basis": "https://etf.sse.com.cn/ruleguide/business/c/5287913.shtml ; https://www.sse.com.cn/disclosure/fund/announcement/c/new/2022-05-31/588000_20220531_2_5YSO9H55.pdf ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/ ; 二级市场报价人民币/份，100 份，0.001 元；不采用申赎单位或标的市场日历。"
         },
         "tick_size": {
           "value": "0.001",
           "unit": "price",
           "effective_from": "2020-11-16",
-          "effective_to": "2027-01-01",
           "basis": "https://etf.sse.com.cn/ruleguide/business/c/5287913.shtml ; https://www.sse.com.cn/disclosure/fund/announcement/c/new/2022-05-31/588000_20220531_2_5YSO9H55.pdf ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/ ; 二级市场报价人民币/份，100 份，0.001 元；不采用申赎单位或标的市场日历。"
         },
         "settlement_cycle": {
           "value": "1",
           "unit": "days",
           "effective_from": "2020-11-16",
-          "effective_to": "2027-01-01",
           "basis": "https://etf.sse.com.cn/ruleguide/business/c/5287913.shtml ; https://www.sse.com.cn/disclosure/fund/announcement/c/new/2022-05-31/588000_20220531_2_5YSO9H55.pdf ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/ ; 二级市场报价人民币/份，100 份，0.001 元；不采用申赎单位或标的市场日历。"
         },
         "price_limit_pct": {
           "value": "0.2",
           "unit": "ratio",
           "effective_from": "2020-11-16",
-          "effective_to": "2027-01-01",
           "basis": "https://etf.sse.com.cn/ruleguide/business/c/5287913.shtml ; https://www.sse.com.cn/disclosure/fund/announcement/c/new/2022-05-31/588000_20220531_2_5YSO9H55.pdf ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/ ; 二级市场报价人民币/份，100 份，0.001 元；不采用申赎单位或标的市场日历。"
         }
       }
@@ -635,42 +604,36 @@
           "value": "equity",
           "unit": "text",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "华安上证180ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         },
         "trading_currency": {
           "value": "CNY",
           "unit": "text",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "华安上证180ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         },
         "lot_size": {
           "value": "100",
           "unit": "count",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "华安上证180ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         },
         "tick_size": {
           "value": "0.001",
           "unit": "price",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "华安上证180ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         },
         "settlement_cycle": {
           "value": "1",
           "unit": "days",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "华安上证180ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         },
         "price_limit_pct": {
           "value": "0.1",
           "unit": "ratio",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "华安上证180ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         },
         "trading_restriction": {
@@ -690,42 +653,36 @@
           "value": "equity",
           "unit": "text",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "华夏中小企业100ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         },
         "trading_currency": {
           "value": "CNY",
           "unit": "text",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "华夏中小企业100ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         },
         "lot_size": {
           "value": "100",
           "unit": "count",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "华夏中小企业100ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         },
         "tick_size": {
           "value": "0.001",
           "unit": "price",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "华夏中小企业100ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         },
         "settlement_cycle": {
           "value": "1",
           "unit": "days",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "华夏中小企业100ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         },
         "price_limit_pct": {
           "value": "0.1",
           "unit": "ratio",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "华夏中小企业100ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         }
       }
@@ -737,42 +694,36 @@
           "value": "equity",
           "unit": "text",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "南方深证成份ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         },
         "trading_currency": {
           "value": "CNY",
           "unit": "text",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "南方深证成份ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         },
         "lot_size": {
           "value": "100",
           "unit": "count",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "南方深证成份ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         },
         "tick_size": {
           "value": "0.001",
           "unit": "price",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "南方深证成份ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         },
         "settlement_cycle": {
           "value": "1",
           "unit": "days",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "南方深证成份ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         },
         "price_limit_pct": {
           "value": "0.1",
           "unit": "ratio",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "南方深证成份ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         }
       }
@@ -784,42 +735,36 @@
           "value": "equity",
           "unit": "text",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "富国上证综指ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         },
         "trading_currency": {
           "value": "CNY",
           "unit": "text",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "富国上证综指ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         },
         "lot_size": {
           "value": "100",
           "unit": "count",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "富国上证综指ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         },
         "tick_size": {
           "value": "0.001",
           "unit": "price",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "富国上证综指ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         },
         "settlement_cycle": {
           "value": "1",
           "unit": "days",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "富国上证综指ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         },
         "price_limit_pct": {
           "value": "0.1",
           "unit": "ratio",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "富国上证综指ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         }
       }
@@ -831,42 +776,36 @@
           "value": "equity",
           "unit": "text",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "南方上证380ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         },
         "trading_currency": {
           "value": "CNY",
           "unit": "text",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "南方上证380ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         },
         "lot_size": {
           "value": "100",
           "unit": "count",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "南方上证380ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         },
         "tick_size": {
           "value": "0.001",
           "unit": "price",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "南方上证380ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         },
         "settlement_cycle": {
           "value": "1",
           "unit": "days",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "南方上证380ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         },
         "price_limit_pct": {
           "value": "0.1",
           "unit": "ratio",
           "effective_from": "2014-01-01",
-          "effective_to": "2027-01-01",
           "basis": "南方上证380ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         }
       }
@@ -878,42 +817,36 @@
           "value": "equity",
           "unit": "text",
           "effective_from": "2016-11-04",
-          "effective_to": "2027-01-01",
           "basis": "南方中证1000ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         },
         "trading_currency": {
           "value": "CNY",
           "unit": "text",
           "effective_from": "2016-11-04",
-          "effective_to": "2027-01-01",
           "basis": "南方中证1000ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         },
         "lot_size": {
           "value": "100",
           "unit": "count",
           "effective_from": "2016-11-04",
-          "effective_to": "2027-01-01",
           "basis": "南方中证1000ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         },
         "tick_size": {
           "value": "0.001",
           "unit": "price",
           "effective_from": "2016-11-04",
-          "effective_to": "2027-01-01",
           "basis": "南方中证1000ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         },
         "settlement_cycle": {
           "value": "1",
           "unit": "days",
           "effective_from": "2016-11-04",
-          "effective_to": "2027-01-01",
           "basis": "南方中证1000ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         },
         "price_limit_pct": {
           "value": "0.1",
           "unit": "ratio",
           "effective_from": "2016-11-04",
-          "effective_to": "2027-01-01",
           "basis": "南方中证1000ETF；docs/evidence/ordinary-backtest-20261108/rules.md ; https://docs.static.szse.cn/www/disclosure/notice/W020180328432928783546.pdf ; https://etf.sse.com.cn/fund/quertion/"
         }
       }
@@ -925,43 +858,38 @@
           "value": "equity",
           "unit": "text",
           "effective_from": "2016-07-22",
-          "effective_to": "2027-01-01",
-          "basis": "华安创业板50ETF；https://docs.static.szse.cn/www/aboutus/trends/conference/W020200821767425488573.pdf ; https://www.szse.cn/disclosure/notice/fund/t20111207_516231.html"
+          "basis": "华安创业板50ETF；https://docs.static.szse.cn/www/aboutus/trends/conference/W020200821767425488573.pdf ; https://wap.huaan.com.cn/news/2016-07-22/184446_1.shtml"
         },
         "trading_currency": {
           "value": "CNY",
           "unit": "text",
           "effective_from": "2016-07-22",
-          "effective_to": "2027-01-01",
-          "basis": "华安创业板50ETF；https://docs.static.szse.cn/www/aboutus/trends/conference/W020200821767425488573.pdf ; https://www.szse.cn/disclosure/notice/fund/t20111207_516231.html"
+          "basis": "华安创业板50ETF；https://docs.static.szse.cn/www/aboutus/trends/conference/W020200821767425488573.pdf ; https://wap.huaan.com.cn/news/2016-07-22/184446_1.shtml"
         },
         "lot_size": {
           "value": "100",
           "unit": "count",
           "effective_from": "2016-07-22",
-          "effective_to": "2027-01-01",
-          "basis": "华安创业板50ETF；https://docs.static.szse.cn/www/aboutus/trends/conference/W020200821767425488573.pdf ; https://www.szse.cn/disclosure/notice/fund/t20111207_516231.html"
+          "basis": "华安创业板50ETF；https://docs.static.szse.cn/www/aboutus/trends/conference/W020200821767425488573.pdf ; https://wap.huaan.com.cn/news/2016-07-22/184446_1.shtml"
         },
         "tick_size": {
           "value": "0.001",
           "unit": "price",
           "effective_from": "2016-07-22",
-          "effective_to": "2027-01-01",
-          "basis": "华安创业板50ETF；https://docs.static.szse.cn/www/aboutus/trends/conference/W020200821767425488573.pdf ; https://www.szse.cn/disclosure/notice/fund/t20111207_516231.html"
+          "basis": "华安创业板50ETF；https://docs.static.szse.cn/www/aboutus/trends/conference/W020200821767425488573.pdf ; https://wap.huaan.com.cn/news/2016-07-22/184446_1.shtml"
         },
         "settlement_cycle": {
           "value": "1",
           "unit": "days",
           "effective_from": "2016-07-22",
-          "effective_to": "2027-01-01",
-          "basis": "华安创业板50ETF；https://docs.static.szse.cn/www/aboutus/trends/conference/W020200821767425488573.pdf ; https://www.szse.cn/disclosure/notice/fund/t20111207_516231.html"
+          "basis": "华安创业板50ETF；https://docs.static.szse.cn/www/aboutus/trends/conference/W020200821767425488573.pdf ; https://wap.huaan.com.cn/news/2016-07-22/184446_1.shtml"
         },
         "price_limit_pct": {
           "value": "0.1",
           "unit": "ratio",
           "effective_from": "2016-07-22",
           "effective_to": "2020-08-24",
-          "basis": "华安创业板50ETF；https://docs.static.szse.cn/www/aboutus/trends/conference/W020200821767425488573.pdf ; https://www.szse.cn/disclosure/notice/fund/t20111207_516231.html"
+          "basis": "华安创业板50ETF；https://docs.static.szse.cn/www/aboutus/trends/conference/W020200821767425488573.pdf ; https://wap.huaan.com.cn/news/2016-07-22/184446_1.shtml"
         }
       }
     },
@@ -972,8 +900,7 @@
           "value": "0.2",
           "unit": "ratio",
           "effective_from": "2020-08-24",
-          "effective_to": "2027-01-01",
-          "basis": "华安创业板50ETF，2020-08-24 起创业板基金涨跌幅随创业板改革至 20%；https://docs.static.szse.cn/www/aboutus/trends/conference/W020200821767425488573.pdf ; https://www.szse.cn/disclosure/notice/fund/t20111207_516231.html"
+          "basis": "华安创业板50ETF，2020-08-24 起创业板基金涨跌幅随创业板改革至 20%；https://docs.static.szse.cn/www/aboutus/trends/conference/W020200821767425488573.pdf ; https://wap.huaan.com.cn/news/2016-07-22/184446_1.shtml"
         }
       }
     },

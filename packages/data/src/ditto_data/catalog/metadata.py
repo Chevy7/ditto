@@ -121,8 +121,9 @@ _MARKET_DOMAINS: frozenset[str] = frozenset(
         "adj_factor",
         "fund_adj",
         "etf_nav",
-        # #517 涨跌停价格
+        # 涨跌停价格
         "stock_limit",
+        "etf_limit",
         # #519 涨跌停/炸板名单（事件型）
         "limit_list",
         # #522 基金份额（ETF 逐日申报）
@@ -238,6 +239,7 @@ _EXPERIMENTAL_DATASETS: frozenset[str] = frozenset(
         "etf_nav",
         # #517 涨跌停价格：PIT/回放覆盖未验收前 experimental
         "stock_limit",
+        "etf_limit",
         # #518-#523 增补：PIT/回放覆盖未验收前 experimental
         "moneyflow",
         "limit_list",
@@ -331,6 +333,7 @@ def _resolve_asset_class(dataset_id: str) -> DatasetAssetClass | None:
         "etf_dividend",
         "etf_nav",
         "etf_reference",
+        "etf_limit",
         "fund_share",
         "fund_portfolio",
     }:
@@ -350,6 +353,7 @@ def _resolve_schedule(dataset_id: str) -> DatasetSchedule:
     if dataset_id in {
         "balance_sheet",
         "income_statement",
+        "cash_flow",
         "fx_daily",
         "dividend",
         "etf_dividend",
@@ -666,8 +670,9 @@ _ALL_DATASET_IDS: tuple[str, ...] = (
     "adj_factor",
     "fund_adj",
     "etf_nav",
-    # #517 涨跌停价格（stk_limit）
+    # 原生涨跌停价格
     "stock_limit",
+    "etf_limit",
     # #518-#523 增补
     "moneyflow",
     "limit_list",

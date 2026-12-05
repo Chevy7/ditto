@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import shutil
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -82,17 +83,29 @@ def inspect_payload_tree(directory: Path) -> PayloadTreeReport:
     )
 
 
-def backup_payload_tree(source: Path, destination: Path) -> PayloadTreeReport:
+def backup_payload_tree(
+    source: Path,
+    destination: Path,
+    *,
+    copy_file: Callable[[Path, Path], object] = shutil.copy2,
+) -> PayloadTreeReport:
     """Copy and verify a payload tree without overwriting prior evidence."""
-    return _copy_payload_tree(source, destination)
+    return _copy_payload_tree(source, destination, copy_file)
 
 
-def restore_payload_tree(backup: Path, destination: Path) -> PayloadTreeReport:
+def restore_payload_tree(
+    backup: Path,
+    destination: Path,
+    *,
+    copy_file: Callable[[Path, Path], object] = shutil.copy2,
+) -> PayloadTreeReport:
     """Restore and verify a payload tree into a new destination."""
-    return _copy_payload_tree(backup, destination)
+    return _copy_payload_tree(backup, destination, copy_file)
 
 
-def _copy_payload_tree(source: Path, destination: Path) -> PayloadTreeReport:
+def _copy_payload_tree(
+    source: Path, destination: Path, copy_file: Callable[[Path, Path], object]
+) -> PayloadTreeReport:
     source_path = _validated_source(source)
     destination_path = destination.expanduser().resolve(strict=False)
     if destination_path.exists():
@@ -106,7 +119,7 @@ def _copy_payload_tree(source: Path, destination: Path) -> PayloadTreeReport:
         destination_path.mkdir()
         created = True
         _copy_payload_directories(source_path, destination_path)
-        _copy_payload_files(source_path, destination_path, source_report)
+        _copy_payload_files(source_path, destination_path, source_report, copy_file)
         destination_report = inspect_payload_tree(destination_path)
         if _logical_tree_identity(destination_report) != _logical_tree_identity(
             source_report
@@ -138,12 +151,13 @@ def _copy_payload_files(
     source: Path,
     destination: Path,
     report: PayloadTreeReport,
+    copy_file: Callable[[Path, Path], object],
 ) -> None:
     for item in report.files:
         source_file = source / item.relative_path
         destination_file = destination / item.relative_path
         destination_file.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source_file, destination_file)
+        copy_file(source_file, destination_file)
 
 
 def _validated_source(directory: Path) -> Path:

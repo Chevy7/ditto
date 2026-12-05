@@ -19,11 +19,17 @@ from zoneinfo import ZoneInfo
 import orjson
 from dishka import Container
 from ditto_application.exceptions import AppError
-from ditto_application.processes.ingestion.advance_history import CLOSE_ETF_HISTORY
+from ditto_application.processes.ingestion.advance_history import (
+    CLOSE_ETF_HISTORY,
+    PublishCloseHistory,
+)
 from ditto_application.processes.ingestion.eod_readiness import EodReadinessReport
 from ditto_application.processes.ingestion.frozen_history import peak_rss_bytes
 from ditto_application.processes.ingestion.historical_members import (
     FULL_A_SHARE_HISTORY,
+)
+from ditto_application.processes.ingestion.workstation_baseline import (
+    WorkstationBaselineService,
 )
 from ditto_platform.foundation import logger
 from ditto_platform.foundation.concurrency.filelock import (
@@ -666,7 +672,54 @@ def _observe_committed_publication(
         observed = observed.model_copy(
             update={"recovered_at": observed.recovered_at or datetime.now(UTC)}
         )
-    return store.record_publication(original, observed), outcome
+    recorded = store.record_publication(original, observed)
+    return _advance_workstation_baseline(
+        container, store, recorded, verifications=verifications
+    ), outcome
+
+
+def _advance_workstation_baseline(
+    container: Container,
+    store: CloseSessionEvidence,
+    recorded: ClosePublicationReceipt,
+    *,
+    verifications: CloseReleaseVerifications | None = None,
+) -> ClosePublicationReceipt:
+    if _stale_code_identity() is not None:
+        return recorded
+    issue = None
+    try:
+        if verifications is None:
+            verifications = CloseReleaseVerifications.from_container(
+                container, store.root
+            )
+        if verifications.has_active_baseline():
+            invalidated = frozenset(
+                version
+                for scope, version in (
+                    (FULL_A_SHARE_HISTORY, recorded.data_version_id),
+                    (CLOSE_ETF_HISTORY, recorded.etf_data_version_id),
+                )
+                if version
+                and (recorded.scope_issues or {}).get(scope) == "VERSION_UNAVAILABLE"
+            )
+            container.get(WorkstationBaselineService).advance(
+                _published_versions(recorded),
+                day=recorded.trade_date,
+                invalidated=invalidated,
+            )
+    except (AppError, OSError, ValueError) as error:
+        issue = type(error).__name__
+        logger.warning(
+            "Workstation baseline advancement pending",
+            trade_date=recorded.trade_date.isoformat(),
+            reason=str(error),
+        )
+    if issue != recorded.workstation_baseline_issue:
+        recorded = store.record_publication(
+            recorded, recorded.model_copy(update={"workstation_baseline_issue": issue})
+        )
+    return recorded
 
 
 def _check_close_deadline(
@@ -895,15 +948,29 @@ def _run_locked_close(
             report,
             repair_attempts,
             release.through if release else None,
+            etf_limits_pending=(
+                CLOSE_ETF_HISTORY not in qualified
+                and (prior is None or prior.etf_data_version_id is None)
+            ),
             **({"stock_current": True} if FULL_A_SHARE_HISTORY in qualified else {}),
         ):
             report = verifier.verify(trade_date=day, retry=False)
     if repair_attempts is not None:
         _reconcile_after_repair(container, store, day)
+        prior = _recover_published_etf_limits(
+            container, store, report, prior, repair_attempts
+        )
     receipt = _advance_session(
         container, store, report, prior, reconcile_publication=reconcile_publication
     )
     receipt = store.record_publication(store.read(day), receipt)
+    if (
+        prior is None
+        and not _published_versions(receipt)
+        and report.calendar_status == "open"
+        and report.checked_at >= datetime.combine(day, time(15), _SHANGHAI)
+    ):
+        receipt = _advance_workstation_baseline(container, store, receipt)
     if FULL_A_SHARE_HISTORY in _published_versions(
         receipt
     ) and receipt.factor_status in {
@@ -925,6 +992,52 @@ def _run_locked_close(
             if overdue is not None and overdue.status == "smtp_accepted":
                 _notify(container, store, day, "recovered", ())
     return receipt
+
+
+def _recover_published_etf_limits(
+    container: Container,
+    store: CloseSessionEvidence,
+    report: EodReadinessReport,
+    prior: ClosePublicationReceipt | None,
+    max_attempts: int,
+) -> ClosePublicationReceipt | None:
+    if (
+        prior is None
+        or CLOSE_ETF_HISTORY not in _published_versions(prior)
+        or report.calendar_status != "open"
+        or _stale_code_identity() is not None
+    ):
+        return prior
+    day = report.trade_date
+    try:
+        publisher = container.get(PublishCloseHistory)
+        if not publisher.etf_native_limits_pending(day):
+            return prior
+        if not publisher.can_refresh_etf_native_limits(day):
+            if not repair_missing_close_inputs(
+                container,
+                report,
+                max_attempts,
+                stock_current=True,
+                etf_limits_pending=True,
+            ):
+                return prior
+            if not container.get(PublishCloseHistory).can_refresh_etf_native_limits(
+                day
+            ):
+                return prior
+        publish_close_history(day.isoformat(), scope_key=CloseScope.ETF)
+        observed, _ = _observe_committed_publication(
+            container, store, day, scopes=(CloseScope.ETF,)
+        )
+    except (AppError, OSError, ValueError) as error:
+        logger.warning(
+            "ETF native limit recovery pending",
+            trade_date=day.isoformat(),
+            reason=str(error),
+        )
+        return prior
+    return observed or prior
 
 
 def _reconcile_after_repair(
@@ -987,9 +1100,13 @@ def _notify(
 
 def close_needs_followup(receipt: ClosePublicationReceipt) -> bool:
     """Return whether the data release or its registered factors remain open."""
-    return receipt.status in {"waiting", "blocked"} or (
-        receipt.status == "published"
-        and receipt.factor_status in {"waiting", "blocked"}
+    return (
+        receipt.workstation_baseline_issue is not None
+        or receipt.status in {"waiting", "blocked"}
+        or (
+            receipt.status == "published"
+            and receipt.factor_status in {"waiting", "blocked"}
+        )
     )
 
 
@@ -1332,6 +1449,7 @@ def read_close_session(
             last_available_release=release,
             last_available_etf_release=etf_release,
             scope_verified_at=verified_at,
+            workstation_baseline=verifications.baseline_status(),
             margin=CloseMarginEvidence.model_validate(margin(day)),
             deadlines=store.read_cutoffs(day),
             schedule=store.read_schedule(day),

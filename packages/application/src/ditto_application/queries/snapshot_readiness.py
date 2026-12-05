@@ -225,9 +225,14 @@ class SnapshotReadinessQuery:
             return ("SNAPSHOT_MISSING",)
         if snapshot.dataset_id != dataset_id:
             return ("SNAPSHOT_CONFLICT",)
+        if snapshot.research_withdrawn:
+            return ("SNAPSHOT_RESEARCH_WITHDRAWN",)
         reasons: list[str] = []
         if not snapshot_completed(
-            snapshot, self._lifecycle, completed_before=completed_before
+            snapshot,
+            self._lifecycle,
+            completed_before=completed_before,
+            snapshot_reader=self._snapshots,
         ):
             reasons.append("SNAPSHOT_INCOMPLETE")
         if not snapshot.payload_retained:

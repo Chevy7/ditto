@@ -140,6 +140,7 @@ class TestTushareEndToEnd:
             "tracking_index": pl.String,
             "etf_type": pl.String,
             "asset_class": pl.String,
+            "delist_date": pl.Date,
         }
 
         # Verify数据转换正确性

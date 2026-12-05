@@ -281,6 +281,7 @@ class TestDefaultMetadataMaturityAssignments:
             "etf_nav",
             # #517 涨跌停价格
             "stock_limit",
+            "etf_limit",
             # #518-#523 十数据集增补
             "moneyflow",
             "limit_list",
@@ -420,10 +421,7 @@ class TestDefaultMetadataDomainAssignments:
         mapping_spec = _spec(mapping)
         assert classification.domain == mapping.domain == "metadata"
         assert classification.schedule == mapping.schedule == "source_defined"
-        assert classification_spec.provider_datasets == (
-            "tushare:index_classify",
-            "tushare:csrc_industrial",  # #517 证监会分类第二来源
-        )
+        assert classification_spec.provider_datasets == ("tushare:index_classify",)
         assert mapping_spec.provider_datasets == ("tushare:index_member_all",)
         assert classification_spec.knowledge_date_field == "knowledge_date"
         assert mapping_spec.knowledge_date_field == "knowledge_date"
@@ -577,6 +575,7 @@ class TestR2DataProductContracts:
             "etf_nav",
             # #517 涨跌停价格
             "stock_limit",
+            "etf_limit",
             # #518-#523 十数据集增补
             "moneyflow",
             "limit_list",

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from ditto_data.storage.base.dataset_writer import ParquetDatasetWriter
 from ditto_data.storage.base.sqlite_table_writer import SqliteTableWriter
 from ditto_data.storage.capital.cyq_perf import CyqPerfReader, CyqPerfWriter
 from ditto_data.storage.capital.hk_hold import HkHoldReader, HkHoldWriter
@@ -212,6 +213,7 @@ class MarketWriters:
     etf_adj: EtfAdjFactorWriter | None = None
     etf_nav: EtfNavWriter | None = None
     stock_limit: StockLimitWriter | None = None
+    etf_limit: ParquetDatasetWriter | None = None
     index_bars: IndexBarsWriter | None = None
     global_index_bars: GlobalIndexBarsWriter | None = None
     index_constituent: IndexConstituentWriter | None = None

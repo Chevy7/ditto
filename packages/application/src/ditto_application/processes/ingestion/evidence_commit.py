@@ -25,6 +25,7 @@ from ditto_data.catalog.source_snapshot import (
     ProviderSnapshotReader,
     ProviderSnapshotWriter,
 )
+from ditto_data.catalog.statement_coverage import STATEMENT_DATASETS
 from ditto_data.ingestion.partition_state import (
     PartitionCheckpoint,
     PartitionLifecycleReader,
@@ -44,6 +45,8 @@ __all__ = [
     "IngestionEvidenceCommitter",
     "PartitionWriteIntent",
 ]
+
+_ISSUER_FILING_SOURCES = frozenset({"cninfo", "neeq"})
 
 
 def _canonical_binding(metadata: tuple[tuple[str, str], ...]) -> dict[str, str]:
@@ -105,6 +108,25 @@ class EvidenceCommitRequest:
     # 否则 planner 永不再取且快照声明区间会掩盖失败日。
     block_complete_error: str | None = None
     market_coverage_gaps: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def is_issuer_filing(self) -> bool:
+        """Identify filings that only attest one instrument."""
+        return self.source in _ISSUER_FILING_SOURCES or (
+            self.source == "sse" and self.dataset_id in STATEMENT_DATASETS
+        )
+
+    @property
+    def writes_day_summary(self) -> bool:
+        """Keep individual issuer filings and market repairs in their own receipts."""
+        return (
+            not self.is_issuer_filing
+            and self.provider_snapshot.margin_requalified_from is None
+            and (
+                self.provider_snapshot.market_wide
+                or self.dataset_id not in MARKET_ONLY_INGESTION_LOG_DATASETS
+            )
+        )
 
     @property
     def log_days(self) -> tuple[str, ...]:
@@ -406,10 +428,7 @@ class IngestionEvidenceCommitter:
             return self._fail(request, error_code="SNAPSHOT_CANONICAL_DRIFT")
         except Exception:
             return self._fail(request, error_code="SNAPSHOT_WRITE_FAILED")
-        if request.market_coverage_gaps or (
-            request.dataset_id in MARKET_ONLY_INGESTION_LOG_DATASETS
-            and not request.provider_snapshot.market_wide
-        ):
+        if not request.writes_day_summary or request.market_coverage_gaps:
             return None
         try:
             self._ports.catalog_writer.upsert_asset(request.catalog_entry)
@@ -420,10 +439,7 @@ class IngestionEvidenceCommitter:
     def _commit_success_log(
         self, request: EvidenceCommitRequest
     ) -> EvidenceCommitOutcome | None:
-        if (
-            request.dataset_id in MARKET_ONLY_INGESTION_LOG_DATASETS
-            and not request.provider_snapshot.market_wide
-        ):
+        if not request.writes_day_summary:
             return None
         logged_days: set[str] = set()
         try:
@@ -504,6 +520,13 @@ class IngestionEvidenceCommitter:
             raise AppProcessError("provider snapshot dataset does not match request")
         if request.provider_snapshot.source != request.source:
             raise AppProcessError("provider snapshot source does not match request")
+        if (
+            request.is_issuer_filing
+            and len(request.provider_snapshot.source_ticker_scope) != 1
+        ):
+            raise AppProcessError(
+                "issuer filing evidence requires exactly one instrument"
+            )
         if request.catalog_entry.asset != request.provider_snapshot.canonical_asset:
             raise AppProcessError("catalog and provider snapshot assets do not match")
         # #394/#396:数据集级 catalog 行不再携带逐分区内容。内容身份由
@@ -642,10 +665,7 @@ class IngestionEvidenceCommitter:
         error_code: str,
         logged_days: frozenset[str],
     ) -> None:
-        if (
-            request.dataset_id in MARKET_ONLY_INGESTION_LOG_DATASETS
-            and not request.provider_snapshot.market_wide
-        ):
+        if not request.writes_day_summary:
             return
         for day in request.log_days:
             try:

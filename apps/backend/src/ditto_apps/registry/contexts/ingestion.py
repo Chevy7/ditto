@@ -86,7 +86,7 @@ from ditto_data.sources.fuyao.source import FuyaoDailyKDumpFetcher
 from ditto_data.sources.protocols import MarketFetcher
 from ditto_data.sources.reference_config import EtfReferenceConfigSource
 from ditto_data.sources.registry import SourceRegistry
-from ditto_platform.foundation import logger
+from ditto_platform.foundation import FileLockManager, logger
 from prefect.runtime import flow_run, task_run
 
 from ditto_apps.close_events import close_event_scope
@@ -179,6 +179,7 @@ def create_ingestion_bundle(
         provider_payload_reader = container.get(ProviderPayloadReader)
         snapshot_reader = container.get(ProviderSnapshotReader)
         lifecycle_reader = container.get(PartitionLifecycleReader)
+        fund_share_coverage = container.get(FundShareCoverage)
         evidence_committer = container.get(IngestionEvidenceCommitter)
         # 维护者确认的 ETF 参考事实声明源（#408）：composition root 按配置根
         # 解析注入摄取协调器；不经过 SourceAccessor（外部源访问器）。
@@ -218,6 +219,8 @@ def create_ingestion_bundle(
                     snapshot_reader=snapshot_reader,
                     lifecycle_reader=lifecycle_reader,
                     source_health_reader=container.get(SourceHealthEvidenceReader),
+                    fund_share_coverage=fund_share_coverage,
+                    file_locks=container.get(FileLockManager),
                 ),
             ) as coordinator,
         ):
@@ -229,13 +232,7 @@ def create_ingestion_bundle(
                 snapshot_reader=snapshot_reader,
                 lifecycle_reader=lifecycle_reader,
                 source_health_reader=container.get(SourceHealthEvidenceReader),
-                fund_share_qualifies=FundShareCoverage(
-                    market_service,
-                    metadata_service,
-                    snapshot_reader,
-                    lifecycle_reader,
-                    provider_payload_reader,
-                ).qualifies,
+                fund_share_qualifies=fund_share_coverage.qualifies,
             )
             retry_manager = RetryManager(
                 coordinator=coordinator,
@@ -290,13 +287,7 @@ def read_repair_holes(
         if not metadata.get_last_trading_day():
             raise ValueError("repair census requires a populated trading calendar")
         planner = container.get(BootstrapPlanner)
-        share_qualifies = FundShareCoverage(
-            container.get(MarketService),
-            metadata,
-            container.get(ProviderSnapshotReader),
-            container.get(PartitionLifecycleReader),
-            container.get(ProviderPayloadReader),
-        ).qualifies
+        share_qualifies = container.get(FundShareCoverage).qualifies
         return {
             dataset: audit_repair_holes(
                 planner,
@@ -323,14 +314,22 @@ def _publish_close_scope(
     try:
         return close.run_scope(trade_date, scope_key, qualify)
     except AppBuilderError as error:
-        if scope_key == CLOSE_ETF_HISTORY and error.details.get(
-            "missing_quote_days"
-        ) == [trade_date]:
-            log = container.get(IngestionLogStore).get_log(
-                "etf_daily", "tushare", trade_date
-            )
-            if log is not None and close_source_input_pending(log.error_code):
-                error.details["close_inputs_pending"] = True
+        if scope_key == CLOSE_ETF_HISTORY:
+            missing_limits = error.details.get("missing_etf_limit_day") == trade_date
+            missing_quotes = error.details.get("missing_quote_days") == [trade_date]
+            if missing_limits or missing_quotes:
+                log = container.get(IngestionLogStore).get_log(
+                    "etf_limit" if missing_limits else "etf_daily",
+                    "tushare",
+                    trade_date,
+                )
+                if log is not None and close_source_input_pending(log.error_code):
+                    error.details["close_inputs_pending"] = True
+                elif missing_limits and log is not None and log.error_code:
+                    raise AppBuilderError(
+                        f"{error} · {log.error_code}",
+                        details={**error.details, "close_inputs_pending": False},
+                    ) from error
         raise
 
 
@@ -589,16 +588,22 @@ def repair_missing_close_inputs(
     last_release_day: date | None = None,
     *,
     stock_current: bool = False,
+    etf_limits_pending: bool = False,
 ) -> tuple[str, ...]:
     """Retry missing core and publication inputs for an unpublished close."""
     logs = container.get(IngestionLogStore)
     datasets = repairable_close_inputs(
-        report, latest_log=logs.get_log, max_attempts=max_attempts
+        report,
+        latest_log=logs.get_log,
+        max_attempts=max_attempts,
+        etf_limits_pending=etf_limits_pending,
     )
     target = report.trade_date
     dividend_days: tuple[date, ...] = ()
     if stock_current:
-        datasets = tuple(dataset for dataset in datasets if dataset == "index_daily")
+        datasets = tuple(
+            dataset for dataset in datasets if dataset in {"index_daily", "etf_limit"}
+        )
     if report.calendar_status == "open" and not stock_current:
         start = (
             min(target, last_release_day + timedelta(days=1))

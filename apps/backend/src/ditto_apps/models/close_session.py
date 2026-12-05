@@ -66,6 +66,7 @@ class ClosePublicationReceipt(BaseModel):
     scope_issue_details: dict[str, str] | None = None
     invalidated_at: datetime | None = None
     recovered_at: datetime | None = None
+    workstation_baseline_issue: str | None = None
 
 
 class CloseDatasetEvidence(BaseModel):
@@ -218,6 +219,39 @@ class CloseScheduleEvidence(BaseModel):
     issues: tuple[str, ...] = ()
 
 
+class WorkstationBaselineStatus(BaseModel):
+    """Active fixed combination and the actual dates of its inputs."""
+
+    baseline_id: _ArchiveDigest
+    scope_through: dict[str, date]
+    listed_share_through: date | None = None
+
+
+class WorkstationInputResponse(BaseModel):
+    """Rows and provenance from one fixed workstation combination."""
+
+    baseline_id: _ArchiveDigest
+    input_identity: str | None = None
+    through: date | None = None
+    source_cutoff: AwareDatetime | None = None
+    joint_versions: dict[str, str] | None = None
+    reason: str | None = None
+    rows: list[dict[str, object]]
+
+
+class WorkstationInputQuery(BaseModel):
+    """Select a dataset, an optional fixed baseline and the consumer's scope."""
+
+    baseline_id: _ArchiveDigest | None = None
+    scope: Literal["csi_a_share", "csi_etf_broad"] | None = None
+    trade_date: date | None = None
+    instrument_id: Annotated[int, Field(gt=0)] | None = None
+    source_ticker: Annotated[str, Field(min_length=1, max_length=32)] | None = None
+    joint: bool = Field(
+        default=False, description="Require the same business date in both markets"
+    )
+
+
 class CloseReadinessResponse(BaseModel):
     """Core data arrival, publication, factors and email for one business date."""
 
@@ -239,3 +273,4 @@ class CloseReadinessResponse(BaseModel):
     schedule: CloseScheduleEvidence | None = None
     adjustment_reconciliation: CloseAdjustmentReceipt | None = None
     first_adjustment_reconciliation: CloseAdjustmentReceipt | None = None
+    workstation_baseline: WorkstationBaselineStatus | None = None

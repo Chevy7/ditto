@@ -14,6 +14,7 @@ __all__ = [
     "HK_HOLD_QUARTERLY_REGIME_START",
     "HK_HOLD_ROWS_BEFORE_COLLAPSE",
     "REQUIRED_REFERENCE_MARKET_DATASETS",
+    "TOP_INST_DISCLOSURE_COLUMNS",
     "DatasetSpec",
     "expects_rows_for_market_request",
     "resolve_dataset_spec",
@@ -33,6 +34,7 @@ MARKET_ONLY_INGESTION_LOG_DATASETS = frozenset(
 ETF_DAILY_MARKET_CLASSIFIED_DATES = "etf_market_classified_dates"
 ETF_DAILY_MARKET_RAW_ROWS = "etf_market_raw_rows"
 HK_HOLD_ROWS_BEFORE_COLLAPSE = "hk_hold_rows_before_collapse"
+TOP_INST_DISCLOSURE_COLUMNS = ("trade_date", "exalter", "side", "reason")
 FUND_PORTFOLIO_ROSTER_SCOPE = "fund_portfolio_roster_scope"
 ETF_TRADE_IDENTITY_REQUIRED_DATASETS = frozenset({"etf_daily", "fund_adj"})
 # 2024-08-19 is the first day under the quarterly Northbound disclosure regime.
@@ -65,6 +67,9 @@ _MARKET_ROWS_REQUIRED = frozenset(
 
 
 _MARKET_ROWS_REQUIRED_FROM = {
+    # Tushare moved the current ETF universe from stk_limit to etf_limit on this date.
+    # Earlier market days can have legitimate historical coverage gaps.
+    "etf_limit": "2026-09-07",
     "fund_share": "2014-01-01",
     "valuation_metrics": "2014-01-02",
     # Date-mode pledge_stat resolves each request to its preceding Friday.
@@ -196,6 +201,7 @@ _PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "etf_nav": ("instrument_id", "trade_date", "knowledge_date"),
     # #517 涨跌停价格：日频确定性参考，kd=T+1 对齐日行情口径
     "stock_limit": ("instrument_id", "trade_date", "knowledge_date"),
+    "etf_limit": ("instrument_id", "trade_date", "knowledge_date"),
     # #518/#523 日频资金面/筹码：全市场单日帧，kd=T+1
     "moneyflow": ("instrument_id", "trade_date", "knowledge_date"),
     "cyq_perf": ("instrument_id", "trade_date", "knowledge_date"),
@@ -207,11 +213,9 @@ _PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "top_list": ("instrument_id", "trade_date", "reason", "knowledge_date"),
     "top_inst": (
         "instrument_id",
-        "trade_date",
-        "exalter",
-        "side",
-        "reason",
+        *TOP_INST_DISCLOSURE_COLUMNS,
         "knowledge_date",
+        "seat_ordinal",
     ),
     # #627 前十股东两榜：披露键（标的, 报告期, 持有人名, 公告日）；
     # 修订=新公告日版本行，holder_name 是唯一持有人维度（无持有人 ID）
@@ -348,6 +352,7 @@ _PROVIDER_DATASETS: dict[str, tuple[str, ...]] = {
     "fund_adj": ("tushare:fund_adj",),
     "etf_nav": ("tushare:fund_nav",),
     "stock_limit": ("tushare:stk_limit",),
+    "etf_limit": ("tushare:etf_limit",),
     "moneyflow": ("tushare:moneyflow",),
     "cyq_perf": ("tushare:cyq_perf",),
     "hk_hold": ("tushare:hk_hold",),
@@ -358,7 +363,7 @@ _PROVIDER_DATASETS: dict[str, tuple[str, ...]] = {
     "top10_holders": ("tushare:top10_holders",),
     "top10_floatholders": ("tushare:top10_floatholders",),
     "fina_indicator": ("tushare:fina_indicator",),
-    "fund_share": ("tushare:fund_share",),
+    "fund_share": ("tushare:etf_share_size",),
     "fund_portfolio": ("tushare:fund_portfolio",),
     "etf_reference": ("config:etf_reference",),
     "balance_sheet": ("tushare:balancesheet",),
@@ -379,13 +384,9 @@ _PROVIDER_DATASETS: dict[str, tuple[str, ...]] = {
         "fred:commodity_series",
         "tushare:commodity_reference",
     ),
-    # #517：corporate_actions 组合纳入 rights（配股）
-    "corporate_actions": ("tushare:corporate_actions", "tushare:rights"),
+    "corporate_actions": ("tushare:corporate_actions",),
     "index_weight": ("tushare:index_weight",),
-    "industry_classification": (
-        "tushare:index_classify",
-        "tushare:csrc_industrial",
-    ),
+    "industry_classification": ("tushare:index_classify",),
     "industry_mapping": ("tushare:index_member_all",),
     "namechange": ("tushare:namechange",),
     "st_history": ("tushare:namechange",),
@@ -410,6 +411,7 @@ _BOOTSTRAP_CHUNKS: dict[str, BootstrapChunk] = {
     "fund_adj": "month",
     "etf_nav": "month",
     "stock_limit": "month",
+    "etf_limit": "month",
     "moneyflow": "month",
     "cyq_perf": "month",
     "hk_hold": "month",
@@ -473,6 +475,7 @@ _DATASET_DOMAINS: dict[str, str] = {
     "fund_adj": "market",
     "etf_nav": "market",
     "stock_limit": "market",
+    "etf_limit": "market",
     "limit_list": "market",
     "fund_share": "market",
     "moneyflow": "capital",
@@ -570,6 +573,7 @@ _CNY_DATASETS = frozenset(
         "pledge_ratio",
         "corporate_actions",
         "stock_limit",
+        "etf_limit",
         "moneyflow",
         "cyq_perf",
         "hsgt_top10",
@@ -596,6 +600,7 @@ _APPEND_ONLY_DATASETS = frozenset(
         "fund_adj",
         # #517 涨跌停价格：追加观察行（价格由规则推导，源修订以新 kd 行呈现）
         "stock_limit",
+        "etf_limit",
         # #518-#523 增补：日频观察行 + 披露锚版本行，均追加不改写
         "moneyflow",
         "cyq_perf",
@@ -721,6 +726,7 @@ def _partition_keys(dataset_id: str) -> tuple[str, ...]:
         "adj_factor",
         "fund_adj",
         "stock_limit",
+        "etf_limit",
         "moneyflow",
         "cyq_perf",
         "hk_hold",

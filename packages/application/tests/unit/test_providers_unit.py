@@ -744,20 +744,22 @@ class TestAppProviderStructure:
         reader = InMemoryDataCatalog()
         snapshots = MagicMock()
         lifecycle = MagicMock()
+        coverage = MagicMock()
         facade = provider.catalog_query_facade(
             data_catalog_reader=reader,
             snapshots=snapshots,
             lifecycle=lifecycle,
-            payloads=MagicMock(),
             source_health_reader=MagicMock(),
             market=MagicMock(),
             metadata=MagicMock(),
+            coverage=coverage,
         )
 
         assert isinstance(facade, CatalogQueryFacade)
         assert facade._data_catalog_reader is reader
         assert facade._snapshot_reader is snapshots
         assert facade._lifecycle_reader is lifecycle
+        assert facade._fund_share_assess is coverage.catalog_coverage
 
     def test_ingestion_status_query_facade_receives_data_catalog_reader(self) -> None:
         """IngestionStatusQueryFacade 应接收 catalog reader 以暴露 freshness."""

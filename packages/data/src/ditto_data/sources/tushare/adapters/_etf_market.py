@@ -7,6 +7,25 @@ import polars as pl
 
 from ditto_data.errors.network import SourceFetchError
 
+# Issuer listing and exit dates for retired LOFs and closed-end funds.
+_NON_ETF_WINDOWS = (
+    ("1601231.SZ", "2011-07-25", "2016-08-17"),
+    ("1618111.SZ", "2009-10-30", "2014-01-07"),
+    ("1642051.SZ", "2010-09-17", "2015-05-07"),
+    ("1648141.SZ", "2013-12-23", "2016-09-26"),
+    ("184690.SZ", "1999-04-21", "2014-04-04"),
+    ("184691.SZ", "1999-05-18", "2014-04-10"),
+    ("184692.SZ", "1999-06-24", "2014-06-03"),
+    ("184693.SZ", "1999-07-30", "2014-06-10"),
+    ("184698.SZ", "1999-09-20", "2014-07-03"),
+    ("184699.SZ", "1999-11-26", "2014-11-05"),
+    ("184701.SZ", "2000-01-10", "2014-12-26"),
+    ("184721.SZ", "2002-04-04", "2017-03-20"),
+    ("184722.SZ", "2002-08-27", "2017-07-05"),
+    ("184728.SZ", "2001-12-18", "2017-01-04"),
+    ("184801.SZ", "2015-09-30", "2025-07-08"),
+)
+
 
 def _reit_codes(ticker: pl.Expr, compact_day: str) -> pl.Expr:
     """Check known trading ranges from the Shanghai and Shenzhen exchanges."""
@@ -41,21 +60,35 @@ def known_non_etf(ticker: pl.Expr, trade_date: str) -> pl.Expr:
     legacy_non_etf_variants = (
         (trade_date >= "2013-09-12") & (ticker == "161022!1.SZ")
     ) | ((trade_date >= "2017-11-15") & (ticker == "501049!1.SH"))
+    # Tushare also used these two labels for the listed 161022 LOF share class.
+    chinext_lof_quote_variants = ("2021-01-19" <= trade_date < "2024-01-31") & (
+        ticker.is_in(["161022A.SZ", "1610221.SZ"])
+    )
+    # 161230 was the listed A share of a bond fund until 2018-09-18.
+    fengli_bond_fund_variant = ("2016-02-25" <= trade_date < "2018-09-18") & (
+        ticker == "1612301.SZ"
+    )
+    # The decorated Shanghai labels matched the listed non-ETF quotes on these days.
+    shanghai_fund_variants = (
+        trade_date in ("2018-12-20", "2018-12-24", "2018-12-26")
+    ) & ticker.is_in(["5010021.SH", "5020001.SH", "5020201.SH", "5020561.SH"])
     otc = ticker.str.contains(r"^[A-Z0-9]+\.OF$")
     # SZSE Ver4.71 designated 150000–151999 for split-fund subshares.
     split_fund = (trade_date <= "2020-12-31") & ticker.str.contains(
         r"^15[01][0-9]{3}\.SZ$"
     )
-    # 184801 was a closed-end mixed fund until its conversion to a bond LOF.
-    penghua_closed_end = ("2015-09-30" <= trade_date < "2025-07-08") & (
-        ticker == "184801.SZ"
+    dated_non_etf = ticker.is_in(
+        [code for code, first, end in _NON_ETF_WINDOWS if first <= trade_date < end]
     )
     return (
         lof_or_closed_end
         | legacy_non_etf_variants
+        | chinext_lof_quote_variants
+        | fengli_bond_fund_variant
+        | shanghai_fund_variants
         | otc
         | split_fund
-        | penghua_closed_end
+        | dated_non_etf
         | _reit_codes(ticker, trade_date.replace("-", ""))
     )
 

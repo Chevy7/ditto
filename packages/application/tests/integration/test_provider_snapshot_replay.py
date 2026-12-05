@@ -17,7 +17,9 @@ from ditto_application.queries.provider_snapshot import (
 from ditto_application.queries.snapshot_readiness import (
     FieldRequirement,
     SnapshotReadinessQuery,
+    SnapshotReadinessReport,
 )
+from ditto_data.catalog import source_snapshot
 from ditto_data.catalog.provider_payload import FilesystemProviderPayloadStore
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_snapshot import (
@@ -104,6 +106,26 @@ def test_delayed_revision_replay_and_failed_completion_recovery(tmp_path, monkey
         assert ingest(future, True).status == "success"
         assert reader.read_for_audit(second.snapshot_id).frame.equals(future)
         assert reader.replay(revised_request).frames[second.snapshot_id].equals(future)
+
+        monkeypatch.setattr(
+            source_snapshot,
+            "_WITHDRAWN_FUND_SHARE_SNAPSHOTS",
+            frozenset({second.snapshot_id}),
+        )
+        with pytest.raises(
+            AppQueryError, match="snapshot replay data is incomplete"
+        ) as err:
+            reader.replay(revised_request)
+        report = err.value.details["report"]
+        assert isinstance(report, SnapshotReadinessReport)
+        assert report.fields[0].reason_codes == ("SNAPSHOT_RESEARCH_WITHDRAWN",)
+        explicit = SnapshotReadinessQuery(ports.snapshot_reader, ports.lifecycle_reader)
+        assert second.snapshot_id not in explicit.observed_snapshot_ids(
+            dataset_ids=("stock_daily",), knowledge_cutoff=datetime.now(UTC)
+        )
+        assert reader.read_for_audit(second.snapshot_id).frame.equals(future)
+        assert reader.replay(request).frames[first.snapshot_id].equals(original)
+
         events = ports.lifecycle_reader.list_complete()
         assert ingest(future).status == "success"
         assert ports.lifecycle_reader.list_complete() == events

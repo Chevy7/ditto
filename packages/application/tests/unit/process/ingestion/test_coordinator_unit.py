@@ -28,8 +28,11 @@ from ditto_data.errors import (
 )
 from ditto_data.models.ingestion import IngestionLog, IngestionResult, IngestionStatus
 from ditto_data.quality.quality_types import DQIssue, DQLevel, DQResult, DQSeverity
+from ditto_kernel.instrument import InstrumentIngestParams
 from ditto_platform.foundation import (
     Environment,
+    FileLockManager,
+    LockAcquisitionError,
     ObservabilityConfig,
     OnDuplicate,
     init,
@@ -214,6 +217,7 @@ def mock_source(mocker):
     from ditto_data.sources.tushare.tushare_source import TushareSource
 
     source = mocker.Mock(spec=TushareSource)
+    source.fetch_macro_indicators.return_value = pl.DataFrame()
     return source
 
 
@@ -264,6 +268,33 @@ def coordinator(
             snapshot_reader=evidence.snapshots,
             lifecycle_reader=evidence.lifecycle,
         ),
+    )
+
+
+def test_fund_share_market_and_instrument_requests_hold_the_same_lock(
+    coordinator, tmp_path, mocker
+):
+    locks = FileLockManager(tmp_path / "locks")
+    mocker.patch.object(coordinator, "_file_locks", locks)
+    day = "2026-11-19"
+
+    def ingest(*args, **kwargs):
+        with (
+            pytest.raises(LockAcquisitionError),
+            FileLockManager(locks.lock_dir).acquire("fund_share_ingestion", timeout=0),
+        ):
+            pytest.fail("a second share writer acquired the active ingestion lock")
+        return IngestionResult("fund_share", day, "success")
+
+    mocker.patch.object(coordinator, "_ingest_date", side_effect=ingest)
+    mocker.patch.object(coordinator, "_ingest_instrument", side_effect=ingest)
+    assert coordinator.ingest_date("fund_share", day).status == "success"
+    assert (
+        coordinator.ingest_by_instrument(
+            "fund_share",
+            InstrumentIngestParams(ticker="159915.SZ", start_date=day, end_date=day),
+        ).status
+        == "success"
     )
 
 

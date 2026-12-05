@@ -27,6 +27,8 @@
 
 [Ditto 行情图表引擎选型地图](local-tickets/local-108.md)已完成研究。[选型报告](../../research/2026-11-29-ditto-chart-engine-selection.md)建议继续使用 Chart Cockpit，Vela 留作独立个股研究工作区的条件候选。
 
+2026 年 12 月 3 日，[个人量化工作站全站设计复评与试用决策地图](local-tickets/local-125.md)已转入[全站 PC 体验实施规格](local-tickets/local-058.md)，标签为 `ready-for-agent`。[完整任务清单](local-tickets/local-058.md#交付顺序与工作包)列明 18 项任务的先后、并行条件、验收结果和对应的 64 条用户故事。首批做 Graphite G 回测比较与 Today 续做，次批接 Markets、次日计划和 System 恢复，Portfolio 周复盘 B 可独立验收。手机专项后置。[各批验收场景](local-tickets/local-058.md#testing-decisions)、[待本人试用的回测比较](local-tickets/local-128.md)、[待修复的市场日期误标](local-tickets/local-129.md)各有入口。竞品研究、原型和成稿评价在决策地图内索引。
+
 ### 当前开放队列（2026-11-20）
 
 11 月 17 日已核查 49 张现存本地票、7 张远端票本地副本、28 个计划文件和长期路线图，逐项处置见[归整记录](architecture-reconciliation-2026-11-17.md)。本轮数据层条目按正式 Web/API `eff69fb2d` 与收盘部署 `84189289b` 更新。 [整体复评证据](../../research/2026-11-20-ditto-data-platform-assessment.md)
@@ -64,13 +66,16 @@
 | [#711 本地验收记录](../../data/readiness-711-2026-11.md) | 整体使用前验收开放；按原声明用途、47 项分母、连续运行与低频披露分别举证 |
 | [#779 本地副本](tickets/779.md) | 整版真人签收开放；各必选旅程走完后再决定本人日用周期 |
 | [#780 本地副本](tickets/780.md) | 整版发布验收开放；依赖 #779、#711 和适用的 local-050 验收 |
-| [local-116 日用可信状态与具名策略比较](local-tickets/local-116.md) | 隔离工作台候选及原长窗浏览器重开、比较、导出通过。正式入口验证、自然运行和本人签收待验。 |
+| [local-116 日用可信状态与具名策略比较](local-tickets/local-116.md) | 具名长窗支持停止 Top 10 变体，正式同版短窗已验重开、比较和导出。样本裁决和本人使用待办。 |
 | [local-117 冻结历史后复权](local-tickets/local-117.md) | 公共入口修正并验证股票、ETF 血缘及可见性；三个真实股票公告样本复算通过。 |
 | [local-118 动量窗口与组合约束](local-tickets/local-118.md) | 20 段收益、实际原权重、30% 目标换手和风险续跑已验证。修正策略的长窗进度见 local-121。 |
 | [local-119 退市持仓估值](local-tickets/local-119.md) | 主净值沿用核证末价，报告另列零残值情形。两组同口径长窗均已对账。 |
-| [local-120 历史估值资格](local-tickets/local-120.md) | 皇台和宁科分别通过正常冻结入口形成隔离候选并完成账户对账，正式接续和读回待验。 |
+| [local-120 历史估值资格](local-tickets/local-120.md) | 已结项。皇台和宁科在 12 月 2 日正式 A 股冻结版通过普通模拟账户与可知截止复验。 |
 | [local-121 普通回测付费配股](local-tickets/local-121.md) | 已实现显式认购或放弃及缴款、持仓与上市解锁。同版隔离回放两组均完成 3,125 日，已逐日对平净值和基准。 |
 | [local-122 普通 A 股回测的对照基准与提交预览](local-tickets/local-122.md) | 已合并至本地 `main`（实现提交 `5ab573ecf`）。隔离回放逐日对账一致，长窗预览省去 81 个行情分区的验真。 |
+| [local-123 ETF 跨年规则、新股首日对账与验收收口](local-tickets/local-123.md) | ETF 与复权已通过正式读回，历史限价补修已提交。交易所年历、名册刷新及本人研究按各自条件取证。 |
+| [local-124 晚间提前复盘与三类量价研究就绪](local-tickets/local-124.md) | 规格已登记，待认领。先修交易日、报价和选股限价，逐项核 PA／ICT／威科夫输入；以 18:45 工作台次日计划及五个开市日的分批实测验收。 |
+| [local-130 按用途验收与唯一工作台基线](local-tickets/local-130.md) | 按 [ADR 0019](../../adr/0019-data-availability-by-use.md) 完成灾备独立恢复和首个双范围自然收盘读回。12 月 5 日正式身份更新至 `73238d089`，基线双范围截至 12 月 4 日。旧版退役和五个适用交易日继续取证。 |
 | [local-112](local-tickets/local-112.md) | 11 月 30 日双范围两个截止达标，次日 09:50 两融 4,492 行，02:00 修补仍有源端鉴权失败。连续样本、ETF 年度规则和整版签收分别跟踪。 |
 
 - [local-037](local-tickets/local-037.md) 和 [local-045](local-tickets/local-045.md) 已完成关闭。对应修订已进入本地 `main`，分别保留浏览器和隔离 CLI 验收证据。

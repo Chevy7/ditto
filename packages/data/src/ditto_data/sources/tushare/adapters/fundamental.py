@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date
 from hashlib import sha256
 from itertools import batched
+from typing import cast
 
 import polars as pl
 from ditto_platform.foundation import Metrics, logger, traced
@@ -33,6 +34,7 @@ from ditto_data.sources.tushare.processors.transformer import (
     ColumnMapping,
     TushareDataTransformer,
 )
+from ditto_data.sources.tushare.utils.http_utils import response_to_dataframe
 
 # ── 财务报表字段定义 ──────────────────────────────────────────────
 # 披露锚 = f_ann_date（实际公告日，ADR 红线 4）；ann_date 可被 Tushare
@@ -53,12 +55,9 @@ _INCOME_STATEMENT_FIELDS = (
     "operate_profit,total_profit,income_tax,n_income,"
     "basic_eps,diluted_eps"
 )
-# 官方字段名为 n_cashflow_inv_act/n_cashflow_fnc_act（doc_id=44）；
-# 旧的 n_cash_flows_* 拼写取不回值。depreciation/interest_paid/tax_paid
-# 在官方端点已无同名字段且无消费者，不再请求。
 _CASH_FLOW_FIELDS = (
     "ts_code,end_date,f_ann_date,report_type,update_flag,"
-    "n_cashflow_act,n_cashflow_inv_act,n_cashflow_fnc_act"
+    "n_cashflow_act,n_cashflow_inv_act,n_cash_flows_fnc_act,n_incr_cash_cash_equ"
 )
 
 # 业绩预告（doc_id=45）：上下界型预告，净利润上下限单位万元。
@@ -222,6 +221,110 @@ def _row_hash_expr(frame: pl.DataFrame) -> pl.Expr:
     return pl.struct(pl.all()).hash()
 
 
+def _ambiguous_statement_amounts(
+    response: pl.DataFrame, disclosure: list[str], values: list[str]
+) -> pl.Expr:
+    latest = pl.col("report_type").eq("1").fill_null(True)
+    preferred = latest == latest.max().over(disclosure)
+    if "update_flag" in response.columns:
+        flag = pl.col("update_flag")
+        preferred &= flag.eq_missing(flag.filter(preferred).max().over(disclosure))
+    return pl.struct(values).filter(preferred).n_unique().over(disclosure) > 1
+
+
+def normalize_financial_disclosures(
+    response: pl.DataFrame,
+    dataset: str,
+    mapping: ColumnMapping,
+    fields: str,
+) -> pl.DataFrame:
+    """Normalize retained statements with their dated report evidence."""
+    statement_fields = fields.split(",")
+    disclosure = ["ts_code", "end_date", "f_ann_date"]
+    order: list[pl.Expr | str] = ["update_flag"]
+    if "report_type" in response.columns:
+        report_type = pl.col("report_type")
+        earliest_original = (
+            pl.col("f_ann_date")
+            .filter(report_type.is_in(["5", "11"]))
+            .min()
+            .over(["ts_code", "end_date"])
+        )
+        response = response.filter(
+            report_type.is_null()
+            | report_type.is_in(["1", "5", "11"])
+            | ((report_type == "4") & (pl.col("f_ann_date") > earliest_original))
+        )
+        order.insert(0, report_type.eq("1").fill_null(True))
+        values = [
+            field
+            for field in statement_fields
+            if field in response.columns
+            and field not in {*disclosure, "report_type", "update_flag"}
+        ]
+        if values and set(disclosure) <= set(response.columns):
+            # Distinguish an explicit original/comparative from the
+            # vendor's latest value, which can be silently corrected.
+            dated_type = (
+                pl.when((report_type == "4").any().over(disclosure))
+                .then(pl.lit("4"))
+                .when((report_type == "5").any().over(disclosure))
+                .then(pl.lit("5"))
+                .when((report_type == "11").any().over(disclosure))
+                .then(pl.lit("11"))
+                .otherwise(report_type)
+            )
+            conflict = pl.struct(values).n_unique().over(disclosure) > 1
+            response = response.with_columns(
+                pl.when(~conflict).then(dated_type).alias("source_report_type"),
+                conflict.alias("source_report_conflict"),
+                _ambiguous_statement_amounts(response, disclosure, values).alias(
+                    "source_report_ambiguous"
+                ),
+            )
+    if {*disclosure, "update_flag"} <= set(response.columns):
+        response = response.sort(order, maintain_order=True).unique(
+            subset=disclosure, keep="last"
+        )
+
+    result = TushareDataTransformer.transform(response, dataset, mapping)
+    if "source_report_type" in response.columns:
+        result = result.with_columns(
+            response["source_report_type"],
+            response["source_report_conflict"],
+            response["source_report_ambiguous"],
+        )
+
+    return result
+
+
+def statement_publication_rows(
+    dataset: str, record: dict[str, object], body: dict[str, object]
+) -> pl.DataFrame:
+    """Recover the exact normalized amounts of a dated source report page."""
+    api, mapping = {
+        "income_statement": ("income", INCOME_STATEMENT_MAPPING),
+        "balance_sheet": ("balancesheet", BALANCE_SHEET_MAPPING),
+        "cash_flow": ("cashflow", CASH_FLOW_MAPPING),
+    }[dataset]
+    parameters = record.get("request_parameters")
+    if (
+        record.get("source") != "tushare"
+        or record.get("api_name") not in (api, f"{api}_vip")
+        or not isinstance(parameters, dict)
+        or not isinstance(
+            (kind := cast(dict[str, object], parameters).get("report_type")), str
+        )
+        or kind not in ("4", "5", "11")
+        or not body.get("items")
+    ):
+        return pl.DataFrame()
+    frame = response_to_dataframe(body).filter(pl.col("report_type") == kind)
+    return TushareDataTransformer.transform(frame, dataset, mapping).with_columns(
+        pl.lit(kind).alias("source_report_type")
+    )
+
+
 class FundamentalTushareAdapter(BaseTushareAdapter):
     """
     Fundamental domain Tushare adapter implementation.
@@ -285,25 +388,25 @@ class FundamentalTushareAdapter(BaseTushareAdapter):
 
             response = self._client.query(**params)
 
-            # #482（2026-10-05 实测）：财务窗口响应含同披露 update_flag=0/1
-            # 两行——字段清单不含该列时值相同的两行字节级一致，触发翻页
-            # 重复键守卫拒绝（守卫语义保持不变）。请求列显式携带身份后：
-            # 只保留合并报表（report_type=1；调整/更正类 vintage 排除，
-            # 有消费需求再扩），同一披露键（ts_code, end_date, f_ann_date）
-            # 取 update_flag=1（最新）行。
-            # #591：本块仅适用财务三表（披露锚 f_ann_date）；fina_indicator
-            # 披露锚是 ann_date 且选版由 _dedupe_fina_disclosure_key 承担，
-            # 不经此块。
-            if "report_type" in response.columns:
-                response = response.filter(
-                    pl.col("report_type").is_null() | (pl.col("report_type") == "1")
-                )
-            if "update_flag" in response.columns and "f_ann_date" in response.columns:
-                response = response.sort("update_flag").unique(
-                    subset=["ts_code", "end_date", "f_ann_date"], keep="last"
-                )
+            statement_fields = fields.split(",")
+            if "report_type" in statement_fields:
+                # The default request returns the latest consolidated
+                # statement. Retrieve the retained originals in the same scope.
+                parts = [response]
+                for kind in ("5", "11", "4"):
+                    # Adjusted comparatives provide dated revisions for reports
+                    # with a retained original in this scope.
+                    if kind == "4" and len(parts) == 1:
+                        break
+                    historical = self._client.query(**params, report_type=kind)
+                    if not historical.is_empty():
+                        matching = historical.filter(pl.col("report_type") == kind)
+                        if not matching.is_empty():
+                            parts.append(matching)
+                if len(parts) > 1:
+                    response = pl.concat(parts, how="diagonal_relaxed")
 
-            result = TushareDataTransformer.transform(response, dataset, mapping)
+            result = normalize_financial_disclosures(response, dataset, mapping, fields)
 
             # 添加 PIT 列
             if add_pit:

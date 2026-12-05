@@ -61,6 +61,9 @@ from ditto_data.services.cash_dividends import (
     implemented_cash_dividends,
     reviewed_nonholder_distributions,
 )
+from ditto_data.services.financial_statement_evidence import (
+    verify_statement_publications,
+)
 from ditto_data.services.income_statement_disclosures import reviewed_income_statements
 from ditto_data.services.issuer_suspensions import (
     issuer_quote_conflicts,
@@ -71,6 +74,7 @@ from ditto_data.services.issuer_suspensions import (
 from ditto_data.services.market_adjustment import adjust_retained_bars
 from ditto_data.services.market_status import (
     StockExecutionCoverage,
+    attach_native_price_limits,
     effective_list_bound,
     reconcile_bse_status_events,
     stock_execution_bars,
@@ -113,6 +117,10 @@ from ditto_application.financial_factors import (
     qualified_roe,
     statement_factor_values,
 )
+from ditto_application.financial_versions import (
+    FINANCIAL_DISCLOSURE_COLUMN,
+    resolve_financial_versions,
+)
 from ditto_application.processes.ingestion.data_provider import (
     frozen_interval_grid,
     resolve_frozen_snapshot_rows,
@@ -131,7 +139,6 @@ from ditto_application.published_history import (
 # 直接归并全部可见 payload（票 765 F1），不随其余数据集走拉取窗格子 lineage。
 _FINANCIAL_DATASETS = frozenset({"income_statement", "balance_sheet"})
 _LONG_FINANCIAL_WINDOWS = 8
-_FINANCIAL_DISCLOSURE_COLUMN = "source_disclosure_date"
 
 # 票 local-002：cross-grid lineage 按标的分块解析。块预算是「日历日 × 标的」
 # 格点数；lineage 逐行独立（exact 走 join、ranged 批量取每行覆盖窗最新者，
@@ -218,65 +225,10 @@ def _concat_retained[T: (pl.DataFrame, pl.LazyFrame)](frames: list[T]) -> T:
     return merged
 
 
-def _resolve_financial_versions(frame: pl.DataFrame, cutoff: date) -> pl.DataFrame:
-    """Bind every version to a receipt, including the first retained value."""
-    disclosure_key = ["source_ticker", "report_date", "knowledge_date"]
-    receipt = "_observed_at"
-    payload_columns = [
-        name for name in frame.columns if name not in {receipt, "source_snapshot_id"}
-    ]
-    versions = frame.sort(receipt, "source_snapshot_id").unique(
-        subset=[*payload_columns, receipt], keep="first", maintain_order=True
-    )
-    if versions.select(
-        pl.struct(*disclosure_key, receipt).is_duplicated().any()
-    ).item():
-        raise AppBuilderError(
-            "financial disclosure has conflicting values at one receipt time"
-        )
-
-    values = pl.struct(payload_columns)
-    versions = versions.filter(values.ne_missing(values.shift(1).over(disclosure_key)))
-    # The disclosure anchor identifies the filing. Receipt evidence bounds
-    # the visibility of each value, including the first retained observation.
-    observed_next_day = (
-        pl.col(receipt)
-        .dt.convert_time_zone("Asia/Shanghai")
-        .dt.date()
-        .dt.offset_by("1d")
-    )
-    return (
-        versions.with_columns(
-            pl.col("knowledge_date").alias(_FINANCIAL_DISCLOSURE_COLUMN),
-            pl.max_horizontal("knowledge_date", observed_next_day).alias(
-                "knowledge_date"
-            ),
-        )
-        .filter(pl.col("knowledge_date") <= cutoff)
-        .unique(
-            subset=[
-                "source_ticker",
-                "report_date",
-                _FINANCIAL_DISCLOSURE_COLUMN,
-                "knowledge_date",
-            ],
-            keep="last",
-            maintain_order=True,
-        )
-        .drop(receipt)
-        .sort(
-            "source_ticker",
-            "report_date",
-            _FINANCIAL_DISCLOSURE_COLUMN,
-            "knowledge_date",
-        )
-    )
-
-
 def _financial_order(columns: Collection[str]) -> list[str]:
     order = ["report_date"]
-    if _FINANCIAL_DISCLOSURE_COLUMN in columns:
-        order.append(_FINANCIAL_DISCLOSURE_COLUMN)
+    if FINANCIAL_DISCLOSURE_COLUMN in columns:
+        order.append(FINANCIAL_DISCLOSURE_COLUMN)
     return [*order, "knowledge_date"]
 
 
@@ -433,6 +385,23 @@ def _dataset_date_column(dataset: str) -> str:
         "knowledge_date"
         if dataset in {*_FINANCIAL_DATASETS, "dividend", "etf_dividend"}
         else "trade_date"
+    )
+
+
+def _etf_limit_limitations(execution: pl.DataFrame | pl.LazyFrame) -> tuple[str, ...]:
+    frame = execution.lazy() if isinstance(execution, pl.DataFrame) else execution
+    if "price_limit_source" not in frame.collect_schema():
+        return ()
+    derived = (
+        frame.select((pl.col("price_limit_source") == "rule_derived").sum())
+        .collect()
+        .item()
+    )
+    if not derived:
+        return ()
+    return (
+        f"ETF 历史执行有 {derived} 个证券日使用规则推导涨跌停价。"
+        + "逐日来源见 etf_execution.price_limit_source。正式 Paper 须有原生限价。",
     )
 
 
@@ -656,7 +625,7 @@ class FrozenHistoryProvider:
             orjson.dumps(
                 [
                     identity,
-                    "financial-observation-versions-v4",
+                    "financial-observation-versions-v6",
                     visible_references,
                     visible_suspension_records(
                         [int(str(row["instrument_id"])) for row in self.roster],
@@ -954,6 +923,7 @@ class FrozenHistoryProvider:
         execution_frames = {
             "stock_status",
             "stock_limit",
+            "etf_limit",
             "etf_reference",
             "execution_gaps",
             "factor_precision_differences",
@@ -1013,6 +983,7 @@ class FrozenHistoryProvider:
                 + "来源为上交所 2020 年第 189 号存托凭证公告。详见 scope_exclusions。",
             )
         limitations += self._dividend_reference_limitations()
+        limitations += _etf_limit_limitations(execution)
         if "issuer_quote_conflicts" in frames:
             limitations += (
                 "与连续暂停上市公告冲突的报价已隔离。来源见 issuer_quote_conflicts。",
@@ -2101,6 +2072,25 @@ class FrozenHistoryProvider:
         if request.asset_class == "stock":
             self._normalize_stock_quotes(request)
             self._freeze_suspension_anchors(request.start)
+        else:
+            self._freeze_etf_limits(request, market_scope)
+
+    def _freeze_etf_limits(
+        self, request: HistoryFreezeRequest, scope: dict[str, InstrumentId]
+    ) -> None:
+        start = request.start
+        if self._source == "tushare":
+            # Earlier retained Tushare limits only preserve prices to the cent.
+            start = max(start, "2023-06-16")
+        if start > request.end or not self._dataset_candidates(
+            "etf_limit", scope, start=start, end=request.end
+        ):
+            return
+        limits = self._freeze_dataset(
+            "etf_limit", scope, start=start, end=request.end, allow_empty=True
+        )
+        if isinstance(limits, pl.LazyFrame) or not limits.is_empty():
+            self._frames["etf_limit"] = limits
 
     def _prepare_source_frame(
         self,
@@ -2175,6 +2165,13 @@ class FrozenHistoryProvider:
                 prior is not None
                 and prior.recipe == recipe
                 and not (dataset == "income_statement" and self._income_disclosures)
+                and not (
+                    dataset in _FINANCIAL_DATASETS
+                    and any(
+                        '"source_report_type"' in (item.schema_fingerprint or "")
+                        for item in candidates
+                    )
+                )
                 and prior.native_schema
                 == bound.manifest.datasets[dataset].schema_fingerprint
             ):
@@ -2785,6 +2782,17 @@ class FrozenHistoryProvider:
         consumable_ids = [
             snapshot.snapshot_id for snapshot in candidates if snapshot.payload_retained
         ]
+        if dataset == "etf_limit":
+            # An unfinished native revision still shadows older bounds. Leave its
+            # prices absent so research can derive them and close can require proof.
+            completed = (
+                self._completed_ids
+                if self._inventory is not None
+                else self._reader.completed_ids(candidates, self.frozen_at)
+            )
+            consumable_ids = [
+                identity for identity in consumable_ids if identity in completed
+            ]
         chunks = _ticker_chunks(scope, len(dates))
         selection = _LineageSelection(chunk_count=len(chunks))
         boundaries = self._disclosure_boundaries(coverage_starts or {})
@@ -3087,10 +3095,11 @@ class FrozenHistoryProvider:
                 )
             )
             self._check_disclosure_identity(frame, dataset)
+            frame = frame.filter(
+                pl.col("source_ticker") == self._disclosure_ticker("knowledge_date")
+            )
             frames.append(
-                frame.filter(
-                    pl.col("source_ticker") == self._disclosure_ticker("knowledge_date")
-                )
+                self._verify_statement_evidence(snapshot, frame)
                 .with_columns(pl.lit(list(observations)).alias("_observed_at"))
                 .explode("_observed_at")
             )
@@ -3105,16 +3114,25 @@ class FrozenHistoryProvider:
             raise AppBuilderError(
                 f"missing retained {dataset}: {sorted(scope)} ..{end}"
             )
-        provider = _resolve_financial_versions(_concat_retained(frames), disclosed)
+        provider = resolve_financial_versions(_concat_retained(frames), disclosed)
         if verified.is_empty():
             return provider
-        disclosure_key = ["instrument_id", "report_date", _FINANCIAL_DISCLOSURE_COLUMN]
+        disclosure_key = ["instrument_id", "report_date", FINANCIAL_DISCLOSURE_COLUMN]
         # The issuer's reviewed consolidated statement controls that disclosure.
         # Tushare observations remain in the source ledger for audit and repair.
         observed = provider.join(
             verified.select(disclosure_key), on=disclosure_key, how="anti"
         )
         return _concat_retained([observed, verified])
+
+    def _verify_statement_evidence(
+        self, snapshot: ProviderSnapshot, frame: pl.DataFrame
+    ) -> pl.DataFrame:
+        if "source_report_type" not in frame.columns:
+            return frame
+        return verify_statement_publications(
+            self._reader, snapshot, frame, cutoff=self.frozen_at
+        )
 
     def _issuer_income_frame(
         self, scope: dict[str, InstrumentId], cutoff: date
@@ -3137,7 +3155,7 @@ class FrozenHistoryProvider:
                         "effective_from": available,
                         "effective_to": None,
                         "knowledge_date": item.notice_date,
-                        _FINANCIAL_DISCLOSURE_COLUMN: item.notice_date,
+                        FINANCIAL_DISCLOSURE_COLUMN: item.notice_date,
                         "source_snapshot_id": identity,
                         "source": "cninfo:issuer-disclosure",
                         **item.values,
@@ -4616,7 +4634,7 @@ class FrozenHistoryProvider:
             "missing_valuation_factor": "adj_factor",
             "missing_quote_factor": "adj_factor",
             "unverified_corporate_action": "adj_factor",
-            "unverified_price_limit": "stock_limit",
+            "unverified_price_limit": f"{self._asset_class}_limit",
         }.get(reason, "stock_daily")
         roster = {
             int(str(row["instrument_id"])): str(row["source_ticker"])
@@ -4638,7 +4656,11 @@ class FrozenHistoryProvider:
             "unverified_price_limit": "limit_source_snapshot_id",
         }.get(reason)
         if observed is not None:
-            rows = rows.with_columns(frame[observed].alias("source_snapshot_id"))
+            source = frame[observed]
+            # A quote outside a historical fallback band remains its own evidence.
+            if reason == "unverified_price_limit" and self._asset_class == "etf":
+                source = source.fill_null(frame["source_snapshot_id"])
+            rows = rows.with_columns(source.alias("source_snapshot_id"))
         else:
             snapshots = self._dataset_candidates(
                 dataset,
@@ -4984,6 +5006,12 @@ class FrozenHistoryProvider:
                 )
             except ValueError as error:
                 raise AppBuilderError(str(error)) from error
+        elif "etf_limit" in self._frames:
+            bars = attach_native_price_limits(bars, self._range("etf_limit", query))
+        else:
+            bars = bars.with_columns(
+                pl.lit(None, dtype=pl.String).alias("limit_source_snapshot_id")
+            )
         if self.restricted_suspension_valuation:
             bars, factors = research_suspension_factors(
                 bars, factors, self._frame_view("adj_factor")

@@ -12,7 +12,6 @@ from zoneinfo import ZoneInfo
 
 import polars as pl
 from ditto_data.catalog import default_dataset_metadata
-from ditto_data.errors import SourceAuthenticationError
 from ditto_data.models import (
     FX_CODE_TO_INSTRUMENT_ID,
     GLOBAL_INDEX_CODES,
@@ -20,7 +19,7 @@ from ditto_data.models import (
     DateScheduleType,
 )
 from ditto_kernel.instrument import InstrumentIngestParams
-from ditto_platform.foundation import OnDuplicate, logger
+from ditto_platform.foundation import OnDuplicate
 
 from ditto_application.exceptions import AppProcessError  # noqa: RUF100
 from ditto_application.processes.ingestion.types import SourceFetchers
@@ -84,7 +83,7 @@ class WriteKind(StrEnum):
     ADJ_FACTOR = "adj_factor"
     FUND_ADJ = "fund_adj"
     ETF_NAV = "etf_nav"
-    STOCK_LIMIT = "stock_limit"
+    PRICE_LIMIT = "price_limit"
     # #518-#523 增补路由
     LIMIT_LIST = "limit_list"
     FUND_SHARE = "fund_share"
@@ -566,46 +565,27 @@ def _history_fetch(group: str, method: str) -> DailyFetchFactory:
 
 
 def _industry_classification_fetch(ctx: DailyFetchContext) -> DailyFetchHandler:
-    """SW L1 + 证监会分类两源拼接（#517）；级别统一 L 前缀，观察日=当天."""
+    """Publish the complete observed SW2021 classification as one snapshot."""
 
     def fetch() -> pl.DataFrame:
-        sw = (
-            ctx.fetchers.metadata.fetch_sw_industry(level=1)
-            .rename({"source_ticker": "industry_id"})
+        return (
+            ctx.fetchers.metadata.fetch_sw_industry(level=None)
             .select(
-                pl.col("industry_id"),
-                pl.col("industry_name"),
+                pl.col("source_ticker").alias("industry_id"),
+                "industry_name",
                 pl.concat_str(
                     pl.lit("L"), pl.col("industry_level").cast(pl.String)
                 ).alias("industry_level"),
+                "parent_id",
             )
             .with_columns(
-                pl.lit(date.today()).alias("knowledge_date"),
+                pl.lit(datetime.now(ZoneInfo("Asia/Shanghai")).date()).alias(
+                    "knowledge_date"
+                ),
                 pl.lit("SW2021").alias("classification_version"),
                 pl.lit("sw").alias("source"),
             )
         )
-        # csrc_industrial 返回行业树（L1/L2），级别串已是 L 前缀、source=csrc。
-        # #517（2026-10-06 实测）：代理 transport 对该端点回 code=2002 权限拒
-        # （非本 token 问题——同期其余端点全部可用）。按传输能力边界降级：
-        # 仅保留 SW 快照并留痕，不阻塞分类摄取；其余错误照常抛出。
-        try:
-            csrc = ctx.fetchers.metadata.fetch_csrc_industry().select(
-                pl.col("industry_id"),
-                pl.col("industry_name"),
-                pl.col("industry_level").cast(pl.String),
-                pl.lit(date.today()).alias("knowledge_date"),
-                pl.lit("CSRC2012").alias("classification_version"),
-                pl.col("source"),
-            )
-        except SourceAuthenticationError:
-            logger.warning(
-                "csrc_industrial rejected by transport; "
-                + "industry_classification degraded to SW-only",
-                event="tushare_csrc_endpoint_unavailable",
-            )
-            return sw
-        return pl.concat([sw, csrc], how="vertical_relaxed")
 
     return fetch
 
@@ -636,15 +616,26 @@ CHINA_MACRO_CODES = [
 
 
 def _macro_fetch(ctx: DailyFetchContext) -> DailyFetchHandler:
-    """Use the bounded China batch only for Tushare; preserve other providers."""
-    if ctx.source_name == "tushare":
-        return lambda: ctx.fetchers.macro.fetch_macro_indicators_by_codes(
-            CHINA_MACRO_CODES,
-            "2014-01-01",
-            ctx.trade_date,
-            observed_on=date.today(),
+    """Include the overnight rate in the daily Tushare macro observation."""
+    macro = ctx.fetchers.macro
+    if ctx.source_name != "tushare":
+        return lambda: macro.fetch_macro_indicators(ctx.trade_date)
+
+    def fetch() -> pl.DataFrame:
+        return pl.concat(
+            [
+                macro.fetch_macro_indicators_by_codes(
+                    CHINA_MACRO_CODES,
+                    "2014-01-01",
+                    ctx.trade_date,
+                    observed_on=date.today(),
+                ),
+                macro.fetch_macro_indicators(ctx.trade_date),
+            ],
+            how="diagonal_relaxed",
         )
-    return lambda: ctx.fetchers.macro.fetch_macro_indicators(ctx.trade_date)
+
+    return fetch
 
 
 # ---------------------------------------------------------------------------
@@ -832,8 +823,13 @@ _ADJ_FACTOR_REGISTRATIONS: tuple[DatasetRegistration, ...] = (
     # #517 涨跌停价格：stk_limit 单日全市场抓取
     DatasetRegistration(
         dataset=Dataset.STOCK_LIMIT,
-        write_kind=WriteKind.STOCK_LIMIT,
+        write_kind=WriteKind.PRICE_LIMIT,
         daily_fetch_factory=_daily_fetch("market", "fetch_stock_limit"),
+    ),
+    DatasetRegistration(
+        dataset=Dataset.ETF_LIMIT,
+        write_kind=WriteKind.PRICE_LIMIT,
+        daily_fetch_factory=_daily_fetch("market", "fetch_etf_limit"),
     ),
 )
 
@@ -859,6 +855,7 @@ _FUNDAMENTAL_REGISTRATIONS: tuple[DatasetRegistration, ...] = (
     DatasetRegistration(
         dataset=Dataset.CASH_FLOW,
         write_kind=WriteKind.FUNDAMENTAL,
+        date_schedule=DateScheduleType.NATURAL_DAYS,
         daily_fetch_factory=_daily_fetch("fundamental", "fetch_cash_flow"),
         instrument_fetch_factory=_instrument_fetch(
             "fundamental", "fetch_cash_flow"

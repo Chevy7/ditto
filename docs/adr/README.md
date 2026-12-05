@@ -1,7 +1,7 @@
 # 架构决策记录 (Architecture Decision Records)
 
 **版本**: v0.5.0
-**最后更新**: 2026-11-14
+**最后更新**: 2026-12-04
 **状态**: ✅ 稳定
 
 ## 概要
@@ -39,6 +39,7 @@ ADR 记录项目中的重要架构决策，每个 ADR 包含：
 | [0016](0016-etf-conversion-source-conflict-adjudication.md) | ETF 折算源-公告矛盾裁决（510210/512100） | Accepted | 2026-11-14 | 公告+fund_share 为份额权威；源因子编码价格连续性比例、内嵌溢价/折价楔子（240/33.5 量子），无单一比例双口径满足，维持 fail-closed |
 | [0017](0017-etf-share-conversion-drift-and-odd-lot-accounting.md) | 折算声明逐条漂移容差与碎份会计规则 | Accepted | 2026-11-14 | ShareConversion 增 factor_drift_quanta（159901 2 量子逐条放宽）与 odd_lot floor 规则（510500 公告「舍去计入基金财产」、无现金腿）；默认行为不变 |
 | [0018](0018-pre-2016-stock-status-coverage-adjudication.md) | 2016 前 stock_status 覆盖裁决 | Accepted | 2026-11-14 | 旧「源无覆盖」结论被实测推翻（#791 后源可服务，采样 2,4xx-2,8xx 行/日）；缺口=留存快照，补数属真实根写入（local-012） |
+| [0019](0019-data-availability-by-use.md) | 工作台基线按实际用途验收 | Accepted | 2026-12-04 | 单一工作台基线，按用途证明覆盖和可见性，历史缺口按消费影响和证据重开 |
 
 ## ADR 编号规则
 

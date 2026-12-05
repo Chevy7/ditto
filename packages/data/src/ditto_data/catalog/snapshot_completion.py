@@ -11,6 +11,7 @@ from ditto_data.catalog.source_snapshot import (
     MARGIN_VERIFIED_MARKET_ROWS,
     SNAPSHOT_WRITE_QUALITY_BASIS,
     ProviderSnapshot,
+    ProviderSnapshotReader,
     request_parameters_hash,
 )
 from ditto_data.ingestion.partition_state import (
@@ -126,15 +127,28 @@ def snapshot_completed(
     lifecycle: PartitionLifecycleReader,
     *,
     completed_before: datetime | None = None,
+    snapshot_reader: ProviderSnapshotReader | None = None,
 ) -> bool:
     """The COMPLETE row itself pins the exact snapshot identity it attests."""
-    return any(
-        is_completed_checkpoint(checkpoint, snapshot, completed_before)
+    candidates = (snapshot,)
+    if snapshot.dataset_id == "margin_trading" and (
+        origin := snapshot.margin_requalified_from
+    ):
+        parent = snapshot_reader.get_snapshot(origin) if snapshot_reader else None
+        if parent is None:
+            return False
+        candidates = (snapshot, parent)
+    checkpoints = (
+        checkpoint
+        for item in candidates
         for checkpoint in lifecycle.list_complete(
-            dataset_id=snapshot.dataset_id,
-            source=snapshot.source,
-            complete_evidence_id=snapshot.snapshot_id,
+            dataset_id=item.dataset_id,
+            source=item.source,
+            complete_evidence_id=item.snapshot_id,
         )
+    )
+    return snapshot.snapshot_id in snapshot_completion_times(
+        candidates, checkpoints, completed_before=completed_before
     )
 
 
@@ -146,17 +160,68 @@ def completed_snapshots(
 ) -> tuple[ProviderSnapshot, ...]:
     """Bind a batch with one completion read per dataset, without caching state."""
     candidates = tuple(snapshots)
-    by_id = {snapshot.snapshot_id: snapshot for snapshot in candidates}
-    completed = {
-        checkpoint.complete_evidence_id
+    checkpoints = (
+        checkpoint
         for dataset_id in {snapshot.dataset_id for snapshot in candidates}
         for checkpoint in lifecycle.list_complete(dataset_id=dataset_id)
-        if checkpoint.complete_evidence_id in by_id
-        and is_completed_checkpoint(
-            checkpoint, by_id[checkpoint.complete_evidence_id], completed_before
-        )
-    }
+    )
+    completed = snapshot_completion_times(
+        candidates, checkpoints, completed_before=completed_before
+    )
     return tuple(item for item in candidates if item.snapshot_id in completed)
+
+
+def snapshot_completion_times(
+    snapshots: Iterable[ProviderSnapshot],
+    checkpoints: Iterable[PartitionCheckpoint],
+    *,
+    completed_before: datetime | None = None,
+) -> dict[str, datetime]:
+    """Find the first exact completion, including the origin of derived receipts."""
+    by_id = {snapshot.snapshot_id: snapshot for snapshot in snapshots}
+    completed: dict[str, datetime] = {}
+    for checkpoint in checkpoints:
+        evidence_id = checkpoint.complete_evidence_id
+        if evidence_id is None or (snapshot := by_id.get(evidence_id)) is None:
+            continue
+        if is_completed_checkpoint(checkpoint, snapshot, completed_before):
+            completed[evidence_id] = min(
+                completed.get(evidence_id, checkpoint.updated_at), checkpoint.updated_at
+            )
+    for snapshot in by_id.values():
+        if snapshot.dataset_id != "margin_trading" or not (
+            origin := snapshot.margin_requalified_from
+        ):
+            continue
+        if (
+            (parent := by_id.get(origin)) is None
+            or (parent_completed := completed.get(origin)) is None
+            or max(parent_completed, parent.created_at) > snapshot.created_at
+            or not _matches_margin_origin(snapshot, parent)
+        ):
+            completed.pop(snapshot.snapshot_id, None)
+    return completed
+
+
+def _matches_margin_origin(
+    snapshot: ProviderSnapshot, parent: ProviderSnapshot
+) -> bool:
+    return (
+        parent.margin_requalified_from is None
+        and parent.snapshot_id == parent.expected_snapshot_id()
+        and parent.market_wide
+        and parent.payload_retained
+        and parent.dataset_id == snapshot.dataset_id
+        and parent.source == snapshot.source
+        and parent.request_start == snapshot.request_start == snapshot.request_end
+        and parent.request_end == snapshot.request_end
+        and parent.request_parameters_hash == snapshot.request_parameters_hash
+        and parent.checksum == snapshot.checksum
+        and parent.row_count == snapshot.row_count
+        and parent.payload_uri == snapshot.payload_uri
+        and canonical_write_identity(parent) == canonical_write_identity(snapshot)
+        and margin_market_covers_date(snapshot, snapshot.request_end)
+    )
 
 
 def canonical_write_identity(snapshot: ProviderSnapshot) -> tuple[str, int] | None:

@@ -24,6 +24,7 @@ from ditto_application.queries.dataset_coverage import DatasetCoverageQueryFacad
 from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_apps.api.routes.capital import router
 from ditto_apps.models.capital import MarginBlock
+from ditto_data.catalog.dataset_spec import resolve_dataset_spec
 from ditto_data.observability.metrics import register_metrics
 from ditto_data.services.capital_store import CapitalStore
 from ditto_data.services.deps import CapitalReaders, CapitalWriters
@@ -35,8 +36,14 @@ from ditto_data.storage.capital.moneyflow import (
 )
 from ditto_data.storage.capital.specs import MARGIN_TRADING_SPEC
 from ditto_data.storage.capital.top_inst import TopInstReader, TopInstWriter
+from ditto_data.storage.capital.top_inst.store import TopInstStore
 from ditto_data.storage.capital.top_list import TopListReader, TopListWriter
-from ditto_platform.foundation import ParquetStore, SQLiteClient, SQLitePool
+from ditto_platform.foundation import (
+    OnDuplicate,
+    ParquetStore,
+    SQLiteClient,
+    SQLitePool,
+)
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
@@ -54,6 +61,9 @@ def _make_store(tmp_path: Path, mode: str) -> CapitalStore:
         key_columns=("instrument_id", "trade_date"),
         date_column="trade_date",
         instrument_column="instrument_id",
+    )
+    top_inst_store = TopInstStore(
+        tmp_path, resolve_dataset_spec("top_inst").primary_key
     )
     if mode != "empty":
         MoneyflowWriter(store).write(
@@ -82,22 +92,46 @@ def _make_store(tmp_path: Path, mode: str) -> CapitalStore:
             ),
             2026,
         )
-        TopInstWriter(store).write(
-            pl.DataFrame(
-                {
-                    "instrument_id": [1],
-                    "trade_date": [date(2026, 10, 26)],
-                    "knowledge_date": [date(2026, 10, 27)],
-                    "reason": ["日涨幅偏离值达到7%"],
-                    "exalter": ["某证券营业部"],
-                    "side": ["0"],
-                    "buy": [1000.0],
-                    "sell": [None],
-                    "net_buy": [1000.0],
-                },
-                schema_overrides={"buy": pl.Float64, "sell": pl.Float64},
+        legacy_seat = pl.DataFrame(
+            {
+                "instrument_id": [1],
+                "trade_date": [date(2026, 10, 26)],
+                "knowledge_date": [date(2026, 10, 27)],
+                "reason": ["日涨幅偏离值达到7%"],
+                "exalter": ["机构专用"],
+                "side": ["0"],
+                "buy": [1000.0],
+                "sell": [None],
+                "net_buy": [1000.0],
+            },
+            schema_overrides={"buy": pl.Float64, "sell": pl.Float64},
+        )
+        legacy_writer = TopInstWriter(store)
+        legacy_writer.write(legacy_seat, 2026)
+        legacy_writer.write(
+            legacy_seat.with_columns(
+                trade_date=pl.lit(date(2025, 12, 31)),
+                knowledge_date=pl.lit(date(2026, 1, 1)),
             ),
-            2026,
+            2025,
+        )
+        second_seat = legacy_seat.with_columns(
+            buy=pl.lit(2000.0), net_buy=pl.lit(2000.0)
+        )
+        seats = pl.concat([legacy_seat, second_seat, second_seat]).with_columns(
+            pl.Series("seat_ordinal", [1, 2, 3], dtype=pl.UInt32)
+        )
+        writer = TopInstWriter(top_inst_store)
+        assert writer.write(seats, 2026, OnDuplicate.VERIFY_IDENTICAL).added == 2
+        assert (
+            writer.write(seats.reverse(), 2026, OnDuplicate.VERIFY_IDENTICAL).skipped
+            == 3
+        )
+        with pytest.raises(ValueError, match="removed or changed seats"):
+            writer.write(seats.head(2), 2026, OnDuplicate.VERIFY_IDENTICAL)
+        assert (
+            TopInstReader(top_inst_store).read([1], "2025-12-31", "2026-10-26").height
+            == 4
         )
     margin_rows = {
         "instrument_id": [1, 1],
@@ -133,7 +167,7 @@ def _make_store(tmp_path: Path, mode: str) -> CapitalStore:
         hk_hold=MagicMock(),
         hsgt_top10=MagicMock(),
         top_list=TopListReader(store),
-        top_inst=TopInstReader(store),
+        top_inst=TopInstReader(top_inst_store),
         top10_holders=MagicMock(),
         top10_floatholders=MagicMock(),
     )
@@ -206,9 +240,9 @@ async def test_capital_profile_four_blocks(
             assert payload["moneyflow"]["latest_trade_date"] == "2026-10-26"
             assert payload["moneyflow"]["read_semantics"] == "latest_available"
             assert payload["top_list"]["rows"][0]["reason"] == "日涨幅偏离值达到7%"
-            inst = payload["top_inst"]["rows"][0]
-            assert inst["buy"] == 1000.0
-            assert inst["sell"] is None
+            seats = payload["top_inst"]["rows"]
+            assert sorted(row["buy"] for row in seats) == [1000.0, 2000.0, 2000.0]
+            assert all(row["sell"] is None for row in seats)
             margin_rows_out = payload["margin_trading"]["rows"]
             # null 余额月末行原样传播(correctness F1),不再 500 或填 0。
             assert margin_rows_out[1]["margin_buy_balance"] is None

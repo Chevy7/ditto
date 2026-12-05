@@ -321,6 +321,68 @@ class TestIndexDailyPerCodeTolerance:
             }
         )
 
+    @pytest.mark.parametrize("daily", [True, False])
+    def test_csi_all_share_keeps_the_existing_instrument_across_source_change(
+        self, daily: bool
+    ) -> None:
+        from ditto_data.sources.tushare.adapters.index import IndexTushareAdapter
+
+        client = MagicMock()
+        old = self._row("000985.SH").with_columns(
+            pl.lit("20261120").alias("trade_date")
+        )
+        new = self._row("000985.CSI").with_columns(
+            pl.lit("20261123").alias("trade_date"), pl.lit(4123.5).alias("close")
+        )
+
+        def provider(**request: str) -> pl.DataFrame:
+            if request["ts_code"] == "000985.CSI":
+                assert request["start_date"] == request["end_date"] == "20261123"
+                return new
+            return old if request["start_date"] <= "20261120" else old.clear()
+
+        client.query.side_effect = provider
+        adapter = IndexTushareAdapter(_client=client)
+        result = (
+            adapter.fetch_daily(trade_date="2026-11-23", ts_codes=["000985.SH"])
+            if daily
+            else adapter.fetch_daily(
+                source_ticker="000985.SH",
+                start_date="2026-11-20",
+                end_date="2026-11-23",
+            )
+        )
+
+        assert result.select("source_ticker", "trade_date", "close").sort(
+            "trade_date"
+        ).rows() == (
+            [("000985.SH", date(2026, 11, 23), 4123.5)]
+            if daily
+            else [
+                ("000985.SH", date(2026, 11, 20), 4005.0),
+                ("000985.SH", date(2026, 11, 23), 4123.5),
+            ]
+        )
+
+    def test_csi_all_share_rejects_legacy_rows_past_cutover(self) -> None:
+        from ditto_data.errors.network import SourceFetchError
+        from ditto_data.sources.tushare.adapters.index import IndexTushareAdapter
+
+        client = MagicMock()
+
+        def provider(**request: str) -> pl.DataFrame:
+            return self._row(request["ts_code"]).with_columns(
+                pl.lit("20261123").alias("trade_date")
+            )
+
+        client.query.side_effect = provider
+        with pytest.raises(SourceFetchError, match="outside the requested"):
+            IndexTushareAdapter(_client=client).fetch_daily(
+                source_ticker="000985.SH",
+                start_date="2026-11-20",
+                end_date="2026-11-23",
+            )
+
     def test_single_code_failure_fails_the_day(self) -> None:
         """单码失败不得静默跳过——整日拒绝，游标不前进（#511/#1861）."""
         from ditto_data.errors.network import SourceFetchError

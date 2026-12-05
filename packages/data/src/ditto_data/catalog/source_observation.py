@@ -16,6 +16,8 @@ from pathlib import Path
 import orjson
 from ditto_platform.foundation import atomic_bytes_write
 
+from ditto_data.catalog.exchange_fund_share import verify_exchange_share_recovery
+
 _observations: ContextVar[list[str] | None] = ContextVar(
     "source_observations", default=None
 )
@@ -51,10 +53,19 @@ def _durable_bytes(path: Path, payload: bytes) -> None:
 
 
 class SourceObservationArchive:
-    """Content-addressed Tushare business responses and separate acquisition records."""
+    """Content-addressed source responses and separate acquisition records."""
 
-    def __init__(self, root: Path, *, license_reference: str | None = None) -> None:
+    def __init__(
+        self,
+        root: Path,
+        *,
+        source: str = "tushare",
+        license_reference: str | None = None,
+    ) -> None:
+        if re.fullmatch(r"[a-z][a-z0-9_-]*", source) is None:
+            raise ValueError("invalid source observation provider")
         self.root = root
+        self._source = source
         self._license_reference = license_reference
 
     def retain(
@@ -87,7 +98,7 @@ class SourceObservationArchive:
         _durable_bytes(self.root / "objects" / f"{digest}.json", body)
         record = orjson.dumps(
             {
-                "source": "tushare",
+                "source": self._source,
                 "api_name": api_name,
                 "request_fields": fields,
                 "request_parameters": dict(parameters),
@@ -148,5 +159,6 @@ class SourceObservationArchive:
                             + "FROM provider_snapshot_raw_observations"
                         )
                     )
+                verify_exchange_share_recovery(connection, self.read)
         for identity in identities:
             self.read(identity)

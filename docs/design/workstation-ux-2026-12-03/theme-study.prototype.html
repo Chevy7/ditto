@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>工作站配色试样 · Ditto</title>
+  <link rel="stylesheet" href="theme-study.prototype.css">
+</head>
+<body class="study">
+  <header class="study-controls">
+    <h1>配色试样</h1>
+    <select id="palettes" aria-label="配色方案">
+      <optgroup label="配色家族">
+        <option value="G" data-paired>G · 矿蓝 × 中性灰</option>
+        <option value="H" data-paired>H · 墨色 × 暖灰</option>
+      </optgroup>
+      <optgroup label="此前方案">
+        <option value="A">A · 现行 Graphite</option>
+        <option value="B">B · 中性石墨</option>
+        <option value="C" data-theme="light">C · 暖白</option>
+        <option value="D">D · 墨蓝 × 瓷白</option>
+        <option value="E">E · 暖炭 × 琥珀</option>
+        <option value="F" data-theme="light">F · 雾灰 × 群青</option>
+      </optgroup>
+    </select>
+    <select id="mode" aria-label="明暗模式"><option value="dark">夜间</option><option value="light">日间</option></select>
+    <select id="view" aria-label="试样工作面">
+      <option value="today">Today 首页</option>
+      <option value="research">研究比较</option>
+      <option value="weekly">账户周复盘</option>
+    </select>
+    <a id="compatibility" target="_blank" rel="noopener">图标与扩展色 ↗</a>
+  </header>
+  <p id="local-note" hidden>浏览器需要同源页面才能把配色应用到内嵌工作站。<a href="">打开本机配色试样</a></p>
+  <iframe id="station" title="Ditto 配色试样工作站"></iframe>
+  <script>
+    const station = document.getElementById('station');
+    const views = document.getElementById('view');
+    const options = new URLSearchParams(location.search);
+    const paletteControl = document.getElementById('palettes');
+    const mode = document.getElementById('mode');
+    const compatibility = document.getElementById('compatibility');
+    const requested = (options.get('palette') || 'G').toUpperCase();
+    paletteControl.value = requested;
+    if (!paletteControl.value) paletteControl.value = 'G';
+    mode.value = options.get('mode') === 'light' ? 'light' : 'dark';
+
+    function activeTheme() {
+      const option = paletteControl.selectedOptions[0];
+      return option.hasAttribute('data-paired') ? mode.value : option.dataset.theme || 'dark';
+    }
+    const initialThemes = new WeakMap();
+    const styleUrl = new URL('theme-study.prototype.css', location.href).href;
+    const initialView = (options.get('view') || 'today').toLowerCase();
+    views.value = ['today', 'research', 'weekly'].includes(initialView) ? initialView : 'today';
+
+    function updateUrl() {
+      const address = new URL(location.href);
+      const palette = paletteControl.value;
+      mode.hidden = !paletteControl.selectedOptions[0].hasAttribute('data-paired');
+      compatibility.hidden = !['G', 'H', 'B', 'C', 'F'].includes(palette);
+      const swatches = new URL('theme-compatibility.prototype.html', location.href);
+      swatches.searchParams.set('palette', palette);
+      swatches.searchParams.set('mode', activeTheme());
+      compatibility.href = swatches.href;
+      address.searchParams.set('palette', palette);
+      if (mode.hidden) address.searchParams.delete('mode');
+      else address.searchParams.set('mode', mode.value);
+      address.searchParams.set('view', views.value);
+      if (address.href !== location.href) history.replaceState(null, '', address);
+    }
+
+    function apply(doc) {
+      if (!doc || !doc.head || doc.URL === 'about:blank') return;
+      const root = doc.documentElement;
+      if (!initialThemes.has(doc)) initialThemes.set(doc, root.getAttribute('data-theme'));
+      let sheet = doc.getElementById('palette-study-styles');
+      const palette = paletteControl.value;
+      if (palette === 'A') {
+        sheet?.remove();
+        delete root.dataset.palette;
+        const initial = initialThemes.get(doc);
+        if (initial === null) root.removeAttribute('data-theme');
+        else root.dataset.theme = initial;
+        return;
+      }
+      root.dataset.theme = activeTheme();
+      root.dataset.palette = palette;
+      if (!sheet) {
+        sheet = doc.createElement('link');
+        sheet.id = 'palette-study-styles';
+        sheet.rel = 'stylesheet';
+        sheet.href = styleUrl;
+        doc.head.append(sheet);
+      }
+    }
+
+    function applyVisible() {
+      const shell = station.contentDocument;
+      apply(shell);
+      apply(shell?.getElementById('work')?.contentDocument);
+    }
+
+    function loadView() {
+      const address = new URL('workstation.prototype.html', location.href);
+      address.searchParams.set('view', views.value);
+      if (views.value === 'weekly') address.searchParams.set('sample', 'loss');
+      station.src = address;
+      updateUrl();
+    }
+
+    station.addEventListener('load', () => {
+      const shell = station.contentDocument;
+      if (!shell) return;
+      const inner = shell.getElementById('work');
+      if (!inner) return;
+      function sync() {
+        const child = inner.contentDocument;
+        if (!child || child.URL === 'about:blank') return;
+        const address = new URL(child.URL);
+        views.value = address.pathname.endsWith('weekly-review.prototype.html')
+          ? 'weekly' : address.hash === '#research' ? 'research' : 'today';
+        updateUrl();
+      }
+      function renderChild() {
+        applyVisible();
+        inner.contentWindow.addEventListener('hashchange', sync);
+        sync();
+      }
+      inner.addEventListener('load', renderChild);
+      renderChild();
+      shell.addEventListener('click', event => {
+        const link = event.target.closest('a');
+        if (link && new URL(link.href).pathname.includes('/apps/web/prototype/')) {
+          link.target = '_blank';
+          link.rel = 'noopener';
+        }
+      }, true);
+    });
+    function changePalette() {
+      applyVisible();
+      updateUrl();
+    }
+    paletteControl.addEventListener('change', () => {
+      if (mode.hidden && paletteControl.selectedOptions[0].hasAttribute('data-paired')) {
+        const current = station.contentDocument?.documentElement.dataset.theme;
+        if (current === 'light' || current === 'dark') mode.value = current;
+      }
+      changePalette();
+    });
+    mode.addEventListener('change', changePalette);
+    views.addEventListener('change', loadView);
+    if (location.protocol === 'file:') {
+      const notice = document.getElementById('local-note');
+      notice.hidden = false;
+      notice.querySelector('a').href = 'http://127.0.0.1:59543/docs/design/workstation-ux-2026-12-03/theme-study.prototype.html' + location.search;
+    }
+    loadView();
+  </script>
+</body>
+</html>

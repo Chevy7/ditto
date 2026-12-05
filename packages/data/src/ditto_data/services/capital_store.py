@@ -116,6 +116,10 @@ class CapitalStore:
         """Apply storage row constraints without starting a write."""
         self._write_ports.margin_trading.validate_rows(df)
 
+    def verify_existing_margin_trading_rows(self, df: pl.DataFrame) -> None:
+        """Verify that retained margin rows already match the canonical PIT store."""
+        self._write_ports.margin_trading.verify_existing_rows(df)
+
     def save_margin_trading(
         self,
         df: pl.DataFrame,

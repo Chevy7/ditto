@@ -34,7 +34,7 @@ __all__ = [
     "RULES_OBSERVED_AT",
     "STOCK_HISTORY_RULES_OBSERVED_AT",
     "CashEquityListing",
-    "StockExecutionConflict",
+    "ExecutionInputConflict",
     "cash_stock_board",
     "is_mainboard_stock",
     "ordinary_equity_rules",
@@ -676,8 +676,8 @@ def _conversion_factor_matches(
     return abs(current - previous * conversion_ratio) <= tolerance
 
 
-class StockExecutionConflict(ValueError):
-    """A single stock session where retained execution facts contradict each other."""
+class ExecutionInputConflict(ValueError):
+    """A security session where retained execution facts contradict each other."""
 
     def __init__(self, reason: str, message: str) -> None:
         super().__init__(message)
@@ -811,7 +811,7 @@ def ordinary_execution_fields(
     ):
         message = f"corporate action requires cash/share accounting: {iid} {day}"
         raise (
-            StockExecutionConflict("unverified_corporate_action", message)
+            ExecutionInputConflict("unverified_corporate_action", message)
             if definition.asset_class == "stock"
             else ValueError(message)
         )
@@ -862,15 +862,31 @@ def ordinary_execution_fields(
                 row.get("is_valuation_only") is True and row.get("is_suspended") is True
             ),
         }
-    previous_decimal = Decimal(str(previous))
-    band = Decimal(str(rule.price_limit_pct))
-    return {
-        "limit_up": round_to_tick(previous_decimal * (1 + band), definition.tick_size),
-        "limit_down": round_to_tick(
-            previous_decimal * (1 - band), definition.tick_size
-        ),
-        "is_suspended": False,
-    }
+    return _etf_execution_bounds(row, definition, previous, rule.price_limit_pct)
+
+
+def _etf_execution_bounds(
+    row: Mapping[str, object],
+    definition: _InstrumentDefinition,
+    previous: float,
+    percentage: float,
+) -> dict[str, float | bool | None]:
+    expected = _price_limit_bounds(previous, percentage, definition)
+    native = row.get("limit_source_snapshot_id") is not None
+    quoted = (row.get(field) for field in ("open", "high", "low", "close"))
+    lower, upper = expected["limit_down"], expected["limit_up"]
+    if (
+        native and any(row.get(name) != value for name, value in expected.items())
+    ) or any(
+        isinstance(price, (int, float)) and not lower <= price <= upper
+        for price in quoted
+    ):
+        raise ExecutionInputConflict(
+            "unverified_price_limit",
+            "ETF price limits conflict with dated rule or quotes: "
+            + f"{definition.instrument_id} {row['trade_date']}",
+        )
+    return {"is_suspended": False} if native else {**expected, "is_suspended": False}
 
 
 def stock_execution_bounds(
@@ -929,21 +945,30 @@ def stock_execution_bounds(
         or previous <= 0
     ):
         raise ValueError(f"missing stock previous close: {iid} {day}")
-    for name, direction in (("limit_up", 1), ("limit_down", -1)):
-        band = Decimal(str(rule.price_limit_pct))
-        expected = _band_tick(previous, band, direction, definition)
-        if expected == previous:
-            expected = round_to_tick(
-                Decimal(str(previous)) + direction * Decimal(str(definition.tick_size)),
-                definition.tick_size,
-            )
-        expected = max(definition.tick_size, expected)
-        if row.get(name) != expected:
-            raise StockExecutionConflict(
+    expected = _price_limit_bounds(previous, rule.price_limit_pct, definition)
+    for name, value in expected.items():
+        if row.get(name) != value:
+            raise ExecutionInputConflict(
                 "unverified_price_limit",
                 f"stock price band disagrees with dated rule: {iid} {day} {name}",
             )
     return {}
+
+
+def _price_limit_bounds(
+    previous: float, percentage: float, definition: _InstrumentDefinition
+) -> dict[str, float]:
+    band = Decimal(str(percentage))
+    bounds: dict[str, float] = {}
+    for name, direction in (("limit_up", 1), ("limit_down", -1)):
+        value = _band_tick(previous, band, direction, definition)
+        if value == previous:
+            value = round_to_tick(
+                Decimal(str(previous)) + direction * Decimal(str(definition.tick_size)),
+                definition.tick_size,
+            )
+        bounds[name] = max(definition.tick_size, value)
+    return bounds
 
 
 def _band_tick(

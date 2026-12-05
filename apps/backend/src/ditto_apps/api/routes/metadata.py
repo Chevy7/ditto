@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import asdict
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
@@ -23,6 +23,7 @@ from ditto_apps.models.common import (
 from ditto_apps.models.metadata import (
     ETFCandidateQueryParams,
     ETFCandidateResponse,
+    IndustryClassificationResponse,
     Instrument,
     to_instrument,
     to_instrument_list,
@@ -162,7 +163,7 @@ async def list_instruments(
 
 @router.get(
     "/industries",
-    response_model=APIResponse[list[dict[str, object]]],
+    response_model=APIResponse[list[IndustryClassificationResponse]],
     operation_id="metadata_list_industries",
 )
 @inject
@@ -170,22 +171,17 @@ async def list_industries(
     facade: Annotated[MetadataQueryFacade, FromComponent()],
     is_active: bool = True,
     industry_level: str | None = None,
-) -> APIResponse[list[dict[str, object]]]:
-    """行业分类目录（SW;CSRC 2002 权限不足→coverage partial）."""
+    source: Literal["sw", "csrc"] | None = None,
+) -> APIResponse[list[IndustryClassificationResponse]]:
+    """行业分类目录。日常更新申万 2021 三级分类，可按级别与来源筛选。"""
     df = await asyncio.to_thread(
         facade.list_industries,
         is_active=is_active,
         industry_level=industry_level,
+        source=source,
     )
-    rows: list[dict[str, object]] = []
-    for row in df.to_dicts():
-        rows.append(
-            {
-                "industry_id": row.get("industry_id"),
-                "industry_name": row.get("industry_name"),
-                "industry_level": row.get("industry_level"),
-                "source": row.get("source"),
-                "is_active": row.get("is_active"),
-            }
-        )
-    return APIResponse(data=rows)
+    return APIResponse(
+        data=[
+            IndustryClassificationResponse.model_validate(row) for row in df.to_dicts()
+        ]
+    )
