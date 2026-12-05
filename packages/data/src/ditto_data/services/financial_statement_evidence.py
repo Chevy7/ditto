@@ -7,12 +7,27 @@ from typing import cast
 
 import polars as pl
 
+from ditto_data.catalog.dataset_spec import (
+    TUSHARE_CONSOLIDATED_REPORT_TYPES,
+    TUSHARE_DATED_CONSOLIDATED_REPORT_TYPES,
+)
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_snapshot import (
     ISSUER_PUBLICATION_VERIFIED,
     ProviderSnapshot,
 )
 from ditto_data.sources.tushare.adapters.fundamental import statement_publication_rows
+
+
+def consolidated_statement_rows(frame: pl.DataFrame) -> pl.DataFrame:
+    """Exclude known non-consolidated amounts from the consolidated projection."""
+    if "source_report_type" not in frame.columns:
+        return frame
+    return frame.filter(
+        pl.col("source_report_type")
+        .is_in(TUSHARE_CONSOLIDATED_REPORT_TYPES)
+        .fill_null(True)
+    )
 
 
 def _mark_issuer_publications(
@@ -64,14 +79,17 @@ def verify_statement_publications(
     *,
     cutoff: datetime,
 ) -> pl.DataFrame:
-    """Require linked raw pages for dated amounts."""
+    """Require the consolidated scope and linked raw pages for dated amounts."""
+    frame = consolidated_statement_rows(frame)
     if snapshot.source in {"cninfo", "neeq", "sse"}:
         return _mark_issuer_publications(reader, snapshot, frame, cutoff=cutoff)
     kind = "source_report_type"
     if kind not in frame.columns:
         return frame
     indexed = frame.with_row_index("_statement_row")
-    pending = indexed.filter(pl.col(kind).is_in(["4", "5", "11"]))
+    pending = indexed.filter(
+        pl.col(kind).is_in(TUSHARE_DATED_CONSOLIDATED_REPORT_TYPES)
+    )
     if pending.is_empty():
         return frame
     for record, body in reader.linked_source_pages(snapshot.snapshot_id, cutoff=cutoff):

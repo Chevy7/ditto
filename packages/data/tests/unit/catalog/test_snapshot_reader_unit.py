@@ -201,6 +201,14 @@ def test_statement_publication_requires_a_linked_original_with_matching_amounts(
         ].item()
         is None
     )
+    legacy_parent = frame.with_columns(
+        pl.lit("11").alias("source_report_type"),
+        pl.lit(999.0).alias("operating_cash_flow"),
+    )
+    mixed = verify_statement_publications(
+        valid, snapshot, pl.concat([frame, legacy_parent]), cutoff=cutoff
+    )
+    assert mixed.equals(frame)
 
 
 _TICKER_FRAME = pl.DataFrame(

@@ -14,6 +14,7 @@ from ditto_data.catalog.dataset_spec import (
     ETF_DAILY_MARKET_RAW_ROWS,
     ETF_TRADE_IDENTITY_REQUIRED_DATASETS,
     HK_HOLD_ROWS_BEFORE_COLLAPSE,
+    TUSHARE_DATED_CONSOLIDATED_REPORT_TYPES,
 )
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_observation import source_observation_ids
@@ -21,6 +22,7 @@ from ditto_data.catalog.source_snapshot import ProviderSnapshot
 from ditto_data.config.dataset_checksum import dataset_sort_keys
 from ditto_data.models import Dataset, Source
 from ditto_data.services.capital_store import CapitalStore
+from ditto_data.services.financial_statement_evidence import consolidated_statement_rows
 from ditto_data.services.fundamental_store import FundamentalStore
 from ditto_data.services.macro_service import MacroService
 from ditto_data.services.market_write_service import MarketWriteService
@@ -1736,6 +1738,8 @@ class IngestionDataWriter:
         if enriched_df is None:
             return _to_write_result(dataset, year, df, 0)
 
+        enriched_df = consolidated_statement_rows(enriched_df)
+
         # Map dataset enum to the appropriate save method
         save_methods = {
             Dataset.BALANCE_SHEET: self._fundamental_store.save_balance_sheet,
@@ -1789,7 +1793,11 @@ class IngestionDataWriter:
             statement = _unambiguous_statement_rows(enriched_df)
             received = datetime.now(ZoneInfo("Asia/Shanghai")).date()
             statement = statement.with_columns(
-                pl.when(pl.col("source_report_type").is_in(["4", "5", "11"]))
+                pl.when(
+                    pl.col("source_report_type").is_in(
+                        TUSHARE_DATED_CONSOLIDATED_REPORT_TYPES
+                    )
+                )
                 .then(pl.col("effective_from"))
                 .otherwise(pl.max_horizontal("effective_from", pl.lit(received)))
                 .alias("effective_from")

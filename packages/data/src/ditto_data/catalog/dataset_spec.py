@@ -15,6 +15,8 @@ __all__ = [
     "HK_HOLD_ROWS_BEFORE_COLLAPSE",
     "REQUIRED_REFERENCE_MARKET_DATASETS",
     "TOP_INST_DISCLOSURE_COLUMNS",
+    "TUSHARE_CONSOLIDATED_REPORT_TYPES",
+    "TUSHARE_DATED_CONSOLIDATED_REPORT_TYPES",
     "DatasetSpec",
     "expects_rows_for_market_request",
     "resolve_dataset_spec",
@@ -37,6 +39,11 @@ HK_HOLD_ROWS_BEFORE_COLLAPSE = "hk_hold_rows_before_collapse"
 TOP_INST_DISCLOSURE_COLUMNS = ("trade_date", "exalter", "side", "reason")
 FUND_PORTFOLIO_ROSTER_SCOPE = "fund_portfolio_roster_scope"
 ETF_TRADE_IDENTITY_REQUIRED_DATASETS = frozenset({"etf_daily", "fund_adj"})
+# Consolidated cumulative statements use latest (1), original (5) and
+# subsequently disclosed comparatives (4). Parent-only and single-quarter
+# reports have their own scopes.
+TUSHARE_DATED_CONSOLIDATED_REPORT_TYPES = ("5", "4")
+TUSHARE_CONSOLIDATED_REPORT_TYPES = ("1", *TUSHARE_DATED_CONSOLIDATED_REPORT_TYPES)
 # 2024-08-19 is the first day under the quarterly Northbound disclosure regime.
 HK_HOLD_QUARTERLY_REGIME_START = date(2024, 8, 19)
 

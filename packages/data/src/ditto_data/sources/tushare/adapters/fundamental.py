@@ -11,7 +11,10 @@ import polars as pl
 from ditto_platform.foundation import Metrics, logger, traced
 from ditto_platform.foundation.storage import CORRECTION_FLAG_COLUMN
 
-from ditto_data.catalog.dataset_spec import FUND_PORTFOLIO_ROSTER_SCOPE
+from ditto_data.catalog.dataset_spec import (
+    FUND_PORTFOLIO_ROSTER_SCOPE,
+    TUSHARE_DATED_CONSOLIDATED_REPORT_TYPES,
+)
 from ditto_data.sources.base import SourceFetchError
 from ditto_data.sources.stock_distribution_terms import bind_stock_distribution_terms
 from ditto_data.sources.tushare.adapters.base import BaseTushareAdapter
@@ -246,13 +249,13 @@ def normalize_financial_disclosures(
         report_type = pl.col("report_type")
         earliest_original = (
             pl.col("f_ann_date")
-            .filter(report_type.is_in(["5", "11"]))
+            .filter(report_type == "5")
             .min()
             .over(["ts_code", "end_date"])
         )
         response = response.filter(
             report_type.is_null()
-            | report_type.is_in(["1", "5", "11"])
+            | report_type.is_in(["1", "5"])
             | ((report_type == "4") & (pl.col("f_ann_date") > earliest_original))
         )
         order.insert(0, report_type.eq("1").fill_null(True))
@@ -270,8 +273,6 @@ def normalize_financial_disclosures(
                 .then(pl.lit("4"))
                 .when((report_type == "5").any().over(disclosure))
                 .then(pl.lit("5"))
-                .when((report_type == "11").any().over(disclosure))
-                .then(pl.lit("11"))
                 .otherwise(report_type)
             )
             conflict = pl.struct(values).n_unique().over(disclosure) > 1
@@ -315,7 +316,7 @@ def statement_publication_rows(
         or not isinstance(
             (kind := cast(dict[str, object], parameters).get("report_type")), str
         )
-        or kind not in ("4", "5", "11")
+        or kind not in TUSHARE_DATED_CONSOLIDATED_REPORT_TYPES
         or not body.get("items")
     ):
         return pl.DataFrame()
@@ -393,7 +394,7 @@ class FundamentalTushareAdapter(BaseTushareAdapter):
                 # The default request returns the latest consolidated
                 # statement. Retrieve the retained originals in the same scope.
                 parts = [response]
-                for kind in ("5", "11", "4"):
+                for kind in TUSHARE_DATED_CONSOLIDATED_REPORT_TYPES:
                     # Adjusted comparatives provide dated revisions for reports
                     # with a retained original in this scope.
                     if kind == "4" and len(parts) == 1:

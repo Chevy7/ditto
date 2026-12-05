@@ -472,7 +472,9 @@ def test_financial_versions_follow_recorded_observations():
     assert provider.financial_snapshot([_IID], date(2014, 10, 16))["eps"].item() == 2.0
 
 
-@pytest.mark.parametrize(("revision_type", "later_eps"), [("4", 999.0), ("1", 1.0)])
+@pytest.mark.parametrize(
+    ("revision_type", "later_eps"), [("4", 999.0), ("1", 1.0), ("11", 1.0)]
+)
 def test_financial_history_uses_dated_report_versions(
     revision_type, later_eps, monkeypatch
 ):
