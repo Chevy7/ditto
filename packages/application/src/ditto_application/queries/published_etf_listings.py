@@ -10,6 +10,7 @@ from ditto_data.services.canonical_data import (
     CanonicalRead,
 )
 
+from ditto_application.exceptions import AppQueryError
 from ditto_application.published_history import ETF_BASIC_DATASET
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -23,7 +24,7 @@ def read_etf_listings(
 ) -> pl.DataFrame:
     """Select the most recent observed roster usable at the explicit cutoff."""
     if cutoff.utcoffset() is None:
-        raise ValueError("ETF listing cutoff must be timezone-aware")
+        raise AppQueryError("ETF listing cutoff must be timezone-aware")
     day = cutoff.astimezone(_SHANGHAI).date()
     definition = publication.manifest.datasets[ETF_BASIC_DATASET]
     if not definition.files_for_window(None, day):
