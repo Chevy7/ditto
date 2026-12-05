@@ -291,6 +291,8 @@ export interface BacktestRequest {
 	readonly purpose: string;
 	readonly startDate: string | null;
 	readonly endDate: string | null;
+	readonly effectiveStartDate?: string | null;
+	readonly effectiveEndDate?: string | null;
 	readonly initialCash: number | null;
 	readonly universe: string;
 	readonly inputStatus: string;

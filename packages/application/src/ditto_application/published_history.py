@@ -89,6 +89,8 @@ class BacktestPublicationCoverage:
     decision_dates: tuple[str, ...] = ()
     financial_coverage: tuple[dict[str, object], ...] = ()
     preview_only: bool = False
+    effective_start_date: date | None = None
+    effective_end_date: date | None = None
 
     @property
     def eligible(self) -> bool:
@@ -167,7 +169,7 @@ def open_trading_schedule(
         frame["trade_date"].n_unique()
         != (date.fromisoformat(end) - date.fromisoformat(start)).days + 1
         or "is_open" not in frame.columns
-        or frame["is_open"].null_count()
+        or not set(frame["is_open"].unique()).issubset({0, 1})
     ):
         raise AppBuilderError(f"incomplete frozen calendar: {start}..{end}")
     return (

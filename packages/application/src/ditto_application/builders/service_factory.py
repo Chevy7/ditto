@@ -901,9 +901,16 @@ class BacktestRuntimeBuilder:
                 )
             if coverage.start_date is None:
                 raise AppBuilderError("发布没有同时满足预热和执行证据的交易日。")
-            start = (request.start_date or coverage.start_date).isoformat()
-            end = (request.end_date or coverage.start_date).isoformat()
-            history.assert_published_through(end)
+            start, end = history.published_trading_window(
+                (request.start_date or coverage.start_date).isoformat(),
+                (request.end_date or coverage.start_date).isoformat(),
+            )
+            if request.start_date is not None:
+                coverage = replace(
+                    coverage,
+                    effective_start_date=date.fromisoformat(start),
+                    effective_end_date=date.fromisoformat(end),
+                )
             self._resolve_historical_members(history, start=start, end=end)
             benchmark_id, benchmark_ticker = history.resolve_benchmark(
                 runtime.spec.benchmark, None
@@ -1115,8 +1122,12 @@ class BacktestRuntimeBuilder:
             ],
         }
         try:
+            start, end = historical.published_trading_window(
+                config.start_date, config.end_date
+            )
+            evidence.update(effective_start_date=start, effective_end_date=end)
             runtime = self._build_published_runtime(
-                config=config,
+                config=replace(config, start_date=start, end_date=end),
                 runtime=strategy_runtime,
                 source=source,
                 fee_model=fee_model,
@@ -1128,7 +1139,18 @@ class BacktestRuntimeBuilder:
                 historical.precision_window_counts
             )
             evidence["input_status"] = "ready"
-            return runtime
+            return replace(
+                runtime,
+                config=replace(
+                    runtime.config,
+                    requested_start_date=config.start_date
+                    if start != config.start_date
+                    else None,
+                    requested_end_date=config.end_date
+                    if end != config.end_date
+                    else None,
+                ),
+            )
         except (AppError, ValueError, OSError, pl.exceptions.PolarsError) as exc:
             evidence["reason"] = str(exc)
             # 构建失败的 provider 不再进入执行；立即回收 scratch 物化。
@@ -1260,7 +1282,6 @@ class BacktestRuntimeBuilder:
             allow_experimental_data=allow_experimental_data,
             context="catalog-backed backtest",
         )
-        historical_provider.assert_published_through(config.end_date)
         resolved_fee_model = fee_model or AShareFeeModel()
         resolved_slippage = slippage_model or build_slippage_model(
             CostConfig(

@@ -57,6 +57,8 @@ class BacktestHistoricalCoverageResponse(BacktestPublicationOption):
     """Qualification and effective interval of the selected research publication."""
 
     scope_key: str | None = None
+    effective_start_date: date | None = None
+    effective_end_date: date | None = None
     eligible: bool = False
     preview_only: bool = Field(
         default=False,
@@ -756,6 +758,8 @@ class BacktestRequestResponse(BaseModel):
     ]
     start_date: str | None = None
     end_date: str | None = None
+    effective_start_date: str | None = None
+    effective_end_date: str | None = None
     initial_cash: float | None = None
     universe: str = ""
     input_status: Literal["pending", "ready", "blocked", "restricted", "unrecorded"]

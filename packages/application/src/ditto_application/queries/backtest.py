@@ -373,6 +373,12 @@ class BacktestQueryFacade:
             "purpose": purpose,
             "start_date": config.get("start_date"),
             "end_date": config.get("end_date"),
+            "effective_start_date": metadata.get(
+                "effective_start_date", config.get("effective_start_date")
+            ),
+            "effective_end_date": metadata.get(
+                "effective_end_date", config.get("effective_end_date")
+            ),
             "initial_cash": config.get("initial_cash"),
             "universe": config.get("universe", ""),
             "input_status": metadata.get(

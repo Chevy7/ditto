@@ -795,6 +795,33 @@ class FrozenHistoryProvider:
                 + "请调整日期范围或使用覆盖请求日期的新发布。"
             )
 
+    def published_trading_window(self, start: str, end: str) -> tuple[str, str]:
+        """Resolve calendar dates using the same fixed publication as execution."""
+        try:
+            calendar = self._load_publication(
+                "calendar",
+                CanonicalRead(
+                    start=date.fromisoformat(start),
+                    end=date.fromisoformat(end),
+                    columns=("trade_date", "is_open"),
+                ),
+            )
+            days: list[str] = open_trading_schedule(calendar, start, end)[
+                "trade_date"
+            ].to_list()
+        except AppBuilderError as exc:
+            raise AppBuilderError(f"区间 {start} 至 {end} 缺少开休市证据。") from exc
+        if not days:
+            raise AppBuilderError("所选区间没有开市交易日。")
+        through = self.published_scope.end.isoformat()
+        first_uncovered = next((day for day in days if day > through), None)
+        if first_uncovered is not None:
+            raise AppBuilderError(
+                f"首个尚未覆盖的开市日为 {first_uncovered}。"
+                + f"本次规范数据覆盖至 {through}。"
+            )
+        return days[0], days[-1]
+
     def delisting_valuation(
         self, account: AccountView, as_of: str
     ) -> DelistingValuation:

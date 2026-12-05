@@ -88,6 +88,54 @@ describe("ordinary versioned backtest submission", () => {
 		expect(submissions).toEqual([expect.objectContaining({ end_date: "2026-11-18", data_version_id: pin })]);
 	});
 
+	it("uses the published business dates and performs a read-only complete check of the same version", async () => {
+		const user = userEvent.setup();
+		const pinned = "b".repeat(64);
+		const submissions: unknown[] = [];
+		let fullEligible = false;
+		server.use(
+			http.get("/api/v1/backtests/historical-coverage", ({ request }) => {
+				const query = new URL(request.url).searchParams;
+				const preview = query.get("preview") === "true";
+				if (!preview) expect(query.get("data_version_id")).toBe(pinned);
+				return HttpResponse.json({
+					data: {
+						end_date: "2026-12-04",
+						effective_start_date: "2026-12-01",
+						effective_end_date: "2026-12-04",
+						data_version_id: pinned,
+						eligible: preview || fullEligible,
+						preview_only: preview,
+						...(!preview && !fullEligible ? { reason: "2026-12-01 当日财务共同覆盖为零。" } : {}),
+					},
+				});
+			}),
+			http.post("/api/v1/backtests/runs", async ({ request }) => {
+				submissions.push(await request.json());
+				return HttpResponse.json(
+					{ data: { run_id: "weekend-run", strategy_id: "seed_stock_selection_rotation", status: "running" } },
+					{ status: 202 },
+				);
+			}),
+		);
+		render(<BacktestCreateForm strategyId="seed_stock_selection_rotation" version={1} />, { wrapper });
+		fireEvent.change(screen.getByLabelText("开始日期"), { target: { value: "2026-12-01" } });
+		fireEvent.change(screen.getByLabelText("结束日期"), { target: { value: "2026-12-06" } });
+		await screen.findByText("开市区间 2026-12-01 至 2026-12-04。");
+		const submit = screen.getByRole("button", { name: "提交回测" });
+		expect(submit).toBeEnabled();
+		await user.click(screen.getByRole("button", { name: "完整预检" }));
+		await screen.findByText("2026-12-01 当日财务共同覆盖为零。");
+		expect(submit).toBeDisabled();
+		expect(submissions).toHaveLength(0);
+		fullEligible = true;
+		await user.click(screen.getByRole("button", { name: "完整预检" }));
+		await screen.findByText("完整预检通过。");
+		await user.click(submit);
+		await screen.findByRole("link", { name: "查看本次回测" });
+		expect(submissions).toEqual([expect.objectContaining({ end_date: "2026-12-06", data_version_id: pinned })]);
+	});
+
 	it("shows missing strategy inputs and allows choosing an eligible equivalent scope", async () => {
 		const user = userEvent.setup();
 		const alternative = "b".repeat(64);

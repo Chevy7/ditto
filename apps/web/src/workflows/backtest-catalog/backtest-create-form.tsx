@@ -112,7 +112,13 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 		staleTime: 0,
 	});
 	const coveragePending = checkCoverage && (coverageQuery.isPending || coverageQuery.isFetching);
-	const coverage = checkCoverage && !coveragePending && coverageQuery.isSuccess ? coverageQuery.data : undefined;
+	const preview = checkCoverage && !coveragePending && coverageQuery.isSuccess ? coverageQuery.data : undefined;
+	const fullCheck = useMutation({ mutationFn: fetchBacktestHistoricalPreview });
+	const fullInput = preview?.eligible
+		? { ...coverageInput, dataVersionId: preview.data_version_id, preview: false }
+		: null;
+	const fullCheckCurrent = fullInput !== null && JSON.stringify(fullInput) === JSON.stringify(fullCheck.variables);
+	const coverage = fullCheckCurrent && fullCheck.isSuccess ? fullCheck.data : preview;
 	const coverageEnd = coverage?.end_date;
 	const releaseName =
 		coverage?.scope_key === "csi_a_share"
@@ -123,9 +129,10 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 	const financialCoverage = coverage?.financial_coverage;
 	const financialDecision =
 		financialCoverage?.find((row) => row.candidate_count > 0 && row.common_count === 0) ?? financialCoverage?.[0];
-	const endOutsideCoverage = Boolean(coverageEnd && endDate > coverageEnd);
+	const endOutsideCoverage = Boolean(coverageEnd && (coverage?.effective_end_date ?? endDate) > coverageEnd);
 	const candidateOnly = coverage?.alternatives?.some((item) => item.data_version_id === coverage.data_version_id);
-	const coverageBlocked = !key && (!coverage?.eligible || endOutsideCoverage);
+	const coverageBlocked =
+		!key && (!coverage?.eligible || endOutsideCoverage || (fullCheckCurrent && fullCheck.isPending));
 	const published = (strategies.data ?? []).filter((entry) => entry.lifecycleState === "published");
 	const fieldClass = "mt-1 w-full rounded-(--radius-sm) border border-(--color-border) bg-(--color-surface-app) p-2";
 	return (
@@ -261,7 +268,6 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 						className={fieldClass}
 						value={endDate}
 						min={startDate || undefined}
-						max={coverageEnd}
 						aria-describedby={checkCoverage ? "backtest-end-date-coverage" : undefined}
 						aria-invalid={endOutsideCoverage || undefined}
 						onChange={(event) => setEndDate(event.currentTarget.value)}
@@ -279,8 +285,16 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 						{coverage ? (
 							<>
 								<p>{releaseName}</p>
+								{coverage.effective_start_date && coverage.effective_end_date ? (
+									<p>
+										开市区间 {coverage.effective_start_date} 至 {coverage.effective_end_date}。
+									</p>
+								) : null}
 								{coverage.preview_only && coverage.eligible && !endOutsideCoverage ? (
 									<p>可提交验证。提交时将核验所选版本的行情和策略所需数据。</p>
+								) : null}
+								{!coverage.preview_only && fullCheckCurrent && coverage.eligible && !endOutsideCoverage ? (
+									<p>完整预检通过。</p>
 								) : null}
 								<details>
 									<summary>版本详情</summary>
@@ -305,7 +319,7 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 								{coverage.limitations?.map((limitation) => (
 									<p key={limitation}>{limitation}</p>
 								))}
-								{coverage.reason && (!endOutsideCoverage || Boolean(coverage.missing_datasets?.length)) ? (
+								{coverage.reason ? (
 									<p role="alert" className="text-(--color-led-danger)">
 										{coverage.reason}
 									</p>
@@ -323,7 +337,7 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 								))}
 							</>
 						) : null}
-						{endOutsideCoverage ? (
+						{endOutsideCoverage && !coverage?.reason ? (
 							<p role="alert" className="text-(--color-led-danger)">
 								结束日期不能晚于 {coverageEnd}。
 							</p>
@@ -341,11 +355,25 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 								) : null}
 							</>
 						) : null}
+						{fullCheckCurrent && fullCheck.isError ? <p role="alert">完整预检失败。{fullCheck.error.message}</p> : null}
+						{fullInput ? (
+							<button
+								type="button"
+								className="mr-3 underline disabled:opacity-50"
+								disabled={endOutsideCoverage || (fullCheckCurrent && fullCheck.isPending)}
+								onClick={() => fullCheck.mutate(fullInput)}
+							>
+								{fullCheckCurrent && fullCheck.isPending ? "正在完整预检…" : "完整预检"}
+							</button>
+						) : null}
 						<button
 							type="button"
 							className="underline disabled:opacity-50"
 							disabled={coveragePending}
-							onClick={() => void coverageQuery.refetch()}
+							onClick={() => {
+								fullCheck.reset();
+								void coverageQuery.refetch();
+							}}
 						>
 							重新核对覆盖范围
 						</button>

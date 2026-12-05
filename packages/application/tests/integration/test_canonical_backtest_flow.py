@@ -1318,10 +1318,15 @@ def _assert_bad_execution_preserves_current(
     assert canonical.bind(scope_key="cn_stock").version_id == version_id
 
 
-def _assert_saved_input_evidence(run_id, artifacts, canonical, version_id, root):
+def _assert_saved_input_evidence(
+    run_id, artifacts, canonical, version_id, root, requested
+):
     evidence = artifacts.get_artifact(f"{run_id}:historical_inputs")
     assert evidence is not None
     assert evidence.metadata["data_version_id"] == version_id
+    assert (evidence.metadata["start_date"], evidence.metadata["end_date"]) == requested
+    assert evidence.metadata["effective_start_date"] == "2014-10-13"
+    assert evidence.metadata["effective_end_date"] == "2014-10-24"
     report = artifacts.get_artifact(f"artifact-{run_id}")
     assert report is not None
     resolved = ArtifactFileLayout(root / "strategy-artifacts").resolve(report)
@@ -1426,6 +1431,23 @@ def _assert_publication_preflight(builder, canonical, metadata, strategy, versio
     assert blocked.end_date == date(2014, 10, 24)
     assert blocked.missing_datasets == ("balance_sheet", "income_statement")
     builder.build_published_runtime.return_value = strategy
+
+
+def _assert_closed_boundaries(query, request):
+    weekend = replace(
+        request, start_date=date(2014, 10, 12), end_date=date(2014, 10, 26)
+    )
+    for preview in (True, False):
+        coverage = query.read(replace(weekend, preview=preview))
+        assert coverage.eligible, coverage.reason
+        assert coverage.effective_start_date == date(2014, 10, 13)
+        assert coverage.effective_end_date == coverage.end_date == date(2014, 10, 24)
+    monday = query.read(replace(weekend, end_date=date(2014, 10, 27)))
+    assert not monday.eligible
+    assert "首个尚未覆盖的开市日为 2014-10-27" in (monday.reason or "")
+    empty = query.read(replace(weekend, start_date=date(2014, 10, 25)))
+    assert not empty.eligible
+    assert "没有开市交易日" in (empty.reason or "")
 
 
 @pytest.mark.integration
@@ -1594,6 +1616,7 @@ def _assert_metadata_preview(preflight, request, canonical, defect, mocker):
 
 
 def _assert_preview_submission(request, canonical, changed, builder, record, query):
+    _assert_closed_boundaries(query, request)
     too_early = query.read(replace(request, preview=True, start_date=date(2014, 9, 1)))
     assert not too_early.eligible
     assert "warmup" in (too_early.reason or "")
@@ -1602,6 +1625,22 @@ def _assert_preview_submission(request, canonical, changed, builder, record, que
     assert beyond.end_date == date(2014, 10, 24)
     pinned = request.data_version_id
     publication = canonical.bind(pinned)
+    calendar = changed["calendar"]
+    missing_calendar = canonical.publish(
+        {
+            **changed,
+            "calendar": replace(
+                calendar,
+                frame=calendar.frame.filter(pl.col("trade_date") != date(2014, 10, 25)),
+            ),
+        },
+        publication.manifest.inputs,
+    )
+    unknown = query.read(
+        replace(request, data_version_id=missing_calendar, end_date=date(2014, 10, 26))
+    )
+    assert not unknown.eligible
+    assert "calendar" in (unknown.reason or "")
     statement = changed["income_statement"]
     replacement = canonical.publish(
         {
@@ -1625,13 +1664,19 @@ def _assert_preview_submission(request, canonical, changed, builder, record, que
     command = BacktestRunCommand(
         strategy_id=request.strategy_id,
         strategy_version=request.strategy_version,
-        start_date=request.start_date.isoformat(),
-        end_date=request.end_date.isoformat(),
+        start_date="2014-10-12",
+        end_date="2014-10-26",
         data_version_id=pinned,
         historical_reconstruction=request.historical_reconstruction,
     )
     assert submit.handle(command).data_version_id == pinned
     runs.create_run.assert_called_once()
+    saved = orjson.loads(runs.create_run.call_args.kwargs["config_json"])
+    assert (saved["start_date"], saved["end_date"]) == ("2014-10-12", "2014-10-26")
+    assert (saved["effective_start_date"], saved["effective_end_date"]) == (
+        "2014-10-13",
+        "2014-10-24",
+    )
     runs.create_run.reset_mock()
     part = publication.manifest.datasets["income_statement"].files[0]
     (canonical.root / "objects" / f"{part.sha256}.parquet").write_bytes(b"corrupt")
@@ -1866,7 +1911,10 @@ def test_publication_real_trades_and_restart(
             "mutable pool read"
         )
         reports = []
-        for run_id in ("first", "restarted"):
+        for run_id, start, end in (
+            ("first", "2014-10-13", "2014-10-24"),
+            ("restarted", "2014-10-12", "2014-10-26"),
+        ):
             runtime = BacktestRuntimeBuilder(
                 strategy_runtime_builder=builder,
                 metadata_service=metadata,
@@ -1881,8 +1929,8 @@ def test_publication_real_trades_and_restart(
                     data_catalog_identities=(f"canonical:{version_id}",)
                     if run_id == "restarted"
                     else (),
-                    start_date="2014-10-13",
-                    end_date="2014-10-17",
+                    start_date=start,
+                    end_date=end,
                     initial_cash=100_000,
                 )
             )
@@ -1917,7 +1965,7 @@ def test_publication_real_trades_and_restart(
             if run_id == "first":
                 _publish_corrected_prices(canonical, version_id)
             _assert_saved_input_evidence(
-                run_id, artifacts, canonical, version_id, tmp_path
+                run_id, artifacts, canonical, version_id, tmp_path, (start, end)
             )
             assert runtime.brokerage.get_account().positions
             assert runtime.brokerage.get_account().cash.available < 100_000

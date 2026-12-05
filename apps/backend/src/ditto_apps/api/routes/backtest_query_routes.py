@@ -408,6 +408,8 @@ async def get_historical_coverage(
             data_version_id=coverage.data_version_id,
             start_date=coverage.start_date,
             end_date=coverage.end_date,
+            effective_start_date=coverage.effective_start_date,
+            effective_end_date=coverage.effective_end_date,
             scope_key=coverage.scope_key,
             eligible=coverage.eligible,
             preview_only=coverage.preview_only,

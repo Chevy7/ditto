@@ -221,6 +221,8 @@ class BacktestRunHandler:
             "strategy_version": spec_record.version,
             "rebalance_freq": frequency,
             "decision_dates": list(coverage.decision_dates) if coverage else [],
+            "effective_start_date": coverage.effective_start_date if coverage else None,
+            "effective_end_date": coverage.effective_end_date if coverage else None,
             "initial_cash": command.initial_cash,
             "candidate_parameters": _parameter_payload(candidate_parameters),
             "effective_parameters": _parameter_payload(
@@ -813,6 +815,8 @@ class ResumeRunHandler:
         _require_checkpoint_code_version(config_data, command.workbench_code_version)
         config_data["start_date"] = checkpoint.resume_from
         config_data.pop("decision_dates", None)
+        config_data.pop("effective_start_date", None)
+        config_data.pop("effective_end_date", None)
         config_data["resume_from_run_id"] = run_id
         config_data["resume_checkpoint_trade_date"] = checkpoint.completed_trade_date
         config_data["resume_checkpoint_completed_days"] = checkpoint.completed_days

@@ -10,11 +10,12 @@ export async function fetchBacktestHistoricalPreview(input: {
 	readonly endDate: string;
 	readonly historicalReconstruction: boolean;
 	readonly allowExperimental: boolean;
+	readonly preview?: boolean;
 }) {
 	const coverage = await apiClient.get("/api/v1/backtests/historical-coverage", {
 		params: {
 			query: {
-				preview: true,
+				preview: input.preview ?? true,
 				strategy_id: input.strategyId,
 				strategy_version: input.strategyVersion,
 				historical_reconstruction: input.historicalReconstruction,
@@ -24,11 +25,22 @@ export async function fetchBacktestHistoricalPreview(input: {
 			},
 		},
 	});
+	const effectiveStart = coverage?.effective_start_date;
+	const effectiveEnd = coverage?.effective_end_date;
 	if (
 		!coverage ||
 		!isValidIsoCalendarDate(coverage.end_date) ||
 		!/^[a-f0-9]{64}$/u.test(coverage.data_version_id) ||
 		(coverage.start_date && !isValidIsoCalendarDate(coverage.start_date)) ||
+		((effectiveStart != null || effectiveEnd != null) &&
+			(!effectiveStart ||
+				!effectiveEnd ||
+				!isValidIsoCalendarDate(effectiveStart) ||
+				!isValidIsoCalendarDate(effectiveEnd) ||
+				effectiveStart > effectiveEnd ||
+				effectiveStart < input.startDate ||
+				effectiveEnd > input.endDate)) ||
+		(input.preview === false && coverage.preview_only === true) ||
 		(input.dataVersionId && coverage.data_version_id !== input.dataVersionId)
 	) {
 		throw new Error("规范数据覆盖响应无效。");
@@ -603,6 +615,8 @@ export async function fetchBacktestRequest(runId: string): Promise<BacktestReque
 		purpose: dto.purpose,
 		startDate: dto.start_date ?? null,
 		endDate: dto.end_date ?? null,
+		effectiveStartDate: dto.effective_start_date ?? null,
+		effectiveEndDate: dto.effective_end_date ?? null,
 		initialCash: dto.initial_cash ?? null,
 		universe: dto.universe,
 		inputStatus: dto.input_status,
