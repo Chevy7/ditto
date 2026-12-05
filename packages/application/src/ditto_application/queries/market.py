@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 import polars as pl
 from ditto_data.models import InstrumentIdRange
-from ditto_data.services.canonical_data import CanonicalDataService
+from ditto_data.services.canonical_data import CanonicalDataService, CanonicalRead
 from ditto_data.services.market_service import AdjType, MarketBarsQuery, MarketService
 from ditto_data.services.preflight_axes import run_preflight
 from ditto_features.technical_analysis.series import (
@@ -20,6 +20,7 @@ from ditto_features.technical_analysis.series import (
 from ditto_application.catalog_maturity import blocked_catalog_datasets
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries._maturity_gate import assert_query_datasets_allowed
+from ditto_application.queries.etf_nav import EtfNavDisplay, read_etf_nav_display
 from ditto_application.queries.index_weights import (
     read_index_weight_observations,
     visible_index_weight_basket,
@@ -409,10 +410,25 @@ class MarketQueryFacade:
         end: str | None = None,
     ) -> pl.DataFrame:
         """查询最新披露的 ETF 净值；未指定标的时用于全市场对账。"""
-        return self._service.get_etf_nav(
-            start or "1900-01-01",
-            end or "9999-12-31",
-            instrument_ids=[instrument_id] if instrument_id is not None else None,
+        return self.get_etf_nav_display(
+            instrument_id=instrument_id, start=start, end=end
+        ).rows
+
+    def get_etf_nav_display(
+        self,
+        *,
+        instrument_id: int | None = None,
+        start: str | None = None,
+        end: str | None = None,
+    ) -> EtfNavDisplay:
+        """Read latest charts and coverage on one completed publication."""
+        return read_etf_nav_display(
+            self._canonical,
+            CanonicalRead(
+                start=date.fromisoformat(start) if start else None,
+                end=date.fromisoformat(end) if end else None,
+                instrument_ids=(instrument_id,) if instrument_id is not None else None,
+            ),
         )
 
     def _assert_market_bars_allowed(

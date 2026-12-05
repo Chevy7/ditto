@@ -256,19 +256,15 @@ class EtfNavPoint(BaseModel):
 
 
 class EtfNavResponse(BaseModel):
-    """
-    ETF 净值响应（latest_available：库内现存行，无 PIT 过滤，#628 标注）.
-
-    空点列与「库尾未更新/不覆盖」经 data_coverage 区分；
-    语义与覆盖随数据传播到图表与导出（受限研究不包装为严格 PIT）.
-    """
+    """同一标准发布下的 ETF 最新可见单位净值。"""
 
     instrument_id: int = Field(description="标的 ID")
     points: list[EtfNavPoint] = Field(description="净值点列")
     read_semantics: ReadSemantics = Field(
         default="latest_available",
-        description="读取时间语义：latest_available=现存行无 PIT 过滤",
+        description="读取时间语义：latest_available=请求时最新可见标准数据",
     )
+    data_version_id: str | None = Field(default=None, description="标准发布版本")
     data_coverage: DataCoverageInfo | None = Field(
         default=None,
         description="etf_nav 数据集覆盖限制（测量时点快照；空点列时用于区分不覆盖）",

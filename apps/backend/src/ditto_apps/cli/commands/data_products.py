@@ -28,6 +28,7 @@ from ditto_application.processes.ingestion.prepare_etf_chart_history import (
 from ditto_application.processes.ingestion.prepare_etf_listings import (
     PrepareETFListings,
 )
+from ditto_application.processes.ingestion.prepare_etf_nav import PrepareEtfNav
 from ditto_application.processes.ingestion.prepare_financial_indicators import (
     PrepareFinancialIndicators,
 )
@@ -172,6 +173,17 @@ def publish_etf_chart_history(through: str = typer.Option(..., "--through")) -> 
         version_id = container.get(PrepareEtfChartHistory).run(
             date.fromisoformat(through)
         )
+        output_json_dict({"data_version_id": version_id, "status": "completed"})
+    finally:
+        container.close()
+
+
+@app.command("publish-etf-nav")
+def publish_etf_nav() -> None:
+    """用已完成的留存回执发布 ETF 净值披露。"""
+    container = make_app_container(read_only_metadata=True)
+    try:
+        version_id = container.get(PrepareEtfNav).run()
         output_json_dict({"data_version_id": version_id, "status": "completed"})
     finally:
         container.close()

@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 0e5ffb9606b9d005fac723d4b24d25fa9c62ca26d579ddd24734e3ca4aa5e8c2
+ * Schema SHA-256: a5128bf758e065da1de89f3ca2f9ece558ab0129170ed211c7ef11348c50284c
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -2363,11 +2363,7 @@ export interface paths {
         put?: never;
         /**
          * Post Etf Nav
-         * @description 查询 ETF 净值序列（latest_available：库内现存行，无 PIT 过滤，#628 标注）.
-         *
-         *     数据不可得（读取器未配置或无数据）时返回空 points，由前端诚实降级；
-         *     data_coverage 携带 etf_nav 数据集覆盖限制（测量时点快照），用于区分
-         *     「正常空」与「库尾未更新/不覆盖」，并随图表与导出传播。
+         * @description 查询同一标准发布的最新可见 ETF 单位净值和实际覆盖范围。
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
@@ -12203,14 +12199,16 @@ export interface components {
         };
         /**
          * EtfNavResponse
-         * @description ETF 净值响应（latest_available：库内现存行，无 PIT 过滤，#628 标注）.
-         *
-         *     空点列与「库尾未更新/不覆盖」经 data_coverage 区分；
-         *     语义与覆盖随数据传播到图表与导出（受限研究不包装为严格 PIT）.
+         * @description 同一标准发布下的 ETF 最新可见单位净值。
          */
         EtfNavResponse: {
             /** @description etf_nav 数据集覆盖限制（测量时点快照；空点列时用于区分不覆盖） */
             data_coverage?: components["schemas"]["DataCoverageInfo"] | null;
+            /**
+             * Data Version Id
+             * @description 标准发布版本
+             */
+            data_version_id?: string | null;
             /**
              * Instrument Id
              * @description 标的 ID
@@ -12223,7 +12221,7 @@ export interface components {
             points: components["schemas"]["EtfNavPoint"][];
             /**
              * Read Semantics
-             * @description 读取时间语义：latest_available=现存行无 PIT 过滤
+             * @description 读取时间语义：latest_available=请求时最新可见标准数据
              * @default latest_available
              * @enum {string}
              */

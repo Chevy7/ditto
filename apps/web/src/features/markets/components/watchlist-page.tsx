@@ -6,7 +6,7 @@ import { CatalogLayout, Panel, PanelBody, PanelHeader } from "@/features/shell";
 import { LOCAL_WATCHLIST_STORAGE_KEY, readLocalWatchlist } from "@/lib/local-watchlist";
 import { WatchlistOverlay, type WatchlistOverlayId } from "./market-page-overlays";
 import type {
-	MarketCalendarStatusQuery,
+	MarketObservationQuery,
 	MarketQuoteSnapshot,
 	WatchlistEntryFn,
 	WatchlistQuoteFn,
@@ -43,9 +43,9 @@ export function WatchlistPage({
 }: {
 	readonly resolveEntry: WatchlistEntryFn;
 	readonly searchCatalog: WatchlistSearchFn;
-	/** 最近完整交易日锚点（calendar 数据集真实摄取结果），用于摘要与行情窗口。 */
-	readonly observationQuery: MarketCalendarStatusQuery;
-	/** 行情解析（既有日 K 合同）与锚点状态（日期未落定为 null；pending=日历仍在读取），由 workflow 注入。 */
+	/** 最近完整交易日来自正式收盘基线，用于摘要与行情窗口。 */
+	readonly observationQuery: MarketObservationQuery;
+	/** 锚点为 null 时等待读取标准收盘基线。 */
 	readonly quote: {
 		readonly anchorDate: string | null;
 		readonly anchorPending: boolean;

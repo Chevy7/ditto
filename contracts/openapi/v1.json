@@ -19085,7 +19085,7 @@
         "type": "object"
       },
       "EtfNavResponse": {
-        "description": "ETF 净值响应（latest_available：库内现存行，无 PIT 过滤，#628 标注）.\n\n空点列与「库尾未更新/不覆盖」经 data_coverage 区分；\n语义与覆盖随数据传播到图表与导出（受限研究不包装为严格 PIT）.",
+        "description": "同一标准发布下的 ETF 最新可见单位净值。",
         "properties": {
           "data_coverage": {
             "anyOf": [
@@ -19097,6 +19097,18 @@
               }
             ],
             "description": "etf_nav 数据集覆盖限制（测量时点快照；空点列时用于区分不覆盖）"
+          },
+          "data_version_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "标准发布版本",
+            "title": "Data Version Id"
           },
           "instrument_id": {
             "description": "标的 ID",
@@ -19113,7 +19125,7 @@
           },
           "read_semantics": {
             "default": "latest_available",
-            "description": "读取时间语义：latest_available=现存行无 PIT 过滤",
+            "description": "读取时间语义：latest_available=请求时最新可见标准数据",
             "enum": [
               "latest_available",
               "pit_asof",
@@ -49845,7 +49857,7 @@
     },
     "/api/v1/market/etf-nav": {
       "post": {
-        "description": "查询 ETF 净值序列（latest_available：库内现存行，无 PIT 过滤，#628 标注）.\n\n数据不可得（读取器未配置或无数据）时返回空 points，由前端诚实降级；\ndata_coverage 携带 etf_nav 数据集覆盖限制（测量时点快照），用于区分\n「正常空」与「库尾未更新/不覆盖」，并随图表与导出传播。\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "description": "查询同一标准发布的最新可见 ETF 单位净值和实际覆盖范围。\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "market_post_etf_nav",
         "parameters": [
           {

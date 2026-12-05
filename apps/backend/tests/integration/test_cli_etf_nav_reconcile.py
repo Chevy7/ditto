@@ -1,6 +1,6 @@
 """The NAV reconciliation CLI compares the latest retained disclosure."""
 
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -10,40 +10,59 @@ import yaml
 from ditto_application.commands.quality_reconciliation import ReconcileSourcesHandler
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_apps.cli.main import app
-from ditto_data.config.data_store import DataStoreSettings
-from ditto_data.di.market import MarketProvider
 from ditto_data.observability.metrics import register_metrics
 from ditto_data.quality.engine import QualityEngine
 from ditto_data.quality.spec import DatasetRules, DQSpec
-from ditto_data.services.deps import MarketReaders
+from ditto_data.services.canonical_data import (
+    CanonicalDataService,
+    CanonicalDataset,
+    PublicationInputs,
+)
 from ditto_data.services.market_service import MarketService
-from ditto_platform.foundation import FileLockManager
 from pytest_mock import MockerFixture
+from time_machine import TimeMachineFixture
 from typer.testing import CliRunner
 
 
 @pytest.mark.parametrize("secondary_nav", [2.2, 3.2])
 def test_cli_nav_reconciliation_uses_latest_disclosure(
-    tmp_path: Path, mocker: MockerFixture, secondary_nav: float
+    tmp_path: Path,
+    mocker: MockerFixture,
+    secondary_nav: float,
+    time_machine: TimeMachineFixture,
 ) -> None:
     register_metrics()
-    provider = MarketProvider()
-    settings = DataStoreSettings(data_root=tmp_path)
-    readers = provider.market_readers(settings, MagicMock())
-    writer = provider.market_writers(
-        settings, FileLockManager(tmp_path / "locks")
-    ).etf_nav
-    assert writer is not None
-    writer.write(
-        pl.DataFrame(
-            {
-                "instrument_id": [1, 1],
-                "trade_date": [date(2026, 10, 30)] * 2,
-                "knowledge_date": [date(2026, 10, 31), date(2026, 11, 2)],
-                "unit_nav": [2.1365, 2.2],
-            }
+    available = datetime(2026, 11, 2, 10, tzinfo=UTC)
+    time_machine.move_to(available, tick=False)
+    canonical = CanonicalDataService(tmp_path / "canonical")
+    rows = pl.DataFrame(
+        {
+            "instrument_id": [1, 1],
+            "trade_date": [date(2026, 10, 30)] * 2,
+            "disclosed_on": [date(2026, 10, 31), date(2026, 11, 2)],
+            "unit_nav": [2.1365, 2.2],
+        }
+    ).with_columns(
+        pl.lit(available).alias("available_at"),
+        pl.col("disclosed_on").alias("knowledge_date"),
+        pl.lit("verified-etf-nav").alias("source_snapshot_id"),
+    )
+    canonical.publish(
+        {
+            "etf_nav": CanonicalDataset(
+                rows, "trade_date", ("instrument_id", "trade_date", "disclosed_on")
+            )
+        },
+        PublicationInputs(
+            scope_key="etf_nav",
+            source_observations=("verified-etf-nav",),
+            source_cutoff=available,
+            mapping_hash="1" * 64,
+            rules_hash="2" * 64,
+            code_hash="3" * 64,
+            environment_hash="4" * 64,
+            limitations=(),
         ),
-        2026,
     )
     root = next(
         p
@@ -77,8 +96,7 @@ def test_cli_nav_reconciliation_uses_latest_disclosure(
     container = MagicMock()
     container.get.side_effect = {
         ReconcileSourcesHandler: handler,
-        MarketReaders: readers,
-        MarketQueryFacade: MarketQueryFacade(MarketService(readers)),
+        MarketQueryFacade: MarketQueryFacade(MagicMock(spec=MarketService), canonical),
         Path: tmp_path,
     }.__getitem__
     mocker.patch(
@@ -92,5 +110,3 @@ def test_cli_nav_reconciliation_uses_latest_disclosure(
     assert "主侧重复键=0" in result.output
     assert f"差异数={int(secondary_nav != 2.2)}" in result.output
     assert f"issues={int(secondary_nav != 2.2)}" in result.output
-    assert readers.etf_nav is not None
-    assert readers.etf_nav.read().height == 2

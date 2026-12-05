@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { server } from "@/mocks/server";
 import { WatchlistPage } from "@/workflows/market-pages";
 
-/** 等待锚点格从"解析中"落到稳定文案（真实摄取结果或未解析）。 */
+/** 等待锚点格显示正式收盘基线或缺失状态。 */
 async function waitForAnchorDate(anchor: HTMLElement, expected: string): Promise<boolean> {
 	await waitFor(() => {
 		if (!anchor.textContent?.includes(expected)) throw new Error(`锚点未落到 ${expected}: ${anchor.textContent}`);
@@ -151,7 +151,7 @@ describe("WatchlistPage", () => {
 		);
 	});
 
-	it("摘要以日历数据集真实摄取结果显示最近完整交易日锚点", async () => {
+	it("摘要以标准收盘基线显示最近完整交易日", async () => {
 		localStorage.setItem("ditto.market-watchlist.v1", "[1000001]");
 		render(<WatchlistPage />, { wrapper: wrapper() });
 		const anchor = await screen.findByTestId("watchlist-anchor");
@@ -205,8 +205,10 @@ describe("WatchlistPage", () => {
 		expect(screen.getByRole("link", { name: "贵州茅台" })).toHaveAttribute("href", "/instruments/1000001");
 	});
 
-	it("日历状态不可得时锚点如实显示未解析，行情列保持锚点未落定不猜测", async () => {
-		server.use(http.get("/api/v1/ingestion/status", () => HttpResponse.json({ detail: "boom" }, { status: 500 })));
+	it("收盘读回失败时行情列保持锚点未落定", async () => {
+		server.use(
+			http.get("/api/v1/ingestion/close-readiness", () => HttpResponse.json({ detail: "boom" }, { status: 500 })),
+		);
 		localStorage.setItem("ditto.market-watchlist.v1", "[1000001]");
 		render(<WatchlistPage />, { wrapper: wrapper() });
 		const anchor = await screen.findByTestId("watchlist-anchor");
@@ -222,20 +224,16 @@ describe("WatchlistPage", () => {
 		expect(screen.getByRole("link", { name: "贵州茅台" })).toHaveAttribute("href", "/instruments/1000001");
 	});
 
-	it("日历最新摄取失败时不猜锚点：行不进入永久错误态", async () => {
+	it("两市场基线日期不一致时行情等待共同收盘日", async () => {
 		server.use(
-			http.get("/api/v1/ingestion/status", () =>
+			http.get("/api/v1/ingestion/close-readiness", () =>
 				HttpResponse.json({
 					data: {
-						datasets: [
-							{
-								catalog_freshness_at: null,
-								dataset: "calendar",
-								latest_date: "2026-09-29",
-								latest_status: "failed",
-								record_count: 0,
-							},
-						],
+						datasets: [],
+						deadlines: [],
+						workstation_baseline: {
+							scope_through: { csi_a_share: "2026-09-30", csi_etf_broad: "2026-09-29" },
+						},
 					},
 				}),
 			),
@@ -243,7 +241,7 @@ describe("WatchlistPage", () => {
 		localStorage.setItem("ditto.market-watchlist.v1", "[1000001]");
 		render(<WatchlistPage />, { wrapper: wrapper() });
 		const anchor = await screen.findByTestId("watchlist-anchor");
-		await expect(waitForAnchorDate(anchor, "最新摄取失败")).resolves.toBe(true);
+		await expect(waitForAnchorDate(anchor, "待核验")).resolves.toBe(true);
 		await expect(screen.findByText("贵州茅台")).resolves.toBeInTheDocument();
 		await expect(screen.findByText("锚点未落定")).resolves.toBeInTheDocument();
 		expect(screen.queryByText("行情读取失败")).not.toBeInTheDocument();

@@ -20,6 +20,10 @@ export const closeReadinessHandler = http.get("/api/v1/ingestion/close-readiness
 			datasets: [],
 			deadlines: [],
 			mail: [],
+			workstation_baseline: {
+				baseline_id: "a".repeat(64),
+				scope_through: { csi_a_share: "2026-09-30", csi_etf_broad: "2026-09-30" },
+			},
 		},
 	}),
 );

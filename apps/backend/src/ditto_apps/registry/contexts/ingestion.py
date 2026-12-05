@@ -43,6 +43,7 @@ from ditto_application.processes.ingestion.prepare_context_observations import (
 from ditto_application.processes.ingestion.prepare_etf_listings import (
     PrepareETFListings,
 )
+from ditto_application.processes.ingestion.prepare_etf_nav import PrepareEtfNav
 from ditto_application.processes.ingestion.prepare_financial_indicators import (
     PrepareFinancialIndicators,
 )
@@ -65,6 +66,7 @@ from ditto_application.processes.ingestion.sparse_recovery import (
 )
 from ditto_application.published_history import (
     ETF_BASIC_DATASET,
+    ETF_NAV_DATASET,
     FINANCIAL_INDICATOR_DATASET,
     INDEX_WEIGHT_DATASET,
     PLEDGE_RATIO_DATASET,
@@ -206,6 +208,7 @@ def create_ingestion_bundle(
         prepare_context = container.get(PrepareContextObservations)
         publish_observations = {
             ETF_BASIC_DATASET: container.get(PrepareETFListings).run,
+            ETF_NAV_DATASET: container.get(PrepareEtfNav).run,
             INDEX_WEIGHT_DATASET: container.get(PrepareIndexWeights).run,
             FINANCIAL_INDICATOR_DATASET: container.get(PrepareFinancialIndicators).run,
             PLEDGE_RATIO_DATASET: container.get(PreparePledgeHistory).run,

@@ -9,10 +9,10 @@ import { ErrorState } from "@/lib/error-boundary";
 import type { MarketContext } from "../api/market-evidence";
 import { MarketsOverviewOverlay, type MarketsOverviewOverlayId, marketsOverviewActions } from "./market-page-overlays";
 import type {
-	MarketCalendarStatusQuery,
 	MarketCatalogInstrument,
 	MarketCatalogQuery,
 	MarketContextQuery,
+	MarketObservationQuery,
 } from "./market-view-contracts";
 import { observationAnchorLabel } from "./market-view-contracts";
 
@@ -248,13 +248,13 @@ function EvidenceRail({
 export function MarketsPage({
 	catalogQuery,
 	contextQuery,
-	calendarQuery,
+	observationQuery,
 	etfCandidates,
 	h10Rates,
 }: {
 	readonly catalogQuery: MarketCatalogQuery;
 	readonly contextQuery: MarketContextQuery;
-	readonly calendarQuery?: MarketCalendarStatusQuery | undefined;
+	readonly observationQuery: MarketObservationQuery;
 	readonly etfCandidates?: ReactNode;
 	readonly h10Rates?: ReactNode;
 }) {
@@ -285,17 +285,17 @@ export function MarketsPage({
 							}
 						/>
 						<ContextBarSep />
-						{calendarQuery && (
-							<>
-								<ContextBarItem
-									data-info-level="l1"
-									data-info-unit="market-observation-anchor"
-									label="最近完整交易日"
-									value={observationAnchorLabel(calendarQuery.data, calendarQuery.isError, calendarQuery.isLoading)}
-								/>
-								<ContextBarSep />
-							</>
-						)}
+						<ContextBarItem
+							data-info-level="l1"
+							data-info-unit="market-observation-anchor"
+							label="最近完整交易日"
+							value={observationAnchorLabel(
+								observationQuery.data,
+								observationQuery.isError,
+								observationQuery.isLoading,
+							)}
+						/>
+						<ContextBarSep />
 						<ContextBarItem label="Regime" value={regimeLabel(context?.regime_label)} />
 						<ContextBarSep />
 						<ContextBarItem label="Snapshots" value={context?.source_snapshot_ids.length ?? 0} />

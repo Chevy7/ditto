@@ -58,7 +58,8 @@ def publish_fixture_market(
     *,
     asset_class: str,
     roster: list[dict[str, JsonValue]] | None = None,
-) -> None:
+    scope_key: str | None = None,
+) -> str:
     """Publish retained fixture receipts as ordinary canonical market inputs."""
     frames: dict[str, pl.DataFrame] = {}
     observations: list[dict[str, JsonValue]] = []
@@ -92,13 +93,14 @@ def publish_fixture_market(
                 "verified": True,
             }
         )
-    publish_market_inputs(
+    return publish_market_inputs(
         CanonicalDataService(state_root / "canonical"),
         frames,
         asset_class=asset_class,
         roster=roster,
         ticker_ids=ticker_ids or None,
-        scope_key="csi_a_share" if asset_class == "stock" else ETF_CHART_SCOPE,
+        scope_key=scope_key
+        or ("csi_a_share" if asset_class == "stock" else ETF_CHART_SCOPE),
         sources=observations,
         source_observations=tuple(
             sorted(receipt.snapshot_id for receipt, _ in rows.values())
