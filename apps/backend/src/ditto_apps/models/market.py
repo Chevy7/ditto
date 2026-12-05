@@ -391,7 +391,7 @@ class MarketContextResponse(BaseModel):
 
 def to_bar(row: dict[str, Any]) -> Bar:
     """
-    将数据库行转换为 Bar 模型.
+    将数据库行转换为 Bar 模型，保留价格精度.
 
     Args:
         row: 数据库行字典，包含 instrument_id, trade_date, open, high, low,
@@ -404,10 +404,10 @@ def to_bar(row: dict[str, Any]) -> Bar:
     return Bar(
         instrument_id=row["instrument_id"],
         trade_date=format_date(row["trade_date"]) or "",
-        open=format_float(row["open"]) or 0.0,
-        high=format_float(row["high"]) or 0.0,
-        low=format_float(row["low"]) or 0.0,
-        close=format_float(row["close"]) or 0.0,
+        open=row["open"] or 0.0,
+        high=row["high"] or 0.0,
+        low=row["low"] or 0.0,
+        close=row["close"] or 0.0,
         volume=format_float(row["volume"]) or 0.0,
         amount=format_float(row["amount"]) or 0.0,
         turnover_rate=format_float(row.get("turnover_rate")),

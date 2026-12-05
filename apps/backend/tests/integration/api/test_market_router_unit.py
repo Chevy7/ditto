@@ -287,21 +287,21 @@ class TestPostBars:
         data = response.json()
         assert "data" in data
 
-    def test_post_bars_with_turnover_rate(
+    def test_post_bars_preserves_prices_with_turnover_rate(
         self,
         client: TestClient,
         mock_market_facade: MagicMock,
     ) -> None:
-        """测试返回换手率."""
+        """价格保留原精度，换手率沿用响应格式。"""
         # Arrange
         mock_market_facade.find_bars.return_value = pl.DataFrame(
             {
                 "instrument_id": [1],
                 "trade_date": ["2024-01-15"],
-                "open": [10.0],
-                "high": [11.0],
-                "low": [9.5],
-                "close": [10.5],
+                "open": [0.998],
+                "high": [1.0136],
+                "low": [0.985],
+                "close": [1.0002],
                 "volume": [1000000],
                 "amount": [10500000.0],
                 "turnover_rate": [0.025],
@@ -319,5 +319,11 @@ class TestPostBars:
         # Assert
         assert response.status_code == 200
         data = response.json()
+        assert [data["data"][0][key] for key in ("open", "high", "low", "close")] == [
+            0.998,
+            1.0136,
+            0.985,
+            1.0002,
+        ]
         # format_float 保留 2 位小数，0.025 → 0.03
         assert data["data"][0]["turnover_rate"] == 0.03
