@@ -14,7 +14,7 @@ from ditto_data.services.canonical_data import (
     CanonicalRead,
     PublicationInputs,
 )
-from ditto_data.services.deps import MarketReaders
+from ditto_data.services.market_service import MarketService
 from ditto_data.services.metadata.instrument import SecurityQuery
 from ditto_data.services.metadata_service import MetadataService
 
@@ -41,13 +41,13 @@ class PrepareEtfNav:
         self,
         snapshots: SnapshotReadService,
         canonical: CanonicalDataService,
-        readers: MarketReaders,
+        market: MarketService,
         metadata: MetadataService,
         implementation: ResearchExecutionSettings,
     ) -> None:
         self._snapshots = snapshots
         self._canonical = canonical
-        self._readers = readers
+        self._market = market
         self._metadata = metadata
         self._implementation = implementation
 
@@ -135,9 +135,9 @@ class PrepareEtfNav:
         )
 
     def _accepted_disclosures(self, roster_id: str) -> pl.DataFrame:
-        reader = self._readers.etf_nav
-        if reader is None:
-            raise AppProcessError("ETF NAV ingestion storage is unavailable")
+        physical = self._market.get_etf_nav(include_revisions=True)
+        if physical.is_empty():
+            raise AppProcessError("ETF NAV ingestion storage has no rows")
         etfs = self._metadata.instrument.find_securities(
             SecurityQuery(asset_class="etf", is_active=None)
         )
@@ -160,7 +160,7 @@ class PrepareEtfNav:
             .unique()
             .join(registered, on="source_ticker", how="semi")
         )
-        accepted = reader.read().join(
+        accepted = physical.join(
             etfs.select("instrument_id"), on="instrument_id", how="semi"
         )
         if accepted.is_empty() or pairs["source_ticker"].is_duplicated().any():

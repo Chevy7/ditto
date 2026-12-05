@@ -372,10 +372,11 @@ class MarketService:
     @traced("market.get_etf_nav")
     def get_etf_nav(
         self,
-        start: str,
-        end: str,
+        start: str | None = None,
+        end: str | None = None,
         *,
         instrument_ids: list[int] | None = None,
+        include_revisions: bool = False,
     ) -> pl.DataFrame:
         """
         查询 ETF 净值.
@@ -384,6 +385,7 @@ class MarketService:
             start: 开始日期 (YYYY-MM-DD).
             end: 结束日期 (YYYY-MM-DD).
             instrument_ids: 标的 ID 过滤（可选，None 为全部）.
+            include_revisions: 供发布器读取已接受的全部披露版本。
 
         Returns:
             净值 DataFrame（instrument_id、trade_date、unit_nav 等）；读取器未配置时
@@ -398,7 +400,7 @@ class MarketService:
             )
             return pl.DataFrame()
         df = reader.read(instrument_ids=instrument_ids, start_date=start, end_date=end)
-        if not df.is_empty():
+        if not include_revisions and not df.is_empty():
             # This display query is latest_available; storage retains disclosures.
             df = (
                 df.sort("knowledge_date", nulls_last=False)

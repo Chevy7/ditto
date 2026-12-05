@@ -65,7 +65,10 @@ def test_create_ingestion_bundle_wires_runtime_ports(mocker, tmp_path) -> None:
     prepare_index = MagicMock(spec=ingestion_context.PrepareIndexWeights)
     prepare_indicators = MagicMock(spec=ingestion_context.PrepareFinancialIndicators)
     prepare_pledge = MagicMock(spec=ingestion_context.PreparePledgeHistory)
-    prepare_etf_listings = MagicMock(spec=ingestion_context.PrepareETFListings)
+    prepare_etf_listings, prepare_etf_nav = (
+        MagicMock(spec=ingestion_context.PrepareETFListings),
+        MagicMock(spec=ingestion_context.PrepareEtfNav),
+    )
     services = {
         ingestion_context.ProviderSnapshotQuery: MagicMock(),
         ingestion_context.DataStoreSettings: MagicMock(data_root=tmp_path),
@@ -98,6 +101,7 @@ def test_create_ingestion_bundle_wires_runtime_ports(mocker, tmp_path) -> None:
         ingestion_context.PrepareFinancialIndicators: prepare_indicators,
         ingestion_context.PreparePledgeHistory: prepare_pledge,
         ingestion_context.PrepareETFListings: prepare_etf_listings,
+        ingestion_context.PrepareEtfNav: prepare_etf_nav,
     }
     container = _FakeContainer(services)
     coordinator = MagicMock()
@@ -165,6 +169,7 @@ def test_create_ingestion_bundle_wires_runtime_ports(mocker, tmp_path) -> None:
     assert runtime.file_locks is file_locks
     assert manager.call_args.kwargs["publish_observations"] == {
         ingestion_context.ETF_BASIC_DATASET: prepare_etf_listings.run,
+        ingestion_context.ETF_NAV_DATASET: prepare_etf_nav.run,
         ingestion_context.INDEX_WEIGHT_DATASET: prepare_index.run,
         ingestion_context.FINANCIAL_INDICATOR_DATASET: prepare_indicators.run,
         ingestion_context.PLEDGE_RATIO_DATASET: prepare_pledge.run,

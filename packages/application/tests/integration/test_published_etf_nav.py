@@ -76,8 +76,8 @@ def test_nav_uses_actual_completion_and_does_not_replay_undated_disclosures(
             limitations=(),
         ),
     )
-    readers = MagicMock()
-    readers.etf_nav.read.return_value = rows
+    market = MagicMock()
+    market.get_etf_nav.return_value = rows
     metadata = MagicMock()
     metadata.instrument.find_securities.return_value = rows.head(1).select(
         "instrument_id"
@@ -102,9 +102,10 @@ def test_nav_uses_actual_completion_and_does_not_replay_undated_disclosures(
     )
 
     publisher = PrepareEtfNav(
-        receipts, canonical, readers, metadata, ResearchExecutionSettings()
+        receipts, canonical, market, metadata, ResearchExecutionSettings()
     )
     version = publisher.run()
+    market.get_etf_nav.assert_called_once_with(include_revisions=True)
     publication = canonical.bind(version, scope_key="etf_nav")
     assert publication.manifest.inputs.source_observations == ("complete-nav",)
     assert canonical.read(publication, "etf_nav").height == 3
