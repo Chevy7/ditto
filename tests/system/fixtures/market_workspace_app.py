@@ -19,17 +19,14 @@ from ditto_data.catalog.source_snapshot import ProviderSnapshot
 from ditto_data.ingestion.ingestion_log_store import IngestionLogStore
 from ditto_data.models.ingestion import IngestionLog, IngestionStatus
 from ditto_data.models.metadata import InstrumentRegistration
-from ditto_data.services.canonical_data import (
-    CanonicalDataService,
-    CanonicalDataset,
-    PublicationInputs,
-)
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_data.storage.metadata.instrument.instrument_writer import InstrumentWriter
 from ditto_data.storage.runtime.ingestion.ingestion_log_reader import IngestionLogReader
 from ditto_data.storage.runtime.ingestion.ingestion_log_writer import IngestionLogWriter
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 
 from tests.system.fixtures.retained_payload import (
+    publish_fixture_etf_nav,
     publish_fixture_market,
     retain_fixture_payload,
 )
@@ -197,46 +194,10 @@ def _seed(root: Path) -> None:
         }
         for index, day in enumerate(_TRADING_DAYS)
     ]
-    nav = pl.DataFrame(nav_rows)
-    receipt = retain_fixture_payload(
-        client,
-        root / "state",
-        dataset_id="etf_nav",
-        source="tushare",
-        payload=nav,
-        created_at=observed,
+    publish_fixture_etf_nav(
+        client, root / "state", pl.DataFrame(nav_rows), observed=observed
     )
     canonical = CanonicalDataService(root / "state/canonical")
-    canonical.publish(
-        {
-            "etf_nav": CanonicalDataset(
-                nav.with_columns(
-                    pl.col("trade_date").alias("disclosed_on"),
-                    pl.lit(ANCHOR_DATE).alias("knowledge_date"),
-                    pl.lit(observed).alias("available_at"),
-                    pl.lit(receipt.snapshot_id).alias("source_snapshot_id"),
-                ),
-                "trade_date",
-                ("instrument_id", "trade_date"),
-            )
-        },
-        PublicationInputs(
-            scope_key="etf_nav",
-            source_observations=(receipt.snapshot_id,),
-            source_cutoff=observed,
-            mapping_hash="1" * 64,
-            rules_hash="2" * 64,
-            code_hash="3" * 64,
-            environment_hash="4" * 64,
-            context={
-                "measured_start": str(FIRST_TRADE_DATE),
-                "measured_end": str(ANCHOR_DATE),
-                "missing_acc_nav": 0,
-                "unknown_disclosures": 0,
-            },
-            limitations=(),
-        ),
-    )
 
     # 日历：自然日全覆盖（周末闭市）至锚点日，与生产 trade_cal 形状一致；
     # 起点前移两周，为图表窗口的日历权威留出边界余量。

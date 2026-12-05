@@ -9,7 +9,11 @@ from ditto_data.catalog.contracts import DataAssetRef
 from ditto_data.catalog.provider_payload import FilesystemProviderPayloadStore
 from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotDraft
 from ditto_data.catalog.source_snapshot_store import SQLiteProviderSnapshotStore
-from ditto_data.services.canonical_data import CanonicalDataService
+from ditto_data.services.canonical_data import (
+    CanonicalDataService,
+    CanonicalDataset,
+    PublicationInputs,
+)
 from ditto_platform.foundation.json_types import JsonValue
 from ditto_platform.foundation.storage.sqlite_client import SQLiteClient
 from packages.application.tests.published_materialization_support import (
@@ -106,4 +110,52 @@ def publish_fixture_market(
             sorted(receipt.snapshot_id for receipt, _ in rows.values())
         ),
         source_cutoff=max(receipt.created_at for receipt, _ in rows.values()),
+    )
+
+
+def publish_fixture_etf_nav(
+    client: SQLiteClient,
+    state_root: Path,
+    points: pl.DataFrame,
+    *,
+    observed: datetime,
+) -> None:
+    """Seed the same standard publication consumed by the instrument chart."""
+    nav = points.with_columns(pl.col("trade_date").cast(pl.Date))
+    receipt = retain_fixture_payload(
+        client,
+        state_root,
+        dataset_id="etf_nav",
+        source="tushare",
+        payload=nav,
+        created_at=observed,
+    )
+    rows = nav.with_columns(
+        pl.col("trade_date").alias("disclosed_on"),
+        pl.lit(observed.date()).alias("knowledge_date"),
+        pl.lit(observed).alias("available_at"),
+        pl.lit(receipt.snapshot_id).alias("source_snapshot_id"),
+    )
+    CanonicalDataService(state_root / "canonical").publish(
+        {
+            "etf_nav": CanonicalDataset(
+                rows, "trade_date", ("instrument_id", "trade_date")
+            )
+        },
+        PublicationInputs(
+            scope_key="etf_nav",
+            source_observations=(receipt.snapshot_id,),
+            source_cutoff=observed,
+            mapping_hash="1" * 64,
+            rules_hash="2" * 64,
+            code_hash="3" * 64,
+            environment_hash="4" * 64,
+            limitations=(),
+            context={
+                "measured_start": receipt.request_start,
+                "measured_end": receipt.request_end,
+                "missing_acc_nav": nav.height,
+                "unknown_disclosures": 0,
+            },
+        ),
     )

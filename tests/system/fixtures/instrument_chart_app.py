@@ -30,6 +30,7 @@ from ditto_platform.foundation import (
 )
 
 from tests.system.fixtures.retained_payload import (
+    publish_fixture_etf_nav,
     publish_fixture_market,
     retain_fixture_payload,
 )
@@ -389,14 +390,11 @@ def _seed(root: Path) -> None:
         }
         for index, day in enumerate(_TRADING_DAYS)
     ]
-    disclosed_store.write(
-        "market/etf/nav",
-        pl.DataFrame(nav_rows).with_columns(
-            pl.col("trade_date").str.to_date(),
-            pl.lit(None, dtype=pl.Date).alias("knowledge_date"),
-        ),
-        OnDuplicate.ERROR.value,
-        year=2026,
+    publish_fixture_etf_nav(
+        client,
+        root / "state",
+        pl.DataFrame(nav_rows),
+        observed=datetime(2026, 5, 21, 9, tzinfo=UTC),
     )
     # ETF candidate comparison and chart use the same retained calendar.
     open_days = {day.isoformat() for day in tracking_days}
