@@ -17,6 +17,7 @@ from ditto_application.processes.ingestion.historical_members import (
 )
 from ditto_apps.jobs import close_session
 from ditto_apps.jobs.close_session import CloseSessionEvidence, run_close_session
+from ditto_apps.jobs.flows import history_publication
 from ditto_apps.models.close_session import (
     CloseAdjustmentReceipt,
     ClosePublicationReceipt,
@@ -459,6 +460,49 @@ def test_unexpected_error_from_deadline_cannot_complete_the_flow(
 
     with pytest.raises(RuntimeError, match="verifier unavailable"):
         close_session.run_close_deadline("2026-11-20", morning=False)
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize(
+    ("due", "morning"),
+    [("2026-12-03T22:45:00+08:00", False), ("2026-12-04T07:30:00+08:00", True)],
+)
+def test_prefect_deadline_uses_actual_clock_after_scheduled_start(
+    due, morning, tmp_path, monkeypatch, time_machine
+):
+    planned = datetime.fromisoformat(due)
+    time_machine.move_to(planned - timedelta(microseconds=431181), tick=False)
+    day = date(2026, 12, 3)
+    monkeypatch.setattr("prefect.runtime.flow_run.scheduled_start_time", planned)
+    monkeypatch.setattr(close_session, "make_app_container", Mock())
+    monkeypatch.setattr(close_session, "close_operations_root", lambda _: tmp_path)
+    monkeypatch.setattr(close_session, "resolve_previous_close", lambda *_: day)
+    monkeypatch.setattr(close_session, "_close_recovery_days", lambda *_: [day])
+
+    def close(trade_date, *, scheduled_cutoff):
+        return ClosePublicationReceipt(
+            trade_date=trade_date,
+            status="skipped",
+            checked_at=datetime.now(UTC),
+        )
+
+    publish = Mock(side_effect=close)
+    monkeypatch.setattr(close_session, "run_close_session", publish)
+
+    def wait(seconds):
+        assert seconds == pytest.approx(0.431181)
+        publish.assert_not_called()
+        time_machine.move_to(planned, tick=False)
+
+    monkeypatch.setattr(history_publication, "sleep", wait)
+
+    flow = history_publication.close_session_deadline_flow
+    (outcome,) = getattr(flow, "fn", flow)(morning=morning)
+
+    publish.assert_called_once_with(day, scheduled_cutoff=planned)
+    checked_at = outcome["checked_at"]
+    assert isinstance(checked_at, str)
+    assert datetime.fromisoformat(checked_at) == planned
 
 
 def test_readiness_reads_release_time_only_for_the_matching_version(
