@@ -42,16 +42,16 @@ def test_statement_query_reads_completed_canonical_versions(tmp_path: Path) -> N
                 research_withdrawn=False,
                 known_report_period_gaps=(),
                 market_wide=False,
-                source_ticker_scope=frozenset(
-                    {"000035.SZ" if kind == "unscoped" else ticker}
-                ),
+                source_ticker_scope=frozenset(codes),
+                response_metadata=() if exchange is None else (("exchange", exchange),),
             )
-            for kind, stamp in (
-                ("parent", first),
-                ("first", first),
-                ("revision", revision),
-                ("incomplete", revision),
-                ("unscoped", revision),
+            for kind, stamp, codes, exchange in (
+                ("parent", first, (ticker,), None),
+                ("first", first, (ticker,), None),
+                ("revision", revision, (), "SZSE"),
+                ("incomplete", revision, (ticker,), None),
+                ("wrong_market", revision, (), "SSE"),
+                ("unscoped", revision, ("000035.SZ",), None),
             )
         )
 
@@ -75,6 +75,7 @@ def test_statement_query_reads_completed_canonical_versions(tmp_path: Path) -> N
             "parent": 999.0,
             "first": 100.0,
             "revision": 150.0,
+            "wrong_market": 999.0,
             "unscoped": 999.0,
         }[kind]
         values = {

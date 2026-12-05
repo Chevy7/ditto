@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 import polars as pl
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
+from ditto_data.catalog.source_snapshot import ProviderSnapshot
 from ditto_data.services.canonical_data import (
     CanonicalDataService,
     CanonicalDataset,
@@ -33,6 +34,21 @@ _KEY = (
     "source_snapshot_id",
 )
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
+_EXCHANGE_SUFFIX = {"SSE": ".SH", "SZSE": ".SZ", "BSE": ".BJ"}
+
+
+def _receipt_scope(snapshot: ProviderSnapshot) -> pl.Expr | None:
+    ticker = pl.col("source_ticker")
+    restrictions: list[pl.Expr] = []
+    if codes := snapshot.source_ticker_scope:
+        restrictions.append(ticker.is_in(sorted(codes)))
+    if exchange := dict(snapshot.response_metadata).get("exchange"):
+        if (suffix := _EXCHANGE_SUFFIX.get(exchange)) is None:
+            return None
+        restrictions.append(ticker.str.ends_with(suffix))
+    if restrictions:
+        return pl.all_horizontal(restrictions)
+    return pl.lit(True) if snapshot.market_wide else None
 
 
 class PrepareFinancialStatements:
@@ -68,7 +84,7 @@ class PrepareFinancialStatements:
             source_observations=tuple(sorted(sources)),
             source_cutoff=cutoff,
             mapping_hash=sha256(b"native-statement-ticker/v1").hexdigest(),
-            rules_hash=sha256(b"consolidated-statement-receipts/v1").hexdigest(),
+            rules_hash=sha256(b"consolidated-statement-receipts/v2").hexdigest(),
             code_hash=sha256(self._implementation.code_version.encode()).hexdigest(),
             environment_hash=self._implementation.environment_lock_hash,
             limitations=("Unverified disclosures use their completed receipt date.",),
@@ -98,8 +114,7 @@ class PrepareFinancialStatements:
             snapshot_id = snapshot.snapshot_id
             if (completed_at := completed.get(snapshot_id)) is None:
                 continue
-            codes = snapshot.source_ticker_scope
-            if not snapshot.market_wide and not codes:
+            if (receipt_scope := _receipt_scope(snapshot)) is None:
                 continue
             clocks = sorted(
                 {
@@ -110,11 +125,8 @@ class PrepareFinancialStatements:
             )
             if not clocks:
                 continue
-            eligible = (
-                scope & pl.col("source_ticker").is_in(sorted(codes)) if codes else scope
-            )
             frame = self._snapshots.read(
-                snapshot_id, completed_before=cutoff, row_filter=eligible
+                snapshot_id, completed_before=cutoff, row_filter=scope & receipt_scope
             ).frame.with_columns(
                 pl.col("report_date", "knowledge_date").cast(pl.Date),
                 pl.lit(snapshot.source).alias("source"),
