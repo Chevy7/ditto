@@ -230,9 +230,12 @@ test("main-board IPO replay isolates disputed limits and trades after source rep
 		if (!another) {
 			await end.fill("2026-10-19");
 			await expect(form.getByText("当前规范数据覆盖至 2026-10-16。")).toBeVisible();
-			await expect(form.getByRole("alert")).toContainText("结束日期不能晚于 2026-10-16");
+			await expect(form.getByRole("alert")).toContainText("首个尚未覆盖的开市日为 2026-10-19");
 			await expect(submitButton).toBeDisabled();
 			await expect(form.getByRole("link", { name: "查看本次回测" })).toHaveCount(0);
+			await end.fill("2026-10-18");
+			await expect(form.getByText("开市区间 2026-10-08 至 2026-10-16。")).toBeVisible();
+			await expect(submitButton).toBeEnabled();
 		}
 		await end.fill(stockPreparation.end);
 		await form.getByLabel("初始资金（元）").fill("250000");
