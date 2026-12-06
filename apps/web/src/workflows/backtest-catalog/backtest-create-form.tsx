@@ -310,7 +310,20 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 						required
 					/>
 				</label>
-				{checkCoverage ? (
+				{confirmation ? (
+					<div className="space-y-1 text-xs" role="status">
+						<p>
+							已确认缩窗 {confirmation.startDate} 至 {confirmation.endDate}。原请求日期随运行保存。
+						</p>
+						<p className="break-all">固定版本 {confirmation.dataVersionId}</p>
+						{!key && (
+							<button type="button" className="underline" onClick={() => setConfirmedWindow(null)}>
+								撤销确认
+							</button>
+						)}
+					</div>
+				) : null}
+				{checkCoverage && !confirmation ? (
 					<div id="backtest-end-date-coverage" className="text-xs text-(--color-foreground-secondary)">
 						{coveragePending ? <p role="status">正在核对规范数据覆盖范围…</p> : null}
 						{coverageEnd ? (
@@ -346,9 +359,9 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 										{financialDecision.knowledge_cutoff} · 分母为可参与标的
 									</p>
 								) : null}
-								{coverage.start_date ? (
+								{coverage.start_date || coverage.warmup_sessions != null ? (
 									<p>
-										价格与执行覆盖起点 {coverage.start_date}
+										{coverage.start_date ? `价格与执行覆盖起点 ${coverage.start_date}` : "该版本暂无合格起点"}
 										{coverage.warmup_sessions != null ? ` · 预热需 ${coverage.warmup_sessions} 个交易日` : ""}。
 									</p>
 								) : null}
@@ -380,30 +393,21 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 											<summary className="cursor-pointer underline">查看舍弃日期</summary>
 											<p>{suggestion.discarded_sessions.join("、")}</p>
 										</details>
-										{confirmation ? (
-											<p role="status">
-												已确认缩窗。原日期仍随本次运行保存。{" "}
-												<button type="button" className="underline" onClick={() => setConfirmedWindow(null)}>
-													撤销确认
-												</button>
-											</p>
-										) : (
-											<Button
-												type="button"
-												size="sm"
-												variant="outline"
-												onClick={() =>
-													setConfirmedWindow({
-														startDate: suggestion.start_date,
-														endDate: suggestion.end_date,
-														dataVersionId: coverage.data_version_id,
-														originalFingerprint,
-													})
-												}
-											>
-												确认使用此区间
-											</Button>
-										)}
+										<Button
+											type="button"
+											size="sm"
+											variant="outline"
+											onClick={() =>
+												setConfirmedWindow({
+													startDate: suggestion.start_date,
+													endDate: suggestion.end_date,
+													dataVersionId: coverage.data_version_id,
+													originalFingerprint,
+												})
+											}
+										>
+											确认使用此区间
+										</Button>
 									</div>
 								)}
 								{coverage.alternatives?.map((option) => (

@@ -54,6 +54,7 @@ it("computes the selected shared interval from saved closes and refuses a missin
 			runId: "a",
 			actualStart: start,
 			actualEnd: end,
+			plannedSessions: [start, middle, end],
 			nav: [
 				{ tradeDate: start, nav: 80 },
 				{ tradeDate: middle, nav: 100 },
@@ -64,6 +65,7 @@ it("computes the selected shared interval from saved closes and refuses a missin
 			runId: "b",
 			actualStart: start,
 			actualEnd: end,
+			plannedSessions: [start, middle, end],
 			nav: [
 				{ tradeDate: start, nav: 180 },
 				{ tradeDate: middle, nav: 200 },
@@ -81,6 +83,26 @@ it("computes the selected shared interval from saved closes and refuses a missin
 		),
 	).toBeNull();
 	expect(commonWindowReturns([samples[0]!, { ...samples[1]!, actualEnd: middle }], middle, end)).toBeNull();
+	expect(
+		commonWindowReturns(
+			samples.map((sample) => ({
+				...sample,
+				nav: sample.nav.filter((row) => row.tradeDate !== middle),
+			})),
+			start,
+			end,
+		),
+	).toBeNull();
+	expect(
+		commonWindowReturns(
+			samples.map((sample) => ({
+				...sample,
+				plannedSessions: null,
+			})),
+			start,
+			end,
+		),
+	).toBeNull();
 });
 
 describe("caliberFacts", () => {

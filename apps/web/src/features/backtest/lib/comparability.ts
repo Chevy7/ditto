@@ -88,6 +88,7 @@ export function commonWindowReturns(
 		readonly nav: readonly BacktestNavPoint[];
 		readonly actualStart: string | null;
 		readonly actualEnd: string | null;
+		readonly plannedSessions: readonly string[] | null;
 		readonly skippedSessions?: readonly string[] | null;
 	}[],
 	start: string,
@@ -100,6 +101,7 @@ export function commonWindowReturns(
 		if (
 			!run.actualStart ||
 			!run.actualEnd ||
+			!run.plannedSessions ||
 			start < run.actualStart ||
 			end > run.actualEnd ||
 			run.skippedSessions?.some((day) => day >= start && day <= end)
@@ -123,6 +125,8 @@ export function commonWindowReturns(
 		)
 			return null;
 		const dates = points.map((point) => point.tradeDate);
+		const planned = run.plannedSessions.filter((day) => day >= start && day <= end);
+		if (planned.length !== dates.length || dates.some((day, index) => day !== planned[index])) return null;
 		if (sessions && (sessions.length !== dates.length || dates.some((day, index) => day !== sessions?.[index])))
 			return null;
 		sessions = dates;

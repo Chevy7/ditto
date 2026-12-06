@@ -593,6 +593,7 @@ class BacktestRunCoverageResponse(BaseModel):
     actual_end_date: str | None = None
     planned_trading_days: int | None = None
     completed_trading_days: int | None = None
+    planned_sessions: list[str] | None = None
     last_trusted_nav: float | None = None
     warmup_sessions: int | None = None
     warmup_start_date: str | None = None

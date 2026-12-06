@@ -480,7 +480,7 @@ class FrozenHistoryProvider:
     cash_dividends: tuple[Distribution, ...]
     share_conversions: tuple[ShareConversion, ...]
     paid_rights: tuple[PaidRightsIssue, ...]
-    planned_trading_days: int | None = None
+    planned_sessions: tuple[str, ...] | None = None
     warmup_sessions: int | None = None
     warmup_start_date: str | None = None
 

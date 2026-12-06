@@ -169,7 +169,7 @@ class MarketChartWeekResponse(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
-    status: Literal["closed", "forming", "incomplete"]
+    status: Literal["closed", "forming", "incomplete", "no_trades"]
     last_open_session: str | None
     price_sessions: tuple[str, ...]
     no_trade_sessions: tuple[str, ...]
@@ -212,6 +212,10 @@ class MarketChartResponse(BaseModel):
     missing_sessions: tuple[str, ...]
     bars: tuple[MarketChartBarResponse, ...]
     data_version_id: str | None = None
+    latest_week: MarketChartWeekResponse | None = None
+    missing_adjustment_sessions: tuple[str, ...] = ()
+    adjustment_anchor_date: str | None = None
+    provisional_adjustment: bool = False
 
     model_config = ConfigDict(from_attributes=True)
 

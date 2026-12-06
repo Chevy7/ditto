@@ -1015,7 +1015,7 @@ class BacktestRuntimeBuilder:
             coverage = replace(
                 coverage,
                 decision_dates=history.decision_dates,
-                planned_trading_days=history.planned_trading_days,
+                planned_trading_days=len(history.planned_sessions or ()),
             )
             _settlement_calendar(history, config)
             requested = history.validate_published_request(
@@ -1238,16 +1238,18 @@ class BacktestRuntimeBuilder:
             raise
         finally:
             if prior is None:
-                evidence["decision_dates"] = list(historical.decision_dates)
-                evidence["planned_trading_days"] = historical.planned_trading_days
-                evidence["warmup_sessions"] = historical.warmup_sessions
-                evidence["warmup_start_date"] = historical.warmup_start_date
-                evidence["financial_coverage"] = historical.financial_coverage
-                evidence["rebalance_calendar_start"] = (
-                    historical.rebalance_calendar_start
+                plan = historical.planned_sessions
+                evidence.update(
+                    decision_dates=list(historical.decision_dates),
+                    planned_sessions=list(plan) if plan is not None else None,
+                    planned_trading_days=len(plan) if plan is not None else None,
+                    warmup_sessions=historical.warmup_sessions,
+                    warmup_start_date=historical.warmup_start_date,
+                    financial_coverage=historical.financial_coverage,
+                    rebalance_calendar_start=historical.rebalance_calendar_start,
+                    members=list(historical.members),
+                    instrument_ids=list(historical.instrument_ids),
                 )
-                evidence["members"] = list(historical.members)
-                evidence["instrument_ids"] = list(historical.instrument_ids)
                 evidence_directory = evidence_layout.artifact_dir(
                     config.run_id, "historical_inputs"
                 )
@@ -1518,6 +1520,7 @@ class BacktestRuntimeBuilder:
                 )
             ),
             paid_rights_policy=_ordinary_paid_rights_policy(runtime),
+            record_execution_gaps=True,
         )
         if settlement_state is not None:
             brokerage.restore_settlement_state(settlement_state)
@@ -1605,7 +1608,7 @@ class BacktestRuntimeBuilder:
         )
         if not days or days[-1] < config.start_date:
             raise AppBuilderError("所选窗口没有开市交易日。")
-        history.planned_trading_days = len(days) - bisect_left(days, config.start_date)
+        history.planned_sessions = days
         history.warmup_sessions = warmup
         history.warmup_start_date = warmup_start
         # Execution evidence applies to actual trading days, including resumes.

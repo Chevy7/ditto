@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 3d135f97cbf422c0c58a5898030b206d7fe018417c1111ffe32dd8122094522a
+ * Schema SHA-256: 91478314340054d2e540006679150f7a1f8a56b00d62dea2fce8323eabb3edd4
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -8613,6 +8613,8 @@ export interface components {
             limitations?: string[];
             /** Planned Decisions */
             planned_decisions?: number | null;
+            /** Planned Sessions */
+            planned_sessions?: string[] | null;
             /** Planned Trading Days */
             planned_trading_days?: number | null;
             /** Requested End Date */
@@ -15444,6 +15446,8 @@ export interface components {
         MarketChartResponse: {
             /** Adjustment */
             adjustment: string;
+            /** Adjustment Anchor Date */
+            adjustment_anchor_date?: string | null;
             /**
              * As Of
              * Format: date-time
@@ -15464,10 +15468,21 @@ export interface components {
             knowledge_cutoff: string;
             /** Latest Price Date */
             latest_price_date: string | null;
+            latest_week?: components["schemas"]["MarketChartWeekResponse"] | null;
+            /**
+             * Missing Adjustment Sessions
+             * @default []
+             */
+            missing_adjustment_sessions: string[];
             /** Missing Sessions */
             missing_sessions: string[];
             /** Period */
             period: string;
+            /**
+             * Provisional Adjustment
+             * @default false
+             */
+            provisional_adjustment: boolean;
             /**
              * Publication Cutoff
              * Format: date-time
@@ -15499,7 +15514,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "closed" | "forming" | "incomplete";
+            status: "closed" | "forming" | "incomplete" | "no_trades";
             /** Uncovered Sessions */
             uncovered_sessions: string[];
         };

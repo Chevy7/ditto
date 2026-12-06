@@ -626,14 +626,15 @@ class BacktestService:
             initial_cash=self._config.initial_cash,
             strategy_decision_dates=engine_result.strategy_decision_dates,
         )
+        ordinary_run = self._config.research_snapshot_id is None
         report = replace(
             report,
             benchmark_gap=benchmark_gap,
-            decision_coverage=engine_result.decision_coverage,
+            decision_coverage=engine_result.decision_coverage if ordinary_run else None,
             order_execution_gaps=self._brokerage.execution_gaps()
             if isinstance(self._brokerage, BacktestBrokerage)
             else None,
-            skipped_sessions=engine_result.skipped_dates,
+            skipped_sessions=engine_result.skipped_dates if ordinary_run else None,
         )
         disclosure = self._options.delisting_valuation
         if (

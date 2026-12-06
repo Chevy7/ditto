@@ -351,6 +351,11 @@ def test_short_week_reports_included_sessions_before_and_after_close(
         False,
         receipt - timedelta(seconds=1),
     )
+    empty = chart.get_chart(replace(query, now=datetime(2026, 9, 21, tzinfo=UTC)))
+    assert not empty.bars
+    assert empty.latest_week is not None
+    assert empty.latest_week.status == "forming"
+    assert empty.latest_week.last_open_session == "2026-09-24"
     early = chart.get_chart(query).bars[0]
     assert early.week is not None
     assert early.week.status == "forming"
@@ -379,6 +384,48 @@ def test_short_week_reports_included_sessions_before_and_after_close(
     assert missing.week is not None
     assert missing.week.status == "incomplete"
     assert missing.week.uncovered_sessions == ("2026-09-24",)
+    no_factors = chart.get_chart(replace(query, adjustment="qfq", now=receipt))
+    assert not no_factors.bars
+    assert no_factors.latest_week is not None
+    assert no_factors.latest_week.status == "incomplete"
+    assert (
+        no_factors.latest_week.missing_adjustment_sessions == closed.week.price_sessions
+    )
+
+    factors = _snapshot(
+        store,
+        "adj_factor",
+        pl.DataFrame(
+            {
+                "source_ticker": ["600519.SH"],
+                "trade_date": ["2026-09-21"],
+                "adj_factor": [1.0],
+                "available_at": [receipt],
+                "published_at": [receipt],
+            }
+        ),
+        receipt,
+        bounds=dates,
+    )
+    adjusted_chart = MarketChartQueryFacade(
+        cast(
+            ProviderSnapshotReader,
+            _Snapshots((calendar, early_price, complete_price, factors)),
+        ),
+        base._payloads,
+        base._metadata,
+        base._market,
+    )
+    adjusted = adjusted_chart.get_chart(replace(query, adjustment="qfq", now=receipt))
+    assert adjusted.provisional_adjustment
+    assert adjusted.adjustment_anchor_date == "2026-09-21"
+    assert adjusted.latest_week is not None
+    assert adjusted.latest_week.status == "incomplete"
+    assert adjusted.latest_week.missing_adjustment_sessions == (
+        "2026-09-22",
+        "2026-09-23",
+        "2026-09-24",
+    )
 
 
 @pytest.mark.pit
@@ -624,17 +671,26 @@ def test_chart_http_journey_keeps_exact_identity_and_recovers(
                 return datetime(2026, 3, 16, 8, tzinfo=UTC)
 
         monkeypatch.setattr("ditto_apps.api.routes.market.datetime", DecisionClock)
-        sentinel = client.post(
-            "/api/v1/market/chart",
-            json={
-                **body,
-                "end_date": "2026-03-15",
-                "as_of": "2026-03-11T14:00:00+08:00",
-            },
-        )
+        with monkeypatch.context() as late_metadata:
+            late_metadata.setattr(
+                metadata,
+                "get_instrument",
+                lambda _iid: {"asset_class": "stock", "delist_date": "2026-03-11"},
+            )
+            sentinel = client.post(
+                "/api/v1/market/chart",
+                json={
+                    **body,
+                    "end_date": "2026-03-15",
+                    "as_of": "2026-03-11T14:00:00+08:00",
+                },
+            )
         assert sentinel.status_code == 200
         assert sentinel.json()["data"]["bars"][0]["high"] == 11.0
         assert sentinel.json()["data"]["bars"][0]["week"]["status"] == "forming"
+        assert (
+            sentinel.json()["data"]["latest_week"]["last_open_session"] == "2026-03-13"
+        )
         assert (
             client.post(
                 "/api/v1/market/chart", json={**body, "as_of": "2026-03-17T00:00:00Z"}

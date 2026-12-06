@@ -166,7 +166,7 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 	// 服务端 partial 语义表达，客户端不能再拆 candle。
 	const displayBars = useMemo(() => {
 		if (!query.data) return bars;
-		const missing = query.data.missing_sessions;
+		const missing = [...query.data.missing_sessions, ...(query.data.missing_adjustment_sessions ?? [])];
 		if (missing.length === 0) return bars;
 		if (period === "daily") {
 			const present = new Set(bars.map((bar) => bar.time));
@@ -203,6 +203,7 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 	const answer = useMemo(() => primaryAnswerFromBars(bars), [bars]);
 	const latestBar = query.data?.bars.at(-1);
 	const latestWeek = latestBar?.week;
+	const emptyWeek = query.data?.latest_week?.price_sessions.length === 0 ? query.data.latest_week : null;
 	const stale = query.data?.stale_reason != null;
 	const missingSessions = query.data?.missing_sessions ?? [];
 	const partial = query.data?.bars.some((bar) => bar.partial) ?? false;
@@ -524,6 +525,36 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 						)}
 					</div>
 				)}
+
+				{emptyWeek || query.data?.provisional_adjustment || query.data?.missing_adjustment_sessions?.length ? (
+					<div className="space-y-1 px-3 py-2 text-xs text-(--color-foreground-secondary)">
+						{emptyWeek && (
+							<p>
+								请求末周
+								{emptyWeek.status === "forming" ? "形成中" : emptyWeek.status === "no_trades" ? "无交易" : "数据不完整"}
+								{" · 最后开市日 "}
+								{emptyWeek.last_open_session ?? "待证或休市"}
+								{" · 已含日线 0 日"}
+								{emptyWeek.uncovered_sessions.length > 0 && ` · 未纳入 ${emptyWeek.uncovered_sessions.join("、")}`}
+							</p>
+						)}
+						{query.data?.provisional_adjustment && (
+							<p>
+								{query.data.adjustment_anchor_date
+									? `前复权暂按 ${query.data.adjustment_anchor_date} 已知因子对齐，最新锚尚待证。`
+									: "前复权锚待证。当前没有具备复权依据的日线。"}
+							</p>
+						)}
+						{query.data?.missing_adjustment_sessions?.length ? (
+							<details>
+								<summary className="cursor-pointer underline">
+									复权待证 {query.data.missing_adjustment_sessions.length} 个交易日
+								</summary>
+								<p className="break-words">{query.data.missing_adjustment_sessions.join("、")}</p>
+							</details>
+						) : null}
+					</div>
+				) : null}
 
 				{(stale || missingSessions.length > 0) && (
 					<div className="flex flex-wrap items-baseline gap-x-6 gap-y-1 px-3 py-2.5 text-sm">

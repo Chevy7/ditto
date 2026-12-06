@@ -444,6 +444,8 @@ def _persist_run(
         {
             "start_date": START_DATE,
             "end_date": END_DATE,
+            "planned_sessions": [day.isoformat() for day in TRADING_DAYS],
+            "planned_trading_days": len(TRADING_DAYS),
             "initial_cash": INITIAL_CASH,
             "benchmark_id": benchmark_id,
             "strategy_version": "1",

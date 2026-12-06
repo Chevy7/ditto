@@ -892,6 +892,16 @@ def _saved_report_coverage(
     empty_nav_proven = not nav_rows and "report_files" in artifact.metadata
     planned_decisions = inputs.get("decision_dates", config.get("decision_dates"))
     effective_decisions = report.get("strategy_decision_dates")
+    saved_limitations = inputs.get("limitations")
+    limitations = (
+        list(cast("list[object]", saved_limitations))
+        if isinstance(saved_limitations, list)
+        else []
+    )
+    if config.get("resume_from_run_id"):
+        limitations.append(
+            "交易日含已恢复的账户前缀。调仓与订单缺口数量仅覆盖本次继续执行的区间。"
+        )
     return {
         "requested_start_date": config.get(
             "requested_start_date", config.get("start_date")
@@ -903,6 +913,9 @@ def _saved_report_coverage(
         "actual_end_date": last,
         "planned_trading_days": inputs.get(
             "planned_trading_days", config.get("planned_trading_days")
+        ),
+        "planned_sessions": inputs.get(
+            "planned_sessions", config.get("planned_sessions")
         ),
         "completed_trading_days": (
             len(nav_by_day) if nav_by_day or empty_nav_proven else None
@@ -927,7 +940,7 @@ def _saved_report_coverage(
         "discarded_sessions": config.get("discarded_sessions"),
         "terminal_status": run.status,
         "stop_reason": run.error_message or None,
-        "limitations": inputs.get("limitations", []),
+        "limitations": limitations,
     }
 
 

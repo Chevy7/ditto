@@ -214,6 +214,7 @@ export interface BacktestRunCoverage {
 	readonly actualEnd: string | null;
 	readonly plannedDays: number | null;
 	readonly completedDays: number | null;
+	readonly plannedSessions: readonly string[] | null;
 	readonly lastTrustedNav: number | null;
 	readonly warmupSessions: number | null;
 	readonly warmupStart: string | null;

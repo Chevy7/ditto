@@ -262,6 +262,7 @@ export function BacktestPage() {
 											<BacktestYearlyTable
 												jobId={runId}
 												rows={reportQuery.data.yearlyPerformance}
+												report={reportQuery.data}
 												droppedRows={reportQuery.data.yearlyDroppedRows}
 											/>
 										) : null}

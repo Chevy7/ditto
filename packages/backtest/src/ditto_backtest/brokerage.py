@@ -155,6 +155,8 @@ class BacktestBrokerage:
 
     """
 
+    _order_gaps: list[OrderExecutionGap] | None = None
+
     def __init__(
         self,
         account: Account,
@@ -164,6 +166,7 @@ class BacktestBrokerage:
         *,
         paid_rights: tuple[PaidRightsTerms, ...] = (),
         paid_rights_policy: PaidRightsPolicy | None = None,
+        record_execution_gaps: bool = False,
     ) -> None:
         self._account = account
         self._order_book = order_book
@@ -177,7 +180,8 @@ class BacktestBrokerage:
         self._paid_rights = {issue.identity: issue for issue in paid_rights}
         self._paid_rights_policy = paid_rights_policy
         self._paid_rights_state: dict[str, PaidRightsCheckpoint] = {}
-        self._order_gaps: list[OrderExecutionGap] = []
+        if record_execution_gaps:
+            self._order_gaps = []
 
     # -- Brokerage interface ------------------------------------------------
 
@@ -329,9 +333,9 @@ class BacktestBrokerage:
         """获取订单簿只读快照。"""
         return self._order_book.readonly_view()
 
-    def execution_gaps(self) -> tuple[OrderExecutionGap, ...]:
+    def execution_gaps(self) -> tuple[OrderExecutionGap, ...] | None:
         """Return this execution segment's observed no-fill attempts."""
-        return tuple(self._order_gaps)
+        return tuple(self._order_gaps) if self._order_gaps is not None else None
 
     def get_settlement_state_snapshot(self) -> BacktestSettlementStateSnapshot:
         """获取 settlement/frozen queue checkpoint 快照。"""
@@ -562,6 +566,8 @@ class BacktestBrokerage:
     def _record_execution_gap(
         self, ticket: OrderTicket, trade_date: str, reason: str, can_retry: bool
     ) -> None:
+        if self._order_gaps is None:
+            return
         self._order_gaps.append(
             OrderExecutionGap(
                 trade_date,

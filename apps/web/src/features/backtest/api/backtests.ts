@@ -313,6 +313,7 @@ export function mapBacktestReport(dto: BacktestReportResponse): BacktestReport {
 					actualEnd: coverage.actual_end_date ?? null,
 					plannedDays: coverage.planned_trading_days ?? null,
 					completedDays: coverage.completed_trading_days ?? null,
+					plannedSessions: coverage.planned_sessions ?? null,
 					lastTrustedNav: coverage.last_trusted_nav ?? null,
 					warmupSessions: coverage.warmup_sessions ?? null,
 					warmupStart: coverage.warmup_start_date ?? null,

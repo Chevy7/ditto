@@ -36,6 +36,10 @@ export function coverageFacts(report: BacktestReport | undefined): readonly (rea
 	];
 }
 
+export function coverageCsvComment(report: BacktestReport): string {
+	return `# coverage=${JSON.stringify(coverageFacts(report))}`;
+}
+
 /** Shared by single-run and comparison CSV/PNG source footers. */
 export function backtestExportContext(runId: string, strategy: string, report: BacktestReport | undefined): string {
 	const scope = report?.usageContext ?? legacyBacktestUsage;

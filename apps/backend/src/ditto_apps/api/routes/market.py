@@ -101,11 +101,12 @@ async def post_chart(
                 adjustment=query.adjustment.value,
                 allow_experimental_data=query.allow_experimental_data,
                 now=query.as_of or now,
+                historical_cutoff=query.as_of is not None,
                 delisted_on=date.fromisoformat(str(instrument["delist_date"]))
-                if instrument.get("delist_date")
+                if query.as_of is None and instrument.get("delist_date")
                 else None,
                 listed_on=date.fromisoformat(str(instrument["list_date"]))
-                if instrument.get("list_date")
+                if query.as_of is None and instrument.get("list_date")
                 else None,
                 # The calendar dataset is keyed by exchange; a non-SSE chart
                 # must derive sessions from matching calendar evidence, not

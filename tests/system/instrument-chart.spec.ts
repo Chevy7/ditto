@@ -91,8 +91,8 @@ test.describe
 			);
 			await expect(page.getByText(/已收周 · 最后开市日 2026-05-15 · 已含日线 5 日/)).toBeVisible();
 			const cutoff = page.getByLabel("信息截止（北京时间，选填）");
-			await cutoff.fill("2026-05-15T14:00");
-			await expect(page.getByText(/本周形成中 · 最后开市日 2026-05-15/)).toBeVisible();
+			await cutoff.fill("2026-05-22T14:00");
+			await expect(page.getByText(/^2026-05-22T06:00:00(?:Z|\+00:00)$/).first()).toBeVisible();
 			await cutoff.fill("");
 			await expect(page.getByText(/已收周 · 最后开市日 2026-05-15/)).toBeVisible();
 			const originalEnd = await page.getByLabel("截至日期").inputValue();

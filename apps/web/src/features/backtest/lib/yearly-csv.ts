@@ -1,4 +1,5 @@
-import type { BacktestYearlyRow } from "../types";
+import type { BacktestReport, BacktestYearlyRow } from "../types";
+import { coverageCsvComment } from "./export-context";
 
 /** CSV 单元格转义：含逗号/引号/换行时按 RFC 4180 加引号（值内引号翻倍）。 */
 function csvCell(value: string | number): string {
@@ -12,7 +13,7 @@ function csvCell(value: string | number): string {
  * 派生字段（与页面年度表同一读取结果），不重算、不排序、不补列；
  * 身份以注释行携带，便于导出物独立归因。
  */
-export function toYearlyCsv(runId: string, rows: readonly BacktestYearlyRow[]): string {
+export function toYearlyCsv(runId: string, rows: readonly BacktestYearlyRow[], report?: BacktestReport): string {
 	const header = [
 		"year",
 		"start_nav",
@@ -30,6 +31,7 @@ export function toYearlyCsv(runId: string, rows: readonly BacktestYearlyRow[]): 
 	return [
 		`# run_id=${runId}`,
 		`# source=GET /api/v1/backtests/runs/${runId}/report yearly_performance（与年度表现表同一读取结果）`,
+		...(report ? [coverageCsvComment(report)] : []),
 		header.join(","),
 		...lines,
 	].join("\r\n");

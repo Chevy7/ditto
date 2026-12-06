@@ -214,6 +214,7 @@ export function BacktestMultiRunCompare({ runs }: { readonly runs: readonly Back
 				nav: item.fetchError?.kind === "nav" ? [] : item.nav,
 				actualStart: report?.coverage?.actualStart ?? null,
 				actualEnd: report?.coverage?.actualEnd ?? null,
+				plannedSessions: report?.coverage?.plannedSessions ?? null,
 				skippedSessions: report?.skippedSessions ?? null,
 			};
 		}),

@@ -11463,6 +11463,20 @@
             ],
             "title": "Planned Decisions"
           },
+          "planned_sessions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planned Sessions"
+          },
           "planned_trading_days": {
             "anyOf": [
               {
@@ -26391,6 +26405,17 @@
             "title": "Adjustment",
             "type": "string"
           },
+          "adjustment_anchor_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adjustment Anchor Date"
+          },
           "as_of": {
             "format": "date-time",
             "title": "As Of",
@@ -26441,6 +26466,24 @@
             ],
             "title": "Latest Price Date"
           },
+          "latest_week": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MarketChartWeekResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "missing_adjustment_sessions": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Adjustment Sessions",
+            "type": "array"
+          },
           "missing_sessions": {
             "items": {
               "type": "string"
@@ -26451,6 +26494,11 @@
           "period": {
             "title": "Period",
             "type": "string"
+          },
+          "provisional_adjustment": {
+            "default": false,
+            "title": "Provisional Adjustment",
+            "type": "boolean"
           },
           "publication_cutoff": {
             "format": "date-time",
@@ -26545,7 +26593,8 @@
             "enum": [
               "closed",
               "forming",
-              "incomplete"
+              "incomplete",
+              "no_trades"
             ],
             "title": "Status",
             "type": "string"
