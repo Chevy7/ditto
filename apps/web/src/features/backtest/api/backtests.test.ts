@@ -1,17 +1,221 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { components } from "@/api/generated/schema";
 import { mockBacktestReport, mockBacktestRuns } from "@/mocks/fixtures/backtest";
 import { capturedRequest, requestPath } from "@/test/request";
 import { backtestReportNotice } from "../types";
 import type { BacktestReportResponse, RunResponse } from "./backtests";
 import {
+	createBacktestRun,
 	fetchBacktestAudit,
 	fetchBacktestBenchmark,
+	fetchBacktestHistoricalPreview,
 	fetchBacktestReport,
 	mapBacktestReport,
 	mapBacktestRun,
 } from "./backtests";
 
 afterEach(() => vi.unstubAllGlobals());
+
+describe("fixed backtest window transport", () => {
+	const request = {
+		strategyId: "momentum",
+		strategyVersion: 1,
+		dataVersionId: "a".repeat(64),
+		startDate: "2026-11-30",
+		endDate: "2026-12-07",
+		historicalReconstruction: true,
+		allowExperimental: false,
+		preview: false,
+	};
+	const suggestion = {
+		start_date: request.startDate,
+		end_date: "2026-12-04",
+		discarded_sessions: [request.endDate],
+	};
+	const refused: components["schemas"]["BacktestHistoricalCoverageResponse"] = {
+		data_version_id: request.dataVersionId,
+		start_date: request.startDate,
+		end_date: suggestion.end_date,
+		eligible: false,
+		preview_only: false,
+		reason: "缺 12 月 7 日开市日",
+		alternatives: [],
+		decision_dates: [],
+		financial_coverage: [],
+		limitations: [],
+		missing_datasets: [],
+		suggested_window: suggestion,
+	};
+
+	it("reads a fully checked shorter window and keeps the original dates and version in the check", async () => {
+		const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ data: refused }));
+		vi.stubGlobal("fetch", fetchMock);
+		await expect(fetchBacktestHistoricalPreview(request)).resolves.toMatchObject({ suggested_window: suggestion });
+		const query = new URL(capturedRequest(fetchMock.mock.calls).url).searchParams;
+		expect(Object.fromEntries(query)).toMatchObject({
+			start_date: request.startDate,
+			end_date: request.endDate,
+			data_version_id: request.dataVersionId,
+			preview: "false",
+		});
+	});
+
+	it.each([
+		{ eligible: true },
+		{ preview_only: true },
+		{ data_version_id: "b".repeat(64) },
+		{ suggested_window: { ...suggestion, start_date: "2026-11-29" } },
+		{ suggested_window: { ...suggestion, end_date: "2026-12-08" } },
+		{ suggested_window: { ...suggestion, discarded_sessions: [] } },
+		{ suggested_window: { ...suggestion, discarded_sessions: ["2026-12-01"] } },
+		{ suggested_window: { ...suggestion, discarded_sessions: ["2026-12-08"] } },
+	])("rejects an unverified or out-of-window suggestion: %j", async (override) => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn<typeof fetch>(async () => Response.json({ data: { ...refused, ...override } })),
+		);
+		await expect(fetchBacktestHistoricalPreview(request)).rejects.toThrow("规范数据覆盖响应无效");
+	});
+
+	it("submits the confirmed interval with the fixed version, original dates, and retry key", async () => {
+		const fetchMock = vi.fn<typeof fetch>(async () =>
+			Response.json({ data: { run_id: "run-1", strategy_id: request.strategyId, status: "pending" } }, { status: 202 }),
+		);
+		vi.stubGlobal("fetch", fetchMock);
+		await expect(
+			createBacktestRun({
+				...request,
+				idempotencyKey: "request-key",
+				initialCash: 1_000_000,
+				confirmedWindow: { startDate: suggestion.start_date, endDate: suggestion.end_date },
+			}),
+		).resolves.toEqual({ runId: "run-1", status: "pending" });
+		const sent = capturedRequest(fetchMock.mock.calls);
+		expect(sent.headers.get("Idempotency-Key")).toBe("request-key");
+		await expect(sent.json()).resolves.toMatchObject({
+			start_date: request.startDate,
+			end_date: request.endDate,
+			data_version_id: request.dataVersionId,
+			confirmed_window: { start_date: suggestion.start_date, end_date: suggestion.end_date },
+		});
+	});
+});
+
+it("reads a failed report's verified prefix and retains unknown fields in earlier reports", async () => {
+	const days = ["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"];
+	const coverage = {
+		requested_start_date: "2026-11-30",
+		requested_end_date: "2026-12-07",
+		effective_start_date: "2026-11-30",
+		effective_end_date: "2026-12-04",
+		actual_start_date: "2026-11-30",
+		actual_end_date: "2026-12-02",
+		planned_trading_days: 5,
+		planned_sessions: days,
+		completed_trading_days: 2,
+		last_trusted_nav: 998_000,
+		warmup_sessions: 21,
+		warmup_start_date: "2026-10-30",
+		planned_decisions: 2,
+		effective_decisions: 1,
+		data_version_id: "a".repeat(64),
+		information_cutoff: "2026-12-05T03:31:30Z",
+		discarded_sessions: ["2026-12-07"],
+		terminal_status: "failed",
+		stop_reason: "持仓估值缺证",
+		limitations: ["仅固定样本池"],
+	};
+	vi.stubGlobal(
+		"fetch",
+		vi.fn<typeof fetch>(async () =>
+			Response.json({
+				data: {
+					...mockBacktestReport,
+					coverage,
+					decision_coverage: [
+						{ trade_date: "2026-11-30", requested_top_k: 3, ranked_count: 2, selected_count: 2, target_count: 2 },
+					],
+					order_execution_gaps: [
+						{
+							trade_date: "2026-12-02",
+							order_id: "ord-1",
+							instrument_id: 600000,
+							reason: "missing_quote",
+							can_retry: true,
+						},
+					],
+					skipped_sessions: ["2026-12-01"],
+					financial_coverage: [
+						{
+							decision_date: "2026-11-30",
+							knowledge_cutoff: "2026-11-29",
+							candidate_count: 7,
+							eligible_candidate_count: 5,
+							common_count: 2,
+							statement_qualification: ["income_statement 2/7"],
+						},
+					],
+				},
+			}),
+		),
+	);
+	await expect(fetchBacktestReport("bt-001")).resolves.toMatchObject({
+		coverage: {
+			requestedStart: "2026-11-30",
+			requestedEnd: "2026-12-07",
+			effectiveStart: "2026-11-30",
+			effectiveEnd: "2026-12-04",
+			actualStart: "2026-11-30",
+			actualEnd: "2026-12-02",
+			plannedDays: 5,
+			plannedSessions: days,
+			completedDays: 2,
+			lastTrustedNav: 998_000,
+			warmupSessions: 21,
+			warmupStart: "2026-10-30",
+			plannedDecisions: 2,
+			effectiveDecisions: 1,
+			dataVersion: coverage.data_version_id,
+			cutoff: coverage.information_cutoff,
+			discardedSessions: ["2026-12-07"],
+			terminalStatus: "failed",
+			stopReason: "持仓估值缺证",
+			limitations: ["仅固定样本池"],
+		},
+		decisionCoverage: [{ date: "2026-11-30", requestedTopK: 3, rankedCount: 2, selectedCount: 2, targetCount: 2 }],
+		orderGaps: [
+			{ date: "2026-12-02", orderId: "ord-1", instrumentId: 600000, reason: "missing_quote", canRetry: true },
+		],
+		skippedSessions: ["2026-12-01"],
+		financialCoverage: [
+			{
+				decisionDate: "2026-11-30",
+				knowledgeCutoff: "2026-11-29",
+				members: 7,
+				eligibleCandidates: 5,
+				usable: 2,
+				statementQualification: ["income_statement 2/7"],
+			},
+		],
+	});
+	expect(
+		mapBacktestReport({
+			...mockBacktestReport,
+			coverage: { terminal_status: "completed" },
+			decision_coverage: [{ trade_date: "2026-11-30", target_count: 0 }],
+		}),
+	).toMatchObject({
+		coverage: {
+			actualStart: null,
+			actualEnd: null,
+			plannedSessions: null,
+			completedDays: null,
+			discardedSessions: null,
+		},
+		decisionCoverage: [{ requestedTopK: null, rankedCount: null, selectedCount: null, targetCount: 0 }],
+		orderGaps: null,
+	});
+});
 
 it.each(["valid", "nav", "kind", "locked", "cost", "listing", "asset", "etfShares", "taxFree", "declaredNoBasis"])(
 	"validates saved distribution evidence over HTTP: %s",
