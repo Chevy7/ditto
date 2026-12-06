@@ -1,8 +1,8 @@
 # local-135 · 回测业务日期窗、缺口披露和周频数据时点
 
 - 本地 ID　local-135
-- 状态　首批已上线并通过正式工作台复验，待维护者签收。12 月 4 日质押期首次合格到件沿原窗口取证。 [正式验收](#12-06-正式切换与验收)
-- 标签　`ready-for-human`
+- 状态　已完成。维护者于 2026-12-06 签收正式工作台。 [签收记录](#12-06-维护者签收)
+- 标签　无
 - 负责人　Codex
 - 父票　[数据全链路修复与日用验收统一规格](local-107.md)
 - 关联　[回测预览与对照基准](local-122.md) · [周线与量价就绪](local-124.md) · [唯一工作台基线和历史补证](local-130.md) · [自然运行](local-112.md) · [Research 工作面](local-058.md)
@@ -166,4 +166,8 @@ Web 2,316 项用例及覆盖率门通过，API 分支覆盖率为 90.29%。PIT 1
 
 最终提交通过 PIT 1,169 项、Web 2,316 项及覆盖率门、专项 Python 与 Web 各 16 项，图表及回测对比 Chromium 系统用例 10 项，以及跨栈契约、架构和类型检查。正式资金画像两只标的、同窗口各读三次，旧版 16–67 毫秒，最终版 45–58 毫秒，每次多 482 字节。候选原有的 123 项浏览器全量和后端全量结果见上节。 [PIT](/Users/chevy/Desktop/code/ditto/data/operations/local-135/formal-3690d85fc/pit-final.log) · [Web](/Users/chevy/Desktop/code/ditto/data/operations/local-135/formal-3690d85fc/web-quality-final.log) · [系统用例](/Users/chevy/Desktop/code/ditto/data/operations/local-135/formal-3690d85fc/system-focused-final.log) · [资金画像量测](/Users/chevy/Desktop/code/ditto/data/operations/local-135/formal-3690d85fc/capital-latency-final.json)
 
-13:09 正式 Chromium 走过完整预检、确认缩窗、撤销确认、重开报告、对比及下载 CSV、短周明细和资金画像按日切换。撤销确认后提交按钮重新禁用。这次验收经请求白名单只读打开已有报告和数据页面，未创建正式回测。维护者签收待记录。 [浏览器回执](/Users/chevy/Desktop/code/ditto/data/operations/local-135/formal-3690d85fc/formal-browser-final.json) · [回测表单](/Users/chevy/Desktop/code/ditto/data/operations/local-135/formal-3690d85fc/formal-confirmation.png) · [归档对比](/Users/chevy/Desktop/code/ditto/data/operations/local-135/formal-3690d85fc/formal-archive-comparison.png) · [短周](/Users/chevy/Desktop/code/ditto/data/operations/local-135/formal-3690d85fc/formal-short-week.png) · [资金画像](/Users/chevy/Desktop/code/ditto/data/operations/local-135/formal-3690d85fc/formal-pledge-profile.png)
+13:09 正式 Chromium 走过完整预检、确认缩窗、撤销确认、重开报告、对比及下载 CSV、短周明细和资金画像按日切换。撤销确认后提交按钮重新禁用。这次验收经请求白名单只读打开已有报告和数据页面，未创建正式回测。 [浏览器回执](/Users/chevy/Desktop/code/ditto/data/operations/local-135/formal-3690d85fc/formal-browser-final.json) · [回测表单](/Users/chevy/Desktop/code/ditto/data/operations/local-135/formal-3690d85fc/formal-confirmation.png) · [归档对比](/Users/chevy/Desktop/code/ditto/data/operations/local-135/formal-3690d85fc/formal-archive-comparison.png) · [短周](/Users/chevy/Desktop/code/ditto/data/operations/local-135/formal-3690d85fc/formal-short-week.png) · [资金画像](/Users/chevy/Desktop/code/ditto/data/operations/local-135/formal-3690d85fc/formal-pledge-profile.png)
+
+### 12-06 维护者签收
+
+维护者确认「签收 local-135，把票面更新为已完成」。本次签收对应正式版本 `3690d85fc`，覆盖回测日期窗、缺口披露、归档对比和周频数据时点。12 月 4 日质押期的首次合格到件及自然运行结果继续沿原排程留证。 [正式验收](#12-06-正式切换与验收) · [自然运行](local-112.md)

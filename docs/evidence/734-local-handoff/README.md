@@ -76,9 +76,9 @@
 | [local-123 ETF 跨年规则、新股首日对账与验收收口](local-tickets/local-123.md) | ETF 与复权已通过正式读回，历史限价补修已提交。交易所年历、名册刷新及本人研究按各自条件取证。 |
 | [local-124 晚间提前复盘与三类量价研究就绪](local-tickets/local-124.md) | 规格已登记，待认领。先修交易日、报价和选股限价，逐项核 PA／ICT／威科夫输入；以 18:45 工作台次日计划及五个开市日的分批实测验收。 |
 | [local-130 按用途验收与唯一工作台基线](local-tickets/local-130.md) | 正式运行 `028ab13f6`，双市场行情与 ETF 场内份额读回至 12 月 4 日。已确认可补的批次均按标准发布，指数来源边界按[验收台账](local-130-use-acceptance.md)使用。连续五个自然窗口由维护者单独验收。 |
-| [local-135 回测业务日期窗、缺口披露和周频数据时点](local-tickets/local-135.md) | 首批已上线并通过正式复验，待维护者签收。12 月 4 日质押期正常待发布，沿原窗口取证。见[正式验收](local-tickets/local-135.md#12-06-正式切换与验收)。 |
 | [local-112](local-tickets/local-112.md) | 11 月 30 日双范围两个截止达标，次日 09:50 两融 4,492 行，02:00 修补仍有源端鉴权失败。连续样本、ETF 年度规则和整版签收分别跟踪。 |
 
+- [local-135 回测业务日期窗、缺口披露和周频数据时点](local-tickets/local-135.md) 已完成。维护者于 12 月 6 日[签收正式工作台](local-tickets/local-135.md#12-06-维护者签收)。12 月 4 日质押期继续沿原排程取证。
 - [local-037](local-tickets/local-037.md) 和 [local-045](local-tickets/local-045.md) 已完成关闭。对应修订已进入本地 `main`，分别保留浏览器和隔离 CLI 验收证据。
 - [local-042](local-tickets/local-042.md) **并入关闭**：Manual 停牌估值及 Paper 固定输入已有部分证据；同版本跨除息三方估值、现金与无锚拒绝专项留在 local-050。
 - [local-043](local-tickets/local-043.md) **旧执行票替代关闭**：local-050 已完成截至 11 月 6 日的纯 A 股普通全窗回放，11 月 9–18 日另做八日验证。
