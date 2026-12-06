@@ -1,8 +1,8 @@
 # local-135 · 回测业务日期窗、缺口披露和周频数据时点
 
 - 本地 ID　local-135
-- 状态　首批候选已实现并完成隔离业务复核，待正式工作台签收。12 月 4 日质押期首次合格到件继续按自然窗口观察。 [既有正式验收](local-130.md#12-05-回测日期窗与质押待发布正式验收)
-- 标签　`ready-for-agent`
+- 状态　首批已上线并通过正式工作台复验，待维护者签收。12 月 4 日质押期首次合格到件沿原窗口取证。 [正式验收](#12-06-正式切换与验收)
+- 标签　`ready-for-human`
 - 负责人　Codex
 - 父票　[数据全链路修复与日用验收统一规格](local-107.md)
 - 关联　[回测预览与对照基准](local-122.md) · [周线与量价就绪](local-124.md) · [唯一工作台基线和历史补证](local-130.md) · [自然运行](local-112.md) · [Research 工作面](local-058.md)
@@ -140,12 +140,30 @@
 | 个股选股轮动 | 2014 年 1 月 2 日轻预览通过，完整预检在 2014 年 1 月 1 日截止按可参与 2,220、共同覆盖 0 拒绝。近期完整预检通过，11 月 2 日、12 月 1 日共同覆盖分别是 5,532/5,533 和 5,571/5,572。 |
 | 9 月 25 日短周 | 以 12 月冻结版回看 `600519.SH`、`510300.SH`，原价、前复权均逐项对平 9 月 21 至 24 日四根日线的 OHLCV 与成交额，9 月 24 日为最后开市日。严格回拨至 9 月 25 日时，两只证券均因无当时可见的发布而拒绝。截止前后的到件和修订另在隔离回执验证。规范图表沿用现行沪深主交易日轴。 |
 
-同机同窗量测 A 股价格动量 2014-01-02 至 2026-11-11。关闭应用缓存，先跑一次完整预检预热操作系统缓存。改动前后轻预览均核验 15 个日历对象共 58,119 字节，完整预检均核验 121 个对象共 697,600,429 字节并在首个缺因子的决策日拒绝。单次轻预览约 0.60 秒和 0.75 秒，完整预检约 2.08 秒和 2.35 秒。字节为核验对象大小，耗时为本机单次观察。 [基线读量](../../../../.cache/local-135/frozen-long-base.jsonl) · [候选读量](../../../../.cache/local-135/frozen-long-final.jsonl)
+同机同窗量测 A 股价格动量 2014-01-02 至 2026-11-11。关闭应用缓存，先跑一次完整预检预热操作系统缓存。改动前后轻预览均核验 15 个日历对象共 58,119 字节，完整预检均核验 121 个对象共 697,600,429 字节并在首个缺因子的决策日拒绝。单次轻预览约 0.60 秒和 0.75 秒，完整预检约 2.08 秒和 2.35 秒。字节为核验对象大小，耗时为本机单次观察。 [基线读量](/Users/chevy/Desktop/code/ditto/data/operations/local-135/isolated/frozen-long-base.jsonl) · [候选读量](/Users/chevy/Desktop/code/ditto/data/operations/local-135/isolated/frozen-long-final.jsonl)
 
-冻结数据只读，运行写入隔离工作树。 [六次回放](../../../../.cache/local-135/frozen-runs-release.jsonl) · [资格与财务分母](../../../../.cache/local-135/frozen-qualification-final.jsonl) · [短周](../../../../.cache/local-135/frozen-week-final.jsonl)
+冻结数据只读，运行写入隔离工作树。 [六次回放](/Users/chevy/Desktop/code/ditto/data/operations/local-135/isolated/frozen-runs-release.jsonl) · [资格与财务分母](/Users/chevy/Desktop/code/ditto/data/operations/local-135/isolated/frozen-qualification-final.jsonl) · [短周](/Users/chevy/Desktop/code/ditto/data/operations/local-135/isolated/frozen-week-final.jsonl)
 
-Web 2,316 项用例及覆盖率门通过，API 分支覆盖率为 90.29%。PIT 1,168 项通过。后端全量 19,246 项通过、71 项跳过、1 项失败。失败项为 Paper 五日预验收的历史回执哈希。基线 `031dc7b97` 和候选各自单跑均重现相同的 `3dd6bcea…`，与测试固定值 `93a5a9ad…` 不同。候选的架构及 OpenAPI、一致性和生成物检查已通过。 [Web](../../../../.cache/local-135/web-quality-release.log) · [PIT](../../../../.cache/local-135/pit-final.log) · [后端全量](../../../../.cache/local-135/full-backend-final.log) · [Paper 基线复现](../../../../.cache/local-135/paper-baseline.log) · [Paper 候选复现](../../../../.cache/local-135/paper-candidate.log)
+Web 2,316 项用例及覆盖率门通过，API 分支覆盖率为 90.29%。PIT 1,168 项通过。后端全量 19,246 项通过、71 项跳过、1 项失败。失败项为 Paper 五日预验收的历史回执哈希。基线 `031dc7b97` 和候选各自单跑均重现相同的 `3dd6bcea…`，与测试固定值 `93a5a9ad…` 不同。候选的架构及 OpenAPI、一致性和生成物检查已通过。 [Web](/Users/chevy/Desktop/code/ditto/data/operations/local-135/isolated/web-quality-release.log) · [PIT](/Users/chevy/Desktop/code/ditto/data/operations/local-135/isolated/pit-final.log) · [后端全量](/Users/chevy/Desktop/code/ditto/data/operations/local-135/isolated/full-backend-final.log) · [Paper 基线复现](/Users/chevy/Desktop/code/ditto/data/operations/local-135/isolated/paper-baseline.log) · [Paper 候选复现](/Users/chevy/Desktop/code/ditto/data/operations/local-135/isolated/paper-candidate.log)
 
-候选 `550084afb` 的 Web 与 API 同版，完整 Chromium 系统套件 123 项通过。覆盖回测提交和重开、基准缺口、年度与成交 CSV 使用同一覆盖记录、390 像素目录对比，以及周线的截止和缺日。 [浏览器全量](../../../../.cache/local-135/system-complete.log) · [窄屏对比](../../../../.cache/local-135/ui/backtest-mobile-comparison.png)
+候选 `550084afb` 的 Web 与 API 同版，完整 Chromium 系统套件 123 项通过。覆盖回测提交和重开、基准缺口、年度与成交 CSV 使用同一覆盖记录、390 像素目录对比，以及周线的截止和缺日。 [浏览器全量](/Users/chevy/Desktop/code/ditto/data/operations/local-135/isolated/system-complete.log) · [窄屏对比](/Users/chevy/Desktop/code/ditto/data/operations/local-135/isolated/ui/backtest-mobile-comparison.png)
 
-12 月 6 日约 11:18 正式只读复查，API 仍为 `031dc7b97`。12 月 4 日统计期状态为 `pending_publication`，`000009.SZ` 仍可读到 11 月 27 日最近合格值。本期首次合格到件、随后严格可见的正式读回，及本候选的正式工作台签收继续待证。 [来源健康](../../../../.cache/local-135/pledge-live-12-04.json) · [正式资金读回](../../../../.cache/local-135/pledge-live-12-06-read.json) · [此前正式验收](local-130.md#12-05-回测日期窗与质押待发布正式验收)
+12 月 6 日约 11:18 正式只读复查，API 仍为 `031dc7b97`。12 月 4 日统计期状态为 `pending_publication`，`000009.SZ` 仍可读到 11 月 27 日最近合格值。本期首次合格到件、随后严格可见的正式读回，及本候选的正式工作台签收继续待证。 [来源健康](/Users/chevy/Desktop/code/ditto/data/operations/local-135/isolated/pledge-live-12-04.json) · [正式资金读回](/Users/chevy/Desktop/code/ditto/data/operations/local-135/isolated/pledge-live-12-06-read.json) · [此前正式验收](local-130.md#12-05-回测日期窗与质押待发布正式验收)
+
+### 12-06 正式切换与验收
+
+13:07 正式 Web、API、worker 和 15 个 Prefect 排程定义统一至 `3690d85fca1ebfc540bb2d71fabce7747c7a83f1`。核对 12 个实际 Web 入口资源、线上 OpenAPI、28 个规范数据指针及工作台基线 `839e8a049c3b86…`。12 月 4 日收盘回执为 `ready`。切换前保存了可读的 Prefect 库、原 LaunchAgent 配置、上一正式制品及工作树。 [切换回执](/Users/chevy/Desktop/code/ditto/data/operations/local-135/formal-3690d85fc/cutover.json) · [正式 HTTP](/Users/chevy/Desktop/code/ditto/data/operations/local-135/formal-3690d85fc/formal-http.json) · [回滚输入](/Users/chevy/Desktop/code/ditto/.cache/local-123-production/3690d85fc)
+
+| 正式读回 | 实际观察 |
+| --- | --- |
+| A 股价格动量、ETF 趋势追踪 | 截止 12 月 4 日或 5 日均有 5 个开市日。截止 12 月 7 日需明确舍弃 7 日，仅周末请求无开市日。ETF 从 10 月 30 日请求时建议最早 11 月 2 日。个股选股轮动的 2014 年轻预览可用，完整预检给出财务零共同覆盖。 |
+| 归档报告 | 三份正式旧报告从已保存净值核回 23、23、10 个完成日和最后可信净值。对比导出等待所选报告载入。存在共同区间请求而证据不足时，CSV 保留选中区间和原因。 |
+| 短周 | `600519.SH`、`510300.SH` 在当前冻结发布下，9 月 21 至 24 日四根日线逐项对平周线 OHLCV 及金额，原价与前复权均通过。严格回拨至 9 月 25 日当时因无可见发布而拒绝。 |
+| 质押 | `000009.SZ` 的最近合格期在 11 月 27 日及 29 日截止时仍为 11 月 20 日。11 月 30 日实际观察到 11 月 27 日统计期，首见为北京时间 02:01:07.617491，合格可读为 02:01:07.619025。资金画像随选择的截止切换期别并显示实际观察、可用时点、快照及版本。 |
+| 两融和相邻份额 | `000009.SZ` 的 12 月 3 日、4 日截止分别可见至 12 月 2 日、3 日，周末维持 3 日。 `510300.SH` 份额在 12 月 3 日、4 日分别读到交易所和 Tushare 合格来源，跨源相邻日不计算变化，12 月 5 日联合读取按休市拒绝。 |
+
+12 月 4 日质押期截至 13:09 为正常待发布。11 月 27 日的发布在三次尝试后形成 2,267 行，11 月 30 日至 12 月 3 日重复采集仍为该期。12 月 4 日目标期三次空回执仍保留，最近一次为 12 月 5 日 08:35:35。12 月 7 日 02:00 补偿、07:30 回执及 09:50 两融首抓已按最终提交排队，到件及自然终态待对应回执。资金画像仍显示最近合格的 11 月 27 日统计期。
+
+最终提交通过 PIT 1,169 项、Web 2,316 项及覆盖率门、专项 Python 与 Web 各 16 项，图表及回测对比 Chromium 系统用例 10 项，以及跨栈契约、架构和类型检查。正式资金画像两只标的、同窗口各读三次，旧版 16–67 毫秒，最终版 45–58 毫秒，每次多 482 字节。候选原有的 123 项浏览器全量和后端全量结果见上节。 [PIT](/Users/chevy/Desktop/code/ditto/data/operations/local-135/formal-3690d85fc/pit-final.log) · [Web](/Users/chevy/Desktop/code/ditto/data/operations/local-135/formal-3690d85fc/web-quality-final.log) · [系统用例](/Users/chevy/Desktop/code/ditto/data/operations/local-135/formal-3690d85fc/system-focused-final.log) · [资金画像量测](/Users/chevy/Desktop/code/ditto/data/operations/local-135/formal-3690d85fc/capital-latency-final.json)
+
+13:09 正式 Chromium 走过完整预检、确认缩窗、撤销确认、重开报告、对比及下载 CSV、短周明细和资金画像按日切换。撤销确认后提交按钮重新禁用。这次验收经请求白名单只读打开已有报告和数据页面，未创建正式回测。维护者签收待记录。 [浏览器回执](/Users/chevy/Desktop/code/ditto/data/operations/local-135/formal-3690d85fc/formal-browser-final.json) · [回测表单](/Users/chevy/Desktop/code/ditto/data/operations/local-135/formal-3690d85fc/formal-confirmation.png) · [归档对比](/Users/chevy/Desktop/code/ditto/data/operations/local-135/formal-3690d85fc/formal-archive-comparison.png) · [短周](/Users/chevy/Desktop/code/ditto/data/operations/local-135/formal-3690d85fc/formal-short-week.png) · [资金画像](/Users/chevy/Desktop/code/ditto/data/operations/local-135/formal-3690d85fc/formal-pledge-profile.png)
