@@ -14,7 +14,7 @@
 
 当前普通回测绑定 `data_version_id`，直接消费已发布数据。每个新运行仍按证券批次生成逐日参与表，分别取行情和执行事实，再拼接停牌、预热、缺口和执行规则。全窗的 5,841 个名录证券乘以 3,125 个交易日，约为 1,825 万个证券和交易日组合，实际范围还受预热和资格过滤影响。只改变 K 时，上游的大部分输入相同。`local-050` 已确定规范 Parquet 是消费层，2026-11-17 的早期数据路径调研已由该裁决接续。 [预检入口](../../packages/application/src/ditto_application/builders/service_factory.py#L1014) · [参与表构建](../../packages/application/src/ditto_application/builders/service_factory.py#L1580) · [早期调研的后继裁决](2026-11-17-backtest-data-path-research.md)
 
-隔离运行 `f271f3633…` 是一次有账本的 Top 20 账户回放。下表用产物时间和终态时间划出观察区间，区间内各函数的耗时仍需分析器测量。 [运行终态](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/matched-original-base/top20-detail.json) · [归档运行目录](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107-followups/state/strategy-artifacts/backtest-reports/f271f3633a8c89595be5018edf88b5942e6cfc352e4782dc66bea63ba12c7182)
+隔离运行 `f271f3633…` 是一次有账本的 Top 20 账户回放。下表用产物时间和终态时间划出观察区间，区间内各函数的耗时仍需分析器测量。原隔离报告和精确重放数据于 2026-12-05 经维护者确认清理，运行终态摘要仍可读。 [运行终态](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/matched-original-base/top20-detail.json) · [隔离状态清理](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-107-followups/state-retirement.json)
 
 | 观察区间（北京时间） | 间隔 | 可复核事实 |
 | --- | ---: | --- |

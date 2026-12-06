@@ -183,3 +183,19 @@
 
 - ETF 规则与原生限价已正式登记，首因子回执经正式 API、工作台及原截止复验。交易所年历与新股下一次例行名册刷新沿 [local-123](local-123.md#2026-12-03-正式验收与补修)。
 - 工作台操作样本已按维护者裁决完成。维护者实际使用沿 [local-116](local-116.md#2026-12-03-正式操作样本裁决)，连续自然交付按本票原节奏取证。
+
+## 2026-12-05 复核 12 月 4 日自然运行
+
+夜链由 Prefect 自动领取并完成，排队与执行均是当晚的 `9e09050ba`。两个原窗口的双市场均准时通过。02:29 的排程观察以更新后的部署版本重新比对旧运行，误记为版本不符。已以实际运行记录验证修正，原调度提示留存。当天两融首抓仍以 12 月 7 日 09:50 的原窗口验收。 [local-130 复核记录](local-130.md#12-05-候选版本与正式自然回执复核)
+
+12 月 5 日 16:13，正式版本 `4d2a1f9fa` 按同一个 Prefect 运行 ID 修正排程台账，读回 `completed`。保留排队和实际执行的历史 SHA、首次 worker 提示与 02:00 独立补偿失败。12 月 3 日 ETF 场内份额已由两所合格回执覆盖 1,738／1,738，12 月 4 日时点覆盖 1,743／1,743。连续自然样本继续按原判定条件记录。 [正式台账](/Users/chevy/Desktop/code/ditto/data/operations/local-130/formal-4d2a1f9fa/dec04-schedule-reconciled.json) · [两日份额资格](/Users/chevy/Desktop/code/ditto/data/operations/local-130/formal-4d2a1f9fa/formal-dec03-04-share-qualification.json)
+
+## 2026-12-05 复核 11 月 30 日至 12 月 4 日原窗口
+
+正式读回五个开市日的原截止和 Prefect 执行身份。22:45 有四日双市场原回执达标，次晨 07:30 五日均留有双市场达标回执。12 月 1 日夜链实际执行 `5c28e3a11`，与排队 `23df29a03` 不同，保留错版判断。12 月 2 日实际领取的替代任务排队、执行均为 `50e05306f` 且自然完成，新版核对后正式台账已恢复 `completed`。旧原单 ID、首次提示和原查询 404 仍可追溯。 [五日正式原窗口](/Users/chevy/Desktop/code/ditto/data/operations/local-130/formal-4d2a1f9fa/natural-week-20261130-20261204.json) · [12 月 2 日正式台账](/Users/chevy/Desktop/code/ditto/data/operations/local-130/formal-4d2a1f9fa/dec02-schedule-reconciled.json)
+
+12 月 3 日的 A 股 22:09 已发布，ETF 夜间缺合格行情，至 12 月 4 日 02:00 才完成规范发布。22:45 检查任务提前约 0.43 秒进入，触发截止前拒绝，未留下该检查的首次回执。保留 Prefect 原失败，两个截止分别累计。09:50 首抓有两次齐套、一次源待到、一次无首次观察，12 月 4 日业务日第 5 个原窗为 12 月 7 日 09:50。12 月 2 日早到约 0.16 秒的首抓已由后续版本加入等待计划时刻的回归。 [原失败及 ETF 发布时间](/Users/chevy/Desktop/code/ditto/data/operations/local-130/formal-4d2a1f9fa/natural-20261203-deadline-failure.json) · [每日实际窗口](/Users/chevy/Desktop/code/ditto/data/operations/local-130/formal-4d2a1f9fa/natural-week-20261130-20261204.json) · [当前数据到件](/Users/chevy/Desktop/code/ditto/data/operations/local-130/formal-4d2a1f9fa/natural-week-source-coverage-20261205.json)
+
+16:47 正式切到 `7d9585784`。两个收盘检查入口等待 Prefect 的计划时刻并用实际时钟记录检查，原应用截止和数据资格校验仍由现有逻辑执行。实测两条提前启动反例修复，73 项关联单元、42 项 Prefect 集成、1,161 项 PIT 和 8,000 项送审后端检查通过。正式读回 12 月 6 日 07:30、12 月 7 日 09:50 与 22:45 的原定队列均为新版本。历史 12 月 1 日错版、12 月 2 日已修正台账及 12 月 3 日缺晚间首次回执均与原证据一致。新版本自然完成结果按实际运行继续取证。 [正式切换](/Users/chevy/Desktop/code/ditto/data/operations/local-130/formal-7d9585784/cutover.json) · [后续队列及历史回执](/Users/chevy/Desktop/code/ditto/data/operations/local-130/formal-7d9585784/formal-deadline-queue-readback.json) · [PIT](/Users/chevy/Desktop/code/ditto-local-130-adj-factor-pit/.cache/local-130-big-ready-20261205/close-deadline-pit-7d9585784.log) · [送审](/Users/chevy/Desktop/code/ditto-local-130-adj-factor-pit/.cache/local-130-big-ready-20261205/close-deadline-verify-push-7d9585784.log)
+
+21:17，维护者确认由其单独处理连续五个自然窗口的验收，按本票原定时点、身份及通过条件记录。local-130 继续数据补数、标准发布与正式消费核验。 [local-130 当前范围](local-130.md)
