@@ -26,7 +26,7 @@ class BaselinePublication(BaseModel):
 
 
 class BaselineObservation(BaseModel):
-    """A supplementary input pinned to retained bytes and a knowledge cutoff."""
+    """A supplementary publication pinned to its source receipt and cutoff."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
     dataset: str
@@ -36,6 +36,16 @@ class BaselineObservation(BaseModel):
     first: date
     through: date
     knowledge_cutoff: AwareDatetime
+    version_id: _Digest | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+    @property
+    def scope_key(self) -> str:
+        """Identify the exact source receipt and its visibility window."""
+        content = self.model_dump(mode="json", exclude={"version_id"})
+        digest = sha256(orjson.dumps(content, option=orjson.OPT_SORT_KEYS)).hexdigest()
+        return f"workstation_observation_{digest}"
 
 
 class WorkstationBaseline(BaseModel):
@@ -54,6 +64,13 @@ class WorkstationBaseline(BaseModel):
     def baseline_id(self) -> str:
         """Compute the fixed identity independently of the active pointer."""
         return sha256(self.content()).hexdigest()
+
+    @property
+    def version_ids(self) -> set[str]:
+        """Return every standard publication explicitly bound by the baseline."""
+        return {item.version_id for item in self.publications} | {
+            item.version_id for item in self.observations if item.version_id is not None
+        }
 
     def select(self, scopes: tuple[str, ...]) -> dict[str, str]:
         """Select within one baseline, requiring a common date for joint use."""

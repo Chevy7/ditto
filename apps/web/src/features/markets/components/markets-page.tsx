@@ -9,10 +9,10 @@ import { ErrorState } from "@/lib/error-boundary";
 import type { MarketContext } from "../api/market-evidence";
 import { MarketsOverviewOverlay, type MarketsOverviewOverlayId, marketsOverviewActions } from "./market-page-overlays";
 import type {
-	MarketCalendarStatusQuery,
 	MarketCatalogInstrument,
 	MarketCatalogQuery,
 	MarketContextQuery,
+	MarketObservationQuery,
 } from "./market-view-contracts";
 import { observationAnchorLabel } from "./market-view-contracts";
 
@@ -248,13 +248,15 @@ function EvidenceRail({
 export function MarketsPage({
 	catalogQuery,
 	contextQuery,
-	calendarQuery,
+	observationQuery,
 	etfCandidates,
+	h10Rates,
 }: {
 	readonly catalogQuery: MarketCatalogQuery;
 	readonly contextQuery: MarketContextQuery;
-	readonly calendarQuery?: MarketCalendarStatusQuery | undefined;
+	readonly observationQuery: MarketObservationQuery;
 	readonly etfCandidates?: ReactNode;
+	readonly h10Rates?: ReactNode;
 }) {
 	const [activeOverlay, setActiveOverlay] = useState<MarketsOverviewOverlayId | null>(null);
 	const items = catalogQuery.data?.items ?? [];
@@ -283,17 +285,17 @@ export function MarketsPage({
 							}
 						/>
 						<ContextBarSep />
-						{calendarQuery && (
-							<>
-								<ContextBarItem
-									data-info-level="l1"
-									data-info-unit="market-observation-anchor"
-									label="最近完整交易日"
-									value={observationAnchorLabel(calendarQuery.data, calendarQuery.isError, calendarQuery.isLoading)}
-								/>
-								<ContextBarSep />
-							</>
-						)}
+						<ContextBarItem
+							data-info-level="l1"
+							data-info-unit="market-observation-anchor"
+							label="最近完整交易日"
+							value={observationAnchorLabel(
+								observationQuery.data,
+								observationQuery.isError,
+								observationQuery.isLoading,
+							)}
+						/>
+						<ContextBarSep />
 						<ContextBarItem label="Regime" value={regimeLabel(context?.regime_label)} />
 						<ContextBarSep />
 						<ContextBarItem label="Snapshots" value={context?.source_snapshot_ids.length ?? 0} />
@@ -317,7 +319,7 @@ export function MarketsPage({
 								<p className="text-sm font-medium text-(--color-foreground)">市场覆盖</p>
 								<p className="mt-0.5 text-xs text-(--color-foreground-tertiary)">
 									{contextQuery.isError ? "市场上下文加载失败，当前用途不可用。" : contextSummary(context)}{" "}
-									当前仍未加载价格、涨跌、资金流或相关性，不会把缺失事实包装成市场解读。
+									市场上下文仍未加载价格、涨跌、资金流或相关性。
 								</p>
 							</div>
 							<PageActionBar ariaLabel="市场页面操作" actions={marketsOverviewActions} onOpen={setActiveOverlay} />
@@ -350,6 +352,7 @@ export function MarketsPage({
 								<ImpactPanel context={context} />
 							</>
 						)}
+						{h10Rates}
 						{catalogQuery.isLoading && <LoadingSkeleton variant="table" rows={5} />}
 						{catalogQuery.isError && <ErrorState onRetry={() => void catalogQuery.refetch()} />}
 						{catalogQuery.data && (

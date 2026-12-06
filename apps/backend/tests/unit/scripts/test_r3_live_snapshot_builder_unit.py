@@ -517,30 +517,28 @@ def test_normalized_bars_collapse_identical_price_limit_overlap() -> None:
 
 @pytest.mark.unit
 def test_stock_membership_uses_only_strictly_prior_index_composition() -> None:
-    connection = sqlite3.connect(":memory:")
-    connection.row_factory = sqlite3.Row
-    connection.execute(
-        "CREATE TABLE index_weight "
-        "(index_id TEXT, instrument_id INTEGER, trade_date TEXT)"
+    timestamps = [
+        datetime(2015, 1, 30, 15, tzinfo=UTC),
+        datetime(2015, 2, 3, 16, tzinfo=UTC),
+    ]
+    observations = pl.DataFrame(
+        {
+            "instrument_id": [1, 2],
+            "trade_date": [date(2015, 1, 30), date(2015, 2, 3)],
+            "available_at": timestamps,
+            "observed_at": timestamps,
+            "source_snapshot_id": ["first", "late"],
+        }
     )
-    connection.executemany(
-        "INSERT INTO index_weight VALUES (?, ?, ?)",
-        (
-            ("000300.SH", 1, "2015-01-30"),
-            ("000300.SH", 2, "2015-02-03"),
-        ),
-    )
-
     frame = _stock_membership(
-        connection,
-        (date(2015, 2, 2), date(2015, 2, 3), date(2015, 2, 4)),
-        authority_snapshot_id="source-1",
+        observations,
+        (date(2015, 2, 2), date(2015, 2, 4), date(2015, 2, 5)),
+        observed_cutoff=datetime(2015, 2, 5, tzinfo=UTC),
     )
-
     assert frame.select("trade_date", "instrument_id", "known_at").rows() == [
         (date(2015, 2, 2), 1, date(2015, 1, 30)),
-        (date(2015, 2, 3), 1, date(2015, 1, 30)),
-        (date(2015, 2, 4), 2, date(2015, 2, 3)),
+        (date(2015, 2, 4), 1, date(2015, 1, 30)),
+        (date(2015, 2, 5), 2, date(2015, 2, 4)),
     ]
 
 

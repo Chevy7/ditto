@@ -70,12 +70,14 @@ class StrategyStep:
             if self._use_account_weights and ctx.account_view is not None
             else None
         )
-        target = self._pipeline.run(
-            replace(self._strategy_context, rebalance_weights=weights), input_bundle
+        decision_context = replace(
+            self._strategy_context, rebalance_weights=weights, selection_counts=None
         )
+        target = self._pipeline.run(decision_context, input_bundle)
 
         # 设置到 context 供后续步骤使用
         ctx.target_portfolio = target
+        ctx.selection_counts = decision_context.selection_counts
 
         return StepResult.ok()
 

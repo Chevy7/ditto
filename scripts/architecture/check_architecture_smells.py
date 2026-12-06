@@ -684,12 +684,13 @@ APPS_REGISTRY_COMPOSITION_ALLOWANCES = (
                 "ditto_analysis.research.records",
                 "ditto_data.catalog.source_snapshot",
                 "ditto_data.ingestion.partition_state",
+                "ditto_data.services.canonical_data",
             }
         ),
         owner="apps isolated R3 live snapshot composition",
         reason=(
             "Task 18 freezes analysis artifacts against exact observed provider "
-            "snapshots in the isolated live root."
+            "snapshots and canonical index weights in the isolated live root."
         ),
     ),
     CompositionImportAllowance(

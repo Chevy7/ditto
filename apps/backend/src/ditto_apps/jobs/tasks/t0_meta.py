@@ -36,6 +36,7 @@ def run_ingest_dataset(
     # #623：源不支持是能力缺口而非故障——结果 skipped 不进失败告警，
     # 也不落 ingestion_log FAIL（会每夜刷屏"待人工裁决"告警）；持久化
     # 可见性由 P0 覆盖合同（docs/data/coverage-contract.yaml）承担。
+    published_version = None
     try:
         with create_ingestion_bundle(source=source) as bundle:
             result = bundle.coordinator.ingest_date(
@@ -43,6 +44,14 @@ def run_ingest_dataset(
                 trade_date=trade_date,
                 force=force,
             )
+            publish = bundle.publish_observations.get(dataset.value)
+            if (
+                publish is not None
+                and source == "tushare"
+                and result.status in {"success", "skipped"}
+                and result.row_count
+            ):
+                published_version = publish()
     except UnsupportedIngestionSourceError as exc:
         return {
             "dataset": dataset.value,
@@ -66,6 +75,8 @@ def run_ingest_dataset(
         payload["snapshot_evidence"] = asdict(result.snapshot_evidence)
     if result.quality_evidence is not None:
         payload["quality_evidence"] = asdict(result.quality_evidence)
+    if published_version is not None:
+        payload["data_version_id"] = published_version
     return payload
 
 

@@ -25,6 +25,11 @@ from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapsho
 from ditto_data.config.data_source import DividendAmountRuling
 from ditto_data.provider import BarQuery
 from ditto_data.services.canonical_data import PublicationInputs
+from ditto_data.services.cash_dividends import (
+    DIFFERENTIAL_DISTRIBUTION_REFERENCES,
+    ISSUER_CASH_DIVIDENDS,
+    implemented_cash_dividends,
+)
 from ditto_data.storage.fundamental.financial.income_statement_reader import (
     IncomeStatementReader,
 )
@@ -467,7 +472,9 @@ def test_financial_versions_follow_recorded_observations():
     assert provider.financial_snapshot([_IID], date(2014, 10, 16))["eps"].item() == 2.0
 
 
-@pytest.mark.parametrize(("revision_type", "later_eps"), [("4", 999.0), ("1", 1.0)])
+@pytest.mark.parametrize(
+    ("revision_type", "later_eps"), [("4", 999.0), ("1", 1.0), ("11", 1.0)]
+)
 def test_financial_history_uses_dated_report_versions(
     revision_type, later_eps, monkeypatch
 ):
@@ -2910,11 +2917,12 @@ def test_unverified_dividend_is_visible_on_affected_sessions_only():
     ]
 
 
-def test_differential_reference_requires_an_exact_event_and_visible_receipt():
-    from ditto_data.services.cash_dividends import DIFFERENTIAL_DISTRIBUTION_REFERENCES
+@pytest.mark.parametrize(
+    "ref", DIFFERENTIAL_DISTRIBUTION_REFERENCES, ids=lambda ref: ref.source_ticker
+)
+def test_differential_reference_requires_an_exact_event_and_visible_receipt(ref):
     from ditto_portfolio.accounting.dividends import Distribution
 
-    (ref,) = DIFFERENTIAL_DISTRIBUTION_REFERENCES
     iid = InstrumentId(1000954)
     scope = {ref.source_ticker: iid}
     event = Distribution(
@@ -2950,10 +2958,12 @@ def test_differential_reference_requires_an_exact_event_and_visible_receipt():
     assert old != new
     assert not absent
     assert not old_sources
-    assert reference == {(iid, str(ref.ex_date)): (0.5472, 0.397966)}
+    assert reference == {
+        (iid, str(ref.ex_date)): (ref.reference_cash, ref.reference_share_ratio)
+    }
     assert [item["snapshot_id"] for item in sources] == [ref.source_snapshot_id]
     _, conflict, conflict_sources = prepare(
-        ref.observed_at, replace(event, gross_per_share=0.56)
+        ref.observed_at, replace(event, gross_per_share=event.gross_per_share + 0.01)
     )
     assert not conflict
     assert not conflict_sources
@@ -2970,6 +2980,43 @@ def test_differential_reference_requires_an_exact_event_and_visible_receipt():
     )
     assert not conflict
     assert not conflict_sources
+
+
+def test_issuer_cash_dividend_is_frozen_from_verified_notice_and_never_counted_twice():
+    ref = next(r for r in ISSUER_CASH_DIVIDENDS if r.source_ticker == "000333.SZ")
+    scope = {ref.source_ticker: InstrumentId(1_002_380)}
+    empty = pl.DataFrame(
+        schema={
+            "instrument_id": pl.Int64,
+            "report_date": pl.Date,
+            "div_proc": pl.String,
+            "record_date": pl.Date,
+            "ex_dividend_date": pl.Date,
+            "pay_date": pl.Date,
+            "gross_dividend_per_share": pl.Float64,
+            "stock_dividend_ratio": pl.Float64,
+        }
+    )
+    early = FrozenHistoryProvider(
+        None, frozen_at=ref.observed_at - timedelta(seconds=1)
+    )
+    assert early._append_issuer_cash_dividends(empty, scope, ref.ex_date).is_empty()
+    provider = FrozenHistoryProvider(None, frozen_at=ref.observed_at)
+    supplemented = provider._append_issuer_cash_dividends(empty, scope, ref.ex_date)
+    frozen = implemented_cash_dividends(
+        supplemented, start=ref.ex_date.isoformat(), end=ref.ex_date.isoformat()
+    )
+    assert frozen.select("gross_dividend_per_share", "source_snapshot_id").rows() == [
+        (0.5, ref.source_snapshot_id)
+    ]
+    assert provider._append_issuer_cash_dividends(frozen, scope, ref.ex_date).equals(
+        frozen
+    )
+    contradictory = frozen.with_columns(pl.lit(0.7).alias("gross_dividend_per_share"))
+    with pytest.raises(
+        AppBuilderError, match="issuer and provider cash terms conflict"
+    ):
+        provider._append_issuer_cash_dividends(contradictory, scope, ref.ex_date)
 
 
 @pytest.mark.parametrize("ticker", ["300159.SZ", "300209.SZ"])

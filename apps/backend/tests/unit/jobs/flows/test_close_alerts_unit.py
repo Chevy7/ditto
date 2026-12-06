@@ -72,6 +72,51 @@ def test_host_recovery_reuses_queued_run_and_backfills_a_missed_run(
     )
 
 
+@pytest.mark.parametrize(
+    ("state", "execution_version", "status", "issues"),
+    [
+        (StateType.COMPLETED, "a" * 40, "completed", ()),
+        (StateType.COMPLETED, "c" * 40, "blocked", ("NIGHTLY_RUN_VERSION_MISMATCH",)),
+        (StateType.COMPLETED, None, "blocked", ("NIGHTLY_RUN_VERSION_MISMATCH",)),
+        (StateType.PENDING, "a" * 40, "blocked", ("NIGHTLY_RUN_VERSION_MISMATCH",)),
+    ],
+)
+def test_recheck_after_deployment_preserves_only_verified_completed_runs(
+    monkeypatch, state, execution_version, status, issues
+) -> None:
+    day = date(2026, 12, 4)
+    scheduled = close_alerts.nightly_scheduled_at(day)
+    deployed = "b" * 40
+    monkeypatch.setenv("DITTO_GIT_SHA", deployed)
+    client = Mock()
+    client.read_deployment_by_name.return_value = Mock(
+        id=uuid4(), version=deployed, paused=False
+    )
+    original = Mock(
+        id=uuid4(),
+        auto_scheduled=True,
+        expected_start_time=scheduled,
+        parameters={},
+        deployment_version="a" * 40,
+        flow_version=execution_version,
+        state_type=state,
+        infrastructure_pid=None,
+    )
+    client.read_flow_runs.return_value = [original]
+
+    observed = close_alerts.recover_nightly_run(
+        client, day, scheduled + timedelta(hours=4)
+    )
+
+    assert observed.status == status
+    assert observed.issues == issues
+    assert observed.deployment_version == deployed
+    assert observed.queued_version == original.deployment_version
+    assert observed.execution_version == execution_version
+    assert observed.flow_run_id == observed.original_flow_run_id == str(original.id)
+    client.create_flow_run_from_deployment.assert_not_called()
+
+
 def test_host_records_a_stale_pending_claim_without_starting_another_run(
     monkeypatch,
 ) -> None:

@@ -73,6 +73,19 @@ def test_publish_waits_for_ingestion_and_repair_waits_for_publish(
     monkeypatch.setattr(history_publication, "daily_ingestion_flow", ingest)
     monkeypatch.setattr(history_publication, "run_close_session", close)
 
+    def publish_statements() -> str:
+        assert applied is gap
+        return "b" * 64
+
+    def get(service: type) -> SimpleNamespace:
+        assert service is history_publication.PrepareFinancialStatements
+        return SimpleNamespace(run=publish_statements)
+
+    monkeypatch.setattr(
+        history_publication,
+        "make_app_container",
+        lambda *, read_only_metadata: SimpleNamespace(get=get, close=lambda: None),
+    )
     result = history_publication.nightly_close_flow(trade_date=day.isoformat())
 
     publication = result["publication"]
@@ -80,6 +93,7 @@ def test_publish_waits_for_ingestion_and_repair_waits_for_publish(
     assert isinstance(publication, dict)
     assert isinstance(initial, dict)
     assert publication["data_version_id"] == version
+    assert result["financial_statement_data_version_id"] == "b" * 64
     assert initial["status"] == ("waiting" if gap else "published")
     assert applied is gap
 

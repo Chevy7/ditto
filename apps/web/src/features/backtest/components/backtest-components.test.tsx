@@ -169,7 +169,13 @@ describe("BacktestTrades", () => {
 			expect(csv).toContain("# run_id=bt-001");
 			expect(csv).toContain("2025-04-03,600519,long,2025-03-03,1500,2025-04-03,1625,100,12500");
 			expect(csv).toContain("2025-04-03,600723,long,2025-03-03,1500,2025-04-03,1625,100,12500");
-			expect(csv.split("\r\n").slice(3)).toHaveLength(205);
+			expect(csv).toContain("# coverage=");
+			expect(
+				csv
+					.split("\r\n")
+					.filter((line) => !line.startsWith("#"))
+					.slice(1),
+			).toHaveLength(205);
 			expect(requests).toEqual([0, 100, 200]);
 			const anchor = anchorClick.mock.instances.at(-1) as HTMLAnchorElement | undefined;
 			expect(anchor?.download).toBe("bt-001-trades.csv");

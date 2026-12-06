@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import date
 from typing import Protocol
 
 import polars as pl
 
+from ditto_application.exceptions import AppQueryError
+from ditto_application.published_history import PLEDGE_RATIO_DATASET
 from ditto_application.queries._maturity_gate import assert_query_datasets_allowed
 
 __all__ = ["CapitalDataPort", "CapitalQueryFacade"]
@@ -21,7 +24,6 @@ _HK_HOLD_DATASET = "hk_hold"
 _HSGT_TOP10_DATASET = "hsgt_top10"
 _TOP10_HOLDERS_DATASET = "top10_holders"
 _TOP10_FLOATHOLDERS_DATASET = "top10_floatholders"
-_PLEDGE_RATIO_DATASET = "pledge_ratio"
 _INDEX_VALUATION_DATASET = "index_valuation"
 
 
@@ -92,14 +94,6 @@ class CapitalDataPort(Protocol):
         """逐标的前十大流通股东窗口读."""
         ...
 
-    def get_pledge_ratio(
-        self,
-        instrument_id: int,
-        as_of_date: date,
-    ) -> pl.DataFrame:
-        """逐标的质押比 PIT 读."""
-        ...
-
     def get_index_valuation(
         self, instrument_id: int, start: str, end: str
     ) -> pl.DataFrame:
@@ -122,8 +116,11 @@ class CapitalQueryFacade:
     def __init__(
         self,
         capital_store: CapitalDataPort,
+        *,
+        pledge_history: Callable[[int, date], pl.DataFrame] | None = None,
     ) -> None:
         self._service = capital_store
+        self._pledge_history = pledge_history
 
     def get_margin_trading(
         self,
@@ -245,12 +242,14 @@ class CapitalQueryFacade:
         *,
         allow_experimental_data: bool = False,
     ) -> pl.DataFrame:
-        """逐标的质押比 PIT 读(report_date 锚;周频披露节奏)."""
+        """按观察完成时间读取每个统计期的规范质押版本。"""
         self._assert_dataset_allowed(
-            _PLEDGE_RATIO_DATASET,
+            PLEDGE_RATIO_DATASET,
             allow_experimental_data=allow_experimental_data,
         )
-        return self._service.get_pledge_ratio(instrument_id, as_of_date)
+        if self._pledge_history is None:
+            raise AppQueryError("pledge ratio canonical history is unavailable")
+        return self._pledge_history(instrument_id, as_of_date)
 
     def get_moneyflow(
         self,

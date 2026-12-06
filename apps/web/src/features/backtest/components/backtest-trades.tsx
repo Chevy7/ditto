@@ -5,7 +5,7 @@ import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { OverlayFactList, PageActionOverlay } from "@/components/domain/page-action-overlay";
 import { StatusBadge } from "@/components/status/status-badge/status-badge";
 import { Button } from "@/components/ui/button";
-import { fetchAllBacktestTrades } from "../api/backtests";
+import { fetchAllBacktestTrades, fetchBacktestReport } from "../api/backtests";
 import { useBacktestAudit, useBacktestRun, useBacktestTrades } from "../hooks";
 import { downloadTextBlob } from "../lib/download";
 import { toTradesCsv } from "../lib/trades-csv";
@@ -33,8 +33,16 @@ export function BacktestTrades({ jobId }: BacktestTradesProps) {
 	const [selected, setSelected] = useState<BacktestTradeRecord | null>(null);
 	const partial = run?.status === "failed" || run?.status === "cancelled";
 	const exportTrades = useMutation({
-		mutationFn: (total: number) => fetchAllBacktestTrades(jobId, total),
-		onSuccess: (trades) => downloadTextBlob(toTradesCsv(jobId, trades, partial), `${jobId}-trades.csv`),
+		mutationFn: async (total: number) => {
+			const [trades, report] = await Promise.all([
+				fetchAllBacktestTrades(jobId, total),
+				run?.status === "completed" || run?.reportState === "available" || run?.reportState === "no_trades"
+					? fetchBacktestReport(jobId)
+					: undefined,
+			]);
+			return toTradesCsv(jobId, trades, partial, report);
+		},
+		onSuccess: (csv) => downloadTextBlob(csv, `${jobId}-trades.csv`),
 	});
 
 	const evidenceRows = useMemo(() => {

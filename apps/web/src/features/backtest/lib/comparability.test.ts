@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BacktestReport, BacktestRun } from "../types";
-import { caliberFacts, partitionByComparability, type ReportReadOutcome } from "./comparability";
+import { caliberFacts, commonWindowReturns, partitionByComparability, type ReportReadOutcome } from "./comparability";
 
 function run(runId: string): BacktestRun {
 	return {
@@ -44,6 +44,66 @@ function report(overrides: Partial<BacktestReport> = {}): BacktestReport {
 }
 
 const published = (value: BacktestReport): ReportReadOutcome => ({ state: "published", report: value });
+
+it("computes the selected shared interval from saved closes and refuses a missing session", () => {
+	const start = "2026-11-16";
+	const middle = "2026-11-17";
+	const end = "2026-11-18";
+	const samples = [
+		{
+			runId: "a",
+			actualStart: start,
+			actualEnd: end,
+			plannedSessions: [start, middle, end],
+			nav: [
+				{ tradeDate: start, nav: 80 },
+				{ tradeDate: middle, nav: 100 },
+				{ tradeDate: end, nav: 120 },
+			],
+		},
+		{
+			runId: "b",
+			actualStart: start,
+			actualEnd: end,
+			plannedSessions: [start, middle, end],
+			nav: [
+				{ tradeDate: start, nav: 180 },
+				{ tradeDate: middle, nav: 200 },
+				{ tradeDate: end, nav: 210 },
+			],
+		},
+	];
+	const comparison = commonWindowReturns(samples, middle, end);
+	expect(comparison?.rows.map((row) => row.returnLabel)).toEqual(["+20.00%", "+5.00%"]);
+	expect(
+		commonWindowReturns(
+			[samples[0]!, { ...samples[1]!, nav: samples[1]!.nav.filter((row) => row.tradeDate !== middle) }],
+			start,
+			end,
+		),
+	).toBeNull();
+	expect(commonWindowReturns([samples[0]!, { ...samples[1]!, actualEnd: middle }], middle, end)).toBeNull();
+	expect(
+		commonWindowReturns(
+			samples.map((sample) => ({
+				...sample,
+				nav: sample.nav.filter((row) => row.tradeDate !== middle),
+			})),
+			start,
+			end,
+		),
+	).toBeNull();
+	expect(
+		commonWindowReturns(
+			samples.map((sample) => ({
+				...sample,
+				plannedSessions: null,
+			})),
+			start,
+			end,
+		),
+	).toBeNull();
+});
 
 describe("caliberFacts", () => {
 	it("records five axes when the report carries them", () => {

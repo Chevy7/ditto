@@ -231,6 +231,13 @@ def _observe_existing_run(
         r"[0-9a-f]{40}", run.flow_version
     ):
         observation.execution_version = run.flow_version
+    if (
+        run.state_type is StateType.COMPLETED
+        and observation.execution_version is not None
+        and observation.execution_version == observation.queued_version
+    ):
+        observation.status = "completed"
+        return observation
     if run.deployment_version != expected_version or (
         observation.execution_version is not None
         and observation.execution_version != expected_version

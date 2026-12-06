@@ -100,6 +100,13 @@ test.describe
 			const disclosure = dialog.getByTestId("multi-run-caliber-disclosure");
 			await expect(disclosure).toContainText(/未核对轴/);
 
+			const shared = dialog.getByRole("region", { name: "共同区间收益" });
+			await shared.getByLabel("开始").fill("2026-01-06");
+			await shared.getByLabel("结束").fill("2026-01-08");
+			await expect(shared).toContainText("2026-01-06 至 2026-01-08 · 3 个交易日");
+			await expect(shared).toContainText(`${RUN_A} ·`);
+			await expect(shared).toContainText(`${RUN_B} ·`);
+
 			// 一致导出：对比 CSV 与表内展示串同值（键盘可达）
 			const exportButton = dialog.getByRole("button", { name: "导出对比 CSV" });
 			await exportButton.focus();
@@ -110,6 +117,8 @@ test.describe
 			const csvPath = await download.path();
 			if (!csvPath) throw new Error("comparison CSV download missing");
 			const csv = await readFile(csvPath, "utf8");
+			expect(csv).toContain("# shared_window=2026-01-06 至 2026-01-08 · 3 个交易日");
+			expect(csv).toContain("实际区间 2026-01-05 至");
 			// 身份注释行携带集合成员（顺序跟随会话选择序，不预设排序）
 			const comparisonLine = csv.split("\n")[0] ?? "";
 			expect(comparisonLine).toContain("# comparison=");
@@ -139,6 +148,18 @@ test.describe
 			await expect(page.getByTestId("compare-selection-count")).toContainText("1/8");
 			await page.getByRole("checkbox", { name: `加入对比 ${RUN_B}` }).uncheck();
 			await expect(page.getByTestId("compare-selection-count")).toContainText("0/8");
+		});
+
+		test("opens the common-window comparison from the narrow catalog toolbar", async ({ page }) => {
+			await page.setViewportSize({ width: 390, height: 844 });
+			await page.goto(`${webOrigin}/research/backtests`);
+			await page.getByRole("checkbox", { name: `加入对比 ${RUN_A}` }).check();
+			await page.getByRole("checkbox", { name: `加入对比 ${RUN_B}` }).check();
+			await page.getByRole("button", { name: "回测对比", exact: true }).click();
+			const shared = page.getByRole("region", { name: "共同区间收益" });
+			await shared.getByLabel("开始").fill("2026-01-06");
+			await shared.getByLabel("结束").fill("2026-01-08");
+			await expect(shared).toContainText("2026-01-06 至 2026-01-08 · 3 个交易日");
 		});
 
 		test("saves a research judgment from the comparison and converts it to a sourced plan", async ({ page }) => {
@@ -200,7 +221,8 @@ test.describe
 			await page.goto(`${webOrigin}/markets/watchlist?judgment=${encodeURIComponent(judgmentId)}`);
 			const panel = page.locator('[data-info-unit="watchlist-next-day-plan"]');
 			const anchor = await fetchCalendarAnchor(page);
-			await expect(panel.getByLabel("观察日期")).toHaveValue(anchor);
+			await expect(panel.getByLabel("观察日期")).toHaveValue("");
+			await panel.getByLabel("观察日期").fill(anchor);
 			await expect(panel.getByTestId("plan-source-judgment")).toContainText(judgmentId);
 			// 真实操作加入自选候选（代码检索 → 保存），不用 API 代替用户动作。
 			await page.getByRole("button", { name: "添加标的" }).click();

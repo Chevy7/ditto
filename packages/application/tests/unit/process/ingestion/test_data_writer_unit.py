@@ -587,18 +587,19 @@ class TestWriteFundamental:
         mock_metadata_service.instrument.resolve_instrument_ids_batch.return_value = {
             "600000.SH": 1_000_001,
             "600036.SH": 1_000_002,
+            "000034.SZ": 1_000_025,
         }
         report = date(2024, 12, 31)
         announced = date(2025, 1, 8)
         frame = pl.DataFrame(
             {
-                "source_ticker": ["600000.SH", "600036.SH"],
-                "report_date": [report, report],
-                "knowledge_date": [announced, announced],
-                "effective_from": [announced, announced],
-                "effective_to": [None, None],
-                "source_report_type": ["1", None],
-                "source_report_ambiguous": [False, True],
+                "source_ticker": ["600000.SH", "600036.SH", "000034.SZ"],
+                "report_date": [report] * 3,
+                "knowledge_date": [announced] * 3,
+                "effective_from": [announced] * 3,
+                "effective_to": [None] * 3,
+                "source_report_type": ["1", None, "11"],
+                "source_report_ambiguous": [False, True, False],
             }
         )
 

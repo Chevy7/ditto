@@ -14,9 +14,33 @@ from ditto_kernel.strategy import RiskScope
 from ditto_risk.post_trade import RiskActionType, RiskSeverity
 
 __all__ = [
+    "DecisionCoverageRecord",
+    "OrderExecutionGap",
     "PreTradeDecisionRecord",
     "RiskScanRecord",
 ]
+
+
+@dataclass(frozen=True)
+class DecisionCoverageRecord:
+    """Ranked, selected and targeted securities for one actual decision."""
+
+    trade_date: str
+    target_count: int
+    requested_top_k: int | None = None
+    ranked_count: int | None = None
+    selected_count: int | None = None
+
+
+@dataclass(frozen=True)
+class OrderExecutionGap:
+    """One real simulation attempt blocked before a fill."""
+
+    trade_date: str
+    order_id: str
+    instrument_id: InstrumentId
+    reason: str
+    can_retry: bool
 
 
 @dataclass(frozen=True)

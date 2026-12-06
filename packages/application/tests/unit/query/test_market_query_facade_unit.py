@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
+from datetime import UTC, date, datetime
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import polars as pl
 import pytest
 from ditto_application.exceptions import AppQueryError
+from ditto_application.queries.index_weights import visible_index_weight_basket
 from ditto_application.queries.market import MarketQueryFacade
+from ditto_data.services.canonical_data import (
+    CanonicalDataService,
+    CanonicalDataset,
+    PublicationInputs,
+)
 
 
 class TestMarketQueryFacadeFindBars:
@@ -213,52 +221,97 @@ class TestMarketQueryFacadeGetConstituents:
 class TestMarketQueryFacadeGetIndexWeights:
     """MarketQueryFacade.get_index_weights — explicit PIT and maturity gate."""
 
-    def test_index_weights_available_without_opt_in(self) -> None:
-        service = MagicMock()
-        capital_store = MagicMock()
-        capital_store.get_index_composition.return_value = pl.DataFrame(
-            {"instrument_id": [1, 2], "weight": [60.0, 40.0]}
+    def test_sse_composite_preserves_b_share_weights_with_no_a_share_identity(self):
+        day = date(2026, 11, 30)
+        stamp = datetime(2026, 12, 2, 18, tzinfo=UTC)
+        basket = pl.DataFrame(
+            {
+                "instrument_id": [1, None],
+                "source_ticker": ["600001.SH", "900901.SH"],
+                "trade_date": [day, day],
+                "source_snapshot_id": ["complete", "complete"],
+                "weight": [99.99, 0.01],
+                "available_at": [stamp, stamp],
+                "observed_at": [stamp, stamp],
+            }
         )
-        facade = MarketQueryFacade(
-            market_service=service,
-            capital_store=capital_store,
+        before = datetime(2026, 12, 3, tzinfo=UTC)
+        with pytest.raises(AppQueryError, match="unverified constituent"):
+            visible_index_weight_basket(basket, day, before=before)
+        observed = visible_index_weight_basket(
+            basket, day, before=before, allow_external_sse_members=True
         )
+        assert observed["weight"].sum() == 100
+        assert observed["instrument_id"].null_count() == 1
 
-        facade.get_index_weights(
-            index_id="000300.SH",
-            as_of_date="2024-06-30",
+    def test_index_weight_selects_whole_baskets_by_receipt(
+        self, tmp_path: Path
+    ) -> None:
+        service = CanonicalDataService(tmp_path)
+        facade = MarketQueryFacade(market_service=MagicMock(), canonical=service)
+        days = [date(2026, 10, 30)] * 2 + [date(2026, 11, 30)] * 2
+        receipts = [
+            datetime(2026, 11, 2, 16, tzinfo=UTC),
+            datetime(2026, 12, 2, 18, tzinfo=UTC),
+        ]
+        frame = pl.DataFrame(
+            {
+                "index_id": ["000300.SH"] * 4,
+                "trade_date": days,
+                "instrument_id": [1, 2, 1, 3],
+                "weight": [65.0, 35.0, 25.0, 75.0],
+                "available_at": [receipts[0]] * 2 + [receipts[1]] * 2,
+                "observed_at": [receipts[0]] * 2 + [receipts[1]] * 2,
+                "knowledge_date": [date(2026, 11, 3)] * 2 + [date(2026, 12, 3)] * 2,
+                "source_snapshot_id": ["first", "first", "late", "late"],
+            }
         )
-
-        capital_store.get_index_composition.assert_called_once()
-
-    def test_delegates_as_of_query_when_research_opted_in(self) -> None:
-        service = MagicMock()
-        capital_store = MagicMock()
-        capital_store.get_index_composition.return_value = pl.DataFrame(
-            {"instrument_id": [1, 2], "weight": [60.0, 40.0]}
+        first_publication = None
+        for expected_sources in (("first",), ("first", "late")):
+            version = service.publish(
+                {
+                    "index_weight": CanonicalDataset(
+                        frame.filter(
+                            pl.col("source_snapshot_id").is_in(expected_sources)
+                        ),
+                        "trade_date",
+                        (
+                            "index_id",
+                            "trade_date",
+                            "source_snapshot_id",
+                            "instrument_id",
+                        ),
+                    )
+                },
+                PublicationInputs(
+                    scope_key="index_weight",
+                    source_observations=expected_sources,
+                    source_cutoff=receipts[1],
+                    mapping_hash="1" * 64,
+                    rules_hash="2" * 64,
+                    code_hash="3" * 64,
+                    environment_hash="4" * 64,
+                    limitations=(),
+                ),
+            )
+            earlier = facade.get_index_weights(
+                index_id="000300.SH", as_of_date="2026-11-30"
+            )
+            assert earlier.select("instrument_id", "weight").rows() == [
+                (1, 65.0),
+                (2, 35.0),
+            ]
+            first_publication = first_publication or version
+        later = facade.get_index_weights(
+            index_id="000300.SH", as_of_date="2026-12-03", allow_experimental_data=True
         )
-        facade = MarketQueryFacade(
-            market_service=service,
-            capital_store=capital_store,
-        )
-
-        result = facade.get_index_weights(
-            index_id="000300.SH",
-            as_of_date="2024-06-30",
-            allow_experimental_data=True,
-        )
-
-        capital_store.get_index_composition.assert_called_once()
-        assert capital_store.get_index_composition.call_args.args[0] == "000300.SH"
-        assert (
-            str(capital_store.get_index_composition.call_args.args[1]) == "2024-06-30"
-        )
-        assert len(result) == 2
+        assert later.select("instrument_id", "weight").rows() == [(1, 25.0), (3, 75.0)]
+        assert first_publication != version
 
     def test_rejects_invalid_as_of_date(self) -> None:
         facade = MarketQueryFacade(
             market_service=MagicMock(),
-            capital_store=MagicMock(),
+            canonical=MagicMock(),
         )
 
         with pytest.raises(AppQueryError, match="as_of_date"):

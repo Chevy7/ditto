@@ -122,6 +122,7 @@ const COVERAGE_REASON: Readonly<Record<string, string>> = {
 	partial_market: "市场覆盖不全",
 	fetch_failed: "获取失败",
 	never_attempted: "从未尝试",
+	pending_publication: "正常待发布",
 	suspected_supply_stop: "疑似停供",
 	registered_not_live: "登记未投产",
 	unknown: "原因待查",

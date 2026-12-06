@@ -7,6 +7,7 @@ export {
 } from "./api/market-evidence";
 export { ASharesPage } from "./components/a-shares-page";
 export { CalendarPage } from "./components/calendar-page";
+export { H10RatesPanel } from "./components/h10-rates-panel";
 export { IntelligencePage } from "./components/intelligence-page";
 export type {
 	MarketCalendarStatusQuery,

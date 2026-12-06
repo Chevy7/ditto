@@ -449,8 +449,11 @@ class PrepareStrategyInputs:
                     )
                 data_version_id = original
         try:
-            bound = self._canonical_data.bind(
-                data_version_id, scope_key=str(request_identity["scope_key"])
+            scope = str(request_identity["scope_key"])
+            bound = (
+                self._canonical_data.bind_workstation(scope_key=scope)
+                if data_version_id is None
+                else self._canonical_data.bind(data_version_id, scope_key=scope)
             )
         except ValueError as exc:
             raise AppBuilderError(str(exc)) from exc

@@ -12,6 +12,7 @@ from ditto_data.catalog.snapshot_completion import completed_snapshots
 from ditto_data.catalog.snapshot_reader import SnapshotReadService, SourceTickerResolver
 from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotReader
 from ditto_data.ingestion.partition_state import PartitionLifecycleReader
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_data.services.metadata.instrument import SecurityQuery
 from ditto_data.services.metadata_service import MetadataService
 from ditto_features.factors.factor_specs import ALL_FACTOR_SPECS
@@ -29,9 +30,6 @@ from ditto_strategy.selection.policy_store import (
 from ditto_strategy.selection.store import SelectionRunReader, SelectionRunWriter
 
 from ditto_application.exceptions import AppProcessError
-from ditto_application.processes.ingestion.data_provider import (
-    ServiceBackedDataProvider,
-)
 from ditto_application.processes.ingestion.historical_members import (
     FULL_A_SHARE_HISTORY,
 )
@@ -351,16 +349,20 @@ class AppSelectionProvider(Provider):
         process: RunIndustryAndSecuritySelection,
         readiness: SnapshotReadinessQuery,
         historical_universe: HistoricalUniverseQuery,
+        canonical: CanonicalDataService,
     ) -> SelectionWorkspaceFacade:
         """Expose typed create-selection requests to transport adapters."""
         return SelectionWorkspaceFacade(
-            process, readiness=readiness, historical_universe=historical_universe
+            process,
+            readiness=readiness,
+            historical_universe=historical_universe,
+            canonical=canonical,
         )
 
     @provide
     def assemble_selection_facts(
         self,
-        data_provider: ServiceBackedDataProvider,
+        canonical: CanonicalDataService,
         historical_universe: HistoricalUniverseQuery,
         metadata: MetadataService,
         lifecycle: PartitionLifecycleReader,
@@ -369,7 +371,7 @@ class AppSelectionProvider(Provider):
         """Assemble policy-only selection requests from completed evidence."""
         index = completed_snapshot_index(lifecycle, snapshots)
         return AssembleSelectionFacts(
-            provider=data_provider,
+            provider=canonical,
             history=historical_universe,
             discover_sources=_index_universe_discovery(index, metadata),
             identities=_metadata_identities(metadata),
@@ -485,6 +487,7 @@ class AppSelectionProvider(Provider):
         lifecycle: PartitionLifecycleReader,
         readiness: SnapshotReadinessQuery,
         metadata: MetadataService,
+        canonical: CanonicalDataService,
     ) -> HistoricalUniverseQuery:
         """Resolve qualified historical scopes from completed retained evidence."""
 
@@ -499,4 +502,5 @@ class AppSelectionProvider(Provider):
             SnapshotReadService(snapshots, payloads, lifecycle),
             readiness,
             ticker_resolver=resolve_tickers,
+            canonical=canonical,
         )

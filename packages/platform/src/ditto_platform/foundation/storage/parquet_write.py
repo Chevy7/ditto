@@ -194,6 +194,15 @@ def merge_with_existing(
         ValueError: If ``on_duplicate=ERROR`` and duplicates are found.
 
     """
+    expected_columns = existing.columns
+    if (
+        on_duplicate is OnDuplicate.KEEP_LAST_FLAGGED
+        and CORRECTION_FLAG_COLUMN not in expected_columns
+    ):
+        expected_columns.append(CORRECTION_FLAG_COLUMN)
+    if df.columns != expected_columns and set(df.columns) == set(expected_columns):
+        df = df.select(expected_columns)
+
     if on_duplicate is OnDuplicate.KEEP_LAST_FLAGGED:
         # 分发先于一切早退：标记列剥离与列校验必须在任何 concat 之前发生
         # （无键/无重叠路径会把瞬态列带进存量或绕过误用校验）；无键列的

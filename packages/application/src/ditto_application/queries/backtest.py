@@ -53,6 +53,8 @@ __all__ = [
     "to_run_summary",
 ]
 
+_TERMINAL_RUN_STATES = frozenset({"completed", "failed", "cancelled"})
+
 
 @dataclass(frozen=True)
 class RunSummary:
@@ -270,7 +272,7 @@ class BacktestQueryFacade:
     def _summarize_page(self, records: list[StrategyRunRecord]) -> list[RunSummary]:
         reports: dict[str, StrategyArtifactRecord] = {}
         page_ids = tuple(
-            record.run_id for record in records if record.status == "completed"
+            record.run_id for record in records if record.status in _TERMINAL_RUN_STATES
         )
         for artifact in self._artifact_service.list_for_runs(
             page_ids, ArtifactKind.BACKTEST_REPORT
@@ -287,7 +289,7 @@ class BacktestQueryFacade:
             return None
         report = (
             find_artifact(self._artifact_service, run_id, ArtifactKind.BACKTEST_REPORT)
-            if record.status == "completed"
+            if record.status in _TERMINAL_RUN_STATES
             else None
         )
         return self._summarize(record, report, check_nav=True)
@@ -300,7 +302,9 @@ class BacktestQueryFacade:
         check_nav: bool = False,
     ) -> RunSummary:
         summary = to_run_summary(record)
-        if record.status != "completed":
+        if record.status not in _TERMINAL_RUN_STATES or (
+            record.status != "completed" and report is None
+        ):
             return summary
         report = resolve_artifact(report, self._evidence_layout)
         state: Literal["available", "missing", "no_trades"] = "available"
@@ -371,8 +375,15 @@ class BacktestQueryFacade:
         return {
             "run_id": run_id,
             "purpose": purpose,
-            "start_date": config.get("start_date"),
-            "end_date": config.get("end_date"),
+            "start_date": config.get("requested_start_date", config.get("start_date")),
+            "end_date": config.get("requested_end_date", config.get("end_date")),
+            "discarded_sessions": config.get("discarded_sessions"),
+            "effective_start_date": metadata.get(
+                "effective_start_date", config.get("effective_start_date")
+            ),
+            "effective_end_date": metadata.get(
+                "effective_end_date", config.get("effective_end_date")
+            ),
             "initial_cash": config.get("initial_cash"),
             "universe": config.get("universe", ""),
             "input_status": metadata.get(
@@ -564,6 +575,9 @@ class BacktestQueryFacade:
         if include_yearly:
             nav_rows = self._read_nav(record, report)
             report["yearly_performance"] = self._yearly_from_nav(nav_rows, report)
+            report["coverage"] = _saved_report_coverage(
+                run, record, report, nav_rows, inputs.metadata if inputs else {}
+            )
             if "report_files" in record.metadata and nav_rows:
                 report["benchmark_status"] = _archived_benchmark_status(
                     report, nav_rows, run, _captured_benchmark_levels(nav_rows)
@@ -850,6 +864,84 @@ class BacktestQueryFacade:
             elif run is not None and _benchmark_request(run) is not None:
                 return [], True
         return captured, indexed
+
+
+def _saved_report_coverage(
+    run: StrategyRunRecord,
+    artifact: StrategyArtifactRecord,
+    report: dict[str, Any],
+    nav_rows: list[dict[str, object]],
+    inputs: Mapping[str, object],
+) -> dict[str, object]:
+    """Project saved dates and provenance without consulting any current publication."""
+    config = _saved_run_config(run)
+    approved_start = inputs.get("effective_start_date") or config.get(
+        "effective_start_date"
+    )
+    approved_end = inputs.get("effective_end_date") or config.get("effective_end_date")
+    nav_by_day = {
+        day: nav
+        for row in nav_rows
+        if isinstance(day := row.get("trade_date"), str)
+        and isinstance(nav := row.get("nav"), int | float)
+        and not isinstance(nav, bool)
+        and math.isfinite(nav)
+    }
+    first = min(nav_by_day, default=None)
+    last = max(nav_by_day, default=None)
+    empty_nav_proven = not nav_rows and "report_files" in artifact.metadata
+    planned_decisions = inputs.get("decision_dates", config.get("decision_dates"))
+    effective_decisions = report.get("strategy_decision_dates")
+    saved_limitations = inputs.get("limitations")
+    limitations = (
+        list(cast("list[object]", saved_limitations))
+        if isinstance(saved_limitations, list)
+        else []
+    )
+    if config.get("resume_from_run_id"):
+        limitations.append(
+            "交易日含已恢复的账户前缀。调仓与订单缺口数量仅覆盖本次继续执行的区间。"
+        )
+    return {
+        "requested_start_date": config.get(
+            "requested_start_date", config.get("start_date")
+        ),
+        "requested_end_date": config.get("requested_end_date", config.get("end_date")),
+        "effective_start_date": approved_start,
+        "effective_end_date": approved_end,
+        "actual_start_date": first,
+        "actual_end_date": last,
+        "planned_trading_days": inputs.get(
+            "planned_trading_days", config.get("planned_trading_days")
+        ),
+        "planned_sessions": inputs.get(
+            "planned_sessions", config.get("planned_sessions")
+        ),
+        "completed_trading_days": (
+            len(nav_by_day) if nav_by_day or empty_nav_proven else None
+        ),
+        "last_trusted_nav": nav_by_day[last] if last is not None else None,
+        "warmup_sessions": inputs.get("warmup_sessions", config.get("warmup_sessions")),
+        "warmup_start_date": inputs.get("warmup_start_date"),
+        "planned_decisions": (
+            len(cast("list[object]", planned_decisions))
+            if isinstance(planned_decisions, list)
+            and (planned_decisions or approved_start is not None)
+            else None
+        ),
+        "effective_decisions": (
+            len(cast("list[object]", effective_decisions))
+            if isinstance(effective_decisions, list)
+            else None
+        ),
+        "data_version_id": inputs.get("data_version_id")
+        or config.get("data_version_id"),
+        "information_cutoff": inputs.get("frozen_at") or None,
+        "discarded_sessions": config.get("discarded_sessions"),
+        "terminal_status": run.status,
+        "stop_reason": run.error_message or None,
+        "limitations": limitations,
+    }
 
 
 def _normalized_benchmark(

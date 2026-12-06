@@ -14,9 +14,18 @@ def validate_research_input_versions(
     """Saved qualification must still match every exact canonical publication."""
     identities: set[str] = set()
     for item in inputs:
-        if item.get("input_kind") == "universe":
-            continue
         identity = item.get("data_version_id")
+        if item.get("input_kind") == "universe":
+            if isinstance(identity, str):
+                bound = canonical.bind(identity)
+                if not bound.manifest.inputs.scope_key.startswith(
+                    "historical-universe-"
+                ) or item.get("source_snapshot_ids") != list(
+                    bound.manifest.inputs.source_observations
+                ):
+                    raise AppQueryError("历史名册来源与固定版本不一致")
+                canonical.assert_usable(identity)
+            continue
         if (
             not isinstance(identity, str)
             or not item.get("run_id")

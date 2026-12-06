@@ -40,6 +40,8 @@ from ditto_platform.foundation import (
     SQLitePool,
 )
 
+from tests.system.fixtures.retained_payload import publish_fixture_market
+
 if os.environ.get("DITTO_ENVIRONMENT") != "testing":
     raise RuntimeError("selection screener fixture requires testing mode")
 _root = Path(os.environ["DITTO_ACCEPTANCE_DATA_ROOT"]).resolve()
@@ -54,11 +56,10 @@ os.environ.update(
     }
 )
 
-# 固定最近完整交易日 2026-11-10（周二）；证据自 2026-08-03 起覆盖
-# （约 70 个交易日，满足 20 日动量窗口与 20 日均额窗口）。
+# 固定最近完整交易日并覆盖筛选默认的完整回看区间。
 ANCHOR_DATE = date(2026, 11, 10)
-FIRST_TRADE_DATE = date(2026, 8, 3)
-UNIVERSE_ID = "screener-fixture-market"
+FIRST_TRADE_DATE = ANCHOR_DATE - timedelta(days=400)
+UNIVERSE_ID = "csi_a_share"
 UNIVERSE_NAME = "筛选固定样例全市场"
 
 # 三只样本股以 20 日动量严格分层：A 强动量、B 居中、C 下跌。
@@ -122,7 +123,7 @@ def _bars_frame() -> pl.DataFrame:
     return pl.DataFrame(records)
 
 
-def _retain(dataset: str, frame: pl.DataFrame) -> None:
+def _retain(dataset: str, frame: pl.DataFrame) -> ProviderSnapshot:
     """Retain payload + snapshot + completed partition lifecycle."""
     pool = SQLitePool(str(_state / "metadata/metadata.sqlite"))
     client = SQLiteClient(pool)
@@ -184,6 +185,7 @@ def _retain(dataset: str, frame: pl.DataFrame) -> None:
             )
     finally:
         pool.close_all()
+    return snapshot
 
 
 def _seed() -> None:
@@ -211,7 +213,7 @@ def _seed() -> None:
             [
                 {
                     "instrument_id": instrument_id,
-                    "effective_from": "2026-08-01",
+                    "effective_from": FIRST_TRADE_DATE.isoformat(),
                     "source": "synthetic",
                 }
                 for instrument_id, *_ in STOCKS
@@ -230,8 +232,7 @@ def _seed() -> None:
 
     bars = _bars_frame()
     tickers = [ticker for _iid, ticker, _n, _b in STOCKS]
-    # Live 读模型（ServiceBackedDataProvider）读本地行情 parquet；catalog
-    # payload 只承担 lineage/attestation。两条链写同一份事实。
+    # 种子行情同时提供给设施验证和规范发布。
     market_store = ParquetStore(
         _state,
         key_columns=("instrument_id", "trade_date"),
@@ -269,38 +270,29 @@ def _seed() -> None:
         OnDuplicate.ERROR.value,
         year=2026,
     )
-    _retain("stock_daily", bars)
-    _retain(
-        "adj_factor",
-        bars.select("source_ticker", "trade_date").with_columns(
-            pl.col("trade_date").alias("knowledge_date"),
-            pl.lit(1.0).alias("adj_factor"),
-        ),
+    factors = bars.select("instrument_id", "source_ticker", "trade_date").with_columns(
+        pl.col("trade_date").alias("knowledge_date"),
+        pl.lit(1.0).alias("adj_factor"),
     )
-    _retain(
-        "stock_status",
-        bars.select("source_ticker", "trade_date").with_columns(
-            pl.lit(False).alias("is_suspended"),
-            pl.lit("").alias("suspend_timing"),
-            pl.lit(False).alias("is_st"),
-            pl.lit(None, dtype=pl.String).alias("st_type"),
-            pl.lit("L").alias("list_status"),
-        ),
+    status = bars.select("instrument_id", "source_ticker", "trade_date").with_columns(
+        pl.lit(False).alias("is_suspended"),
+        pl.lit("").alias("suspend_timing"),
+        pl.lit(False).alias("is_st"),
+        pl.lit(None, dtype=pl.String).alias("st_type"),
+        pl.lit("L").alias("list_status"),
     )
-    _retain(
-        "stock_basic",
-        pl.DataFrame(
-            {
-                "source_ticker": tickers,
-                "name": [name for _iid, _t, name, _b in STOCKS],
-                "exchange": ["SSE"] * len(tickers),
-                "list_date": ["2015-03-10"] * len(tickers),
-                "delist_date": [None] * len(tickers),
-                "list_status": ["L"] * len(tickers),
-            }
-        ).with_columns(
-            pl.lit(ANCHOR_DATE.isoformat()).alias("trade_date"),
-        ),
+    master = pl.DataFrame(
+        {
+            "instrument_id": [iid for iid, *_ in STOCKS],
+            "source_ticker": tickers,
+            "name": [name for _iid, _t, name, _b in STOCKS],
+            "exchange": ["SSE"] * len(tickers),
+            "list_date": ["2015-03-10"] * len(tickers),
+            "delist_date": [None] * len(tickers),
+            "list_status": ["L"] * len(tickers),
+        }
+    ).with_columns(
+        pl.lit(ANCHOR_DATE.isoformat()).alias("trade_date"),
     )
     # 日历快照：自然日全覆盖（周末闭市），覆盖全部交易日。
     calendar_days: list[str] = []
@@ -311,9 +303,23 @@ def _seed() -> None:
         calendar_days.append(cursor.isoformat())
         calendar_open.append(cursor.isoformat() in open_days)
         cursor += timedelta(days=1)
-    _retain(
-        "calendar",
-        pl.DataFrame({"trade_date": calendar_days, "is_open": calendar_open}),
+    frames = {
+        "stock_daily": bars,
+        "adj_factor": factors,
+        "stock_status": status,
+        "stock_basic": master,
+        "calendar": pl.DataFrame(
+            {"trade_date": calendar_days, "is_open": calendar_open}
+        ),
+    }
+    publish_fixture_market(
+        _state,
+        {name: (_retain(name, frame), frame) for name, frame in frames.items()},
+        asset_class="stock",
+        roster=[
+            {"instrument_id": iid, "list_date": "2015-03-10", "delist_date": None}
+            for iid, *_ in STOCKS
+        ],
     )
 
 

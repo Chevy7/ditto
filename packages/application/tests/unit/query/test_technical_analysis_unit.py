@@ -8,6 +8,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from ditto_application.exceptions import AppQueryError
+from ditto_application.queries.selection_runs import SelectionRunQueryService
 from ditto_application.queries.technical_analysis import (
     TechnicalAnalysisFacade,
     TechnicalAnalysisQueryService,
@@ -143,6 +144,40 @@ def test_query_maps_source_lineage_drift_to_application_error() -> None:
 
     with pytest.raises(AppQueryError, match="source snapshot"):
         _facade(drifted).get_snapshot(_request())
+
+
+@pytest.mark.pit
+def test_live_selection_keeps_its_observation_boundary() -> None:
+    source = _Source(tuple(_bar(day, 100 + day) for day in range(1, 8)), [])
+    reader = MagicMock(spec=ProviderSnapshotReader)
+    reader.get_snapshot.return_value = _snapshot(
+        created_at=datetime(2026, 8, 6, 8, tzinfo=UTC)
+    )
+    query = TechnicalAnalysisQueryService(source, TechnicalAnalysisService())
+    selection = MagicMock(spec=SelectionRunQueryService)
+    request = replace(
+        _request(),
+        as_of=datetime(2026, 8, 6, 7, tzinfo=UTC),
+        knowledge_cutoff=datetime(2026, 8, 8, 8, tzinfo=UTC),
+        publication_cutoff=datetime(2026, 8, 8, 8, tzinfo=UTC),
+    )
+    selection.get.return_value = MagicMock(
+        as_of=request.as_of,
+        knowledge_cutoff=request.knowledge_cutoff,
+        publication_cutoff=request.publication_cutoff,
+        candidates=(MagicMock(instrument_id=request.instrument_id),),
+        exclusions=(),
+    )
+    facade = TechnicalAnalysisFacade(
+        snapshot_reader=reader, query=query, selection_runs=selection
+    )
+
+    result = facade.get_snapshot(request)
+
+    assert result.as_of == request.knowledge_cutoff
+    assert result.last_visible_bar_at == request.as_of
+    with pytest.raises(AppQueryError, match="does not match"):
+        facade.get_snapshot(replace(request, as_of=request.as_of - timedelta(days=1)))
 
 
 @pytest.mark.parametrize(

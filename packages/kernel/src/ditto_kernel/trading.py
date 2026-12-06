@@ -101,6 +101,7 @@ class TradingRuleSet:
     min_order_quantity: int = 1
     max_daily_buy_quantity: int | None = None
     share_reform_rule: bool = False
+    delisting_first_session: bool = False
 
 
 @dataclass(frozen=True)

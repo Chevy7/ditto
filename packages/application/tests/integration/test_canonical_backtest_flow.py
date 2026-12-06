@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -57,7 +58,11 @@ from ditto_data.ingestion.partition_state import (
 )
 from ditto_data.ingestion.partition_state_store import SQLitePartitionLifecycleStore
 from ditto_data.provider import BarQuery
-from ditto_data.services.canonical_data import CanonicalDataService, CanonicalDataset
+from ditto_data.services.canonical_data import (
+    CanonicalDataService,
+    CanonicalDataset,
+    PublicationInputs,
+)
 from ditto_data.services.paid_rights import RetainedPaidRightsSnapshot
 from ditto_kernel.identity import InstrumentId
 from ditto_platform.foundation import SQLiteClient, SQLitePool
@@ -94,7 +99,22 @@ class _HoldHalf:
         return frame.with_columns(pl.lit(0.5).alias("weight"))
 
 
-def _retain(client, root, frames, *, receipt=_RECEIPT, window=None):
+def _retain(client, root, frames, *, receipt=_RECEIPT, window=None, complete_at=None):
+    # Default 2014 fixtures include real-time factor evidence as well as the
+    # later bulk response. Explicitly dated receipts use only the supplied time.
+    if (
+        window is None
+        and receipt == _RECEIPT
+        and (factors := frames.get("adj_factor")) is not None
+    ):
+        for (day,), daily in factors.group_by("trade_date"):
+            _retain(
+                client,
+                root,
+                {"adj_factor": daily},
+                receipt=datetime(day.year, day.month, day.day, 10, tzinfo=UTC),
+                window=(day.isoformat(), day.isoformat()),
+            )
     snapshots = SQLiteProviderSnapshotStore(client, now=lambda: receipt)
     lifecycle = SQLitePartitionLifecycleStore(client)
     payloads = FilesystemProviderPayloadStore(root)
@@ -167,7 +187,7 @@ def _retain(client, root, frames, *, receipt=_RECEIPT, window=None):
         lifecycle.advance_partition(
             snapshot.snapshot_id,
             PartitionLifecycleStatus.COMPLETE,
-            occurred_at=receipt,
+            occurred_at=complete_at or receipt,
             evidence_id=snapshot.snapshot_id,
         )
     return SnapshotReadService(snapshots, payloads, lifecycle)
@@ -273,6 +293,195 @@ def _frames_with_execution_conflict(gap_day, reason):
             .alias("adj_factor")
         )
     return frames
+
+
+def _assert_stock_preflight_uses_factor_vintage(service, version, request, iid):
+    provider = FrozenHistoryProvider.from_publication(service, service.bind(version))
+    provider.membership_intervals = [
+        {
+            "instrument_id": int(iid),
+            "effective_from": request.start,
+            "effective_to": None,
+        }
+    ]
+    provider.decision_dates = ("2026-11-20",)
+    provider.verify_published_readability(request, request.ticker_ids, stock_lookback=4)
+    provider.decision_dates = ("2026-11-27",)
+    with pytest.raises(
+        AppBuilderError, match="决策日 2026-11-27 缺少已核验股票复权因子"
+    ):
+        provider.verify_published_readability(
+            request, request.ticker_ids, stock_lookback=4
+        )
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+@pytest.mark.parametrize("nonempty_omission", [False, True])
+def test_published_stock_history_keeps_the_factor_known_at_each_decision(
+    tmp_path, nonempty_omission
+):
+    first, last = "2026-11-16", "2026-11-19"
+    ticker, iid = "920892.BJ", InstrumentId(7_000_001)
+    days = pl.date_range(
+        date.fromisoformat(first), date.fromisoformat(last), eager=True
+    )
+    prices = [10.29, 10.42, 10.26, 9.93]
+    keys = pl.DataFrame({"source_ticker": [ticker] * 4, "trade_date": days})
+    dated = keys.with_columns(pl.col("trade_date").alias("knowledge_date"))
+    prior_factors = [2.9167, 2.7916, 2.7916, 2.7916]
+    frames = {
+        "calendar": keys.select("trade_date").with_columns(
+            pl.lit(True).alias("is_open")
+        ),
+        "stock_daily": dated.with_columns(
+            *(
+                pl.Series(name, prices)
+                for name in ("open", "high", "low", "close", "pre_close")
+            ),
+            pl.lit(1000.0).alias("volume"),
+            pl.lit(10000.0).alias("amount"),
+        ),
+        "adj_factor": dated.with_columns(pl.Series("adj_factor", prior_factors)),
+        "stock_status": keys.with_columns(
+            pl.lit(False).alias("is_suspended"),
+            pl.lit(False).alias("is_st"),
+            pl.lit("L").alias("list_status"),
+        ),
+        "stock_limit": keys.with_columns(
+            pl.lit(12.0).alias("up_limit"), pl.lit(8.0).alias("down_limit")
+        ),
+    }
+    pool = SQLitePool(str(tmp_path / "catalog.sqlite"))
+    try:
+        client = SQLiteClient(pool)
+        root = tmp_path / "retained"
+        _retain(
+            client,
+            root,
+            frames,
+            window=(first, last),
+            receipt=datetime(2026, 11, 19, 13, tzinfo=UTC),
+        )
+        _retain(
+            client,
+            root,
+            {
+                "adj_factor": frames["adj_factor"]
+                .head(1)
+                .with_columns(pl.lit("OTHER.SH").alias("source_ticker"))
+                if nonempty_omission
+                else None
+            },
+            window=(first, first),
+            receipt=datetime(2026, 11, 21, 13, tzinfo=UTC),
+        )
+        _retain(
+            client,
+            root,
+            {
+                "adj_factor": dated.with_columns(
+                    (pl.col("trade_date").dt.day() * 1.0).alias("adj_factor")
+                )
+            },
+            window=(first, last),
+            receipt=datetime(2026, 11, 23, 16, tzinfo=UTC),
+            complete_at=datetime(2026, 11, 27, 12, tzinfo=UTC),
+        )
+        reader = _retain(
+            client,
+            root,
+            {"adj_factor": dated.with_columns(pl.lit(2.7917).alias("adj_factor"))},
+            window=(first, last),
+            receipt=datetime(2026, 11, 26, 15, 59, 59, tzinfo=UTC),
+            complete_at=datetime(2026, 11, 26, 16, tzinfo=UTC),
+        )
+        service = CanonicalDataService(tmp_path / "canonical")
+        prepared = FrozenHistoryProvider(
+            reader, frozen_at=datetime(2026, 11, 29, tzinfo=UTC)
+        )
+        request = HistoryFreezeRequest({ticker: iid}, "stock", first, last)
+        prepared.freeze(request)
+        query = BarQuery(instruments=(ticker,), start=first, end=last)
+        exec_query = replace(query, with_execution_state=True)
+        datasets, inputs = prepared.publication(
+            PublicationInputs(
+                source_observations=tuple(
+                    str(row["snapshot_id"]) for row in prepared.sources
+                ),
+                source_cutoff=prepared.frozen_at,
+                mapping_hash="1" * 64,
+                rules_hash="2" * 64,
+                code_hash="3" * 64,
+                environment_hash="4" * 64,
+                limitations=(),
+            ),
+            start=first,
+            end=last,
+            execution=prepared.get_bars(exec_query),
+        )
+        version = service.publish(datasets, inputs)
+    finally:
+        pool.close()
+    prepared.release()
+    root.rename(tmp_path / "retained-unavailable")
+
+    restarted = CanonicalDataService(service.root)
+    _assert_stock_preflight_uses_factor_vintage(restarted, version, request, iid)
+    provider = FrozenHistoryProvider.from_publication(
+        restarted, restarted.bind(version)
+    )
+    provider.freeze(request)
+    feed = ProviderBackedDataFeed(
+        provider,
+        tickers=(ticker,),
+        start_date=first,
+        end_date=last,
+        id_map={ticker: iid},
+        snapshot_providers=SnapshotProviders(
+            requirements=FeedInputRequirements(first, 4)
+        ),
+    )
+    expected = [
+        price * factor / prior_factors[-1]
+        for price, factor in zip(prices, prior_factors, strict=True)
+    ]
+    early = feed.get_history([iid], "2026-11-20", 4)
+    assert early["close"].to_list() == pytest.approx(expected)
+    with pytest.raises(
+        AppBuilderError, match="missing verified stock factor before 2026-11-19"
+    ):
+        provider.get_bars(replace(query, adj="qfq", asof="2026-11-19"))
+    with pytest.raises(
+        AppBuilderError, match="missing verified stock factor before 2026-11-27"
+    ):
+        feed.get_history([iid], "2026-11-27", 4)
+    revised = feed.get_history([iid], "2026-11-28", 4)
+    assert revised["close"].to_list() == pytest.approx(prices)
+    assert (
+        early["adjustment_source_snapshot_id"][0]
+        != revised["adjustment_source_snapshot_id"][0]
+    )
+    assert provider.get_bars(exec_query)["close"].to_list() == prices
+    prior_source = early["adjustment_baseline_source_snapshot_id"][0]
+    assert {
+        str(row["dataset"])
+        for row in provider.published_scope.sources
+        if row["snapshot_id"] == prior_source
+    } == {"adj_factor_versions"}
+
+    legacy = restarted.bind(
+        restarted.publish(
+            {
+                name: data
+                for name, data in datasets.items()
+                if name != "adj_factor_versions"
+            },
+            inputs,
+        )
+    )
+    with pytest.raises(AppBuilderError, match="adj_factor_versions"):
+        FrozenHistoryProvider.from_publication(restarted, legacy).freeze(request)
 
 
 @pytest.mark.integration
@@ -1110,10 +1319,15 @@ def _assert_bad_execution_preserves_current(
     assert canonical.bind(scope_key="cn_stock").version_id == version_id
 
 
-def _assert_saved_input_evidence(run_id, artifacts, canonical, version_id, root):
+def _assert_saved_input_evidence(
+    run_id, artifacts, canonical, version_id, root, requested
+):
     evidence = artifacts.get_artifact(f"{run_id}:historical_inputs")
     assert evidence is not None
     assert evidence.metadata["data_version_id"] == version_id
+    assert (evidence.metadata["start_date"], evidence.metadata["end_date"]) == requested
+    assert evidence.metadata["effective_start_date"] == "2014-10-13"
+    assert evidence.metadata["effective_end_date"] == "2014-10-24"
     report = artifacts.get_artifact(f"artifact-{run_id}")
     assert report is not None
     resolved = ArtifactFileLayout(root / "strategy-artifacts").resolve(report)
@@ -1220,6 +1434,26 @@ def _assert_publication_preflight(builder, canonical, metadata, strategy, versio
     builder.build_published_runtime.return_value = strategy
 
 
+def _assert_closed_boundaries(query, request):
+    weekend = replace(
+        request, start_date=date(2014, 10, 12), end_date=date(2014, 10, 26)
+    )
+    for preview in (True, False):
+        coverage = query.read(replace(weekend, preview=preview))
+        assert coverage.eligible, coverage.reason
+        assert coverage.effective_start_date == date(2014, 10, 13)
+        assert coverage.effective_end_date == coverage.end_date == date(2014, 10, 24)
+    monday = query.read(replace(weekend, end_date=date(2014, 10, 27)))
+    assert not monday.eligible
+    assert "首个尚未覆盖的开市日为 2014-10-27" in (monday.reason or "")
+    assert monday.suggested_window is not None
+    assert monday.suggested_window.end_date == date(2014, 10, 24)
+    assert monday.suggested_window.discarded_sessions == ("2014-10-27",)
+    empty = query.read(replace(weekend, start_date=date(2014, 10, 25)))
+    assert not empty.eligible
+    assert "没有开市交易日" in (empty.reason or "")
+
+
 @pytest.mark.integration
 @pytest.mark.pit
 @pytest.mark.parametrize(
@@ -1308,7 +1542,9 @@ def test_preflight_checks_only_the_run_inputs(tmp_path, defect, mocker):
             ),
             evidence_layout=ArtifactFileLayout(tmp_path / "evidence"),
         )
-        preflight = BacktestHistoricalCoverageQuery(runtime_builder.qualify_publication)
+        preflight = BacktestHistoricalCoverageQuery(
+            partial(runtime_builder.qualify_publication, include_alternatives=True)
+        )
         request = BacktestPublicationRequest(
             spec.strategy_id, 1, version_id, date(2014, 10, 13), date(2014, 10, 17)
         )
@@ -1386,6 +1622,7 @@ def _assert_metadata_preview(preflight, request, canonical, defect, mocker):
 
 
 def _assert_preview_submission(request, canonical, changed, builder, record, query):
+    _assert_closed_boundaries(query, request)
     too_early = query.read(replace(request, preview=True, start_date=date(2014, 9, 1)))
     assert not too_early.eligible
     assert "warmup" in (too_early.reason or "")
@@ -1394,6 +1631,22 @@ def _assert_preview_submission(request, canonical, changed, builder, record, que
     assert beyond.end_date == date(2014, 10, 24)
     pinned = request.data_version_id
     publication = canonical.bind(pinned)
+    calendar = changed["calendar"]
+    missing_calendar = canonical.publish(
+        {
+            **changed,
+            "calendar": replace(
+                calendar,
+                frame=calendar.frame.filter(pl.col("trade_date") != date(2014, 10, 25)),
+            ),
+        },
+        publication.manifest.inputs,
+    )
+    unknown = query.read(
+        replace(request, data_version_id=missing_calendar, end_date=date(2014, 10, 26))
+    )
+    assert not unknown.eligible
+    assert "calendar" in (unknown.reason or "")
     statement = changed["income_statement"]
     replacement = canonical.publish(
         {
@@ -1417,13 +1670,35 @@ def _assert_preview_submission(request, canonical, changed, builder, record, que
     command = BacktestRunCommand(
         strategy_id=request.strategy_id,
         strategy_version=request.strategy_version,
-        start_date=request.start_date.isoformat(),
-        end_date=request.end_date.isoformat(),
+        start_date="2014-10-12",
+        end_date="2014-10-26",
         data_version_id=pinned,
         historical_reconstruction=request.historical_reconstruction,
     )
     assert submit.handle(command).data_version_id == pinned
     runs.create_run.assert_called_once()
+    saved = orjson.loads(runs.create_run.call_args.kwargs["config_json"])
+    assert (saved["start_date"], saved["end_date"]) == ("2014-10-12", "2014-10-26")
+    assert (saved["effective_start_date"], saved["effective_end_date"]) == (
+        "2014-10-13",
+        "2014-10-24",
+    )
+    runs.create_run.reset_mock()
+    beyond = replace(command, end_date="2014-10-27")
+    with pytest.raises(AppCommandError, match="2014-10-27"):
+        submit.handle(beyond)
+    runs.create_run.assert_not_called()
+    submit.handle(
+        replace(
+            beyond,
+            confirmed_window=(date(2014, 10, 13), date(2014, 10, 24)),
+        )
+    )
+    trimmed = orjson.loads(runs.create_run.call_args.kwargs["config_json"])
+    assert trimmed["requested_end_date"] == "2014-10-27"
+    assert trimmed["end_date"] == "2014-10-24"
+    assert trimmed["discarded_sessions"] == ["2014-10-27"]
+    assert trimmed["data_version_id"] == pinned
     runs.create_run.reset_mock()
     part = publication.manifest.datasets["income_statement"].files[0]
     (canonical.root / "objects" / f"{part.sha256}.parquet").write_bytes(b"corrupt")
@@ -1658,7 +1933,10 @@ def test_publication_real_trades_and_restart(
             "mutable pool read"
         )
         reports = []
-        for run_id in ("first", "restarted"):
+        for run_id, start, end in (
+            ("first", "2014-10-13", "2014-10-24"),
+            ("restarted", "2014-10-12", "2014-10-26"),
+        ):
             runtime = BacktestRuntimeBuilder(
                 strategy_runtime_builder=builder,
                 metadata_service=metadata,
@@ -1673,8 +1951,8 @@ def test_publication_real_trades_and_restart(
                     data_catalog_identities=(f"canonical:{version_id}",)
                     if run_id == "restarted"
                     else (),
-                    start_date="2014-10-13",
-                    end_date="2014-10-17",
+                    start_date=start,
+                    end_date=end,
                     initial_cash=100_000,
                 )
             )
@@ -1709,7 +1987,7 @@ def test_publication_real_trades_and_restart(
             if run_id == "first":
                 _publish_corrected_prices(canonical, version_id)
             _assert_saved_input_evidence(
-                run_id, artifacts, canonical, version_id, tmp_path
+                run_id, artifacts, canonical, version_id, tmp_path, (start, end)
             )
             assert runtime.brokerage.get_account().positions
             assert runtime.brokerage.get_account().cash.available < 100_000

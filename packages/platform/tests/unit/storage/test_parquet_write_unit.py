@@ -152,10 +152,21 @@ class TestMergeWithExisting:
     def test_merge_error_strategy_no_overlap_succeeds(self) -> None:
         """ERROR strategy succeeds when there is no key overlap."""
         existing = _df_from_data({"id": [1], "value": [10]})
-        incoming = _df_from_data({"id": [2], "value": [20]})
+        incoming = _df_from_data({"value": [20], "id": [2]})
         result = merge_with_existing(incoming, existing, ["id"], OnDuplicate.ERROR)
         assert result.added == 1
         assert len(result.df) == 2
+
+    def test_verify_identical_appends_rows_in_the_existing_column_order(self) -> None:
+        existing = _df_from_data({"id": [1, 2], "value": [10, 20]})
+        incoming = _df_from_data({"value": [20, 30], "id": [2, 3]})
+        result = merge_with_existing(
+            incoming, existing, ["id"], OnDuplicate.VERIFY_IDENTICAL
+        )
+
+        assert result.added == 1
+        assert result.updated == 0
+        assert result.df.equals(_df_from_data({"id": [1, 2, 3], "value": [10, 20, 30]}))
 
     def test_verify_identical_ignores_source_ticker_alias_flip(self) -> None:
         """#599 F2：同键同值、仅别名出处列翻转 → 重试通过，保已存行."""
@@ -244,7 +255,7 @@ class TestMergeKeepLastFlagged:
     def test_flagged_row_upgrades_existing(self) -> None:
         existing = pl.DataFrame({"id": [1], "value": [10]})
         result = merge_with_existing(
-            self._flagged(1, 99, True),
+            self._flagged(1, 99, True).select("is_provider_correction", "value", "id"),
             existing,
             ["id"],
             OnDuplicate.KEEP_LAST_FLAGGED,

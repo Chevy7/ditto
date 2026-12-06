@@ -15,36 +15,13 @@ Boundaries kept honest on purpose:
   are completed for formal research. Requested factors are emitted as
   cross-sectional fractional ranks (unit scores) because the selection
   contract scores weighted sums of unit-normalized values.
-- Bars are read through the live market read model. The daily lane's
-  as-of defaults to the latest complete session (every prerequisite
-  dataset attests the day with retained rows) at its 15:00 Asia/Shanghai
-  close; an explicit as-of may not predate that session, because the live
-  store cannot prove older sub-day visibility — the retained replay lane
-  remains the exact-payload path for historical evidence. Knowledge and
-  publication cutoffs default to the server instant and may legitimately
-  postdate the rolled as-of: the decision is dated at the session close
-  but made now, and per-row ``effective_from <= as_of`` gates keep
-  post-session facts out (#583). Rows carry a required ``knowledge_date``
-  column, and rows claiming future knowledge are dropped fail-closed.
-- The readiness claim covers the full consumed read range (earliest
-  observed bar through cross-section day): the computed values already
-  consumed that history, so insufficient snapshot coverage must surface as
-  readiness reasons instead of being narrowed away.
-- Bars are read with ``hfq`` adjustment because the governed stock-lane
-  price factors require adjusted prices; the adjustment lineage binds to
-  the ``adj_factor`` dataset, which stays fail-closed until completed.
-  The live adjustment table is read at execution time — adjustment
-  knowledge provenance, like exact per-payload bar provenance, belongs to
-  the retained replay lane. The exchange price-limit band is judged on a
-  separate raw (unadjusted) read because hfq keeps ``pre_close`` as the
-  ex-rights reference.
-  Nested expressions use the governed compiler and the same completed
-  input window. The published recipe pins its factor version and provenance.
-- Every consumed bar date must sit inside a completed stock_daily window
-  and every consumed row must carry catalog lineage; per-row catalog
-  identities are ticker/date-granular and differ from the registry
-  snapshot identities, so exact per-payload provenance remains the
-  retained replay lane's job.
+- Quotes and split-adjusted factor inputs use a single canonical market
+  publication. The live decision defaults to 15:00 Asia/Shanghai on
+  the latest complete session. Publication and knowledge cutoffs use
+  the actual decision clock. The raw close governs limit-state checks.
+- Completed market-wide windows qualify coverage. The source binding
+  also contains the exact publication and the receipts supplying the
+  selected quotes and adjustment revisions, including targeted receipts.
 - Industry rotation is assembled as an empty observation set; the rotation
   snapshot then lands BLOCKED with ``industries`` declared missing, which is
   the honest state while industry data is not ingested.
@@ -63,12 +40,14 @@ from typing import Literal, Protocol
 from zoneinfo import ZoneInfo
 
 import polars as pl
-from ditto_data.provider import BarQuery, DataProvider
+from ditto_data.provider import BarQuery
+from ditto_data.services.canonical_data import BoundPublication, CanonicalDataService
 from ditto_features.expression.compiler import ExpressionCompiler
 from ditto_features.factors.alpha import ALPHAS
 from ditto_features.factors.spec import FactorSpec
 from ditto_kernel.identity import InstrumentId
 
+from ditto_application.canonical_market import CanonicalMarket
 from ditto_application.exceptions import AppProcessError, AppQueryError
 from ditto_application.factor_assembly import (
     MARKET_BAR_COLUMNS,
@@ -86,7 +65,9 @@ from ditto_application.processes.selection.facade import (
     StockSelectionSpecDraft,
     derive_limit_state,
 )
+from ditto_application.published_history import PublishedHistoryScope
 from ditto_application.queries.historical_universe import (
+    CANONICAL_MEMBERSHIP_PREFIX,
     HistoricalUniverseQuery,
     HistoricalUniverseResult,
     HistoricalUniverseSources,
@@ -388,13 +369,19 @@ def validate_assembly_policy(request: AssembleSelectionFactsRequest) -> None:
                 )
 
 
+class _SelectionMarket(Protocol):
+    def get_bars(self, query: BarQuery) -> pl.DataFrame: ...
+
+    def get_schedule(self, start: str, end: str) -> pl.DataFrame: ...
+
+
 class AssembleSelectionFacts:
     """Assemble one CreateSelectionRunRequest from completed catalog evidence."""
 
     def __init__(
         self,
         *,
-        provider: DataProvider,
+        provider: _SelectionMarket | CanonicalDataService,
         history: HistoricalUniverseQuery,
         discover_sources: UniverseSourcesDiscovery,
         identities: InstrumentIdentityReader,
@@ -436,8 +423,24 @@ class AssembleSelectionFacts:
                 "assembled selection as-of must carry a timezone",
                 details={"reason": "ASSEMBLY_TIME_INVALID"},
             )
-        session = self.latest_complete_session()
-        knowledge, publication = self._resolve_cutoffs(request, session=session)
+        try:
+            anchor = (
+                self._provider.bind_workstation(scope_key="csi_a_share")
+                if isinstance(self._provider, CanonicalDataService)
+                else None
+            )
+            session = self.latest_complete_session(anchor=anchor)
+            knowledge, publication = self._resolve_cutoffs(request, session=session)
+            market = (
+                CanonicalMarket.bind(self._provider, publication, anchor=anchor)
+                if isinstance(self._provider, CanonicalDataService)
+                else self._provider
+            )
+        except ValueError as exc:
+            raise AppProcessError(
+                str(exc),
+                details={"reason": "ASSEMBLY_PUBLICATION_UNAVAILABLE"},
+            ) from exc
         self._validate_policy(request)
         # Windows resolve per request into a local catalog: shared
         # instance state would race concurrent assemblies and go stale
@@ -447,10 +450,12 @@ class AssembleSelectionFacts:
             ("stock_daily", "stock_status", "stock_basic", _ADJUSTMENT_DATASET),
         )
         as_of_date = request.as_of.astimezone(_SHANGHAI).date()
-        sources = self._roster_sources(request, knowledge)
-        roster = self._resolve_roster(request, sources, knowledge, publication)
+        roster, sources, membership_version = self._resolve_roster(
+            request, market, knowledge, publication
+        )
         nodes = self._plan_factors(request)
         evaluation, tickers = self._load_bars(
+            market=market,
             roster=roster,
             request=request,
             nodes=nodes,
@@ -462,12 +467,14 @@ class AssembleSelectionFacts:
         self._require_snapshot_coverage(evaluation, catalog)
         cross_date = _cross_section_date(evaluation)
         raw_cross = self._load_raw_cross(
+            market=market,
             tickers=tickers,
             cross_date=cross_date,
             knowledge=knowledge,
             cutoff=publication,
         )
         instruments = self._project_instruments(
+            market=market,
             roster=roster,
             evaluation=evaluation,
             nodes=nodes,
@@ -481,6 +488,17 @@ class AssembleSelectionFacts:
             as_of_date=as_of_date,
             catalog=catalog,
         )
+        if isinstance(market, CanonicalMarket):
+            windows["stock_status"] = tuple(
+                row
+                for row in windows["stock_status"]
+                if row.snapshot_id in roster.source_snapshot_ids
+            )
+        market_sources = (
+            _consumed_market_sources(market, evaluation, raw_cross)
+            if isinstance(market, CanonicalMarket)
+            else ()
+        )
         consumes_adjustment = any(
             node.requested and node.leaves & _PRICE_LEAVES for node in nodes
         )
@@ -492,7 +510,7 @@ class AssembleSelectionFacts:
                 window.snapshot_id for window in windows["stock_daily"]
             ),
             market_context_feature_set_id=None,
-            membership_version="catalog",
+            membership_version=membership_version,
             rotation_algorithm_version=_ROTATION_ALGORITHM_VERSION,
             industries=(),
             rotation_missing_inputs=("industries",),
@@ -509,7 +527,9 @@ class AssembleSelectionFacts:
                             if dataset_id != _ADJUSTMENT_DATASET or consumes_adjustment
                             for window in group
                         ),
-                        *sources.snapshot_ids,
+                        *market_sources,
+                        *(sources.snapshot_ids if sources is not None else ()),
+                        *roster.source_snapshot_ids,
                     }
                 )
             ),
@@ -531,13 +551,22 @@ class AssembleSelectionFacts:
             universe_sources=sources,
         )
 
-    def latest_complete_session(self) -> date:
-        """
-        The latest trading day every prerequisite dataset attests with rows.
-
-        Delegates per-dataset attestation to ``latest_row_attested_day`` —
-        the same rule the EOD readiness verification applies (#583).
-        """
+    def latest_complete_session(
+        self, *, anchor: BoundPublication | None = None
+    ) -> date:
+        """Use the approved business day for an ordinary stock selection."""
+        if isinstance(self._provider, CanonicalDataService):
+            try:
+                bound = anchor or self._provider.bind_workstation(
+                    scope_key="csi_a_share"
+                )
+                return PublishedHistoryScope.model_validate(
+                    bound.manifest.inputs.context
+                ).end
+            except ValueError as exc:
+                raise AppProcessError(
+                    str(exc), details={"reason": "ASSEMBLY_PUBLICATION_UNAVAILABLE"}
+                ) from exc
         today = self._clock().astimezone(_SHANGHAI).date()
         latest: date | None = None
         for dataset_id in _LIVE_SESSION_DATASETS:
@@ -670,17 +699,39 @@ class AssembleSelectionFacts:
     def _resolve_roster(
         self,
         request: AssembleSelectionFactsRequest,
-        sources: HistoricalUniverseSources,
+        market: _SelectionMarket,
         knowledge: datetime,
         publication: datetime,
-    ) -> HistoricalUniverseResult:
+    ) -> tuple[HistoricalUniverseResult, HistoricalUniverseSources | None, str]:
         try:
-            return self._history.resolve(
+            if isinstance(market, CanonicalMarket):
+                version = market.publication.version_id
+                if request.universe_id != market.publication.manifest.inputs.scope_key:
+                    # Discovery admits aliases of the full registry roster.
+                    alias = self._roster_sources(request, knowledge)
+                    if (
+                        alias.index_id is not None
+                        or alias.registry_member_ids is not None
+                    ):
+                        raise AppQueryError(
+                            "requested roster differs from the market publication",
+                            details={"reason": "ASSEMBLY_UNIVERSE_SCOPE_UNSUPPORTED"},
+                        )
+                roster = self._history.resolve_published_stock(
+                    version,
+                    as_of=request.as_of,
+                    knowledge_cutoff=knowledge,
+                    publication_cutoff=publication,
+                )
+                return roster, None, f"{CANONICAL_MEMBERSHIP_PREFIX}{version}"
+            sources = self._roster_sources(request, knowledge)
+            roster = self._history.resolve(
                 sources,
                 as_of=request.as_of.astimezone(_SHANGHAI).date(),
                 knowledge_cutoff=knowledge,
                 publication_cutoff=publication,
             )
+            return roster, sources, "catalog"
         except AppQueryError as error:
             raise AppProcessError(str(error), details=error.details) from error
 
@@ -703,6 +754,7 @@ class AssembleSelectionFacts:
     def _load_bars(
         self,
         *,
+        market: _SelectionMarket,
         roster: HistoricalUniverseResult,
         request: AssembleSelectionFactsRequest,
         nodes: tuple[_FactorNode, ...],
@@ -724,11 +776,15 @@ class AssembleSelectionFacts:
             *(node.lookback for node in nodes),
         )
         start = self._lookback_start(
+            market=market,
             max_lookback=max_lookback,
             request_lookback=request.lookback_days,
             as_of=as_of_date,
         )
-        frame = self._provider.get_bars(
+        needed_leaves = {
+            leaf for node in nodes if node.requested for leaf in node.leaves
+        }
+        frame = market.get_bars(
             BarQuery(
                 instruments=tuple(
                     tickers[instrument_id] for instrument_id in sorted(tickers)
@@ -736,9 +792,11 @@ class AssembleSelectionFacts:
                 start=start.isoformat(),
                 end=as_of_date.isoformat(),
                 asof=as_of_date.isoformat(),
-                # Governed stock-lane price factors require adjusted prices;
-                # the adjustment lineage binds separately below.
-                adj=ALPHAS["momentum_1m"].price_adjustment,
+                adj=(
+                    ALPHAS["momentum_1m"].price_adjustment
+                    if needed_leaves & _PRICE_LEAVES
+                    else "none"
+                ),
                 # Lineage must come from this dataset's catalog entries, not
                 # any daily-bar dataset sharing the source/ticker/date keys.
                 dataset_id="stock_daily",
@@ -760,9 +818,6 @@ class AssembleSelectionFacts:
                     "assembled selection bars resolved to unexpected identities",
                     details={"reason": "ASSEMBLY_BARS_MISSING"},
                 )
-        needed_leaves = {
-            leaf for node in nodes if node.requested for leaf in node.leaves
-        }
         self._validate_bar_schema(frame, needed_leaves)
         frame = _without_future_knowledge(frame, cutoff)
         if frame.is_empty():
@@ -771,6 +826,8 @@ class AssembleSelectionFacts:
                 details={"reason": "ASSEMBLY_BARS_MISSING"},
             )
         evaluation = frame.sort(["instrument_id", "trade_date"])
+        if isinstance(market, CanonicalMarket):
+            market.require_price_sessions(evaluation, start, as_of_date)
         for leaf in sorted(needed_leaves):
             column = MARKET_BAR_COLUMNS[leaf]
             evaluation = evaluation.with_columns(
@@ -819,7 +876,12 @@ class AssembleSelectionFacts:
             )
 
     def _lookback_start(
-        self, *, max_lookback: int, request_lookback: int, as_of: date
+        self,
+        *,
+        market: _SelectionMarket,
+        max_lookback: int,
+        request_lookback: int,
+        as_of: date,
     ) -> date:
         """
         Resolve the read start on the trading calendar when available.
@@ -837,7 +899,7 @@ class AssembleSelectionFacts:
         )
         fallback = as_of - timedelta(days=approx_calendar)
         try:
-            schedule = self._provider.get_schedule(
+            schedule = market.get_schedule(
                 start=(as_of - timedelta(days=approx_calendar * 2)).isoformat(),
                 end=as_of.isoformat(),
             )
@@ -867,6 +929,7 @@ class AssembleSelectionFacts:
     def _load_raw_cross(
         self,
         *,
+        market: _SelectionMarket,
         tickers: Mapping[int, str],
         cross_date: date,
         knowledge: datetime,
@@ -880,7 +943,7 @@ class AssembleSelectionFacts:
         read; adjusted ratios would misclassify ex-dividend days.
         """
         window_start = cross_date - timedelta(days=10)
-        frame = self._provider.get_bars(
+        frame = market.get_bars(
             BarQuery(
                 instruments=tuple(tickers[key] for key in sorted(tickers)),
                 start=window_start.isoformat(),
@@ -912,7 +975,10 @@ class AssembleSelectionFacts:
         return {int(row["instrument_id"]): row for row in rows.to_dicts()}
 
     def _young_listing_sessions(
-        self, roster_rows: Sequence[Mapping[str, object]], cross_date: date
+        self,
+        market: _SelectionMarket,
+        roster_rows: Sequence[Mapping[str, object]],
+        cross_date: date,
     ) -> list[date]:
         """One targeted schedule read for the roster's young listings."""
         dates = {
@@ -925,7 +991,7 @@ class AssembleSelectionFacts:
         if not listing_dates:
             return []
         try:
-            schedule = self._provider.get_schedule(
+            schedule = market.get_schedule(
                 start=listing_dates[0].isoformat(), end=cross_date.isoformat()
             )
         except Exception:
@@ -940,6 +1006,7 @@ class AssembleSelectionFacts:
     def _project_instruments(
         self,
         *,
+        market: _SelectionMarket,
         roster: HistoricalUniverseResult,
         evaluation: pl.DataFrame,
         nodes: tuple[_FactorNode, ...],
@@ -967,7 +1034,7 @@ class AssembleSelectionFacts:
             if cross_date == as_of_date
             else self._identities.st_status(roster_ids, asof=cross_date)
         )
-        ipo_sessions = self._young_listing_sessions(roster_rows, cross_date)
+        ipo_sessions = self._young_listing_sessions(market, roster_rows, cross_date)
         cross_section = evaluation.filter(pl.col("trade_date") == cross_date)
         # Unattributable instruments never contribute to the ranking
         # population: an extreme unattested value must not shift every
@@ -1174,6 +1241,33 @@ def _covering_chain(
     return tuple(
         sorted(chain.values(), key=lambda item: (item.request_start, item.snapshot_id))
     )
+
+
+def _consumed_market_sources(
+    market: CanonicalMarket,
+    evaluation: pl.DataFrame,
+    raw_cross: Mapping[int, Mapping[str, object]],
+) -> tuple[str, ...]:
+    """Bind the publication and the actual receipts behind the selected facts."""
+    receipts = {
+        *evaluation[_BAR_LINEAGE_COLUMN].drop_nulls().unique(),
+        *(
+            sid
+            for row in raw_cross.values()
+            if isinstance(sid := row.get(_BAR_LINEAGE_COLUMN), str)
+        ),
+    }
+    if "adjustment_source_snapshot_id" in evaluation.columns:
+        receipts.update(
+            evaluation["adjustment_source_snapshot_id"].drop_nulls().unique()
+        )
+    declared = set(market.publication.manifest.inputs.source_observations)
+    if receipts - (market.source_observations().keys() & declared):
+        raise AppProcessError(
+            "canonical selection used unbound market revisions",
+            details={"reason": "ASSEMBLY_SNAPSHOT_COVERAGE_MISSING"},
+        )
+    return (market.publication.version_id, *sorted(receipts))
 
 
 def _without_future_knowledge(frame: pl.DataFrame, cutoff: datetime) -> pl.DataFrame:

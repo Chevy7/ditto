@@ -241,6 +241,7 @@ describe("InstrumentChartView", () => {
 	});
 
 	it("观察日上下文锚定截至日期并以同一观察日进入图表请求", async () => {
+		const user = userEvent.setup();
 		const requested: Array<{ end_date: string; start_date: string }> = [];
 		server.use(
 			http.post("/api/v1/market/chart", async ({ request }) => {
@@ -256,7 +257,7 @@ describe("InstrumentChartView", () => {
 						publication_cutoff: "2026-03-10T08:00:00Z",
 						timezone: "Asia/Shanghai",
 						calendar_snapshot_ids: ["calendar-exact-1"],
-						source_snapshot_ids: ["bars-exact-1"],
+						source_snapshot_ids: ["bars-exact-1", "bars-exact-2"],
 						sources: ["tushare"],
 						latest_price_date: "2026-03-10",
 						stale_reason: null,
@@ -287,7 +288,7 @@ describe("InstrumentChartView", () => {
 								close: 1750.2,
 								volume: 3210000,
 								amount: 5632000000,
-								source_snapshot_ids: ["bars-exact-1"],
+								source_snapshot_ids: ["bars-exact-2"],
 								available_at: "2026-03-10T08:00:00Z",
 								published_at: "2026-03-10T08:00:00Z",
 								partial: false,
@@ -308,6 +309,10 @@ describe("InstrumentChartView", () => {
 		// Primary Answer 与自选行情列同日同收盘（表图数字对齐）。
 		expect(screen.getByText("1750.20")).toBeInTheDocument();
 		expect(screen.getByText(/2026-03-10 收盘/)).toBeInTheDocument();
+		const snapshots = screen.getByText(/快照 bars-exact-1, bars-exact-2/);
+		expect(snapshots).not.toBeVisible();
+		await user.click(screen.getByText("行情快照 2 · 日历快照 1"));
+		expect(snapshots).toBeVisible();
 	});
 
 	it("非法观察日不锚定，回落到默认窗口不封死页面", async () => {

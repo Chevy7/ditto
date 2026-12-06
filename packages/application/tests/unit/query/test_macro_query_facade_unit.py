@@ -2,10 +2,22 @@
 
 from __future__ import annotations
 
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import polars as pl
-from ditto_application.queries.macro import MacroQueryFacade
+from ditto_application.queries.macro import (
+    H10_DISPLAY_SCOPE,
+    MacroQueryFacade,
+    read_h10_display,
+)
+from ditto_data.services.canonical_data import (
+    CanonicalDataService,
+    CanonicalDataset,
+    CanonicalRead,
+    PublicationInputs,
+)
 from ditto_data.services.macro_service import MacroQuery
 
 
@@ -65,6 +77,81 @@ class TestMacroQueryFacadeFindIndicators:
 
         query_arg = service.find_indicators.call_args[0][0]
         assert query_arg.indicators == [1, 2, 3]
+
+
+def test_h10_display_uses_actual_receipt_time_and_fills_only_missing_keys(
+    tmp_path: Path,
+) -> None:
+    cutoff = datetime.now(UTC)
+    first, second = date(2026, 11, 24), date(2026, 11, 25)
+    source = "federal_reserve:h10:board_tables"
+    rows = pl.DataFrame(
+        {
+            "indicator_id": [42, 42],
+            "date": [first, second],
+            "value": [6.6640, 6.6752],
+            "code": ["FX_USDCNY_H10", "FX_USDCNY_H10"],
+            "available_at": [cutoff, cutoff],
+            "knowledge_date": [cutoff.date(), cutoff.date()],
+            "source_snapshot_id": [source, source],
+        }
+    )
+    canonical = CanonicalDataService(tmp_path)
+    canonical.publish(
+        {H10_DISPLAY_SCOPE: CanonicalDataset(rows, "date", ("indicator_id", "date"))},
+        PublicationInputs(
+            scope_key=H10_DISPLAY_SCOPE,
+            source_observations=(source,),
+            source_cutoff=cutoff,
+            mapping_hash="a" * 64,
+            rules_hash="b" * 64,
+            code_hash="c" * 64,
+            environment_hash="d" * 64,
+            limitations=(),
+        ),
+    )
+    assert read_h10_display(
+        canonical, window=CanonicalRead(), cutoff=cutoff - timedelta(microseconds=1)
+    ).is_empty()
+    assert (
+        read_h10_display(canonical, window=CanonicalRead(), cutoff=cutoff).height == 2
+    )
+    assert read_h10_display(
+        canonical, window=CanonicalRead(end=date(2025, 12, 31)), cutoff=cutoff
+    ).is_empty()
+
+    service = MagicMock(spec=["find_indicators", "list_indicators"])
+    service.find_indicators.return_value = pl.DataFrame(
+        {
+            "indicator_id": [42],
+            "date": [first],
+            "value": [6.7],
+            "code": ["FX_USDCNY_H10"],
+        }
+    )
+    facade = MacroQueryFacade(macro_service=service, canonical=canonical)
+    result = facade.find_indicators(
+        indicators=["FX_USDCNY_H10"], allow_experimental_data=True
+    )
+    assert result.select("date", "value").rows() == [(first, 6.7), (second, 6.6752)]
+    assert result["source_snapshot_id"].to_list() == [None, source]
+    assert facade.find_indicators(indicators=[42], allow_experimental_data=True).equals(
+        result
+    )
+
+    service.list_indicators.return_value = pl.DataFrame()
+    assert facade.list_indicators(
+        start="2026-11-25",
+        end="2026-11-25",
+        category="exchange_rate",
+        allow_experimental_data=True,
+    ).get_column("value").to_list() == [6.6752]
+    assert facade.list_indicators(
+        start="2026-11-25",
+        end="2026-11-25",
+        category="prices",
+        allow_experimental_data=True,
+    ).is_empty()
 
 
 class TestMacroQueryFacadeListIndicators:

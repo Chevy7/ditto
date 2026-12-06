@@ -22,6 +22,7 @@ import { type BacktestOverlayId, BacktestOverlays, backtestActions } from "./bac
 import { BacktestOverview } from "./backtest-overview";
 import { BacktestRequestPanel } from "./backtest-request-panel";
 import { BacktestReturnsView } from "./backtest-returns-view";
+import { BacktestRunCoverage } from "./backtest-run-coverage";
 import { BacktestTrades } from "./backtest-trades";
 import { BacktestUsage } from "./backtest-usage";
 import { BacktestYearlyTable } from "./backtest-yearly-table";
@@ -67,7 +68,10 @@ export function BacktestPage() {
 	const { id } = useParams({ strict: false }) as { id?: string };
 	const runId = id ?? "";
 	const runQuery = useBacktestRun(runId);
-	const hasReport = runQuery.data?.status === "completed" && runQuery.data.reportState !== "missing";
+	const hasReport =
+		runQuery.data?.reportState === "available" ||
+		runQuery.data?.reportState === "no_trades" ||
+		(runQuery.data?.status === "completed" && runQuery.data.reportState !== "missing");
 	const reportQuery = useBacktestReport(hasReport ? runId : "");
 	const { runIds: compareIds, error: compareError, setIncluded } = useBacktestComparison();
 	const [compareNotice, setCompareNotice] = useState("");
@@ -113,7 +117,7 @@ export function BacktestPage() {
 	async function exportReport(): Promise<void> {
 		const [request, savedReport] = await Promise.all([
 			fetchBacktestRequest(run.runId),
-			run.status === "completed" ? fetchBacktestReport(run.runId) : Promise.resolve(null),
+			hasReport ? fetchBacktestReport(run.runId) : Promise.resolve(null),
 		]);
 		if (savedReport && savedReport.runId !== run.runId) {
 			throw new Error("报告运行身份不一致；请重试导出。");
@@ -195,7 +199,7 @@ export function BacktestPage() {
 									{run.completedDays}/{run.totalDays || "—"} DAYS
 								</span>
 							</div>
-							{hasReport ? (
+							{hasReport && run.status === "completed" ? (
 								<BacktestKpiStrip jobId={runId} />
 							) : (
 								<p className="px-4 py-2 text-xs">
@@ -229,7 +233,10 @@ export function BacktestPage() {
 								<WorkbenchPanel title="净值证据" description="策略与基准资源独立加载；基准缺失不会改写策略净值。">
 									<div data-info-level="l1" data-info-unit="backtest-overview">
 										{hasReport ? (
-											<BacktestOverview jobId={runId} />
+											<>
+												{report && <BacktestRunCoverage report={report} />}
+												<BacktestOverview jobId={runId} />
+											</>
 										) : (
 											<p>
 												{run.reportState === "missing" ? "原报告缺失，净值不可用。" : "本次运行尚无完成的净值报告。"}
@@ -240,10 +247,11 @@ export function BacktestPage() {
 							</TabsContent>
 							<TabsContent value="report" className="m-0 h-full min-h-0 overflow-y-auto">
 								<WorkbenchPanel
-									title="收益与统计"
+									title={run.status === "completed" ? "收益与统计" : "可信区间收益与统计"}
 									description="仅展示已发布 report 的元数据、Alpha 与成交汇总；年度行为服务端读取时按日历年度派生，本页不重算。"
 								>
 									<div data-info-level="l1" data-info-unit="backtest-returns" className="flex flex-col gap-3">
+										{report && <BacktestRunCoverage report={report} />}
 										{run.reportState === "missing" ? (
 											<p>原报告缺失，收益统计不可用。</p>
 										) : (
@@ -254,6 +262,7 @@ export function BacktestPage() {
 											<BacktestYearlyTable
 												jobId={runId}
 												rows={reportQuery.data.yearlyPerformance}
+												report={reportQuery.data}
 												droppedRows={reportQuery.data.yearlyDroppedRows}
 											/>
 										) : null}

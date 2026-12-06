@@ -145,7 +145,7 @@ def visible_history(
     """Resolve revisions before validity; never revive an expired older revision."""
     if knowledge_cutoff.tzinfo is None or publication_cutoff.tzinfo is None:
         raise ValueError("HISTORY_CUTOFF_MISSING")
-    _validate_history(frame, fields)
+    validate_history(frame, fields)
     visible = frame.filter(
         (
             pl.col("available_at").dt.convert_time_zone("UTC")
@@ -269,7 +269,8 @@ def project_historical_universe(
     )
 
 
-def _validate_history(frame: pl.DataFrame, fields: tuple[str, ...]) -> None:
+def validate_history(frame: pl.DataFrame, fields: tuple[str, ...]) -> None:
+    """Check the normalized interval schema and required time evidence."""
     if not set(fields).issubset(frame.columns):
         raise ValueError("HISTORY_FIELDS_MISSING")
     if frame.schema["instrument_id"] != pl.Int64:

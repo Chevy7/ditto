@@ -11,6 +11,8 @@ import {
 	type CaliberAxis,
 	type CaliberFacts,
 	type ComparabilityExcluded,
+	commonWindowBasis,
+	commonWindowReturns,
 	partitionByComparability,
 	type ReportReadOutcome,
 } from "../lib/comparability";
@@ -20,6 +22,7 @@ import { backtestExportContext } from "../lib/export-context";
 import { MAX_COMPARE_RUNS, metricsRows, multiRunSeries, runColor } from "../lib/multi-run-mapping";
 import { archivedBenchmarkLabel } from "../lib/nav-chart-mapping";
 import type { BacktestNavPoint, BacktestReport, BacktestRun } from "../types";
+import { BacktestRunCoverage } from "./backtest-run-coverage";
 
 /**
  * 多 run 净值叠加对比（≥2 个真实 run）。
@@ -119,11 +122,13 @@ function CaliberTable({
 	members,
 	excluded,
 	unverifiedAxes,
+	reports,
 }: {
 	readonly facts: readonly CaliberFacts[];
 	readonly members: readonly string[];
 	readonly excluded: readonly ComparabilityExcluded[];
 	readonly unverifiedAxes: readonly CaliberAxis[];
+	readonly reports: ReadonlyMap<string, BacktestReport | undefined>;
 }) {
 	const conclusionByRun = new Map(excluded.map((item) => [item.runId, item.reasons]));
 	return (
@@ -142,6 +147,7 @@ function CaliberTable({
 							</th>
 						))}
 						<th className="px-2 py-2 font-medium">结论</th>
+						<th className="px-2 py-2 font-medium">窗口证据</th>
 					</tr>
 				</thead>
 				<tbody>
@@ -173,6 +179,9 @@ function CaliberTable({
 									</td>
 								))}
 								<td className="px-2 py-2 text-(--color-foreground)">{conclusion}</td>
+								<td className="min-w-44 max-w-96 px-2 py-2">
+									<BacktestRunCoverage compact report={reports.get(fact.runId)} />
+								</td>
 							</tr>
 						);
 					})}
@@ -192,6 +201,36 @@ function CaliberTable({
 export function BacktestMultiRunCompare({ runs }: { readonly runs: readonly BacktestRun[] }) {
 	const { resources, refetchAll } = useRunResources(runs);
 	const [hiddenRuns, setHiddenRuns] = useState<ReadonlySet<string>>(new Set());
+	const [commonStart, setCommonStart] = useState("");
+	const [commonEnd, setCommonEnd] = useState("");
+	const commonRequested = Boolean(commonStart && commonEnd);
+	const exportPending = resources.some((item) => item.reportPending || (commonRequested && item.navLoading));
+	const publishedReports = new Map(
+		resources.map((item) => [item.run.runId, item.reportFailed ? undefined : item.report] as const),
+	);
+	const commonWindow = commonWindowReturns(
+		resources.map((item) => {
+			const report = publishedReports.get(item.run.runId);
+			return {
+				runId: item.run.runId,
+				nav: item.fetchError?.kind === "nav" ? [] : item.nav,
+				actualStart: report?.coverage?.actualStart ?? null,
+				actualEnd: report?.coverage?.actualEnd ?? null,
+				plannedSessions: report?.coverage?.plannedSessions ?? null,
+				skippedSessions: report?.skippedSessions ?? null,
+			};
+		}),
+		commonStart,
+		commonEnd,
+	);
+	const commonWindowUnavailable =
+		commonRequested && !exportPending && !commonWindow
+			? `${commonStart} 至 ${commonEnd} · ${
+					resources.some((item) => item.fetchError)
+						? "有运行的报告或净值读取失败，暂无法核对。"
+						: "缺少所有运行共同的连续净值证据。请从各实际区间选择起止交易日。"
+				}`
+			: null;
 	// 口径核对与分组：锚点为首个已发布 report 的 run；不兼容/不可核对的 run 分开解释
 	const partition = useMemo(
 		() => partitionByComparability(resources.map((item) => ({ run: item.run, reportOutcome: reportOutcome(item) }))),
@@ -287,7 +326,13 @@ export function BacktestMultiRunCompare({ runs }: { readonly runs: readonly Back
 						type="button"
 						size="xs"
 						variant="outline"
-						onClick={() => downloadTextBlob(toComparisonCsv(rows, partition), "backtest-compare.csv")}
+						disabled={exportPending}
+						onClick={() =>
+							downloadTextBlob(
+								toComparisonCsv(rows, partition, { reports: publishedReports, commonWindow, commonWindowUnavailable }),
+								"backtest-compare.csv",
+							)
+						}
 					>
 						导出对比 CSV
 					</Button>
@@ -297,8 +342,40 @@ export function BacktestMultiRunCompare({ runs }: { readonly runs: readonly Back
 					members={partition.members}
 					excluded={partition.excluded}
 					unverifiedAxes={partition.unverifiedAxes}
+					reports={publishedReports}
 				/>
 			</section>
+			{runs.length >= 2 && (
+				<section aria-label="共同区间收益" className="space-y-2 border-t border-(--color-border-subtle) pt-2 text-xs">
+					<div className="flex flex-wrap items-center gap-3">
+						<h3 className="font-medium">共同区间收益</h3>
+						<label className="flex items-center gap-1">
+							开始{" "}
+							<input type="date" value={commonStart} onChange={(event) => setCommonStart(event.currentTarget.value)} />
+						</label>
+						<label className="flex items-center gap-1">
+							结束 <input type="date" value={commonEnd} onChange={(event) => setCommonEnd(event.currentTarget.value)} />
+						</label>
+					</div>
+					<p className="text-(--color-foreground-secondary)">{commonWindowBasis}</p>
+					{commonWindow ? (
+						<div aria-live="polite">
+							<p>
+								{commonWindow.start} 至 {commonWindow.end} · {commonWindow.sessions} 个交易日
+							</p>
+							<ul className="flex flex-wrap gap-x-4 gap-y-1 font-data">
+								{commonWindow.rows.map((row) => (
+									<li key={row.runId}>
+										{row.runId} · {row.returnLabel} · 期初净值 {row.openingNav}
+									</li>
+								))}
+							</ul>
+						</div>
+					) : commonRequested ? (
+						<p role="status">{exportPending ? "正在核对共同区间" : commonWindowUnavailable}</p>
+					) : null}
+				</section>
+			)}
 			{partition.members.length === 0 ? (
 				<div
 					data-testid="multi-run-caliber-empty"

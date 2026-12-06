@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from time import perf_counter
 from zoneinfo import ZoneInfo
@@ -67,6 +68,14 @@ def repair_scan_horizon(now: datetime | None = None) -> str:
     return (current.astimezone(_SHANGHAI).date() - timedelta(days=1)).isoformat()
 
 
+@dataclass(frozen=True, slots=True)
+class BackfillCompletionReaders:
+    """The receipt and lifecycle readers that establish a completed backfill."""
+
+    snapshots: ProviderSnapshotReader
+    lifecycle: PartitionLifecycleReader
+
+
 class BackfillManager:
     """全量回补管理器。"""
 
@@ -76,10 +85,10 @@ class BackfillManager:
         metadata_service: MetadataService,
         bootstrap_planner: BootstrapPlanner | None = None,
         *,
-        snapshot_reader: ProviderSnapshotReader | None = None,
-        lifecycle_reader: PartitionLifecycleReader | None = None,
+        completion_readers: BackfillCompletionReaders | None = None,
         fund_share_qualifies: Callable[[ProviderSnapshot, str], bool] | None = None,
         source_health_reader: SourceHealthEvidenceReader | None = None,
+        publish_observations: Mapping[str, Callable[[], str]] | None = None,
     ) -> None:
         """
         初始化 BackfillManager。
@@ -88,11 +97,10 @@ class BackfillManager:
             coordinator: 摄取协调器端口。
             metadata_service: MetadataService 实例。
             bootstrap_planner: 日程和分块感知的持久回补规划器。
-            snapshot_reader: provider snapshot 读端口,与 lifecycle_reader 一起
-                构成空洞发现的完成事实。
-            lifecycle_reader: 分区生命周期读端口。
+            completion_readers: 回执和分区生命周期共同提供的完成证据。
             fund_share_qualifies: 基金份额市场回执与现行值的资格判断。
             source_health_reader: 目标范围内的原件、检查点与摄取尝试。
+            publish_observations: 数据集回补完成后发布规范观测版本。
 
         """
         self._coordinator = coordinator
@@ -100,10 +108,15 @@ class BackfillManager:
         self._bootstrap_planner = bootstrap_planner or BootstrapPlanner(
             metadata_service=metadata_service
         )
-        self._snapshot_reader = snapshot_reader
-        self._lifecycle_reader = lifecycle_reader
+        self._snapshot_reader = (
+            completion_readers.snapshots if completion_readers else None
+        )
+        self._lifecycle_reader = (
+            completion_readers.lifecycle if completion_readers else None
+        )
         self._fund_share_qualifies = fund_share_qualifies
         self._source_health_reader = source_health_reader
+        self._publish_observations = dict(publish_observations or {})
 
     def unobserved_required_keys(
         self, datasets: Collection[str], source: str, start: str, end: str
@@ -191,7 +204,19 @@ class BackfillManager:
             parallel=parallel,
             log_event="backfill_range_complete",
         )
+        self._publish_completed_observations(dataset, source, result.success_count)
         return result
+
+    def _publish_completed_observations(
+        self, dataset: str, source: str, successful: int
+    ) -> None:
+        publish = self._publish_observations.get(dataset)
+        if source == "tushare" and successful and publish is not None:
+            logger.info(
+                "Published completed backfill observations",
+                dataset=dataset,
+                data_version_id=publish(),
+            )
 
     def backfill_index_weight(
         self,
@@ -392,6 +417,7 @@ class BackfillManager:
             deadline=deadline,
         )
         counts = count_results([*replay_results, *part.results])
+        self._publish_completed_observations(dataset, source, counts.success)
         return BackfillResult(
             dataset=dataset,
             total_dates=len(part.results) + len(pending_chunk_dates),

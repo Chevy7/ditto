@@ -112,6 +112,11 @@ async def trigger_backtest(
         allow_experimental_data=body.allow_experimental_data,
         historical_reconstruction=body.historical_reconstruction,
         data_version_id=body.data_version_id,
+        confirmed_window=(
+            (body.confirmed_window.start_date, body.confirmed_window.end_date)
+            if body.confirmed_window is not None
+            else None
+        ),
         workbench_code_version=os.getenv("DITTO_GIT_SHA", ""),
         idempotency=(
             mutation_idempotency(
@@ -125,7 +130,10 @@ async def trigger_backtest(
                         if not body.historical_reconstruction
                         else set()
                     )
-                    | ({"data_version_id"} if body.data_version_id is None else set()),
+                    | ({"data_version_id"} if body.data_version_id is None else set())
+                    | (
+                        {"confirmed_window"} if body.confirmed_window is None else set()
+                    ),
                 ),
             )
             if idempotency_key is not None

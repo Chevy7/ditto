@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { ContextSection } from "@/components/domain";
+import { IdentityText } from "@/components/ui/identity-text";
+import type { CapitalProfile as CapitalProfileResponse } from "../api/capital-profile";
 import { useCapitalProfile, useInstrumentDetail } from "../hooks/use-instrument-workspace";
 
 // 上海日(chart view 同款 +8h 偏移,correctness F7)。
@@ -10,6 +12,7 @@ function dateDaysAgo(days: number): string {
 
 type CapitalProfile = {
 	readonly window: { readonly start: string; readonly end: string };
+	readonly pledge_ratio?: CapitalProfileResponse["pledge_ratio"];
 	readonly moneyflow: {
 		readonly rows: ReadonlyArray<{ readonly trade_date: string; readonly net_mf_amount: number | null }>;
 		readonly latest_trade_date: string | null;
@@ -63,24 +66,73 @@ function coverageTitle(coverage: CoverageInfo | null): string | undefined {
 function BlockShell({
 	title,
 	latest,
+	latestLabel = "末端",
 	coverage,
 	children,
 }: {
 	title: string;
 	latest: string | null;
+	latestLabel?: string;
 	coverage: CoverageInfo | null;
 	children: React.ReactNode;
 }) {
 	return (
-		<section className="min-w-0 flex-1 basis-72" data-info-unit={`capital-block-${title}`}>
+		<section aria-label={title} className="min-w-0 flex-1 basis-72" data-info-unit={`capital-block-${title}`}>
 			<header className="flex items-baseline justify-between gap-2 border-b border-(--color-border-subtle) px-3 py-2">
 				<h3 className="text-sm font-medium text-(--color-foreground)">{title}</h3>
 				<span className="text-xs text-(--color-foreground-tertiary)" title={coverageTitle(coverage) ?? ""}>
-					末端 {latest ?? "—"}
+					{latestLabel} {latest ?? "—"}
 				</span>
 			</header>
 			<div className="max-h-72 overflow-auto p-3 text-xs leading-5 text-(--color-foreground-secondary)">{children}</div>
 		</section>
+	);
+}
+
+const pledgeClock = new Intl.DateTimeFormat("zh-CN", {
+	dateStyle: "short",
+	timeStyle: "medium",
+	timeZone: "Asia/Shanghai",
+	hourCycle: "h23",
+});
+
+function PledgeProfile({ profile }: { readonly profile: NonNullable<CapitalProfile["pledge_ratio"]> }) {
+	const latest = profile.latest;
+	const missing = !profile.read_error && (!latest || latest.report_date < profile.expected_report_date);
+	return (
+		<BlockShell title="股权质押" latestLabel="最近合格期" latest={latest?.report_date ?? null} coverage={null}>
+			<p>截至 {profile.as_of_date} · 北京时间</p>
+			<p>
+				应核期 {profile.expected_report_date}
+				{missing && " · 暂无合格值"}
+			</p>
+			{profile.read_error && <p>质押暂不可读。{profile.read_error}</p>}
+			{latest && (
+				<>
+					<dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3">
+						<dt>质押比例</dt>
+						<dd>{latest.pledge_ratio.toFixed(2)}%</dd>
+						<dt>实际观察</dt>
+						<dd>
+							<time dateTime={latest.observed_at}>{pledgeClock.format(new Date(latest.observed_at))}</time>
+						</dd>
+						<dt>合格可用</dt>
+						<dd>
+							<time dateTime={latest.available_at}>{pledgeClock.format(new Date(latest.available_at))}</time>
+						</dd>
+					</dl>
+					<details className="mt-1">
+						<summary className="cursor-pointer underline underline-offset-2">查看质押来源</summary>
+						<p>
+							快照 <IdentityText value={latest.source_snapshot_id} />
+						</p>
+						<p>
+							版本 <IdentityText value={latest.data_version_id} />
+						</p>
+					</details>
+				</>
+			)}
+		</BlockShell>
 	);
 }
 
@@ -97,7 +149,7 @@ export function InstrumentCapitalView({ id }: { readonly id: string }) {
 	});
 	const profile = query.data as CapitalProfile | undefined;
 	const seatOccurrences = new Map<string, number>();
-	// 资金面四数据集均为沪深个股数据集:其他资产类显式不适用(correctness F5)。
+	// 画像仅适用于沪深个股。
 	const notApplicable = assetClass != null && assetClass !== "stock";
 
 	return (
@@ -107,7 +159,7 @@ export function InstrumentCapitalView({ id }: { readonly id: string }) {
 					className="flex flex-wrap items-center gap-4 border-b border-(--color-border-subtle) p-3 text-xs text-(--color-foreground-tertiary)"
 					data-info-unit="capital-profile-toolbar"
 				>
-					<span>最新观察 · 业务日期窗内现在已知的数据</span>
+					<span>日度窗口显示当前已知记录。质押显示截至日已可见记录。</span>
 					<button
 						type="button"
 						disabled={query.isFetching || !includeExperimental || notApplicable}
@@ -123,7 +175,7 @@ export function InstrumentCapitalView({ id }: { readonly id: string }) {
 							onChange={(event) => setIncludeExperimental(event.currentTarget.checked)}
 							data-testid="capital-experimental-toggle"
 						/>
-						含 experimental 数据（资金画像四数据集均 experimental）
+						含 experimental 数据
 					</label>
 					<label className="grid gap-1">
 						开始日期
@@ -147,12 +199,12 @@ export function InstrumentCapitalView({ id }: { readonly id: string }) {
 
 				{notApplicable && (
 					<p className="p-3 text-xs text-(--color-foreground-muted)" data-testid="capital-not-applicable">
-						资金面数据不适用于该资产类({assetClass})——四数据集均为沪深个股数据集。
+						资金画像适用于沪深个股。
 					</p>
 				)}
 				{!notApplicable && !includeExperimental && (
 					<p className="p-3 text-xs text-(--color-foreground-muted)" data-testid="capital-experimental-required">
-						资金画像四数据集均 experimental——勾选「含 experimental 数据」后展示。
+						勾选「含 experimental 数据」后展示资金画像。
 					</p>
 				)}
 				{!notApplicable && includeExperimental && query.isLoading && (
@@ -260,6 +312,7 @@ export function InstrumentCapitalView({ id }: { readonly id: string }) {
 								</table>
 							)}
 						</BlockShell>
+						{profile.pledge_ratio && <PledgeProfile profile={profile.pledge_ratio} />}
 					</div>
 				)}
 			</ContextSection>

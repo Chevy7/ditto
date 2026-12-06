@@ -94,6 +94,41 @@ def reconcile_bse_status_events(
     return selected
 
 
+def invalid_quote() -> pl.Expr:
+    """Identify invalid OHLC, volume or turnover in a price bar."""
+    return (
+        pl.any_horizontal(
+            pl.col(column).is_null()
+            | ~pl.col(column).is_finite()
+            | (pl.col(column) <= 0)
+            for column in ("open", "high", "low", "close")
+        )
+        | (pl.col("high") < pl.max_horizontal("open", "low", "close"))
+        | (pl.col("low") > pl.min_horizontal("open", "high", "close"))
+        | pl.any_horizontal(
+            pl.col(column).is_null()
+            | ~pl.col(column).is_finite()
+            | (pl.col(column) < 0)
+            for column in ("volume", "amount")
+        )
+    )
+
+
+def etf_quote_history(bars: pl.DataFrame) -> pl.DataFrame:
+    """Exclude fund_daily carried closes with zero activity and no OHLC quote."""
+    missing_prices = ("open", "high", "low", "volume", "amount")
+    if not {*missing_prices, "close", "pre_close"}.issubset(bars.columns):
+        return bars
+    close = pl.col("close")
+    marker = (
+        pl.all_horizontal(pl.col(*missing_prices) == 0)
+        & close.is_finite()
+        & (close > 0)
+        & (close == pl.col("pre_close"))
+    )
+    return bars.filter(~marker.fill_null(False))
+
+
 def stock_halt_placeholder(bars: pl.LazyFrame) -> pl.Expr | None:
     """Match a possible placeholder. Removal requires retained halt status."""
     fields = ("open", "high", "low", "close", "volume", "amount")

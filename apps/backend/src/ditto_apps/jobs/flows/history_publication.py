@@ -1,9 +1,18 @@
 """Adapters shared by the nightly deployment and the explicit data-only command."""
 
-from datetime import date
+from datetime import UTC, date, datetime
 from os import getenv
+from time import sleep
+from zoneinfo import ZoneInfo
 
+from ditto_application.processes.ingestion.prepare_etf_chart_history import (
+    PrepareEtfChartHistory,
+)
+from ditto_application.processes.ingestion.prepare_financial_statements import (
+    PrepareFinancialStatements,
+)
 from prefect import flow
+from prefect.runtime import flow_run
 
 from ditto_apps.jobs.close_session import (
     close_needs_followup,
@@ -13,6 +22,7 @@ from ditto_apps.jobs.close_session import (
 )
 from ditto_apps.jobs.flows.daily import daily_ingestion_flow, resolve_trade_date
 from ditto_apps.models.close_session import ClosePublicationReceipt
+from ditto_apps.registry.container import make_app_container
 
 
 @flow(
@@ -28,7 +38,18 @@ def closed_a_share_history_flow(trade_date: str) -> dict[str, object]:
 @flow(name="close-session-deadline", persist_result=True)
 def close_session_deadline_flow(morning: bool = False) -> list[dict[str, object]]:
     """Check the original business day at the scheduled Shanghai deadline."""
-    return run_close_deadline(resolve_trade_date(""), morning=morning)
+    try:
+        planned = flow_run.scheduled_start_time
+    except Exception:
+        planned = None
+    if planned is None:
+        return run_close_deadline(resolve_trade_date(""), morning=morning)
+
+    # Prefect can start just ahead of the deadline. Record the actual check time.
+    while (remaining := (planned - datetime.now(UTC)).total_seconds()) > 0:
+        sleep(remaining)
+    scheduled_day = planned.astimezone(ZoneInfo("Asia/Shanghai")).date()
+    return run_close_deadline(scheduled_day.isoformat(), morning=morning)
 
 
 @flow(name="repair-close-session", persist_result=True)
@@ -59,10 +80,24 @@ def nightly_close_flow(trade_date: str = "") -> dict[str, object]:
             if close_needs_followup(ClosePublicationReceipt.model_validate(initial))
             else initial
         )
+        container = make_app_container(read_only_metadata=True)
+        try:
+            chart_version = (
+                container.get(PrepareEtfChartHistory).run(
+                    date.fromisoformat(trade_date)
+                )
+                if publication.get("etf_data_version_id")
+                else None
+            )
+            statements_version = container.get(PrepareFinancialStatements).run()
+        finally:
+            container.close()
     return {
         "trade_date": trade_date,
         "status": publication["status"],
         "ingestion_state": ingestion.name,
         "initial_publication": initial,
         "publication": publication,
+        "etf_chart_data_version_id": chart_version,
+        "financial_statement_data_version_id": statements_version,
     }

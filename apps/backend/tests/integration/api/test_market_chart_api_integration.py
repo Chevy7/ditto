@@ -6,13 +6,19 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from typing import cast
+from typing import Literal, cast
+from unittest.mock import Mock
 
 import polars as pl
 import pytest
 from dishka import Provider, Scope, make_async_container, provide
 from dishka.integrations.fastapi import setup_dishka
 from ditto_application.exceptions import AppQueryError
+from ditto_application.published_history import (
+    ETF_CHART_SCOPE,
+    FUND_FACTOR_VERSIONS,
+    STOCK_FACTOR_VERSIONS,
+)
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_application.queries.market_chart import (
     MarketChartQueryFacade,
@@ -32,6 +38,11 @@ from ditto_data.catalog.source_snapshot import (
     ProviderSnapshotReader,
 )
 from ditto_data.query.contracts import DatasetSnapshot, PITQueryContext
+from ditto_data.services.canonical_data import (
+    CanonicalDataService,
+    CanonicalDataset,
+    PublicationInputs,
+)
 from ditto_data.services.market_service import MarketService
 from ditto_kernel.identity import InstrumentId
 from fastapi import FastAPI
@@ -268,6 +279,156 @@ def test_chart_uses_real_sessions_and_excludes_future_price(tmp_path: Path) -> N
 
 
 @pytest.mark.pit
+def test_short_week_reports_included_sessions_before_and_after_close(
+    tmp_path: Path,
+) -> None:
+    base, _, _ = _chart(tmp_path)
+    store = FilesystemProviderPayloadStore(tmp_path)
+    dates = ("2026-09-21", "2026-09-27")
+    calendar = _snapshot(
+        store,
+        "calendar",
+        pl.DataFrame(
+            {
+                "trade_date": [date(2026, 9, day).isoformat() for day in range(21, 28)],
+                "is_open": [True, True, True, True, False, False, False],
+            }
+        ),
+        datetime(2026, 9, 20, tzinfo=UTC),
+        bounds=dates,
+    )
+    receipt = datetime(2026, 9, 25, 7, tzinfo=UTC)
+    values = [10.0, 11.0, 12.0, 13.0]
+    rows = pl.DataFrame(
+        {
+            "source_ticker": ["600519.SH"] * 4,
+            "event_time": [
+                datetime(2026, 9, day, 7, tzinfo=UTC) for day in range(21, 25)
+            ],
+            "published_at": [
+                datetime(2026, 9, day, 7, tzinfo=UTC) for day in range(22, 26)
+            ],
+            "available_at": [
+                datetime(2026, 9, day, 7, tzinfo=UTC) for day in range(22, 26)
+            ],
+            "open": values,
+            "high": values,
+            "low": values,
+            "close": values,
+            "volume": [100.0, 200.0, 300.0, 400.0],
+            "amount": [1000.0, 2000.0, 3000.0, 4000.0],
+        }
+    )
+    early_price = _snapshot(
+        store,
+        "stock_daily",
+        rows.head(3),
+        datetime(2026, 9, 24, 7, tzinfo=UTC),
+        bounds=dates,
+    )
+    complete_price = _snapshot(
+        store,
+        "stock_daily",
+        rows,
+        receipt,
+        bounds=dates,
+    )
+    chart = MarketChartQueryFacade(
+        cast(
+            ProviderSnapshotReader, _Snapshots((calendar, early_price, complete_price))
+        ),
+        base._payloads,
+        base._metadata,
+        base._market,
+    )
+    query = MarketChartRequest(
+        1000001,
+        "stock",
+        date(2026, 9, 21),
+        date(2026, 9, 27),
+        "weekly",
+        "none",
+        False,
+        receipt - timedelta(seconds=1),
+    )
+    empty = chart.get_chart(replace(query, now=datetime(2026, 9, 21, tzinfo=UTC)))
+    assert not empty.bars
+    assert empty.latest_week is not None
+    assert empty.latest_week.status == "forming"
+    assert empty.latest_week.last_open_session == "2026-09-24"
+    early = chart.get_chart(query).bars[0]
+    assert early.week is not None
+    assert early.week.status == "forming"
+    assert early.week.last_open_session == "2026-09-24"
+    assert early.week.price_sessions == ("2026-09-21", "2026-09-22", "2026-09-23")
+    assert early.close == 12.0
+    assert complete_price.snapshot_id not in early.source_snapshot_ids
+
+    closed = chart.get_chart(replace(query, now=receipt)).bars[0]
+    assert closed.week is not None
+    assert closed.week.status == "closed"
+    assert closed.week.price_sessions == (*early.week.price_sessions, "2026-09-24")
+    assert (closed.open, closed.close, closed.volume, closed.available_at) == (
+        10.0,
+        13.0,
+        1000.0,
+        receipt,
+    )
+    missing_chart = MarketChartQueryFacade(
+        cast(ProviderSnapshotReader, _Snapshots((calendar, early_price))),
+        base._payloads,
+        base._metadata,
+        base._market,
+    )
+    missing = missing_chart.get_chart(replace(query, now=receipt)).bars[0]
+    assert missing.week is not None
+    assert missing.week.status == "incomplete"
+    assert missing.week.uncovered_sessions == ("2026-09-24",)
+    no_factors = chart.get_chart(replace(query, adjustment="qfq", now=receipt))
+    assert not no_factors.bars
+    assert no_factors.latest_week is not None
+    assert no_factors.latest_week.status == "incomplete"
+    assert (
+        no_factors.latest_week.missing_adjustment_sessions == closed.week.price_sessions
+    )
+
+    factors = _snapshot(
+        store,
+        "adj_factor",
+        pl.DataFrame(
+            {
+                "source_ticker": ["600519.SH"],
+                "trade_date": ["2026-09-21"],
+                "adj_factor": [1.0],
+                "available_at": [receipt],
+                "published_at": [receipt],
+            }
+        ),
+        receipt,
+        bounds=dates,
+    )
+    adjusted_chart = MarketChartQueryFacade(
+        cast(
+            ProviderSnapshotReader,
+            _Snapshots((calendar, early_price, complete_price, factors)),
+        ),
+        base._payloads,
+        base._metadata,
+        base._market,
+    )
+    adjusted = adjusted_chart.get_chart(replace(query, adjustment="qfq", now=receipt))
+    assert adjusted.provisional_adjustment
+    assert adjusted.adjustment_anchor_date == "2026-09-21"
+    assert adjusted.latest_week is not None
+    assert adjusted.latest_week.status == "incomplete"
+    assert adjusted.latest_week.missing_adjustment_sessions == (
+        "2026-09-22",
+        "2026-09-23",
+        "2026-09-24",
+    )
+
+
+@pytest.mark.pit
 def test_chart_adjustment_uses_visible_exact_factors(tmp_path: Path) -> None:
     chart, _, _ = _chart(tmp_path)
     base = MarketChartRequest(
@@ -290,6 +451,151 @@ def test_chart_adjustment_uses_visible_exact_factors(tmp_path: Path) -> None:
     assert chart.get_chart(
         MarketChartRequest(**{**vars(base), "adjustment": "hfq"})
     ).bars[0].close == pytest.approx(11.88)
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize("asset_class", ["stock", "etf"])
+def test_chart_reads_bound_publication_without_loading_provider_payloads(
+    tmp_path: Path, asset_class: Literal["stock", "etf"]
+) -> None:
+    first, last = date(2026, 3, 9), date(2026, 3, 10)
+    receipt = datetime(2026, 3, 10, 10, tzinfo=UTC)
+    cutoff = datetime(2026, 3, 11, 8, tzinfo=UTC)
+    instrument_id = 1000001 if asset_class == "stock" else 2000001
+    price = pl.DataFrame(
+        {
+            "trade_date": [first, last],
+            "knowledge_date": [last, cutoff.date()],
+            "source_snapshot_id": ["bars", "bars"],
+            "instrument_id": [instrument_id, instrument_id],
+            "open": [10.0, 11.0],
+            "high": [10.0, 11.0],
+            "low": [10.0, 11.0],
+            "close": [10.0, 11.0],
+            "pre_close": [9.0, 10.0],
+            "volume": [0.0, 1.0],
+            "amount": [0.0, 1.0],
+        }
+    )
+    end = last
+    if asset_class == "etf":
+        end = cutoff.date()
+        carry = price.tail(1).with_columns(
+            pl.lit(end).alias("trade_date"),
+            *(
+                pl.lit(0.0).alias(column)
+                for column in ("open", "high", "low", "volume", "amount")
+            ),
+            pl.lit(11.0).alias("pre_close"),
+        )
+        price = pl.concat([price, carry])
+    calendar = price.select("trade_date").with_columns(
+        pl.lit(True).alias("is_open"),
+        pl.lit("calendar").alias("source_snapshot_id"),
+        pl.lit("tushare").alias("source"),
+    )
+    status = price.select("trade_date", "instrument_id").with_columns(
+        pl.lit(False).alias("is_suspended"),
+        pl.lit("").alias("suspend_timing"),
+        pl.lit("status").alias("source_snapshot_id"),
+    )
+    factors = pl.DataFrame(
+        {
+            "trade_date": [first, last, first],
+            "knowledge_date": [first, last, first],
+            "instrument_id": [instrument_id] * 3,
+            "source_ticker": ["600519.SH"] * 3,
+            "source_snapshot_id": ["factors"] * 3,
+            "factor_present": [True] * 3,
+            "priority": [1] * 3,
+            "adj_factor": [1.0, 1.1, 9_999.0],
+            "observed_at": [receipt, receipt, receipt + timedelta(seconds=1)],
+            "available_at": [receipt, receipt, cutoff + timedelta(seconds=1)],
+        }
+    )
+    store = CanonicalDataService(tmp_path / "canonical")
+    keys = ("instrument_id", "trade_date")
+    factor_dataset = (
+        STOCK_FACTOR_VERSIONS if asset_class == "stock" else FUND_FACTOR_VERSIONS
+    )
+    datasets = {
+        "calendar": CanonicalDataset(
+            calendar, "trade_date", ("trade_date",), "calendar"
+        ),
+        f"{asset_class}_daily": CanonicalDataset(price, "trade_date", keys),
+        factor_dataset: CanonicalDataset(factors, "trade_date", (*keys, "observed_at")),
+    }
+    identities = ("bars", "calendar", "factors")
+    if asset_class == "stock":
+        identities += ("status",)
+        datasets["stock_status"] = CanonicalDataset(
+            status, "trade_date", keys, "execution"
+        )
+    store.publish(
+        datasets,
+        PublicationInputs(
+            source_observations=identities,
+            source_cutoff=receipt + timedelta(seconds=1),
+            mapping_hash="1" * 64,
+            rules_hash="2" * 64,
+            code_hash="3" * 64,
+            environment_hash="4" * 64,
+            limitations=(),
+            scope_key="csi_a_share" if asset_class == "stock" else ETF_CHART_SCOPE,
+            context={
+                "sources": [
+                    {
+                        "snapshot_id": sid,
+                        "received_at": receipt.isoformat(),
+                        "verified": True,
+                    }
+                    for sid in identities
+                ],
+            },
+        ),
+    )
+    legacy, _, metadata = _chart(tmp_path / "legacy")
+    deny = Mock(spec=FilesystemProviderPayloadStore)
+    deny.read_payload.side_effect = AssertionError("provider payload must stay unread")
+    chart = MarketChartQueryFacade(
+        legacy._snapshots, deny, metadata, legacy._market, canonical=store
+    )
+    query = MarketChartRequest(
+        instrument_id, asset_class, first, end, "daily", "qfq", False, cutoff
+    )
+    early = chart.get_chart(query)
+    assert early.bars[0].close == pytest.approx(10.0 / 1.1)
+    later = chart.get_chart(replace(query, now=cutoff + timedelta(seconds=1)))
+    assert later.bars[0].close == pytest.approx(10.0 * 9_999.0 / 1.1)
+    deny.read_payload.assert_not_called()
+    if asset_class == "etf":
+        assert early.latest_price_date == last.isoformat()
+        mature = chart.get_chart(replace(query, now=cutoff + timedelta(days=1)))
+        assert mature.missing_sessions == (end.isoformat(),)
+        assert mature.latest_price_date == last.isoformat()
+        deny_latest = Mock(spec=MarketService)
+        deny_latest.find_bars.side_effect = AssertionError("read the publication")
+        market = MarketQueryFacade(deny_latest, canonical=store)
+        bars = market.find_bars(
+            instrument_ids=[instrument_id],
+            start=first.isoformat(),
+            end=end.isoformat(),
+            adj="qfq",
+        )
+        series = market.indicator_series(
+            instrument_id=instrument_id,
+            start=first.isoformat(),
+            end=end.isoformat(),
+            adj="qfq",
+            include={"ma"},
+            ma_windows=(2,),
+        )
+        assert bars["trade_date"].to_list() == [first, last]
+        assert bars["volume"].to_list() == [0.0, 1.0]
+        assert bars["close"].to_list() == pytest.approx(
+            [bar.close for bar in later.bars]
+        )
+        assert series["trade_date"].to_list() == [first.isoformat(), last.isoformat()]
 
 
 def test_chart_fails_closed_without_calendar(tmp_path: Path) -> None:
@@ -362,15 +668,35 @@ def test_chart_http_journey_keeps_exact_identity_and_recovers(
         class DecisionClock(datetime):
             @classmethod
             def now(cls, tz: object = None) -> datetime:
-                return datetime(2026, 3, 11, 6, tzinfo=UTC)
+                return datetime(2026, 3, 16, 8, tzinfo=UTC)
 
         monkeypatch.setattr("ditto_apps.api.routes.market.datetime", DecisionClock)
-        sentinel = client.post(
-            "/api/v1/market/chart",
-            json={**body, "end_date": "2026-03-15"},
-        )
+        with monkeypatch.context() as late_metadata:
+            late_metadata.setattr(
+                metadata,
+                "get_instrument",
+                lambda _iid: {"asset_class": "stock", "delist_date": "2026-03-11"},
+            )
+            sentinel = client.post(
+                "/api/v1/market/chart",
+                json={
+                    **body,
+                    "end_date": "2026-03-15",
+                    "as_of": "2026-03-11T14:00:00+08:00",
+                },
+            )
         assert sentinel.status_code == 200
         assert sentinel.json()["data"]["bars"][0]["high"] == 11.0
+        assert sentinel.json()["data"]["bars"][0]["week"]["status"] == "forming"
+        assert (
+            sentinel.json()["data"]["latest_week"]["last_open_session"] == "2026-03-13"
+        )
+        assert (
+            client.post(
+                "/api/v1/market/chart", json={**body, "as_of": "2026-03-17T00:00:00Z"}
+            ).status_code
+            == 422
+        )
 
         previous = chart._snapshots
         chart._snapshots = cast(

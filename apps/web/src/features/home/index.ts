@@ -1,3 +1,4 @@
+export { closeReadinessKey, fetchCloseReadiness } from "./api/close-readiness";
 export { ActionsSection } from "./components/actions-section";
 export { AlertsAndIndicesSection } from "./components/alerts-indices-section";
 export { BannerSection } from "./components/banner-section";

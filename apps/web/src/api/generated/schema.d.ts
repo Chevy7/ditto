@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 55796970313d13646a7921d85281a03acc87b87e61b513bbd2bb05198c5bb5a6
+ * Schema SHA-256: 4b8321bf84061118a946d89622dd87af43dc0fdf3bf3b8171e3f684281758929
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -1029,15 +1029,16 @@ export interface paths {
         put?: never;
         /**
          * Post Capital Profile
-         * @description 个股资金画像（#658 批次3：四数据集同标的同窗口联看）.
+         * @description 个股资金画像窗口及最近合格质押.
          *
          *     必需块 moneyflow/top_list/top_inst（latest_available＝库内现存行，无 PIT
          *     过滤）；可选块 margin_trading（latest_available）带实际末端与待补列表
          *     （待补窗为尾部 5 个交易日，与夜修滑窗对齐）。
-         *     每块携带 data_coverage 覆盖限制快照；无事件/空窗是合法状态，不冒充失败。
+         *     窗口块携带 data_coverage。质押按截至日查本地实际可见的最近合格期，
+         *     连同应核期、实际观察、可用时点和规范版本返回。
          *
          *     标识符三选一（优先级 instrument_id > standard_ticker > ticker），
-         *     按 end_date 解析。四数据集均 experimental，须显式
+         *     按 end_date 解析。资金画像数据均 experimental，须显式
          *     allow_experimental_data=true。
          *
          *     Raises:
@@ -2363,11 +2364,7 @@ export interface paths {
         put?: never;
         /**
          * Post Etf Nav
-         * @description 查询 ETF 净值序列（latest_available：库内现存行，无 PIT 过滤，#628 标注）.
-         *
-         *     数据不可得（读取器未配置或无数据）时返回空 points，由前端诚实降级；
-         *     data_coverage 携带 etf_nav 数据集覆盖限制（测量时点快照），用于区分
-         *     「正常空」与「库尾未更新/不覆盖」，并随图表与导出传播。
+         * @description 查询同一标准发布的最新可见 ETF 单位净值和实际覆盖范围。
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
@@ -8278,6 +8275,35 @@ export interface components {
             reason: "missing_benchmark_close";
         };
         /**
+         * BacktestDateWindow
+         * @description Inclusive open-session bounds.
+         */
+        BacktestDateWindow: {
+            /**
+             * End Date
+             * Format: date
+             */
+            end_date: string;
+            /**
+             * Start Date
+             * Format: date
+             */
+            start_date: string;
+        };
+        /** BacktestDecisionCoverageResponse */
+        BacktestDecisionCoverageResponse: {
+            /** Ranked Count */
+            ranked_count?: number | null;
+            /** Requested Top K */
+            requested_top_k?: number | null;
+            /** Selected Count */
+            selected_count?: number | null;
+            /** Target Count */
+            target_count: number;
+            /** Trade Date */
+            trade_date: string;
+        };
+        /**
          * BacktestFinancialCoverage
          * @description Visible and jointly usable members of one dated strategy decision.
          */
@@ -8321,6 +8347,10 @@ export interface components {
              * @default []
              */
             decision_dates: string[];
+            /** Effective End Date */
+            effective_end_date?: string | null;
+            /** Effective Start Date */
+            effective_start_date?: string | null;
             /**
              * Eligible
              * @default false
@@ -8346,6 +8376,8 @@ export interface components {
              * @default []
              */
             missing_datasets: string[];
+            /** Planned Trading Days */
+            planned_trading_days?: number | null;
             /**
              * Preview Only
              * @description Only publication metadata and calendar were checked.
@@ -8360,6 +8392,22 @@ export interface components {
             scope_key?: string | null;
             /** Start Date */
             start_date?: string | null;
+            suggested_window?: components["schemas"]["BacktestSuggestedWindow"] | null;
+            /** Warmup Sessions */
+            warmup_sessions?: number | null;
+        };
+        /** BacktestOrderExecutionGapResponse */
+        BacktestOrderExecutionGapResponse: {
+            /** Can Retry */
+            can_retry: boolean;
+            /** Instrument Id */
+            instrument_id: number;
+            /** Order Id */
+            order_id: string;
+            /** Reason */
+            reason: string;
+            /** Trade Date */
+            trade_date: string;
         };
         /**
          * BacktestPublicationOption
@@ -8388,6 +8436,9 @@ export interface components {
             benchmark_gap?: components["schemas"]["BacktestBenchmarkGapResponse"] | null;
             /** Benchmark Status */
             benchmark_status?: ("complete" | "unavailable" | "not_configured") | null;
+            coverage?: components["schemas"]["BacktestRunCoverageResponse"] | null;
+            /** Decision Coverage */
+            decision_coverage?: components["schemas"]["BacktestDecisionCoverageResponse"][] | null;
             /**
              * Decision Dates
              * @description 冻结日历计划的决策日
@@ -8414,6 +8465,8 @@ export interface components {
              * @description NAV series (float list)
              */
             nav_series?: number[] | null;
+            /** Order Execution Gaps */
+            order_execution_gaps?: components["schemas"]["BacktestOrderExecutionGapResponse"][] | null;
             /** Paid Rights */
             paid_rights?: components["schemas"]["PaidRightsDecisionResponse"][] | null;
             /**
@@ -8441,6 +8494,8 @@ export interface components {
              * @default
              */
             run_id: string;
+            /** Skipped Sessions */
+            skipped_sessions?: string[] | null;
             /**
              * Strategy Decision Dates
              * @description 本段实际生成策略目标的日期
@@ -8472,6 +8527,12 @@ export interface components {
             data_version_id?: string | null;
             /** Decision Dates */
             decision_dates?: string[];
+            /** Discarded Sessions */
+            discarded_sessions?: string[] | null;
+            /** Effective End Date */
+            effective_end_date?: string | null;
+            /** Effective Start Date */
+            effective_start_date?: string | null;
             /** End Date */
             end_date?: string | null;
             /** Financial Coverage */
@@ -8525,6 +8586,52 @@ export interface components {
             universe: string;
         };
         /**
+         * BacktestRunCoverageResponse
+         * @description Archived request, execution window and last trustworthy account point.
+         */
+        BacktestRunCoverageResponse: {
+            /** Actual End Date */
+            actual_end_date?: string | null;
+            /** Actual Start Date */
+            actual_start_date?: string | null;
+            /** Completed Trading Days */
+            completed_trading_days?: number | null;
+            /** Data Version Id */
+            data_version_id?: string | null;
+            /** Discarded Sessions */
+            discarded_sessions?: string[] | null;
+            /** Effective Decisions */
+            effective_decisions?: number | null;
+            /** Effective End Date */
+            effective_end_date?: string | null;
+            /** Effective Start Date */
+            effective_start_date?: string | null;
+            /** Information Cutoff */
+            information_cutoff?: string | null;
+            /** Last Trusted Nav */
+            last_trusted_nav?: number | null;
+            /** Limitations */
+            limitations?: string[];
+            /** Planned Decisions */
+            planned_decisions?: number | null;
+            /** Planned Sessions */
+            planned_sessions?: string[] | null;
+            /** Planned Trading Days */
+            planned_trading_days?: number | null;
+            /** Requested End Date */
+            requested_end_date?: string | null;
+            /** Requested Start Date */
+            requested_start_date?: string | null;
+            /** Stop Reason */
+            stop_reason?: string | null;
+            /** Terminal Status */
+            terminal_status: string;
+            /** Warmup Sessions */
+            warmup_sessions?: number | null;
+            /** Warmup Start Date */
+            warmup_start_date?: string | null;
+        };
+        /**
          * BacktestRunTriggerResponse
          * @description 回测触发响应.
          */
@@ -8538,6 +8645,24 @@ export interface components {
             status: string;
             /** Strategy Id */
             strategy_id: string;
+        };
+        /**
+         * BacktestSuggestedWindow
+         * @description A fully qualified window and the open sessions it omits.
+         */
+        BacktestSuggestedWindow: {
+            /** Discarded Sessions */
+            discarded_sessions: string[];
+            /**
+             * End Date
+             * Format: date
+             */
+            end_date: string;
+            /**
+             * Start Date
+             * Format: date
+             */
+            start_date: string;
         };
         /**
          * BacktestUsageContextResponse
@@ -8890,12 +9015,12 @@ export interface components {
         };
         /**
          * CapitalProfileQuery
-         * @description 个股资金画像查询参数(必需 moneyflow/top_list/top_inst＋可选两融).
+         * @description 个股资金画像查询参数，含窗口观察及截止日质押.
          */
         CapitalProfileQuery: {
             /**
              * Allow Experimental Data
-             * @description 显式允许 experimental 数据集(资金画像四数据集均 experimental)
+             * @description 显式允许资金画像使用 experimental 数据集
              * @default false
              */
             allow_experimental_data: boolean;
@@ -8929,7 +9054,7 @@ export interface components {
         };
         /**
          * CapitalProfileResponse
-         * @description 个股资金画像响应(四数据集同标的同窗口联看).
+         * @description 个股资金画像窗口及质押时点信息.
          */
         CapitalProfileResponse: {
             /**
@@ -8941,6 +9066,8 @@ export interface components {
             margin_trading: components["schemas"]["MarginBlock"];
             /** @description 逐日资金流(必需) */
             moneyflow: components["schemas"]["MoneyflowBlock"];
+            /** @description 可选的质押时点观察 */
+            pledge_ratio?: components["schemas"]["PledgeProfileResponse"] | null;
             /** @description 龙虎榜席位(必需) */
             top_inst: components["schemas"]["TopInstBlock"];
             /** @description 龙虎榜事件(必需) */
@@ -10161,6 +10288,8 @@ export interface components {
              * @default false
              */
             allow_experimental_data: boolean;
+            /** @description 固定版核验后的开市区间。保留原请求日期。 */
+            confirmed_window?: components["schemas"]["BacktestDateWindow"] | null;
             /** @description 成本模型配置 */
             cost_config?: components["schemas"]["CostConfigRequest"] | null;
             /**
@@ -12195,14 +12324,16 @@ export interface components {
         };
         /**
          * EtfNavResponse
-         * @description ETF 净值响应（latest_available：库内现存行，无 PIT 过滤，#628 标注）.
-         *
-         *     空点列与「库尾未更新/不覆盖」经 data_coverage 区分；
-         *     语义与覆盖随数据传播到图表与导出（受限研究不包装为严格 PIT）.
+         * @description 同一标准发布下的 ETF 最新可见单位净值。
          */
         EtfNavResponse: {
             /** @description etf_nav 数据集覆盖限制（测量时点快照；空点列时用于区分不覆盖） */
             data_coverage?: components["schemas"]["DataCoverageInfo"] | null;
+            /**
+             * Data Version Id
+             * @description 标准发布版本
+             */
+            data_version_id?: string | null;
             /**
              * Instrument Id
              * @description 标的 ID
@@ -12215,7 +12346,7 @@ export interface components {
             points: components["schemas"]["EtfNavPoint"][];
             /**
              * Read Semantics
-             * @description 读取时间语义：latest_available=现存行无 PIT 过滤
+             * @description 读取时间语义：latest_available=请求时最新可见标准数据
              * @default latest_available
              * @enum {string}
              */
@@ -15279,10 +15410,11 @@ export interface components {
             trade_date: string;
             /** Volume */
             volume: number;
+            week?: components["schemas"]["MarketChartWeekResponse"] | null;
         };
         /**
          * MarketChartQuery
-         * @description Chart read with a server-owned decision cutoff and retained sources.
+         * @description Chart read under an explicit historical cutoff or the server clock.
          */
         MarketChartQuery: {
             /** @default none */
@@ -15292,6 +15424,8 @@ export interface components {
              * @default false
              */
             allow_experimental_data: boolean;
+            /** As Of */
+            as_of?: string | null;
             /**
              * End Date
              * Format: date
@@ -15315,6 +15449,8 @@ export interface components {
         MarketChartResponse: {
             /** Adjustment */
             adjustment: string;
+            /** Adjustment Anchor Date */
+            adjustment_anchor_date?: string | null;
             /**
              * As Of
              * Format: date-time
@@ -15324,6 +15460,8 @@ export interface components {
             bars: components["schemas"]["MarketChartBarResponse"][];
             /** Calendar Snapshot Ids */
             calendar_snapshot_ids: string[];
+            /** Data Version Id */
+            data_version_id?: string | null;
             /** Instrument Id */
             instrument_id: number;
             /**
@@ -15333,10 +15471,21 @@ export interface components {
             knowledge_cutoff: string;
             /** Latest Price Date */
             latest_price_date: string | null;
+            latest_week?: components["schemas"]["MarketChartWeekResponse"] | null;
+            /**
+             * Missing Adjustment Sessions
+             * @default []
+             */
+            missing_adjustment_sessions: string[];
             /** Missing Sessions */
             missing_sessions: string[];
             /** Period */
             period: string;
+            /**
+             * Provisional Adjustment
+             * @default false
+             */
+            provisional_adjustment: boolean;
             /**
              * Publication Cutoff
              * Format: date-time
@@ -15350,6 +15499,27 @@ export interface components {
             stale_reason: string | null;
             /** Timezone */
             timezone: string;
+        };
+        /**
+         * MarketChartWeekResponse
+         * @description Weekly candle completeness and its exchange-session evidence.
+         */
+        MarketChartWeekResponse: {
+            /** Last Open Session */
+            last_open_session: string | null;
+            /** Missing Adjustment Sessions */
+            missing_adjustment_sessions: string[];
+            /** No Trade Sessions */
+            no_trade_sessions: string[];
+            /** Price Sessions */
+            price_sessions: string[];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "closed" | "forming" | "incomplete" | "no_trades";
+            /** Uncovered Sessions */
+            uncovered_sessions: string[];
         };
         /**
          * MarketContextDriverResponse
@@ -16613,6 +16783,62 @@ export interface components {
             idempotency_key: string;
             /** Reason */
             reason: string;
+        };
+        /**
+         * PledgeProfileResponse
+         * @description 截止可见的最近质押期，无本期合格值时仍可读上期.
+         */
+        PledgeProfileResponse: {
+            /**
+             * As Of Date
+             * Format: date
+             */
+            as_of_date: string;
+            /**
+             * Expected Report Date
+             * Format: date
+             * @description 周五统计期核对锚
+             */
+            expected_report_date: string;
+            latest?: components["schemas"]["PledgeProfileRow"] | null;
+            /** Read Error */
+            read_error?: string | null;
+            /**
+             * Read Semantics
+             * @default pit_asof
+             * @constant
+             */
+            read_semantics: "pit_asof";
+        };
+        /**
+         * PledgeProfileRow
+         * @description 一项可见的合格质押观察.
+         */
+        PledgeProfileRow: {
+            /**
+             * Available At
+             * Format: date-time
+             */
+            available_at: string;
+            /** Data Version Id */
+            data_version_id: string;
+            /**
+             * Observed At
+             * Format: date-time
+             */
+            observed_at: string;
+            /**
+             * Pledge Ratio
+             * @description 质押比例按百分数返回
+             */
+            pledge_ratio: number;
+            /**
+             * Report Date
+             * Format: date
+             */
+            report_date: string;
+            /** Source Snapshot Id */
+            source_snapshot_id: string;
         };
         /**
          * PnlSummaryResponse

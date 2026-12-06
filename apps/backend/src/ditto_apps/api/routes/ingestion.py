@@ -156,7 +156,7 @@ async def get_workstation_input(
             return APIResponse(
                 data=WorkstationInputResponse(
                     baseline_id=baseline.baseline_id,
-                    input_identity=share.snapshot_id if share else None,
+                    input_identity=share.data_version_id if share else None,
                     through=share.trade_date if share else None,
                     source_cutoff=share.knowledge_cutoff if share else None,
                     joint_versions=versions,

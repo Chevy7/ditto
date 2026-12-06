@@ -15,6 +15,7 @@ from datetime import date, timedelta
 import polars as pl
 from ditto_platform.foundation import logger
 
+from ditto_data.catalog.dataset_spec import pledge_report_date
 from ditto_data.sources.tushare._fundamental import (
     fetch_balance_sheet as _fetch_balance_sheet,
 )
@@ -231,15 +232,8 @@ def fetch_margin_trading(
 
 
 def _pledge_snapshot_date(trade_date: str) -> str:
-    """
-    Resolve the pledge_stat weekly snapshot date on or before ``trade_date``.
-
-    pledge_stat 按周发布（快照日为周五），``end_date`` 为精确匹配语义；
-    交易日 D 的请求统一解析为 ≤D 的最近周五，非快照日不发起空请求。
-    """
-    day = date.fromisoformat(trade_date)
-    snapshot = day - timedelta(days=(day.weekday() - 4) % 7)
-    return snapshot.strftime("%Y%m%d")
+    """Format the Friday reference date as Tushare's exact period token."""
+    return pledge_report_date(date.fromisoformat(trade_date)).strftime("%Y%m%d")
 
 
 def fetch_pledge_ratio(

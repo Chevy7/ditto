@@ -10476,6 +10476,78 @@
         "title": "BacktestBenchmarkGapResponse",
         "type": "object"
       },
+      "BacktestDateWindow": {
+        "description": "Inclusive open-session bounds.",
+        "properties": {
+          "end_date": {
+            "format": "date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "start_date": {
+            "format": "date",
+            "title": "Start Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start_date",
+          "end_date"
+        ],
+        "title": "BacktestDateWindow",
+        "type": "object"
+      },
+      "BacktestDecisionCoverageResponse": {
+        "properties": {
+          "ranked_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ranked Count"
+          },
+          "requested_top_k": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested Top K"
+          },
+          "selected_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Count"
+          },
+          "target_count": {
+            "title": "Target Count",
+            "type": "integer"
+          },
+          "trade_date": {
+            "title": "Trade Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trade_date",
+          "target_count"
+        ],
+        "title": "BacktestDecisionCoverageResponse",
+        "type": "object"
+      },
       "BacktestFinancialCoverage": {
         "description": "Visible and jointly usable members of one dated strategy decision.",
         "properties": {
@@ -10549,6 +10621,30 @@
             "title": "Decision Dates",
             "type": "array"
           },
+          "effective_end_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective End Date"
+          },
+          "effective_start_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Start Date"
+          },
           "eligible": {
             "default": false,
             "title": "Eligible",
@@ -10582,6 +10678,17 @@
             },
             "title": "Missing Datasets",
             "type": "array"
+          },
+          "planned_trading_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planned Trading Days"
           },
           "preview_only": {
             "default": false,
@@ -10633,6 +10740,27 @@
               }
             ],
             "title": "Start Date"
+          },
+          "suggested_window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BacktestSuggestedWindow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "warmup_sessions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warmup Sessions"
           }
         },
         "required": [
@@ -10640,6 +10768,39 @@
           "end_date"
         ],
         "title": "BacktestHistoricalCoverageResponse",
+        "type": "object"
+      },
+      "BacktestOrderExecutionGapResponse": {
+        "properties": {
+          "can_retry": {
+            "title": "Can Retry",
+            "type": "boolean"
+          },
+          "instrument_id": {
+            "title": "Instrument Id",
+            "type": "integer"
+          },
+          "order_id": {
+            "title": "Order Id",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "trade_date": {
+            "title": "Trade Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trade_date",
+          "order_id",
+          "instrument_id",
+          "reason",
+          "can_retry"
+        ],
+        "title": "BacktestOrderExecutionGapResponse",
         "type": "object"
       },
       "BacktestPublicationOption": {
@@ -10726,6 +10887,30 @@
             ],
             "title": "Benchmark Status"
           },
+          "coverage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BacktestRunCoverageResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "decision_coverage": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BacktestDecisionCoverageResponse"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Coverage"
+          },
           "decision_dates": {
             "anyOf": [
               {
@@ -10811,6 +10996,20 @@
             "description": "NAV series (float list)",
             "title": "Nav Series"
           },
+          "order_execution_gaps": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BacktestOrderExecutionGapResponse"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order Execution Gaps"
+          },
           "paid_rights": {
             "anyOf": [
               {
@@ -10856,6 +11055,20 @@
             "default": "",
             "title": "Run Id",
             "type": "string"
+          },
+          "skipped_sessions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skipped Sessions"
           },
           "strategy_decision_dates": {
             "anyOf": [
@@ -10936,6 +11149,42 @@
             },
             "title": "Decision Dates",
             "type": "array"
+          },
+          "discarded_sessions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discarded Sessions"
+          },
+          "effective_end_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective End Date"
+          },
+          "effective_start_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Start Date"
           },
           "end_date": {
             "anyOf": [
@@ -11080,6 +11329,231 @@
         "title": "BacktestRequestResponse",
         "type": "object"
       },
+      "BacktestRunCoverageResponse": {
+        "description": "Archived request, execution window and last trustworthy account point.",
+        "properties": {
+          "actual_end_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actual End Date"
+          },
+          "actual_start_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actual Start Date"
+          },
+          "completed_trading_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed Trading Days"
+          },
+          "data_version_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Version Id"
+          },
+          "discarded_sessions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discarded Sessions"
+          },
+          "effective_decisions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Decisions"
+          },
+          "effective_end_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective End Date"
+          },
+          "effective_start_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Start Date"
+          },
+          "information_cutoff": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Information Cutoff"
+          },
+          "last_trusted_nav": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Trusted Nav"
+          },
+          "limitations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Limitations",
+            "type": "array"
+          },
+          "planned_decisions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planned Decisions"
+          },
+          "planned_sessions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planned Sessions"
+          },
+          "planned_trading_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planned Trading Days"
+          },
+          "requested_end_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested End Date"
+          },
+          "requested_start_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested Start Date"
+          },
+          "stop_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Reason"
+          },
+          "terminal_status": {
+            "title": "Terminal Status",
+            "type": "string"
+          },
+          "warmup_sessions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warmup Sessions"
+          },
+          "warmup_start_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warmup Start Date"
+          }
+        },
+        "required": [
+          "terminal_status"
+        ],
+        "title": "BacktestRunCoverageResponse",
+        "type": "object"
+      },
       "BacktestRunTriggerResponse": {
         "description": "回测触发响应.",
         "properties": {
@@ -11102,6 +11576,35 @@
           "strategy_id"
         ],
         "title": "BacktestRunTriggerResponse",
+        "type": "object"
+      },
+      "BacktestSuggestedWindow": {
+        "description": "A fully qualified window and the open sessions it omits.",
+        "properties": {
+          "discarded_sessions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Discarded Sessions",
+            "type": "array"
+          },
+          "end_date": {
+            "format": "date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "start_date": {
+            "format": "date",
+            "title": "Start Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start_date",
+          "end_date",
+          "discarded_sessions"
+        ],
+        "title": "BacktestSuggestedWindow",
         "type": "object"
       },
       "BacktestUsageContextResponse": {
@@ -11813,11 +12316,11 @@
         "type": "object"
       },
       "CapitalProfileQuery": {
-        "description": "个股资金画像查询参数(必需 moneyflow/top_list/top_inst＋可选两融).",
+        "description": "个股资金画像查询参数，含窗口观察及截止日质押.",
         "properties": {
           "allow_experimental_data": {
             "default": false,
-            "description": "显式允许 experimental 数据集(资金画像四数据集均 experimental)",
+            "description": "显式允许资金画像使用 experimental 数据集",
             "title": "Allow Experimental Data",
             "type": "boolean"
           },
@@ -11878,7 +12381,7 @@
         "type": "object"
       },
       "CapitalProfileResponse": {
-        "description": "个股资金画像响应(四数据集同标的同窗口联看).",
+        "description": "个股资金画像窗口及质押时点信息.",
         "properties": {
           "instrument_id": {
             "description": "标的 ID",
@@ -11892,6 +12395,17 @@
           "moneyflow": {
             "$ref": "#/components/schemas/MoneyflowBlock",
             "description": "逐日资金流(必需)"
+          },
+          "pledge_ratio": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PledgeProfileResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "可选的质押时点观察"
           },
           "top_inst": {
             "$ref": "#/components/schemas/TopInstBlock",
@@ -14411,6 +14925,17 @@
             "description": "显式允许 experimental 数据集进入研究态回测运行",
             "title": "Allow Experimental Data",
             "type": "boolean"
+          },
+          "confirmed_window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BacktestDateWindow"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "固定版核验后的开市区间。保留原请求日期。"
           },
           "cost_config": {
             "anyOf": [
@@ -19039,7 +19564,7 @@
         "type": "object"
       },
       "EtfNavResponse": {
-        "description": "ETF 净值响应（latest_available：库内现存行，无 PIT 过滤，#628 标注）.\n\n空点列与「库尾未更新/不覆盖」经 data_coverage 区分；\n语义与覆盖随数据传播到图表与导出（受限研究不包装为严格 PIT）.",
+        "description": "同一标准发布下的 ETF 最新可见单位净值。",
         "properties": {
           "data_coverage": {
             "anyOf": [
@@ -19051,6 +19576,18 @@
               }
             ],
             "description": "etf_nav 数据集覆盖限制（测量时点快照；空点列时用于区分不覆盖）"
+          },
+          "data_version_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "标准发布版本",
+            "title": "Data Version Id"
           },
           "instrument_id": {
             "description": "标的 ID",
@@ -19067,7 +19604,7 @@
           },
           "read_semantics": {
             "default": "latest_available",
-            "description": "读取时间语义：latest_available=现存行无 PIT 过滤",
+            "description": "读取时间语义：latest_available=请求时最新可见标准数据",
             "enum": [
               "latest_available",
               "pit_asof",
@@ -25785,6 +26322,16 @@
           "volume": {
             "title": "Volume",
             "type": "number"
+          },
+          "week": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MarketChartWeekResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -25806,7 +26353,7 @@
         "type": "object"
       },
       "MarketChartQuery": {
-        "description": "Chart read with a server-owned decision cutoff and retained sources.",
+        "description": "Chart read under an explicit historical cutoff or the server clock.",
         "properties": {
           "adjustment": {
             "$ref": "#/components/schemas/Adjustment",
@@ -25816,6 +26363,18 @@
             "default": false,
             "title": "Allow Experimental Data",
             "type": "boolean"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
           },
           "end_date": {
             "format": "date",
@@ -25857,6 +26416,17 @@
             "title": "Adjustment",
             "type": "string"
           },
+          "adjustment_anchor_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adjustment Anchor Date"
+          },
           "as_of": {
             "format": "date-time",
             "title": "As Of",
@@ -25875,6 +26445,17 @@
             },
             "title": "Calendar Snapshot Ids",
             "type": "array"
+          },
+          "data_version_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Version Id"
           },
           "instrument_id": {
             "title": "Instrument Id",
@@ -25896,6 +26477,24 @@
             ],
             "title": "Latest Price Date"
           },
+          "latest_week": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MarketChartWeekResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "missing_adjustment_sessions": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Adjustment Sessions",
+            "type": "array"
+          },
           "missing_sessions": {
             "items": {
               "type": "string"
@@ -25906,6 +26505,11 @@
           "period": {
             "title": "Period",
             "type": "string"
+          },
+          "provisional_adjustment": {
+            "default": false,
+            "title": "Provisional Adjustment",
+            "type": "boolean"
           },
           "publication_cutoff": {
             "format": "date-time",
@@ -25959,6 +26563,70 @@
           "bars"
         ],
         "title": "MarketChartResponse",
+        "type": "object"
+      },
+      "MarketChartWeekResponse": {
+        "description": "Weekly candle completeness and its exchange-session evidence.",
+        "properties": {
+          "last_open_session": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Open Session"
+          },
+          "missing_adjustment_sessions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Adjustment Sessions",
+            "type": "array"
+          },
+          "no_trade_sessions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "No Trade Sessions",
+            "type": "array"
+          },
+          "price_sessions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Price Sessions",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "closed",
+              "forming",
+              "incomplete",
+              "no_trades"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "uncovered_sessions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Uncovered Sessions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "status",
+          "last_open_session",
+          "price_sessions",
+          "no_trade_sessions",
+          "uncovered_sessions",
+          "missing_adjustment_sessions"
+        ],
+        "title": "MarketChartWeekResponse",
         "type": "object"
       },
       "MarketContextDriverResponse": {
@@ -28913,6 +29581,100 @@
           "reason"
         ],
         "title": "PausePaperSessionBody",
+        "type": "object"
+      },
+      "PledgeProfileResponse": {
+        "description": "截止可见的最近质押期，无本期合格值时仍可读上期.",
+        "properties": {
+          "as_of_date": {
+            "format": "date",
+            "title": "As Of Date",
+            "type": "string"
+          },
+          "expected_report_date": {
+            "description": "周五统计期核对锚",
+            "format": "date",
+            "title": "Expected Report Date",
+            "type": "string"
+          },
+          "latest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PledgeProfileRow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "read_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Read Error"
+          },
+          "read_semantics": {
+            "const": "pit_asof",
+            "default": "pit_asof",
+            "title": "Read Semantics",
+            "type": "string"
+          }
+        },
+        "required": [
+          "as_of_date",
+          "expected_report_date"
+        ],
+        "title": "PledgeProfileResponse",
+        "type": "object"
+      },
+      "PledgeProfileRow": {
+        "description": "一项可见的合格质押观察.",
+        "properties": {
+          "available_at": {
+            "format": "date-time",
+            "title": "Available At",
+            "type": "string"
+          },
+          "data_version_id": {
+            "title": "Data Version Id",
+            "type": "string"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "pledge_ratio": {
+            "description": "质押比例按百分数返回",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Pledge Ratio",
+            "type": "number"
+          },
+          "report_date": {
+            "format": "date",
+            "title": "Report Date",
+            "type": "string"
+          },
+          "source_snapshot_id": {
+            "title": "Source Snapshot Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "report_date",
+          "pledge_ratio",
+          "observed_at",
+          "available_at",
+          "source_snapshot_id",
+          "data_version_id"
+        ],
+        "title": "PledgeProfileRow",
         "type": "object"
       },
       "PnlSummaryResponse": {
@@ -41681,7 +42443,7 @@
     },
     "/api/v1/capital/profile": {
       "post": {
-        "description": "个股资金画像（#658 批次3：四数据集同标的同窗口联看）.\n\n必需块 moneyflow/top_list/top_inst（latest_available＝库内现存行，无 PIT\n过滤）；可选块 margin_trading（latest_available）带实际末端与待补列表\n（待补窗为尾部 5 个交易日，与夜修滑窗对齐）。\n每块携带 data_coverage 覆盖限制快照；无事件/空窗是合法状态，不冒充失败。\n\n标识符三选一（优先级 instrument_id > standard_ticker > ticker），\n按 end_date 解析。四数据集均 experimental，须显式\nallow_experimental_data=true。\n\nRaises:\n    NotFoundError: 404 如果标识符在 end_date 不可解析\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
+        "description": "个股资金画像窗口及最近合格质押.\n\n必需块 moneyflow/top_list/top_inst（latest_available＝库内现存行，无 PIT\n过滤）；可选块 margin_trading（latest_available）带实际末端与待补列表\n（待补窗为尾部 5 个交易日，与夜修滑窗对齐）。\n窗口块携带 data_coverage。质押按截至日查本地实际可见的最近合格期，\n连同应核期、实际观察、可用时点和规范版本返回。\n\n标识符三选一（优先级 instrument_id > standard_ticker > ticker），\n按 end_date 解析。资金画像数据均 experimental，须显式\nallow_experimental_data=true。\n\nRaises:\n    NotFoundError: 404 如果标识符在 end_date 不可解析\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
         "operationId": "capital_post_profile",
         "parameters": [
           {
@@ -49799,7 +50561,7 @@
     },
     "/api/v1/market/etf-nav": {
       "post": {
-        "description": "查询 ETF 净值序列（latest_available：库内现存行，无 PIT 过滤，#628 标注）.\n\n数据不可得（读取器未配置或无数据）时返回空 points，由前端诚实降级；\ndata_coverage 携带 etf_nav 数据集覆盖限制（测量时点快照），用于区分\n「正常空」与「库尾未更新/不覆盖」，并随图表与导出传播。\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "description": "查询同一标准发布的最新可见 ETF 单位净值和实际覆盖范围。\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "market_post_etf_nav",
         "parameters": [
           {

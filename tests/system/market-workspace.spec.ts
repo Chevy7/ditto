@@ -43,16 +43,17 @@ function daysBefore(date: string, days: number): string {
 	return parsed.toISOString().slice(0, 10);
 }
 
-async function fetchCalendarAnchor(page: Page): Promise<string> {
-	const response = await page.request.get(`${apiOrigin}/api/v1/ingestion/status`, { headers: API_HEADERS });
+async function fetchStandardAnchor(page: Page): Promise<string> {
+	const response = await page.request.get(`${apiOrigin}/api/v1/ingestion/close-readiness?view=receipt`, {
+		headers: API_HEADERS,
+	});
 	expect(response.status()).toBe(200);
 	const payload = (await response.json()).data as {
-		datasets: Array<{ dataset: string; latest_date: string | null; latest_status: string | null }>;
+		workstation_baseline: { scope_through: { csi_a_share: string; csi_etf_broad: string } };
 	};
-	const calendar = payload.datasets.find((dataset) => dataset.dataset === "calendar");
-	expect(calendar?.latest_status).toBe("success");
-	expect(calendar?.latest_date).toBeTruthy();
-	return calendar?.latest_date ?? "";
+	const scopes = payload.workstation_baseline.scope_through;
+	expect(scopes.csi_a_share).toBe(scopes.csi_etf_broad);
+	return scopes.csi_a_share;
 }
 
 async function fetchQuoteExpectation(
@@ -102,13 +103,14 @@ async function rowQuote(page: Page, name: string): Promise<ReturnType<Page["loca
 }
 
 test.describe.serial("post-market observation to anchored instrument workspace over a seeded production API", () => {
-	test("markets landing shows the most recent complete trading day from real ingestion results", async ({ page }) => {
+	test("markets landing uses the active close baseline with a future calendar coverage end", async ({ page }) => {
 		const browserErrors = captureBrowserErrors(page);
-		const anchor = await fetchCalendarAnchor(page);
+		const anchor = await fetchStandardAnchor(page);
 		await page.goto(`${webOrigin}/markets`);
 		const anchorItem = page.locator('[data-info-unit="market-observation-anchor"]');
 		await expect(anchorItem).toContainText("最近完整交易日");
 		await expect(anchorItem).toContainText(anchor);
+		await expect(anchorItem).not.toContainText("2027-12-31");
 		// 本 fixture 未播种市场上下文证据：上下文面板如实失败并提供重试，
 		// 但盘后锚点、标的目录等仍可用任务不被封死（部分缺失不伪装完整）。
 		const contextError = page.locator('[data-info-unit="market-context-error"]');
@@ -124,7 +126,7 @@ test.describe.serial("post-market observation to anchored instrument workspace o
 		page,
 	}) => {
 		const browserErrors = captureBrowserErrors(page);
-		const anchor = await fetchCalendarAnchor(page);
+		const anchor = await fetchStandardAnchor(page);
 		const stockQuote = await fetchQuoteExpectation(page, STOCK_ID, anchor);
 
 		// 真实操作加入自选（名称检索 → 保存），不用 API 代替用户动作。
@@ -190,7 +192,7 @@ test.describe.serial("post-market observation to anchored instrument workspace o
 
 	test("ETF leg reuses NAV evidence with its own dates and returns to the watchlist", async ({ page }) => {
 		const browserErrors = captureBrowserErrors(page);
-		const anchor = await fetchCalendarAnchor(page);
+		const anchor = await fetchStandardAnchor(page);
 		const etfQuote = await fetchQuoteExpectation(page, ETF_ID, anchor);
 
 		await page.goto(`${webOrigin}/markets/watchlist`);
@@ -242,7 +244,7 @@ test.describe.serial("post-market observation to anchored instrument workspace o
 
 	test("长停牌复牌对象经加宽观察窗取到真实涨跌，表与图同口径", async ({ page }) => {
 		const browserErrors = captureBrowserErrors(page);
-		const anchor = await fetchCalendarAnchor(page);
+		const anchor = await fetchStandardAnchor(page);
 		// 该对象前一根 K 距锚点 81 个自然日：涨跌按图表同一观察窗（观察日−1 年）计算。
 		const quote = await fetchQuoteExpectation(page, SUSPENDED_ID, anchor, { startDays: 366 });
 
@@ -263,7 +265,7 @@ test.describe.serial("post-market observation to anchored instrument workspace o
 test("候选理由与次日计划经真实 API 持久化，刷新后按原观察日期重开", async ({
 	page,
 }) => {
-	const anchor = await fetchCalendarAnchor(page);
+	const anchor = await fetchStandardAnchor(page);
 
 	// 真实操作加入自选（名称检索 → 保存），不用 API 代替用户动作。
 	await page.goto(`${webOrigin}/markets/watchlist`);
@@ -273,7 +275,7 @@ test("候选理由与次日计划经真实 API 持久化，刷新后按原观察
 	await page.getByRole("button", { name: `加入自选 ${STOCK_NAME}` }).click();
 
 	const panel = page.locator('[data-info-unit="watchlist-next-day-plan"]');
-	// 观察日期默认锚定最近完整交易日（calendar 真实摄取结果）。
+	// 观察日期默认锚定两市场的正式收盘日。
 	await expect(panel.getByLabel("观察日期")).toHaveValue(anchor);
 	await panel.getByRole("checkbox", { name: new RegExp(STOCK_NAME) }).check();
 	await panel

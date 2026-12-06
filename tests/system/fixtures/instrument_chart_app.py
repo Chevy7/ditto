@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 import polars as pl
 from ditto_apps.registry.fresh_runtime import create_fresh_runtime
 from ditto_apps.scripts.data_kd_stock_correction import apply_dataset, scan_dataset
+from ditto_data.catalog.source_snapshot import ProviderSnapshot
 from ditto_data.config.data_store import DataStoreSettings
 from ditto_data.di.capital import CapitalProvider
 from ditto_data.ingestion.ingestion_log_store import IngestionLogStore
@@ -28,7 +29,11 @@ from ditto_platform.foundation import (
     SQLitePool,
 )
 
-from tests.system.fixtures.retained_payload import retain_fixture_payload
+from tests.system.fixtures.retained_payload import (
+    publish_fixture_etf_nav,
+    publish_fixture_market,
+    retain_fixture_payload,
+)
 
 if os.environ.get("DITTO_ENVIRONMENT") != "testing":
     raise RuntimeError("instrument chart fixture requires testing mode")
@@ -106,23 +111,38 @@ def _adj_frame(instrument_id: int) -> pl.DataFrame:
     return pl.DataFrame(rows)
 
 
-def _seed_retained_charts(client: SQLiteClient, state_root: Path) -> None:
-    # Chart candles and adjustment use the same retained provider evidence as
-    # production, rather than the unversioned market read model above.
+def _seed_retained_charts(
+    client: SQLiteClient, state_root: Path, calendar: pl.DataFrame
+) -> None:
+    retained: dict[str, tuple[ProviderSnapshot, pl.DataFrame]] = {}
     for dataset, frames in (
+        ("calendar", [calendar]),
         ("etf_daily", [_bars_frame(ETF_ID, 4.0), _bars_frame(ETF_NO_NAV_ID, 3.0)]),
         ("stock_daily", [_bars_frame(STOCK_ID, 1500.0)]),
         ("adj_factor", [_adj_frame(STOCK_ID)]),
+        (
+            "stock_status",
+            [
+                calendar.filter(pl.col("is_open")).select(
+                    "trade_date",
+                    pl.lit(STOCK_ID).alias("instrument_id"),
+                    pl.lit(False).alias("is_suspended"),
+                    pl.lit(None, dtype=pl.String).alias("suspend_timing"),
+                )
+            ],
+        ),
     ):
-        frame = pl.concat(frames).with_columns(
-            pl.when(pl.col("instrument_id") == ETF_ID)
-            .then(pl.lit("510300.SH"))
-            .when(pl.col("instrument_id") == ETF_NO_NAV_ID)
-            .then(pl.lit("159915.SZ"))
-            .otherwise(pl.lit("600519.SH"))
-            .alias("source_ticker"),
-            pl.col("trade_date").alias("event_time"),
-        )
+        frame = pl.concat(frames)
+        if dataset != "calendar":
+            frame = frame.with_columns(
+                pl.when(pl.col("instrument_id") == ETF_ID)
+                .then(pl.lit("510300.SH"))
+                .when(pl.col("instrument_id") == ETF_NO_NAV_ID)
+                .then(pl.lit("159915.SZ"))
+                .otherwise(pl.lit("600519.SH"))
+                .alias("source_ticker"),
+                pl.col("trade_date").alias("event_time"),
+            )
         if dataset == "etf_daily":
             # Same trading date as a deliberate gap, but unknowable at the
             # browser decision cutoff. PIT must hide this extreme value.
@@ -148,14 +168,28 @@ def _seed_retained_charts(client: SQLiteClient, state_root: Path) -> None:
                 ],
                 how="diagonal_relaxed",
             )
-        retain_fixture_payload(
+        receipt = retain_fixture_payload(
             client,
             state_root,
             dataset_id=dataset,
-            source="tushare",
+            source="recorded" if dataset == "calendar" else "tushare",
             payload=frame,
             created_at=datetime(2026, 5, 21, 9, tzinfo=UTC),
         )
+        retained[dataset] = receipt, frame
+    publish_fixture_market(
+        state_root,
+        {
+            name: retained[name]
+            for name in ("calendar", "stock_daily", "stock_status", "adj_factor")
+        },
+        asset_class="stock",
+    )
+    publish_fixture_market(
+        state_root,
+        {name: retained[name] for name in ("calendar", "etf_daily")},
+        asset_class="etf",
+    )
 
 
 def _seed_corrected_capital(client: SQLiteClient, state: Path) -> None:
@@ -356,16 +390,12 @@ def _seed(root: Path) -> None:
         }
         for index, day in enumerate(_TRADING_DAYS)
     ]
-    disclosed_store.write(
-        "market/etf/nav",
-        pl.DataFrame(nav_rows).with_columns(
-            pl.col("trade_date").str.to_date(),
-            pl.lit(None, dtype=pl.Date).alias("knowledge_date"),
-        ),
-        OnDuplicate.ERROR.value,
-        year=2026,
+    publish_fixture_etf_nav(
+        client,
+        root / "state",
+        pl.DataFrame(nav_rows),
+        observed=datetime(2026, 5, 21, 9, tzinfo=UTC),
     )
-    _seed_retained_charts(client, root / "state")
     # ETF candidate comparison and chart use the same retained calendar.
     open_days = {day.isoformat() for day in tracking_days}
     # 页面默认研究日期/截至日期按交易所时区的"今天"（上海比 UTC 早 8 小时，
@@ -385,13 +415,10 @@ def _seed(root: Path) -> None:
         calendar_days.append(day_cursor.isoformat())
         calendar_open.append(day_cursor.isoformat() in open_days)
         day_cursor += timedelta(days=1)
-    retain_fixture_payload(
+    _seed_retained_charts(
         client,
         root / "state",
-        dataset_id="calendar",
-        source="recorded",
-        payload=pl.DataFrame({"trade_date": calendar_days, "is_open": calendar_open}),
-        created_at=datetime(2026, 5, 21, 9, tzinfo=UTC),
+        pl.DataFrame({"trade_date": calendar_days, "is_open": calendar_open}),
     )
     client.executemany(
         "INSERT OR IGNORE INTO trading_calendar (trade_date, is_open) VALUES (?, 1)",

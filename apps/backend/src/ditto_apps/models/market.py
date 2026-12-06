@@ -16,7 +16,14 @@ from enum import StrEnum
 from typing import Annotated, Any, Literal, Self
 
 import polars as pl
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    model_validator,
+)
 
 from ditto_apps.models._date_helpers import DateField, format_date, format_float
 from ditto_apps.models.common import DataCoverageInfo, ReadSemantics
@@ -140,7 +147,7 @@ class Bar(BaseModel):
 
 
 class MarketChartQuery(BaseModel):
-    """Chart read with a server-owned decision cutoff and retained sources."""
+    """Chart read under an explicit historical cutoff or the server clock."""
 
     instrument_id: int = Field(gt=0)
     start_date: date
@@ -148,12 +155,26 @@ class MarketChartQuery(BaseModel):
     period: Literal["daily", "weekly", "monthly"] = "daily"
     adjustment: AdjustmentField = Adjustment.NONE
     allow_experimental_data: bool = False
+    as_of: AwareDatetime | None = None
 
     @model_validator(mode="after")
     def valid_range(self) -> Self:
         if self.start_date > self.end_date:
             raise ValueError("start_date must not exceed end_date")
         return self
+
+
+class MarketChartWeekResponse(BaseModel):
+    """Weekly candle completeness and its exchange-session evidence."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    status: Literal["closed", "forming", "incomplete", "no_trades"]
+    last_open_session: str | None
+    price_sessions: tuple[str, ...]
+    no_trade_sessions: tuple[str, ...]
+    uncovered_sessions: tuple[str, ...]
+    missing_adjustment_sessions: tuple[str, ...]
 
 
 class MarketChartBarResponse(BaseModel):
@@ -172,6 +193,7 @@ class MarketChartBarResponse(BaseModel):
     available_at: datetime
     published_at: datetime
     partial: bool
+    week: MarketChartWeekResponse | None = None
 
 
 class MarketChartResponse(BaseModel):
@@ -189,6 +211,11 @@ class MarketChartResponse(BaseModel):
     stale_reason: str | None
     missing_sessions: tuple[str, ...]
     bars: tuple[MarketChartBarResponse, ...]
+    data_version_id: str | None = None
+    latest_week: MarketChartWeekResponse | None = None
+    missing_adjustment_sessions: tuple[str, ...] = ()
+    adjustment_anchor_date: str | None = None
+    provisional_adjustment: bool = False
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -256,19 +283,15 @@ class EtfNavPoint(BaseModel):
 
 
 class EtfNavResponse(BaseModel):
-    """
-    ETF 净值响应（latest_available：库内现存行，无 PIT 过滤，#628 标注）.
-
-    空点列与「库尾未更新/不覆盖」经 data_coverage 区分；
-    语义与覆盖随数据传播到图表与导出（受限研究不包装为严格 PIT）.
-    """
+    """同一标准发布下的 ETF 最新可见单位净值。"""
 
     instrument_id: int = Field(description="标的 ID")
     points: list[EtfNavPoint] = Field(description="净值点列")
     read_semantics: ReadSemantics = Field(
         default="latest_available",
-        description="读取时间语义：latest_available=现存行无 PIT 过滤",
+        description="读取时间语义：latest_available=请求时最新可见标准数据",
     )
+    data_version_id: str | None = Field(default=None, description="标准发布版本")
     data_coverage: DataCoverageInfo | None = Field(
         default=None,
         description="etf_nav 数据集覆盖限制（测量时点快照；空点列时用于区分不覆盖）",
@@ -395,7 +418,7 @@ class MarketContextResponse(BaseModel):
 
 def to_bar(row: dict[str, Any]) -> Bar:
     """
-    将数据库行转换为 Bar 模型.
+    将数据库行转换为 Bar 模型，保留价格精度.
 
     Args:
         row: 数据库行字典，包含 instrument_id, trade_date, open, high, low,
@@ -408,10 +431,10 @@ def to_bar(row: dict[str, Any]) -> Bar:
     return Bar(
         instrument_id=row["instrument_id"],
         trade_date=format_date(row["trade_date"]) or "",
-        open=format_float(row["open"]) or 0.0,
-        high=format_float(row["high"]) or 0.0,
-        low=format_float(row["low"]) or 0.0,
-        close=format_float(row["close"]) or 0.0,
+        open=row["open"] or 0.0,
+        high=row["high"] or 0.0,
+        low=row["low"] or 0.0,
+        close=row["close"] or 0.0,
         volume=format_float(row["volume"]) or 0.0,
         amount=format_float(row["amount"]) or 0.0,
         turnover_rate=format_float(row.get("turnover_rate")),

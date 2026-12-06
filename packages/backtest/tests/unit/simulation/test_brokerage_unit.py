@@ -323,6 +323,30 @@ class TestPlaceOrder:
 
 
 class TestProcessMarketOrder:
+    def test_quote_gap_is_saved_even_when_the_order_later_fills(self) -> None:
+        brokerage = BacktestBrokerage(
+            account=_account(),
+            order_book=_order_book(),
+            record_execution_gaps=True,
+        )
+        brokerage.place_order(_order())
+        other = InstrumentId(2)
+        assert not brokerage.process_pending(
+            _process_input(bars={other: _market_snapshot(other)})
+        )
+        gaps = brokerage.execution_gaps()
+        assert gaps is not None
+        (gap,) = gaps
+        assert (gap.trade_date, gap.order_id, gap.instrument_id, gap.reason) == (
+            "2026-01-01",
+            "ORD-001",
+            InstrumentId(1),
+            "missing_market_snapshot",
+        )
+        assert gap.can_retry
+        assert brokerage.process_pending(_process_input())
+        assert brokerage.execution_gaps() == (gap,)
+
     def test_market_buy_fills(self, brokerage: BacktestBrokerage) -> None:
         order = _order(quantity=1000)
         brokerage.place_order(order)

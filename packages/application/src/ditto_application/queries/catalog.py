@@ -38,6 +38,7 @@ from ditto_application.catalog_freshness import (
     dataset_namespace,
     observation_exemption,
     observed_at,
+    pledge_report_pending,
     select_source_from_coverage,
     source_coverage_evidence,
     source_coverage_for_scope,
@@ -495,6 +496,7 @@ class CatalogQueryFacade:
         )
         if reason in {
             "cycle_not_applicable",
+            "pending_publication",
             "regime_not_applicable",
             "registered_not_live",
             "market_closed",
@@ -587,9 +589,18 @@ class CatalogQueryFacade:
             if calendar_rows.height == 1 and calendar_rows["is_open"].item() is False:
                 return "market_closed"
         trading_days = self._calendar.list_trading_days if self._calendar else None
-        return observation_exemption(dataset, day, trading_days) or _incomplete_reason(
-            dataset, evidence, stored_rows
-        )
+        reason = observation_exemption(
+            dataset, day, trading_days
+        ) or _incomplete_reason(dataset, evidence, stored_rows)
+        if (
+            dataset == "pledge_ratio"
+            and reason in {"never_attempted", "suspected_supply_stop"}
+            and pledge_report_pending(
+                day, datetime.now(ZoneInfo("Asia/Shanghai")).date()
+            )
+        ):
+            return "pending_publication"
+        return reason
 
 
 def _incomplete_reason(

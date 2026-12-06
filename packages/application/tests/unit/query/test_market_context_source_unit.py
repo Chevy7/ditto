@@ -6,9 +6,11 @@ from pathlib import Path
 import polars as pl
 import pytest
 from ditto_application.exceptions import AppQueryError
+from ditto_application.market_context_observations import CONTEXT_OBSERVATION_SCOPE
 from ditto_application.queries.market_context import MarketContextFacts
 from ditto_application.queries.market_context_source import (
     ProviderPayloadMarketContextSource,
+    PublishedMarketContextSource,
 )
 from ditto_data.catalog import DataAssetRef
 from ditto_data.catalog.provider_payload import (
@@ -17,6 +19,11 @@ from ditto_data.catalog.provider_payload import (
 )
 from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotDraft
 from ditto_data.query.contracts import DatasetSnapshot, PITQueryContext
+from ditto_data.services.canonical_data import (
+    CanonicalDataService,
+    CanonicalDataset,
+    PublicationInputs,
+)
 
 
 class _SnapshotReader:
@@ -85,6 +92,57 @@ def _snapshot(
             created_at=created_at,
         )
     )
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_published_context_respects_revision_receipts(tmp_path: Path) -> None:
+    cutoff = datetime(2026, 8, 31, 8, tzinfo=UTC)
+    late = cutoff + timedelta(hours=1)
+    times = tuple(cutoff - timedelta(days=index) for index in range(20, -1, -1))
+    index = pl.DataFrame(
+        {
+            "source_ticker": ["000300.SH"] * 22,
+            "observation_date": [day.date() for day in (*times, cutoff)],
+            "knowledge_date": [day.date() for day in (*times, late)],
+            "event_time": (*times, cutoff),
+            "published_at": (*times, cutoff),
+            "available_at": (*times, late),
+            "source_snapshot_id": ["early"] * 21 + ["revision"],
+            "dataset_version": ["market.index_daily.v1"] * 22,
+            "close": [100.0 + index for index in range(21)] + [200.0],
+        }
+    )
+    sources = ("early", "revision")
+    catalog = CanonicalDataService(tmp_path)
+    catalog.publish(
+        {
+            "index_daily": CanonicalDataset(
+                index,
+                "observation_date",
+                ("source_ticker", "event_time", "source_snapshot_id"),
+            ),
+        },
+        PublicationInputs(
+            scope_key=CONTEXT_OBSERVATION_SCOPE,
+            source_observations=sources,
+            source_cutoff=late,
+            mapping_hash="1" * 64,
+            rules_hash="2" * 64,
+            code_hash="3" * 64,
+            environment_hash="4" * 64,
+            limitations=(),
+        ),
+    )
+    observations = (
+        DatasetSnapshot("index_daily", "market.index_daily.v1", sources, cutoff),
+    )
+    reference = PublishedMarketContextSource(catalog)
+    early = reference.load(PITQueryContext(cutoff, cutoff, cutoff, observations))
+    later = reference.load(PITQueryContext(late, late, cutoff, observations))
+    assert early.regime_input.benchmark_return_20d == pytest.approx(0.2)
+    assert early.regime_input.small_cap_return_20d is None
+    assert later.regime_input.benchmark_return_20d == pytest.approx(1.0)
 
 
 @pytest.mark.unit

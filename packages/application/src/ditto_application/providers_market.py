@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
 from dishka import Provider, Scope, provide
@@ -71,11 +72,12 @@ from ditto_application.queries.market_context_evidence import (
     MarketContextEvidenceQueryFacade,
 )
 from ditto_application.queries.market_context_source import (
-    ProviderPayloadMarketContextSource,
+    PublishedMarketContextSource,
 )
 from ditto_application.queries.metadata import MetadataQueryFacade
-from ditto_application.queries.provider_snapshot import ProviderSnapshotQuery
+from ditto_application.queries.pledge_history import read_pledge_history
 from ditto_application.queries.research import ResearchDatasetQuery
+from ditto_application.queries.selection_runs import SelectionRunQueryService
 from ditto_application.queries.snapshot_readiness import SnapshotReadinessQuery
 from ditto_application.queries.source import SourceDataPort, SourceQueryFacade
 from ditto_application.queries.technical_analysis import (
@@ -88,9 +90,10 @@ from ditto_application.queries.technical_analysis_evidence import (
     InstrumentTechnicalEvidenceQueryFacade,
 )
 from ditto_application.queries.technical_analysis_source import (
-    ProviderPayloadTechnicalAnalysisSource,
+    PublishedTechnicalAnalysisSource,
 )
 from ditto_application.queries.universe import UniverseQueryFacade
+from ditto_application.settings import ResearchExecutionSettings
 
 __all__ = ["AppMarketQueryProvider"]
 
@@ -107,21 +110,20 @@ class AppMarketQueryProvider(Provider):
         payload_reader: ProviderPayloadReader,
         metadata: MetadataQueryFacade,
         market: MarketQueryFacade,
+        canonical: CanonicalDataService,
     ) -> MarketChartQueryFacade:
-        """Wire exact retained market and calendar evidence for charts."""
-        return MarketChartQueryFacade(snapshot_reader, payload_reader, metadata, market)
+        """Wire both market charts to verified publication inputs."""
+        return MarketChartQueryFacade(
+            snapshot_reader, payload_reader, metadata, market, canonical=canonical
+        )
 
     @provide
     def technical_analysis_source(
         self,
-        snapshot_reader: ProviderSnapshotReader,
-        payload_reader: ProviderPayloadReader,
+        canonical: CanonicalDataService,
     ) -> TechnicalAnalysisSourcePort:
-        """Load exact technical bars from retained provider payloads."""
-        return ProviderPayloadTechnicalAnalysisSource(
-            snapshot_reader=snapshot_reader,
-            payload_reader=payload_reader,
-        )
+        """Load technical bars from verified quote publications."""
+        return PublishedTechnicalAnalysisSource(canonical)
 
     @provide
     def technical_analysis_query(
@@ -136,9 +138,12 @@ class AppMarketQueryProvider(Provider):
         self,
         snapshot_reader: ProviderSnapshotReader,
         query: TechnicalAnalysisQueryPort,
+        selection_runs: SelectionRunQueryService,
     ) -> TechnicalAnalysisFacade:
         """Resolve exact source identities before technical evaluation."""
-        return TechnicalAnalysisFacade(snapshot_reader=snapshot_reader, query=query)
+        return TechnicalAnalysisFacade(
+            snapshot_reader=snapshot_reader, query=query, selection_runs=selection_runs
+        )
 
     @provide
     def instrument_technical_evidence_query_facade(
@@ -157,14 +162,10 @@ class AppMarketQueryProvider(Provider):
     @provide
     def market_context_source(
         self,
-        snapshot_reader: ProviderSnapshotReader,
-        payload_reader: ProviderPayloadReader,
+        canonical: CanonicalDataService,
     ) -> MarketContextSourcePort:
-        """Load exact PIT facts from immutable provider payload artifacts."""
-        return ProviderPayloadMarketContextSource(
-            snapshot_reader=snapshot_reader,
-            payload_reader=payload_reader,
-        )
+        """Load exact PIT facts from canonical publications."""
+        return PublishedMarketContextSource(canonical)
 
     @provide
     def market_context_query(
@@ -273,13 +274,13 @@ class AppMarketQueryProvider(Provider):
     def market_query_facade(
         self,
         market_service: MarketService,
-        capital_store: CapitalStore,
+        canonical: CanonicalDataService,
         settings: DataSourceSettings,
     ) -> MarketQueryFacade:
         """行情数据查询 facade — 隐藏内部查询类型."""
         return MarketQueryFacade(
             market_service=market_service,
-            capital_store=capital_store,
+            canonical=canonical,
             status_coverage={
                 ruling.source_ticker: ruling.coverage_from.isoformat()
                 for ruling in settings.stock_status_coverage_rulings
@@ -341,18 +342,18 @@ class AppMarketQueryProvider(Provider):
         canonical: CanonicalDataService,
         snapshots: ProviderSnapshotReader,
         lifecycle: PartitionLifecycleReader,
-        payloads: ProviderPayloadReader,
+        reads: SnapshotReadService,
         shares: FundShareCoverage,
-        replay: ProviderSnapshotQuery,
+        implementation: ResearchExecutionSettings,
     ) -> WorkstationBaselineService:
         """Bind the baseline to the same source and market readers as close checks."""
         return WorkstationBaselineService(
             canonical,
             snapshots,
             lifecycle,
-            SnapshotReadService(snapshots, payloads, lifecycle),
+            reads,
             shares,
-            replay,
+            implementation,
         )
 
     @provide
@@ -384,6 +385,7 @@ class AppMarketQueryProvider(Provider):
         readiness: SnapshotReadinessQuery,
         snapshots: ProviderSnapshotReader,
         payload_reader: ProviderPayloadReader,
+        canonical: CanonicalDataService,
     ) -> MetadataQueryFacade:
         """元数据查询 facade — 隐藏 SecurityQuery 和内部类型."""
         return MetadataQueryFacade(
@@ -391,15 +393,23 @@ class AppMarketQueryProvider(Provider):
             readiness=readiness,
             snapshots=snapshots,
             payloads=payload_reader,
+            canonical=canonical,
         )
 
     @provide
     def capital_query_facade(
         self,
         capital_store: CapitalStore,
+        canonical: CanonicalDataService,
+        metadata_service: MetadataService,
     ) -> CapitalQueryFacade:
         """资金查询 facade — 隐藏 CQRS 端口类型."""
-        return CapitalQueryFacade(capital_store=capital_store)
+        return CapitalQueryFacade(
+            capital_store=capital_store,
+            pledge_history=partial(
+                read_pledge_history, canonical, metadata_service.instrument
+            ),
+        )
 
     @provide
     def capital_profile_query_facade(
@@ -407,7 +417,7 @@ class AppMarketQueryProvider(Provider):
         capital_query_facade: CapitalQueryFacade,
         metadata_service: MetadataService,
     ) -> CapitalProfileQueryFacade:
-        """个股资金画像 facade — 四数据集窗口联看（#658 批次3）."""
+        """个股资金窗口与质押时点画像."""
         return CapitalProfileQueryFacade(
             capital=capital_query_facade,
             calendar=metadata_service.calendar,
@@ -421,6 +431,7 @@ class AppMarketQueryProvider(Provider):
         lifecycle: PartitionLifecycleReader,
         snapshot_reads: SnapshotReadService,
         metadata_service: MetadataService,
+        canonical: CanonicalDataService,
     ) -> FundamentalQueryFacade:
         """基本面查询 facade — 隐藏 CQRS 端口类型."""
         return FundamentalQueryFacade(
@@ -429,6 +440,7 @@ class AppMarketQueryProvider(Provider):
             lifecycle,
             snapshot_reads,
             metadata_service.instrument,
+            canonical=canonical,
         )
 
     @provide
@@ -440,9 +452,10 @@ class AppMarketQueryProvider(Provider):
     def macro_query_facade(
         self,
         macro_service: MacroService,
+        canonical: CanonicalDataService,
     ) -> MacroQueryFacade:
         """宏观查询 facade — 隐藏 MacroQuery 和枚举类型."""
-        return MacroQueryFacade(macro_service=macro_service)
+        return MacroQueryFacade(macro_service=macro_service, canonical=canonical)
 
     @provide
     def fx_query_facade(

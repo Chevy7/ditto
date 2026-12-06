@@ -1265,9 +1265,10 @@ def test_sample_time_spine_resolves_day_visible_snapshots(research_state, monkey
     reads = {"count": 0}
     original_read = SnapshotReadService.read
 
-    def counting_read(self, snapshot_id):
+    def counting_read(self, snapshot_id, **kwargs):
+        assert kwargs["completed_before"].utcoffset() is not None
         reads["count"] += 1
-        return original_read(self, snapshot_id)
+        return original_read(self, snapshot_id, **kwargs)
 
     with closing(_make_test_container()) as container:
         client = container.get(SQLiteClient)
@@ -1315,8 +1316,28 @@ def test_sample_time_spine_resolves_day_visible_snapshots(research_state, monkey
         (1, date(2026, 3, 11), False),
     ]
     assert frame["universe_exclusion_reasons"].to_list() == ["", "SUSPENDED"]
-    # Pinned payloads are read exactly once per build, not once per trade date.
+    # The publisher loads each receipt once. An identical build reuses the publication.
+    replay = _invoke_research_build_flow(
+        dataset_id="research.alpha_flow",
+        start="2026-03-10",
+        end="2026-03-11",
+        universe_sources=sources,
+    )
+    assert replay == result
     assert reads["count"] == 3
+    with closing(_make_test_container()) as container:
+        query = container.get(ResearchDatasetQuery)
+        snapshot_id = result["summary"]["snapshot_id"]
+        snapshot = query.get_snapshot(snapshot_id)
+        universe = next(
+            item
+            for item in snapshot.resolved_inputs
+            if item.get("input_kind") == "universe"
+        )
+        canonical = container.get(CanonicalDataService)
+        canonical.revoke(str(universe["data_version_id"]), "universe withdrawn")
+        with pytest.raises(ValueError, match="revoked"):
+            query.get_snapshot(snapshot_id)
 
 
 def test_saved_research_input_keeps_fixed_run_and_rejects_revocation(research_state):

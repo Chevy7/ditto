@@ -16,6 +16,7 @@ from time import perf_counter, sleep
 from typing import cast
 from zoneinfo import ZoneInfo
 
+from ditto_application.catalog_freshness import pledge_report_pending
 from ditto_application.config import TaskTier, get_datasets_by_tier
 from ditto_application.fund_share_coverage import FUND_SHARE_PENDING_ERRORS
 from ditto_application.processes.ingestion.published_refresh import MARGIN_FIRST_FETCH
@@ -613,12 +614,16 @@ def _plan_nightly_repair(
         )
         probes = _observation_datasets(datasets)
         if automatic:
+            sessions = bundle.metadata_facade.list_trading_days(scope.start, scope.end)
             pending_publication.update(
                 ("fund_share", session, code)
-                for session in bundle.metadata_facade.list_trading_days(
-                    scope.start, scope.end
-                )
+                for session in sessions
                 for code in FUND_SHARE_PENDING_ERRORS
+            )
+            pending_publication.update(
+                ("pledge_ratio", session, "EMPTY_DATA_UNEXPECTED")
+                for session in sessions
+                if pledge_report_pending(session, day)
             )
             retries = [name for name in retries if name != "fund_share"]
             probes = tuple(name for name in probes if name != "fund_share")

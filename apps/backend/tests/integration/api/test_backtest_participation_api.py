@@ -350,6 +350,81 @@ def _readback_client(
         asyncio.run(container.close())
 
 
+@pytest.mark.parametrize("status", ["completed", "failed"])
+def test_reopened_report_discloses_verified_sessions(
+    tmp_path, backtest_catalog, status
+):
+    pool, runs, artifacts = backtest_catalog
+    runs.create_run(
+        "coverage",
+        "strategy",
+        config_json=orjson.dumps(
+            {
+                "start_date": "2026-11-15",
+                "end_date": "2026-11-20",
+                "effective_start_date": "2026-11-16",
+                "effective_end_date": "2026-11-20",
+                "data_version_id": "a" * 64,
+                "decision_dates": ["2026-11-16", "2026-11-19"],
+                "planned_trading_days": 5,
+            }
+        ).decode(),
+    )
+    runs.mark_running("coverage")
+    if status == "failed":
+        runs.mark_failed("coverage", "Held valuation unavailable on 2026-11-18")
+    else:
+        runs.mark_completed("coverage")
+    end = 17 if status == "failed" else 20
+    days = [date(2026, 11, day).isoformat() for day in range(16, end + 1)]
+    nav = tmp_path / "nav.parquet"
+    pl.DataFrame({"trade_date": days, "nav": [100.0] * len(days)}).write_parquet(nav)
+    report = tmp_path / "backtest_report.json"
+    report.write_bytes(
+        orjson.dumps(
+            {
+                "run_id": "coverage",
+                "period": {"start": days[0], "end": days[-1]},
+                "initial_cash": 100.0,
+                "strategy_decision_dates": ["2026-11-16"],
+            }
+        )
+    )
+    artifacts.save_artifact(
+        StrategyArtifactRecord(
+            artifact_id="artifact-coverage",
+            strategy_id="strategy",
+            run_id="coverage",
+            artifact_type=ArtifactKind.BACKTEST_REPORT,
+            file_path=str(tmp_path),
+            metadata={
+                "report_files": {
+                    item.name: sha256(item.read_bytes()).hexdigest()
+                    for item in (nav, report)
+                },
+            },
+        )
+    )
+    with _readback_client(pool, runs, artifacts) as client:
+        base = "/api/v1/backtests/runs/coverage"
+        data = client.get(f"{base}/report").json()["data"]
+        coverage = data["coverage"]
+        assert coverage["requested_start_date"] == "2026-11-15"
+        assert coverage["effective_start_date"] == days[0]
+        assert coverage["actual_end_date"] == days[-1]
+        assert coverage["planned_trading_days"] == 5
+        assert coverage["completed_trading_days"] == len(days)
+        assert coverage["planned_decisions"] == 2
+        assert coverage["effective_decisions"] == 1
+        assert coverage["data_version_id"] == "a" * 64
+        assert coverage["warmup_sessions"] is None
+        assert coverage["information_cutoff"] is None
+        assert coverage["terminal_status"] == status
+        assert bool(coverage["stop_reason"]) == (status == "failed")
+        detail = client.get(base).json()["data"]
+        assert detail["report_state"] == "available"
+
+
 def _assert_request_readable_without_participation(
     client, evidence, identity, version_id
 ):

@@ -14,7 +14,7 @@ from ditto_data.catalog.provider_payload import (
     ProviderPayloadReader,
 )
 from ditto_data.catalog.snapshot_completion import (
-    completed_snapshots,
+    retained_completion_times,
     snapshot_completed,
 )
 from ditto_data.catalog.source_observation import SourceObservationArchive
@@ -116,12 +116,13 @@ class SnapshotReadService:
         self, snapshots: Sequence[ProviderSnapshot], cutoff: datetime
     ) -> frozenset[str]:
         """Identify completed windows at the cutoff without replaying payloads."""
-        return frozenset(
-            s.snapshot_id
-            for s in completed_snapshots(
-                snapshots, self._lifecycle, completed_before=cutoff
-            )
-        )
+        return frozenset(self.completion_times(snapshots, cutoff))
+
+    def completion_times(
+        self, snapshots: Sequence[ProviderSnapshot], cutoff: datetime
+    ) -> dict[str, datetime]:
+        """Return the exact completion times used for as-of availability."""
+        return retained_completion_times(snapshots, self._lifecycle, cutoff)
 
     def etf_delistings(
         self, source: str, *, cutoff: datetime

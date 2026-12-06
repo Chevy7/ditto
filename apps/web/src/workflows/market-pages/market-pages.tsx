@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { closeReadinessKey, fetchCloseReadiness } from "@/features/home";
 import {
 	fetchInstrumentBars,
 	fetchInstrumentCatalog,
@@ -10,6 +11,7 @@ import {
 	ASharesPage as ASharesView,
 	CalendarPage as CalendarView,
 	fetchCalendarStatus,
+	H10RatesPanel,
 	type MarketCatalog,
 	type MarketCatalogInstrument,
 	type MarketQuoteSnapshot,
@@ -41,6 +43,19 @@ function useCalendarStatus() {
 	});
 }
 
+function useMarketObservationDate() {
+	return useQuery({
+		queryKey: closeReadinessKey(""),
+		queryFn: () => fetchCloseReadiness(""),
+		staleTime: 60_000,
+		select: ({ workstationBaseline }) => {
+			const stock = workstationBaseline?.scope_through["csi_a_share"];
+			const etf = workstationBaseline?.scope_through["csi_etf_broad"];
+			return stock && stock === etf ? stock : null;
+		},
+	});
+}
+
 function dateDaysBefore(date: string, days: number): string {
 	const parsed = new Date(`${date}T00:00:00Z`);
 	parsed.setUTCDate(parsed.getUTCDate() - days);
@@ -64,14 +79,17 @@ function fetchQuoteBars(instrumentId: number, startDate: string, endDate: string
 export function MarketsPage() {
 	const catalogQuery = useMarketCatalog({ limit: 100 });
 	const contextQuery = useCurrentMarketContext();
-	// 盘后落地锚点：最近完整交易日来自 calendar 数据集真实摄取结果。
-	const calendarQuery = useCalendarStatus();
+	const observationQuery = useMarketObservationDate();
+	const today = new Intl.DateTimeFormat("sv-SE", {
+		timeZone: "Asia/Shanghai",
+	}).format(new Date());
 	return (
 		<MarketsView
-			calendarQuery={calendarQuery}
 			catalogQuery={catalogQuery}
 			contextQuery={contextQuery}
 			etfCandidates={<ETFCandidates />}
+			h10Rates={<H10RatesPanel startDate={dateDaysBefore(today, 27)} endDate={today} />}
+			observationQuery={observationQuery}
 		/>
 	);
 }
@@ -101,15 +119,8 @@ export function WatchlistPage({
 		const instrument = await fetchInstrumentIdentity(String(instrumentId));
 		return toMarketInstrument(instrument);
 	};
-	// 最近完整交易日锚点只认 calendar 数据集最新一次成功摄取的交易日。
-	// 没有成功锚点时保持未解析、不发行情请求：服务端对超出日历 authority
-	// 的窗口逐自然日 fail-closed（422），用客户端"今天"猜锚点只会让每行
-	// 永久「行情读取失败」且重试无效——锚点未落定在行级如实展示。
-	const observationQuery = useCalendarStatus();
-	const anchorDate =
-		observationQuery.data?.latest_status === "success" && observationQuery.data.latest_date
-			? observationQuery.data.latest_date
-			: null;
+	const observationQuery = useMarketObservationDate();
+	const anchorDate = observationQuery.isError ? null : (observationQuery.data ?? null);
 	// 行情列复用既有日 K 合同，涨跌口径与锚定图表一致：最近一根对
 	// 「观察日前一年窗口内」前一根收盘的变化。常规 45 天窄窗拿到前一根
 	// 即止（一次请求）；复牌等长间隔场景窄窗只剩一根时，改用图表同一

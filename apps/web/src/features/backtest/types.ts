@@ -205,7 +205,51 @@ export interface BacktestPaidRightsDecision {
 	readonly sourceSnapshotIds: readonly string[];
 }
 
+export interface BacktestRunCoverage {
+	readonly requestedStart: string | null;
+	readonly requestedEnd: string | null;
+	readonly effectiveStart: string | null;
+	readonly effectiveEnd: string | null;
+	readonly actualStart: string | null;
+	readonly actualEnd: string | null;
+	readonly plannedDays: number | null;
+	readonly completedDays: number | null;
+	readonly plannedSessions: readonly string[] | null;
+	readonly lastTrustedNav: number | null;
+	readonly warmupSessions: number | null;
+	readonly warmupStart: string | null;
+	readonly plannedDecisions: number | null;
+	readonly effectiveDecisions: number | null;
+	readonly dataVersion: string | null;
+	readonly cutoff: string | null;
+	readonly discardedSessions: readonly string[] | null;
+	readonly terminalStatus: string;
+	readonly stopReason: string | null;
+	readonly limitations: readonly string[];
+}
+
 export interface BacktestReport {
+	readonly coverage?: BacktestRunCoverage | null;
+	readonly decisionCoverage?:
+		| readonly {
+				readonly date: string;
+				readonly targetCount: number;
+				readonly requestedTopK: number | null;
+				readonly rankedCount: number | null;
+				readonly selectedCount: number | null;
+		  }[]
+		| null;
+	readonly orderGaps?:
+		| readonly {
+				readonly date: string;
+				readonly orderId: string;
+				readonly instrumentId: number;
+				readonly reason: string;
+				readonly canRetry: boolean;
+		  }[]
+		| null;
+	readonly skippedSessions?: readonly string[] | null;
+	readonly financialCoverage?: BacktestRequest["financialCoverage"];
 	readonly benchmarkGap?: {
 		readonly benchmarkId: number;
 		readonly benchmarkTicker: string | null;
@@ -291,6 +335,9 @@ export interface BacktestRequest {
 	readonly purpose: string;
 	readonly startDate: string | null;
 	readonly endDate: string | null;
+	readonly effectiveStartDate?: string | null;
+	readonly effectiveEndDate?: string | null;
+	readonly discardedSessions?: readonly string[] | null;
 	readonly initialCash: number | null;
 	readonly universe: string;
 	readonly inputStatus: string;

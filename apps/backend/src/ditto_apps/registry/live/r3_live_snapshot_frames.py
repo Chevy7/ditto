@@ -3,19 +3,19 @@
 from __future__ import annotations
 
 import sqlite3
-from bisect import bisect_left
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from math import isfinite
 from pathlib import Path
 from typing import Literal, cast
+from zoneinfo import ZoneInfo
 
 import polars as pl
+from ditto_application.queries.index_weights import visible_index_weight_basket
 
 type LiveLane = Literal["stock", "etf"]
 
 LIVE_START = date(2015, 2, 1)
 LIVE_END = date(2026, 7, 31)
-_STOCK_INDEX = "000300.SH"
 _ETF_TICKERS = ("510050", "510300", "510500")
 
 
@@ -73,61 +73,35 @@ def build_calendar_frame(
 
 
 def build_stock_membership_frame(
-    connection: sqlite3.Connection,
+    observations: pl.DataFrame,
     sessions: tuple[date, ...],
     *,
-    authority_snapshot_id: str,
+    observed_cutoff: datetime,
 ) -> pl.DataFrame:
-    """Project point-in-time CSI300 membership onto every open session."""
-    # #452: index_weight 是月度观察行；每个交易日取最近一次已入库观察。
-    # 与 IndexCompositionReader 的 as-of 含观察日当天不同，实盘验证车道要求
-    # 知识严格早于交易日（prior-day knowledge），故取 bisect 严格前一观察。
-    rows = connection.execute(
-        """
-        SELECT instrument_id, trade_date
-        FROM index_weight
-        WHERE index_id = ? AND trade_date <= ?
-        ORDER BY trade_date, instrument_id
-        """,
-        (_STOCK_INDEX, LIVE_END.isoformat()),
-    ).fetchall()
-    by_observation: dict[date, list[int]] = {}
-    for row in rows:
-        observed = date.fromisoformat(str(row["trade_date"]))
-        by_observation.setdefault(observed, []).append(int(row["instrument_id"]))
-    observation_dates = tuple(sorted(by_observation))
-    if not observation_dates:
-        raise ValueError("CSI300 PIT membership evidence is missing")
-    output_dates: list[date] = []
-    instrument_ids: list[int] = []
-    known_at: list[date] = []
+    """Project full CSI300 baskets using receipts known before each session."""
+    shanghai = ZoneInfo("Asia/Shanghai")
+    parts: list[pl.DataFrame] = []
     for session in sessions:
-        position = bisect_left(observation_dates, session) - 1
-        if position < 0:
-            continue
-        observed = observation_dates[position]
-        members = by_observation[observed]
-        output_dates.extend((session,) * len(members))
-        instrument_ids.extend(members)
-        known_at.extend((observed,) * len(members))
-    if not output_dates:
-        raise ValueError("CSI300 PIT membership projection is empty")
-    return pl.DataFrame(
-        {
-            "trade_date": output_dates,
-            "instrument_id": instrument_ids,
-            "is_member": (True,) * len(output_dates),
-            "known_at": known_at,
-            "source_snapshot_id": (authority_snapshot_id,) * len(output_dates),
-        },
-        schema={
-            "trade_date": pl.Date,
-            "instrument_id": pl.Int64,
-            "is_member": pl.Boolean,
-            "known_at": pl.Date,
-            "source_snapshot_id": pl.String,
-        },
-    ).sort(["trade_date", "instrument_id"])
+        basket = visible_index_weight_basket(
+            observations,
+            session - timedelta(days=1),
+            before=min(datetime.combine(session, time.min, shanghai), observed_cutoff),
+        )
+        if basket.is_empty():
+            raise ValueError(f"CSI300 PIT membership evidence is missing on {session}")
+        parts.append(
+            basket.select(
+                pl.lit(session).alias("trade_date"),
+                "instrument_id",
+                pl.lit(True).alias("is_member"),
+                pl.col("available_at")
+                .dt.convert_time_zone(shanghai.key)
+                .dt.date()
+                .alias("known_at"),
+                "source_snapshot_id",
+            )
+        )
+    return pl.concat(parts)
 
 
 def build_etf_membership_frame(

@@ -164,7 +164,6 @@ class TestFundamentalAdapterFetchFinancial:
         client.query.side_effect = [
             pl.DataFrame({"raw": ["value"]}),
             pl.DataFrame(),
-            pl.DataFrame(),
         ]
 
         getattr(adapter, method_name)()
@@ -174,7 +173,6 @@ class TestFundamentalAdapterFetchFinancial:
         ] == [
             None,
             "5",
-            "11",
         ]
         for call in client.query.call_args_list:
             assert call.kwargs["api_name"] == client_api

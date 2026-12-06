@@ -91,7 +91,10 @@ from ditto_strategy.storage.sqlite.services.strategy_run_service import (
     StrategyRunLifecycleStore,
 )
 
-from tests.system.fixtures.retained_payload import retain_fixture_payload
+from tests.system.fixtures.retained_payload import (
+    publish_fixture_market,
+    retain_fixture_payload,
+)
 
 if os.environ.get("DITTO_ENVIRONMENT") != "testing":
     raise RuntimeError("backtest nav fixture requires testing mode")
@@ -382,42 +385,49 @@ def _seed_market() -> dict[InstrumentId, pl.DataFrame]:
 
 
 def _retain_chart_evidence(client: SQLiteClient, prices: pl.DataFrame) -> None:
-    """Allow drill-down to read the seeded prices through the chart PIT path."""
+    """Publish the backed chart observations used by trade drill-down."""
     observed = datetime.now(UTC)
-    retain_fixture_payload(
+    bars = prices.with_columns(
+        pl.col("trade_date").alias("event_time"),
+        pl.col("instrument_id")
+        .replace_strict(
+            {
+                UNIVERSE_IDS[0]: "510300.SH",
+                UNIVERSE_IDS[1]: "510500.SH",
+                BENCH_ID: "159919.SZ",
+            }
+        )
+        .alias("source_ticker"),
+    )
+    quotes = retain_fixture_payload(
         client,
         _state,
         dataset_id="etf_daily",
         source="tushare",
-        payload=prices.with_columns(
-            pl.col("trade_date").alias("event_time"),
-            pl.col("instrument_id")
-            .replace_strict(
-                {
-                    UNIVERSE_IDS[0]: "510300.SH",
-                    UNIVERSE_IDS[1]: "510500.SH",
-                    BENCH_ID: "159919.SZ",
-                }
-            )
-            .alias("source_ticker"),
-        ),
+        payload=bars,
         created_at=observed,
     )
     dates = pl.date_range(
         date(2025, 1, 1), date.today() + timedelta(days=31), eager=True
     )
-    retain_fixture_payload(
+    calendar = pl.DataFrame(
+        {
+            "trade_date": dates.dt.to_string("%Y-%m-%d"),
+            "is_open": dates.dt.weekday() <= 5,
+        }
+    )
+    calendar_receipt = retain_fixture_payload(
         client,
         _state,
         dataset_id="calendar",
         source="recorded",
-        payload=pl.DataFrame(
-            {
-                "trade_date": dates.dt.to_string("%Y-%m-%d"),
-                "is_open": dates.dt.weekday() <= 5,
-            }
-        ),
+        payload=calendar,
         created_at=observed,
+    )
+    publish_fixture_market(
+        _state,
+        {"etf_daily": (quotes, bars), "calendar": (calendar_receipt, calendar)},
+        asset_class="etf",
     )
 
 
@@ -434,6 +444,8 @@ def _persist_run(
         {
             "start_date": START_DATE,
             "end_date": END_DATE,
+            "planned_sessions": [day.isoformat() for day in TRADING_DAYS],
+            "planned_trading_days": len(TRADING_DAYS),
             "initial_cash": INITIAL_CASH,
             "benchmark_id": benchmark_id,
             "strategy_version": "1",

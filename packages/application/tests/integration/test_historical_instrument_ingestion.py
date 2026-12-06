@@ -28,7 +28,10 @@ from ditto_application.commands.quality_check import CheckDataQualityHandler
 from ditto_application.contracts import CheckDataQualityCommand
 from ditto_application.exceptions import AppProcessError
 from ditto_application.fund_share_coverage import FundShareCoverage
-from ditto_application.processes.ingestion.backfill_manager import BackfillManager
+from ditto_application.processes.ingestion.backfill_manager import (
+    BackfillCompletionReaders,
+    BackfillManager,
+)
 from ditto_application.processes.ingestion.data_writer import IngestionDataWriter
 from ditto_application.processes.ingestion.historical_members import (
     freeze_membership_intervals,
@@ -1192,8 +1195,9 @@ def test_fund_share_repair_waits_for_etf_coverage(
         refresh = BackfillManager(
             coordinator,
             service,
-            snapshot_reader=runtime.ports.snapshot_reader,
-            lifecycle_reader=runtime.ports.lifecycle_reader,
+            completion_readers=BackfillCompletionReaders(
+                runtime.ports.snapshot_reader, runtime.ports.lifecycle_reader
+            ),
         )
         empty_retry = refresh.backfill_missing(dataset, force_refresh_days=5)
         assert empty_retry.results[0].error == "EMPTY_DATA_UNEXPECTED"
@@ -1410,8 +1414,9 @@ def _assert_legacy_etf_scope_repair(
     manager = BackfillManager(
         coordinator,
         service,
-        snapshot_reader=ports.snapshot_reader,
-        lifecycle_reader=ports.lifecycle_reader,
+        completion_readers=BackfillCompletionReaders(
+            ports.snapshot_reader, ports.lifecycle_reader
+        ),
         fund_share_qualifies=coverage.qualifies,
     )
     pending = manager.backfill_missing("fund_share")
@@ -1619,8 +1624,9 @@ def _verify_share_revision_and_stale_day_repair(
     manager = BackfillManager(
         coordinator,
         service,
-        snapshot_reader=ports.snapshot_reader,
-        lifecycle_reader=ports.lifecycle_reader,
+        completion_readers=BackfillCompletionReaders(
+            ports.snapshot_reader, ports.lifecycle_reader
+        ),
         fund_share_qualifies=coverage.qualifies,
     )
     assert manager.backfill_missing(dataset).success_count == 1
@@ -1859,8 +1865,9 @@ def test_exchange_share_archive_qualifies_only_with_its_quote_receipt(
             BackfillManager(
                 coordinator,
                 service,
-                snapshot_reader=ports.snapshot_reader,
-                lifecycle_reader=ports.lifecycle_reader,
+                completion_readers=BackfillCompletionReaders(
+                    ports.snapshot_reader, ports.lifecycle_reader
+                ),
                 fund_share_qualifies=coverage.qualifies,
             )
             .backfill_missing(dataset)

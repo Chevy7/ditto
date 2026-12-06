@@ -28,6 +28,7 @@ from ditto_backtest._checkpoint_codec import (
 from ditto_backtest._checkpoint_codec import (
     payload_str as _payload_str,
 )
+from ditto_backtest.audit.records import DecisionCoverageRecord
 from ditto_backtest.manifest import RunManifest
 from ditto_backtest.paid_rights import PaidRightsCheckpoint
 from ditto_backtest.runtime_state import (
@@ -292,6 +293,7 @@ class EngineResult:
     last_checkpoint: BacktestCheckpoint | None = None
     cancelled: bool = False
     strategy_decision_dates: tuple[str, ...] = ()
+    decision_coverage: tuple[DecisionCoverageRecord, ...] = ()
 
 
 @dataclass

@@ -18,7 +18,10 @@ from ditto_application.commands.quality_check import CheckDataQualityHandler
 from ditto_application.contracts import CheckDataQualityCommand
 from ditto_application.exceptions import AppProcessError
 from ditto_application.fund_share_coverage import FundShareCoverage
-from ditto_application.processes.ingestion.backfill_manager import BackfillManager
+from ditto_application.processes.ingestion.backfill_manager import (
+    BackfillCompletionReaders,
+    BackfillManager,
+)
 from ditto_application.processes.ingestion.bootstrap_planner import BootstrapPlanner
 from ditto_application.processes.ingestion.config import IngestionCoordinatorConfig
 from ditto_application.processes.ingestion.coordinator import (
@@ -814,8 +817,9 @@ def test_normal_backfill_resumes_failed_revision_after_original_completed(
                 metadata_service=metadata,
                 partition_lifecycle_reader=runtime.ports.lifecycle_reader,
             ),
-            snapshot_reader=runtime.ports.snapshot_reader,
-            lifecycle_reader=runtime.ports.lifecycle_reader,
+            completion_readers=BackfillCompletionReaders(
+                runtime.ports.snapshot_reader, runtime.ports.lifecycle_reader
+            ),
         )
         initial = manager.backfill_range("stock_daily", "2026-07-16", "2026-07-17")
         assert initial.success_count == 1
@@ -974,8 +978,9 @@ def test_instrument_snapshot_does_not_complete_market_dates(tmp_path: Path) -> N
         backfill = BackfillManager(
             coordinator,
             metadata,
-            snapshot_reader=ports.snapshot_reader,
-            lifecycle_reader=ports.lifecycle_reader,
+            completion_readers=BackfillCompletionReaders(
+                ports.snapshot_reader, ports.lifecycle_reader
+            ),
         )
         repaired = backfill.backfill_missing("stock_daily")
         assert repaired.success_count == 2
@@ -1002,8 +1007,9 @@ def test_daily_retry_recovers_pending_revision_over_old_success(
                 metadata_service=metadata,
                 partition_lifecycle_reader=runtime.ports.lifecycle_reader,
             ),
-            snapshot_reader=runtime.ports.snapshot_reader,
-            lifecycle_reader=runtime.ports.lifecycle_reader,
+            completion_readers=BackfillCompletionReaders(
+                runtime.ports.snapshot_reader, runtime.ports.lifecycle_reader
+            ),
         )
         assert (
             manager.backfill_range(

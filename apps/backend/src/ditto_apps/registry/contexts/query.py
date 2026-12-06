@@ -9,10 +9,6 @@ from ditto_application.queries.fundamental import FundamentalQueryFacade
 from ditto_application.queries.macro import MacroQueryFacade
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_application.queries.metadata import MetadataQueryFacade
-from ditto_data.services.capital_store import CapitalStore
-from ditto_data.services.macro_service import MacroService
-from ditto_data.services.market_service import MarketService
-from ditto_data.services.metadata_service import MetadataService
 
 from ditto_apps.registry.container import make_app_container
 
@@ -33,20 +29,12 @@ def create_query_context() -> Generator[QueryContext]:
     """创建查询上下文（轻量级，不创建协调器等 process 组件）."""
     container = make_app_container()
     try:
-        metadata_service = container.get(MetadataService)
-        market_service = container.get(MarketService)
-        capital_store = container.get(CapitalStore)
-        macro_service = container.get(MacroService)
-
         yield QueryContext(
-            metadata=MetadataQueryFacade(metadata_service=metadata_service),
-            market=MarketQueryFacade(
-                market_service=market_service,
-                capital_store=capital_store,
-            ),
-            capital=CapitalQueryFacade(capital_store=capital_store),
+            metadata=container.get(MetadataQueryFacade),
+            market=container.get(MarketQueryFacade),
+            capital=container.get(CapitalQueryFacade),
             fundamental=container.get(FundamentalQueryFacade),
-            macro=MacroQueryFacade(macro_service=macro_service),
+            macro=container.get(MacroQueryFacade),
         )
     finally:
         container.close()

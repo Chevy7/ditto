@@ -1,7 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { downloadTextBlob } from "../lib/download";
 import { toYearlyCsv } from "../lib/yearly-csv";
-import type { BacktestYearlyRow } from "../types";
+import type { BacktestReport, BacktestYearlyRow } from "../types";
 
 const money = (value: number) => value.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const signedPct = (value: number) => `${value.toFixed(2)}%`;
@@ -13,10 +13,12 @@ const signedPct = (value: number) => `${value.toFixed(2)}%`;
 export function BacktestYearlyTable({
 	jobId,
 	rows,
+	report,
 	droppedRows = 0,
 }: {
 	readonly jobId: string;
 	readonly rows: readonly BacktestYearlyRow[] | null;
+	readonly report?: BacktestReport;
 	readonly droppedRows?: number;
 }) {
 	if (rows === null) {
@@ -57,7 +59,7 @@ export function BacktestYearlyTable({
 					type="button"
 					size="xs"
 					variant="outline"
-					onClick={() => downloadTextBlob(toYearlyCsv(jobId, rows), `${jobId}-yearly.csv`)}
+					onClick={() => downloadTextBlob(toYearlyCsv(jobId, rows, report), `${jobId}-yearly.csv`)}
 				>
 					导出年度 CSV
 				</Button>

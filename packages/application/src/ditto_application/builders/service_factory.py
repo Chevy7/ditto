@@ -148,6 +148,7 @@ from ditto_application.processes.ingestion.ordinary_market import (
 from ditto_application.published_history import (
     BacktestPublicationCoverage,
     BacktestPublicationRequest,
+    BacktestWindowSuggestion,
     PublishedHistoryScope,
     open_trading_schedule,
 )
@@ -765,15 +766,88 @@ class BacktestRuntimeBuilder:
                 raise
             return replace(alternatives[0], reason=str(exc), alternatives=alternatives)
 
+        if request.confirmed_window is not None:
+            first, last = request.confirmed_window
+            discarded = self._discarded_open_sessions(bound, request, first, last)
+            if not discarded:
+                raise AppBuilderError("确认区间须以可证开市日为边界且确实舍弃开市日。")
+            selected = self._assess_publication(
+                bound,
+                runtime,
+                replace(
+                    request,
+                    start_date=first,
+                    end_date=last,
+                    confirmed_window=None,
+                ),
+            )
+            return replace(selected, discarded_sessions=discarded)
         selected = self._assess_publication(bound, runtime, request)
         if include_alternatives and not selected.eligible:
             return replace(
                 selected,
+                suggested_window=self._suggest_shorter_window(
+                    bound, runtime, request, selected
+                ),
                 alternatives=self._qualified_alternatives(
                     runtime, request, exclude=bound.version_id
                 ),
             )
         return selected
+
+    def _discarded_open_sessions(
+        self,
+        bound: BoundPublication,
+        request: BacktestPublicationRequest,
+        first: date,
+        last: date,
+    ) -> tuple[str, ...]:
+        start, end = request.start_date, request.end_date
+        if start is None or end is None:
+            return ()
+        frame = self._canonical_service().read(
+            bound,
+            "calendar",
+            CanonicalRead(start=start, end=end, columns=("trade_date", "is_open")),
+        )
+        days: list[str] = open_trading_schedule(
+            frame, start.isoformat(), end.isoformat()
+        )["trade_date"].to_list()
+        start_key, end_key = first.isoformat(), last.isoformat()
+        if start_key not in days or end_key not in days:
+            return ()
+        return tuple(day for day in days if day < start_key or day > end_key)
+
+    def _suggest_shorter_window(
+        self,
+        bound: BoundPublication,
+        runtime: PublishedStrategyRuntime,
+        request: BacktestPublicationRequest,
+        coverage: BacktestPublicationCoverage,
+    ) -> BacktestWindowSuggestion | None:
+        start, end = request.start_date, request.end_date
+        if (
+            request.preview
+            or start is None
+            or end is None
+            or coverage.start_date is None
+            or coverage.missing_datasets
+        ):
+            return None
+        first, last = max(start, coverage.start_date), min(end, coverage.end_date)
+        if first > last or (first, last) == (start, end):
+            return None
+        candidate = self._assess_publication(
+            bound, runtime, replace(request, start_date=first, end_date=last)
+        )
+        first, last = candidate.effective_start_date, candidate.effective_end_date
+        if not candidate.eligible or first is None or last is None:
+            return None
+        try:
+            discarded = self._discarded_open_sessions(bound, request, first, last)
+        except (AppBuilderError, ValueError):
+            return None
+        return BacktestWindowSuggestion(first, last, discarded) if discarded else None
 
     def _qualified_alternatives(
         self,
@@ -819,13 +893,12 @@ class BacktestRuntimeBuilder:
         try:
             canonical = self._canonical_service()
             universe = runtime.spec.universe
-            explicit_version = data_version_id is not None
-            if not explicit_version and (baseline := canonical.workstation_baseline()):
-                data_version_id = baseline.select((universe,))[universe]
+            if data_version_id is None:
+                return canonical.bind_workstation(scope_key=universe)
             return canonical.bind(
                 data_version_id,
                 scope_key=universe,
-                historical_valuation=explicit_version and historical_reconstruction,
+                historical_valuation=historical_reconstruction,
             )
         except ValueError as exc:
             raise AppBuilderError(
@@ -888,7 +961,9 @@ class BacktestRuntimeBuilder:
                     lag=DEFAULT_KNOWLEDGE_LAG_DAYS,
                     requested_end=request.end_date,
                 )
-                coverage = replace(coverage, start_date=first, end_date=end)
+                coverage = replace(
+                    coverage, start_date=first, end_date=end, warmup_sessions=warmup
+                )
             if missing:
                 return coverage
             assert_strategy_runtime_data_allowed(
@@ -902,9 +977,16 @@ class BacktestRuntimeBuilder:
                 )
             if coverage.start_date is None:
                 raise AppBuilderError("发布没有同时满足预热和执行证据的交易日。")
-            start = (request.start_date or coverage.start_date).isoformat()
-            end = (request.end_date or coverage.start_date).isoformat()
-            history.assert_published_through(end)
+            start, end = history.published_trading_window(
+                (request.start_date or coverage.start_date).isoformat(),
+                (request.end_date or coverage.start_date).isoformat(),
+            )
+            if request.start_date is not None:
+                coverage = replace(
+                    coverage,
+                    effective_start_date=date.fromisoformat(start),
+                    effective_end_date=date.fromisoformat(end),
+                )
             self._resolve_historical_members(history, start=start, end=end)
             benchmark_id, benchmark_ticker = history.resolve_benchmark(
                 runtime.spec.benchmark, None
@@ -930,13 +1012,26 @@ class BacktestRuntimeBuilder:
                 benchmark_ticker=benchmark_ticker,
                 history=history,
             )
-            coverage = replace(coverage, decision_dates=history.decision_dates)
+            coverage = replace(
+                coverage,
+                decision_dates=history.decision_dates,
+                planned_trading_days=len(history.planned_sessions or ()),
+            )
             _settlement_calendar(history, config)
             requested = history.validate_published_request(
                 history_request, verify_financial_coverage=not coverage.preview_only
             )
             if not coverage.preview_only:
-                history.verify_published_readability(history_request, requested)
+                history.verify_published_readability(
+                    history_request,
+                    requested,
+                    stock_lookback=(
+                        _compute_max_lookback(runtime.compiled_expressions)
+                        if runtime.compiled_expressions is not None
+                        else 0
+                    ),
+                    knowledge_lag_days=config.knowledge_lag_days,
+                )
         except (AppError, ValueError, OSError, pl.exceptions.PolarsError) as exc:
             return replace(
                 coverage,
@@ -1107,8 +1202,12 @@ class BacktestRuntimeBuilder:
             ],
         }
         try:
+            start, end = historical.published_trading_window(
+                config.start_date, config.end_date
+            )
+            evidence.update(effective_start_date=start, effective_end_date=end)
             runtime = self._build_published_runtime(
-                config=config,
+                config=replace(config, start_date=start, end_date=end),
                 runtime=strategy_runtime,
                 source=source,
                 fee_model=fee_model,
@@ -1120,7 +1219,18 @@ class BacktestRuntimeBuilder:
                 historical.precision_window_counts
             )
             evidence["input_status"] = "ready"
-            return runtime
+            return replace(
+                runtime,
+                config=replace(
+                    runtime.config,
+                    requested_start_date=config.start_date
+                    if start != config.start_date
+                    else None,
+                    requested_end_date=config.end_date
+                    if end != config.end_date
+                    else None,
+                ),
+            )
         except (AppError, ValueError, OSError, pl.exceptions.PolarsError) as exc:
             evidence["reason"] = str(exc)
             # 构建失败的 provider 不再进入执行；立即回收 scratch 物化。
@@ -1128,13 +1238,18 @@ class BacktestRuntimeBuilder:
             raise
         finally:
             if prior is None:
-                evidence["decision_dates"] = list(historical.decision_dates)
-                evidence["financial_coverage"] = historical.financial_coverage
-                evidence["rebalance_calendar_start"] = (
-                    historical.rebalance_calendar_start
+                plan = historical.planned_sessions
+                evidence.update(
+                    decision_dates=list(historical.decision_dates),
+                    planned_sessions=list(plan) if plan is not None else None,
+                    planned_trading_days=len(plan) if plan is not None else None,
+                    warmup_sessions=historical.warmup_sessions,
+                    warmup_start_date=historical.warmup_start_date,
+                    financial_coverage=historical.financial_coverage,
+                    rebalance_calendar_start=historical.rebalance_calendar_start,
+                    members=list(historical.members),
+                    instrument_ids=list(historical.instrument_ids),
                 )
-                evidence["members"] = list(historical.members)
-                evidence["instrument_ids"] = list(historical.instrument_ids)
                 evidence_directory = evidence_layout.artifact_dir(
                     config.run_id, "historical_inputs"
                 )
@@ -1252,7 +1367,6 @@ class BacktestRuntimeBuilder:
             allow_experimental_data=allow_experimental_data,
             context="catalog-backed backtest",
         )
-        historical_provider.assert_published_through(config.end_date)
         resolved_fee_model = fee_model or AShareFeeModel()
         resolved_slippage = slippage_model or build_slippage_model(
             CostConfig(
@@ -1406,6 +1520,7 @@ class BacktestRuntimeBuilder:
                 )
             ),
             paid_rights_policy=_ordinary_paid_rights_policy(runtime),
+            record_execution_gaps=True,
         )
         if settlement_state is not None:
             brokerage.restore_settlement_state(settlement_state)
@@ -1480,19 +1595,22 @@ class BacktestRuntimeBuilder:
         calendar_end = (
             date.fromisoformat(config.end_date) + _BACKTEST_CALENDAR_BUFFER
         ).isoformat()
-        data_start = _data_window_start(
-            history.prepare_calendar(
-                start=history_start,
-                end=calendar_end,
-                warmup=max(_compute_max_lookback(runtime.compiled_expressions), 5),
-                lag=config.knowledge_lag_days,
-            )
+        warmup = max(_compute_max_lookback(runtime.compiled_expressions), 5)
+        warmup_start = history.prepare_calendar(
+            start=history_start,
+            end=calendar_end,
+            warmup=warmup,
+            lag=config.knowledge_lag_days,
         )
+        data_start = _data_window_start(warmup_start)
         days = tuple(
             history.get_schedule(history_start, config.end_date)["trade_date"].to_list()
         )
         if not days or days[-1] < config.start_date:
             raise AppBuilderError("所选窗口没有开市交易日。")
+        history.planned_sessions = days
+        history.warmup_sessions = warmup
+        history.warmup_start_date = warmup_start
         # Execution evidence applies to actual trading days, including resumes.
         history.execution_required_from = config.start_date
         request = _historical_freeze_request(

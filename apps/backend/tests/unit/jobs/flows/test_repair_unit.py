@@ -792,6 +792,7 @@ def _nightly(
             "SOURCE_CONTRACT_ERROR",
         ),
         (2, "EMPTY_DATA_UNEXPECTED", "fund_share", "2026-11-24", "SOURCE_AUTH_ERROR"),
+        (2, "EMPTY_DATA_UNEXPECTED", "pledge_ratio", "2026-11-24", "NETWORK_ERROR"),
         (
             10,
             "EMPTY_DATA_UNEXPECTED",
@@ -831,6 +832,7 @@ def test_nightly_repair_defers_only_the_expected_publication_wait(
         ("margin_trading", target): "EMPTY_DATA_UNEXPECTED",
         ("fund_share", "2026-11-23"): "ETF_COVERAGE_PENDING",
         ("fund_share", target): share_error,
+        ("pledge_ratio", target): "EMPTY_DATA_UNEXPECTED",
     }
     if blocking_dataset and blocking_day and blocking_code:
         failures[blocking_dataset, blocking_day] = blocking_code
@@ -873,6 +875,11 @@ def test_nightly_repair_defers_only_the_expected_publication_wait(
             },
             {
                 "dataset": "margin_trading",
+                "trade_date": target,
+                "error_code": "EMPTY_DATA_UNEXPECTED",
+            },
+            {
+                "dataset": "pledge_ratio",
                 "trade_date": target,
                 "error_code": "EMPTY_DATA_UNEXPECTED",
             },

@@ -1,20 +1,39 @@
 """Raw provider shapes project into PIT intervals for the historical pool."""
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from sqlite3 import IntegrityError
+from unittest.mock import MagicMock
+from zoneinfo import ZoneInfo
 
 import polars as pl
 import pytest
-from ditto_application.queries.historical_universe import HistoricalUniverseQuery
+from ditto_application.exceptions import AppQueryError
+from ditto_application.processes.ingestion.prepare_historical_universe import (
+    PrepareHistoricalUniverse,
+)
+from ditto_application.published_history import PublishedHistoryScope
+from ditto_application.queries.historical_universe import (
+    HistoricalUniverseQuery,
+    HistoricalUniverseSources,
+)
 from ditto_application.queries.snapshot_readiness import SnapshotReadinessQuery
+from ditto_application.settings import ResearchExecutionSettings
 from ditto_data.catalog.provider_payload import FilesystemProviderPayloadStore
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.catalog.source_snapshot_store import SQLiteProviderSnapshotStore
 from ditto_data.ingestion.partition_state_store import SQLitePartitionLifecycleStore
+from ditto_data.services.canonical_data import (
+    CanonicalDataService,
+    CanonicalDataset,
+    PublicationInputs,
+)
+from ditto_data.services.metadata_service import MetadataService
 from ditto_data.storage.metadata.universe.universe_reader import UniverseReader
 from ditto_platform.foundation import DataCache, SQLiteClient, SQLitePool
+from ditto_platform.foundation.json_types import JsonValue
 from packages.application.tests.integration.historical_universe_support import (
+    history_frames,
     retain_history,
 )
 from packages.data.tests.integration.test_historical_identifier import (
@@ -23,6 +42,181 @@ from packages.data.tests.integration.test_historical_identifier import (
 
 _AS_OF = date(2026, 9, 30)
 _CUTOFF = datetime(2026, 10, 3, 12, tzinfo=UTC)
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_explicit_publication_gates_status_at_complete_without_reading_payloads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pool = SQLitePool(str(tmp_path / "history.sqlite"))
+    try:
+        client = SQLiteClient(pool)
+        master, status = history_frames((1, 2))
+        basic = retain_history(client, tmp_path, "stock_basic", master)
+        trading = retain_history(
+            client,
+            tmp_path,
+            "stock_status",
+            status.filter(pl.col("instrument_id") == 1),
+            observed=_CUTOFF - timedelta(minutes=1),
+            completed_at=_CUTOFF,
+        )
+        sources = HistoricalUniverseSources(
+            "universe.cn.all", "stock", (basic.snapshot_id,), (trading.snapshot_id,)
+        )
+        catalog = SQLiteProviderSnapshotStore(client)
+        lifecycle = SQLitePartitionLifecycleStore(client)
+        reader = SnapshotReadService(
+            catalog, FilesystemProviderPayloadStore(tmp_path), lifecycle
+        )
+        canonical = CanonicalDataService(tmp_path / "canonical")
+        publisher = PrepareHistoricalUniverse(
+            reader,
+            MagicMock(spec=MetadataService),
+            canonical,
+            ResearchExecutionSettings(
+                code_version="test",
+                environment_lock_hash="0" * 64,
+            ),
+        )
+        version = publisher.run(sources)
+        read_payload = MagicMock(
+            side_effect=AssertionError("consumer opened a payload")
+        )
+        monkeypatch.setattr(reader, "read", read_payload)
+        query = HistoricalUniverseQuery(
+            reader, SnapshotReadinessQuery(catalog, lifecycle), canonical=canonical
+        )
+        pinned = query.pin(sources, data_version_id=version)
+        for cutoff, observed in [
+            (_CUTOFF - timedelta(microseconds=1), None),
+            (_CUTOFF, False),
+        ]:
+            result = pinned.resolve(
+                as_of=_AS_OF, knowledge_cutoff=cutoff, publication_cutoff=cutoff
+            )
+            assert result.evidence["data_version_id"] == version
+            assert result.frame.select("instrument_id", "is_suspended").rows() == [
+                (1, observed),
+                (2, None),
+            ]
+            assert result.source_snapshot_ids == (
+                (basic.snapshot_id,)
+                if observed is None
+                else (basic.snapshot_id, trading.snapshot_id)
+            )
+        read_payload.assert_not_called()
+    finally:
+        pool.close_all()
+
+
+@pytest.mark.pit
+def test_published_roster_retains_uncovered_members_without_provider_reads(
+    tmp_path: Path,
+) -> None:
+    listed = date(2023, 1, 1)
+    retired = _AS_OF - timedelta(days=1)
+    future = _AS_OF + timedelta(days=1)
+    windows = [(listed, None)] * 3 + [(listed, retired), (future, None), (listed, None)]
+    freeze = _CUTOFF
+    evidence: list[dict[str, JsonValue]] = [
+        {
+            "dataset": dataset,
+            "snapshot_id": source_id,
+            "received_at": observed.isoformat(),
+            "verified": True,
+        }
+        for dataset, source_id, observed in (
+            ("stock_status", "status-seen", freeze),
+            ("stock_status", "status-late", freeze + timedelta(days=1)),
+            ("stock_daily", "price-only", freeze),
+        )
+    ]
+    scope = PublishedHistoryScope(
+        asset_class="stock",
+        source="tushare",
+        start=_AS_OF,
+        end=_AS_OF,
+        execution_start=_AS_OF,
+        ticker_ids={},
+        benchmark_ids={},
+        members=(),
+        sample_pool={"source_ref": "instrument_registry"},
+        roster=[
+            {
+                "instrument_id": instrument,
+                "list_date": start.isoformat(),
+                "delist_date": end.isoformat() if end is not None else None,
+            }
+            for instrument, (start, end) in enumerate(windows, 1)
+        ],
+        membership_intervals=[
+            {
+                "instrument_id": instrument,
+                "effective_from": start.isoformat(),
+                "effective_to": end.isoformat() if end is not None else None,
+            }
+            for instrument, (start, end) in enumerate(windows, 1)
+        ],
+        sources=evidence,
+        status_coverage={},
+        cash_dividends=(),
+        share_conversions=(),
+    )
+    status = pl.DataFrame(
+        {
+            "instrument_id": [1, 3, 6],
+            "trade_date": [_AS_OF] * 3,
+            "is_suspended": [False, False, False],
+            "source_snapshot_id": ["status-seen", "status-late", "price-only"],
+        }
+    )
+    canonical = CanonicalDataService(tmp_path)
+    version = canonical.publish(
+        {
+            "stock_status": CanonicalDataset(
+                status, "trade_date", ("instrument_id", "trade_date"), "execution"
+            )
+        },
+        PublicationInputs(
+            scope_key="csi_a_share",
+            source_observations=("status-seen", "status-late", "price-only"),
+            source_cutoff=freeze,
+            mapping_hash="1" * 64,
+            rules_hash="2" * 64,
+            code_hash="3" * 64,
+            environment_hash="4" * 64,
+            limitations=(),
+            context=scope.model_dump(mode="json"),
+        ),
+    )
+    raw = MagicMock(spec=SnapshotReadService)
+    query = HistoricalUniverseQuery(
+        raw, MagicMock(spec=SnapshotReadinessQuery), canonical=canonical
+    )
+    decision = datetime(2026, 9, 30, 15, tzinfo=ZoneInfo("Asia/Shanghai"))
+    result = query.resolve_published_stock(
+        version, as_of=decision, knowledge_cutoff=freeze, publication_cutoff=freeze
+    )
+    assert result.evidence["data_version_id"] == version
+    assert result.source_snapshot_ids == ("status-seen",)
+    assert result.frame.select(
+        "instrument_id", "is_suspended", "investable"
+    ).rows() == [
+        (1, False, True),
+        (2, None, False),
+        (3, None, False),
+        (6, None, False),
+    ]
+    with pytest.raises(AppQueryError, match="HISTORY_PUBLICATION_NOT_VISIBLE"):
+        query.resolve_published_stock(
+            version,
+            as_of=decision,
+            knowledge_cutoff=freeze,
+            publication_cutoff=freeze - timedelta(seconds=1),
+        )
+    raw.read.assert_not_called()
 
 
 def _resolver(

@@ -25,7 +25,7 @@ from packages.application.tests.unit.process.strategy import (
 CUTOFF = datetime(2026, 1, 13, 8, tzinfo=UTC)
 
 
-def _publication(tmp_path, *, native_limits=True):
+def _publication(tmp_path, *, native_limits=True, minimum_commission_unit="currency"):
     _, service, _ = daily_support._published(tmp_path)
     original = service.bind(scope_key="cn_etf")
     datasets = {
@@ -43,7 +43,7 @@ def _publication(tmp_path, *, native_limits=True):
     fields = {
         "trading_restriction": ("none", "text"),
         "commission_rate": ("0.0003", "ratio"),
-        "min_commission": ("5", "currency"),
+        "min_commission": ("5", minimum_commission_unit),
         "stamp_duty_rate": ("0", "ratio"),
         "transfer_fee_rate": ("0", "ratio"),
     }
@@ -94,8 +94,13 @@ def _publication(tmp_path, *, native_limits=True):
     return service, service.publish(datasets, inputs), datasets, inputs
 
 
-def test_forward_paper_reads_same_prepared_execution_and_exact_rules(tmp_path):
-    service, identity, datasets, inputs = _publication(tmp_path)
+@pytest.mark.parametrize("minimum_commission_unit", ["currency", "cny"])
+def test_forward_paper_reads_same_prepared_execution_and_exact_rules(
+    tmp_path, minimum_commission_unit
+):
+    service, identity, datasets, inputs = _publication(
+        tmp_path, minimum_commission_unit=minimum_commission_unit
+    )
     paper = PublishedPaperInputs(service, identity, day="2026-01-13", cutoff=CUTOFF)
     market = paper.market(2_000_001)
     assert (market.close, market.prev_close, market.volume, market.amount) == (
@@ -107,8 +112,10 @@ def test_forward_paper_reads_same_prepared_execution_and_exact_rules(tmp_path):
     assert (market.limit_up, market.limit_down) == (11, 9)
     assert market.publication_cutoff == CUTOFF
     assert market.source_snapshot_id == f"canonical:{identity}"
-    assert paper.rules(2_000_001).commission_rate == 0.0003
-    assert paper.rules(2_000_001).order_types_supported == ("market", "limit")
+    rules = paper.rules(2_000_001)
+    assert rules.commission_rate == 0.0003
+    assert rules.min_commission == 5
+    assert rules.order_types_supported == ("market", "limit")
     assert paper.settlement_date(1) == "2026-01-14"
     assert paper.prices()[InstrumentId(2_000_001)] == 10
     later = service.publish(datasets, inputs.model_copy(update={"code_hash": "e" * 64}))

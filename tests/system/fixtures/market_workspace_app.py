@@ -1,7 +1,7 @@
 """Market workspace journey fixture: post-market observation over isolated real state.
 
 The production app runs without mocks. Deterministic metadata, retained
-calendar/price payloads, ETF NAV rows, and a calendar ingestion success log are
+calendar/price payloads, ETF NAV publications, and an active close baseline are
 seeded so the post-market journey (observation anchor -> watchlist quotes ->
 anchored instrument chart -> back) can be accepted through the real UI and API.
 """
@@ -15,20 +15,21 @@ from pathlib import Path
 
 import polars as pl
 from ditto_apps.registry.fresh_runtime import create_fresh_runtime
+from ditto_data.catalog.source_snapshot import ProviderSnapshot
 from ditto_data.ingestion.ingestion_log_store import IngestionLogStore
 from ditto_data.models.ingestion import IngestionLog, IngestionStatus
 from ditto_data.models.metadata import InstrumentRegistration
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_data.storage.metadata.instrument.instrument_writer import InstrumentWriter
 from ditto_data.storage.runtime.ingestion.ingestion_log_reader import IngestionLogReader
 from ditto_data.storage.runtime.ingestion.ingestion_log_writer import IngestionLogWriter
-from ditto_platform.foundation import (
-    OnDuplicate,
-    ParquetStore,
-    SQLiteClient,
-    SQLitePool,
-)
+from ditto_platform.foundation import SQLiteClient, SQLitePool
 
-from tests.system.fixtures.retained_payload import retain_fixture_payload
+from tests.system.fixtures.retained_payload import (
+    publish_fixture_etf_nav,
+    publish_fixture_market,
+    retain_fixture_payload,
+)
 
 if os.environ.get("DITTO_ENVIRONMENT") != "testing":
     raise RuntimeError("market workspace fixture requires testing mode")
@@ -150,8 +151,9 @@ def _seed(root: Path) -> None:
         ),
     )
 
-    # 行情证据走与生产一致的 retained payload 链（etf_daily/stock_daily）；
-    # 每个标的用自己的 source_ticker，避免跨标的串行归属。
+    # 保留行情和日历回执，供两组标准图表发布。
+    retained: dict[str, tuple[ProviderSnapshot, pl.DataFrame]] = {}
+    observed = datetime(2026, 11, 10, 15, 30, tzinfo=UTC)
     stock_ticker = "600779.SH"
     suspended_ticker = "600781.SH"
     etf_ticker = "510888.SH"
@@ -173,39 +175,29 @@ def _seed(root: Path) -> None:
             .alias("source_ticker"),
             pl.col("trade_date").alias("event_time"),
         )
-        retain_fixture_payload(
+        receipt = retain_fixture_payload(
             client,
             root / "state",
             dataset_id=dataset,
             source="tushare",
             payload=payload,
-            created_at=datetime(2026, 11, 10, 15, 30, tzinfo=UTC),
+            created_at=observed,
         )
+        retained[dataset] = receipt, payload
 
-    # ETF 净值走本地净值库（披露口径），覆盖至锚点日：价格与净值各自日期可见。
-    disclosed_store = ParquetStore(
-        root / "state",
-        key_columns=("instrument_id", "trade_date"),
-        date_column="trade_date",
-        instrument_column="instrument_id",
-    )
+    # 单位净值与行情分别发布。净值图通过标准版本读取实际披露。
     nav_rows = [
         {
             "instrument_id": ETF_ID,
-            "trade_date": day.isoformat(),
+            "trade_date": day,
             "unit_nav": round(3.4 + ((index * 13) % 17) * 0.015, 4),
         }
         for index, day in enumerate(_TRADING_DAYS)
     ]
-    disclosed_store.write(
-        "market/etf/nav",
-        pl.DataFrame(nav_rows).with_columns(
-            pl.col("trade_date").str.to_date(),
-            pl.lit(None, dtype=pl.Date).alias("knowledge_date"),
-        ),
-        OnDuplicate.ERROR.value,
-        year=2026,
+    publish_fixture_etf_nav(
+        client, root / "state", pl.DataFrame(nav_rows), observed=observed
     )
+    canonical = CanonicalDataService(root / "state/canonical")
 
     # 日历：自然日全覆盖（周末闭市）至锚点日，与生产 trade_cal 形状一致；
     # 起点前移两周，为图表窗口的日历权威留出边界余量。
@@ -217,21 +209,59 @@ def _seed(root: Path) -> None:
         calendar_days.append(day_cursor.isoformat())
         calendar_open.append(day_cursor.isoformat() in open_days)
         day_cursor += timedelta(days=1)
-    retain_fixture_payload(
+    calendar = pl.DataFrame({"trade_date": calendar_days, "is_open": calendar_open})
+    calendar_receipt = retain_fixture_payload(
         client,
         root / "state",
         dataset_id="calendar",
         source="recorded",
-        payload=pl.DataFrame({"trade_date": calendar_days, "is_open": calendar_open}),
-        created_at=datetime(2026, 11, 10, 15, 30, tzinfo=UTC),
+        payload=calendar,
+        created_at=observed,
     )
+    retained["calendar"] = calendar_receipt, calendar
+    # 有报价的日期有可交易观察，空格按缺失状态留存。
+    status = (
+        retained["stock_daily"][1]
+        .select("instrument_id", "source_ticker", "trade_date")
+        .with_columns(
+            pl.lit(False).alias("is_suspended"),
+            pl.lit(None, dtype=pl.String).alias("suspend_timing"),
+        )
+    )
+    status_receipt = retain_fixture_payload(
+        client,
+        root / "state",
+        dataset_id="stock_status",
+        source="tushare",
+        payload=status,
+        created_at=observed,
+    )
+    retained["stock_status"] = status_receipt, status
+    stock_release = publish_fixture_market(
+        root / "state",
+        {name: retained[name] for name in ("calendar", "stock_daily", "stock_status")},
+        asset_class="stock",
+    )
+    publish_fixture_market(
+        root / "state",
+        {name: retained[name] for name in ("calendar", "etf_daily")},
+        asset_class="etf",
+    )
+    etf_release = publish_fixture_market(
+        root / "state",
+        {name: retained[name] for name in ("calendar", "etf_daily")},
+        asset_class="etf",
+        scope_key="csi_etf_broad",
+    )
+    baseline = canonical.stage_workstation_baseline(
+        {"csi_a_share": stock_release, "csi_etf_broad": etf_release}
+    )
+    canonical.activate_workstation_baseline(baseline.baseline_id, previous=None)
     client.executemany(
         "INSERT OR IGNORE INTO trading_calendar (trade_date, is_open) VALUES (?, 1)",
         [[day] for day in sorted(open_days)],
     )
-    # 最近完整交易日的摄取证据：calendar 数据集在锚点日成功摄取，
-    # /api/v1/ingestion/status 以真实结果报告 latest_date/latest_status。
-    # 状态读取按默认 source（tushare）查询日志，证据行使用同一 source。
+    # 日历摄取终点可能远晚于实际收盘日。
     log_store = IngestionLogStore(
         IngestionLogReader(client), IngestionLogWriter(client)
     )
@@ -239,7 +269,7 @@ def _seed(root: Path) -> None:
         IngestionLog(
             dataset="calendar",
             source="tushare",
-            trade_date=ANCHOR_DATE.isoformat(),
+            trade_date="2027-12-31",
             status=IngestionStatus.SUCCESS,
             checksum=f"fixture:calendar:{ANCHOR_DATE.isoformat()}",
             rows=len(calendar_days),

@@ -8,6 +8,7 @@ from datetime import date, datetime
 from typing import Literal
 from zoneinfo import ZoneInfo
 
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_kernel.identity import InstrumentId
 from ditto_strategy.errors import StrategySpecError
 from ditto_strategy.industry_rotation.contracts import (
@@ -27,6 +28,7 @@ from ditto_strategy.selection.contracts import (
     StockSelectionSpec,
 )
 
+from ditto_application.canonical_market import CanonicalMarket
 from ditto_application.exceptions import AppProcessError, AppQueryError
 from ditto_application.processes.selection.admission import (
     assess_selection_readiness,
@@ -38,6 +40,7 @@ from ditto_application.processes.selection.run_industry_and_security_selection i
     RunIndustryAndSecuritySelectionRequest,
 )
 from ditto_application.queries.historical_universe import (
+    CANONICAL_MEMBERSHIP_PREFIX,
     HistoricalUniverseQuery,
     HistoricalUniverseResult,
     HistoricalUniverseSources,
@@ -354,10 +357,12 @@ class SelectionWorkspaceFacade:
         *,
         readiness: SnapshotReadinessQuery,
         historical_universe: HistoricalUniverseQuery | None = None,
+        canonical: CanonicalDataService | None = None,
     ) -> None:
         self._process = process
         self._readiness = readiness
         self._historical_universe = historical_universe
+        self._canonical = canonical
 
     def assess_data_readiness(
         self, request: CreateSelectionRunRequest
@@ -374,8 +379,15 @@ class SelectionWorkspaceFacade:
             )
         history_failure = ()
         qualified_sources: frozenset[str] = frozenset()
+        required_dates: dict[str, tuple[date, ...]] | None = None
         try:
-            self._resolve_history(request)
+            history = self._resolve_history(request)
+            qualified_sources = frozenset(history.source_snapshot_ids)
+            if request.membership_version.startswith(CANONICAL_MEMBERSHIP_PREFIX):
+                required_dates, published_sources = self._published_admission(
+                    request, request.data_from, request.data_to
+                )
+                qualified_sources |= published_sources
             if request.universe_sources is not None:
                 qualified_sources = frozenset(request.universe_sources.snapshot_ids)
         except AppProcessError as error:
@@ -400,6 +412,7 @@ class SelectionWorkspaceFacade:
                     ),
                     required_from=request.data_from,
                     required_to=request.data_to,
+                    required_dates_by_dataset=required_dates,
                 ),
                 consumed_fields=_consumed_fields(request),
                 snapshot_bindings=_snapshot_bindings(request),
@@ -414,6 +427,33 @@ class SelectionWorkspaceFacade:
             raise AppProcessError(
                 str(exc), details={"reason": "invalid_data_readiness_request"}
             ) from exc
+
+    def _published_admission(
+        self, request: CreateSelectionRunRequest, start: date, end: date
+    ) -> tuple[dict[str, tuple[date, ...]], frozenset[str]]:
+        """Verify the publication calendar and eligible receipts at the same cutoff."""
+        if self._canonical is None:
+            raise AppProcessError("HISTORY_PUBLICATION_MISSING")
+        version = request.membership_version.removeprefix(CANONICAL_MEMBERSHIP_PREFIX)
+        try:
+            bound = self._canonical.bind(version, scope_key="csi_a_share")
+            market = CanonicalMarket(
+                self._canonical, bound, request.publication_cutoff, "stock"
+            )
+            schedule = market.get_schedule(start.isoformat(), end.isoformat())
+            days = tuple(date.fromisoformat(value) for value in schedule["trade_date"])
+            if not days:
+                raise AppProcessError("HISTORY_CALENDAR_EMPTY")
+            observed = market.source_observations().keys()
+        except (ValueError, OSError) as error:
+            raise AppProcessError(str(error)) from error
+        status_day = request.as_of.astimezone(ZoneInfo("Asia/Shanghai")).date()
+        return (
+            {"stock_daily": days, "adj_factor": days, "stock_status": (status_day,)},
+            frozenset(
+                {version} | (set(bound.manifest.inputs.source_observations) & observed)
+            ),
+        )
 
     def create(
         self,
@@ -492,26 +532,40 @@ class SelectionWorkspaceFacade:
     def _resolve_history(
         self, request: CreateSelectionRunRequest
     ) -> HistoricalUniverseResult:
-        if request.universe_sources is None or self._historical_universe is None:
+        if self._historical_universe is None:
             raise AppProcessError("HISTORY_SNAPSHOT_MISSING")
         sources = request.universe_sources
-        if sources.asset_kind != (
-            "etf"
-            if isinstance(request.selection_spec, EtfSelectionSpecDraft)
-            else "stock"
-        ):
-            raise AppProcessError("HISTORY_ASSET_KIND_CONFLICT")
+        is_etf = isinstance(request.selection_spec, EtfSelectionSpecDraft)
         try:
-            history = self._historical_universe.resolve(
-                sources,
-                as_of=request.as_of.astimezone(ZoneInfo("Asia/Shanghai")).date(),
-                knowledge_cutoff=request.knowledge_cutoff,
-                publication_cutoff=request.publication_cutoff,
-            )
+            if request.membership_version.startswith(CANONICAL_MEMBERSHIP_PREFIX):
+                if is_etf or sources is not None:
+                    raise AppProcessError("HISTORY_SCOPE_CONFLICT")
+                history = self._historical_universe.resolve_published_stock(
+                    request.membership_version.removeprefix(
+                        CANONICAL_MEMBERSHIP_PREFIX
+                    ),
+                    as_of=request.as_of,
+                    knowledge_cutoff=request.knowledge_cutoff,
+                    publication_cutoff=request.publication_cutoff,
+                )
+            else:
+                if sources is None:
+                    raise AppProcessError("HISTORY_SNAPSHOT_MISSING")
+                if sources.asset_kind != ("etf" if is_etf else "stock"):
+                    raise AppProcessError("HISTORY_ASSET_KIND_CONFLICT")
+                history = self._historical_universe.resolve(
+                    sources,
+                    as_of=request.as_of.astimezone(ZoneInfo("Asia/Shanghai")).date(),
+                    knowledge_cutoff=request.knowledge_cutoff,
+                    publication_cutoff=request.publication_cutoff,
+                )
         except AppQueryError as error:
             raise AppProcessError(str(error), details=error.details) from error
+        history_sources = (
+            sources.snapshot_ids if sources is not None else history.source_snapshot_ids
+        )
         if history.snapshot_id != request.universe_snapshot_id or not set(
-            sources.snapshot_ids
+            history_sources
         ).issubset(request.selection_source_snapshot_ids):
             raise AppProcessError("HISTORY_SNAPSHOT_CONFLICT")
         rows = {row["instrument_id"]: row for row in history.frame.to_dicts()}

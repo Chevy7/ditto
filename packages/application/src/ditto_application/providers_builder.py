@@ -55,9 +55,31 @@ from ditto_application.processes.ingestion.data_provider import (
     ServiceBackedDataProvider,
 )
 from ditto_application.processes.ingestion.frozen_history import FreezeScratchLayout
+from ditto_application.processes.ingestion.prepare_context_observations import (
+    PrepareContextObservations,
+)
+from ditto_application.processes.ingestion.prepare_etf_listings import (
+    PrepareETFListings,
+)
+from ditto_application.processes.ingestion.prepare_etf_nav import PrepareEtfNav
+from ditto_application.processes.ingestion.prepare_financial_indicators import (
+    PrepareFinancialIndicators,
+)
+from ditto_application.processes.ingestion.prepare_financial_statements import (
+    PrepareFinancialStatements,
+)
+from ditto_application.processes.ingestion.prepare_historical_universe import (
+    PrepareHistoricalUniverse,
+)
 from ditto_application.processes.ingestion.prepare_history import (
     PaidRightsSnapshotReader,
     PrepareCanonicalHistory,
+)
+from ditto_application.processes.ingestion.prepare_index_weights import (
+    PrepareIndexWeights,
+)
+from ditto_application.processes.ingestion.prepare_pledge_history import (
+    PreparePledgeHistory,
 )
 from ditto_application.settings import ResearchExecutionSettings, TradingSettings
 
@@ -223,6 +245,14 @@ class AppBuilderFactory(Provider):
 
     advance_a_share_history = provide(AdvanceAShareHistory)
     publish_close_history = provide(PublishCloseHistory)
+    prepare_index_weights = provide(PrepareIndexWeights)
+    prepare_pledge_history = provide(PreparePledgeHistory)
+    prepare_etf_listings = provide(PrepareETFListings)
+    prepare_etf_nav = provide(PrepareEtfNav)
+    prepare_financial_indicators = provide(PrepareFinancialIndicators)
+    prepare_financial_statements = provide(PrepareFinancialStatements)
+    prepare_historical_universe = provide(PrepareHistoricalUniverse)
+    prepare_context_observations = provide(PrepareContextObservations)
 
     @provide
     def prepare_strategy_inputs(

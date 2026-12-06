@@ -32,6 +32,7 @@ def retain_history(
     *,
     complete=True,
     observed=VISIBLE,
+    completed_at=None,
     source="recorded",
 ):
     payload = FilesystemProviderPayloadStore(root).retain_payload(
@@ -82,7 +83,7 @@ def retain_history(
             lifecycle.advance_partition(
                 chunk,
                 stage,
-                occurred_at=VISIBLE,
+                occurred_at=completed_at or observed,
                 evidence_id=(
                     f"payload:{snapshot.checksum}:synthetic:{chunk}"
                     if stage is PartitionLifecycleStatus.PAYLOAD_COMMITTED

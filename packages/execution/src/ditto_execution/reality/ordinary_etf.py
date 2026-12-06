@@ -36,12 +36,12 @@ def forward_etf_rules(
 ) -> _InstrumentRules:
     """Require explicitly sourced forward fees and restrictions on the trade date."""
     values: dict[str, object] = {}
-    for field, unit in {
-        "trading_restriction": "text",
-        "commission_rate": "ratio",
-        "min_commission": "currency",
-        "stamp_duty_rate": "ratio",
-        "transfer_fee_rate": "ratio",
+    for field, units in {
+        "trading_restriction": ("text",),
+        "commission_rate": ("ratio",),
+        "min_commission": ("cny", "currency"),
+        "stamp_duty_rate": ("ratio",),
+        "transfer_fee_rate": ("ratio",),
     }.items():
         active = [
             row
@@ -53,7 +53,7 @@ def forward_etf_rules(
         if (
             len(active) != 1
             or not active[0].get("basis")
-            or active[0].get("unit") != unit
+            or active[0].get("unit") not in units
         ):
             raise ValueError(f"missing/ambiguous forward ETF rule: {field}")
         values[field] = active[0]["value"]

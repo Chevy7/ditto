@@ -23,7 +23,6 @@ from ditto_application.processes.markets.record_next_day_plan import (
     RecordNextDayPlan,
     RecordNextDayPlanRequest,
 )
-from ditto_application.queries.dataset_coverage import DatasetCoverageQueryFacade
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_application.queries.market_chart import (
     MarketChartQueryFacade,
@@ -81,6 +80,12 @@ async def post_chart(
     metadata: Annotated[MetadataQueryFacade, FromComponent()],
 ) -> APIResponse[MarketChartResponse]:
     """Read exact retained price and calendar evidence for the chart."""
+    now = datetime.now(UTC)
+    if query.as_of is not None and query.as_of > now:
+        raise UnprocessableEntityError(
+            "Chart cutoff must not be in the future",
+            error_code="MARKET_CHART_UNAVAILABLE",
+        )
     instrument = await asyncio.to_thread(metadata.get_instrument, query.instrument_id)
     if instrument is None:
         raise NotFoundError("Instrument not found")
@@ -95,12 +100,13 @@ async def post_chart(
                 period=query.period,
                 adjustment=query.adjustment.value,
                 allow_experimental_data=query.allow_experimental_data,
-                now=datetime.now(UTC),
+                now=query.as_of or now,
+                historical_cutoff=query.as_of is not None,
                 delisted_on=date.fromisoformat(str(instrument["delist_date"]))
-                if instrument.get("delist_date")
+                if query.as_of is None and instrument.get("delist_date")
                 else None,
                 listed_on=date.fromisoformat(str(instrument["list_date"]))
-                if instrument.get("list_date")
+                if query.as_of is None and instrument.get("list_date")
                 else None,
                 # The calendar dataset is keyed by exchange; a non-SSE chart
                 # must derive sessions from matching calendar evidence, not
@@ -401,38 +407,26 @@ async def post_indicator_series(
 async def post_etf_nav(
     query: EtfNavQuery,
     facade: Annotated[MarketQueryFacade, FromComponent()],
-    coverage_facade: Annotated[DatasetCoverageQueryFacade, FromComponent()],
 ) -> APIResponse[EtfNavResponse]:
-    """
-    查询 ETF 净值序列（latest_available：库内现存行，无 PIT 过滤，#628 标注）.
-
-    数据不可得（读取器未配置或无数据）时返回空 points，由前端诚实降级；
-    data_coverage 携带 etf_nav 数据集覆盖限制（测量时点快照），用于区分
-    「正常空」与「库尾未更新/不覆盖」，并随图表与导出传播。
-    """
-    df = await asyncio.to_thread(
-        facade.get_etf_nav,
+    """查询同一标准发布的最新可见 ETF 单位净值和实际覆盖范围。"""
+    view = await asyncio.to_thread(
+        facade.get_etf_nav_display,
         instrument_id=query.instrument_id,
         start=query.start_date.isoformat() if query.start_date else None,
         end=query.end_date.isoformat() if query.end_date else None,
     )
-    date_column = "nav_date" if "nav_date" in df.columns else "trade_date"
     points = [
-        EtfNavPoint(nav_date=str(row[date_column]), nav=float(row["unit_nav"]))
-        for row in df.to_dicts()
+        EtfNavPoint(nav_date=str(row["trade_date"]), nav=float(row["unit_nav"]))
+        for row in view.rows.to_dicts()
         if row.get("unit_nav") is not None
     ]
-    coverage_limit = coverage_facade.get("etf_nav")
     return APIResponse(
         read_semantics="latest_available",
         data=EtfNavResponse(
             instrument_id=query.instrument_id,
             points=points,
-            data_coverage=(
-                DataCoverageInfo.from_view(coverage_limit)
-                if coverage_limit is not None
-                else None
-            ),
+            data_version_id=view.data_version_id,
+            data_coverage=DataCoverageInfo.from_view(view.coverage),
         ),
     )
 

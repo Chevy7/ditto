@@ -19,9 +19,34 @@ from ditto_application.exceptions import (
     AppProcessError,
     AppQueryError,
 )
+from ditto_application.processes.ingestion.prepare_context_observations import (
+    PrepareContextObservations,
+)
+from ditto_application.processes.ingestion.prepare_etf_chart_history import (
+    PrepareEtfChartHistory,
+)
+from ditto_application.processes.ingestion.prepare_etf_listings import (
+    PrepareETFListings,
+)
+from ditto_application.processes.ingestion.prepare_etf_nav import PrepareEtfNav
+from ditto_application.processes.ingestion.prepare_financial_indicators import (
+    PrepareFinancialIndicators,
+)
+from ditto_application.processes.ingestion.prepare_financial_statements import (
+    PrepareFinancialStatements,
+)
+from ditto_application.processes.ingestion.prepare_historical_universe import (
+    PrepareHistoricalUniverse,
+)
 from ditto_application.processes.ingestion.prepare_history import (
     HistoryPreparationRequest,
     PrepareCanonicalHistory,
+)
+from ditto_application.processes.ingestion.prepare_index_weights import (
+    PrepareIndexWeights,
+)
+from ditto_application.processes.ingestion.prepare_pledge_history import (
+    PreparePledgeHistory,
 )
 from ditto_application.processes.ingestion.workstation_baseline import (
     WorkstationBaselineService,
@@ -34,6 +59,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from ditto_apps.cli.utils.output import output_json_dict
 from ditto_apps.jobs.close_session import archive_closed_history, run_close_session
+from ditto_apps.models.universe import HistoricalUniverseSourcesBody
 from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.contexts.canonical_recovery import (
     activate_restored_workstation_baseline,
@@ -63,6 +89,112 @@ def prepare_history(
     container = make_app_container()
     try:
         version_id = container.get(PrepareCanonicalHistory).run(request)
+        output_json_dict({"data_version_id": version_id, "status": "completed"})
+    finally:
+        container.close()
+
+
+@app.command("publish-index-weights")
+def publish_index_weights() -> None:
+    """用已完成的留存回执发布规范指数权重。"""
+    container = make_app_container(read_only_metadata=True)
+    try:
+        version_id = container.get(PrepareIndexWeights).run()
+        output_json_dict({"data_version_id": version_id, "status": "completed"})
+    finally:
+        container.close()
+
+
+@app.command("publish-historical-universe")
+def publish_historical_universe(
+    request_file: Path = typer.Argument(..., help="历史名册来源回执 JSON"),
+) -> None:
+    """用指定的已完成回执发布历史名册标准版本。"""
+    sources = HistoricalUniverseSourcesBody.model_validate_json(
+        request_file.read_bytes()
+    ).to_application()
+    container = make_app_container(read_only_metadata=True)
+    try:
+        version_id = container.get(PrepareHistoricalUniverse).run(sources)
+        output_json_dict({"data_version_id": version_id, "status": "completed"})
+    finally:
+        container.close()
+
+
+@app.command("publish-financial-indicators")
+def publish_financial_indicators() -> None:
+    """用已完成的留存回执发布财务指标历史版本。"""
+    container = make_app_container(read_only_metadata=True)
+    try:
+        version_id = container.get(PrepareFinancialIndicators).run()
+        output_json_dict({"data_version_id": version_id, "status": "completed"})
+    finally:
+        container.close()
+
+
+@app.command("publish-financial-statements")
+def publish_financial_statements() -> None:
+    """用已完成的留存回执发布合并报表历史版本。"""
+    container = make_app_container(read_only_metadata=True)
+    try:
+        version_id = container.get(PrepareFinancialStatements).run()
+        output_json_dict({"data_version_id": version_id, "status": "completed"})
+    finally:
+        container.close()
+
+
+@app.command("publish-pledge-history")
+def publish_pledge_history() -> None:
+    """按留存完成回执发布规范质押统计版本。"""
+    container = make_app_container(read_only_metadata=True)
+    try:
+        version_id = container.get(PreparePledgeHistory).run()
+        output_json_dict({"data_version_id": version_id, "status": "completed"})
+    finally:
+        container.close()
+
+
+@app.command("publish-etf-listings")
+def publish_etf_listings() -> None:
+    """用已完成的市场回执发布 ETF 上市和退市状态。"""
+    container = make_app_container(read_only_metadata=True)
+    try:
+        version_id = container.get(PrepareETFListings).run()
+        output_json_dict({"data_version_id": version_id, "status": "completed"})
+    finally:
+        container.close()
+
+
+@app.command("publish-etf-chart-history")
+def publish_etf_chart_history(through: str = typer.Option(..., "--through")) -> None:
+    """用留存回执发布全市场 ETF 图表数据。"""
+    container = make_app_container(read_only_metadata=True)
+    try:
+        version_id = container.get(PrepareEtfChartHistory).run(
+            date.fromisoformat(through)
+        )
+        output_json_dict({"data_version_id": version_id, "status": "completed"})
+    finally:
+        container.close()
+
+
+@app.command("publish-etf-nav")
+def publish_etf_nav() -> None:
+    """用已完成的留存回执发布 ETF 净值披露。"""
+    container = make_app_container(read_only_metadata=True)
+    try:
+        version_id = container.get(PrepareEtfNav).run()
+        output_json_dict({"data_version_id": version_id, "status": "completed"})
+    finally:
+        container.close()
+
+
+@app.command("publish-market-context-observations")
+def publish_market_context_observations() -> None:
+    """用已完成回执发布市场概况所需的指数和宏观历史观察。"""
+    container = make_app_container(read_only_metadata=True)
+    try:
+        version_id = container.get(PrepareContextObservations).run()
         output_json_dict({"data_version_id": version_id, "status": "completed"})
     finally:
         container.close()
@@ -277,6 +409,31 @@ def workstation_baseline(
             )
             result["listed_share"] = asdict(share) if share is not None else None
         output_json_dict(result)
+    except (AppQueryError, OSError, ValueError) as error:
+        typer.echo(str(error), err=True)
+        raise typer.Exit(2) from error
+    finally:
+        container.close()
+
+
+@app.command("publish-workstation-observations")
+def publish_workstation_observations(
+    baseline_id: str | None = typer.Option(None, "--baseline-id"),
+) -> None:
+    """Publish the exact supplementary receipts of a recorded workstation baseline."""
+    container = make_app_container(read_only_metadata=True)
+    try:
+        service = container.get(WorkstationBaselineService)
+        baseline = service.baseline(baseline_id)
+        if baseline is None:
+            raise ValueError("no active workstation baseline")
+        observations = service.prepare_bound_observations(baseline)
+        output_json_dict(
+            {
+                "baseline_id": baseline.baseline_id,
+                "observations": [item.model_dump(mode="json") for item in observations],
+            }
+        )
     except (AppQueryError, OSError, ValueError) as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(2) from error

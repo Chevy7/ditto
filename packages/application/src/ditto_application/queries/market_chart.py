@@ -7,16 +7,24 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from functools import cache, partial
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 from zoneinfo import ZoneInfo
 
+import polars as pl
 from ditto_data.catalog.provider_payload import ProviderPayloadReader
 from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotReader
 from ditto_data.query.contracts import DatasetSnapshot, PITQueryContext
+from ditto_data.services.canonical_data import CanonicalDataService, CanonicalRead
+from ditto_data.services.market_status import is_full_day_suspension
 from ditto_features.technical_analysis.contracts import TechnicalBar
 from ditto_kernel.identity import InstrumentId
 
+from ditto_application.canonical_market import CanonicalMarket
 from ditto_application.exceptions import AppQueryError
+from ditto_application.published_history import (
+    FUND_FACTOR_VERSIONS,
+    STOCK_FACTOR_VERSIONS,
+)
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_application.queries.retained_calendar import (
@@ -52,6 +60,19 @@ class MarketChartRequest:
     listed_on: date | None = None
     delisted_on: date | None = None
     exchange: str = "SSE"
+    historical_cutoff: bool = False
+
+
+@dataclass(frozen=True)
+class MarketChartWeek:
+    """Exchange sessions and the observations actually used for a weekly candle."""
+
+    status: Literal["closed", "forming", "incomplete", "no_trades"]
+    last_open_session: str | None
+    price_sessions: tuple[str, ...]
+    no_trade_sessions: tuple[str, ...]
+    uncovered_sessions: tuple[str, ...]
+    missing_adjustment_sessions: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -71,6 +92,7 @@ class MarketChartBar:
     available_at: datetime
     published_at: datetime
     partial: bool
+    week: MarketChartWeek | None = None
 
 
 @dataclass(frozen=True)
@@ -91,6 +113,39 @@ class MarketChartView:
     stale_reason: str | None
     missing_sessions: tuple[str, ...]
     bars: tuple[MarketChartBar, ...]
+    data_version_id: str | None = None
+    latest_week: MarketChartWeek | None = None
+    missing_adjustment_sessions: tuple[str, ...] = ()
+    adjustment_anchor_date: str | None = None
+    provisional_adjustment: bool = False
+
+
+class _ChartRows(NamedTuple):
+    bars: tuple[MarketChartBar, ...]
+    missing: tuple[str, ...]
+    latest_price_date: str | None
+    missing_adjustments: tuple[str, ...]
+    anchor: str | None
+    provisional_adjustment: bool
+
+
+def _empty_chart(request: MarketChartRequest, cutoff: datetime) -> MarketChartView:
+    return MarketChartView(
+        instrument_id=request.instrument_id,
+        period=request.period,
+        adjustment=request.adjustment,
+        as_of=cutoff,
+        knowledge_cutoff=cutoff,
+        publication_cutoff=cutoff,
+        timezone="Asia/Shanghai",
+        calendar_snapshot_ids=(),
+        source_snapshot_ids=(),
+        sources=(),
+        latest_price_date=None,
+        stale_reason=None,
+        missing_sessions=(),
+        bars=(),
+    )
 
 
 def _period_key(day: date, period: str) -> tuple[int, int]:
@@ -159,24 +214,129 @@ class _SnapshotIndex(NamedTuple):
     absence_sources: tuple[ProviderSnapshot, ...]
 
 
+def _published_chart_calendar(
+    market: CanonicalMarket, first: date, last: date
+) -> RetainedCalendarWindow:
+    sessions = market.dates(first, last)
+    if sessions["is_open"].null_count():
+        raise AppQueryError("canonical chart calendar contains an unknown session")
+    return RetainedCalendarWindow(
+        days=sorted(
+            day.isoformat() for day in sessions.filter(pl.col("is_open"))["trade_date"]
+        ),
+        authority={
+            day.isoformat(): sid
+            for day, sid in sessions.select(
+                "trade_date", "source_snapshot_id"
+            ).iter_rows()
+        },
+        shard_sources=dict(sessions.select("source_snapshot_id", "source").iter_rows()),
+        revision_gaps=frozenset(),
+        gap_sources={},
+    )
+
+
+def _published_chart_lifecycle(
+    request: MarketChartRequest, market: CanonicalMarket
+) -> MarketChartRequest:
+    if not request.historical_cutoff:
+        return request
+    roster = market.publication.manifest.inputs.context.get("roster")
+    if not isinstance(roster, list):
+        return request
+    # Only dates carried by the publication visible at this cutoff may change
+    # which market sessions the security was expected to cover.
+    bounds = {
+        (str(row.get("list_date") or ""), str(row.get("delist_date") or ""))
+        for row in roster
+        if isinstance(row, dict)
+        and str(row.get("instrument_id")) == str(request.instrument_id)
+    }
+    if len(bounds) != 1:
+        return request
+    listed, delisted = bounds.pop()
+    bounded, _ = _bounded_chart_request(
+        replace(
+            request,
+            listed_on=date.fromisoformat(listed) if listed else None,
+            delisted_on=date.fromisoformat(delisted) if delisted else None,
+        )
+    )
+    return bounded
+
+
+def _published_chart_suspensions(
+    market: CanonicalMarket,
+    query: CanonicalRead,
+    first: date,
+    last: date,
+    observed: dict[str, datetime],
+) -> dict[str, SuspensionEvidence]:
+    rows = market.read("stock_status", replace(query, start=first, end=last))
+    return {
+        day.isoformat(): SuspensionEvidence(sid, observed[sid], observed[sid])
+        for day, sid, suspended, timing in rows.select(
+            "trade_date", "source_snapshot_id", "is_suspended", "suspend_timing"
+        ).iter_rows()
+        if is_full_day_suspension(suspended, timing)
+    }
+
+
+def _published_chart_factors(
+    market: CanonicalMarket, query: CanonicalRead, observed: dict[str, datetime]
+) -> dict[str, AdjustmentFactor]:
+    return {
+        day.isoformat(): AdjustmentFactor(value, sid, available, observed[sid])
+        for day, value, sid, available in market.factors(query)
+        .select("trade_date", "adj_factor", "source_snapshot_id", "available_at")
+        .iter_rows()
+    }
+
+
+def _bounded_chart_request(
+    request: MarketChartRequest,
+) -> tuple[MarketChartRequest, datetime]:
+    start_date, end_date = request.start_date, request.end_date
+    period, adjustment = request.period, request.adjustment
+    asset_class, now = request.asset_class, request.now
+    if period not in {"daily", "weekly", "monthly"}:
+        raise AppQueryError("unsupported chart period")
+    if adjustment not in {"none", "qfq", "hfq"}:
+        raise AppQueryError("unsupported source-bound chart adjustment")
+    if asset_class not in {"stock", "etf"}:
+        raise AppQueryError("source-bound chart supports stock and ETF only")
+    if start_date > end_date or (end_date - start_date).days > _MAX_CHART_RANGE_DAYS:
+        raise AppQueryError("invalid chart date range")
+    if now.tzinfo is None:
+        raise AppQueryError("chart decision time must include UTC offset")
+    as_of = now.astimezone(UTC)
+    start_date = max(start_date, request.listed_on or start_date)
+    end_date = min(
+        end_date,
+        as_of.astimezone(_SHANGHAI).date(),
+        request.delisted_on - timedelta(days=1) if request.delisted_on else end_date,
+    )
+    return replace(request, start_date=start_date, end_date=end_date), as_of
+
+
+def _stale_chart_reason(missing: tuple[str, ...], latest: str | None) -> str | None:
+    if latest is None and missing:
+        return "no_visible_price"
+    if latest and any(day > latest for day in missing):
+        return "missing_expected_session"
+    return None
+
+
 def _qfq_baseline_day(
     request: MarketChartRequest,
     days: set[str],
     as_of: datetime,
-    factors: dict[str, AdjustmentFactor],
+    priced_days: frozenset[str] = frozenset(),
 ) -> str | None:
-    """
-    Resolve the QFQ baseline as the anchor session's own factor.
-
-    The anchor is the latest eligible open session, not merely the latest
-    factor date: a corporate action on the anchor session rescales every
-    earlier candle, so its factor must be covered or we fail closed instead
-    of silently scaling against a stale baseline. Non-QFQ charts have no
-    baseline.
-    """
+    """Return the latest eligible open session for the requested QFQ basis."""
     if request.adjustment != "qfq":
         return None
-    anchor_day = max(
+    return max(
         (
             day
             for day in days
@@ -187,15 +347,45 @@ def _qfq_baseline_day(
                 if request.delisted_on
                 else request.end_date,
             ).isoformat()
-            and _daily_knowledge_at(date.fromisoformat(day)) <= as_of
+            and (
+                day in priced_days
+                or _daily_knowledge_at(date.fromisoformat(day)) <= as_of
+            )
         ),
         default=None,
     )
-    if anchor_day is None or anchor_day not in factors:
+
+
+def _adjustment_basis(
+    request: MarketChartRequest,
+    calendar: RetainedCalendarWindow,
+    prices: dict[str, TechnicalBar],
+    factors: dict[str, AdjustmentFactor],
+    suspensions: dict[str, SuspensionEvidence],
+) -> tuple[str | None, bool]:
+    if request.adjustment != "qfq" or not prices:
+        return None, False
+    weekly = request.period == "weekly"
+    day = (
+        max(prices)
+        if request.asset_class == "etf"
+        else _qfq_baseline_day(
+            request,
+            set(calendar.days) - suspensions.keys(),
+            request.now,
+            priced_days=frozenset(prices) if weekly else frozenset(),
+        )
+    )
+    if day is not None and day in factors:
+        return day, False
+    if not weekly:
         raise AppQueryError(
             "exact adjustment factor missing for the chart anchor session"
         )
-    return anchor_day
+    earlier = max(
+        (price_day for price_day in prices if price_day in factors), default=None
+    )
+    return earlier, True
 
 
 def _status_window(request: MarketChartRequest) -> tuple[date, date]:
@@ -306,6 +496,70 @@ def _visible_bars(
     return by_day
 
 
+def _weekly_evidence(
+    sessions: list[str],
+    group: list[tuple[str, TechnicalBar]],
+    no_trade: tuple[str, ...],
+    uncovered: tuple[str, ...],
+    missing_adjustments: set[str],
+    complete_calendar: bool,
+    as_of: datetime,
+) -> MarketChartWeek:
+    missing_factors = tuple(day for day in uncovered if day in missing_adjustments)
+    mature_gap = any(
+        _daily_knowledge_at(date.fromisoformat(day)) <= as_of for day in uncovered
+    )
+    status: Literal["closed", "forming", "incomplete", "no_trades"]
+    if not complete_calendar or mature_gap or missing_factors:
+        status = "incomplete"
+    elif uncovered:
+        status = "forming"
+    else:
+        status = "closed" if group else "no_trades"
+    return MarketChartWeek(
+        status=status,
+        last_open_session=sessions[-1] if complete_calendar and sessions else None,
+        price_sessions=tuple(day for day, _ in group),
+        no_trade_sessions=no_trade,
+        uncovered_sessions=uncovered,
+        missing_adjustment_sessions=missing_factors,
+    )
+
+
+def _latest_week_evidence(
+    request: MarketChartRequest,
+    calendar: RetainedCalendarWindow,
+    bars: tuple[MarketChartBar, ...] = (),
+    suspensions: dict[str, SuspensionEvidence] | None = None,
+    missing_adjustments: tuple[str, ...] = (),
+) -> MarketChartWeek | None:
+    if request.period != "weekly":
+        return None
+    first, last = _period_bounds(request.end_date, "weekly")
+    if bars and first.isoformat() <= bars[-1].trade_date <= last.isoformat():
+        return bars[-1].week
+    start = max(first, request.listed_on or first).isoformat()
+    end = _status_window(request)[1].isoformat()
+    sessions = _window_days(calendar.days, start, end)
+    no_trade = tuple(
+        day
+        for day in sessions
+        if suspensions
+        and day in suspensions
+        and datetime.combine(date.fromisoformat(day), time(15), _SHANGHAI)
+        <= request.now
+    )
+    return _weekly_evidence(
+        sessions,
+        [],
+        no_trade,
+        tuple(day for day in sessions if day not in no_trade),
+        set(missing_adjustments),
+        calendar_has_complete_authority(calendar, start, end),
+        request.now,
+    )
+
+
 def _chart_rows(
     raw: tuple[TechnicalBar, ...],
     index: _SnapshotIndex,
@@ -314,7 +568,7 @@ def _chart_rows(
     factors: dict[str, AdjustmentFactor],
     suspensions: dict[str, SuspensionEvidence],
     ticker: Callable[[date], str | None],
-) -> tuple[tuple[MarketChartBar, ...], tuple[str, ...], str | None]:
+) -> _ChartRows:
     """Select visible sessions, then aggregate complete or partial periods."""
     as_of = request.now.astimezone(UTC)
     snapshot_observed_at = index.observed_at
@@ -341,18 +595,21 @@ def _chart_rows(
         and day not in suspensions
         and _daily_knowledge_at(date.fromisoformat(day)) <= as_of
     )
+    missing_adjustments: set[str] = (
+        by_day.keys() - factors.keys() if request.adjustment != "none" else set()
+    )
+    if missing_adjustments and request.period != "weekly":
+        raise AppQueryError("exact adjustment factor missing for a chart price day")
+    baseline_day, provisional = _adjustment_basis(
+        request, calendar, by_day, factors, suspensions
+    )
+    if missing_adjustments:
+        by_day = {day: bar for day, bar in by_day.items() if day in factors}
     grouped: dict[tuple[int, int], list[tuple[str, TechnicalBar]]] = {}
     for day, bar in sorted(by_day.items()):
         grouped.setdefault(
             _period_key(date.fromisoformat(day), request.period), []
         ).append((day, bar))
-    if request.adjustment != "none" and any(day not in factors for day in by_day):
-        raise AppQueryError("exact adjustment factor missing for a chart price day")
-    # A full-day suspension has no price bar, so it cannot anchor the QFQ
-    # baseline; factor authority already excludes suspended sessions.
-    baseline_day = _qfq_baseline_day(
-        request, set(calendar.days) - suspensions.keys(), as_of, factors
-    )
     baseline = factors[baseline_day].value if baseline_day else 1.0
 
     def multiplier(day: str) -> float:
@@ -369,54 +626,52 @@ def _chart_rows(
         period_start, period_end = _period_bounds(
             date.fromisoformat(first_day), request.period
         )
-        expected = [
+        start = max(period_start, request.listed_on or period_start).isoformat()
+        end = min(
+            period_end,
+            request.delisted_on - timedelta(days=1)
+            if request.delisted_on
+            else period_end,
+        ).isoformat()
+        sessions = _window_days(calendar.days, start, end)
+        no_trade = tuple(
             day
-            for day in calendar.days
-            if max(period_start, request.listed_on or period_start).isoformat()
-            <= day
-            <= min(
-                period_end,
-                request.delisted_on - timedelta(days=1)
-                if request.delisted_on
-                else period_end,
-            ).isoformat()
-            and day not in suspensions
-        ]
-        contributing_suspensions = [
-            evidence
-            for day, evidence in suspensions.items()
-            if day in calendar.days
-            and max(period_start, request.listed_on or period_start).isoformat()
-            <= day
-            <= min(
-                period_end,
-                request.delisted_on - timedelta(days=1)
-                if request.delisted_on
-                else period_end,
-            ).isoformat()
-            and day not in by_day
-            and _period_key(date.fromisoformat(day), request.period)
-            == _period_key(date.fromisoformat(first_day), request.period)
-        ]
-        complete_calendar = calendar_has_complete_authority(
-            calendar,
-            max(period_start, request.listed_on or period_start).isoformat(),
-            min(
-                period_end,
-                request.delisted_on - timedelta(days=1)
-                if request.delisted_on
-                else period_end,
-            ).isoformat(),
+            for day in sessions
+            if day in suspensions
+            and (
+                request.period != "weekly"
+                or datetime.combine(date.fromisoformat(day), time(15), _SHANGHAI)
+                <= as_of
+            )
         )
+        contributing_suspensions = [suspensions[day] for day in no_trade]
+        expected = [day for day in sessions if day not in no_trade]
+        complete_calendar = calendar_has_complete_authority(calendar, start, end)
+        uncovered = tuple(day for day in expected if day not in by_day)
         partial = (
             not complete_calendar
-            or any(day not in by_day for day in expected)
+            or bool(uncovered)
             or (
                 _daily_knowledge_at(date.fromisoformat(expected[-1])) > as_of
                 if expected
                 else True
             )
         )
+        week = (
+            _weekly_evidence(
+                sessions,
+                group,
+                no_trade,
+                uncovered,
+                missing_adjustments,
+                complete_calendar,
+                as_of,
+            )
+            if request.period == "weekly"
+            else None
+        )
+        if provisional and week and week.status == "closed":
+            week = replace(week, status="incomplete")
         contributing_factors = (
             [factors[day] for day, _ in group]
             + (
@@ -493,10 +748,18 @@ def _chart_rows(
                     + [item.published_at for item in contributing_suspensions]
                     + [item.published_at for item in contributing_factors]
                 ),
-                partial=partial,
+                partial=week.status != "closed" if week else partial,
+                week=week,
             )
         )
-    return tuple(result), missing, max(by_day, default=None)
+    return _ChartRows(
+        tuple(result),
+        missing,
+        max(by_day, default=None),
+        tuple(sorted(missing_adjustments)),
+        baseline_day,
+        provisional,
+    )
 
 
 def _date_keys(start: date, end: date) -> list[str]:
@@ -590,13 +853,146 @@ class MarketChartQueryFacade:
         payloads: ProviderPayloadReader,
         metadata: MetadataQueryFacade,
         market: MarketQueryFacade,
+        *,
+        canonical: CanonicalDataService | None = None,
     ) -> None:
         self._snapshots = snapshots
         self._payloads = payloads
         self._metadata = metadata
         self._market = market
+        self._canonical = canonical
         self._bars = ProviderPayloadTechnicalAnalysisSource(
             snapshot_reader=snapshots, payload_reader=payloads
+        )
+
+    def _published_market_chart(
+        self,
+        service: CanonicalDataService,
+        request: MarketChartRequest,
+        cutoff: datetime,
+    ) -> MarketChartView:
+        self._market.assert_bars_allowed(
+            asset_class=request.asset_class,
+            instrument_id=request.instrument_id,
+            allow_experimental_data=request.allow_experimental_data,
+        )
+        market = CanonicalMarket.bind(
+            service,
+            cutoff,
+            asset_class="etf" if request.asset_class == "etf" else "stock",
+        )
+        request = _published_chart_lifecycle(request, market)
+        if request.start_date > request.end_date:
+            return replace(
+                _empty_chart(request, cutoff),
+                data_version_id=market.publication.version_id,
+            )
+        first, last = _status_window(request)
+        calendar = _published_chart_calendar(market, first, last)
+        if not calendar_has_complete_authority(
+            calendar, first.isoformat(), min(last, request.end_date).isoformat()
+        ):
+            raise AppQueryError("canonical chart calendar has incomplete authority")
+        observed = market.source_observations()
+        query = CanonicalRead(
+            start=request.start_date,
+            end=request.end_date,
+            instrument_ids=(request.instrument_id,),
+        )
+        prices = market.prices(query)
+        raw = tuple(
+            TechnicalBar(
+                occurred_at=datetime.combine(row["trade_date"], time(15), _SHANGHAI),
+                knowledge_at=row["availability_time"],
+                publication_at=observed[row["source_snapshot_id"]],
+                source_snapshot_id=row["source_snapshot_id"],
+                open=row["open"],
+                high=row["high"],
+                low=row["low"],
+                close=row["close"],
+                volume=row["volume"],
+                turnover=row["amount"],
+                adjustment_factor=1.0,
+                suspended=False,
+            )
+            for row in prices.iter_rows(named=True)
+        )
+        suspensions = (
+            _published_chart_suspensions(market, query, first, last, observed)
+            if request.asset_class == "stock"
+            else {}
+        )
+        factor_dataset = (
+            FUND_FACTOR_VERSIONS
+            if request.asset_class == "etf"
+            else STOCK_FACTOR_VERSIONS
+        )
+        factors = (
+            _published_chart_factors(market, query, observed)
+            if raw
+            and request.adjustment != "none"
+            and (
+                request.period != "weekly"
+                or factor_dataset in market.publication.manifest.datasets
+            )
+            else {}
+        )
+        if factors:
+            self._market.assert_adjustment_allowed(
+                allow_experimental_data=request.allow_experimental_data,
+                datasets=(
+                    "fund_adj" if request.asset_class == "etf" else "adj_factor",
+                ),
+            )
+        rows = _chart_rows(
+            raw,
+            _SnapshotIndex(observed.__getitem__, ()),
+            calendar,
+            request if raw else replace(request, adjustment="none"),
+            factors,
+            suspensions,
+            lambda _: None,
+        )
+        return MarketChartView(
+            instrument_id=request.instrument_id,
+            period=request.period,
+            adjustment=request.adjustment,
+            as_of=cutoff,
+            knowledge_cutoff=cutoff,
+            publication_cutoff=cutoff,
+            timezone="Asia/Shanghai",
+            calendar_snapshot_ids=tuple(sorted(set(calendar.authority.values()))),
+            source_snapshot_ids=tuple(
+                sorted(
+                    {
+                        *(item.snapshot_id for item in suspensions.values()),
+                        *(
+                            identity
+                            for bar in rows.bars
+                            for identity in bar.source_snapshot_ids
+                        ),
+                    }
+                )
+            ),
+            sources=tuple(
+                sorted(
+                    {
+                        "tushare",
+                        *prices.get_column("source", default=pl.Series()).drop_nulls(),
+                    }
+                )
+            ),
+            latest_price_date=rows.latest_price_date,
+            stale_reason=_stale_chart_reason(rows.missing, rows.latest_price_date),
+            missing_sessions=rows.missing,
+            bars=rows.bars,
+            data_version_id=market.publication.version_id,
+            latest_week=_latest_week_evidence(
+                request, calendar, rows.bars, suspensions, rows.missing_adjustments
+            ),
+            missing_adjustment_sessions=rows.missing_adjustments,
+            adjustment_anchor_date=rows.anchor,
+            provisional_adjustment=rows.provisional_adjustment,
         )
 
     def _collapse_revisions(
@@ -643,6 +1039,7 @@ class MarketChartQueryFacade:
         *,
         instrument_id: int,
         consumable_days: frozenset[str],
+        allow_absent: bool = False,
     ) -> tuple[ProviderSnapshot, ...]:
         tickers_for = cache(
             partial(
@@ -686,7 +1083,7 @@ class MarketChartQueryFacade:
             and _snapshot_matches_instrument(item, sorted_window_days, ticker_at)
         ]
         if not candidates:
-            if dataset_id == "stock_status":
+            if dataset_id == "stock_status" or allow_absent:
                 return ()
             raise AppQueryError(
                 f"retained chart {dataset_id} snapshots are unavailable at cutoff"
@@ -863,7 +1260,10 @@ class MarketChartQueryFacade:
                 cutoff,
                 instrument_id=request.instrument_id,
                 consumable_days=consumable_days,
+                allow_absent=request.period == "weekly",
             )
+            if not factor_snapshots:
+                return {}, ()
             instrument_code = self._instrument_code(
                 request,
                 factor_snapshots[0].source,
@@ -1094,7 +1494,9 @@ class MarketChartQueryFacade:
         return calendar, used_calendar_ids
 
     def get_chart(self, request: MarketChartRequest) -> MarketChartView:
-        """Return only bars visible in retained payloads at the chart cutoff."""
+        """Return only bars visible at the chart cutoff."""
+        request, as_of = _bounded_chart_request(request)
+        cutoff = as_of
         instrument_id = request.instrument_id
         asset_class = request.asset_class
         start_date = request.start_date
@@ -1102,48 +1504,17 @@ class MarketChartQueryFacade:
         period = request.period
         adjustment = request.adjustment
         allow_experimental_data = request.allow_experimental_data
-        now = request.now
-        if period not in {"daily", "weekly", "monthly"}:
-            raise AppQueryError("unsupported chart period")
-        if adjustment not in {"none", "qfq", "hfq"}:
-            raise AppQueryError("unsupported source-bound chart adjustment")
-        if asset_class not in {"stock", "etf"}:
-            raise AppQueryError("source-bound chart supports stock and ETF only")
-        if (
-            start_date > end_date
-            or (end_date - start_date).days > _MAX_CHART_RANGE_DAYS
-        ):
-            raise AppQueryError("invalid chart date range")
-        if now.tzinfo is None:
-            raise AppQueryError("chart decision time must include UTC offset")
-        as_of = now.astimezone(UTC)
-        cutoff = as_of
-        start_date = max(start_date, request.listed_on or start_date)
-        end_date = min(
-            end_date,
-            as_of.astimezone(_SHANGHAI).date(),
-            request.delisted_on - timedelta(days=1)
-            if request.delisted_on
-            else end_date,
-        )
-        request = replace(request, start_date=start_date, end_date=end_date)
         if start_date > end_date:
-            return MarketChartView(
-                instrument_id=instrument_id,
-                period=period,
-                adjustment=adjustment,
-                as_of=as_of,
-                knowledge_cutoff=cutoff,
-                publication_cutoff=cutoff,
-                timezone="Asia/Shanghai",
-                calendar_snapshot_ids=(),
-                source_snapshot_ids=(),
-                sources=(),
-                latest_price_date=None,
-                stale_reason=None,
-                missing_sessions=(),
-                bars=(),
-            )
+            return _empty_chart(request, cutoff)
+        if self._canonical is not None:
+            try:
+                return self._published_market_chart(self._canonical, request, cutoff)
+            except KeyError as exc:
+                raise AppQueryError(
+                    "canonical chart has unbound source evidence"
+                ) from exc
+            except ValueError as exc:
+                raise AppQueryError(str(exc)) from exc
         calendar, used_calendar_ids = self._load_calendar(request, cutoff)
         if not any(
             max(start_date, request.listed_on or start_date).isoformat()
@@ -1156,42 +1527,20 @@ class MarketChartQueryFacade:
             ).isoformat()
             for day in calendar.days
         ):
-            return MarketChartView(
-                instrument_id=instrument_id,
-                period=period,
-                adjustment=adjustment,
-                as_of=as_of,
-                knowledge_cutoff=cutoff,
-                publication_cutoff=cutoff,
-                timezone="Asia/Shanghai",
+            return replace(
+                _empty_chart(request, cutoff),
                 calendar_snapshot_ids=used_calendar_ids,
-                source_snapshot_ids=(),
-                sources=(),
-                latest_price_date=None,
-                stale_reason=None,
-                missing_sessions=(),
-                bars=(),
+                latest_week=_latest_week_evidence(request, calendar),
             )
         # No in-range session has closed yet, so no daily bar is knowable:
         # return the calendar-bound empty result before the maturity gate or
         # any retained-price requirement can reject a still-valid request.
         consumable_days = _consumable_sessions(calendar, start_date, end_date, as_of)
         if not consumable_days:
-            return MarketChartView(
-                instrument_id=instrument_id,
-                period=period,
-                adjustment=adjustment,
-                as_of=as_of,
-                knowledge_cutoff=cutoff,
-                publication_cutoff=cutoff,
-                timezone="Asia/Shanghai",
+            return replace(
+                _empty_chart(request, cutoff),
                 calendar_snapshot_ids=used_calendar_ids,
-                source_snapshot_ids=(),
-                sources=(),
-                latest_price_date=None,
-                stale_reason=None,
-                missing_sessions=(),
-                bars=(),
+                latest_week=_latest_week_evidence(request, calendar),
             )
         self._market.assert_bars_allowed(
             asset_class=asset_class,
@@ -1223,21 +1572,14 @@ class MarketChartQueryFacade:
             # Every consumable session is a full-day suspension: no price bar
             # is knowable or required, and the suspension evidence carries
             # the lineage.
-            return MarketChartView(
-                instrument_id=instrument_id,
-                period=period,
-                adjustment=adjustment,
-                as_of=as_of,
-                knowledge_cutoff=cutoff,
-                publication_cutoff=cutoff,
-                timezone="Asia/Shanghai",
+            return replace(
+                _empty_chart(request, cutoff),
                 calendar_snapshot_ids=used_calendar_ids,
                 source_snapshot_ids=tuple(item.snapshot_id for item in status_shards),
                 sources=tuple(sorted({item.source for item in status_shards})),
-                latest_price_date=None,
-                stale_reason=None,
-                missing_sessions=(),
-                bars=(),
+                latest_week=_latest_week_evidence(
+                    request, calendar, suspensions=suspensions
+                ),
             )
         selected = self._select_snapshots(
             f"{asset_class}_daily",
@@ -1287,7 +1629,7 @@ class MarketChartQueryFacade:
         )
         queried_snapshot_ids.update(item.snapshot_id for item in factor_shards)
         queried_snapshot_ids.update(item.snapshot_id for item in status_shards)
-        result, missing, latest_price_date = _chart_rows(
+        rows = _chart_rows(
             raw,
             _SnapshotIndex(
                 observed_at=_observed_at_reader(self._snapshots, as_of),
@@ -1301,13 +1643,6 @@ class MarketChartQueryFacade:
             factors,
             suspensions,
             instrument_code,
-        )
-        stale_reason = (
-            "no_visible_price"
-            if latest_price_date is None and missing
-            else "missing_expected_session"
-            if latest_price_date and any(day > latest_price_date for day in missing)
-            else None
         )
         return MarketChartView(
             instrument_id=instrument_id,
@@ -1327,8 +1662,14 @@ class MarketChartQueryFacade:
                     }
                 )
             ),
-            latest_price_date=latest_price_date,
-            stale_reason=stale_reason,
-            missing_sessions=missing,
-            bars=tuple(result),
+            latest_price_date=rows.latest_price_date,
+            stale_reason=_stale_chart_reason(rows.missing, rows.latest_price_date),
+            missing_sessions=rows.missing,
+            bars=rows.bars,
+            latest_week=_latest_week_evidence(
+                request, calendar, rows.bars, suspensions, rows.missing_adjustments
+            ),
+            missing_adjustment_sessions=rows.missing_adjustments,
+            adjustment_anchor_date=rows.anchor,
+            provisional_adjustment=rows.provisional_adjustment,
         )

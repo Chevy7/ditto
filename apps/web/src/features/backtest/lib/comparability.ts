@@ -1,4 +1,5 @@
-import type { BacktestReport, BacktestRun } from "../types";
+import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
+import type { BacktestNavPoint, BacktestReport, BacktestRun } from "../types";
 
 /**
  * 普通回测比较前的口径核对（资产池、币种、时间样本、收益定义、费用）。
@@ -51,7 +52,9 @@ export function caliberFacts(run: BacktestRun, outcome: ReportReadOutcome): Cali
 	const inputIds = [...new Set(usage?.inputInstrumentIds ?? [])]
 		.filter((id) => Number.isSafeInteger(id) && id > 0)
 		.sort((left, right) => left - right);
-	const period = report?.periodStart && report?.periodEnd ? `${report.periodStart} → ${report.periodEnd}` : null;
+	const first = report?.coverage ? report.coverage.actualStart : report?.periodStart;
+	const last = report?.coverage ? report.coverage.actualEnd : report?.periodEnd;
+	const period = first && last ? `${first} → ${last}` : null;
 	return {
 		runId: run.runId,
 		values: {
@@ -68,6 +71,71 @@ export type ComparabilityExcluded = {
 	readonly runId: string;
 	readonly reasons: readonly string[];
 };
+
+export interface CommonWindowComparison {
+	readonly start: string;
+	readonly end: string;
+	readonly sessions: number;
+	readonly rows: readonly { readonly runId: string; readonly returnLabel: string; readonly openingNav: number }[];
+}
+
+export const commonWindowBasis =
+	"按所选首末交易日收盘净值计算绝对收益。期初沿用各运行原有现金与持仓，资产池、成本、数据版本及基准见原报告。";
+
+export function commonWindowReturns(
+	runs: readonly {
+		readonly runId: string;
+		readonly nav: readonly BacktestNavPoint[];
+		readonly actualStart: string | null;
+		readonly actualEnd: string | null;
+		readonly plannedSessions: readonly string[] | null;
+		readonly skippedSessions?: readonly string[] | null;
+	}[],
+	start: string,
+	end: string,
+): CommonWindowComparison | null {
+	if (runs.length < 2 || !isValidIsoCalendarDate(start) || !isValidIsoCalendarDate(end) || start >= end) return null;
+	let sessions: readonly string[] | undefined;
+	const rows: CommonWindowComparison["rows"][number][] = [];
+	for (const run of runs) {
+		if (
+			!run.actualStart ||
+			!run.actualEnd ||
+			!run.plannedSessions ||
+			start < run.actualStart ||
+			end > run.actualEnd ||
+			run.skippedSessions?.some((day) => day >= start && day <= end)
+		)
+			return null;
+		const points = run.nav.filter((point) => point.tradeDate >= start && point.tradeDate <= end);
+		const first = points[0];
+		const last = points.at(-1);
+		if (
+			!first ||
+			!last ||
+			first.tradeDate !== start ||
+			last.tradeDate !== end ||
+			points.some(
+				(point, index) =>
+					!isValidIsoCalendarDate(point.tradeDate) ||
+					!Number.isFinite(point.nav) ||
+					point.nav <= 0 ||
+					(index > 0 && point.tradeDate <= (points[index - 1]?.tradeDate ?? "")),
+			)
+		)
+			return null;
+		const dates = points.map((point) => point.tradeDate);
+		const planned = run.plannedSessions.filter((day) => day >= start && day <= end);
+		if (planned.length !== dates.length || dates.some((day, index) => day !== planned[index])) return null;
+		if (sessions && (sessions.length !== dates.length || dates.some((day, index) => day !== sessions?.[index])))
+			return null;
+		sessions = dates;
+		const pct = (last.nav / first.nav - 1) * 100;
+		if (!Number.isFinite(pct)) return null;
+		rows.push({ runId: run.runId, returnLabel: `${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%`, openingNav: first.nav });
+	}
+	return sessions ? { start, end, sessions: sessions.length, rows } : null;
+}
 
 export type ComparabilityPartition = {
 	/** 锚点：首个已发布 report 的 run（按选择顺序）。 */

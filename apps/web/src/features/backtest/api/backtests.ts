@@ -10,11 +10,12 @@ export async function fetchBacktestHistoricalPreview(input: {
 	readonly endDate: string;
 	readonly historicalReconstruction: boolean;
 	readonly allowExperimental: boolean;
+	readonly preview?: boolean;
 }) {
 	const coverage = await apiClient.get("/api/v1/backtests/historical-coverage", {
 		params: {
 			query: {
-				preview: true,
+				preview: input.preview ?? true,
 				strategy_id: input.strategyId,
 				strategy_version: input.strategyVersion,
 				historical_reconstruction: input.historicalReconstruction,
@@ -24,12 +25,40 @@ export async function fetchBacktestHistoricalPreview(input: {
 			},
 		},
 	});
+	const effectiveStart = coverage?.effective_start_date;
+	const effectiveEnd = coverage?.effective_end_date;
+	const suggestion = coverage?.suggested_window;
 	if (
 		!coverage ||
 		!isValidIsoCalendarDate(coverage.end_date) ||
 		!/^[a-f0-9]{64}$/u.test(coverage.data_version_id) ||
 		(coverage.start_date && !isValidIsoCalendarDate(coverage.start_date)) ||
-		(input.dataVersionId && coverage.data_version_id !== input.dataVersionId)
+		((effectiveStart != null || effectiveEnd != null) &&
+			(!effectiveStart ||
+				!effectiveEnd ||
+				!isValidIsoCalendarDate(effectiveStart) ||
+				!isValidIsoCalendarDate(effectiveEnd) ||
+				effectiveStart > effectiveEnd ||
+				effectiveStart < input.startDate ||
+				effectiveEnd > input.endDate)) ||
+		(input.preview === false && coverage.preview_only === true) ||
+		(input.dataVersionId && coverage.data_version_id !== input.dataVersionId) ||
+		(suggestion != null &&
+			(coverage.eligible ||
+				coverage.preview_only ||
+				!isValidIsoCalendarDate(suggestion.start_date) ||
+				!isValidIsoCalendarDate(suggestion.end_date) ||
+				suggestion.start_date < input.startDate ||
+				suggestion.end_date > input.endDate ||
+				suggestion.start_date > suggestion.end_date ||
+				!suggestion.discarded_sessions.length ||
+				suggestion.discarded_sessions.some(
+					(day) =>
+						!isValidIsoCalendarDate(day) ||
+						day < input.startDate ||
+						day > input.endDate ||
+						(day >= suggestion.start_date && day <= suggestion.end_date),
+				)))
 	) {
 		throw new Error("规范数据覆盖响应无效。");
 	}
@@ -46,6 +75,7 @@ export async function createBacktestRun(input: {
 	readonly allowExperimental: boolean;
 	readonly historicalReconstruction?: boolean;
 	readonly dataVersionId?: string;
+	readonly confirmedWindow?: { readonly startDate: string; readonly endDate: string };
 }) {
 	const result = await apiClient.post("/api/v1/backtests/runs", {
 		params: { header: { "Idempotency-Key": input.idempotencyKey } },
@@ -58,6 +88,14 @@ export async function createBacktestRun(input: {
 			allow_experimental_data: input.allowExperimental,
 			historical_reconstruction: input.historicalReconstruction ?? false,
 			...(input.dataVersionId ? { data_version_id: input.dataVersionId } : {}),
+			...(input.confirmedWindow
+				? {
+						confirmed_window: {
+							start_date: input.confirmedWindow.startDate,
+							end_date: input.confirmedWindow.endDate,
+						},
+					}
+				: {}),
 		},
 	});
 	if (
@@ -125,12 +163,26 @@ export async function fetchBacktestRun(runId: string): Promise<BacktestRun> {
 	return mapBacktestRun(dto);
 }
 
+function mapFinancialCoverage(
+	rows: readonly components["schemas"]["BacktestFinancialCoverage"][] | null | undefined,
+): BacktestRequest["financialCoverage"] {
+	return (rows ?? []).map((row) => ({
+		decisionDate: row.decision_date,
+		knowledgeCutoff: row.knowledge_cutoff,
+		members: row.candidate_count,
+		eligibleCandidates: row.eligible_candidate_count ?? null,
+		usable: row.common_count,
+		statementQualification: row.statement_qualification ?? [],
+	}));
+}
+
 export function mapBacktestReport(dto: BacktestReportResponse): BacktestReport {
 	const alpha = dto.alpha_stats;
 	const trades = dto.aggregated_trade_stats;
 	const bill = dto.fee_statement;
 	const dividends = dto.dividend_statement;
 	const yearly = mapYearlyPerformance(dto.yearly_performance);
+	const coverage = dto.coverage;
 	if (
 		dividends &&
 		(dividends.currency !== "CNY" ||
@@ -251,6 +303,48 @@ export function mapBacktestReport(dto: BacktestReportResponse): BacktestReport {
 	}
 	return {
 		runId: dto.run_id,
+		coverage: coverage
+			? {
+					requestedStart: coverage.requested_start_date ?? null,
+					requestedEnd: coverage.requested_end_date ?? null,
+					effectiveStart: coverage.effective_start_date ?? null,
+					effectiveEnd: coverage.effective_end_date ?? null,
+					actualStart: coverage.actual_start_date ?? null,
+					actualEnd: coverage.actual_end_date ?? null,
+					plannedDays: coverage.planned_trading_days ?? null,
+					completedDays: coverage.completed_trading_days ?? null,
+					plannedSessions: coverage.planned_sessions ?? null,
+					lastTrustedNav: coverage.last_trusted_nav ?? null,
+					warmupSessions: coverage.warmup_sessions ?? null,
+					warmupStart: coverage.warmup_start_date ?? null,
+					plannedDecisions: coverage.planned_decisions ?? null,
+					effectiveDecisions: coverage.effective_decisions ?? null,
+					dataVersion: coverage.data_version_id ?? null,
+					cutoff: coverage.information_cutoff ?? null,
+					discardedSessions: coverage.discarded_sessions ?? null,
+					terminalStatus: coverage.terminal_status,
+					stopReason: coverage.stop_reason ?? null,
+					limitations: coverage.limitations ?? [],
+				}
+			: null,
+		decisionCoverage:
+			dto.decision_coverage?.map((row) => ({
+				date: row.trade_date,
+				targetCount: row.target_count,
+				requestedTopK: row.requested_top_k ?? null,
+				rankedCount: row.ranked_count ?? null,
+				selectedCount: row.selected_count ?? null,
+			})) ?? null,
+		orderGaps:
+			dto.order_execution_gaps?.map((row) => ({
+				date: row.trade_date,
+				orderId: row.order_id,
+				instrumentId: row.instrument_id,
+				reason: row.reason,
+				canRetry: row.can_retry,
+			})) ?? null,
+		skippedSessions: dto.skipped_sessions ?? null,
+		financialCoverage: mapFinancialCoverage(dto.financial_coverage),
 		benchmarkStatus: dto.benchmark_status ?? null,
 		benchmarkGap: dto.benchmark_gap
 			? {
@@ -603,6 +697,9 @@ export async function fetchBacktestRequest(runId: string): Promise<BacktestReque
 		purpose: dto.purpose,
 		startDate: dto.start_date ?? null,
 		endDate: dto.end_date ?? null,
+		effectiveStartDate: dto.effective_start_date ?? null,
+		effectiveEndDate: dto.effective_end_date ?? null,
+		discardedSessions: dto.discarded_sessions ?? null,
 		initialCash: dto.initial_cash ?? null,
 		universe: dto.universe,
 		inputStatus: dto.input_status,
@@ -612,14 +709,7 @@ export async function fetchBacktestRequest(runId: string): Promise<BacktestReque
 		reason: dto.reason,
 		members: dto.members ?? [],
 		limitations: dto.limitations ?? [],
-		financialCoverage: (dto.financial_coverage ?? []).map((coverage) => ({
-			decisionDate: coverage.decision_date,
-			knowledgeCutoff: coverage.knowledge_cutoff,
-			members: coverage.candidate_count,
-			eligibleCandidates: coverage.eligible_candidate_count ?? null,
-			usable: coverage.common_count,
-			statementQualification: coverage.statement_qualification ?? [],
-		})),
+		financialCoverage: mapFinancialCoverage(dto.financial_coverage),
 		participationSummary: summary,
 		sources: (dto.sources ?? []).map((source) => ({
 			dataset: source.dataset,

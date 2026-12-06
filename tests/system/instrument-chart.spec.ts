@@ -50,7 +50,9 @@ test.describe
 			await expect(answer).toContainText(/收盘/);
 			// Calendar sessions missing from retained prices remain explicit.
 			await expect(page.getByTestId(`chart-gaps-${ETF_ID}`)).toContainText("缺失交易日");
-			await expect(page.getByText(/来源 tushare · 快照/)).toBeVisible();
+			const provenance = page.locator('[data-info-unit="instrument-chart-toolbar"]');
+			await expect(provenance).toContainText(/来源 tushare · 版本/);
+			await expect(provenance).toContainText("快照");
 			const sentinelResponse = await page.request.post(`${apiOrigin}/api/v1/market/chart`, {
 				headers: { "X-Ditto-API-Contract-Version": "v1" },
 				data: { instrument_id: ETF_ID, start_date: "2026-01-05", end_date: "2026-03-08", period: "daily", adjustment: "none" },
@@ -89,6 +91,12 @@ test.describe
 			await expect(page.getByTestId(`chart-period-instrument-candles-${ETF_ID}`)).toContainText(
 				"区间 2026-05-11 → 2026-05-15",
 			);
+			await expect(page.getByText(/已收周 · 最后开市日 2026-05-15 · 已含日线 5 日/)).toBeVisible();
+			const cutoff = page.getByLabel("信息截止（北京时间，选填）");
+			await cutoff.fill("2026-05-22T14:00");
+			await expect(page.getByText(/^2026-05-22T06:00:00(?:Z|\+00:00)$/).first()).toBeVisible();
+			await cutoff.fill("");
+			await expect(page.getByText(/已收周 · 最后开市日 2026-05-15/)).toBeVisible();
 			const originalEnd = await page.getByLabel("截至日期").inputValue();
 			await page.getByLabel("截至日期").fill("2026-05-13");
 			await expect(page.getByTestId(`chart-period-instrument-candles-${ETF_ID}`)).toContainText(

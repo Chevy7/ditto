@@ -107,28 +107,60 @@ class SuspendedStockReference(IssuerNotice):
     reference_close: float = Field(gt=0, allow_inf_nan=False)
 
 
+class IssuerCashDividend(IssuerNotice):
+    """Cash-only terms transcribed from an implementation notice."""
+
+    source_ticker: str
+    report_date: date
+    record_date: date
+    ex_date: date
+    pay_date: date
+    cash_per_share: float = Field(gt=0, allow_inf_nan=False)
+    reference_cash: float = Field(gt=0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _validate_disclosure(self) -> "IssuerCashDividend":
+        if not (
+            self.report_date
+            < self.notice_date
+            < self.record_date
+            < self.ex_date
+            <= self.pay_date
+            and self.reference_cash <= self.cash_per_share
+        ):
+            raise ValueError("invalid issuer cash dividend")
+        return self
+
+
 class DifferentialDistributionReference(IssuerNotice):
     """Issuer terms for an exchange reference diluted by nonparticipating shares."""
 
     source_ticker: str
     record_date: date
     ex_date: date
-    listing_date: date
+    listing_date: date | None = None
     pay_date: date
     cash_per_share: float = Field(gt=0, allow_inf_nan=False)
-    share_ratio: float = Field(gt=0, allow_inf_nan=False)
+    share_ratio: float = Field(default=0, ge=0, allow_inf_nan=False)
     reference_cash: float = Field(gt=0, allow_inf_nan=False)
-    reference_share_ratio: float = Field(gt=0, allow_inf_nan=False)
+    reference_share_ratio: float = Field(default=0, ge=0, allow_inf_nan=False)
 
     @model_validator(mode="after")
     def _validate_disclosure(self) -> "DifferentialDistributionReference":
         if not (
-            self.notice_date
-            < self.record_date
-            < self.ex_date
-            <= min(self.listing_date, self.pay_date)
+            self.notice_date < self.record_date < self.ex_date <= self.pay_date
             and self.reference_cash < self.cash_per_share
-            and self.reference_share_ratio < self.share_ratio
+            and (
+                (
+                    self.share_ratio == self.reference_share_ratio == 0
+                    and self.listing_date is None
+                )
+                or (
+                    self.listing_date is not None
+                    and self.ex_date <= self.listing_date
+                    and 0 < self.reference_share_ratio < self.share_ratio
+                )
+            )
         ):
             raise ValueError("invalid differential distribution reference")
         return self

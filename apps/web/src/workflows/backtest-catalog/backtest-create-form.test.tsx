@@ -88,6 +88,112 @@ describe("ordinary versioned backtest submission", () => {
 		expect(submissions).toEqual([expect.objectContaining({ end_date: "2026-11-18", data_version_id: pin })]);
 	});
 
+	it("uses the published business dates and performs a read-only complete check of the same version", async () => {
+		const user = userEvent.setup();
+		const pinned = "b".repeat(64);
+		const submissions: unknown[] = [];
+		let fullEligible = false;
+		server.use(
+			http.get("/api/v1/backtests/historical-coverage", ({ request }) => {
+				const query = new URL(request.url).searchParams;
+				const preview = query.get("preview") === "true";
+				if (!preview) expect(query.get("data_version_id")).toBe(pinned);
+				return HttpResponse.json({
+					data: {
+						end_date: "2026-12-04",
+						effective_start_date: "2026-12-01",
+						effective_end_date: "2026-12-04",
+						data_version_id: pinned,
+						eligible: preview || fullEligible,
+						preview_only: preview,
+						...(!preview && !fullEligible ? { reason: "2026-12-01 当日财务共同覆盖为零。" } : {}),
+					},
+				});
+			}),
+			http.post("/api/v1/backtests/runs", async ({ request }) => {
+				submissions.push(await request.json());
+				return HttpResponse.json(
+					{ data: { run_id: "weekend-run", strategy_id: "seed_stock_selection_rotation", status: "running" } },
+					{ status: 202 },
+				);
+			}),
+		);
+		render(<BacktestCreateForm strategyId="seed_stock_selection_rotation" version={1} />, { wrapper });
+		fireEvent.change(screen.getByLabelText("开始日期"), { target: { value: "2026-12-01" } });
+		fireEvent.change(screen.getByLabelText("结束日期"), { target: { value: "2026-12-06" } });
+		await screen.findByText("开市区间 2026-12-01 至 2026-12-04。");
+		const submit = screen.getByRole("button", { name: "提交回测" });
+		expect(submit).toBeEnabled();
+		await user.click(screen.getByRole("button", { name: "完整预检" }));
+		await screen.findByText("2026-12-01 当日财务共同覆盖为零。");
+		expect(submit).toBeDisabled();
+		expect(submissions).toHaveLength(0);
+		fullEligible = true;
+		await user.click(screen.getByRole("button", { name: "完整预检" }));
+		await screen.findByText("完整预检通过。");
+		await user.click(submit);
+		await screen.findByRole("link", { name: "查看本次回测" });
+		expect(submissions).toEqual([expect.objectContaining({ end_date: "2026-12-06", data_version_id: pinned })]);
+	});
+
+	it("keeps the original request and only submits a checked shorter window after confirmation", async () => {
+		const user = userEvent.setup();
+		const pin = "b".repeat(64);
+		const submissions: unknown[] = [];
+		server.use(
+			http.get("/api/v1/backtests/historical-coverage", ({ request }) => {
+				const preview = new URL(request.url).searchParams.get("preview") === "true";
+				return HttpResponse.json({
+					data: {
+						end_date: "2026-12-04",
+						data_version_id: pin,
+						eligible: false,
+						preview_only: preview,
+						reason: "首个尚未覆盖的开市日为 2026-12-07。",
+						...(!preview
+							? {
+									suggested_window: {
+										start_date: "2026-12-01",
+										end_date: "2026-12-04",
+										discarded_sessions: ["2026-12-07"],
+									},
+								}
+							: {}),
+					},
+				});
+			}),
+			http.post("/api/v1/backtests/runs", async ({ request }) => {
+				submissions.push(await request.json());
+				return HttpResponse.json(
+					{ data: { run_id: "trimmed-run", strategy_id: "seed_stock_selection_rotation", status: "running" } },
+					{ status: 202 },
+				);
+			}),
+		);
+		render(<BacktestCreateForm strategyId="seed_stock_selection_rotation" version={1} />, { wrapper });
+		fireEvent.change(screen.getByLabelText("开始日期"), { target: { value: "2026-12-01" } });
+		fireEvent.change(screen.getByLabelText("结束日期"), { target: { value: "2026-12-07" } });
+		const submit = screen.getByRole("button", { name: "提交回测" });
+		await user.click(await screen.findByRole("button", { name: "完整预检" }));
+		expect(submit).toBeDisabled();
+		expect(submissions).toHaveLength(0);
+		await user.click(await screen.findByRole("button", { name: "确认使用此区间" }));
+		expect(submit).toBeEnabled();
+		await user.click(screen.getByRole("button", { name: "撤销确认" }));
+		expect(submit).toBeDisabled();
+		await user.click(screen.getByRole("button", { name: "确认使用此区间" }));
+		await user.click(submit);
+		await screen.findByRole("link", { name: "查看本次回测" });
+		expect(submissions).toEqual([
+			expect.objectContaining({
+				start_date: "2026-12-01",
+				end_date: "2026-12-07",
+				data_version_id: pin,
+				confirmed_window: { start_date: "2026-12-01", end_date: "2026-12-04" },
+			}),
+		]);
+	});
+
 	it("shows missing strategy inputs and allows choosing an eligible equivalent scope", async () => {
 		const user = userEvent.setup();
 		const alternative = "b".repeat(64);

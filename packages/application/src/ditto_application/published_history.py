@@ -15,6 +15,41 @@ from pydantic import BaseModel, ConfigDict, JsonValue
 
 from ditto_application.exceptions import AppBuilderError
 
+STOCK_FACTOR_VERSIONS = "adj_factor_versions"
+FUND_FACTOR_VERSIONS = "fund_adj_versions"
+ETF_CHART_SCOPE = "etf_market_chart"
+ETF_BASIC_DATASET = "etf_basic"
+ETF_NAV_DATASET = "etf_nav"
+INDEX_WEIGHT_DATASET = "index_weight"
+FINANCIAL_INDICATOR_DATASET = "fina_indicator"
+FINANCIAL_STATEMENT_SCOPE = "financial_statements"
+PLEDGE_RATIO_DATASET = "pledge_ratio"
+
+
+def visible_stock_factor_versions(
+    frame: pl.DataFrame,
+    *,
+    knowledge_date: date,
+    publication_cutoff: datetime,
+    inclusive: bool,
+) -> pl.DataFrame:
+    """Resolve each price key within its published observation history."""
+    if publication_cutoff.utcoffset() is None:
+        raise ValueError("stock factor cutoff requires a timezone")
+    available = pl.col("available_at")
+    cutoff = publication_cutoff.astimezone(UTC)
+    return (
+        frame.filter(
+            pl.col("knowledge_date") <= knowledge_date,
+            available <= cutoff if inclusive else available < cutoff,
+        )
+        .sort("priority", "observed_at", descending=[False, True])
+        .unique(["source_ticker", "trade_date"], keep="first", maintain_order=True)
+        .filter(pl.col("factor_present"))
+        .unique(["instrument_id", "trade_date"], keep="first")
+        .sort("instrument_id", "trade_date")
+    )
+
 
 @dataclass(frozen=True, slots=True)
 class BacktestPublicationRequest:
@@ -29,6 +64,7 @@ class BacktestPublicationRequest:
     allow_experimental_data: bool = False
     candidate_parameters: tuple[CandidateParameter, ...] = ()
     preview: bool = False
+    confirmed_window: tuple[date, date] | None = None
 
     def __post_init__(self) -> None:
         """Accept an interval or an undated publication lookup."""
@@ -38,6 +74,24 @@ class BacktestPublicationRequest:
             and self.start_date > self.end_date
         ):
             raise AppBuilderError("请填写完整且顺序正确的起止日期。")
+        if self.confirmed_window is not None:
+            first, last = self.confirmed_window
+            if (
+                self.data_version_id is None
+                or self.start_date is None
+                or self.end_date is None
+                or not self.start_date <= first <= last <= self.end_date
+            ):
+                raise AppBuilderError("确认缩窗需要同一固定版本及原请求内的连续区间。")
+
+
+@dataclass(frozen=True, slots=True)
+class BacktestWindowSuggestion:
+    """A fully checked shorter interval on the same verified calendar."""
+
+    start_date: date
+    end_date: date
+    discarded_sessions: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +110,12 @@ class BacktestPublicationCoverage:
     decision_dates: tuple[str, ...] = ()
     financial_coverage: tuple[dict[str, object], ...] = ()
     preview_only: bool = False
+    effective_start_date: date | None = None
+    effective_end_date: date | None = None
+    warmup_sessions: int | None = None
+    planned_trading_days: int | None = None
+    suggested_window: BacktestWindowSuggestion | None = None
+    discarded_sessions: tuple[str, ...] = ()
 
     @property
     def eligible(self) -> bool:
@@ -134,7 +194,7 @@ def open_trading_schedule(
         frame["trade_date"].n_unique()
         != (date.fromisoformat(end) - date.fromisoformat(start)).days + 1
         or "is_open" not in frame.columns
-        or frame["is_open"].null_count()
+        or not set(frame["is_open"].unique()).issubset({0, 1})
     ):
         raise AppBuilderError(f"incomplete frozen calendar: {start}..{end}")
     return (

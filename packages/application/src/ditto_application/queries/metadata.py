@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 import polars as pl
 from ditto_data.catalog.provider_payload import ProviderPayloadReader
 from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_data.services.metadata.calendar import session_from_flags
 from ditto_data.services.metadata_service import MetadataService
 
+from ditto_application.published_history import ETF_BASIC_DATASET
 from ditto_application.queries.etf_candidates import ETFCandidate, ETFCandidateQuery
+from ditto_application.queries.published_etf_listings import read_etf_listings
 from ditto_application.queries.snapshot_readiness import SnapshotReadinessQuery
 
 __all__ = ["MetadataQueryFacade"]
@@ -31,11 +35,13 @@ class MetadataQueryFacade:
         readiness: SnapshotReadinessQuery | None = None,
         snapshots: ProviderSnapshotReader | None = None,
         payloads: ProviderPayloadReader | None = None,
+        canonical: CanonicalDataService | None = None,
     ) -> None:
         self._service = metadata_service
         self._readiness = readiness
         self._snapshots = snapshots
         self._payloads = payloads
+        self._canonical = canonical
 
     def list_etf_reference_snapshots(self, *, cutoff: str) -> list[str]:
         """List ETF reference source snapshots visible at the cutoff."""
@@ -108,7 +114,10 @@ class MetadataQueryFacade:
             证券信息字典，不存在返回 None
 
         """
-        return self._service.instrument.get_instrument(instrument_id)
+        row = self._service.instrument.get_instrument(instrument_id)
+        if row is None or row.get("asset_class") != "etf" or self._canonical is None:
+            return row
+        return self._with_etf_listing_status(pl.DataFrame([row])).row(0, named=True)
 
     def get_source_ticker(
         self,
@@ -159,12 +168,55 @@ class MetadataQueryFacade:
             证券数据 DataFrame
 
         """
-        return self._service.find_securities(
+        resolve_etfs = self._canonical is not None and asset_class in (None, "etf")
+        instruments = self._service.find_securities(
             source_tickers=source_tickers,
             asset_class=asset_class,
             exchange=exchange,
-            is_active=is_active,
+            is_active=None if resolve_etfs else is_active,
             search=search,
+        )
+        if not resolve_etfs or instruments.is_empty():
+            return instruments
+        instruments = self._with_etf_listing_status(instruments)
+        if is_active is not None:
+            instruments = instruments.filter(
+                pl.col("is_active").cast(pl.Boolean) == is_active
+            )
+        return instruments
+
+    def _with_etf_listing_status(self, instruments: pl.DataFrame) -> pl.DataFrame:
+        """Apply the current ETF roster to matching exchange listing identities."""
+        canonical = self._canonical
+        if canonical is None or not (instruments["asset_class"] == "etf").any():
+            return instruments
+        version_id = canonical.current_version_id(ETF_BASIC_DATASET)
+        if version_id is None:
+            return instruments
+        publication = canonical.bind(version_id, scope_key=ETF_BASIC_DATASET)
+        now = datetime.now(UTC)
+        facts = read_etf_listings(canonical, publication, cutoff=now)
+        if facts.is_empty():
+            return instruments
+        day = now.astimezone(ZoneInfo("Asia/Shanghai")).date()
+        keys = ("asset_class", "exchange", "ticker", "list_date")
+        active = (
+            (pl.col("list_date") <= day)
+            & ((pl.col("list_status") == "L") | (pl.col("delist_date") > day))
+        ).fill_null(False)
+        statuses = facts.select(
+            pl.lit("etf").alias("asset_class"),
+            "exchange",
+            "ticker",
+            pl.col("list_date").cast(instruments.schema["list_date"]),
+            active.cast(instruments.schema["is_active"]).alias("_etf_is_active"),
+        )
+        return (
+            instruments.join(
+                statuses, on=keys, how="left", validate="m:1", maintain_order="left"
+            )
+            .with_columns(pl.coalesce("_etf_is_active", "is_active").alias("is_active"))
+            .drop("_etf_is_active")
         )
 
     def resolve_instrument_identifier(

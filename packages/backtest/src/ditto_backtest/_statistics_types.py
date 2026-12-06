@@ -18,6 +18,7 @@ from ditto_backtest.audit import (
     PreTradeDecisionRecord,
     RiskScanRecord,
 )
+from ditto_backtest.audit.records import DecisionCoverageRecord, OrderExecutionGap
 from ditto_backtest.data_feed import BenchmarkGap
 from ditto_backtest.delisting_valuation import DelistingValuation
 from ditto_backtest.paid_rights import PaidRightsDecision
@@ -223,3 +224,6 @@ class BacktestReport:
     delisting_valuation: DelistingValuation | None = None
     paid_rights: tuple[PaidRightsDecision, ...] = ()
     benchmark_gap: BenchmarkGap | None = None
+    decision_coverage: tuple[DecisionCoverageRecord, ...] | None = None
+    order_execution_gaps: tuple[OrderExecutionGap, ...] | None = None
+    skipped_sessions: tuple[str, ...] | None = None

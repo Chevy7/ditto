@@ -261,6 +261,8 @@ class BacktestServiceConfig(BacktestCatalogRequestConfig):
     parameter_hash: str = field(kw_only=True)
     effective_parameters: tuple[EffectiveParameter, ...] = field(kw_only=True)
     sample_pool: dict[str, object] | None = None
+    requested_start_date: str | None = None
+    requested_end_date: str | None = None
     research_snapshot_id: str | None = field(kw_only=True)  # pyright: ignore[reportGeneralTypeIssues]
     research_snapshot_manifest_hash: str | None = field(kw_only=True)  # pyright: ignore[reportGeneralTypeIssues]
 
@@ -424,8 +426,10 @@ class BacktestService:
             if existing is None:
                 config_json = orjson.dumps(
                     {
-                        "start_date": self._config.start_date,
-                        "end_date": self._config.end_date,
+                        "start_date": self._config.requested_start_date
+                        or self._config.start_date,
+                        "end_date": self._config.requested_end_date
+                        or self._config.end_date,
                         "initial_cash": self._config.initial_cash,
                         "benchmark_id": self._config.benchmark_id,
                         "strategy_version": self._config.strategy_version,
@@ -615,12 +619,17 @@ class BacktestService:
                 )
             else:
                 benchmark = tuple(float(level) for level in levels if level is not None)
+        ordinary_run = self._config.research_snapshot_id is None
         report = build_report(
             collector,
             run_id=run_id,
             benchmark_navs=benchmark,
             initial_cash=self._config.initial_cash,
             strategy_decision_dates=engine_result.strategy_decision_dates,
+            engine_result=engine_result if ordinary_run else None,
+            order_execution_gaps=self._brokerage.execution_gaps()
+            if isinstance(self._brokerage, BacktestBrokerage)
+            else None,
         )
         if benchmark_gap is not None:
             report = replace(report, benchmark_gap=benchmark_gap)

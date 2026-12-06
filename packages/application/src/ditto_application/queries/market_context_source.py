@@ -1,10 +1,10 @@
-"""Market-context facts loaded from exact immutable provider payloads."""
+"""Derive market-context facts from verified published observations."""
 
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time
+from datetime import timedelta
 from hashlib import sha256
 from typing import Literal
 from zoneinfo import ZoneInfo
@@ -15,157 +15,38 @@ from ditto_data.catalog.provider_payload import (
     ProviderPayloadArtifact,
     ProviderPayloadReader,
 )
-from ditto_data.catalog.source_snapshot import (
-    ProviderSnapshot,
-    ProviderSnapshotReader,
-)
+from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
 from ditto_data.models import FRED_INDICATOR_CODES
 from ditto_data.query.contracts import DatasetSnapshot, PITQueryContext
 from ditto_data.query.service import PITDatasetReader, PITQueryService
+from ditto_data.services.canonical_data import (
+    BoundPublication,
+    CanonicalDataService,
+    CanonicalRead,
+)
 from ditto_features.market_context.contracts import MarketRegimeInput
 
+from ditto_application.canonical_market import CanonicalMarket
 from ditto_application.exceptions import AppQueryError
+from ditto_application.market_context_observations import (
+    CONTEXT_OBSERVATION_KEYS,
+    CONTEXT_OBSERVATION_SCOPE,
+    normalize_context_observation,
+)
 from ditto_application.queries.market_context import (
     MarketContextFacts,
     MarketContextMetric,
 )
 
-__all__ = ["ProviderPayloadMarketContextSource"]
+__all__ = ["ProviderPayloadMarketContextSource", "PublishedMarketContextSource"]
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
 _BENCHMARK_PREFERENCE = ("000300.SH", "000001.SH", "000985.CSI")
 _SMALL_CAP_PREFERENCE = ("000852.SH", "000905.SH", "399006.SZ")
 _LARGE_CAP_PREFERENCE = ("000300.SH", "000016.SH")
-_COMPACT_DATE_LENGTH = 8
 _PERCENT_SCALE_THRESHOLD = 2.0
 _RETURN_WINDOW_OBSERVATIONS = 21
 _PAIR_SIZE = 2
-
-
-def _parse_datetime(value: object) -> datetime:
-    if isinstance(value, datetime):
-        parsed = value
-    elif isinstance(value, date):
-        parsed = datetime.combine(value, time(16), tzinfo=_SHANGHAI)
-    elif isinstance(value, str):
-        normalized = value.strip()
-        if len(normalized) == _COMPACT_DATE_LENGTH and normalized.isdigit():
-            parsed = datetime.strptime(normalized, "%Y%m%d")
-        else:
-            parsed = datetime.fromisoformat(normalized)
-    else:
-        raise AppQueryError(f"unsupported PIT datetime value: {value!r}")
-    if parsed.tzinfo is None or parsed.utcoffset() is None:
-        parsed = parsed.replace(tzinfo=_SHANGHAI)
-    return parsed.astimezone(UTC)
-
-
-def _datetime_column(
-    frame: pl.DataFrame,
-    name: str,
-    *,
-    candidates: tuple[str, ...],
-    fallback: datetime | None,
-) -> pl.Expr | pl.Series:
-    column = next((item for item in candidates if item in frame.columns), None)
-    if column is None:
-        if fallback is None:
-            raise AppQueryError(
-                f"provider payload lacks PIT time column {candidates!r}"
-            )
-        return pl.lit(fallback.astimezone(UTC)).alias(name)
-    has_nulls = frame[column].has_nulls()
-    if fallback is None and has_nulls:
-        raise AppQueryError("provider payload PIT time columns must be comparable")
-    if frame.schema[column] == pl.Date:
-        # Daily provider dates use 16:00 Shanghai. Keep the common typed
-        # payload path in Polars after validating the event-time column.
-        values = (
-            (pl.col(column).cast(pl.Datetime("us")) + pl.duration(hours=16))
-            .dt.replace_time_zone(_SHANGHAI.key)
-            .dt.convert_time_zone("UTC")
-        )
-        if has_nulls and fallback is not None:
-            values = values.fill_null(fallback.astimezone(UTC))
-        return values.alias(name)
-    return pl.Series(
-        name,
-        [
-            _parse_datetime(value) if value is not None else fallback
-            for value in frame[column]
-        ],
-        dtype=pl.Datetime("us", "UTC"),
-    )
-
-
-def _validate_bound_column(
-    frame: pl.DataFrame,
-    *,
-    column: str,
-    expected: str,
-) -> None:
-    if column not in frame.columns:
-        return
-    actual = set(frame.get_column(column).cast(pl.String).unique().to_list())
-    if actual != {expected}:
-        raise AppQueryError(f"provider payload {column} drifted from snapshot identity")
-
-
-def _normalize_payload(
-    snapshot: ProviderSnapshot,
-    payload: pl.DataFrame,
-) -> pl.DataFrame:
-    _validate_bound_column(
-        payload,
-        column="source_snapshot_id",
-        expected=snapshot.snapshot_id,
-    )
-    _validate_bound_column(
-        payload,
-        column="dataset_version",
-        expected=snapshot.schema_version,
-    )
-    event_times = _datetime_column(
-        payload,
-        "event_time",
-        candidates=(
-            "event_time",
-            "trade_date",
-            "observation_date",
-            "report_date",
-            "effective_from",
-            "date",
-        ),
-        fallback=None,
-    )
-    published_at = _datetime_column(
-        payload,
-        "published_at",
-        candidates=(
-            "published_at",
-            "publication_date",
-            "knowledge_date",
-            "ann_date",
-        ),
-        fallback=snapshot.created_at,
-    )
-    available_at = _datetime_column(
-        payload,
-        "available_at",
-        candidates=("available_at", "knowledge_date"),
-        fallback=snapshot.created_at,
-    )
-    # MarketContext uses the normalized clocks below. The unused provider
-    # transport timestamp can have different physical types across snapshots.
-    if "trade_date_utc" in payload.columns:
-        payload = payload.drop("trade_date_utc")
-    return payload.with_columns(
-        event_times,
-        published_at,
-        available_at,
-        pl.lit(snapshot.snapshot_id).alias("source_snapshot_id"),
-        pl.lit(snapshot.schema_version).alias("dataset_version"),
-    )
 
 
 class _ProviderSnapshotDatasetReader(PITDatasetReader):
@@ -202,7 +83,7 @@ class _ProviderSnapshotDatasetReader(PITDatasetReader):
                 schema_fingerprint=provider_snapshot.schema_fingerprint,
             )
             frames.append(
-                _normalize_payload(
+                normalize_context_observation(
                     provider_snapshot,
                     self._payload_reader.read_payload(artifact),
                 )
@@ -283,10 +164,9 @@ def _select_ticker(
     preference: tuple[str, ...],
 ) -> str | None:
     available = _ticker_values(frame)
-    for ticker in preference:
-        if ticker in available:
-            return ticker
-    return available[0] if available else None
+    if available == ("all",):
+        return "all"
+    return next((ticker for ticker in preference if ticker in available), None)
 
 
 def _close_series(frame: pl.DataFrame, ticker: str) -> pl.Series:
@@ -352,7 +232,10 @@ def _decision_macro_frame(frame: pl.DataFrame) -> pl.DataFrame | None:
     )
     if identity is None:
         return None
-    return frame.filter(~pl.col(identity).is_in(FRED_INDICATOR_CODES))
+    domestic = ~pl.col(identity).is_in(FRED_INDICATOR_CODES)
+    if "source" in frame.columns:
+        domestic &= pl.col("source") != "fred"
+    return frame.filter(domestic)
 
 
 def _macro_scores(frame: pl.DataFrame) -> tuple[float | None, float | None]:
@@ -365,7 +248,7 @@ def _macro_scores(frame: pl.DataFrame) -> tuple[float | None, float | None]:
     indicator = next(
         (
             name
-            for name in ("indicator", "series_id", "source_ticker")
+            for name in ("indicator_code", "indicator", "series_id", "source_ticker")
             if name in frame.columns
         ),
         None,
@@ -605,8 +488,143 @@ def _derive_optional_facts(
     )
 
 
+def _market_context_facts(
+    context: PITQueryContext, frames: dict[str, pl.DataFrame]
+) -> MarketContextFacts:
+    core = _derive_core_facts(context, frames)
+    (
+        global_return,
+        macro_surprise,
+        macro_trend,
+        optional_missing,
+        optional_metrics,
+    ) = _derive_optional_facts(context, frames)
+    missing = core.missing | optional_missing
+    uncertainties = tuple(
+        f"{name}_not_derivable_from_requested_snapshots" for name in sorted(missing)
+    )
+    return MarketContextFacts(
+        regime_input=MarketRegimeInput(
+            as_of=context.as_of,
+            knowledge_cutoff=context.knowledge_cutoff,
+            publication_cutoff=context.publication_cutoff,
+            source_snapshot_ids=context.source_snapshot_ids,
+            advancing_count=core.advancing,
+            declining_count=core.declining,
+            universe_count=core.universe,
+            benchmark_return_20d=core.benchmark_return,
+            small_cap_return_20d=core.small_cap_return,
+            large_cap_return_20d=core.large_cap_return,
+            realized_volatility_20d=core.volatility,
+            global_return_1d=global_return,
+            macro_surprise_score=macro_surprise,
+            macro_trend_score=macro_trend,
+            declared_missing_inputs=tuple(sorted(missing)),
+        ),
+        metrics=(*core.metrics, *optional_metrics),
+        data_conflicts=(),
+        uncertainties=uncertainties,
+    )
+
+
+class PublishedMarketContextSource:
+    """Bind stock quotes and the required benchmark and macro observations."""
+
+    def __init__(self, canonical: CanonicalDataService) -> None:
+        self._canonical = canonical
+
+    def load(self, context: PITQueryContext) -> MarketContextFacts:
+        """Use only the requested source observations visible at each cutoff."""
+        frames: dict[str, pl.DataFrame] = {}
+        references: BoundPublication | None = None
+        try:
+            for snapshot in context.source_snapshots:
+                dataset = snapshot.dataset_id
+                if dataset == "stock_daily":
+                    frames[dataset] = self._stock_breadth_input(context, snapshot)
+                elif dataset in CONTEXT_OBSERVATION_KEYS:
+                    if references is None:
+                        references = self._canonical.bind(
+                            scope_key=CONTEXT_OBSERVATION_SCOPE
+                        )
+                    frames[dataset] = self._reference_input(
+                        references, context, snapshot
+                    )
+        except (AppQueryError, OSError, ValueError, pl.exceptions.PolarsError) as exc:
+            raise AppQueryError(
+                f"market context publication failed closed: {exc}"
+            ) from exc
+        return _market_context_facts(context, frames)
+
+    def _stock_breadth_input(
+        self, context: PITQueryContext, snapshot: DatasetSnapshot
+    ) -> pl.DataFrame:
+        market = CanonicalMarket.bind(self._canonical, context.publication_cutoff)
+        day = context.as_of.astimezone(_SHANGHAI).date()
+        prices = market.prices(CanonicalRead(start=day - timedelta(days=14), end=day))
+        clock = (
+            (pl.col("trade_date").cast(pl.Datetime("us")) + pl.duration(hours=15))
+            .dt.replace_time_zone(_SHANGHAI.key)
+            .dt.convert_time_zone("UTC")
+        )
+        visible = prices.with_columns(clock.alias("event_time")).filter(
+            pl.col("event_time") <= context.as_of
+        )
+        selected = visible.filter(
+            pl.col("source_snapshot_id").is_in(snapshot.source_snapshot_ids)
+        )
+        if selected.is_empty():
+            return selected
+        latest = pl.col("event_time") == selected["event_time"].max()
+        breadth_day = selected.filter(latest)
+        if breadth_day.height != visible.filter(latest).height:
+            raise AppQueryError("requested market breadth omits published stock quotes")
+        return breadth_day
+
+    def _reference_input(
+        self,
+        publication: BoundPublication,
+        context: PITQueryContext,
+        snapshot: DatasetSnapshot,
+    ) -> pl.DataFrame:
+        if not set(snapshot.source_snapshot_ids).issubset(
+            publication.manifest.inputs.source_observations
+        ):
+            raise AppQueryError(
+                f"requested {snapshot.dataset_id} observations are unpublished"
+            )
+        day = context.as_of.astimezone(_SHANGHAI).date()
+        query = CanonicalRead(
+            start=day - timedelta(days=60)
+            if snapshot.dataset_id == "index_daily"
+            else None,
+            end=day,
+        )
+        keys = (CONTEXT_OBSERVATION_KEYS[snapshot.dataset_id], "event_time")
+        latest = (
+            self._canonical.scan_verified(publication, snapshot.dataset_id, query)
+            .filter(
+                pl.col("source_snapshot_id").is_in(snapshot.source_snapshot_ids)
+                & (pl.col("dataset_version") == snapshot.dataset_version)
+                & (pl.col("event_time") <= context.as_of)
+                & (pl.col("published_at") <= context.publication_cutoff)
+                & (pl.col("available_at") <= context.knowledge_cutoff)
+            )
+            .filter(pl.col("available_at") == pl.col("available_at").max().over(keys))
+            .filter(pl.col("published_at") == pl.col("published_at").max().over(keys))
+            .collect()
+        )
+        metric_columns = [
+            name for name in ("close", "value", "pct_change") if name in latest.columns
+        ]
+        distinct = latest.select(*keys, *metric_columns).unique()
+        if distinct.select(keys).is_duplicated().any():
+            raise AppQueryError(f"tied {snapshot.dataset_id} observations disagree")
+        return latest.sort("source_snapshot_id").unique(subset=keys)
+
+
 class ProviderPayloadMarketContextSource:
-    """Compute real market facts from only the requested immutable snapshots."""
+    """Compute facts from exact provider artifacts in archived replay fixtures."""
 
     def __init__(
         self,
@@ -622,44 +640,6 @@ class ProviderPayloadMarketContextSource:
         )
 
     def load(self, context: PITQueryContext) -> MarketContextFacts:
-        """Load exact snapshots, apply PIT filters, and derive documented facts."""
-        frames = self._load_frames(context)
-        core = _derive_core_facts(context, frames)
-        (
-            global_return,
-            macro_surprise,
-            macro_trend,
-            optional_missing,
-            optional_metrics,
-        ) = _derive_optional_facts(context, frames)
-        missing = core.missing | optional_missing
-        uncertainties = tuple(
-            f"{name}_not_derivable_from_requested_snapshots" for name in sorted(missing)
-        )
-        return MarketContextFacts(
-            regime_input=MarketRegimeInput(
-                as_of=context.as_of,
-                knowledge_cutoff=context.knowledge_cutoff,
-                publication_cutoff=context.publication_cutoff,
-                source_snapshot_ids=context.source_snapshot_ids,
-                advancing_count=core.advancing,
-                declining_count=core.declining,
-                universe_count=core.universe,
-                benchmark_return_20d=core.benchmark_return,
-                small_cap_return_20d=core.small_cap_return,
-                large_cap_return_20d=core.large_cap_return,
-                realized_volatility_20d=core.volatility,
-                global_return_1d=global_return,
-                macro_surprise_score=macro_surprise,
-                macro_trend_score=macro_trend,
-                declared_missing_inputs=tuple(sorted(missing)),
-            ),
-            metrics=(*core.metrics, *optional_metrics),
-            data_conflicts=(),
-            uncertainties=uncertainties,
-        )
-
-    def _load_frames(self, context: PITQueryContext) -> dict[str, pl.DataFrame]:
         """Load every requested dataset through the common PIT filter."""
         frames: dict[str, pl.DataFrame] = {}
         for snapshot in context.source_snapshots:
@@ -672,4 +652,4 @@ class ProviderPayloadMarketContextSource:
                 message = "market context payload failed closed for "
                 message += f"{snapshot.dataset_id!r}: {error}"
                 raise AppQueryError(message) from error
-        return frames
+        return _market_context_facts(context, frames)

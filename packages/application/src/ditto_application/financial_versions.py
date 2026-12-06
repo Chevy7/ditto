@@ -3,7 +3,9 @@
 from datetime import date
 
 import polars as pl
+from ditto_data.catalog.dataset_spec import TUSHARE_DATED_CONSOLIDATED_REPORT_TYPES
 from ditto_data.catalog.source_snapshot import ISSUER_PUBLICATION_VERIFIED
+from ditto_data.services.financial_statement_evidence import consolidated_statement_rows
 
 from ditto_application.exceptions import AppBuilderError
 
@@ -14,6 +16,7 @@ def resolve_financial_versions(
     frame: pl.DataFrame, cutoff: date, *, receipt_lag_days: int = 1
 ) -> pl.DataFrame:
     """Bind each version to its dated publication or actual observation."""
+    frame = consolidated_statement_rows(frame)
     disclosure_key = ["source_ticker", "report_date", "knowledge_date"]
     receipt = "_observed_at"
     provenance = "source_report_type"
@@ -60,7 +63,8 @@ def resolve_financial_versions(
     if provenance in frame.columns or ISSUER_PUBLICATION_VERIFIED in frame.columns:
         issuer = _optional_marker(frame, ISSUER_PUBLICATION_VERIFIED)
         typed = (
-            (pl.col("source") == "tushare") & pl.col(provenance).is_in(["4", "5", "11"])
+            (pl.col("source") == "tushare")
+            & pl.col(provenance).is_in(TUSHARE_DATED_CONSOLIDATED_REPORT_TYPES)
             if provenance in frame.columns
             else pl.lit(False)
         )

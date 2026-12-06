@@ -200,6 +200,8 @@ class InstrumentService:
         identifiers: list[str],
         source: str,
         asof: str | None,
+        *,
+        cutoff: str | None = None,
     ) -> dict[str, int]:
         """
         批量解析标识符到 instrument_id.
@@ -208,13 +210,18 @@ class InstrumentService:
             identifiers: 数据源代码列表.
             source: 数据源标识.
             asof: 时间点日期.
+            cutoff: 可选的映射记录时间上界，须携带时区。
 
         Returns:
             {identifier: instrument_id} 映射字典.
 
         """
+        if cutoff is None:
+            return self._instrument_reader.resolve_instrument_ids_batch(
+                identifiers, source, asof
+            )
         return self._instrument_reader.resolve_instrument_ids_batch(
-            identifiers, source, asof
+            identifiers, source, asof, cutoff=cutoff
         )
 
     # fuyao 源代码后缀 → 注册证券 exchange（与 fuyao source 的 ticker 前缀规则一致）

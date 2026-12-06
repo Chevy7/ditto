@@ -976,6 +976,7 @@ def test_nested_liquidity_runs_through_selection() -> None:
     result = process.assemble(_request(factors=("liquidity",)))
     values = {item.name: item.value for item in result.instruments[0].factor_values}
     assert values == {"liquidity": pytest.approx(1.0)}
+    assert all(query.adj == "none" for query in provider.queries)
 
 
 def test_limit_band_uses_raw_prices_not_adjusted() -> None:

@@ -1,5 +1,6 @@
 """上下文组合包定义."""
 
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -82,6 +83,7 @@ class IngestionBundle:
     # 账本证据读取口（#583 EOD 就绪核验等宿主能力复用）。
     snapshot_reader: ProviderSnapshotReader
     lifecycle_reader: PartitionLifecycleReader
+    publish_observations: Mapping[str, Callable[[], str]]
 
 
 @dataclass(frozen=True)

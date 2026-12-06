@@ -73,6 +73,8 @@ def test_workstation_baseline_pins_independent_scopes_until_same_day(tmp_path):
     canonical.activate_workstation_baseline(first.baseline_id, previous=None)
 
     stock_next = publish("csi_a_share", "2026-01-06", 100.0)
+    assert canonical.bind(scope_key="csi_a_share").version_id == stock_next
+    assert canonical.bind_workstation(scope_key="csi_a_share").version_id == stock
     with pytest.raises(ValueError, match="qualified canonical publication changed"):
         canonical.activate_workstation_baseline(
             first.baseline_id,
@@ -87,6 +89,7 @@ def test_workstation_baseline_pins_independent_scopes_until_same_day(tmp_path):
     )
     restarted = CanonicalDataService(tmp_path)
     assert restarted.workstation_baseline() == second
+    assert restarted.bind_workstation(scope_key="csi_a_share").version_id == stock_next
     assert second.select(("csi_a_share",)) == {"csi_a_share": stock_next}
     with pytest.raises(ValueError, match="same business date"):
         second.select(("csi_a_share", "csi_etf_broad"))
@@ -142,6 +145,11 @@ def test_workstation_candidate_requires_its_own_supplementary_evidence(tmp_path)
         through=date(2026, 1, 5),
         knowledge_cutoff=inputs.source_cutoff,
     )
+    with pytest.raises(ValueError, match="scope"):
+        canonical.stage_workstation_baseline(
+            {"market": version},
+            (missing.model_copy(update={"version_id": version}),),
+        )
     candidate = canonical.stage_workstation_baseline({"market": version}, (missing,))
     with pytest.raises(ValueError, match="missing provider snapshot"):
         canonical.verify_baseline_observations(tmp_path, candidate)
@@ -812,12 +820,20 @@ def test_publication_batch_qualifies_new_ids_before_either_pointer_is_public(
     scopes = ("stock_scope", "etf_scope")
     day = date(2026, 11, 19)
     inputs = {
-        scope: _inputs().model_copy(update={"scope_key": scope}) for scope in scopes
+        scope: _inputs().model_copy(
+            update={
+                "scope_key": scope,
+                "context": {"execution_start": "2025-12-31", "end": "2026-01-05"},
+            }
+        )
+        for scope in scopes
     }
     previous = {
         scope: service.publish({"quotes": _dataset()}, inputs[scope])
         for scope in scopes
     }
+    previous_baseline = service.stage_workstation_baseline(previous)
+    service.activate_workstation_baseline(previous_baseline.baseline_id, previous=None)
 
     def prepare_and_verify():
         with service.publication_batch():
@@ -835,6 +851,13 @@ def test_publication_batch_qualifies_new_ids_before_either_pointer_is_public(
                 scope: entry.version_id for scope, entry in registration.items()
             } == candidate
             assert observer.release_registrations(day) == {}
+            candidate_baseline = service.stage_workstation_baseline(candidate)
+            service.activate_workstation_baseline(
+                candidate_baseline.baseline_id,
+                previous=previous_baseline.baseline_id,
+                expected_versions=candidate,
+            )
+            assert observer.workstation_baseline() == previous_baseline
             if fail:
                 raise ValueError("batch interrupted before commit")
             return candidate
@@ -852,3 +875,6 @@ def test_publication_batch_qualifies_new_ids_before_either_pointer_is_public(
         scope: entry.version_id
         for scope, entry in observer.release_registrations(day).items()
     } == ({} if fail else expected)
+    active = observer.workstation_baseline()
+    assert active is not None
+    assert active.select(scopes) == expected
