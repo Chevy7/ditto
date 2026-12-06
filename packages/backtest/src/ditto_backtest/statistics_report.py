@@ -10,6 +10,8 @@ from ditto_kernel import traced
 
 from ditto_backtest._statistics_types import BacktestReport
 from ditto_backtest.audit import ExecutionAuditCollector
+from ditto_backtest.audit.records import OrderExecutionGap
+from ditto_backtest.result import EngineResult
 from ditto_backtest.statistics_alpha import compute_alpha_statistics
 from ditto_backtest.statistics_returns import compute_portfolio_statistics
 from ditto_backtest.statistics_trades import (
@@ -28,6 +30,8 @@ def build_report(
     *,
     initial_cash: float | None = None,
     strategy_decision_dates: tuple[str, ...] | None = None,
+    engine_result: EngineResult | None = None,
+    order_execution_gaps: tuple[OrderExecutionGap, ...] | None = None,
 ) -> BacktestReport:
     """
     构建完整回测报告.
@@ -38,6 +42,8 @@ def build_report(
         run_id: 回测运行 ID。
         benchmark_navs: 可选基准 NAV 序列。
         strategy_decision_dates: 本段实际生成策略目标的交易日。
+        engine_result: 已保留的普通回测决策范围与跳过交易日。
+        order_execution_gaps: 普通回测已观察到的无成交尝试。
 
     Returns:
         BacktestReport 实例。
@@ -100,4 +106,7 @@ def build_report(
         benchmark_series=benchmark_series,
         strategy_decision_dates=strategy_decision_dates,
         target_turnover=collector.get_target_turnover(),
+        decision_coverage=engine_result.decision_coverage if engine_result else None,
+        order_execution_gaps=order_execution_gaps,
+        skipped_sessions=engine_result.skipped_dates if engine_result else None,
     )

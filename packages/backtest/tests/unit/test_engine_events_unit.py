@@ -37,6 +37,7 @@ from ditto_risk.post_trade import (
     RiskSeverity,
 )
 from ditto_risk.pre_trade import Decision, OrderCheckResult
+from ditto_strategy.alpha.models import TargetPortfolio
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -282,7 +283,16 @@ class TestEngineLoopEvents:
 
         loop = EngineLoop(
             config=config,
-            pipeline=Mock(),
+            pipeline=Mock(
+                run=Mock(
+                    return_value=TargetPortfolio(
+                        trade_date=DAYS[0],
+                        strategy_id=config.strategy_id,
+                        run_id="run-test",
+                        positions={InstrumentId(1): 0.5},
+                    )
+                )
+            ),
             planner=planner,
             brokerage=brokerage,
             pre_trade_check=pre_trade_check,
