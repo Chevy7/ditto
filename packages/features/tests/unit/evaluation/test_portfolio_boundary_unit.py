@@ -487,3 +487,23 @@ def test_long_short_pairs_both_legs_by_decision_date():
     # neighbouring day's leg nor meets the day 3 high group.
     assert result.annual_return == pytest.approx(0.10 * 244)
     assert result.max_drawdown == 0.0
+
+
+def test_ties_on_a_boundary_stay_in_the_lower_group():
+    """Decision-day grouping keeps the boundary and tie rule as they were."""
+    day = date(2026, 1, 5)
+    factor = pl.DataFrame(
+        {
+            "trade_date": [day] * 5,
+            "instrument_id": [1, 2, 3, 4, 5],
+            "value": [1.0, 2.0, 2.0, 2.0, 3.0],
+        }
+    )
+    labels = factor.with_columns(
+        forward_return=pl.col("instrument_id").cast(pl.Float64) / 100
+    )
+    result = quantile_returns(factor, labels, n_quantiles=2).sort("quantile")
+    # The three equal values sit on the median; all of them join the low group.
+    assert result["expected_count"].to_list() == [4, 1]
+    assert result["count"].to_list() == [4, 1]
+    assert result["mean_return"].to_list() == pytest.approx([0.025, 0.05])
