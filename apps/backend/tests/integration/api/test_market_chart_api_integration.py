@@ -279,6 +279,109 @@ def test_chart_uses_real_sessions_and_excludes_future_price(tmp_path: Path) -> N
 
 
 @pytest.mark.pit
+def test_short_week_reports_included_sessions_before_and_after_close(
+    tmp_path: Path,
+) -> None:
+    base, _, _ = _chart(tmp_path)
+    store = FilesystemProviderPayloadStore(tmp_path)
+    dates = ("2026-09-21", "2026-09-27")
+    calendar = _snapshot(
+        store,
+        "calendar",
+        pl.DataFrame(
+            {
+                "trade_date": [date(2026, 9, day).isoformat() for day in range(21, 28)],
+                "is_open": [True, True, True, True, False, False, False],
+            }
+        ),
+        datetime(2026, 9, 20, tzinfo=UTC),
+        bounds=dates,
+    )
+    receipt = datetime(2026, 9, 25, 7, tzinfo=UTC)
+    values = [10.0, 11.0, 12.0, 13.0]
+    rows = pl.DataFrame(
+        {
+            "source_ticker": ["600519.SH"] * 4,
+            "event_time": [
+                datetime(2026, 9, day, 7, tzinfo=UTC) for day in range(21, 25)
+            ],
+            "published_at": [
+                datetime(2026, 9, day, 7, tzinfo=UTC) for day in range(22, 26)
+            ],
+            "available_at": [
+                datetime(2026, 9, day, 7, tzinfo=UTC) for day in range(22, 26)
+            ],
+            "open": values,
+            "high": values,
+            "low": values,
+            "close": values,
+            "volume": [100.0, 200.0, 300.0, 400.0],
+            "amount": [1000.0, 2000.0, 3000.0, 4000.0],
+        }
+    )
+    early_price = _snapshot(
+        store,
+        "stock_daily",
+        rows.head(3),
+        datetime(2026, 9, 24, 7, tzinfo=UTC),
+        bounds=dates,
+    )
+    complete_price = _snapshot(
+        store,
+        "stock_daily",
+        rows,
+        receipt,
+        bounds=dates,
+    )
+    chart = MarketChartQueryFacade(
+        cast(
+            ProviderSnapshotReader, _Snapshots((calendar, early_price, complete_price))
+        ),
+        base._payloads,
+        base._metadata,
+        base._market,
+    )
+    query = MarketChartRequest(
+        1000001,
+        "stock",
+        date(2026, 9, 21),
+        date(2026, 9, 27),
+        "weekly",
+        "none",
+        False,
+        receipt - timedelta(seconds=1),
+    )
+    early = chart.get_chart(query).bars[0]
+    assert early.week is not None
+    assert early.week.status == "forming"
+    assert early.week.last_open_session == "2026-09-24"
+    assert early.week.price_sessions == ("2026-09-21", "2026-09-22", "2026-09-23")
+    assert early.close == 12.0
+    assert complete_price.snapshot_id not in early.source_snapshot_ids
+
+    closed = chart.get_chart(replace(query, now=receipt)).bars[0]
+    assert closed.week is not None
+    assert closed.week.status == "closed"
+    assert closed.week.price_sessions == (*early.week.price_sessions, "2026-09-24")
+    assert (closed.open, closed.close, closed.volume, closed.available_at) == (
+        10.0,
+        13.0,
+        1000.0,
+        receipt,
+    )
+    missing_chart = MarketChartQueryFacade(
+        cast(ProviderSnapshotReader, _Snapshots((calendar, early_price))),
+        base._payloads,
+        base._metadata,
+        base._market,
+    )
+    missing = missing_chart.get_chart(replace(query, now=receipt)).bars[0]
+    assert missing.week is not None
+    assert missing.week.status == "incomplete"
+    assert missing.week.uncovered_sessions == ("2026-09-24",)
+
+
+@pytest.mark.pit
 def test_chart_adjustment_uses_visible_exact_factors(tmp_path: Path) -> None:
     chart, _, _ = _chart(tmp_path)
     base = MarketChartRequest(
@@ -518,15 +621,26 @@ def test_chart_http_journey_keeps_exact_identity_and_recovers(
         class DecisionClock(datetime):
             @classmethod
             def now(cls, tz: object = None) -> datetime:
-                return datetime(2026, 3, 11, 6, tzinfo=UTC)
+                return datetime(2026, 3, 16, 8, tzinfo=UTC)
 
         monkeypatch.setattr("ditto_apps.api.routes.market.datetime", DecisionClock)
         sentinel = client.post(
             "/api/v1/market/chart",
-            json={**body, "end_date": "2026-03-15"},
+            json={
+                **body,
+                "end_date": "2026-03-15",
+                "as_of": "2026-03-11T14:00:00+08:00",
+            },
         )
         assert sentinel.status_code == 200
         assert sentinel.json()["data"]["bars"][0]["high"] == 11.0
+        assert sentinel.json()["data"]["bars"][0]["week"]["status"] == "forming"
+        assert (
+            client.post(
+                "/api/v1/market/chart", json={**body, "as_of": "2026-03-17T00:00:00Z"}
+            ).status_code
+            == 422
+        )
 
         previous = chart._snapshots
         chart._snapshots = cast(

@@ -10476,6 +10476,78 @@
         "title": "BacktestBenchmarkGapResponse",
         "type": "object"
       },
+      "BacktestDateWindow": {
+        "description": "Inclusive open-session bounds.",
+        "properties": {
+          "end_date": {
+            "format": "date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "start_date": {
+            "format": "date",
+            "title": "Start Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start_date",
+          "end_date"
+        ],
+        "title": "BacktestDateWindow",
+        "type": "object"
+      },
+      "BacktestDecisionCoverageResponse": {
+        "properties": {
+          "ranked_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ranked Count"
+          },
+          "requested_top_k": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested Top K"
+          },
+          "selected_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Count"
+          },
+          "target_count": {
+            "title": "Target Count",
+            "type": "integer"
+          },
+          "trade_date": {
+            "title": "Trade Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trade_date",
+          "target_count"
+        ],
+        "title": "BacktestDecisionCoverageResponse",
+        "type": "object"
+      },
       "BacktestFinancialCoverage": {
         "description": "Visible and jointly usable members of one dated strategy decision.",
         "properties": {
@@ -10607,6 +10679,17 @@
             "title": "Missing Datasets",
             "type": "array"
           },
+          "planned_trading_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planned Trading Days"
+          },
           "preview_only": {
             "default": false,
             "description": "Only publication metadata and calendar were checked.",
@@ -10657,6 +10740,27 @@
               }
             ],
             "title": "Start Date"
+          },
+          "suggested_window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BacktestSuggestedWindow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "warmup_sessions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warmup Sessions"
           }
         },
         "required": [
@@ -10664,6 +10768,39 @@
           "end_date"
         ],
         "title": "BacktestHistoricalCoverageResponse",
+        "type": "object"
+      },
+      "BacktestOrderExecutionGapResponse": {
+        "properties": {
+          "can_retry": {
+            "title": "Can Retry",
+            "type": "boolean"
+          },
+          "instrument_id": {
+            "title": "Instrument Id",
+            "type": "integer"
+          },
+          "order_id": {
+            "title": "Order Id",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "trade_date": {
+            "title": "Trade Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trade_date",
+          "order_id",
+          "instrument_id",
+          "reason",
+          "can_retry"
+        ],
+        "title": "BacktestOrderExecutionGapResponse",
         "type": "object"
       },
       "BacktestPublicationOption": {
@@ -10750,6 +10887,30 @@
             ],
             "title": "Benchmark Status"
           },
+          "coverage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BacktestRunCoverageResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "decision_coverage": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BacktestDecisionCoverageResponse"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Coverage"
+          },
           "decision_dates": {
             "anyOf": [
               {
@@ -10835,6 +10996,20 @@
             "description": "NAV series (float list)",
             "title": "Nav Series"
           },
+          "order_execution_gaps": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BacktestOrderExecutionGapResponse"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order Execution Gaps"
+          },
           "paid_rights": {
             "anyOf": [
               {
@@ -10880,6 +11055,20 @@
             "default": "",
             "title": "Run Id",
             "type": "string"
+          },
+          "skipped_sessions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skipped Sessions"
           },
           "strategy_decision_dates": {
             "anyOf": [
@@ -10960,6 +11149,20 @@
             },
             "title": "Decision Dates",
             "type": "array"
+          },
+          "discarded_sessions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discarded Sessions"
           },
           "effective_end_date": {
             "anyOf": [
@@ -11126,6 +11329,217 @@
         "title": "BacktestRequestResponse",
         "type": "object"
       },
+      "BacktestRunCoverageResponse": {
+        "description": "Archived request, execution window and last trustworthy account point.",
+        "properties": {
+          "actual_end_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actual End Date"
+          },
+          "actual_start_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actual Start Date"
+          },
+          "completed_trading_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed Trading Days"
+          },
+          "data_version_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Version Id"
+          },
+          "discarded_sessions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discarded Sessions"
+          },
+          "effective_decisions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Decisions"
+          },
+          "effective_end_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective End Date"
+          },
+          "effective_start_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Start Date"
+          },
+          "information_cutoff": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Information Cutoff"
+          },
+          "last_trusted_nav": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Trusted Nav"
+          },
+          "limitations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Limitations",
+            "type": "array"
+          },
+          "planned_decisions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planned Decisions"
+          },
+          "planned_trading_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planned Trading Days"
+          },
+          "requested_end_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested End Date"
+          },
+          "requested_start_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested Start Date"
+          },
+          "stop_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Reason"
+          },
+          "terminal_status": {
+            "title": "Terminal Status",
+            "type": "string"
+          },
+          "warmup_sessions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warmup Sessions"
+          },
+          "warmup_start_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warmup Start Date"
+          }
+        },
+        "required": [
+          "terminal_status"
+        ],
+        "title": "BacktestRunCoverageResponse",
+        "type": "object"
+      },
       "BacktestRunTriggerResponse": {
         "description": "回测触发响应.",
         "properties": {
@@ -11148,6 +11562,35 @@
           "strategy_id"
         ],
         "title": "BacktestRunTriggerResponse",
+        "type": "object"
+      },
+      "BacktestSuggestedWindow": {
+        "description": "A fully qualified window and the open sessions it omits.",
+        "properties": {
+          "discarded_sessions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Discarded Sessions",
+            "type": "array"
+          },
+          "end_date": {
+            "format": "date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "start_date": {
+            "format": "date",
+            "title": "Start Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start_date",
+          "end_date",
+          "discarded_sessions"
+        ],
+        "title": "BacktestSuggestedWindow",
         "type": "object"
       },
       "BacktestUsageContextResponse": {
@@ -14457,6 +14900,17 @@
             "description": "显式允许 experimental 数据集进入研究态回测运行",
             "title": "Allow Experimental Data",
             "type": "boolean"
+          },
+          "confirmed_window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BacktestDateWindow"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "固定版核验后的开市区间。保留原请求日期。"
           },
           "cost_config": {
             "anyOf": [
@@ -25843,6 +26297,16 @@
           "volume": {
             "title": "Volume",
             "type": "number"
+          },
+          "week": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MarketChartWeekResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -25864,7 +26328,7 @@
         "type": "object"
       },
       "MarketChartQuery": {
-        "description": "Chart read with a server-owned decision cutoff and retained sources.",
+        "description": "Chart read under an explicit historical cutoff or the server clock.",
         "properties": {
           "adjustment": {
             "$ref": "#/components/schemas/Adjustment",
@@ -25874,6 +26338,18 @@
             "default": false,
             "title": "Allow Experimental Data",
             "type": "boolean"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
           },
           "end_date": {
             "format": "date",
@@ -25933,6 +26409,17 @@
             },
             "title": "Calendar Snapshot Ids",
             "type": "array"
+          },
+          "data_version_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Version Id"
           },
           "instrument_id": {
             "title": "Instrument Id",
@@ -26017,6 +26504,69 @@
           "bars"
         ],
         "title": "MarketChartResponse",
+        "type": "object"
+      },
+      "MarketChartWeekResponse": {
+        "description": "Weekly candle completeness and its exchange-session evidence.",
+        "properties": {
+          "last_open_session": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Open Session"
+          },
+          "missing_adjustment_sessions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Adjustment Sessions",
+            "type": "array"
+          },
+          "no_trade_sessions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "No Trade Sessions",
+            "type": "array"
+          },
+          "price_sessions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Price Sessions",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "closed",
+              "forming",
+              "incomplete"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "uncovered_sessions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Uncovered Sessions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "status",
+          "last_open_session",
+          "price_sessions",
+          "no_trade_sessions",
+          "uncovered_sessions",
+          "missing_adjustment_sessions"
+        ],
+        "title": "MarketChartWeekResponse",
         "type": "object"
       },
       "MarketContextDriverResponse": {

@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 import polars as pl
 
-from ditto_strategy.alpha.context import StrategyContext
+from ditto_strategy.alpha.context import SelectionCounts, StrategyContext
 from ditto_strategy.alpha.frame import FrameCol, validate_frame
 from ditto_strategy.alpha.selection_evidence import (
     ExclusionEvidence,
@@ -43,6 +43,7 @@ class SelectionStage:
         """按 score 排序并截取 top K。"""
         validate_frame(frame, (FrameCol.INSTRUMENT_ID,))
         if frame.is_empty():
+            context.selection_counts = SelectionCounts(self.top_k, 0, 0)
             return frame.clear()
 
         if self.score_column in frame.columns:
@@ -60,6 +61,7 @@ class SelectionStage:
                     )
             frame = frame.filter(finite)
         if self.top_k <= 0:
+            context.selection_counts = SelectionCounts(self.top_k, frame.height, 0)
             if self.evidence_sink is not None:
                 ranked_frame = (
                     self._sort(frame) if self.score_column in frame.columns else frame
@@ -69,6 +71,9 @@ class SelectionStage:
 
         sorted_frame = self._sort(frame)
         selected_count = min(self.top_k, sorted_frame.height)
+        context.selection_counts = SelectionCounts(
+            self.top_k, sorted_frame.height, selected_count
+        )
         if self.evidence_sink is not None:
             self._emit_selection(sorted_frame, selected_count=selected_count)
         return sorted_frame.head(self.top_k)

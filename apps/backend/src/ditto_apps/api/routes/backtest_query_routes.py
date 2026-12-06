@@ -67,6 +67,7 @@ from ditto_apps.models.backtest import (
     BacktestPublicationOption,
     BacktestReportResponse,
     BacktestRequestResponse,
+    BacktestSuggestedWindow,
     BenchmarkNavResponse,
     NavPointResponse,
     ParticipationPageResponse,
@@ -410,6 +411,13 @@ async def get_historical_coverage(
             end_date=coverage.end_date,
             effective_start_date=coverage.effective_start_date,
             effective_end_date=coverage.effective_end_date,
+            warmup_sessions=coverage.warmup_sessions,
+            planned_trading_days=coverage.planned_trading_days,
+            suggested_window=BacktestSuggestedWindow.model_validate(
+                coverage.suggested_window, from_attributes=True
+            )
+            if coverage.suggested_window is not None
+            else None,
             scope_key=coverage.scope_key,
             eligible=coverage.eligible,
             preview_only=coverage.preview_only,

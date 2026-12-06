@@ -114,6 +114,8 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 		anchoredEndDate ? dateYearsBefore(anchoredEndDate, 1) : dateDaysAgo(365),
 	);
 	const [endDate, setEndDate] = useState(() => anchoredEndDate ?? dateDaysAgo(0));
+	const [weeklyCutoff, setWeeklyCutoff] = useState("");
+	const chartAsOf = period === "weekly" && weeklyCutoff ? `${weeklyCutoff}:00+08:00` : null;
 	const [toggles, setToggles] = useState<IndicatorToggles>(() => readIndicatorToggles());
 	const updateToggle = (key: keyof IndicatorToggles, value: boolean) => {
 		setToggles((previous) => {
@@ -135,6 +137,7 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 		endDate,
 		startDate,
 		period,
+		...(chartAsOf ? { asOf: chartAsOf } : {}),
 	});
 
 	// 指标序列口径为日线（周/月指标窗口语义不同，不近似换算）。
@@ -154,7 +157,7 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 		indicators: indicatorKinds,
 		startDate,
 	});
-	const navQuery = useEtfNav(id, { startDate, endDate });
+	const navQuery = useEtfNav(chartAsOf ? "" : id, { startDate, endDate });
 
 	const bars = useMemo(() => (query.data ? toCockpitBars(query.data.bars) : []), [query.data]);
 	// 缺失会话补 whitespace 点：chart engine 只对 close === null 的 bar 渲染
@@ -199,6 +202,7 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 	}, [bars, period, query.data]);
 	const answer = useMemo(() => primaryAnswerFromBars(bars), [bars]);
 	const latestBar = query.data?.bars.at(-1);
+	const latestWeek = latestBar?.week;
 	const stale = query.data?.stale_reason != null;
 	const missingSessions = query.data?.missing_sessions ?? [];
 	const partial = query.data?.bars.some((bar) => bar.partial) ?? false;
@@ -206,6 +210,11 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 	const calendarCount = query.data?.calendar_snapshot_ids.length ?? 0;
 	const sourceIdentities = query.data && (
 		<>
+			{query.data.data_version_id && (
+				<>
+					版本 <IdentityText value={query.data.data_version_id} /> ·{" "}
+				</>
+			)}
 			快照 <IdentityText value={query.data.source_snapshot_ids.join(", ")} /> · 日历{" "}
 			<IdentityText value={query.data.calendar_snapshot_ids.join(", ")} />
 		</>
@@ -222,7 +231,7 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 	const navPoints = navQuery.data?.points ?? [];
 	const navCoverage = navQuery.data?.data_coverage ?? null;
 	const navOverlay = useMemo<CockpitOverlay | null>(() => {
-		if (!isEtf || !toggles.nav || navPoints.length === 0) return null;
+		if (chartAsOf || !isEtf || !toggles.nav || navPoints.length === 0) return null;
 		return {
 			id: "etf-nav",
 			color: "var(--chart-combo-manual)",
@@ -235,8 +244,8 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 				volume: null,
 			})),
 		};
-	}, [isEtf, navPoints, toggles.nav]);
-	const navUnavailable = isEtf && toggles.nav && !navQuery.isLoading && navPoints.length === 0;
+	}, [chartAsOf, isEtf, navPoints, toggles.nav]);
+	const navUnavailable = !chartAsOf && isEtf && toggles.nav && !navQuery.isLoading && navPoints.length === 0;
 	const navUnavailableTitle = navCoverage
 		? `本地净值库覆盖 ${navCoverage.measured_start ?? "?"} ~ ${navCoverage.measured_end ?? "?"}（${navCoverage.status}；${navCoverage.gaps.join("；") || "无缺口说明"}；测量时点 ${navCoverage.measured_at}）`
 		: "本地净值库无该标的数据（etf_nav 摄取未覆盖）";
@@ -314,6 +323,17 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 								className="rounded-md border border-(--color-border-primary) bg-(--color-surface-1) px-2 py-1.5 text-sm text-(--color-foreground)"
 							/>
 						</label>
+						{period === "weekly" && (
+							<label className="grid gap-1 text-xs text-(--color-foreground-tertiary)">
+								信息截止（北京时间，选填）
+								<input
+									type="datetime-local"
+									value={weeklyCutoff}
+									onChange={(event) => setWeeklyCutoff(event.currentTarget.value)}
+									className="rounded-md border border-(--color-border-primary) bg-(--color-surface-1) px-2 py-1.5 text-sm text-(--color-foreground)"
+								/>
+							</label>
+						)}
 					</div>
 					<div className="max-w-lg break-all text-right text-xs leading-5 text-(--color-foreground-tertiary)">
 						复权：{effectiveAdjustment} · experimental：{includeExperimental ? "开" : "关"}
@@ -388,9 +408,8 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 						<span className="font-data text-(--color-foreground-secondary)">{anchoredEndDate}</span>
 						<span className="text-(--color-foreground-muted)">
 							来自观察面（自选/筛选）的同一交易日；
-							{endDate === anchoredEndDate
-								? "K 线截至该日，知识截止仍为服务端当前时钟"
-								: "截至日期已手动覆盖，知识截止仍为服务端当前时钟"}
+							{endDate === anchoredEndDate ? "K 线截至该日" : "截至日期已手动覆盖"} ·{" "}
+							{chartAsOf ? "使用所选信息截止" : "知识截止为服务端当前时钟"}
 						</span>
 					</div>
 				)}
@@ -420,7 +439,7 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 							{label}
 						</label>
 					))}
-					{isEtf && (
+					{isEtf && !chartAsOf && (
 						<label className="flex items-center gap-1.5 text-xs text-(--color-foreground-secondary)">
 							<input
 								type="checkbox"
@@ -477,7 +496,28 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 								价格可得 {latestBar.available_at} · 发布 {latestBar.published_at}
 							</span>
 						)}
-						{partial && (
+						{latestWeek && (
+							<details className="text-xs">
+								<summary className="cursor-pointer underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2">
+									{latestWeek.status === "closed"
+										? "已收周"
+										: latestWeek.status === "forming"
+											? "本周形成中"
+											: "周线数据不完整"}
+									{" · 最后开市日 "}
+									{latestWeek.last_open_session ?? "待证"}
+									{" · 已含日线 "}
+									{latestWeek.price_sessions.length} 日
+								</summary>
+								<p>日线 {latestWeek.price_sessions.join("、")}</p>
+								{latestWeek.no_trade_sessions.length > 0 && <p>已证无交易 {latestWeek.no_trade_sessions.join("、")}</p>}
+								{latestWeek.uncovered_sessions.length > 0 && <p>未纳入 {latestWeek.uncovered_sessions.join("、")}</p>}
+								{latestWeek.missing_adjustment_sessions.length > 0 && (
+									<p>复权待证 {latestWeek.missing_adjustment_sessions.join("、")}</p>
+								)}
+							</details>
+						)}
+						{partial && (!latestWeek || query.data?.bars.slice(0, -1).some((bar) => bar.partial)) && (
 							<span data-state="bars-partial" className="text-xs">
 								部分周期不完整
 							</span>
@@ -512,7 +552,9 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 				)}
 
 				{query.isLoading && <LoadingSkeleton variant="chart" />}
-				{query.isError && !experimentalBlocked && <ErrorState onRetry={() => void query.refetch()} />}
+				{query.isError && !experimentalBlocked && (
+					<ErrorState description={query.error.message} onRetry={() => void query.refetch()} />
+				)}
 				{experimentalBlocked && (
 					<div
 						data-state="experimental-disabled"
@@ -554,11 +596,8 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 							identity={{
 								// P4（issue 628）：叠加限制随身份进导出——NAV 不入 CSV，
 								// 其覆盖限制（状态/库尾/测量时点）随 dataSourceName 携带。
-								dataSourceName: `K线 ${query.data?.sources.join(", ") ?? ""}${overlayShown ? "；叠加线不入 CSV 导出" : ""}${isEtf && toggles.nav ? `；etf_nav ${navCoverage ? `${navCoverage.status}(库内至 ${navCoverage.measured_end ?? "?"}, 测量 ${navCoverage.measured_at})` : "覆盖未知"}` : ""}`,
-								// Exports carry the actual chart cutoff: the bars
-								// always come from the server's current decision
-								// clock, so a drill timestamp would claim a
-								// historical as_of for current-cutoff data.
+								dataSourceName: `K线 ${query.data.sources.join(", ")}${query.data.data_version_id ? `；版本 ${query.data.data_version_id}` : ""}${overlayShown ? "；叠加线不入 CSV 导出" : ""}${!chartAsOf && isEtf && toggles.nav ? `；etf_nav ${navCoverage ? `${navCoverage.status}(库内至 ${navCoverage.measured_end ?? "?"}, 测量 ${navCoverage.measured_at})` : "覆盖未知"}` : ""}`,
+								// A drill marker can show a separate source-run clock.
 								asOfIso: query.data?.as_of ?? null,
 								snapshotId: query.data?.source_snapshot_ids.join(",") ?? null,
 								calendarSnapshotIds: query.data?.calendar_snapshot_ids.join(",") ?? null,

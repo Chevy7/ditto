@@ -146,6 +146,16 @@ def serialize_report(
     )
     if report.benchmark_gap is not None:
         json_data["benchmark_gap"] = dataclasses.asdict(report.benchmark_gap)
+    if report.decision_coverage is not None:
+        json_data["decision_coverage"] = [
+            dataclasses.asdict(item) for item in report.decision_coverage
+        ]
+    if report.order_execution_gaps is not None:
+        json_data["order_execution_gaps"] = [
+            dataclasses.asdict(item) for item in report.order_execution_gaps
+        ]
+    if report.skipped_sessions is not None:
+        json_data["skipped_sessions"] = report.skipped_sessions
     if report.target_turnover:
         json_data["target_turnover_by_decision_date"] = dict(report.target_turnover)
     if report.delisting_valuation is not None:

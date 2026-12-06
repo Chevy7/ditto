@@ -19,6 +19,7 @@ from ditto_kernel.identity import InstrumentId
 from ditto_kernel.time_context import TimeContext
 from ditto_kernel.trading import InstrumentRules, MarketSnapshot
 from ditto_portfolio.accounting import AccountView, FillEvent
+from ditto_strategy.alpha.context import SelectionCounts
 
 from ditto_backtest.audit.records import PreTradeDecisionRecord
 from ditto_backtest.data_feed import Slice
@@ -112,6 +113,7 @@ class StepContext:
     account_view: AccountView | None = None
     order_book: OrderBookReadOnly | None = None
     target_portfolio: TargetPortfolioLike | None = None
+    selection_counts: SelectionCounts | None = None
     portfolio_construction_evidence: dict[str, object] = field(default_factory=dict)
     portfolio_construction_failure: str | None = None
     daily_risk_evidence: dict[str, object] = field(default_factory=dict)

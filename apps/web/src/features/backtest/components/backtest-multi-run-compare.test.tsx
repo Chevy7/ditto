@@ -151,7 +151,8 @@ describe("BacktestMultiRunCompare", () => {
 		const caliber = await screen.findByTestId("multi-run-caliber");
 		expect(caliber.querySelector("tr[data-run-id='run-a']")).toHaveTextContent("并入叠加");
 		expect(caliber.querySelector("tr[data-run-id='run-b']")).toHaveTextContent("并入叠加");
-		expect(caliber.querySelectorAll("th").length).toBe(7);
+		expect(caliber.querySelectorAll("th").length).toBe(8);
+		expect(caliber).toHaveTextContent("窗口证据");
 		// 对称未记录轴如实披露为未核对
 		expect(screen.getByTestId("multi-run-caliber-disclosure")).toHaveTextContent(/未核对轴/);
 

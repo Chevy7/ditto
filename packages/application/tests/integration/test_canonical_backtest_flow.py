@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -1445,6 +1446,9 @@ def _assert_closed_boundaries(query, request):
     monday = query.read(replace(weekend, end_date=date(2014, 10, 27)))
     assert not monday.eligible
     assert "首个尚未覆盖的开市日为 2014-10-27" in (monday.reason or "")
+    assert monday.suggested_window is not None
+    assert monday.suggested_window.end_date == date(2014, 10, 24)
+    assert monday.suggested_window.discarded_sessions == ("2014-10-27",)
     empty = query.read(replace(weekend, start_date=date(2014, 10, 25)))
     assert not empty.eligible
     assert "没有开市交易日" in (empty.reason or "")
@@ -1538,7 +1542,9 @@ def test_preflight_checks_only_the_run_inputs(tmp_path, defect, mocker):
             ),
             evidence_layout=ArtifactFileLayout(tmp_path / "evidence"),
         )
-        preflight = BacktestHistoricalCoverageQuery(runtime_builder.qualify_publication)
+        preflight = BacktestHistoricalCoverageQuery(
+            partial(runtime_builder.qualify_publication, include_alternatives=True)
+        )
         request = BacktestPublicationRequest(
             spec.strategy_id, 1, version_id, date(2014, 10, 13), date(2014, 10, 17)
         )
@@ -1677,6 +1683,22 @@ def _assert_preview_submission(request, canonical, changed, builder, record, que
         "2014-10-13",
         "2014-10-24",
     )
+    runs.create_run.reset_mock()
+    beyond = replace(command, end_date="2014-10-27")
+    with pytest.raises(AppCommandError, match="2014-10-27"):
+        submit.handle(beyond)
+    runs.create_run.assert_not_called()
+    submit.handle(
+        replace(
+            beyond,
+            confirmed_window=(date(2014, 10, 13), date(2014, 10, 24)),
+        )
+    )
+    trimmed = orjson.loads(runs.create_run.call_args.kwargs["config_json"])
+    assert trimmed["requested_end_date"] == "2014-10-27"
+    assert trimmed["end_date"] == "2014-10-24"
+    assert trimmed["discarded_sessions"] == ["2014-10-27"]
+    assert trimmed["data_version_id"] == pinned
     runs.create_run.reset_mock()
     part = publication.manifest.datasets["income_statement"].files[0]
     (canonical.root / "objects" / f"{part.sha256}.parquet").write_bytes(b"corrupt")

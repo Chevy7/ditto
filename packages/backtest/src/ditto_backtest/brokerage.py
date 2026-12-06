@@ -40,6 +40,7 @@ from ditto_portfolio.accounting import Account, AccountView, FillEvent, Position
 from ditto_portfolio.accounting.conversions import ShareConversion
 from ditto_portfolio.accounting.paid_rights import PaidShareAllocation
 
+from ditto_backtest.audit.records import OrderExecutionGap
 from ditto_backtest.paid_rights import (
     PaidRightsCheckpoint,
     PaidRightsDecision,
@@ -176,6 +177,7 @@ class BacktestBrokerage:
         self._paid_rights = {issue.identity: issue for issue in paid_rights}
         self._paid_rights_policy = paid_rights_policy
         self._paid_rights_state: dict[str, PaidRightsCheckpoint] = {}
+        self._order_gaps: list[OrderExecutionGap] = []
 
     # -- Brokerage interface ------------------------------------------------
 
@@ -327,6 +329,10 @@ class BacktestBrokerage:
         """获取订单簿只读快照。"""
         return self._order_book.readonly_view()
 
+    def execution_gaps(self) -> tuple[OrderExecutionGap, ...]:
+        """Return this execution segment's observed no-fill attempts."""
+        return tuple(self._order_gaps)
+
     def get_settlement_state_snapshot(self) -> BacktestSettlementStateSnapshot:
         """获取 settlement/frozen queue checkpoint 快照。"""
         return BacktestSettlementStateSnapshot.from_frozen_quantities(
@@ -453,6 +459,9 @@ class BacktestBrokerage:
         iid = ticket.order.instrument_id
         market = bars.get(iid)
         if market is None:
+            self._record_execution_gap(
+                ticket, trade_date, "missing_market_snapshot", True
+            )
             return None
 
         # 获取三层规则
@@ -533,6 +542,10 @@ class BacktestBrokerage:
             self._apply_fill(ticket, fill_event, settle_date)
             return fill_event
 
+        if isinstance(outcome, NoFill):
+            self._record_execution_gap(
+                ticket, trade_date, outcome.reason, outcome.can_retry
+            )
         if isinstance(outcome, NoFill) and not outcome.can_retry:
             order_evt = OrderEvent(
                 client_id=ticket.order.client_id,
@@ -545,6 +558,19 @@ class BacktestBrokerage:
         # can_retry=True: 保持 SUBMITTED, 下 step 再试
 
         return None
+
+    def _record_execution_gap(
+        self, ticket: OrderTicket, trade_date: str, reason: str, can_retry: bool
+    ) -> None:
+        self._order_gaps.append(
+            OrderExecutionGap(
+                trade_date,
+                ticket.order.client_id.value,
+                ticket.order.instrument_id,
+                reason,
+                can_retry,
+            )
+        )
 
     # -- internals ----------------------------------------------------------
 

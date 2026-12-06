@@ -64,6 +64,7 @@ class BacktestPublicationRequest:
     allow_experimental_data: bool = False
     candidate_parameters: tuple[CandidateParameter, ...] = ()
     preview: bool = False
+    confirmed_window: tuple[date, date] | None = None
 
     def __post_init__(self) -> None:
         """Accept an interval or an undated publication lookup."""
@@ -73,6 +74,24 @@ class BacktestPublicationRequest:
             and self.start_date > self.end_date
         ):
             raise AppBuilderError("请填写完整且顺序正确的起止日期。")
+        if self.confirmed_window is not None:
+            first, last = self.confirmed_window
+            if (
+                self.data_version_id is None
+                or self.start_date is None
+                or self.end_date is None
+                or not self.start_date <= first <= last <= self.end_date
+            ):
+                raise AppBuilderError("确认缩窗需要同一固定版本及原请求内的连续区间。")
+
+
+@dataclass(frozen=True, slots=True)
+class BacktestWindowSuggestion:
+    """A fully checked shorter interval on the same verified calendar."""
+
+    start_date: date
+    end_date: date
+    discarded_sessions: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,6 +112,10 @@ class BacktestPublicationCoverage:
     preview_only: bool = False
     effective_start_date: date | None = None
     effective_end_date: date | None = None
+    warmup_sessions: int | None = None
+    planned_trading_days: int | None = None
+    suggested_window: BacktestWindowSuggestion | None = None
+    discarded_sessions: tuple[str, ...] = ()
 
     @property
     def eligible(self) -> bool:

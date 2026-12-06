@@ -12,6 +12,7 @@ export type InstrumentBarRange = {
 	readonly adjustment: BarAdjustment;
 	readonly allowExperimental: boolean;
 	readonly period: "daily" | "weekly" | "monthly";
+	readonly asOf?: string;
 };
 
 export function parseInstrumentId(value: string): number {
@@ -43,6 +44,7 @@ export async function fetchInstrumentBars(value: string, range: InstrumentBarRan
 			instrument_id: instrumentId,
 			period: range.period,
 			start_date: range.startDate,
+			...(range.asOf ? { as_of: range.asOf } : {}),
 		},
 	});
 }

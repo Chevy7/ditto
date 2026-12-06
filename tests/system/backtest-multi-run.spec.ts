@@ -100,6 +100,13 @@ test.describe
 			const disclosure = dialog.getByTestId("multi-run-caliber-disclosure");
 			await expect(disclosure).toContainText(/未核对轴/);
 
+			const shared = dialog.getByRole("region", { name: "共同区间收益" });
+			await shared.getByLabel("开始").fill("2026-01-06");
+			await shared.getByLabel("结束").fill("2026-01-08");
+			await expect(shared).toContainText("2026-01-06 至 2026-01-08 · 3 个交易日");
+			await expect(shared).toContainText(`${RUN_A} ·`);
+			await expect(shared).toContainText(`${RUN_B} ·`);
+
 			// 一致导出：对比 CSV 与表内展示串同值（键盘可达）
 			const exportButton = dialog.getByRole("button", { name: "导出对比 CSV" });
 			await exportButton.focus();
@@ -110,6 +117,8 @@ test.describe
 			const csvPath = await download.path();
 			if (!csvPath) throw new Error("comparison CSV download missing");
 			const csv = await readFile(csvPath, "utf8");
+			expect(csv).toContain("# shared_window=2026-01-06 至 2026-01-08 · 3 个交易日");
+			expect(csv).toContain("实际区间 2026-01-05 至");
 			// 身份注释行携带集合成员（顺序跟随会话选择序，不预设排序）
 			const comparisonLine = csv.split("\n")[0] ?? "";
 			expect(comparisonLine).toContain("# comparison=");

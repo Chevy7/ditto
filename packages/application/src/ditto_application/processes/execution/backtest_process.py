@@ -626,8 +626,15 @@ class BacktestService:
             initial_cash=self._config.initial_cash,
             strategy_decision_dates=engine_result.strategy_decision_dates,
         )
-        if benchmark_gap is not None:
-            report = replace(report, benchmark_gap=benchmark_gap)
+        report = replace(
+            report,
+            benchmark_gap=benchmark_gap,
+            decision_coverage=engine_result.decision_coverage,
+            order_execution_gaps=self._brokerage.execution_gaps()
+            if isinstance(self._brokerage, BacktestBrokerage)
+            else None,
+            skipped_sessions=engine_result.skipped_dates,
+        )
         disclosure = self._options.delisting_valuation
         if (
             disclosure is not None

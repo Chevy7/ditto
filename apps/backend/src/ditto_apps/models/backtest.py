@@ -53,6 +53,19 @@ class BacktestFinancialCoverage(BaseModel):
     )
 
 
+class BacktestDateWindow(BaseModel):
+    """Inclusive open-session bounds."""
+
+    start_date: date
+    end_date: date
+
+
+class BacktestSuggestedWindow(BacktestDateWindow):
+    """A fully qualified window and the open sessions it omits."""
+
+    discarded_sessions: tuple[str, ...]
+
+
 class BacktestHistoricalCoverageResponse(BacktestPublicationOption):
     """Qualification and effective interval of the selected research publication."""
 
@@ -71,6 +84,9 @@ class BacktestHistoricalCoverageResponse(BacktestPublicationOption):
     rebalance_freq: str | None = None
     decision_dates: tuple[str, ...] = ()
     financial_coverage: tuple[BacktestFinancialCoverage, ...] = ()
+    warmup_sessions: int | None = None
+    planned_trading_days: int | None = None
+    suggested_window: BacktestSuggestedWindow | None = None
 
 
 class RunResponse(BaseModel):
@@ -236,6 +252,9 @@ class CreateBacktestRunRequest(BaseModel):
     )
     start_date: str = Field(..., min_length=1, description="起始日期 (YYYY-MM-DD)")
     end_date: str = Field(..., min_length=1, description="结束日期 (YYYY-MM-DD)")
+    confirmed_window: BacktestDateWindow | None = Field(
+        default=None, description="固定版核验后的开市区间。保留原请求日期。"
+    )
     initial_cash: float = Field(
         default=DEFAULT_INITIAL_CASH,
         gt=0,
@@ -563,6 +582,46 @@ class BacktestBenchmarkGapResponse(BaseModel):
     reason: Literal["missing_benchmark_close"]
 
 
+class BacktestRunCoverageResponse(BaseModel):
+    """Archived request, execution window and last trustworthy account point."""
+
+    requested_start_date: str | None = None
+    requested_end_date: str | None = None
+    effective_start_date: str | None = None
+    effective_end_date: str | None = None
+    actual_start_date: str | None = None
+    actual_end_date: str | None = None
+    planned_trading_days: int | None = None
+    completed_trading_days: int | None = None
+    last_trusted_nav: float | None = None
+    warmup_sessions: int | None = None
+    warmup_start_date: str | None = None
+    planned_decisions: int | None = None
+    effective_decisions: int | None = None
+    data_version_id: str | None = None
+    information_cutoff: str | None = None
+    discarded_sessions: list[str] | None = None
+    terminal_status: str
+    stop_reason: str | None = None
+    limitations: list[str] = Field(default_factory=list)
+
+
+class BacktestDecisionCoverageResponse(BaseModel):
+    trade_date: str
+    target_count: int
+    requested_top_k: int | None = None
+    ranked_count: int | None = None
+    selected_count: int | None = None
+
+
+class BacktestOrderExecutionGapResponse(BaseModel):
+    trade_date: str
+    order_id: str
+    instrument_id: int
+    reason: str
+    can_retry: bool
+
+
 class BacktestReportResponse(BaseModel):
     """回测报告响应 — 对应 backtest_report.json 的元数据结构."""
 
@@ -572,6 +631,10 @@ class BacktestReportResponse(BaseModel):
     )
     initial_cash: float = Field(default=0.0)
     final_nav: float = Field(default=0.0)
+    coverage: BacktestRunCoverageResponse | None = None
+    decision_coverage: list[BacktestDecisionCoverageResponse] | None = None
+    order_execution_gaps: list[BacktestOrderExecutionGapResponse] | None = None
+    skipped_sessions: list[str] | None = None
     benchmark_gap: BacktestBenchmarkGapResponse | None = None
     benchmark_status: Literal["complete", "unavailable", "not_configured"] | None = None
     delisting_valuation: DelistingValuationResponse | None = None
@@ -760,6 +823,7 @@ class BacktestRequestResponse(BaseModel):
     end_date: str | None = None
     effective_start_date: str | None = None
     effective_end_date: str | None = None
+    discarded_sessions: list[str] | None = None
     initial_cash: float | None = None
     universe: str = ""
     input_status: Literal["pending", "ready", "blocked", "restricted", "unrecorded"]

@@ -8,6 +8,7 @@ from dataclasses import replace
 from types import MappingProxyType
 from unittest.mock import Mock
 
+import polars as pl
 import pytest
 from ditto_backtest.steps import StepContext, StrategyStep, TradingStep
 from ditto_execution.planner import SimpleExecutionPlanner
@@ -19,6 +20,7 @@ from ditto_portfolio.rebalancing import (
     EqualWeightAllocator,
     MaxTurnoverConstraint,
 )
+from ditto_strategy.alpha.builtins.selection import SelectionStage
 from ditto_strategy.alpha.context import StrategyContext
 from ditto_strategy.alpha.pipeline import StrategyPipeline
 from packages.backtest.tests.unit._helpers import (
@@ -102,6 +104,30 @@ class TestStrategyStep:
         assert input_bundle.strategy_id == "test-strategy"
         assert input_bundle.run_id == "run-1"
         assert input_bundle.require_canonical_target_ids is True
+
+    def test_rank_counts_use_only_the_finite_candidates_seen_by_selection(self) -> None:
+        scorer = Mock()
+        scorer.process.side_effect = lambda frame, _context: frame.with_columns(
+            pl.when(pl.col("instrument_id") == int(IID_1))
+            .then(pl.lit(1.0))
+            .otherwise(pl.lit(None))
+            .alias("score")
+        )
+        step = StrategyStep(
+            pipeline=StrategyPipeline((scorer, SelectionStage(top_k=3))),
+            strategy_context=StrategyContext(),
+            strategy_id="test-strategy",
+            strategy_run_id="run-1",
+        )
+        ctx = self._make_ctx_with_data()
+        step.execute(ctx)
+        assert ctx.selection_counts is not None
+        assert (
+            ctx.selection_counts.requested,
+            ctx.selection_counts.ranked,
+            ctx.selection_counts.selected,
+        ) == (3, 1, 1)
+        assert tuple(ctx.require_target_portfolio().positions) == (IID_1,)
 
     def test_satisfies_trading_step_protocol(self) -> None:
         """StrategyStep 满足 TradingStep Protocol。"""

@@ -1,4 +1,11 @@
-import { CALIBER_AXIS_LABELS, type ComparabilityPartition } from "./comparability";
+import type { BacktestReport } from "../types";
+import {
+	CALIBER_AXIS_LABELS,
+	type CommonWindowComparison,
+	type ComparabilityPartition,
+	commonWindowBasis,
+} from "./comparability";
+import { coverageFacts } from "./export-context";
 import type { MultiRunMetricsRow } from "./multi-run-mapping";
 
 /** CSV 单元格转义：与成交导出同一规则（RFC 4180）。 */
@@ -11,7 +18,14 @@ function csvCell(value: string): string {
  * 对比视图同源 CSV：指标列与差异表展示串一致，口径列与口径核对表一致，
  * 结论列说明并入/分开解释的原因；身份注释行携带集合与未核对轴披露。
  */
-export function toComparisonCsv(rows: readonly MultiRunMetricsRow[], partition: ComparabilityPartition): string {
+export function toComparisonCsv(
+	rows: readonly MultiRunMetricsRow[],
+	partition: ComparabilityPartition,
+	evidence?: {
+		readonly reports: ReadonlyMap<string, BacktestReport | undefined>;
+		readonly commonWindow: CommonWindowComparison | null;
+	},
+): string {
 	const factByRun = new Map(partition.facts.map((fact) => [fact.runId, fact]));
 	const reasonByRun = new Map(partition.excluded.map((item) => [item.runId, item.reasons]));
 	const unverified =
@@ -34,11 +48,14 @@ export function toComparisonCsv(rows: readonly MultiRunMetricsRow[], partition: 
 		"return_definition",
 		"fee_policy",
 		"comparison_conclusion",
+		...(evidence ? ["actual_coverage", "shared_window_return", "shared_window_opening_nav"] : []),
 	];
+	const common = evidence?.commonWindow;
 	const dataRows = rows.map((row) => {
 		const fact = factByRun.get(row.runId);
 		const reasons = reasonByRun.get(row.runId);
 		const conclusion = reasons ? `未并入叠加：${reasons.join("；")}` : "并入叠加";
+		const windowRow = common?.rows.find((item) => item.runId === row.runId);
 		return [
 			row.runId,
 			row.strategyId,
@@ -55,6 +72,15 @@ export function toComparisonCsv(rows: readonly MultiRunMetricsRow[], partition: 
 			fact?.values.returnDefinition ?? "未记录",
 			fact?.values.feePolicy ?? "未记录",
 			conclusion,
+			...(evidence
+				? [
+						coverageFacts(evidence.reports.get(row.runId))
+							.map(([label, value]) => `${label} ${value}`)
+							.join(" · "),
+						windowRow?.returnLabel ?? "",
+						windowRow ? String(windowRow.openingNav) : "",
+					]
+				: []),
 		]
 			.map((cell) => csvCell(cell))
 			.join(",");
@@ -63,6 +89,9 @@ export function toComparisonCsv(rows: readonly MultiRunMetricsRow[], partition: 
 		`# comparison=${rows.map((row) => row.runId).join(",")}`,
 		"# caliber=资产池/币种/时间样本/收益定义/费用；同记录同值才并入同一叠加",
 		unverified,
+		...(common
+			? [`# shared_window=${common.start} 至 ${common.end} · ${common.sessions} 个交易日 · ${commonWindowBasis}`]
+			: []),
 		header.join(","),
 		...dataRows,
 	].join("\r\n");

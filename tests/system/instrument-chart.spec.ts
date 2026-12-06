@@ -89,6 +89,12 @@ test.describe
 			await expect(page.getByTestId(`chart-period-instrument-candles-${ETF_ID}`)).toContainText(
 				"区间 2026-05-11 → 2026-05-15",
 			);
+			await expect(page.getByText(/已收周 · 最后开市日 2026-05-15 · 已含日线 5 日/)).toBeVisible();
+			const cutoff = page.getByLabel("信息截止（北京时间，选填）");
+			await cutoff.fill("2026-05-15T14:00");
+			await expect(page.getByText(/本周形成中 · 最后开市日 2026-05-15/)).toBeVisible();
+			await cutoff.fill("");
+			await expect(page.getByText(/已收周 · 最后开市日 2026-05-15/)).toBeVisible();
 			const originalEnd = await page.getByLabel("截至日期").inputValue();
 			await page.getByLabel("截至日期").fill("2026-05-13");
 			await expect(page.getByTestId(`chart-period-instrument-candles-${ETF_ID}`)).toContainText(

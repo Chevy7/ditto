@@ -80,6 +80,12 @@ async def post_chart(
     metadata: Annotated[MetadataQueryFacade, FromComponent()],
 ) -> APIResponse[MarketChartResponse]:
     """Read exact retained price and calendar evidence for the chart."""
+    now = datetime.now(UTC)
+    if query.as_of is not None and query.as_of > now:
+        raise UnprocessableEntityError(
+            "Chart cutoff must not be in the future",
+            error_code="MARKET_CHART_UNAVAILABLE",
+        )
     instrument = await asyncio.to_thread(metadata.get_instrument, query.instrument_id)
     if instrument is None:
         raise NotFoundError("Instrument not found")
@@ -94,7 +100,7 @@ async def post_chart(
                 period=query.period,
                 adjustment=query.adjustment.value,
                 allow_experimental_data=query.allow_experimental_data,
-                now=datetime.now(UTC),
+                now=query.as_of or now,
                 delisted_on=date.fromisoformat(str(instrument["delist_date"]))
                 if instrument.get("delist_date")
                 else None,

@@ -16,7 +16,14 @@ from enum import StrEnum
 from typing import Annotated, Any, Literal, Self
 
 import polars as pl
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    model_validator,
+)
 
 from ditto_apps.models._date_helpers import DateField, format_date, format_float
 from ditto_apps.models.common import DataCoverageInfo, ReadSemantics
@@ -140,7 +147,7 @@ class Bar(BaseModel):
 
 
 class MarketChartQuery(BaseModel):
-    """Chart read with a server-owned decision cutoff and retained sources."""
+    """Chart read under an explicit historical cutoff or the server clock."""
 
     instrument_id: int = Field(gt=0)
     start_date: date
@@ -148,12 +155,26 @@ class MarketChartQuery(BaseModel):
     period: Literal["daily", "weekly", "monthly"] = "daily"
     adjustment: AdjustmentField = Adjustment.NONE
     allow_experimental_data: bool = False
+    as_of: AwareDatetime | None = None
 
     @model_validator(mode="after")
     def valid_range(self) -> Self:
         if self.start_date > self.end_date:
             raise ValueError("start_date must not exceed end_date")
         return self
+
+
+class MarketChartWeekResponse(BaseModel):
+    """Weekly candle completeness and its exchange-session evidence."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    status: Literal["closed", "forming", "incomplete"]
+    last_open_session: str | None
+    price_sessions: tuple[str, ...]
+    no_trade_sessions: tuple[str, ...]
+    uncovered_sessions: tuple[str, ...]
+    missing_adjustment_sessions: tuple[str, ...]
 
 
 class MarketChartBarResponse(BaseModel):
@@ -172,6 +193,7 @@ class MarketChartBarResponse(BaseModel):
     available_at: datetime
     published_at: datetime
     partial: bool
+    week: MarketChartWeekResponse | None = None
 
 
 class MarketChartResponse(BaseModel):
@@ -189,6 +211,7 @@ class MarketChartResponse(BaseModel):
     stale_reason: str | None
     missing_sessions: tuple[str, ...]
     bars: tuple[MarketChartBarResponse, ...]
+    data_version_id: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 

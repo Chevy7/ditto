@@ -26,6 +26,7 @@ from ditto_strategy.alpha.context import StrategyContext
 from ditto_strategy.alpha.pipeline import StrategyInputBundle, StrategyPipeline
 from loguru import logger
 
+from ditto_backtest.audit.records import DecisionCoverageRecord
 from ditto_backtest.config import EngineConfig
 from ditto_backtest.data_feed import Slice
 from ditto_backtest.manifest import RuleRefCollector, RunManifest
@@ -158,6 +159,7 @@ class EngineResultAssemblyContext:
     failure_artifacts: list[BacktestFailureArtifact] | None = None
     last_checkpoint: BacktestCheckpoint | None = None
     strategy_decision_dates: tuple[str, ...] = ()
+    decision_coverage: tuple[DecisionCoverageRecord, ...] = ()
 
 
 @traced("backtest.assemble_result")
@@ -179,6 +181,7 @@ def assemble_engine_result(
         last_checkpoint=ctx.last_checkpoint,
         cancelled=ctx.cancelled,
         strategy_decision_dates=ctx.strategy_decision_dates,
+        decision_coverage=ctx.decision_coverage,
     )
 
 

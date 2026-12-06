@@ -103,6 +103,7 @@ class BacktestRunCommand:
     idempotency: MutationIdempotency | None = None
     data_version_id: str | None = None
     workbench_code_version: str | None = None
+    confirmed_window: tuple[date, date] | None = None
 
     def __post_init__(self) -> None:
         """Reject invalid pins before creating a run."""
@@ -121,6 +122,26 @@ class BacktestRunResult:
     rebalance_freq: str | None = None
     cost_config: CostConfig | None = None
     data_version_id: str | None = None
+
+
+def _saved_window_fields(
+    command: BacktestRunCommand, coverage: BacktestPublicationCoverage | None
+) -> dict[str, object]:
+    if coverage is None:
+        return {}
+    fields: dict[str, object] = {
+        "planned_trading_days": coverage.planned_trading_days,
+        "warmup_sessions": coverage.warmup_sessions,
+    }
+    if command.confirmed_window is not None:
+        fields.update(
+            requested_start_date=command.start_date,
+            requested_end_date=command.end_date,
+            start_date=coverage.effective_start_date,
+            end_date=coverage.effective_end_date,
+            discarded_sessions=list(coverage.discarded_sessions),
+        )
+    return fields
 
 
 class BacktestRunHandler:
@@ -236,6 +257,7 @@ class BacktestRunHandler:
             "universe": legacy_spec.universe,
             "workbench_code_version": command.workbench_code_version,
         }
+        config_data.update(_saved_window_fields(command, coverage))
         if data_version_id is not None:
             config_data["data_version_id"] = data_version_id
         if command.cost_config is not None:
@@ -292,6 +314,8 @@ class BacktestRunHandler:
         candidate_parameters: tuple[CandidateParameter, ...],
     ) -> BacktestPublicationCoverage | None:
         if self._qualify_publication is None:
+            if command.confirmed_window is not None:
+                raise AppCommandError("无法核验确认的回测区间。")
             return None
         try:
             coverage = self._qualify_publication(
@@ -304,6 +328,7 @@ class BacktestRunHandler:
                     historical_reconstruction=command.historical_reconstruction,
                     allow_experimental_data=command.allow_experimental_data,
                     candidate_parameters=candidate_parameters,
+                    confirmed_window=command.confirmed_window,
                 )
             )
         except (AppBuilderError, ValueError) as exc:
@@ -313,6 +338,16 @@ class BacktestRunHandler:
         if not coverage.eligible:
             raise AppCommandError(
                 coverage.reason or "规范数据不满足本次回测资格。",
+                details={"code": "BACKTEST_INPUT_REFUSED"},
+            )
+        if command.confirmed_window is not None and (
+            command.confirmed_window
+            != (coverage.effective_start_date, coverage.effective_end_date)
+            or command.data_version_id != coverage.data_version_id
+            or not coverage.discarded_sessions
+        ):
+            raise AppCommandError(
+                "已核验窗口与用户确认的区间或版本不一致。",
                 details={"code": "BACKTEST_INPUT_REFUSED"},
             )
         return coverage
@@ -817,6 +852,7 @@ class ResumeRunHandler:
         config_data.pop("decision_dates", None)
         config_data.pop("effective_start_date", None)
         config_data.pop("effective_end_date", None)
+        config_data.pop("planned_trading_days", None)
         config_data["resume_from_run_id"] = run_id
         config_data["resume_checkpoint_trade_date"] = checkpoint.completed_trade_date
         config_data["resume_checkpoint_completed_days"] = checkpoint.completed_days

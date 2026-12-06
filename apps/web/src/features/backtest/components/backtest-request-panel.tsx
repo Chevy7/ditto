@@ -120,6 +120,7 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 								: "未记录"}
 						</p>
 						<p>证券池 {request.universe || "未记录"}</p>
+						{request.discardedSessions?.length ? <p>确认舍弃开市日 {request.discardedSessions.join("、")}</p> : null}
 						{request.members.length ? (
 							<details>
 								<summary className="cursor-pointer">

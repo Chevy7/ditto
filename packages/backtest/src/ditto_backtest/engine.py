@@ -43,6 +43,7 @@ from ditto_strategy.alpha.pipeline import StrategyInputBundle
 from loguru import logger
 
 from ditto_backtest._checkpoint_codec import payload_mapping
+from ditto_backtest.audit.records import DecisionCoverageRecord
 from ditto_backtest.brokerage import BacktestBrokerage
 from ditto_backtest.config import EngineConfig, EngineMode
 from ditto_backtest.data_feed import (
@@ -255,7 +256,7 @@ class EngineLoop:
             else "{}"
         )
         self._last_checkpoint: BacktestCheckpoint | None = None
-        self._strategy_decision_dates: list[str] = []
+        self._decision_coverage: list[DecisionCoverageRecord] = []
         self._validate_restored_state_components()
 
     def _validate_restored_state_components(self) -> None:
@@ -461,7 +462,10 @@ class EngineLoop:
                 failure_artifacts=self._failure_artifacts,
                 cancelled=cancelled,
                 last_checkpoint=self._last_checkpoint,
-                strategy_decision_dates=tuple(self._strategy_decision_dates),
+                strategy_decision_dates=tuple(
+                    row.trade_date for row in self._decision_coverage
+                ),
+                decision_coverage=tuple(self._decision_coverage),
             )
         )
 
@@ -807,7 +811,7 @@ class EngineLoop:
             if self._on_step_complete is not None:
                 self._on_step_complete(type(step).__name__, elapsed, True)
             if isinstance(step, StrategyStep) and ctx.target_portfolio is not None:
-                self._strategy_decision_dates.append(trade_date)
+                self._record_decision_coverage(trade_date, ctx)
             if (
                 isinstance(step, PortfolioConstructionStep)
                 and self._config.research_snapshot_id is None
@@ -822,6 +826,19 @@ class EngineLoop:
         return True
 
     # -- R3: _step helpers ----------------------------------------------------
+
+    def _record_decision_coverage(self, trade_date: str, ctx: StepContext) -> None:
+        target = ctx.require_target_portfolio()
+        counts = ctx.selection_counts
+        self._decision_coverage.append(
+            DecisionCoverageRecord(
+                trade_date=trade_date,
+                target_count=sum(weight != 0 for weight in target.positions.values()),
+                requested_top_k=counts.requested if counts else None,
+                ranked_count=counts.ranked if counts else None,
+                selected_count=counts.selected if counts else None,
+            )
+        )
 
     def _record_target_turnover(self, trade_date: str, ctx: StepContext) -> None:
         if self._audit_collector is None or ctx.target_portfolio is None:

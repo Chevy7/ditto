@@ -18,6 +18,15 @@ class StrategyContextSnapshot:
     positions: dict[InstrumentId, float]
 
 
+@dataclass(frozen=True)
+class SelectionCounts:
+    """Actual ranking and selection counts from the decision's Top K stage."""
+
+    requested: int
+    ranked: int
+    selected: int
+
+
 @dataclass
 class StrategyContext:
     """
@@ -39,6 +48,7 @@ class StrategyContext:
     positions: dict[InstrumentId, float] = field(default_factory=dict)
     # A decision-time account view, recomputed from the ledger after restore.
     rebalance_weights: Mapping[InstrumentId, float] | None = None
+    selection_counts: SelectionCounts | None = None
 
     def lock_instrument(
         self,

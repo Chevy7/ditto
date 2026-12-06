@@ -10,6 +10,13 @@ interface BacktestCreateFormProps {
 	readonly version?: number;
 }
 
+interface ConfirmedWindow {
+	readonly startDate: string;
+	readonly endDate: string;
+	readonly dataVersionId: string;
+	readonly originalFingerprint: string;
+}
+
 export function BacktestCreateForm({ strategyId: initialStrategyId = "", version = 0 }: BacktestCreateFormProps) {
 	const storageKey = `ditto:backtest-draft:${initialStrategyId || "catalog"}`;
 	const [saved, setSaved] = useState(() => {
@@ -32,11 +39,21 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 		saved.get("historicalReconstruction") === "true",
 	);
 	const [dataVersionId, setDataVersionId] = useState(saved.get("dataVersionId") ?? "");
+	const [confirmedWindow, setConfirmedWindow] = useState<ConfirmedWindow | null>(() => {
+		const startDate = saved.get("confirmedStart");
+		const endDate = saved.get("confirmedEnd");
+		const dataVersionId = saved.get("pinnedVersion");
+		const originalFingerprint = saved.get("originalFingerprint");
+		return startDate && endDate && dataVersionId && originalFingerprint
+			? { startDate, endDate, dataVersionId, originalFingerprint }
+			: null;
+	});
 	const [storageError, setStorageError] = useState("");
 	const submit = useMutation({
 		mutationFn: createBacktestRun,
 		onError: (error, input) => {
 			if (!(error instanceof ApiError) || error.errorCode !== "BACKTEST_INPUT_REFUSED") return;
+			setConfirmedWindow(null);
 			try {
 				const receipt = new URLSearchParams(sessionStorage.getItem(storageKey) ?? "");
 				if (receipt.get("key") === input.idempotencyKey) {
@@ -84,7 +101,9 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 		...(dataVersionId ? { dataVersionId } : {}),
 		...(historicalReconstruction ? { historicalReconstruction: true } : {}),
 	};
-	const fingerprint = JSON.stringify(input);
+	const originalFingerprint = JSON.stringify(input);
+	const confirmation = confirmedWindow?.originalFingerprint === originalFingerprint ? confirmedWindow : null;
+	const fingerprint = confirmation ? JSON.stringify({ ...input, confirmation }) : originalFingerprint;
 	const key = saved.get("fingerprint") === fingerprint ? saved.get("key") : null;
 	// Requests with a lost receipt must be able to replay their original key.
 	const checkCoverage =
@@ -114,11 +133,14 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 	const coveragePending = checkCoverage && (coverageQuery.isPending || coverageQuery.isFetching);
 	const preview = checkCoverage && !coveragePending && coverageQuery.isSuccess ? coverageQuery.data : undefined;
 	const fullCheck = useMutation({ mutationFn: fetchBacktestHistoricalPreview });
-	const fullInput = preview?.eligible
-		? { ...coverageInput, dataVersionId: preview.data_version_id, preview: false }
-		: null;
+	const previewIsAlternative = preview?.alternatives?.some((item) => item.data_version_id === preview.data_version_id);
+	const fullInput =
+		preview && !previewIsAlternative
+			? { ...coverageInput, dataVersionId: preview.data_version_id, preview: false }
+			: null;
 	const fullCheckCurrent = fullInput !== null && JSON.stringify(fullInput) === JSON.stringify(fullCheck.variables);
 	const coverage = fullCheckCurrent && fullCheck.isSuccess ? fullCheck.data : preview;
+	const suggestion = coverage?.suggested_window;
 	const coverageEnd = coverage?.end_date;
 	const releaseName =
 		coverage?.scope_key === "csi_a_share"
@@ -132,7 +154,7 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 	const endOutsideCoverage = Boolean(coverageEnd && (coverage?.effective_end_date ?? endDate) > coverageEnd);
 	const candidateOnly = coverage?.alternatives?.some((item) => item.data_version_id === coverage.data_version_id);
 	const coverageBlocked =
-		!key && (!coverage?.eligible || endOutsideCoverage || (fullCheckCurrent && fullCheck.isPending));
+		!key && !confirmation && (!coverage?.eligible || endOutsideCoverage || (fullCheckCurrent && fullCheck.isPending));
 	const published = (strategies.data ?? []).filter((entry) => entry.lifecycleState === "published");
 	const fieldClass = "mt-1 w-full rounded-(--radius-sm) border border-(--color-border) bg-(--color-surface-app) p-2";
 	return (
@@ -150,7 +172,9 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 				)
 					return;
 				const idempotencyKey = key || crypto.randomUUID();
-				const pinnedVersion = key ? (saved.get("pinnedVersion") ?? dataVersionId) : coverage?.data_version_id;
+				const pinnedVersion = key
+					? (saved.get("pinnedVersion") ?? dataVersionId)
+					: (confirmation?.dataVersionId ?? coverage?.data_version_id);
 				const attempt = new URLSearchParams({
 					strategyId,
 					strategyVersion: String(strategyVersion),
@@ -163,9 +187,21 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 					fingerprint,
 					key: idempotencyKey,
 					...(pinnedVersion ? { pinnedVersion } : {}),
+					...(confirmation
+						? {
+								confirmedStart: confirmation.startDate,
+								confirmedEnd: confirmation.endDate,
+								originalFingerprint,
+							}
+						: {}),
 				});
 				if (persist(attempt)) {
-					submit.mutate({ ...input, ...(pinnedVersion ? { dataVersionId: pinnedVersion } : {}), idempotencyKey });
+					submit.mutate({
+						...input,
+						...(pinnedVersion ? { dataVersionId: pinnedVersion } : {}),
+						...(confirmation ? { confirmedWindow: confirmation } : {}),
+						idempotencyKey,
+					});
 				}
 			}}
 		>
@@ -304,12 +340,21 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 								</details>
 								{financialDecision ? (
 									<p>
-										{financialDecision.decision_date} 财务共同覆盖 {financialDecision.common_count}/
+										{financialDecision.decision_date} 名册 {financialDecision.candidate_count} · 财务共同覆盖{" "}
+										{financialDecision.common_count}/
 										{financialDecision.eligible_candidate_count ?? financialDecision.candidate_count} · 信息截止{" "}
-										{financialDecision.knowledge_cutoff}
+										{financialDecision.knowledge_cutoff} · 分母为可参与标的
 									</p>
 								) : null}
-								{coverage.start_date ? <p>价格与执行覆盖起点 {coverage.start_date}。</p> : null}
+								{coverage.start_date ? (
+									<p>
+										价格与执行覆盖起点 {coverage.start_date}
+										{coverage.warmup_sessions != null ? ` · 预热需 ${coverage.warmup_sessions} 个交易日` : ""}。
+									</p>
+								) : null}
+								{!coverage.preview_only && coverage.eligible && !fullCheckCurrent ? (
+									<p>已核验该 ETF 版本的日期、预热、行情与执行输入。</p>
+								) : null}
 								{coverage.rebalance_freq && (
 									<p>
 										实际调仓频率 {coverage.rebalance_freq}
@@ -324,6 +369,43 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 										{coverage.reason}
 									</p>
 								) : null}
+								{suggestion && (
+									<div className="mt-2 space-y-1 border-t border-(--color-border-subtle) pt-2">
+										<p>
+											已完整预检 {suggestion.start_date} 至 {suggestion.end_date} · 版本{" "}
+											{coverage.data_version_id.slice(0, 8)}
+										</p>
+										<p>舍弃 {suggestion.discarded_sessions.length} 个原请求开市日。本次不计算这些日期的收益与成交。</p>
+										<details>
+											<summary className="cursor-pointer underline">查看舍弃日期</summary>
+											<p>{suggestion.discarded_sessions.join("、")}</p>
+										</details>
+										{confirmation ? (
+											<p role="status">
+												已确认缩窗。原日期仍随本次运行保存。{" "}
+												<button type="button" className="underline" onClick={() => setConfirmedWindow(null)}>
+													撤销确认
+												</button>
+											</p>
+										) : (
+											<Button
+												type="button"
+												size="sm"
+												variant="outline"
+												onClick={() =>
+													setConfirmedWindow({
+														startDate: suggestion.start_date,
+														endDate: suggestion.end_date,
+														dataVersionId: coverage.data_version_id,
+														originalFingerprint,
+													})
+												}
+											>
+												确认使用此区间
+											</Button>
+										)}
+									</div>
+								)}
 								{coverage.alternatives?.map((option) => (
 									<button
 										key={option.data_version_id}
@@ -360,8 +442,11 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 							<button
 								type="button"
 								className="mr-3 underline disabled:opacity-50"
-								disabled={endOutsideCoverage || (fullCheckCurrent && fullCheck.isPending)}
-								onClick={() => fullCheck.mutate(fullInput)}
+								disabled={fullCheckCurrent && fullCheck.isPending}
+								onClick={() => {
+									setConfirmedWindow(null);
+									fullCheck.mutate(fullInput);
+								}}
 							>
 								{fullCheckCurrent && fullCheck.isPending ? "正在完整预检…" : "完整预检"}
 							</button>
@@ -371,6 +456,7 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 							className="underline disabled:opacity-50"
 							disabled={coveragePending}
 							onClick={() => {
+								setConfirmedWindow(null);
 								fullCheck.reset();
 								void coverageQuery.refetch();
 							}}

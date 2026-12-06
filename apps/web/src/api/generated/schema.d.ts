@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: a5128bf758e065da1de89f3ca2f9ece558ab0129170ed211c7ef11348c50284c
+ * Schema SHA-256: 3d135f97cbf422c0c58a5898030b206d7fe018417c1111ffe32dd8122094522a
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -8274,6 +8274,35 @@ export interface components {
             reason: "missing_benchmark_close";
         };
         /**
+         * BacktestDateWindow
+         * @description Inclusive open-session bounds.
+         */
+        BacktestDateWindow: {
+            /**
+             * End Date
+             * Format: date
+             */
+            end_date: string;
+            /**
+             * Start Date
+             * Format: date
+             */
+            start_date: string;
+        };
+        /** BacktestDecisionCoverageResponse */
+        BacktestDecisionCoverageResponse: {
+            /** Ranked Count */
+            ranked_count?: number | null;
+            /** Requested Top K */
+            requested_top_k?: number | null;
+            /** Selected Count */
+            selected_count?: number | null;
+            /** Target Count */
+            target_count: number;
+            /** Trade Date */
+            trade_date: string;
+        };
+        /**
          * BacktestFinancialCoverage
          * @description Visible and jointly usable members of one dated strategy decision.
          */
@@ -8346,6 +8375,8 @@ export interface components {
              * @default []
              */
             missing_datasets: string[];
+            /** Planned Trading Days */
+            planned_trading_days?: number | null;
             /**
              * Preview Only
              * @description Only publication metadata and calendar were checked.
@@ -8360,6 +8391,22 @@ export interface components {
             scope_key?: string | null;
             /** Start Date */
             start_date?: string | null;
+            suggested_window?: components["schemas"]["BacktestSuggestedWindow"] | null;
+            /** Warmup Sessions */
+            warmup_sessions?: number | null;
+        };
+        /** BacktestOrderExecutionGapResponse */
+        BacktestOrderExecutionGapResponse: {
+            /** Can Retry */
+            can_retry: boolean;
+            /** Instrument Id */
+            instrument_id: number;
+            /** Order Id */
+            order_id: string;
+            /** Reason */
+            reason: string;
+            /** Trade Date */
+            trade_date: string;
         };
         /**
          * BacktestPublicationOption
@@ -8388,6 +8435,9 @@ export interface components {
             benchmark_gap?: components["schemas"]["BacktestBenchmarkGapResponse"] | null;
             /** Benchmark Status */
             benchmark_status?: ("complete" | "unavailable" | "not_configured") | null;
+            coverage?: components["schemas"]["BacktestRunCoverageResponse"] | null;
+            /** Decision Coverage */
+            decision_coverage?: components["schemas"]["BacktestDecisionCoverageResponse"][] | null;
             /**
              * Decision Dates
              * @description 冻结日历计划的决策日
@@ -8414,6 +8464,8 @@ export interface components {
              * @description NAV series (float list)
              */
             nav_series?: number[] | null;
+            /** Order Execution Gaps */
+            order_execution_gaps?: components["schemas"]["BacktestOrderExecutionGapResponse"][] | null;
             /** Paid Rights */
             paid_rights?: components["schemas"]["PaidRightsDecisionResponse"][] | null;
             /**
@@ -8441,6 +8493,8 @@ export interface components {
              * @default
              */
             run_id: string;
+            /** Skipped Sessions */
+            skipped_sessions?: string[] | null;
             /**
              * Strategy Decision Dates
              * @description 本段实际生成策略目标的日期
@@ -8472,6 +8526,8 @@ export interface components {
             data_version_id?: string | null;
             /** Decision Dates */
             decision_dates?: string[];
+            /** Discarded Sessions */
+            discarded_sessions?: string[] | null;
             /** Effective End Date */
             effective_end_date?: string | null;
             /** Effective Start Date */
@@ -8529,6 +8585,50 @@ export interface components {
             universe: string;
         };
         /**
+         * BacktestRunCoverageResponse
+         * @description Archived request, execution window and last trustworthy account point.
+         */
+        BacktestRunCoverageResponse: {
+            /** Actual End Date */
+            actual_end_date?: string | null;
+            /** Actual Start Date */
+            actual_start_date?: string | null;
+            /** Completed Trading Days */
+            completed_trading_days?: number | null;
+            /** Data Version Id */
+            data_version_id?: string | null;
+            /** Discarded Sessions */
+            discarded_sessions?: string[] | null;
+            /** Effective Decisions */
+            effective_decisions?: number | null;
+            /** Effective End Date */
+            effective_end_date?: string | null;
+            /** Effective Start Date */
+            effective_start_date?: string | null;
+            /** Information Cutoff */
+            information_cutoff?: string | null;
+            /** Last Trusted Nav */
+            last_trusted_nav?: number | null;
+            /** Limitations */
+            limitations?: string[];
+            /** Planned Decisions */
+            planned_decisions?: number | null;
+            /** Planned Trading Days */
+            planned_trading_days?: number | null;
+            /** Requested End Date */
+            requested_end_date?: string | null;
+            /** Requested Start Date */
+            requested_start_date?: string | null;
+            /** Stop Reason */
+            stop_reason?: string | null;
+            /** Terminal Status */
+            terminal_status: string;
+            /** Warmup Sessions */
+            warmup_sessions?: number | null;
+            /** Warmup Start Date */
+            warmup_start_date?: string | null;
+        };
+        /**
          * BacktestRunTriggerResponse
          * @description 回测触发响应.
          */
@@ -8542,6 +8642,24 @@ export interface components {
             status: string;
             /** Strategy Id */
             strategy_id: string;
+        };
+        /**
+         * BacktestSuggestedWindow
+         * @description A fully qualified window and the open sessions it omits.
+         */
+        BacktestSuggestedWindow: {
+            /** Discarded Sessions */
+            discarded_sessions: string[];
+            /**
+             * End Date
+             * Format: date
+             */
+            end_date: string;
+            /**
+             * Start Date
+             * Format: date
+             */
+            start_date: string;
         };
         /**
          * BacktestUsageContextResponse
@@ -10165,6 +10283,8 @@ export interface components {
              * @default false
              */
             allow_experimental_data: boolean;
+            /** @description 固定版核验后的开市区间。保留原请求日期。 */
+            confirmed_window?: components["schemas"]["BacktestDateWindow"] | null;
             /** @description 成本模型配置 */
             cost_config?: components["schemas"]["CostConfigRequest"] | null;
             /**
@@ -15285,10 +15405,11 @@ export interface components {
             trade_date: string;
             /** Volume */
             volume: number;
+            week?: components["schemas"]["MarketChartWeekResponse"] | null;
         };
         /**
          * MarketChartQuery
-         * @description Chart read with a server-owned decision cutoff and retained sources.
+         * @description Chart read under an explicit historical cutoff or the server clock.
          */
         MarketChartQuery: {
             /** @default none */
@@ -15298,6 +15419,8 @@ export interface components {
              * @default false
              */
             allow_experimental_data: boolean;
+            /** As Of */
+            as_of?: string | null;
             /**
              * End Date
              * Format: date
@@ -15330,6 +15453,8 @@ export interface components {
             bars: components["schemas"]["MarketChartBarResponse"][];
             /** Calendar Snapshot Ids */
             calendar_snapshot_ids: string[];
+            /** Data Version Id */
+            data_version_id?: string | null;
             /** Instrument Id */
             instrument_id: number;
             /**
@@ -15356,6 +15481,27 @@ export interface components {
             stale_reason: string | null;
             /** Timezone */
             timezone: string;
+        };
+        /**
+         * MarketChartWeekResponse
+         * @description Weekly candle completeness and its exchange-session evidence.
+         */
+        MarketChartWeekResponse: {
+            /** Last Open Session */
+            last_open_session: string | null;
+            /** Missing Adjustment Sessions */
+            missing_adjustment_sessions: string[];
+            /** No Trade Sessions */
+            no_trade_sessions: string[];
+            /** Price Sessions */
+            price_sessions: string[];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "closed" | "forming" | "incomplete";
+            /** Uncovered Sessions */
+            uncovered_sessions: string[];
         };
         /**
          * MarketContextDriverResponse

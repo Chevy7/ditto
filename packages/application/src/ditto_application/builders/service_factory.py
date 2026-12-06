@@ -148,6 +148,7 @@ from ditto_application.processes.ingestion.ordinary_market import (
 from ditto_application.published_history import (
     BacktestPublicationCoverage,
     BacktestPublicationRequest,
+    BacktestWindowSuggestion,
     PublishedHistoryScope,
     open_trading_schedule,
 )
@@ -765,15 +766,88 @@ class BacktestRuntimeBuilder:
                 raise
             return replace(alternatives[0], reason=str(exc), alternatives=alternatives)
 
+        if request.confirmed_window is not None:
+            first, last = request.confirmed_window
+            discarded = self._discarded_open_sessions(bound, request, first, last)
+            if not discarded:
+                raise AppBuilderError("确认区间须以可证开市日为边界且确实舍弃开市日。")
+            selected = self._assess_publication(
+                bound,
+                runtime,
+                replace(
+                    request,
+                    start_date=first,
+                    end_date=last,
+                    confirmed_window=None,
+                ),
+            )
+            return replace(selected, discarded_sessions=discarded)
         selected = self._assess_publication(bound, runtime, request)
         if include_alternatives and not selected.eligible:
             return replace(
                 selected,
+                suggested_window=self._suggest_shorter_window(
+                    bound, runtime, request, selected
+                ),
                 alternatives=self._qualified_alternatives(
                     runtime, request, exclude=bound.version_id
                 ),
             )
         return selected
+
+    def _discarded_open_sessions(
+        self,
+        bound: BoundPublication,
+        request: BacktestPublicationRequest,
+        first: date,
+        last: date,
+    ) -> tuple[str, ...]:
+        start, end = request.start_date, request.end_date
+        if start is None or end is None:
+            return ()
+        frame = self._canonical_service().read(
+            bound,
+            "calendar",
+            CanonicalRead(start=start, end=end, columns=("trade_date", "is_open")),
+        )
+        days: list[str] = open_trading_schedule(
+            frame, start.isoformat(), end.isoformat()
+        )["trade_date"].to_list()
+        start_key, end_key = first.isoformat(), last.isoformat()
+        if start_key not in days or end_key not in days:
+            return ()
+        return tuple(day for day in days if day < start_key or day > end_key)
+
+    def _suggest_shorter_window(
+        self,
+        bound: BoundPublication,
+        runtime: PublishedStrategyRuntime,
+        request: BacktestPublicationRequest,
+        coverage: BacktestPublicationCoverage,
+    ) -> BacktestWindowSuggestion | None:
+        start, end = request.start_date, request.end_date
+        if (
+            request.preview
+            or start is None
+            or end is None
+            or coverage.start_date is None
+            or coverage.missing_datasets
+        ):
+            return None
+        first, last = max(start, coverage.start_date), min(end, coverage.end_date)
+        if first > last or (first, last) == (start, end):
+            return None
+        candidate = self._assess_publication(
+            bound, runtime, replace(request, start_date=first, end_date=last)
+        )
+        first, last = candidate.effective_start_date, candidate.effective_end_date
+        if not candidate.eligible or first is None or last is None:
+            return None
+        try:
+            discarded = self._discarded_open_sessions(bound, request, first, last)
+        except (AppBuilderError, ValueError):
+            return None
+        return BacktestWindowSuggestion(first, last, discarded) if discarded else None
 
     def _qualified_alternatives(
         self,
@@ -887,7 +961,9 @@ class BacktestRuntimeBuilder:
                     lag=DEFAULT_KNOWLEDGE_LAG_DAYS,
                     requested_end=request.end_date,
                 )
-                coverage = replace(coverage, start_date=first, end_date=end)
+                coverage = replace(
+                    coverage, start_date=first, end_date=end, warmup_sessions=warmup
+                )
             if missing:
                 return coverage
             assert_strategy_runtime_data_allowed(
@@ -936,7 +1012,11 @@ class BacktestRuntimeBuilder:
                 benchmark_ticker=benchmark_ticker,
                 history=history,
             )
-            coverage = replace(coverage, decision_dates=history.decision_dates)
+            coverage = replace(
+                coverage,
+                decision_dates=history.decision_dates,
+                planned_trading_days=history.planned_trading_days,
+            )
             _settlement_calendar(history, config)
             requested = history.validate_published_request(
                 history_request, verify_financial_coverage=not coverage.preview_only
@@ -1159,6 +1239,9 @@ class BacktestRuntimeBuilder:
         finally:
             if prior is None:
                 evidence["decision_dates"] = list(historical.decision_dates)
+                evidence["planned_trading_days"] = historical.planned_trading_days
+                evidence["warmup_sessions"] = historical.warmup_sessions
+                evidence["warmup_start_date"] = historical.warmup_start_date
                 evidence["financial_coverage"] = historical.financial_coverage
                 evidence["rebalance_calendar_start"] = (
                     historical.rebalance_calendar_start
@@ -1509,19 +1592,22 @@ class BacktestRuntimeBuilder:
         calendar_end = (
             date.fromisoformat(config.end_date) + _BACKTEST_CALENDAR_BUFFER
         ).isoformat()
-        data_start = _data_window_start(
-            history.prepare_calendar(
-                start=history_start,
-                end=calendar_end,
-                warmup=max(_compute_max_lookback(runtime.compiled_expressions), 5),
-                lag=config.knowledge_lag_days,
-            )
+        warmup = max(_compute_max_lookback(runtime.compiled_expressions), 5)
+        warmup_start = history.prepare_calendar(
+            start=history_start,
+            end=calendar_end,
+            warmup=warmup,
+            lag=config.knowledge_lag_days,
         )
+        data_start = _data_window_start(warmup_start)
         days = tuple(
             history.get_schedule(history_start, config.end_date)["trade_date"].to_list()
         )
         if not days or days[-1] < config.start_date:
             raise AppBuilderError("所选窗口没有开市交易日。")
+        history.planned_trading_days = len(days) - bisect_left(days, config.start_date)
+        history.warmup_sessions = warmup
+        history.warmup_start_date = warmup_start
         # Execution evidence applies to actual trading days, including resumes.
         history.execution_required_from = config.start_date
         request = _historical_freeze_request(
