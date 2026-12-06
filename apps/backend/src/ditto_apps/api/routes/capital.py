@@ -38,6 +38,8 @@ from ditto_apps.models.capital import (
     Margin,
     MarginBlock,
     MoneyflowBlock,
+    PledgeProfileResponse,
+    PledgeProfileRow,
     TopInstBlock,
     TopListBlock,
     Valuation,
@@ -225,15 +227,16 @@ async def post_capital_profile(
     metadata_facade: Annotated[MetadataQueryFacade, FromComponent()],
 ) -> APIResponse[CapitalProfileResponse]:
     """
-    个股资金画像（#658 批次3：四数据集同标的同窗口联看）.
+    个股资金画像窗口及最近合格质押.
 
     必需块 moneyflow/top_list/top_inst（latest_available＝库内现存行，无 PIT
     过滤）；可选块 margin_trading（latest_available）带实际末端与待补列表
     （待补窗为尾部 5 个交易日，与夜修滑窗对齐）。
-    每块携带 data_coverage 覆盖限制快照；无事件/空窗是合法状态，不冒充失败。
+    窗口块携带 data_coverage。质押按截至日查本地实际可见的最近合格期，
+    连同应核期、实际观察、可用时点和规范版本返回。
 
     标识符三选一（优先级 instrument_id > standard_ticker > ticker），
-    按 end_date 解析。四数据集均 experimental，须显式
+    按 end_date 解析。资金画像数据均 experimental，须显式
     allow_experimental_data=true。
 
     Raises:
@@ -264,6 +267,7 @@ async def post_capital_profile(
             end=query.end_date,
             allow_experimental_data=query.allow_experimental_data,
             today=margin_through,
+            pledge_as_of=min(query.end_date, now.date()),
         ),
     )
     margin_refresh_schedule = (
@@ -271,6 +275,7 @@ async def post_capital_profile(
         if new_schedule
         else LEGACY_MARGIN_FRESHNESS
     )
+    pledge = result.pledge_ratio
     profile = CapitalProfileResponse(
         instrument_id=resolved_id,
         window={
@@ -304,9 +309,15 @@ async def post_capital_profile(
             read_error=result.margin_trading.read_error,
             data_coverage=_coverage(coverage_facade, "margin_trading"),
         ),
+        pledge_ratio=PledgeProfileResponse(
+            as_of_date=pledge.as_of_date,
+            expected_report_date=pledge.expected_report_date,
+            latest=PledgeProfileRow.model_validate(pledge.rows.row(0, named=True))
+            if pledge.rows.height
+            else None,
+            read_error=pledge.read_error,
+        ),
     )
-    # 各块均为最新观察；严格历史读取继续使用显式 as_of 接口。信封不声明
-    # 单一语义,各块 read_semantics 自持(correctness F4)。
     return APIResponse(data=profile)
 
 

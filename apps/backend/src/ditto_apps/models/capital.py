@@ -11,9 +11,9 @@ Capital 域 API 模型.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from datetime import date as dt_date
-from typing import Any
+from typing import Any, Literal
 
 import polars as pl
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -322,7 +322,7 @@ _MAX_PROFILE_WINDOW_DAYS = 366
 
 
 class CapitalProfileQuery(BaseModel):
-    """个股资金画像查询参数(必需 moneyflow/top_list/top_inst＋可选两融)."""
+    """个股资金画像查询参数，含窗口观察及截止日质押."""
 
     instrument_id: int | None = Field(
         default=None, description="标的 ID(与 ticker/standard_ticker 三选一)"
@@ -338,7 +338,7 @@ class CapitalProfileQuery(BaseModel):
     end_date: date = Field(description="窗口终点")
     allow_experimental_data: bool = Field(
         default=False,
-        description="显式允许 experimental 数据集(资金画像四数据集均 experimental)",
+        description="显式允许资金画像使用 experimental 数据集",
     )
 
     @model_validator(mode="after")
@@ -506,8 +506,29 @@ class MarginBlock(BaseModel):
     model_config = ConfigDict(strict=True, extra="ignore")
 
 
+class PledgeProfileRow(BaseModel):
+    """一项可见的合格质押观察."""
+
+    report_date: date
+    pledge_ratio: float = Field(ge=0, le=100, description="质押比例按百分数返回")
+    observed_at: datetime
+    available_at: datetime
+    source_snapshot_id: str
+    data_version_id: str
+
+
+class PledgeProfileResponse(BaseModel):
+    """截止可见的最近质押期，无本期合格值时仍可读上期."""
+
+    as_of_date: date
+    expected_report_date: date = Field(description="周五统计期核对锚")
+    latest: PledgeProfileRow | None = None
+    read_error: str | None = None
+    read_semantics: Literal["pit_asof"] = "pit_asof"
+
+
 class CapitalProfileResponse(BaseModel):
-    """个股资金画像响应(四数据集同标的同窗口联看)."""
+    """个股资金画像窗口及质押时点信息."""
 
     instrument_id: int = Field(description="标的 ID")
     window: dict[str, str] = Field(description="查询窗口 {start, end}")
@@ -515,6 +536,9 @@ class CapitalProfileResponse(BaseModel):
     top_list: TopListBlock = Field(description="龙虎榜事件(必需)")
     top_inst: TopInstBlock = Field(description="龙虎榜席位(必需)")
     margin_trading: MarginBlock = Field(description="两融(可选,带待补语义)")
+    pledge_ratio: PledgeProfileResponse | None = Field(
+        default=None, description="可选的质押时点观察"
+    )
 
     model_config = ConfigDict(strict=True, extra="ignore")
 

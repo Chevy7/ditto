@@ -203,6 +203,8 @@ export function BacktestMultiRunCompare({ runs }: { readonly runs: readonly Back
 	const [hiddenRuns, setHiddenRuns] = useState<ReadonlySet<string>>(new Set());
 	const [commonStart, setCommonStart] = useState("");
 	const [commonEnd, setCommonEnd] = useState("");
+	const commonRequested = Boolean(commonStart && commonEnd);
+	const exportPending = resources.some((item) => item.reportPending || (commonRequested && item.navLoading));
 	const publishedReports = new Map(
 		resources.map((item) => [item.run.runId, item.reportFailed ? undefined : item.report] as const),
 	);
@@ -221,6 +223,14 @@ export function BacktestMultiRunCompare({ runs }: { readonly runs: readonly Back
 		commonStart,
 		commonEnd,
 	);
+	const commonWindowUnavailable =
+		commonRequested && !exportPending && !commonWindow
+			? `${commonStart} 至 ${commonEnd} · ${
+					resources.some((item) => item.fetchError)
+						? "有运行的报告或净值读取失败，暂无法核对。"
+						: "缺少所有运行共同的连续净值证据。请从各实际区间选择起止交易日。"
+				}`
+			: null;
 	// 口径核对与分组：锚点为首个已发布 report 的 run；不兼容/不可核对的 run 分开解释
 	const partition = useMemo(
 		() => partitionByComparability(resources.map((item) => ({ run: item.run, reportOutcome: reportOutcome(item) }))),
@@ -316,9 +326,10 @@ export function BacktestMultiRunCompare({ runs }: { readonly runs: readonly Back
 						type="button"
 						size="xs"
 						variant="outline"
+						disabled={exportPending}
 						onClick={() =>
 							downloadTextBlob(
-								toComparisonCsv(rows, partition, { reports: publishedReports, commonWindow }),
+								toComparisonCsv(rows, partition, { reports: publishedReports, commonWindow, commonWindowUnavailable }),
 								"backtest-compare.csv",
 							)
 						}
@@ -360,8 +371,8 @@ export function BacktestMultiRunCompare({ runs }: { readonly runs: readonly Back
 								))}
 							</ul>
 						</div>
-					) : commonStart && commonEnd ? (
-						<p role="status">该窗口缺少所有运行共同的连续净值证据。请从各实际区间选择起止交易日。</p>
+					) : commonRequested ? (
+						<p role="status">{exportPending ? "正在核对共同区间" : commonWindowUnavailable}</p>
 					) : null}
 				</section>
 			)}

@@ -7,7 +7,7 @@ latest_available 语义标注、margin 迟发待补（尾部 5 交易日窗）�
 无事件合法空、experimental 门。
 """
 
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -15,6 +15,7 @@ import polars as pl
 import pytest
 from dishka import Provider, Scope, make_async_container, provide
 from dishka.integrations.fastapi import setup_dishka
+from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.capital import CapitalQueryFacade
 from ditto_application.queries.capital_profile import (
     CapitalProfileQueryFacade,
@@ -174,17 +175,70 @@ def _make_store(tmp_path: Path, mode: str) -> CapitalStore:
     return CapitalStore(read_ports=readers, write_ports=MagicMock(spec=CapitalWriters))
 
 
+def _expected_pledge_profile(mode: str) -> dict[str, object]:
+    latest = {
+        "report_date": "2026-10-16",
+        "pledge_ratio": 9.63,
+        "observed_at": "2026-10-19T09:00:00Z",
+        "available_at": "2026-10-19T09:01:00Z",
+        "source_snapshot_id": "snapshot:older",
+        "data_version_id": "a" * 64,
+    }
+    return {
+        "as_of_date": "2026-10-28",
+        "expected_report_date": "2026-10-23",
+        "read_semantics": "pit_asof",
+        "latest": latest if mode == "stored" else None,
+        "read_error": None if mode == "stored" else "pledge version unavailable",
+    }
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("mode", "clock"),
     [("stored", None), ("empty", None), ("stored", "09:49"), ("stored", "09:50")],
 )
-async def test_capital_profile_four_blocks(
+async def test_capital_profile_preserves_window_and_dated_pledge(
     tmp_path: Path, mode: str, clock: str | None, monkeypatch, time_machine
 ) -> None:
     register_metrics()
     capital_store = _make_store(tmp_path, mode)
-    capital_facade = CapitalQueryFacade(capital_store=capital_store)
+
+    def pledge_history(instrument_id: int, as_of: date) -> pl.DataFrame:
+        assert instrument_id == 1
+        assert as_of == date(2026, 10, 28)
+        if mode == "empty":
+            raise AppQueryError("pledge version unavailable")
+        return pl.DataFrame(
+            {
+                "report_date": [
+                    date(2026, 10, 28),
+                    date(2026, 10, 23),
+                    date(2026, 10, 16),
+                ],
+                "pledge_ratio": [float("nan"), None, 9.63],
+                "observed_at": [
+                    datetime(2026, 10, 28, 9, tzinfo=UTC),
+                    datetime(2026, 10, 26, 9, tzinfo=UTC),
+                    datetime(2026, 10, 19, 9, tzinfo=UTC),
+                ],
+                "available_at": [
+                    datetime(2026, 10, 28, 9, 1, tzinfo=UTC),
+                    datetime(2026, 10, 26, 9, 1, tzinfo=UTC),
+                    datetime(2026, 10, 19, 9, 1, tzinfo=UTC),
+                ],
+                "source_snapshot_id": [
+                    "snapshot:nan",
+                    "snapshot:missing",
+                    "snapshot:older",
+                ],
+                "data_version_id": ["a" * 64] * 3,
+            }
+        )
+
+    capital_facade = CapitalQueryFacade(
+        capital_store=capital_store, pledge_history=pledge_history
+    )
     profile_facade = CapitalProfileQueryFacade(
         capital=capital_facade, calendar=_StubCalendar()
     )
@@ -235,6 +289,7 @@ async def test_capital_profile_four_blocks(
         payload = response.json()["data"]
         assert payload["instrument_id"] == 1
         assert payload["window"] == {"start": "2026-10-26", "end": "2026-10-28"}
+        assert payload["pledge_ratio"] == _expected_pledge_profile(mode)
         if mode == "stored":
             assert payload["moneyflow"]["rows"][0]["net_mf_amount"] == 123.4
             assert payload["moneyflow"]["latest_trade_date"] == "2026-10-26"

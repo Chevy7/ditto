@@ -417,7 +417,7 @@ class AppMarketQueryProvider(Provider):
         capital_query_facade: CapitalQueryFacade,
         metadata_service: MetadataService,
     ) -> CapitalProfileQueryFacade:
-        """个股资金画像 facade — 四数据集窗口联看（#658 批次3）."""
+        """个股资金窗口与质押时点画像."""
         return CapitalProfileQueryFacade(
             capital=capital_query_facade,
             calendar=metadata_service.calendar,

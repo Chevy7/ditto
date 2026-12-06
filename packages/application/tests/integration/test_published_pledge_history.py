@@ -1,5 +1,6 @@
 """Pledge history is exposed only after the receipt can be used."""
 
+import sqlite3
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -20,6 +21,16 @@ from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_data.services.canonical_data import CanonicalDataService, CanonicalRead
 from ditto_data.services.metadata.instrument import InstrumentService
 from time_machine import TimeMachineFixture
+
+
+@pytest.mark.pit
+def test_pledge_catalog_query_error_can_degrade_a_consumer() -> None:
+    canonical = MagicMock(spec=CanonicalDataService)
+    canonical.bind.side_effect = sqlite3.OperationalError("catalog lookup failed")
+    instruments = MagicMock(spec=InstrumentService)
+    instruments.get_ticker_aliases.return_value = [("000006.SZ", None, None)]
+    with pytest.raises(AppQueryError, match="catalog lookup failed"):
+        read_pledge_history(canonical, instruments, 1, date(2026, 11, 30))
 
 
 @pytest.mark.pit

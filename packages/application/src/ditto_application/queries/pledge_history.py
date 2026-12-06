@@ -1,6 +1,7 @@
 """Read each pledge report as it was known at the requested Shanghai cutoff."""
 
 from datetime import UTC, date, datetime, time, timedelta
+from sqlite3 import Error as SQLiteError
 from zoneinfo import ZoneInfo
 
 import polars as pl
@@ -19,18 +20,18 @@ def read_pledge_history(
 ) -> pl.DataFrame:
     """Select one latest visible revision per report period."""
     source = "tushare"
-    codes = {
-        ticker
-        for ticker, _, _ in instruments.get_ticker_aliases(
-            [instrument_id], source=source
-        )
-    }
-    if not codes:
-        return pl.DataFrame()
     before = datetime.combine(
         as_of_date + timedelta(days=1), time.min, ZoneInfo("Asia/Shanghai")
     ).astimezone(UTC)
     try:
+        codes = {
+            ticker
+            for ticker, _, _ in instruments.get_ticker_aliases(
+                [instrument_id], source=source
+            )
+        }
+        if not codes:
+            return pl.DataFrame()
         publication = canonical.bind(scope_key=PLEDGE_RATIO_DATASET)
         definition = publication.manifest.datasets[PLEDGE_RATIO_DATASET]
         if not definition.files_for_window(None, as_of_date):
@@ -45,18 +46,25 @@ def read_pledge_history(
             .collect()
         )
         canonical.assert_usable(publication.version_id)
-    except (KeyError, ValueError, OSError, pl.exceptions.PolarsError) as exc:
-        raise AppQueryError(f"pledge ratio canonical publication: {exc}") from exc
-    if rows.is_empty():
-        return rows
+        if rows.is_empty():
+            return rows
 
-    periods = sorted(period.isoformat() for period in rows["report_date"].unique())
-    cutoff = min(
-        publication.manifest.inputs.source_cutoff, before - timedelta(microseconds=1)
-    )
-    tickers = instruments.get_source_tickers(
-        instrument_id, source=source, asofs=periods, cutoff=cutoff.isoformat()
-    )
+        periods = sorted(period.isoformat() for period in rows["report_date"].unique())
+        cutoff = min(
+            publication.manifest.inputs.source_cutoff,
+            before - timedelta(microseconds=1),
+        )
+        tickers = instruments.get_source_tickers(
+            instrument_id, source=source, asofs=periods, cutoff=cutoff.isoformat()
+        )
+    except (
+        KeyError,
+        ValueError,
+        OSError,
+        SQLiteError,
+        pl.exceptions.PolarsError,
+    ) as exc:
+        raise AppQueryError(f"pledge ratio canonical publication: {exc}") from exc
     return (
         rows.filter(
             pl.col("source_ticker")

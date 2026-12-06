@@ -45,6 +45,19 @@ it("展示降序响应中最新十条，显式刷新仅更新当前资金画像"
 						freshness_promise: "下一交易日 09:15",
 						data_coverage: null,
 					},
+					pledge_ratio: {
+						as_of_date: "2026-12-06",
+						expected_report_date: "2026-12-04",
+						read_semantics: "pit_asof",
+						latest: {
+							report_date: "2026-11-27",
+							pledge_ratio: 9.63,
+							observed_at: "2026-11-29T18:01:07Z",
+							available_at: "2026-11-29T18:02:00Z",
+							source_snapshot_id: "snapshot:pledge",
+							data_version_id: "a".repeat(64),
+						},
+					},
 				},
 			}),
 		),
@@ -59,6 +72,12 @@ it("展示降序响应中最新十条，显式刷新仅更新当前资金画像"
 	expect(screen.getByText("2026-10-21")).toBeInTheDocument();
 	expect(screen.queryByText("2026-10-20")).not.toBeInTheDocument();
 	expect(screen.queryByText("2026-10-19")).not.toBeInTheDocument();
+	const pledge = screen.getByRole("region", { name: "股权质押" });
+	expect(within(pledge).getByText("9.63%")).toBeInTheDocument();
+	expect(pledge).toHaveTextContent("最近合格期 2026-11-27");
+	expect(pledge).toHaveTextContent("应核期 2026-12-04 · 暂无合格值");
+	expect(within(pledge).getByText(/02:01:07/)).toBeInTheDocument();
+	expect(within(pledge).getByText(/02:02:00/)).toBeInTheDocument();
 	corrected = true;
 	await userEvent.click(screen.getByRole("button", { name: "刷新资金画像" }));
 	await screen.findByText(/源暂不可用/);

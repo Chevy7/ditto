@@ -1,11 +1,12 @@
 """
-个股资金画像查询（#658 批次3 首个真实流程）.
+个股资金画像查询.
 
 四数据集同标的同窗口联看：moneyflow／top_list／top_inst（必需，
 latest_available＝库内有效版本）＋margin_trading（可选，最新观察）。
 两融迟发按「窗口尾部最近 N 个交易日内缺失」表达为待补列表
 （N 与 02:00 夜修滑窗 #625 语义对齐＝5）；席位与榜单事件按 reason
 独立成行，席位≠机构总仓位、榜单退出≠清仓（#658 主旅程契约）。
+质押按截至日读取最近合格统计期，保留实际观察和可用时刻。
 """
 
 from __future__ import annotations
@@ -15,6 +16,9 @@ from datetime import date
 from typing import Protocol
 
 import polars as pl
+from ditto_data.catalog.dataset_spec import pledge_report_date
+
+from ditto_application.exceptions import AppQueryError
 
 __all__ = [
     "MARGIN_PENDING_WINDOW_DAYS",
@@ -77,6 +81,16 @@ class CapitalProfileDataPort(Protocol):
         """逐标的两融窗口读(PIT 可选)."""
         ...
 
+    def get_pledge_ratio(
+        self,
+        instrument_id: int,
+        as_of_date: date,
+        *,
+        allow_experimental_data: bool = ...,
+    ) -> pl.DataFrame:
+        """截止前可见的质押版本，按统计期降序."""
+        ...
+
 
 class TradingDaysPort(Protocol):
     """画像所需的交易日历读取能力（MetadataService.calendar 结构满足）."""
@@ -95,6 +109,7 @@ class CapitalProfileRequest:
     end: date
     allow_experimental_data: bool = False
     today: date | None = None  # 待补窗上界；None=不设上界(测试用)
+    pledge_as_of: date | None = None
 
 
 @dataclass(frozen=True)
@@ -108,8 +123,18 @@ class ProfileBlock:
 
 
 @dataclass(frozen=True)
+class PledgeProfileBlock:
+    """最近合格质押观察及当前查询的应核统计期."""
+
+    as_of_date: date
+    expected_report_date: date
+    rows: pl.DataFrame
+    read_error: str | None = None
+
+
+@dataclass(frozen=True)
 class CapitalProfileResult:
-    """画像结果（四块）."""
+    """画像窗口与截止可见的质押观察."""
 
     instrument_id: int
     start: date
@@ -118,6 +143,7 @@ class CapitalProfileResult:
     top_list: ProfileBlock
     top_inst: ProfileBlock
     margin_trading: ProfileBlock
+    pledge_ratio: PledgeProfileBlock
 
 
 def _latest_trade_date(rows: pl.DataFrame) -> str | None:
@@ -127,7 +153,7 @@ def _latest_trade_date(rows: pl.DataFrame) -> str | None:
 
 
 class CapitalProfileQueryFacade:
-    """编排四数据集窗口读并推导末端/待补语义."""
+    """编排窗口观察与质押时点查询."""
 
     def __init__(
         self,
@@ -138,7 +164,7 @@ class CapitalProfileQueryFacade:
         self._calendar = calendar
 
     def get_profile(self, request: CapitalProfileRequest) -> CapitalProfileResult:
-        """执行画像：窗口读四数据集＋margin 待补推导."""
+        """返回画像窗口、两融待补日及最新可见质押."""
         start = request.start.isoformat()
         end = request.end.isoformat()
         flag = request.allow_experimental_data
@@ -185,7 +211,24 @@ class CapitalProfileQueryFacade:
                 ),
                 read_error=margin_error,
             ),
+            pledge_ratio=self._pledge_block(request),
         )
+
+    def _pledge_block(self, request: CapitalProfileRequest) -> PledgeProfileBlock:
+        as_of = request.pledge_as_of or request.end
+        expected = pledge_report_date(as_of)
+        try:
+            rows = self._capital.get_pledge_ratio(
+                request.instrument_id,
+                as_of,
+                allow_experimental_data=request.allow_experimental_data,
+            )
+        except AppQueryError as error:
+            return PledgeProfileBlock(as_of, expected, pl.DataFrame(), str(error))
+        if not rows.is_empty():
+            ratio = pl.col("pledge_ratio")
+            rows = rows.filter(ratio.is_finite() & ratio.is_between(0.0, 100.0))
+        return PledgeProfileBlock(as_of, expected, rows.head(1))
 
     def _margin_pending_dates(
         self,

@@ -12316,11 +12316,11 @@
         "type": "object"
       },
       "CapitalProfileQuery": {
-        "description": "个股资金画像查询参数(必需 moneyflow/top_list/top_inst＋可选两融).",
+        "description": "个股资金画像查询参数，含窗口观察及截止日质押.",
         "properties": {
           "allow_experimental_data": {
             "default": false,
-            "description": "显式允许 experimental 数据集(资金画像四数据集均 experimental)",
+            "description": "显式允许资金画像使用 experimental 数据集",
             "title": "Allow Experimental Data",
             "type": "boolean"
           },
@@ -12381,7 +12381,7 @@
         "type": "object"
       },
       "CapitalProfileResponse": {
-        "description": "个股资金画像响应(四数据集同标的同窗口联看).",
+        "description": "个股资金画像窗口及质押时点信息.",
         "properties": {
           "instrument_id": {
             "description": "标的 ID",
@@ -12395,6 +12395,17 @@
           "moneyflow": {
             "$ref": "#/components/schemas/MoneyflowBlock",
             "description": "逐日资金流(必需)"
+          },
+          "pledge_ratio": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PledgeProfileResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "可选的质押时点观察"
           },
           "top_inst": {
             "$ref": "#/components/schemas/TopInstBlock",
@@ -29572,6 +29583,100 @@
         "title": "PausePaperSessionBody",
         "type": "object"
       },
+      "PledgeProfileResponse": {
+        "description": "截止可见的最近质押期，无本期合格值时仍可读上期.",
+        "properties": {
+          "as_of_date": {
+            "format": "date",
+            "title": "As Of Date",
+            "type": "string"
+          },
+          "expected_report_date": {
+            "description": "周五统计期核对锚",
+            "format": "date",
+            "title": "Expected Report Date",
+            "type": "string"
+          },
+          "latest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PledgeProfileRow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "read_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Read Error"
+          },
+          "read_semantics": {
+            "const": "pit_asof",
+            "default": "pit_asof",
+            "title": "Read Semantics",
+            "type": "string"
+          }
+        },
+        "required": [
+          "as_of_date",
+          "expected_report_date"
+        ],
+        "title": "PledgeProfileResponse",
+        "type": "object"
+      },
+      "PledgeProfileRow": {
+        "description": "一项可见的合格质押观察.",
+        "properties": {
+          "available_at": {
+            "format": "date-time",
+            "title": "Available At",
+            "type": "string"
+          },
+          "data_version_id": {
+            "title": "Data Version Id",
+            "type": "string"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "pledge_ratio": {
+            "description": "质押比例按百分数返回",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Pledge Ratio",
+            "type": "number"
+          },
+          "report_date": {
+            "format": "date",
+            "title": "Report Date",
+            "type": "string"
+          },
+          "source_snapshot_id": {
+            "title": "Source Snapshot Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "report_date",
+          "pledge_ratio",
+          "observed_at",
+          "available_at",
+          "source_snapshot_id",
+          "data_version_id"
+        ],
+        "title": "PledgeProfileRow",
+        "type": "object"
+      },
       "PnlSummaryResponse": {
         "description": "P&L 汇总响应.",
         "properties": {
@@ -42338,7 +42443,7 @@
     },
     "/api/v1/capital/profile": {
       "post": {
-        "description": "个股资金画像（#658 批次3：四数据集同标的同窗口联看）.\n\n必需块 moneyflow/top_list/top_inst（latest_available＝库内现存行，无 PIT\n过滤）；可选块 margin_trading（latest_available）带实际末端与待补列表\n（待补窗为尾部 5 个交易日，与夜修滑窗对齐）。\n每块携带 data_coverage 覆盖限制快照；无事件/空窗是合法状态，不冒充失败。\n\n标识符三选一（优先级 instrument_id > standard_ticker > ticker），\n按 end_date 解析。四数据集均 experimental，须显式\nallow_experimental_data=true。\n\nRaises:\n    NotFoundError: 404 如果标识符在 end_date 不可解析\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
+        "description": "个股资金画像窗口及最近合格质押.\n\n必需块 moneyflow/top_list/top_inst（latest_available＝库内现存行，无 PIT\n过滤）；可选块 margin_trading（latest_available）带实际末端与待补列表\n（待补窗为尾部 5 个交易日，与夜修滑窗对齐）。\n窗口块携带 data_coverage。质押按截至日查本地实际可见的最近合格期，\n连同应核期、实际观察、可用时点和规范版本返回。\n\n标识符三选一（优先级 instrument_id > standard_ticker > ticker），\n按 end_date 解析。资金画像数据均 experimental，须显式\nallow_experimental_data=true。\n\nRaises:\n    NotFoundError: 404 如果标识符在 end_date 不可解析\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
         "operationId": "capital_post_profile",
         "parameters": [
           {

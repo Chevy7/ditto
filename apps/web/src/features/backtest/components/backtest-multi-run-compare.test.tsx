@@ -409,6 +409,10 @@ describe("BacktestMultiRunCompare", () => {
 	});
 
 	it("exports the comparison as CSV with the exact displayed strings and caliber verdicts", async () => {
+		let releaseReport = () => {};
+		const reportReady = new Promise<void>((resolve) => {
+			releaseReport = resolve;
+		});
 		const createObjectURL = vi.fn<(blob: Blob) => string>(() => "blob:compare");
 		const revokeObjectURL = vi.fn();
 		vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL, revokeObjectURL }));
@@ -418,13 +422,21 @@ describe("BacktestMultiRunCompare", () => {
 				navHandler("run-a", [{ trade_date: "2026-01-05", nav: 1_000_000 }]),
 				navHandler("run-b", [{ trade_date: "2026-01-05", nav: 900_000 }]),
 				http.get("/api/v1/backtests/runs/run-a/report", () => HttpResponse.json({ data: reportDto("run-a") })),
-				http.get("/api/v1/backtests/runs/run-b/report", () =>
-					HttpResponse.json({
+				http.get("/api/v1/backtests/runs/run-b/report", async () => {
+					await reportReady;
+					return HttpResponse.json({
 						data: { ...reportDto("run-b"), period: { start: "2025-01-05", end: "2025-03-31" } },
-					}),
-				),
+					});
+				}),
 			);
 			render(<BacktestMultiRunCompare runs={[run("run-a"), run("run-b")]} />, { wrapper: createWrapper() });
+			const exportButton = screen.getByRole("button", { name: "导出对比 CSV" });
+			const window = within(screen.getByRole("region", { name: "共同区间收益" }));
+			fireEvent.change(window.getByLabelText("开始"), { target: { value: "2026-01-05" } });
+			fireEvent.change(window.getByLabelText("结束"), { target: { value: "2026-01-06" } });
+			expect(window.getByRole("status")).toHaveTextContent("正在核对共同区间");
+			expect(exportButton).toBeDisabled();
+			releaseReport();
 			// 等 report 落定（结论不再是「读取中」）再导出：导出值与最终展示一致
 			const caliber = await screen.findByTestId("multi-run-caliber");
 			await waitFor(() =>
@@ -432,7 +444,8 @@ describe("BacktestMultiRunCompare", () => {
 					"并入叠加",
 				),
 			);
-			fireEvent.click(screen.getByRole("button", { name: "导出对比 CSV" }));
+			await waitFor(() => expect(exportButton).toBeEnabled());
+			fireEvent.click(exportButton);
 			expect(createObjectURL).toHaveBeenCalledOnce();
 			const blob = createObjectURL.mock.calls[0]?.[0];
 			if (!blob) throw new Error("comparison export did not produce a Blob");
@@ -444,9 +457,14 @@ describe("BacktestMultiRunCompare", () => {
 			// 口径结论与表格结论同文
 			expect(csv).toContain("并入叠加");
 			expect(csv).toContain("未并入叠加：时间样本不同");
+			const windowStatus = window.getByRole("status").textContent;
+			expect(windowStatus).toContain("2026-01-05 至 2026-01-06");
+			expect(windowStatus).toContain("缺少所有运行共同的连续净值证据");
+			expect(csv).toContain(`# shared_window_unavailable=${windowStatus}`);
 			const anchor = anchorClick.mock.instances.at(-1) as HTMLAnchorElement | undefined;
 			expect(anchor?.download).toBe("backtest-compare.csv");
 		} finally {
+			releaseReport();
 			anchorClick.mockRestore();
 			vi.unstubAllGlobals();
 		}

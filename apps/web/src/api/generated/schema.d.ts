@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 91478314340054d2e540006679150f7a1f8a56b00d62dea2fce8323eabb3edd4
+ * Schema SHA-256: 4b8321bf84061118a946d89622dd87af43dc0fdf3bf3b8171e3f684281758929
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -1029,15 +1029,16 @@ export interface paths {
         put?: never;
         /**
          * Post Capital Profile
-         * @description 个股资金画像（#658 批次3：四数据集同标的同窗口联看）.
+         * @description 个股资金画像窗口及最近合格质押.
          *
          *     必需块 moneyflow/top_list/top_inst（latest_available＝库内现存行，无 PIT
          *     过滤）；可选块 margin_trading（latest_available）带实际末端与待补列表
          *     （待补窗为尾部 5 个交易日，与夜修滑窗对齐）。
-         *     每块携带 data_coverage 覆盖限制快照；无事件/空窗是合法状态，不冒充失败。
+         *     窗口块携带 data_coverage。质押按截至日查本地实际可见的最近合格期，
+         *     连同应核期、实际观察、可用时点和规范版本返回。
          *
          *     标识符三选一（优先级 instrument_id > standard_ticker > ticker），
-         *     按 end_date 解析。四数据集均 experimental，须显式
+         *     按 end_date 解析。资金画像数据均 experimental，须显式
          *     allow_experimental_data=true。
          *
          *     Raises:
@@ -9014,12 +9015,12 @@ export interface components {
         };
         /**
          * CapitalProfileQuery
-         * @description 个股资金画像查询参数(必需 moneyflow/top_list/top_inst＋可选两融).
+         * @description 个股资金画像查询参数，含窗口观察及截止日质押.
          */
         CapitalProfileQuery: {
             /**
              * Allow Experimental Data
-             * @description 显式允许 experimental 数据集(资金画像四数据集均 experimental)
+             * @description 显式允许资金画像使用 experimental 数据集
              * @default false
              */
             allow_experimental_data: boolean;
@@ -9053,7 +9054,7 @@ export interface components {
         };
         /**
          * CapitalProfileResponse
-         * @description 个股资金画像响应(四数据集同标的同窗口联看).
+         * @description 个股资金画像窗口及质押时点信息.
          */
         CapitalProfileResponse: {
             /**
@@ -9065,6 +9066,8 @@ export interface components {
             margin_trading: components["schemas"]["MarginBlock"];
             /** @description 逐日资金流(必需) */
             moneyflow: components["schemas"]["MoneyflowBlock"];
+            /** @description 可选的质押时点观察 */
+            pledge_ratio?: components["schemas"]["PledgeProfileResponse"] | null;
             /** @description 龙虎榜席位(必需) */
             top_inst: components["schemas"]["TopInstBlock"];
             /** @description 龙虎榜事件(必需) */
@@ -16780,6 +16783,62 @@ export interface components {
             idempotency_key: string;
             /** Reason */
             reason: string;
+        };
+        /**
+         * PledgeProfileResponse
+         * @description 截止可见的最近质押期，无本期合格值时仍可读上期.
+         */
+        PledgeProfileResponse: {
+            /**
+             * As Of Date
+             * Format: date
+             */
+            as_of_date: string;
+            /**
+             * Expected Report Date
+             * Format: date
+             * @description 周五统计期核对锚
+             */
+            expected_report_date: string;
+            latest?: components["schemas"]["PledgeProfileRow"] | null;
+            /** Read Error */
+            read_error?: string | null;
+            /**
+             * Read Semantics
+             * @default pit_asof
+             * @constant
+             */
+            read_semantics: "pit_asof";
+        };
+        /**
+         * PledgeProfileRow
+         * @description 一项可见的合格质押观察.
+         */
+        PledgeProfileRow: {
+            /**
+             * Available At
+             * Format: date-time
+             */
+            available_at: string;
+            /** Data Version Id */
+            data_version_id: string;
+            /**
+             * Observed At
+             * Format: date-time
+             */
+            observed_at: string;
+            /**
+             * Pledge Ratio
+             * @description 质押比例按百分数返回
+             */
+            pledge_ratio: number;
+            /**
+             * Report Date
+             * Format: date
+             */
+            report_date: string;
+            /** Source Snapshot Id */
+            source_snapshot_id: string;
         };
         /**
          * PnlSummaryResponse

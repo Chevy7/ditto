@@ -24,6 +24,7 @@ export function toComparisonCsv(
 	evidence?: {
 		readonly reports: ReadonlyMap<string, BacktestReport | undefined>;
 		readonly commonWindow: CommonWindowComparison | null;
+		readonly commonWindowUnavailable: string | null;
 	},
 ): string {
 	const factByRun = new Map(partition.facts.map((fact) => [fact.runId, fact]));
@@ -92,6 +93,7 @@ export function toComparisonCsv(
 		...(common
 			? [`# shared_window=${common.start} 至 ${common.end} · ${common.sessions} 个交易日 · ${commonWindowBasis}`]
 			: []),
+		...(evidence?.commonWindowUnavailable ? [`# shared_window_unavailable=${evidence.commonWindowUnavailable}`] : []),
 		header.join(","),
 		...dataRows,
 	].join("\r\n");
