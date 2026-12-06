@@ -722,6 +722,7 @@ class MarketChartQueryFacade:
             end=request.end_date,
             instrument_ids=(request.instrument_id,),
         )
+        prices = market.prices(query)
         raw = tuple(
             TechnicalBar(
                 occurred_at=datetime.combine(row["trade_date"], time(15), _SHANGHAI),
@@ -737,7 +738,7 @@ class MarketChartQueryFacade:
                 adjustment_factor=1.0,
                 suspended=False,
             )
-            for row in market.prices(query).iter_rows(named=True)
+            for row in prices.iter_rows(named=True)
         )
         suspensions = (
             _published_chart_suspensions(market, query, first, last, observed)
@@ -786,7 +787,14 @@ class MarketChartQueryFacade:
                     }
                 )
             ),
-            sources=("tushare",),
+            sources=tuple(
+                sorted(
+                    {
+                        "tushare",
+                        *prices.get_column("source", default=pl.Series()).drop_nulls(),
+                    }
+                )
+            ),
             latest_price_date=latest,
             stale_reason=_stale_chart_reason(missing, latest),
             missing_sessions=missing,

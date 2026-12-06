@@ -11,11 +11,18 @@ from ditto_application.processes.ingestion.advance_history import CLOSE_ETF_HIST
 from ditto_application.processes.ingestion.historical_members import (
     FULL_A_SHARE_HISTORY,
 )
+from ditto_application.processes.ingestion.prepare_etf_chart_history import (
+    PrepareEtfChartHistory,
+)
 from ditto_application.processes.ingestion.workstation_baseline import (
     FUND_SHARE_HISTORY_SCOPE,
     WorkstationBaselineService,
 )
-from ditto_application.published_history import ETF_CHART_SCOPE
+from ditto_application.published_history import (
+    ETF_BASIC_DATASET,
+    ETF_CHART_SCOPE,
+    visible_daily_facts,
+)
 from ditto_application.settings import ResearchExecutionSettings
 from ditto_data.catalog.exchange_fund_share import EXCHANGE_FUND_SHARE_SOURCE
 from ditto_data.catalog.workstation_baseline import (
@@ -419,3 +426,120 @@ def test_market_etf_limits_use_pinned_cutoff_and_report_absence(tmp_path):
         assert missing.identity == versions[0]
         assert missing.empty_reason == "ETF_NATIVE_LIMIT_UNAVAILABLE"
         assert missing.frame.is_empty()
+
+
+@pytest.mark.pit
+def test_exchange_quote_uses_completion_after_cutoff_and_pins_the_roster(tmp_path):
+    earliest = date(2020, 1, 1)
+    later = _CUTOFF + timedelta(microseconds=1)
+    keys = ("instrument_id", "trade_date")
+    old = pl.DataFrame(
+        {
+            "instrument_id": [1],
+            "source_ticker": ["510300.SH"],
+            "trade_date": [_DAY],
+            "knowledge_date": [_DAY],
+            "open": [1.0],
+            "high": [1.1],
+            "low": [0.9],
+            "close": [1.0],
+            "volume": [10.0],
+            "amount": [100.0],
+            "source_snapshot_id": ["primary"],
+            "source": ["tushare"],
+        }
+    )
+    archived = old.with_columns(
+        pl.lit(_PREVIOUS).alias("trade_date"), pl.lit(1.1).alias("close")
+    )
+    catalog = CanonicalDataService(tmp_path)
+    roster_id = catalog.publish(
+        {
+            ETF_BASIC_DATASET: CanonicalDataset(
+                pl.DataFrame(
+                    {
+                        "source_ticker": ["510300.SH"],
+                        "list_date": [earliest],
+                        "list_status": ["L"],
+                        "delist_date": [None],
+                        "knowledge_date": [_PREVIOUS],
+                        "source_snapshot_id": ["roster"],
+                        "observed_at": [_CUTOFF],
+                        "available_at": [_CUTOFF],
+                    },
+                    schema_overrides={"delist_date": pl.Date},
+                ),
+                "knowledge_date",
+                ("source_ticker",),
+            )
+        },
+        PublicationInputs(
+            scope_key=ETF_BASIC_DATASET,
+            source_observations=("roster",),
+            source_cutoff=_CUTOFF,
+            mapping_hash="1" * 64,
+            rules_hash="2" * 64,
+            code_hash="3" * 64,
+            environment_hash="4" * 64,
+            limitations=(),
+        ),
+    )
+    roster = catalog.bind(roster_id)
+    receipts = [
+        Mock(
+            snapshot_id=identity,
+            source="sse",
+            payload_retained=True,
+            research_withdrawn=False,
+            created_at=_CUTOFF - timedelta(hours=1),
+            request_start=str(_PREVIOUS),
+            request_end=str(_PREVIOUS),
+            source_ticker_scope=frozenset({"510300.SH"}),
+        )
+        for identity in ("archive", "future")
+    ]
+    snapshots = Mock()
+    snapshots.list_snapshots.return_value = receipts
+    snapshots.completion_times.side_effect = lambda _, cutoff: {
+        key: stamp
+        for key, stamp in {"archive": _CUTOFF, "future": later}.items()
+        if stamp <= cutoff
+    }
+    snapshots.read.side_effect = lambda identity, **_: Mock(
+        frame=archived
+        if identity == "archive"
+        else archived.with_columns(
+            pl.lit(50.0).alias("close"), pl.lit(51.0).alias("high")
+        )
+    )
+    service = PrepareEtfChartHistory(
+        snapshots, Mock(), catalog, ResearchExecutionSettings(), Mock(), Mock()
+    )
+    datasets = {
+        "etf_daily": CanonicalDataset(old, "trade_date", keys),
+        "calendar": CanonicalDataset(
+            pl.DataFrame({"trade_date": [_PREVIOUS], "is_open": [True]}),
+            "trade_date",
+            ("trade_date",),
+        ),
+    }
+    universe = pl.DataFrame(
+        {"instrument_id": [1], "source_ticker": ["510300.SH"], "list_date": [earliest]}
+    )
+    assert (
+        service._merge_archived_quotes(
+            datasets, universe, roster, _DAY, _CUTOFF - timedelta(microseconds=1)
+        )
+        == []
+    )
+    sources = service._merge_archived_quotes(datasets, universe, roster, _DAY, _CUTOFF)
+    assert [item["snapshot_id"] for item in sources] == ["roster", "archive"]
+    rows = datasets["etf_daily"].frame.lazy().collect()
+    assert visible_daily_facts(rows, _CUTOFF - timedelta(microseconds=1))[
+        "close"
+    ].to_list() == [1.0]
+    assert visible_daily_facts(rows, _CUTOFF).sort("trade_date")["close"].to_list() == [
+        1.1,
+        1.0,
+    ]
+    snapshots.read.assert_called_once_with("archive", completed_before=_CUTOFF)
