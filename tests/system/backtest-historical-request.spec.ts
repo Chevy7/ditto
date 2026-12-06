@@ -548,7 +548,11 @@ test("a report-only index gap preserves the stock account when submitted and reo
 	});
 	expect((await current.json()).data).toMatchObject({ data_version_id: repairedVersion, eligible: true });
 	await page.reload();
-	await expect(page.getByText(/基准 000300\.SH.*2026-10-15/).first()).toBeVisible();
+	const benchmarkGap = /基准 000300\.SH.*2026-10-15/;
+	await expect(page.getByText(benchmarkGap).filter({ visible: true }).first()).toBeVisible();
+	const coverage = page.getByTestId("backtest-actual-coverage");
+	await coverage.locator("summary").click();
+	await expect(coverage.getByText(benchmarkGap)).toBeVisible();
 	const runNav = async (id: string) =>
 		(await (await page.request.get(`${apiOrigin}/api/v1/backtests/runs/${id}/nav`)).json()).data;
 	const completeNav = await runNav(completeRun);
@@ -563,7 +567,8 @@ test("a report-only index gap preserves the stock account when submitted and reo
 	await expect(
 		page
 			.getByRole("dialog", { name: "回测对比" })
-			.getByText(/基准 000300\.SH.*2026-10-15/)
+			.getByText(benchmarkGap)
+			.filter({ visible: true })
 			.first(),
 	).toBeVisible();
 });
