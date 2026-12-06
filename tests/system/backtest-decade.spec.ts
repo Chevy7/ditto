@@ -146,11 +146,18 @@ test("decade ETF rotation: missing inputs, repair, yearly table, lifecycle exits
 	const yearlyCsv = await readFile(yearlyPath, "utf8");
 	const yearlyLines = yearlyCsv.trimEnd().split(/\r?\n/);
 	expect(yearlyLines[0]).toBe(`# run_id=${runId}`);
-	expect(yearlyLines[2]).toBe(
+	const coverageComment = yearlyLines.find((line) => line.startsWith("# coverage="));
+	expect(coverageComment).toContain(`["原请求","${START} 至 ${END}"]`);
+	expect(coverageComment).toContain(
+		`["实际区间","${repaired.coverage.actual_start_date} 至 ${repaired.coverage.actual_end_date}"]`,
+	);
+	expect(coverageComment).toContain(`["数据版本","${version}"]`);
+	const [yearlyHeader, ...yearlyRows] = yearlyLines.filter((line) => !line.startsWith("# "));
+	expect(yearlyHeader).toBe(
 		"year,start_nav,end_nav,period_return_pct,max_drawdown_pct,trade_count,total_fees_cny",
 	);
-	expect(yearlyLines).toHaveLength(3 + 13);
-	const csv2022 = yearlyLines.find((line) => line.startsWith("2022,"));
+	expect(yearlyRows).toHaveLength(13);
+	const csv2022 = yearlyRows.find((line) => line.startsWith("2022,"));
 	if (!csv2022) throw new Error("missing 2022 csv row");
 	expect(csv2022).toContain(`,${row2022.trade_count},`);
 
@@ -164,7 +171,9 @@ test("decade ETF rotation: missing inputs, repair, yearly table, lifecycle exits
 	const tradesCsv = await readFile(tradesPath, "utf8");
 	const tradesLines = tradesCsv.trimEnd().split(/\r?\n/);
 	expect(tradesLines[0]).toBe(`# run_id=${runId}`);
-	expect(tradesLines).toHaveLength(3 + repaired.aggregated_trade_stats.total_trades);
+	expect(tradesLines).toContain(coverageComment);
+	const [, ...closedTrades] = tradesLines.filter((line) => !line.startsWith("# "));
+	expect(closedTrades).toHaveLength(repaired.aggregated_trade_stats.total_trades);
 	const terminatedFills = fills.filter((fill) => fill.instrument_id === 2_009_917);
 	expect(terminatedFills.some((fill) => fill.direction === "buy" && fill.trade_date < "2015-08-27")).toBe(
 		true,
