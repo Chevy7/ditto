@@ -128,6 +128,8 @@ export function FactorSeriesCharts({
 										<tbody>
 											{detail.dailyCoverage.map((day) => {
 												const index = series.dates.indexOf(day.tradeDate);
+												// Off the mature axis: labels still growing, or nothing to group.
+												const offAxis = day.immatureLabelCount > 0 ? "未到期" : "—";
 												return (
 													<tr key={day.tradeDate}>
 														<td>{day.tradeDate}</td>
@@ -137,7 +139,7 @@ export function FactorSeriesCharts({
 															countedQuantiles.map(({ quantile, sampleCounts, expectedCounts }) => (
 																<td key={quantile}>
 																	{index < 0
-																		? "未到期"
+																		? offAxis
 																		: `${sampleCounts?.[index] ?? 0}/${expectedCounts?.[index] ?? 0}`}
 																</td>
 															))}

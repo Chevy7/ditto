@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: b2804b79507ba63567192b00bdb47c976e59b051bdaa2b7e07bb08a129819481
+ * Schema SHA-256: b6a6e2cb288c65e4d8ca5706e1a058f5aa3484d9016f5c1f58655739aa48f288
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -17209,7 +17209,7 @@ export interface components {
         };
         /**
          * QuantileForwardReturnsResponse
-         * @description Equal-weight gross close-to-close forward returns as fractions.
+         * @description Equal-weight gross close-to-close returns as fractions.
          */
         QuantileForwardReturnsResponse: {
             /**

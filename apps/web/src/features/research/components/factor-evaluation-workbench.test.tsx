@@ -429,15 +429,37 @@ describe("FactorEvaluationWorkbench", () => {
 					unpriced_label_count: 0,
 					nontradable_label_count: 0,
 				},
+				// Labels still growing: five valid values, none mature.
+				{
+					trade_date: "2026-01-07",
+					eligible_count: 5,
+					candidate_count: 5,
+					valid_value_count: 5,
+					labeled_count: 0,
+					immature_label_count: 5,
+					unpriced_label_count: 0,
+					nontradable_label_count: 0,
+				},
+				// An eligible session with nothing to group.
+				{
+					trade_date: "2026-01-08",
+					eligible_count: 0,
+					candidate_count: 0,
+					valid_value_count: 0,
+					labeled_count: 0,
+					immature_label_count: 0,
+					unpriced_label_count: 0,
+					nontradable_label_count: 0,
+				},
 			],
 			series: {
 				...stored.series,
 				gross_forward_returns: {
 					label_end_dates: ["2026-01-12", "2026-01-13"],
-					// Day 1: the low group keeps five members although one has no price.
+					// Day 1: the low group keeps three members although one has no price.
 					quantiles: [
-						{ quantile: 1, returns: [0, 0.01], sample_counts: [4, 5], expected_counts: [5, 5] },
-						{ quantile: 5, returns: [0.05, 0.06], sample_counts: [5, 5], expected_counts: [5, 5] },
+						{ quantile: 1, returns: [0, 0.01], sample_counts: [2, 3], expected_counts: [3, 3] },
+						{ quantile: 5, returns: [0.05, 0.06], sample_counts: [2, 2], expected_counts: [2, 2] },
 					],
 					spread: [0.05, 0.05],
 					instruments: ["A", "B"],
@@ -459,15 +481,21 @@ describe("FactorEvaluationWorkbench", () => {
 		renderWorkbench();
 
 		expect(await screen.findByText(/分位在决策日按当日全部有限因子值固定分组/)).toBeInTheDocument();
-		expect(screen.getByText(/分组应有 20 · 可定价 19 · 到期缺价 1/)).toBeInTheDocument();
+		expect(screen.getByText(/分组应有 10 · 可定价 9 · 到期缺价 1/)).toBeInTheDocument();
 		expect(screen.queryByText(/历史口径/)).toBeNull();
 		await user.click(screen.getByText("查看逐日 Rank IC 样本与分组人数"));
 		const rows = [...document.querySelectorAll("details table tbody tr")].map((row) => row.textContent);
 		expect(rows[0]).toContain("2026-01-05");
-		expect(rows[0]).toContain("4/5");
-		expect(rows[0]).toContain("5/5");
+		expect(rows[0]).toContain("2/3");
+		expect(rows[0]).toContain("2/2");
 		expect(rows[1]).toContain("2026-01-06");
-		expect(rows[1]).toContain("5/5");
+		expect(rows[1]).toContain("3/3");
+		// Off the mature axis, a day reads as growing labels or as nothing to group.
+		expect(rows[2]).toContain("2026-01-07");
+		expect(rows[2]).toContain("未到期");
+		expect(rows[3]).toContain("2026-01-08");
+		expect(rows[3]).toContain("—");
+		expect(rows[3]).not.toContain("未到期");
 	});
 
 	it("marks reports saved by the former ex-post grouping", async () => {

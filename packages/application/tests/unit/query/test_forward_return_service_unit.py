@@ -731,5 +731,8 @@ def test_groups_stay_fixed_while_a_member_lacks_its_future_price(tmp_path: Path)
     # A later publication carrying the missing exit price only adds one priced label.
     complete = _grouped_ranks(tmp_path / "complete", unpriced=None)
     assert complete["e_1"].to_list() == pending["e_1"].to_list()
+    assert complete["e_2"].to_list() == pending["e_2"].to_list()
     assert complete["n_1"].to_list() == [5]
+    assert complete["n_2"].to_list() == pending["n_2"].to_list()
+    assert complete["q_2"].to_list() == pending["q_2"].to_list()
     assert complete["spread"].to_list() == pytest.approx([0.02])

@@ -30413,7 +30413,7 @@
         "type": "object"
       },
       "QuantileForwardReturnsResponse": {
-        "description": "Equal-weight gross close-to-close forward returns as fractions.",
+        "description": "Equal-weight gross close-to-close returns as fractions.",
         "properties": {
           "expected_counts": {
             "anyOf": [

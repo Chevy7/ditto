@@ -273,7 +273,8 @@ it("exports each group's decision-day members next to its priced labels", () => 
 	};
 	const saved: FactorEvaluationRunDetail = {
 		...original,
-		sample: { ...sample, eligibleCount: 10, labeledCount: 9, unpricedLabelCount: 1 },
+		// Two days of ten assigned members; one lacks a price on day 1.
+		sample: { ...sample, eligibleCount: 20, validValueCount: 20, labeledCount: 19, unpricedLabelCount: 1 },
 		series: { ...original.series, grossForwardReturns: gross },
 	};
 	const [header = "", first = "", second = ""] = toFactorRunSeriesCsv(saved).split("\r\n");

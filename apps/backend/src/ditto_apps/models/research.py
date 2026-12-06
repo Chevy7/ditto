@@ -576,7 +576,7 @@ class FactorDailyCoverageResponse(BaseModel):
 
 
 class QuantileForwardReturnsResponse(BaseModel):
-    """Equal-weight gross close-to-close forward returns as fractions."""
+    """Equal-weight gross close-to-close returns as fractions."""
 
     model_config = ConfigDict(frozen=True, from_attributes=True)
 

@@ -461,3 +461,29 @@ def test_group_without_a_priced_member_keeps_its_count_and_a_null_return():
     assert result["expected_count"].to_list() == [2, 2]
     assert result["count"].to_list() == [0, 2]
     assert result["mean_return"].to_list() == [None, 0.035]
+
+
+def test_long_short_pairs_both_legs_by_decision_date():
+    """A day with one unpriced group drops out instead of shifting a leg."""
+    days = [date(2026, 1, 5), date(2026, 1, 6), date(2026, 1, 7)]
+    factor = pl.DataFrame(
+        {
+            "trade_date": [day for day in days for _ in range(4)],
+            "instrument_id": [1, 2, 3, 4] * 3,
+            "value": [1.0, 2.0, 3.0, 4.0] * 3,
+        }
+    )
+    # Day 2 prices the low group only, day 3 the high group only.
+    priced = pl.DataFrame(
+        {
+            "trade_date": [days[0]] * 4 + [days[1]] * 2 + [days[2]] * 2,
+            "instrument_id": [1, 2, 3, 4, 1, 2, 3, 4],
+            "forward_return": [0.0, 0.02, 0.10, 0.12, 0.04, 0.06, 0.20, 0.22],
+        }
+    )
+    groups = quantile_returns(factor, priced, n_quantiles=2).filter(pl.col("count") > 0)
+    result = long_short_returns(groups, top_quantile=2, bottom_quantile=1)
+    # Only the first day pairs its legs; the 0.10 spread neither borrows a
+    # neighbouring day's leg nor meets the day 3 high group.
+    assert result.annual_return == pytest.approx(0.10 * 244)
+    assert result.max_drawdown == 0.0

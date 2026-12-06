@@ -153,8 +153,20 @@ def long_short_returns(
     if top_df.height == 0 or bottom_df.height == 0:
         return empty_result
 
-    # Align by row position (both sorted by date).
-    ls_daily = top_df[return_col] - bottom_df[return_col]
+    # Pair both legs by decision date: a group without a priced member leaves
+    # that date out instead of shifting or broadcasting the other leg.
+    paired = (
+        top_df.select("trade_date", pl.col(return_col).alias("top"))
+        .join(
+            bottom_df.select("trade_date", pl.col(return_col).alias("bottom")),
+            on="trade_date",
+            how="inner",
+            validate="1:1",
+        )
+        .sort("trade_date")
+        .drop_nulls()
+    )
+    ls_daily = paired["top"] - paired["bottom"]
     n = len(ls_daily)
     if n == 0:
         return empty_result
