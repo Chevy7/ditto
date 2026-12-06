@@ -150,6 +150,18 @@ test.describe
 			await expect(page.getByTestId("compare-selection-count")).toContainText("0/8");
 		});
 
+		test("opens the common-window comparison from the narrow catalog toolbar", async ({ page }) => {
+			await page.setViewportSize({ width: 390, height: 844 });
+			await page.goto(`${webOrigin}/research/backtests`);
+			await page.getByRole("checkbox", { name: `加入对比 ${RUN_A}` }).check();
+			await page.getByRole("checkbox", { name: `加入对比 ${RUN_B}` }).check();
+			await page.getByRole("button", { name: "回测对比", exact: true }).click();
+			const shared = page.getByRole("region", { name: "共同区间收益" });
+			await shared.getByLabel("开始").fill("2026-01-06");
+			await shared.getByLabel("结束").fill("2026-01-08");
+			await expect(shared).toContainText("2026-01-06 至 2026-01-08 · 3 个交易日");
+		});
+
 		test("saves a research judgment from the comparison and converts it to a sourced plan", async ({ page }) => {
 			const browserErrors = captureBrowserErrors(page);
 			await page.goto(`${webOrigin}/research/backtests`);

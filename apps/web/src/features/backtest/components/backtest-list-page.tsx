@@ -117,14 +117,14 @@ export function BacktestListPage({
 			<CatalogLayout
 				className="max-[899px]:grid-cols-1 max-[899px]:grid-rows-[auto_1fr] max-[899px]:[grid-template-areas:'toolbar''main']"
 				toolbar={
-					<div className="flex h-12 items-center gap-3 border-b border-(--color-border-subtle) bg-(--color-surface-strip) px-4">
+					<div className="flex h-12 items-center gap-3 border-b border-(--color-border-subtle) bg-(--color-surface-strip) px-4 max-sm:h-auto max-sm:flex-wrap max-sm:gap-2 max-sm:px-3 max-sm:py-2">
 						<div className="min-w-0">
 							<p className="text-sm font-medium text-(--color-foreground)">回测目录</p>
 							<p className="hidden text-xs text-(--color-foreground-tertiary) 2xl:block">
 								run identity · progress · benchmark publication
 							</p>
 						</div>
-						<label className="ml-auto min-w-48 max-w-72 flex-1">
+						<label className="ml-auto min-w-48 max-w-72 flex-1 max-sm:order-last max-sm:ml-0 max-sm:min-w-0 max-sm:max-w-none max-sm:basis-full">
 							<span className="sr-only">搜索回测运行</span>
 							<input
 								type="search"
