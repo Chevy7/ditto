@@ -5,7 +5,13 @@ import type { FactorEvaluationRunDetail } from "../api/factor-evaluation-runs";
 import { useFactorEvaluationExport } from "../hooks/use-factor-evaluation-runs";
 import { downloadTextBlob } from "../lib/download";
 import { toFactorRunSeriesCsv } from "../lib/factor-run-comparison-csv";
-import { heatmapBucket, icSeries, monthlyIcRows, quantileSeries } from "../lib/factor-series-mapping";
+import {
+	decisionDayGroups,
+	heatmapBucket,
+	icSeries,
+	monthlyIcRows,
+	quantileSeries,
+} from "../lib/factor-series-mapping";
 
 const MONTH_LABELS = ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"];
 
@@ -29,6 +35,11 @@ export function FactorSeriesCharts({
 
 	const gross = series.grossForwardReturns;
 	const countedQuantiles = gross?.quantiles.filter(({ sampleCounts }) => sampleCounts != null) ?? [];
+	const grouped = decisionDayGroups(series);
+	const sumOf = (counts: ReadonlyArray<number> | null | undefined) =>
+		counts?.reduce((sum, count) => sum + count, 0) ?? 0;
+	const assigned = gross?.quantiles.reduce((sum, { expectedCounts }) => sum + sumOf(expectedCounts), 0) ?? 0;
+	const priced = countedQuantiles.reduce((sum, { sampleCounts }) => sum + sumOf(sampleCounts), 0);
 	const labeledDays = countedQuantiles.length
 		? series.dates.filter((_, index) => countedQuantiles.some(({ sampleCounts }) => (sampleCounts?.[index] ?? 0) > 0))
 				.length
@@ -95,9 +106,14 @@ export function FactorSeriesCharts({
 						<p>
 							合格 {sample.eligibleCount ?? "未知"} 个证券日 · 整行缺失 {sample.missingRowCount ?? "未知"}
 						</p>
+						{grouped && (
+							<p data-testid="factor-run-group-coverage">
+								决策日分组应有 {assigned} · 可定价 {priced} · 到期缺价 {assigned - priced}
+							</p>
+						)}
 						{detail.dailyCoverage && (
 							<details>
-								<summary>查看逐日 Rank IC 样本</summary>
+								<summary>查看逐日 Rank IC 样本{grouped && "与分组人数"}</summary>
 								<div className="max-h-64 overflow-auto">
 									<table className="w-full text-left tabular-nums">
 										<thead>
@@ -105,16 +121,29 @@ export function FactorSeriesCharts({
 												<th>交易日</th>
 												<th>有效配对</th>
 												<th>候选证券</th>
+												{grouped &&
+													countedQuantiles.map(({ quantile }) => <th key={quantile}>Q{quantile} 可定价/应有</th>)}
 											</tr>
 										</thead>
 										<tbody>
-											{detail.dailyCoverage.map((day) => (
-												<tr key={day.tradeDate}>
-													<td>{day.tradeDate}</td>
-													<td>{day.labeledCount}</td>
-													<td>{day.candidateCount}</td>
-												</tr>
-											))}
+											{detail.dailyCoverage.map((day) => {
+												const index = series.dates.indexOf(day.tradeDate);
+												return (
+													<tr key={day.tradeDate}>
+														<td>{day.tradeDate}</td>
+														<td>{day.labeledCount}</td>
+														<td>{day.candidateCount}</td>
+														{grouped &&
+															countedQuantiles.map(({ quantile, sampleCounts, expectedCounts }) => (
+																<td key={quantile}>
+																	{index < 0
+																		? "未到期"
+																		: `${sampleCounts?.[index] ?? 0}/${expectedCounts?.[index] ?? 0}`}
+																</td>
+															))}
+													</tr>
+												);
+											})}
 										</tbody>
 									</table>
 								</div>
@@ -173,7 +202,9 @@ export function FactorSeriesCharts({
 					{gross ? `${detail.holdingPeriod} 交易日分位毛前向收益与分位差` : "历史分位复利序列"}
 				</p>
 				<p className="text-xs text-(--color-foreground-secondary)">
-					分位按有可用未来收益标签的样本事后分组，供描述性回顾。
+					{grouped
+						? "分位在决策日按当日全部有限因子值固定分组，再接入未来标签；未来缺价只减少该组的可定价数，不改变任何证券的组别。"
+						: "历史口径：分位按有可用未来收益标签的样本事后分组，未来缺价的证券不参与划界；与决策日分组的新报告不可直接比较。"}
 				</p>
 				<ChartCockpit
 					chartId={`factor-quantile-${factorId}`}

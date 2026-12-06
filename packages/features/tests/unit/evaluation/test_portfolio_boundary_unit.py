@@ -391,3 +391,73 @@ def test_future_cross_section_cannot_move_earlier_quantile_cutoffs():
     baseline = evaluate(frame)
     assert baseline["mean_return"].to_list() == pytest.approx([0.01, 0.05])
     assert evaluate(pl.concat([frame, future])).equals(baseline)
+
+
+@pytest.mark.pit
+def test_groups_are_fixed_at_the_decision_day_before_prices_arrive():
+    """A missing future price cannot move another security across a boundary."""
+    day = date(2026, 1, 5)
+    factor = pl.DataFrame(
+        {
+            "trade_date": [day] * 10,
+            "instrument_id": list(range(1, 11)),
+            "value": [float(value) for value in range(1, 11)],
+        }
+    )
+    # Only security 6 earns 10%; security 1 has no label yet.
+    priced = pl.DataFrame(
+        {
+            "trade_date": [day] * 9,
+            "instrument_id": list(range(2, 11)),
+            "forward_return": [0.10 if i == 6 else 0.0 for i in range(2, 11)],
+        }
+    )
+
+    def groups(returns: pl.DataFrame, frame: pl.DataFrame = factor) -> dict[str, list]:
+        result = quantile_returns(frame, returns, n_quantiles=2).sort("quantile")
+        return {name: result[name].to_list() for name in result.columns}
+
+    # Dropping security 1 for lack of a price used to pull security 6 into
+    # the low group.
+    fixed = groups(priced)
+    assert fixed["expected_count"] == [5, 5]
+    assert fixed["count"] == [4, 5]
+    assert fixed["mean_return"] == pytest.approx([0.0, 0.02])
+
+    shuffled = factor.sample(fraction=1.0, shuffle=True, seed=7)
+    assert groups(priced, shuffled) == fixed
+    late = pl.concat(
+        [
+            priced,
+            priced.filter(pl.col("instrument_id") == 2).with_columns(
+                pl.lit(1, dtype=pl.Int64).alias("instrument_id")
+            ),
+        ]
+    )
+    filled = groups(late)
+    assert filled["expected_count"] == fixed["expected_count"]
+    assert filled["count"] == [5, 5]
+    assert filled["mean_return"] == pytest.approx([0.0, 0.02])
+
+
+def test_group_without_a_priced_member_keeps_its_count_and_a_null_return():
+    day = date(2026, 1, 5)
+    factor = pl.DataFrame(
+        {
+            "trade_date": [day] * 4,
+            "instrument_id": [1, 2, 3, 4],
+            "value": [1.0, 2.0, 3.0, 4.0],
+        }
+    )
+    priced = pl.DataFrame(
+        {
+            "trade_date": [day] * 2,
+            "instrument_id": [3, 4],
+            "forward_return": [0.03, 0.04],
+        }
+    )
+    result = quantile_returns(factor, priced, n_quantiles=2).sort("quantile")
+    assert result["quantile"].to_list() == [1, 2]
+    assert result["expected_count"].to_list() == [2, 2]
+    assert result["count"].to_list() == [0, 2]
+    assert result["mean_return"].to_list() == [None, 0.035]

@@ -134,6 +134,7 @@ export function toFactorRunSeriesCsv(detail: FactorEvaluationRunDetail): string 
 	const gross = series.grossForwardReturns;
 	if (!gross || !sample) return "";
 	const countedGroups = gross.quantiles.filter(({ sampleCounts }) => sampleCounts != null);
+	const assignedGroups = gross.quantiles.filter(({ expectedCounts }) => expectedCounts != null);
 	const coverageColumns = [
 		"daily_eligible_count",
 		"daily_candidate_count",
@@ -152,6 +153,7 @@ export function toFactorRunSeriesCsv(detail: FactorEvaluationRunDetail): string 
 		...gross.quantiles.map(({ quantile }) => `q_${quantile}_gross_forward_return`),
 		"gross_forward_spread",
 		...countedGroups.map(({ quantile }) => `q_${quantile}_sample_count`),
+		...assignedGroups.map(({ quantile }) => `q_${quantile}_expected_count`),
 		"run_id",
 		"factor_run_id",
 		"factor_manifest_hash",
@@ -193,6 +195,7 @@ export function toFactorRunSeriesCsv(detail: FactorEvaluationRunDetail): string 
 			...gross.quantiles.map(({ returns }) => returns[i]),
 			gross.spread[i],
 			...countedGroups.map(({ sampleCounts }) => sampleCounts?.[i]),
+			...assignedGroups.map(({ expectedCounts }) => expectedCounts?.[i]),
 			detail.runId,
 			detail.inputIdentity.factorRunId,
 			detail.inputIdentity.factorManifestHash,

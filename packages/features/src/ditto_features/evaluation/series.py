@@ -82,26 +82,31 @@ def rolling_ir_series(
     )
 
 
-def _wide_quantile_means(returns: pl.DataFrame) -> pl.DataFrame:
-    wide = returns.pivot(on="quantile", index="trade_date", values="mean_return")
+def _wide_quantile_column(
+    returns: pl.DataFrame, column: str, prefix: str
+) -> pl.DataFrame:
+    wide = returns.pivot(on="quantile", index="trade_date", values=column)
     return wide.rename(
-        {column: f"q_{column}" for column in wide.columns if column != "trade_date"}
+        {name: f"{prefix}{name}" for name in wide.columns if name != "trade_date"}
     )
 
 
 def gross_quantile_series(
     returns: pl.DataFrame, *, dates: pl.DataFrame, n_quantiles: int
 ) -> pl.DataFrame:
-    """Align raw quantile means and QN − Q1 to every labeled session."""
-    wide = _wide_quantile_means(returns)
+    """Align raw quantile means, member counts and QN − Q1 to every labeled session."""
+    wide = _wide_quantile_column(returns, "mean_return", "q_")
     missing = [
         pl.lit(None, dtype=pl.Float64).alias(f"q_{quantile}")
         for quantile in range(1, n_quantiles + 1)
         if f"q_{quantile}" not in wide.columns
     ]
-    counts = returns.pivot(on="quantile", index="trade_date", values="count")
-    counts = counts.rename(
-        {name: f"n_{name}" for name in counts.columns if name != "trade_date"}
+    # ``n_`` counts priced members, ``e_`` everyone assigned at the decision date.
+    counts = _wide_quantile_column(returns, "count", "n_").join(
+        _wide_quantile_column(returns, "expected_count", "e_"),
+        on="trade_date",
+        how="full",
+        coalesce=True,
     )
     return (
         dates.join(
@@ -117,7 +122,11 @@ def gross_quantile_series(
                 (
                     pl.col(name).fill_null(0) if name in counts.columns else pl.lit(0)
                 ).alias(name)
-                for name in (f"n_{group}" for group in range(1, n_quantiles + 1))
+                for name in (
+                    f"{prefix}_{group}"
+                    for prefix in ("n", "e")
+                    for group in range(1, n_quantiles + 1)
+                )
             ),
         )
     )
@@ -129,7 +138,7 @@ def quantile_nav_series(
     n_quantiles: int,
 ) -> pl.DataFrame:
     """Cumulative NAV (base 1.0) per quantile from per-date mean returns."""
-    wide = _wide_quantile_means(q_ret_df)
+    wide = _wide_quantile_column(q_ret_df, "mean_return", "q_")
     columns = [f"q_{q}" for q in range(1, n_quantiles + 1)]
     exprs: list[pl.Expr] = []
     for q in range(1, n_quantiles + 1):

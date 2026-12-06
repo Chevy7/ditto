@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FactorEvaluationSeries } from "../api/factor-evaluation-runs";
-import { heatmapBucket, icSeries, monthlyIcRows, quantileSeries } from "./factor-series-mapping";
+import { decisionDayGroups, heatmapBucket, icSeries, monthlyIcRows, quantileSeries } from "./factor-series-mapping";
 
 const RESPONSE: FactorEvaluationSeries = {
 	nQuantiles: 5,
@@ -67,5 +67,28 @@ describe("heatmapBucket", () => {
 	it("caps the magnitude bucket at level 5", () => {
 		expect(heatmapBucket(0.4)).toBe("up-5");
 		expect(heatmapBucket(-0.9)).toBe("down-5");
+	});
+});
+
+describe("decisionDayGroups", () => {
+	const grouped: FactorEvaluationSeries["grossForwardReturns"] = {
+		labelEndDates: ["2026-01-12"],
+		quantiles: [
+			{ quantile: 1, returns: [0.01], sampleCounts: [4], expectedCounts: [5] },
+			{ quantile: 5, returns: [0.05], sampleCounts: [5], expectedCounts: [5] },
+		],
+		spread: [0.04],
+		instruments: ["A", "B"],
+	};
+
+	it("is true only when every group carries its decision-day members", () => {
+		expect(decisionDayGroups(RESPONSE)).toBe(false);
+		expect(decisionDayGroups({ ...RESPONSE, grossForwardReturns: grouped })).toBe(true);
+		expect(
+			decisionDayGroups({
+				...RESPONSE,
+				grossForwardReturns: { ...grouped, quantiles: [{ ...grouped.quantiles[0]!, expectedCounts: null }] },
+			}),
+		).toBe(false);
 	});
 });

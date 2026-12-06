@@ -256,3 +256,46 @@ it("keeps scarce IC days descriptive and exports measured quantile sample counts
 	expect(coverage?.[columns.indexOf("daily_candidate_count")]).toBe("3");
 	expect(coverage?.[columns.indexOf("rank_ic_unavailable_reason")]).toBe("insufficient_labeled_samples");
 });
+
+it("exports each group's decision-day members next to its priced labels", () => {
+	const original = toFactorEvaluationRunDetail(detail(0, 2));
+	const sample = summary().sample;
+	if (!sample) throw new Error("missing fixture");
+	const gross = {
+		labelEndDates: ["2026-01-08", "2026-01-09"],
+		// Day 1: the low group keeps five assigned members although one lacks a price.
+		quantiles: [
+			{ quantile: 1, returns: [0, 0.01], sampleCounts: [4, 5], expectedCounts: [5, 5] },
+			{ quantile: 2, returns: [0.02, 0.03], sampleCounts: [5, 5], expectedCounts: [5, 5] },
+		],
+		spread: [0.02, 0.02],
+		instruments: ["1", "2"],
+	};
+	const saved: FactorEvaluationRunDetail = {
+		...original,
+		sample: { ...sample, eligibleCount: 10, labeledCount: 9, unpricedLabelCount: 1 },
+		series: { ...original.series, grossForwardReturns: gross },
+	};
+	const [header = "", first = "", second = ""] = toFactorRunSeriesCsv(saved).split("\r\n");
+	const columns = header.split(",");
+	const column = (name: string) => columns.indexOf(name);
+	const firstValues = first.split(",");
+	const secondValues = second.split(",");
+	expect(firstValues[column("q_1_sample_count")]).toBe("4");
+	expect(firstValues[column("q_1_expected_count")]).toBe("5");
+	expect(firstValues[column("q_2_sample_count")]).toBe("5");
+	expect(secondValues[column("q_1_expected_count")]).toBe("5");
+
+	// Reports saved by the former ex-post grouping carry no expected members.
+	const former = toFactorRunSeriesCsv({
+		...saved,
+		series: {
+			...saved.series,
+			grossForwardReturns: {
+				...gross,
+				quantiles: gross.quantiles.map(({ expectedCounts: _unused, ...group }) => group),
+			},
+		},
+	});
+	expect(former.split("\r\n")[0]).not.toContain("expected_count");
+});

@@ -576,13 +576,22 @@ class FactorDailyCoverageResponse(BaseModel):
 
 
 class QuantileForwardReturnsResponse(BaseModel):
-    """Equal-weight gross close-to-close returns as fractions."""
+    """Equal-weight gross close-to-close forward returns as fractions."""
 
     model_config = ConfigDict(frozen=True, from_attributes=True)
 
     quantile: int
     returns: list[float | None]
-    sample_counts: list[int] | None = None
+    sample_counts: list[int] | None = Field(
+        default=None, description="逐日有可定价标签的组成员数。"
+    )
+    expected_counts: list[int] | None = Field(
+        default=None,
+        description=(
+            "逐日在决策日划入该组的成员数(固定当日全部有限因子值后才接入未来标签)。"
+            "仅决策日分组口径的运行携带, 旧运行为空。"
+        ),
+    )
 
 
 class FactorLabelExclusionResponse(BaseModel):

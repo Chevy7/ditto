@@ -44,6 +44,8 @@ export type FactorEvaluationSeries = {
 			readonly quantile: number;
 			readonly returns: EvaluationValues;
 			readonly sampleCounts?: readonly number[] | null;
+			/** Members assigned on the decision date; absent on reports saved before that grouping. */
+			readonly expectedCounts?: readonly number[] | null;
 		}>;
 		readonly spread: EvaluationValues;
 		readonly instruments: readonly string[];
@@ -317,10 +319,11 @@ export function toFactorEvaluationRunDetail(value: RunDetailDTO): FactorEvaluati
 			grossForwardReturns: gross
 				? {
 						labelEndDates: gross.label_end_dates,
-						quantiles: gross.quantiles.map(({ quantile, returns, sample_counts }) => ({
+						quantiles: gross.quantiles.map(({ quantile, returns, sample_counts, expected_counts }) => ({
 							quantile,
 							returns,
 							sampleCounts: sample_counts ?? null,
+							expectedCounts: expected_counts ?? null,
 						})),
 						spread: gross.spread,
 						instruments: gross.instruments,
