@@ -17,6 +17,8 @@ from ditto_kernel.trading import SizingReference
 
 _IID = InstrumentId(1)
 
+pytestmark = pytest.mark.pit
+
 
 def _row(**overrides: object) -> dict[str, object]:
     row: dict[str, object] = {
@@ -89,10 +91,11 @@ class TestRowToSizingReference:
         assert snapshot.sizing_reference.price == 10.0
 
     @pytest.mark.parametrize("pre_close", [0.0, -1.0, float("nan"), float("inf"), None])
-    def test_invalid_exchange_reference_is_dropped(self, pre_close: object) -> None:
+    def test_invalid_exchange_reference_is_unusable(self, pre_close: object) -> None:
+        """参考昨收缺失、非正或非有限：都不提供可用的事前价。"""
         snapshot = _row_to_snapshot("2026-03-02", _IID, _row(pre_close=pre_close))
 
-        assert snapshot.sizing_reference is None
+        assert snapshot.sizing_price("2026-03-02") is None
 
     def test_first_row_filled_from_own_close_has_no_reference(self) -> None:
         """行情首行没有 pre_close：prev_close 由当日收盘补出，不算事前价。"""

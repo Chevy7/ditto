@@ -199,8 +199,9 @@ def _make_market_df(
 ) -> pl.DataFrame:
     """构建单个标的的市场数据 DataFrame。
 
-    pre_close 是交易所参考昨收，引擎 0.2.0 用它做订单定量；首日按无隔夜跳空
-    取当日收盘，prev_close 与之同值。
+    pre_close 是交易所参考昨收，引擎 0.2.0 用它做订单定量。首日取当日收盘，
+    等于假设首日没有隔夜跳空，是真实的参考价而不是补值；首日的事前定量另由
+    test_ex_ante_sizing_e2e.py 用不等于收盘的参考价验证。
     """
     n = len(dates)
     reference = [close_prices[0], *close_prices[:-1]]

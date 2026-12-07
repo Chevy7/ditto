@@ -107,6 +107,7 @@ class SectorRotationEngineLoop(EngineLoop):
 def _build_sector_engine(
     tmp_path: Path,
     rebalance_freq: str = "daily",
+    engine_version: str = "0.2.0",
 ) -> SectorRotationEngineLoop:
     """组装 stock_sector_rotation 回测引擎。"""
     data = make_sector_10day_data()
@@ -134,6 +135,7 @@ def _build_sector_engine(
         strategy_id="test-stock-sector-rotation",
         strategy_run_id="run-sector-rotation",
         rebalance_freq=rebalance_freq,
+        engine_version=engine_version,
     )
 
     # 用 SectorRotationEngineLoop 替换 — 复用 base_engine 的所有组件
@@ -237,18 +239,47 @@ class TestTenDaySnapshot:
         # top_sectors=2, stocks_per_sector=2 → 最多 4 个持仓
         assert len(result.account_view.positions) <= 4
 
-    def test_daily_golden_signature(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize(
+        ("engine_version", "nav", "trades", "signature"),
+        [
+            # 0.1.0 按执行日收盘定量，归档运行按此口径重放。
+            (
+                "0.1.0",
+                1_137_224.6288,
+                50,
+                (
+                    (110, 14_100, 14_100, 20.004, 282_000.0, -56.4),
+                    (130, 19_516, 19_516, 12.603, 282_982.0, 37_021.852),
+                    (132, 14_893, 14_893, 18.204, 282_967.0, 11_854.828),
+                ),
+            ),
+            (
+                "0.2.0",
+                1_140_105.39908,
+                43,
+                (
+                    (111, 18_600, 18_600, 14.803, 275_280.0, -55.8),
+                    (130, 19_972, 19_972, 12.608479, 289_594.0, 37_777.448384),
+                    (132, 15_247, 15_247, 18.204, 289_693.0, 12_136.612),
+                ),
+            ),
+        ],
+    )
+    def test_daily_golden_signature(
+        self,
+        tmp_path: Path,
+        engine_version: str,
+        nav: float,
+        trades: int,
+        signature: tuple[tuple[float, ...], ...],
+    ) -> None:
         """Golden prices respect the fixture tick (0.001)."""
-        engine = _build_sector_engine(tmp_path)
+        engine = _build_sector_engine(tmp_path, engine_version=engine_version)
         result = engine.run()
 
-        assert result.final_nav == pytest.approx(1_140_105.39908)
-        assert result.total_trades == 43
-        assert account_position_signature(result) == (
-            (111, 18_600, 18_600, 14.803, 275_280.0, -55.8),
-            (130, 19_972, 19_972, 12.608479, 289_594.0, 37_777.448384),
-            (132, 15_247, 15_247, 18.204, 289_693.0, 12_136.612),
-        )
+        assert result.final_nav == pytest.approx(nav)
+        assert result.total_trades == trades
+        assert account_position_signature(result) == signature
 
 
 class TestSectorSwitching:

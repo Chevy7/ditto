@@ -359,6 +359,8 @@ test("main-board IPO replay isolates disputed limits and trades after source rep
 			)
 		).json()
 	).data;
+	// 报告路由带出清单里的引擎版本，比较页据此把新旧报告分开。
+	expect(report.engine_version).toBe("0.2.0");
 	expect(report.final_account_state.positions).toEqual([
 		expect.objectContaining({ instrument_id: 1001002, quantity: 1900 }),
 	]);

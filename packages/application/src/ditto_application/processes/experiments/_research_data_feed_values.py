@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from datetime import date
 from typing import Any
 
@@ -45,12 +44,8 @@ def market_snapshot(
             float(row["avg_volume_20d"]) if row["avg_volume_20d"] is not None else None
         ),
         # 冻结行情的 prev_close 由快照构建器定义为交易所参考昨收（停牌日沿用
-        # 前期收盘），在提交前已可见；非正或非有限时视为本笔事前价缺失。
-        sizing_reference=(
-            SizingReference(price=prev_close, known_on=trade_date)
-            if math.isfinite(prev_close) and prev_close > 0
-            else None
-        ),
+        # 前期收盘），在提交前已可见；是否可用由 MarketSnapshot 判定。
+        sizing_reference=SizingReference(price=prev_close, known_on=trade_date),
     )
 
 

@@ -26,8 +26,8 @@ def get_estimated_price(
     if snap is None:
         return 0.0
     if sizing_price_field == "sizing_reference":
-        reference = snap.sizing_reference
-        return reference.price if reference is not None else 0.0
+        # 可用与否只看 MarketSnapshot 的判定；不可用的参考价按缺价（0.0）返回。
+        return snap.sizing_price(snap.trade_date) or 0.0
     return snap.close
 
 

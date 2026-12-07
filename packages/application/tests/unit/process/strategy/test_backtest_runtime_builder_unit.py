@@ -641,6 +641,71 @@ class TestBacktestRuntimeBuilder:
         assert runtime.config.start_date == "2026-01-13"
         assert "2025-12-01" in runtime.data_feed.trading_days()
 
+    @pytest.mark.parametrize(
+        ("recorded", "expected"),
+        [("0.1.0", "0.1.0"), ("0.2.0", "0.2.0"), (None, "0.1.0")],
+    )
+    def test_resumed_run_keeps_the_engine_version_of_its_parent(
+        self, tmp_path, recorded, expected
+    ) -> None:
+        """续跑沿用父运行的引擎版本，前后两段按同一口径定量。
+
+        版本入档之前冻结的运行一律是当时唯一的 0.1.0。
+        """
+        spec = _make_strategy_spec()
+        strategy = MagicMock()
+        strategy.build_published_runtime.return_value = (
+            _make_published_strategy_runtime(spec, version=1)
+        )
+        artifacts = MagicMock(spec=StrategyArtifactService)
+        builder = catalog_runtime_builder(
+            tmp_path,
+            strategy_runtime_builder=strategy,
+            metadata_service=make_metadata(),
+            data_provider=CatalogProvider(),
+            artifacts=artifacts,
+        )
+        version = next((tmp_path / "canonical/versions").glob("*.json")).stem
+        source_runtime = strategy.build_published_runtime.return_value
+        metadata = {
+            "data_version_id": version,
+            "input_status": "ready",
+            "strategy_version": 1,
+            "spec_hash": source_runtime.spec_hash,
+            "parameter_hash": source_runtime.parameter_hash,
+            "rebalance_freq": "monthly",
+            "end_date": "2026-01-15",
+            "rebalance_calendar_start": "2025-12-01",
+        }
+        if recorded is not None:
+            metadata["engine_version"] = recorded
+        original = MagicMock(strategy_id=spec.strategy_id, metadata=metadata)
+        artifacts.get_artifact.side_effect = lambda key: (
+            original if key == "original:historical_inputs" else None
+        )
+        checkpoint = BacktestRuntimeStateSnapshot(rebalance_calendar_start="2025-12-01")
+        account = BacktestAccountStateSnapshot(100_000, 100_000, 0, 100_000, 100_000, 0)
+        settlement = BacktestSettlementStateSnapshot()
+
+        runtime = builder.build_published_runtime(
+            config=BacktestCatalogRequestConfig(
+                strategy_id=spec.strategy_id,
+                start_date="2026-01-13",
+                end_date="2026-01-15",
+                resume_from_run_id="original",
+                resume_checkpoint_trade_date="2026-01-12",
+                resume_account_state_json=account.to_json(),
+                resume_account_state_hash=account.state_hash,
+                resume_settlement_state_json=settlement.to_json(),
+                resume_settlement_state_hash=settlement.state_hash,
+                resume_runtime_state_json=checkpoint.to_json(),
+                resume_runtime_state_hash=checkpoint.state_hash,
+            ),
+            version=1,
+        )
+
+        assert runtime.config.engine_version == expected
+
     def test_build_published_runtime_restores_checkpoint_state(self, tmp_path) -> None:
         """resume config 应恢复账户、结算冻结队列和 pending OMS orders。"""
         spec = _make_strategy_spec()

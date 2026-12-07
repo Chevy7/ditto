@@ -12,7 +12,6 @@ Phase 3: A 股完整规则 (T+1, 涨跌停, 停牌, 100+1, 三层规则).
 
 from __future__ import annotations
 
-import math
 from dataclasses import replace
 from typing import Protocol
 
@@ -83,17 +82,6 @@ class ExecutionPlanner(Protocol):
 # ---------------------------------------------------------------------------
 
 
-def _usable_reference(snapshot: MarketSnapshot | None, trade_date: str) -> bool:
-    """参考价须为正且有限，并在提交日之前已可用。"""
-    reference = snapshot.sizing_reference if snapshot is not None else None
-    return (
-        reference is not None
-        and reference.known_on <= trade_date
-        and reference.price > 0
-        and math.isfinite(reference.price)
-    )
-
-
 class SimpleExecutionPlanner:
     """
     简单执行计划器 — 支持 A 股完整规则。
@@ -155,7 +143,8 @@ class SimpleExecutionPlanner:
             missing_reference = {
                 iid
                 for iid in all_instruments
-                if not _usable_reference(market.get(iid), trade_date)
+                if (snapshot := market.get(iid)) is None
+                or snapshot.sizing_price(trade_date) is None
             } - unpriced
         ctx = DiffContext(
             target=target,
@@ -200,6 +189,7 @@ class SimpleExecutionPlanner:
                     )
                 )
         for iid in sorted(missing_reference):
+            # 定不了量就分不清买卖方向：目标为零的退出记卖出，其余记买入。
             blocked_orders.append(
                 BlockedOrder(
                     iid,

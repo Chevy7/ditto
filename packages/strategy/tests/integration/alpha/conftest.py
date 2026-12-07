@@ -372,6 +372,7 @@ def build_snapshot_engine(
     initial_cash: float = INITIAL_CASH,
     fee_model: FeeModel | None = None,
     rebalance_freq: str = "daily",
+    engine_version: str = "0.2.0",
 ) -> EngineLoop:
     """组装完整 EngineLoop — 用于快照测试.
 
@@ -417,6 +418,7 @@ def build_snapshot_engine(
         strategy_id=strategy_id,
         strategy_run_id=strategy_run_id,
         rebalance_freq=rebalance_freq,
+        engine_version=engine_version,
     )
 
     account = Account(

@@ -39,6 +39,8 @@ _EMPTY_PARAMETER_HASH = (
     "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
 )
 
+pytestmark = pytest.mark.pit
+
 
 class _Outcome(NamedTuple):
     orders: list[tuple[OrderSide, int]]

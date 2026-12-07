@@ -101,6 +101,7 @@ class TestBuyingPowerCheck:
         assert result.decision == Decision.ACCEPT
 
 
+@pytest.mark.pit
 class TestBuyingPowerSizingPrice:
     """盘前资金校验的估值价：与计划器同一个提交前可见的参考价。"""
 

@@ -1128,6 +1128,12 @@ class BacktestRuntimeBuilder:
                 "backtest requires durable " + "run/publication/evidence services"
             )
         evidence_layout = self._evidence_layout
+        if config.resume_from_run_id:
+            # 续跑沿用父运行的引擎版本，前后两段按同一口径定量。
+            config = replace(
+                config,
+                engine_version=self._resumed_engine_version(config.resume_from_run_id),
+            )
         prior = self._artifact_service.get_artifact(
             f"{config.run_id}:historical_inputs"
         )
@@ -1189,6 +1195,7 @@ class BacktestRuntimeBuilder:
             ),
             "frozen_at": historical.frozen_at.isoformat(),
             "data_version_id": historical.data_version_id,
+            "engine_version": config.engine_version,
             "start_date": config.start_date,
             "end_date": config.end_date,
             "members": [],
@@ -1299,6 +1306,23 @@ class BacktestRuntimeBuilder:
                 "Backtest takeover requires a fixed canonical version"
             )
         return versions[0] if versions else None
+
+    def _resumed_engine_version(self, parent_run_id: str) -> str:
+        """
+        Return the engine version a resumed run shares with its parent.
+
+        Runs frozen before the version was recorded in this metadata all ran
+        the only engine version of that time, 0.1.0.
+        """
+        service = self._artifact_service
+        if service is None:
+            raise AppBuilderError("resume requires durable artifact evidence")
+        original = service.get_artifact(f"{parent_run_id}:historical_inputs")
+        if original is None:
+            raise AppBuilderError(
+                "resume requires verified original inputs and checkpoint"
+            )
+        return str(original.metadata.get("engine_version") or "0.1.0")
 
     def _resume_publication(
         self,

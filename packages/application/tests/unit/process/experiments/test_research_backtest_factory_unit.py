@@ -1130,6 +1130,7 @@ def _delayed_report(execution_close: float, engine_version: str) -> BacktestRepo
     )
 
 
+@pytest.mark.pit
 def test_research_backtest_sizes_at_the_frozen_reference_close() -> None:
     """研究回测 0.2.0：次日参考昨收 10.5 不变，收盘取 10.6 或 11.0，提交股数不变。"""
     baseline = _session_orders(_delayed_report(10.5, "0.2.0"), _DATES[1])
@@ -1145,6 +1146,7 @@ def test_research_backtest_sizes_at_the_frozen_reference_close() -> None:
     assert prices[0] < prices[1]
 
 
+@pytest.mark.pit
 def test_archived_research_audit_still_sizes_at_the_execution_close() -> None:
     """审计绑定 0.1.0 的已存研究运行按原口径重放：执行日收盘决定提交股数。"""
 
@@ -1155,6 +1157,7 @@ def test_archived_research_audit_still_sizes_at_the_execution_close() -> None:
     assert submitted(11.0) == [(13_600, 13_600, "accepted")]
 
 
+@pytest.mark.pit
 def test_research_backtest_skips_an_instrument_without_a_usable_reference() -> None:
     """冻结参考昨收为 0：0.2.0 跳过该证券当日定量并写明原因，不拿收盘顶替。"""
     report = _research_report(((0.0, 10.0), (10.5, 10.5)), "0.2.0")

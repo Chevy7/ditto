@@ -85,13 +85,17 @@ class PreTradeContext:
     # -- 辅助方法 ---------------------------------------------------------
 
     def price_for(self, iid: _InstrumentId) -> float | None:
-        """按 sizing_price_field 取盘前估值价格。"""
+        """
+        按 sizing_price_field 取盘前估值价格。
+
+        参考价模式沿用 MarketSnapshot 对「参考价可用」的判定。盘前拿到的是
+        当日行情快照，快照日期即决策日，可见时刻晚于决策日的参考价不用于估值。
+        """
         snapshot = self.market_snapshots.get(iid)
         if snapshot is None:
             return None
         if self.sizing_price_field == "sizing_reference":
-            reference = snapshot.sizing_reference
-            return reference.price if reference is not None else None
+            return snapshot.sizing_price(snapshot.trade_date)
         return snapshot.close
 
     def lot_size_for(self, iid: _InstrumentId) -> int:

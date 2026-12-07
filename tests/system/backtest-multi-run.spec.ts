@@ -86,7 +86,7 @@ test.describe
 				await expect(table.locator(`tr[data-run-id='${runId}']`)).toContainText(/%/);
 			}
 
-			// 比较前口径核对：五轴表格 + 逐 run 结论；fixture 两 run 同口径均并入叠加
+			// 比较前口径核对：各口径轴表格 + 逐 run 结论；fixture 两 run 同口径均并入叠加
 			const caliber = dialog.getByTestId("multi-run-caliber");
 			await expect(caliber).toBeVisible();
 			for (const runId of [RUN_A, RUN_B]) {

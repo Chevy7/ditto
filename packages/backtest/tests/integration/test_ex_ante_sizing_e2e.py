@@ -37,9 +37,13 @@ from ditto_strategy.alpha.pipeline import StrategyInputBundle
 
 _conftest_path = Path(__file__).parent / "conftest.py"
 _spec = importlib.util.spec_from_file_location("_conftest", _conftest_path)
-assert _spec is not None, f"failed to load conftest spec: {_conftest_path}"
+# conftest.py 必然存在，对真实 .py 文件返回的 spec 含 loader；断言收窄而非忽略。
+assert _spec is not None
+assert _spec.loader is not None
 _mod = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_mod)  # type: ignore[union-attr]
+_spec.loader.exec_module(_mod)
+
+pytestmark = pytest.mark.pit
 
 INITIAL_CASH = _mod.INITIAL_CASH
 build_test_data_feed = _mod.build_test_data_feed

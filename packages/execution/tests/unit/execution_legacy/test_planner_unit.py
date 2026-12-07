@@ -1657,6 +1657,7 @@ class TestEstimatedPriceFromSnapshot:
         assert plan.estimated_cost == pytest.approx(15.0)
 
 
+@pytest.mark.pit
 class TestSizingReference:
     """sizing_price_field：订单定量所用的价格来源。"""
 

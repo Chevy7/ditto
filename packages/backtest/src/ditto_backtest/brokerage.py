@@ -55,7 +55,8 @@ from ditto_backtest.simulation.settlement import SettlementModel
 
 __all__ = ["BacktestBrokerage"]
 
-# 买单资金不足的原因词，与 Paper 成交拒绝共用（ditto_execution/paper/reality.py）。
+# 买单资金不足的原因词，与 Paper 成交拒绝用同一个词
+# （ditto_execution/paper/reality.py）；原因词按仓库惯例各自写字面量。
 _INSUFFICIENT_CASH = "insufficient_cash"
 
 

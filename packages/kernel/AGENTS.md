@@ -11,6 +11,10 @@
 - barrel 保持窄小；低频符号从叶模块导入，禁止用 re-export 隐藏依赖。
 - 新增共享契约需说明提供者、消费者和机器依赖边界，遵循下方边界标准。
 
+## 共享契约说明
+
+- 事前定量参考价：`MarketSnapshot.sizing_reference`、`SizingReference`、`SizingPriceField`（`ditto_kernel.trading`）。提供者是回测的两条行情装配，即 `ditto_backtest.data_feed` 与 application 层的冻结研究行情适配器；消费者是 `ditto_execution` 的计划器与 `target_diff`，以及 `ditto_risk` 的盘前估值。是否启用由回测引擎按引擎版本决定，kernel 不判断版本；Paper 不传该字段，沿用执行价。「参考价可用」只在 `MarketSnapshot.sizing_price` 一处判定。
+
 ## 验证与参考
 
 - `uv run --no-sync pytest packages/kernel/tests`
