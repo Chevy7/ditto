@@ -238,6 +238,7 @@ class FactorEvaluationFacade:
                                 quantile=i,
                                 returns=tuple(quantiles[f"q_{i}"].to_list()),
                                 sample_counts=tuple(quantiles[f"n_{i}"].to_list()),
+                                expected_counts=tuple(quantiles[f"e_{i}"].to_list()),
                             )
                             for i in range(1, series.n_quantiles + 1)
                         ),

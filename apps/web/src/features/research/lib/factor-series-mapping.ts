@@ -76,6 +76,15 @@ export function quantileSeries(response: FactorEvaluationSeries): CockpitSeriesS
 	];
 }
 
+/**
+ * 新运行在决策日按全部有限值固定分组；此前的运行只按有未来收益的样本事后分组。
+ * 每一组都带应有成员数才认定为决策日分组。
+ */
+export function decisionDayGroups(response: FactorEvaluationSeries): boolean {
+	const quantiles = response.grossForwardReturns?.quantiles ?? [];
+	return quantiles.length > 0 && quantiles.every(({ expectedCounts }) => expectedCounts != null);
+}
+
 /** 月度 IC 热力图模型：按年份分行的 12 月网格（缺月为 null）。 */
 export function monthlyIcRows(response: FactorEvaluationSeries): MonthlyIcRow[] {
 	const byYear = new Map<number, Map<number, { meanIc: number | null; days: number }>>();

@@ -36,11 +36,14 @@ def quantile_returns(
     entity_col: str = "instrument_id",
 ) -> pl.DataFrame:
     """
-    Equal-frequency quantile portfolio returns.
+    Equal-frequency quantile portfolio returns, grouped at the decision date.
 
-    Within each date, rank factor values into *n_quantiles* groups using
-    :meth:`pl.Expr.qcut <polars.Expr.qcut>` and compute the mean return
-    per group.
+    Within each date, rank **all** factor values into *n_quantiles* groups
+    using :meth:`pl.Expr.qcut <polars.Expr.qcut>` and compute the mean return
+    per group. The boundaries never depend on which securities later have a
+    price: forward returns are attached afterwards, so a security missing its
+    future price stays in its group instead of moving another one across a
+    boundary.
 
     Args:
         factor_df: DataFrame with factor values.
@@ -52,14 +55,16 @@ def quantile_returns(
         entity_col: Name of the entity identifier column.
 
     Returns:
-        ``pl.DataFrame[date, quantile, mean_return, count]`` sorted by
-        ``(date, quantile)``.
+        ``pl.DataFrame[date, quantile, mean_return, count, expected_count]``
+        sorted by ``(date, quantile)``. ``expected_count`` is the members
+        assigned to the group at the decision date, ``count`` those with a
+        priced label, and ``mean_return`` is null when a group has none.
 
     """
     joined = factor_df.join(
         return_df,
         on=[date_col, entity_col],
-        how="inner",
+        how="left",
     )
     result = (
         joined.with_columns(
@@ -74,7 +79,8 @@ def quantile_returns(
         .group_by(date_col, "quantile")
         .agg(
             mean_return=pl.col(return_col).mean(),
-            count=pl.len(),
+            count=pl.col(return_col).count(),
+            expected_count=pl.len(),
         )
         .sort(date_col, "quantile")
         .with_columns(quantile=pl.col("quantile").cast(pl.String).cast(pl.Int64))
@@ -147,8 +153,20 @@ def long_short_returns(
     if top_df.height == 0 or bottom_df.height == 0:
         return empty_result
 
-    # Align by row position (both sorted by date).
-    ls_daily = top_df[return_col] - bottom_df[return_col]
+    # Pair both legs by decision date: a group without a priced member leaves
+    # that date out instead of shifting or broadcasting the other leg.
+    paired = (
+        top_df.select("trade_date", pl.col(return_col).alias("top"))
+        .join(
+            bottom_df.select("trade_date", pl.col(return_col).alias("bottom")),
+            on="trade_date",
+            how="inner",
+            validate="1:1",
+        )
+        .sort("trade_date")
+        .drop_nulls()
+    )
+    ls_daily = paired["top"] - paired["bottom"]
     n = len(ls_daily)
     if n == 0:
         return empty_result

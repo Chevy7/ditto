@@ -6,7 +6,7 @@ import sqlite3
 import time
 from collections.abc import Iterator
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import cast
 
@@ -20,9 +20,18 @@ from ditto_features.evaluation.r3_diagnostics_identity import (
 from ditto_features.evaluation.report import ICSummary
 from ditto_features.evaluation.run_records import (
     FACTOR_EVALUATION_LABEL_DEFINITION_V2,
+    FACTOR_EVALUATION_LABEL_DEFINITION_V7,
+    FACTOR_EVALUATION_LABEL_DEFINITION_V8,
     FactorEvaluationRunRecord,
     MonthlyIcObservation,
     QuantileNavPath,
+)
+from ditto_features.evaluation.sample import (
+    FactorDailyCoverage,
+    FactorEvaluationSample,
+    FactorLabelExclusion,
+    GrossForwardReturns,
+    QuantileForwardReturns,
 )
 from ditto_features.evaluation.series import FactorEvaluationSeries
 from ditto_features.storage.sqlite.evaluation_run_store import (
@@ -456,3 +465,241 @@ def test_exact_input_changes_saved_evaluation_identity():
         replace(record.input_identity, factor_manifest_hash="4" * 64),
     ):
         assert replace(record, input_identity=changed).run_id != record.run_id
+
+
+def _decision_day_record(
+    *, unmatured_member: bool = False
+) -> FactorEvaluationRunRecord:
+    """Four members in two groups; each of the last two days loses a label."""
+    days = tuple(date(2026, 1, day) for day in (5, 6, 7, 8))
+    # (priced, unmatured, expired unpriced) per day. Day 3 optionally keeps an
+    # unmatured member, which no carried series date is allowed to have.
+    third = (2, 1, 1) if unmatured_member else (3, 0, 1)
+    outcomes = ((4, 0, 0), (4, 0, 0), third, (3, 0, 1))
+    third_unpriced = FactorLabelExclusion(
+        trade_date=days[2],
+        exit_date=date(2026, 1, 14),
+        reason="exit_unpriced",
+        instrument_ids=(1,),
+    )
+    return replace(
+        _base_record(),
+        schema_version=8,
+        label_definition=FACTOR_EVALUATION_LABEL_DEFINITION_V8,
+        sample=FactorEvaluationSample(
+            asset_class="etf",
+            scope_key="equities",
+            source="test",
+            source_observations=("test-source",),
+            knowledge_cutoff=_CREATED,
+            sample_hash="5" * 64,
+            instrument_count=4,
+            candidate_count=16,
+            valid_value_count=16,
+            labeled_count=sum(row[0] for row in outcomes),
+            null_value_count=0,
+            nonfinite_value_count=0,
+            unaligned_count=0,
+            eligible_count=16,
+            missing_row_count=0,
+            immature_label_count=sum(row[1] for row in outcomes),
+            unpriced_label_count=sum(row[2] for row in outcomes),
+            daily_coverage=tuple(
+                FactorDailyCoverage(
+                    trade_date=day,
+                    eligible_count=4,
+                    candidate_count=4,
+                    valid_value_count=4,
+                    labeled_count=priced,
+                    immature_label_count=immature,
+                    unpriced_label_count=unpriced,
+                    nontradable_label_count=0,
+                )
+                for day, (priced, immature, unpriced) in zip(
+                    days, outcomes, strict=True
+                )
+            ),
+        ),
+        gross_forward_returns=GrossForwardReturns(
+            label_end_dates=tuple(date(2026, 1, day) for day in (12, 13, 14, 15)),
+            quantiles=(
+                QuantileForwardReturns(
+                    quantile=1,
+                    returns=(0.01, 0.02, 0.03, 0.04),
+                    sample_counts=(2, 2, 1, 2),
+                    expected_counts=(2, 2, 2, 2),
+                ),
+                QuantileForwardReturns(
+                    quantile=2,
+                    returns=(0.03, 0.04, 0.05, 0.06),
+                    sample_counts=(2, 2, 1 if unmatured_member else 2, 1),
+                    expected_counts=(2, 2, 2, 2),
+                ),
+            ),
+            spread=(0.02, 0.02, 0.02, 0.02),
+            instruments=("1", "2", "3", "4"),
+            label_exclusions=(
+                third_unpriced,
+                *(
+                    (
+                        FactorLabelExclusion(
+                            trade_date=days[2],
+                            exit_date=None,
+                            reason="immature",
+                            instrument_ids=(2,),
+                        ),
+                    )
+                    if unmatured_member
+                    else ()
+                ),
+                FactorLabelExclusion(
+                    trade_date=days[3],
+                    exit_date=date(2026, 1, 15),
+                    reason="exit_unpriced",
+                    instrument_ids=(4,),
+                ),
+            ),
+        ),
+    )
+
+
+def _former_payload(record: FactorEvaluationRunRecord) -> dict[str, object]:
+    """The same series as stored before groups were fixed at the decision date."""
+    payload = dict(record.payload)
+    gross = dict(cast("dict[str, object]", payload["gross_forward_returns"]))
+    gross["quantiles"] = [
+        {key: value for key, value in column.items() if key != "expected_counts"}
+        for column in cast("list[dict[str, object]]", gross["quantiles"])
+    ]
+    return {
+        **payload,
+        "schema_version": 7,
+        "return_definition": {
+            **cast("dict[str, object]", payload["return_definition"]),
+            "label_definition": FACTOR_EVALUATION_LABEL_DEFINITION_V7,
+        },
+        "gross_forward_returns": gross,
+    }
+
+
+def test_decision_day_groups_form_their_own_run_identity() -> None:
+    record = _decision_day_record()
+    assert record.label_definition == FACTOR_EVALUATION_LABEL_DEFINITION_V8
+    # The former priced-only grouping of the same series keeps a separate identity.
+    former = FactorEvaluationRunRecord.from_payload(_former_payload(record))
+    assert former.run_id != record.run_id
+    assert FactorEvaluationRunRecord.from_payload(record.payload) == record
+
+
+def test_former_report_reopens_with_its_original_method() -> None:
+    record = _decision_day_record()
+    gross = cast("GrossForwardReturns", record.gross_forward_returns)
+    reopened = FactorEvaluationRunRecord.from_payload(_former_payload(record))
+    assert reopened.schema_version == 7
+    assert reopened.label_definition == FACTOR_EVALUATION_LABEL_DEFINITION_V7
+    assert reopened.gross_forward_returns is not None
+    assert reopened.gross_forward_returns.quantiles == tuple(
+        column.model_copy(update={"expected_counts": None})
+        for column in gross.quantiles
+    )
+    assert reopened.gross_forward_returns.spread == gross.spread
+
+
+def test_decision_day_groups_must_match_the_daily_coverage() -> None:
+    record = _decision_day_record()
+    gross = cast("GrossForwardReturns", record.gross_forward_returns)
+    low, high = gross.quantiles
+
+    def regroup(*columns: QuantileForwardReturns) -> None:
+        replace(
+            record,
+            gross_forward_returns=gross.model_copy(update={"quantiles": columns}),
+        )
+
+    # More members assigned than the day has finite values.
+    with pytest.raises(ValueError, match="decision-day coverage"):
+        regroup(
+            low.model_copy(update={"expected_counts": (3, 2, 2, 2)}),
+            high,
+        )
+    # Day totals still add up, but a label is priced without a group member.
+    with pytest.raises(ValueError, match="expected counts are inconsistent"):
+        regroup(
+            low.model_copy(update={"sample_counts": (1, 2, 1, 2)}),
+            high.model_copy(update={"sample_counts": (3, 2, 2, 1)}),
+        )
+    # A series date absent from the daily coverage.
+    sample = cast("FactorEvaluationSample", record.sample)
+    coverage = cast("tuple[FactorDailyCoverage, ...]", sample.daily_coverage)
+    with pytest.raises(ValueError, match="decision-day coverage"):
+        replace(
+            record, sample=sample.model_copy(update={"daily_coverage": coverage[1:]})
+        )
+    # An unmatured decision date cannot carry group returns.
+    with pytest.raises(ValueError, match="decision-day coverage"):
+        _decision_day_record(unmatured_member=True)
+    # The former schema never carried decision-day counts.
+    with pytest.raises(ValueError, match="differ from its schema"):
+        replace(
+            record,
+            schema_version=7,
+            label_definition=FACTOR_EVALUATION_LABEL_DEFINITION_V7,
+        )
+
+
+def test_series_with_decision_day_counts_freezes_as_schema_eight() -> None:
+    saved = _decision_day_record()
+    gross = cast("GrossForwardReturns", saved.gross_forward_returns)
+    dates = list(_DATES)
+    series = FactorEvaluationSeries(
+        input_identity=saved.input_identity,
+        factor_id="fx-momentum-20",
+        factor_version=1,
+        period=("2026-01-05", "2026-01-08"),
+        holding_period=5,
+        n_quantiles=2,
+        n_dates=4,
+        ic=pl.DataFrame({"trade_date": dates, "ic": list(_IC)}),
+        rolling_ir=pl.DataFrame(
+            {"trade_date": dates, "rolling_ir": [None, None, 0.5, -1.5]}
+        ),
+        quantile_nav=pl.DataFrame(
+            {"trade_date": dates, "q_1": [None] * 4, "q_2": [None] * 4}
+        ),
+        ls_nav=pl.DataFrame({"trade_date": dates, "ls_nav": [None] * 4}),
+        monthly_ic=pl.DataFrame(
+            {"year": [2026], "month": [1], "mean_ic": [0.0], "days": [4]}
+        ),
+        sample=saved.sample,
+        gross_forward_returns=gross,
+    )
+
+    def freeze(current: FactorEvaluationSeries) -> FactorEvaluationRunRecord:
+        return FactorEvaluationRunRecord.from_series(
+            current,
+            provenance=_provenance(),
+            asset_class="etf",
+            adj="none",
+            rolling_ir_window=2,
+            ic_summary_value=_summary(),
+            created_at=_CREATED,
+        )
+
+    record = freeze(series)
+    assert record.schema_version == 8
+    assert record.run_id == saved.run_id
+    former = freeze(
+        replace(
+            series,
+            gross_forward_returns=gross.model_copy(
+                update={
+                    "quantiles": tuple(
+                        column.model_copy(update={"expected_counts": None})
+                        for column in gross.quantiles
+                    )
+                }
+            ),
+        )
+    )
+    assert former.schema_version == 7
+    assert former.run_id != record.run_id

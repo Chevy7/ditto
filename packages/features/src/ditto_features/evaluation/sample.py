@@ -117,6 +117,7 @@ class QuantileForwardReturns(BaseModel):
     quantile: int = Field(ge=1)
     returns: tuple[float | None, ...]
     sample_counts: tuple[Annotated[int, Field(ge=0)], ...] | None = None
+    expected_counts: tuple[Annotated[int, Field(ge=0)], ...] | None = None
 
 
 class FactorLabelExclusion(BaseModel):

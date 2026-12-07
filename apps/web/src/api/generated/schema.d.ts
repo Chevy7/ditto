@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 4b8321bf84061118a946d89622dd87af43dc0fdf3bf3b8171e3f684281758929
+ * Schema SHA-256: b6a6e2cb288c65e4d8ca5706e1a058f5aa3484d9016f5c1f58655739aa48f288
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -17212,11 +17212,19 @@ export interface components {
          * @description Equal-weight gross close-to-close returns as fractions.
          */
         QuantileForwardReturnsResponse: {
+            /**
+             * Expected Counts
+             * @description 逐日在决策日划入该组的成员数(固定当日全部有限因子值后才接入未来标签)。仅决策日分组口径的运行携带, 旧运行为空。
+             */
+            expected_counts?: number[] | null;
             /** Quantile */
             quantile: number;
             /** Returns */
             returns: (number | null)[];
-            /** Sample Counts */
+            /**
+             * Sample Counts
+             * @description 逐日有可定价标签的组成员数。
+             */
             sample_counts?: number[] | null;
         };
         /**

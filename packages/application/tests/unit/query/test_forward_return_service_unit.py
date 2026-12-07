@@ -7,7 +7,10 @@ import polars as pl
 import pytest
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.forward_return_service import ForwardReturnService
-from ditto_data.services.canonical_data import CanonicalDataService
+from ditto_data.services.canonical_data import (
+    BoundPublication,
+    CanonicalDataService,
+)
 from ditto_features.evaluation.evaluator._orchestrator import FactorEvaluator
 from ditto_features.evaluation.evaluator._report_builder import EvaluationConfig
 from ditto_features.evaluation.metrics.ic_computation import rank_ic
@@ -643,3 +646,93 @@ def test_member_count_matches_distinct_keys_after_late_exit_and_reentry(tmp_path
     )
     assert eligible_member_count(timeline, sessions) == len(expected)
     assert eligible_member_count(timeline, sessions.head(1)) == 0
+
+
+def _published_ranks(
+    tmp_path: Path, *, unpriced: int | None = None
+) -> tuple[CanonicalDataService, BoundPublication]:
+    """Ten members ranked 1..10; ``unpriced`` has no bar at the exit session."""
+    canonical = CanonicalDataService(tmp_path / "canonical")
+    days = [date(2026, 1, d) for d in (2, 5, 6, 7, 8, 9, 12)]
+    members = list(range(1, 11))
+    rows = [(member, day) for member in members for day in days]
+    bars = pl.DataFrame(
+        {
+            "instrument_id": [member for member, _ in rows],
+            "trade_date": [day for _, day in rows],
+            # Everything closes at 10; only member 6 closes at 11 on the exit.
+            "close": [
+                11.0 if (member, day) == (6, days[2]) else 10.0 for member, day in rows
+            ],
+        }
+    )
+    if unpriced is not None:
+        bars = bars.filter(
+            ~((pl.col("instrument_id") == unpriced) & (pl.col("trade_date") == days[2]))
+        )
+    bars = bars.with_columns(
+        pl.col("close").alias(col) for col in ("open", "high", "low")
+    )
+    calendar = pl.DataFrame(
+        {"trade_date": pl.date_range(days[0], days[-1], eager=True)}
+    ).with_columns(
+        pl.col("trade_date").dt.weekday().le(5).cast(pl.Int64).alias("is_open")
+    )
+    identity = publish_market_inputs(
+        canonical, {"stock_daily": bars, "calendar": calendar}, asset_class="stock"
+    )
+    return canonical, canonical.bind(identity)
+
+
+def _ranks() -> pl.DataFrame:
+    return pl.DataFrame(
+        {
+            "instrument_id": list(range(1, 11)),
+            "trade_date": [date(2026, 1, 2)] * 10,
+            "value": [float(value) for value in range(1, 11)],
+            "availability_time": [datetime(2026, 1, 2, 7, tzinfo=UTC)] * 10,
+        }
+    )
+
+
+def _grouped_ranks(tmp_path: Path, *, unpriced: int | None) -> pl.DataFrame:
+    """Wide quantile frame of one decision day, computed from real labels."""
+    canonical, bound = _published_ranks(tmp_path, unpriced=unpriced)
+    service = ForwardReturnService(
+        canonical=canonical,
+        publication=bound,
+        factor_frame=_ranks(),
+        saved_diagnostics=True,
+    )
+    series = FactorEvaluator(service).evaluate_series(
+        service.factor_frame,
+        config=EvaluationConfig(holding_period=1, n_quantiles=2),
+        start="2026-01-05",
+        end="2026-01-05",
+        gross_only=True,
+        diagnostic_dates=service.diagnostic_dates(1),
+    )
+    assert series.quantile_returns is not None
+    return series.quantile_returns
+
+
+@pytest.mark.pit
+def test_groups_stay_fixed_while_a_member_lacks_its_future_price(tmp_path: Path):
+    # Member 1 has no exit bar; values 1..5 are still the low group.
+    pending = _grouped_ranks(tmp_path, unpriced=1)
+    assert pending["trade_date"].to_list() == [date(2026, 1, 5)]
+    assert pending["e_1"].to_list() == pending["e_2"].to_list() == [5]
+    assert pending["n_1"].to_list() == [4]
+    assert pending["n_2"].to_list() == [5]
+    assert pending["q_1"].to_list() == pytest.approx([0.0])
+    assert pending["q_2"].to_list() == pytest.approx([0.02])
+    assert pending["spread"].to_list() == pytest.approx([0.02])
+
+    # A later publication carrying the missing exit price only adds one priced label.
+    complete = _grouped_ranks(tmp_path / "complete", unpriced=None)
+    assert complete["e_1"].to_list() == pending["e_1"].to_list()
+    assert complete["e_2"].to_list() == pending["e_2"].to_list()
+    assert complete["n_1"].to_list() == [5]
+    assert complete["n_2"].to_list() == pending["n_2"].to_list()
+    assert complete["q_2"].to_list() == pending["q_2"].to_list()
+    assert complete["spread"].to_list() == pytest.approx([0.02])

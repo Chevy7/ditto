@@ -63,12 +63,21 @@ FACTOR_EVALUATION_LABEL_DEFINITION_V6 = (
 FACTOR_EVALUATION_LABEL_DEFINITION_V7 = (
     "factor-evaluation.label.priced_decision_section.close_to_close.v7"
 )
+FACTOR_EVALUATION_LABEL_DEFINITION_V8 = (
+    "factor-evaluation.label.decision_day_quantiles.close_to_close.v8"
+)
+"""Quantile groups are fixed on every eligible finite decision-day value
+*before* forward returns are attached. ``expected_counts`` carries the
+assigned members next to the priced ``sample_counts``, so a missing future
+price can no longer move another security across a quantile boundary.
+"""
 _LEGACY_SCHEMA_VERSION = 2
 _DIAGNOSTIC_SCHEMA_VERSION = 3
 _DECISION_MEMBERSHIP_SCHEMA_VERSION = 4
 _ELIGIBILITY_SCHEMA_VERSION = 5
 _PRICED_LABEL_SCHEMA_VERSION = 6
 _EXCLUDED_LABEL_SCHEMA_VERSION = 7
+_DECISION_DAY_GROUP_SCHEMA_VERSION = 8
 _LABEL_DEFINITIONS = {
     _LEGACY_SCHEMA_VERSION: FACTOR_EVALUATION_LABEL_DEFINITION_V2,
     _DIAGNOSTIC_SCHEMA_VERSION: FACTOR_EVALUATION_LABEL_DEFINITION_V3,
@@ -76,6 +85,7 @@ _LABEL_DEFINITIONS = {
     _ELIGIBILITY_SCHEMA_VERSION: FACTOR_EVALUATION_LABEL_DEFINITION_V5,
     _PRICED_LABEL_SCHEMA_VERSION: FACTOR_EVALUATION_LABEL_DEFINITION_V6,
     _EXCLUDED_LABEL_SCHEMA_VERSION: FACTOR_EVALUATION_LABEL_DEFINITION_V7,
+    _DECISION_DAY_GROUP_SCHEMA_VERSION: FACTOR_EVALUATION_LABEL_DEFINITION_V8,
 }
 _RUN_ID_PREFIX = "factor-evaluation:sha256:"
 _MONTHS_PER_YEAR = 12
@@ -318,7 +328,45 @@ class FactorEvaluationRunRecord:
                 != sample.labeled_count
             ):
                 raise ValueError("quantile sample counts differ from labeled sample")
+        self._validate_expected_counts(sample, gross)
         self._validate_label_exclusions(sample, gross)
+
+    def _validate_expected_counts(
+        self, sample: FactorEvaluationSample, gross: GrossForwardReturns
+    ) -> None:
+        """Only decision-day grouped runs may carry the members per group."""
+        if self.schema_version >= _DECISION_DAY_GROUP_SCHEMA_VERSION:
+            self._validate_decision_day_groups(sample, gross)
+        elif any(column.expected_counts is not None for column in gross.quantiles):
+            raise ValueError("factor evaluation expected counts differ from its schema")
+
+    def _validate_decision_day_groups(
+        self, sample: FactorEvaluationSample, gross: GrossForwardReturns
+    ) -> None:
+        """Each finite decision-day member joins one group; priced ones are labeled."""
+        axis_length = len(self.dates)
+        assigned = tuple(column.expected_counts or () for column in gross.quantiles)
+        priced = tuple(column.sample_counts or () for column in gross.quantiles)
+        if any(len(counts) != axis_length for counts in (*assigned, *priced)) or any(
+            labeled > members
+            for members, labeled in zip(assigned, priced, strict=True)
+            for members, labeled in zip(members, labeled, strict=True)
+        ):
+            raise ValueError("quantile expected counts are inconsistent")
+        # A carried series date is mature: every finite value is priced or
+        # expired unpriced, and the groups must add up to that day's coverage.
+        coverage = {row.trade_date: row for row in sample.daily_coverage or ()}
+        for index, day in enumerate(self.dates):
+            row = coverage.get(date.fromisoformat(day))
+            if (
+                row is None
+                or row.immature_label_count
+                or sum(counts[index] for counts in assigned) != row.valid_value_count
+                or sum(counts[index] for counts in priced) != row.labeled_count
+            ):
+                raise ValueError(
+                    "quantile membership differs from decision-day coverage"
+                )
 
     def _validate_label_exclusions(
         self, sample: FactorEvaluationSample, gross: GrossForwardReturns
@@ -423,6 +471,10 @@ class FactorEvaluationRunRecord:
                         if gross.label_exclusions is not None
                         else _PRICED_LABEL_SCHEMA_VERSION
                     )
+                    if all(
+                        column.expected_counts is not None for column in gross.quantiles
+                    ):
+                        schema_version = _DECISION_DAY_GROUP_SCHEMA_VERSION
         ic = tuple(
             None if value is None else float(value)
             for value in series.ic["ic"].to_list()

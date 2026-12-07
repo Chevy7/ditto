@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from statistics import fmean
 
 import polars as pl
 import pytest
@@ -56,6 +57,7 @@ WARMUP_FACTOR_ID = "fx-rolling-window"
 RANK_FACTOR_ID = "fx-cross-sectional-rank"
 CONSTANT_FACTOR_ID = "fx-constant-cross-section"
 MISSING_ROW_FACTOR_ID = "fx-missing-row"
+UNPRICED_EXIT_FACTOR_ID = "fx-unpriced-exit"
 START_DATE = "2026-01-05"
 END_DATE = "2026-02-13"
 N_INSTRUMENTS = 6
@@ -218,6 +220,27 @@ def evaluation_runtime(
         canonical,
         sparse_version,
         factor_id=MISSING_ROW_FACTOR_ID,
+        expression="etf.close",
+        start=START_DATE,
+        end=END_DATE,
+    )
+
+    # The lowest close has its decision-day bar but no bar at the next session.
+    unpriced_exit_bars = bars.filter(
+        (pl.col("instrument_id") != INSTRUMENT_IDS[0])
+        | (pl.col("trade_date") != _TRADING_DAYS[2])
+    )
+    unpriced_exit_version = publish_market_inputs(
+        canonical,
+        {"etf_daily": unpriced_exit_bars, "calendar": calendar, "fund_adj": fund_adj},
+        asset_class="etf",
+    )
+    materialize_factor(
+        client,
+        root,
+        canonical,
+        unpriced_exit_version,
+        factor_id=UNPRICED_EXIT_FACTOR_ID,
         expression="etf.close",
         start=START_DATE,
         end=END_DATE,
@@ -557,6 +580,64 @@ def test_saved_constant_cross_section_records_unavailable_ic_and_group_counts(
         6,
     ]
     assert sum(group["sample_counts"] == [0, 0] for group in groups) == 4
+    # Every equal value sits in the first group; the others stay empty but counted.
+    assert [group["expected_counts"] for group in groups] == [
+        [6, 6],
+        [0, 0],
+        [0, 0],
+        [0, 0],
+        [0, 0],
+    ]
+
+
+@pytest.mark.pit
+def test_http_keeps_an_unpriced_member_in_its_decision_day_group(
+    web: TestClient,
+) -> None:
+    """A missing future price changes a coverage count, never another group."""
+    decision, exit_day = (day.isoformat() for day in _TRADING_DAYS[1:3])
+    path = f"/api/v1/research/factors/{UNPRICED_EXIT_FACTOR_ID}/evaluation-runs"
+    response = web.post(
+        path,
+        json=_body(
+            start_date=decision, end_date=decision, holding_period=1, n_quantiles=2
+        ),
+        headers={"Idempotency-Key": "unpriced-exit"},
+    )
+    assert response.status_code == 201, response.text
+    saved = response.json()["data"]
+    assert saved["label_definition"].endswith(".v8")
+    reopened = web.get(f"{path}/{saved['run_id']}")
+    assert reopened.status_code == 200, reopened.text
+    result = reopened.json()["data"]
+    gross = result["series"]["gross_forward_returns"]
+    low, high = gross["quantiles"]
+    # The lowest close keeps its low-group seat although it has no exit price.
+    assert low["expected_counts"] == high["expected_counts"] == [3]
+    assert low["sample_counts"] == [2]
+    assert high["sample_counts"] == [3]
+    closes = [_close_path(index) for index in range(N_INSTRUMENTS)]
+    returns = [path[2] / path[1] - 1 for path in closes]
+    assert low["returns"] == pytest.approx([fmean(returns[1:3])])
+    assert high["returns"] == pytest.approx([fmean(returns[3:6])])
+    assert gross["spread"] == pytest.approx([fmean(returns[3:6]) - fmean(returns[1:3])])
+    assert result["sample"]["labeled_count"] == 5
+    assert result["sample"]["unpriced_label_count"] == 1
+    (exclusion,) = gross["label_exclusions"]
+    assert (exclusion["reason"], exclusion["instrument_ids"]) == (
+        "exit_unpriced",
+        [INSTRUMENT_IDS[0]],
+    )
+    assert exclusion["exit_date"] == exit_day
+    # Retrying the same request reuses the saved run instead of re-evaluating it.
+    replay = web.post(
+        path,
+        json=_body(
+            start_date=decision, end_date=decision, holding_period=1, n_quantiles=2
+        ),
+        headers={"Idempotency-Key": "unpriced-exit"},
+    )
+    assert replay.json()["data"]["run_id"] == result["run_id"]
 
 
 def test_http_reports_missing_member_row_at_the_saved_decision(web: TestClient) -> None:
@@ -569,7 +650,7 @@ def test_http_reports_missing_member_row_at_the_saved_decision(web: TestClient) 
     )
     assert response.status_code == 201, response.text
     saved = response.json()["data"]
-    assert saved["label_definition"].endswith(".v7")
+    assert saved["label_definition"].endswith(".v8")
     assert saved["sample"]["candidate_count"] == 5
     assert saved["sample"]["eligible_count"] == 6
     assert saved["sample"]["missing_row_count"] == 1
@@ -590,13 +671,9 @@ def test_http_reports_missing_member_row_at_the_saved_decision(web: TestClient) 
             "nontradable_label_count": 0,
         }
     ]
-    assert (
-        sum(
-            group["sample_counts"][0]
-            for group in detail["series"]["gross_forward_returns"]["quantiles"]
-        )
-        == 5
-    )
+    quantiles = detail["series"]["gross_forward_returns"]["quantiles"]
+    assert sum(group["sample_counts"][0] for group in quantiles) == 5
+    assert [group["expected_counts"] for group in quantiles] == [[1]] * 5
 
 
 @pytest.mark.pit

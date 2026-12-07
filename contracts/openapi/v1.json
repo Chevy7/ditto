@@ -30415,6 +30415,21 @@
       "QuantileForwardReturnsResponse": {
         "description": "Equal-weight gross close-to-close returns as fractions.",
         "properties": {
+          "expected_counts": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "逐日在决策日划入该组的成员数(固定当日全部有限因子值后才接入未来标签)。仅决策日分组口径的运行携带, 旧运行为空。",
+            "title": "Expected Counts"
+          },
           "quantile": {
             "title": "Quantile",
             "type": "integer"
@@ -30445,6 +30460,7 @@
                 "type": "null"
               }
             ],
+            "description": "逐日有可定价标签的组成员数。",
             "title": "Sample Counts"
           }
         },

@@ -1358,3 +1358,25 @@ def test_evaluation_accepts_decimal_factor_values() -> None:
     labels = pl.DataFrame({**keys, "forward_return": [0.01, 0.02, 0.03, 0.04, 0.05]})
     result = FactorEvaluator(MockForwardReturnProvider(labels)).evaluate_series(factor)
     assert result.ic["ic"].to_list() == pytest.approx([1.0])
+
+
+def test_unpriced_tail_stays_off_the_legacy_nav_axes() -> None:
+    """A decision day without any label keeps the deprecated NAV axes as they were."""
+    first, last = date(2026, 1, 5), date(2026, 1, 6)
+    keys = {
+        "trade_date": [first] * 4 + [last] * 4,
+        "instrument_id": [1, 2, 3, 4] * 2,
+    }
+    factor = pl.DataFrame({**keys, "value": [1.0, 2.0, 3.0, 4.0] * 2})
+    labels = pl.DataFrame(
+        {
+            "trade_date": [first] * 4,
+            "instrument_id": [1, 2, 3, 4],
+            "forward_return": [0.01, 0.02, 0.03, 0.04],
+        }
+    )
+    series = FactorEvaluator(MockForwardReturnProvider(labels)).evaluate_series(
+        factor, EvaluationConfig(n_quantiles=2)
+    )
+    assert series.quantile_nav["trade_date"].to_list() == [first]
+    assert series.ls_nav["trade_date"].to_list() == [first]

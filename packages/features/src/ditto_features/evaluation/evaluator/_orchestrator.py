@@ -192,12 +192,15 @@ class FactorEvaluator:
                 pl.when(pl.col("ic").is_finite()).then(pl.col("ic")).alias("ic")
             )
         else:
+            # Aggregated paths compound realized returns only; groups without
+            # a priced label (immature tails) must not extend the date axis.
+            priced = q_ret_df.filter(pl.col("count") > 0)
             quantile_frame = None
             quantile_nav = quantile_nav_series(
-                q_ret_df, n_quantiles=effective_config.n_quantiles
+                priced, n_quantiles=effective_config.n_quantiles
             )
             ls_nav = ls_nav_series(
-                q_ret_df, top_quantile=effective_config.n_quantiles, bottom_quantile=1
+                priced, top_quantile=effective_config.n_quantiles, bottom_quantile=1
             )
         rolling = rolling_ir_series(ic_df, window=rolling_ir_window)
         if gross_only:
@@ -418,7 +421,7 @@ class FactorEvaluator:
             data.factor_df,
             data.return_df,
             n_quantiles=config.n_quantiles,
-        )
+        ).filter(pl.col("count") > 0)
         ls_result = long_short_returns(
             q_ret_df,
             risk_free_rate=config.risk_free_rate,
