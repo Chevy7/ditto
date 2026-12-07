@@ -9,6 +9,7 @@ from decimal import Decimal
 
 import polars as pl
 from ditto_backtest.brokerage import BacktestBrokerage
+from ditto_backtest.config import same_batch_proceeds_for
 from ditto_backtest.simulation import (
     AShareFillModel,
     AShareSettlementModel,
@@ -30,6 +31,8 @@ from ditto_risk.pre_trade import (
     BuyingPowerCheck,
     CompositePreTradeCheck,
     LotSizeCheck,
+    NoShortSellCheck,
+    PreTradeRiskCheck,
 )
 from ditto_strategy.alpha.parameters import (
     EffectiveParameter,
@@ -91,8 +94,14 @@ _PARTS_PER_MILLION = 1_000_000
 _MINOR_UNITS_PER_CNY = 100
 _CONTRACT_VERSION = 1
 _CLOSING_AUCTION_PARTICIPATION_RATE = 0.05
-# 0.1.0、0.2.0 是已存研究运行的审计版本，按原口径重放；0.3.0 起同批次卖出款可用于买单。
+# 0.1.0、0.2.0 是已存研究运行的审计版本，按原口径重放；0.3.0 起同批次卖出款可用于
+# 买单，盘前组合相应先做无卖空校验。
 _SUPPORTED_ENGINE_VERSIONS = frozenset({"0.1.0", "0.2.0", "0.3.0"})
+_PRE_TRADE_CHECK_KEYS = {
+    NoShortSellCheck: "ditto_risk.no_short_sell_check",
+    LotSizeCheck: "ditto_risk.lot_size_check",
+    BuyingPowerCheck: "ditto_risk.buying_power_check",
+}
 
 
 def _error(reason: str, **details: object) -> AppProcessError:
@@ -193,9 +202,12 @@ def build_research_backtest_service(
     planner = SimpleExecutionPlanner(
         default_order_type=strategy.planner_order_type,
     )
-    pre_trade = CompositePreTradeCheck(
-        checks=(LotSizeCheck(), BuyingPowerCheck()),
-    )
+    checks: tuple[PreTradeRiskCheck, ...] = (LotSizeCheck(), BuyingPowerCheck())
+    if same_batch_proceeds_for(declared.engine_version):
+        # 通过校验的卖单把卖出款计入同批买单的验资，超卖的卖单要先被拒掉；
+        # 旧版本按原口径重放，组合保持两项。
+        checks = (NoShortSellCheck(), *checks)
+    pre_trade = CompositePreTradeCheck(checks=checks)
     config = _service_config(
         audit,
         strategy,
@@ -485,10 +497,16 @@ def _require_declared_components(
         raise _error("rebalance_frequency_drift")
     if binding.post_trade_guard is not None:
         raise _error("unsupported_post_trade_guard")
-    if binding.pre_trade_checks != (
+    expected_checks: tuple[VersionedExecutionComponent, ...] = (
         VersionedExecutionComponent("ditto_risk.lot_size_check", 1),
         VersionedExecutionComponent("ditto_risk.buying_power_check", 1),
-    ):
+    )
+    if same_batch_proceeds_for(binding.engine_version):
+        expected_checks = (
+            VersionedExecutionComponent("ditto_risk.no_short_sell_check", 1),
+            *expected_checks,
+        )
+    if binding.pre_trade_checks != expected_checks:
         raise _error("pre_trade_check_order_drift")
 
 
@@ -560,12 +578,7 @@ def _actual_backtest_binding(
             components.settlement_model,
         ),
         pre_trade_checks=tuple(
-            VersionedExecutionComponent(
-                "ditto_risk.lot_size_check"
-                if type(item) is LotSizeCheck
-                else "ditto_risk.buying_power_check",
-                1,
-            )
+            VersionedExecutionComponent(_PRE_TRADE_CHECK_KEYS[type(item)], 1)
             for item in checks
         ),
         post_trade_guard=None,

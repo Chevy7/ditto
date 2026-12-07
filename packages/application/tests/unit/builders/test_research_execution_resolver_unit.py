@@ -41,6 +41,7 @@ from ditto_application.processes.experiments.execution_bundle import (
     ContentAddressedResearchInput,
     ExactBenchmarkBinding,
     ResearchSnapshotBinding,
+    VersionedExecutionComponent,
 )
 from ditto_application.processes.experiments.execution_contracts import (
     ExactResearchSnapshot,
@@ -55,6 +56,7 @@ from ditto_application.processes.experiments.research_snapshot_manifest import (
     VerifiedResearchSnapshotManifest,
 )
 from ditto_features.expression.contracts import CompileIdentity
+from ditto_kernel.order import OrderType
 from ditto_strategy.alpha.selection_evidence import SelectionEvidenceCollector
 from ditto_strategy.models import StrategySpecRecord
 
@@ -313,6 +315,57 @@ def test_synthetic_stock_baseline_ignores_unconsumed_snapshot_factors() -> None:
     assert binding.rebalance_frequency == "fold_schedule"
     assert any(
         item.artifact_kind == "factor" for item in inputs.snapshot_binding.inputs
+    )
+
+
+def test_new_research_runs_declare_no_short_sell_before_the_other_checks() -> None:
+    """新运行的三个回测绑定都跟随 0.3.0：无卖空校验排在整手、购买力之前。"""
+    inputs = _synthetic_baseline_inputs()
+    plan = default_baseline_registry().plan(
+        BaselinePlanRequest(
+            baseline_ref=BaselineRef("stock_universe_equal_weight", 1),
+            snapshot=inputs.snapshot_binding.exact_snapshot,
+            universe=inputs.universe,
+        )
+    )
+    runtime = cast(
+        "ResearchStrategyRuntime",
+        SimpleNamespace(
+            legacy_spec=SimpleNamespace(
+                execution=SimpleNamespace(
+                    frequency="D", default_order_type=OrderType.MARKET
+                ),
+                benchmark=None,
+            ),
+        ),
+    )
+    policy = execution_bindings.execution_policy_for_lane(ResearchAssetLane.STOCK)
+    expected = (
+        VersionedExecutionComponent("ditto_risk.no_short_sell_check", 1),
+        VersionedExecutionComponent("ditto_risk.lot_size_check", 1),
+        VersionedExecutionComponent("ditto_risk.buying_power_check", 1),
+    )
+
+    assert (
+        execution_bindings.build_backtest_execution_binding(
+            runtime=runtime,
+            inputs=inputs,
+            policy=policy,
+            knowledge_date=date(2026, 1, 1),
+        ).pre_trade_checks
+        == expected
+    )
+    assert (
+        execution_bindings.build_synthetic_baseline_backtest_binding(
+            plan, inputs
+        ).pre_trade_checks
+        == expected
+    )
+    assert (
+        execution_bindings.build_model_candidate_backtest_binding(
+            policy, inputs
+        ).pre_trade_checks
+        == expected
     )
 
 

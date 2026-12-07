@@ -163,7 +163,12 @@ from ditto_backtest.simulation import (
 )
 from ditto_backtest.statistics import BacktestReport
 from ditto_execution.orders.book import OrderBook
-from ditto_execution.planner import SimpleExecutionPlanner
+from ditto_execution.planner import (
+    ExecutionPlan,
+    PlanContext,
+    SimpleExecutionPlanner,
+)
+from ditto_execution.targets import TargetPortfolioLike
 from ditto_execution.trade_builder import (
     TradeBuilderStateSnapshot,
     TradeMatchingMethod,
@@ -177,7 +182,7 @@ from ditto_features.expression.contracts import (
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.order import OrderSide, OrderType
 from ditto_kernel.trading import FeeSchedule, InstrumentRules, RulesGetter
-from ditto_portfolio.accounting import Account, CashBook, FillEvent
+from ditto_portfolio.accounting import Account, AccountView, CashBook, FillEvent
 from ditto_risk.pre_trade import (
     BuyingPowerCheck,
     CompositePreTradeCheck,
@@ -495,6 +500,22 @@ def _benchmark(
     )
 
 
+def _declared_pre_trade_checks(
+    engine_version: str,
+) -> tuple[VersionedExecutionComponent, ...]:
+    """审计绑定里的盘前规则清单：0.3.0 起三项，之前两项。"""
+    if engine_version == "0.3.0":
+        return (
+            VersionedExecutionComponent("ditto_risk.no_short_sell_check", 1),
+            VersionedExecutionComponent("ditto_risk.lot_size_check", 1),
+            VersionedExecutionComponent("ditto_risk.buying_power_check", 1),
+        )
+    return (
+        VersionedExecutionComponent("ditto_risk.lot_size_check", 1),
+        VersionedExecutionComponent("ditto_risk.buying_power_check", 1),
+    )
+
+
 def _backtest(
     snapshot: ResearchSnapshotBinding,
     rules: VerifiedInstrumentRulesArtifact,
@@ -556,10 +577,7 @@ def _backtest(
                 (),
             ),
         ),
-        pre_trade_checks=(
-            VersionedExecutionComponent("ditto_risk.lot_size_check", 1),
-            VersionedExecutionComponent("ditto_risk.buying_power_check", 1),
-        ),
+        pre_trade_checks=_declared_pre_trade_checks(engine_version),
         post_trade_guard=None,
         data_feed_manifest_hash=research_data_feed_manifest_hash(snapshot),
     )
@@ -1175,6 +1193,144 @@ def test_research_backtest_skips_an_instrument_without_a_usable_reference() -> N
     }
 
 
+_OVERSOLD_SHARES = 5
+_PROCEEDS_FUNDED_BUY = 90_000
+
+
+def _hand_planned_report(
+    monkeypatch: pytest.MonkeyPatch,
+    engine_version: str,
+    *,
+    with_oversold_sell: bool,
+) -> BacktestReport:
+    """次日计划换成手工构造的订单，跑真实研究回测。
+
+    出货的计划器把卖出数量限制在可卖数量以内，超卖只有手工构造的计划才会出现。
+    首日买入 15,000 股后现金剩 849,953.50；次日买单 90,000 股按参考价 10.5 约需
+    945,860，批次开始时的现金买不起整单，只有计入同批卖单款项才买得起。
+    """
+    factory, audit, *_ = _fixture(engine_version=engine_version)
+    built = factory.build(audit, external_should_stop=_never_stop)
+    planner = built.graph.planner
+    original_plan = planner.plan
+
+    def _plan(
+        target: TargetPortfolioLike,
+        account_view: AccountView,
+        trade_date: str,
+        context: PlanContext = PlanContext(),
+    ) -> ExecutionPlan:
+        plan = original_plan(target, account_view, trade_date, context)
+        if trade_date != _DATES[1]:
+            return plan
+        instrument_id = InstrumentId(_MEMBER_ID)
+        held = account_view.positions[instrument_id].available_quantity
+        orders = (
+            planner._make_order(instrument_id, OrderSide.SELL, held + _OVERSOLD_SHARES),
+            planner._make_order(instrument_id, OrderSide.BUY, _PROCEEDS_FUNDED_BUY),
+        )
+        return replace(plan, orders=orders if with_oversold_sell else orders[1:])
+
+    monkeypatch.setattr(planner, "plan", _plan)
+    return built.service.run()
+
+
+def test_research_backtest_rejects_an_oversold_sell_before_crediting_its_proceeds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """引擎 0.3.0 先过无卖空校验：超卖的卖单被拒，卖出款不计入同批买单的验资。"""
+    oversold = _hand_planned_report(monkeypatch, "0.3.0", with_oversold_sell=True)
+    control = _hand_planned_report(monkeypatch, "0.3.0", with_oversold_sell=False)
+
+    sell, buy = (
+        item for item in oversold.pre_trade_log if item.trade_date == _DATES[1]
+    )
+    assert (sell.original_quantity, sell.decision, sell.final_quantity) == (
+        15_000 + _OVERSOLD_SHARES,
+        "rejected",
+        0,
+    )
+    assert "no_short_sell" in (sell.reason or "")
+    # 排在它后面的买单只按批次开始时的现金放行：与计划里没有这笔卖单时完全相同，
+    # 没有靠它的卖出款放行到整单。
+    assert buy.original_quantity == _PROCEEDS_FUNDED_BUY
+    assert 0 < buy.final_quantity < _PROCEEDS_FUNDED_BUY
+    assert _session_orders(oversold, _DATES[1])[1:] == _session_orders(
+        control, _DATES[1]
+    )
+
+
+@pytest.mark.parametrize("engine_version", ["0.1.0", "0.2.0"])
+def test_archived_research_engines_still_accept_an_oversold_sell(
+    monkeypatch: pytest.MonkeyPatch,
+    engine_version: str,
+) -> None:
+    """0.1.0、0.2.0 的研究绑定仍是两项，已存运行按原口径重放：超卖的卖单照旧通过。"""
+    oversold = _hand_planned_report(
+        monkeypatch, engine_version, with_oversold_sell=True
+    )
+    control = _hand_planned_report(
+        monkeypatch, engine_version, with_oversold_sell=False
+    )
+
+    sell, buy = (
+        item for item in oversold.pre_trade_log if item.trade_date == _DATES[1]
+    )
+    assert (sell.original_quantity, sell.decision, sell.final_quantity) == (
+        15_000 + _OVERSOLD_SHARES,
+        "accepted",
+        15_000 + _OVERSOLD_SHARES,
+    )
+    # 旧版本本来就不把同批卖出款计入验资：买单照旧被购买力校验整单拒掉。
+    assert _session_orders(oversold, _DATES[1])[1:] == _session_orders(
+        control, _DATES[1]
+    )
+    assert (buy.original_quantity, buy.final_quantity, buy.decision) == (
+        _PROCEEDS_FUNDED_BUY,
+        0,
+        "rejected",
+    )
+
+
+@pytest.mark.parametrize(
+    ("engine_version", "expected"),
+    [
+        (
+            "0.1.0",
+            (
+                VersionedExecutionComponent("ditto_risk.lot_size_check", 1),
+                VersionedExecutionComponent("ditto_risk.buying_power_check", 1),
+            ),
+        ),
+        (
+            "0.2.0",
+            (
+                VersionedExecutionComponent("ditto_risk.lot_size_check", 1),
+                VersionedExecutionComponent("ditto_risk.buying_power_check", 1),
+            ),
+        ),
+        (
+            "0.3.0",
+            (
+                VersionedExecutionComponent("ditto_risk.no_short_sell_check", 1),
+                VersionedExecutionComponent("ditto_risk.lot_size_check", 1),
+                VersionedExecutionComponent("ditto_risk.buying_power_check", 1),
+            ),
+        ),
+    ],
+)
+def test_research_pre_trade_checks_follow_the_engine_version(
+    engine_version: str,
+    expected: tuple[VersionedExecutionComponent, ...],
+) -> None:
+    """绑定的盘前规则清单按引擎版本校验，并由实际构造的规则反推出同一份清单。"""
+    factory, audit, *_ = _fixture(engine_version=engine_version)
+
+    built = factory.build(audit, external_should_stop=_never_stop)
+
+    assert built.attestation.execution_config.pre_trade_checks == expected
+
+
 def test_factory_publishes_only_resumable_strategy_checkpoints() -> None:
     checkpoints = _CheckpointStore()
     factory, audit, *_ = _fixture(checkpoint_store=checkpoints)
@@ -1271,6 +1427,21 @@ def test_factory_resumes_exact_parent_checkpoint_with_full_runtime_state() -> No
     assert result.attestation.audit_bundle_hash == audit.bundle_hash
     assert result.attestation.reproduction_fingerprint == (
         parent_audit.reproduction_fingerprint
+    )
+
+
+def test_research_resume_rebuilds_the_engine_0_3_0_pre_trade_composition() -> None:
+    """0.3.0 的续跑从清单取引擎版本：重建的服务仍是三项组合，不报规则漂移。"""
+    _, parent, *_ = _fixture(engine_version="0.3.0")
+    checkpoints = _CheckpointStore((_resumable_checkpoint(parent),))
+    factory, parent, *_ = _fixture(checkpoint_store=checkpoints, engine_version="0.3.0")
+
+    resumed = factory.build(_resume_audit(parent), external_should_stop=_never_stop)
+
+    assert resumed.attestation.execution_config.pre_trade_checks == (
+        VersionedExecutionComponent("ditto_risk.no_short_sell_check", 1),
+        VersionedExecutionComponent("ditto_risk.lot_size_check", 1),
+        VersionedExecutionComponent("ditto_risk.buying_power_check", 1),
     )
 
 
@@ -2492,6 +2663,32 @@ def test_factory_rejects_component_poison_before_service_run(
 
     assert exc_info.value.details["reason"] == reason
     assert run_calls == 0
+
+
+@pytest.mark.parametrize(
+    ("engine_version", "declared"),
+    [
+        ("0.3.0", _declared_pre_trade_checks("0.2.0")),
+        ("0.2.0", _declared_pre_trade_checks("0.3.0")),
+        ("0.1.0", _declared_pre_trade_checks("0.3.0")),
+    ],
+)
+def test_factory_rejects_pre_trade_checks_of_another_engine_version(
+    engine_version: str,
+    declared: tuple[VersionedExecutionComponent, ...],
+) -> None:
+    """清单与引擎版本对不上就算漂移：0.3.0 缺无卖空校验、旧版多出它，都拒绝。"""
+    factory, audit, *_ = _fixture(engine_version=engine_version)
+    drifted = _audit(
+        cast("StrategyExecutionBinding", audit.semantics.strategy),
+        audit.semantics.snapshot,
+        replace(audit.semantics.backtest, pre_trade_checks=declared),
+    )
+
+    with pytest.raises(AppProcessError) as exc_info:
+        factory.build(drifted, external_should_stop=_never_stop)
+
+    assert exc_info.value.details["reason"] == "pre_trade_check_order_drift"
 
 
 def test_factory_rejects_fee_model_poison_before_service_run() -> None:

@@ -66,7 +66,8 @@ _RUNTIME_LANES = {
     "etf_rotation": ResearchAssetLane.ETF,
 }
 # 研究回测的引擎版本。自 0.2.0 起订单按提交前可见的参考价定量，自 0.3.0 起
-# 同批次卖出款项可用于买单验资；已存运行的审计绑定保留原版本，按原口径重放。
+# 同批次卖出款项可用于买单验资，盘前规则清单相应在最前面多一条无卖空校验；
+# 已存运行的审计绑定保留原版本，按原口径重放。
 _R3_ENGINE_VERSION = "0.3.0"
 _R3_INITIAL_CASH_MINOR_UNITS = 100_000_000
 _R3_PARTICIPATION_RATE_PPM = 50_000
@@ -347,6 +348,7 @@ def build_backtest_execution_binding(
             inputs.instrument_rules.input_evidence,
         ),
         pre_trade_checks=(
+            _versioned("ditto_risk.no_short_sell_check"),
             _versioned("ditto_risk.lot_size_check"),
             _versioned("ditto_risk.buying_power_check"),
         ),
@@ -396,6 +398,7 @@ def build_synthetic_baseline_backtest_binding(
             inputs.instrument_rules.input_evidence,
         ),
         pre_trade_checks=(
+            _versioned("ditto_risk.no_short_sell_check"),
             _versioned("ditto_risk.lot_size_check"),
             _versioned("ditto_risk.buying_power_check"),
         ),
@@ -435,6 +438,7 @@ def build_model_candidate_backtest_binding(
             inputs.instrument_rules.input_evidence,
         ),
         pre_trade_checks=(
+            _versioned("ditto_risk.no_short_sell_check"),
             _versioned("ditto_risk.lot_size_check"),
             _versioned("ditto_risk.buying_power_check"),
         ),
