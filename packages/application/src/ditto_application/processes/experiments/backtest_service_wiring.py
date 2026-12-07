@@ -8,7 +8,6 @@ from typing import cast
 
 import polars as pl
 from ditto_backtest.brokerage import BacktestBrokerage
-from ditto_backtest.config import same_batch_proceeds_for
 from ditto_backtest.simulation import (
     AShareFillModel,
     AShareSettlementModel,
@@ -112,24 +111,17 @@ _PRE_TRADE_CHECK_KEYS: dict[type[PreTradeRiskCheck], str] = {
 _CLOSING_AUCTION_PARTICIPATION_RATE = 0.05
 
 
-def research_pre_trade_check_types(
-    engine_version: str,
-) -> tuple[type[PreTradeRiskCheck], ...]:
-    """Ordered pre-trade rules of a research backtest for one engine version."""
-    if same_batch_proceeds_for(engine_version):
-        # 通过校验的卖单把卖出款计入同批买单的验资，超卖的卖单要先被拒掉。
-        # 0.1.0、0.2.0 是已存研究运行的审计版本，仍按两项重放。
-        return (NoShortSellCheck, LotSizeCheck, BuyingPowerCheck)
-    return (LotSizeCheck, BuyingPowerCheck)
+def research_pre_trade_check_types() -> tuple[type[PreTradeRiskCheck], ...]:
+    """Ordered pre-trade rules of every research backtest, whatever its engine."""
+    # 无卖空校验排在最前：自 0.3.0 起通过校验的卖单会把卖出款计入同批买单的验资。
+    return (NoShortSellCheck, LotSizeCheck, BuyingPowerCheck)
 
 
-def research_pre_trade_binding_checks(
-    engine_version: str,
-) -> tuple[VersionedExecutionComponent, ...]:
-    """The pre-trade list a research audit binding declares for that version."""
+def research_pre_trade_binding_checks() -> tuple[VersionedExecutionComponent, ...]:
+    """The pre-trade list a research audit binding declares."""
     return tuple(
         VersionedExecutionComponent(_PRE_TRADE_CHECK_KEYS[rule], 1)
-        for rule in research_pre_trade_check_types(engine_version)
+        for rule in research_pre_trade_check_types()
     )
 
 
@@ -692,7 +684,6 @@ def _audit_order_type(audit: ResearchExecutionAudit) -> OrderType:
 def _require_planner_state(
     expected_order_type: OrderType,
     components: ConstructedBacktestComponents,
-    engine_version: str,
 ) -> OrderType:
     planner_state = vars(components.planner)
     planner_order_type: object = planner_state.get("_default_order_type")
@@ -710,9 +701,7 @@ def _require_planner_state(
     if type(raw_checks) is not tuple:
         raise _error("constructed_pre_trade_check_order_drift")
     check_objects = cast("tuple[object, ...]", raw_checks)
-    if tuple(type(item) for item in check_objects) != research_pre_trade_check_types(
-        engine_version
-    ):
+    if tuple(type(item) for item in check_objects) != research_pre_trade_check_types():
         raise _error("constructed_pre_trade_check_order_drift")
     for check in check_objects:
         _require_exact_state_keys(
@@ -843,8 +832,6 @@ def require_actual_component_state(
         raise _error("constructed_slippage_model_parameter_drift")
     if (resume_state is None) is not (config.resume_from_run_id == ""):
         raise _error("constructed_checkpoint_control_drift")
-    planner_order_type = _require_planner_state(
-        expected_order_type, components, config.engine_version
-    )
+    planner_order_type = _require_planner_state(expected_order_type, components)
     _require_brokerage_state(config, components, resume_state)
     return planner_order_type

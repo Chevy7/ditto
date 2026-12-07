@@ -89,7 +89,6 @@ _PARTS_PER_MILLION = 1_000_000
 _MINOR_UNITS_PER_CNY = 100
 _CONTRACT_VERSION = 1
 _CLOSING_AUCTION_PARTICIPATION_RATE = 0.05
-# 0.1.0、0.2.0 是已存研究运行的审计版本，按原口径重放。
 _SUPPORTED_ENGINE_VERSIONS = frozenset({"0.1.0", "0.2.0", "0.3.0"})
 
 
@@ -192,9 +191,7 @@ def build_research_backtest_service(
         default_order_type=strategy.planner_order_type,
     )
     pre_trade = CompositePreTradeCheck(
-        checks=tuple(
-            rule() for rule in research_pre_trade_check_types(declared.engine_version)
-        )
+        checks=tuple(rule() for rule in research_pre_trade_check_types())
     )
     config = _service_config(
         audit,
@@ -485,9 +482,7 @@ def _require_declared_components(
         raise _error("rebalance_frequency_drift")
     if binding.post_trade_guard is not None:
         raise _error("unsupported_post_trade_guard")
-    if binding.pre_trade_checks != research_pre_trade_binding_checks(
-        binding.engine_version
-    ):
+    if binding.pre_trade_checks != research_pre_trade_binding_checks():
         raise _error("pre_trade_check_order_drift")
 
 
@@ -559,7 +554,7 @@ def _actual_backtest_binding(
             components.settlement_model,
         ),
         # The constructed rules were just verified against this same list.
-        pre_trade_checks=research_pre_trade_binding_checks(config.engine_version),
+        pre_trade_checks=research_pre_trade_binding_checks(),
         post_trade_guard=None,
         data_feed_manifest_hash=components.feed.evidence_manifest.canonical_hash,
     )

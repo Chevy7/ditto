@@ -69,7 +69,7 @@ _RUNTIME_LANES = {
     "etf_rotation": ResearchAssetLane.ETF,
 }
 # 研究回测的引擎版本。自 0.2.0 起订单按提交前可见的参考价定量，自 0.3.0 起同批次
-# 卖出款项可用于买单验资。0.1.0、0.2.0 的已存运行保留原审计绑定，按原口径重放。
+# 卖出款项可用于买单验资。
 _R3_ENGINE_VERSION = "0.3.0"
 _R3_INITIAL_CASH_MINOR_UNITS = 100_000_000
 _R3_PARTICIPATION_RATE_PPM = 50_000
@@ -349,7 +349,7 @@ def build_backtest_execution_binding(
             policy,
             inputs.instrument_rules.input_evidence,
         ),
-        pre_trade_checks=research_pre_trade_binding_checks(_R3_ENGINE_VERSION),
+        pre_trade_checks=research_pre_trade_binding_checks(),
         post_trade_guard=None,
         data_feed_manifest_hash=research_data_feed_manifest_hash(
             inputs.snapshot_binding,
@@ -395,7 +395,7 @@ def build_synthetic_baseline_backtest_binding(
             policy,
             inputs.instrument_rules.input_evidence,
         ),
-        pre_trade_checks=research_pre_trade_binding_checks(_R3_ENGINE_VERSION),
+        pre_trade_checks=research_pre_trade_binding_checks(),
         post_trade_guard=None,
         data_feed_manifest_hash=research_data_feed_manifest_hash(
             inputs.snapshot_binding,
@@ -431,7 +431,7 @@ def build_model_candidate_backtest_binding(
             policy,
             inputs.instrument_rules.input_evidence,
         ),
-        pre_trade_checks=research_pre_trade_binding_checks(_R3_ENGINE_VERSION),
+        pre_trade_checks=research_pre_trade_binding_checks(),
         post_trade_guard=None,
         data_feed_manifest_hash=research_data_feed_manifest_hash(
             inputs.snapshot_binding,

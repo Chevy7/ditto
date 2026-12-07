@@ -187,6 +187,7 @@ from ditto_risk.pre_trade import (
     BuyingPowerCheck,
     CompositePreTradeCheck,
     LotSizeCheck,
+    NoShortSellCheck,
 )
 from ditto_strategy.alpha.parameters import (
     CandidateParameter,
@@ -500,17 +501,10 @@ def _benchmark(
     )
 
 
-def _declared_pre_trade_checks(
-    engine_version: str,
-) -> tuple[VersionedExecutionComponent, ...]:
-    """审计绑定里的盘前规则清单：0.3.0 起三项，之前两项。"""
-    if engine_version == "0.3.0":
-        return (
-            VersionedExecutionComponent("ditto_risk.no_short_sell_check", 1),
-            VersionedExecutionComponent("ditto_risk.lot_size_check", 1),
-            VersionedExecutionComponent("ditto_risk.buying_power_check", 1),
-        )
+def _declared_pre_trade_checks() -> tuple[VersionedExecutionComponent, ...]:
+    """审计绑定里的盘前规则清单：三个引擎版本都是这三项。"""
     return (
+        VersionedExecutionComponent("ditto_risk.no_short_sell_check", 1),
         VersionedExecutionComponent("ditto_risk.lot_size_check", 1),
         VersionedExecutionComponent("ditto_risk.buying_power_check", 1),
     )
@@ -577,7 +571,7 @@ def _backtest(
                 (),
             ),
         ),
-        pre_trade_checks=_declared_pre_trade_checks(engine_version),
+        pre_trade_checks=_declared_pre_trade_checks(),
         post_trade_guard=None,
         data_feed_manifest_hash=research_data_feed_manifest_hash(snapshot),
     )
@@ -1165,8 +1159,8 @@ def test_research_backtest_sizes_at_the_frozen_reference_close() -> None:
 
 
 @pytest.mark.pit
-def test_archived_research_audit_still_sizes_at_the_execution_close() -> None:
-    """审计绑定 0.1.0 的已存研究运行按原口径重放：执行日收盘决定提交股数。"""
+def test_research_engine_0_1_0_sizes_at_the_execution_close() -> None:
+    """引擎 0.1.0 的研究回测按执行日收盘决定提交股数。"""
 
     def submitted(execution_close: float) -> list[tuple[int, int, str]]:
         return _session_orders(_delayed_report(execution_close, "0.1.0"), _DATES[1])
@@ -1265,49 +1259,55 @@ def test_research_backtest_rejects_an_oversold_sell_before_crediting_its_proceed
     )
 
 
-def test_research_backtest_keeps_crediting_a_sell_within_the_sellable_quantity(
+@pytest.mark.parametrize(
+    ("engine_version", "funded"),
+    [("0.1.0", False), ("0.2.0", False), ("0.3.0", True)],
+)
+def test_research_backtest_accepts_a_sell_within_the_sellable_quantity(
     monkeypatch: pytest.MonkeyPatch,
+    engine_version: str,
+    funded: bool,
 ) -> None:
-    """无卖空校验只拒超卖：可卖数量以内的卖单照旧通过，卖出款仍计入同批买单的验资。"""
-    funded = _hand_planned_report(monkeypatch, "0.3.0", oversold_shares=0)
+    """无卖空校验只拒超卖：可卖数量以内的卖单，三个引擎版本都通过。
 
-    sell, buy = (item for item in funded.pre_trade_log if item.trade_date == _DATES[1])
+    只有 0.3.0 把它的卖出款计入同批买单的验资。批次开始时的现金买不起整单：
+    0.3.0 整单放行，旧版本照旧被购买力校验整单拒掉。
+    """
+    report = _hand_planned_report(monkeypatch, engine_version, oversold_shares=0)
+
+    sell, buy = (item for item in report.pre_trade_log if item.trade_date == _DATES[1])
     assert (sell.original_quantity, sell.decision, sell.final_quantity) == (
         15_000,
         "accepted",
         15_000,
     )
-    # 批次开始时的现金买不起整单，整单放行靠的是这笔卖单的款项。
     assert (buy.original_quantity, buy.decision, buy.final_quantity) == (
         _PROCEEDS_FUNDED_BUY,
-        "accepted",
-        _PROCEEDS_FUNDED_BUY,
+        "accepted" if funded else "rejected",
+        _PROCEEDS_FUNDED_BUY if funded else 0,
     )
 
 
 @pytest.mark.parametrize("engine_version", ["0.1.0", "0.2.0"])
-def test_archived_research_engines_still_accept_an_oversold_sell(
+def test_older_research_engines_also_reject_an_oversold_sell(
     monkeypatch: pytest.MonkeyPatch,
     engine_version: str,
 ) -> None:
-    """0.1.0、0.2.0 的研究绑定仍是两项，已存运行按原口径重放：超卖的卖单照旧通过。"""
+    """盘前清单不随引擎版本变：0.1.0、0.2.0 的研究回测同样先拒掉超卖的卖单。"""
     oversold = _hand_planned_report(
         monkeypatch, engine_version, oversold_shares=_OVERSOLD_SHARES
     )
-    control = _hand_planned_report(monkeypatch, engine_version, oversold_shares=None)
 
     sell, buy = (
         item for item in oversold.pre_trade_log if item.trade_date == _DATES[1]
     )
     assert (sell.original_quantity, sell.decision, sell.final_quantity) == (
         15_000 + _OVERSOLD_SHARES,
-        "accepted",
-        15_000 + _OVERSOLD_SHARES,
+        "rejected",
+        0,
     )
+    assert "no_short_sell" in (sell.reason or "")
     # 旧版本本来就不把同批卖出款计入验资：买单照旧被购买力校验整单拒掉。
-    assert _session_orders(oversold, _DATES[1])[1:] == _session_orders(
-        control, _DATES[1]
-    )
     assert (buy.original_quantity, buy.final_quantity, buy.decision) == (
         _PROCEEDS_FUNDED_BUY,
         0,
@@ -1315,43 +1315,19 @@ def test_archived_research_engines_still_accept_an_oversold_sell(
     )
 
 
-@pytest.mark.parametrize(
-    ("engine_version", "expected"),
-    [
-        (
-            "0.1.0",
-            (
-                VersionedExecutionComponent("ditto_risk.lot_size_check", 1),
-                VersionedExecutionComponent("ditto_risk.buying_power_check", 1),
-            ),
-        ),
-        (
-            "0.2.0",
-            (
-                VersionedExecutionComponent("ditto_risk.lot_size_check", 1),
-                VersionedExecutionComponent("ditto_risk.buying_power_check", 1),
-            ),
-        ),
-        (
-            "0.3.0",
-            (
-                VersionedExecutionComponent("ditto_risk.no_short_sell_check", 1),
-                VersionedExecutionComponent("ditto_risk.lot_size_check", 1),
-                VersionedExecutionComponent("ditto_risk.buying_power_check", 1),
-            ),
-        ),
-    ],
-)
-def test_research_pre_trade_checks_follow_the_engine_version(
+@pytest.mark.parametrize("engine_version", ["0.1.0", "0.2.0", "0.3.0"])
+def test_research_pre_trade_checks_are_the_same_for_every_engine_version(
     engine_version: str,
-    expected: tuple[VersionedExecutionComponent, ...],
 ) -> None:
-    """绑定的盘前规则清单按引擎版本校验，并由实际构造的规则反推出同一份清单。"""
+    """盘前规则清单不随引擎版本变，声明与实际构造的规则核对后取同一份。"""
     factory, audit, *_ = _fixture(engine_version=engine_version)
 
     built = factory.build(audit, external_should_stop=_never_stop)
 
-    assert built.attestation.execution_config.pre_trade_checks == expected
+    assert (
+        built.attestation.execution_config.pre_trade_checks
+        == _declared_pre_trade_checks()
+    )
 
 
 def test_factory_publishes_only_resumable_strategy_checkpoints() -> None:
@@ -1453,18 +1429,17 @@ def test_factory_resumes_exact_parent_checkpoint_with_full_runtime_state() -> No
     )
 
 
-def test_research_resume_rebuilds_the_engine_0_3_0_pre_trade_composition() -> None:
-    """0.3.0 的续跑从清单取引擎版本：重建的服务仍是三项组合，不报规则漂移。"""
+def test_research_resume_rebuilds_the_pre_trade_composition() -> None:
+    """续跑重建的服务仍是三项组合，不报规则漂移。"""
     _, parent, *_ = _fixture(engine_version="0.3.0")
     checkpoints = _CheckpointStore((_resumable_checkpoint(parent),))
     factory, parent, *_ = _fixture(checkpoint_store=checkpoints, engine_version="0.3.0")
 
     resumed = factory.build(_resume_audit(parent), external_should_stop=_never_stop)
 
-    assert resumed.attestation.execution_config.pre_trade_checks == (
-        VersionedExecutionComponent("ditto_risk.no_short_sell_check", 1),
-        VersionedExecutionComponent("ditto_risk.lot_size_check", 1),
-        VersionedExecutionComponent("ditto_risk.buying_power_check", 1),
+    assert (
+        resumed.attestation.execution_config.pre_trade_checks
+        == _declared_pre_trade_checks()
     )
 
 
@@ -2688,24 +2663,19 @@ def test_factory_rejects_component_poison_before_service_run(
     assert run_calls == 0
 
 
-@pytest.mark.parametrize(
-    ("engine_version", "declared"),
-    [
-        ("0.3.0", _declared_pre_trade_checks("0.2.0")),
-        ("0.2.0", _declared_pre_trade_checks("0.3.0")),
-        ("0.1.0", _declared_pre_trade_checks("0.3.0")),
-    ],
-)
-def test_factory_rejects_pre_trade_checks_of_another_engine_version(
+@pytest.mark.parametrize("engine_version", ["0.1.0", "0.2.0", "0.3.0"])
+def test_factory_rejects_a_binding_without_the_no_short_sell_check(
     engine_version: str,
-    declared: tuple[VersionedExecutionComponent, ...],
 ) -> None:
-    """清单与引擎版本对不上就算漂移：0.3.0 缺无卖空校验、旧版多出它，都拒绝。"""
+    """绑定里少一项无卖空校验，也就是旧版的两项清单，就算漂移，与引擎版本无关。"""
     factory, audit, *_ = _fixture(engine_version=engine_version)
     drifted = _audit(
         cast("StrategyExecutionBinding", audit.semantics.strategy),
         audit.semantics.snapshot,
-        replace(audit.semantics.backtest, pre_trade_checks=declared),
+        replace(
+            audit.semantics.backtest,
+            pre_trade_checks=_declared_pre_trade_checks()[1:],
+        ),
     )
 
     with pytest.raises(AppProcessError) as exc_info:
@@ -2904,20 +2874,13 @@ def test_factory_rejects_same_type_planner_parameter_poison(
     )
 
 
-@pytest.mark.parametrize(
-    ("engine_version", "poisoned"),
-    [
-        ("0.1.0", (BuyingPowerCheck(), LotSizeCheck())),
-        # 0.3.0 缺了无卖空校验：仍是同类型的两个规则，照样算漂移。
-        ("0.3.0", (LotSizeCheck(), BuyingPowerCheck())),
-    ],
-)
 def test_factory_rejects_same_type_pre_trade_order_poison(
     monkeypatch: pytest.MonkeyPatch,
-    engine_version: str,
-    poisoned: tuple[BuyingPowerCheck | LotSizeCheck, ...],
 ) -> None:
-    factory, audit, *_ = _fixture(engine_version=engine_version)
+    """构造出来的三项规则类型都对、顺序不对，照样算漂移。"""
+    factory, audit, *_ = _fixture()
+    poisoned = (LotSizeCheck(), NoShortSellCheck(), BuyingPowerCheck())
+
     original_init = CompositePreTradeCheck.__init__
 
     def _poisoned_init(
