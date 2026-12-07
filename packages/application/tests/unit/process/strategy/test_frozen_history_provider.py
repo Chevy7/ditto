@@ -10,7 +10,11 @@ from ditto_application.exceptions import AppBuilderError
 from ditto_application.processes.execution.fundamental_snapshot import (
     build_fundamental_snapshot_fn,
 )
+from ditto_application.processes.ingestion import (
+    frozen_history as frozen_history_module,
+)
 from ditto_application.processes.ingestion.frozen_history import (
+    _PRECISION_EVIDENCE_COLUMNS,
     FrozenHistoryProvider,
     HistoryFreezeRequest,
 )
@@ -2915,6 +2919,184 @@ def test_unverified_dividend_is_visible_on_affected_sessions_only():
     ] == [
         (2, days[1], days[3], "cash:B"),
     ]
+
+
+def _precision_evidence_provider(
+    monkeypatch, days: list[date]
+) -> FrozenHistoryProvider:
+    """A provider whose only disputed executions are the ones a test hands over."""
+    provider = FrozenHistoryProvider(
+        MagicMock(spec=SnapshotReadService), frozen_at=_RECEIPT
+    )
+    provider._announced_ex_dates = pl.DataFrame(
+        schema={"instrument_id": pl.Int64, "trade_date": pl.Date}
+    )
+    provider._frames["calendar"] = pl.DataFrame(
+        {"trade_date": days, "is_open": [True] * len(days)}
+    )
+    provider._frames["adj_factor"] = pl.DataFrame(
+        {
+            "instrument_id": [1, 2],
+            "trade_date": [days[0], days[2]],
+            "adj_factor": [1.0, 1.0],
+            "source_snapshot_id": ["adj:A", "adj:C"],
+        }
+    )
+    provider._frames["stock_daily"] = pl.DataFrame(
+        {
+            "instrument_id": [1, 2],
+            "trade_date": [days[0], days[2]],
+            "volume": [100.0, 100.0],
+            "amount": [1000.0, 2000.0],
+            "close": [10.0, 20.0],
+            "source_snapshot_id": ["quote:A", "quote:C"],
+        }
+    )
+    provider.sources.extend(
+        {"snapshot_id": sid, "verified": True, "dataset": dataset}
+        for sid, dataset in (
+            *((f"quote:{tag}", "stock_daily") for tag in "ABCD"),
+            *((f"adj:{tag}", "adj_factor") for tag in "ABCD"),
+            ("div:A", "dividend"),
+            ("status:A", "stock_status"),
+            ("limit:A", "stock_limit"),
+        )
+    )
+    monkeypatch.setattr(provider, "_dataset_candidates", MagicMock(return_value=()))
+    monkeypatch.setattr(
+        frozen_history_module,
+        "resolve_frozen_snapshot_rows",
+        lambda frame, coverage: frame.with_columns(
+            pl.lit("div:A").alias("source_snapshot_id")
+        ),
+    )
+    monkeypatch.setattr(
+        frozen_history_module,
+        "historical_precision_bounds",
+        lambda frame, rules: frame,
+    )
+    return provider
+
+
+def _disputed_execution(instrument: int, day: date, prior_close: float) -> pl.DataFrame:
+    """One disputed execution with every column the evidence takes from its batch."""
+    tag = "BD"[instrument - 1]
+    row: dict[str, object] = {
+        "instrument_id": instrument,
+        "source_ticker": f"{instrument:06d}.SZ",
+        "trade_date": day,
+        "knowledge_date": day,
+        "open": prior_close,
+        "high": prior_close,
+        "low": prior_close,
+        "close": prior_close,
+        "pre_close": prior_close,
+        "volume": 100.0,
+        "amount": 1000.0,
+        "pct_change": 0.0,
+        "source_snapshot_id": f"quote:{tag}",
+        "source": "tushare",
+        "adj_factor": 1.0005,
+        "adjustment_source_snapshot_id": f"adj:{tag}",
+        "valuation_date": None,
+        "is_valuation_only": False,
+        "is_suspended": False,
+        "is_st": False,
+        "list_status": "L",
+        "status_source_snapshot_id": "status:A",
+        "vendor_status_snapshot_id": "status:A",
+        "suspension_alias_ticker": None,
+        "risk_warning_alias_ticker": None,
+        "suspend_timing": None,
+        "limit_up": prior_close * 1.1,
+        "limit_down": prior_close * 0.9,
+        "limit_source_snapshot_id": "limit:A",
+        "issuer_reference_source_snapshot_id": None,
+        "reference_prior_factor_source_snapshot_id": None,
+        "reference_ex_factor_source_snapshot_id": None,
+        "execution_gap": "unverified_corporate_action",
+    }
+    return pl.DataFrame(row)
+
+
+# Columns the suspension helpers add to the ticker batch that holds their mark.
+_BATCH_ONLY_COLUMNS = {
+    "reviewed_marks": (
+        "valuation_factor_source_snapshot_id",
+        "valuation_factor_carried",
+        "valuation_prior_factor_for_revision",
+    ),
+    "huangtai": ("valuation_prior_native_factor",),
+    "research": (
+        "prior_factor_source",
+        "valuation_prior_native_factor",
+        "valuation_trade_factor_source",
+        "valuation_notice_sha256",
+    ),
+}
+# Columns a whole scope may lack: no issuer halt rulings, no reviewed suspension
+# reference, a quote frame without pct_change.
+_SCOPE_OPTIONAL_COLUMNS = (
+    "pct_change",
+    "vendor_status_snapshot_id",
+    "suspension_alias_ticker",
+    "risk_warning_alias_ticker",
+    "suspend_timing",
+    "issuer_reference_source_snapshot_id",
+    "reference_prior_factor_source_snapshot_id",
+    "reference_ex_factor_source_snapshot_id",
+)
+# Columns the recorder derives from the calendar, factors, quotes and dividends.
+_DERIVED_EVIDENCE_COLUMNS = frozenset(_PRECISION_EVIDENCE_COLUMNS) - set(
+    _disputed_execution(1, date(2026, 12, 7), 10.0).columns
+)
+
+
+@pytest.mark.parametrize(
+    "carried", list(_BATCH_ONLY_COLUMNS.values()), ids=list(_BATCH_ONLY_COLUMNS)
+)
+def test_precision_evidence_keeps_the_published_columns_whatever_the_batch_carries(
+    monkeypatch, carried
+):
+    """Suspension helpers annotate only their own ticker batch (local-157)."""
+    days = [date(2026, 11, 16) + timedelta(days=offset) for offset in range(4)]
+    schemas = []
+    for annotated_first in (False, True):
+        provider = _precision_evidence_provider(monkeypatch, days)
+        plain = _disputed_execution(1, days[1], 10.0)
+        annotated = _disputed_execution(2, days[3], 20.0).with_columns(
+            pl.lit(None, dtype=pl.String).alias(name) for name in carried
+        )
+        batches = (annotated, plain) if annotated_first else (plain, annotated)
+        for batch in batches:
+            provider.isolate_execution_conflicts(batch, MagicMock())
+
+        evidence = _eager(provider._frames["factor_precision_differences"])
+        order = [2, 1] if annotated_first else [1, 2]
+        assert evidence["instrument_id"].to_list() == order
+        schemas.append(evidence.collect_schema())
+    # One schema whichever batch came first, and only the published columns in it.
+    assert schemas[0] == schemas[1]
+    assert schemas[0].names() == list(_PRECISION_EVIDENCE_COLUMNS)
+    assert not set(carried) & set(schemas[0].names())
+    assert len(_DERIVED_EVIDENCE_COLUMNS) == 8
+
+
+def test_precision_evidence_keeps_the_published_columns_a_scope_carries(monkeypatch):
+    """A scope without issuer halts or reviewed references carries fewer columns."""
+    days = [date(2026, 11, 16) + timedelta(days=offset) for offset in range(4)]
+    provider = _precision_evidence_provider(monkeypatch, days)
+    batch = _disputed_execution(1, days[1], 10.0).drop(_SCOPE_OPTIONAL_COLUMNS)
+    provider.isolate_execution_conflicts(
+        batch.with_columns(pl.lit("x").alias("batch_only")), MagicMock()
+    )
+    evidence = _eager(provider._frames["factor_precision_differences"])
+    assert evidence.columns == [
+        name
+        for name in _PRECISION_EVIDENCE_COLUMNS
+        if name not in _SCOPE_OPTIONAL_COLUMNS
+    ]
+    assert len(evidence.columns) == 33
 
 
 @pytest.mark.parametrize(

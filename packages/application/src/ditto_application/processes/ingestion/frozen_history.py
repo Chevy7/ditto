@@ -156,6 +156,52 @@ _STOCK_FACTOR_KEYS = (
     "priority",
     "observed_at",
 )
+# factor_precision_differences 按证券批次追加、严格拼接。复核停牌估值的助手只给
+# 命中标记的那一批加列，所以证据表只留这份清单里的列、按这个顺序；有的范围带不齐
+# （不冻结发行人停牌就没有 vendor_status_snapshot_id），只取这一批有的（local-157）。
+_PRECISION_EVIDENCE_COLUMNS = (
+    "source_ticker",
+    "trade_date",
+    "knowledge_date",
+    "open",
+    "high",
+    "low",
+    "close",
+    "pre_close",
+    "volume",
+    "amount",
+    "pct_change",
+    "source_snapshot_id",
+    "source",
+    "instrument_id",
+    "adj_factor",
+    "adjustment_source_snapshot_id",
+    "valuation_date",
+    "is_valuation_only",
+    "is_suspended",
+    "is_st",
+    "list_status",
+    "status_source_snapshot_id",
+    "vendor_status_snapshot_id",
+    "suspension_alias_ticker",
+    "risk_warning_alias_ticker",
+    "suspend_timing",
+    "limit_up",
+    "limit_down",
+    "limit_source_snapshot_id",
+    "issuer_reference_source_snapshot_id",
+    "reference_prior_factor_source_snapshot_id",
+    "reference_ex_factor_source_snapshot_id",
+    "execution_gap",
+    "prior_session",
+    "prior_factor",
+    "previous_factor_source_snapshot_id",
+    "previous_trade_date",
+    "previous_trade_close",
+    "previous_quote_source_snapshot_id",
+    "dividend_source_ticker",
+    "dividend_source_snapshot_id",
+)
 
 # 票 local-002：cross-grid lineage 按标的分块解析。块预算是「日历日 × 标的」
 # 格点数；lineage 逐行独立（exact 走 join、ranged 批量取每行覆盖窗最新者，
@@ -4231,7 +4277,16 @@ class FrozenHistoryProvider:
         )
         resolved = historical_precision_bounds(matched, rules)
         if resolved.height:
-            self._append_evidence("factor_precision_differences", resolved)
+            self._append_evidence(
+                "factor_precision_differences",
+                resolved.select(
+                    [
+                        name
+                        for name in _PRECISION_EVIDENCE_COLUMNS
+                        if name in resolved.columns
+                    ]
+                ),
+            )
 
     def stock_distribution_references(
         self, ticker_ids: dict[str, InstrumentId], *, start: str, end: str
