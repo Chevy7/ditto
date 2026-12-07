@@ -32,6 +32,7 @@ from ditto_risk.pre_trade import (
     CompositePreTradeCheck,
     LotSizeCheck,
     NoShortSellCheck,
+    PreTradeRiskCheck,
 )
 from ditto_strategy.alpha.parameters import canonical_parameter_hash
 from ditto_strategy.alpha.pipeline import StrategyPipeline
@@ -74,6 +75,7 @@ from ditto_application.processes.experiments.execution_bundle import (
     ResearchExecutionAudit,
     ResearchFillMode,
     StrategyExecutionBinding,
+    VersionedExecutionComponent,
 )
 from ditto_application.processes.experiments.execution_contracts import (
     ResearchAssetLane,
@@ -98,12 +100,37 @@ __all__ = [
     "KnowledgeLagRulesGetter",
     "require_actual_component_state",
     "require_closed_backtest_service",
+    "research_pre_trade_binding_checks",
+    "research_pre_trade_check_types",
 ]
 
-_PRE_TRADE_CHECK_TYPES = (LotSizeCheck, BuyingPowerCheck)
-# 引擎 0.3.0 起通过校验的卖单把卖出款计入同批买单的验资，组合最前面多一条无卖空校验。
-_SAME_BATCH_PRE_TRADE_CHECK_TYPES = (NoShortSellCheck, *_PRE_TRADE_CHECK_TYPES)
+_PRE_TRADE_CHECK_KEYS: dict[type[PreTradeRiskCheck], str] = {
+    NoShortSellCheck: "ditto_risk.no_short_sell_check",
+    LotSizeCheck: "ditto_risk.lot_size_check",
+    BuyingPowerCheck: "ditto_risk.buying_power_check",
+}
 _CLOSING_AUCTION_PARTICIPATION_RATE = 0.05
+
+
+def research_pre_trade_check_types(
+    engine_version: str,
+) -> tuple[type[PreTradeRiskCheck], ...]:
+    """Ordered pre-trade rules of a research backtest for one engine version."""
+    if same_batch_proceeds_for(engine_version):
+        # 通过校验的卖单把卖出款计入同批买单的验资，超卖的卖单要先被拒掉。
+        # 0.1.0、0.2.0 是已存研究运行的审计版本，仍按两项重放。
+        return (NoShortSellCheck, LotSizeCheck, BuyingPowerCheck)
+    return (LotSizeCheck, BuyingPowerCheck)
+
+
+def research_pre_trade_binding_checks(
+    engine_version: str,
+) -> tuple[VersionedExecutionComponent, ...]:
+    """The pre-trade list a research audit binding declares for that version."""
+    return tuple(
+        VersionedExecutionComponent(_PRE_TRADE_CHECK_KEYS[rule], 1)
+        for rule in research_pre_trade_check_types(engine_version)
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -666,7 +693,7 @@ def _require_planner_state(
     expected_order_type: OrderType,
     components: ConstructedBacktestComponents,
     engine_version: str,
-) -> tuple[OrderType, tuple[NoShortSellCheck | LotSizeCheck | BuyingPowerCheck, ...]]:
+) -> OrderType:
     planner_state = vars(components.planner)
     planner_order_type: object = planner_state.get("_default_order_type")
     if (
@@ -683,12 +710,9 @@ def _require_planner_state(
     if type(raw_checks) is not tuple:
         raise _error("constructed_pre_trade_check_order_drift")
     check_objects = cast("tuple[object, ...]", raw_checks)
-    expected_types = (
-        _SAME_BATCH_PRE_TRADE_CHECK_TYPES
-        if same_batch_proceeds_for(engine_version)
-        else _PRE_TRADE_CHECK_TYPES
-    )
-    if tuple(type(item) for item in check_objects) != expected_types:
+    if tuple(type(item) for item in check_objects) != research_pre_trade_check_types(
+        engine_version
+    ):
         raise _error("constructed_pre_trade_check_order_drift")
     for check in check_objects:
         _require_exact_state_keys(
@@ -696,10 +720,7 @@ def _require_planner_state(
             set(),
             "constructed_pre_trade_check_state_drift",
         )
-    return planner_order_type, cast(
-        "tuple[NoShortSellCheck | LotSizeCheck | BuyingPowerCheck, ...]",
-        check_objects,
-    )
+    return planner_order_type
 
 
 def _require_brokerage_state(
@@ -810,7 +831,7 @@ def require_actual_component_state(
     expected_slippage_basis_points: int,
     components: ConstructedBacktestComponents,
     resume_state: ResearchBacktestResumeState | None,
-) -> tuple[OrderType, tuple[NoShortSellCheck | LotSizeCheck | BuyingPowerCheck, ...]]:
+) -> OrderType:
     """Verify state and identity of every numerical component."""
     _require_component_types(components)
     _require_component_state_shapes(components)
@@ -822,8 +843,8 @@ def require_actual_component_state(
         raise _error("constructed_slippage_model_parameter_drift")
     if (resume_state is None) is not (config.resume_from_run_id == ""):
         raise _error("constructed_checkpoint_control_drift")
-    planner_evidence = _require_planner_state(
+    planner_order_type = _require_planner_state(
         expected_order_type, components, config.engine_version
     )
     _require_brokerage_state(config, components, resume_state)
-    return planner_evidence
+    return planner_order_type

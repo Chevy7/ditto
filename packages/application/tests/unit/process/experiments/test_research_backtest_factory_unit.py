@@ -1201,13 +1201,14 @@ def _hand_planned_report(
     monkeypatch: pytest.MonkeyPatch,
     engine_version: str,
     *,
-    with_oversold_sell: bool,
+    oversold_shares: int | None,
 ) -> BacktestReport:
     """次日计划换成手工构造的订单，跑真实研究回测。
 
     出货的计划器把卖出数量限制在可卖数量以内，超卖只有手工构造的计划才会出现。
     首日买入 15,000 股后现金剩 849,953.50；次日买单 90,000 股按参考价 10.5 约需
     945,860，批次开始时的现金买不起整单，只有计入同批卖单款项才买得起。
+    `oversold_shares` 是卖单超出可卖数量的股数，为 None 时计划里没有卖单。
     """
     factory, audit, *_ = _fixture(engine_version=engine_version)
     built = factory.build(audit, external_should_stop=_never_stop)
@@ -1225,11 +1226,13 @@ def _hand_planned_report(
             return plan
         instrument_id = InstrumentId(_MEMBER_ID)
         held = account_view.positions[instrument_id].available_quantity
-        orders = (
-            planner._make_order(instrument_id, OrderSide.SELL, held + _OVERSOLD_SHARES),
-            planner._make_order(instrument_id, OrderSide.BUY, _PROCEEDS_FUNDED_BUY),
+        buy = planner._make_order(instrument_id, OrderSide.BUY, _PROCEEDS_FUNDED_BUY)
+        if oversold_shares is None:
+            return replace(plan, orders=(buy,))
+        sell = planner._make_order(
+            instrument_id, OrderSide.SELL, held + oversold_shares
         )
-        return replace(plan, orders=orders if with_oversold_sell else orders[1:])
+        return replace(plan, orders=(sell, buy))
 
     monkeypatch.setattr(planner, "plan", _plan)
     return built.service.run()
@@ -1239,8 +1242,10 @@ def test_research_backtest_rejects_an_oversold_sell_before_crediting_its_proceed
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """引擎 0.3.0 先过无卖空校验：超卖的卖单被拒，卖出款不计入同批买单的验资。"""
-    oversold = _hand_planned_report(monkeypatch, "0.3.0", with_oversold_sell=True)
-    control = _hand_planned_report(monkeypatch, "0.3.0", with_oversold_sell=False)
+    oversold = _hand_planned_report(
+        monkeypatch, "0.3.0", oversold_shares=_OVERSOLD_SHARES
+    )
+    control = _hand_planned_report(monkeypatch, "0.3.0", oversold_shares=None)
 
     sell, buy = (
         item for item in oversold.pre_trade_log if item.trade_date == _DATES[1]
@@ -1260,6 +1265,26 @@ def test_research_backtest_rejects_an_oversold_sell_before_crediting_its_proceed
     )
 
 
+def test_research_backtest_keeps_crediting_a_sell_within_the_sellable_quantity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """无卖空校验只拒超卖：可卖数量以内的卖单照旧通过，卖出款仍计入同批买单的验资。"""
+    funded = _hand_planned_report(monkeypatch, "0.3.0", oversold_shares=0)
+
+    sell, buy = (item for item in funded.pre_trade_log if item.trade_date == _DATES[1])
+    assert (sell.original_quantity, sell.decision, sell.final_quantity) == (
+        15_000,
+        "accepted",
+        15_000,
+    )
+    # 批次开始时的现金买不起整单，整单放行靠的是这笔卖单的款项。
+    assert (buy.original_quantity, buy.decision, buy.final_quantity) == (
+        _PROCEEDS_FUNDED_BUY,
+        "accepted",
+        _PROCEEDS_FUNDED_BUY,
+    )
+
+
 @pytest.mark.parametrize("engine_version", ["0.1.0", "0.2.0"])
 def test_archived_research_engines_still_accept_an_oversold_sell(
     monkeypatch: pytest.MonkeyPatch,
@@ -1267,11 +1292,9 @@ def test_archived_research_engines_still_accept_an_oversold_sell(
 ) -> None:
     """0.1.0、0.2.0 的研究绑定仍是两项，已存运行按原口径重放：超卖的卖单照旧通过。"""
     oversold = _hand_planned_report(
-        monkeypatch, engine_version, with_oversold_sell=True
+        monkeypatch, engine_version, oversold_shares=_OVERSOLD_SHARES
     )
-    control = _hand_planned_report(
-        monkeypatch, engine_version, with_oversold_sell=False
-    )
+    control = _hand_planned_report(monkeypatch, engine_version, oversold_shares=None)
 
     sell, buy = (
         item for item in oversold.pre_trade_log if item.trade_date == _DATES[1]
@@ -2881,10 +2904,20 @@ def test_factory_rejects_same_type_planner_parameter_poison(
     )
 
 
+@pytest.mark.parametrize(
+    ("engine_version", "poisoned"),
+    [
+        ("0.1.0", (BuyingPowerCheck(), LotSizeCheck())),
+        # 0.3.0 缺了无卖空校验：仍是同类型的两个规则，照样算漂移。
+        ("0.3.0", (LotSizeCheck(), BuyingPowerCheck())),
+    ],
+)
 def test_factory_rejects_same_type_pre_trade_order_poison(
     monkeypatch: pytest.MonkeyPatch,
+    engine_version: str,
+    poisoned: tuple[BuyingPowerCheck | LotSizeCheck, ...],
 ) -> None:
-    factory, audit, *_ = _fixture()
+    factory, audit, *_ = _fixture(engine_version=engine_version)
     original_init = CompositePreTradeCheck.__init__
 
     def _poisoned_init(
@@ -2892,7 +2925,7 @@ def test_factory_rejects_same_type_pre_trade_order_poison(
         *_args: object,
         **_kwargs: object,
     ) -> None:
-        original_init(self, (BuyingPowerCheck(), LotSizeCheck()))
+        original_init(self, poisoned)
 
     monkeypatch.setattr(CompositePreTradeCheck, "__init__", _poisoned_init)
 
