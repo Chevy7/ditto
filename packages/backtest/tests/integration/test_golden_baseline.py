@@ -124,7 +124,7 @@ def _baseline_metrics(
     start_date: str,
     end_date: str,
     engine_version: str,
-) -> dict[str, float]:
+) -> dict[str, float | tuple[tuple[str, float], ...]]:
     """跑一遍金样场景，返回要锁定的关键指标。"""
     engine, audit = _build_engine_with_audit(
         data_dir,
@@ -141,6 +141,8 @@ def _baseline_metrics(
 
     return {
         "final_nav": result.final_nav,
+        # 逐日净值一并锁定：归档运行重放后须与原净值逐日一致。
+        "nav_series": report.nav_series,
         "total_trades": result.total_trades,
         "annualized_return": report.alpha_stats.annualized_return,
         "max_drawdown": report.alpha_stats.max_drawdown,
@@ -178,6 +180,13 @@ class TestGoldenBaselineEngine010:
             engine_version="0.1.0",
         ) == {
             "final_nav": snapshot(998115.2921199998),
+            "nav_series": snapshot(
+                (
+                    ("2026-01-05", 999500.9401199998),
+                    ("2026-01-06", 1009478.3921199997),
+                    ("2026-01-07", 998115.2921199998),
+                )
+            ),
             "total_trades": snapshot(9),
             "annualized_return": snapshot(-16.037508558250934),
             "max_drawdown": snapshot(-1.1256407357205929),
@@ -207,6 +216,15 @@ class TestGoldenBaselineEngine010:
             engine_version="0.1.0",
         ) == {
             "final_nav": snapshot(1040603.6391199998),
+            "nav_series": snapshot(
+                (
+                    ("2026-01-05", 999500.9401199998),
+                    ("2026-01-06", 1009478.3921199997),
+                    ("2026-01-07", 998115.2921199998),
+                    ("2026-01-08", 1031010.5391199999),
+                    ("2026-01-09", 1040603.6391199998),
+                )
+            ),
             "total_trades": snapshot(18),
             "annualized_return": snapshot(1166.5851854730113),
             "max_drawdown": snapshot(-1.1256407357205929),
@@ -236,6 +254,13 @@ class TestGoldenBaselineEngine010:
             engine_version="0.1.0",
         ) == {
             "final_nav": snapshot(992353.9949999998),
+            "nav_series": snapshot(
+                (
+                    ("2026-01-05", 999500.9401199998),
+                    ("2026-01-06", 1009335.9560399998),
+                    ("2026-01-07", 992353.9949999998),
+                )
+            ),
             "total_trades": snapshot(6),
             "annualized_return": snapshot(-59.51348939962793),
             "max_drawdown": snapshot(-1.6824884656469217),
@@ -270,6 +295,13 @@ class TestGoldenBaselineEngine020:
             engine_version="0.2.0",
         ) == {
             "final_nav": snapshot(997809.7001199998),
+            "nav_series": snapshot(
+                (
+                    ("2026-01-05", 999500.9401199998),
+                    ("2026-01-06", 1009500.9401199998),
+                    ("2026-01-07", 997809.7001199998),
+                )
+            ),
             "total_trades": snapshot(7),
             "annualized_return": snapshot(-19.215350751350456),
             "max_drawdown": snapshot(-1.1581207639697937),
@@ -299,6 +331,15 @@ class TestGoldenBaselineEngine020:
             engine_version="0.2.0",
         ) == {
             "final_nav": snapshot(1040694.5701199999),
+            "nav_series": snapshot(
+                (
+                    ("2026-01-05", 999500.9401199998),
+                    ("2026-01-06", 1009500.9401199998),
+                    ("2026-01-07", 997809.7001199998),
+                    ("2026-01-08", 1030831.3701199999),
+                    ("2026-01-09", 1040694.5701199999),
+                )
+            ),
             "total_trades": snapshot(11),
             "annualized_return": snapshot(1173.576816884818),
             "max_drawdown": snapshot(-1.1581207639697937),
@@ -328,6 +369,13 @@ class TestGoldenBaselineEngine020:
             engine_version="0.2.0",
         ) == {
             "final_nav": snapshot(992353.9949999998),
+            "nav_series": snapshot(
+                (
+                    ("2026-01-05", 999500.9401199998),
+                    ("2026-01-06", 1009335.9560399998),
+                    ("2026-01-07", 992353.9949999998),
+                )
+            ),
             "total_trades": snapshot(6),
             "annualized_return": snapshot(-59.51348939962793),
             "max_drawdown": snapshot(-1.6824884656469217),

@@ -1780,6 +1780,27 @@ class TestSizingReference:
         ]
         assert plan.blocked_orders == (self._MISSING,)
 
+    def test_suspended_with_a_reference_is_untradeable_not_unpriced(self) -> None:
+        """停牌样本有沿用的参考价：按停牌拦截，不记事前价缺失，两项资格分别记录。"""
+        market = {
+            InstrumentId(1): _market_snapshot(
+                1, close=10.5, is_suspended=True, sizing_reference=self._REFERENCE
+            )
+        }
+
+        plan = SimpleExecutionPlanner().plan(
+            target=_target({1: 0.5}),
+            account_view=_account_view(),
+            trade_date=self._SESSION,
+            market_snapshots=market,
+            sizing_price_field="sizing_reference",
+        )
+
+        assert plan.orders == ()
+        assert [
+            (blocked.reason, blocked.severity) for blocked in plan.blocked_orders
+        ] == [("suspended", BlockSeverity.BLOCK)]
+
 
 # ---------------------------------------------------------------------------
 # LIMIT order type

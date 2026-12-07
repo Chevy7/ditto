@@ -264,17 +264,16 @@ def _verified(kind: ResearchFrameKind, frame: pl.DataFrame) -> VerifiedResearchF
     )
 
 
-def _bars() -> pl.DataFrame:
-    rows = tuple(
-        (trade_date, instrument_id, close)
-        for trade_date, member_close, benchmark_close in (
-            (_DATES[0], 10.0, 4_000.0),
-            (_DATES[1], 10.5, 4_050.0),
-        )
-        for instrument_id, close in (
-            (_MEMBER_ID, member_close),
-            (_BENCHMARK_ID, benchmark_close),
-        )
+def _bars(
+    member_days: tuple[tuple[float, float], tuple[float, float]] | None = None,
+) -> pl.DataFrame:
+    """member_days 是成员两个交易日的 (参考昨收, 收盘)，用来把定量价与执行价分开。"""
+    first, second = member_days or ((10.0, 10.0), (10.5, 10.5))
+    rows = (
+        (_DATES[0], _MEMBER_ID, first[1], first[0]),
+        (_DATES[0], _BENCHMARK_ID, 4_000.0, 4_000.0),
+        (_DATES[1], _MEMBER_ID, second[1], second[0]),
+        (_DATES[1], _BENCHMARK_ID, 4_050.0, 4_050.0),
     )
     return pl.DataFrame(
         {
@@ -284,7 +283,7 @@ def _bars() -> pl.DataFrame:
             "high": [item[2] * 1.01 for item in rows],
             "low": [item[2] * 0.99 for item in rows],
             "close": [item[2] for item in rows],
-            "prev_close": [item[2] for item in rows],
+            "prev_close": [item[3] for item in rows],
             "volume": [1_000_000.0] * len(rows),
             "amount": [item[2] * 1_000_000.0 for item in rows],
             "is_suspended": [False] * len(rows),
@@ -297,9 +296,11 @@ def _bars() -> pl.DataFrame:
     )
 
 
-def _frames() -> FrozenResearchDataFrames:
+def _frames(
+    member_days: tuple[tuple[float, float], tuple[float, float]] | None = None,
+) -> FrozenResearchDataFrames:
     return FrozenResearchDataFrames(
-        bars=_verified(ResearchFrameKind.BARS, _bars()),
+        bars=_verified(ResearchFrameKind.BARS, _bars(member_days)),
         calendar=_verified(
             ResearchFrameKind.CALENDAR,
             pl.DataFrame(
@@ -497,6 +498,8 @@ def _benchmark(
 def _backtest(
     snapshot: ResearchSnapshotBinding,
     rules: VerifiedInstrumentRulesArtifact,
+    *,
+    engine_version: str = "0.1.0",
 ) -> BacktestExecutionConfigBinding:
     policy = default_stock_execution_policy()
     frozen = ExecutionEvidenceSource.FROZEN_SNAPSHOT_PIT
@@ -504,7 +507,7 @@ def _backtest(
         initial_cash_minor_units=100_000_000,
         currency="CNY",
         engine=VersionedExecutionComponent("ditto_backtest.engine_loop", 1),
-        engine_version="0.1.0",
+        engine_version=engine_version,
         rebalance_policy=VersionedExecutionComponent(
             "ditto_backtest.rebalance.daily",
             1,
@@ -780,6 +783,8 @@ def _fixture(
     rules: VerifiedInstrumentRulesArtifact | None = None,
     checkpoint_store: _CheckpointStore | None = None,
     execution_delay_sessions: int = 0,
+    member_days: tuple[tuple[float, float], tuple[float, float]] | None = None,
+    engine_version: str = "0.1.0",
 ) -> tuple[
     FrozenAuditResearchBacktestFactory,
     ResearchExecutionAudit,
@@ -787,7 +792,7 @@ def _fixture(
     _Builder,
     _Loader,
 ]:
-    frames = _frames()
+    frames = _frames(member_days)
     rules = _rules() if rules is None else rules
     snapshot = _snapshot(frames, rules)
     registry = ResearchFactorRegistry()
@@ -810,7 +815,7 @@ def _fixture(
     audit = _audit(
         binding,
         snapshot,
-        _backtest(snapshot, rules),
+        _backtest(snapshot, rules, engine_version=engine_version),
         execution_delay_sessions=execution_delay_sessions,
     )
     return (
@@ -1085,6 +1090,86 @@ def test_existing_runner_returns_real_selection_evidence_snapshot() -> None:
     assert type(result.selection_evidence) is SelectionEvidenceLog
     assert result.selection_evidence.initial_universe
     assert result.selection_evidence.selections
+
+
+def _research_report(
+    member_days: tuple[tuple[float, float], tuple[float, float]] | None,
+    engine_version: str,
+    *,
+    execution_delay_sessions: int = 0,
+) -> BacktestReport:
+    """跑一遍研究回测；member_days 给出成员两个交易日的 (参考昨收, 收盘)。"""
+    factory, audit, *_ = _fixture(
+        member_days=member_days,
+        engine_version=engine_version,
+        execution_delay_sessions=execution_delay_sessions,
+    )
+    return factory.build(audit, external_should_stop=_never_stop).service.run()
+
+
+def _session_orders(
+    report: BacktestReport, trade_date: str
+) -> list[tuple[int, int, str]]:
+    """某一交易日各笔订单的 (原数量, 终数量, 决策)。"""
+    return [
+        (record.original_quantity, record.final_quantity, record.decision)
+        for record in report.pre_trade_log
+        if record.trade_date == trade_date
+    ]
+
+
+def _delayed_report(execution_close: float, engine_version: str) -> BacktestReport:
+    """信号延迟一席：首日信号在次日成交。次日参考昨收 10.5，收盘取 execution_close。
+
+    收盘只改成持平或上行：这个夹具的选股会剔除收盘低于昨收的成员。
+    """
+    return _research_report(
+        ((10.0, 10.0), (10.5, execution_close)),
+        engine_version,
+        execution_delay_sessions=1,
+    )
+
+
+def test_research_backtest_sizes_at_the_frozen_reference_close() -> None:
+    """研究回测 0.2.0：次日参考昨收 10.5 不变，收盘取 10.6 或 11.0，提交股数不变。"""
+    baseline = _session_orders(_delayed_report(10.5, "0.2.0"), _DATES[1])
+    assert baseline == [(14_200, 14_200, "accepted")]
+
+    prices = []
+    for execution_close in (10.6, 11.0):
+        report = _delayed_report(execution_close, "0.2.0")
+        assert _session_orders(report, _DATES[1]) == baseline
+        assert [fill.filled_quantity for fill in report.fill_log] == [14_200]
+        prices.append(report.fill_log[0].fill_price)
+    # 提交股数不随收盘变，成交价随收盘变。
+    assert prices[0] < prices[1]
+
+
+def test_archived_research_audit_still_sizes_at_the_execution_close() -> None:
+    """审计绑定 0.1.0 的已存研究运行按原口径重放：执行日收盘决定提交股数。"""
+
+    def submitted(execution_close: float) -> list[tuple[int, int, str]]:
+        return _session_orders(_delayed_report(execution_close, "0.1.0"), _DATES[1])
+
+    assert submitted(10.5) == [(14_200, 14_200, "accepted")]
+    assert submitted(11.0) == [(13_600, 13_600, "accepted")]
+
+
+def test_research_backtest_skips_an_instrument_without_a_usable_reference() -> None:
+    """冻结参考昨收为 0：0.2.0 跳过该证券当日定量并写明原因，不拿收盘顶替。"""
+    report = _research_report(((0.0, 10.0), (10.5, 10.5)), "0.2.0")
+
+    first_day = [
+        (record.instrument_id, record.decision, record.reason)
+        for record in report.pre_trade_log
+        if record.trade_date == _DATES[0]
+    ]
+    assert first_day == [
+        (InstrumentId(_MEMBER_ID), "rejected", "missing_sizing_reference")
+    ]
+    assert _DATES[0] not in {
+        fill.event_time.date().isoformat() for fill in report.fill_log
+    }
 
 
 def test_factory_publishes_only_resumable_strategy_checkpoints() -> None:

@@ -130,3 +130,16 @@ class TestRowToSizingReference:
         assert snapshot.sizing_reference == SizingReference(
             price=10.0, known_on="2026-03-02"
         )
+
+    def test_suspension_carry_row_keeps_a_reference_and_the_suspension_flag(
+        self,
+    ) -> None:
+        """停牌估值行：参考昨收沿用前期收盘，当日能否成交由停牌标记单独决定。"""
+        snapshot = _row_to_snapshot(
+            "2026-03-03", _IID, _row(close=10.0, pre_close=10.0, is_suspended=True)
+        )
+
+        assert snapshot.is_suspended is True
+        assert snapshot.sizing_reference == SizingReference(
+            price=10.0, known_on="2026-03-03"
+        )
