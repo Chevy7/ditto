@@ -29,6 +29,7 @@ __all__ = [
     "EngineConfig",
     "EngineMode",
     "funded_buys_only_for",
+    "same_batch_proceeds_for",
     "sizing_price_field_for",
     "validate_canonical_sha256",
     "validate_effective_parameter_identity",
@@ -42,27 +43,30 @@ _CANONICAL_SPEC_HASH_RE = re.compile(r"^[0-9a-f]{64}$")
 # 改用提交前已可见的参考价，缺价则跳过该笔并披露。
 _EX_ANTE_SIZING_ENGINE_VERSION = (0, 2, 0)
 
+# 盘前校验在成交之前逐单进行；自 0.3.0 起同批次卖单先于买单，卖出款项计入
+# 买单验资，整单买不起时缩到买得起的整手。
+_SAME_BATCH_PROCEEDS_ENGINE_VERSION = (0, 3, 0)
 
-def _ex_ante_sizing(engine_version: str) -> bool:
+
+def _engine_at_least(engine_version: str, threshold: tuple[int, int, int]) -> bool:
     """
-    某引擎版本是否按事前口径定量。
+    某引擎版本是否不低于 threshold。
 
     旧清单可能不带引擎版本（空串），按 0.1.0 重放；其余版本必须是三段点分整数。
     """
     if not engine_version:
         return False
     parts = engine_version.split(".")
-    if len(parts) != len(_EX_ANTE_SIZING_ENGINE_VERSION) or not all(
-        part.isdigit() for part in parts
-    ):
+    if len(parts) != len(threshold) or not all(part.isdigit() for part in parts):
         msg = f"engine_version must be three dotted integers, got {engine_version!r}"
         raise ValueError(msg)
-    return tuple(int(part) for part in parts) >= _EX_ANTE_SIZING_ENGINE_VERSION
+    return tuple(int(part) for part in parts) >= threshold
 
 
 def sizing_price_field_for(engine_version: str) -> SizingPriceField:
     """某引擎版本的订单定量价来源。"""
-    return "sizing_reference" if _ex_ante_sizing(engine_version) else "close"
+    ex_ante = _engine_at_least(engine_version, _EX_ANTE_SIZING_ENGINE_VERSION)
+    return "sizing_reference" if ex_ante else "close"
 
 
 def funded_buys_only_for(engine_version: str) -> bool:
@@ -72,7 +76,18 @@ def funded_buys_only_for(engine_version: str) -> bool:
     事前定量按参考价换算股数、按执行日价格成交，上涨日整单成交会超出可用资金；
     0.2.0 起买得起多少成交多少，余量撤销并披露。
     """
-    return _ex_ante_sizing(engine_version)
+    return _engine_at_least(engine_version, _EX_ANTE_SIZING_ENGINE_VERSION)
+
+
+def same_batch_proceeds_for(engine_version: str) -> bool:
+    """
+    某引擎版本的验资是否把同批次卖出款项计入可用资金。
+
+    盘前校验先于成交；0.3.0 之前只看批次开始时的现金，换仓日依赖当日卖出款的
+    买单被拒。自 0.3.0 起卖单先于买单，卖出款项按估值价扣估算费用计入可用资金，
+    整单买不起时缩到买得起的整手。
+    """
+    return _engine_at_least(engine_version, _SAME_BATCH_PROCEEDS_ENGINE_VERSION)
 
 
 def validate_canonical_sha256(value: object, *, field_name: str) -> str:
@@ -177,7 +192,7 @@ class EngineConfig:
         parameter_overrides: 参数覆盖列表
         rebalance_freq: 调仓频率 (daily / weekly / monthly)
         engine_version: 引擎版本号 (用于 manifest/diff 追踪)。自 0.2.0 起订单按
-            提交前可见的参考价定量
+            提交前可见的参考价定量；自 0.3.0 起同批次卖出款项可用于买单验资
         execution_delay: 信号延迟执行交易日数 (T+N)，未到期目标保留在检查点
         knowledge_lag_days: 知识延迟天数
             （PIT 语义：knowledge_date = decision_date - lag）
@@ -202,7 +217,7 @@ class EngineConfig:
     strategy_run_id: str = ""
     parameter_overrides: tuple[str, ...] = ()
     rebalance_freq: str = "daily"
-    engine_version: str = "0.2.0"
+    engine_version: str = "0.3.0"
     execution_delay: int = 0
     knowledge_lag_days: int = 1
 

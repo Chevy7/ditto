@@ -645,7 +645,7 @@ class TestBacktestRuntimeBuilder:
 
     @pytest.mark.parametrize(
         ("recorded", "expected"),
-        [("0.1.0", "0.1.0"), ("0.2.0", "0.2.0"), (None, "0.1.0")],
+        [("0.1.0", "0.1.0"), ("0.2.0", "0.2.0"), ("0.3.0", "0.3.0"), (None, "0.1.0")],
     )
     def test_resumed_run_keeps_the_engine_version_of_its_parent(
         self, tmp_path, recorded, expected
@@ -709,7 +709,8 @@ class TestBacktestRuntimeBuilder:
         assert runtime.config.engine_version == expected
 
     @pytest.mark.parametrize(
-        ("recorded", "expected"), [(None, "0.1.0"), ("0.2.0", "0.2.0")]
+        ("recorded", "expected"),
+        [(None, "0.1.0"), ("0.2.0", "0.2.0"), ("0.3.0", "0.3.0")],
     )
     def test_takeover_keeps_the_engine_version_the_run_was_frozen_with(
         self, tmp_path, recorded, expected
@@ -742,17 +743,16 @@ class TestBacktestRuntimeBuilder:
 
         builder.build_published_runtime(config=config, version=1)
         key = "takeover:historical_inputs"
-        assert saved[key].metadata["engine_version"] == "0.2.0"
-        if recorded is None:
-            # 版本入档之前冻结的运行没有这个键。
-            saved[key] = replace(
-                saved[key],
-                metadata={
-                    name: value
-                    for name, value in saved[key].metadata.items()
-                    if name != "engine_version"
-                },
-            )
+        assert saved[key].metadata["engine_version"] == "0.3.0"
+        # 改写存档，模拟按旧版本冻结的运行：版本入档之前冻结的没有这个键。
+        metadata = {
+            name: value
+            for name, value in saved[key].metadata.items()
+            if name != "engine_version"
+        }
+        if recorded is not None:
+            metadata["engine_version"] = recorded
+        saved[key] = replace(saved[key], metadata=metadata)
 
         replay = builder.build_published_runtime(
             config=config, version=1, replay_frozen_inputs=True

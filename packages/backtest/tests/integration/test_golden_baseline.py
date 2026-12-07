@@ -8,8 +8,8 @@
     test_golden_baseline.py --inline-snapshot=fix -n 0 -v
 
 基线值通过 3 日 / 5 日固定 parquet 数据 + etf_rotation 策略建立。引擎 0.1.0
-按执行日收盘定量，0.2.0 起按提交前可见的参考价定量，两版各有一组金样：
-旧版对照保证归档运行按原口径重放，新版锁定事前定量后的读数。
+按执行日收盘定量，0.2.0 起按提交前可见的参考价定量，0.3.0 起同批次卖出款项可用于
+买单，三版各有一组金样：旧版对照保证归档运行按原口径重放，新版锁定各版口径下的读数。
 """
 
 from __future__ import annotations
@@ -274,7 +274,7 @@ class TestGoldenBaselineEngine010:
 
 @pytest.mark.snapshot
 class TestGoldenBaselineEngine020:
-    """引擎 0.2.0 的金样：订单按提交前可见的参考价定量，新运行默认走这版。"""
+    """引擎 0.2.0 的金样：订单按提交前可见的参考价定量。"""
 
     def test_3day_etf_rotation_baseline(
         self,
@@ -384,4 +384,119 @@ class TestGoldenBaselineEngine020:
             "sharpe_ratio": snapshot(-1.9883444783030038),
             "closed_trades": snapshot(3),
             "win_rate": snapshot(33.33333333333333),
+        }
+
+
+@pytest.mark.snapshot
+class TestGoldenBaselineEngine030:
+    """引擎 0.3.0 的金样：同批次卖出款项可用于买单，新运行默认走这版。"""
+
+    def test_3day_etf_rotation_baseline(
+        self,
+        tmp_path,
+        three_day_data,
+        etf_rotation_pipeline,
+        pre_trade_check,
+        fee_model,
+    ) -> None:
+        """3 日 ETF 轮动回测 — 换仓日用当日卖出款买入后的关键指标。"""
+        data_dir = write_parquet_data(tmp_path, three_day_data)
+
+        assert _baseline_metrics(
+            data_dir,
+            etf_rotation_pipeline,
+            pre_trade_check,
+            fee_model,
+            start_date="2026-01-05",
+            end_date="2026-01-07",
+            engine_version="0.3.0",
+        ) == {
+            "final_nav": snapshot(997803.5001199999),
+            "nav_series": snapshot(
+                (
+                    ("2026-01-05", 999500.9401199998),
+                    ("2026-01-06", 1009500.9401199998),
+                    ("2026-01-07", 997803.5001199999),
+                )
+            ),
+            "total_trades": snapshot(8),
+            "annualized_return": snapshot(-19.278573694435476),
+            "max_drawdown": snapshot(-1.1587349288262638),
+            "sharpe_ratio": snapshot(-0.7954078437404197),
+            "closed_trades": snapshot(4),
+            "win_rate": snapshot(50.0),
+        }
+
+    def test_5day_etf_rotation_baseline(
+        self,
+        tmp_path,
+        five_day_data,
+        etf_rotation_pipeline,
+        pre_trade_check,
+        fee_model,
+    ) -> None:
+        """5 日 ETF 轮动回测 — 换仓日用当日卖出款买入后的关键指标。"""
+        data_dir = write_parquet_data(tmp_path, five_day_data)
+
+        assert _baseline_metrics(
+            data_dir,
+            etf_rotation_pipeline,
+            pre_trade_check,
+            fee_model,
+            start_date="2026-01-05",
+            end_date="2026-01-09",
+            engine_version="0.3.0",
+        ) == {
+            "final_nav": snapshot(1040963.4731199999),
+            "nav_series": snapshot(
+                (
+                    ("2026-01-05", 999500.9401199998),
+                    ("2026-01-06", 1009500.9401199998),
+                    ("2026-01-07", 997803.5001199999),
+                    ("2026-01-08", 1030932.1681199998),
+                    ("2026-01-09", 1040963.4731199999),
+                )
+            ),
+            "total_trades": snapshot(16),
+            "annualized_return": snapshot(1194.4756052295356),
+            "max_drawdown": snapshot(-1.1587349288262638),
+            "sharpe_ratio": snapshot(41.13226839368926),
+            "closed_trades": snapshot(9),
+            "win_rate": snapshot(77.77777777777779),
+        }
+
+    def test_3day_etf_trend_swing_baseline(
+        self,
+        tmp_path,
+        three_day_data,
+        etf_trend_swing_pipeline,
+        pre_trade_check,
+        fee_model,
+    ) -> None:
+        """3 日 ETF 趋势追踪回测 — 换仓日用当日卖出款买入后的关键指标。"""
+        data_dir = write_parquet_data(tmp_path, three_day_data)
+
+        assert _baseline_metrics(
+            data_dir,
+            etf_trend_swing_pipeline,
+            pre_trade_check,
+            fee_model,
+            start_date="2026-01-05",
+            end_date="2026-01-07",
+            engine_version="0.3.0",
+        ) == {
+            "final_nav": snapshot(983598.97532),
+            "nav_series": snapshot(
+                (
+                    ("2026-01-05", 999500.9401199998),
+                    ("2026-01-06", 1009172.4986599997),
+                    ("2026-01-07", 983598.97532),
+                )
+            ),
+            "total_trades": snapshot(9),
+            "annualized_return": snapshot(-86.74461193996346),
+            "max_drawdown": snapshot(-2.5341082296591297),
+            "sharpe_ratio": snapshot(-2.206848254157098),
+            "closed_trades": snapshot(5),
+            "win_rate": snapshot(20.0),
         }

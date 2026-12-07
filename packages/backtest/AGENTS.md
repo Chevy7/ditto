@@ -10,6 +10,7 @@
 - step chain 各阶段职责单一、可替换、可独立测试。
 - 统计计算独立于主循环，不从报告层反向影响执行语义。
 - 回放、窗口和数据可见性改动必须使用 `ditto-pit-safety` 与未来哨兵测试。
+- 引擎版本到执行口径的映射只在 `ditto_backtest.config`（`sizing_price_field_for`、`funded_buys_only_for`、`same_batch_proceeds_for`）。步骤收引擎版本（`PreTradeStep`，必填）或由它推出的字段（`PlanningStep`、`ExecutionStep`）。新运行默认 0.3.0；重放、续跑与接管沿用清单里的版本。
 
 ## 验证与参考
 

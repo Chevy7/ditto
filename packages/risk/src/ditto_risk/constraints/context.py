@@ -70,6 +70,7 @@ class PreTradeContext:
         pending_tickets: 当日已提交待处理订单
         accepted_orders: 当前规划批次内已通过盘前风控的订单
         sizing_price_field: 盘前为订单估值所用的价格来源
+        sell_proceeds_available: 同批次已通过的卖单款项是否立即可用于买单验资
 
     """
 
@@ -81,6 +82,7 @@ class PreTradeContext:
     pending_tickets: tuple[PreTradeTicket, ...] = ()
     accepted_orders: tuple[PreTradeOrder, ...] = ()
     sizing_price_field: SizingPriceField = "close"
+    sell_proceeds_available: bool = False
 
     # -- 辅助方法 ---------------------------------------------------------
 
@@ -97,6 +99,19 @@ class PreTradeContext:
         if self.sizing_price_field == "sizing_reference":
             return snapshot.sizing_price(snapshot.trade_date)
         return snapshot.close
+
+    def valuation_price(self, order: PreTradeOrder) -> float | None:
+        """订单的估值价：限价单用委托价，其余按 sizing_price_field 取盘前估值价格。"""
+        if order.price is not None:
+            return order.price
+        return self.price_for(order.instrument_id)
+
+    def usable_valuation_price(self, order: PreTradeOrder) -> float | None:
+        """可用的估值价：缺失、非有限或非正时记 None，调用方按无从估值处理。"""
+        price = self.valuation_price(order)
+        if price is None or not math.isfinite(price) or price <= 0:
+            return None
+        return price
 
     def lot_size_for(self, iid: _InstrumentId) -> int:
         """从 rules[iid][0].lot_size 获取，默认 DEFAULT_LOT_SIZE。"""
@@ -119,28 +134,24 @@ class PreTradeContext:
             )
         return instrument_rules[2]
 
+    def estimate_order_fee(self, order: PreTradeOrder, price: float) -> float:
+        """估算某笔订单按给定价格成交的费用。"""
+        fee_schedule = self.fee_schedule_for(order.instrument_id)
+        if self.fee_model is None:
+            return 0.0
+        return self.fee_model.estimate(order, price, fee_schedule)
+
     def estimate_order_cost(self, order: PreTradeOrder) -> float:
         """估算订单成本 = price * quantity + fee。"""
-        price = order.price
-        if price is None:
-            price = self.price_for(order.instrument_id)
+        price = self.valuation_price(order)
         if price is None:
             # 事前参考价缺失时无从估值：按买不起处理，不按零成本放行。
             return math.inf if self.sizing_price_field == "sizing_reference" else 0.0
-        cost = order.quantity * price
-        fee_schedule = self.fee_schedule_for(order.instrument_id)
-        cost += (
-            self.fee_model.estimate(order, price, fee_schedule)
-            if self.fee_model is not None
-            else 0.0
-        )
-        return cost
+        return order.quantity * price + self.estimate_order_fee(order, price)
 
     def with_order_accepted(self, order: PreTradeOrder) -> PreTradeContext:
         """返回包含此订单影响的新上下文 — 保持 frozen 语义 (F1)。"""
-        price = order.price
-        if price is None:
-            price = self.price_for(order.instrument_id)
+        price = self.valuation_price(order)
         if price is None:
             return self
 
@@ -176,6 +187,21 @@ class PreTradeContext:
                 )
             else:
                 new_view = self.account_view
+            if (
+                self.sell_proceeds_available
+                and self.usable_valuation_price(order) is not None
+            ):
+                # 当日卖出资金当日可用（买入）、次日才可取：只加可用，不加已结算。
+                new_view = replace(
+                    new_view,
+                    cash=CashBook(
+                        available=self.account_view.cash.available
+                        + order.quantity * price
+                        - self.estimate_order_fee(order, price),
+                        settled=self.account_view.cash.settled,
+                        frozen=self.account_view.cash.frozen,
+                    ),
+                )
 
         return replace(
             self,

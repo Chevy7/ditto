@@ -91,8 +91,8 @@ _PARTS_PER_MILLION = 1_000_000
 _MINOR_UNITS_PER_CNY = 100
 _CONTRACT_VERSION = 1
 _CLOSING_AUCTION_PARTICIPATION_RATE = 0.05
-# 0.1.0 是已存研究运行的审计版本，按原口径重放；0.2.0 起事前定量。
-_SUPPORTED_ENGINE_VERSIONS = frozenset({"0.1.0", "0.2.0"})
+# 0.1.0、0.2.0 是已存研究运行的审计版本，按原口径重放；0.3.0 起同批次卖出款可用于买单。
+_SUPPORTED_ENGINE_VERSIONS = frozenset({"0.1.0", "0.2.0", "0.3.0"})
 
 
 def _error(reason: str, **details: object) -> AppProcessError:

@@ -21,7 +21,7 @@ from ditto_execution.orders.model import Order
 from ditto_execution.orders.status import OrderStatus
 from ditto_execution.orders.ticket import OrderTicket
 from ditto_execution.orders.trigger import OrderTrigger
-from ditto_execution.quantity_rounding import round_buy_qty
+from ditto_execution.quantity_rounding import affordable_buy_quantity
 from ditto_execution.reality.order import daily_buy_rejection, minimum_order_rejection
 from ditto_execution.reality.price import round_to_tick
 from ditto_kernel.identity import InstrumentId
@@ -596,25 +596,33 @@ class BacktestBrokerage:
                     )
                     self._order_book.cancel(ticket.order.client_id)
                 return fill_event
-            # 连最小申报量都买不起：整单按资金不足作废。
+            # 这一段一股都买不起：按资金不足终止，已成交的撤销余量。
             outcome = NoFill(reason=_INSUFFICIENT_CASH, can_retry=False)
 
         if isinstance(outcome, NoFill):
             self._record_execution_gap(
                 ticket, trade_date, outcome.reason, outcome.can_retry
             )
-        if isinstance(outcome, NoFill) and not outcome.can_retry:
-            order_evt = OrderEvent(
-                client_id=ticket.order.client_id,
-                trigger=OrderTrigger.INVALIDATE,
-                status=OrderStatus.INVALID,
-                message=outcome.reason,
-                timestamp=step_time,
-            )
-            self._order_book.update(ticket.with_invalid(order_evt), event=order_evt)
+            if not outcome.can_retry:
+                self._retire(ticket, outcome.reason, step_time)
         # can_retry=True: 保持 SUBMITTED, 下 step 再试
 
         return None
+
+    def _retire(self, ticket: OrderTicket, reason: str, step_time: datetime) -> None:
+        """不可重试的未成交：从未成交的订单作废，已有成交的撤销余量。"""
+        if ticket.filled_quantity > 0:
+            # 状态机不允许从部分成交作废；原因留在执行缺口里。
+            self._order_book.cancel(ticket.order.client_id)
+            return
+        order_evt = OrderEvent(
+            client_id=ticket.order.client_id,
+            trigger=OrderTrigger.INVALIDATE,
+            status=OrderStatus.INVALID,
+            message=reason,
+            timestamp=step_time,
+        )
+        self._order_book.update(ticket.with_invalid(order_evt), event=order_evt)
 
     def _record_execution_gap(
         self, ticket: OrderTicket, trade_date: str, reason: str, can_retry: bool
@@ -716,25 +724,21 @@ class BacktestBrokerage:
         与 minimum_order_rejection 的口径一致。
         """
         order = ticket.order
-        available = self._account.get_view().cash.available
-
-        def exceeds_cash(candidate: int) -> bool:
-            return (
-                candidate * fill_price
+        return affordable_buy_quantity(
+            quantity,
+            fill_price,
+            self._account.get_view().cash.available,
+            lambda shares: (
+                shares * fill_price
                 + self._model.fee_model.calculate(
-                    order.with_quantity(candidate), fill_price, candidate, fee_schedule
+                    order.with_quantity(shares), fill_price, shares, fee_schedule
                 )
-                > available
-            )
-
-        if not exceeds_cash(quantity):
-            return quantity
-        affordable = int(available / fill_price) if fill_price > 0 else quantity
-        candidate = round_buy_qty(min(quantity, affordable), definition.lot_size)
-        while candidate and exceeds_cash(candidate):
-            candidate -= definition.lot_size
-        minimum = trading_rule.min_order_quantity if ticket.filled_quantity == 0 else 0
-        return candidate if candidate >= minimum else 0
+            ),
+            definition.lot_size,
+            truncated_minimum=(
+                trading_rule.min_order_quantity if ticket.filled_quantity == 0 else 0
+            ),
+        )
 
     def _apply_fill(
         self,

@@ -9,6 +9,7 @@ import pytest
 from ditto_backtest.config import (
     EngineConfig,
     funded_buys_only_for,
+    same_batch_proceeds_for,
     sizing_price_field_for,
 )
 from ditto_backtest.data_feed import ProviderBackedDataFeed, _row_to_snapshot
@@ -58,15 +59,36 @@ class TestSizingPriceFieldForEngineVersion:
             if field.name == "engine_version"
         )
         assert isinstance(default, str)
-        assert default == "0.2.0"
+        assert default == "0.3.0"
         assert sizing_price_field_for(default) == "sizing_reference"
         assert funded_buys_only_for(default) is True
+        assert same_batch_proceeds_for(default) is True
 
     def test_funded_buys_follow_the_same_version_threshold(self) -> None:
         """事前定量有资金缺口，买单只成交买得起的数量与它自同一版本起生效。"""
         assert funded_buys_only_for("0.2.0") is True
         assert funded_buys_only_for("0.1.0") is False
         assert funded_buys_only_for("") is False
+
+
+class TestSameBatchProceedsForEngineVersion:
+    def test_from_0_3_0(self) -> None:
+        """自 0.3.0 起的版本都把同批次卖出款项计入买单验资。"""
+        assert same_batch_proceeds_for("0.3.0") is True
+        assert same_batch_proceeds_for("0.3.1") is True
+        assert same_batch_proceeds_for("1.0.0") is True
+
+    def test_off_for_older_and_unversioned_runs(self) -> None:
+        """0.2.0 及更早的归档、不带版本的旧清单仍只看批次开始时的现金。"""
+        assert same_batch_proceeds_for("0.2.0") is False
+        assert same_batch_proceeds_for("0.2.9") is False
+        assert same_batch_proceeds_for("0.1.0") is False
+        assert same_batch_proceeds_for("") is False
+
+    @pytest.mark.parametrize("version", ["0.3", "0.3.0.1", "0.-1.0", "abc"])
+    def test_malformed_version_is_rejected(self, version: str) -> None:
+        with pytest.raises(ValueError, match="engine_version"):
+            same_batch_proceeds_for(version)
 
 
 class TestRowToSizingReference:

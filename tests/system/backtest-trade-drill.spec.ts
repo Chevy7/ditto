@@ -11,8 +11,9 @@ function requiredEnvironment(name: string): string {
 const webOrigin = requiredEnvironment("DITTO_SYSTEM_WEB_ORIGIN");
 
 // fixture 常量（tests/system/fixtures/backtest_nav_app.py）：真实引擎产物，
-// 标的 2001001/2001002 有全区间日 K。引擎 0.2.0 按提交前可见的参考价定量：
-// 42 笔成交、38 笔已平仓交易（0.1.0 按执行日收盘定量，上涨日逐日减仓，为 149／118）。
+// 标的 2001001/2001002 有全区间日 K。引擎 0.3.0 起同批次卖出款项可用于买单：
+// 47 笔成交、31 笔已平仓交易（0.2.0 按参考价定量但换仓日的买单顺延，为 42／38；
+// 0.1.0 按执行日收盘定量，上涨日逐日减仓，为 149／118）。
 const RUN_ID = "sys-fx-nav-001";
 
 function captureBrowserErrors(page: Page): string[] {
@@ -128,9 +129,9 @@ test.describe
 
 		const records = page.locator("[data-info-unit='trade-record']");
 		await expect(records).toHaveCount(20);
-		await expect(page.getByText("显示 1–20 / 38 笔已平仓交易")).toBeVisible();
+		await expect(page.getByText("显示 1–20 / 31 笔已平仓交易")).toBeVisible();
 		await page.getByRole("button", { name: "下一页" }).press("Enter");
-		await expect(page.getByText("显示 21–38 / 38 笔已平仓交易")).toBeVisible();
+		await expect(page.getByText("显示 21–31 / 31 笔已平仓交易")).toBeVisible();
 
 		const exportButton = page.getByRole("button", { name: "导出全部已平仓交易 CSV" });
 		await exportButton.focus();
@@ -145,7 +146,7 @@ test.describe
 		const dataRows = csv
 			.split("\n")
 			.filter((line) => line && !line.startsWith("#") && !line.startsWith("trade_date,"));
-		expect(dataRows).toHaveLength(38);
+		expect(dataRows).toHaveLength(31);
 		// 每行都是日期/instrument 开头的结构化数据（与表格同源同口径）
 		for (const row of dataRows) {
 			expect(row).toMatch(/^\d{4}-\d{2}-\d{2},\d+,(buy|sell|long|short),/);

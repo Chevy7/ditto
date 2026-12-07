@@ -315,8 +315,8 @@ def _build_pre_trade_step(deps: StepDeps) -> PreTradeStep:
         event_bus=deps.event_bus,
         clock=deps.clock,
         risk_runtime=deps.risk_runtime,
-        # 盘前估值与计划器同用该引擎版本的定量价。
-        sizing_price_field=sizing_price_field_for(deps.config.engine_version),
+        # 盘前估值与验资的现金口径由引擎版本决定。
+        engine_version=deps.config.engine_version,
     )
 
 

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import math
 from types import MappingProxyType
 from unittest.mock import MagicMock
 
+import pytest
 from ditto_execution.orders.ids import ClientOrderId
 from ditto_execution.orders.model import Order
 from ditto_kernel.identity import InstrumentId
@@ -290,6 +292,79 @@ class TestWithOrderAccepted:
         new_ctx = ctx.with_order_accepted(order)
         # 新上下文的 account_view 与原始相同（replace 但无字段变更）
         assert new_ctx.account_view is ctx.account_view
+
+    def test_with_order_accepted_sell_leaves_cash_untouched_by_default(self) -> None:
+        """默认不把卖出款计入现金：卖出只递减可卖数量。"""
+        pos = _make_position(IID_A, quantity=1000, available_quantity=800)
+        ctx = _make_context(account_view=_make_account_view(positions={IID_A: pos}))
+        order = Order(
+            client_id=ClientOrderId("o1"),
+            instrument_id=IID_A,
+            order_type=OrderType.MARKET,
+            direction=OrderSide.SELL,
+            quantity=300,
+        )
+
+        new_ctx = ctx.with_order_accepted(order)
+
+        assert new_ctx.account_view.cash == CashBook(
+            available=50_000.0, settled=50_000.0, frozen=0.0
+        )
+
+    def test_with_order_accepted_sell_credits_proceeds_when_available(self) -> None:
+        """sell_proceeds_available：卖出款按估值价扣费用计入可用现金，已结算不变。"""
+        fee_model = MagicMock()
+        fee_model.estimate.return_value = 7.0
+        pos = _make_position(IID_A, quantity=1000, available_quantity=800)
+        ctx = _make_context(
+            fee_model=fee_model,
+            account_view=_make_account_view(positions={IID_A: pos}),
+            sell_proceeds_available=True,
+        )
+        order = Order(
+            client_id=ClientOrderId("o1"),
+            instrument_id=IID_A,
+            order_type=OrderType.MARKET,
+            direction=OrderSide.SELL,
+            quantity=300,
+        )
+
+        new_ctx = ctx.with_order_accepted(order)
+
+        # 当日卖出资金当日可用（买入）、次日才可取：只加可用，不加已结算。
+        assert new_ctx.account_view.cash == CashBook(
+            available=50_000.0 + 300 * 10.0 - 7.0, settled=50_000.0, frozen=0.0
+        )
+        assert new_ctx.account_view.positions[IID_A].available_quantity == 500
+
+    @pytest.mark.parametrize("price", [math.nan, math.inf, 0.0, -5.0])
+    def test_with_order_accepted_sell_skips_proceeds_at_an_unusable_price(
+        self, price: float
+    ) -> None:
+        """估值价非有限或非正：无从估算卖出款，现金原样，只递减可卖数量。"""
+        fee_model = MagicMock()
+        fee_model.estimate.return_value = 7.0
+        pos = _make_position(IID_A, quantity=1000, available_quantity=800)
+        ctx = _make_context(
+            fee_model=fee_model,
+            account_view=_make_account_view(positions={IID_A: pos}),
+            sell_proceeds_available=True,
+        )
+        order = Order(
+            client_id=ClientOrderId("o1"),
+            instrument_id=IID_A,
+            order_type=OrderType.LIMIT,
+            direction=OrderSide.SELL,
+            quantity=300,
+            price=price,
+        )
+
+        new_ctx = ctx.with_order_accepted(order)
+
+        assert new_ctx.account_view.cash == CashBook(
+            available=50_000.0, settled=50_000.0, frozen=0.0
+        )
+        assert new_ctx.account_view.positions[IID_A].available_quantity == 500
 
     def test_with_order_accepted_no_price(self) -> None:
         """无价格时返回原上下文。"""

@@ -135,10 +135,10 @@ test("declared split rescales holdings, halts without fills and resumes at the n
 		0,
 	);
 	expect(splitPosition.quantity).toBe(buy.quantity * 4 + netOnSplit);
-	// Engine 0.2.0 sizes at the exchange's converted reference 0.596, so the
+	// Engine 0.2.0 and later size at the exchange's converted reference 0.596, so the
 	// split session tops up two lots at the 0.6 close and the average cost
 	// moves with that fill; 0.1.0 sized at the close and sold instead.
-	expect(report.engine_version).toBe("0.2.0");
+	expect(report.engine_version).toBe("0.3.0");
 	expect(splitFills.map((f) => [f.direction, f.quantity, f.price])).toEqual([["buy", 200, 0.6]]);
 	expect(splitPosition.market_value).toBeCloseTo(splitPosition.quantity * 0.6, 5);
 

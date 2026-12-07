@@ -22,13 +22,14 @@ from ditto_backtest.simulation.settlement import (
 from ditto_backtest.simulation.slippage import FixedBpsSlippage
 from ditto_execution.brokerage import ProcessInput
 from ditto_execution.errors import FillProcessingError
-from ditto_execution.fills import Filled
+from ditto_execution.fills import Filled, NoFill
 from ditto_execution.orders.book import OrderBook
 from ditto_execution.orders.ids import ClientOrderId
 from ditto_execution.orders.journal import InMemoryOrderEventJournal
 from ditto_execution.orders.model import Order
 from ditto_execution.orders.status import OrderStatus
 from ditto_execution.orders.trigger import OrderTrigger
+from ditto_execution.reality import AShareFeeModel
 from ditto_execution.reality.ordinary_equity import (
     CashEquityListing,
     ordinary_equity_rules,
@@ -140,6 +141,26 @@ class _PartialFillModel:
                 leaves_quantity=order.quantity - self._filled_quantity,
             )
         )
+
+
+class _FillOnceThenExpireModel:
+    """首次成交一段，之后以不可重试的原因不再成交。"""
+
+    def __init__(self, filled_quantity: int) -> None:
+        self._first = _PartialFillModel(filled_quantity)
+        self._calls = 0
+
+    def try_fill(
+        self,
+        order: Order,
+        market: MarketSnapshot,
+        definition: InstrumentDefinition,
+        trading_rule: TradingRuleSet,
+    ) -> Filled | NoFill:
+        self._calls += 1
+        if self._calls > 1:
+            return NoFill(reason="price_out_of_range", can_retry=False)
+        return self._first.try_fill(order, market, definition, trading_rule)
 
 
 @pytest.fixture
@@ -606,6 +627,29 @@ class TestFundedBuysOnly:
         assert ticket.status is OrderStatus.PARTIALLY_FILLED
         assert brk.execution_gaps() == ()
 
+    def test_affordable_volume_cap_below_the_dated_minimum_still_fills(self) -> None:
+        """成交量上限把单日可成交压到最低申报量以下、账户买得起：照常成交，订单不作废。"""
+        brk = self._minimum_200_brokerage(
+            1_000_000.0, AShareFillModel(participation_rate=0.05)
+        )
+        brk.place_order(_order(quantity=1000))
+        process_input = replace(
+            _funded_input(),
+            bars={
+                InstrumentId(1): _market_snapshot(
+                    close=11.0, low=10.5, high=11.5, volume=1_000.0
+                )
+            },
+        )
+
+        first = brk.process_pending(process_input)
+        second = brk.process_pending(process_input)
+
+        assert [fill.filled_quantity for fill in (*first, *second)] == [50, 50]
+        ticket = brk._order_book.get(ClientOrderId(value="ORD-001"))
+        assert ticket is not None
+        assert ticket.status is OrderStatus.PARTIALLY_FILLED
+
     def test_nothing_affordable_invalidates_the_order(self) -> None:
         brk = self._brokerage(900.0, record_gaps=True)
         brk.place_order(_order(quantity=1000))
@@ -694,6 +738,69 @@ class TestFundedBuysOnly:
         (sell,) = brk.process_pending(_funded_input())
 
         assert sell.filled_quantity == 1000
+
+
+class TestNonRetryableNoFillOnPartialTicket:
+    """已有成交的订单遇到不可重试的未成交：撤销余量。状态机不允许从部分成交作废。"""
+
+    @staticmethod
+    def _gaps(brk: BacktestBrokerage) -> list[tuple[str, bool]]:
+        return [(gap.reason, gap.can_retry) for gap in brk.execution_gaps() or ()]
+
+    def test_unaffordable_last_chunk_cancels_the_remainder(self) -> None:
+        """分七段成交、每段付最低佣金后，余款不够买最后一段：撤销余量并记缺口。"""
+        brk = BacktestBrokerage(
+            account=_account(11_000.0),
+            order_book=_order_book(),
+            model=BrokerageModel(
+                fill_model=AShareFillModel(participation_rate=0.137),
+                fee_model=AShareFeeModel(),
+                slippage_model=FixedBpsSlippage(bps=0),
+            ),
+            record_execution_gaps=True,
+        )
+        brk.place_order(_order(quantity=1000))
+        process_input = replace(
+            _funded_input(),
+            bars={
+                InstrumentId(1): _market_snapshot(
+                    close=11.0, low=10.5, high=11.5, volume=1_000.0
+                )
+            },
+        )
+
+        # 第八次起余款 416 元买不起最后 41 股（456 元），也买不起一手。
+        for _ in range(10):
+            brk.process_pending(process_input)
+
+        ticket = brk._order_book.get(ClientOrderId(value="ORD-001"))
+        assert ticket is not None
+        assert ticket.status is OrderStatus.CANCELED
+        assert ticket.filled_quantity == 959
+        assert self._gaps(brk) == [("insufficient_cash", False)]
+        assert brk.get_account().cash.available >= 0
+
+    def test_any_other_non_retryable_reason_cancels_the_remainder(self) -> None:
+        """资金以外的原因同样撤销余量：原因记进执行缺口，已成交的仓位保留。"""
+        brk = BacktestBrokerage(
+            account=_account(),
+            order_book=_order_book(),
+            model=BrokerageModel(
+                fill_model=_FillOnceThenExpireModel(filled_quantity=300),
+                slippage_model=FixedBpsSlippage(bps=0),
+            ),
+            record_execution_gaps=True,
+        )
+        brk.place_order(_order(quantity=1000))
+
+        assert len(brk.process_pending(_process_input())) == 1
+        brk.process_pending(_process_input())
+
+        ticket = brk._order_book.get(ClientOrderId(value="ORD-001"))
+        assert ticket is not None
+        assert (ticket.status, ticket.filled_quantity) == (OrderStatus.CANCELED, 300)
+        assert brk.get_account().positions[InstrumentId(1)].quantity == 300
+        assert self._gaps(brk) == [("price_out_of_range", False)]
 
 
 # ---------------------------------------------------------------------------
