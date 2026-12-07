@@ -44,6 +44,52 @@ def empty_release_registrations(monkeypatch):
 
 
 @pytest.mark.parametrize(
+    "first_line",
+    [
+        "concat inputs should all have the same schema",
+        'missing prior suspension valuation: [{"instrument_id":1000001}]',
+        "got {} rows",
+        "{outcome}",
+        "unmatched { brace",
+    ],
+)
+def test_failed_close_session_keeps_the_exception_text(
+    tmp_path, monkeypatch, first_line
+):
+    """A failure logged without its message costs a full reproduction (local-157).
+
+    Fail-closed errors in this codebase put braces on their first line.
+    """
+    day = date(2026, 11, 20)
+    column = "valuation_prior_native_factor"
+    error = ValueError(first_line + "\n" + "x" * 600 + f" {column} from ?token=secret")
+    monkeypatch.setattr(close_session, "make_app_container", Mock(return_value=Mock()))
+    monkeypatch.setattr(close_session, "close_operations_root", lambda _: tmp_path)
+    monkeypatch.setattr(close_session, "_run_close_session", Mock(side_effect=error))
+    logged: list[tuple[str, dict[str, object]]] = []
+    sink_id = close_session.logger.add(
+        lambda message: logged.append(
+            (str(message.record["message"]), dict(message.record["extra"]))
+        )
+    )
+    try:
+        with pytest.raises(ValueError) as caught:
+            run_close_session(day)
+    finally:
+        close_session.logger.remove(sink_id)
+    assert caught.value is error
+    outcomes = [
+        (text, extra)
+        for text, extra in logged
+        if extra.get("event") == "close_publication_outcome"
+    ]
+    assert [text for text, _ in outcomes] == [f"Close publication failed: {first_line}"]
+    detail = str(outcomes[0][1]["failure_detail"])
+    assert column in detail
+    assert "?token=secret" not in detail
+
+
+@pytest.mark.parametrize(
     ("sunday_known", "monday_open", "due"),
     [
         (True, True, "2026-11-30"),

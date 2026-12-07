@@ -11,6 +11,10 @@
 - 本包只提供配置工具；环境配置加载发生在 apps。
 - 通用存储与数据库抽象不得吸收 data/execution/analysis 的领域 schema。
 
+## 公共入口
+
+- `foundation.observability.logging`：`configure_logging`、`logger`，以及 `failure_detail`（抹掉查询串和用户信息的异常原文，供可导出的留证使用）。
+
 ## 验证与参考
 
 - `uv run --no-sync pytest packages/platform/tests`

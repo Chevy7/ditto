@@ -36,6 +36,7 @@ from ditto_platform.foundation.concurrency.filelock import (
     FileLockManager,
     LockAcquisitionError,
 )
+from ditto_platform.foundation.observability.logging import failure_detail
 from ditto_platform.foundation.util.io import atomic_bytes_write
 from ditto_platform.services.notification.config import NotificationSettings
 from ditto_platform.services.notification.template import TemplateEngine
@@ -538,11 +539,17 @@ def run_close_session(
                 day, scheduled_cutoff, repair_attempts, reconcile_publication
             )
         except Exception as exc:
+            # Long enough to hold both sides of a schema mismatch.
+            detail = failure_detail(exc, limit=4000)
+            # The first line goes in as an argument: loguru formats a message that
+            # carries extras, and exception text is full of braces.
             logger.warning(
-                "Close publication failed",
+                "Close publication failed: {}",
+                detail.partition(chr(10))[0],
                 event="close_publication_outcome",
                 outcome="error",
                 failure_type=type(exc).__name__,
+                failure_detail=detail,
                 process_peak_rss_bytes=peak_rss_bytes(),
                 duration_seconds=perf_counter() - started,
             )
