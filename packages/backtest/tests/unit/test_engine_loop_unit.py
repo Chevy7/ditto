@@ -1019,7 +1019,7 @@ class TestRuleProviderInjection:
         # planner.plan received rules
         planner.plan.assert_called_once()
         call_kwargs = planner.plan.call_args[1]
-        assert call_kwargs["rules"] == rules
+        assert call_kwargs["context"].rules == rules
 
     def test_no_rule_provider_planner_no_rules(self) -> None:
         """rule_provider 为 None 时，planner.plan 收到 rules=None。"""
@@ -1064,7 +1064,7 @@ class TestRuleProviderInjection:
 
         planner.plan.assert_called_once()
         call_kwargs = planner.plan.call_args[1]
-        assert call_kwargs["rules"] is None
+        assert call_kwargs["context"].rules is None
 
 
 class TestEmptyPlanNoOrders:
@@ -1984,7 +1984,7 @@ class TestExecutionDelay:
         assert first_call_target.trade_date == "2026-02-27"
         assert first_call_target.positions == {InstrumentId(2): 0.75}
         assert first_call_target.cash_target == 0.25
-        assert planner.plan.call_args_list[0][1]["locked_instruments"] == {
+        assert planner.plan.call_args_list[0][1]["context"].locked_instruments == {
             InstrumentId(2)
         }
         assert result.last_checkpoint is not None

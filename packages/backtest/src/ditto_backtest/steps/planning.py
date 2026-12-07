@@ -10,7 +10,7 @@ PlanningStep -- 获取规则 + 调用 planner.plan().
 
 from __future__ import annotations
 
-from ditto_execution.planner import ExecutionPlanner
+from ditto_execution.planner import ExecutionPlanner, PlanContext
 from ditto_kernel import traced
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.trading import (
@@ -67,11 +67,13 @@ class PlanningStep:
             target=target,
             account_view=account_view,
             trade_date=ctx.time_context.trade_date,
-            market_snapshots=ctx.bars,
-            rules=rules,
-            locked_instruments=self._strategy_context.get_locked_instruments(),
-            order_book=ctx.order_book,
-            sizing_price_field=self._sizing_price_field,
+            context=PlanContext(
+                market_snapshots=ctx.bars,
+                rules=rules,
+                locked_instruments=self._strategy_context.get_locked_instruments(),
+                order_book=ctx.order_book,
+                sizing_price_field=self._sizing_price_field,
+            ),
         )
 
         ctx.execution_plan = plan

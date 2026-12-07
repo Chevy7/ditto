@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from types import MappingProxyType
 from unittest.mock import Mock
 
@@ -10,6 +11,7 @@ import pytest
 from ditto_backtest.config import EngineConfig
 from ditto_backtest.data_feed import Slice
 from ditto_backtest.engine import EngineLoop, EngineOptions
+from ditto_execution.planner import PlanContext
 from ditto_kernel.clock import SimulatedClock
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.strategy import RiskScope
@@ -764,6 +766,15 @@ def _make_mock_plan() -> Mock:
     )
 
 
+def _capture_locks(captured: list[set[int]], plan: Mock, **kwargs: object) -> Mock:
+    """planner.plan 的替身：记下每次调用时上下文里的锁定标的。"""
+    context = kwargs["context"]
+    assert isinstance(context, PlanContext)
+    assert context.locked_instruments is not None
+    captured.append(set(context.locked_instruments))
+    return plan
+
+
 def _make_target_portfolio(
     positions: dict[int, float] | None = None,
 ) -> TargetPortfolio:
@@ -816,7 +827,7 @@ class TestEngineLoopPostTradeIntegration:
         )
 
         call_kwargs = planner.plan.call_args[1]
-        assert 1 in call_kwargs["locked_instruments"]
+        assert 1 in call_kwargs["context"].locked_instruments
 
     def test_no_post_trade_guard_no_locks(self) -> None:
         """post_trade_guard=None → planner.plan 收到空 locked_instruments。"""
@@ -839,23 +850,19 @@ class TestEngineLoopPostTradeIntegration:
         )
 
         call_kwargs = planner.plan.call_args[1]
-        assert call_kwargs["locked_instruments"] == set()
+        assert call_kwargs["context"].locked_instruments == set()
 
     def test_daily_locks_cleared_at_start_of_each_step(self) -> None:
         """每日 _step 开始时 _locked_instruments 被清空。"""
         plan = _make_mock_plan()
         captured_locks: list[set[int]] = []
 
-        def capture_plan(**kwargs: object) -> Mock:
-            captured_locks.append(set(kwargs["locked_instruments"]))  # type: ignore[index]
-            return plan
-
         data_feed, pipeline, planner, brokerage, pre_trade_check, fee_model = (
             self._setup_common_mocks(
                 trading_days=["2026-01-15", "2026-01-16"],
                 target=_make_target_portfolio({1: 0.3}),
                 plan=plan,
-                planner_side_effect=capture_plan,
+                planner_side_effect=partial(_capture_locks, captured_locks, plan),
             )
         )
 
@@ -926,7 +933,7 @@ class TestEngineLoopPostTradeIntegration:
         )
 
         call_kwargs = planner.plan.call_args[1]
-        assert call_kwargs["locked_instruments"] == set()
+        assert call_kwargs["context"].locked_instruments == set()
 
     def test_alert_action_type_not_added_to_locks(self) -> None:
         """ALERT action type 不应加入 locked_instruments (只有 REDUCE/LIQUIDATE)。"""
@@ -963,23 +970,19 @@ class TestEngineLoopPostTradeIntegration:
         )
 
         call_kwargs = planner.plan.call_args[1]
-        assert call_kwargs["locked_instruments"] == set()
+        assert call_kwargs["context"].locked_instruments == set()
 
     def test_cooldown_lock_persists_to_next_day(self) -> None:
         """带 cooldown_until 的锁定在次日仍然生效。"""
         plan = _make_mock_plan()
         captured_locks: list[set[int]] = []
 
-        def capture_plan(**kwargs: object) -> Mock:
-            captured_locks.append(set(kwargs["locked_instruments"]))  # type: ignore[index]
-            return plan
-
         data_feed, pipeline, planner, brokerage, pre_trade_check, fee_model = (
             self._setup_common_mocks(
                 trading_days=["2026-01-15", "2026-01-16"],
                 target=_make_target_portfolio({1: 0.3}),
                 plan=plan,
-                planner_side_effect=capture_plan,
+                planner_side_effect=partial(_capture_locks, captured_locks, plan),
             )
         )
 
@@ -1020,16 +1023,12 @@ class TestEngineLoopPostTradeIntegration:
         plan = _make_mock_plan()
         captured_locks: list[set[int]] = []
 
-        def capture_plan(**kwargs: object) -> Mock:
-            captured_locks.append(set(kwargs["locked_instruments"]))  # type: ignore[index]
-            return plan
-
         data_feed, pipeline, planner, brokerage, pre_trade_check, fee_model = (
             self._setup_common_mocks(
                 trading_days=["2026-01-15", "2026-01-16", "2026-01-17"],
                 target=_make_target_portfolio({1: 0.3}),
                 plan=plan,
-                planner_side_effect=capture_plan,
+                planner_side_effect=partial(_capture_locks, captured_locks, plan),
             )
         )
 
@@ -1072,16 +1071,12 @@ class TestEngineLoopPostTradeIntegration:
         plan = _make_mock_plan()
         captured_locks: list[set[int]] = []
 
-        def capture_plan(**kwargs: object) -> Mock:
-            captured_locks.append(set(kwargs["locked_instruments"]))  # type: ignore[index]
-            return plan
-
         data_feed, pipeline, planner, brokerage, pre_trade_check, fee_model = (
             self._setup_common_mocks(
                 trading_days=["2026-01-15", "2026-01-16"],
                 target=_make_target_portfolio({1: 0.3, 2: 0.2}),
                 plan=plan,
-                planner_side_effect=capture_plan,
+                planner_side_effect=partial(_capture_locks, captured_locks, plan),
             )
         )
 

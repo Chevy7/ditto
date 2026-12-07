@@ -9,6 +9,7 @@
 - Broker Gateway 只表达 Paper 模拟与 recording wrapper；本产品不实现或装配真实券商 adapter。
 - 订单、成交和审计状态变化必须可追踪，不允许静默吞错。
 - A 股 T+1、涨跌停、费用与滑点语义集中在 execution reality。
+- `ExecutionPlanner.plan(target, account_view, trade_date, context)` 的输入由 `ditto_execution.planner.PlanContext` 收拢；回测引擎自 0.2.0 起传 `sizing_price_field="sizing_reference"`。
 
 ## 验证与参考
 

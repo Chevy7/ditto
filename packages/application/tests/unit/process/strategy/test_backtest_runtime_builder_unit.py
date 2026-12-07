@@ -33,7 +33,7 @@ from ditto_backtest.result import (
 )
 from ditto_backtest.simulation.fill import AShareFillModel
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
-from ditto_execution.planner import SimpleExecutionPlanner
+from ditto_execution.planner import PlanContext, SimpleExecutionPlanner
 from ditto_execution.reality import AShareFeeModel
 from ditto_kernel.identity import InstrumentId
 from ditto_risk.pre_trade import CompositePreTradeCheck
@@ -199,8 +199,10 @@ class TestBacktestRuntimeBuilder:
             ),
             runtime.brokerage.get_account(),
             "2026-01-12",
-            rules=runtime.rule_provider.get_rules("2026-01-12", [iid]),
-            market_snapshots=bars,
+            context=PlanContext(
+                rules=runtime.rule_provider.get_rules("2026-01-12", [iid]),
+                market_snapshots=bars,
+            ),
         )
         assert not plan.orders
         assert plan.blocked_orders[0].reason == "suspended"
