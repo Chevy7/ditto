@@ -197,8 +197,13 @@ def _make_market_df(
     low_prices: list[float] | None = None,
     volumes: list[float] | None = None,
 ) -> pl.DataFrame:
-    """构建单个标的的市场数据 DataFrame。"""
+    """构建单个标的的市场数据 DataFrame。
+
+    pre_close 是交易所参考昨收，引擎 0.2.0 用它做订单定量；首日按无隔夜跳空
+    取当日收盘，prev_close 与之同值。
+    """
     n = len(dates)
+    reference = [close_prices[0], *close_prices[:-1]]
     return pl.DataFrame(
         {
             "trade_date": dates,
@@ -206,7 +211,8 @@ def _make_market_df(
             "high": high_prices or [c * 1.01 for c in close_prices],
             "low": low_prices or [c * 0.99 for c in close_prices],
             "close": close_prices,
-            "prev_close": [close_prices[0], *close_prices[:-1]],
+            "pre_close": reference,
+            "prev_close": reference,
             "volume": volumes or [1_000_000.0] * n,
             "amount": [c * 1_000_000.0 for c in close_prices],
             "is_suspended": [False] * n,
@@ -226,6 +232,7 @@ def _make_market_df_with_limits(
 ) -> pl.DataFrame:
     """构建带涨跌停限制的市场数据 DataFrame。"""
     n = len(dates)
+    reference = [close_prices[0], *close_prices[:-1]]
     return pl.DataFrame(
         {
             "trade_date": dates,
@@ -233,7 +240,8 @@ def _make_market_df_with_limits(
             "high": high_prices or [c * 1.01 for c in close_prices],
             "low": low_prices or [c * 0.99 for c in close_prices],
             "close": close_prices,
-            "prev_close": [close_prices[0], *close_prices[:-1]],
+            "pre_close": reference,
+            "prev_close": reference,
             "volume": volumes or [1_000_000.0] * n,
             "amount": [c * 1_000_000.0 for c in close_prices],
             "is_suspended": [False] * n,

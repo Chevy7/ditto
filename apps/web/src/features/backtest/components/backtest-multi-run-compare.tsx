@@ -192,7 +192,7 @@ function CaliberTable({
 					? `未核对轴（成员双方均未记录，不阻断合并但不构成核对）：${unverifiedAxes
 							.map((axis) => CALIBER_AXIS_LABELS[axis])
 							.join("、")}。`
-					: "五个口径轴均已按各 run 已发布 report 核对。"}
+					: "各口径轴均已按各 run 已发布 report 核对。"}
 			</p>
 		</div>
 	);
@@ -302,7 +302,7 @@ export function BacktestMultiRunCompare({ runs }: { readonly runs: readonly Back
 				.join("；")}；口径核对：${
 				partition.unverifiedAxes.length > 0
 					? `一致（未记录轴：${partition.unverifiedAxes.map((axis) => CALIBER_AXIS_LABELS[axis]).join("、")}）`
-					: "五轴一致"
+					: "各轴一致"
 			}`,
 			snapshotId: null,
 			knowledgeCutoff: null,

@@ -2,24 +2,33 @@ import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import type { BacktestNavPoint, BacktestReport, BacktestRun } from "../types";
 
 /**
- * 普通回测比较前的口径核对（资产池、币种、时间样本、收益定义、费用）。
+ * 普通回测比较前的口径核对（资产池、币种、时间样本、收益定义、费用、引擎版本）。
  *
  * 全部事实直接来自各 run 已发布 report 的既读结果，不另发请求、不在前端
  * 重算金融规则：
  * - 资产池 = usage_context.input_instrument_ids（引擎清单的实际输入集合，
  *   升序去重；空集合视为未记录）；
- * - 币种 = 逐笔费用账单或分红账本声明的币种；
+ * - 币种 = 逐笔费用账单或分红账单声明的币种；
  * - 时间样本 = 报告期间（start → end）；
  * - 收益定义 = 用途/历史可得性（usage_context 本身已记录时；契约允许
  *   「已记录但 input ids 为空」，故此轴的已记录判定与资产池独立）；
- * - 费用口径 = 费用账单 policy。
+ * - 费用口径 = 费用账单 policy；
+ * - 引擎版本 = 产出报告的回测引擎版本（0.1.0 按执行日收盘定量，
+ *   自 0.2.0 起按提交前可见的参考价定量，净值不可直接叠加）。
  *
- * 合并规则：只有已发布 report 且五轴「同记录同值」的 run 才并入同一叠加；
+ * 合并规则：只有已发布 report 且各轴「同记录同值」的 run 才并入同一叠加；
  * 双方都未记录的轴不阻断合并，但作为未核对轴披露；任一侧记录而另一侧
  * 未记录、或双方记录不同，即为不兼容，分开解释。不改起点、不制造排名。
  */
 
-export const CALIBER_AXES = ["assetPool", "currency", "period", "returnDefinition", "feePolicy"] as const;
+export const CALIBER_AXES = [
+	"assetPool",
+	"currency",
+	"period",
+	"returnDefinition",
+	"feePolicy",
+	"engineVersion",
+] as const;
 
 export type CaliberAxis = (typeof CALIBER_AXES)[number];
 
@@ -29,6 +38,7 @@ export const CALIBER_AXIS_LABELS: Readonly<Record<CaliberAxis, string>> = {
 	period: "时间样本",
 	returnDefinition: "收益定义",
 	feePolicy: "费用口径",
+	engineVersion: "引擎版本",
 };
 
 /** report 读取结果：已发布 / 未发布（404）/ 读取中 / 读取失败。 */
@@ -63,6 +73,7 @@ export function caliberFacts(run: BacktestRun, outcome: ReportReadOutcome): Cali
 			period,
 			returnDefinition: usage !== null ? `${usage.intendedUse} · ${usage.historicalAvailability}` : null,
 			feePolicy: report?.feeStatement?.policy ?? null,
+			engineVersion: report?.engineVersion ?? null,
 		},
 	};
 }
@@ -140,7 +151,7 @@ export function commonWindowReturns(
 export type ComparabilityPartition = {
 	/** 锚点：首个已发布 report 的 run（按选择顺序）。 */
 	readonly anchorRunId: string | null;
-	/** 与锚点五轴兼容、并入同一叠加的 run id（含锚点）。 */
+	/** 与锚点各轴兼容、并入同一叠加的 run id（含锚点）。 */
 	readonly members: readonly string[];
 	/** 不并入叠加的 run 及逐轴原因。 */
 	readonly excluded: readonly ComparabilityExcluded[];

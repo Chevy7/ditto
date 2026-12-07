@@ -8,6 +8,7 @@ ProviderBackedDataFeed 通过 DataProvider Protocol 获取数据.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
@@ -20,6 +21,7 @@ import polars as pl
 from ditto_data.provider import BarQuery, DataProvider
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.trading import MarketSnapshot as _MarketSnapshot
+from ditto_kernel.trading import SizingReference
 
 from ditto_backtest.manifest_types import InputRef
 from ditto_backtest.provenance import aggregate_source_snapshot_id
@@ -266,7 +268,21 @@ def _row_to_snapshot(
             if row.get("avg_volume_20d") is not None
             else None
         ),
+        # 事前定量只认交易所参考昨收 pre_close（开盘前已公开）。没有 pre_close 的
+        # 行（含首行用当日收盘补出的 prev_close）不提供参考价，由引擎 0.2.0 跳过。
+        # 直接读行而不加列：消费行的哈希写进清单，列集变化会让旧运行无法重放。
+        sizing_reference=_sizing_reference(row.get("pre_close"), date),
     )
+
+
+def _sizing_reference(pre_close: object, known_on: str) -> SizingReference | None:
+    """把交易所参考昨收转成事前参考价；非正、非有限或缺失时为 None。"""
+    if isinstance(pre_close, bool) or not isinstance(pre_close, (int, float)):
+        return None
+    price = float(pre_close)
+    if not math.isfinite(price) or price <= 0:
+        return None
+    return SizingReference(price=price, known_on=known_on)
 
 
 def _source_snapshot_sets_by_instrument(

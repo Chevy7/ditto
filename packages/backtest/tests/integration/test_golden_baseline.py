@@ -3,11 +3,13 @@
 使用确定性回测数据验证引擎输出的一致性，作为后续 Phase 迁移的回归安全网。
 任何破坏回测结果一致性的代码变更都会导致断言失败。
 
-快照值通过 inline-snapshot 自动管理，更新方式:
-  uv run --no-sync pytest packages/backtest/tests/integration/ \\
-    test_golden_baseline.py --snapshot-update -v
+快照值通过 inline-snapshot 自动管理，更新方式（须关掉 xdist 才会生效）:
+  .venv/bin/pytest packages/backtest/tests/integration/ \\
+    test_golden_baseline.py --inline-snapshot=fix -n 0 -v
 
-基线值通过 3 日 / 5 日固定 parquet 数据 + etf_rotation 策略建立。
+基线值通过 3 日 / 5 日固定 parquet 数据 + etf_rotation 策略建立。引擎 0.1.0
+按执行日收盘定量，0.2.0 起按提交前可见的参考价定量，两版各有一组金样：
+旧版对照保证归档运行按原口径重放，新版锁定事前定量后的读数。
 """
 
 from __future__ import annotations
@@ -53,6 +55,7 @@ def _build_engine_with_audit(
     fee_model,
     start_date: str,
     end_date: str,
+    engine_version: str,
 ) -> tuple[EngineLoop, ExecutionAuditCollector]:
     """组装带审计收集器的回测引擎。"""
     audit = ExecutionAuditCollector()
@@ -77,6 +80,7 @@ def _build_engine_with_audit(
         mode=EngineMode.BACKTEST,
         strategy_id="golden-baseline",
         strategy_run_id="golden-baseline",
+        engine_version=engine_version,
     )
     clock = SimulatedClock(
         initial=datetime(
@@ -94,6 +98,7 @@ def _build_engine_with_audit(
     engine = EngineLoop(
         config=config,
         pipeline=pipeline,
+        # 定量价由引擎按版本选，装配点不另行接线。
         planner=SimpleExecutionPlanner(),
         brokerage=BacktestBrokerage(
             account=account,
@@ -111,9 +116,46 @@ def _build_engine_with_audit(
     return engine, audit
 
 
+def _baseline_metrics(
+    data_dir,
+    pipeline,
+    pre_trade_check,
+    fee_model,
+    start_date: str,
+    end_date: str,
+    engine_version: str,
+) -> dict[str, float]:
+    """跑一遍金样场景，返回要锁定的关键指标。"""
+    engine, audit = _build_engine_with_audit(
+        data_dir,
+        pipeline,
+        pre_trade_check,
+        fee_model,
+        start_date,
+        end_date,
+        engine_version,
+    )
+
+    result = engine.run()
+    report = build_report(audit, run_id=result.run_id)
+
+    return {
+        "final_nav": result.final_nav,
+        "total_trades": result.total_trades,
+        "annualized_return": report.alpha_stats.annualized_return,
+        "max_drawdown": report.alpha_stats.max_drawdown,
+        "sharpe_ratio": report.alpha_stats.sharpe_ratio,
+        "closed_trades": report.aggregated_trade_stats.total_trades,
+        "win_rate": report.aggregated_trade_stats.win_rate,
+    }
+
+
 @pytest.mark.snapshot
-class TestGoldenBaseline:
-    """Golden test — 回测关键指标通过 inline-snapshot 锁定。"""
+class TestGoldenBaselineEngine010:
+    """引擎 0.1.0 的金样：订单按执行日收盘定量。
+
+    归档运行按此口径重放，这组数值同时证明新增交易所参考昨收列不改变旧版读数。
+    """
 
     def test_3day_etf_rotation_baseline(
         self,
@@ -125,25 +167,24 @@ class TestGoldenBaseline:
     ) -> None:
         """3 日 ETF 轮动回测 — 验证关键指标与快照一致。"""
         data_dir = write_parquet_data(tmp_path, three_day_data)
-        engine, audit = _build_engine_with_audit(
+
+        assert _baseline_metrics(
             data_dir,
             etf_rotation_pipeline,
             pre_trade_check,
             fee_model,
             start_date="2026-01-05",
             end_date="2026-01-07",
-        )
-
-        result = engine.run()
-        report = build_report(audit, run_id=result.run_id)
-
-        assert result.final_nav == snapshot(998115.2921199998)
-        assert result.total_trades == snapshot(9)
-        assert report.alpha_stats.annualized_return == snapshot(-16.037508558250934)
-        assert report.alpha_stats.max_drawdown == snapshot(-1.1256407357205929)
-        assert report.alpha_stats.sharpe_ratio == snapshot(-0.6726990448347621)
-        assert report.aggregated_trade_stats.total_trades == snapshot(4)
-        assert report.aggregated_trade_stats.win_rate == snapshot(100.0)
+            engine_version="0.1.0",
+        ) == {
+            "final_nav": snapshot(998115.2921199998),
+            "total_trades": snapshot(9),
+            "annualized_return": snapshot(-16.037508558250934),
+            "max_drawdown": snapshot(-1.1256407357205929),
+            "sharpe_ratio": snapshot(-0.6726990448347621),
+            "closed_trades": snapshot(4),
+            "win_rate": snapshot(100.0),
+        }
 
     def test_5day_etf_rotation_baseline(
         self,
@@ -155,25 +196,24 @@ class TestGoldenBaseline:
     ) -> None:
         """5 日 ETF 轮动回测 — 验证关键指标与快照一致。"""
         data_dir = write_parquet_data(tmp_path, five_day_data)
-        engine, audit = _build_engine_with_audit(
+
+        assert _baseline_metrics(
             data_dir,
             etf_rotation_pipeline,
             pre_trade_check,
             fee_model,
             start_date="2026-01-05",
             end_date="2026-01-09",
-        )
-
-        result = engine.run()
-        report = build_report(audit, run_id=result.run_id)
-
-        assert result.final_nav == snapshot(1040603.6391199998)
-        assert result.total_trades == snapshot(18)
-        assert report.alpha_stats.annualized_return == snapshot(1166.5851854730113)
-        assert report.alpha_stats.max_drawdown == snapshot(-1.1256407357205929)
-        assert report.alpha_stats.sharpe_ratio == snapshot(40.6780293064285)
-        assert report.aggregated_trade_stats.total_trades == snapshot(10)
-        assert report.aggregated_trade_stats.win_rate == snapshot(100.0)
+            engine_version="0.1.0",
+        ) == {
+            "final_nav": snapshot(1040603.6391199998),
+            "total_trades": snapshot(18),
+            "annualized_return": snapshot(1166.5851854730113),
+            "max_drawdown": snapshot(-1.1256407357205929),
+            "sharpe_ratio": snapshot(40.6780293064285),
+            "closed_trades": snapshot(10),
+            "win_rate": snapshot(100.0),
+        }
 
     def test_3day_etf_trend_swing_baseline(
         self,
@@ -185,22 +225,113 @@ class TestGoldenBaseline:
     ) -> None:
         """3 日 ETF 趋势追踪回测 — 验证关键指标与快照一致。"""
         data_dir = write_parquet_data(tmp_path, three_day_data)
-        engine, audit = _build_engine_with_audit(
+
+        assert _baseline_metrics(
             data_dir,
             etf_trend_swing_pipeline,
             pre_trade_check,
             fee_model,
             start_date="2026-01-05",
             end_date="2026-01-07",
-        )
+            engine_version="0.1.0",
+        ) == {
+            "final_nav": snapshot(992353.9949999998),
+            "total_trades": snapshot(6),
+            "annualized_return": snapshot(-59.51348939962793),
+            "max_drawdown": snapshot(-1.6824884656469217),
+            "sharpe_ratio": snapshot(-1.9883444783030038),
+            "closed_trades": snapshot(3),
+            "win_rate": snapshot(33.33333333333333),
+        }
 
-        result = engine.run()
-        report = build_report(audit, run_id=result.run_id)
 
-        assert result.final_nav == snapshot(992353.9949999998)
-        assert result.total_trades == snapshot(6)
-        assert report.alpha_stats.annualized_return == snapshot(-59.51348939962793)
-        assert report.alpha_stats.max_drawdown == snapshot(-1.6824884656469217)
-        assert report.alpha_stats.sharpe_ratio == snapshot(-1.9883444783030038)
-        assert report.aggregated_trade_stats.total_trades == snapshot(3)
-        assert report.aggregated_trade_stats.win_rate == snapshot(33.33333333333333)
+@pytest.mark.snapshot
+class TestGoldenBaselineEngine020:
+    """引擎 0.2.0 的金样：订单按提交前可见的参考价定量，新运行默认走这版。"""
+
+    def test_3day_etf_rotation_baseline(
+        self,
+        tmp_path,
+        three_day_data,
+        etf_rotation_pipeline,
+        pre_trade_check,
+        fee_model,
+    ) -> None:
+        """3 日 ETF 轮动回测 — 事前定量下的关键指标。"""
+        data_dir = write_parquet_data(tmp_path, three_day_data)
+
+        assert _baseline_metrics(
+            data_dir,
+            etf_rotation_pipeline,
+            pre_trade_check,
+            fee_model,
+            start_date="2026-01-05",
+            end_date="2026-01-07",
+            engine_version="0.2.0",
+        ) == {
+            "final_nav": snapshot(997809.7001199998),
+            "total_trades": snapshot(7),
+            "annualized_return": snapshot(-19.215350751350456),
+            "max_drawdown": snapshot(-1.1581207639697937),
+            "sharpe_ratio": snapshot(-0.7930249158927534),
+            "closed_trades": snapshot(4),
+            "win_rate": snapshot(50.0),
+        }
+
+    def test_5day_etf_rotation_baseline(
+        self,
+        tmp_path,
+        five_day_data,
+        etf_rotation_pipeline,
+        pre_trade_check,
+        fee_model,
+    ) -> None:
+        """5 日 ETF 轮动回测 — 事前定量下的关键指标。"""
+        data_dir = write_parquet_data(tmp_path, five_day_data)
+
+        assert _baseline_metrics(
+            data_dir,
+            etf_rotation_pipeline,
+            pre_trade_check,
+            fee_model,
+            start_date="2026-01-05",
+            end_date="2026-01-09",
+            engine_version="0.2.0",
+        ) == {
+            "final_nav": snapshot(1040694.5701199999),
+            "total_trades": snapshot(11),
+            "annualized_return": snapshot(1173.576816884818),
+            "max_drawdown": snapshot(-1.1581207639697937),
+            "sharpe_ratio": snapshot(40.51291151986429),
+            "closed_trades": snapshot(6),
+            "win_rate": snapshot(66.66666666666666),
+        }
+
+    def test_3day_etf_trend_swing_baseline(
+        self,
+        tmp_path,
+        three_day_data,
+        etf_trend_swing_pipeline,
+        pre_trade_check,
+        fee_model,
+    ) -> None:
+        """3 日 ETF 趋势追踪回测 — 事前定量下的关键指标。"""
+        data_dir = write_parquet_data(tmp_path, three_day_data)
+
+        assert _baseline_metrics(
+            data_dir,
+            etf_trend_swing_pipeline,
+            pre_trade_check,
+            fee_model,
+            start_date="2026-01-05",
+            end_date="2026-01-07",
+            engine_version="0.2.0",
+        ) == {
+            "final_nav": snapshot(992353.9949999998),
+            "total_trades": snapshot(6),
+            "annualized_return": snapshot(-59.51348939962793),
+            "max_drawdown": snapshot(-1.6824884656469217),
+            "sharpe_ratio": snapshot(-1.9883444783030038),
+            "closed_trades": snapshot(3),
+            "win_rate": snapshot(33.33333333333333),
+        }

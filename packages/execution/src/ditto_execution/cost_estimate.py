@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ditto_kernel.identity import InstrumentId
-from ditto_kernel.trading import InstrumentRules, MarketSnapshot
+from ditto_kernel.trading import InstrumentRules, MarketSnapshot, SizingPriceField
 
 from ditto_execution.orders.model import Order
 from ditto_execution.reality.fee import AShareFeeModel
@@ -18,10 +18,17 @@ __all__ = [
 def get_estimated_price(
     market: dict[InstrumentId, MarketSnapshot],
     iid: InstrumentId,
+    *,
+    sizing_price_field: SizingPriceField = "close",
 ) -> float:
-    """获取预估价格。"""
+    """获取预估价格；sizing_price_field 选定量所用的价格来源。"""
     snap = market.get(iid)
-    return snap.close if snap else 0.0
+    if snap is None:
+        return 0.0
+    if sizing_price_field == "sizing_reference":
+        reference = snap.sizing_reference
+        return reference.price if reference is not None else 0.0
+    return snap.close
 
 
 def calc_turnover(

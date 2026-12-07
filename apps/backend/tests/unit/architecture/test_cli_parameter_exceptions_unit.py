@@ -31,6 +31,15 @@ _APPROVED_PLR0913_NOQA_LINES: tuple[tuple[str, str], ...] = (
         "packages/application/src/ditto_application/queries/market.py",
         "def find_bars(  # noqa: PLR0913 — 查询合同以显式关键字参数展开，调用方零组装",  # noqa: RUF001 — 与被核对源码行逐字一致
     ),
+    # 执行计划的定量价由引擎按版本逐次传入；协议方法与实现各登记一行。
+    (
+        "packages/execution/src/ditto_execution/planner.py",
+        "def plan(  # noqa: PLR0913 — 定量价由引擎按版本逐次传入，调用方零组装",  # noqa: RUF001 — 与被核对源码行逐字一致
+    ),
+    (
+        "packages/execution/src/ditto_execution/planner.py",
+        "def plan(  # noqa: PLR0913 — 定量价由引擎按版本逐次传入，调用方零组装",  # noqa: RUF001 — 与被核对源码行逐字一致
+    ),
 )
 
 

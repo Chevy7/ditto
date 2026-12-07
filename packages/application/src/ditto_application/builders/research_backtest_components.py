@@ -91,6 +91,8 @@ _PARTS_PER_MILLION = 1_000_000
 _MINOR_UNITS_PER_CNY = 100
 _CONTRACT_VERSION = 1
 _CLOSING_AUCTION_PARTICIPATION_RATE = 0.05
+# 0.1.0 是已存研究运行的审计版本，按原口径重放；0.2.0 起事前定量。
+_SUPPORTED_ENGINE_VERSIONS = frozenset({"0.1.0", "0.2.0"})
 
 
 def _error(reason: str, **details: object) -> AppProcessError:
@@ -477,7 +479,7 @@ def _require_declared_components(
             or component.contract_version != _CONTRACT_VERSION
         ):
             raise _error("unsupported_backtest_component", role=role)
-    if binding.engine_version != "0.1.0":
+    if binding.engine_version not in _SUPPORTED_ENGINE_VERSIONS:
         raise _error("unsupported_backtest_engine_version")
     if binding.rebalance_frequency != strategy.rebalance_frequency:
         raise _error("rebalance_frequency_drift")

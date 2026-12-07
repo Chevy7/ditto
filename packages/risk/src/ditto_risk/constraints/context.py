@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, replace
 from enum import StrEnum
 
@@ -17,6 +18,7 @@ from ditto_kernel.trading import (
     FeeSchedule,
     InstrumentRules,
     MarketSnapshot,
+    SizingPriceField,
 )
 from ditto_portfolio.accounting import (
     AccountView,
@@ -67,6 +69,7 @@ class PreTradeContext:
         buying_power_model: 购买力模型
         pending_tickets: 当日已提交待处理订单
         accepted_orders: 当前规划批次内已通过盘前风控的订单
+        sizing_price_field: 盘前为订单估值所用的价格来源
 
     """
 
@@ -77,14 +80,18 @@ class PreTradeContext:
     fee_model: FeeModel | None = None
     pending_tickets: tuple[PreTradeTicket, ...] = ()
     accepted_orders: tuple[PreTradeOrder, ...] = ()
+    sizing_price_field: SizingPriceField = "close"
 
     # -- 辅助方法 ---------------------------------------------------------
 
     def price_for(self, iid: _InstrumentId) -> float | None:
-        """从 market_snapshots 获取 close price。"""
+        """按 sizing_price_field 取盘前估值价格。"""
         snapshot = self.market_snapshots.get(iid)
         if snapshot is None:
             return None
+        if self.sizing_price_field == "sizing_reference":
+            reference = snapshot.sizing_reference
+            return reference.price if reference is not None else None
         return snapshot.close
 
     def lot_size_for(self, iid: _InstrumentId) -> int:
@@ -114,7 +121,8 @@ class PreTradeContext:
         if price is None:
             price = self.price_for(order.instrument_id)
         if price is None:
-            return 0.0
+            # 事前参考价缺失时无从估值：按买不起处理，不按零成本放行。
+            return math.inf if self.sizing_price_field == "sizing_reference" else 0.0
         cost = order.quantity * price
         fee_schedule = self.fee_schedule_for(order.instrument_id)
         cost += (

@@ -13,6 +13,7 @@ from typing import cast
 
 from ditto_execution.trade_builder import TradeMatchingMethod
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.trading import SizingPriceField
 from ditto_strategy.alpha.parameters import (
     EffectiveParameter,
     canonical_parameter_hash,
@@ -27,6 +28,8 @@ from ditto_backtest.context_inputs import (
 __all__ = [
     "EngineConfig",
     "EngineMode",
+    "funded_buys_only_for",
+    "sizing_price_field_for",
     "validate_canonical_sha256",
     "validate_effective_parameter_identity",
     "validate_research_snapshot_identity",
@@ -34,6 +37,42 @@ __all__ = [
 ]
 
 _CANONICAL_SPEC_HASH_RE = re.compile(r"^[0-9a-f]{64}$")
+
+# 引擎 0.1.0 用执行日收盘定量，该价在提交订单时尚不可见；自 0.2.0 起
+# 改用提交前已可见的参考价，缺价则跳过该笔并披露。
+_EX_ANTE_SIZING_ENGINE_VERSION = (0, 2, 0)
+
+
+def _ex_ante_sizing(engine_version: str) -> bool:
+    """
+    某引擎版本是否按事前口径定量。
+
+    旧清单可能不带引擎版本（空串），按 0.1.0 重放；其余版本必须是三段点分整数。
+    """
+    if not engine_version:
+        return False
+    parts = engine_version.split(".")
+    if len(parts) != len(_EX_ANTE_SIZING_ENGINE_VERSION) or not all(
+        part.isdigit() for part in parts
+    ):
+        msg = f"engine_version must be three dotted integers, got {engine_version!r}"
+        raise ValueError(msg)
+    return tuple(int(part) for part in parts) >= _EX_ANTE_SIZING_ENGINE_VERSION
+
+
+def sizing_price_field_for(engine_version: str) -> SizingPriceField:
+    """某引擎版本的订单定量价来源。"""
+    return "sizing_reference" if _ex_ante_sizing(engine_version) else "close"
+
+
+def funded_buys_only_for(engine_version: str) -> bool:
+    """
+    某引擎版本的买单是否只成交可用资金买得起的数量。
+
+    事前定量按参考价换算股数、按执行日价格成交，上涨日整单成交会超出可用资金；
+    0.2.0 起买得起多少成交多少，余量撤销并披露。
+    """
+    return _ex_ante_sizing(engine_version)
 
 
 def validate_canonical_sha256(value: object, *, field_name: str) -> str:
@@ -137,7 +176,8 @@ class EngineConfig:
         strategy_run_id: 策略运行 ID
         parameter_overrides: 参数覆盖列表
         rebalance_freq: 调仓频率 (daily / weekly / monthly)
-        engine_version: 引擎版本号 (用于 manifest/diff 追踪)
+        engine_version: 引擎版本号 (用于 manifest/diff 追踪)。自 0.2.0 起订单按
+            提交前可见的参考价定量
         execution_delay: 信号延迟执行交易日数 (T+N)，未到期目标保留在检查点
         knowledge_lag_days: 知识延迟天数
             （PIT 语义：knowledge_date = decision_date - lag）
@@ -162,7 +202,7 @@ class EngineConfig:
     strategy_run_id: str = ""
     parameter_overrides: tuple[str, ...] = ()
     rebalance_freq: str = "daily"
-    engine_version: str = "0.1.0"
+    engine_version: str = "0.2.0"
     execution_delay: int = 0
     knowledge_lag_days: int = 1
 

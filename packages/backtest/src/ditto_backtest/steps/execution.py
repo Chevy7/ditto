@@ -31,11 +31,13 @@ class ExecutionStep:
         event_bus: EventBus | None,
         clock: Clock,
         risk_runtime: BacktestRiskRuntime | None = None,
+        funded_buys_only: bool = False,
     ) -> None:
         self._brokerage = brokerage
         self._event_bus = event_bus
         self._clock = clock
         self._risk_runtime = risk_runtime
+        self._funded_buys_only = funded_buys_only
 
     @traced("backtest.step.execution")
     def execute(self, ctx: StepContext) -> StepResult:
@@ -47,6 +49,7 @@ class ExecutionStep:
             step_time=ctx.time_context.decision_time,
             trade_date=ctx.time_context.trade_date,
             bars=ctx.bars,
+            funded_buys_only=self._funded_buys_only,
         )
 
         # 处理成交

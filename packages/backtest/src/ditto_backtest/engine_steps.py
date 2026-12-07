@@ -27,7 +27,11 @@ from ditto_strategy.alpha.pipeline import StrategyInputBundle, StrategyPipeline
 from loguru import logger
 
 from ditto_backtest.audit.records import DecisionCoverageRecord
-from ditto_backtest.config import EngineConfig
+from ditto_backtest.config import (
+    EngineConfig,
+    funded_buys_only_for,
+    sizing_price_field_for,
+)
 from ditto_backtest.data_feed import Slice
 from ditto_backtest.manifest import RuleRefCollector, RunManifest
 from ditto_backtest.portfolio_construction import PortfolioConstructor
@@ -291,6 +295,7 @@ def _build_planning_step(deps: StepDeps) -> PlanningStep:
         rule_provider=deps.rule_provider,
         rule_ref_collector=deps.rule_ref_collector,
         strategy_context=deps.strategy_context,
+        sizing_price_field=sizing_price_field_for(deps.config.engine_version),
     )
 
 
@@ -310,6 +315,8 @@ def _build_pre_trade_step(deps: StepDeps) -> PreTradeStep:
         event_bus=deps.event_bus,
         clock=deps.clock,
         risk_runtime=deps.risk_runtime,
+        # 盘前估值与计划器同用该引擎版本的定量价。
+        sizing_price_field=sizing_price_field_for(deps.config.engine_version),
     )
 
 
@@ -320,6 +327,7 @@ def _build_execution_step(deps: StepDeps) -> ExecutionStep:
         event_bus=deps.event_bus,
         clock=deps.clock,
         risk_runtime=deps.risk_runtime,
+        funded_buys_only=funded_buys_only_for(deps.config.engine_version),
     )
 
 

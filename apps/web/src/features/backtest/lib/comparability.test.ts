@@ -33,6 +33,8 @@ function report(overrides: Partial<BacktestReport> = {}): BacktestReport {
 		dividendStatement: null,
 		feeStatement: null,
 		rebalanceFreq: "daily",
+		// 缺省 = 报告未记录引擎版本（旧报告）
+		engineVersion: null,
 		// 缺省 = 报告未记录 usage context（映射层对旧报告输出 null）
 		usageContext: null,
 		strategyPromotion: null,
@@ -106,11 +108,12 @@ it("computes the selected shared interval from saved closes and refuses a missin
 });
 
 describe("caliberFacts", () => {
-	it("records five axes when the report carries them", () => {
+	it("records six axes when the report carries them", () => {
 		const facts = caliberFacts(
 			run("run-a"),
 			published(
 				report({
+					engineVersion: "0.2.0",
 					usageContext: {
 						intendedUse: "limited_historical_research",
 						historicalAvailability: "not_certified",
@@ -134,6 +137,7 @@ describe("caliberFacts", () => {
 		expect(facts.values.period).toBe("2026-01-05 → 2026-03-31");
 		expect(facts.values.returnDefinition).toBe("limited_historical_research · not_certified");
 		expect(facts.values.feePolicy).toBe("研究佣金包含经手费、证管费及券商留存。");
+		expect(facts.values.engineVersion).toBe("0.2.0");
 	});
 
 	it("marks axes unrecorded when the report does not carry them", () => {
@@ -141,6 +145,7 @@ describe("caliberFacts", () => {
 		expect(facts.values.assetPool).toBeNull();
 		expect(facts.values.returnDefinition).toBeNull();
 		expect(facts.values.feePolicy).toBeNull();
+		expect(facts.values.engineVersion).toBeNull();
 		// 期间是报告必载事实；币种可来自分红账本
 		expect(facts.values.period).toBe("2026-01-05 → 2026-03-31");
 	});
@@ -200,7 +205,33 @@ describe("partitionByComparability", () => {
 		expect(partition.members).toEqual(["run-a", "run-b"]);
 		expect(partition.excluded).toEqual([]);
 		// 双方都未记录的轴如实披露为未核对，而不是假装可比
-		expect(partition.unverifiedAxes).toEqual(["assetPool", "currency", "returnDefinition", "feePolicy"]);
+		expect(partition.unverifiedAxes).toEqual([
+			"assetPool",
+			"currency",
+			"returnDefinition",
+			"feePolicy",
+			"engineVersion",
+		]);
+	});
+
+	it("separates reports from different engine versions, naming both versions", () => {
+		// 0.1.0 按执行日收盘定量，0.2.0 按提交前可见的参考价定量，净值不可并入同一叠加
+		const partition = partitionByComparability([
+			{ run: run("run-a"), reportOutcome: published(report({ engineVersion: "0.1.0" })) },
+			{ run: run("run-b"), reportOutcome: published(report({ engineVersion: "0.2.0" })) },
+		]);
+		expect(partition.members).toEqual(["run-a"]);
+		expect(partition.excluded[0]?.runId).toBe("run-b");
+		expect(partition.excluded[0]?.reasons).toEqual(["引擎版本不同：0.1.0 ≠ 0.2.0"]);
+	});
+
+	it("keeps a report without an engine version apart from one that records it", () => {
+		const partition = partitionByComparability([
+			{ run: run("run-a"), reportOutcome: published(report()) },
+			{ run: run("run-b"), reportOutcome: published(report({ engineVersion: "0.2.0" })) },
+		]);
+		expect(partition.members).toEqual(["run-a"]);
+		expect(partition.excluded[0]?.reasons.join("\n")).toContain("引擎版本不同：未记录 ≠ 0.2.0");
 	});
 
 	it("separates a run whose recorded axis differs, naming the axis and both values", () => {

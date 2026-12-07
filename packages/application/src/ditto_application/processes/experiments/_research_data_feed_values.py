@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import math
 from datetime import date
 from typing import Any
 
 import polars as pl
 from ditto_kernel.identity import InstrumentId
-from ditto_kernel.trading import MarketSnapshot
+from ditto_kernel.trading import MarketSnapshot, SizingReference
 
 from ditto_application.processes.experiments.research_data_artifacts import (
     BOOLEAN_COLUMNS,
@@ -24,6 +25,7 @@ def market_snapshot(
     row: dict[str, Any],
 ) -> MarketSnapshot:
     """Map one exact frozen bar row to the existing backtest market type."""
+    prev_close = float(row["prev_close"])
     return MarketSnapshot(
         trade_date=trade_date,
         instrument_id=instrument_id,
@@ -31,7 +33,7 @@ def market_snapshot(
         high=float(row["high"]),
         low=float(row["low"]),
         close=float(row["close"]),
-        prev_close=float(row["prev_close"]),
+        prev_close=prev_close,
         volume=float(row["volume"]),
         amount=float(row["amount"]),
         is_suspended=bool(row["is_suspended"]),
@@ -41,6 +43,13 @@ def market_snapshot(
         ),
         avg_volume_20d=(
             float(row["avg_volume_20d"]) if row["avg_volume_20d"] is not None else None
+        ),
+        # 冻结行情的 prev_close 由快照构建器定义为交易所参考昨收（停牌日沿用
+        # 前期收盘），在提交前已可见；非正或非有限时视为本笔事前价缺失。
+        sizing_reference=(
+            SizingReference(price=prev_close, known_on=trade_date)
+            if math.isfinite(prev_close) and prev_close > 0
+            else None
         ),
     )
 

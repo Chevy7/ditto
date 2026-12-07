@@ -19,6 +19,8 @@ from ditto_kernel.trading import (
     InstrumentDefinition,
     InstrumentRules,
     MarketSnapshot,
+    SizingPriceField,
+    SizingReference,
     TradingRuleSet,
 )
 from ditto_portfolio.accounting import (
@@ -102,6 +104,8 @@ def _snap(
     limit_up: float | None = None,
     limit_down: float | None = None,
     is_suspended: bool = False,
+    prev_close: float | None = None,
+    sizing_reference: SizingReference | None = None,
 ) -> MarketSnapshot:
     return MarketSnapshot(
         trade_date="2026-05-10",
@@ -110,12 +114,13 @@ def _snap(
         high=close,
         low=close,
         close=close,
-        prev_close=close,
+        prev_close=close if prev_close is None else prev_close,
         volume=1_000_000,
         amount=close * 1_000_000,
         is_suspended=is_suspended,
         limit_up=limit_up,
         limit_down=limit_down,
+        sizing_reference=sizing_reference,
     )
 
 
@@ -193,6 +198,7 @@ def _ctx(
     lot_size: int = 100,
     pre_check_fn: _PreCheckFn | None = None,
     nav: float = 100_000.0,
+    sizing_price_field: SizingPriceField = "close",
 ) -> DiffContext:
     """构建测试用 DiffContext."""
     target = _target(target_positions or {})
@@ -221,6 +227,7 @@ def _ctx(
         default_lot_size=lot_size,
         locked_instruments=locked_set,
         pre_check_fn=check_fn,
+        sizing_price_field=sizing_price_field,
     )
 
 
@@ -298,6 +305,70 @@ class TestComputeDiffBasic:
         assert [(order.direction, order.quantity) for order in orders] == [
             (OrderSide.SELL, 38)
         ]
+
+
+class TestSizingReference:
+    """定量价来源：sizing_reference 用提交前已可见的参考价。"""
+
+    _REFERENCE = SizingReference(price=10.0, known_on="2026-05-10")
+
+    def test_reference_sizes_before_the_session(self) -> None:
+        """参考价 10 元、目标 10 万元 → 10,000 股，执行日收盘 10.5 不参与。"""
+        ctx = _ctx(
+            target_positions={1: 0.1},
+            instruments={1},
+            snaps_map={
+                1: _snap(
+                    1, close=10.5, prev_close=10.5, sizing_reference=self._REFERENCE
+                )
+            },
+            nav=1_000_000.0,
+            sizing_price_field="sizing_reference",
+        )
+
+        orders, blocked = compute_diff(ctx, _make_order)
+
+        assert blocked == []
+        assert [(order.direction, order.quantity) for order in orders] == [
+            (OrderSide.BUY, 10_000)
+        ]
+
+    def test_reference_sizes_the_sell_leg(self) -> None:
+        """减仓同用参考价：持有 800 股、目标 5,000 元，按 10 元是 500 股。"""
+        ctx = _ctx(
+            target_positions={1: 0.5},
+            account_positions={1: _position(1, quantity=800, market_value=8_000.0)},
+            instruments={1},
+            snaps_map={
+                1: _snap(
+                    1, close=12.5, prev_close=12.5, sizing_reference=self._REFERENCE
+                )
+            },
+            nav=10_000.0,
+            sizing_price_field="sizing_reference",
+        )
+
+        orders, blocked = compute_diff(ctx, _make_order)
+
+        assert blocked == []
+        assert [(order.direction, order.quantity) for order in orders] == [
+            (OrderSide.SELL, 300)
+        ]
+
+    def test_missing_reference_fails_closed(self) -> None:
+        """只有 prev_close 没有参考价：不定量，也不产生订单。"""
+        ctx = _ctx(
+            target_positions={1: 0.1},
+            instruments={1},
+            snaps_map={1: _snap(1, close=10.5, prev_close=10.5)},
+            nav=1_000_000.0,
+            sizing_price_field="sizing_reference",
+        )
+
+        orders, blocked = compute_diff(ctx, _make_order)
+
+        assert orders == []
+        assert blocked == []
 
 
 # ---------------------------------------------------------------------------

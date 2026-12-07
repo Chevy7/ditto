@@ -22,6 +22,8 @@ from ditto_kernel.trading import (
     InstrumentDefinition,
     InstrumentRules,
     MarketSnapshot,
+    SizingPriceField,
+    SizingReference,
     TradingRuleSet,
 )
 from ditto_portfolio.accounting import (
@@ -952,6 +954,8 @@ def _market_snapshot(
     is_suspended: bool = False,
     limit_up: float | None = None,
     limit_down: float | None = None,
+    prev_close: float | None = None,
+    sizing_reference: SizingReference | None = None,
 ) -> MarketSnapshot:
     return MarketSnapshot(
         trade_date="2026-03-21",
@@ -960,12 +964,13 @@ def _market_snapshot(
         high=close,
         low=close,
         close=close,
-        prev_close=close,
+        prev_close=close if prev_close is None else prev_close,
         volume=1_000_000,
         amount=close * 1_000_000,
         is_suspended=is_suspended,
         limit_up=limit_up,
         limit_down=limit_down,
+        sizing_reference=sizing_reference,
     )
 
 
@@ -1650,6 +1655,130 @@ class TestEstimatedPriceFromSnapshot:
 
         # turnover = 15000, rate = 0.001, cost = 15
         assert plan.estimated_cost == pytest.approx(15.0)
+
+
+class TestSizingReference:
+    """sizing_price_field：订单定量所用的价格来源。"""
+
+    _SESSION = "2026-03-21"
+    _REFERENCE = SizingReference(price=10.0, known_on=_SESSION)
+    _MISSING = BlockedOrder(
+        instrument_id=InstrumentId(1),
+        direction=OrderSide.BUY,
+        intended_quantity=0,
+        reason="missing_sizing_reference",
+        severity=BlockSeverity.DEFER,
+    )
+
+    @staticmethod
+    def _plan(
+        execution_close: float,
+        sizing_price_field: SizingPriceField = "sizing_reference",
+        *,
+        sizing_reference: SizingReference | None = None,
+        positions: dict[int, Position] | None = None,
+    ) -> ExecutionPlan:
+        market = {
+            InstrumentId(1): _market_snapshot(
+                close=execution_close,
+                prev_close=10.0,
+                sizing_reference=sizing_reference,
+            )
+        }
+        return SimpleExecutionPlanner().plan(
+            target=_target({1: 0.5}),
+            account_view=_account_view(positions=positions),
+            trade_date="2026-03-21",
+            market_snapshots=market,
+            sizing_price_field=sizing_price_field,
+        )
+
+    @pytest.mark.parametrize("execution_close", [9.5, 10.5])
+    def test_reference_sizes_before_the_session(self, execution_close: float) -> None:
+        """提交前已见的参考价 10 元、目标 5 万元 → 5,000 股，执行日收盘不参与。"""
+        plan = self._plan(execution_close, sizing_reference=self._REFERENCE)
+        assert plan.blocked_orders == ()
+        assert [(order.direction, order.quantity) for order in plan.orders] == [
+            (OrderSide.BUY, 5_000)
+        ]
+
+    @pytest.mark.parametrize(
+        ("execution_close", "expected"), [(9.5, 5_200), (10.5, 4_700)]
+    )
+    def test_close_remains_the_default(
+        self, execution_close: float, expected: int
+    ) -> None:
+        """引擎 0.1.0 的行为不变：按执行日收盘定量。"""
+        plan = self._plan(execution_close, "close")
+        assert [(order.direction, order.quantity) for order in plan.orders] == [
+            (OrderSide.BUY, expected)
+        ]
+
+    @pytest.mark.parametrize("execution_close", [9.5, 10.5])
+    def test_reference_sizes_the_valuation_dependent_sell(
+        self, execution_close: float
+    ) -> None:
+        """减仓同样依赖定量价：持有 6,000 股、目标 5 万元，按 10 元卖出 1,000 股。"""
+        plan = self._plan(
+            execution_close,
+            sizing_reference=self._REFERENCE,
+            positions={1: _position(1, quantity=6_000, market_value=60_000.0)},
+        )
+        assert plan.blocked_orders == ()
+        assert [(order.direction, order.quantity) for order in plan.orders] == [
+            (OrderSide.SELL, 1_000)
+        ]
+
+    @pytest.mark.parametrize("execution_close", [9.5, 10.5])
+    def test_prev_close_alone_is_not_a_sizing_reference(
+        self, execution_close: float
+    ) -> None:
+        """只有 prev_close（如行情首行用当日收盘补出的值）不算事前价：跳过并披露。"""
+        plan = self._plan(execution_close)
+
+        assert plan.orders == ()
+        assert plan.blocked_orders == (self._MISSING,)
+
+    def test_reference_visible_only_after_submission_is_skipped(self) -> None:
+        """参考价的可用交易日晚于提交日：同样跳过。"""
+        plan = self._plan(
+            9.5,
+            sizing_reference=SizingReference(price=10.0, known_on="2026-03-22"),
+        )
+
+        assert plan.orders == ()
+        assert plan.blocked_orders == (self._MISSING,)
+
+    @pytest.mark.parametrize("price", [0.0, -1.0, float("nan"), float("inf")])
+    def test_reference_must_be_positive_and_finite(self, price: float) -> None:
+        plan = self._plan(
+            9.5, sizing_reference=SizingReference(price=price, known_on=self._SESSION)
+        )
+
+        assert plan.orders == ()
+        assert plan.blocked_orders == (self._MISSING,)
+
+    def test_missing_reference_leaves_other_instruments_untouched(self) -> None:
+        """缺参考价只跳过该证券，有合格参考价的证券照常定量。"""
+        market = {
+            InstrumentId(1): _market_snapshot(1, close=10.5, sizing_reference=None),
+            InstrumentId(2): _market_snapshot(
+                2, close=10.5, sizing_reference=self._REFERENCE
+            ),
+        }
+
+        plan = SimpleExecutionPlanner().plan(
+            target=_target({1: 0.5, 2: 0.5}),
+            account_view=_account_view(),
+            trade_date=self._SESSION,
+            market_snapshots=market,
+            sizing_price_field="sizing_reference",
+        )
+
+        assert [(order.instrument_id, order.quantity) for order in plan.orders] == [
+            (InstrumentId(2), 5_000)
+        ]
+        assert plan.blocked_orders == (self._MISSING,)
 
 
 # ---------------------------------------------------------------------------

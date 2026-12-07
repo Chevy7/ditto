@@ -13,7 +13,11 @@ from __future__ import annotations
 from ditto_execution.planner import ExecutionPlanner
 from ditto_kernel import traced
 from ditto_kernel.identity import InstrumentId
-from ditto_kernel.trading import InstrumentRuleProvider, InstrumentRules
+from ditto_kernel.trading import (
+    InstrumentRuleProvider,
+    InstrumentRules,
+    SizingPriceField,
+)
 from ditto_strategy.alpha.context import StrategyContext
 
 from ditto_backtest.manifest import RuleRefCollector
@@ -31,11 +35,13 @@ class PlanningStep:
         rule_provider: InstrumentRuleProvider | None,
         rule_ref_collector: RuleRefCollector | None,
         strategy_context: StrategyContext,
+        sizing_price_field: SizingPriceField = "close",
     ) -> None:
         self._planner = planner
         self._rule_provider = rule_provider
         self._rule_ref_collector = rule_ref_collector
         self._strategy_context = strategy_context
+        self._sizing_price_field: SizingPriceField = sizing_price_field
 
     @traced("backtest.step.planning")
     def execute(self, ctx: StepContext) -> StepResult:
@@ -65,6 +71,7 @@ class PlanningStep:
             rules=rules,
             locked_instruments=self._strategy_context.get_locked_instruments(),
             order_book=ctx.order_book,
+            sizing_price_field=self._sizing_price_field,
         )
 
         ctx.execution_plan = plan

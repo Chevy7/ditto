@@ -156,11 +156,11 @@ class TestTenDaySnapshot:
         engine = _build_daily_engine(tmp_path)
         result = engine.run()
 
-        assert result.final_nav == pytest.approx(1_006_515.25401)
-        assert result.total_trades == 36
+        assert result.final_nav == pytest.approx(1_021_940.16705)
+        assert result.total_trades == 26
         assert account_position_signature(result) == (
-            (10, 29_696, 29_696, 10.802, 332_595.2, 11_819.008),
-            (12, 57_300, 57_300, 5.801, 332_340.0, -57.3),
+            (10, 30_786, 30_786, 10.802, 344_803.2, 12_252.828),
+            (12, 60_400, 60_400, 5.801, 350_320.0, -60.4),
         )
 
 

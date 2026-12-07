@@ -397,6 +397,7 @@ describe("backtest API view-model boundaries", () => {
 			...mockBacktestReport,
 			strategy_promotion: provenance,
 			pit_policy: { policy: "knowledge_date_fail_closed" },
+			engine_version: "0.2.0",
 			usage_context: {
 				intended_use: "limited_historical_research",
 				historical_availability: "not_certified",
@@ -408,10 +409,12 @@ describe("backtest API view-model boundaries", () => {
 		expect(report.usageContext).toMatchObject({ inputInstrumentIds: [510300], limitations: ["仅固定样本池"] });
 		expect(report.strategyPromotion).toEqual(provenance);
 		expect(report.pitPolicy).toEqual({ policy: "knowledge_date_fail_closed" });
-		// 旧报告未记录 usage context：映射为 null（展示层各自回落 legacy 说明），
+		expect(report.engineVersion).toBe("0.2.0");
+		// 旧报告未记录 usage context 与引擎版本：映射为 null（展示层各自回落 legacy 说明），
 		// 不以 legacy 常量冒充已记录事实
 		const legacy = mapBacktestReport(mockBacktestReport);
 		expect(legacy.usageContext).toBeNull();
+		expect(legacy.engineVersion).toBeNull();
 	});
 
 	it("maps an incomplete report to explicit empty periods and unavailable statistics", () => {

@@ -261,6 +261,52 @@ class TestPitPolicyReporting:
         assert pool["source_ref"] in " ".join(frozen["usage_context"]["limitations"])
 
 
+class TestEngineVersionReporting:
+    """backtest_report.json 带产出它的引擎版本，比较页据此分开不同定量口径的运行。"""
+
+    @staticmethod
+    def _make_manifest(engine_version: str) -> RunManifest:
+        return RunManifest(
+            run_id="run-engine-report",
+            strategy_id="momentum-etf",
+            strategy_version="2026.01",
+            mode=RunMode.BACKTEST,
+            created_at="2026-01-31T00:00:00Z",
+            spec_hash="a" * 64,
+            base_spec_hash="b" * 64,
+            parameter_hash="4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+            effective_parameters=(),
+            research_snapshot_id=None,
+            research_snapshot_manifest_hash=None,
+            engine_version=engine_version,
+        )
+
+    def test_report_carries_the_manifest_engine_version(self) -> None:
+        from ditto_application.processes.execution.backtest_serialization import (
+            serialize_report,
+        )
+
+        json_bytes, _ = serialize_report(
+            _make_report(), manifest=self._make_manifest("0.2.0")
+        )
+
+        assert orjson.loads(json_bytes)["engine_version"] == "0.2.0"
+
+    def test_unversioned_and_manifest_free_reports_read_null(self) -> None:
+        """旧清单不带版本时记为空；没有清单的报告不写该键，响应读成空。"""
+        from ditto_application.processes.execution.backtest_serialization import (
+            serialize_report,
+        )
+
+        with_old_manifest = orjson.loads(
+            serialize_report(_make_report(), manifest=self._make_manifest(""))[0]
+        )
+        without_manifest = orjson.loads(serialize_report(_make_report())[0])
+
+        assert with_old_manifest["engine_version"] is None
+        assert "engine_version" not in without_manifest
+
+
 class TestFinalAccountStateReporting:
     """backtest_report.json should include final account state proof source."""
 

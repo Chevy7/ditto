@@ -36,7 +36,7 @@ from ditto_kernel.identity import InstrumentId
 from ditto_kernel.order import OrderSide, OrderType
 from ditto_kernel.synchronizer import Synchronizer, TimeSlice
 from ditto_kernel.time_context import TimeContext
-from ditto_kernel.trading import MarketSnapshot
+from ditto_kernel.trading import MarketSnapshot, SizingReference
 from ditto_portfolio.accounting import (
     AccountView,
     CashBook,
@@ -131,6 +131,8 @@ def _make_snapshot(
         prev_close=close,
         volume=1_000_000.0,
         amount=10_000_000.0,
+        # 默认引擎 0.2.0 的盘前估值只认事前参考价；这里与收盘同值，读数不变。
+        sizing_reference=SizingReference(price=close, known_on="2026-03-01"),
     )
 
 

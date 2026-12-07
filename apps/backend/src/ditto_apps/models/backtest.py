@@ -655,6 +655,11 @@ class BacktestReportResponse(BaseModel):
     rebalance_freq: str = Field(
         default="", description="已保存的引擎频率。空值表示待核验"
     )
+    engine_version: str | None = Field(
+        default=None,
+        description="产出本报告的回测引擎版本。0.1.0 按执行日收盘定量。自 0.2.0 "
+        + "起按提交前可见的参考价定量。旧报告未记录时为空",
+    )
     decision_dates: list[str] | None = Field(
         default=None, description="冻结日历计划的决策日"
     )

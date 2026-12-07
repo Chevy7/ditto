@@ -36,6 +36,7 @@ from ditto_kernel.order import OrderSide, OrderType
 from ditto_kernel.trading import (
     InstrumentDefinition,
     MarketSnapshot,
+    SizingReference,
     TradingRuleSet,
 )
 from ditto_portfolio.accounting import Account, CashBook, FillEvent, Position
@@ -76,6 +77,8 @@ class _ThreeDayFeed:
                 prev_close=10.0,
                 volume=1_000_000.0,
                 amount=10_000_000.0,
+                # 引擎 0.2.0 按事前参考价定量；与收盘同值，读数不变。
+                sizing_reference=SizingReference(price=10.0, known_on=trade_date),
             )
             for iid in (_A, _LOCKED_B, _C)
         }

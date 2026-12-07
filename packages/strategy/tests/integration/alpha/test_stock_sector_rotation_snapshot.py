@@ -242,12 +242,12 @@ class TestTenDaySnapshot:
         engine = _build_sector_engine(tmp_path)
         result = engine.run()
 
-        assert result.final_nav == pytest.approx(1_137_224.6287999996)
-        assert result.total_trades == 50
+        assert result.final_nav == pytest.approx(1_140_105.39908)
+        assert result.total_trades == 43
         assert account_position_signature(result) == (
-            (110, 14_100, 14_100, 20.004, 282_000.0, -56.4),
-            (130, 19_516, 19_516, 12.603, 282_982.0, 37_021.852),
-            (132, 14_893, 14_893, 18.204, 282_967.0, 11_854.828),
+            (111, 18_600, 18_600, 14.803, 275_280.0, -55.8),
+            (130, 19_972, 19_972, 12.608479, 289_594.0, 37_777.448384),
+            (132, 15_247, 15_247, 18.204, 289_693.0, 12_136.612),
         )
 
 

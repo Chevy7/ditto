@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from ditto_kernel.identity import InstrumentId
 
@@ -20,6 +20,8 @@ __all__ = [
     "InstrumentRules",
     "MarketSnapshot",
     "RulesGetter",
+    "SizingPriceField",
+    "SizingReference",
     "TradingRuleSet",
 ]
 
@@ -63,6 +65,27 @@ class MarketSnapshot:
     limit_down: float | None = None
     avg_volume_20d: float | None = None
     execution_gap: str | None = None
+    # 提交前已可见的定量参考价。None 表示本笔事前价缺失；
+    # 引擎 0.2.0 起据此跳过该证券的订单定量并披露。
+    sizing_reference: SizingReference | None = None
+
+
+@dataclass(frozen=True)
+class SizingReference:
+    """
+    提交前已可见的定量参考价。
+
+    known_on 是首个可用它做决策的交易日：交易所为某交易日发布的参考昨收记该日
+    本身（开盘前已公开），前期收盘记其后一个交易日。
+    """
+
+    price: float
+    known_on: str
+
+
+# 定量价来源：close 是执行日收盘（引擎 0.1.0），
+# sizing_reference 是提交前可见的参考价。
+type SizingPriceField = Literal["close", "sizing_reference"]
 
 
 # ── 标的规则 ──────────────────────────────────────────────────

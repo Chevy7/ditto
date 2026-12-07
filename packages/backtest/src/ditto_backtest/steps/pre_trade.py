@@ -27,7 +27,7 @@ from ditto_kernel import traced
 from ditto_kernel.clock import Clock
 from ditto_kernel.events import EventBus
 from ditto_kernel.order import OrderSide
-from ditto_kernel.trading import FeeModel
+from ditto_kernel.trading import FeeModel, SizingPriceField
 from ditto_portfolio.accounting import CashAccountBuyingPower
 from ditto_risk.pre_trade import (
     CompositePreTradeCheck,
@@ -60,6 +60,7 @@ class PreTradeStep:
         event_bus: EventBus | None,
         clock: Clock,
         risk_runtime: BacktestRiskRuntime | None = None,
+        sizing_price_field: SizingPriceField = "close",
     ) -> None:
         self._pre_trade_check = pre_trade_check
         self._brokerage = brokerage
@@ -67,6 +68,7 @@ class PreTradeStep:
         self._event_bus = event_bus
         self._clock = clock
         self._risk_runtime = risk_runtime
+        self._sizing_price_field: SizingPriceField = sizing_price_field
 
     @traced("backtest.step.pre_trade")
     def execute(self, ctx: StepContext) -> StepResult:
@@ -223,6 +225,7 @@ class PreTradeStep:
             fee_model=self._fee_model,
             buying_power_model=CashAccountBuyingPower(),
             pending_tickets=ctx.order_book.get_pending() if ctx.order_book else (),
+            sizing_price_field=self._sizing_price_field,
         )
 
     def _check_order(

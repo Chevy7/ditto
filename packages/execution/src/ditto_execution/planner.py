@@ -12,13 +12,19 @@ Phase 3: A 股完整规则 (T+1, 涨跌停, 停牌, 100+1, 三层规则).
 
 from __future__ import annotations
 
+import math
 from dataclasses import replace
 from typing import Protocol
 
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.order import OrderSide, OrderType
 from ditto_kernel.tracing import traced
-from ditto_kernel.trading import DEFAULT_LOT_SIZE, InstrumentRules, MarketSnapshot
+from ditto_kernel.trading import (
+    DEFAULT_LOT_SIZE,
+    InstrumentRules,
+    MarketSnapshot,
+    SizingPriceField,
+)
 from ditto_portfolio.accounting import AccountView
 
 from ditto_execution._planner_types import (
@@ -51,7 +57,7 @@ __all__ = [
 class ExecutionPlanner(Protocol):
     """ExecutionPlanner 协议 — 将 TargetPortfolio 转换为 ExecutionPlan."""
 
-    def plan(
+    def plan(  # noqa: PLR0913 — 定量价由引擎按版本逐次传入，调用方零组装
         self,
         target: TargetPortfolioLike,
         account_view: AccountView,
@@ -60,14 +66,32 @@ class ExecutionPlanner(Protocol):
         market_snapshots: dict[InstrumentId, MarketSnapshot] | None = None,
         locked_instruments: set[InstrumentId] | None = None,
         order_book: OrderBookReadOnly | None = None,
+        *,
+        sizing_price_field: SizingPriceField = "close",
     ) -> ExecutionPlan:
-        """根据 target 和 account_view 生成执行计划。"""
+        """
+        根据 target 和 account_view 生成执行计划。
+
+        sizing_price_field 选订单定量所用价格：默认是执行日收盘；回测引擎自
+        0.2.0 起传 "sizing_reference"，按提交前已可见的参考价定量。
+        """
         ...
 
 
 # ---------------------------------------------------------------------------
 # SimpleExecutionPlanner
 # ---------------------------------------------------------------------------
+
+
+def _usable_reference(snapshot: MarketSnapshot | None, trade_date: str) -> bool:
+    """参考价须为正且有限，并在提交日之前已可用。"""
+    reference = snapshot.sizing_reference if snapshot is not None else None
+    return (
+        reference is not None
+        and reference.known_on <= trade_date
+        and reference.price > 0
+        and math.isfinite(reference.price)
+    )
 
 
 class SimpleExecutionPlanner:
@@ -82,6 +106,8 @@ class SimpleExecutionPlanner:
     - 涨跌停: 买入+涨停 或 卖出+跌停 → defer
     - 停牌: 停牌标的 → block
     - 100+1: 买入最小1手，卖出拆分整手+零股
+    - 事前定量 (plan(sizing_price_field="sizing_reference")): 按提交前已可见的
+      参考价换算股数，缺价的证券跳过并记 missing_sizing_reference
 
     """
 
@@ -95,7 +121,7 @@ class SimpleExecutionPlanner:
         self._default_order_type = default_order_type
 
     @traced("engine.execution.plan")
-    def plan(
+    def plan(  # noqa: PLR0913 — 定量价由引擎按版本逐次传入，调用方零组装
         self,
         target: TargetPortfolioLike,
         account_view: AccountView,
@@ -104,8 +130,10 @@ class SimpleExecutionPlanner:
         market_snapshots: dict[InstrumentId, MarketSnapshot] | None = None,
         locked_instruments: set[InstrumentId] | None = None,
         order_book: OrderBookReadOnly | None = None,
+        *,
+        sizing_price_field: SizingPriceField = "close",
     ) -> ExecutionPlan:
-        """生成执行计划。"""
+        """生成执行计划；sizing_price_field 选订单定量所用价格。"""
         locked = locked_instruments or set()
         market = market_snapshots or {}
         instrument_rules = rules or {}
@@ -118,21 +146,28 @@ class SimpleExecutionPlanner:
         all_instruments |= set(account_view.positions.keys())
         all_instruments |= set(pending_delta.keys())
 
-        unpriced: set[InstrumentId] = (
-            all_instruments.difference(market)
-            if market_snapshots is not None
-            else set()
-        )
+        unpriced: set[InstrumentId] = set()
+        if market_snapshots is not None:
+            unpriced = all_instruments.difference(market)
+        # 事前价缺失的证券不定量；跳过原因与「缺报价」分别记录。
+        missing_reference: set[InstrumentId] = set()
+        if sizing_price_field == "sizing_reference":
+            missing_reference = {
+                iid
+                for iid in all_instruments
+                if not _usable_reference(market.get(iid), trade_date)
+            } - unpriced
         ctx = DiffContext(
             target=target,
             account_view=account_view,
             pending_delta=pending_delta,
-            all_instruments=all_instruments - unpriced,
+            all_instruments=all_instruments - unpriced - missing_reference,
             instrument_rules=instrument_rules,
             market_snapshots=market,
             default_lot_size=self._default_lot_size,
             locked_instruments=locked,
             pre_check_fn=pre_check,
+            sizing_price_field=sizing_price_field,
         )
         orders, blocked_orders = compute_diff(ctx, self._make_order)
 
@@ -164,6 +199,20 @@ class SimpleExecutionPlanner:
                         BlockSeverity.DEFER,
                     )
                 )
+        for iid in sorted(missing_reference):
+            blocked_orders.append(
+                BlockedOrder(
+                    iid,
+                    (
+                        OrderSide.BUY
+                        if target.positions.get(iid, 0.0) > 0
+                        else OrderSide.SELL
+                    ),
+                    0,
+                    "missing_sizing_reference",
+                    BlockSeverity.DEFER,
+                )
+            )
         turnover = calc_turnover(orders, market)
         cost = calc_cost(orders, market, instrument_rules)
 
