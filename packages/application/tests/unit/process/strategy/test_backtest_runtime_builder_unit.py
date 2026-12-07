@@ -46,7 +46,7 @@ from ditto_strategy.alpha.parameters import (
 from ditto_strategy.alpha.pipeline import StrategyPipeline
 from ditto_strategy.alpha.spec_codec import adapt_legacy_strategy_spec
 from ditto_strategy.alpha.specs import StrategySpec
-from ditto_strategy.models import StrategySpecRecord
+from ditto_strategy.models import StrategyArtifactRecord, StrategySpecRecord
 from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
@@ -705,6 +705,58 @@ class TestBacktestRuntimeBuilder:
         )
 
         assert runtime.config.engine_version == expected
+
+    @pytest.mark.parametrize(
+        ("recorded", "expected"), [(None, "0.1.0"), ("0.2.0", "0.2.0")]
+    )
+    def test_takeover_keeps_the_engine_version_the_run_was_frozen_with(
+        self, tmp_path, recorded, expected
+    ) -> None:
+        """接管重跑沿用该运行冻结时的引擎版本；版本入档之前的冻结一律是 0.1.0。"""
+        spec = _make_strategy_spec()
+        strategy = MagicMock()
+        strategy.build_published_runtime.return_value = (
+            _make_published_strategy_runtime(spec, version=1)
+        )
+        saved: dict[str, StrategyArtifactRecord] = {}
+        artifacts = MagicMock(spec=StrategyArtifactService)
+        artifacts.get_artifact.side_effect = saved.get
+        artifacts.save_artifact.side_effect = lambda record: saved.setdefault(
+            record.artifact_id, record
+        )
+        builder = catalog_runtime_builder(
+            tmp_path,
+            strategy_runtime_builder=strategy,
+            metadata_service=make_metadata(),
+            data_provider=CatalogProvider(),
+            artifacts=artifacts,
+        )
+        config = BacktestCatalogRequestConfig(
+            strategy_id=spec.strategy_id,
+            run_id="takeover",
+            start_date="2026-01-13",
+            end_date="2026-01-15",
+        )
+
+        builder.build_published_runtime(config=config, version=1)
+        key = "takeover:historical_inputs"
+        assert saved[key].metadata["engine_version"] == "0.2.0"
+        if recorded is None:
+            # 版本入档之前冻结的运行没有这个键。
+            saved[key] = replace(
+                saved[key],
+                metadata={
+                    name: value
+                    for name, value in saved[key].metadata.items()
+                    if name != "engine_version"
+                },
+            )
+
+        replay = builder.build_published_runtime(
+            config=config, version=1, replay_frozen_inputs=True
+        )
+
+        assert replay.config.engine_version == expected
 
     def test_build_published_runtime_restores_checkpoint_state(self, tmp_path) -> None:
         """resume config 应恢复账户、结算冻结队列和 pending OMS orders。"""

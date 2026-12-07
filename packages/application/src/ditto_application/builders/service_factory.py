@@ -727,6 +727,16 @@ def _verified_replay_publication(
     return version
 
 
+def _frozen_engine_version(original: StrategyArtifactRecord) -> str:
+    """
+    Return the engine version a run was frozen with.
+
+    Runs frozen before the version was recorded in this metadata all ran the
+    only engine version of that time, 0.1.0.
+    """
+    return str(original.metadata.get("engine_version") or "0.1.0")
+
+
 class BacktestRuntimeBuilder:
     """为 published strategy 组装最小可运行回测依赖。"""
 
@@ -1142,6 +1152,15 @@ class BacktestRuntimeBuilder:
                 "historical inputs already frozen; "
                 + "create a new run to refresh evidence"
             )
+        # 接管重跑沿用本运行冻结时的引擎版本。
+        config = replace(
+            config,
+            engine_version=(
+                _frozen_engine_version(prior)
+                if prior is not None
+                else config.engine_version
+            ),
+        )
         try:
             version_id = self._requested_publication(
                 config, strategy_runtime, prior, evidence_layout, replay_frozen_inputs
@@ -1308,12 +1327,7 @@ class BacktestRuntimeBuilder:
         return versions[0] if versions else None
 
     def _resumed_engine_version(self, parent_run_id: str) -> str:
-        """
-        Return the engine version a resumed run shares with its parent.
-
-        Runs frozen before the version was recorded in this metadata all ran
-        the only engine version of that time, 0.1.0.
-        """
+        """Return the engine version a resumed run shares with its parent."""
         service = self._artifact_service
         if service is None:
             raise AppBuilderError("resume requires durable artifact evidence")
@@ -1322,7 +1336,7 @@ class BacktestRuntimeBuilder:
             raise AppBuilderError(
                 "resume requires verified original inputs and checkpoint"
             )
-        return str(original.metadata.get("engine_version") or "0.1.0")
+        return _frozen_engine_version(original)
 
     def _resume_publication(
         self,

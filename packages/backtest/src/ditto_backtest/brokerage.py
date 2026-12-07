@@ -709,21 +709,29 @@ class BacktestBrokerage:
         fee_schedule: FeeSchedule,
     ) -> int:
         """
-        成交价下可用资金（含费用）买得起的最大整手数量，不足最小申报量记 0。
+        成交价下可用资金（含费用）买得起的数量，不足最小申报量记 0。
 
-        最小申报量只约束首次成交，与 minimum_order_rejection 的口径一致。
+        模型量本身买得起时原样成交：成交量上限可以不是整手，部分成交的余量
+        照旧等待。资金不够才向下取整手。最小申报量只约束资金截断出的首次成交，
+        与 minimum_order_rejection 的口径一致。
         """
         order = ticket.order
         available = self._account.get_view().cash.available
+
+        def exceeds_cash(candidate: int) -> bool:
+            return (
+                candidate * fill_price
+                + self._model.fee_model.calculate(
+                    order.with_quantity(candidate), fill_price, candidate, fee_schedule
+                )
+                > available
+            )
+
+        if not exceeds_cash(quantity):
+            return quantity
         affordable = int(available / fill_price) if fill_price > 0 else quantity
         candidate = round_buy_qty(min(quantity, affordable), definition.lot_size)
-        while candidate and (
-            candidate * fill_price
-            + self._model.fee_model.calculate(
-                order.with_quantity(candidate), fill_price, candidate, fee_schedule
-            )
-            > available
-        ):
+        while candidate and exceeds_cash(candidate):
             candidate -= definition.lot_size
         minimum = trading_rule.min_order_quantity if ticket.filled_quantity == 0 else 0
         return candidate if candidate >= minimum else 0

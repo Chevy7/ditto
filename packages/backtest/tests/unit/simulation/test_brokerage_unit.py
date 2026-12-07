@@ -9,7 +9,12 @@ from ditto_backtest.result import (
     BacktestFrozenQuantitySnapshot,
     BacktestSettlementStateSnapshot,
 )
-from ditto_backtest.simulation import AShareFillModel, BrokerageModel
+from ditto_backtest.simulation import (
+    AShareFillModel,
+    BrokerageModel,
+    FillModel,
+    SimpleFillModel,
+)
 from ditto_backtest.simulation.settlement import (
     AShareSettlementModel,
     SimpleSettlementModel,
@@ -524,14 +529,22 @@ def _funded_input() -> ProcessInput:
 
 
 class TestFundedBuysOnly:
-    """买单只成交可用资金（含费用）买得起的整手；引擎 0.2.0 起随事前定量启用。"""
+    """买单只成交可用资金（含费用）买得起的数量；引擎 0.2.0 起随事前定量启用。"""
 
     @staticmethod
-    def _brokerage(cash: float, *, record_gaps: bool = False) -> BacktestBrokerage:
+    def _brokerage(
+        cash: float,
+        *,
+        record_gaps: bool = False,
+        fill_model: FillModel | None = None,
+    ) -> BacktestBrokerage:
         return BacktestBrokerage(
             account=_account(cash),
             order_book=_order_book(),
-            model=BrokerageModel(slippage_model=FixedBpsSlippage(bps=0)),
+            model=BrokerageModel(
+                fill_model=fill_model or SimpleFillModel(),
+                slippage_model=FixedBpsSlippage(bps=0),
+            ),
             record_execution_gaps=record_gaps,
         )
 
@@ -563,6 +576,34 @@ class TestFundedBuysOnly:
 
         assert fill.filled_quantity == 1000
         assert fill.leaves_quantity == 0
+        assert brk.execution_gaps() == ()
+
+    @pytest.mark.parametrize(("volume", "capped"), [(246_913.5, 12_345), (60.0, 3)])
+    def test_affordable_volume_cap_fills_the_model_quantity(
+        self, volume: float, capped: int
+    ) -> None:
+        """成交量上限不是整手：模型量买得起就按模型量成交，余量照旧等待。"""
+        brk = self._brokerage(
+            1_000_000.0,
+            record_gaps=True,
+            fill_model=AShareFillModel(participation_rate=0.05),
+        )
+        brk.place_order(_order(quantity=20_000))
+        process_input = replace(
+            _funded_input(),
+            bars={
+                InstrumentId(1): _market_snapshot(
+                    close=11.0, low=10.5, high=11.5, volume=volume
+                )
+            },
+        )
+
+        first = brk.process_pending(process_input)
+
+        assert [fill.filled_quantity for fill in first] == [capped]
+        ticket = brk._order_book.get(ClientOrderId(value="ORD-001"))
+        assert ticket is not None
+        assert ticket.status is OrderStatus.PARTIALLY_FILLED
         assert brk.execution_gaps() == ()
 
     def test_nothing_affordable_invalidates_the_order(self) -> None:
