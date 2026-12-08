@@ -144,25 +144,32 @@ def _seed_retained_charts(
                 pl.col("trade_date").alias("event_time"),
             )
         if dataset == "etf_daily":
-            # Same trading date as a deliberate gap, but unknowable at the
-            # browser decision cutoff. PIT must hide this extreme value.
+            # A session's bar is known from its own knowledge day (ADR 0020): a
+            # late receipt for a past session is visible, while a bar whose
+            # knowledge day has not come stays a gap even when it is extreme.
+            frame = frame.with_columns(
+                (pl.col("trade_date").cast(pl.Date) + pl.duration(days=1)).alias(
+                    "knowledge_date"
+                )
+            )
             frame = pl.concat(
                 [
                     frame,
                     pl.DataFrame(
                         {
-                            "instrument_id": [ETF_ID],
-                            "trade_date": ["2026-03-04"],
-                            "event_time": ["2026-03-04"],
-                            "source_ticker": ["510300.SH"],
-                            "open": [999_999.0],
-                            "high": [1_000_000.0],
-                            "low": [999_998.0],
-                            "close": [999_999.0],
-                            "volume": [1.0],
-                            "amount": [999_999.0],
-                            "available_at": ["2099-01-01T00:00:00Z"],
-                            "published_at": ["2099-01-01T00:00:00Z"],
+                            "instrument_id": [ETF_ID, ETF_ID],
+                            "trade_date": ["2026-03-03", "2026-03-04"],
+                            "event_time": ["2026-03-03", "2026-03-04"],
+                            "source_ticker": ["510300.SH", "510300.SH"],
+                            "open": [123.0, 999_999.0],
+                            "high": [123.5, 1_000_000.0],
+                            "low": [122.5, 999_998.0],
+                            "close": [123.0, 999_999.0],
+                            "volume": [1.0, 1.0],
+                            "amount": [123.0, 999_999.0],
+                            "knowledge_date": [date(2026, 3, 4), date(2099, 1, 1)],
+                            "available_at": ["2099-01-01T00:00:00Z", None],
+                            "published_at": ["2099-01-01T00:00:00Z", None],
                         }
                     ),
                 ],
