@@ -188,7 +188,7 @@ def test_a_share_roll_forward_preserves_reviewed_history_and_excludes_future_lis
 
 
 @pytest.mark.pit
-def test_frozen_window_preserves_late_observed_exit() -> None:
+def test_frozen_window_drops_an_exit_observed_after_its_effective_day() -> None:
     former_member = {
         "instrument_id": 1,
         "effective_from": "2026-01-05",
@@ -209,4 +209,6 @@ def test_frozen_window_preserves_late_observed_exit() -> None:
         end="2026-02-10",
         original={"membership_intervals": [former_member, on_time, pending]},
     )
-    assert frozen == [former_member, pending]
+    # An exit ends membership on its effective day whenever it was observed
+    # (ADR 0020); one that was never observed may still be active.
+    assert frozen == [pending]

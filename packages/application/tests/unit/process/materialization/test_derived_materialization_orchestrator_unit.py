@@ -2022,8 +2022,10 @@ def test_rolling_revision_keeps_future_knowledge_on_every_dependent_value(
 @pytest.mark.parametrize(
     ("observed", "ranks"),
     [
+        # The entry is effective from its day's close whenever it was observed
+        # (ADR 0020).
         ("2026-01-05", [0.5, 1.0]),
-        ("2026-01-06T07:00:01Z", [1.0]),
+        ("2026-01-06T07:00:01Z", [0.5, 1.0]),
     ],
 )
 def test_cross_section_masks_dated_members_without_truncating_their_price_history(

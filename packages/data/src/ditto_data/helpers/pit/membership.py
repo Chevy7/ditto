@@ -29,9 +29,12 @@ def membership_disclosure(value: object) -> datetime:
 
 
 def membership_transition(day: date, observed: object, *, inferred: bool) -> datetime:
-    """Membership changes require both business effectiveness and disclosure."""
-    if observed is not None:
-        return max(membership_close(day), membership_disclosure(observed))
-    if inferred:
-        return membership_close(day)
-    raise ValueError("membership transition has no observation time")
+    """
+    Place a membership change at the close of its effective day.
+
+    The observation only proves the interval was actually seen (ADR 0020); when it
+    was seen does not move the change.
+    """
+    if observed is None and not inferred:
+        raise ValueError("membership transition has no observation time")
+    return membership_close(day)
