@@ -63,9 +63,6 @@ from ditto_data.services.cash_dividends import (
     implemented_cash_dividends,
     reviewed_nonholder_distributions,
 )
-from ditto_data.services.financial_statement_evidence import (
-    verify_statement_publications,
-)
 from ditto_data.services.income_statement_disclosures import reviewed_income_statements
 from ditto_data.services.issuer_suspensions import (
     issuer_quote_conflicts,
@@ -2441,13 +2438,6 @@ class FrozenHistoryProvider:
                 prior is not None
                 and prior.recipe == recipe
                 and not (dataset == "income_statement" and self._income_disclosures)
-                and not (
-                    dataset in _FINANCIAL_DATASETS
-                    and any(
-                        '"source_report_type"' in (item.schema_fingerprint or "")
-                        for item in candidates
-                    )
-                )
                 and prior.native_schema
                 == bound.manifest.datasets[dataset].schema_fingerprint
             ):
@@ -3479,7 +3469,7 @@ class FrozenHistoryProvider:
         scope: dict[str, InstrumentId],
         end: str,
     ) -> pl.DataFrame:
-        """Read report versions without backdating changed values."""
+        """Read every retained disclosure; the latest observed value covers the rest."""
         disclosed = date.fromisoformat(end)
         frames: list[pl.DataFrame] = []
         for snapshot in candidates:
@@ -3537,9 +3527,9 @@ class FrozenHistoryProvider:
                 pl.col("source_ticker") == self._disclosure_ticker("knowledge_date")
             )
             frames.append(
-                self._verify_statement_evidence(snapshot, frame)
-                .with_columns(pl.lit(list(observations)).alias("_observed_at"))
-                .explode("_observed_at")
+                frame.with_columns(
+                    pl.lit(list(observations)).alias("_observed_at")
+                ).explode("_observed_at")
             )
         verified = (
             self._issuer_income_frame(scope, disclosed)
@@ -3562,15 +3552,6 @@ class FrozenHistoryProvider:
             verified.select(disclosure_key), on=disclosure_key, how="anti"
         )
         return _concat_retained([observed, verified])
-
-    def _verify_statement_evidence(
-        self, snapshot: ProviderSnapshot, frame: pl.DataFrame
-    ) -> pl.DataFrame:
-        if "source_report_type" not in frame.columns:
-            return frame
-        return verify_statement_publications(
-            self._reader, snapshot, frame, cutoff=self.frozen_at
-        )
 
     def _issuer_income_frame(
         self, scope: dict[str, InstrumentId], cutoff: date

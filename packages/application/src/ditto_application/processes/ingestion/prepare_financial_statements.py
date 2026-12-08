@@ -1,4 +1,4 @@
-"""Publish an immutable history of qualified consolidated statements."""
+"""Publish an immutable history of consolidated statement disclosures."""
 
 from datetime import UTC, date, datetime
 from hashlib import sha256
@@ -13,7 +13,7 @@ from ditto_data.services.canonical_data import (
     PublicationInputs,
 )
 from ditto_data.services.financial_statement_evidence import (
-    verify_statement_publications,
+    consolidated_statement_rows,
 )
 from ditto_data.services.fundamental_store import statement_query_columns
 
@@ -53,7 +53,7 @@ def _receipt_scope(snapshot: ProviderSnapshot) -> pl.Expr | None:
 
 
 class PrepareFinancialStatements:
-    """Publish attributed statement versions from completed provider receipts."""
+    """Publish one row per consolidated statement disclosure."""
 
     def __init__(
         self,
@@ -85,10 +85,10 @@ class PrepareFinancialStatements:
             source_observations=tuple(sorted(sources)),
             source_cutoff=cutoff,
             mapping_hash=sha256(b"native-statement-ticker/v1").hexdigest(),
-            rules_hash=sha256(b"consolidated-statement-receipts/v2").hexdigest(),
+            rules_hash=sha256(b"consolidated-statement-disclosure/v3").hexdigest(),
             code_hash=sha256(self._implementation.code_version.encode()).hexdigest(),
             environment_hash=self._implementation.environment_lock_hash,
-            limitations=("Unverified disclosures use their completed receipt date.",),
+            limitations=(),
         )
 
     def _prepare_dataset(
@@ -135,9 +135,8 @@ class PrepareFinancialStatements:
             )
             if frame.is_empty():
                 continue
-            frame = verify_statement_publications(
-                self._snapshots, snapshot, frame, cutoff=cutoff
-            )
+            # Only a receipt that carries a consolidated row is a source of this scope.
+            frame = consolidated_statement_rows(frame)
             if frame.is_empty():
                 continue
             observations.setdefault(snapshot.source, []).append(
@@ -151,9 +150,7 @@ class PrepareFinancialStatements:
         versions = pl.concat(
             [
                 resolve_financial_versions(
-                    pl.concat(parts, how="diagonal_relaxed"),
-                    through,
-                    receipt_lag_days=0,
+                    pl.concat(parts, how="diagonal_relaxed"), through
                 )
                 for parts in observations.values()
             ],

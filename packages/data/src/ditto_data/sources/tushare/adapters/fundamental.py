@@ -5,7 +5,6 @@ from __future__ import annotations
 from datetime import date
 from hashlib import sha256
 from itertools import batched
-from typing import cast
 
 import polars as pl
 from ditto_platform.foundation import Metrics, logger, traced
@@ -37,7 +36,6 @@ from ditto_data.sources.tushare.processors.transformer import (
     ColumnMapping,
     TushareDataTransformer,
 )
-from ditto_data.sources.tushare.utils.http_utils import response_to_dataframe
 
 # ── 财务报表字段定义 ──────────────────────────────────────────────
 # 披露锚 = f_ann_date（实际公告日，ADR 红线 4）；ann_date 可被 Tushare
@@ -297,33 +295,6 @@ def normalize_financial_disclosures(
         )
 
     return result
-
-
-def statement_publication_rows(
-    dataset: str, record: dict[str, object], body: dict[str, object]
-) -> pl.DataFrame:
-    """Recover the exact normalized amounts of a dated source report page."""
-    api, mapping = {
-        "income_statement": ("income", INCOME_STATEMENT_MAPPING),
-        "balance_sheet": ("balancesheet", BALANCE_SHEET_MAPPING),
-        "cash_flow": ("cashflow", CASH_FLOW_MAPPING),
-    }[dataset]
-    parameters = record.get("request_parameters")
-    if (
-        record.get("source") != "tushare"
-        or record.get("api_name") not in (api, f"{api}_vip")
-        or not isinstance(parameters, dict)
-        or not isinstance(
-            (kind := cast(dict[str, object], parameters).get("report_type")), str
-        )
-        or kind not in TUSHARE_DATED_CONSOLIDATED_REPORT_TYPES
-        or not body.get("items")
-    ):
-        return pl.DataFrame()
-    frame = response_to_dataframe(body).filter(pl.col("report_type") == kind)
-    return TushareDataTransformer.transform(frame, dataset, mapping).with_columns(
-        pl.lit(kind).alias("source_report_type")
-    )
 
 
 class FundamentalTushareAdapter(BaseTushareAdapter):

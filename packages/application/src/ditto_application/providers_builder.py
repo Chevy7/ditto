@@ -5,9 +5,8 @@ from __future__ import annotations
 from dishka import Provider, Scope, provide
 from ditto_data.catalog.provider_payload import ProviderPayloadReader
 from ditto_data.catalog.snapshot_reader import SnapshotReadService
-from ditto_data.catalog.source_observation import SourceObservationArchive
 from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
-from ditto_data.config import DataSourceSettings, DataStoreSettings
+from ditto_data.config import DataSourceSettings
 from ditto_data.ingestion.partition_state import PartitionLifecycleReader
 from ditto_data.lineage import DataLineageRecorder
 from ditto_data.services.canonical_data import CanonicalDataService
@@ -186,17 +185,9 @@ class AppBuilderFactory(Provider):
         snapshots: ProviderSnapshotReader,
         payloads: ProviderPayloadReader,
         lifecycle: PartitionLifecycleReader,
-        settings: DataStoreSettings,
     ) -> SnapshotReadService:
         """Verify retained content through the existing source/completion ports."""
-        return SnapshotReadService(
-            snapshots,
-            payloads,
-            lifecycle,
-            source_archive=SourceObservationArchive(
-                settings.data_root / "source_observations"
-            ),
-        )
+        return SnapshotReadService(snapshots, payloads, lifecycle)
 
     @provide
     def backtest_runtime_builder(
