@@ -267,13 +267,18 @@ uv run --no-sync pytest -m pit
 task type -- --tests
 ```
 
-仅测试 diff 仍需 Ruff format-check/lint 和测试类型检查；conftest/helper/fixture 变更
-作用于所属 owner 的整棵测试树，不直接收集单个文件。普通生产改动（单包或跨包）运行
-**影响范围**各包测试——改动 owner 的声明生产反向闭包 ∪ 测试使用关系，由共享事实层
-`tooling/agent_harness/impact_scope.py` 推导（#338/#317-C）——与共享的 Ruff/类型检查；
-合并 fast 调用以该次运行的 junit 证据证明每个 scope owner 有已执行用例，缺证据即升级
-`task check`。契约、依赖、架构或工具链改动运行 `task check`。远端 CI 是权威合并门
-（后端完整 coverage 不因本地闭包裁剪），本地通过不替代 CI。
+仅测试 diff 仍需 Ruff format-check/lint 与这些测试文件的类型检查；`conftest.py` 变更
+作用于所属 owner 的整棵测试树。生产改动（单包或跨包）按**模块级导入闭包**选测试：导入了
+改动模块的测试（直接或经其他模块或经其 `conftest.py`）、测试以字符串指名或在另起进程里
+import 的模块，以及
+非代码输入所属的整棵 owner 测试树（ADR 0011，2026-12-08 补充；包级闭包
+`tooling/agent_harness/impact_scope.py` 保留为 `--full` 与 CI 分层的事实层）。`task verify-push`
+默认运行该范围，`--full` 运行完整阶梯；根配置、harness、契约、跨栈改动开 PR 前须再跑一次
+`--full`（根配置与 harness 改动默认就是完整阶梯）。契约、依赖、架构或工具链改动运行
+`task check`。远端 CI 是权威合并门（后端完整 coverage 不因本地闭包裁剪），本地通过不替代
+CI。选测规则改动后回放最近 30 个改了后端源码的已合并提交
+（`python -m tooling.agent_harness.replay --since <sha>`）：阶梯本来就会跑改动过的测试，
+所以回放只凭源码改动的导入关系去够作者同提交改过的测试文件，够不到的逐个报告。
 
 ## 覆盖率与证据
 

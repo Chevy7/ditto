@@ -2,6 +2,7 @@
 
 import { spawnSync } from "node:child_process";
 import path from "node:path";
+import { relatedUnitTests } from "./related-unit-tests.mjs";
 
 const WEB_ROOT = path.resolve(import.meta.dir, "..");
 const REPOSITORY_ROOT = path.resolve(WEB_ROOT, "..", "..");
@@ -33,10 +34,10 @@ const cruise = spawnSync(
 );
 
 const errors = [];
+let cruiseResult;
 if (cruise.error) {
 	errors.push(`dependency-cruiser failed to start: ${cruise.error.message}`);
 } else {
-	let cruiseResult;
 	try {
 		cruiseResult = JSON.parse(cruise.stdout);
 	} catch {
@@ -64,5 +65,16 @@ if (cruise.error) {
 if (errors.length > 0) {
 	process.stderr.write(`${errors.join("\n")}\n`);
 	process.exit(1);
+}
+// `--related <source files>` names the unit tests that import the files; the
+// local verification ladder runs just those (ADR 0011).
+if (process.argv[2] === "--related") {
+	const related = relatedUnitTests(cruiseResult.modules, process.argv.slice(3));
+	if (related === null) {
+		process.stderr.write("a changed file is outside the dependency graph\n");
+		process.exit(3);
+	}
+	process.stdout.write(`${related.join("\n")}\n`);
+	process.exit(0);
 }
 process.stdout.write("Dependency cruise passed.\n");

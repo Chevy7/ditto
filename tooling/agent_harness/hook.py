@@ -12,7 +12,9 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Callable, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache
@@ -21,11 +23,14 @@ from types import FrameType
 from typing import Any
 
 try:
-    from . import impact_scope
+    from . import impact_scope, module_graph
     from .lease import authorize_paths, generator_write_targets, protected_resources
     from .repository_policy import forbidden_package_manager_paths
 except ImportError:  # Direct script execution.
+    # Repository root, so lazy tooling imports resolve the same way as under -m.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     import impact_scope
+    import module_graph
     from lease import (
         authorize_paths,
         generator_write_targets,
@@ -1303,6 +1308,621 @@ def fast_lane_evidence_complete(
     )
 
 
+# ---------------------------------------------------------------------------
+# Affected ladder: run what a change can reach, and say what was left to CI.
+# ---------------------------------------------------------------------------
+
+# Harness material keeps the whole ladder, as it always did.
+_AFFECTED_CLASSES = frozenset(
+    {"backend", "backend-tests", "high-risk", "contract", "web"}
+)
+_SCOPED_TYPE_LIMIT = 80
+_AFFECTED_WORKERS = 4
+_FAILED_OUTPUT_LINES = 120
+
+
+@dataclass(frozen=True)
+class AffectedStep:
+    """One command of the affected ladder; a group's steps run at the same time."""
+
+    label: str
+    command: list[str]
+    # A test step writes junit evidence under its lane ("fast" or "pit").
+    lane: str = ""
+    directory: str = ""
+
+
+@dataclass(frozen=True)
+class AffectedPlan:
+    """What a change set can reach and the commands that prove it."""
+
+    level: str
+    steps: tuple[AffectedStep, ...]
+    notes: tuple[str, ...]
+    # Test files and trees the test lanes were asked to execute.
+    selected: tuple[str, ...]
+
+
+def _fast_lane_expression() -> str | None:
+    """The shared fast lane expression, or None when tooling is not importable."""
+    try:
+        from tooling.quality.test_selection import (  # noqa: PLC0415 - 脚本直跑
+            FAST_LANE_EXPR,
+        )
+    except ImportError:
+        return None
+    return FAST_LANE_EXPR
+
+
+def _is_affected_tree(path: str) -> bool:
+    """Whether an otherwise unclassified path is scoped by the affected ladder."""
+    return path.startswith("tests/") or (
+        path.startswith("tooling/") and path.endswith(".py")
+    )
+
+
+def _keeps_full_gate(path: str) -> bool:
+    """Whether one changed path cannot be scoped and keeps the full gate."""
+    if path.startswith(("config/", "scripts/")) or _is_package_manifest(path):
+        return True
+    if _path_categories(path) == {"docs"}:
+        return False
+    if path.startswith(("packages/", "apps/backend/")):
+        # Code and test material are scoped; any other package file is not.
+        return not path.endswith(".py") and not (_is_test(path) or "/src/" in path)
+    if path.startswith(("apps/web/", "contracts/")) or path in _CONTRACT_PROVIDER_PATHS:
+        return False
+    return not _is_affected_tree(path)
+
+
+def _is_scopable(paths: Sequence[str], worktree: Path) -> bool:
+    """Whether every changed path can be reasoned about module by module."""
+    classes = _path_classes(paths, root=worktree) - {"docs"}
+    return (
+        bool(paths)
+        and (classes - {"unknown"}) <= _AFFECTED_CLASSES
+        and not any(
+            (_path_categories(path) == {"unknown"} and not _is_affected_tree(path))
+            or _keeps_full_gate(path)
+            for path in paths
+        )
+    )
+
+
+def _imports_changed(root: Path, base: str, paths: Sequence[str]) -> bool:
+    """Whether a changed production module imports differently than at ``base``.
+
+    Import contracts only look at import statements, so an unchanged import
+    graph owes no new ``lint-imports`` run. A deleted module is a change: the
+    graph lost whatever it imported.
+    """
+    for path in paths:
+        try:
+            current = module_graph.import_statements((root / path).read_bytes())
+        except OSError:
+            return True
+        shown = subprocess.run(
+            ["git", "show", f"{base}:{path}"],
+            cwd=root,
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+        if (
+            shown.returncode != 0
+            or module_graph.import_statements(shown.stdout) != current
+        ):
+            return True
+    return False
+
+
+def _type_steps(
+    selection: module_graph.AffectedTests,
+) -> tuple[list[AffectedStep], str]:
+    """Type-check the changed modules and every file that imports them."""
+    source = sorted(
+        path for path in selection.affected if module_graph.is_production_source(path)
+    )
+    tests = sorted(path for path in selection.selected if path in selection.affected)
+    if not source and not tests:
+        return [], ""
+    if len(source) > _SCOPED_TYPE_LIMIT:
+        return (
+            [AffectedStep("types (whole repository)", ["task", "type-all"])],
+            f"type scope of {len(source)} source files exceeds {_SCOPED_TYPE_LIMIT}",
+        )
+    steps = []
+    if source:
+        steps.append(
+            AffectedStep(
+                "types (source)",
+                ["uv", "run", "--no-sync", "basedpyright", "--warnings", *source],
+            )
+        )
+    if tests:
+        steps.append(
+            AffectedStep(
+                "types (tests)",
+                [
+                    "uv",
+                    "run",
+                    "--no-sync",
+                    "basedpyright",
+                    "--project",
+                    "pyright.tests.json",
+                    *tests,
+                ],
+            )
+        )
+    return steps, f"type scope: {len(source)} source and {len(tests)} test files"
+
+
+def _code_steps(
+    paths: Sequence[str],
+    selection: module_graph.AffectedTests,
+    root: Path,
+    base: str,
+) -> tuple[list[AffectedStep], list[str]]:
+    """Lint, format, architecture and type checks for the changed Python."""
+    if not any(path.endswith(".py") for path in paths):
+        return [], []
+    production = [path for path in paths if module_graph.is_production_source(path)]
+    steps = [
+        AffectedStep("lint", ["task", "lint"]),
+        AffectedStep("format", ["task", "fmt-check"]),
+    ]
+    notes: list[str] = []
+    if production:
+        steps.append(AffectedStep("architecture smells", ["task", "arch-smells"]))
+        if _imports_changed(root, base, production):
+            steps.append(AffectedStep("import contracts", ["task", "lint-imports"]))
+        else:
+            notes.append(
+                "no import statement changed in production source: lint-imports skipped"
+            )
+    type_steps, note = _type_steps(selection)
+    steps.extend(type_steps)
+    if note:
+        notes.append(note)
+    return steps, notes
+
+
+def _widened_trees(paths: Sequence[str]) -> list[str]:
+    """Owner test trees a non-code input under a package reaches."""
+    return sorted(
+        {
+            f"{owner}/tests"
+            for path in paths
+            if not path.endswith(".py")
+            for owner in (
+                impact_scope.test_tree_owner(path) or impact_scope.backend_owner(path),
+            )
+            if owner is not None
+        }
+    )
+
+
+def _test_steps(
+    selected: Sequence[str],
+    selection: module_graph.AffectedTests,
+    graph: module_graph.ModuleGraph,
+    expression: str,
+) -> tuple[list[AffectedStep], list[str]]:
+    """The test lanes over the selected files: fast, and the PIT cases outside it."""
+    if not selected:
+        return [], ["no test imports the changed module(s): no test lane"]
+    steps = [
+        AffectedStep(
+            "fast tests",
+            [
+                "uv",
+                "run",
+                "--no-sync",
+                "python",
+                "scripts/test.py",
+                "--fast",
+                *selected,
+            ],
+            lane="fast",
+        )
+    ]
+    # A widened tree may hold PIT cases the module graph never named.
+    owed = any(path not in graph.test_files for path in selected) or any(
+        graph.facts[path].pit for path in selection.selected
+    )
+    if owed:
+        steps.append(
+            AffectedStep(
+                "PIT tests",
+                [
+                    "uv",
+                    "run",
+                    "--no-sync",
+                    "python",
+                    "-m",
+                    "pytest",
+                    *selected,
+                    "-m",
+                    f"pit and not ({expression})",
+                    "-q",
+                    "-n0",
+                    "--no-cov",
+                ],
+                lane="pit",
+            )
+        )
+    else:
+        return steps, ["no selected test file is marked pit: PIT lane skipped"]
+    return steps, []
+
+
+_WEB_TEST = re.compile(r"\.test\.tsx?$")
+
+
+def _related_web_tests(root: Path, relative: Sequence[str]) -> list[str] | None:
+    """Unit tests that import the changed Web files; None when that cannot be told.
+
+    ``vitest related`` finds no test under this project layout, so the graph
+    the Web boundary rules are enforced on answers instead. A changed file
+    outside it, or a cruise that fails, keeps the whole ``check-web``.
+    """
+    try:
+        result = subprocess.run(
+            ["bun", "scripts/run-dependency-cruise.mjs", "--related", *relative],
+            cwd=root / "apps/web",
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=300,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0:
+        return None
+    return sorted(
+        {
+            *result.stdout.split(),
+            *[path for path in relative if _WEB_TEST.search(path)],
+        }
+    )
+
+
+def _web_steps(paths: Sequence[str], root: Path) -> list[AffectedStep]:
+    """Web checks scoped to ``apps/web/src``; any other Web change owes check-web."""
+    web = [path for path in paths if path.startswith("apps/web/")]
+    if not web:
+        return []
+    if any(not path.startswith("apps/web/src/") for path in web):
+        return [AffectedStep("web checks", ["task", "check-web"])]
+    related = _related_web_tests(root, [path.removeprefix("apps/web/") for path in web])
+    if related is None:
+        return [AffectedStep("web checks", ["task", "check-web"])]
+    steps = [
+        AffectedStep("web environment", ["task", "web-environment-check"]),
+        AffectedStep("web lint", ["task", "web-lint"]),
+        AffectedStep("web types", ["task", "web-type"]),
+        AffectedStep("web product audit", ["task", "web-product-check"]),
+        AffectedStep("web token audit", ["task", "web-token-check"]),
+        AffectedStep("web architecture", ["task", "web-architecture"]),
+    ]
+    if related:
+        steps.append(
+            AffectedStep(
+                "web tests (related)",
+                [
+                    "node",
+                    "--import",
+                    "../../tooling/dev/node-runtime.mjs",
+                    "node_modules/vitest/vitest.mjs",
+                    "run",
+                    *related,
+                ],
+                directory="apps/web",
+            )
+        )
+    return steps
+
+
+def _scope_steps(
+    level: str, paths: Sequence[str], classes: set[str], root: Path
+) -> list[AffectedStep]:
+    """Checks a change class owes whatever the import graph says."""
+    steps: list[AffectedStep] = []
+    if "contract" in classes:
+        steps.append(AffectedStep("contract", ["task", "check-contract"]))
+    steps.extend(_web_steps(paths, root))
+    if (
+        "contract" in classes
+        or level == "cross-stack"
+        or any(path.startswith("tests/") for path in paths)
+    ):
+        steps.append(AffectedStep("system end-to-end", ["task", "test-system"]))
+    for command in _prototype_commands(paths):
+        steps.append(AffectedStep("Web prototype", command))
+    return steps
+
+
+def affected_plan(
+    level: str,
+    paths: Sequence[str],
+    *,
+    root: Path,
+    base: str = "HEAD",
+    graph: module_graph.ModuleGraph | None = None,
+    worktree: Path | None = None,
+) -> AffectedPlan | None:
+    """Plan the affected ladder, or None when the change set owes the full gate.
+
+    A change reaches the tests that import it, directly or through other
+    modules. Root configuration, harness material, package manifests,
+    ``config/`` and ``scripts/`` keep the full gate, as does an opaque file on
+    the path from a change to its importers. Nothing is skipped on a cached
+    verdict: every selected test runs. ``worktree`` is the Git context the
+    paths are classified in; a replay passes the repository while ``root`` is
+    the commit's extracted tree.
+    """
+    expression = _fast_lane_expression()
+    worktree = worktree or root
+    if expression is None or not _is_scopable(paths, worktree):
+        return None
+    graph = graph or module_graph.load_module_graph(root)
+    selection = module_graph.select_affected_tests(
+        graph, [path for path in paths if path.endswith(".py")]
+    )
+    if selection.opaque:
+        return None
+    # A non-code input is read by tests the import graph cannot name.
+    trees = _widened_trees(paths)
+    selected = [*selection.selected, *trees]
+    code_steps, notes = _code_steps(paths, selection, root, base)
+    test_steps, test_notes = _test_steps(selected, selection, graph, expression)
+    reached = len(selection.affected) - len(selection.changed)
+    notes.append(
+        f"{selection.changed_modules} changed module(s); {reached} file(s) reach "
+        + f"the change; {len(selection.selected)} test file(s) selected "
+        + f"({len(selection.changed)} changed, {len(selection.dependents)} importers, "
+        + f"{len(selection.conftest)} under a changed conftest, "
+        + f"{len(selection.always)} always selected: unreadable target)"
+        + (f"; widened to {', '.join(trees)} for non-code input" if trees else "")
+    )
+    notes.extend(test_notes)
+    notes.append("full gate before merge: CI; locally `task verify-push --full`")
+    classes = _path_classes(paths, root=worktree)
+    return AffectedPlan(
+        level=level,
+        steps=(
+            *code_steps,
+            *test_steps,
+            *_scope_steps(level, paths, classes, root),
+        ),
+        notes=tuple(notes),
+        selected=tuple(selected),
+    )
+
+
+@dataclass(frozen=True)
+class StepOutcome:
+    """How one step of the affected ladder ended."""
+
+    step: AffectedStep
+    code: int
+    output: str
+    seconds: float
+
+
+def _run_step(
+    command: list[str], directory: Path, environment: dict[str, str]
+) -> tuple[int, str, float]:
+    started = time.monotonic()
+    result = subprocess.run(
+        command,
+        cwd=directory,
+        env=environment,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+        check=False,
+    )
+    return result.returncode, result.stdout, time.monotonic() - started
+
+
+def _start_step(
+    pool: ThreadPoolExecutor,
+    root: Path,
+    step: AffectedStep,
+    environment: dict[str, str],
+    junits: dict[str, Path],
+) -> tuple[Future[tuple[int, str, float]], AffectedStep]:
+    command = list(step.command)
+    if step.lane:
+        descriptor, name = tempfile.mkstemp(
+            suffix=".xml", prefix=f"affected-{step.lane}-"
+        )
+        os.close(descriptor)
+        junits[step.lane] = Path(name)
+        command += ["--junitxml", name]
+    directory = root / step.directory if step.directory else root
+    print(f"verify: start {step.label}", flush=True)
+    return pool.submit(_run_step, command, directory, environment), step
+
+
+def _start_steps(
+    pool: ThreadPoolExecutor,
+    root: Path,
+    steps: list[AffectedStep],
+    environment: dict[str, str],
+    junits: dict[str, Path],
+) -> dict[Future[tuple[int, str, float]], AffectedStep]:
+    return dict(_start_step(pool, root, step, environment, junits) for step in steps)
+
+
+def _settle(
+    pending: dict[Future[tuple[int, str, float]], AffectedStep],
+) -> list[StepOutcome]:
+    """Wait for started steps; a failed step prints its own output."""
+    outcomes: list[StepOutcome] = []
+    for future in as_completed(pending):
+        code, output, seconds = future.result()
+        step = pending[future]
+        outcomes.append(StepOutcome(step, code, output, seconds))
+        verdict = "passed" if code == 0 else f"FAILED (exit {code})"
+        print(f"verify: {step.label}: {verdict} in {seconds:.1f}s", flush=True)
+        if code != 0:
+            print("\n".join(output.splitlines()[-_FAILED_OUTPUT_LINES:]), flush=True)
+    return outcomes
+
+
+def _run_steps(
+    root: Path, plan: AffectedPlan, environment: dict[str, str]
+) -> tuple[list[StepOutcome], dict[str, Path]]:
+    """Start the checks and the PIT lane together, then the fast lane.
+
+    The fast lane's per-case timeout would be measured under contention, so
+    it waits for the checks only; the PIT lane has no such cap and keeps
+    running beside both.
+    """
+    junits: dict[str, Path] = {}
+
+    def lanes(name: str) -> list[AffectedStep]:
+        return [step for step in plan.steps if step.lane == name]
+
+    with ThreadPoolExecutor(max_workers=_AFFECTED_WORKERS) as pool:
+        pit = _start_steps(pool, root, lanes("pit"), environment, junits)
+        checks = _start_steps(
+            pool,
+            root,
+            [step for step in plan.steps if not step.lane],
+            environment,
+            junits,
+        )
+        outcomes = _settle(checks)
+        outcomes.extend(
+            _settle(_start_steps(pool, root, lanes("fast"), environment, junits))
+        )
+        outcomes.extend(_settle(pit))
+    return outcomes, junits
+
+
+def _executed_modules(root: Path, junits: dict[str, Path]) -> set[str] | None:
+    """Modules that ran a case, or None when a lane's evidence is unreadable."""
+    executed: set[str] = set()
+    for path in junits.values():
+        try:
+            from tooling.quality.slow_test_gate import (  # noqa: PLC0415 - 脚本直跑
+                parse_junit,
+            )
+
+            executed |= set(parse_junit([path], root))
+        except (SystemExit, ImportError, OSError, SyntaxError, ValueError):
+            return None
+    return executed
+
+
+def _full_check(root: Path, environment: dict[str, str], reason: str) -> int:
+    print(f"verify: {reason}; running task check", flush=True)
+    return subprocess.run(
+        ["task", "check"], cwd=root, env=environment, check=False
+    ).returncode
+
+
+def _report_unexecuted(plan: AffectedPlan, executed: set[str]) -> None:
+    silent = [
+        path
+        for path in plan.selected
+        if not any(
+            module == path or module.startswith(path.rstrip("/") + "/")
+            for module in executed
+        )
+    ]
+    if silent:
+        print(
+            f"verify: {len(silent)} selected test path(s) ran no fast or PIT case "
+            + "here; slow, serial and end-to-end cases are left to CI",
+            flush=True,
+        )
+
+
+def run_affected(root: Path, plan: AffectedPlan, environment: dict[str, str]) -> int:
+    """Run an affected plan and give the verdict.
+
+    Only a fast lane that selected no case at all escalates to ``task check``:
+    the PIT lane owes nothing when no selected file carries the marker outside
+    the fast lane.
+    """
+    started = time.monotonic()
+    print(f"verify: affected ladder for scope '{plan.level}'", flush=True)
+    for note in plan.notes:
+        print(f"verify: {note}", flush=True)
+    outcomes, junits = _run_steps(root, plan, environment)
+    failed = [outcome for outcome in outcomes if outcome.code != 0]
+    if (
+        any(outcome.step.lane == "fast" for outcome in failed)
+        and all(
+            outcome.code == _PYTEST_NO_TESTS_COLLECTED
+            for outcome in failed
+            if outcome.step.lane == "fast"
+        )
+        and len(failed) == 1
+    ):
+        code = _full_check(root, environment, "the fast lane selected no case")
+    else:
+        code = _verdict(root, plan, environment, junits, failed)
+    print(
+        f"verify: affected ladder finished in {time.monotonic() - started:.0f}s: "
+        + ", ".join(
+            f"{outcome.step.label} {outcome.seconds:.0f}s"
+            for outcome in sorted(outcomes, key=lambda outcome: -outcome.seconds)
+        ),
+        flush=True,
+    )
+    for path in junits.values():
+        path.unlink(missing_ok=True)
+    return code
+
+
+def _verdict(
+    root: Path,
+    plan: AffectedPlan,
+    environment: dict[str, str],
+    junits: dict[str, Path],
+    failed: list[StepOutcome],
+) -> int:
+    if junits and not failed:
+        executed = _executed_modules(root, junits)
+        if executed is None:
+            return _full_check(root, environment, "test evidence unreadable")
+        _report_unexecuted(plan, executed)
+    # An empty PIT lane is a legitimate outcome, not a failure.
+    real = [
+        outcome
+        for outcome in failed
+        if not (
+            outcome.step.lane == "pit" and outcome.code == _PYTEST_NO_TESTS_COLLECTED
+        )
+    ]
+    return 1 if real else 0
+
+
+def run_affected_verification(
+    root: Path, level: str, paths: Sequence[str]
+) -> VerificationResult:
+    """Verifier for the working tree: the affected ladder, else the full ladder."""
+    plan = affected_plan(level, paths, root=root)
+    if plan is None:
+        return run_verification(root, level, paths)
+    print(
+        "\n".join(f"affected: {note}" for note in plan.notes)[-MAX_FEEDBACK:],
+        flush=True,
+    )
+    code = run_affected(root, plan, _verification_environment())
+    if code == 0:
+        return VerificationResult(True, "affected ladder passed")
+    return VerificationResult(
+        False, f"Affected ladder (scope '{level}') failed with exit code {code}."
+    )
+
+
 def _verification_environment() -> dict[str, str]:
     return {
         **os.environ,
@@ -1442,8 +2062,9 @@ def _capture_failure(error: Exception) -> int:
     return 1
 
 
-def _run_check_changed(root: Path, paths: Sequence[str]) -> int:
-    response = verification_decision(root, paths, verifier=run_verification)
+def _run_check_changed(root: Path, paths: Sequence[str], *, full: bool = False) -> int:
+    verifier = run_verification if full else run_affected_verification
+    response = verification_decision(root, paths, verifier=verifier)
     if response.get("decision") == "block":
         print(response["reason"])
         return 1
@@ -1512,10 +2133,15 @@ def main() -> int:
         choices=("pre-tool", "post-tool", "stop", "check-changed"),
     )
     parser.add_argument("--host", choices=("codex", "zcode"), default="codex")
+    parser.add_argument(
+        "--full",
+        action="store_true",
+        help="run the whole ladder instead of the tests a change can reach",
+    )
     args = parser.parse_args()
 
     if args.event == "check-changed":
-        return _run_event(args.event)
+        return _run_event(args.event, full=args.full)
     previous = signal.signal(signal.SIGTERM, _cancel_hook)
     previous_alarm = None
     previous_timer = None
@@ -1525,7 +2151,7 @@ def main() -> int:
             signal.ITIMER_REAL, 2.5 if args.event == "stop" else 8
         )
     try:
-        return _run_event(args.event)
+        return _run_event(args.event, full=args.full)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         message = f"{args.event} hook did not complete: {error}"
         emit(
@@ -1545,7 +2171,7 @@ def _cancel_hook(_signal: int, _frame: FrameType | None) -> None:
     raise TimeoutError("hook cancelled or event deadline exceeded")
 
 
-def _run_event(event: str) -> int:
+def _run_event(event: str, *, full: bool = False) -> int:
     try:
         payload: dict[str, Any] = {}
         if event != "check-changed":
@@ -1589,7 +2215,7 @@ def _run_event(event: str) -> int:
 
     if event == "check-changed":
         try:
-            return _run_check_changed(root, changed_paths(root))
+            return _run_check_changed(root, changed_paths(root), full=full)
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             return _capture_failure(error)
     emit(stop_feedback(payload, root))

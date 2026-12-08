@@ -59,37 +59,38 @@ Stop 成功也不等于质量门通过。「维持仅提示」的再评估条件
 task check-changed
 ```
 
-`check-changed` 按完整 changed set 分级，实时输出正在执行的命令和检查进度：
+`check-changed` 按完整 changed set 分级，实时输出正在执行的命令和检查进度；`task verify-push`
+对已提交的推送范围走同一阶梯，加 `--full` 运行完整阶梯（ADR 0011，2026-12-08 补充）：
 
 - 无 staged、unstaged、rename/delete、mode change 或未 ignore 的 untracked：直接通过。
 - 普通文档：无强制本地验证；链接由 security workflow 每周 lychee 作业兜底。
 - 仅项目 skill 文本或 metadata：运行 `harness-validate` 检查结构；执行文件、模式变化和混合生产变更保留完整检查。
-- Harness：运行包含 `harness-check` 的根 `check`。
-- 仅测试：目标测试、Ruff format-check/lint、测试类型检查。Backend 的合同 fixtures（包括 Markdown 基线）按测试输入处理。
+- Harness（含与后端混合）：完整阶梯，即包含 `harness-check` 的根 `check`。
+- 仅测试：改动的测试、导入它的测试与整棵所属测试树（改的是 `conftest.py` 时），整仓
+  Ruff format-check/lint，以及这些测试文件的类型检查。
 - Web `design/specs`、`contracts/pages`、原型交互合同与 `prototype` 是机器消费来源；本地检查追加 `web-prototype`，普通 `docs` 阅读说明保留轻量路径。
-- 普通后端/Web 生产代码：分别运行影响范围测试与静态检查/`check-web`；后端变更（含跨包）
-  共享包级静态检查（lint/format/类型）并对**影响范围**做**单次合并**的 `--fast` 调用
-  （单一 xdist 池；#322/#331 奠定 owner 门，#317-C/#338 扩为闭包），fast 车道带 10s/用例
-  硬顶超时兜住异常（0.5s 分类阈值由时长门禁与 analyze-slow-tests 治理）。影响范围由
-  共享事实层 `tooling/agent_harness/impact_scope.py` 从四类关系推导：改动 owner 的
-  **声明生产反向闭包**（各包 pyproject `project.dependencies`）∪ **测试使用关系**
-  （哪些 owner 的测试 import 了受影响生产代码；测试使用只加测试责任、不回灌生产传播）
-  ∪ 直接测试责任；非代码输入（SQL/schema/fixture）按路径归属进入同一扩大。清单不可
-  解析、出现未映射 `ditto_*` 导入或直接 owner 无可跑测试树时 fail-closed 升级全量；
-  清单本身变化走根级/包级 manifest 全量门（等价于 base/head 图并集的保守实现）。
-  fast 表达式按资源/旅程选择且单源维护（`tooling/quality/test_selection.py`，#330 B1）。
-  执行完整性由**该次运行的 junit 证据**证明（#317-C 去掉冗余预收集）：合并 `--fast`
-  调用自动追加 `--junitxml`，任一 scope owner 无已执行用例或缺证据时升级 `task check`，
-  必要测试不因其他 owner 的 fast 成功而被掩盖。pre-push 计划路径不跑 AST 使用扫描
-  （约 3 秒），只列静态闭包并把使用边与完整性证明延迟到 `task verify-push`。
-- 高危变更（单包或跨包）同样走影响范围检查并另加 PIT 专项；混入契约/未知路径时才回到
-  `check`。CI 的 PR job 选择（`ci.required_jobs`）对高危范围仍取全量门，本地降档只消除
-  与 CI 的重复支付，不削弱合并前验证。
-- 契约或跨栈路径：运行 `check` 与 `test-system`。
-- data/features/strategy/portfolio/risk/execution/backtest，以及 application 的
-  query/process/builder、交易类 command 和对应 backend 入口：额外运行 PIT 专项；
-  同时属于 API 契约的路径保留契约、system 与 PIT 三类证据。
-- 根 toolchain、未知路径或混合 Harness 变更：fail closed 到只读 `check`。
+- Web `apps/web/src` 改动：环境检查、lint、类型、产品/令牌/架构审计，以及按 dependency-cruiser
+  依赖图选出的单测（`vitest run <文件>`；`vitest related` 在本项目配置下找不到任何测试）；
+  文件不在依赖图里或巡航失败时运行完整 `check-web`。
+- 后端生产代码与测试：按**模块级导入闭包**选测试（`tooling/agent_harness/module_graph.py`）——
+  改动模块的全部（传递）导入方、改动过的测试、`conftest.py` 变动下的整棵子树，以及测试的
+  各级 `conftest.py` 所导入的模块和测试以字符串指名（路径、模块名）或在另起的 Python 进程里
+  import 的模块；非代码输入
+  （SQL/schema/fixture）按路径归属放大到整棵 owner 测试树。选中文件做**单次合并**的
+  `--fast` 调用（10s/用例硬顶，表达式单源维护于 `tooling/quality/test_selection.py`），
+  带 `pit` 标记的选中文件另跑快车道之外的 PIT 用例（`-n0`）。静态检查：整仓 lint/format
+  与架构味道，改动模块及其导入方的类型检查（源文件超过 80 个退回 `type-all`），生产模块的
+  import 语句有变化时加 `lint-imports`。静态检查与 PIT 车道同时开始，快车道在静态检查
+  结束后开始（避免争用触发快车道的 10 秒硬顶），与仍在跑的 PIT 车道并存；结尾汇总各步
+  耗时。执行完整性：选中的测试路径一个用例都没执行时点名报告（慢、串行与端到端用例留给
+  CI）；junit 证据读不到，或快车道一个用例都没选中时，升级 `task check`。
+- 读不到目标的动态导入或另起进程的代码：测试侧每次常选；生产侧被改动触及时 fail closed。
+  根 toolchain、`config/`、`scripts/`、包清单或未知路径：fail closed 到完整阶梯。
+- 契约或跨栈路径，或改了 `tests/`：加 `check-contract`（契约）与 `test-system`。
+- 完整阶梯（`--full`）保留包级闭包、`type-all`、`arch-check` 与高危专项 `task pit`；
+  根配置、harness、契约、跨栈四类改动开 PR 前须再跑一次（前两类默认就是完整阶梯）。
+  回放验收：`python -m tooling.agent_harness.replay --since <sha>`，只凭源码改动的导入关系
+  去够作者同提交改过的测试文件，够不到的逐个报告并以非零退出。
 
 显式验证失败返回非零退出码。最终答复必须报告实际执行的检查和失败；
 不能以 Stop 没有阻断作为通过证据。普通讨论和只读任务不应因已有改动自动运行全库门禁。
@@ -205,7 +206,8 @@ pre-push 只承担推送身份与范围核对（#340）：待推送提交必须�
 不以未提交差异冒充推送内容；随后按同一 changed-scope 分类打印本范围送审前**欠下的显式
 验证命令**，但不执行它们。pytest、全量类型、PIT 与 system 已退出同步 push 路径——普通
 小步推送快速通过，验证责任转移到送审前的 `task verify-push`（同一计划的显式执行入口，
-工作树为空时默认核对 HEAD 对 origin/main fork point）与权威 PR CI。纯 Web 推送和文件删除
+默认按模块级影响范围运行，`--full` 运行完整阶梯；工作树为空时默认核对 HEAD 对
+origin/main fork point）与权威 PR CI。纯 Web 推送和文件删除
 同样进入范围分类；缺少基线历史或模式异常时计划 fail-closed 为 `task check` 并说明原因，
 扩大的是显式验证范围，不把重测试暗中加回 push。
 

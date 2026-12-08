@@ -98,7 +98,8 @@ readiness，并在 Ctrl-C、异常退出或超时后回收子进程。默认 pro
 | `task harness-check` | 根 Agent/Skill/hook 与工具回归 |
 | `task check` | 唯一跨栈快速门 |
 | `task ci` | 覆盖率、PIT、prototype、E2E、安全与制品全门 |
-| `task check-changed` | Agent 本地反馈；未知路径 fail closed |
+| `task check-changed` | Agent 本地反馈；按模块级影响范围选测试，未知路径 fail closed |
+| `task verify-push` | 送审前对提交范围显式验证；默认按影响范围，`--full` 跑完整阶梯 |
 
 Web 目录中的 Bun scripts 是叶子开发入口，不定义另一套跨栈 `check/ci` DAG。
 完整 `ci` 还会通过固定 digest 的 scanner image 构建、扫描并 smoke 后端容器，

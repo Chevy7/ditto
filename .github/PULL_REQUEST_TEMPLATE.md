@@ -10,7 +10,7 @@
 
 <!-- 列出实际 SHA、命令、结果与 CI 链接；未执行或仍阻断的检查明确注明。 -->
 
-- [ ] 按[测试指南](https://github.com/cosmos-arc/ditto/blob/main/docs/engineering/testing.md)完成适用验证，已知 CI 失败已按对应入口复核
+- [ ] 按[测试指南](https://github.com/cosmos-arc/ditto/blob/main/docs/engineering/testing.md)完成适用验证，已知 CI 失败已按对应入口复核；根配置、harness、契约、跨栈改动已跑 `task verify-push --full`
 - [ ] 最新内容的适用 CI 全部通过，验证身份一致
 
 ## 审查与修复

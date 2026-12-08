@@ -123,7 +123,7 @@ tasks:
     cmds:
     - uv run --no-sync python tooling/agent_harness/hook.py --event check-changed {{.CLI_ARGS}}
   verify-push:
-    desc: Run the explicit pre-review verification owed by the committed push range
+    desc: Run the verification owed by the push range (affected scope; --full for every check)
     preconditions:
     - sh: 'test -f "{{.VENV_PYTHON}}"'
       msg: Python environment is missing; run task python-install explicitly.

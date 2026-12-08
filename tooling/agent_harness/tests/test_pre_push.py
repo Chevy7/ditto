@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from tooling.agent_harness import pre_push
+from tooling.agent_harness.hook import AffectedPlan
 from tooling.agent_harness.pre_push import push_verification_plan
 
 
@@ -115,11 +116,13 @@ def test_hook_mode_reports_without_running_checks(
 def test_verify_mode_runs_the_plan_and_propagates_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """A change with no affected plan (here: a root file) owes the whole ladder."""
+    monkeypatch.setattr(pre_push, "affected_push_plan", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         pre_push,
         "push_verification_plan",
         lambda *args, **kwargs: (
-            "backend",
+            "root",
             [[sys.executable, "-c", "import sys; sys.exit(3)"]],
             [],
         ),
@@ -262,6 +265,64 @@ def test_verifier_cannot_inherit_push_repository_into_foreign_git(
         "push_verification_plan",
         lambda *args, **kwargs: ("backend", [[sys.executable, "-c", script]], []),
     )
-    assert pre_push.main(["--verify"]) == 0
+    assert pre_push.main(["--verify", "--full"]) == 0
     assert (git_dir / "config").read_bytes() == before
     assert (foreign / "HEAD").is_file()
+
+
+def test_verify_mode_runs_the_affected_plan_by_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plan = AffectedPlan(level="high-risk", steps=(), notes=("note",), selected=())
+    seen: dict[str, object] = {}
+
+    def _affected(*args: object, **kwargs: object) -> AffectedPlan:
+        seen["kwargs"] = kwargs
+        return plan
+
+    def _unexpected(*args: object, **kwargs: object) -> None:
+        raise AssertionError("an affected plan must not also plan the whole ladder")
+
+    def _run(root: object, ran: AffectedPlan, environment: object) -> int:
+        seen["ran"] = ran
+        return 0
+
+    monkeypatch.setattr(pre_push, "affected_push_plan", _affected)
+    monkeypatch.setattr(pre_push, "push_verification_plan", _unexpected)
+    monkeypatch.setattr(pre_push, "run_affected", _run)
+    assert pre_push.main(["--verify"]) == 0
+    assert seen["ran"] is plan
+    assert seen["kwargs"] == {"default_target": "HEAD"}
+
+
+def test_full_flag_skips_the_affected_plan(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _unexpected(*args: object, **kwargs: object) -> None:
+        raise AssertionError("--full must not plan the affected ladder")
+
+    monkeypatch.setattr(pre_push, "affected_push_plan", _unexpected)
+    monkeypatch.setattr(
+        pre_push, "push_verification_plan", lambda *args, **kwargs: ("none", [], [])
+    )
+    assert pre_push.main(["--verify", "--full"]) == 0
+
+
+def test_affected_plan_derives_from_the_same_identity_checked_range(
+    tmp_path: Path,
+) -> None:
+    _git(tmp_path, "init", "--quiet")
+    _git(tmp_path, "config", "user.name", "Test")
+    _git(tmp_path, "config", "user.email", "test@example.invalid")
+    source = tmp_path / "packages/kernel/src/ditto_kernel/identity.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("first\n")
+    base = _commit(tmp_path)
+    source.write_text("second\n")
+    target = _commit(tmp_path)
+    # A bare module with no test importing it selects nothing but the
+    # always-selected set, which is empty here: the plan is still affected.
+    plan = pre_push.affected_push_plan(tmp_path, base, target)
+    assert plan is not None
+    assert plan.level == "backend"
+    source.write_text("uncommitted\n")
+    with pytest.raises(ValueError, match="clean worktree"):
+        pre_push.affected_push_plan(tmp_path, base, target)

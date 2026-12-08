@@ -1,9 +1,10 @@
 """Verify push identity and report the explicit verification owed for the range.
 
-The synchronous push path carries identity and scope checks only (#340):
-pytest, full type checks, PIT and system tests run through the explicit
-``--verify`` entry (``task verify-push``) before requesting review, and the
-PR CI remains the authoritative merge gate.
+The synchronous push path carries identity and scope checks only (#340).
+``task verify-push`` runs what the change can reach: the tests that import the
+changed modules, however indirectly, with lint, types and architecture over
+the changed files and their importers (ADR 0011, 2026-12-08). ``--full`` runs
+the whole ladder instead, and PR CI remains the authoritative merge gate.
 """
 
 from __future__ import annotations
@@ -12,16 +13,30 @@ import argparse
 import os
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 from tooling.agent_harness.hook import (
+    AffectedPlan,
+    affected_plan,
     classify_diff,
     needs_full_check_fallback,
     prepare_fast_lane,
+    run_affected,
     verification_commands,
 )
 
 _FULL_CHECK = [["task", "check"]]
+
+
+@dataclass(frozen=True)
+class PushScope:
+    """Identity-checked facts of a push: what changed and against what."""
+
+    level: str
+    base: str
+    paths: list[str]
+    notes: list[str]
 
 
 def _scan_push_paths(raw: list[str]) -> tuple[list[str], str | None]:
@@ -37,30 +52,21 @@ def _scan_push_paths(raw: list[str]) -> tuple[list[str], str | None]:
     return paths, None
 
 
-def push_verification_plan(
+def _push_scope(
     root: Path,
     base: str,
     target: str,
     local_branch: str = "",
     *,
     default_target: str = "",
-    resolve_usage: bool = True,
-) -> tuple[str, list[list[str]], list[str]]:
-    """Identity-check a push and return (level, explicit commands, notes).
+) -> PushScope:
+    """Identity-check a push and return its changed paths and base.
 
-    The commands are what the developer owes before requesting review; the
-    hook itself only prints them. Raises ValueError on identity violations
-    (dirty worktree, target not checked out). Missing history and mode
-    anomalies fail closed to the full gate inside the plan — they expand the
-    explicit scope instead of silently re-entering the synchronous push path.
-    ``resolve_usage=False`` keeps planning side-effect free (no AST usage
-    scan): test-usage additions and the fast-lane completeness proof are
-    then resolved by the explicit ``--verify`` entry instead.
+    Raises ValueError on identity violations (dirty worktree, target not
+    checked out). Missing history and mode anomalies fail closed inside the
+    plan: they report no paths, and the caller owes the full gate.
     """
-
-    def git(*args: str) -> str:
-        return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
-
+    git = _git_reader(root)
     if git("status", "--porcelain"):
         raise ValueError(
             "pre-push requires a clean worktree; commit or stash pending changes"
@@ -79,21 +85,74 @@ def push_verification_plan(
             base = git("merge-base", target, "origin/main")
         except subprocess.CalledProcessError:
             notes.append("no remote default branch to fork from; full gate required")
-            return "missing-history", [*_FULL_CHECK], notes
+            return PushScope("missing-history", base, [], notes)
     try:
         raw = git("diff", "--raw", "-z", "--no-renames", base, target).split("\0")
     except subprocess.CalledProcessError:
         notes.append("push range not derivable from history; full gate required")
-        return "missing-history", [*_FULL_CHECK], notes
+        return PushScope("missing-history", base, [], notes)
     paths, anomaly = _scan_push_paths(raw)
     if anomaly is not None:
         notes.append(f"non-plain file mode on {anomaly}; full gate required")
-        return "mode-anomaly", [*_FULL_CHECK], notes
-    level = classify_diff(paths, root=root)
-    commands = verification_commands(
-        level, paths, root=root, resolve_usage=resolve_usage
+        return PushScope("mode-anomaly", base, [], notes)
+    return PushScope(classify_diff(paths, root=root), base, paths, notes)
+
+
+def _git_reader(root: Path):
+    def git(*args: str) -> str:
+        return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
+
+    return git
+
+
+def push_verification_plan(
+    root: Path,
+    base: str,
+    target: str,
+    local_branch: str = "",
+    *,
+    default_target: str = "",
+    resolve_usage: bool = True,
+) -> tuple[str, list[list[str]], list[str]]:
+    """Identity-check a push and return (level, explicit commands, notes).
+
+    The commands are the whole ladder: what the developer owes before
+    requesting review when the affected ladder does not apply. The hook itself
+    only prints them. Missing history and mode anomalies fail closed to the
+    full gate inside the plan. ``resolve_usage=False`` keeps planning side
+    effect free (no AST usage scan): test-usage additions and the fast-lane
+    completeness proof are then resolved by the explicit ``--verify`` entry.
+    """
+    scope = _push_scope(root, base, target, local_branch, default_target=default_target)
+    # A range that cannot be classified owes the full gate; an empty one owes nothing.
+    commands = (
+        _FULL_CHECK
+        if scope.level in {"missing-history", "mode-anomaly"}
+        else verification_commands(
+            scope.level, scope.paths, root=root, resolve_usage=resolve_usage
+        )
     )
-    return level, commands, [*notes, *_deferred_scope_note(level, resolve_usage)]
+    return (
+        scope.level,
+        commands,
+        [
+            *scope.notes,
+            *_deferred_scope_note(scope.level, resolve_usage),
+        ],
+    )
+
+
+def affected_push_plan(
+    root: Path,
+    base: str,
+    target: str,
+    local_branch: str = "",
+    *,
+    default_target: str = "",
+) -> AffectedPlan | None:
+    """The affected plan for an identity-checked push, or None for the full ladder."""
+    scope = _push_scope(root, base, target, local_branch, default_target=default_target)
+    return affected_plan(scope.level, scope.paths, root=root, base=scope.base)
 
 
 def _deferred_scope_note(level: str, resolve_usage: bool) -> list[str]:
@@ -158,8 +217,16 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="run the planned checks explicitly (pre-review verification)",
     )
+    parser.add_argument(
+        "--full",
+        action="store_true",
+        help="with --verify, run the whole ladder instead of the affected one",
+    )
     args = parser.parse_args(argv)
     root = Path.cwd()
+    from_ref = os.environ.get("PRE_COMMIT_FROM_REF", "")
+    to_ref = os.environ.get("PRE_COMMIT_TO_REF", "")
+    local_branch = os.environ.get("PRE_COMMIT_LOCAL_BRANCH", "")
 
     def report(message: str) -> None:
         # pre-commit hides a passing hook's stdout, but Git streams pre-push
@@ -168,11 +235,17 @@ def main(argv: list[str] | None = None) -> int:
         print(message, file=sys.stderr, flush=True)
 
     try:
+        if args.verify and not args.full:
+            plan = affected_push_plan(
+                root, from_ref, to_ref, local_branch, default_target="HEAD"
+            )
+            if plan is not None:
+                return run_affected(root, plan, _sanitized_environment())
         level, commands, notes = push_verification_plan(
             root,
-            os.environ.get("PRE_COMMIT_FROM_REF", ""),
-            os.environ.get("PRE_COMMIT_TO_REF", ""),
-            os.environ.get("PRE_COMMIT_LOCAL_BRANCH", ""),
+            from_ref,
+            to_ref,
+            local_branch,
             default_target="HEAD" if args.verify else "",
             resolve_usage=args.verify,
         )
@@ -191,10 +264,10 @@ def main(argv: list[str] | None = None) -> int:
     for command in commands:
         report(f"pre-push:    {' '.join(command)}")
     if not args.verify:
-        report("pre-push: run `task verify-push` to execute them")
+        report("pre-push: run `task verify-push` for the tests the change can reach")
+        report("pre-push: `task verify-push --full` runs every command above")
         report("pre-push: PR CI remains the authoritative merge gate")
         return 0
-
     return _run_explicit_verification(commands, root, _sanitized_environment())
 
 
