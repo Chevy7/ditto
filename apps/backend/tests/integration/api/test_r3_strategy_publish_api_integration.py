@@ -8,6 +8,7 @@ process, and governance state without mutating production-facing state.
 
 from __future__ import annotations
 
+import shutil
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -210,23 +211,21 @@ def _deterministic_packet(
     )
 
 
-def _build_harness(
-    tmp_path: Path,
-    *,
-    drift_launch_identity: bool = False,
-    legacy_packet: bool = False,
-    r2_live_gate: bool | None = None,
-    soft_failure: bool = False,
-    prepare_candidate_review: bool = True,
-) -> _PublishHarness:
-    lane = golden_support.ETF_GOLDEN_LANE
-    research_database = ResearchExperimentDatabase(tmp_path / "research-data")
-    research_database.initialize()
-    research_reader = SQLiteExperimentReader(research_database)
-    research_writer = SQLiteExperimentWriter(research_database)
+def _seed_research_store(
+    research_root: Path,
+    lane: golden_support.GoldenLaneSpec,
+) -> tuple[
+    ResearchExperimentDatabase,
+    SQLiteExperimentReader,
+    SQLiteExperimentWriter,
+]:
+    database = ResearchExperimentDatabase(research_root)
+    database.initialize()
+    reader = SQLiteExperimentReader(database)
+    writer = SQLiteExperimentWriter(database)
     planning = ExperimentPlanningProcess(
-        reader=research_reader,
-        writer=research_writer,
+        reader=reader,
+        writer=writer,
         certification_probe=golden_support.PlanningCertificationProbe(lane),
         executor_probe=golden_support.PlanningExecutorProbe(lane),
         authority_probe=golden_support.PlanningAuthorityProbe(lane),
@@ -235,6 +234,50 @@ def _build_harness(
     preflight = planning.preflight(planning_request)
     assert preflight.plan_hash is not None
     planning.launch(planning_request, confirmed_plan_hash=preflight.plan_hash)
+    return database, reader, writer
+
+
+def _open_research_store(
+    research_root: Path,
+    lane: golden_support.GoldenLaneSpec,
+    research_template: Path | None,
+) -> tuple[
+    ResearchExperimentDatabase,
+    SQLiteExperimentReader,
+    SQLiteExperimentWriter,
+]:
+    if research_template is None:
+        return _seed_research_store(research_root, lane)
+    shutil.copytree(research_template, research_root)
+    database = ResearchExperimentDatabase(research_root)
+    return database, SQLiteExperimentReader(database), SQLiteExperimentWriter(database)
+
+
+@pytest.fixture(scope="module")
+def seeded_research_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Seed the immutable preflight+launch SQLite research store once per module."""
+    template = tmp_path_factory.mktemp("r3-publish-research-seed") / "research-data"
+    database, _reader, _writer = _seed_research_store(
+        template, golden_support.ETF_GOLDEN_LANE
+    )
+    database.close_all()
+    return template
+
+
+def _build_harness(
+    tmp_path: Path,
+    *,
+    research_template: Path | None = None,
+    drift_launch_identity: bool = False,
+    legacy_packet: bool = False,
+    r2_live_gate: bool | None = None,
+    soft_failure: bool = False,
+    prepare_candidate_review: bool = True,
+) -> _PublishHarness:
+    lane = golden_support.ETF_GOLDEN_LANE
+    research_database, research_reader, research_writer = _open_research_store(
+        tmp_path / "research-data", lane, research_template
+    )
     launch = research_reader.get_launch_spec(ExperimentId(lane.experiment_id))
     assert launch is not None
     candidate = next(item for item in launch.candidates if not item.is_baseline)
@@ -429,10 +472,12 @@ async def _submit_review(
 @pytest.mark.parametrize("r2_live_gate", [False, None], ids=["fail", "not_evaluated"])
 async def test_http_submit_review_allows_nonpassing_global_r2_release_evidence(
     tmp_path: Path,
+    seeded_research_template: Path,
     r2_live_gate: bool | None,
 ) -> None:
     harness = _build_harness(
         tmp_path,
+        research_template=seeded_research_template,
         r2_live_gate=r2_live_gate,
         prepare_candidate_review=False,
     )
@@ -464,12 +509,14 @@ async def test_http_submit_review_allows_nonpassing_global_r2_release_evidence(
 )
 async def test_http_submit_review_rejects_missing_or_stale_evidence_zero_write(
     tmp_path: Path,
+    seeded_research_template: Path,
     bundle_hash: str | None,
     drift: bool,
     expected_code: str,
 ) -> None:
     harness = _build_harness(
         tmp_path,
+        research_template=seeded_research_template,
         drift_launch_identity=drift,
         r2_live_gate=True,
         prepare_candidate_review=False,
@@ -511,10 +558,12 @@ async def test_http_submit_review_rejects_missing_or_stale_evidence_zero_write(
 )
 async def test_http_submit_review_normalizes_governance_target_errors_to_stale(
     tmp_path: Path,
+    seeded_research_template: Path,
     target_issue: str,
 ) -> None:
     harness = _build_harness(
         tmp_path,
+        research_template=seeded_research_template,
         r2_live_gate=True,
         prepare_candidate_review=False,
     )
@@ -551,9 +600,11 @@ async def test_http_submit_review_normalizes_governance_target_errors_to_stale(
 
 async def test_http_submit_review_allows_soft_metric_failure_and_replays_exactly(
     tmp_path: Path,
+    seeded_research_template: Path,
 ) -> None:
     harness = _build_harness(
         tmp_path,
+        research_template=seeded_research_template,
         r2_live_gate=True,
         soft_failure=True,
         prepare_candidate_review=False,
@@ -594,10 +645,12 @@ async def test_http_submit_review_allows_soft_metric_failure_and_replays_exactly
 
 async def test_http_submit_review_rejects_late_event_with_typed_409_and_zero_write(
     tmp_path: Path,
+    seeded_research_template: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     harness = _build_harness(
         tmp_path,
+        research_template=seeded_research_template,
         r2_live_gate=True,
         prepare_candidate_review=False,
     )
@@ -640,8 +693,9 @@ async def test_http_submit_review_rejects_late_event_with_typed_409_and_zero_wri
 
 async def test_http_governance_events_fails_closed_on_legacy_cross_table_id(
     tmp_path: Path,
+    seeded_research_template: Path,
 ) -> None:
-    harness = _build_harness(tmp_path)
+    harness = _build_harness(tmp_path, research_template=seeded_research_template)
     try:
         connection = harness.governance_pool.get_connection()
         duplicate_event_id = "legacy-cross-table-duplicate"
@@ -792,9 +846,10 @@ async def _assert_typed_zero_write_rejection(
 
 async def test_http_publish_allows_persisted_packet_with_global_r2_evidence_unevaluated(
     tmp_path: Path,
+    seeded_research_template: Path,
 ) -> None:
     """Exact snapshot gates govern strategy promotion, not the global release."""
-    harness = _build_harness(tmp_path)
+    harness = _build_harness(tmp_path, research_template=seeded_research_template)
     try:
         response = await harness.client.post(
             (
@@ -824,9 +879,14 @@ async def test_http_publish_allows_persisted_packet_with_global_r2_evidence_unev
 
 async def test_http_publish_rejects_packet_launch_identity_drift_without_writes(
     tmp_path: Path,
+    seeded_research_template: Path,
 ) -> None:
     """Packet/launch identity drift is typed 422 before governance mutation."""
-    harness = _build_harness(tmp_path, drift_launch_identity=True)
+    harness = _build_harness(
+        tmp_path,
+        research_template=seeded_research_template,
+        drift_launch_identity=True,
+    )
     try:
         await _assert_typed_zero_write_rejection(
             harness,
@@ -839,8 +899,13 @@ async def test_http_publish_rejects_packet_launch_identity_drift_without_writes(
 
 async def test_http_publish_preserves_missing_governance_version_error(
     tmp_path: Path,
+    seeded_research_template: Path,
 ) -> None:
-    harness = _build_harness(tmp_path, r2_live_gate=True)
+    harness = _build_harness(
+        tmp_path,
+        research_template=seeded_research_template,
+        r2_live_gate=True,
+    )
     try:
         _invalidate_governance_target(harness, issue="missing_version")
         await _assert_typed_zero_write_rejection(
@@ -854,8 +919,13 @@ async def test_http_publish_preserves_missing_governance_version_error(
 
 async def test_http_publish_preserves_governance_spec_hash_mismatch_error(
     tmp_path: Path,
+    seeded_research_template: Path,
 ) -> None:
-    harness = _build_harness(tmp_path, r2_live_gate=True)
+    harness = _build_harness(
+        tmp_path,
+        research_template=seeded_research_template,
+        r2_live_gate=True,
+    )
     try:
         _invalidate_governance_target(harness, issue="spec_hash_drift")
         await _assert_typed_zero_write_rejection(
@@ -869,9 +939,14 @@ async def test_http_publish_preserves_governance_spec_hash_mismatch_error(
 
 async def test_http_publish_rejects_legacy_v1_packet_without_writes(
     tmp_path: Path,
+    seeded_research_template: Path,
 ) -> None:
     """Persisted v1 remains readable but is ineligible for new promotion."""
-    harness = _build_harness(tmp_path, legacy_packet=True)
+    harness = _build_harness(
+        tmp_path,
+        research_template=seeded_research_template,
+        legacy_packet=True,
+    )
     try:
         await _assert_typed_zero_write_rejection(
             harness,
@@ -884,10 +959,11 @@ async def test_http_publish_rejects_legacy_v1_packet_without_writes(
 
 async def test_http_publish_maps_atomic_pointer_conflict_to_typed_409(
     tmp_path: Path,
+    seeded_research_template: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A promotion CAS miss is a stable 409 without forging live gate evidence."""
-    harness = _build_harness(tmp_path)
+    harness = _build_harness(tmp_path, research_template=seeded_research_template)
 
     def raise_concurrent_conflict(*args: object, **kwargs: object) -> Never:
         del args, kwargs
