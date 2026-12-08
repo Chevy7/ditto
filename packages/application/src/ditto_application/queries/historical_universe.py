@@ -23,11 +23,12 @@ from ditto_data.services.historical_universe import (
 
 from ditto_application.canonical_market import CanonicalMarket
 from ditto_application.exceptions import AppQueryError
-from ditto_application.published_history import (
-    PublishedHistoryScope,
-    publication_dataset_sources,
+from ditto_application.published_history import PublishedHistoryScope
+from ditto_application.published_membership import (
+    decision_close,
+    member_at,
+    membership_timeline,
 )
-from ditto_application.published_membership import member_at, membership_timeline
 from ditto_application.queries.snapshot_readiness import (
     FieldRequirement,
     SnapshotReadinessQuery,
@@ -512,10 +513,7 @@ class HistoricalUniverseQuery:
             market = CanonicalMarket(
                 self._canonical, bound, publication_cutoff, "stock"
             )
-            status_sources = publication_dataset_sources(scope.sources).get(
-                "stock_status", set()
-            )
-            status = _published_stock_status(market, day, status_sources).join(
+            status = _published_stock_status(market, day).join(
                 members, on="instrument_id", how="semi"
             )
             frame = project_historical_universe(
@@ -656,10 +654,8 @@ class HistoricalUniverseQuery:
         )
 
 
-def _published_stock_status(
-    market: CanonicalMarket, day: date, status_sources: set[str]
-) -> pl.DataFrame:
-    """Keep attributable daily observations and leave uncovered identities unknown."""
+def _published_stock_status(market: CanonicalMarket, day: date) -> pl.DataFrame:
+    """A status row is a fact of its own session, known from that session's close."""
     dataset = market.publication.manifest.datasets.get("stock_status")
     schema = {
         "source_snapshot_id": pl.String,
@@ -674,24 +670,11 @@ def _published_stock_status(
         if dataset is not None and dataset.files_for_window(day, day)
         else pl.DataFrame(schema=schema)
     )
-    declared = set(market.publication.manifest.inputs.source_observations)
-    observations = {
-        key: received.astimezone(UTC)
-        for key, received in market.source_observations().items()
-        if key in status_sources and key in declared
-    }
-    return (
-        status.with_columns(
-            pl.col("trade_date").alias("effective_from"),
-            (pl.col("trade_date") + pl.duration(days=1)).alias("effective_to"),
-            pl.col("source_snapshot_id")
-            .replace_strict(
-                observations, default=None, return_dtype=pl.Datetime(time_zone="UTC")
-            )
-            .alias("publication_at"),
-        )
-        .filter(pl.col("publication_at") <= market.cutoff)
-        .with_columns(pl.col("publication_at").alias("available_at"))
+    return status.with_columns(
+        pl.col("trade_date").alias("effective_from"),
+        (pl.col("trade_date") + pl.duration(days=1)).alias("effective_to"),
+        decision_close().alias("publication_at"),
+        decision_close().alias("available_at"),
     )
 
 

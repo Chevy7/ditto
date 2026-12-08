@@ -200,14 +200,15 @@ def test_published_roster_retains_uncovered_members_without_provider_reads(
         version, as_of=decision, knowledge_cutoff=freeze, publication_cutoff=freeze
     )
     assert result.evidence["data_version_id"] == version
-    assert result.source_snapshot_ids == ("status-seen",)
+    # A status row is known from its own session close, whenever it was fetched.
+    assert result.source_snapshot_ids == ("price-only", "status-late", "status-seen")
     assert result.frame.select(
         "instrument_id", "is_suspended", "investable"
     ).rows() == [
         (1, False, True),
         (2, None, False),
-        (3, None, False),
-        (6, None, False),
+        (3, False, True),
+        (6, False, True),
     ]
     with pytest.raises(AppQueryError, match="HISTORY_PUBLICATION_NOT_VISIBLE"):
         query.resolve_published_stock(
