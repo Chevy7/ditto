@@ -473,25 +473,21 @@ def test_fina_indicator_asof_converges_revisions(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_indicator_route_limits_same_disclosure_revision_by_receipt(
+async def test_indicator_route_reads_a_disclosure_from_its_announcement(
     tmp_path: Path,
 ) -> None:
+    """A disclosure carries one value, known from its announcement (ADR 0020)."""
     register_metrics()
     canonical = CanonicalDataService(tmp_path / "canonical")
-    old = datetime(2026, 11, 25, 14, tzinfo=UTC)
-    revised = datetime(2026, 12, 2, 14, tzinfo=UTC)
     rows = pl.DataFrame(
         {
-            "instrument_id": [1, 1],
-            "source_ticker": ["600356.SH"] * 2,
-            "source_snapshot_id": ["original", "revised"],
-            "report_date": [date(2026, 9, 30)] * 2,
-            "knowledge_date": [date(2026, 10, 30)] * 2,
-            "eps": [0.46, 0.47],
-            "provider_correction": [False, True],
-            "available_at": [old, revised],
-            "observed_at": [old, revised],
-            "values_sha256": ["a" * 64, "b" * 64],
+            "instrument_id": [1],
+            "source_ticker": ["600356.SH"],
+            "source_snapshot_id": ["revised"],
+            "report_date": [date(2026, 9, 30)],
+            "knowledge_date": [date(2026, 10, 30)],
+            "eps": [0.47],
+            "provider_correction": [True],
         }
     )
     version = canonical.publish(
@@ -509,8 +505,8 @@ async def test_indicator_route_limits_same_disclosure_revision_by_receipt(
         },
         PublicationInputs(
             scope_key="fina_indicator",
-            source_observations=("original", "revised"),
-            source_cutoff=revised,
+            source_observations=("revised",),
+            source_cutoff=datetime(2026, 12, 2, 14, tzinfo=UTC),
             mapping_hash="0" * 64,
             rules_hash="1" * 64,
             code_hash="2" * 64,
@@ -533,10 +529,8 @@ async def test_indicator_route_limits_same_disclosure_revision_by_receipt(
                 "end_date": "2026-09-30",
                 "allow_experimental_data": "true",
             }
-            for as_of, value, identity in (
-                ("2026-11-26", 0.46, "original"),
-                ("2026-12-02", 0.47, "revised"),
-            ):
+            # The value fetched on 12-02 is already the disclosure's on 10-30.
+            for as_of in ("2026-10-30", "2026-11-26", "2026-12-02"):
                 response = await client.get(
                     "/api/v1/fundamental/indicators",
                     params=params | {"as_of_date": as_of},
@@ -545,13 +539,13 @@ async def test_indicator_route_limits_same_disclosure_revision_by_receipt(
                 data = response.json()["data"]
                 assert data["read_semantics"] == "pit_asof"
                 (row,) = data["rows"]
-                assert row["eps"] == value
+                assert row["eps"] == 0.47
                 assert row["data_version_id"] == version
-                assert row["source_snapshot_id"] == identity
+                assert row["source_snapshot_id"] == "revised"
 
             missing = await client.get(
                 "/api/v1/fundamental/indicators",
-                params=params | {"as_of_date": "2026-11-24"},
+                params=params | {"as_of_date": "2026-10-29"},
             )
             assert missing.status_code == 400, missing.text
             assert "no verified version" in missing.json()["detail"]

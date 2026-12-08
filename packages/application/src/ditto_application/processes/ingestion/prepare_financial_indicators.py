@@ -1,6 +1,6 @@
-"""Publish financial indicator values with their actual observation histories."""
+"""Publish each financial indicator disclosure once, with the value fetched last."""
 
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from hashlib import sha256
 from zoneinfo import ZoneInfo
 
@@ -25,14 +25,12 @@ from ditto_application.settings import ResearchExecutionSettings
 
 _IDENTITY = ("source_ticker", "report_date", "knowledge_date")
 _CORRECTION = "provider_correction"
-_DIGEST = "values_sha256"
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
-type _Disclosure = tuple[str, date, date, bool | None]
 type _Receipt = tuple[datetime, ProviderSnapshot]
 
 
 class PrepareFinancialIndicators:
-    """Retain each new normalized disclosure value at its first usable receipt."""
+    """Keep one row per disclosure; the value observed last covers earlier ones."""
 
     def __init__(
         self,
@@ -86,7 +84,6 @@ class PrepareFinancialIndicators:
             available.isoformat() for available, _ in receipts
         ]
         frames: list[pl.LazyFrame] = []
-        last_values: dict[_Disclosure, str] = {}
         new_receipts = receipts
         if current is not None:
             inputs = current.manifest.inputs
@@ -100,44 +97,35 @@ class PrepareFinancialIndicators:
                 new_receipts = receipts[prior:]
                 if not new_receipts:
                     return current
-                previous = self._canonical.scan_verified(
-                    current, FINANCIAL_INDICATOR_DATASET, CanonicalRead()
-                )
-                frames.append(previous)
-                prior_values = (
-                    previous.sort("available_at", "observed_at")
-                    .select(*_IDENTITY, _CORRECTION, _DIGEST)
-                    .collect()
-                )
-                last_values.update(
-                    {
-                        (ticker, period, disclosed, correction): digest
-                        for ticker, period, disclosed, correction, digest in (
-                            prior_values.iter_rows()
-                        )
-                    }
+                frames.append(
+                    self._canonical.scan_verified(
+                        current, FINANCIAL_INDICATOR_DATASET, CanonicalRead()
+                    )
                 )
         for available, snapshot in new_receipts:
             observed = self._snapshots.read(
                 snapshot.snapshot_id, completed_before=cutoff
             ).frame
-            batch = self._versioned_rows(observed, available, last_values)
+            batch = self._disclosure_rows(observed, available)
             if batch.height:
                 frames.append(
                     batch.lazy().with_columns(
                         pl.lit(snapshot.source).alias("source"),
                         pl.lit(snapshot.snapshot_id).alias("source_snapshot_id"),
-                        pl.lit(snapshot.created_at.astimezone(UTC)).alias(
-                            "observed_at"
-                        ),
-                        pl.lit(available.astimezone(UTC)).alias("available_at"),
                     )
                 )
         if not frames:
             raise AppProcessError(
                 "financial indicator receipts contain no usable values"
             )
-        frame = pl.concat(frames, how="diagonal_relaxed")
+        # Frames follow receipt order, so the last row of a disclosure was fetched
+        # last. A vendor correction still wins over a later plain re-fetch: proxy
+        # backends that lag behind would otherwise bring the old value back.
+        frame = (
+            pl.concat(frames, how="diagonal_relaxed")
+            .sort(_CORRECTION, maintain_order=True, nulls_last=False)
+            .unique(_IDENTITY, keep="last", maintain_order=True)
+        )
         mapping = (
             frame.select("source_ticker", "instrument_id")
             .unique()
@@ -154,23 +142,15 @@ class PrepareFinancialIndicators:
             source_observations=sources,
             source_cutoff=cutoff,
             mapping_hash=sha256(orjson.dumps(mapping.rows())).hexdigest(),
-            rules_hash=sha256(
-                b"financial-indicator-observed-disclosure/v1"
-            ).hexdigest(),
+            rules_hash=sha256(b"financial-indicator-latest-disclosure/v2").hexdigest(),
             code_hash=code_hash,
             environment_hash=environment_hash,
-            limitations=(
-                "Same-disclosure revisions are visible from their completed receipts. "
-                + "A disclosure date alone cannot qualify an unobserved revision.",
-            ),
+            limitations=(),
             context={"receipt_availability": received_at},
         )
 
-    def _versioned_rows(
-        self,
-        observed: pl.DataFrame,
-        available: datetime,
-        last_values: dict[_Disclosure, str],
+    def _disclosure_rows(
+        self, observed: pl.DataFrame, available: datetime
     ) -> pl.DataFrame:
         usable = observed.with_columns(
             pl.col("report_date", "knowledge_date").cast(pl.Date)
@@ -181,7 +161,6 @@ class PrepareFinancialIndicators:
         if usable.is_empty():
             return usable
         metrics = sorted(set(usable.columns) - {*_IDENTITY, CORRECTION_FLAG_COLUMN})
-        metric_identity = orjson.dumps(metrics)
         correction = (
             pl.col(CORRECTION_FLAG_COLUMN).cast(pl.Boolean)
             if CORRECTION_FLAG_COLUMN in usable.columns
@@ -212,15 +191,4 @@ class PrepareFinancialIndicators:
                     ),
                 )
             )
-        frame = pl.concat(parts)
-        changed: list[int] = []
-        digests: list[str] = []
-        for index, row in enumerate(frame.iter_rows()):
-            ticker, period, disclosed, flag, *values = row
-            key: _Disclosure = ticker, period, disclosed, flag
-            digest = sha256(metric_identity + orjson.dumps(values)).hexdigest()
-            if last_values.get(key) != digest:
-                last_values[key] = digest
-                changed.append(index)
-                digests.append(digest)
-        return frame[changed].with_columns(pl.Series(_DIGEST, digests, dtype=pl.String))
+        return pl.concat(parts)
