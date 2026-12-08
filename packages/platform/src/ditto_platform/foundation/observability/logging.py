@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -152,4 +153,24 @@ def configure_logging(config: ObservabilityConfig) -> None:
 
 logger = _logger
 
-__all__ = ["configure_logging", "logger"]
+# 异常原文会进入可导出的留证。只抹掉 URL 可能带出的两样东西：查询串（FRED 把密钥放在
+# 查询参数里）和用户信息（带口令的代理地址，口令里的 @ 也算在内），留下路径。
+# 孤立的代理项会让 orjson 拒绝整条事件。
+_QUERY_STRING = re.compile(r"\?[^\s'\"<>]+")
+_URL_USERINFO = re.compile(r"//[^/\s]*@")
+_LONE_SURROGATE = re.compile(r"[\ud800-\udfff]")
+
+
+def failure_detail(error: BaseException, *, limit: int = 300) -> str:
+    """异常原文：抹掉查询串和用户信息，最多保留 limit 个字符。"""
+    try:
+        text = str(error)
+    except Exception:  # 留证不能盖住调用方正在处理的原异常
+        text = type(error).__name__
+    detail = _LONE_SURROGATE.sub("\ufffd", text)
+    detail = _QUERY_STRING.sub("?<redacted>", detail)
+    detail = _URL_USERINFO.sub("//<redacted>@", detail)
+    return detail[:limit]
+
+
+__all__ = ["configure_logging", "failure_detail", "logger"]

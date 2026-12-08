@@ -82,3 +82,42 @@ def test_unclassified_environment_emits_no_environment_banner(
 
     log.debug.assert_not_called()
     log.info.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (
+            RuntimeError("GET https://h.test/a?token=secret failed"),
+            "GET https://h.test/a?<redacted> failed",
+        ),
+        (
+            RuntimeError("proxy http://user:pw@h.test down"),
+            "proxy http://<redacted>@h.test down",
+        ),
+        (
+            RuntimeError("proxy http://user:p@ssw0rd@h.test/a down"),
+            "proxy http://<redacted>@h.test/a down",
+        ),
+        (ValueError("x" * 4000), "x" * 300),
+    ],
+)
+def test_failure_detail_redacts_urls_and_bounds_the_text(
+    error: Exception, expected: str
+) -> None:
+    assert logging_module.failure_detail(error) == expected
+
+
+def test_failure_detail_keeps_a_longer_text_when_asked() -> None:
+    """A schema mismatch names its columns only far into the message (local-157)."""
+    assert (
+        logging_module.failure_detail(ValueError("x" * 4000), limit=4000) == "x" * 4000
+    )
+
+
+def test_failure_detail_does_not_replace_the_error_with_its_own() -> None:
+    class Unprintable(RuntimeError):
+        def __str__(self) -> str:
+            raise ValueError("no text")
+
+    assert logging_module.failure_detail(Unprintable()) == "Unprintable"

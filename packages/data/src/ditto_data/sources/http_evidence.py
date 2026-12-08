@@ -1,6 +1,5 @@
 """Observe the provider HTTP interval without recording request contents."""
 
-import re
 from collections.abc import Callable
 from datetime import UTC, datetime
 from time import perf_counter
@@ -8,21 +7,7 @@ from uuid import uuid4
 
 import httpx
 from ditto_platform.foundation import logger
-
-# 异常原文会进入可导出的留证。httpx 的异常文本只可能经 URL 带出密钥（FRED 把密钥放在
-# 查询参数里，带口令的代理地址带用户信息），所以只抹这两样、留下路径。
-_QUERY_STRING = re.compile(r"\?[^\s'\"<>]+")
-_URL_USERINFO = re.compile(r"//[^/\s@]+@")
-# 孤立的代理项会让 orjson 拒绝整条事件。
-_LONE_SURROGATE = re.compile(r"[\ud800-\udfff]")
-_FAILURE_DETAIL_LIMIT = 300
-
-
-def _failure_detail(error: BaseException) -> str:
-    detail = _LONE_SURROGATE.sub("\ufffd", str(error))
-    detail = _QUERY_STRING.sub("?<redacted>", detail)
-    detail = _URL_USERINFO.sub("//<redacted>@", detail)
-    return detail[:_FAILURE_DETAIL_LIMIT]
+from ditto_platform.foundation.observability.logging import failure_detail
 
 
 def observe_provider_request(
@@ -42,7 +27,7 @@ def observe_provider_request(
     status_code = None
     outcome = "interrupted"
     failure_type = ""
-    failure_detail = ""
+    detail = ""
     try:
         response = request()
         status_code = response.status_code
@@ -53,11 +38,11 @@ def observe_provider_request(
             "timeout" if isinstance(error, httpx.TimeoutException) else "request_error"
         )
         failure_type = type(error).__name__
-        failure_detail = _failure_detail(error)
+        detail = failure_detail(error)
         raise
     finally:
         cause = (
-            {"failure_type": failure_type, "failure_detail": failure_detail}
+            {"failure_type": failure_type, "failure_detail": detail}
             if failure_type
             else {}
         )
