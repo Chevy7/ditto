@@ -1,7 +1,9 @@
 #!/usr/bin/env bun
 
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import path from "node:path";
+import { parseVitestSetupFiles, relatedUnitTests } from "./related-unit-tests.mjs";
 
 const WEB_ROOT = path.resolve(import.meta.dir, "..");
 const REPOSITORY_ROOT = path.resolve(WEB_ROOT, "..", "..");
@@ -33,10 +35,10 @@ const cruise = spawnSync(
 );
 
 const errors = [];
+let cruiseResult;
 if (cruise.error) {
 	errors.push(`dependency-cruiser failed to start: ${cruise.error.message}`);
 } else {
-	let cruiseResult;
 	try {
 		cruiseResult = JSON.parse(cruise.stdout);
 	} catch {
@@ -64,5 +66,26 @@ if (cruise.error) {
 if (errors.length > 0) {
 	process.stderr.write(`${errors.join("\n")}\n`);
 	process.exit(1);
+}
+// `--related <source files>` names the unit tests that import the files; the
+// local verification ladder runs just those (ADR 0011).
+if (process.argv[2] === "--related") {
+	let setupFiles = null;
+	try {
+		setupFiles = parseVitestSetupFiles(readFileSync(path.join(WEB_ROOT, "vitest.config.ts"), "utf8"));
+	} catch {
+		setupFiles = null;
+	}
+	if (setupFiles === null) {
+		process.stderr.write("cannot statically read vitest setupFiles\n");
+		process.exit(3);
+	}
+	const related = relatedUnitTests(cruiseResult.modules, process.argv.slice(3), setupFiles);
+	if (related === null) {
+		process.stderr.write("a changed file is outside the dependency graph or reaches vitest setupFiles\n");
+		process.exit(3);
+	}
+	process.stdout.write(`${related.join("\n")}\n`);
+	process.exit(0);
 }
 process.stdout.write("Dependency cruise passed.\n");

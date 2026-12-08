@@ -482,7 +482,7 @@ def main(argv: list[str] | None = None) -> int:
         subprocess.check_output(
             ["git", "rev-parse", "--show-toplevel"], text=True
         ).strip()
-    )
+    ).resolve()
     try:
         if arguments.command == "turbo-compare":
             report = turbo_compare(
