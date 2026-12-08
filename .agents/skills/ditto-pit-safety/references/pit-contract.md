@@ -4,12 +4,14 @@
 
 At decision time `T`, a row is usable only if every required visibility condition is satisfied:
 
-- its knowledge/publication time is no later than the declared cutoff;
-- its version is effective at the requested as-of time;
-- it belongs to the selected source snapshot/revision universe;
+- its business time is no later than the declared cutoff: trade date for quotes, factors and status, announcement date for filings (statements and indicators from the next day), effective dates for identity and classification;
+- where it carries an effective interval, that interval is effective at the requested as-of time;
+- it belongs to the publication the read is bound to;
 - required identity and time metadata are present.
 
-Missing cutoff, snapshot, or version metadata is an error for PIT-sensitive paths. A fallback to latest data is not safe.
+Among the usable rows of one record, take the latest. The workstation's receipt time (`available_at`, `observed_at`, `published_at`) does not gate historical visibility; it only decides whether a row exists yet for a real-time decision ([ADR 0020](../../../docs/adr/0020-point-in-time-by-business-time-only.md)).
+
+Missing cutoff or identity metadata is an error for PIT-sensitive paths. Ignoring the cutoff and falling back to whatever is latest is not safe.
 
 ## Version intervals
 
@@ -29,7 +31,7 @@ If `effective_to == 2026-01-15`, the version is not visible on that date. Bounda
 
 ## Knowledge time
 
-Knowledge time is source-specific and must come from an explicit project contract. Typical interpretations include next-session availability for end-of-day bars, actual announcement time for filings, and published effective time for index constituents. Do not invent `trade_date + 1` locally when an existing service owns that rule.
+Knowledge time is source-specific and must come from an explicit project contract. Typical interpretations include next-session availability for end-of-day bars, the day after the announcement for filings, and published effective time for index constituents. Do not invent `trade_date + 1` locally when an existing service owns that rule, and never derive it from when this workstation fetched the row.
 
 ## Historical windows
 
@@ -58,11 +60,11 @@ result = decisions.join_asof(
 )
 ```
 
-The join output must retain or trace the selected source revision/snapshot.
+The join output must retain or trace the selected record's source snapshot.
 
 ## Snapshot propagation
 
-Snapshot identity is part of the request and artifact identity. Include it in query DTOs, cache keys, materialization manifests, backtest inputs, lineage, and replay evidence. A cache keyed only by symbol/date can leak a later revision into an earlier run.
+Publication and snapshot identity are part of the request and artifact identity. Include them in query DTOs, cache keys, materialization manifests, backtest inputs, lineage, and replay evidence. A cache keyed only by symbol/date can mix two publications inside one run. A source that changes a value replaces it in the next publication, so a comparison that must share data binds one publication.
 
 ## Execution timing
 
@@ -70,6 +72,6 @@ Separate signal generation from execution eligibility. If a signal uses T close,
 
 ## Future-sentinel test
 
-Create a row or revision strictly after the cutoff with an extreme value. Assert the result is identical with and without that future data. Then add a nearby row just inside the cutoff and assert it is consumed. This pair proves both exclusion and useful inclusion.
+Create a row, or a changed value for an existing record, whose business time is strictly after the cutoff, with an extreme value. Assert the result is identical with and without that future data. Then add a nearby row just inside the cutoff and assert it is consumed. This pair proves both exclusion and useful inclusion.
 
 Mark the test `@pytest.mark.pit` and keep a focused regression test beside the owning package.
