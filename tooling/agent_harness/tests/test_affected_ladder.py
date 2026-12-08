@@ -264,6 +264,15 @@ def test_a_deleted_module_still_selects_its_importers(tmp_path: Path) -> None:
             **_TREE,
             f"{_APP}/legacy.py": "OLD = 1\n",
             "packages/app/tests/test_legacy.py": "from ditto_app.legacy import OLD\n",
+            "packages/app/tests/test_legacy_dynamic.py": (
+                "import importlib\n"
+                'def test_x():\n    importlib.import_module("ditto_app.legacy")\n'
+            ),
+            "packages/app/tests/test_legacy_path.py": (
+                "import importlib.util\n"
+                "spec = importlib.util.spec_from_file_location(\n"
+                '    "legacy", "packages/app/src/ditto_app/legacy.py"\n)\n'
+            ),
         },
     )
     (root / f"{_APP}/legacy.py").unlink()
@@ -271,9 +280,125 @@ def test_a_deleted_module_still_selects_its_importers(tmp_path: Path) -> None:
 
     selection = select_affected_tests(graph, [f"{_APP}/legacy.py"])
 
-    # The import now points at nothing; whoever wrote it still has to run.
-    assert "packages/app/tests/test_legacy.py" in selection.selected
+    # Every kind of reference to the deleted module still has to run.
+    assert {
+        "packages/app/tests/test_legacy.py",
+        "packages/app/tests/test_legacy_dynamic.py",
+        "packages/app/tests/test_legacy_path.py",
+    } <= set(selection.selected)
     assert selection.changed == ()
+
+
+def test_embedded_imports_dynamic_targets_and_syspath_helpers(tmp_path: Path) -> None:
+    root = _workspace(
+        tmp_path,
+        {
+            **_TREE,
+            "conftest.py": "pytest_plugins = ['tooling.x.base']\n",
+            "packages/app/tests/test_embedded_from.py": (
+                "import subprocess, sys\n"
+                'CODE = "from ditto_app.service import (\\n    VALUE,\\n)\\n'
+                'import sys, ditto_app.other\\n"\n'
+                'def test_x():\n    subprocess.run([sys.executable, "-c", CODE])\n'
+            ),
+            "packages/app/tests/test_single_dynamic.py": (
+                "import importlib\n"
+                'def test_x():\n    importlib.import_module("ditto_app")\n'
+            ),
+            f"{_APP}/rel_dyn.py": (
+                "import importlib\n"
+                'mod = importlib.import_module(".service", __package__)\n'
+            ),
+            "packages/app/tests/test_rel_dyn.py": "import ditto_app.rel_dyn\n",
+            "packages/app/tests/test_suffix_opaque.py": (
+                "import importlib\n"
+                'def test_x(p):\n    mod = p.name.removesuffix(".py")\n'
+                "    importlib.import_module(mod)\n"
+            ),
+            "packages/app/tests/test_fstring_c.py": (
+                "import subprocess, sys\n"
+                "def test_x(mod):\n"
+                '    subprocess.run([sys.executable, "-c", f"import {mod}"])\n'
+            ),
+            "packages/app/tests/test_fstring_m.py": (
+                "import subprocess, sys\n"
+                "def test_x(sub):\n"
+                '    subprocess.run([sys.executable, "-m", f"ditto_app.{sub}"])\n'
+            ),
+            "packages/app/tests/test_script_arg.py": (
+                "import subprocess, sys\n"
+                "def test_x(script_path):\n"
+                "    subprocess.run([sys.executable, str(script_path)])\n"
+            ),
+            "packages/app/tests/unit/_local_helper.py": "X = 1\n",
+            "packages/app/tests/unit/test_uses_local.py": (
+                "from _local_helper import X\n"
+            ),
+        },
+    )
+    graph = load_module_graph(root)
+
+    # Embedded from-import and comma-separated import are read cleanly.
+    svc = select_affected_tests(graph, [_SERVICE])
+    assert "packages/app/tests/test_embedded_from.py" in svc.selected
+    assert graph.facts["packages/app/tests/test_embedded_from.py"].opaque is False
+    assert "packages/app/tests/test_rel_dyn.py" in svc.selected
+    assert graph.facts[f"{_APP}/rel_dyn.py"].opaque is False
+    other = select_affected_tests(graph, [f"{_APP}/other.py"])
+    assert "packages/app/tests/test_embedded_from.py" in other.selected
+
+    # Single-segment literal import_module links the package without marking opaque.
+    pkg = select_affected_tests(graph, [f"{_APP}/__init__.py"])
+    assert "packages/app/tests/test_single_dynamic.py" in pkg.selected
+    assert graph.facts["packages/app/tests/test_single_dynamic.py"].opaque is False
+
+    # Unreadable dynamic targets and spawned commands fail closed as opaque.
+    for path in (
+        "packages/app/tests/test_suffix_opaque.py",
+        "packages/app/tests/test_fstring_c.py",
+        "packages/app/tests/test_fstring_m.py",
+        "packages/app/tests/test_script_arg.py",
+    ):
+        assert graph.facts[path].opaque is True, path
+        assert path in graph.always_selected, path
+
+    # Local helper imported via conftest sys.path resolves before and after deletion.
+    local = select_affected_tests(graph, ["packages/app/tests/unit/_local_helper.py"])
+    assert "packages/app/tests/unit/test_uses_local.py" in local.selected
+    (root / "packages/app/tests/unit/_local_helper.py").unlink()
+    after_delete = select_affected_tests(
+        load_module_graph(root, cache=tmp_path / "c2.json"),
+        ["packages/app/tests/unit/_local_helper.py"],
+    )
+    assert "packages/app/tests/unit/test_uses_local.py" in after_delete.selected
+
+    # Root conftest links every test to its plugins.
+    assert (
+        "packages/app/tests/test_isolated.py"
+        in select_affected_tests(graph, ["tooling/x/base.py"]).selected
+    )
+
+
+def test_unparseable_files_fail_closed(tmp_path: Path) -> None:
+    root = _workspace(
+        tmp_path,
+        {
+            **_TREE,
+            f"{_APP}/broken.py": "def broken(:\n",
+            "packages/app/tests/test_broken.py": "def bad(:\n",
+        },
+    )
+    graph = load_module_graph(root)
+
+    assert graph.incomplete is True
+    selection = select_affected_tests(graph, [_SERVICE])
+    assert selection.opaque is True
+    assert affected_plan("backend", [_SERVICE], root=root) is None
+    # A broken changed test file stays in changed and affected rather than vanishing.
+    broken_test = select_affected_tests(graph, ["packages/app/tests/test_broken.py"])
+    assert broken_test.changed == ("packages/app/tests/test_broken.py",)
+    assert "packages/app/tests/test_broken.py" in broken_test.affected
+    assert broken_test.opaque is True
 
 
 def test_a_corrupt_cache_record_is_parsed_again(tmp_path: Path) -> None:
@@ -369,6 +494,12 @@ def test_a_test_only_change_types_the_changed_tests_and_their_importers(
     helper_changed = affected_plan(
         "backend-tests", ["packages/app/tests/test_other.py"], root=root, base="HEAD"
     )
+    conftest_changed = affected_plan(
+        "backend-tests", ["packages/app/tests/conftest.py"], root=root, base="HEAD"
+    )
+    fixture_changed = affected_plan(
+        "unknown", ["tests/system/fixtures/app.py"], root=root, base="HEAD"
+    )
 
     assert alone is not None
     assert [step.label for step in alone.steps] == [
@@ -378,9 +509,22 @@ def test_a_test_only_change_types_the_changed_tests_and_their_importers(
         "fast tests",
     ]
     assert "packages/app/tests/unit/test_via_helper.py" in alone.selected
+    alone_types = next(step for step in alone.steps if step.label == "types (tests)")
+    assert "packages/app/tests/helper.py" in alone_types.command
+    assert "packages/app/tests/unit/test_via_helper.py" in alone_types.command
     assert helper_changed is not None
     types = next(step for step in helper_changed.steps if step.label == "types (tests)")
     assert "packages/app/tests/test_other.py" in types.command
+    assert conftest_changed is not None
+    conftest_types = next(
+        step for step in conftest_changed.steps if step.label == "types (tests)"
+    )
+    assert "packages/app/tests/conftest.py" in conftest_types.command
+    assert fixture_changed is not None
+    fixture_types = next(
+        step for step in fixture_changed.steps if step.label == "types (tests)"
+    )
+    assert "tests/system/fixtures/app.py" in fixture_types.command
 
 
 def test_plan_adds_import_contracts_when_an_import_statement_changed(
@@ -399,7 +543,16 @@ def test_plan_adds_import_contracts_when_an_import_statement_changed(
 
 
 def test_plan_keeps_the_full_gate_for_what_it_cannot_scope(tmp_path: Path) -> None:
-    root = _workspace(tmp_path)
+    root = _workspace(
+        tmp_path,
+        {
+            **_TREE,
+            f"{_APP}/opaque_user.py": (
+                "from .service import VALUE\n\n\n"
+                "def load(name):\n    return __import__(name)\n"
+            ),
+        },
+    )
     (root / "pyproject.toml").write_text("", encoding="utf-8")
 
     for path in (
@@ -408,15 +561,35 @@ def test_plan_keeps_the_full_gate_for_what_it_cannot_scope(tmp_path: Path) -> No
         "config/settings.yaml",
         "scripts/run.py",
         "somewhere/else/x.py",
+        "tooling/quality/pytest_layering.py",
+        "tooling/quality/test_selection.py",
+        "tooling/dev/toolchain.py",
     ):
-        level = "root" if path == "pyproject.toml" else "backend"
+        level = "root" if path == "pyproject.toml" else "unknown"
         assert affected_plan(level, [path], root=root) is None, path
-    # An opaque file between the change and its tests widens to the full gate.
-    assert affected_plan("unknown", ["tooling/x/base.py"], root=root) is None
+    # An opaque non-test file on the path from a change widens to the full gate.
+    assert affected_plan("backend", [_SERVICE], root=root) is None
     # Harness material keeps the whole ladder, alone or mixed with backend code.
     harness = ["tooling/agent_harness/hook.py"]
     assert affected_plan("harness", harness, root=root) is None
     assert affected_plan("root", [*harness, _SERVICE], root=root) is None
+
+
+def test_docs_paths_do_not_trigger_code_or_web_checks(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    _commit(root)
+
+    assert affected_plan("docs", ["packages/data/AGENTS.md"], root=root) is None
+    assert affected_plan("docs", ["apps/web/README.md"], root=root) is None
+    mixed = affected_plan(
+        "backend",
+        [_SERVICE, "packages/data/AGENTS.md", "apps/web/README.md"],
+        root=root,
+        base="HEAD",
+    )
+    assert mixed is not None
+    assert "packages/data/tests" not in mixed.selected
+    assert "web checks" not in _labels(mixed)
 
 
 def test_plan_types_the_whole_repository_when_the_scope_is_large(
@@ -447,6 +620,7 @@ def test_plan_scopes_web_checks_and_keeps_the_system_journey(
         root=root,
     )
     inside = affected_plan("web", ["apps/web/src/app.tsx"], root=root)
+    route_edit = affected_plan("web", ["apps/web/src/routes/index.tsx"], root=root)
     # A file outside the Web dependency graph keeps the whole check-web.
     monkeypatch.setattr(hook_module, "_related_web_tests", lambda root, files: None)
     unknown = affected_plan("web", ["apps/web/src/styles/unknown.css"], root=root)
@@ -457,6 +631,9 @@ def test_plan_scopes_web_checks_and_keeps_the_system_journey(
     assert inside is not None
     step = next(step for step in inside.steps if step.label == "web tests (related)")
     assert step.command[-1] == "src/app.test.tsx"
+    assert step.lane == "web-test"
+    assert route_edit is not None
+    assert _labels(route_edit) == ["web checks"]
     assert unknown is not None
     assert _labels(unknown) == ["web checks"]
     assert outside is not None
@@ -499,9 +676,22 @@ def test_ladder_escalates_only_when_the_fast_lane_selects_nothing(
     monkeypatch.setattr(hook_module.subprocess, "run", _run)
     empty = _step("fast tests", "import sys; sys.exit(5)", lane="fast")
     empty_pit = _step("PIT tests", "import sys; sys.exit(5)", lane="pit")
+    corrupt_fast = _step("fast tests", "pass", lane="fast")
 
     assert run_affected(tmp_path, AffectedPlan("backend", (empty,), (), ()), {}) == 7
-    # An empty PIT lane is a legitimate outcome, not a failure.
+    # Both fast and PIT selecting 0 cases still escalates on the empty fast lane.
+    assert (
+        run_affected(tmp_path, AffectedPlan("backend", (empty, empty_pit), (), ()), {})
+        == 7
+    )
+    # An empty PIT lane must not mask corrupt/empty junit from a passing fast lane.
+    assert (
+        run_affected(
+            tmp_path, AffectedPlan("backend", (corrupt_fast, empty_pit), (), ()), {}
+        )
+        == 7
+    )
+    # An empty PIT lane alone is a legitimate outcome, not a failure.
     assert (
         run_affected(tmp_path, AffectedPlan("backend", (empty_pit,), (), ()), {}) == 0
     )
@@ -522,7 +712,7 @@ def test_the_fast_lane_waits_for_the_checks_but_not_the_pit_lane(
         if label == "fast":
             release.set()
         ended[label] = time.monotonic()
-        if len(command) > 3:
+        if len(command) > 3 and command[-2] == "--junitxml":
             Path(command[-1]).write_text(
                 '<testsuites><testsuite><testcase classname="a.t" name="x" '
                 'time="0.01"/></testsuite></testsuites>',
@@ -535,8 +725,9 @@ def test_the_fast_lane_waits_for_the_checks_but_not_the_pit_lane(
         "high-risk",
         (
             _step("pit", "pit", lane="pit"),
-            _step("check", "check"),
+            _step("web types", "check"),
             _step("fast", "fast", lane="fast"),
+            _step("web tests (related)", "web", lane="web-test"),
         ),
         (),
         (),
@@ -544,8 +735,34 @@ def test_the_fast_lane_waits_for_the_checks_but_not_the_pit_lane(
 
     assert run_affected(tmp_path, plan, {}) == 0
 
-    # The PIT lane only ends once the fast lane is under way.
+    # The PIT lane only ends once the fast lane is under way; web tests wait for checks.
     assert started["check"] <= started["fast"] < ended["pit"]
+    assert ended["check"] <= started["web"]
+
+
+def test_run_affected_cleans_junit_temp_files_on_oserror(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    created: list[Path] = []
+    real_mkstemp = hook_module.tempfile.mkstemp
+
+    def track_mkstemp(*args, **kwargs):
+        fd, name = real_mkstemp(*args, **kwargs)
+        created.append(Path(name))
+        return fd, name
+
+    def fail_step(*args, **kwargs):
+        raise FileNotFoundError("missing binary")
+
+    monkeypatch.setattr(hook_module.tempfile, "mkstemp", track_mkstemp)
+    monkeypatch.setattr(hook_module, "_run_step", fail_step)
+    plan = AffectedPlan("backend", (_step("fast tests", "pass", lane="fast"),), (), ())
+
+    with pytest.raises(FileNotFoundError):
+        run_affected(tmp_path, plan, {})
+
+    assert created
+    assert all(not path.exists() for path in created)
 
 
 def test_ladder_names_selected_paths_that_ran_nothing(
@@ -646,6 +863,7 @@ class TestRealRepository:
         )
 
     def test_the_graph_covers_the_workspace(self, graph: ModuleGraph) -> None:
+        assert graph.incomplete is False
         assert len(graph.facts) > 3_000
         assert len(graph.test_files) > 1_300
         # A test that runs the exporter by path follows it, not an always-run.
@@ -673,6 +891,29 @@ class TestRealRepository:
         assert "tests/system/fixtures/governed_research_app.py" in selection.affected
         assert selection.opaque is False
 
+    def test_syspath_test_helpers_and_embedded_imports_reach_real_tests(
+        self, graph: ModuleGraph
+    ) -> None:
+        recon = select_affected_tests(
+            graph,
+            ["packages/execution/tests/unit/_reconciliation_executor_helpers.py"],
+        )
+        assert len(recon.dependents) >= 6
+        assert (
+            "packages/execution/tests/unit/test_reconciliation_executor_amend_unit.py"
+            in recon.selected
+        )
+        reporter = select_affected_tests(graph, ["apps/backend/tests/e2e/reporter.py"])
+        assert "apps/backend/tests/e2e/test_reporter_unit.py" in reporter.selected
+        # Embedded from-import inside spawned Python -c code.
+        logger_sel = select_affected_tests(
+            graph, ["packages/platform/src/ditto_platform/foundation/logger.py"]
+        )
+        assert (
+            "apps/backend/tests/integration/test_worker_launcher.py"
+            in logger_sel.selected
+        )
+
     def test_the_web_graph_names_the_tests_that_import_a_file(self) -> None:
         root = Path(__file__).resolve().parents[3]
 
@@ -680,6 +921,13 @@ class TestRealRepository:
             "src/bootstrap-failure.test.ts"
         ]
         assert hook_module._related_web_tests(root, ["src/not-there.ts"]) is None
+        # Setup files and anything they import run before every unit test.
+        for path in (
+            "src/test/setup.ts",
+            "src/mocks/server.ts",
+            "src/api/runtime-config.ts",
+        ):
+            assert hook_module._related_web_tests(root, [path]) is None, path
 
     def test_a_kernel_change_reaches_every_layer(self, graph: ModuleGraph) -> None:
         selection = select_affected_tests(

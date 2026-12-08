@@ -249,7 +249,7 @@ def main(argv: list[str] | None = None) -> int:
             default_target="HEAD" if args.verify else "",
             resolve_usage=args.verify,
         )
-    except (ValueError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
         report(f"pre-push: {error}")
         return 1
     for note in notes:

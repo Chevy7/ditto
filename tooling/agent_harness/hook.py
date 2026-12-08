@@ -1356,9 +1356,7 @@ def _fast_lane_expression() -> str | None:
 
 def _is_affected_tree(path: str) -> bool:
     """Whether an otherwise unclassified path is scoped by the affected ladder."""
-    return path.startswith("tests/") or (
-        path.startswith("tooling/") and path.endswith(".py")
-    )
+    return path.startswith("tests/")
 
 
 def _keeps_full_gate(path: str) -> bool:
@@ -1379,7 +1377,7 @@ def _is_scopable(paths: Sequence[str], worktree: Path) -> bool:
     """Whether every changed path can be reasoned about module by module."""
     classes = _path_classes(paths, root=worktree) - {"docs"}
     return (
-        bool(paths)
+        bool(classes)
         and (classes - {"unknown"}) <= _AFFECTED_CLASSES
         and not any(
             (_path_categories(path) == {"unknown"} and not _is_affected_tree(path))
@@ -1423,7 +1421,9 @@ def _type_steps(
     source = sorted(
         path for path in selection.affected if module_graph.is_production_source(path)
     )
-    tests = sorted(path for path in selection.selected if path in selection.affected)
+    tests = sorted(
+        path for path in selection.affected if module_graph.is_test_side(path)
+    )
     if not source and not tests:
         return [], ""
     if len(source) > _SCOPED_TYPE_LIMIT:
@@ -1493,7 +1493,7 @@ def _widened_trees(paths: Sequence[str]) -> list[str]:
         {
             f"{owner}/tests"
             for path in paths
-            if not path.endswith(".py")
+            if not path.endswith(".py") and _path_categories(path) != {"docs"}
             for owner in (
                 impact_scope.test_tree_owner(path) or impact_scope.backend_owner(path),
             )
@@ -1564,8 +1564,11 @@ def _related_web_tests(root: Path, relative: Sequence[str]) -> list[str] | None:
 
     ``vitest related`` finds no test under this project layout, so the graph
     the Web boundary rules are enforced on answers instead. A changed file
-    outside it, or a cruise that fails, keeps the whole ``check-web``.
+    outside it, a missing generated route tree, a file reaching Vitest
+    ``setupFiles``, or a cruise that fails keeps the whole ``check-web``.
     """
+    if not (root / "apps/web/src/routeTree.gen.ts").is_file():
+        return None
     try:
         result = subprocess.run(
             ["bun", "scripts/run-dependency-cruise.mjs", "--related", *relative],
@@ -1589,10 +1592,19 @@ def _related_web_tests(root: Path, relative: Sequence[str]) -> list[str] | None:
 
 def _web_steps(paths: Sequence[str], root: Path) -> list[AffectedStep]:
     """Web checks scoped to ``apps/web/src``; any other Web change owes check-web."""
-    web = [path for path in paths if path.startswith("apps/web/")]
+    web = [
+        path
+        for path in paths
+        if path.startswith("apps/web/") and _path_categories(path) != {"docs"}
+    ]
     if not web:
         return []
-    if any(not path.startswith("apps/web/src/") for path in web):
+    # Route edits regenerate src/routeTree.gen.ts inside web-type; keep the
+    # sequential check-web gate so dependency-cruiser and Vitest see it fresh.
+    if any(
+        not path.startswith("apps/web/src/") or path.startswith("apps/web/src/routes/")
+        for path in web
+    ):
         return [AffectedStep("web checks", ["task", "check-web"])]
     related = _related_web_tests(root, [path.removeprefix("apps/web/") for path in web])
     if related is None:
@@ -1617,6 +1629,7 @@ def _web_steps(paths: Sequence[str], root: Path) -> list[AffectedStep]:
                     "run",
                     *related,
                 ],
+                lane="web-test",
                 directory="apps/web",
             )
         )
@@ -1735,7 +1748,7 @@ def _start_step(
     junits: dict[str, Path],
 ) -> tuple[Future[tuple[int, str, float]], AffectedStep]:
     command = list(step.command)
-    if step.lane:
+    if step.lane in {"fast", "pit"}:
         descriptor, name = tempfile.mkstemp(
             suffix=".xml", prefix=f"affected-{step.lane}-"
         )
@@ -1774,15 +1787,18 @@ def _settle(
 
 
 def _run_steps(
-    root: Path, plan: AffectedPlan, environment: dict[str, str]
-) -> tuple[list[StepOutcome], dict[str, Path]]:
-    """Start the checks and the PIT lane together, then the fast lane.
+    root: Path,
+    plan: AffectedPlan,
+    environment: dict[str, str],
+    junits: dict[str, Path],
+) -> list[StepOutcome]:
+    """Start the checks and the PIT lane together, then the fast and Web lanes.
 
-    The fast lane's per-case timeout would be measured under contention, so
-    it waits for the checks only; the PIT lane has no such cap and keeps
-    running beside both.
+    The fast lane's 10s per-case cap and Vitest's 5s cap would be measured
+    under contention (and Vitest reads ``routeTree.gen.ts`` that ``web-type``
+    maintains), so both wait for the checks; the PIT lane has no such cap and
+    keeps running beside them.
     """
-    junits: dict[str, Path] = {}
 
     def lanes(name: str) -> list[AffectedStep]:
         return [step for step in plan.steps if step.lane == name]
@@ -1797,11 +1813,16 @@ def _run_steps(
             junits,
         )
         outcomes = _settle(checks)
-        outcomes.extend(
-            _settle(_start_steps(pool, root, lanes("fast"), environment, junits))
-        )
+        if fast := lanes("fast"):
+            outcomes.extend(
+                _settle(_start_steps(pool, root, fast, environment, junits))
+            )
+        if web_tests := lanes("web-test"):
+            outcomes.extend(
+                _settle(_start_steps(pool, root, web_tests, environment, junits))
+            )
         outcomes.extend(_settle(pit))
-    return outcomes, junits
+    return outcomes
 
 
 def _executed_modules(root: Path, junits: dict[str, Path]) -> set[str] | None:
@@ -1843,6 +1864,11 @@ def _report_unexecuted(plan: AffectedPlan, executed: set[str]) -> None:
         )
 
 
+def _is_empty_pit(outcome: StepOutcome) -> bool:
+    """An empty PIT lane is a legitimate outcome when no non-fast PIT case exists."""
+    return outcome.step.lane == "pit" and outcome.code == _PYTEST_NO_TESTS_COLLECTED
+
+
 def run_affected(root: Path, plan: AffectedPlan, environment: dict[str, str]) -> int:
     """Run an affected plan and give the verdict.
 
@@ -1854,31 +1880,33 @@ def run_affected(root: Path, plan: AffectedPlan, environment: dict[str, str]) ->
     print(f"verify: affected ladder for scope '{plan.level}'", flush=True)
     for note in plan.notes:
         print(f"verify: {note}", flush=True)
-    outcomes, junits = _run_steps(root, plan, environment)
-    failed = [outcome for outcome in outcomes if outcome.code != 0]
-    if (
-        any(outcome.step.lane == "fast" for outcome in failed)
-        and all(
-            outcome.code == _PYTEST_NO_TESTS_COLLECTED
-            for outcome in failed
-            if outcome.step.lane == "fast"
+    junits: dict[str, Path] = {}
+    try:
+        outcomes = _run_steps(root, plan, environment, junits)
+        real_failed = [
+            outcome
+            for outcome in outcomes
+            if outcome.code != 0 and not _is_empty_pit(outcome)
+        ]
+        if real_failed and all(
+            outcome.step.lane == "fast" and outcome.code == _PYTEST_NO_TESTS_COLLECTED
+            for outcome in real_failed
+        ):
+            code = _full_check(root, environment, "the fast lane selected no case")
+        else:
+            code = _verdict(root, plan, environment, junits, outcomes, real_failed)
+        print(
+            f"verify: affected ladder finished in {time.monotonic() - started:.0f}s: "
+            + ", ".join(
+                f"{outcome.step.label} {outcome.seconds:.0f}s"
+                for outcome in sorted(outcomes, key=lambda outcome: -outcome.seconds)
+            ),
+            flush=True,
         )
-        and len(failed) == 1
-    ):
-        code = _full_check(root, environment, "the fast lane selected no case")
-    else:
-        code = _verdict(root, plan, environment, junits, failed)
-    print(
-        f"verify: affected ladder finished in {time.monotonic() - started:.0f}s: "
-        + ", ".join(
-            f"{outcome.step.label} {outcome.seconds:.0f}s"
-            for outcome in sorted(outcomes, key=lambda outcome: -outcome.seconds)
-        ),
-        flush=True,
-    )
-    for path in junits.values():
-        path.unlink(missing_ok=True)
-    return code
+        return code
+    finally:
+        for path in junits.values():
+            path.unlink(missing_ok=True)
 
 
 def _verdict(
@@ -1886,22 +1914,25 @@ def _verdict(
     plan: AffectedPlan,
     environment: dict[str, str],
     junits: dict[str, Path],
-    failed: list[StepOutcome],
+    outcomes: list[StepOutcome],
+    real_failed: list[StepOutcome],
 ) -> int:
-    if junits and not failed:
-        executed = _executed_modules(root, junits)
+    if real_failed:
+        return 1
+    passed_lanes = {
+        outcome.step.lane
+        for outcome in outcomes
+        if outcome.step.lane in {"fast", "pit"} and outcome.code == 0
+    }
+    checked_junits = {
+        lane: path for lane, path in junits.items() if lane in passed_lanes
+    }
+    if checked_junits:
+        executed = _executed_modules(root, checked_junits)
         if executed is None:
             return _full_check(root, environment, "test evidence unreadable")
         _report_unexecuted(plan, executed)
-    # An empty PIT lane is a legitimate outcome, not a failure.
-    real = [
-        outcome
-        for outcome in failed
-        if not (
-            outcome.step.lane == "pit" and outcome.code == _PYTEST_NO_TESTS_COLLECTED
-        )
-    ]
-    return 1 if real else 0
+    return 0
 
 
 def run_affected_verification(

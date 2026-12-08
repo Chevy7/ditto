@@ -172,6 +172,38 @@ CI 侧（9 次成功全量 PR + 3 次后端 squash push，2026-09-27 取样）�
   在 push 有实质重跑，去重的只是分片全量、覆盖率、契约与系统测试等重门。2026-09-18 诊断中"push 到 main 一律全量 16 分钟"的描述
   不再成立。
 
+### 2026-12-08 受影响范围阶梯（[ADR 0011](../adr/0011-ci-verification-scope.md) 补充）
+
+测量条件：分支 `perf/b-affected-ladder` @ `3b2f79098`、macOS ARM64、**共享机器**
+（其他会话的负载在 4.5–27 之间，没有取得无并行负载的窗口）；取三个已合并提交的改动集，
+在当前树上用 `run_affected` 各跑一次。快车道的 10 秒每用例硬顶在负载高时会把
+`test_merge_freeze_state_machine`、`test_generated_contract_ids_are_selected_after_collection`
+这类起子进程的用例判成超时，下表中、大两行各含这类假失败。
+
+| 改动集 | 选中测试路径 | 受影响阶梯 | 开始时负载 |
+| --- | ---: | --- | ---: |
+| `23df29a03`（ops，3 个源文件，import 语句有变化） | 11 | 41s：lint-imports 22s，快车道 19s，arch-smells 11s | 4.5 |
+| `623b77d6a`（data，高危） | 418 | 219s：PIT 219s，快车道 113s，type-all 68s | 10.7 |
+| `2f3fbd4c5`（PR #6，高危） | 1,151 | 323s：PIT 323s，快车道 249s，type-all 72s | 13.4 |
+
+同日同机的旧阶梯量级：`task check` 的快车道全量约 235 秒（负载 22–37 时）加静态检查
+（`type-all` 约 36 秒、`arch-check` 含 `lint-imports` 约 40 秒）；`task pit` 全量 287 秒
+（负载 5.3，1,258 例）。高危档旧阶梯合计 12.5–15.5 分钟。
+
+观察：
+
+- 叶子改动接近静态检查的固定成本：`arch-smells` 约 11–13 秒，import 语句变了才跑的
+  `lint-imports` 约 22–25 秒，类型限定到改动文件及导入方时 1–2 秒。
+- 高危改动受 PIT 车道限制：PIT 用例集中在 application、data、backtest 的集成测试里，
+  选中 418 个文件时的 PIT 车道（219 秒）与全量 `task pit`（287 秒）相差不大。PIT 用例
+  必须串行，这部分没有压缩。
+- 选中量偏大的来源是包级 `conftest.py`：它们导入大量生产代码，那些模块一改，整棵包的测试
+  都受影响。69 个已合并提交的中位选中量是 531 个测试文件（全仓 1,432 个）。
+- Web：`tsc -b` 在这组 `noEmit` 项目上每次全量约 30 秒（TypeScript 6.0.3 报
+  「output file … does not exist」而判定过期，把 `noEmit` 直接写进各项目配置也不变），
+  `web-lint` 1 秒，`web-architecture` 3 秒；按依赖图选出的单测 39 个文件约 20 秒
+  （全量 266 个文件、2,323 例约 106 秒）。
+
 ## 本次本机证据
 
 2026-09-07 在同一 macOS ARM64 主机上比较迁移前后 Bun 效率。两侧均为独立临时 worktree、Bun 1.3.14、独立空安装缓存；冷安装执行一次 `bun ci --frozen-lockfile`，热安装立即用同一缓存重复执行。常用根检查在已准备环境上分别执行各自的 `web-type` 入口。

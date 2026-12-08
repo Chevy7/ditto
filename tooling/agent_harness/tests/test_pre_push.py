@@ -326,3 +326,21 @@ def test_affected_plan_derives_from_the_same_identity_checked_range(
     source.write_text("uncommitted\n")
     with pytest.raises(ValueError, match="clean worktree"):
         pre_push.affected_push_plan(tmp_path, base, target)
+
+
+def test_verify_reports_oserror_cleanly_without_traceback(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(
+        pre_push,
+        "affected_push_plan",
+        lambda *args, **kwargs: pre_push.AffectedPlan("backend", (), (), ()),
+    )
+
+    def _boom(*args, **kwargs):
+        raise FileNotFoundError("task binary missing")
+
+    monkeypatch.setattr(pre_push, "run_affected", _boom)
+
+    assert pre_push.main(["--verify"]) == 1
+    assert "task binary missing" in capsys.readouterr().err

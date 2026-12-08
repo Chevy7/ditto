@@ -70,22 +70,27 @@ task check-changed
   Ruff format-check/lint，以及这些测试文件的类型检查。
 - Web `design/specs`、`contracts/pages`、原型交互合同与 `prototype` 是机器消费来源；本地检查追加 `web-prototype`，普通 `docs` 阅读说明保留轻量路径。
 - Web `apps/web/src` 改动：环境检查、lint、类型、产品/令牌/架构审计，以及按 dependency-cruiser
-  依赖图选出的单测（`vitest run <文件>`；`vitest related` 在本项目配置下找不到任何测试）；
+  依赖图选出的单测（`vitest run <文件>`，在静态检查结束后执行；`vitest related` 在本项目配置下找不到任何测试）；
+  触及 `vitest.config.ts` 的全局 `setupFiles`、`apps/web/src/routes/`、缺少 `routeTree.gen.ts`、
   文件不在依赖图里或巡航失败时运行完整 `check-web`。
 - 后端生产代码与测试：按**模块级导入闭包**选测试（`tooling/agent_harness/module_graph.py`）——
-  改动模块的全部（传递）导入方、改动过的测试、`conftest.py` 变动下的整棵子树，以及测试的
-  各级 `conftest.py` 所导入的模块和测试以字符串指名（路径、模块名）或在另起的 Python 进程里
+  改动模块的全部（传递）导入方（含测试树内经 `conftest.py` `sys.path` 导入的辅助模块）、
+  改动过的测试、`conftest.py` 变动下的整棵子树，以及测试的各级 `conftest.py`（含仓库根
+  `conftest.py`）所导入的模块和测试以字符串指名（路径、模块名）或在另起的 Python 进程里
   import 的模块；非代码输入
   （SQL/schema/fixture）按路径归属放大到整棵 owner 测试树。选中文件做**单次合并**的
   `--fast` 调用（10s/用例硬顶，表达式单源维护于 `tooling/quality/test_selection.py`），
   带 `pit` 标记的选中文件另跑快车道之外的 PIT 用例（`-n0`）。静态检查：整仓 lint/format
-  与架构味道，改动模块及其导入方的类型检查（源文件超过 80 个退回 `type-all`），生产模块的
-  import 语句有变化时加 `lint-imports`。静态检查与 PIT 车道同时开始，快车道在静态检查
-  结束后开始（避免争用触发快车道的 10 秒硬顶），与仍在跑的 PIT 车道并存；结尾汇总各步
+  与架构味道，改动模块及其全部导入方的类型检查（测试侧含 `conftest.py`、测试辅助模块与
+  `tests/system/fixtures/*.py`，源文件超过 80 个退回 `type-all`），生产模块的
+  import 语句有变化时加 `lint-imports`。静态检查与 PIT 车道同时开始，快车道与 Web 相关单测在静态检查
+  结束后开始（避免争用触发超时硬顶与 `routeTree.gen.ts` 竞态），与仍在跑的 PIT 车道并存；结尾汇总各步
   耗时。执行完整性：选中的测试路径一个用例都没执行时点名报告（慢、串行与端到端用例留给
-  CI）；junit 证据读不到，或快车道一个用例都没选中时，升级 `task check`。
+  CI）；junit 证据读不到，或快车道一个用例都没选中时，升级 `task check`（PIT 车道合法退出码 5
+  不屏蔽快车道的完整性核验）。
 - 读不到目标的动态导入或另起进程的代码：测试侧每次常选；生产侧被改动触及时 fail closed。
-  根 toolchain、`config/`、`scripts/`、包清单或未知路径：fail closed 到完整阶梯。
+  工作区任意 Python 文件不可读或不可解析时同样 fail closed。
+  根 toolchain、`tooling/`（含 harness）、`config/`、`scripts/`、包清单或未知路径：fail closed 到完整阶梯。
 - 契约或跨栈路径，或改了 `tests/`：加 `check-contract`（契约）与 `test-system`。
 - 完整阶梯（`--full`）保留包级闭包、`type-all`、`arch-check` 与高危专项 `task pit`；
   根配置、harness、契约、跨栈四类改动开 PR 前须再跑一次（前两类默认就是完整阶梯）。
