@@ -84,41 +84,40 @@ test("declared split rescales holdings, halts without fills and resumes at the n
 	expect(entry.quantity).toBe(buy.quantity * 3);
 	let cash = 1_950_000;
 	const positions = new Map<number, number>();
+	// Cost moves with each fill at its own price. A conversion adds shares at
+	// zero cost, so it re-spreads the existing cost over four times the shares.
+	const costs = new Map<number, number>();
 	const conversionEntry = statement.entries.find(
 		(e: Entry) => e.kind === "share_conversion",
 	);
 	for (const day of statement.balances) {
-		for (const fill of fills.filter((f) => f.trade_date === day.trade_date)) {
-			const signed = fill.direction === "buy" ? fill.quantity : -fill.quantity;
-			positions.set(fill.instrument_id, (positions.get(fill.instrument_id) ?? 0) + signed);
-			cash -= signed * fill.price + fill.total_fee;
-		}
+		// Conversions settle before the session's fills.
 		if (conversionEntry && conversionEntry.day === day.trade_date) {
 			const converted = statement.conversions[0].instrument_id;
 			positions.set(converted, (positions.get(converted) ?? 0) + conversionEntry.quantity);
 		}
+		for (const fill of fills.filter((f) => f.trade_date === day.trade_date)) {
+			const signed = fill.direction === "buy" ? fill.quantity : -fill.quantity;
+			const held = positions.get(fill.instrument_id) ?? 0;
+			const cost = costs.get(fill.instrument_id) ?? 0;
+			costs.set(
+				fill.instrument_id,
+				fill.direction === "buy"
+					? cost + fill.quantity * fill.price
+					: cost * (1 - fill.quantity / held),
+			);
+			positions.set(fill.instrument_id, held + signed);
+			cash -= signed * fill.price + fill.total_fee;
+		}
 		expect(day.cash).toBeCloseTo(cash, 5);
 		expect(day.nav).toBeCloseTo(day.cash + day.receivable + day.market_value - day.tax_payable, 5);
 		for (const position of day.positions) {
-			expect(position.quantity).toBe(positions.get(position.instrument_id));
+			const quantity = positions.get(position.instrument_id) ?? 0;
+			const cost = costs.get(position.instrument_id) ?? 0;
+			expect(position.quantity).toBe(quantity);
 			expect(position.available_quantity).toBeLessThanOrEqual(position.quantity);
-			if (day.trade_date === "2022-07-04") {
-				expect(position.quantity).toBe(buy.quantity);
-				expect(position.average_cost).toBeCloseTo(2.384, 6);
-				expect(position.quantity * position.average_cost).toBeCloseTo(
-					buy.quantity * buy.price,
-					5,
-				);
-			}
-			if (day.trade_date >= "2022-07-05") {
-				// Converted shares carry one quarter of the per-share cost and
-				// re-spread the remaining total cost exactly.
-				expect(position.average_cost).toBeCloseTo(2.384 / 4, 6);
-				expect(position.total_cost).toBeCloseTo(
-					position.quantity * (2.384 / 4),
-					5,
-				);
-			}
+			expect(position.total_cost).toBeCloseTo(cost, 5);
+			if (quantity > 0) expect(position.average_cost).toBeCloseTo(cost / quantity, 6);
 		}
 	}
 	const splitDay = statement.balances.find(
@@ -129,12 +128,18 @@ test("declared split rescales holdings, halts without fills and resumes at the n
 		(p: { instrument_id: number }) => p.instrument_id === etf,
 	);
 	if (!splitPosition) throw new Error("expected a split-day position");
-	// Same-session sells aside, the split multiplies holdings by exactly four
-	// while total cost is preserved.
-	const soldOnSplit = fills
-		.filter((f) => f.trade_date === "2022-07-05" && f.instrument_id === etf)
-		.reduce((sum, f) => sum + f.quantity, 0);
-	expect(splitPosition.quantity).toBe(buy.quantity * 4 - soldOnSplit);
+	// Same-session fills aside, the split multiplies holdings by exactly four.
+	const splitFills = fills.filter((f) => f.trade_date === "2022-07-05" && f.instrument_id === etf);
+	const netOnSplit = splitFills.reduce(
+		(sum, f) => sum + (f.direction === "buy" ? f.quantity : -f.quantity),
+		0,
+	);
+	expect(splitPosition.quantity).toBe(buy.quantity * 4 + netOnSplit);
+	// Engine 0.2.0 and later size at the exchange's converted reference 0.596, so the
+	// split session tops up two lots at the 0.6 close and the average cost
+	// moves with that fill; 0.1.0 sized at the close and sold instead.
+	expect(report.engine_version).toBe("0.3.0");
+	expect(splitFills.map((f) => [f.direction, f.quantity, f.price])).toEqual([["buy", 200, 0.6]]);
 	expect(splitPosition.market_value).toBeCloseTo(splitPosition.quantity * 0.6, 5);
 
 	// 4. The zero-volume session rejects without fills and resumes at 0.61.

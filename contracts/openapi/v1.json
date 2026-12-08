@@ -10946,6 +10946,18 @@
               }
             ]
           },
+          "engine_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "产出本报告的回测引擎版本。0.1.0 按执行日收盘定量。自 0.2.0 起按提交前可见的参考价定量。旧报告未记录时为空",
+            "title": "Engine Version"
+          },
           "fee_statement": {
             "anyOf": [
               {

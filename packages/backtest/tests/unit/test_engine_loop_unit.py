@@ -36,7 +36,7 @@ from ditto_kernel.identity import InstrumentId
 from ditto_kernel.order import OrderSide, OrderType
 from ditto_kernel.synchronizer import Synchronizer, TimeSlice
 from ditto_kernel.time_context import TimeContext
-from ditto_kernel.trading import MarketSnapshot
+from ditto_kernel.trading import MarketSnapshot, SizingReference
 from ditto_portfolio.accounting import (
     AccountView,
     CashBook,
@@ -131,6 +131,8 @@ def _make_snapshot(
         prev_close=close,
         volume=1_000_000.0,
         amount=10_000_000.0,
+        # 默认引擎 0.2.0 的盘前估值只认事前参考价；这里与收盘同值，读数不变。
+        sizing_reference=SizingReference(price=close, known_on="2026-03-01"),
     )
 
 
@@ -1017,7 +1019,7 @@ class TestRuleProviderInjection:
         # planner.plan received rules
         planner.plan.assert_called_once()
         call_kwargs = planner.plan.call_args[1]
-        assert call_kwargs["rules"] == rules
+        assert call_kwargs["context"].rules == rules
 
     def test_no_rule_provider_planner_no_rules(self) -> None:
         """rule_provider 为 None 时，planner.plan 收到 rules=None。"""
@@ -1062,7 +1064,7 @@ class TestRuleProviderInjection:
 
         planner.plan.assert_called_once()
         call_kwargs = planner.plan.call_args[1]
-        assert call_kwargs["rules"] is None
+        assert call_kwargs["context"].rules is None
 
 
 class TestEmptyPlanNoOrders:
@@ -1982,7 +1984,7 @@ class TestExecutionDelay:
         assert first_call_target.trade_date == "2026-02-27"
         assert first_call_target.positions == {InstrumentId(2): 0.75}
         assert first_call_target.cash_target == 0.25
-        assert planner.plan.call_args_list[0][1]["locked_instruments"] == {
+        assert planner.plan.call_args_list[0][1]["context"].locked_instruments == {
             InstrumentId(2)
         }
         assert result.last_checkpoint is not None

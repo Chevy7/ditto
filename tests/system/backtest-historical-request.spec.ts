@@ -359,6 +359,8 @@ test("main-board IPO replay isolates disputed limits and trades after source rep
 			)
 		).json()
 	).data;
+	// 报告路由带出清单里的引擎版本，比较页据此把新旧报告分开。
+	expect(report.engine_version).toBe("0.3.0");
 	expect(report.final_account_state.positions).toEqual([
 		expect.objectContaining({ instrument_id: 1001002, quantity: 1900 }),
 	]);
@@ -380,20 +382,22 @@ test("main-board IPO replay isolates disputed limits and trades after source rep
 				row.instrument_id === 1001002 &&
 				row.payload.reason === "limit_up_no_buy",
 		),
-	).toBe(true);
-	expect(audit).toEqual(
-		expect.arrayContaining([
-			expect.objectContaining({
-				trade_date: "2026-10-15",
-				instrument_id: 1001002,
-				payload: expect.objectContaining({
-					decision: "accepted",
-					final_quantity: 1900,
+		).toBe(true);
+		// 引擎 0.2.0 起按提交前已见的参考昨收 13.2 定量：买入 1,800 股。
+		// 按执行日收盘 13.0 定量是 1,900 股，那是 0.1.0 的口径。
+		expect(audit).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					trade_date: "2026-10-15",
+					instrument_id: 1001002,
+					payload: expect.objectContaining({
+						decision: "accepted",
+						final_quantity: 1800,
+					}),
 				}),
-			}),
-		]),
-	);
-	expect(trades).toEqual(
+			]),
+		);
+		expect(trades).toEqual(
 		expect.arrayContaining([
 			expect.objectContaining({
 				instrument_id: 1001001,

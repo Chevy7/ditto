@@ -1398,7 +1398,7 @@ def test_durable_execution_resolver_uses_only_exact_strategy_and_snapshot_identi
             binder.backtest.participation_rate_ppm,
             binder.backtest.benchmark,
             len(binder.backtest.data_feed_manifest_hash),
-        ) == ("0.1.0", "monthly", 50_000, None, 64)
+        ) == ("0.3.0", "monthly", 50_000, None, 64)
         assert binder.snapshot.exact_snapshot == _exact_snapshot()
         assert binder.membership_hash == "9" * 64
         assert binder.context_input_refs == request.context_input_refs

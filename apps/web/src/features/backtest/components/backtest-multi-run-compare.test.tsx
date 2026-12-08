@@ -147,11 +147,11 @@ describe("BacktestMultiRunCompare", () => {
 		});
 		expect(cockpitProps.at(-1)?.identity?.dataSourceName).toContain("严格历史可得性未认证");
 		expect(cockpitProps.at(-1)?.identity?.dataSourceName).toContain("口径核对：一致");
-		// 口径核对表：五轴 + 结论，两个 run 均并入
+		// 口径核对表：六轴 + 结论，两个 run 均并入
 		const caliber = await screen.findByTestId("multi-run-caliber");
 		expect(caliber.querySelector("tr[data-run-id='run-a']")).toHaveTextContent("并入叠加");
 		expect(caliber.querySelector("tr[data-run-id='run-b']")).toHaveTextContent("并入叠加");
-		expect(caliber.querySelectorAll("th").length).toBe(8);
+		expect(caliber.querySelectorAll("th").length).toBe(9);
 		expect(caliber).toHaveTextContent("窗口证据");
 		// 对称未记录轴如实披露为未核对
 		expect(screen.getByTestId("multi-run-caliber-disclosure")).toHaveTextContent(/未核对轴/);

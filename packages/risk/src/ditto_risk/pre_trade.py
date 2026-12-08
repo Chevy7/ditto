@@ -19,6 +19,7 @@ Design Doc: v3 §7.2
 from __future__ import annotations
 
 from ditto_risk.constraints.checks import (
+    BUYING_POWER_CHECK,
     BuyingPowerCheck,
     CompositePreTradeCheck,
     DailyTurnoverPreCheck,
@@ -35,6 +36,7 @@ from ditto_risk.constraints.context import (
 from ditto_risk.exposure.checks import ConcentrationPreCheck
 
 __all__ = [
+    "BUYING_POWER_CHECK",
     "BuyingPowerCheck",
     "CompositePreTradeCheck",
     "ConcentrationPreCheck",

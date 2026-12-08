@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: b6a6e2cb288c65e4d8ca5706e1a058f5aa3484d9016f5c1f58655739aa48f288
+ * Schema SHA-256: 5622878b9786bd4dcd044aa278e30bf5990db88aee8411021ec6b4e4d8c01f3f
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -8446,6 +8446,11 @@ export interface components {
             decision_dates?: string[] | null;
             delisting_valuation?: components["schemas"]["DelistingValuationResponse"] | null;
             dividend_statement?: components["schemas"]["DividendStatementResponse"] | null;
+            /**
+             * Engine Version
+             * @description 产出本报告的回测引擎版本。0.1.0 按执行日收盘定量。自 0.2.0 起按提交前可见的参考价定量。旧报告未记录时为空
+             */
+            engine_version?: string | null;
             /** @description 已保存的实际逐笔费用账单。旧报告缺失时不补算 */
             fee_statement?: components["schemas"]["FeeStatementResponse"] | null;
             /**

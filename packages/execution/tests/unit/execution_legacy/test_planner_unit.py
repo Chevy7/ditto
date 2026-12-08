@@ -13,6 +13,7 @@ from ditto_execution.planner import (
     BlockSeverity,
     ExecutionPlan,
     ExecutionPlanner,
+    PlanContext,
     SimpleExecutionPlanner,
 )
 from ditto_kernel.identity import InstrumentId
@@ -22,6 +23,8 @@ from ditto_kernel.trading import (
     InstrumentDefinition,
     InstrumentRules,
     MarketSnapshot,
+    SizingPriceField,
+    SizingReference,
     TradingRuleSet,
 )
 from ditto_portfolio.accounting import (
@@ -207,11 +210,7 @@ class TestExecutionPlannerProtocol:
 
         sig = inspect.signature(ExecutionPlanner.plan)
         params = list(sig.parameters.keys())
-        assert "target" in params
-        assert "account_view" in params
-        assert "trade_date" in params
-        assert "rules" in params
-        assert "market_snapshots" in params
+        assert params == ["self", "target", "account_view", "trade_date", "context"]
 
     def test_base_protocol_does_not_require_checkpoint_capabilities(self) -> None:
         """Custom planners remain valid without backtest-resume state ownership."""
@@ -446,7 +445,9 @@ class TestPendingAware:
             target=target,
             account_view=av,
             trade_date="2026-03-21",
-            order_book=ob,
+            context=PlanContext(
+                order_book=ob,
+            ),
         )
 
         assert len(plan.orders) == 0
@@ -474,7 +475,9 @@ class TestPendingAware:
             target=target,
             account_view=av,
             trade_date="2026-03-21",
-            order_book=ob,
+            context=PlanContext(
+                order_book=ob,
+            ),
         )
 
         assert len(plan.orders) == 0
@@ -502,7 +505,9 @@ class TestPendingAware:
             target=target,
             account_view=av,
             trade_date="2026-03-21",
-            order_book=ob,
+            context=PlanContext(
+                order_book=ob,
+            ),
         )
 
         assert len(plan.orders) == 1
@@ -528,7 +533,9 @@ class TestPlannerLock:
             target=target,
             account_view=av,
             trade_date="2026-03-21",
-            locked_instruments={InstrumentId(1)},
+            context=PlanContext(
+                locked_instruments={InstrumentId(1)},
+            ),
         )
 
         assert len(plan.orders) == 0
@@ -559,7 +566,9 @@ class TestPlannerLock:
             target=target,
             account_view=av,
             trade_date="2026-03-21",
-            locked_instruments={InstrumentId(1)},
+            context=PlanContext(
+                locked_instruments={InstrumentId(1)},
+            ),
         )
 
         assert len(plan.blocked_orders) == 0
@@ -728,7 +737,9 @@ class TestPlanStatistics:
             target=target,
             account_view=av,
             trade_date="2026-03-21",
-            market_snapshots=market,
+            context=PlanContext(
+                market_snapshots=market,
+            ),
         )
 
         # turnover = 10000 * 1.0 = 10000
@@ -755,8 +766,10 @@ class TestPlanStatistics:
             target=target,
             account_view=av,
             trade_date="2026-03-21",
-            rules=rules,
-            market_snapshots=market,
+            context=PlanContext(
+                rules=rules,
+                market_snapshots=market,
+            ),
         )
 
         # turnover = 10000, rate = 0.001, cost = 10000 * 0.001 = 10
@@ -783,7 +796,9 @@ class TestEdgeCases:
             target=target,
             account_view=av,
             trade_date="2026-03-21",
-            order_book=ob,
+            context=PlanContext(
+                order_book=ob,
+            ),
         )
 
         # ETF-001 不在 position, effective_qty = 0 + (-500) = -500
@@ -810,7 +825,9 @@ class TestEdgeCases:
             target=target,
             account_view=av,
             trade_date="2026-03-21",
-            locked_instruments={InstrumentId(1)},
+            context=PlanContext(
+                locked_instruments={InstrumentId(1)},
+            ),
         )
 
         # ETF-001 不在 target，weight = 0, 需要卖出
@@ -952,6 +969,8 @@ def _market_snapshot(
     is_suspended: bool = False,
     limit_up: float | None = None,
     limit_down: float | None = None,
+    prev_close: float | None = None,
+    sizing_reference: SizingReference | None = None,
 ) -> MarketSnapshot:
     return MarketSnapshot(
         trade_date="2026-03-21",
@@ -960,12 +979,13 @@ def _market_snapshot(
         high=close,
         low=close,
         close=close,
-        prev_close=close,
+        prev_close=close if prev_close is None else prev_close,
         volume=1_000_000,
         amount=close * 1_000_000,
         is_suspended=is_suspended,
         limit_up=limit_up,
         limit_down=limit_down,
+        sizing_reference=sizing_reference,
     )
 
 
@@ -989,8 +1009,10 @@ class TestProtocolUpgrade:
             target=target,
             account_view=av,
             trade_date="2026-03-21",
-            rules=rules,
-            market_snapshots=snap,
+            context=PlanContext(
+                rules=rules,
+                market_snapshots=snap,
+            ),
         )
 
         assert len(plan.orders) == 1
@@ -1005,13 +1027,36 @@ class TestProtocolUpgrade:
             target=target,
             account_view=av,
             trade_date="2026-03-21",
-            rules=None,
-            market_snapshots=None,
+            context=PlanContext(
+                rules=None,
+                market_snapshots=None,
+            ),
         )
 
         # 0.5 * 100K = 50000, floor(50000/100)*100 = 50000
         assert len(plan.orders) == 1
         assert plan.orders[0].quantity == 50000
+
+    @pytest.mark.parametrize(
+        ("snapshots", "expected_reasons", "expected_orders"),
+        [(None, [], 1), ({}, ["missing_execution_quote"], 0)],
+    )
+    def test_absent_and_empty_snapshots_differ(
+        self,
+        snapshots: dict[InstrumentId, MarketSnapshot] | None,
+        expected_reasons: list[str],
+        expected_orders: int,
+    ) -> None:
+        """不传行情＝无从判断缺价；传空行情＝标的缺报价，不定量。"""
+        plan = SimpleExecutionPlanner().plan(
+            target=_target({1: 0.5}),
+            account_view=_account_view(),
+            trade_date="2026-03-21",
+            context=PlanContext(market_snapshots=snapshots),
+        )
+
+        assert [b.reason for b in plan.blocked_orders] == expected_reasons
+        assert len(plan.orders) == expected_orders
 
     def test_per_instrument_lot_size(self) -> None:
         """不同标的使用不同 lot_size (从 InstrumentDefinition 读取)。"""
@@ -1027,7 +1072,9 @@ class TestProtocolUpgrade:
             target=target,
             account_view=av,
             trade_date="2026-03-21",
-            rules=rules,
+            context=PlanContext(
+                rules=rules,
+            ),
         )
 
         orders = {o.instrument_id: o for o in plan.orders}
@@ -1070,7 +1117,9 @@ class TestTPlusOne:
             target=target,
             account_view=av,
             trade_date="2026-03-21",
-            rules=rules,
+            context=PlanContext(
+                rules=rules,
+            ),
         )
 
         # 实际卖出 500（available_quantity），剩余 500 被 blocked
@@ -1106,7 +1155,9 @@ class TestTPlusOne:
             target=target,
             account_view=av,
             trade_date="2026-03-21",
-            rules=rules,
+            context=PlanContext(
+                rules=rules,
+            ),
         )
 
         sell_orders = [o for o in plan.orders if o.instrument_id == 1]
@@ -1163,7 +1214,9 @@ class TestLimitUpDown:
             target=target,
             account_view=av,
             trade_date="2026-03-21",
-            market_snapshots=market,
+            context=PlanContext(
+                market_snapshots=market,
+            ),
         )
 
         assert len(plan.orders) == 0
@@ -1187,7 +1240,9 @@ class TestLimitUpDown:
             target=target,
             account_view=av,
             trade_date="2026-03-21",
-            market_snapshots=market,
+            context=PlanContext(
+                market_snapshots=market,
+            ),
         )
 
         assert len(plan.orders) == 0
@@ -1210,7 +1265,9 @@ class TestLimitUpDown:
             target=target,
             account_view=av,
             trade_date="2026-03-21",
-            market_snapshots=market,
+            context=PlanContext(
+                market_snapshots=market,
+            ),
         )
 
         sell_orders = [o for o in plan.orders if o.instrument_id == 1]
@@ -1228,7 +1285,9 @@ class TestLimitUpDown:
             target=target,
             account_view=av,
             trade_date="2026-03-21",
-            market_snapshots=market,
+            context=PlanContext(
+                market_snapshots=market,
+            ),
         )
 
         buy_orders = [o for o in plan.orders if o.instrument_id == 1]
@@ -1246,7 +1305,9 @@ class TestLimitUpDown:
             target=target,
             account_view=av,
             trade_date="2026-03-21",
-            market_snapshots=market,
+            context=PlanContext(
+                market_snapshots=market,
+            ),
         )
 
         assert len(plan.orders) == 1
@@ -1272,7 +1333,9 @@ class TestSuspended:
             target=target,
             account_view=av,
             trade_date="2026-03-21",
-            market_snapshots=market,
+            context=PlanContext(
+                market_snapshots=market,
+            ),
         )
 
         assert len(plan.orders) == 0
@@ -1296,7 +1359,9 @@ class TestSuspended:
             target=target,
             account_view=av,
             trade_date="2026-03-21",
-            market_snapshots=market,
+            context=PlanContext(
+                market_snapshots=market,
+            ),
         )
 
         assert len(plan.orders) == 0
@@ -1512,7 +1577,9 @@ class TestCombinedScenarios:
             target=target,
             account_view=av,
             trade_date="2026-03-21",
-            rules=rules,
+            context=PlanContext(
+                rules=rules,
+            ),
         )
 
         # T+1: sellable = 300, blocked = 50
@@ -1552,7 +1619,9 @@ class TestCombinedScenarios:
             target=target,
             account_view=av,
             trade_date="2026-03-21",
-            rules=rules,
+            context=PlanContext(
+                rules=rules,
+            ),
         )
 
         sell_total = sum(
@@ -1579,7 +1648,9 @@ class TestCombinedScenarios:
             target=target,
             account_view=av,
             trade_date="2026-03-21",
-            market_snapshots=market,
+            context=PlanContext(
+                market_snapshots=market,
+            ),
         )
 
         assert len(plan.blocked_orders) == 1
@@ -1616,7 +1687,9 @@ class TestEstimatedPriceFromSnapshot:
             target=target,
             account_view=av,
             trade_date="2026-03-21",
-            market_snapshots=market,
+            context=PlanContext(
+                market_snapshots=market,
+            ),
         )
 
         # BUY 10000 @ 1.5 → turnover = 15000
@@ -1644,12 +1717,166 @@ class TestEstimatedPriceFromSnapshot:
             target=target,
             account_view=av,
             trade_date="2026-03-21",
-            rules=rules,
-            market_snapshots=market,
+            context=PlanContext(
+                rules=rules,
+                market_snapshots=market,
+            ),
         )
 
         # turnover = 15000, rate = 0.001, cost = 15
         assert plan.estimated_cost == pytest.approx(15.0)
+
+
+@pytest.mark.pit
+class TestSizingReference:
+    """sizing_price_field：订单定量所用的价格来源。"""
+
+    _SESSION = "2026-03-21"
+    _REFERENCE = SizingReference(price=10.0, known_on=_SESSION)
+    _MISSING = BlockedOrder(
+        instrument_id=InstrumentId(1),
+        direction=OrderSide.BUY,
+        intended_quantity=0,
+        reason="missing_sizing_reference",
+        severity=BlockSeverity.DEFER,
+    )
+
+    @staticmethod
+    def _plan(
+        execution_close: float,
+        sizing_price_field: SizingPriceField = "sizing_reference",
+        *,
+        sizing_reference: SizingReference | None = None,
+        positions: dict[int, Position] | None = None,
+    ) -> ExecutionPlan:
+        market = {
+            InstrumentId(1): _market_snapshot(
+                close=execution_close,
+                prev_close=10.0,
+                sizing_reference=sizing_reference,
+            )
+        }
+        return SimpleExecutionPlanner().plan(
+            target=_target({1: 0.5}),
+            account_view=_account_view(positions=positions),
+            trade_date="2026-03-21",
+            context=PlanContext(
+                market_snapshots=market,
+                sizing_price_field=sizing_price_field,
+            ),
+        )
+
+    @pytest.mark.parametrize("execution_close", [9.5, 10.5])
+    def test_reference_sizes_before_the_session(self, execution_close: float) -> None:
+        """提交前已见的参考价 10 元、目标 5 万元 → 5,000 股，执行日收盘不参与。"""
+        plan = self._plan(execution_close, sizing_reference=self._REFERENCE)
+        assert plan.blocked_orders == ()
+        assert [(order.direction, order.quantity) for order in plan.orders] == [
+            (OrderSide.BUY, 5_000)
+        ]
+
+    @pytest.mark.parametrize(
+        ("execution_close", "expected"), [(9.5, 5_200), (10.5, 4_700)]
+    )
+    def test_close_remains_the_default(
+        self, execution_close: float, expected: int
+    ) -> None:
+        """引擎 0.1.0 的行为不变：按执行日收盘定量。"""
+        plan = self._plan(execution_close, "close")
+        assert [(order.direction, order.quantity) for order in plan.orders] == [
+            (OrderSide.BUY, expected)
+        ]
+
+    @pytest.mark.parametrize("execution_close", [9.5, 10.5])
+    def test_reference_sizes_the_valuation_dependent_sell(
+        self, execution_close: float
+    ) -> None:
+        """减仓同样依赖定量价：持有 6,000 股、目标 5 万元，按 10 元卖出 1,000 股。"""
+        plan = self._plan(
+            execution_close,
+            sizing_reference=self._REFERENCE,
+            positions={1: _position(1, quantity=6_000, market_value=60_000.0)},
+        )
+        assert plan.blocked_orders == ()
+        assert [(order.direction, order.quantity) for order in plan.orders] == [
+            (OrderSide.SELL, 1_000)
+        ]
+
+    @pytest.mark.parametrize("execution_close", [9.5, 10.5])
+    def test_prev_close_alone_is_not_a_sizing_reference(
+        self, execution_close: float
+    ) -> None:
+        """只有 prev_close（如行情首行用当日收盘补出的值）不算事前价：跳过并披露。"""
+        plan = self._plan(execution_close)
+
+        assert plan.orders == ()
+        assert plan.blocked_orders == (self._MISSING,)
+
+    def test_reference_visible_only_after_submission_is_skipped(self) -> None:
+        """参考价的可用交易日晚于提交日：同样跳过。"""
+        plan = self._plan(
+            9.5,
+            sizing_reference=SizingReference(price=10.0, known_on="2026-03-22"),
+        )
+
+        assert plan.orders == ()
+        assert plan.blocked_orders == (self._MISSING,)
+
+    @pytest.mark.parametrize("price", [0.0, -1.0, float("nan"), float("inf")])
+    def test_reference_must_be_positive_and_finite(self, price: float) -> None:
+        plan = self._plan(
+            9.5, sizing_reference=SizingReference(price=price, known_on=self._SESSION)
+        )
+
+        assert plan.orders == ()
+        assert plan.blocked_orders == (self._MISSING,)
+
+    def test_missing_reference_leaves_other_instruments_untouched(self) -> None:
+        """缺参考价只跳过该证券，有合格参考价的证券照常定量。"""
+        market = {
+            InstrumentId(1): _market_snapshot(1, close=10.5, sizing_reference=None),
+            InstrumentId(2): _market_snapshot(
+                2, close=10.5, sizing_reference=self._REFERENCE
+            ),
+        }
+
+        plan = SimpleExecutionPlanner().plan(
+            target=_target({1: 0.5, 2: 0.5}),
+            account_view=_account_view(),
+            trade_date=self._SESSION,
+            context=PlanContext(
+                market_snapshots=market,
+                sizing_price_field="sizing_reference",
+            ),
+        )
+
+        assert [(order.instrument_id, order.quantity) for order in plan.orders] == [
+            (InstrumentId(2), 5_000)
+        ]
+        assert plan.blocked_orders == (self._MISSING,)
+
+    def test_suspended_with_a_reference_is_untradeable_not_unpriced(self) -> None:
+        """停牌样本有沿用的参考价：按停牌拦截，不记事前价缺失，两项资格分别记录。"""
+        market = {
+            InstrumentId(1): _market_snapshot(
+                1, close=10.5, is_suspended=True, sizing_reference=self._REFERENCE
+            )
+        }
+
+        plan = SimpleExecutionPlanner().plan(
+            target=_target({1: 0.5}),
+            account_view=_account_view(),
+            trade_date=self._SESSION,
+            context=PlanContext(
+                market_snapshots=market,
+                sizing_price_field="sizing_reference",
+            ),
+        )
+
+        assert plan.orders == ()
+        assert [
+            (blocked.reason, blocked.severity) for blocked in plan.blocked_orders
+        ] == [("suspended", BlockSeverity.BLOCK)]
 
 
 # ---------------------------------------------------------------------------

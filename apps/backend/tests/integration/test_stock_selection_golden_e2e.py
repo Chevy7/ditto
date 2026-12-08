@@ -145,6 +145,7 @@ def _make_ohlcv(instrument_id: int, dates: list[str]) -> pl.DataFrame:
     base = 10.0 + instrument_id * 5.0
     growth = 0.003 * instrument_id  # 不同增长率 → momentum 排序有区分
     closes = [round(base * (1 + growth) ** i, 4) for i in range(n)]
+    reference = [closes[0], *closes[:-1]]
     return pl.DataFrame(
         {
             "trade_date": dates,
@@ -152,7 +153,8 @@ def _make_ohlcv(instrument_id: int, dates: list[str]) -> pl.DataFrame:
             "high": [round(c * 1.005, 4) for c in closes],
             "low": [round(c * 0.995, 4) for c in closes],
             "close": closes,
-            "prev_close": [closes[0], *closes[:-1]],
+            "pre_close": reference,
+            "prev_close": reference,
             "volume": [1_000_000.0] * n,
             "amount": [round(c * 1_000_000.0, 4) for c in closes],
             "is_suspended": [False] * n,
@@ -312,6 +314,10 @@ class TestStockSelectionGoldenE2E:
         # NAV 为正(资金未清零)
         assert result.final_nav > 0, (
             f"final_nav should be positive, got {result.final_nav}"
+        )
+        # 选股闭环必须真的走到成交：行情缺定量参考价时引擎只跳过订单，NAV 仍为正
+        assert result.total_trades > 0, (
+            f"selection should produce trades, got {result.total_trades}"
         )
         # 报告构建成功
         report = build_report(audit, run_id=result.run_id)

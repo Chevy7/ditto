@@ -482,6 +482,8 @@ export function mapBacktestReport(dto: BacktestReportResponse): BacktestReport {
 				}
 			: null,
 		rebalanceFreq: dto.rebalance_freq,
+		// null = 报告未记录引擎版本（旧报告），口径核对如实判「未记录」。
+		engineVersion: dto.engine_version ?? null,
 		yearlyPerformance: yearly?.rows ?? null,
 		// 净值端点非正而被降级跳过的年度行数：其余行仍如实渲染，由年度表说明。
 		yearlyDroppedRows: yearly?.dropped ?? 0,

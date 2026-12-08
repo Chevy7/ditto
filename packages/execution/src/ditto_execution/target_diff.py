@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.order import OrderSide
-from ditto_kernel.trading import InstrumentRules, MarketSnapshot
+from ditto_kernel.trading import InstrumentRules, MarketSnapshot, SizingPriceField
 from ditto_portfolio.accounting import AccountView
 
 from ditto_execution._planner_types import BlockedOrder, BlockSeverity
@@ -54,6 +54,8 @@ class DiffContext:
     # Policy
     locked_instruments: set[InstrumentId]
     pre_check_fn: _PreCheckFn
+    # 订单定量所用的快照价格字段
+    sizing_price_field: SizingPriceField = "close"
 
 
 @dataclass(frozen=True)
@@ -87,7 +89,14 @@ def _instrument_diff(
     """计算单个标的的 diff。返回 None 表示无需调仓。"""
     weight = ctx.target.positions.get(iid, 0.0)
     lot_size = get_lot_size(ctx.instrument_rules, iid, ctx.default_lot_size)
-    price = get_estimated_price(ctx.market_snapshots, iid)
+    price = get_estimated_price(
+        ctx.market_snapshots,
+        iid,
+        sizing_price_field=ctx.sizing_price_field,
+    )
+    if ctx.sizing_price_field == "sizing_reference" and price <= 0:
+        # 无事前参考价就不定量；披露由计划器按 missing_sizing_reference 记录。
+        return None
     target_qty = target_quantity(
         weight,
         ctx.account_view.nav,

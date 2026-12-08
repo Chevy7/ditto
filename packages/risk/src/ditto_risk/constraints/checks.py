@@ -16,6 +16,7 @@ from ditto_risk.constraints.context import (
 from ditto_risk.contracts import PreTradeOrder
 
 __all__ = [
+    "BUYING_POWER_CHECK",
     "BuyingPowerCheck",
     "CompositePreTradeCheck",
     "DailyTurnoverPreCheck",
@@ -24,6 +25,10 @@ __all__ = [
     "PreTradeRiskCheck",
     "PriceValidityCheck",
 ]
+
+# BuyingPowerCheck 在 triggered_checks 里用的名字。回测引擎据此认出「买不起」
+# 的拒绝并缩量，是跨包的行为键，不只用于审计。
+BUYING_POWER_CHECK = "buying_power"
 
 
 # ---------------------------------------------------------------------------
@@ -190,7 +195,7 @@ class BuyingPowerCheck:
             reason=(
                 f"buying_power insufficient: need {cost:.2f}, have {available:.2f}"
             ),
-            triggered_checks=("buying_power",),
+            triggered_checks=(BUYING_POWER_CHECK,),
         )
 
 

@@ -41,7 +41,7 @@ make_stock_10day_data = _mod.make_stock_10day_data
 # ---------------------------------------------------------------------------
 
 
-def _build_daily_engine(tmp_path: Path) -> EngineLoop:
+def _build_daily_engine(tmp_path: Path, engine_version: str = "0.2.0") -> EngineLoop:
     """组装 stock_selection_trend 每日调仓引擎。"""
     data = make_stock_10day_data()
     config = StockSelectionTrendConfig(
@@ -67,6 +67,7 @@ def _build_daily_engine(tmp_path: Path) -> EngineLoop:
         strategy_id="test-stock-selection",
         strategy_run_id="run-selection-10day",
         rebalance_freq="daily",
+        engine_version=engine_version,
     )
 
 
@@ -151,17 +152,45 @@ class TestTenDaySnapshot:
         # 由于 lot size 取整和调仓，实际持仓数可能略少于 top_k
         assert len(result.account_view.positions) <= 3
 
-    def test_daily_golden_signature(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize(
+        ("engine_version", "nav", "trades", "signature"),
+        [
+            # 0.1.0 按执行日收盘定量，归档运行按此口径重放。
+            (
+                "0.1.0",
+                1_006_515.25401,
+                36,
+                (
+                    (10, 29_696, 29_696, 10.802, 332_595.2, 11_819.008),
+                    (12, 57_300, 57_300, 5.801, 332_340.0, -57.3),
+                ),
+            ),
+            (
+                "0.2.0",
+                1_021_940.16705,
+                26,
+                (
+                    (10, 30_786, 30_786, 10.802, 344_803.2, 12_252.828),
+                    (12, 60_400, 60_400, 5.801, 350_320.0, -60.4),
+                ),
+            ),
+        ],
+    )
+    def test_daily_golden_signature(
+        self,
+        tmp_path: Path,
+        engine_version: str,
+        nav: float,
+        trades: int,
+        signature: tuple[tuple[float, ...], ...],
+    ) -> None:
         """Golden prices respect the fixture tick (0.001)."""
-        engine = _build_daily_engine(tmp_path)
+        engine = _build_daily_engine(tmp_path, engine_version)
         result = engine.run()
 
-        assert result.final_nav == pytest.approx(1_006_515.25401)
-        assert result.total_trades == 36
-        assert account_position_signature(result) == (
-            (10, 29_696, 29_696, 10.802, 332_595.2, 11_819.008),
-            (12, 57_300, 57_300, 5.801, 332_340.0, -57.3),
-        )
+        assert result.final_nav == pytest.approx(nav)
+        assert result.total_trades == trades
+        assert account_position_signature(result) == signature
 
 
 class TestWeeklyRebalance:

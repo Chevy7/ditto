@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import polars as pl
+import pytest
 from ditto_backtest.brokerage import BacktestBrokerage
 from ditto_backtest.engine import (
     EngineConfig,
@@ -154,6 +155,7 @@ def _build_engine_with_risk_and_audit(
     post_trade_rules: tuple | None = None,
     start_date: str = "2026-01-05",
     end_date: str = "2026-01-07",
+    engine_version: str = "0.2.0",
 ) -> tuple[EngineLoop, ExecutionAuditCollector]:
     """组装带 PostTrade 风控 + Audit 收集器的 EngineLoop.
 
@@ -182,6 +184,7 @@ def _build_engine_with_risk_and_audit(
         mode=EngineMode.BACKTEST,
         strategy_id="test-risk-integration",
         strategy_run_id="run-risk",
+        engine_version=engine_version,
     )
 
     pipeline_config = pipeline_config or ETFRotationConfig(top_k=3, cash_target=0.0)
@@ -302,7 +305,10 @@ class TestPostTradeRiskLockIntegration:
         assert len(loss_records) > 0, "审计日志应包含标的 1 的 single_loss_limit 记录"
         assert loss_records[0].action_taken == "reduce_position"
 
-    def test_concentration_limit_triggers_reduce(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("engine_version", ["0.1.0", "0.2.0"])
+    def test_concentration_limit_triggers_reduce(
+        self, tmp_path: Path, engine_version: str
+    ) -> None:
         """集中度超限 -> REDUCE_POSITION -> 标的锁定 -> Pipeline 过滤。
 
         场景: top_k=1, Day 1 信号全为 0, Day 2 建仓 ETF-001 (~100%),
@@ -319,6 +325,7 @@ class TestPostTradeRiskLockIntegration:
             post_trade_rules=post_trade_rules,
             start_date="2026-01-05",
             end_date="2026-01-09",
+            engine_version=engine_version,
         )
 
         result = engine.run()
@@ -328,23 +335,36 @@ class TestPostTradeRiskLockIntegration:
         conc_records = [r for r in risk_log if r.rule_id == "concentration_limit"]
         assert len(conc_records) > 0, "审计日志应包含 concentration_limit 记录"
 
-        # ConcentrationLimitRule 触发后, 实际超限标的被锁定。
-        # 后续不应有该标的买单 (锁定后 Pipeline/Planner 双重过滤)。
+        # ConcentrationLimitRule 触发当日, 实际超限标的被减仓, 且不再买入
+        # (Pipeline 与 Planner 都按锁过滤)。未设冷却期的锁定按设计次日清除
+        # (StrategyContext.clear_locks), 所以两版引擎都只对触发当日下断言。
         fills = result.fills
         # 找到 concentration rule 触发的日期
         trigger_date = conc_records[0].trade_date
         locked_instrument = conc_records[0].instrument_id
         assert locked_instrument is not None
-        post_lock_buys = [
+        trigger_day = [
             f
             for f in fills
-            if f.event_time.strftime("%Y-%m-%d") >= trigger_date
-            and f.direction.value == "buy"
+            if f.event_time.strftime("%Y-%m-%d") == trigger_date
             and f.instrument_id == locked_instrument
         ]
-        assert len(post_lock_buys) == 0, (
-            f"标的 {locked_instrument} 在 {trigger_date} 被锁定后, 不应有新买单"
+        assert any(f.direction.value == "sell" for f in trigger_day), (
+            f"标的 {locked_instrument} 在 {trigger_date} 触发集中度超限, 当日应减仓"
         )
+        assert not any(f.direction.value == "buy" for f in trigger_day), (
+            f"标的 {locked_instrument} 在 {trigger_date} 被锁定后, 当日不应有新买单"
+        )
+        if engine_version == "0.1.0":
+            # 旧口径的既有读数保持不动: 按执行日收盘定量时, 触发之后该标的没有再买入。
+            post_lock_buys = [
+                f
+                for f in fills
+                if f.event_time.strftime("%Y-%m-%d") >= trigger_date
+                and f.direction.value == "buy"
+                and f.instrument_id == locked_instrument
+            ]
+            assert post_lock_buys == []
 
     def test_market_anomaly_creates_audit_records(self, tmp_path: Path) -> None:
         """市场异常波动 -> MarketAnomalyRule 生成 risk_log 记录。

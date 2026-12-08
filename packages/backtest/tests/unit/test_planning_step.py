@@ -81,8 +81,7 @@ class TestPlanningStep:
         rule_provider.get_rules.assert_called_once()
         # 验证 planner.plan 收到 rules
         planner.plan.assert_called_once()
-        call_kwargs = planner.plan.call_args
-        assert call_kwargs[1]["rules"] is rules or call_kwargs[0][3] is rules
+        assert planner.plan.call_args.kwargs["context"].rules is rules
 
     def test_observes_rules_in_collector(self) -> None:
         """有 rule_ref_collector 时观察规则引用。"""
@@ -122,14 +121,7 @@ class TestPlanningStep:
         step.execute(ctx)
 
         planner.plan.assert_called_once()
-        call_kwargs = planner.plan.call_args
-        locked = (
-            call_kwargs[1].get("locked_instruments")
-            if call_kwargs[1]
-            else call_kwargs[0][4]
-            if len(call_kwargs[0]) > 4
-            else None
-        )
+        locked = planner.plan.call_args.kwargs["context"].locked_instruments
         assert locked is not None
         assert IID_1 in locked
 
@@ -151,8 +143,7 @@ class TestPlanningStep:
         step.execute(ctx)
 
         planner.plan.assert_called_once()
-        call_kwargs = planner.plan.call_args.kwargs
-        assert call_kwargs["order_book"] is order_book
+        assert planner.plan.call_args.kwargs["context"].order_book is order_book
 
     def test_satisfies_trading_step_protocol(self) -> None:
         """PlanningStep 满足 TradingStep Protocol。"""

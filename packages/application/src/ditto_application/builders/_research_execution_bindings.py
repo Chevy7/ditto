@@ -34,6 +34,9 @@ from ditto_application.processes.experiments._execution_resolution_evidence impo
     require_evidence_string,
     research_execution_error,
 )
+from ditto_application.processes.experiments.backtest_service_wiring import (
+    research_pre_trade_binding_checks,
+)
 from ditto_application.processes.experiments.baseline_registry import (
     BaselineExecutionPlan,
     BaselinePlanKind,
@@ -65,7 +68,9 @@ _RUNTIME_LANES = {
     "stock_selection": ResearchAssetLane.STOCK,
     "etf_rotation": ResearchAssetLane.ETF,
 }
-_R3_ENGINE_VERSION = "0.1.0"
+# 研究回测的引擎版本。自 0.2.0 起订单按提交前可见的参考价定量，自 0.3.0 起同批次
+# 卖出款项可用于买单验资。
+_R3_ENGINE_VERSION = "0.3.0"
 _R3_INITIAL_CASH_MINOR_UNITS = 100_000_000
 _R3_PARTICIPATION_RATE_PPM = 50_000
 _REBALANCE_FREQUENCIES = {
@@ -344,10 +349,7 @@ def build_backtest_execution_binding(
             policy,
             inputs.instrument_rules.input_evidence,
         ),
-        pre_trade_checks=(
-            _versioned("ditto_risk.lot_size_check"),
-            _versioned("ditto_risk.buying_power_check"),
-        ),
+        pre_trade_checks=research_pre_trade_binding_checks(),
         post_trade_guard=None,
         data_feed_manifest_hash=research_data_feed_manifest_hash(
             inputs.snapshot_binding,
@@ -393,10 +395,7 @@ def build_synthetic_baseline_backtest_binding(
             policy,
             inputs.instrument_rules.input_evidence,
         ),
-        pre_trade_checks=(
-            _versioned("ditto_risk.lot_size_check"),
-            _versioned("ditto_risk.buying_power_check"),
-        ),
+        pre_trade_checks=research_pre_trade_binding_checks(),
         post_trade_guard=None,
         data_feed_manifest_hash=research_data_feed_manifest_hash(
             inputs.snapshot_binding,
@@ -432,10 +431,7 @@ def build_model_candidate_backtest_binding(
             policy,
             inputs.instrument_rules.input_evidence,
         ),
-        pre_trade_checks=(
-            _versioned("ditto_risk.lot_size_check"),
-            _versioned("ditto_risk.buying_power_check"),
-        ),
+        pre_trade_checks=research_pre_trade_binding_checks(),
         post_trade_guard=None,
         data_feed_manifest_hash=research_data_feed_manifest_hash(
             inputs.snapshot_binding,

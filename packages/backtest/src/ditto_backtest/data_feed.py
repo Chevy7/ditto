@@ -20,6 +20,7 @@ import polars as pl
 from ditto_data.provider import BarQuery, DataProvider
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.trading import MarketSnapshot as _MarketSnapshot
+from ditto_kernel.trading import SizingReference
 
 from ditto_backtest.manifest_types import InputRef
 from ditto_backtest.provenance import aggregate_source_snapshot_id
@@ -266,7 +267,19 @@ def _row_to_snapshot(
             if row.get("avg_volume_20d") is not None
             else None
         ),
+        # 事前定量只认交易所参考昨收 pre_close，按数据源合同它是除权后的参考价
+        # （普通回测的行情帧只从 Tushare 快照冻结）。没有 pre_close 的行（含
+        # 首行用当日收盘补出的 prev_close）不提供参考价。
+        # 直接读行而不加列：消费行的哈希写进清单，列集变化会让旧运行无法重放。
+        sizing_reference=_sizing_reference(row.get("pre_close"), date),
     )
+
+
+def _sizing_reference(pre_close: object, known_on: str) -> SizingReference | None:
+    """把交易所参考昨收转成事前参考价；数值是否可用由 MarketSnapshot 判定。"""
+    if isinstance(pre_close, bool) or not isinstance(pre_close, (int, float)):
+        return None
+    return SizingReference(price=float(pre_close), known_on=known_on)
 
 
 def _source_snapshot_sets_by_instrument(

@@ -11,7 +11,7 @@ from unittest.mock import Mock
 import polars as pl
 import pytest
 from ditto_backtest.steps import StepContext, StrategyStep, TradingStep
-from ditto_execution.planner import SimpleExecutionPlanner
+from ditto_execution.planner import PlanContext, SimpleExecutionPlanner
 from ditto_portfolio.accounting import Position
 from ditto_portfolio.rebalancing import (
     AllocationStage,
@@ -209,7 +209,12 @@ def test_rebalance_turnover_keeps_excluded_holdings_in_actual_account_baseline()
     assert target.positions == pytest.approx({IID_1: 0.4, IID_2: 0.2})
 
     plan = SimpleExecutionPlanner().plan(
-        target, account, ctx.time_context.trade_date, market_snapshots=bars
+        target,
+        account,
+        ctx.time_context.trade_date,
+        context=PlanContext(
+            market_snapshots=bars,
+        ),
     )
     assert [(order.instrument_id, order.quantity) for order in plan.orders] == [
         (IID_1, 200),
@@ -219,7 +224,9 @@ def test_rebalance_turnover_keeps_excluded_holdings_in_actual_account_baseline()
         target,
         account,
         ctx.time_context.trade_date,
-        market_snapshots={**bars, IID_1: replace(bars[IID_1], is_suspended=True)},
+        context=PlanContext(
+            market_snapshots={**bars, IID_1: replace(bars[IID_1], is_suspended=True)},
+        ),
     )
     assert [order.instrument_id for order in halted.orders] == [IID_2]
     assert halted.blocked_orders[0].instrument_id == IID_1

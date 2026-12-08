@@ -31,6 +31,7 @@ from ditto_application.processes.experiments.research_data_feed import (
 )
 from ditto_backtest.data_feed import DataFeed
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.trading import SizingReference
 
 
 def _parquet_bytes(frame: pl.DataFrame) -> bytes:
@@ -714,6 +715,51 @@ def test_slice_contains_only_that_days_pit_members() -> None:
     assert first.source_snapshot_ids == {
         InstrumentId(1): _source_id(ResearchFrameKind.BARS),
     }
+
+
+def _feed_with_bars(bars: pl.DataFrame) -> ResearchDataFeed:
+    frames = replace(_minimal_frames(), bars=_verified(ResearchFrameKind.BARS, bars))
+    return ResearchDataFeed(
+        snapshot=_snapshot(frames),
+        frames=frames,
+        start_date="2026-01-02",
+        end_date="2026-01-05",
+        knowledge_lag_days=0,
+    )
+
+
+@pytest.mark.pit
+def test_slice_bar_carries_the_frozen_reference_close_for_sizing() -> None:
+    """冻结行情的 prev_close 是交易所参考昨收，切片把它当作当日可见的定量参考价。"""
+    bar = _minimal_feed().get_slice("2026-01-02").bars[InstrumentId(1)]
+
+    assert bar.close == pytest.approx(10.0)
+    assert bar.sizing_reference == SizingReference(price=9.8, known_on="2026-01-02")
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize("prev_close", [0.0, -1.0])
+def test_non_positive_frozen_reference_close_is_unusable(prev_close: float) -> None:
+    """参考昨收非正即本笔事前价缺失：不拿执行日收盘顶替。"""
+    bars = _minimal_frames().bars.frame.with_columns(
+        pl.lit(prev_close).alias("prev_close")
+    )
+
+    bar = _feed_with_bars(bars).get_slice("2026-01-02").bars[InstrumentId(1)]
+
+    assert bar.close == pytest.approx(10.0)
+    assert bar.sizing_price(bar.trade_date) is None
+
+
+@pytest.mark.pit
+def test_suspended_bar_keeps_a_valuation_reference_and_stays_untradeable() -> None:
+    """停牌样本：沿用的前期收盘仍是定量参考价，当日能否成交由停牌标记单独表达。"""
+    bars = _minimal_frames().bars.frame.with_columns(pl.lit(True).alias("is_suspended"))
+
+    bar = _feed_with_bars(bars).get_slice("2026-01-02").bars[InstrumentId(1)]
+
+    assert bar.is_suspended is True
+    assert bar.sizing_reference == SizingReference(price=9.8, known_on="2026-01-02")
 
 
 def test_membership_known_at_cannot_be_after_membership_trade_date() -> None:

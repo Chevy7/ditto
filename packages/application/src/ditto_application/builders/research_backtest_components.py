@@ -26,11 +26,7 @@ from ditto_execution.planner import SimpleExecutionPlanner
 from ditto_execution.reality import AShareFeeModel
 from ditto_kernel.order import OrderSide, OrderType
 from ditto_portfolio.accounting import Account, CashBook, Position
-from ditto_risk.pre_trade import (
-    BuyingPowerCheck,
-    CompositePreTradeCheck,
-    LotSizeCheck,
-)
+from ditto_risk.pre_trade import CompositePreTradeCheck
 from ditto_strategy.alpha.parameters import (
     EffectiveParameter,
 )
@@ -55,6 +51,8 @@ from ditto_application.processes.experiments.backtest_service_wiring import (
     KnowledgeLagRulesGetter,
     require_actual_component_state,
     require_closed_backtest_service,
+    research_pre_trade_binding_checks,
+    research_pre_trade_check_types,
 )
 from ditto_application.processes.experiments.execution_bundle import (
     BacktestExecutionConfigBinding,
@@ -91,6 +89,7 @@ _PARTS_PER_MILLION = 1_000_000
 _MINOR_UNITS_PER_CNY = 100
 _CONTRACT_VERSION = 1
 _CLOSING_AUCTION_PARTICIPATION_RATE = 0.05
+_SUPPORTED_ENGINE_VERSIONS = frozenset({"0.1.0", "0.2.0", "0.3.0"})
 
 
 def _error(reason: str, **details: object) -> AppProcessError:
@@ -192,7 +191,7 @@ def build_research_backtest_service(
         default_order_type=strategy.planner_order_type,
     )
     pre_trade = CompositePreTradeCheck(
-        checks=(LotSizeCheck(), BuyingPowerCheck()),
+        checks=tuple(rule() for rule in research_pre_trade_check_types())
     )
     config = _service_config(
         audit,
@@ -477,16 +476,13 @@ def _require_declared_components(
             or component.contract_version != _CONTRACT_VERSION
         ):
             raise _error("unsupported_backtest_component", role=role)
-    if binding.engine_version != "0.1.0":
+    if binding.engine_version not in _SUPPORTED_ENGINE_VERSIONS:
         raise _error("unsupported_backtest_engine_version")
     if binding.rebalance_frequency != strategy.rebalance_frequency:
         raise _error("rebalance_frequency_drift")
     if binding.post_trade_guard is not None:
         raise _error("unsupported_post_trade_guard")
-    if binding.pre_trade_checks != (
-        VersionedExecutionComponent("ditto_risk.lot_size_check", 1),
-        VersionedExecutionComponent("ditto_risk.buying_power_check", 1),
-    ):
+    if binding.pre_trade_checks != research_pre_trade_binding_checks():
         raise _error("pre_trade_check_order_drift")
 
 
@@ -512,7 +508,7 @@ def _actual_backtest_binding(
     components: ConstructedBacktestComponents,
     resume_state: ResearchBacktestResumeState | None,
 ) -> BacktestExecutionConfigBinding:
-    planner_order_type, checks = require_actual_component_state(
+    planner_order_type = require_actual_component_state(
         config=config,
         expected_order_type=strategy.planner_order_type,
         expected_slippage_basis_points=semantics.backtest.slippage_basis_points,
@@ -557,15 +553,8 @@ def _actual_backtest_binding(
             components.slippage_model,
             components.settlement_model,
         ),
-        pre_trade_checks=tuple(
-            VersionedExecutionComponent(
-                "ditto_risk.lot_size_check"
-                if type(item) is LotSizeCheck
-                else "ditto_risk.buying_power_check",
-                1,
-            )
-            for item in checks
-        ),
+        # The constructed rules were just verified against this same list.
+        pre_trade_checks=research_pre_trade_binding_checks(),
         post_trade_guard=None,
         data_feed_manifest_hash=components.feed.evidence_manifest.canonical_hash,
     )

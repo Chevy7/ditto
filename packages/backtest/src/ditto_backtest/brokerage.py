@@ -21,6 +21,7 @@ from ditto_execution.orders.model import Order
 from ditto_execution.orders.status import OrderStatus
 from ditto_execution.orders.ticket import OrderTicket
 from ditto_execution.orders.trigger import OrderTrigger
+from ditto_execution.quantity_rounding import affordable_buy_quantity
 from ditto_execution.reality.order import daily_buy_rejection, minimum_order_rejection
 from ditto_execution.reality.price import round_to_tick
 from ditto_kernel.identity import InstrumentId
@@ -53,6 +54,10 @@ from ditto_backtest.simulation import BrokerageModel
 from ditto_backtest.simulation.settlement import SettlementModel
 
 __all__ = ["BacktestBrokerage"]
+
+# 买单资金不足的原因词，与 Paper 成交拒绝用同一个词
+# （ditto_execution/paper/reality.py）；原因词按仓库惯例各自写字面量。
+_INSUFFICIENT_CASH = "insufficient_cash"
 
 
 # ---------------------------------------------------------------------------
@@ -136,6 +141,30 @@ def _is_order_executable(
         and position is not None
         and ticket.leaves_quantity > position.available_quantity
     )
+
+
+def _model_quantity(ticket: OrderTicket, filled: Filled) -> int:
+    """成交模型给出的本次成交量；越界即拒绝处理。"""
+    order = ticket.order
+    model_qty = filled.fill_event.filled_quantity
+    if model_qty <= 0:
+        raise FillProcessingError(
+            f"Fill model returned non-positive qty {model_qty} "
+            + f"for order {order.order_id}. Fill models must return NoFill "
+            + "when no quantity can be executed.",
+            order_id=order.order_id,
+            model_quantity=model_qty,
+            leaves_quantity=ticket.leaves_quantity,
+        )
+    if model_qty > ticket.leaves_quantity:
+        raise FillProcessingError(
+            f"Fill model returned qty {model_qty} > leaves qty "
+            + f"{ticket.leaves_quantity} for order {order.order_id}.",
+            order_id=order.order_id,
+            model_quantity=model_qty,
+            leaves_quantity=ticket.leaves_quantity,
+        )
+    return model_qty
 
 
 # ---------------------------------------------------------------------------
@@ -428,6 +457,7 @@ class BacktestBrokerage:
                 bars,
                 trade_date,
                 step_time,
+                funded_buys_only=process_input.funded_buys_only,
             )
             if fill is not None:
                 events.append(fill)
@@ -453,6 +483,8 @@ class BacktestBrokerage:
         bars: dict[InstrumentId, MarketSnapshot],
         trade_date: str,
         step_time: datetime,
+        *,
+        funded_buys_only: bool = False,
     ) -> FillEvent | None:
         """
         处理单个待成交订单，返回成交事件或 None。
@@ -530,38 +562,67 @@ class BacktestBrokerage:
         )
 
         if isinstance(outcome, Filled):
-            fill_event = self._build_fill_event(
-                ticket,
-                outcome,
+            model_qty = _model_quantity(ticket, outcome)
+            fill_price, paid_slippage = self._fill_price(
+                ticket.order,
+                outcome.fill_event.fill_price,
                 slippage,
-                step_time,
-                fee_schedule,
                 definition,
                 market,
             )
-            settle_date = self._model.settlement_model.settle_date(
-                trade_date,
-                trading_rule,
-            )
-            self._apply_fill(ticket, fill_event, settle_date)
-            return fill_event
+            fill_qty = model_qty
+            if funded_buys_only and ticket.order.direction == OrderSide.BUY:
+                fill_qty = self._funded_buy_quantity(
+                    ticket,
+                    model_qty,
+                    fill_price,
+                    definition,
+                    trading_rule,
+                    fee_schedule,
+                )
+            if fill_qty > 0:
+                fill_event = self._build_fill_event(
+                    ticket, fill_qty, fill_price, paid_slippage, step_time, fee_schedule
+                )
+                settle_date = self._model.settlement_model.settle_date(
+                    trade_date,
+                    trading_rule,
+                )
+                self._apply_fill(ticket, fill_event, settle_date)
+                if fill_qty < model_qty:
+                    # 买得起的数量已成交，余量不等待后续资金。
+                    self._record_execution_gap(
+                        ticket, trade_date, _INSUFFICIENT_CASH, False
+                    )
+                    self._order_book.cancel(ticket.order.client_id)
+                return fill_event
+            # 这一段一股都买不起：按资金不足终止，已成交的撤销余量。
+            outcome = NoFill(reason=_INSUFFICIENT_CASH, can_retry=False)
 
         if isinstance(outcome, NoFill):
             self._record_execution_gap(
                 ticket, trade_date, outcome.reason, outcome.can_retry
             )
-        if isinstance(outcome, NoFill) and not outcome.can_retry:
-            order_evt = OrderEvent(
-                client_id=ticket.order.client_id,
-                trigger=OrderTrigger.INVALIDATE,
-                status=OrderStatus.INVALID,
-                message=outcome.reason,
-                timestamp=step_time,
-            )
-            self._order_book.update(ticket.with_invalid(order_evt), event=order_evt)
+            if not outcome.can_retry:
+                self._retire(ticket, outcome.reason, step_time)
         # can_retry=True: 保持 SUBMITTED, 下 step 再试
 
         return None
+
+    def _retire(self, ticket: OrderTicket, reason: str, step_time: datetime) -> None:
+        """不可重试的未成交：从未成交的订单作废，已有成交的撤销余量。"""
+        if ticket.filled_quantity > 0:
+            # 状态机不允许从部分成交作废；原因留在执行缺口里。
+            self._order_book.cancel(ticket.order.client_id)
+            return
+        order_evt = OrderEvent(
+            client_id=ticket.order.client_id,
+            trigger=OrderTrigger.INVALIDATE,
+            status=OrderStatus.INVALID,
+            message=reason,
+            timestamp=step_time,
+        )
+        self._order_book.update(ticket.with_invalid(order_evt), event=order_evt)
 
     def _record_execution_gap(
         self, ticket: OrderTicket, trade_date: str, reason: str, can_retry: bool
@@ -580,44 +641,19 @@ class BacktestBrokerage:
 
     # -- internals ----------------------------------------------------------
 
-    def _build_fill_event(
+    def _fill_price(
         self,
-        ticket: OrderTicket,
-        filled: Filled,
+        order: Order,
+        base_price: float,
         slippage: float,
-        step_time: datetime,
-        fee_schedule: FeeSchedule,
         definition: InstrumentDefinition,
         market: MarketSnapshot,
-    ) -> FillEvent:
-        """构建 FillEvent，补全所有字段。"""
-        order = ticket.order
+    ) -> tuple[float, float]:
+        """
+        基准成交价加滑点，取整到最小变动价位并受涨跌停与限价约束。
 
-        model_qty = filled.fill_event.filled_quantity
-        if model_qty <= 0:
-            raise FillProcessingError(
-                f"Fill model returned non-positive qty {model_qty} "
-                + f"for order {order.order_id}. Fill models must return NoFill "
-                + "when no quantity can be executed.",
-                order_id=order.order_id,
-                model_quantity=model_qty,
-                leaves_quantity=ticket.leaves_quantity,
-            )
-        if model_qty > ticket.leaves_quantity:
-            raise FillProcessingError(
-                f"Fill model returned qty {model_qty} > leaves qty "
-                + f"{ticket.leaves_quantity} for order {order.order_id}.",
-                order_id=order.order_id,
-                model_quantity=model_qty,
-                leaves_quantity=ticket.leaves_quantity,
-            )
-        fill_qty = model_qty
-        cumulative = ticket.filled_quantity + fill_qty
-        leaves = order.quantity - cumulative
-        self._fill_counter += 1
-
-        # 基准成交价 (FillModel 返回) + 滑点
-        base_price = filled.fill_event.fill_price
+        返回 (成交价, 实际滑点)。
+        """
         fill_price = round_to_tick(base_price + slippage, definition.tick_size)
         if market.limit_up is not None:
             fill_price = min(fill_price, market.limit_up)
@@ -635,8 +671,21 @@ class BacktestBrokerage:
                 if order.direction == OrderSide.BUY
                 else max(fill_price, order.price)
             )
-        slippage = fill_price - base_price
+        return fill_price, fill_price - base_price
 
+    def _build_fill_event(
+        self,
+        ticket: OrderTicket,
+        fill_qty: int,
+        fill_price: float,
+        slippage: float,
+        step_time: datetime,
+        fee_schedule: FeeSchedule,
+    ) -> FillEvent:
+        """按最终的成交数量与成交价构建 FillEvent，补全所有字段。"""
+        order = ticket.order
+        cumulative = ticket.filled_quantity + fill_qty
+        self._fill_counter += 1
         fee = self._model.fee_model.calculate(
             order,
             fill_price,
@@ -644,7 +693,6 @@ class BacktestBrokerage:
             fee_schedule,
         )
 
-        # 重新构建 FillEvent, 使用 fill_price + slippage
         return FillEvent(
             fill_id=f"fill-{self._fill_counter}",
             order_id=order.order_id,
@@ -656,7 +704,40 @@ class BacktestBrokerage:
             slippage=slippage,
             event_time=step_time,
             cumulative_quantity=cumulative,
-            leaves_quantity=leaves,
+            leaves_quantity=order.quantity - cumulative,
+        )
+
+    def _funded_buy_quantity(
+        self,
+        ticket: OrderTicket,
+        quantity: int,
+        fill_price: float,
+        definition: InstrumentDefinition,
+        trading_rule: TradingRuleSet,
+        fee_schedule: FeeSchedule,
+    ) -> int:
+        """
+        成交价下可用资金（含费用）买得起的数量，不足最小申报量记 0。
+
+        模型量本身买得起时原样成交：成交量上限可以不是整手，部分成交的余量
+        照旧等待。资金不够才向下取整手。最小申报量只约束资金截断出的首次成交，
+        与 minimum_order_rejection 的口径一致。
+        """
+        order = ticket.order
+        return affordable_buy_quantity(
+            quantity,
+            fill_price,
+            self._account.get_view().cash.available,
+            lambda shares: (
+                shares * fill_price
+                + self._model.fee_model.calculate(
+                    order.with_quantity(shares), fill_price, shares, fee_schedule
+                )
+            ),
+            definition.lot_size,
+            truncated_minimum=(
+                trading_rule.min_order_quantity if ticket.filled_quantity == 0 else 0
+            ),
         )
 
     def _apply_fill(

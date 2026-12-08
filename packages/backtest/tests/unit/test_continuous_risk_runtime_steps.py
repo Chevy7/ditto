@@ -76,6 +76,7 @@ def test_pre_trade_runtime_rejects_before_brokerage_submission() -> None:
         event_bus=None,
         clock=_make_clock(),
         risk_runtime=runtime,
+        engine_version="0.1.0",
     ).execute(ctx)
 
     brokerage.place_order.assert_not_called()

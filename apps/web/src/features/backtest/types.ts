@@ -266,6 +266,8 @@ export interface BacktestReport {
 	readonly dividendStatement?: BacktestDividendStatement | null;
 	readonly feeStatement?: BacktestFeeStatement | null;
 	readonly rebalanceFreq: string;
+	/** 产出报告的回测引擎版本；null = 旧报告未记录。 */
+	readonly engineVersion: string | null;
 	readonly alphaStats: BacktestAlphaStats | null;
 	readonly tradeStats: BacktestTradeStats | null;
 	/** 读取时由服务端从已保存产物派生；null = 无净值产物，不在客户端重算。 */

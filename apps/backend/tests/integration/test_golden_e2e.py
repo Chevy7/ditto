@@ -137,8 +137,12 @@ def _make_bar_df(
     close_prices: list[float],
     volumes: list[float] | None = None,
 ) -> pl.DataFrame:
-    """构建单标的 OHLCV DataFrame -- 完整回测引擎所需的全部列."""
+    """构建单标的 OHLCV DataFrame -- 完整回测引擎所需的全部列.
+
+    pre_close 是交易所参考昨收，引擎 0.2.0 用它做订单定量。
+    """
     n = len(dates)
+    reference = [close_prices[0], *close_prices[:-1]]
     return pl.DataFrame(
         {
             "trade_date": dates,
@@ -146,7 +150,8 @@ def _make_bar_df(
             "high": [c * 1.01 for c in close_prices],
             "low": [c * 0.99 for c in close_prices],
             "close": close_prices,
-            "prev_close": [close_prices[0], *close_prices[:-1]],
+            "pre_close": reference,
+            "prev_close": reference,
             "volume": volumes or [1_000_000.0] * n,
             "amount": [c * 1_000_000.0 for c in close_prices],
             "is_suspended": [False] * n,
@@ -385,6 +390,7 @@ class TestSyntheticGoldenE2E:
                 "high",
                 "low",
                 "close",
+                "pre_close",
                 "prev_close",
                 "volume",
                 "amount",

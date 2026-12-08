@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from ditto_kernel.identity import InstrumentId
 
@@ -20,6 +21,8 @@ __all__ = [
     "InstrumentRules",
     "MarketSnapshot",
     "RulesGetter",
+    "SizingPriceField",
+    "SizingReference",
     "TradingRuleSet",
 ]
 
@@ -63,6 +66,39 @@ class MarketSnapshot:
     limit_down: float | None = None
     avg_volume_20d: float | None = None
     execution_gap: str | None = None
+    # 提交前已可见的定量参考价。None 表示本笔事前价缺失，由选择参考价定量的
+    # 引擎跳过该证券的订单并披露。
+    sizing_reference: SizingReference | None = None
+
+    def sizing_price(self, trade_date: str) -> float | None:
+        """
+        提交前已可见的事前定量参考价，是「参考价可用」的唯一判定。
+
+        参考价缺失、非正、非有限，或首个可用交易日晚于 trade_date 时为 None。
+        """
+        reference = self.sizing_reference
+        if reference is None or reference.known_on > trade_date:
+            return None
+        price = reference.price
+        return price if math.isfinite(price) and price > 0 else None
+
+
+@dataclass(frozen=True)
+class SizingReference:
+    """
+    提交前已可见的定量参考价。
+
+    known_on 是首个可用它做决策的交易日：交易所为某交易日发布的参考昨收记该日
+    本身（开盘前已公开），前期收盘记其后一个交易日。
+    """
+
+    price: float
+    known_on: str
+
+
+# 定量价来源：close 是执行日收盘，sizing_reference 是提交前可见的参考价。
+# 用哪一种由回测引擎按引擎版本决定。
+type SizingPriceField = Literal["close", "sizing_reference"]
 
 
 # ── 标的规则 ──────────────────────────────────────────────────

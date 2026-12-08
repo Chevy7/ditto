@@ -29,7 +29,7 @@ from ditto_execution.orders.model import Order
 from ditto_execution.orders.status import OrderStatus
 from ditto_execution.orders.ticket import OrderTicket
 from ditto_execution.orders.trigger import OrderTrigger
-from ditto_execution.planner import SimpleExecutionPlanner
+from ditto_execution.planner import PlanContext, SimpleExecutionPlanner
 from ditto_execution.reality import SimpleFeeModel
 from ditto_kernel.clock import SimulatedClock
 from ditto_kernel.identity import InstrumentId
@@ -454,7 +454,9 @@ class TestPendingAwarePlanner:
             target=target,
             account_view=view,
             trade_date="2026-01-05",
-            order_book=ob.readonly_view(),
+            context=PlanContext(
+                order_book=ob.readonly_view(),
+            ),
         )
 
         # effective_qty = 500 (current) + (-500) (pending delta) = 0
@@ -500,7 +502,9 @@ class TestPlannerLock:
             target=target,
             account_view=view,
             trade_date="2026-01-05",
-            locked_instruments={InstrumentId(1)},
+            context=PlanContext(
+                locked_instruments={InstrumentId(1)},
+            ),
         )
 
         # ETF-001 应被 blocked，不生成 buy order

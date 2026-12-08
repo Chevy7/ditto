@@ -36,6 +36,8 @@ class ProcessInput:
     step_time: datetime
     trade_date: str
     bars: dict[InstrumentId, MarketSnapshot]
+    # 买单只成交可用资金买得起的数量；回测引擎按版本决定，Paper 适配器不设。
+    funded_buys_only: bool = False
 
 
 class Brokerage(Protocol):

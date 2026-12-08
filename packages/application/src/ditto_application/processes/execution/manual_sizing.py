@@ -14,6 +14,7 @@ from ditto_execution.orders.model import Order
 from ditto_execution.planner import (
     BlockedOrder,
     ExecutionPlanner,
+    PlanContext,
     SimpleExecutionPlanner,
 )
 from ditto_execution.quantity_rounding import round_buy_qty
@@ -223,10 +224,12 @@ class ManualSizingService:
             target=_sizing_target(request),
             account_view=_account_view(request),
             trade_date=request.trade_date,
-            rules={_instrument_id(request): _instrument_rules(request)},
-            market_snapshots={_instrument_id(request): _market_snapshot(request)},
-            locked_instruments=(
-                {_instrument_id(request)} if request.is_risk_locked else set()
+            context=PlanContext(
+                rules={_instrument_id(request): _instrument_rules(request)},
+                market_snapshots={_instrument_id(request): _market_snapshot(request)},
+                locked_instruments={_instrument_id(request)}
+                if request.is_risk_locked
+                else set(),
             ),
         )
         result = self._from_plan(request, plan.orders, plan.blocked_orders)

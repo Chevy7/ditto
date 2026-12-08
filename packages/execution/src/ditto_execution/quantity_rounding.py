@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.trading import InstrumentRules
 
 __all__ = [
+    "affordable_buy_quantity",
     "get_lot_size",
     "round_buy_qty",
     "sell_quantities",
@@ -29,6 +32,38 @@ def round_buy_qty(raw_qty: int, lot_size: int) -> int:
     if raw_qty <= 0:
         return 0
     return (raw_qty // lot_size) * lot_size
+
+
+def affordable_buy_quantity(
+    quantity: int,
+    unit_price: float,
+    available: float,
+    cost_of: Callable[[int], float],
+    lot_size: int,
+    *,
+    truncated_minimum: int = 0,
+) -> int:
+    """
+    可用资金买得起的最大数量；quantity 本身买得起时原样返回。
+
+    cost_of 给出某个数量的总支出（含费用）。买得起的量不强行取整，成交量上限
+    可以不是整手。资金不够才向下取整手，截断出的数量不足 truncated_minimum 记 0：
+    最低申报量只约束资金截断出的量，不约束买得起的量。
+    """
+
+    def exceeds(candidate: int) -> bool:
+        return cost_of(candidate) > available
+
+    if not exceeds(quantity):
+        return quantity
+    # 单价未知时无从按资金折算起点，只能从请求数量逐手向下试。
+    reachable = (
+        min(quantity, int(available / unit_price)) if unit_price > 0 else quantity
+    )
+    candidate = round_buy_qty(reachable, lot_size)
+    while candidate and exceeds(candidate):
+        candidate -= lot_size
+    return candidate if candidate >= truncated_minimum else 0
 
 
 def sell_quantities(raw_qty: int, lot_size: int) -> list[int]:

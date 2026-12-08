@@ -224,6 +224,8 @@ def _serialize_json_data(
             "unsafe_time_policy": manifest.unsafe_time_policy,
             "knowledge_lag_days": manifest.knowledge_lag_days,
         }
+        # 引擎版本决定订单定量口径；不带版本的旧清单记为未记录。
+        json_data["engine_version"] = manifest.engine_version or None
     if resume_provenance is not None:
         json_data["resume_provenance"] = dict(resume_provenance)
     if strategy_promotion is not None:

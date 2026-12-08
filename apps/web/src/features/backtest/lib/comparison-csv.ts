@@ -48,6 +48,7 @@ export function toComparisonCsv(
 		"time_sample",
 		"return_definition",
 		"fee_policy",
+		"engine_version",
 		"comparison_conclusion",
 		...(evidence ? ["actual_coverage", "shared_window_return", "shared_window_opening_nav"] : []),
 	];
@@ -72,6 +73,7 @@ export function toComparisonCsv(
 			fact?.values.period ?? "未记录",
 			fact?.values.returnDefinition ?? "未记录",
 			fact?.values.feePolicy ?? "未记录",
+			fact?.values.engineVersion ?? "未记录",
 			conclusion,
 			...(evidence
 				? [
@@ -88,7 +90,7 @@ export function toComparisonCsv(
 	});
 	return [
 		`# comparison=${rows.map((row) => row.runId).join(",")}`,
-		"# caliber=资产池/币种/时间样本/收益定义/费用；同记录同值才并入同一叠加",
+		"# caliber=资产池/币种/时间样本/收益定义/费用/引擎版本；同记录同值才并入同一叠加",
 		unverified,
 		...(common
 			? [`# shared_window=${common.start} 至 ${common.end} · ${common.sessions} 个交易日 · ${commonWindowBasis}`]

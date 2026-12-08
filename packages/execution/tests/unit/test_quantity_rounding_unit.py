@@ -1,6 +1,7 @@
 """Unit tests for quantity_rounding — round_buy_qty / sell_quantities."""
 
 from ditto_execution.quantity_rounding import (
+    affordable_buy_quantity,
     round_buy_qty,
     sell_quantities,
     target_quantity,
@@ -127,3 +128,79 @@ class TestTargetQuantity:
     def test_target_quantity_preserves_odd_share_target_for_sell_diff(self) -> None:
         """目标股数不应提前按买入手数取整，否则会放大减仓数量。"""
         assert target_quantity(0.5, nav=10_000, lot_size=100, price=80.0) == 62
+
+
+# ---------------------------------------------------------------------------
+# affordable_buy_quantity
+# ---------------------------------------------------------------------------
+
+
+def _cost_with_commission(shares: int) -> float:
+    """每股 10 元，另收万三佣金（最低 5 元）。"""
+    return shares * 10.0 + max(5.0, shares * 10.0 * 0.0003)
+
+
+class TestAffordableBuyQuantity:
+    """affordable_buy_quantity — 可用资金（含费用）买得起的最大数量。"""
+
+    def test_affordable_quantity_is_returned_as_is(self) -> None:
+        """买得起的量原样返回：成交量上限可以不是整手。"""
+        assert (
+            affordable_buy_quantity(
+                12_345, 10.0, 200_000.0, _cost_with_commission, lot_size=100
+            )
+            == 12_345
+        )
+
+    def test_short_cash_rounds_down_to_whole_lots(self) -> None:
+        """差 300 元手续费买不起 100,000 股：缩到 99,900 股。"""
+        assert (
+            affordable_buy_quantity(
+                100_000, 10.0, 1_000_000.0, _cost_with_commission, lot_size=100
+            )
+            == 99_900
+        )
+
+    def test_not_even_one_lot_is_affordable(self) -> None:
+        """一手都买不起记 0。"""
+        assert (
+            affordable_buy_quantity(
+                100_000, 10.0, 500.0, _cost_with_commission, lot_size=100
+            )
+            == 0
+        )
+
+    def test_zero_unit_price_starts_from_the_requested_quantity(self) -> None:
+        """单价为 0 时无从按资金折算起点，从请求数量逐手向下试。"""
+        assert (
+            affordable_buy_quantity(
+                1_000, 0.0, 2_500.0, lambda shares: shares * 5.0, lot_size=100
+            )
+            == 500
+        )
+
+    def test_minimum_only_constrains_a_cash_truncated_quantity(self) -> None:
+        """最低申报量只约束资金截断出的量：买得起的 50 股照常返回。"""
+        assert (
+            affordable_buy_quantity(
+                50,
+                10.0,
+                1_000_000.0,
+                _cost_with_commission,
+                lot_size=100,
+                truncated_minimum=200,
+            )
+            == 50
+        )
+        # 资金只截到 100 股，不足最低申报 200 股：记 0。
+        assert (
+            affordable_buy_quantity(
+                1_000,
+                10.0,
+                1_500.0,
+                _cost_with_commission,
+                lot_size=100,
+                truncated_minimum=200,
+            )
+            == 0
+        )
