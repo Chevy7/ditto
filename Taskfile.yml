@@ -268,21 +268,23 @@ tasks:
       msg: Python environment is missing; run task python-install explicitly.
     cmds:
     - uv run --no-sync python -m tooling.dev.platform_smoke {{.CLI_ARGS}}
-  check-backend:
+  backend-static:
+    desc: Python lint, format, type and architecture checks without the test lane
     cmds:
     - task: python-environment-check
     - task: lint
     - task: fmt-check
     - task: type-all
-    - task: test-fast
     - task: arch-check
-  check:
+  check-backend:
+    deps: [backend-static]
     cmds:
-    - task: toolchain-check
-    - task: check-backend
-    - task: check-web
-    - task: check-contract
-    - task: harness-check
+    - task: test-fast
+  check:
+    # 静态检查四组并行；测试车道随后独占 CPU，争用不会触发快车道的 10 秒硬顶。
+    deps: [toolchain-check, backend-static, check-web, check-contract, harness-check]
+    cmds:
+    - task: test-fast
   backend-ci:
     cmds:
     - task: python-environment-check

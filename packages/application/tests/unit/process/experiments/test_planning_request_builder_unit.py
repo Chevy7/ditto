@@ -6,6 +6,7 @@ from collections import UserDict
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import asdict, replace
 from datetime import UTC, date, datetime, timedelta
+from functools import lru_cache
 from types import MappingProxyType
 from typing import cast
 
@@ -165,6 +166,7 @@ def _next_month(month: CalendarMonth) -> CalendarMonth:
     return CalendarMonth(month.year, month.month + 1)
 
 
+@lru_cache(maxsize=1)
 def _validation_request() -> ValidationProtocolRequest:
     months: list[CalendarMonth] = []
     sessions: list[date] = []
@@ -348,7 +350,8 @@ def _default_injected_seed_spec() -> dict[str, object]:
     )
 
 
-def _planning_document() -> PlanningDocument:
+@lru_cache(maxsize=1)
+def _planning_document_bytes() -> bytes:
     matrix = _matrix_spec()
     validation = _validation_request()
     validation_plan = compile_validation_protocol(validation)
@@ -366,7 +369,7 @@ def _planning_document() -> PlanningDocument:
         # seed spec 的 tags 恒为 list[str]（上方已窄化 list 形状）。
         tags=cast("tuple[str, ...]", tuple(raw_tags)),
     )
-    return {
+    document: PlanningDocument = {
         "experiment_id": _EXPERIMENT_ID,
         "research_cycle_id": "cycle-canonical-builder-1",
         "research_cycle_hash": str(
@@ -414,6 +417,11 @@ def _planning_document() -> PlanningDocument:
         "failure_policy": "fail_fast",
         "created_at": "2026-07-30T00:00:00Z",
     }
+    return orjson.dumps(document)
+
+
+def _planning_document() -> PlanningDocument:
+    return cast("PlanningDocument", orjson.loads(_planning_document_bytes()))
 
 
 def _mapping_at(document: PlanningDocument, key: str) -> dict[str, object]:

@@ -91,12 +91,13 @@ readiness，并在 Ctrl-C、异常退出或超时后回收子进程。默认 pro
 | --- | --- |
 | `task bootstrap` | 校验工具链并执行冻结锁文件安装 |
 | `task dev` | 受监督地启动 API 与 Web |
-| `task check-backend` | Python lint、format、type、architecture、fast tests |
+| `task backend-static` | Python lint、format、type、architecture（不含测试） |
+| `task check-backend` | `backend-static` 之后跑 fast tests |
 | `task check-web` | Web lint、全部 TS project、unit、graph 与产品合同 |
 | `task check-contract` | OpenAPI export/lint/breaking/codegen zero-diff |
 | `task test-system` | production Web + 隔离真实 API 的 Playwright |
 | `task harness-check` | 根 Agent/Skill/hook 与工具回归 |
-| `task check` | 唯一跨栈快速门 |
+| `task check` | 唯一跨栈快速门；四组静态检查并行，再跑 fast tests |
 | `task ci` | 覆盖率、PIT、prototype、E2E、安全与制品全门 |
 | `task check-changed` | Agent 本地反馈；未知路径 fail closed |
 
