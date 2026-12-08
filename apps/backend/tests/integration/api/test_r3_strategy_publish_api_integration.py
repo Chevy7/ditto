@@ -220,20 +220,24 @@ def _seed_research_store(
     SQLiteExperimentWriter,
 ]:
     database = ResearchExperimentDatabase(research_root)
-    database.initialize()
-    reader = SQLiteExperimentReader(database)
-    writer = SQLiteExperimentWriter(database)
-    planning = ExperimentPlanningProcess(
-        reader=reader,
-        writer=writer,
-        certification_probe=golden_support.PlanningCertificationProbe(lane),
-        executor_probe=golden_support.PlanningExecutorProbe(lane),
-        authority_probe=golden_support.PlanningAuthorityProbe(lane),
-    )
-    planning_request = golden_support.build_planning_request(lane)
-    preflight = planning.preflight(planning_request)
-    assert preflight.plan_hash is not None
-    planning.launch(planning_request, confirmed_plan_hash=preflight.plan_hash)
+    try:
+        database.initialize()
+        reader = SQLiteExperimentReader(database)
+        writer = SQLiteExperimentWriter(database)
+        planning = ExperimentPlanningProcess(
+            reader=reader,
+            writer=writer,
+            certification_probe=golden_support.PlanningCertificationProbe(lane),
+            executor_probe=golden_support.PlanningExecutorProbe(lane),
+            authority_probe=golden_support.PlanningAuthorityProbe(lane),
+        )
+        planning_request = golden_support.build_planning_request(lane)
+        preflight = planning.preflight(planning_request)
+        assert preflight.plan_hash is not None
+        planning.launch(planning_request, confirmed_plan_hash=preflight.plan_hash)
+    except BaseException:
+        database.close_all()
+        raise
     return database, reader, writer
 
 
