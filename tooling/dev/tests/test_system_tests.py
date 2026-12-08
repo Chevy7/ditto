@@ -321,3 +321,170 @@ def test_reused_production_build_requires_exact_cohort(
             _verify_reused_web_build(tmp_path, environment)
     else:
         _verify_reused_web_build(tmp_path, environment)
+
+
+def test_system_lane_registry_covers_every_playwright_spec() -> None:
+    root = Path(__file__).resolve().parents[3]
+    disk_specs = {path.name for path in (root / "tests/system").glob("*.spec.ts")}
+    declared = set(system_tests.PRIMARY_SPECS) | {
+        lane.spec for lane in system_tests.FIXTURE_LANES
+    }
+    assert declared == disk_specs
+    assert len({lane.name for lane in system_tests.FIXTURE_LANES}) == len(
+        system_tests.FIXTURE_LANES
+    )
+
+
+def test_resolve_lanes_supports_primary_single_repeatable_and_rejects_unknown() -> None:
+    run_primary, lanes = system_tests._resolve_lanes([])
+    assert run_primary is True
+    assert lanes == list(system_tests.FIXTURE_LANES)
+
+    run_primary, lanes = system_tests._resolve_lanes(["primary"])
+    assert run_primary is True
+    assert lanes == []
+
+    run_primary, lanes = system_tests._resolve_lanes(
+        ["backtest-nav.spec.ts", "portfolio-agent", "backtest-nav"]
+    )
+    assert run_primary is False
+    assert [lane.name for lane in lanes] == ["backtest-nav", "portfolio-agent"]
+
+    with pytest.raises(ValueError, match="unknown system lane"):
+        system_tests._resolve_lanes(["does-not-exist"])
+
+
+def test_isolated_fixture_acceptance_copies_dist_and_updates_lane_origins(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = tmp_path / "root"
+    web_root = root / "apps" / "web"
+    (web_root / "dist").mkdir(parents=True)
+    (web_root / "dist" / "index.html").write_text("<html></html>", encoding="utf-8")
+    (web_root / "dist" / "ditto-runtime-config.json").write_text(
+        '{"apiOrigin":"http://127.0.0.1:9999"}\n', encoding="utf-8"
+    )
+    seen_envs: list[dict[str, str]] = []
+    seen_web_cwds: list[Path] = []
+    seen_configs: list[dict[str, object]] = []
+
+    def fake_spawn(
+        command: list[str],
+        cwd: Path,
+        environment: dict[str, str],
+        *,
+        port: int,
+        path: str,
+        timeout: float,
+    ) -> object:
+        del command, port, timeout
+        if path == "/":
+            seen_web_cwds.append(cwd)
+            seen_configs.append(
+                json.loads(
+                    (cwd / "dist" / "ditto-runtime-config.json").read_text(
+                        encoding="utf-8"
+                    )
+                )
+            )
+        return object()
+
+    def fake_playwright(
+        _root: Path,
+        _node: str,
+        _spec: str,
+        environment: dict[str, str],
+        *,
+        capture_output: bool = False,
+    ) -> None:
+        del capture_output
+        seen_envs.append(dict(environment))
+
+    monkeypatch.setattr(system_tests, "_spawn_ready", fake_spawn)
+    monkeypatch.setattr(system_tests, "_run_playwright", fake_playwright)
+    monkeypatch.setattr(system_tests, "terminate_managed", lambda _proc: None)
+
+    system_tests._run_fixture_acceptance(
+        root,
+        "/toolchain/node",
+        18201,
+        {
+            "DITTO_SYSTEM_OUTPUT_ROOT": str(tmp_path / "browser"),
+            "DITTO_SYSTEM_API_ORIGIN": "http://127.0.0.1:18100",
+            "DITTO_SYSTEM_WEB_ORIGIN": "http://127.0.0.1:18101",
+            "CORS_ORIGINS": "http://127.0.0.1:18101",
+            "DITTO_CORS_ORIGINS": "http://127.0.0.1:18101",
+        },
+        acceptance=_FixtureAcceptance(
+            command=["fixture-api"],
+            prefix="ditto-system-isolated-test-",
+            spec="portfolio-agent.spec.ts",
+            web_root=web_root,
+            web_port=18202,
+            isolate_web_dist=True,
+        ),
+        capture_output=True,
+    )
+
+    assert len(seen_web_cwds) == 1
+    assert seen_web_cwds[0] != web_root
+    assert seen_configs == [
+        {
+            "schemaVersion": 1,
+            "runtime": "live",
+            "apiOrigin": "http://127.0.0.1:18201",
+        }
+    ]
+    # Shared apps/web/dist runtime config was never mutated by the lane.
+    assert "9999" in (web_root / "dist" / "ditto-runtime-config.json").read_text(
+        encoding="utf-8"
+    )
+    assert seen_envs[0]["DITTO_SYSTEM_API_ORIGIN"] == "http://127.0.0.1:18201"
+    assert seen_envs[0]["DITTO_SYSTEM_WEB_ORIGIN"] == "http://127.0.0.1:18202"
+    assert seen_envs[0]["CORS_ORIGINS"] == "http://127.0.0.1:18202"
+    assert seen_envs[0]["DITTO_CORS_ORIGINS"] == "http://127.0.0.1:18202"
+
+
+def test_run_fixture_lanes_runs_all_lanes_concurrently_and_collects_all_failures(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lanes = (
+        system_tests._FixtureLane("app:a", "p-a-", "lane-a.spec.ts"),
+        system_tests._FixtureLane("app:b", "p-b-", "lane-b.spec.ts"),
+        system_tests._FixtureLane("app:c", "p-c-", "lane-c.spec.ts"),
+    )
+    executed: list[str] = []
+
+    def fake_acceptance(
+        _root: Path,
+        _node: str,
+        _api_port: int,
+        _environment: dict[str, str],
+        *,
+        acceptance: _FixtureAcceptance,
+        capture_output: bool = False,
+    ) -> None:
+        assert capture_output is True
+        assert acceptance.isolate_web_dist is True
+        executed.append(acceptance.spec)
+        if acceptance.spec in {"lane-a.spec.ts", "lane-c.spec.ts"}:
+            raise RuntimeError(f"boom {acceptance.spec}")
+
+    monkeypatch.setattr(system_tests, "_run_fixture_acceptance", fake_acceptance)
+
+    outcomes = system_tests._run_fixture_lanes(
+        tmp_path,
+        "/toolchain/node",
+        {"DITTO_SYSTEM_OUTPUT_ROOT": str(tmp_path / "out")},
+        tmp_path / "apps/web",
+        lanes=lanes,
+        workers=3,
+    )
+
+    assert set(executed) == {"lane-a.spec.ts", "lane-b.spec.ts", "lane-c.spec.ts"}
+    failed = {o.name for o in outcomes if o.error is not None}
+    passed = {o.name for o in outcomes if o.error is None}
+    assert failed == {"lane-a", "lane-c"}
+    assert passed == {"lane-b"}

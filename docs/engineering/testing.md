@@ -206,7 +206,8 @@ harness 合并 fast 调用的 per-owner 非空证明自 #317-C 起由该次运�
 - 近端 conftest 的 `sys.path.insert` 仅允许暴露**本目录**测试 helper，不得共享命名。
 
 tooling 测试在默认 testpaths 之外：本地统一经 `task tooling-test`（含
-`tooling/release/tests`），CI 的 release-policy job 亦执行 release 测试。一致性
+`tooling/release/tests`），CI 的 `architecture-harness` job 经 `task harness-check`
+执行全套 tooling/release 测试。一致性
 证据入口：`task entry-consistency` 逐 nodeid 比较各入口标记集，漂移即 exit 1。
 
 测试应确定、隔离且可并行。时间、随机数、外部 I/O 与 source snapshot 必须显式控制；失败后清理临时状态。

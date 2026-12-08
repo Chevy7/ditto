@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
@@ -10,7 +11,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Mapping
+import threading
+import time
+from collections.abc import Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -40,6 +44,214 @@ METRICS_EXPORTER=none
 VM_ENDPOINT=http://127.0.0.1:9/disabled
 """
 _FULL_GIT_SHA_LENGTH = 40
+_DEFAULT_WORKERS = min(4, os.cpu_count() or 1)
+_MAX_PORT_ALLOCATION_ATTEMPTS = 64
+_FAILED_OUTPUT_LINES = 60
+
+PRIMARY_SPECS: tuple[str, ...] = (
+    "cohort.spec.ts",
+    "chart-cockpit.spec.ts",
+    "product-research-portfolio.spec.ts",
+    "product-paper-trading.spec.ts",
+    "outage.spec.ts",
+    "timeout.spec.ts",
+    "compatibility.spec.ts",
+    "restart.spec.ts",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _FixtureLane:
+    target: str
+    prefix: str
+    spec: str
+
+    @property
+    def name(self) -> str:
+        return self.spec.removesuffix(".spec.ts")
+
+
+# Longest lanes first (LPT) so the 125s decade journey starts immediately
+# instead of creating a single-worker tail at the end of concurrent runs.
+FIXTURE_LANES: tuple[_FixtureLane, ...] = (
+    # 2014-2026 twelve-ETF decade page journeys (#766/#767/#768).
+    _FixtureLane(
+        target="tests.system.fixtures.decade_backtest_app:app",
+        prefix="ditto-system-backtest-decade-",
+        spec="backtest-decade.spec.ts",
+    ),
+    _FixtureLane(
+        target="tests.system.fixtures.fees_backtest_app:app",
+        prefix="ditto-system-historical-fees-",
+        spec="backtest-historical-fees.spec.ts",
+    ),
+    _FixtureLane(
+        target="tests.system.fixtures.mainboard_backtest_app:app",
+        prefix="ditto-system-historical-request-",
+        spec="backtest-historical-request.spec.ts",
+    ),
+    _FixtureLane(
+        target="tests.system.fixtures.chinext_backtest_app:app",
+        prefix="ditto-system-chinext-",
+        spec="backtest-chinext.spec.ts",
+    ),
+    _FixtureLane(
+        target="tests.system.fixtures.star_backtest_app:app",
+        prefix="ditto-system-star-",
+        spec="backtest-star.spec.ts",
+    ),
+    _FixtureLane(
+        target="tests.system.fixtures.dividends_backtest_app:app",
+        prefix="ditto-system-dividends-",
+        spec="backtest-dividends.spec.ts",
+    ),
+    # Isolated MANUAL ledger independent workspace journey (#769).
+    _FixtureLane(
+        target="tests.system.fixtures.portfolio_manual_app:app",
+        prefix="ditto-system-portfolio-manual-",
+        spec="portfolio-manual.spec.ts",
+    ),
+    _FixtureLane(
+        target="tests.system.fixtures.selection_screener_app:app",
+        prefix="ditto-system-selection-screener-",
+        spec="selection-screener.spec.ts",
+    ),
+    _FixtureLane(
+        target="tests.system.fixtures.distributions_backtest_app:app",
+        prefix="ditto-system-distributions-",
+        spec="backtest-distributions.spec.ts",
+    ),
+    _FixtureLane(
+        target="tests.system.fixtures.etf_paper_app:app",
+        prefix="ditto-system-etf-paper-",
+        spec="etf-paper-journey.spec.ts",
+    ),
+    # Declared 1:4 ETF split with a zero-volume session and resumed quote (#762).
+    _FixtureLane(
+        target="tests.system.fixtures.share_conversions_backtest_app:app",
+        prefix="ditto-system-share-conversions-",
+        spec="backtest-share-conversions.spec.ts",
+    ),
+    # Post-market workspace journey (#739).
+    _FixtureLane(
+        target="tests.system.fixtures.market_workspace_app:app",
+        prefix="ditto-system-market-workspace-",
+        spec="market-workspace.spec.ts",
+    ),
+    # Delisted holding position/exit facts and recovery (#763).
+    _FixtureLane(
+        target="tests.system.fixtures.delisting_backtest_app:app",
+        prefix="ditto-system-delisting-",
+        spec="backtest-delisting.spec.ts",
+    ),
+    # Ordinary stock multi-factor selection consuming financial disclosures (#765).
+    _FixtureLane(
+        target="tests.system.fixtures.financial_factors_backtest_app:app",
+        prefix="ditto-system-financial-factors-",
+        spec="backtest-financial-factors.spec.ts",
+    ),
+    # Real engine backtest run driving the NAV vs benchmark cockpit.
+    _FixtureLane(
+        target="tests.system.fixtures.backtest_nav_app:app",
+        prefix="ditto-system-backtest-nav-",
+        spec="backtest-nav.spec.ts",
+    ),
+    _FixtureLane(
+        target="tests.system.fixtures.etf_history_backtest_app:app",
+        prefix="ditto-system-etf-history-",
+        spec="backtest-etf-history.spec.ts",
+    ),
+    _FixtureLane(
+        target="tests.system.fixtures.status_backtest_app:app",
+        prefix="ditto-system-status-",
+        spec="backtest-status.spec.ts",
+    ),
+    # Real market parquet over a seeded isolated store drives the candlestick chart.
+    _FixtureLane(
+        target="tests.system.fixtures.instrument_chart_app:app",
+        prefix="ditto-system-instrument-chart-",
+        spec="instrument-chart.spec.ts",
+    ),
+    # Terminated ETF holdings, exit facts, and recovery (#764).
+    _FixtureLane(
+        target="tests.system.fixtures.etf_delisting_backtest_app:app",
+        prefix="ditto-system-etf-delisting-",
+        spec="backtest-etf-delisting.spec.ts",
+    ),
+    # Seeded 120-row instrument catalog drives search, watchlist, unknown/delisted.
+    _FixtureLane(
+        target="tests.system.fixtures.watchlist_journey_app:app",
+        prefix="ditto-system-watchlist-journey-",
+        spec="watchlist-journey.spec.ts",
+    ),
+    # Catalog multi-run NAV overlay and metrics diff table (#215 ②).
+    _FixtureLane(
+        target="tests.system.fixtures.backtest_nav_app:app",
+        prefix="ditto-system-backtest-multi-run-",
+        spec="backtest-multi-run.spec.ts",
+    ),
+    # Trade drill-down chain (report row → evidence drawer → instrument chart focus).
+    _FixtureLane(
+        target="tests.system.fixtures.backtest_nav_app:app",
+        prefix="ditto-system-backtest-drill-",
+        spec="backtest-trade-drill.spec.ts",
+    ),
+    # Real evaluation stack driving factor research charts.
+    _FixtureLane(
+        target="tests.system.fixtures.factor_series_app:app",
+        prefix="ditto-system-factor-charts-",
+        spec="factor-charts.spec.ts",
+    ),
+    # 票 778 事后复盘闭环。
+    _FixtureLane(
+        target="tests.system.fixtures.portfolio_review_app:app",
+        prefix="ditto-system-portfolio-review-",
+        spec="portfolio-review-journey.spec.ts",
+    ),
+    # Real research and governance handlers over isolated SQLite evidence.
+    _FixtureLane(
+        target="tests.system.fixtures.governed_research_app:app",
+        prefix="ditto-system-research-",
+        spec="research-governance.spec.ts",
+    ),
+    # The three-leg history comparison (#263).
+    _FixtureLane(
+        target="tests.system.fixtures.portfolio_history_app:app",
+        prefix="ditto-system-portfolio-history-",
+        spec="portfolio-history-comparison.spec.ts",
+    ),
+    # 票 777 两腿旅程：无 MANUAL 账户环境下的 Paper 历史/风险与缺腿解释。
+    _FixtureLane(
+        target="tests.system.fixtures.portfolio_history_partial_app:app",
+        prefix="ditto-system-portfolio-history-partial-",
+        spec="portfolio-history-partial.spec.ts",
+    ),
+    _FixtureLane(
+        target="tests.system.fixtures.portfolio_agent_app:app",
+        prefix="ditto-system-portfolio-agent-",
+        spec="portfolio-agent.spec.ts",
+    ),
+    # The same three-portfolio fixture drives the single-as_of drift matrix (#215 ①).
+    _FixtureLane(
+        target="tests.system.fixtures.portfolio_agent_app:app",
+        prefix="ditto-system-portfolio-drift-",
+        spec="portfolio-comparison-drift.spec.ts",
+    ),
+    # Strategy→Paper handoff journey (#775).
+    _FixtureLane(
+        target="tests.system.fixtures.strategy_paper_app:app",
+        prefix="ditto-system-strategy-paper-",
+        spec="strategy-paper-journey.spec.ts",
+    ),
+    # Production Agent router over real SQLite without model or write credentials.
+    _FixtureLane(
+        target="tests.system.fixtures.agent_approval_app:app",
+        prefix="ditto-system-agent-",
+        spec="agent-approval.spec.ts",
+    ),
+)
+
+_LANES_BY_NAME: dict[str, _FixtureLane] = {lane.name: lane for lane in FIXTURE_LANES}
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +261,52 @@ class _FixtureAcceptance:
     spec: str
     web_root: Path | None = None
     web_port: int | None = None
+    isolate_web_dist: bool = False
+
+
+class _PortPool:
+    """Allocate distinct loopback port pairs across concurrent fixture lanes."""
+
+    def __init__(self, initial: Sequence[int] = ()) -> None:
+        self._lock = threading.Lock()
+        self._reserved: set[int] = set(initial)
+
+    def acquire(self) -> tuple[int, int]:
+        with self._lock:
+            for _attempt in range(_MAX_PORT_ALLOCATION_ATTEMPTS):
+                api_port, web_port = service_ports(0, 0)
+                if api_port not in self._reserved and web_port not in self._reserved:
+                    self._reserved.add(api_port)
+                    self._reserved.add(web_port)
+                    return api_port, web_port
+        raise RuntimeError("could not allocate distinct loopback ports for system lane")
+
+    def release(self, api_port: int, web_port: int) -> None:
+        with self._lock:
+            self._reserved.discard(api_port)
+            self._reserved.discard(web_port)
+
+
+def _resolve_lanes(requested: Sequence[str]) -> tuple[bool, list[_FixtureLane]]:
+    """Resolve CLI ``--lane`` selectors into (run_primary, fixture_lanes)."""
+    if not requested:
+        return True, list(FIXTURE_LANES)
+    run_primary = False
+    selected: list[_FixtureLane] = []
+    seen: set[str] = set()
+    for raw in requested:
+        name = raw.strip().removesuffix(".spec.ts")
+        if name == "primary":
+            run_primary = True
+            continue
+        lane = _LANES_BY_NAME.get(name)
+        if lane is None:
+            valid = ", ".join(["primary", *_LANES_BY_NAME])
+            raise ValueError(f"unknown system lane '{raw}'; valid lanes: {valid}")
+        if name not in seen:
+            seen.add(name)
+            selected.append(lane)
+    return run_primary, selected
 
 
 def _cohort_environment(root: Path, *, git_sha: str | None = None) -> dict[str, str]:
@@ -89,11 +347,31 @@ def _cohort_environment(root: Path, *, git_sha: str | None = None) -> dict[str, 
     }
 
 
-def _run(command: list[str], root: Path, environment: dict[str, str]) -> None:
-    result = subprocess.run(command, cwd=root, env=environment, check=False)
+def _run(
+    command: list[str],
+    root: Path,
+    environment: dict[str, str],
+    *,
+    capture_output: bool = False,
+) -> None:
+    result = subprocess.run(
+        command,
+        cwd=root,
+        env=environment,
+        stdout=subprocess.PIPE if capture_output else None,
+        stderr=subprocess.STDOUT if capture_output else None,
+        text=capture_output,
+        errors="replace" if capture_output else None,
+        check=False,
+    )
     if result.returncode != 0:
+        detail = ""
+        if capture_output and result.stdout:
+            tail = "\n".join(result.stdout.splitlines()[-_FAILED_OUTPUT_LINES:])
+            detail = f"\n{tail}"
         raise RuntimeError(
-            f"command failed with exit code {result.returncode}: {' '.join(command)}"
+            f"command failed with exit code {result.returncode}: "
+            + f"{' '.join(command)}{detail}"
         )
 
 
@@ -223,46 +501,23 @@ def _incompatible_cohort_api_command(port: int) -> list[str]:
     )
 
 
-def _market_workspace_acceptance(
-    api_port: int, web_root: Path | None, web_port: int | None
-) -> _FixtureAcceptance:
-    """Isolated post-market workspace journey fixture (#739)."""
-    return _FixtureAcceptance(
-        command=_fixture_api_command(
-            "tests.system.fixtures.market_workspace_app:app", api_port
-        ),
-        prefix="ditto-system-market-workspace-",
-        spec="market-workspace.spec.ts",
-        web_root=web_root,
-        web_port=web_port,
-    )
-
-
-def _selection_screener_acceptance(
-    api_port: int, web_root: Path | None, web_port: int | None
-) -> _FixtureAcceptance:
-    """Isolated visual screening journey fixture (#740)."""
-    return _FixtureAcceptance(
-        command=_fixture_api_command(
-            "tests.system.fixtures.selection_screener_app:app", api_port
-        ),
-        prefix="ditto-system-selection-screener-",
-        spec="selection-screener.spec.ts",
-        web_root=web_root,
-        web_port=web_port,
-    )
-
-
 def _run_playwright(
     root: Path,
     node: str,
     spec: str,
     environment: dict[str, str],
+    *,
+    capture_output: bool = False,
 ) -> None:
     phase_environment = dict(environment)
     output_root = Path(environment["DITTO_SYSTEM_OUTPUT_ROOT"])
     phase_environment["DITTO_SYSTEM_OUTPUT_ROOT"] = str(output_root / Path(spec).stem)
-    _run(_playwright_command(root, node, spec), root, phase_environment)
+    _run(
+        _playwright_command(root, node, spec),
+        root,
+        phase_environment,
+        capture_output=capture_output,
+    )
 
 
 def _spawn_ready(
@@ -379,6 +634,57 @@ def _run_primary_cohort(
             terminate_managed(web_process)
 
 
+def _lane_environment(
+    environment: Mapping[str, str],
+    fixture_root: Path,
+    api_port: int,
+    web_port: int | None,
+) -> dict[str, str]:
+    fixture_environment = dict(environment)
+    for name, leaf in (
+        ("DITTO_STATE_ROOT", "state"),
+        ("DITTO_CACHE_ROOT", "cache"),
+        ("DITTO_LOG_DIR", "logs"),
+    ):
+        directory = fixture_root / leaf
+        directory.mkdir(parents=True, exist_ok=True)
+        fixture_environment[name] = str(directory)
+    fixture_environment.update(
+        {
+            "DITTO_ACCEPTANCE_DATA_ROOT": str(fixture_root),
+            "DITTO_ENVIRONMENT": "testing",
+            "DITTO_SYSTEM_API_ORIGIN": f"http://127.0.0.1:{api_port}",
+        }
+    )
+    if web_port is not None:
+        web_origin = f"http://127.0.0.1:{web_port}"
+        fixture_environment.update(
+            {
+                "CORS_ORIGINS": web_origin,
+                "DITTO_CORS_ORIGINS": web_origin,
+                "DITTO_SYSTEM_WEB_ORIGIN": web_origin,
+            }
+        )
+    return fixture_environment
+
+
+def _prepare_web_serve_root(
+    web_root: Path, fixture_root: Path, *, isolate_web_dist: bool
+) -> Path:
+    """Provide a per-lane copy of ``dist`` when running fixture lanes concurrently.
+
+    Serving Vite preview from the isolated directory skips loading
+    ``apps/web/vite.config.ts`` (and its route-tree generator plugin) across
+    concurrent lanes while keeping each lane's ``ditto-runtime-config.json``
+    strictly isolated.
+    """
+    if not isolate_web_dist:
+        return web_root
+    lane_web = fixture_root / "web"
+    shutil.copytree(web_root / "dist", lane_web / "dist")
+    return lane_web
+
+
 def _run_fixture_acceptance(
     root: Path,
     node: str,
@@ -386,6 +692,7 @@ def _run_fixture_acceptance(
     environment: dict[str, str],
     *,
     acceptance: _FixtureAcceptance,
+    capture_output: bool = False,
 ) -> None:
     """Run one real-router, real-SQLite fixture in a disposable /tmp root."""
     if (acceptance.web_root is None) != (acceptance.web_port is None):
@@ -393,13 +700,10 @@ def _run_fixture_acceptance(
     with tempfile.TemporaryDirectory(
         prefix=acceptance.prefix,
         dir="/tmp",
-    ) as fixture_root:
-        fixture_environment = dict(environment)
-        fixture_environment.update(
-            {
-                "DITTO_ACCEPTANCE_DATA_ROOT": fixture_root,
-                "DITTO_ENVIRONMENT": "testing",
-            }
+    ) as fixture_dir:
+        fixture_root = Path(fixture_dir)
+        fixture_environment = _lane_environment(
+            environment, fixture_root, api_port, acceptance.web_port
         )
         api_process = _spawn_ready(
             acceptance.command,
@@ -412,16 +716,30 @@ def _run_fixture_acceptance(
         web_process: subprocess.Popen[bytes] | None = None
         try:
             if acceptance.web_root is not None and acceptance.web_port is not None:
-                _write_runtime_config(acceptance.web_root, api_port)
+                serve_root = _prepare_web_serve_root(
+                    acceptance.web_root,
+                    fixture_root,
+                    isolate_web_dist=acceptance.isolate_web_dist,
+                )
+                _write_runtime_config(serve_root, api_port)
                 web_process = _spawn_ready(
                     _preview_command(root, node, acceptance.web_port),
-                    acceptance.web_root,
+                    serve_root,
                     fixture_environment,
                     port=acceptance.web_port,
                     path="/",
                     timeout=30,
                 )
-            _run_playwright(root, node, acceptance.spec, fixture_environment)
+            if capture_output:
+                _run_playwright(
+                    root,
+                    node,
+                    acceptance.spec,
+                    fixture_environment,
+                    capture_output=True,
+                )
+            else:
+                _run_playwright(root, node, acceptance.spec, fixture_environment)
         finally:
             if web_process is not None:
                 terminate_managed(web_process)
@@ -443,7 +761,135 @@ def _verify_reused_web_build(root: Path, environment: dict[str, str]) -> None:
         raise ValueError("reused Web build does not match current cohort")
 
 
-def main() -> int:
+@dataclass(frozen=True, slots=True)
+class _LaneOutcome:
+    name: str
+    seconds: float
+    error: str | None = None
+
+
+def _execute_fixture_lane(
+    lane: _FixtureLane,
+    *,
+    root: Path,
+    node: str,
+    environment: dict[str, str],
+    web_root: Path,
+    ports: _PortPool,
+    capture_output: bool,
+) -> _LaneOutcome:
+    started = time.monotonic()
+    lane_api_port, lane_web_port = ports.acquire()
+    try:
+        _run_fixture_acceptance(
+            root,
+            node,
+            lane_api_port,
+            environment,
+            acceptance=_FixtureAcceptance(
+                command=_fixture_api_command(lane.target, lane_api_port),
+                prefix=lane.prefix,
+                spec=lane.spec,
+                web_root=web_root,
+                web_port=lane_web_port,
+                isolate_web_dist=True,
+            ),
+            capture_output=capture_output,
+        )
+        return _LaneOutcome(lane.name, time.monotonic() - started)
+    except (OSError, RuntimeError, TimeoutError, ValueError) as error:
+        return _LaneOutcome(lane.name, time.monotonic() - started, str(error))
+    finally:
+        ports.release(lane_api_port, lane_web_port)
+
+
+def _run_fixture_lanes(
+    root: Path,
+    node: str,
+    environment: dict[str, str],
+    web_root: Path,
+    *,
+    lanes: Sequence[_FixtureLane] = FIXTURE_LANES,
+    workers: int = _DEFAULT_WORKERS,
+    ports: _PortPool | None = None,
+) -> list[_LaneOutcome]:
+    """Run every selected fixture lane with bounded concurrency and collect results."""
+    if not lanes:
+        return []
+    pool_ports = ports or _PortPool()
+    effective_workers = max(1, min(workers, len(lanes)))
+    capture_output = effective_workers > 1
+    outcomes: list[_LaneOutcome] = []
+    if effective_workers == 1:
+        for lane in lanes:
+            outcome = _execute_fixture_lane(
+                lane,
+                root=root,
+                node=node,
+                environment=environment,
+                web_root=web_root,
+                ports=pool_ports,
+                capture_output=False,
+            )
+            _report_lane(outcome)
+            outcomes.append(outcome)
+        return outcomes
+    with ThreadPoolExecutor(max_workers=effective_workers) as executor:
+        futures = [
+            executor.submit(
+                _execute_fixture_lane,
+                lane,
+                root=root,
+                node=node,
+                environment=environment,
+                web_root=web_root,
+                ports=pool_ports,
+                capture_output=capture_output,
+            )
+            for lane in lanes
+        ]
+        for future in as_completed(futures):
+            outcome = future.result()
+            _report_lane(outcome)
+            outcomes.append(outcome)
+    return outcomes
+
+
+def _report_lane(outcome: _LaneOutcome) -> None:
+    if outcome.error is None:
+        print(f"system: {outcome.name} passed in {outcome.seconds:.1f}s", flush=True)
+    else:
+        print(
+            f"system: {outcome.name} FAILED in {outcome.seconds:.1f}s\n{outcome.error}",
+            file=sys.stderr,
+            flush=True,
+        )
+
+
+def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--lane",
+        action="append",
+        default=[],
+        help=(
+            "run only the named lane(s): 'primary' or a fixture spec stem "
+            "(repeatable); defaults to primary plus all fixture lanes"
+        ),
+    )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=_DEFAULT_WORKERS,
+        help=(
+            "bounded concurrency for independent fixture lanes "
+            f"(default: {_DEFAULT_WORKERS})"
+        ),
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
     root = Path(__file__).resolve().parents[2]
     web_root = root / "apps" / "web"
     bun = shutil.which("bun")
@@ -451,14 +897,21 @@ def main() -> int:
         print("System tests require Bun.", file=sys.stderr)
         return 1
     try:
+        args = _parse_args(argv)
+        if args.workers < 1:
+            raise ValueError("--workers must be >= 1")
+        run_primary, fixture_lanes = _resolve_lanes(args.lane)
         validate_toolchain(root)
         node = node_executable(root)
         api_port, web_port = service_ports(0, 0)
+        ports = _PortPool((api_port, web_port))
         cache_root = root / ".cache" / "ditto-system"
         cache_root.mkdir(parents=True, exist_ok=True)
         browser_output_root = root / "build" / "system-e2e"
         shutil.rmtree(browser_output_root, ignore_errors=True)
         browser_output_root.mkdir(parents=True, exist_ok=True)
+        started = time.monotonic()
+        outcomes: list[_LaneOutcome] = []
         with tempfile.TemporaryDirectory(dir=cache_root) as temporary:
             environment = _isolated_system_environment(
                 root,
@@ -472,560 +925,48 @@ def main() -> int:
                 _verify_reused_web_build(root, environment)
             else:
                 _run([bun, "run", "build"], web_root, environment)
-            _write_runtime_config(web_root, api_port)
-            _run_primary_cohort(root, web_root, node, api_port, web_port, environment)
-
-            _run_fixture_lanes(
-                root,
-                node,
-                api_port,
-                environment,
-                web_root,
-                web_port,
+            if run_primary:
+                _write_runtime_config(web_root, api_port)
+                primary_started = time.monotonic()
+                try:
+                    _run_primary_cohort(
+                        root, web_root, node, api_port, web_port, environment
+                    )
+                    primary_outcome = _LaneOutcome(
+                        "primary", time.monotonic() - primary_started
+                    )
+                except (OSError, RuntimeError, TimeoutError, ValueError) as error:
+                    primary_outcome = _LaneOutcome(
+                        "primary", time.monotonic() - primary_started, str(error)
+                    )
+                _report_lane(primary_outcome)
+                outcomes.append(primary_outcome)
+            ports.release(api_port, web_port)
+            outcomes.extend(
+                _run_fixture_lanes(
+                    root,
+                    node,
+                    environment,
+                    web_root,
+                    lanes=fixture_lanes,
+                    workers=args.workers,
+                    ports=ports,
+                )
             )
+        failed = [outcome for outcome in outcomes if outcome.error is not None]
+        elapsed = time.monotonic() - started
+        print(
+            f"system: finished {len(outcomes)} lane(s) in {elapsed:.1f}s "
+            + f"({len(failed)} failed)",
+            flush=True,
+        )
+        if failed:
+            names = ", ".join(outcome.name for outcome in failed)
+            raise RuntimeError(f"{len(failed)} system lane(s) failed: {names}")
     except (OSError, RuntimeError, TimeoutError, ValueError) as error:
         print(f"System tests failed: {error}", file=sys.stderr)
         return 1
     return 0
-
-
-def _run_fixture_lanes(
-    root: Path,
-    node: str,
-    api_port: int,
-    environment: dict[str, str],
-    web_root: Path,
-    web_port: int,
-) -> None:
-    """Run every per-lane fixture acceptance after the primary cohort."""
-
-    _run_fixture_acceptance(
-        root,
-        node,
-        api_port,
-        environment,
-        acceptance=_FixtureAcceptance(
-            command=_fixture_api_command(
-                "tests.system.fixtures.portfolio_agent_app:app", api_port
-            ),
-            prefix="ditto-system-portfolio-agent-",
-            spec="portfolio-agent.spec.ts",
-            web_root=web_root,
-            web_port=web_port,
-        ),
-    )
-
-    # The same three-portfolio fixture drives the single-as_of drift
-    # matrix (#215 ①, CR-narrowed delivery) through the production
-    # comparison query.
-    _run_fixture_acceptance(
-        root,
-        node,
-        api_port,
-        environment,
-        acceptance=_FixtureAcceptance(
-            command=_fixture_api_command(
-                "tests.system.fixtures.portfolio_agent_app:app", api_port
-            ),
-            prefix="ditto-system-portfolio-drift-",
-            spec="portfolio-comparison-drift.spec.ts",
-            web_root=web_root,
-            web_port=web_port,
-        ),
-    )
-
-    # The three-leg history comparison (#263) drives the production
-    # common-window query with catalog pickers, a gap-limited window,
-    # one-shot retry recovery, and identity-stamped exports.
-    _run_fixture_acceptance(
-        root,
-        node,
-        api_port,
-        environment,
-        acceptance=_FixtureAcceptance(
-            command=_fixture_api_command(
-                "tests.system.fixtures.portfolio_history_app:app", api_port
-            ),
-            prefix="ditto-system-portfolio-history-",
-            spec="portfolio-history-comparison.spec.ts",
-            web_root=web_root,
-            web_port=web_port,
-        ),
-    )
-
-    # 票 777 两腿旅程：无 MANUAL 账户的环境里，Paper 工作面历史/风险
-    # 照常（真实 API 值），入口带身份进入比较，已有腿比较、缺腿解释。
-    _run_fixture_acceptance(
-        root,
-        node,
-        api_port,
-        environment,
-        acceptance=_FixtureAcceptance(
-            command=_fixture_api_command(
-                "tests.system.fixtures.portfolio_history_partial_app:app", api_port
-            ),
-            prefix="ditto-system-portfolio-history-partial-",
-            spec="portfolio-history-partial.spec.ts",
-            web_root=web_root,
-            web_port=web_port,
-        ),
-    )
-
-    # The normal product profile keeps Agent disabled. This fixture
-    # mounts the production router over real SQLite and pre-issued,
-    # fictional actions without a model, credentials, or write tool.
-    _run_fixture_acceptance(
-        root,
-        node,
-        api_port,
-        environment,
-        acceptance=_FixtureAcceptance(
-            command=_acceptance_api_command(api_port),
-            prefix="ditto-system-agent-",
-            spec="agent-approval.spec.ts",
-            web_root=web_root,
-            web_port=web_port,
-        ),
-    )
-
-    # Certified research inputs are deterministic test evidence, while
-    # the routers, application handlers, governance state machine, and
-    # both persistence stores are the production implementations.
-    _run_fixture_acceptance(
-        root,
-        node,
-        api_port,
-        environment,
-        acceptance=_FixtureAcceptance(
-            command=_research_acceptance_api_command(api_port),
-            prefix="ditto-system-research-",
-            spec="research-governance.spec.ts",
-            web_root=web_root,
-            web_port=web_port,
-        ),
-    )
-
-    # The strategy→Paper handoff journey (issue #775) drives the
-    # production authorization/handoff routes over a real governance
-    # seed: draft refusal, published handoff, session read-back, and
-    # idempotent replay all use the production implementations.
-    _run_fixture_acceptance(
-        root,
-        node,
-        api_port,
-        environment,
-        acceptance=_FixtureAcceptance(
-            command=_fixture_api_command(
-                "tests.system.fixtures.strategy_paper_app:app", api_port
-            ),
-            prefix="ditto-system-strategy-paper-",
-            spec="strategy-paper-journey.spec.ts",
-            web_root=web_root,
-            web_port=web_port,
-        ),
-    )
-
-    # Real market parquet over a seeded isolated store drives the
-    # instrument candlestick chart through the production API.
-    _run_fixture_acceptance(
-        root,
-        node,
-        api_port,
-        environment,
-        acceptance=_FixtureAcceptance(
-            command=_fixture_api_command(
-                "tests.system.fixtures.instrument_chart_app:app", api_port
-            ),
-            prefix="ditto-system-instrument-chart-",
-            spec="instrument-chart.spec.ts",
-            web_root=web_root,
-            web_port=web_port,
-        ),
-    )
-
-    # A seeded 120-row instrument catalog drives name/code search,
-    # durable watchlist reopen, and explicit unknown/delisted states
-    # through the production UI, API, and browser persistence.
-    _run_fixture_acceptance(
-        root,
-        node,
-        api_port,
-        environment,
-        acceptance=_FixtureAcceptance(
-            command=_fixture_api_command(
-                "tests.system.fixtures.watchlist_journey_app:app", api_port
-            ),
-            prefix="ditto-system-watchlist-journey-",
-            spec="watchlist-journey.spec.ts",
-            web_root=web_root,
-            web_port=web_port,
-        ),
-    )
-
-    # The post-market workspace journey (#739) and the visual
-    # screener journey (#740) run back to back over their own
-    # isolated fixtures: observation anchor/watchlist/chart and the
-    # factor catalog/condition groups/fixed-run evidence chain.
-    for acceptance in (
-        _market_workspace_acceptance(api_port, web_root, web_port),
-        _selection_screener_acceptance(api_port, web_root, web_port),
-    ):
-        _run_fixture_acceptance(
-            root, node, api_port, environment, acceptance=acceptance
-        )
-
-    _run_fixture_acceptance(
-        root,
-        node,
-        api_port,
-        environment,
-        acceptance=_FixtureAcceptance(
-            command=_fixture_api_command(
-                "tests.system.fixtures.etf_paper_app:app", api_port
-            ),
-            prefix="ditto-system-etf-paper-",
-            spec="etf-paper-journey.spec.ts",
-            web_root=web_root,
-            web_port=web_port,
-        ),
-    )
-
-    # A real engine backtest run (persisted through the production
-    # artifact/audit path) drives the NAV vs benchmark cockpit.
-    _run_fixture_acceptance(
-        root,
-        node,
-        api_port,
-        environment,
-        acceptance=_FixtureAcceptance(
-            command=_fixture_api_command(
-                "tests.system.fixtures.backtest_nav_app:app", api_port
-            ),
-            prefix="ditto-system-backtest-nav-",
-            spec="backtest-nav.spec.ts",
-            web_root=web_root,
-            web_port=web_port,
-        ),
-    )
-
-    _run_fixture_acceptance(
-        root,
-        node,
-        api_port,
-        environment,
-        acceptance=_FixtureAcceptance(
-            command=_fixture_api_command(
-                "tests.system.fixtures.mainboard_backtest_app:app", api_port
-            ),
-            prefix="ditto-system-historical-request-",
-            spec="backtest-historical-request.spec.ts",
-            web_root=web_root,
-            web_port=web_port,
-        ),
-    )
-
-    _run_fixture_acceptance(
-        root,
-        node,
-        api_port,
-        environment,
-        acceptance=_FixtureAcceptance(
-            command=_fixture_api_command(
-                "tests.system.fixtures.chinext_backtest_app:app", api_port
-            ),
-            prefix="ditto-system-chinext-",
-            spec="backtest-chinext.spec.ts",
-            web_root=web_root,
-            web_port=web_port,
-        ),
-    )
-
-    _run_fixture_acceptance(
-        root,
-        node,
-        api_port,
-        environment,
-        acceptance=_FixtureAcceptance(
-            command=_fixture_api_command(
-                "tests.system.fixtures.star_backtest_app:app", api_port
-            ),
-            prefix="ditto-system-star-",
-            spec="backtest-star.spec.ts",
-            web_root=web_root,
-            web_port=web_port,
-        ),
-    )
-
-    _run_fixture_acceptance(
-        root,
-        node,
-        api_port,
-        environment,
-        acceptance=_FixtureAcceptance(
-            command=_fixture_api_command(
-                "tests.system.fixtures.status_backtest_app:app", api_port
-            ),
-            prefix="ditto-system-status-",
-            spec="backtest-status.spec.ts",
-            web_root=web_root,
-            web_port=web_port,
-        ),
-    )
-
-    _run_fixture_acceptance(
-        root,
-        node,
-        api_port,
-        environment,
-        acceptance=_FixtureAcceptance(
-            command=_fixture_api_command(
-                "tests.system.fixtures.etf_history_backtest_app:app", api_port
-            ),
-            prefix="ditto-system-etf-history-",
-            spec="backtest-etf-history.spec.ts",
-            web_root=web_root,
-            web_port=web_port,
-        ),
-    )
-
-    _run_fixture_acceptance(
-        root,
-        node,
-        api_port,
-        environment,
-        acceptance=_FixtureAcceptance(
-            command=_fixture_api_command(
-                "tests.system.fixtures.fees_backtest_app:app", api_port
-            ),
-            prefix="ditto-system-historical-fees-",
-            spec="backtest-historical-fees.spec.ts",
-            web_root=web_root,
-            web_port=web_port,
-        ),
-    )
-
-    _run_fixture_acceptance(
-        root,
-        node,
-        api_port,
-        environment,
-        acceptance=_FixtureAcceptance(
-            command=_fixture_api_command(
-                "tests.system.fixtures.dividends_backtest_app:app", api_port
-            ),
-            prefix="ditto-system-dividends-",
-            spec="backtest-dividends.spec.ts",
-            web_root=web_root,
-            web_port=web_port,
-        ),
-    )
-
-    _run_fixture_acceptance(
-        root,
-        node,
-        api_port,
-        environment,
-        acceptance=_FixtureAcceptance(
-            command=_fixture_api_command(
-                "tests.system.fixtures.distributions_backtest_app:app", api_port
-            ),
-            prefix="ditto-system-distributions-",
-            spec="backtest-distributions.spec.ts",
-            web_root=web_root,
-            web_port=web_port,
-        ),
-    )
-
-    # A declared 1:4 ETF split with a zero-volume session and the
-    # resumed quote (#762).
-    _run_fixture_acceptance(
-        root,
-        node,
-        api_port,
-        environment,
-        acceptance=_FixtureAcceptance(
-            command=_fixture_api_command(
-                "tests.system.fixtures.share_conversions_backtest_app:app",
-                api_port,
-            ),
-            prefix="ditto-system-share-conversions-",
-            spec="backtest-share-conversions.spec.ts",
-            web_root=web_root,
-            web_port=web_port,
-        ),
-    )
-
-    # A delisted holding keeps its position and exit facts; missing
-    # final-status evidence and a missing exit fact both recover (#763).
-    _run_fixture_acceptance(
-        root,
-        node,
-        api_port,
-        environment,
-        acceptance=_FixtureAcceptance(
-            command=_fixture_api_command(
-                "tests.system.fixtures.delisting_backtest_app:app",
-                api_port,
-            ),
-            prefix="ditto-system-delisting-",
-            spec="backtest-delisting.spec.ts",
-            web_root=web_root,
-            web_port=web_port,
-        ),
-    )
-
-    # Ordinary stock multi-factor selection consumes financial
-    # disclosures by publication time inside one frozen run (#765).
-    _run_fixture_acceptance(
-        root,
-        node,
-        api_port,
-        environment,
-        acceptance=_FixtureAcceptance(
-            command=_fixture_api_command(
-                "tests.system.fixtures.financial_factors_backtest_app:app",
-                api_port,
-            ),
-            prefix="ditto-system-financial-factors-",
-            spec="backtest-financial-factors.spec.ts",
-            web_root=web_root,
-            web_port=web_port,
-        ),
-    )
-
-    # A terminated ETF keeps its holdings and exit facts; a missing
-    # exit fact recovers through a new request identity (#764).
-    _run_fixture_acceptance(
-        root,
-        node,
-        api_port,
-        environment,
-        acceptance=_FixtureAcceptance(
-            command=_fixture_api_command(
-                "tests.system.fixtures.etf_delisting_backtest_app:app",
-                api_port,
-            ),
-            prefix="ditto-system-etf-delisting-",
-            spec="backtest-etf-delisting.spec.ts",
-            web_root=web_root,
-            web_port=web_port,
-        ),
-    )
-
-    # A 2014-2026 twelve-ETF pool with staggered listings, one frozen
-    # termination, dividends, a 1:4 conversion, a zero-volume session
-    # and a declared-band limit day drives the decade page journeys
-    # for all three research tickets (#766/#767/#768).
-    _run_fixture_acceptance(
-        root,
-        node,
-        api_port,
-        environment,
-        acceptance=_FixtureAcceptance(
-            command=_fixture_api_command(
-                "tests.system.fixtures.decade_backtest_app:app",
-                api_port,
-            ),
-            prefix="ditto-system-backtest-decade-",
-            spec="backtest-decade.spec.ts",
-            web_root=web_root,
-            web_port=web_port,
-        ),
-    )
-
-    # The same two completed engine runs drive the catalog multi-run
-    # NAV overlay with legend toggles and the metrics diff table
-    # (#215 ②).
-    _run_fixture_acceptance(
-        root,
-        node,
-        api_port,
-        environment,
-        acceptance=_FixtureAcceptance(
-            command=_fixture_api_command(
-                "tests.system.fixtures.backtest_nav_app:app", api_port
-            ),
-            prefix="ditto-system-backtest-multi-run-",
-            spec="backtest-multi-run.spec.ts",
-            web_root=web_root,
-            web_port=web_port,
-        ),
-    )
-
-    # The real evaluation stack (derived artifact + bars through the
-    # production query path) drives the factor research charts.
-    _run_fixture_acceptance(
-        root,
-        node,
-        api_port,
-        environment,
-        acceptance=_FixtureAcceptance(
-            command=_fixture_api_command(
-                "tests.system.fixtures.factor_series_app:app", api_port
-            ),
-            prefix="ditto-system-factor-charts-",
-            spec="factor-charts.spec.ts",
-            web_root=web_root,
-            web_port=web_port,
-        ),
-    )
-
-    # The same engine run also drives the trade drill-down chain
-    # (report row → evidence drawer → instrument chart focus).
-    _run_fixture_acceptance(
-        root,
-        node,
-        api_port,
-        environment,
-        acceptance=_FixtureAcceptance(
-            command=_fixture_api_command(
-                "tests.system.fixtures.backtest_nav_app:app", api_port
-            ),
-            prefix="ditto-system-backtest-drill-",
-            spec="backtest-trade-drill.spec.ts",
-            web_root=web_root,
-            web_port=web_port,
-        ),
-    )
-
-    # An isolated MANUAL ledger with one pre-seeded account drives the
-    # independent workspace journey: entry selector, no hand-typed
-    # internal id, mid-way failure replay, leave/find-back and refresh
-    # (ticket 769).
-    _run_fixture_acceptance(
-        root,
-        node,
-        api_port,
-        environment,
-        acceptance=_FixtureAcceptance(
-            command=_fixture_api_command(
-                "tests.system.fixtures.portfolio_manual_app:app", api_port
-            ),
-            prefix="ditto-system-portfolio-manual-",
-            spec="portfolio-manual.spec.ts",
-            web_root=web_root,
-            web_port=web_port,
-        ),
-    )
-
-    # 票 778 事后复盘闭环：真实引擎双 run + Paper/Manual 账户与价格快照
-    # 驱动「复盘本期间→保存→重开→研究验证保存明确版本→回程→复用 #743
-    # 创建计划→回程→历史不被覆盖」全程生产 API 与生产 store。
-    _run_fixture_acceptance(
-        root,
-        node,
-        api_port,
-        environment,
-        acceptance=_FixtureAcceptance(
-            command=_fixture_api_command(
-                "tests.system.fixtures.portfolio_review_app:app", api_port
-            ),
-            prefix="ditto-system-portfolio-review-",
-            spec="portfolio-review-journey.spec.ts",
-            web_root=web_root,
-            web_port=web_port,
-        ),
-    )
 
 
 if __name__ == "__main__":

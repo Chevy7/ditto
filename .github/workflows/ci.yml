@@ -84,12 +84,12 @@ jobs:
           workspace: python
       - name: Validate project skills and host adapters
         run: task harness-validate
-  backend-quality:
+  backend-types:
     needs: repository-policy
-    if: ${{ contains(fromJSON(needs.repository-policy.outputs.required || '[]'), 'backend-quality') }}
-    name: Backend format and lint
+    if: ${{ contains(fromJSON(needs.repository-policy.outputs.required || '[]'), 'backend-types') }}
+    name: Backend quality and types
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -101,19 +101,6 @@ jobs:
         run: task fmt-check
       - name: Lint
         run: task lint
-  backend-types:
-    needs: repository-policy
-    if: ${{ contains(fromJSON(needs.repository-policy.outputs.required || '[]'), 'backend-types') }}
-    name: Backend types
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-toolchain
-        with:
-          workspace: python
       - name: Strict type check
         run: task type -- --all --clean
   # #538 串行 PIT 并行化：无过滤 marker 收集是 PIT/OpenAPI 红线证据的慢尾，
@@ -283,21 +270,6 @@ jobs:
       - name: Contract conformance (no shard evidence this run)
         if: ${{ !contains(fromJSON(needs.repository-policy.outputs.required || '[]'), 'backend-shards') }}
         run: task contract-conformance
-  release-policy:
-    needs: repository-policy
-    if: ${{ contains(fromJSON(needs.repository-policy.outputs.required || '[]'), 'release-policy') }}
-    name: Release policy
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-toolchain
-        with:
-          workspace: python
-      - name: Test release and security policy
-        run: uv run --no-sync python -m pytest tooling/release/tests -q -n 0
   security-quick:
     needs: repository-policy
     if: ${{ contains(fromJSON(needs.repository-policy.outputs.required || '[]'), 'security-quick') }}
@@ -330,6 +302,7 @@ jobs:
         with:
           name: backend-shard-${{ matrix.index }}-${{ github.run_id }}
           path: build/test-shards
+          compression-level: 9
           if-no-files-found: error
           retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
           include-hidden-files: true
@@ -371,14 +344,12 @@ jobs:
     if: ${{ always() }}
     needs:
       - repository-policy
-      - backend-quality
       - backend-types
       - backend-tests
       - architecture-harness
       - skill-validation
       - web-quality
       - api-contract
-      - release-policy
       - security-quick
       - backend-shards
       - marker-dump
