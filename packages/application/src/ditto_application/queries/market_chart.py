@@ -21,10 +21,6 @@ from ditto_kernel.identity import InstrumentId
 
 from ditto_application.canonical_market import CanonicalMarket
 from ditto_application.exceptions import AppQueryError
-from ditto_application.published_history import (
-    FUND_FACTOR_VERSIONS,
-    STOCK_FACTOR_VERSIONS,
-)
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_application.queries.retained_calendar import (
@@ -288,7 +284,7 @@ def _published_chart_factors(
     return {
         day.isoformat(): AdjustmentFactor(value, sid, available, observed[sid])
         for day, value, sid, available in market.factors(query)
-        .select("trade_date", "adj_factor", "source_snapshot_id", "available_at")
+        .select("trade_date", "adj_factor", "source_snapshot_id", "availability_time")
         .iter_rows()
     }
 
@@ -922,11 +918,7 @@ class MarketChartQueryFacade:
             if request.asset_class == "stock"
             else {}
         )
-        factor_dataset = (
-            FUND_FACTOR_VERSIONS
-            if request.asset_class == "etf"
-            else STOCK_FACTOR_VERSIONS
-        )
+        factor_dataset = "fund_adj" if request.asset_class == "etf" else "adj_factor"
         factors = (
             _published_chart_factors(market, query, observed)
             if raw
@@ -940,9 +932,7 @@ class MarketChartQueryFacade:
         if factors:
             self._market.assert_adjustment_allowed(
                 allow_experimental_data=request.allow_experimental_data,
-                datasets=(
-                    "fund_adj" if request.asset_class == "etf" else "adj_factor",
-                ),
+                datasets=(factor_dataset,),
             )
         rows = _chart_rows(
             raw,

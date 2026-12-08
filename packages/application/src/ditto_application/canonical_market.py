@@ -3,7 +3,6 @@
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Literal
-from zoneinfo import ZoneInfo
 
 import polars as pl
 from ditto_data.errors.integrity import AdjustmentFactorMissingError
@@ -20,11 +19,8 @@ from ditto_data.services.market_types import AdjType
 from ditto_application.exceptions import AppProcessError
 from ditto_application.published_history import (
     ETF_CHART_SCOPE,
-    FUND_FACTOR_VERSIONS,
-    STOCK_FACTOR_VERSIONS,
     open_trading_schedule,
     visible_daily_facts,
-    visible_stock_factor_versions,
 )
 
 
@@ -100,25 +96,18 @@ class CanonicalMarket:
         return etf_quote_history(prices) if self.asset_class == "etf" else prices
 
     def factors(self, query: CanonicalRead) -> pl.DataFrame:
-        """Read the latest qualified adjustment factor for each key."""
-        dataset = (
-            FUND_FACTOR_VERSIONS if self.asset_class == "etf" else STOCK_FACTOR_VERSIONS
-        )
-        return visible_stock_factor_versions(
-            self.read(dataset, query),
-            knowledge_date=self.cutoff.astimezone(ZoneInfo("Asia/Shanghai")).date(),
-            publication_cutoff=self.cutoff,
-            inclusive=True,
-        )
+        """Read each key's latest adjustment factor, known at its own session."""
+        dataset = "fund_adj" if self.asset_class == "etf" else "adj_factor"
+        return visible_daily_facts(self.read(dataset, query), self.cutoff)
 
     def adjusted_prices(
         self, query: CanonicalRead, adjustment: AdjType
     ) -> pl.DataFrame:
-        """Adjust quotes using factors visible in the same publication."""
+        """Adjust quotes using the factors of the same publication."""
         prices = self.prices(query)
         if prices.is_empty() or adjustment == AdjType.NONE:
             return prices
-        factors = self.factors(query).rename({"available_at": "availability_time"})
+        factors = self.factors(query)
         if self.asset_class == "etf":
             keys = ["instrument_id", "trade_date"]
             factors = factors.join(prices.select(keys), on=keys, how="semi")

@@ -188,14 +188,7 @@ class PublishedPaperInputs:
             time(),
             tzinfo=ZoneInfo("Asia/Shanghai"),
         )
-        instants = [self._publication_cutoff, known]
-        for name in ("published_at", "available_at"):
-            if name in row:
-                value = datetime.fromisoformat(str(row[name]).replace("Z", "+00:00"))
-                if value.utcoffset() is None:
-                    raise AppProcessError(f"Paper {name} must be timezone-aware")
-                instants.append(value)
-        latest = max(instants)
+        latest = max(self._publication_cutoff, known)
         if latest > self._cutoff:
             raise AppProcessError("Paper bar is not visible at the cutoff")
         return latest

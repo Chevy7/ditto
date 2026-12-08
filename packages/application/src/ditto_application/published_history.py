@@ -15,8 +15,6 @@ from pydantic import BaseModel, ConfigDict, JsonValue
 
 from ditto_application.exceptions import AppBuilderError
 
-STOCK_FACTOR_VERSIONS = "adj_factor_versions"
-FUND_FACTOR_VERSIONS = "fund_adj_versions"
 ETF_CHART_SCOPE = "etf_market_chart"
 ETF_BASIC_DATASET = "etf_basic"
 ETF_NAV_DATASET = "etf_nav"
@@ -24,31 +22,6 @@ INDEX_WEIGHT_DATASET = "index_weight"
 FINANCIAL_INDICATOR_DATASET = "fina_indicator"
 FINANCIAL_STATEMENT_SCOPE = "financial_statements"
 PLEDGE_RATIO_DATASET = "pledge_ratio"
-
-
-def visible_stock_factor_versions(
-    frame: pl.DataFrame,
-    *,
-    knowledge_date: date,
-    publication_cutoff: datetime,
-    inclusive: bool,
-) -> pl.DataFrame:
-    """Resolve each price key within its published observation history."""
-    if publication_cutoff.utcoffset() is None:
-        raise ValueError("stock factor cutoff requires a timezone")
-    available = pl.col("available_at")
-    cutoff = publication_cutoff.astimezone(UTC)
-    return (
-        frame.filter(
-            pl.col("knowledge_date") <= knowledge_date,
-            available <= cutoff if inclusive else available < cutoff,
-        )
-        .sort("priority", "observed_at", descending=[False, True])
-        .unique(["source_ticker", "trade_date"], keep="first", maintain_order=True)
-        .filter(pl.col("factor_present"))
-        .unique(["instrument_id", "trade_date"], keep="first")
-        .sort("instrument_id", "trade_date")
-    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -205,27 +178,27 @@ def open_trading_schedule(
 
 
 def visible_daily_facts(frame: pl.DataFrame, cutoff: datetime) -> pl.DataFrame:
-    """Daily facts are known no earlier than close and their publication anchors."""
+    """
+    A daily fact is known at its knowledge date and never before its close.
+
+    Receipt time is not part of visibility (ADR 0020): a row fetched later for an
+    older session is still known at that session.
+    """
     for column in ("knowledge_date", "source_snapshot_id"):
         if column not in frame.columns or frame[column].null_count():
             raise ValueError(f"canonical factor input lacks {column}")
-    anchors = [
-        pl.col("knowledge_date")
-        .cast(pl.Date)
-        .cast(pl.Datetime)
-        .dt.replace_time_zone("Asia/Shanghai")
-        .dt.convert_time_zone("UTC"),
-        (pl.col("trade_date").cast(pl.Date).cast(pl.Datetime) + pl.duration(hours=15))
-        .dt.replace_time_zone("Asia/Shanghai")
-        .dt.convert_time_zone("UTC"),
-    ]
-    for column in ("published_at", "available_at"):
-        if column not in frame.columns or frame[column].null_count() == frame.height:
-            continue
-        values = frame[column].cast(pl.String).drop_nulls()
-        if not values.str.contains(r"(?:Z|[+-]\d{2}:\d{2})$").all():
-            raise ValueError(f"{column} requires a timezone")
-        anchors.append(pl.col(column).cast(pl.String).str.to_datetime(time_zone="UTC"))
     return frame.with_columns(
-        pl.max_horizontal(anchors).alias("availability_time")
+        pl.max_horizontal(
+            pl.col("knowledge_date")
+            .cast(pl.Date)
+            .cast(pl.Datetime)
+            .dt.replace_time_zone("Asia/Shanghai")
+            .dt.convert_time_zone("UTC"),
+            (
+                pl.col("trade_date").cast(pl.Date).cast(pl.Datetime)
+                + pl.duration(hours=15)
+            )
+            .dt.replace_time_zone("Asia/Shanghai")
+            .dt.convert_time_zone("UTC"),
+        ).alias("availability_time")
     ).filter(pl.col("availability_time") <= cutoff.astimezone(UTC))

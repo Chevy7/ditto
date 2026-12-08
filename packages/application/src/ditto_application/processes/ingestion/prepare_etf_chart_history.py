@@ -36,9 +36,7 @@ from ditto_application.processes.ingestion.workstation_baseline import (
 from ditto_application.published_history import (
     ETF_BASIC_DATASET,
     ETF_CHART_SCOPE,
-    FUND_FACTOR_VERSIONS,
     visible_daily_facts,
-    visible_stock_factor_versions,
 )
 from ditto_application.queries.published_etf_listings import read_etf_listings
 from ditto_application.settings import ResearchExecutionSettings
@@ -131,7 +129,7 @@ class PrepareEtfChartHistory:
         code_hash = sha256(self._implementation.code_version.encode()).hexdigest()
         environment = self._implementation.environment_lock_hash
         rules = sha256(
-            b"etf-chart-observed-quotes-factors-and-native-limits/v5"
+            b"etf-chart-observed-quotes-factors-and-native-limits/v6"
         ).hexdigest()
         identity = sha256(
             orjson.dumps([ETF_CHART_SCOPE, mapping_hash, code_hash, environment, rules])
@@ -493,15 +491,12 @@ class PrepareEtfChartHistory:
             raise AppProcessError(
                 "ETF chart end differs from the classified market scope"
             )
-        raw_factors = datasets[FUND_FACTOR_VERSIONS].frame
+        raw_factors = datasets["fund_adj"].frame
         if isinstance(raw_factors, pl.LazyFrame):
             raw_factors = raw_factors.collect()
-        factors = visible_stock_factor_versions(
-            raw_factors,
-            knowledge_date=cutoff.astimezone(_SHANGHAI).date(),
-            publication_cutoff=cutoff,
-            inclusive=True,
-        ).filter(pl.col("adj_factor").is_finite(), pl.col("adj_factor") > 0)
+        factors = raw_factors.filter(
+            pl.col("adj_factor").is_finite(), pl.col("adj_factor") > 0
+        )
         missing = quotes.join(
             factors.select(_SESSION_KEYS), on=_SESSION_KEYS, how="anti"
         )

@@ -106,8 +106,22 @@ def test_valuation_uses_code_effective_on_its_own_session():
         frame=valuations,
         schema_version="capital.valuation_metrics.v2",
     )
+    # The same session fetched again later: its value covers the first observation.
+    _snapshot(
+        snapshots,
+        contents,
+        dataset="valuation_metrics",
+        request_start=before.isoformat(),
+        request_end=before.isoformat(),
+        frame=valuations.head(1).with_columns(pl.lit(150.0).alias("free_float_shares")),
+        schema_version="capital.valuation_metrics.v2",
+        created_at=_RECEIPT + timedelta(hours=1),
+        sequence=1,
+    )
     provider = FrozenHistoryProvider(_reader(snapshots, contents), frozen_at=_RECEIPT)
-    provider._completed_ids = frozenset({snapshots[0].snapshot_id})
+    provider._completed_ids = frozenset(
+        {snapshot.snapshot_id for snapshot in snapshots}
+    )
     provider.disclosure_code_periods = [
         (iid, legacy, before.isoformat(), _DAYS[1].isoformat()),
         (iid, current, after.isoformat(), None),
@@ -116,12 +130,15 @@ def test_valuation_uses_code_effective_on_its_own_session():
     provider.freeze_free_float_shares(
         {legacy: iid}, before.isoformat(), after.isoformat()
     )
-    assert provider._frame_view("valuation_metrics").select(
-        "instrument_id", "trade_date", "free_float_shares", "available_at"
-    ).sort("trade_date").collect().rows() == [
-        (iid, before, 100.0, _RECEIPT),
-        (iid, after, 125.0, _RECEIPT),
-    ]
+    frozen = provider._frame_view("valuation_metrics")
+    rows = (
+        frozen.select("instrument_id", "trade_date", "free_float_shares")
+        .sort("trade_date")
+        .collect()
+        .rows()
+    )
+    assert rows == [(iid, before, 150.0), (iid, after, 125.0)]
+    assert "available_at" not in frozen.collect_schema().names()
 
 
 def _bars(

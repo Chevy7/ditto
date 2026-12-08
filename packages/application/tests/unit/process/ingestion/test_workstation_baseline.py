@@ -535,9 +535,10 @@ def test_exchange_quote_uses_completion_after_cutoff_and_pins_the_roster(tmp_pat
     sources = service._merge_archived_quotes(datasets, universe, roster, _DAY, _CUTOFF)
     assert [item["snapshot_id"] for item in sources] == ["roster", "archive"]
     rows = datasets["etf_daily"].frame.lazy().collect()
-    assert visible_daily_facts(rows, _CUTOFF - timedelta(microseconds=1))[
-        "close"
-    ].to_list() == [1.0]
+    # A published quote is visible by its session, not by the hour it was fetched.
+    assert visible_daily_facts(rows, _CUTOFF - timedelta(microseconds=1)).sort(
+        "trade_date"
+    )["close"].to_list() == [1.1, 1.0]
     assert visible_daily_facts(rows, _CUTOFF).sort("trade_date")["close"].to_list() == [
         1.1,
         1.0,
