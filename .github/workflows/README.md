@@ -6,9 +6,11 @@ merge freeze 变量与发布 attestation 的 job 局部开放。
 
 ## 双层门禁（#538）
 
-- **`ci.yml` 快速门（阻断合并）**：repository 策略选择、backend 质量/类型、无过滤
+- **`ci.yml` 快速门（阻断合并）**：repository 策略选择、backend 质量与类型（`backend-types`
+  单 job 内依次执行 format/lint/type-all）、无过滤
   marker 收集（`marker-dump`）、10 分片重切、coverage 合并与 90% 地板、PIT marker 与
-  OpenAPI conformance 红线证据、api-contract、架构/harness、release 策略、Web 质量/
+  OpenAPI conformance 红线证据、api-contract、架构/harness（`task harness-check` 覆盖
+  `tooling/release/tests`，不再单起重复的 `release-policy` job）、Web 质量/
   构建、安全快检（gitleaks+OSV）。快速门目标 p50 ≤5 分钟（#501）：目标而非门，
   超时如实报告不判失败。
 - **`deep-ci.yml` 深度层（异步，不阻断当前 PR）**：平台双栈冒烟（macOS 双门并行）、

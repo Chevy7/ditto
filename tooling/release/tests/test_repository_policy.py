@@ -429,13 +429,26 @@ def test_contract_job_uses_the_complete_root_contract_gate() -> None:
 
 def test_required_ci_executes_all_release_policy_tests() -> None:
     workflow = _workflow("ci.yml")
-    steps = workflow["jobs"]["release-policy"]["steps"]
-    test_step = next(
-        step for step in steps if step.get("name") == "Test release and security policy"
-    )
-    command = test_step["run"]
-    assert "tooling/release/tests" in command
-    assert "test_cohort_manifest.py" not in command
+    jobs = workflow["jobs"]
+    assert "release-policy" not in jobs
+    harness_steps = jobs["architecture-harness"]["steps"]
+    assert any(step.get("run") == "task harness-check" for step in harness_steps)
+
+    workspace = yaml.safe_load((ROOT / "Taskfile.yml").read_text(encoding="utf-8"))
+    tasks = workspace["tasks"]
+    assert "tooling-test" in _dependencies(tasks["harness-check"])
+    tooling_cmd = _command(tasks["tooling-test"])
+    assert "tooling/release/tests" in tooling_cmd
+    assert "test_cohort_manifest.py" not in tooling_cmd
+
+    # backend-quality is folded into backend-types so lint/fmt/types share one runner.
+    assert "backend-quality" not in jobs
+    type_commands = {step.get("run") for step in jobs["backend-types"]["steps"]}
+    assert {
+        "task fmt-check",
+        "task lint",
+        "task type -- --all --clean",
+    } <= type_commands
 
 
 def test_every_remote_action_is_pinned_to_a_full_commit_sha() -> None:

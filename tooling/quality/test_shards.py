@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from collections.abc import Mapping, Sequence
 from functools import lru_cache
 from pathlib import Path
@@ -247,94 +248,95 @@ def _run(*arguments: str) -> None:
 def run_shard(output: Path, commit: str, index: int, count: int) -> None:
     """Run parallel then serial test lanes within one isolated runner."""
     output.mkdir(parents=True, exist_ok=True)
-    inventory_path = output / f"inventory-{index}.json"
-    _run(
-        "-m",
-        "pytest",
-        "-o",
-        "addopts=",
-        "-p",
-        "tooling.quality.pytest_inventory",
-        "--inventory-output",
-        str(inventory_path),
-        "--import-mode=importlib",
-        "--collect-only",
-        "-q",
-        "-m",
-        "not snapshot and not sandbox_live and not capacity",
-    )
-    inventory = _inventory(json.loads(inventory_path.read_text()))
-    selected = partition(inventory, index, count)
-    data = output.resolve() / f".coverage.shard-{index}"
-    data.unlink(missing_ok=True)
-    os.environ["COVERAGE_FILE"] = str(data)
-    report = {
-        "commit": commit,
-        "index": index,
-        "count": count,
-        "inventory": inventory,
-        "selected": selected,
-        "status": "failed",
-    }
-    report_path = output / f"shard-{index}.json"
-    report_path.write_text(json.dumps(report) + "\n")
-    executed = False
-    for serial in (False, True):
-        nodeids = [name for name, is_serial in selected if is_serial is serial]
-        if not nodeids:
-            # 该道无选择：清掉复用输出目录里上一轮的陈旧产物，防止
-            # nodes/junit 残留误导产物侧证据核验（#326 评审）
-            for stale in output.glob(f"nodes-{index}-{serial}.txt"):
-                stale.unlink()
-            for stale in output.glob(f"files-{index}-{serial}.txt"):
-                stale.unlink()
-            for stale in output.glob(f"junit-{index}-{serial}.xml"):
-                stale.unlink()
-            continue
-        selection = output / f"nodes-{index}-{serial}.txt"
-        selection.write_text("\n".join(nodeids) + "\n")
-        files = output / f"files-{index}-{serial}.txt"
-        files.write_text(
-            "\n".join(sorted({name.split("::", 1)[0] for name in nodeids})) + "\n"
-        )
-        command = [
+    with tempfile.TemporaryDirectory(prefix=f"shard-scratch-{index}-") as scratch_dir:
+        scratch = Path(scratch_dir)
+        inventory_path = scratch / f"inventory-{index}.json"
+        _run(
             "-m",
             "pytest",
             "-o",
             "addopts=",
-            "--import-mode=importlib",
-            "-n",
-            "0" if serial else "4",
-            "--dist=loadfile",
-            "-q",
-            "--strict-markers",
-            "--strict-config",
-            "--durations=25",
-            "--cov",
-            "--cov-report=",
-            "--junitxml=" + str(output / f"junit-{index}-{serial}.xml"),
             "-p",
             "tooling.quality.pytest_inventory",
-            "--selection-input",
-            str(selection),
-            "@" + str(files),
-        ]
-        if executed:
-            command.append("--cov-append")
-        _run(*command)
-        executed = True
-    if not selected:
-        # 合法空片：两道产物已由上方逐道清理移除；验证侧按空选择跳过
-        # coverage 数据要求
-        report.update(status="passed")
-        report_path.write_text(json.dumps(report) + "\n")
-        return
-    if not executed or not data.is_file():
-        raise ShardError("shard produced no coverage")
-    report.update(
-        status="passed", coverage_sha256=hashlib.sha256(data.read_bytes()).hexdigest()
-    )
-    report_path.write_text(json.dumps(report) + "\n")
+            "--inventory-output",
+            str(inventory_path),
+            "--import-mode=importlib",
+            "--collect-only",
+            "-q",
+            "-m",
+            "not snapshot and not sandbox_live and not capacity",
+        )
+        inventory = _inventory(json.loads(inventory_path.read_text()))
+        selected = partition(inventory, index, count)
+        data = output.resolve() / f".coverage.shard-{index}"
+        data.unlink(missing_ok=True)
+        os.environ["COVERAGE_FILE"] = str(data)
+        report = {
+            "commit": commit,
+            "index": index,
+            "count": count,
+            "inventory": inventory,
+            "selected": selected,
+            "status": "failed",
+        }
+        report_path = output / f"shard-{index}.json"
+        report_path.write_text(json.dumps(report, separators=(",", ":")) + "\n")
+        executed = False
+        for serial in (False, True):
+            nodeids = [name for name, is_serial in selected if is_serial is serial]
+            if not nodeids:
+                # 该道无选择：清掉复用输出目录里上一轮的陈旧产物，防止
+                # nodes/junit 残留误导产物侧证据核验（#326 评审）
+                for stale in output.glob(f"nodes-{index}-{serial}.txt"):
+                    stale.unlink()
+                for stale in output.glob(f"junit-{index}-{serial}.xml"):
+                    stale.unlink()
+                continue
+            selection = output / f"nodes-{index}-{serial}.txt"
+            selection.write_text("\n".join(nodeids) + "\n")
+            files = scratch / f"files-{index}-{serial}.txt"
+            files.write_text(
+                "\n".join(sorted({name.split("::", 1)[0] for name in nodeids})) + "\n"
+            )
+            command = [
+                "-m",
+                "pytest",
+                "-o",
+                "addopts=",
+                "--import-mode=importlib",
+                "-n",
+                "0" if serial else "4",
+                "--dist=loadfile",
+                "-q",
+                "--strict-markers",
+                "--strict-config",
+                "--durations=25",
+                "--cov",
+                "--cov-report=",
+                "--junitxml=" + str(output / f"junit-{index}-{serial}.xml"),
+                "-p",
+                "tooling.quality.pytest_inventory",
+                "--selection-input",
+                str(selection),
+                "@" + str(files),
+            ]
+            if executed:
+                command.append("--cov-append")
+            _run(*command)
+            executed = True
+        if not selected:
+            # 合法空片：两道产物已由上方逐道清理移除；验证侧按空选择跳过
+            # coverage 数据要求
+            report.update(status="passed")
+            report_path.write_text(json.dumps(report, separators=(",", ":")) + "\n")
+            return
+        if not executed or not data.is_file():
+            raise ShardError("shard produced no coverage")
+        report.update(
+            status="passed",
+            coverage_sha256=hashlib.sha256(data.read_bytes()).hexdigest(),
+        )
+        report_path.write_text(json.dumps(report, separators=(",", ":")) + "\n")
 
 
 def _verify_capacity(directory: Path, commit: str) -> list[Path]:

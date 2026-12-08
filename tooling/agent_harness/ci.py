@@ -27,14 +27,12 @@ FAST_JOBS = frozenset(
         "skill-validation",
         "repository-policy",
         "security-quick",
-        "backend-quality",
         "backend-types",
         "marker-dump",
         "backend-shards",
         "backend-tests",
         "architecture-harness",
         "api-contract",
-        "release-policy",
         "web-quality",
         "web-build",
     }
@@ -53,7 +51,6 @@ _ALWAYS = {"repository-policy", "security-quick"}
 _FAST_WEB = {"web-quality", "web-build", "api-contract"}
 _DEEP_WEB = {"web-prototype", "system-e2e", "security-full"}
 _FAST_BACKEND = {
-    "backend-quality",
     "backend-types",
     "marker-dump",
     "backend-shards",
