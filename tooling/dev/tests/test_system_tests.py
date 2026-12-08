@@ -2,8 +2,16 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
 from hashlib import sha256
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 from tooling.dev import system_tests
@@ -468,16 +476,25 @@ def test_run_fixture_lanes_runs_all_lanes_concurrently_and_collects_all_failures
     ) -> None:
         assert capture_output is True
         assert acceptance.isolate_web_dist is True
+        # Concurrent lanes share the cores; a value set by the caller wins.
+        share = str(max(1, (os.cpu_count() or 1) // 3))
+        assert _environment["POLARS_MAX_THREADS"] == share
+        assert _environment["MKL_NUM_THREADS"] == share
+        assert _environment["OMP_NUM_THREADS"] == "3"
         executed.append(acceptance.spec)
         if acceptance.spec in {"lane-a.spec.ts", "lane-c.spec.ts"}:
             raise RuntimeError(f"boom {acceptance.spec}")
 
     monkeypatch.setattr(system_tests, "_run_fixture_acceptance", fake_acceptance)
+    environment = {
+        "DITTO_SYSTEM_OUTPUT_ROOT": str(tmp_path / "out"),
+        "OMP_NUM_THREADS": "3",
+    }
 
     outcomes = system_tests._run_fixture_lanes(
         tmp_path,
         "/toolchain/node",
-        {"DITTO_SYSTEM_OUTPUT_ROOT": str(tmp_path / "out")},
+        environment,
         tmp_path / "apps/web",
         lanes=lanes,
         workers=3,
@@ -488,3 +505,251 @@ def test_run_fixture_lanes_runs_all_lanes_concurrently_and_collects_all_failures
     passed = {o.name for o in outcomes if o.error is None}
     assert failed == {"lane-a", "lane-c"}
     assert passed == {"lane-b"}
+    assert "POLARS_MAX_THREADS" not in environment
+
+
+def test_interrupt_stops_lanes_in_flight_and_never_starts_queued_ones(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lanes = tuple(
+        system_tests._FixtureLane(
+            f"app:{index}", f"p-{index}-", f"lane-{index}.spec.ts"
+        )
+        for index in range(6)
+    )
+    spawned: list[object] = []
+    stopped: list[object] = []
+    release = threading.Event()
+    interrupt = threading.Event()
+
+    class _Server:
+        def poll(self) -> None:
+            return None
+
+    def fake_acceptance(
+        _root: Path,
+        _node: str,
+        _api_port: int,
+        _environment: dict[str, str],
+        *,
+        acceptance: _FixtureAcceptance,
+        capture_output: bool = False,
+    ) -> None:
+        server = cast(subprocess.Popen[bytes], _Server())
+        system_tests._SPAWNED_PROCESSES.add(server)
+        spawned.append(server)
+        assert release.wait(10), "interrupt never stopped the lanes in flight"
+
+    def fake_terminate(server: object) -> None:
+        stopped.append(server)
+        release.set()
+
+    def interrupt_when_told(_futures: object) -> None:
+        assert interrupt.wait(10)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(
+        system_tests, "_SPAWNED_PROCESSES", system_tests._SpawnedProcesses()
+    )
+    monkeypatch.setattr(system_tests, "_run_fixture_acceptance", fake_acceptance)
+    monkeypatch.setattr(system_tests, "terminate_managed", fake_terminate)
+    monkeypatch.setattr(system_tests, "as_completed", interrupt_when_told)
+    outcome: dict[str, BaseException] = {}
+
+    def run() -> None:
+        try:
+            system_tests._run_fixture_lanes(
+                tmp_path, "/toolchain/node", {}, tmp_path, lanes=lanes, workers=2
+            )
+        except KeyboardInterrupt as error:
+            outcome["error"] = error
+
+    runner = threading.Thread(target=run)
+    runner.start()
+    deadline = time.monotonic() + 10
+    while len(spawned) < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    interrupt.set()
+    runner.join(10)
+
+    assert not runner.is_alive()
+    assert isinstance(outcome.get("error"), KeyboardInterrupt)
+    assert len(spawned) == 2
+    assert stopped == spawned
+    cancelled = system_tests._LaneRun(
+        root=tmp_path,
+        node="/toolchain/node",
+        environment={},
+        web_root=tmp_path,
+        ports=system_tests._PortPool(),
+        cancel=threading.Event(),
+    )
+    cancelled.cancel.set()
+    skipped = system_tests._execute_fixture_lane(
+        lanes[0], cancelled, capture_output=False
+    )
+    assert skipped.error == "interrupted before start"
+    assert len(spawned) == 2
+
+
+def test_spawn_ready_separates_a_lost_port_from_a_failing_server(
+    tmp_path: Path,
+) -> None:
+    bind = (
+        "import socket, sys, time\n"
+        "server = socket.socket()\n"
+        "server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n"
+        "server.bind(('127.0.0.1', int(sys.argv[1])))\n"
+        "server.listen(1)\n"
+        "time.sleep(60)\n"
+    )
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as holder:
+        holder.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        holder.bind(("127.0.0.1", 0))
+        holder.listen(1)
+        taken = holder.getsockname()[1]
+        with pytest.raises(system_tests._PortCollision, match=f"holds port {taken}"):
+            system_tests._spawn_ready(
+                [sys.executable, "-c", bind, str(taken)],
+                tmp_path,
+                {},
+                port=taken,
+                path="/",
+                timeout=10,
+            )
+    with pytest.raises(RuntimeError, match="before readiness") as failed:
+        system_tests._spawn_ready(
+            [sys.executable, "-c", "import sys; sys.exit(3)"],
+            tmp_path,
+            {},
+            port=available_port(0),
+            path="/",
+            timeout=10,
+        )
+    assert not isinstance(failed.value, system_tests._PortCollision)
+
+
+def test_fixture_lane_retries_with_fresh_ports_only_after_a_collision(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _Pool(system_tests._PortPool):
+        def __init__(self) -> None:
+            super().__init__()
+            self._pairs = iter([(18101, 18102), (18201, 18202), (18301, 18302)])
+            self.released: list[tuple[int, int]] = []
+
+        def acquire(self) -> tuple[int, int]:
+            return next(self._pairs)
+
+        def release(self, api_port: int, web_port: int) -> None:
+            self.released.append((api_port, web_port))
+
+    def fake_lane(
+        _root: Path,
+        _node: str,
+        api_port: int,
+        _environment: dict[str, str],
+        **_keywords: object,
+    ) -> None:
+        seen.append(api_port)
+        if api_port in colliding:
+            raise system_tests._PortCollision(f"another process holds port {api_port}")
+
+    lane = system_tests._FixtureLane("app:a", "p-a-", "lane-a.spec.ts")
+    seen: list[int] = []
+    colliding: set[int] = {18101}
+    monkeypatch.setattr(system_tests, "_run_fixture_acceptance", fake_lane)
+
+    def fresh_run() -> tuple[system_tests._LaneRun, _Pool]:
+        pool = _Pool()
+        return (
+            system_tests._LaneRun(
+                root=tmp_path,
+                node="/toolchain/node",
+                environment={},
+                web_root=tmp_path,
+                ports=pool,
+                cancel=threading.Event(),
+            ),
+            pool,
+        )
+
+    run, pool = fresh_run()
+    recovered = system_tests._execute_fixture_lane(lane, run, capture_output=False)
+
+    assert recovered.error is None
+    assert seen == [18101, 18201]
+    assert pool.released == [(18101, 18102), (18201, 18202)]
+    run, pool = fresh_run()
+    seen.clear()
+    colliding.update({18201, 18301})
+    exhausted = system_tests._execute_fixture_lane(lane, run, capture_output=False)
+
+    assert exhausted.error == "another process holds port 18301"
+    assert seen == [18101, 18201, 18301]
+    assert pool.released == [(18101, 18102), (18201, 18202), (18301, 18302)]
+
+
+def test_system_runner_takes_the_interrupt_path_on_sigterm(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    handlers: list[object] = []
+
+    def fake_signal(_signum: int, handler: object) -> None:
+        handlers.append(handler)
+
+    monkeypatch.setattr(system_tests.signal, "signal", fake_signal)
+    monkeypatch.setattr(system_tests.shutil, "which", lambda _name: None)
+
+    assert system_tests.main([]) == 1
+
+    assert len(handlers) == 1
+    assert callable(handlers[0])
+    with pytest.raises(KeyboardInterrupt):
+        handlers[0](signal.SIGTERM, None)
+
+
+def test_interrupt_stops_a_captured_command_running_in_a_lane(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    spawned: list[subprocess.Popen[bytes]] = []
+    real_spawn = system_tests.spawn_managed
+
+    def recording_spawn(*args: Any, **keywords: Any) -> subprocess.Popen[bytes]:
+        process = real_spawn(*args, **keywords)
+        spawned.append(process)
+        return process
+
+    def run() -> None:
+        try:
+            system_tests._run(
+                [sys.executable, "-c", "import time; time.sleep(60)"],
+                tmp_path,
+                {},
+                capture_output=True,
+            )
+        except RuntimeError as error:
+            outcome["error"] = error
+
+    monkeypatch.setattr(
+        system_tests, "_SPAWNED_PROCESSES", system_tests._SpawnedProcesses()
+    )
+    monkeypatch.setattr(system_tests, "spawn_managed", recording_spawn)
+    outcome: dict[str, BaseException] = {}
+    runner = threading.Thread(target=run)
+    runner.start()
+    deadline = time.monotonic() + 10
+    while not spawned and time.monotonic() < deadline:
+        time.sleep(0.01)
+    # The child only counts as registered once a terminate sweep reaps it.
+    while spawned[0].poll() is None and time.monotonic() < deadline:
+        system_tests._SPAWNED_PROCESSES.terminate_all()
+        time.sleep(0.01)
+    runner.join(10)
+
+    assert not runner.is_alive()
+    assert isinstance(outcome.get("error"), RuntimeError)
+    assert spawned[0].poll() is not None

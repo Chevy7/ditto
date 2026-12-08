@@ -8,6 +8,8 @@ import hashlib
 import json
 import os
 import shutil
+import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -17,6 +19,7 @@ from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
+from types import FrameType
 
 from tooling.dev.supervisor import (
     backend_command,
@@ -44,9 +47,21 @@ METRICS_EXPORTER=none
 VM_ENDPOINT=http://127.0.0.1:9/disabled
 """
 _FULL_GIT_SHA_LENGTH = 40
-_DEFAULT_WORKERS = min(4, os.cpu_count() or 1)
+# Two cores per lane: one for the fixture API and one for Chromium and Vite.
+_DEFAULT_WORKERS = max(1, min(4, (os.cpu_count() or 1) // 2))
 _MAX_PORT_ALLOCATION_ATTEMPTS = 64
+_MAX_PORT_ATTEMPTS = 3
+# Fixture APIs seed Polars data before serving; lanes seeding side by side on a
+# loaded host need the same budget as the primary API, not the serial-era 30s.
+_FIXTURE_READINESS_SECONDS = 60
 _FAILED_OUTPUT_LINES = 60
+# Native pools seeded by concurrent lanes; capped per lane like the CI shards.
+_LANE_THREAD_CAPS = (
+    "POLARS_MAX_THREADS",
+    "OMP_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "MKL_NUM_THREADS",
+)
 
 PRIMARY_SPECS: tuple[str, ...] = (
     "cohort.spec.ts",
@@ -287,6 +302,47 @@ class _PortPool:
             self._reserved.discard(web_port)
 
 
+class _PortCollision(RuntimeError):
+    """Another process bound a lane port between allocation and the server bind."""
+
+
+def _port_taken(port: int) -> bool:
+    """Tell a lost race for ``port`` apart from a server that failed on its own."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind(("127.0.0.1", port))
+        except OSError:
+            return True
+        return False
+
+
+class _SpawnedProcesses:
+    """Managed processes started by this run, so an interrupt can stop them all."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._processes: list[subprocess.Popen[bytes]] = []
+
+    def add(self, process: subprocess.Popen[bytes]) -> None:
+        with self._lock:
+            self._processes.append(process)
+
+    def terminate_all(self) -> None:
+        with self._lock:
+            processes, self._processes = self._processes, []
+        for process in processes:
+            if process.poll() is None:
+                try:
+                    terminate_managed(process)
+                except (OSError, RuntimeError):
+                    # A lane may be terminating the same group; keep stopping the rest.
+                    pass
+
+
+_SPAWNED_PROCESSES = _SpawnedProcesses()
+
+
 def _resolve_lanes(requested: Sequence[str]) -> tuple[bool, list[_FixtureLane]]:
     """Resolve CLI ``--lane`` selectors into (run_primary, fixture_lanes)."""
     if not requested:
@@ -354,24 +410,27 @@ def _run(
     *,
     capture_output: bool = False,
 ) -> None:
-    result = subprocess.run(
-        command,
-        cwd=root,
-        env=environment,
-        stdout=subprocess.PIPE if capture_output else None,
-        stderr=subprocess.STDOUT if capture_output else None,
-        text=capture_output,
-        errors="replace" if capture_output else None,
-        check=False,
-    )
-    if result.returncode != 0:
-        detail = ""
-        if capture_output and result.stdout:
-            tail = "\n".join(result.stdout.splitlines()[-_FAILED_OUTPUT_LINES:])
-            detail = f"\n{tail}"
+    """Run one tool to completion; captured runs are stopped by an interrupt."""
+    detail = ""
+    if capture_output:
+        process = spawn_managed(command, root, environment, capture_output=True)
+        _SPAWNED_PROCESSES.add(process)
+        try:
+            output, _ = process.communicate()
+        except BaseException:
+            terminate_managed(process)
+            raise
+        code = process.returncode
+        detail = "\n".join(
+            output.decode(errors="replace").splitlines()[-_FAILED_OUTPUT_LINES:]
+        )
+    else:
+        result = subprocess.run(command, cwd=root, env=environment, check=False)
+        code = result.returncode
+    if code != 0:
         raise RuntimeError(
-            f"command failed with exit code {result.returncode}: "
-            + f"{' '.join(command)}{detail}"
+            f"command failed with exit code {code}: {' '.join(command)}"
+            + (f"\n{detail}" if detail else "")
         )
 
 
@@ -530,10 +589,16 @@ def _spawn_ready(
     timeout: float,
 ) -> subprocess.Popen[bytes]:
     process = spawn_managed(command, root, environment)
+    _SPAWNED_PROCESSES.add(process)
     try:
         wait_until_ready("127.0.0.1", port, path, process, timeout)
-    except BaseException:
+    except BaseException as error:
         terminate_managed(process)
+        if isinstance(error, (RuntimeError, TimeoutError)) and _port_taken(port):
+            # Allocated ports are probed, not held, so another process can win the bind.
+            raise _PortCollision(
+                f"another process holds port {port}: {error}"
+            ) from error
         raise
     return process
 
@@ -634,6 +699,23 @@ def _run_primary_cohort(
             terminate_managed(web_process)
 
 
+def _run_primary_lane(
+    root: Path,
+    web_root: Path,
+    node: str,
+    api_port: int,
+    web_port: int,
+    environment: dict[str, str],
+) -> _LaneOutcome:
+    _write_runtime_config(web_root, api_port)
+    started = time.monotonic()
+    try:
+        _run_primary_cohort(root, web_root, node, api_port, web_port, environment)
+    except (OSError, RuntimeError, TimeoutError, ValueError) as error:
+        return _LaneOutcome("primary", time.monotonic() - started, str(error))
+    return _LaneOutcome("primary", time.monotonic() - started)
+
+
 def _lane_environment(
     environment: Mapping[str, str],
     fixture_root: Path,
@@ -711,7 +793,7 @@ def _run_fixture_acceptance(
             fixture_environment,
             port=api_port,
             path="/healthz",
-            timeout=30,
+            timeout=_FIXTURE_READINESS_SECONDS,
         )
         web_process: subprocess.Popen[bytes] | None = None
         try:
@@ -768,39 +850,66 @@ class _LaneOutcome:
     error: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class _LaneRun:
+    """What every fixture lane of one run shares."""
+
+    root: Path
+    node: str
+    environment: dict[str, str]
+    web_root: Path
+    ports: _PortPool
+    cancel: threading.Event
+
+
 def _execute_fixture_lane(
-    lane: _FixtureLane,
-    *,
-    root: Path,
-    node: str,
-    environment: dict[str, str],
-    web_root: Path,
-    ports: _PortPool,
-    capture_output: bool,
+    lane: _FixtureLane, run: _LaneRun, *, capture_output: bool
 ) -> _LaneOutcome:
+    if run.cancel.is_set():
+        return _LaneOutcome(lane.name, 0.0, "interrupted before start")
     started = time.monotonic()
-    lane_api_port, lane_web_port = ports.acquire()
+    detail = "lane did not run"
+    for attempt in range(1, _MAX_PORT_ATTEMPTS + 1):
+        lane_api_port, lane_web_port = run.ports.acquire()
+        try:
+            _run_fixture_acceptance(
+                run.root,
+                run.node,
+                lane_api_port,
+                run.environment,
+                acceptance=_FixtureAcceptance(
+                    command=_fixture_api_command(lane.target, lane_api_port),
+                    prefix=lane.prefix,
+                    spec=lane.spec,
+                    web_root=run.web_root,
+                    web_port=lane_web_port,
+                    isolate_web_dist=True,
+                ),
+                capture_output=capture_output,
+            )
+            return _LaneOutcome(lane.name, time.monotonic() - started)
+        except _PortCollision as error:
+            detail = str(error)
+            retry = f"({attempt}/{_MAX_PORT_ATTEMPTS})"
+            print(
+                f"system: {lane.name}: {error}; retrying {retry}",
+                file=sys.stderr,
+                flush=True,
+            )
+        except (OSError, RuntimeError, TimeoutError, ValueError) as error:
+            return _LaneOutcome(lane.name, time.monotonic() - started, str(error))
+        finally:
+            run.ports.release(lane_api_port, lane_web_port)
+    return _LaneOutcome(lane.name, time.monotonic() - started, detail)
+
+
+def _join_lanes(executor: ThreadPoolExecutor) -> None:
+    """Wait for lanes in flight; a repeated interrupt still gets one clean wait."""
     try:
-        _run_fixture_acceptance(
-            root,
-            node,
-            lane_api_port,
-            environment,
-            acceptance=_FixtureAcceptance(
-                command=_fixture_api_command(lane.target, lane_api_port),
-                prefix=lane.prefix,
-                spec=lane.spec,
-                web_root=web_root,
-                web_port=lane_web_port,
-                isolate_web_dist=True,
-            ),
-            capture_output=capture_output,
-        )
-        return _LaneOutcome(lane.name, time.monotonic() - started)
-    except (OSError, RuntimeError, TimeoutError, ValueError) as error:
-        return _LaneOutcome(lane.name, time.monotonic() - started, str(error))
-    finally:
-        ports.release(lane_api_port, lane_web_port)
+        executor.shutdown(wait=True, cancel_futures=True)
+    except KeyboardInterrupt:
+        _SPAWNED_PROCESSES.terminate_all()
+        executor.shutdown(wait=False, cancel_futures=True)
 
 
 def _run_fixture_lanes(
@@ -816,42 +925,43 @@ def _run_fixture_lanes(
     """Run every selected fixture lane with bounded concurrency and collect results."""
     if not lanes:
         return []
-    pool_ports = ports or _PortPool()
     effective_workers = max(1, min(workers, len(lanes)))
-    capture_output = effective_workers > 1
+    concurrent = effective_workers > 1
+    if concurrent:
+        # Lanes seeding at the same time otherwise oversubscribe the cores and
+        # miss the fixture readiness deadline: each gets an equal share of cores.
+        environment = dict(environment)
+        for name in _LANE_THREAD_CAPS:
+            environment.setdefault(
+                name, str(max(1, (os.cpu_count() or 1) // effective_workers))
+            )
+    run = _LaneRun(
+        root=root,
+        node=node,
+        environment=environment,
+        web_root=web_root,
+        ports=ports or _PortPool(),
+        cancel=threading.Event(),
+    )
     outcomes: list[_LaneOutcome] = []
-    if effective_workers == 1:
-        for lane in lanes:
-            outcome = _execute_fixture_lane(
-                lane,
-                root=root,
-                node=node,
-                environment=environment,
-                web_root=web_root,
-                ports=pool_ports,
-                capture_output=False,
-            )
-            _report_lane(outcome)
-            outcomes.append(outcome)
-        return outcomes
-    with ThreadPoolExecutor(max_workers=effective_workers) as executor:
+    executor = ThreadPoolExecutor(max_workers=effective_workers)
+    try:
         futures = [
-            executor.submit(
-                _execute_fixture_lane,
-                lane,
-                root=root,
-                node=node,
-                environment=environment,
-                web_root=web_root,
-                ports=pool_ports,
-                capture_output=capture_output,
-            )
+            executor.submit(_execute_fixture_lane, lane, run, capture_output=concurrent)
             for lane in lanes
         ]
         for future in as_completed(futures):
             outcome = future.result()
             _report_lane(outcome)
             outcomes.append(outcome)
+    except BaseException:
+        # Stop lanes in flight before their temporary roots are removed, and
+        # never let a queued lane start on a run that is being torn down.
+        run.cancel.set()
+        _SPAWNED_PROCESSES.terminate_all()
+        raise
+    finally:
+        _join_lanes(executor)
     return outcomes
 
 
@@ -889,7 +999,13 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _interrupt(_signum: int, _frame: FrameType | None) -> None:
+    raise KeyboardInterrupt
+
+
 def main(argv: Sequence[str] | None = None) -> int:
+    # SIGTERM takes the Ctrl-C path so lanes in flight stop before their cleanup.
+    signal.signal(signal.SIGTERM, _interrupt)
     root = Path(__file__).resolve().parents[2]
     web_root = root / "apps" / "web"
     bun = shutil.which("bun")
@@ -926,19 +1042,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             else:
                 _run([bun, "run", "build"], web_root, environment)
             if run_primary:
-                _write_runtime_config(web_root, api_port)
-                primary_started = time.monotonic()
-                try:
-                    _run_primary_cohort(
-                        root, web_root, node, api_port, web_port, environment
-                    )
-                    primary_outcome = _LaneOutcome(
-                        "primary", time.monotonic() - primary_started
-                    )
-                except (OSError, RuntimeError, TimeoutError, ValueError) as error:
-                    primary_outcome = _LaneOutcome(
-                        "primary", time.monotonic() - primary_started, str(error)
-                    )
+                primary_outcome = _run_primary_lane(
+                    root, web_root, node, api_port, web_port, environment
+                )
                 _report_lane(primary_outcome)
                 outcomes.append(primary_outcome)
             ports.release(api_port, web_port)
@@ -963,6 +1069,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         if failed:
             names = ", ".join(outcome.name for outcome in failed)
             raise RuntimeError(f"{len(failed)} system lane(s) failed: {names}")
+    except KeyboardInterrupt:
+        print("System tests interrupted.", file=sys.stderr)
+        return 130
     except (OSError, RuntimeError, TimeoutError, ValueError) as error:
         print(f"System tests failed: {error}", file=sys.stderr)
         return 1

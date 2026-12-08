@@ -302,16 +302,31 @@ def wait_until_listening(
 
 
 def spawn_managed(
-    command: list[str], root: Path, environment: Mapping[str, str]
+    command: list[str],
+    root: Path,
+    environment: Mapping[str, str],
+    *,
+    capture_output: bool = False,
 ) -> subprocess.Popen[bytes]:
+    stdout = subprocess.PIPE if capture_output else None
+    stderr = subprocess.STDOUT if capture_output else None
     if os.name == "nt":
         return subprocess.Popen(
             command,
             cwd=root,
             env=environment,
             creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
+            stdout=stdout,
+            stderr=stderr,
         )
-    return subprocess.Popen(command, cwd=root, env=environment, start_new_session=True)
+    return subprocess.Popen(
+        command,
+        cwd=root,
+        env=environment,
+        start_new_session=True,
+        stdout=stdout,
+        stderr=stderr,
+    )
 
 
 def _process_group_exists(process_group: int) -> bool:
