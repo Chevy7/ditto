@@ -366,7 +366,7 @@ def _qualified_financial_members(
         labels = ", ".join(field for field, _ in required)
         reasons.append(
             f"{name}({labels or '披露记录'}) {len(available)}/{len(members)}"
-            + f", 版本知识日 {first} 至 {last}"
+            + f", 知识日 {first} 至 {last}"
         )
     if roe_inputs.keys() == _FINANCIAL_DATASETS:
         aligned = (

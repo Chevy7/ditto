@@ -68,6 +68,28 @@ def test_two_values_observed_together_are_refused() -> None:
         resolve_financial_disclosures(statements, date(2026, 12, 8))
 
 
+def test_a_null_in_the_latest_receipt_covers_an_earlier_value() -> None:
+    """The latest receipt wins as it came: a dropped amount is not refilled."""
+    dropped = pl.concat(
+        [
+            _statements().head(1),
+            _statements()
+            .head(1)
+            .with_columns(
+                pl.lit(None, dtype=pl.Float64).alias("eps"),
+                pl.lit(_RECEIPTS["b"]).alias("_observed_at"),
+                pl.lit("b").alias("source_snapshot_id"),
+            ),
+        ]
+    )
+
+    disclosures = resolve_financial_disclosures(dropped, date(2026, 12, 8))
+
+    # A row is kept whole, so its snapshot still proves every amount it carries.
+    assert disclosures["eps"].to_list() == [None]
+    assert disclosures["source_snapshot_id"].to_list() == ["b"]
+
+
 @pytest.mark.parametrize(
     ("column", "values"),
     [

@@ -39,6 +39,7 @@
 - local-153：决策改读财报包。
 - local-154：复权因子与除权日对账。
 - local-156：数据清理。
+- local-161：研究线、历史证券池线和几处查询读取方仍按取得时间读取，待转换。
 - [0003 数据存储策略](0003-data-storage-strategy.md)：发布包的结构不变。
 
 以上各票在仓库的本地任务记录（`docs/evidence/734-local-handoff/local-tickets/`）里，本决策提交时尚未入库。

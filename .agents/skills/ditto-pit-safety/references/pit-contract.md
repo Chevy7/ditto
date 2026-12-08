@@ -4,12 +4,18 @@
 
 At decision time `T`, a row is usable only if every required visibility condition is satisfied:
 
-- its business time is no later than the declared cutoff: trade date for quotes, factors and status, announcement date for filings (statements and indicators from the next day), effective dates for identity and classification;
+- its business time is no later than the declared cutoff: the trade date for adjustment factors and status, the day after the session for quotes and valuation, the day after the announcement for filings (statements and indicators), effective dates for identity and classification;
 - where it carries an effective interval, that interval is effective at the requested as-of time;
 - it belongs to the publication the read is bound to;
 - required identity and time metadata are present.
 
 Among the usable rows of one record, take the latest. The workstation's receipt time (`available_at`, `observed_at`, `published_at`) does not gate historical visibility; it only decides whether a row exists yet for a real-time decision ([ADR 0020](../../../docs/adr/0020-point-in-time-by-business-time-only.md)).
+
+## Scope
+
+ADR 0020 is implemented for the nightly decision publications: quotes, adjustment factors, status, valuation, industry mapping, membership intervals, financial statements and financial indicators. One exception to "latest wins": a financial indicator row the provider flags as a correction outranks an unflagged row of the same disclosure, whatever the receipt order.
+
+Other readers still select by receipt time until they are converted. Do not take them as examples of the rule: index weights, pledge ratios, ETF NAV, ETF listings, market context, the catalog roster lane, the research lane, and a market read whose cutoff predates the current release (`CanonicalMarket.bind` falls back to the release built before it). The live valuation reader refuses a price not yet received, which is the real-time use ADR 0020 keeps.
 
 Missing cutoff or identity metadata is an error for PIT-sensitive paths. Ignoring the cutoff and falling back to whatever is latest is not safe.
 
