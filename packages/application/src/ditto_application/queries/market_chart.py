@@ -21,6 +21,7 @@ from ditto_kernel.identity import InstrumentId
 
 from ditto_application.canonical_market import CanonicalMarket
 from ditto_application.exceptions import AppQueryError
+from ditto_application.published_history import factor_dataset
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_application.queries.retained_calendar import (
@@ -918,21 +919,21 @@ class MarketChartQueryFacade:
             if request.asset_class == "stock"
             else {}
         )
-        factor_dataset = "fund_adj" if request.asset_class == "etf" else "adj_factor"
+        factor_name = factor_dataset(request.asset_class)
         factors = (
             _published_chart_factors(market, query, observed)
             if raw
             and request.adjustment != "none"
             and (
                 request.period != "weekly"
-                or factor_dataset in market.publication.manifest.datasets
+                or factor_name in market.publication.manifest.datasets
             )
             else {}
         )
         if factors:
             self._market.assert_adjustment_allowed(
                 allow_experimental_data=request.allow_experimental_data,
-                datasets=(factor_dataset,),
+                datasets=(factor_name,),
             )
         rows = _chart_rows(
             raw,
@@ -1222,11 +1223,11 @@ class MarketChartQueryFacade:
     ) -> tuple[dict[str, AdjustmentFactor], tuple[ProviderSnapshot, ...]]:
         factor_snapshots: tuple[ProviderSnapshot, ...] = ()
         factors: dict[str, AdjustmentFactor] = {}
-        factor_dataset = "fund_adj" if request.asset_class == "etf" else "adj_factor"
+        factor_name = factor_dataset(request.asset_class)
         if request.adjustment != "none":
             self._market.assert_adjustment_allowed(
                 allow_experimental_data=request.allow_experimental_data,
-                datasets=(factor_dataset,),
+                datasets=(factor_name,),
             )
             # Factors are consumed only for dates with price bars, so a
             # shard scoped solely to a suspended or authoritatively missing
@@ -1244,7 +1245,7 @@ class MarketChartQueryFacade:
                     - suspensions.keys()
                 )
             factor_snapshots = self._select_snapshots(
-                factor_dataset,
+                factor_name,
                 request.start_date,
                 request.end_date,
                 cutoff,
@@ -1269,7 +1270,7 @@ class MarketChartQueryFacade:
                     instrument_id=InstrumentId(request.instrument_id),
                     instrument_code=instrument_code,
                     window=(request.start_date, request.end_date),
-                    dataset_id=factor_dataset,
+                    dataset_id=factor_name,
                 )
                 if any(item.payload_retained for item in factor_snapshots)
                 else {}

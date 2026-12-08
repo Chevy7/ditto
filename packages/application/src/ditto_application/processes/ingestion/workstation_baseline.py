@@ -31,7 +31,7 @@ from ditto_data.services.canonical_data import (
     CanonicalRead,
     PublicationInputs,
 )
-from ditto_data.services.financial_statement_evidence import consolidated_statement_rows
+from ditto_data.services.financial_statement_scope import consolidated_statement_rows
 from ditto_platform.foundation import logger
 
 from ditto_application.exceptions import AppQueryError

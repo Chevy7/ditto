@@ -19,6 +19,7 @@ from ditto_data.services.market_types import AdjType
 from ditto_application.exceptions import AppProcessError
 from ditto_application.published_history import (
     ETF_CHART_SCOPE,
+    factor_dataset,
     open_trading_schedule,
     visible_daily_facts,
 )
@@ -97,8 +98,8 @@ class CanonicalMarket:
 
     def factors(self, query: CanonicalRead) -> pl.DataFrame:
         """Read each key's latest adjustment factor, known at its own session."""
-        dataset = "fund_adj" if self.asset_class == "etf" else "adj_factor"
-        return visible_daily_facts(self.read(dataset, query), self.cutoff)
+        factors = factor_dataset(self.asset_class)
+        return visible_daily_facts(self.read(factors, query), self.cutoff)
 
     def adjusted_prices(
         self, query: CanonicalRead, adjustment: AdjType

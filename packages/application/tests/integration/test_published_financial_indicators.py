@@ -106,14 +106,17 @@ def test_indicator_disclosure_keeps_the_value_fetched_last(tmp_path) -> None:
     ]
     assert not {"available_at", "observed_at", "values_sha256"} & set(frame.columns)
 
-    # Each disclosure is known from its announcement day, whenever it was fetched.
+    # Each disclosure is known from the day after its announcement, whenever it
+    # was fetched.
     window = CanonicalRead(start=date(2026, 1, 1), end=_PERIOD, instrument_ids=(1,))
-    with pytest.raises(AppQueryError, match="no verified version"):
-        financial_indicators_as_of(canonical, window, date(2026, 10, 29))
+    for announced in (date(2026, 10, 29), date(2026, 10, 30)):
+        with pytest.raises(AppQueryError, match="no disclosure known"):
+            financial_indicators_as_of(canonical, window, announced)
     for cutoff, eps in (
-        (date(2026, 10, 30), 0.47),
+        (date(2026, 10, 31), 0.47),
         (date(2026, 11, 19), 0.47),
-        (date(2026, 11, 20), 0.50),
+        (date(2026, 11, 20), 0.47),
+        (date(2026, 11, 21), 0.50),
     ):
         visible = financial_indicators_as_of(canonical, window, cutoff)
         assert visible["eps"].to_list() == [eps]

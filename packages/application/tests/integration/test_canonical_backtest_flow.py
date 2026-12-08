@@ -61,6 +61,7 @@ from ditto_data.provider import BarQuery
 from ditto_data.services.canonical_data import (
     CanonicalDataService,
     CanonicalDataset,
+    CanonicalRead,
     PublicationInputs,
 )
 from ditto_data.services.paid_rights import RetainedPaidRightsSnapshot
@@ -438,6 +439,40 @@ def test_published_stock_history_uses_the_latest_factor_at_every_decision(
     for decision in ("2026-11-20", "2026-11-27"):
         checked.decision_dates = (decision,)
         checked.verify_published_readability(
+            request, request.ticker_ids, stock_lookback=4
+        )
+    _assert_missing_factor_is_refused(restarted, bound, request)
+
+
+def _assert_missing_factor_is_refused(service, bound, request):
+    """A decision whose lookback reaches a bar without any factor is still refused."""
+    factors = service.read(bound, "adj_factor", CanonicalRead()).tail(3)
+    gapped = service.publish(
+        {
+            name: CanonicalDataset(
+                factors if name == "adj_factor" else service.read(bound, name),
+                definition.date_column,
+                definition.key_columns,
+                definition.time_semantics,
+            )
+            for name, definition in bound.manifest.datasets.items()
+        },
+        bound.manifest.inputs,
+    )
+    refused = FrozenHistoryProvider.from_publication(service, service.bind(gapped))
+    refused.membership_intervals = [
+        {
+            "instrument_id": int(iid),
+            "effective_from": request.start,
+            "effective_to": None,
+        }
+        for iid in request.ticker_ids.values()
+    ]
+    refused.decision_dates = ("2026-11-20",)
+    with pytest.raises(
+        AppBuilderError, match="决策日 2026-11-20 缺少已核验股票复权因子"
+    ):
+        refused.verify_published_readability(
             request, request.ticker_ids, stock_lookback=4
         )
 

@@ -529,8 +529,9 @@ async def test_indicator_route_reads_a_disclosure_from_its_announcement(
                 "end_date": "2026-09-30",
                 "allow_experimental_data": "true",
             }
-            # The value fetched on 12-02 is already the disclosure's on 10-30.
-            for as_of in ("2026-10-30", "2026-11-26", "2026-12-02"):
+            # Known from the day after its 10-30 announcement; the value fetched on
+            # 12-02 is already the disclosure's.
+            for as_of in ("2026-10-31", "2026-11-26", "2026-12-02"):
                 response = await client.get(
                     "/api/v1/fundamental/indicators",
                     params=params | {"as_of_date": as_of},
@@ -543,11 +544,12 @@ async def test_indicator_route_reads_a_disclosure_from_its_announcement(
                 assert row["data_version_id"] == version
                 assert row["source_snapshot_id"] == "revised"
 
-            missing = await client.get(
-                "/api/v1/fundamental/indicators",
-                params=params | {"as_of_date": "2026-10-29"},
-            )
-            assert missing.status_code == 400, missing.text
-            assert "no verified version" in missing.json()["detail"]
+            for unknown in ("2026-10-29", "2026-10-30"):
+                missing = await client.get(
+                    "/api/v1/fundamental/indicators",
+                    params=params | {"as_of_date": unknown},
+                )
+                assert missing.status_code == 400, missing.text
+                assert "no disclosure known" in missing.json()["detail"]
     finally:
         await container.close()

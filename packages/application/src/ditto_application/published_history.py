@@ -177,6 +177,11 @@ def open_trading_schedule(
     )
 
 
+def factor_dataset(asset_class: str) -> str:
+    """Name the latest-projection adjustment factors of a market (ADR 0020)."""
+    return "fund_adj" if asset_class == "etf" else "adj_factor"
+
+
 def visible_daily_facts(frame: pl.DataFrame, cutoff: datetime) -> pl.DataFrame:
     """
     A daily fact is known at its knowledge date and never before its close.

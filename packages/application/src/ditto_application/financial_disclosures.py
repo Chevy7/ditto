@@ -3,14 +3,14 @@
 from datetime import date
 
 import polars as pl
-from ditto_data.services.financial_statement_evidence import consolidated_statement_rows
+from ditto_data.services.financial_statement_scope import consolidated_statement_rows
 
 from ditto_application.exceptions import AppBuilderError
 
 FINANCIAL_DISCLOSURE_COLUMN = "source_disclosure_date"
 
 
-def resolve_financial_versions(frame: pl.DataFrame, cutoff: date) -> pl.DataFrame:
+def resolve_financial_disclosures(frame: pl.DataFrame, cutoff: date) -> pl.DataFrame:
     """Let the latest observed value of a disclosure cover earlier ones (ADR 0020)."""
     frame = consolidated_statement_rows(frame)
     disclosure_key = ["source_ticker", "report_date", "knowledge_date"]

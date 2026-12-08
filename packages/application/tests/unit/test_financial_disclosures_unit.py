@@ -5,9 +5,9 @@ from datetime import UTC, date, datetime
 import polars as pl
 import pytest
 from ditto_application.exceptions import AppBuilderError
-from ditto_application.financial_versions import (
+from ditto_application.financial_disclosures import (
     FINANCIAL_DISCLOSURE_COLUMN,
-    resolve_financial_versions,
+    resolve_financial_disclosures,
 )
 
 pytestmark = pytest.mark.pit
@@ -34,10 +34,10 @@ def _statements() -> pl.DataFrame:
 
 
 def test_backfilled_disclosures_are_known_right_after_their_announcement() -> None:
-    versions = resolve_financial_versions(_statements(), date(2026, 12, 8))
+    disclosures = resolve_financial_disclosures(_statements(), date(2026, 12, 8))
 
     # The same disclosure fetched twice keeps one row: the value observed last.
-    assert versions.rows(named=True) == [
+    assert disclosures.rows(named=True) == [
         {
             "source_ticker": "000001.SZ",
             "report_date": _PERIOD,
@@ -55,7 +55,7 @@ def test_backfilled_disclosures_are_known_right_after_their_announcement() -> No
             FINANCIAL_DISCLOSURE_COLUMN: date(2014, 8, 30),
         },
     ]
-    announced_today = resolve_financial_versions(_statements(), date(2014, 8, 29))
+    announced_today = resolve_financial_disclosures(_statements(), date(2014, 8, 29))
     assert announced_today["eps"].to_list() == [1.2]
 
 
@@ -65,7 +65,7 @@ def test_two_values_observed_together_are_refused() -> None:
     )
 
     with pytest.raises(AppBuilderError, match="conflicting values at one receipt time"):
-        resolve_financial_versions(statements, date(2026, 12, 8))
+        resolve_financial_disclosures(statements, date(2026, 12, 8))
 
 
 @pytest.mark.parametrize(
@@ -78,7 +78,7 @@ def test_two_values_observed_together_are_refused() -> None:
 def test_unusable_amounts_are_left_out(column: str, values: list[object]) -> None:
     statements = _statements().with_columns(pl.Series(column, values))
 
-    versions = resolve_financial_versions(statements, date(2026, 12, 8))
+    disclosures = resolve_financial_disclosures(statements, date(2026, 12, 8))
 
-    assert versions["eps"].to_list() == [1.2]
-    assert column not in versions.columns
+    assert disclosures["eps"].to_list() == [1.2]
+    assert column not in disclosures.columns

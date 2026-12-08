@@ -12,13 +12,15 @@ from ditto_application.published_history import FINANCIAL_INDICATOR_DATASET
 def financial_indicators_as_of(
     canonical: CanonicalDataService, window: CanonicalRead, cutoff: date
 ) -> pl.DataFrame:
-    """Use each report period's latest disclosure announced by the cutoff."""
+    """Use each report period's latest disclosure, as of a cutoff day."""
     publication = canonical.bind(scope_key=FINANCIAL_INDICATOR_DATASET)
     rows = canonical.read(publication, FINANCIAL_INDICATOR_DATASET, window)
-    visible = rows.filter(pl.col("knowledge_date") <= cutoff)
+    # A disclosure is knowable from the day after its announcement, like a
+    # statement (ADR 0020), so the cutoff has to be a later day.
+    visible = rows.filter(pl.col("knowledge_date") < cutoff)
     if visible.is_empty():
         raise AppQueryError(
-            "financial indicators have no verified version at this cutoff"
+            "financial indicators have no disclosure known at this cutoff"
         )
     key = ("instrument_id", "report_date")
     latest = visible.sort("knowledge_date", descending=True).unique(key, keep="first")

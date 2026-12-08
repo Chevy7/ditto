@@ -112,14 +112,14 @@ from pydantic import JsonValue
 
 from ditto_application.catalog_freshness import observed_at
 from ditto_application.exceptions import AppBuilderError
+from ditto_application.financial_disclosures import (
+    FINANCIAL_DISCLOSURE_COLUMN,
+    resolve_financial_disclosures,
+)
 from ditto_application.financial_factors import (
     qualified_net_margin,
     qualified_roe,
     statement_factor_values,
-)
-from ditto_application.financial_versions import (
-    FINANCIAL_DISCLOSURE_COLUMN,
-    resolve_financial_versions,
 )
 from ditto_application.processes.ingestion.data_provider import (
     frozen_interval_grid,
@@ -135,6 +135,7 @@ from ditto_application.published_history import (
     LateCashClaim,
     PreparedSourcePart,
     PublishedHistoryScope,
+    factor_dataset,
     open_trading_schedule,
 )
 
@@ -2218,7 +2219,7 @@ class FrozenHistoryProvider:
         return (
             f"{request.asset_class}_daily",
             f"{request.asset_class}_execution",
-            "fund_adj" if request.asset_class == "etf" else "adj_factor",
+            factor_dataset(request.asset_class),
             *gaps,
             *financials,
             *(("index_daily",) if request.benchmark else ()),
@@ -2255,7 +2256,7 @@ class FrozenHistoryProvider:
         self._ticker_ids = {**market_scope, **self._benchmark_ids}
         datasets = {
             f"{request.asset_class}_daily": market_scope,
-            "fund_adj" if request.asset_class == "etf" else "adj_factor": market_scope,
+            factor_dataset(request.asset_class): market_scope,
             "calendar": {"": InstrumentId(0)},
         }
         if request.asset_class == "stock":
@@ -3333,7 +3334,7 @@ class FrozenHistoryProvider:
             raise AppBuilderError(
                 f"missing retained {dataset}: {sorted(scope)} ..{end}"
             )
-        provider = resolve_financial_versions(_concat_retained(frames), disclosed)
+        provider = resolve_financial_disclosures(_concat_retained(frames), disclosed)
         if verified.is_empty():
             return provider
         disclosure_key = ["instrument_id", "report_date", FINANCIAL_DISCLOSURE_COLUMN]
@@ -5017,9 +5018,7 @@ class FrozenHistoryProvider:
         )
         remaining = list(query.instruments)
         quotes = self._frame_view(f"{self._asset_class}_daily")
-        factors = self._frame_view(
-            "fund_adj" if self._asset_class == "etf" else "adj_factor"
-        )
+        factors = self._frame_view(factor_dataset(self._asset_class))
         pieces: list[pl.DataFrame] = []
         span = max(10, lookback * 2)
         while remaining:
@@ -5098,10 +5097,10 @@ class FrozenHistoryProvider:
             self._reject_post_exit_quotes(
                 bars, asset_class=dataset.removesuffix("_daily")
             )
-        factor_dataset = "fund_adj" if self._asset_class == "etf" else "adj_factor"
+        factor_name = factor_dataset(self._asset_class)
         if query.adj != "none":
-            return self._adjust_bars(bars, query, lookback, factor_dataset)
-        factors = self._range(factor_dataset, query)
+            return self._adjust_bars(bars, query, lookback, factor_name)
+        factors = self._range(factor_name, query)
         if query.with_execution_state:
             return self._execution_bars(bars, factors, query)
         return self._warmup_bars(bars, factors, dataset)
@@ -5111,7 +5110,7 @@ class FrozenHistoryProvider:
         bars: pl.DataFrame,
         query: BarQuery,
         lookback: int | None,
-        factor_dataset: str,
+        factor_name: str,
     ) -> pl.DataFrame:
         if query.asof is None:
             raise AppBuilderError(
@@ -5127,7 +5126,7 @@ class FrozenHistoryProvider:
             # The causal as-of join still fails a security without any known factor.
             adjusted = adjust_retained_bars(
                 bars,
-                self._range(factor_dataset, query),
+                self._range(factor_name, query),
                 adj=AdjType(query.adj),
                 asof=cutoff,
             )

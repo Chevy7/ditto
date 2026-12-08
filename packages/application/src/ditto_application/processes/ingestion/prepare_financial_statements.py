@@ -12,15 +12,15 @@ from ditto_data.services.canonical_data import (
     CanonicalDataset,
     PublicationInputs,
 )
-from ditto_data.services.financial_statement_evidence import (
+from ditto_data.services.financial_statement_scope import (
     consolidated_statement_rows,
 )
 from ditto_data.services.fundamental_store import statement_query_columns
 
 from ditto_application.exceptions import AppProcessError
-from ditto_application.financial_versions import (
+from ditto_application.financial_disclosures import (
     FINANCIAL_DISCLOSURE_COLUMN,
-    resolve_financial_versions,
+    resolve_financial_disclosures,
 )
 from ditto_application.published_history import FINANCIAL_STATEMENT_SCOPE
 from ditto_application.settings import ResearchExecutionSettings
@@ -147,22 +147,22 @@ class PrepareFinancialStatements:
             sources.add(snapshot_id)
         if not observations:
             raise AppProcessError(f"{dataset} has no completed statement receipts")
-        versions = pl.concat(
+        disclosures = pl.concat(
             [
-                resolve_financial_versions(
+                resolve_financial_disclosures(
                     pl.concat(parts, how="diagonal_relaxed"), through
                 )
                 for parts in observations.values()
             ],
             how="diagonal_relaxed",
         )
-        if versions.is_empty():
-            raise AppProcessError(f"{dataset} has no qualified statement versions")
+        if disclosures.is_empty():
+            raise AppProcessError(f"{dataset} has no qualified statement disclosures")
         value_columns = tuple(
             name
             for name in statement_query_columns(dataset)
             if name not in (*_KEY, "instrument_id", "effective_from", "effective_to")
         )
         return CanonicalDataset(
-            versions.select(*_KEY, *value_columns), "knowledge_date", _KEY
+            disclosures.select(*_KEY, *value_columns), "knowledge_date", _KEY
         ), sources
