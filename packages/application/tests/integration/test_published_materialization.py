@@ -189,25 +189,20 @@ def test_log_free_float_cap_binds_the_compiled_factor_to_published_inputs(tmp_pa
     target = date(2026, 1, 7)
     valuations = pl.DataFrame(
         {
-            "instrument_id": [1, 1],
-            "trade_date": [target - timedelta(days=1)] * 2,
-            "knowledge_date": [target, target],
-            "effective_from": [target, target],
-            "effective_to": pl.Series([None, None], dtype=pl.Date),
-            "available_at": [
-                datetime(2026, 1, 7, 6, tzinfo=UTC),
-                datetime(2026, 1, 7, 7, 1, tzinfo=UTC),
-            ],
-            "source_snapshot_id": ["valuation-visible", "valuation-late"],
-            "free_float_shares": [300.0, 10**12],
+            "instrument_id": [1],
+            "trade_date": [target - timedelta(days=1)],
+            "knowledge_date": [target],
+            "effective_from": [target],
+            "effective_to": pl.Series([None], dtype=pl.Date),
+            "source_snapshot_id": ["valuation"],
+            "free_float_shares": [300.0],
         }
     )
     inputs = base.manifest.inputs.model_copy(
         update={
             "source_observations": (
                 *base.manifest.inputs.source_observations,
-                "valuation-visible",
-                "valuation-late",
+                "valuation",
             )
         }
     )

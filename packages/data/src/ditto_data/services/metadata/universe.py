@@ -82,7 +82,7 @@ class UniverseService:
         *,
         as_of: date | None = None,
     ) -> list[int]:
-        """Select business-effective membership observed by an aware cutoff."""
+        """Select the membership in force at an aware cutoff (ADR 0020)."""
         if knowledge_cutoff.utcoffset() is None:
             raise ValueError("membership decision cutoff must be timezone aware")
         universe = self._universe_reader.get_universe(universe_id)

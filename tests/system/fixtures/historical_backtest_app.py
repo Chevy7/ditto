@@ -62,10 +62,13 @@ def retain_history_payload(
         return
     if dataset in {"income_statement", "balance_sheet"}:
         # Fixture dates denote the first day the simulated amount is knowable.
-        for (knowledge_date,), rows in frame.group_by("knowledge_date"):
-            received = datetime.combine(
-                knowledge_date - timedelta(days=1), time.min, UTC
-            )
+        # A disclosure is knowable the day after its announcement (ADR 0020),
+        # so the retained announcement is the day before.
+        frame = frame.with_columns(
+            (pl.col("knowledge_date") - pl.duration(days=1)).alias("knowledge_date")
+        )
+        for (announced,), rows in frame.group_by("knowledge_date"):
+            received = datetime.combine(announced, time.min, UTC)
             _retain_history_observation(dataset, rows, period, source, received)
         return
     _retain_history_observation(dataset, frame, period, source, datetime.now(UTC))

@@ -1,4 +1,4 @@
-"""The standard financial query must only expose completed consolidated versions."""
+"""The financial query exposes each consolidated disclosure after announcement."""
 
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -129,16 +129,16 @@ def test_statement_query_reads_completed_canonical_versions(tmp_path: Path) -> N
         for receipt in bound.manifest.inputs.source_observations
     )
     reader.reset_mock()
+    # Announced on 04-15: knowable from the next day, whatever day it was fetched.
     assert (
-        facade.get_cash_flow(1, date(2024, 4, 21), allow_experimental_data=True) is None
+        facade.get_cash_flow(1, date(2024, 4, 15), allow_experimental_data=True) is None
     )
-    previous = facade.get_cash_flow(1, date(2024, 4, 22), allow_experimental_data=True)
-    current = facade.get_cash_flow(1, date(2024, 4, 24), allow_experimental_data=True)
-    assert previous is not None
-    assert current is not None
-    assert previous["net_cash_flow"].item() == 100.0
-    assert previous["effective_from"].item() == date(2024, 4, 22)
-    assert current["net_cash_flow"].item() == 150.0
-    assert current["knowledge_date"].item() == anchor
+    for as_of in (date(2024, 4, 16), date(2024, 4, 22), date(2024, 4, 24)):
+        statement = facade.get_cash_flow(1, as_of, allow_experimental_data=True)
+        assert statement is not None
+        # The value observed last covers the one fetched first.
+        assert statement["net_cash_flow"].item() == 150.0
+        assert statement["effective_from"].item() == date(2024, 4, 16)
+        assert statement["knowledge_date"].item() == anchor
     reader.read.assert_not_called()
     store.get_cash_flow.assert_not_called()

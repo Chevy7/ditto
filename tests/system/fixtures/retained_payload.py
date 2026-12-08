@@ -4,7 +4,7 @@ from datetime import datetime
 from pathlib import Path
 
 import polars as pl
-from ditto_application.published_history import ETF_CHART_SCOPE, STOCK_FACTOR_VERSIONS
+from ditto_application.published_history import ETF_CHART_SCOPE
 from ditto_data.catalog.contracts import DataAssetRef
 from ditto_data.catalog.provider_payload import FilesystemProviderPayloadStore
 from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotDraft
@@ -80,15 +80,7 @@ def publish_fixture_market(
             ticker_ids.update(
                 normalized.select("source_ticker", "instrument_id").unique().iter_rows()
             )
-        name = STOCK_FACTOR_VERSIONS if dataset == "adj_factor" else dataset
-        if name == STOCK_FACTOR_VERSIONS:
-            normalized = normalized.with_columns(
-                pl.lit(receipt.created_at).alias("available_at"),
-                pl.lit(receipt.created_at).alias("observed_at"),
-                pl.lit(True).alias("factor_present"),
-                pl.lit(1).alias("priority"),
-            )
-        frames[name] = normalized
+        frames[dataset] = normalized
         observations.append(
             {
                 "dataset": receipt.dataset_id,

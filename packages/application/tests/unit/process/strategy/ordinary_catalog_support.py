@@ -310,21 +310,6 @@ def catalog_runtime_builder(
             ("instrument_id", "trade_date"),
             "execution",
         )
-    if asset_class == "stock":
-        dataset = datasets["adj_factor"]
-        availability = pl.col("trade_date").cast(
-            pl.Datetime("us", "UTC")
-        ) + pl.duration(hours=10)
-        datasets["adj_factor_versions"] = CanonicalDataset(
-            dataset.frame.with_columns(
-                availability.alias("observed_at"),
-                availability.alias("available_at"),
-                pl.lit(1).alias("priority"),
-                pl.lit(True).alias("factor_present"),
-            ),
-            "trade_date",
-            ("instrument_id", "trade_date", "source_ticker", "priority", "observed_at"),
-        )
     scope = PublishedHistoryScope(
         asset_class="stock" if asset_class == "stock" else "etf",
         source="tushare",

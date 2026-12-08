@@ -2022,8 +2022,10 @@ def test_rolling_revision_keeps_future_knowledge_on_every_dependent_value(
 @pytest.mark.parametrize(
     ("observed", "ranks"),
     [
+        # The entry is effective from its day's close whenever it was observed
+        # (ADR 0020).
         ("2026-01-05", [0.5, 1.0]),
-        ("2026-01-06T07:00:01Z", [1.0]),
+        ("2026-01-06T07:00:01Z", [0.5, 1.0]),
     ],
 )
 def test_cross_section_masks_dated_members_without_truncating_their_price_history(
@@ -3095,7 +3097,10 @@ def test_latest_cross_section_does_not_backfill_missing_members(
 
 
 @pytest.mark.pit
-def test_close_does_not_qualify_only_ready_rows_of_a_section(sqlite_client, tmp_path):
+def test_close_qualifies_a_whole_section_whenever_each_row_was_fetched(
+    sqlite_client, tmp_path
+):
+    """Receipt time is not visibility (ADR 0020): a row fetched at the cutoff counts."""
     days = [date(2026, 1, day) for day in (2, 5)]
     cutoff = datetime(2026, 1, 5, 16, tzinfo=UTC)
     prices = pl.DataFrame(
@@ -3123,15 +3128,18 @@ def test_close_does_not_qualify_only_ready_rows_of_a_section(sqlite_client, tmp_
         scope_key="equities",
     )
     assert close.eligible_count == 2
-    assert close.valid_value_count == 0
-    assert not close.qualified
-    assert reader.read_frame(
-        derived_id=request.derived_id,
-        version=1,
-        start="2026-01-05",
-        end="2026-01-05",
-        as_of=cutoff.isoformat(),
-    ).is_empty()
+    assert close.valid_value_count == 2
+    assert close.qualified
+    assert (
+        reader.read_frame(
+            derived_id=request.derived_id,
+            version=1,
+            start="2026-01-05",
+            end="2026-01-05",
+            as_of=cutoff.isoformat(),
+        ).height
+        == 2
+    )
 
 
 @pytest.mark.pit

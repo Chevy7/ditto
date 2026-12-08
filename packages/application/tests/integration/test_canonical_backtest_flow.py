@@ -61,6 +61,7 @@ from ditto_data.provider import BarQuery
 from ditto_data.services.canonical_data import (
     CanonicalDataService,
     CanonicalDataset,
+    CanonicalRead,
     PublicationInputs,
 )
 from ditto_data.services.paid_rights import RetainedPaidRightsSnapshot
@@ -295,30 +296,10 @@ def _frames_with_execution_conflict(gap_day, reason):
     return frames
 
 
-def _assert_stock_preflight_uses_factor_vintage(service, version, request, iid):
-    provider = FrozenHistoryProvider.from_publication(service, service.bind(version))
-    provider.membership_intervals = [
-        {
-            "instrument_id": int(iid),
-            "effective_from": request.start,
-            "effective_to": None,
-        }
-    ]
-    provider.decision_dates = ("2026-11-20",)
-    provider.verify_published_readability(request, request.ticker_ids, stock_lookback=4)
-    provider.decision_dates = ("2026-11-27",)
-    with pytest.raises(
-        AppBuilderError, match="决策日 2026-11-27 缺少已核验股票复权因子"
-    ):
-        provider.verify_published_readability(
-            request, request.ticker_ids, stock_lookback=4
-        )
-
-
 @pytest.mark.integration
 @pytest.mark.pit
 @pytest.mark.parametrize("nonempty_omission", [False, True])
-def test_published_stock_history_keeps_the_factor_known_at_each_decision(
+def test_published_stock_history_uses_the_latest_factor_at_every_decision(
     tmp_path, nonempty_omission
 ):
     first, last = "2026-11-16", "2026-11-19"
@@ -427,10 +408,9 @@ def test_published_stock_history_keeps_the_factor_known_at_each_decision(
     root.rename(tmp_path / "retained-unavailable")
 
     restarted = CanonicalDataService(service.root)
-    _assert_stock_preflight_uses_factor_vintage(restarted, version, request, iid)
-    provider = FrozenHistoryProvider.from_publication(
-        restarted, restarted.bind(version)
-    )
+    bound = restarted.bind(version)
+    assert "adj_factor_versions" not in bound.manifest.datasets
+    provider = FrozenHistoryProvider.from_publication(restarted, bound)
     provider.freeze(request)
     feed = ProviderBackedDataFeed(
         provider,
@@ -442,46 +422,59 @@ def test_published_stock_history_keeps_the_factor_known_at_each_decision(
             requirements=FeedInputRequirements(first, 4)
         ),
     )
-    expected = [
-        price * factor / prior_factors[-1]
-        for price, factor in zip(prices, prior_factors, strict=True)
-    ]
-    early = feed.get_history([iid], "2026-11-20", 4)
-    assert early["close"].to_list() == pytest.approx(expected)
-    with pytest.raises(
-        AppBuilderError, match="missing verified stock factor before 2026-11-19"
-    ):
-        provider.get_bars(replace(query, adj="qfq", asof="2026-11-19"))
-    with pytest.raises(
-        AppBuilderError, match="missing verified stock factor before 2026-11-27"
-    ):
-        feed.get_history([iid], "2026-11-27", 4)
-    revised = feed.get_history([iid], "2026-11-28", 4)
-    assert revised["close"].to_list() == pytest.approx(prices)
-    assert (
-        early["adjustment_source_snapshot_id"][0]
-        != revised["adjustment_source_snapshot_id"][0]
-    )
+    # The factor fetched last covers the earlier values at every decision (ADR 0020).
+    sources = set()
+    for asof in ("2026-11-20", "2026-11-27", "2026-11-28"):
+        history = feed.get_history([iid], asof, 4)
+        assert history["close"].to_list() == pytest.approx(prices)
+        sources.update(history["adjustment_source_snapshot_id"].to_list())
+    assert len(sources) == 1
+    adjusted = provider.get_bars(replace(query, adj="qfq", asof="2026-11-19"))
+    assert adjusted["close"].to_list() == pytest.approx(prices)
     assert provider.get_bars(exec_query)["close"].to_list() == prices
-    prior_source = early["adjustment_baseline_source_snapshot_id"][0]
-    assert {
-        str(row["dataset"])
-        for row in provider.published_scope.sources
-        if row["snapshot_id"] == prior_source
-    } == {"adj_factor_versions"}
-
-    legacy = restarted.bind(
-        restarted.publish(
-            {
-                name: data
-                for name, data in datasets.items()
-                if name != "adj_factor_versions"
-            },
-            inputs,
+    checked = FrozenHistoryProvider.from_publication(restarted, bound)
+    checked.membership_intervals = [
+        {"instrument_id": int(iid), "effective_from": first, "effective_to": None}
+    ]
+    for decision in ("2026-11-20", "2026-11-27"):
+        checked.decision_dates = (decision,)
+        checked.verify_published_readability(
+            request, request.ticker_ids, stock_lookback=4
         )
+    _assert_missing_factor_is_refused(restarted, bound, request)
+
+
+def _assert_missing_factor_is_refused(service, bound, request):
+    """A decision whose lookback reaches a bar without any factor is still refused."""
+    factors = service.read(bound, "adj_factor", CanonicalRead()).tail(3)
+    gapped = service.publish(
+        {
+            name: CanonicalDataset(
+                factors if name == "adj_factor" else service.read(bound, name),
+                definition.date_column,
+                definition.key_columns,
+                definition.time_semantics,
+            )
+            for name, definition in bound.manifest.datasets.items()
+        },
+        bound.manifest.inputs,
     )
-    with pytest.raises(AppBuilderError, match="adj_factor_versions"):
-        FrozenHistoryProvider.from_publication(restarted, legacy).freeze(request)
+    refused = FrozenHistoryProvider.from_publication(service, service.bind(gapped))
+    refused.membership_intervals = [
+        {
+            "instrument_id": int(iid),
+            "effective_from": request.start,
+            "effective_to": None,
+        }
+        for iid in request.ticker_ids.values()
+    ]
+    refused.decision_dates = ("2026-11-20",)
+    with pytest.raises(
+        AppBuilderError, match="决策日 2026-11-20 缺少已核验股票复权因子"
+    ):
+        refused.verify_published_readability(
+            request, request.ticker_ids, stock_lookback=4
+        )
 
 
 @pytest.mark.integration
@@ -2050,7 +2043,9 @@ def _assert_durable_run_files(
 @pytest.mark.pit
 @pytest.mark.parametrize("industry", ["visible", "future", "absent"])
 def test_published_industry_reaches_real_neutralization(tmp_path, industry):
-    """Source disclosure dates survive publication and guard the actual consumer."""
+    """
+    Effective intervals reach the consumer whenever the ledger was fetched (ADR 0020).
+    """
     from ditto_strategy.alpha.templates.stock_selection_trend_stages import (
         MultiFactorSignalStage,
     )
@@ -2166,7 +2161,8 @@ def test_published_industry_reaches_real_neutralization(tmp_path, industry):
             end_date="2014-10-17",
             initial_cash=100_000,
         )
-        if industry != "visible":
+        # A ledger fetched after the decision dates still describes those dates.
+        if industry == "absent":
             with pytest.raises(
                 (ValueError, AppBuilderError), match=r"industry_mapping|classification"
             ):
@@ -2174,12 +2170,6 @@ def test_published_industry_reaches_real_neutralization(tmp_path, industry):
             record = artifacts.get_artifact("industry:historical_inputs")
             assert record is not None
             assert record.metadata["input_status"] == "blocked"
-            if industry == "future":
-                rows = pl.read_parquet(
-                    tmp_path / "evidence" / record.file_path / "participation.parquet"
-                )
-                assert rows.height > 0
-                assert rows["execution_rule"].null_count() == 0
             return
         runtime = runtime_builder.build_published_runtime(config=config)
         iid = InstrumentId(1000001)

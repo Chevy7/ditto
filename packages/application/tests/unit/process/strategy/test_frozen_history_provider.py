@@ -452,40 +452,31 @@ def test_financial_snapshot_executes_one_plan_without_exposing_future_rows(monke
     assert len(calls) == 1
 
 
-def test_same_disclosure_revision_respects_the_historical_cutoff():
+def test_latest_observed_value_covers_a_disclosures_earlier_value():
     provider, _, _ = _provider(revised_eps=2.0)
 
-    assert provider.financial_snapshot([_IID], date(2014, 10, 14))["eps"].item() == 1.0
-    assert provider.financial_snapshot([_IID], date(2014, 10, 15))["eps"].item() == 2.0
-    before = provider.get_income_statement(int(_IID), date(2014, 10, 14))
-    assert before is not None
-    assert before["eps"].item() == 1.0
-    after = provider.get_income_statement(int(_IID), date(2014, 10, 15))
-    assert after is not None
-    assert after["eps"].item() == 2.0
-    assert (
-        provider.financial_snapshot([_IID], date(2014, 10, 17))["eps"].item() == 999.0
-    )
+    announced = provider.get_income_statement(int(_IID), date(2014, 10, 13))
+    assert announced is not None
+    assert announced.is_empty()
+    for asof in (date(2014, 10, 14), date(2014, 10, 15), date(2014, 10, 17)):
+        statement = provider.get_income_statement(int(_IID), asof)
+        assert statement is not None
+        assert statement["eps"].to_list() == [2.0]
 
 
-def test_financial_versions_follow_recorded_observations():
+def test_latest_observation_wins_whenever_it_was_recorded():
     provider, _, _ = _provider(
         revised_eps=2.0, revision_observed_at=datetime(2014, 10, 15, 1, tzinfo=UTC)
     )
-    assert provider.financial_snapshot([_IID], date(2014, 10, 15))["eps"].item() == 1.0
-    assert provider.financial_snapshot([_IID], date(2014, 10, 16))["eps"].item() == 2.0
+    assert provider.financial_snapshot([_IID], date(2014, 10, 14))["eps"].item() == 2.0
 
 
 @pytest.mark.parametrize(
-    ("revision_type", "later_eps"), [("4", 999.0), ("1", 1.0), ("11", 1.0)]
+    ("revision_type", "later_eps"), [("4", 999.0), ("1", 999.0), ("11", 1.0)]
 )
-def test_financial_history_uses_dated_report_versions(
-    revision_type, later_eps, monkeypatch
+def test_history_uses_each_dated_disclosure_and_skips_parent_company_amounts(
+    revision_type, later_eps
 ):
-    monkeypatch.setattr(
-        "ditto_application.processes.ingestion.frozen_history.verify_statement_publications",
-        lambda _reader, _snapshot, frame, **_kwargs: frame,
-    )
     provider, _, _ = _provider(financial_report_types=("5", revision_type))
 
     at_announcement = provider.get_income_statement(int(_IID), date(2014, 10, 13))
@@ -499,11 +490,11 @@ def test_financial_history_uses_dated_report_versions(
     assert after_revision["eps"].item() == later_eps
 
 
-def test_financial_reobservation_restores_previous_values_at_its_own_cutoff():
+def test_the_latest_reobservation_covers_an_earlier_revision():
     provider, _, _ = _provider(
         revised_eps=2.0, original_reobserved_at=datetime(2014, 10, 15, 13, tzinfo=UTC)
     )
-    assert provider.financial_snapshot([_IID], date(2014, 10, 15))["eps"].item() == 2.0
+    assert provider.financial_snapshot([_IID], date(2014, 10, 15))["eps"].item() == 1.0
     assert provider.financial_snapshot([_IID], date(2014, 10, 16))["eps"].item() == 1.0
 
 
@@ -562,7 +553,7 @@ def test_ordinary_history_reads_2014_with_2026_receipt_and_excludes_future():
     assert fundamentals["eps"].to_list() == [1.0]
     assert feed.get_fundamental_snapshot([_IID], date(2014, 10, 17))[
         "eps"
-    ].to_list() == [999.0]
+    ].to_list() == [1.0]
     financial = {"income_statement", "balance_sheet"}
     assert all(
         s.created_at == _RECEIPT for s in snapshots if s.dataset_id not in financial
@@ -1747,7 +1738,8 @@ def _financial_matrix_provider(
     return provider
 
 
-def test_standalone_statement_does_not_backdate_values_before_receipt():
+def test_backfilled_statement_is_known_right_after_its_announcement():
+    """回补取得的报表自公告日次日起可见，与工作站何时取得无关（ADR 0020）。"""
     provider = _financial_matrix_provider(
         [
             {
@@ -1761,10 +1753,10 @@ def test_standalone_statement_does_not_backdate_values_before_receipt():
         ],
         financial_received_at=_RECEIPT,
     )
-    before = provider.get_income_statement(int(_FIN_IID), date(2026, 11, 9))
-    assert before is not None
-    assert before.is_empty()
-    after = provider.get_income_statement(int(_FIN_IID), date(2026, 11, 10))
+    announced = provider.get_income_statement(int(_FIN_IID), date(2026, 10, 13))
+    assert announced is not None
+    assert announced.is_empty()
+    after = provider.get_income_statement(int(_FIN_IID), date(2026, 10, 14))
     assert after is not None
     assert after["eps"].item() == 2.0
 
@@ -1859,7 +1851,7 @@ def test_reviewed_income_statement_wins_over_same_disclosure_vendor_capture(
 
 
 def test_report_period_is_not_a_knowledge_date_within_one_run():
-    """公告前不可用、公告后可用；报告期早于运行起点不能替代披露锚。"""
+    """公告次日才可用；报告期早于运行起点不能替代披露锚。"""
     provider = _financial_matrix_provider(
         [
             {
@@ -1872,20 +1864,19 @@ def test_report_period_is_not_a_knowledge_date_within_one_run():
             }
         ]
     )
-    # 报告期 2026-06-30 早已过去，但公告（披露锚）2026-10-13 尚未到达：
-    # 运行内 10-13 之前的会话不可消费该报告（报告期不是可知日期）。
-    before = provider.get_income_statement(int(_FIN_IID), date(2026, 10, 12))
+    # 报告期 2026-06-30 早已过去，但公告（披露锚）2026-10-13 次日之前：
+    # 运行内的会话不可消费该报告（报告期不是可知日期）。
+    before = provider.get_income_statement(int(_FIN_IID), date(2026, 10, 13))
     assert before is not None
     assert before.is_empty()
-    # 公告日当天即成为当时可见版本。
-    on_announcement = provider.get_income_statement(int(_FIN_IID), date(2026, 10, 13))
-    assert on_announcement is not None
-    assert on_announcement.height == 1
-    assert on_announcement["net_profit"].to_list() == [20.0]
+    day_after = provider.get_income_statement(int(_FIN_IID), date(2026, 10, 14))
+    assert day_after is not None
+    assert day_after.height == 1
+    assert day_after["net_profit"].to_list() == [20.0]
 
 
 def test_late_revision_switches_visible_version_inside_one_run():
-    """同一报告期多次披露：修订公告前后，同一运行取到不同披露版本。"""
+    """同一报告期多次披露：修订公告次日起，同一运行取到新披露版本。"""
     provider = _financial_matrix_provider(
         [
             {
@@ -1906,12 +1897,12 @@ def test_late_revision_switches_visible_version_inside_one_run():
             },
         ]
     )
-    # 修订公告（10-20）前的最后一个会话仍取首披版本。
-    pre_revision = provider.get_income_statement(int(_FIN_IID), date(2026, 10, 19))
+    # 修订公告（10-20）当天仍取首披版本。
+    pre_revision = provider.get_income_statement(int(_FIN_IID), date(2026, 10, 20))
     assert pre_revision is not None
     assert pre_revision["net_profit"].to_list() == [20.0]
-    # 修订公告当天的会话起收敛到新披露版本。
-    post_revision = provider.get_income_statement(int(_FIN_IID), date(2026, 10, 20))
+    # 修订公告次日起收敛到新披露版本。
+    post_revision = provider.get_income_statement(int(_FIN_IID), date(2026, 10, 21))
     assert post_revision is not None
     assert post_revision["net_profit"].to_list() == [5.0]
 
@@ -1939,14 +1930,16 @@ def test_future_disclosure_sentinel_never_enters_any_run_session():
             },
         ]
     )
-    for asof in (date(2026, 10, 13), date(2026, 11, 12), date(2026, 11, 13)):
+    for asof in (date(2026, 10, 14), date(2026, 11, 12), date(2026, 11, 13)):
         visible = provider.get_income_statement(int(_FIN_IID), asof)
         assert visible is not None
         assert visible.height == 1
         assert visible["net_profit"].to_list() == [20.0]
     # 哨兵行从未进入冻结帧：冻结网格止于运行终点。
     frozen = _eager(provider._frames["income_statement"])
-    assert frozen.filter(pl.col("knowledge_date") == date(2026, 12, 31)).is_empty()
+    assert frozen.filter(
+        pl.col("source_disclosure_date") == date(2026, 12, 31)
+    ).is_empty()
 
 
 def test_cross_weekend_disclosure_in_pull_only_snapshots_enters_freeze():
@@ -2003,7 +1996,7 @@ def test_cross_weekend_disclosure_in_pull_only_snapshots_enters_freeze():
             schema=balance_schema,
         )
 
-    # 晚到拉取快照同键重发 H1，修正值不得进入早于观察的会话。
+    # 晚到拉取快照同键重发 H1：后观察到的值覆盖回补时的旧值（ADR 0020）。
     h1_reissued = {**h1, "net_profit": 101.0}
     provider = _financial_matrix_provider(
         [],
@@ -2028,19 +2021,16 @@ def test_cross_weekend_disclosure_in_pull_only_snapshots_enters_freeze():
     # Q3 行必须进入冻结帧（当前窗 lineage 剔除 → 红）。
     q3_rows = frozen.filter(pl.col("report_date") == date(2026, 9, 30))
     assert q3_rows.height == 1
-    assert q3_rows["knowledge_date"].to_list() == [date(2026, 11, 3)]
+    assert q3_rows["knowledge_date"].to_list() == [date(2026, 11, 1)]
     h1_rows = frozen.filter(pl.col("report_date") == date(2026, 6, 30))
-    assert h1_rows["net_profit"].to_list() == [100.0, 101.0]
-    # Q3 公告前只看见当时已经公开的 H1。
-    before = provider.get_income_statement(int(_FIN_IID), date(2026, 10, 30))
+    assert h1_rows["net_profit"].to_list() == [101.0]
+    # Q3 公告之前只看见 H1，取的是后观察到的那份值。
+    before = provider.get_income_statement(int(_FIN_IID), date(2026, 10, 31))
     assert before is not None
     assert before["report_date"].to_list() == [date(2026, 6, 30)]
-    assert before["net_profit"].to_list() == [100.0]
-    received = provider.get_income_statement(int(_FIN_IID), date(2026, 11, 2))
-    assert received is not None
-    assert received["net_profit"].to_list() == [100.0]
-    # 周一采集的值自上海时间周二可见。
-    after = provider.get_income_statement(int(_FIN_IID), date(2026, 11, 3))
+    assert before["net_profit"].to_list() == [101.0]
+    # 周六公告的 Q3 自周日起可见，不等工作站周一取得它。
+    after = provider.get_income_statement(int(_FIN_IID), date(2026, 11, 1))
     assert after is not None
     assert after["report_date"].to_list() == [date(2026, 9, 30)]
     assert after["net_profit"].to_list() == [199.0]

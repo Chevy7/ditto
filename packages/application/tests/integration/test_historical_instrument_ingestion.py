@@ -2341,12 +2341,15 @@ def test_historical_disclosures_use_announcement_identity(
 
 def _assert_membership_projection(service, reenter: bool) -> None:
     pool = service.universe
+    # A same-day exit takes effect at that close whenever it was observed (ADR 0020);
+    # only a later observed re-entry effective the same day keeps the member in.
+    members = [3, 4] if reenter else [4]
     for cutoff, expected in (
         ("2026-01-05T14:59:59+08:00", []),
-        ("2026-01-05T15:00:00+08:00", [3, 4]),
-        ("2026-01-05T15:00:01+08:00", [4]),
-        ("2026-01-06T15:59:59+08:00", [4]),
-        ("2026-01-06T16:00:00+08:00", [3, 4] if reenter else [4]),
+        ("2026-01-05T15:00:00+08:00", members),
+        ("2026-01-05T15:00:01+08:00", members),
+        ("2026-01-06T15:59:59+08:00", members),
+        ("2026-01-06T16:00:00+08:00", members),
     ):
         assert (
             pool.get_members_at("sector-evidence", datetime.fromisoformat(cutoff))
@@ -2354,7 +2357,7 @@ def _assert_membership_projection(service, reenter: bool) -> None:
         )
 
     discover = _index_universe_discovery(Mock(), service)
-    for instant, count in (("15:00:00", 2), ("15:00:01", 1)):
+    for instant in ("15:00:00", "15:00:01"):
         with pytest.raises(AppProcessError) as refusal:
             discover(
                 universe_id="sector-evidence",
@@ -2362,12 +2365,12 @@ def _assert_membership_projection(service, reenter: bool) -> None:
                 knowledge_cutoff=datetime.fromisoformat(f"2026-01-05T{instant}+08:00"),
             )
         assert refusal.value.details["reason"] == "ASSEMBLY_UNIVERSE_SCOPE_UNSUPPORTED"
-        assert refusal.value.details["member_count"] == count
+        assert refusal.value.details["member_count"] == len(members)
 
 
 @pytest.mark.pit
 @pytest.mark.parametrize("reenter", [False, True])
-def test_same_day_membership_exit_is_known_only_after_the_first_close(
+def test_same_day_membership_exit_takes_effect_at_that_close(
     tmp_path, service, time_machine, reenter: bool
 ) -> None:
     pool = service.universe
@@ -2386,6 +2389,11 @@ def test_same_day_membership_exit_is_known_only_after_the_first_close(
     time_machine.move_to("2026-01-06T16:00:00+08:00", tick=False)
     pool.replace_constituents("sector-evidence", members[1:], "2026-01-05")
     assert pool.get_constituent_history("sector-evidence") == retained
+    first_spell = retained[0]
+    assert first_spell["known_at"] == "2026-01-05T06:59:59+00:00"
+    assert first_spell["effective_to_known_at"] == "2026-01-05T07:00:01+00:00"
+    assert first_spell["known_at_source"] == first_spell["effective_to_known_at_source"]
+    assert str(first_spell["known_at_source"]).startswith("local:")
     if reenter:
         with pytest.raises(ValueError, match="disjoint observed exit"):
             pool.add_constituents(
@@ -2418,17 +2426,15 @@ def test_same_day_membership_exit_is_known_only_after_the_first_close(
     roster = list(
         freeze_roster(service, intervals, start="2026-01-05", source="tushare")
     )
+    # The same-day spell spans no decision close, so the freeze leaves it out.
     spells = [row for row in roster if row["instrument_id"] == 3]
-    assert len(spells) == 1 + reenter
-    assert spells[0]["known_at"] == "2026-01-05T06:59:59+00:00"
-    assert spells[0]["effective_to_known_at"] == "2026-01-05T07:00:01+00:00"
-    assert spells[0]["known_at_source"] == spells[0]["effective_to_known_at_source"]
-    assert str(spells[0]["known_at_source"]).startswith("local:")
+    assert len(spells) == reenter
     if reenter:
-        assert spells[1]["effective_from"] == "2026-01-05"
-        assert spells[1]["known_at"] == "2026-01-06T08:00:00+00:00"
+        assert spells[0]["effective_from"] == "2026-01-05"
+        assert spells[0]["known_at"] == "2026-01-06T08:00:00+00:00"
 
     dates = [date(2026, 1, day) for day in (5, 6, 7, 8)]
+    kept = sorted({int(str(row["instrument_id"])) for row in intervals})
     canonical = CanonicalDataService(tmp_path / "canonical")
     label_cutoff = datetime(2026, 1, 9, tzinfo=UTC)
     identity = publish_market_inputs(
@@ -2444,6 +2450,7 @@ def test_same_day_membership_exit_is_known_only_after_the_first_close(
                 }
             ),
         },
+        roster=[{"instrument_id": iid} for iid in kept],
         membership=cast(list[dict[str, JsonValue]], intervals),
         scope_key="sector-evidence",
         source_cutoff=label_cutoff,
@@ -2457,18 +2464,19 @@ def test_same_day_membership_exit_is_known_only_after_the_first_close(
                 datetime(2026, 1, day, 6, tzinfo=UTC) for day in (5, 5, 6, 6, 7, 7)
             ],
         }
-    )
+    ).filter(pl.col("instrument_id").is_in(kept))
     evaluation = ForwardReturnService(
         canonical=canonical, publication=canonical.bind(identity), factor_frame=factor
     )
-    expected = [(dates[0], 3), (dates[0], 4), (dates[1], 4)]
+    expected = [(dates[0], 4), (dates[1], 4), (dates[2], 4)]
+    returns = [0.2, 0.25, 0.4]
     if reenter:
-        expected.append((dates[2], 3))
-    expected.append((dates[2], 4))
+        # The re-entry is effective from 01-05, so the member is in on every close.
+        expected = [(day, iid) for day in dates[:3] for iid in (3, 4)]
+        returns = [0.1, 0.2, 1 / 11, 0.25, 0.5, 0.4]
     assert (
         evaluation.factor_frame.select("trade_date", "instrument_id").rows() == expected
     )
-    returns = [0.1, 0.2, 0.25, 0.5, 0.4] if reenter else [0.1, 0.2, 0.25, 0.4]
     assert evaluation.compute("stock", "2026-01-05", "2026-01-07", 1)[
         "forward_return"
     ].to_list() == pytest.approx(returns)
@@ -2506,7 +2514,7 @@ def test_index_sync_records_only_actual_local_observations(
     by_id = {
         row["instrument_id"]: row
         for row in freeze_membership_intervals(
-            service, universe_id, start="2026-01-06", end="2026-01-08"
+            service, universe_id, start="2026-01-05", end="2026-01-08"
         )
     }
     assert by_id[3]["effective_to"] == "2026-01-06"
@@ -2626,8 +2634,10 @@ def test_governance_discovers_the_registered_market_at_the_cutoff(
     index = Mock()
     index.snapshot_ids.side_effect = lambda dataset: (f"pinned:{dataset}",)
     discover = _index_universe_discovery(index, service)
-    for instant, expected in (("15:00:00", [3, 4]), ("15:00:01", [4])):
+    # The same-day exit took effect at the close, whenever it was observed.
+    for instant in ("15:00:00", "15:00:01"):
         cutoff = datetime.fromisoformat(f"2026-01-05T{instant}+08:00")
+        expected = [4]
         assert pool.get_members_at("csi_a_share", cutoff) == expected
         sources = discover(
             universe_id="csi_a_share", asset_kind="stock", knowledge_cutoff=cutoff

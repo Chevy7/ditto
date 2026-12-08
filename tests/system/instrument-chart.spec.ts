@@ -62,6 +62,9 @@ test.describe
 			expect(sentinel.missing_sessions).toContain("2026-03-04");
 			expect(sentinel.missing_sessions).not.toContain("2026-03-07");
 			expect(Math.max(...sentinel.bars.map((bar) => bar.high))).toBeLessThan(1_000_000);
+			// ADR 0020：何时取到不决定历史可见性，知识日未到的行情才不可用。
+			expect(sentinel.missing_sessions).not.toContain("2026-03-03");
+			expect(sentinel.bars.map((bar) => bar.high)).toContain(123.5);
 
 			// 指标开关（日线周期下可用）：MACD+RSI 副图让 pane 数从 2（价格+量）变 4
 			const host2 = page.locator(`[data-chart-interaction-contract="instrument-candles-${ETF_ID}"]`);

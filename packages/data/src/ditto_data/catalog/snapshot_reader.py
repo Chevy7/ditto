@@ -1,6 +1,6 @@
 """Exact immutable snapshot reads; never fall back to the mutable canonical asset."""
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Protocol
@@ -17,11 +17,9 @@ from ditto_data.catalog.snapshot_completion import (
     retained_completion_times,
     snapshot_completed,
 )
-from ditto_data.catalog.source_observation import SourceObservationArchive
 from ditto_data.catalog.source_snapshot import (
     ProviderSnapshot,
     ProviderSnapshotReader,
-    SourceObservationLinkReader,
 )
 from ditto_data.ingestion.partition_state import PartitionLifecycleReader
 
@@ -79,32 +77,10 @@ class SnapshotReadService:
         snapshots: ProviderSnapshotReader,
         payloads: ProviderPayloadReader,
         lifecycle: PartitionLifecycleReader,
-        *,
-        source_archive: SourceObservationArchive | None = None,
     ) -> None:
         self._snapshots = snapshots
         self._payloads = payloads
         self._lifecycle = lifecycle
-        self._source_archive = source_archive
-
-    def linked_source_pages(
-        self, snapshot_id: str, *, cutoff: datetime
-    ) -> Iterator[tuple[dict[str, object], dict[str, object]]]:
-        """Read hash-verified acquisitions linked by the requested cutoff."""
-        archive = self._source_archive
-        if archive is None or not isinstance(
-            self._snapshots, SourceObservationLinkReader
-        ):
-            return
-        for identity in self._snapshots.get_raw_observation_ids(
-            snapshot_id, observed_before=cutoff
-        ):
-            try:
-                record, body = archive.read(identity)
-                if datetime.fromisoformat(str(record["acquired_at"])) <= cutoff:
-                    yield record, body
-            except (OSError, ValueError):
-                continue
 
     def list_snapshots(
         self, *, dataset_id: str | None = None, source: str | None = None

@@ -8,7 +8,7 @@ from ditto_data.services.fundamental_store import statement_query_columns
 from ditto_data.services.metadata.instrument import InstrumentService
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.financial_versions import FINANCIAL_DISCLOSURE_COLUMN
+from ditto_application.financial_disclosures import FINANCIAL_DISCLOSURE_COLUMN
 from ditto_application.published_history import FINANCIAL_STATEMENT_SCOPE
 
 

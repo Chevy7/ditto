@@ -9,16 +9,18 @@ Assume data is unavailable until the code proves it was knowable at the decision
 
 Read [references/pit-contract.md](references/pit-contract.md) before changing temporal query or computation logic.
 
+The visibility rule is [ADR 0020](../../../docs/adr/0020-point-in-time-by-business-time-only.md): a record is knowable from its own business time, the latest value of a record wins, and the workstation's receipt time does not gate historical visibility. It covers the nightly decision publications; [the contract's scope](references/pit-contract.md#scope) lists the readers that still select by receipt time.
+
 ## Define time before code
 
 Record the decision timestamp and distinguish:
 
-- observation/effective time: when the fact describes the world;
-- publication/knowledge time: when the system could know it;
-- source snapshot: which revision universe is visible;
+- business time: the record's own trade date, announcement date or effective date; it alone decides whether the fact was knowable at the decision;
+- receipt time: when this workstation fetched or published the row; operational metadata for real-time decisions, not a historical visibility gate where ADR 0020 applies;
+- bound publication: which retained release the read is pinned to; an identity for reproducibility. A market read whose cutoff predates the current release still binds the latest release built before the cutoff;
 - execution time: when a signal can become an order or fill.
 
-If any required dimension is absent or ambiguous, fail closed. Do not substitute wall-clock “now” or silently choose the latest revision.
+If any required dimension is absent or ambiguous, fail closed. Do not substitute wall-clock “now”. Among the records whose business time is visible, take the latest one; do not rebuild version chains or select by receipt time.
 
 ## Preserve causality
 
@@ -31,7 +33,7 @@ If any required dimension is absent or ambiguous, fail closed. Do not substitute
 
 ## Prove absence of leakage
 
-Use a future sentinel or late revision that would change the result if leaked. Verify exclusion beyond the cutoff and inclusion at a nearby allowed instant through the affected query, computation or replay entry point. For unsafe behavior, first reproduce the failure.
+Use a future sentinel (a row, or a changed value for an existing record, whose business time is after the cutoff) that would change the result if leaked. Verify exclusion beyond the cutoff and inclusion at a nearby allowed instant through the affected query, computation or replay entry point. For unsafe behavior, first reproduce the failure.
 
 Run the affected tests and the existing PIT suite (`task pit`). Cross-package boundaries also require `task arch-check`; broader verification follows [the testing guide](../../../docs/engineering/testing.md).
 

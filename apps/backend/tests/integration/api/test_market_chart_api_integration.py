@@ -14,11 +14,7 @@ import pytest
 from dishka import Provider, Scope, make_async_container, provide
 from dishka.integrations.fastapi import setup_dishka
 from ditto_application.exceptions import AppQueryError
-from ditto_application.published_history import (
-    ETF_CHART_SCOPE,
-    FUND_FACTOR_VERSIONS,
-    STOCK_FACTOR_VERSIONS,
-)
+from ditto_application.published_history import ETF_CHART_SCOPE
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_application.queries.market_chart import (
     MarketChartQueryFacade,
@@ -501,29 +497,24 @@ def test_chart_reads_bound_publication_without_loading_provider_payloads(
     )
     factors = pl.DataFrame(
         {
-            "trade_date": [first, last, first],
-            "knowledge_date": [first, last, first],
-            "instrument_id": [instrument_id] * 3,
-            "source_ticker": ["600519.SH"] * 3,
-            "source_snapshot_id": ["factors"] * 3,
-            "factor_present": [True] * 3,
-            "priority": [1] * 3,
-            "adj_factor": [1.0, 1.1, 9_999.0],
-            "observed_at": [receipt, receipt, receipt + timedelta(seconds=1)],
-            "available_at": [receipt, receipt, cutoff + timedelta(seconds=1)],
+            "trade_date": [first, last],
+            "knowledge_date": [first, last],
+            "instrument_id": [instrument_id] * 2,
+            "source_ticker": ["600519.SH"] * 2,
+            "source_snapshot_id": ["factors"] * 2,
+            "adj_factor": [1.0, 1.1],
         }
     )
     store = CanonicalDataService(tmp_path / "canonical")
     keys = ("instrument_id", "trade_date")
-    factor_dataset = (
-        STOCK_FACTOR_VERSIONS if asset_class == "stock" else FUND_FACTOR_VERSIONS
-    )
     datasets = {
         "calendar": CanonicalDataset(
             calendar, "trade_date", ("trade_date",), "calendar"
         ),
         f"{asset_class}_daily": CanonicalDataset(price, "trade_date", keys),
-        factor_dataset: CanonicalDataset(factors, "trade_date", (*keys, "observed_at")),
+        "fund_adj" if asset_class == "etf" else "adj_factor": CanonicalDataset(
+            factors, "trade_date", keys
+        ),
     }
     identities = ("bars", "calendar", "factors")
     if asset_class == "stock":
@@ -565,8 +556,9 @@ def test_chart_reads_bound_publication_without_loading_provider_payloads(
     )
     early = chart.get_chart(query)
     assert early.bars[0].close == pytest.approx(10.0 / 1.1)
+    # One factor per session: a later decision reads the same publication value.
     later = chart.get_chart(replace(query, now=cutoff + timedelta(seconds=1)))
-    assert later.bars[0].close == pytest.approx(10.0 * 9_999.0 / 1.1)
+    assert later.bars[0].close == pytest.approx(10.0 / 1.1)
     deny.read_payload.assert_not_called()
     if asset_class == "etf":
         assert early.latest_price_date == last.isoformat()

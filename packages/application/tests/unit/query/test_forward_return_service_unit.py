@@ -447,10 +447,12 @@ def test_cutoff_includes_exact_close_and_excludes_future_label_and_signal(
 @pytest.mark.parametrize(
     ("start", "end", "known_at", "exit_known_at", "expected"),
     [
+        # An entry or exit takes effect at its day's close; when it was observed
+        # does not move it (ADR 0020).
         ("2026-01-02", "2026-01-05", "2026-01-02", "2026-01-02", [1, 2]),
-        ("2026-01-02", "2026-01-05", "2026-01-02", "2026-01-06", [1, 2, 3]),
+        ("2026-01-02", "2026-01-05", "2026-01-02", "2026-01-06", [1, 2]),
         ("2026-01-09", None, "2026-01-02", None, [1, 2]),
-        ("2026-01-05", None, "2026-01-06", None, [1, 2]),
+        ("2026-01-05", None, "2026-01-06", None, [1, 2, 3]),
         ("2026-01-05", None, "2026-01-05T06:59:59+00:00", None, [1, 2, 3]),
     ],
 )
