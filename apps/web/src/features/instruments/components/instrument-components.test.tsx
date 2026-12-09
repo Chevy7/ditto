@@ -240,7 +240,7 @@ describe("InstrumentChartView", () => {
 	it("休市后旧价格日不被浏览器自然日误判为 stale", async () => {
 		render(<InstrumentChartView id="1000001" />, { wrapper: createWrapper() });
 		await screen.findByTestId("cockpit-stub");
-		// 截至哪天由服务端给出并常显；旧价格日本身不算 stale
+		// 截至哪天由服务端给出并标出；旧价格日本身不算 stale
 		expect(screen.getByText("数据截至 2026-03-10")).toBeInTheDocument();
 		expect(screen.queryByTestId("stale-indicator")).not.toBeInTheDocument();
 	});

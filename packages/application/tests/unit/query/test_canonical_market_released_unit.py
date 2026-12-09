@@ -9,9 +9,10 @@ import polars as pl
 import pytest
 from ditto_application.canonical_market import CanonicalMarket
 from ditto_application.published_history import (
-    published_daily_facts,
+    released_daily_facts,
     visible_daily_facts,
 )
+from ditto_data.provider import BarQuery
 from ditto_data.services.canonical_data import (
     CanonicalDataService,
     CanonicalDataset,
@@ -44,35 +45,8 @@ def _price(day: date, close: float) -> pl.DataFrame:
     )
 
 
-@pytest.mark.pit
-def test_released_read_shows_the_evening_session_the_knowledge_clock_hides() -> None:
-    session = _price(_SESSION, 11.0)
-
-    assert visible_daily_facts(session, _EVENING).is_empty()
-    released = published_daily_facts(session, _EVENING)
-
-    assert released["close"].to_list() == [11.0]
-    # The session's own close is when the row became readable.
-    assert released["availability_time"].to_list() == [_CLOSE]
-
-
-@pytest.mark.pit
-def test_released_read_waits_for_the_session_close() -> None:
-    session = _price(_SESSION, 11.0)
-
-    assert published_daily_facts(session, _CLOSE - timedelta(microseconds=1)).is_empty()
-    assert published_daily_facts(session, _CLOSE)["close"].to_list() == [11.0]
-
-
-def test_released_read_requires_knowledge_and_receipt_identity() -> None:
-    unstamped = _price(_SESSION, 11.0).with_columns(knowledge_date=pl.lit(None))
-
-    with pytest.raises(ValueError, match="canonical factor input lacks knowledge_date"):
-        published_daily_facts(unstamped, _EVENING)
-
-
-def test_market_released_read_stops_at_the_release_time(tmp_path: Path) -> None:
-    """A session the release was built before it closed is not in it, even if listed."""
+def _released_store(tmp_path: Path) -> CanonicalDataService:
+    """One nightly release; the session after its close is listed but not in it."""
     store = CanonicalDataService(tmp_path / "canonical")
     rows = pl.concat([_price(date(2026, 12, 8), 10.0), _price(_SESSION, 11.0)])
     store.publish(
@@ -94,12 +68,55 @@ def test_market_released_read_stops_at_the_release_time(tmp_path: Path) -> None:
             scope_key="csi_a_share",
         ),
     )
+    return store
+
+
+@pytest.mark.pit
+def test_released_read_shows_the_evening_session_the_knowledge_clock_hides() -> None:
+    session = _price(_SESSION, 11.0)
+
+    assert visible_daily_facts(session, _EVENING).is_empty()
+    released = released_daily_facts(session, _RELEASED)
+
+    assert released["close"].to_list() == [11.0]
+    # The session's own close is when the row became readable.
+    assert released["availability_time"].to_list() == [_CLOSE]
+
+
+@pytest.mark.pit
+def test_released_read_waits_for_the_session_close() -> None:
+    session = _price(_SESSION, 11.0)
+
+    assert released_daily_facts(session, _CLOSE - timedelta(microseconds=1)).is_empty()
+    assert released_daily_facts(session, _CLOSE)["close"].to_list() == [11.0]
+
+
+def test_released_read_requires_knowledge_and_receipt_identity() -> None:
+    unstamped = _price(_SESSION, 11.0).with_columns(knowledge_date=pl.lit(None))
+
+    with pytest.raises(ValueError, match="canonical factor input lacks knowledge_date"):
+        released_daily_facts(unstamped, _RELEASED)
+
+
+@pytest.mark.pit
+def test_market_released_read_stops_at_the_release_time(tmp_path: Path) -> None:
+    store = _released_store(tmp_path)
     query = CanonicalRead(instrument_ids=(1000001,))
 
     # The decision read still waits for the knowledge date of the last session.
     assert CanonicalMarket.bind(store, _EVENING).prices(query)["close"].to_list() == [
         10.0
     ]
-    released = CanonicalMarket.bind(store, _EVENING, published=True)
+    released = CanonicalMarket.bind(store, _EVENING, released=True)
 
     assert released.prices(query)["close"].to_list() == [10.0, 11.0]
+
+
+def test_selection_refuses_a_released_market(tmp_path: Path) -> None:
+    """Stock selection decides; it must not read the display clock."""
+    market = CanonicalMarket.bind(_released_store(tmp_path), _EVENING, released=True)
+
+    with pytest.raises(ValueError, match="selection cannot read released sessions"):
+        market.get_bars(
+            BarQuery(instruments=("600519.SH",), start="2026-12-08", end="2026-12-09")
+        )

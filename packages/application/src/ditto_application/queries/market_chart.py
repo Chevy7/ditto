@@ -888,7 +888,7 @@ class MarketChartQueryFacade:
             service,
             cutoff,
             asset_class="etf" if request.asset_class == "etf" else "stock",
-            published=released,
+            released=released,
         )
         request = replace(
             _published_chart_lifecycle(request, market), released=released

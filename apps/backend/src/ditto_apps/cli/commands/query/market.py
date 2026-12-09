@@ -54,11 +54,13 @@ def query_bars(
     validate_date_range(start_date, end_date)
 
     with _get_market_facade() as facade:
+        # 展示读取：ETF 与实时 K 线一样读版本已收盘的场次。
         df = facade.find_bars(
             instrument_ids=[instrument_id],
             start=start_date,
             end=end_date,
             adj=adjustment,
+            released=True,
         )
 
         if df.is_empty():

@@ -92,11 +92,14 @@ capital margin/valuation），不再 200 空列表与「无数据」不可区分
   15:00（daily 数据集 knowledge 时点）。两者对「T 18:00 发布声明」均为
   保守（不前视），严格度差异留档不统一——阈值变更会改写 input_hash/图表
   身份，须独立票裁决。
-- **活体展示读已发布的收盘（2026-12-09 裁决，local-165 批次②）**：工作台实时
-  K 线（不带 `as_of`）与其叠加指标读「版本已发布、且该场次已收盘」的行
-  （`CanonicalMarket.bind(published=True)`、`published_daily_facts`），界面常显
-  「数据截至」。带 `as_of` 的图表与一切决策读取不变，仍按知识日期取数；所以
-  界面最后一根可以比当晚决策实际用到的数据新一个交易日。
+- **活体展示读版本已收盘的场次（2026-12-09 裁决，local-165 批次②）**：工作台实时
+  K 线（不带 `as_of`）、叠加指标、`POST /market/bars` 与 CLI `query market bars`
+  的 ETF 分支读「版本构建时已收盘的场次」（`CanonicalMarket.bind(released=True)`、
+  `released_daily_facts`），界面有价格日时标出「数据截至」。带 `as_of` 的图表
+  与一切决策读取不变，仍按知识日期取数；所以界面最后一根可以比当晚决策实际
+  用到的数据新一个交易日。展示时钟到不了决策：选池入口 `CanonicalMarket.get_bars`
+  拒绝带它的 reader。沿用旧时钟的两处：实时图表的「缺交易日」仍按 T+1 15:00
+  判断该不该报；`/technical-analysis` 仍绑定选池 run 的截止。
 - **日粒度 as_of = 上海日终**语义固化：date 精度知识（披露锚）当日全天
   不视为部分可见，`knowledge_date <= as_of_date` 即保守正确；datetime
   精度消费（选池/图表/paper）已有各自时刻规则，不新增第五套。

@@ -17,7 +17,7 @@ ADR 0020 is implemented for the nightly decision publications: quotes, adjustmen
 
 Other readers still select by receipt time until they are converted. Do not take them as examples of the rule: index weights, pledge ratios, ETF NAV, ETF listings, market context, the catalog roster lane, the research lane, and a market read whose cutoff predates the current release (`CanonicalMarket.bind` falls back to the release built before it). The live valuation reader refuses a price not yet received, which is the real-time use ADR 0020 keeps.
 
-One deliberate exception for display only: the workbench's live chart and its overlay series bind the market with `published=True` and read a released session once it has closed, so an evening chart shows that day's bar. Never use that read for a decision: decisions keep the knowledge-date clock above.
+One deliberate exception for display only: the workbench's live chart, its overlay series and the bars display reads bind the market with `released=True` and read a session once the bound release was built after it closed, so an evening chart shows that day's bar. Never use that read for a decision: decisions keep the knowledge-date clock above, and `CanonicalMarket.get_bars` refuses a released market.
 
 Missing cutoff or identity metadata is an error for PIT-sensitive paths. Ignoring the cutoff and falling back to whatever is latest is not safe.
 

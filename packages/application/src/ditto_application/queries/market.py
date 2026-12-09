@@ -87,7 +87,7 @@ class MarketQueryFacade:
         asset_class: str | None = None,
         allow_experimental_data: bool = False,
         limit: int | None = None,
-        published: bool = False,
+        released: bool = False,
     ) -> pl.DataFrame:
         """
         查询 K 线数据（通过 MarketBarsQuery）.
@@ -102,7 +102,7 @@ class MarketQueryFacade:
             asset_class: 资产类别过滤
             allow_experimental_data: 显式允许 experimental 数据集进入研究态查询
             limit: 返回数量限制（查询管道末尾应用）
-            published: 展示读取：规范发布的 ETF 行情按收盘时刻可见；决策读取保持默认
+            released: 展示读取：规范发布的 ETF 行情读版本已收盘的场次；决策读取保持默认
 
         Returns:
             K 线数据 DataFrame
@@ -141,7 +141,7 @@ class MarketQueryFacade:
                     self._canonical,
                     datetime.now(UTC),
                     asset_class="etf",
-                    published=published,
+                    released=released,
                 )
                 prices = market.adjusted_prices(
                     CanonicalRead(
@@ -402,7 +402,9 @@ class MarketQueryFacade:
         include: frozenset[str] | set[str] = frozenset(),
     ) -> pl.DataFrame:
         """
-        按需计算标的页叠加指标全序列（复用 technical-analysis registry 公式）。
+        按需计算标的页叠加指标全序列（复用 technical-analysis registry 公式）.
+
+        这是展示读取：和实时 K 线一样读版本已收盘的场次，决策不要调用。
 
         Returns:
             DataFrame：trade_date + 每个请求序列一列（warm-up 段为 null）。
@@ -418,7 +420,7 @@ class MarketQueryFacade:
             end=end,
             adj=adj,
             allow_experimental_data=allow_experimental_data,
-            published=True,
+            released=True,
         )
         if bars.is_empty():
             return pl.DataFrame()

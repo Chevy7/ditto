@@ -21,7 +21,7 @@ from ditto_application.published_history import (
     ETF_CHART_SCOPE,
     factor_dataset,
     open_trading_schedule,
-    published_daily_facts,
+    released_daily_facts,
     visible_daily_facts,
 )
 
@@ -34,9 +34,9 @@ class CanonicalMarket:
     publication: BoundPublication
     cutoff: datetime
     asset_class: Literal["stock", "etf"]
-    # Live display reads the sessions a release closed with; decisions leave it
-    # off and read the knowledge clock.
-    published: bool = False
+    # Live display reads the sessions the release closed with. A decision leaves
+    # it off and reads the knowledge clock.
+    released: bool = False
 
     @classmethod
     def bind(
@@ -46,7 +46,7 @@ class CanonicalMarket:
         *,
         asset_class: Literal["stock", "etf"] = "stock",
         anchor: BoundPublication | None = None,
-        published: bool = False,
+        released: bool = False,
     ) -> "CanonicalMarket":
         """Bind once and reject a release carrying later inputs."""
         if cutoff.utcoffset() is None:
@@ -65,11 +65,11 @@ class CanonicalMarket:
             )
             for earlier in retained:
                 if earlier.manifest.inputs.source_cutoff <= cutoff:
-                    return cls(service, earlier, cutoff, asset_class, published)
+                    return cls(service, earlier, cutoff, asset_class, released)
             raise ValueError(
                 "market publication is not visible at the requested cutoff"
             )
-        return cls(service, publication, cutoff, asset_class, published)
+        return cls(service, publication, cutoff, asset_class, released)
 
     def read(self, dataset: str, query: CanonicalRead) -> pl.DataFrame:
         """Read raw standard rows from the bound publication."""
@@ -96,12 +96,12 @@ class CanonicalMarket:
 
     def _daily(self, dataset: str, query: CanonicalRead) -> pl.DataFrame:
         """Read one daily dataset under this reader's clock."""
-        if not self.published:
+        if not self.released:
             return visible_daily_facts(self.read(dataset, query), self.cutoff)
-        # A session the release was built before it closed is not in it.
-        return published_daily_facts(
+        # bind() has already proved the release was built no later than the cutoff.
+        return released_daily_facts(
             self.read(dataset, query),
-            min(self.cutoff, self.publication.manifest.inputs.source_cutoff),
+            self.publication.manifest.inputs.source_cutoff,
         )
 
     def prices(self, query: CanonicalRead) -> pl.DataFrame:
@@ -150,6 +150,9 @@ class CanonicalMarket:
 
     def get_bars(self, query: BarQuery) -> pl.DataFrame:
         """Read the same raw and adjusted rows for a stock selection request."""
+        if self.released:
+            # Selection decides with the knowledge clock, never the display one.
+            raise ValueError("stock selection cannot read released sessions")
         if (
             self.asset_class != "stock"
             or query.dataset_id not in (None, "stock_daily")

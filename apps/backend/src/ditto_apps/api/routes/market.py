@@ -329,7 +329,8 @@ async def post_bars(
         APIResponse 包含 K 线数据列表
 
     """
-    # 调用 facade（在线程池中执行，避免阻塞事件循环）；limit 下推到查询管道
+    # 调用 facade（在线程池中执行，避免阻塞事件循环）；limit 下推到查询管道。
+    # ETF 读版本已收盘的场次，和实时 K 线一致。
     df = await asyncio.to_thread(
         facade.find_bars,
         instrument_ids=query.instrument_ids or [],
@@ -339,6 +340,7 @@ async def post_bars(
         asset_class=query.asset_class,
         allow_experimental_data=query.allow_experimental_data,
         limit=query.limit,
+        released=True,
     )
 
     # 转换为模型列表

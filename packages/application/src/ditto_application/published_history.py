@@ -218,16 +218,17 @@ def visible_daily_facts(frame: pl.DataFrame, cutoff: datetime) -> pl.DataFrame:
     ).filter(pl.col("availability_time") <= cutoff.astimezone(UTC))
 
 
-def published_daily_facts(frame: pl.DataFrame, cutoff: datetime) -> pl.DataFrame:
+def released_daily_facts(frame: pl.DataFrame, released_at: datetime) -> pl.DataFrame:
     """
-    A released session is readable once it has closed, for live display only.
+    Sessions a release built at ``released_at`` closed with, for live display only.
 
-    The bound release was built before ``cutoff``, so it stands in for the
-    knowledge date: an evening chart shows the session it closed with. A session
-    that had not closed by then is left out. Decisions keep reading
-    ``visible_daily_facts``.
+    The release stands in for the knowledge date: an evening chart shows the
+    session the nightly release closed with, and a session that had not closed
+    when the release was built is left out. ``availability_time`` is the
+    session's close; the release's receipts stay the publication time. Decisions
+    keep reading ``visible_daily_facts``.
     """
     require_daily_identity(frame)
     return frame.with_columns(_session_close().alias("availability_time")).filter(
-        pl.col("availability_time") <= cutoff.astimezone(UTC)
+        pl.col("availability_time") <= released_at.astimezone(UTC)
     )
