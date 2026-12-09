@@ -36,7 +36,7 @@ from ditto_application.processes.ingestion.workstation_baseline import (
 from ditto_application.published_history import (
     ETF_BASIC_DATASET,
     ETF_CHART_SCOPE,
-    visible_daily_facts,
+    require_daily_identity,
 )
 from ditto_application.queries.published_etf_listings import read_etf_listings
 from ditto_application.settings import ResearchExecutionSettings
@@ -97,13 +97,32 @@ class PrepareEtfChartHistory:
             self._workstation.advance({ETF_CHART_SCOPE: version_id}, day=through)
             return version_id
 
+    def published_through(self) -> date | None:
+        """Latest session the active chart covers, its native limits included."""
+        return self._covered_through(
+            self._canonical.current_for_preparation(ETF_CHART_SCOPE)
+        )
+
+    @staticmethod
+    def _covered_through(
+        publication: BoundPublication | None,
+    ) -> date | None:
+        if publication is None:
+            return None
+        end = date.fromisoformat(str(publication.manifest.inputs.context["end"]))
+        # Limits are optional when publishing, and the overnight repair can
+        # fetch the end session's limits after the evening publication.
+        limits = publication.manifest.datasets.get("etf_limit")
+        if limits is None or max(item.end for item in limits.files) < end:
+            return None
+        return end
+
     def _build(
         self, provider: FrozenHistoryProvider, through: date
     ) -> tuple[dict[str, CanonicalDataset], PublicationInputs] | BoundPublication:
         previous = self._canonical.current_for_preparation(ETF_CHART_SCOPE)
-        if previous is not None and str(previous.manifest.inputs.context["end"]) > str(
-            through
-        ):
+        active = self._covered_through(previous)
+        if active is not None and active > through:
             raise AppProcessError(
                 "ETF chart publication cannot move the active date back"
             )
@@ -457,6 +476,7 @@ class PrepareEtfChartHistory:
     def _require_closed_market(
         self, datasets: dict[str, CanonicalDataset], through: date, cutoff: datetime
     ) -> pl.DataFrame:
+        """Require one classified receipt at the end and a factor for every bar."""
         latest = pl.col("trade_date") == through
         raw_quotes = datasets["etf_daily"].frame
         if isinstance(raw_quotes, pl.LazyFrame):
@@ -467,8 +487,11 @@ class PrepareEtfChartHistory:
                 "ETF chart history has invalid price or activity: "
                 + invalid.select("source_ticker", "trade_date").head(5).write_json()
             )
-        quotes = visible_daily_facts(raw_quotes, cutoff)
-        latest_quotes = quotes.filter(latest)
+        require_daily_identity(raw_quotes)
+        # The end session is received the evening it closes but stamped with the
+        # next day's knowledge date. Readers apply that date; completeness is
+        # judged on the receipt, so the chart can be published that evening.
+        latest_quotes = raw_quotes.filter(latest)
         sources = latest_quotes["source_snapshot_id"].unique()
         if len(sources) != 1:
             raise AppProcessError(
@@ -497,7 +520,7 @@ class PrepareEtfChartHistory:
         factors = raw_factors.filter(
             pl.col("adj_factor").is_finite(), pl.col("adj_factor") > 0
         )
-        missing = quotes.join(
+        missing = raw_quotes.join(
             factors.select(_SESSION_KEYS), on=_SESSION_KEYS, how="anti"
         )
         if not missing.is_empty():
@@ -505,4 +528,4 @@ class PrepareEtfChartHistory:
                 f"ETF chart history has {missing.height} unqualified factors: "
                 + missing.select("source_ticker", "trade_date").head(5).write_json()
             )
-        return quotes
+        return raw_quotes

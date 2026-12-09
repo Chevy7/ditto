@@ -182,6 +182,13 @@ def factor_dataset(asset_class: str) -> str:
     return "fund_adj" if asset_class == "etf" else "adj_factor"
 
 
+def require_daily_identity(frame: pl.DataFrame) -> None:
+    """A daily fact carries the knowledge date and the receipt a reader applies."""
+    for column in ("knowledge_date", "source_snapshot_id"):
+        if column not in frame.columns or frame[column].null_count():
+            raise ValueError(f"canonical factor input lacks {column}")
+
+
 def visible_daily_facts(frame: pl.DataFrame, cutoff: datetime) -> pl.DataFrame:
     """
     A daily fact is known at its knowledge date and never before its close.
@@ -189,9 +196,7 @@ def visible_daily_facts(frame: pl.DataFrame, cutoff: datetime) -> pl.DataFrame:
     Receipt time is not part of visibility (ADR 0020): a row fetched later for an
     older session is still known at that session.
     """
-    for column in ("knowledge_date", "source_snapshot_id"):
-        if column not in frame.columns or frame[column].null_count():
-            raise ValueError(f"canonical factor input lacks {column}")
+    require_daily_identity(frame)
     return frame.with_columns(
         pl.max_horizontal(
             pl.col("knowledge_date")

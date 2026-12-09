@@ -520,6 +520,7 @@ def test_prefect_deadline_uses_actual_clock_after_scheduled_start(
     time_machine.move_to(planned - timedelta(microseconds=431181), tick=False)
     day = date(2026, 12, 3)
     monkeypatch.setattr("prefect.runtime.flow_run.scheduled_start_time", planned)
+    monkeypatch.setenv("DITTO_PUBLISH_A_SHARE_HISTORY", "true")
     monkeypatch.setattr(close_session, "make_app_container", Mock())
     monkeypatch.setattr(close_session, "close_operations_root", lambda _: tmp_path)
     monkeypatch.setattr(close_session, "resolve_previous_close", lambda *_: day)
@@ -534,6 +535,8 @@ def test_prefect_deadline_uses_actual_clock_after_scheduled_start(
 
     publish = Mock(side_effect=close)
     monkeypatch.setattr(close_session, "run_close_session", publish)
+    chart = Mock()
+    monkeypatch.setattr(history_publication, "_publish_previous_chart", chart)
 
     def wait(seconds):
         assert seconds == pytest.approx(0.431181)
@@ -549,6 +552,92 @@ def test_prefect_deadline_uses_actual_clock_after_scheduled_start(
     checked_at = outcome["checked_at"]
     assert isinstance(checked_at, str)
     assert datetime.fromisoformat(checked_at) == planned
+    # Only the morning check, dated by its scheduled day, finishes the chart an
+    # incomplete evening receipt left behind.
+    assert chart.call_args_list == ([call(date(2026, 12, 4))] if morning else [])
+
+
+_MORNING, _CLOSE = date(2026, 12, 4), date(2026, 12, 3)
+# The deployment's 07:30 in Shanghai, on the morning after the close.
+_MORNING_START = datetime(2026, 12, 3, 23, 30, tzinfo=UTC)
+
+
+def _morning_chart(monkeypatch, *, covered, error=None):
+    """Wire the morning deadline to a chart covering ``covered``; return its state."""
+    state = SimpleNamespace(covered=covered, published=[], closed=False)
+    monkeypatch.setattr("prefect.runtime.flow_run.scheduled_start_time", _MORNING_START)
+    monkeypatch.setenv("DITTO_PUBLISH_A_SHARE_HISTORY", "true")
+
+    def run(through):
+        if error is not None:
+            raise error
+        state.published.append(through)
+        state.covered = through
+        return "c" * 64
+
+    def previous_close(_container, scheduled_day):
+        state.scheduled = scheduled_day
+        return _CLOSE
+
+    chart = SimpleNamespace(published_through=lambda: state.covered, run=run)
+    container = SimpleNamespace(
+        get=lambda _service: chart,
+        close=lambda: setattr(state, "closed", True),
+    )
+    monkeypatch.setattr(
+        history_publication, "make_app_container", lambda **_: container
+    )
+    monkeypatch.setattr(history_publication, "resolve_previous_close", previous_close)
+    monkeypatch.setattr(history_publication, "run_close_deadline", lambda *_, **__: [])
+    return state
+
+
+def _morning_deadline():
+    flow = history_publication.close_session_deadline_flow
+    getattr(flow, "fn", flow)(morning=True)
+
+
+@pytest.mark.parametrize("covered", [None, date(2026, 12, 2)])
+def test_morning_deadline_publishes_a_chart_that_is_behind(monkeypatch, covered):
+    state = _morning_chart(monkeypatch, covered=covered)
+
+    _morning_deadline()
+
+    assert state.published == [_CLOSE]
+    assert state.covered == _CLOSE
+    assert state.scheduled == _MORNING
+    assert state.closed
+
+
+@pytest.mark.parametrize("covered", [_CLOSE, _MORNING])
+def test_morning_deadline_leaves_a_chart_that_covers_the_close(monkeypatch, covered):
+    state = _morning_chart(monkeypatch, covered=covered)
+
+    _morning_deadline()
+
+    assert state.published == []
+    assert state.covered == covered
+    assert state.closed
+
+
+def test_failed_morning_chart_still_closes_its_container(monkeypatch):
+    state = _morning_chart(
+        monkeypatch, covered=None, error=RuntimeError("receipt incomplete")
+    )
+
+    with pytest.raises(RuntimeError, match="receipt incomplete"):
+        _morning_deadline()
+    assert state.closed
+
+
+def test_morning_deadline_leaves_the_chart_where_close_publication_is_off(monkeypatch):
+    state = _morning_chart(monkeypatch, covered=None)
+    monkeypatch.setenv("DITTO_PUBLISH_A_SHARE_HISTORY", "false")
+
+    _morning_deadline()
+
+    assert state.published == []
+    assert not state.closed
 
 
 def test_readiness_reads_release_time_only_for_the_matching_version(
