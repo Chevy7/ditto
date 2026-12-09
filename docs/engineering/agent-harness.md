@@ -81,8 +81,8 @@ task check-changed
   （SQL/schema/fixture）按路径归属放大到整棵 owner 测试树。选中文件做**单次合并**的
   `--fast` 调用（10s/用例硬顶，表达式单源维护于 `tooling/quality/test_selection.py`），
   带 `pit` 标记的选中文件另跑快车道之外的 PIT 用例（`-n0`）；`tooling/` 下的选中测试不在
-  pytest 默认收集范围内，另走一条串行、不限时的工具链车道（用例范围与快车道相同，一个用例都没
-  选中时是合法结果）。静态检查：整仓 lint/format
+  pytest 默认收集范围内，另走一条串行、不限时的工具链车道（用例范围等于快车道加 PIT 两条车道
+  会选的集合，一个用例都没选中时是合法结果）。静态检查：整仓 lint/format
   与架构味道，改动模块及其全部导入方的类型检查（测试侧含 `conftest.py`、测试辅助模块与
   `tests/system/fixtures/*.py`，源文件超过 80 个退回 `type-all`），生产模块的
   import 语句有变化时加 `lint-imports`。静态检查与 PIT、工具链两条不限时车道同时开始，快车道与

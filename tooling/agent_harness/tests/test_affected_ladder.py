@@ -483,6 +483,12 @@ def test_plan_adds_import_contracts_pit_and_trees_when_owed(tmp_path: Path) -> N
 
 
 _TOOLING_OPAQUE = "tooling/x/tests/test_spawned.py"
+_TOOLING_PIT = "tooling/x/tests/test_pit_spawned.py"
+_TOOLING_PIT_SOURCE = (
+    "import importlib\nimport pytest\n\n\n"
+    "@pytest.mark.pit\n@pytest.mark.serial\n"
+    "def test_x() -> None:\n    importlib.import_module(NAME)\n"
+)
 
 
 def test_tooling_tests_run_serial_and_uncapped_outside_the_fast_lane(
@@ -495,6 +501,7 @@ def test_tooling_tests_run_serial_and_uncapped_outside_the_fast_lane(
             _PIT: _PIT_SOURCE,
             # A started module the graph cannot read keeps the test always selected.
             _TOOLING_OPAQUE: _TREE["packages/app/tests/test_spawn.py"],
+            _TOOLING_PIT: _TOOLING_PIT_SOURCE,
         },
     )
     _commit(root)
@@ -508,8 +515,13 @@ def test_tooling_tests_run_serial_and_uncapped_outside_the_fast_lane(
     assert _TOOLING_OPAQUE in tooling.command
     assert "-n0" in tooling.command
     assert "--timeout=10" not in tooling.command
-    # Same cases the fast lane selects; only the cap and the parallelism differ.
-    assert tooling.command[-5:-3] == ["-m", hook_module._fast_lane_expression()]
+    # Same cases the fast and PIT lanes would select; only the cap and the
+    # parallelism differ, so a PIT case outside the fast lane still runs once.
+    expression = hook_module._fast_lane_expression()
+    assert tooling.command[-5:-3] == ["-m", f"({expression}) or pit"]
+    assert [step.label for step in plan.steps if _TOOLING_PIT in step.command] == [
+        "tooling tests"
+    ]
     for label in ("fast tests", "PIT tests"):
         assert (
             _TOOLING_OPAQUE

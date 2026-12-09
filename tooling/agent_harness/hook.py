@@ -1512,8 +1512,8 @@ def _test_steps(
     """The test lanes over the selected files: tooling, fast, and the PIT cases."""
     if not selected:
         return [], ["no test imports the changed module(s): no test lane"]
-    # Tests under tooling/ keep the fast lane's case selection but run serial and
-    # uncapped: the 10s cap fails cases that legitimately take longer.
+    # Tests under tooling/ run serial and uncapped over the cases the fast and PIT
+    # lanes would select: the fast lane's 10s cap fails cases that take longer.
     # shortcut: only tooling/ is rerouted, root tests/ stay in the fast command where
     # lane markers deselect them; reroute any other tree that gains uncapped tests.
     tooling = [path for path in selected if path.startswith("tooling/")]
@@ -1533,7 +1533,7 @@ def _test_steps(
                     "pytest",
                     *tooling,
                     "-m",
-                    expression,
+                    f"({expression}) or pit",
                     "-q",
                     "-n0",
                     "--no-cov",
