@@ -534,6 +534,8 @@ def test_prefect_deadline_uses_actual_clock_after_scheduled_start(
 
     publish = Mock(side_effect=close)
     monkeypatch.setattr(close_session, "run_close_session", publish)
+    chart = Mock(return_value="c" * 64)
+    monkeypatch.setattr(history_publication, "_publish_previous_chart", chart)
 
     def wait(seconds):
         assert seconds == pytest.approx(0.431181)
@@ -549,6 +551,50 @@ def test_prefect_deadline_uses_actual_clock_after_scheduled_start(
     checked_at = outcome["checked_at"]
     assert isinstance(checked_at, str)
     assert datetime.fromisoformat(checked_at) == planned
+    # Only the morning check, dated by its scheduled day, finishes the chart an
+    # incomplete evening receipt left behind.
+    assert chart.call_args_list == ([call(date(2026, 12, 4))] if morning else [])
+
+
+def test_morning_deadline_publishes_the_chart_through_the_previous_close(monkeypatch):
+    day, previous = date(2026, 12, 4), date(2026, 12, 3)
+    chart = Mock()
+    chart.run.return_value = "c" * 64
+    container = Mock()
+    container.get.return_value = chart
+    monkeypatch.setattr(
+        history_publication, "make_app_container", Mock(return_value=container)
+    )
+
+    def previous_close(_, scheduled_day):
+        assert scheduled_day == day
+        return previous
+
+    monkeypatch.setattr(history_publication, "resolve_previous_close", previous_close)
+
+    assert history_publication._publish_previous_chart(day) == "c" * 64
+    history_publication.make_app_container.assert_called_once_with(
+        read_only_metadata=True
+    )
+    container.get.assert_called_once_with(history_publication.PrepareEtfChartHistory)
+    chart.run.assert_called_once_with(previous)
+    container.close.assert_called_once_with()
+
+
+def test_failed_morning_chart_still_closes_its_container(monkeypatch):
+    chart = Mock(run=Mock(side_effect=RuntimeError("receipt incomplete")))
+    container = Mock()
+    container.get.return_value = chart
+    monkeypatch.setattr(
+        history_publication, "make_app_container", Mock(return_value=container)
+    )
+    monkeypatch.setattr(
+        history_publication, "resolve_previous_close", lambda *_: date(2026, 12, 3)
+    )
+
+    with pytest.raises(RuntimeError, match="receipt incomplete"):
+        history_publication._publish_previous_chart(date(2026, 12, 4))
+    container.close.assert_called_once_with()
 
 
 def test_readiness_reads_release_time_only_for_the_matching_version(

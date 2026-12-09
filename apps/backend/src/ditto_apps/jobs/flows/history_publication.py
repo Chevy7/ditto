@@ -23,6 +23,7 @@ from ditto_apps.jobs.close_session import (
 from ditto_apps.jobs.flows.daily import daily_ingestion_flow, resolve_trade_date
 from ditto_apps.models.close_session import ClosePublicationReceipt
 from ditto_apps.registry.container import make_app_container
+from ditto_apps.registry.contexts.ingestion import resolve_previous_close
 
 
 @flow(
@@ -43,13 +44,26 @@ def close_session_deadline_flow(morning: bool = False) -> list[dict[str, object]
     except Exception:
         planned = None
     if planned is None:
-        return run_close_deadline(resolve_trade_date(""), morning=morning)
+        day = date.fromisoformat(resolve_trade_date(""))
+    else:
+        # Prefect can start just ahead of the deadline. Record the actual check time.
+        while (remaining := (planned - datetime.now(UTC)).total_seconds()) > 0:
+            sleep(remaining)
+        day = planned.astimezone(ZoneInfo("Asia/Shanghai")).date()
+    outcomes = run_close_deadline(day.isoformat(), morning=morning)
+    if morning:
+        _publish_previous_chart(day)
+    return outcomes
 
-    # Prefect can start just ahead of the deadline. Record the actual check time.
-    while (remaining := (planned - datetime.now(UTC)).total_seconds()) > 0:
-        sleep(remaining)
-    scheduled_day = planned.astimezone(ZoneInfo("Asia/Shanghai")).date()
-    return run_close_deadline(scheduled_day.isoformat(), morning=morning)
+
+def _publish_previous_chart(scheduled_day: date) -> str:
+    """Finish the ETF chart an incomplete evening receipt left unpublished."""
+    container = make_app_container(read_only_metadata=True)
+    try:
+        through = resolve_previous_close(container, scheduled_day)
+        return container.get(PrepareEtfChartHistory).run(through)
+    finally:
+        container.close()
 
 
 @flow(name="repair-close-session", persist_result=True)
