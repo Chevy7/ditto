@@ -98,8 +98,10 @@ capital margin/valuation），不再 200 空列表与「无数据」不可区分
   `released_daily_facts`），界面有价格日时标出「数据截至」。带 `as_of` 的图表
   与一切决策读取不变，仍按知识日期取数；所以界面最后一根可以比当晚决策实际
   用到的数据新一个交易日。展示时钟到不了决策：选池入口 `CanonicalMarket.get_bars`
-  拒绝带它的 reader。沿用旧时钟的两处：实时图表的「缺交易日」仍按 T+1 15:00
-  判断该不该报；`/technical-analysis` 仍绑定选池 run 的截止。
+  拒绝带它的 reader。版本只替供应商的次日戳作保：知识日晚于场次次日的行仍按
+  知识时钟（系统用例 `instrument-chart` 里盖着 2099 知识日的极值行照旧不可见）。
+  沿用旧时钟的两处：实时图表的「缺交易日」仍按 T+1 15:00 判断该不该报；
+  `/technical-analysis` 仍绑定选池 run 的截止。
 - **日粒度 as_of = 上海日终**语义固化：date 精度知识（披露锚）当日全天
   不视为部分可见，`knowledge_date <= as_of_date` 即保守正确；datetime
   精度消费（选池/图表/paper）已有各自时刻规则，不新增第五套。

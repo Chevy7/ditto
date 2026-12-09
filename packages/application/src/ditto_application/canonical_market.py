@@ -102,6 +102,7 @@ class CanonicalMarket:
         return released_daily_facts(
             self.read(dataset, query),
             self.publication.manifest.inputs.source_cutoff,
+            self.cutoff,
         )
 
     def prices(self, query: CanonicalRead) -> pl.DataFrame:

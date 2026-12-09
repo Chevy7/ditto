@@ -46,13 +46,19 @@ def _price(day: date, close: float) -> pl.DataFrame:
 
 
 def _released_store(tmp_path: Path) -> CanonicalDataService:
-    """One nightly release; the session after its close is listed but not in it."""
+    """
+    One nightly release listing two rows it cannot vouch for: a session that had
+    not closed when it was built, and a bar stamped knowable only in 2099.
+    """
     store = CanonicalDataService(tmp_path / "canonical")
     rows = pl.concat([_price(date(2026, 12, 8), 10.0), _price(_SESSION, 11.0)])
+    unknowable = _price(date(2026, 12, 7), 99_000.0).with_columns(
+        knowledge_date=pl.lit(date(2099, 1, 1))
+    )
     store.publish(
         {
             "stock_daily": CanonicalDataset(
-                pl.concat([rows, _price(date(2026, 12, 10), 99.0)]),
+                pl.concat([rows, _price(date(2026, 12, 10), 99.0), unknowable]),
                 "trade_date",
                 ("instrument_id", "trade_date"),
             )
@@ -76,7 +82,7 @@ def test_released_read_shows_the_evening_session_the_knowledge_clock_hides() -> 
     session = _price(_SESSION, 11.0)
 
     assert visible_daily_facts(session, _EVENING).is_empty()
-    released = released_daily_facts(session, _RELEASED)
+    released = released_daily_facts(session, _RELEASED, _EVENING)
 
     assert released["close"].to_list() == [11.0]
     # The session's own close is when the row became readable.
@@ -87,15 +93,30 @@ def test_released_read_shows_the_evening_session_the_knowledge_clock_hides() -> 
 def test_released_read_waits_for_the_session_close() -> None:
     session = _price(_SESSION, 11.0)
 
-    assert released_daily_facts(session, _CLOSE - timedelta(microseconds=1)).is_empty()
-    assert released_daily_facts(session, _CLOSE)["close"].to_list() == [11.0]
+    before = _CLOSE - timedelta(microseconds=1)
+    assert released_daily_facts(session, before, _EVENING).is_empty()
+    assert released_daily_facts(session, _CLOSE, _EVENING)["close"].to_list() == [11.0]
+
+
+@pytest.mark.pit
+def test_released_read_keeps_a_late_knowledge_stamp_hidden() -> None:
+    """A stamp far past the next day says the bar is not knowable yet."""
+    late = _price(_SESSION, 999_000.0).with_columns(
+        knowledge_date=pl.lit(date(2099, 1, 1))
+    )
+
+    assert released_daily_facts(late, _RELEASED, _EVENING).is_empty()
+    known = datetime(2099, 1, 2, tzinfo=UTC)
+    assert released_daily_facts(late, _RELEASED, known)["close"].to_list() == [
+        999_000.0
+    ]
 
 
 def test_released_read_requires_knowledge_and_receipt_identity() -> None:
     unstamped = _price(_SESSION, 11.0).with_columns(knowledge_date=pl.lit(None))
 
     with pytest.raises(ValueError, match="canonical factor input lacks knowledge_date"):
-        released_daily_facts(unstamped, _RELEASED)
+        released_daily_facts(unstamped, _RELEASED, _EVENING)
 
 
 @pytest.mark.pit
