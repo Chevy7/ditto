@@ -1318,6 +1318,8 @@ _AFFECTED_CLASSES = frozenset(
 )
 _SCOPED_TYPE_LIMIT = 80
 _AFFECTED_WORKERS = 4
+# Test lanes whose junit evidence feeds the completeness report.
+_EVIDENCE_LANES = frozenset({"fast", "pit", "tooling"})
 _FAILED_OUTPUT_LINES = 120
 
 
@@ -1327,7 +1329,7 @@ class AffectedStep:
 
     label: str
     command: list[str]
-    # A test step writes junit evidence under its lane ("fast", "pit" or "tooling").
+    # A test step writes junit evidence under its lane (see _EVIDENCE_LANES).
     lane: str = ""
     directory: str = ""
 
@@ -1510,8 +1512,10 @@ def _test_steps(
     """The test lanes over the selected files: tooling, fast, and the PIT cases."""
     if not selected:
         return [], ["no test imports the changed module(s): no test lane"]
-    # Tooling tests are outside the default test paths: the full gate runs them
-    # serial and uncapped (task tooling-test), so the fast lane's cap never applies.
+    # Tests under tooling/ run as task tooling-test runs them: serial and uncapped.
+    # The fast lane's 10s cap fails cases that legitimately take longer.
+    # shortcut: only tooling/ is rerouted, root tests/ stay in the fast command where
+    # lane markers deselect them; reroute any other tree that gains uncapped tests.
     tooling = [path for path in selected if path.startswith("tooling/")]
     selected = [path for path in selected if not path.startswith("tooling/")]
     steps: list[AffectedStep] = []
@@ -1536,9 +1540,7 @@ def _test_steps(
             )
         )
     if not selected:
-        return steps, [
-            "no selected test file is under the default test paths: fast lane skipped"
-        ]
+        return steps, ["only tooling tests were selected: fast lane skipped"]
     steps.append(
         AffectedStep(
             "fast tests",
@@ -1776,7 +1778,7 @@ def _start_step(
     junits: dict[str, Path],
 ) -> tuple[Future[tuple[int, str, float]], AffectedStep]:
     command = list(step.command)
-    if step.lane in {"fast", "pit", "tooling"}:
+    if step.lane in _EVIDENCE_LANES:
         descriptor, name = tempfile.mkstemp(
             suffix=".xml", prefix=f"affected-{step.lane}-"
         )
@@ -1888,7 +1890,7 @@ def _report_unexecuted(plan: AffectedPlan, executed: set[str]) -> None:
     ]
     if silent:
         print(
-            f"verify: {len(silent)} selected test path(s) ran no fast or PIT case "
+            f"verify: {len(silent)} selected test path(s) ran no test-lane case "
             + "here; slow, serial and end-to-end cases are left to CI",
             flush=True,
         )
@@ -1952,7 +1954,7 @@ def _verdict(
     passed_lanes = {
         outcome.step.lane
         for outcome in outcomes
-        if outcome.step.lane in {"fast", "pit", "tooling"} and outcome.code == 0
+        if outcome.step.lane in _EVIDENCE_LANES and outcome.code == 0
     }
     checked_junits = {
         lane: path for lane, path in junits.items() if lane in passed_lanes

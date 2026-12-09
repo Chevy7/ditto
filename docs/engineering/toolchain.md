@@ -232,6 +232,19 @@ CI 侧（9 次成功全量 PR + 3 次后端 squash push，2026-09-27 取样）�
   `web-lint` 1 秒，`web-architecture` 3 秒；按依赖图选出的单测 39 个文件约 20 秒
   （全量 266 个文件、2,323 例约 106 秒）。
 
+### 2026-12-09 修复：工具链测试不进快车道（local-166）
+
+上表中、大两行里的两条失败不是负载造成的。在 `b0e731cbd` 上空载单独计时
+（`pytest <nodeid> -n0 --no-cov --durations=3`，macOS ARM64，解释器启动 18 毫秒）：
+`test_merge_freeze_state_machine` 15.4 秒（被测的冻结管理脚本在写冻结失败时按 5 秒间隔重试），
+`test_generated_contract_ids_are_selected_after_collection` 23.2 秒（嵌套启动带两个工作进程的
+pytest）。受影响阶梯把 `tooling/` 下被选中的测试交给 `scripts/test.py --fast`（`--timeout=10`），
+所以 PR #8 合并后改动生产代码的分支本地 `task verify-push` 必红；全量门与远端 CI 的工具链测试走
+`task tooling-test`，不受影响。
+
+修复（`98c77aa96` 起）：`tooling/` 下的选中测试分到单独一条工具链车道（`-n0`、不带 `-m`、
+默认 600 秒上限），与 PIT 车道同时开始，自带 junit 证据。验证见票面 local-166。
+
 ## 本次本机证据
 
 2026-09-07 在同一 macOS ARM64 主机上比较迁移前后 Bun 效率。两侧均为独立临时 worktree、Bun 1.3.14、独立空安装缓存；冷安装执行一次 `bun ci --frozen-lockfile`，热安装立即用同一缓存重复执行。常用根检查在已准备环境上分别执行各自的 `web-type` 入口。
