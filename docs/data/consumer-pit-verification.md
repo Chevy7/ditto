@@ -92,6 +92,11 @@ capital margin/valuation），不再 200 空列表与「无数据」不可区分
   15:00（daily 数据集 knowledge 时点）。两者对「T 18:00 发布声明」均为
   保守（不前视），严格度差异留档不统一——阈值变更会改写 input_hash/图表
   身份，须独立票裁决。
+- **活体展示读已发布的收盘（2026-12-09 裁决，local-165 批次②）**：工作台实时
+  K 线（不带 `as_of`）与其叠加指标读「版本已发布、且该场次已收盘」的行
+  （`CanonicalMarket.bind(published=True)`、`published_daily_facts`），界面常显
+  「数据截至」。带 `as_of` 的图表与一切决策读取不变，仍按知识日期取数；所以
+  界面最后一根可以比当晚决策实际用到的数据新一个交易日。
 - **日粒度 as_of = 上海日终**语义固化：date 精度知识（披露锚）当日全天
   不视为部分可见，`knowledge_date <= as_of_date` 即保守正确；datetime
   精度消费（选池/图表/paper）已有各自时刻规则，不新增第五套。
