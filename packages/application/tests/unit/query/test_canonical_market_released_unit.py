@@ -138,7 +138,7 @@ def test_release_vouches_for_no_stamp_later_than_the_day_after() -> None:
 def test_released_read_requires_knowledge_and_receipt_identity() -> None:
     unstamped = _price(_SESSION, 11.0).with_columns(knowledge_date=pl.lit(None))
 
-    with pytest.raises(ValueError, match="canonical factor input lacks knowledge_date"):
+    with pytest.raises(ValueError, match="canonical daily facts lack knowledge_date"):
         released_daily_facts(unstamped, _RELEASED, cutoff=_EVENING)
 
 
@@ -148,9 +148,9 @@ def test_a_row_without_its_session_is_refused_on_either_clock() -> None:
         trade_date=pl.lit(None, dtype=pl.Date)
     )
 
-    with pytest.raises(ValueError, match="canonical factor input lacks trade_date"):
+    with pytest.raises(ValueError, match="canonical daily facts lack trade_date"):
         visible_daily_facts(undated, _EVENING)
-    with pytest.raises(ValueError, match="canonical factor input lacks trade_date"):
+    with pytest.raises(ValueError, match="canonical daily facts lack trade_date"):
         released_daily_facts(undated, _RELEASED, cutoff=_EVENING)
 
 

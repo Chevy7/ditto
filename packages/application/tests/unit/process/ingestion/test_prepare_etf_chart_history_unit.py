@@ -186,7 +186,7 @@ def test_quotes_require_knowledge_and_receipt_identity(column: str) -> None:
         pl.concat([_bars(_EARLIER, "s1"), session]), _EARLIER, _SESSION
     )
 
-    with pytest.raises(ValueError, match=f"canonical factor input lacks {column}"):
+    with pytest.raises(ValueError, match=f"canonical daily facts lack {column}"):
         _service(_bars(_SESSION, "s2"))._require_closed_market(
             datasets, _SESSION, _EVENING
         )

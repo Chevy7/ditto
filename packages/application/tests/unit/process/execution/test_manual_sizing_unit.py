@@ -1065,6 +1065,7 @@ def test_context_builder_rejects_untyped_risk_quantity_limit() -> None:
 @pytest.mark.parametrize("asset_class", ["stock", "etf"])
 def test_canonical_sizing_uses_published_close_and_limits(tmp_path, asset_class):
     from dataclasses import replace
+    from datetime import UTC, datetime
 
     from packages.application.tests.unit.process.strategy import (
         test_strategy_slice_builder_unit as daily_support,
@@ -1075,11 +1076,19 @@ def test_canonical_sizing_uses_published_close_and_limits(tmp_path, asset_class)
             _publication,
         )
 
-        canonical, _, _, _ = _publication(tmp_path)
+        canonical, _, datasets, inputs = _publication(tmp_path)
+        # The nightly release is built after the signal day's close.
+        canonical.publish(
+            datasets,
+            inputs.model_copy(
+                update={
+                    "source_cutoff": datetime(2026, 2, 13, 8, tzinfo=UTC),
+                    "code_hash": "f" * 64,
+                }
+            ),
+        )
     else:
         _, canonical, _ = daily_support._published(tmp_path, asset_class=asset_class)
-        from datetime import UTC, datetime
-
         from ditto_data.services.canonical_data import CanonicalDataset
 
         bound = canonical.bind(scope_key="cn_stock")
