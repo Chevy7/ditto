@@ -254,8 +254,9 @@ class ManualSizingContextBuilder:
             if self._canonical_data is None:
                 raise AppProcessError("canonical sizing inputs are not configured")
             bound = self._canonical_data.bind(data_version_id)
+            released_at = bound.manifest.inputs.source_cutoff
             cutoff = _decision_cutoff(request)
-            if bound.manifest.inputs.source_cutoff > cutoff:
+            if released_at > cutoff:
                 raise AppProcessError("sizing publication is future at decision cutoff")
             scope = bound.manifest.inputs.context
             asset = scope.get("asset_class")
@@ -278,16 +279,16 @@ class ManualSizingContextBuilder:
                 f"{asset}_execution",
                 CanonicalRead(start=day, end=day, instrument_ids=instrument_ids),
             )
-            frame = released_daily_facts(
-                rows, bound.manifest.inputs.source_cutoff, cutoff=cutoff
-            ).select(rows.columns)
+            frame = released_daily_facts(rows, released_at, cutoff=cutoff).select(
+                rows.columns
+            )
             if asset == "etf":
                 native_limits = read_published_etf_price_limits(
                     self._canonical_data,
                     bound,
                     day,
                     cutoff.date(),
-                    released_at=bound.manifest.inputs.source_cutoff,
+                    released_at=released_at,
                 )
                 verified = pl.Series(
                     [

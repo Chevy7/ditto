@@ -236,10 +236,11 @@ def read_published_etf_price_limits(
     released_at: datetime | None = None,
 ) -> dict[int, dict[str, object]]:
     """
-    Read only native limit facts visible on the requested decision date.
+    Read a session's native limit rows that the caller's clock can see.
 
-    ``released_at`` reads the limits of the sessions the release closed with,
-    for the evening sizing read. Paper execution keeps the knowledge date.
+    Without ``released_at`` a row is visible once its knowledge date is due:
+    Paper execution and the release check read this way. With it, the rows of
+    the sessions the release closed with, for the evening sizing read.
     """
     dataset = bound.manifest.datasets.get("etf_limit")
     if dataset is None or not dataset.files_for_window(day, day):
@@ -257,6 +258,8 @@ def read_published_etf_price_limits(
     if released_at is None:
         visible = limits.filter(pl.col("knowledge_date") <= cutoff_day)
     else:
+        # A stamp is known at midnight, so the end of ``cutoff_day`` draws the
+        # same line for limits as a cutoff within that day draws for the bars.
         end_of_day = datetime.combine(
             cutoff_day, time.max, tzinfo=ZoneInfo("Asia/Shanghai")
         )

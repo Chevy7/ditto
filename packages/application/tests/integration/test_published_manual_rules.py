@@ -113,10 +113,10 @@ def _stock_release(
     return canonical, identity
 
 
-def _next_session_sizing(
-    signal: date, identity: str, canonical: CanonicalDataService
+def _sizing(
+    canonical: CanonicalDataService, *, holding: bool = False
 ) -> ManualSizingContextBuilder:
-    """A sizing builder over an account that holds nothing."""
+    """A sizing builder over an account with 4005.05 in cash and nothing else."""
     baseline = replace(
         _baseline(),
         account=replace(
@@ -124,6 +124,19 @@ def _next_session_sizing(
         ),
         positions=(),
     )
+    if holding:
+        baseline = replace(
+            baseline,
+            positions=(
+                replace(
+                    _baseline().positions[0],
+                    instrument_id=_INSTRUMENT,
+                    quantity=100,
+                    available_quantity=100,
+                    market_value=1100,
+                ),
+            ),
+        )
     return ManualSizingContextBuilder(
         account_query=_AccountBaselineQuery(baseline),
         market_query=_MarketQuery(pl.DataFrame()),
@@ -165,7 +178,7 @@ def test_next_session_fee_change_keeps_signal_price_and_requires_known_status(
         late_publication=late_publication,
         price_evidence=price_evidence,
     )
-    builder = _next_session_sizing(signal, identity, canonical)
+    builder = _sizing(canonical)
     request = _next_session_request(signal, identity)
     if signal == date(2026, 11, 12):
         with pytest.raises(AppProcessError, match="manual sizing rule coverage"):
@@ -205,14 +218,14 @@ def test_next_session_fee_change_keeps_signal_price_and_requires_known_status(
 @pytest.mark.pit
 @pytest.mark.parametrize(
     ("stamp_days", "release_hour", "priced"),
-    [(1, 8, True), (1, 6, False), (2, 8, False)],
+    [(1, 8, True), (0, 8, True), (1, 6, False), (0, 6, False), (2, 8, False)],
 )
-def test_evening_sizing_prices_the_signal_bar_the_release_closed_with(
+def test_evening_sizing_values_a_holding_at_the_session_the_release_closed_with(
     tmp_path, stamp_days, release_hour, priced
 ):
     """
     The provider stamps a session for the next day, so the knowledge clock hides
-    the signal bar all evening. The release built after the close carries it.
+    the signal bar all evening. A release built after the close carries it.
     """
     signal = date(2022, 4, 28)
     canonical, identity = _stock_release(
@@ -221,14 +234,15 @@ def test_evening_sizing_prices_the_signal_bar_the_release_closed_with(
         bar_stamp=signal + timedelta(days=stamp_days),
         release_hour=release_hour,
     )
+    build = _sizing(canonical, holding=True).build
 
-    context = (
-        _next_session_sizing(signal, identity, canonical)
-        .build(_next_session_request(signal, identity))
-        .contexts[_INSTRUMENT]
-    )
-
-    # Released before the close, or stamped later than the day after: not vouched.
-    assert (context.reference_price, context.tradability_reason) == (
-        (10.0, None) if priced else (None, "tradability_unverified")
-    )
+    if not priced:
+        # Released before the close, or stamped later than the day after: not
+        # vouched, whatever the stamp says.
+        with pytest.raises(AppProcessError, match="holding valuation price missing"):
+            build(_next_session_request(signal, identity))
+        return
+    context = build(_next_session_request(signal, identity)).contexts[_INSTRUMENT]
+    assert (context.reference_price, context.tradability_reason) == (10.0, None)
+    # The 100 shares at the signal close, in place of their recorded value.
+    assert context.nav == pytest.approx(4005.05 - 1100 + 100 * 10)

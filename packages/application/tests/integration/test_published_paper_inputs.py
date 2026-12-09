@@ -195,24 +195,38 @@ def test_forward_manual_sizing_requires_the_same_native_etf_prices(
 
 
 @pytest.mark.pit
-def test_evening_sizing_prices_the_etf_session_paper_execution_cannot_see(tmp_path):
-    """The sizing read follows the release; Paper execution keeps the knowledge date."""
+@pytest.mark.parametrize(
+    ("bar_days", "limit_days", "release_hour", "expected"),
+    [
+        (1, 1, 16, (10.0, None)),
+        (1, 1, 14, (None, "tradability_unverified")),
+        (1, 2, 16, (10.0, "tradability_unverified")),
+    ],
+)
+def test_etf_sizing_follows_the_release_and_paper_the_knowledge_date(
+    tmp_path, bar_days, limit_days, release_hour, expected
+):
+    """
+    The release vouches for a session's bar and its limits alike. Paper keeps the
+    knowledge date, so it never sees the session the next day.
+    """
     service, _, datasets, inputs = _publication(tmp_path)
-    # The provider's routine stamp: a session is knowable the next day.
-    for name in ("etf_execution", "etf_limit"):
+    for name, days in (("etf_execution", bar_days), ("etf_limit", limit_days)):
         table = datasets[name]
         assert isinstance(table.frame, pl.DataFrame)
         datasets[name] = CanonicalDataset(
             table.frame.with_columns(
-                (pl.col("knowledge_date").cast(pl.Date) + pl.duration(days=1)).alias(
-                    "knowledge_date"
-                )
+                (pl.col("trade_date") + pl.duration(days=days)).alias("knowledge_date")
             ),
             table.date_column,
             table.key_columns,
             table.time_semantics,
         )
-    identity = service.publish(datasets, inputs)
+    # Shanghai hours: 16 is after the session's close, 14 is before it.
+    released = datetime(2026, 1, 13, release_hour - 8, tzinfo=UTC)
+    identity = service.publish(
+        datasets, inputs.model_copy(update={"source_cutoff": released})
+    )
     builder = ManualSizingContextBuilder(
         account_query=_AccountBaselineQuery(replace(_baseline(), positions=())),
         market_query=_MarketQuery(pl.DataFrame()),
@@ -226,11 +240,12 @@ def test_evening_sizing_prices_the_etf_session_paper_execution_cannot_see(tmp_pa
             signal_date="2026-01-13",
             instrument_ids=(2_000_001,),
             data_version_id=identity,
-            knowledge_cutoff=CUTOFF,
         )
     ).contexts[2_000_001]
 
-    assert (context.reference_price, context.tradability_reason) == (10.0, None)
+    # Built before the close: nothing is vouched. A limit stamped later than its
+    # session's next day: the bar is priced, the limit stays unverified.
+    assert (context.reference_price, context.tradability_reason) == expected
     paper = PublishedPaperInputs(service, identity, day="2026-01-13", cutoff=CUTOFF)
     assert paper.prices() == {}
 

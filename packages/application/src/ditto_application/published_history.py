@@ -186,7 +186,7 @@ def require_daily_identity(frame: pl.DataFrame) -> None:
     """A daily fact carries its session, knowledge date and receipt identity."""
     for column in ("trade_date", "knowledge_date", "source_snapshot_id"):
         if column not in frame.columns or frame[column].null_count():
-            raise ValueError(f"canonical factor input lacks {column}")
+            raise ValueError(f"canonical daily facts lack {column}")
 
 
 def _session_close() -> pl.Expr:
@@ -231,16 +231,16 @@ def released_daily_facts(
     frame: pl.DataFrame, released_at: datetime, *, cutoff: datetime
 ) -> pl.DataFrame:
     """
-    Sessions a release built at ``released_at`` closed with, for live evening reads.
+    Sessions a release closed with, readable for the live chart and evening sizing.
 
-    The workbench display and the evening sizing read this way. The release
+    The live chart and the evening manual sizing read this way. The release
     stands in for the provider's next-day knowledge stamp, so an evening read
     shows the session the nightly release closed with and leaves out a session
     that had not closed when the release was built. A row stamped to be known
     later than the day after its session says it is not knowable yet; the
     release cannot vouch for it, so it keeps the knowledge clock and the
-    reader's ``cutoff``. Backtests and research keep reading
-    ``visible_daily_facts``.
+    reader's ``cutoff``. Signals, backtests, research and Paper execution keep
+    the knowledge-date clock.
     """
     require_daily_identity(frame)
     session = pl.col("trade_date").cast(pl.Date)
