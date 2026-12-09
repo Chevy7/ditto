@@ -508,6 +508,8 @@ def test_tooling_tests_run_serial_and_uncapped_outside_the_fast_lane(
     assert _TOOLING_OPAQUE in tooling.command
     assert "-n0" in tooling.command
     assert "--timeout=10" not in tooling.command
+    # Same cases the fast lane selects; only the cap and the parallelism differ.
+    assert tooling.command[-5:-3] == ["-m", hook_module._fast_lane_expression()]
     for label in ("fast tests", "PIT tests"):
         assert (
             _TOOLING_OPAQUE
@@ -748,6 +750,26 @@ def test_ladder_escalates_only_when_the_fast_lane_selects_nothing(
     # An empty PIT lane alone is a legitimate outcome, not a failure.
     assert (
         run_affected(tmp_path, AffectedPlan("backend", (empty_pit,), (), ()), {}) == 0
+    )
+    empty_tooling = _step("tooling tests", "import sys; sys.exit(5)", lane="tooling")
+    ran_tooling = _step("tooling tests", "pass", lane="tooling")
+    # An empty tooling lane is legitimate too, alone or beside an empty fast lane.
+    assert (
+        run_affected(tmp_path, AffectedPlan("backend", (empty_tooling,), (), ()), {})
+        == 0
+    )
+    assert (
+        run_affected(
+            tmp_path, AffectedPlan("backend", (empty, empty_tooling), (), ()), {}
+        )
+        == 7
+    )
+    # Cases that ran in the tooling lane do not stand in for an empty fast lane.
+    assert (
+        run_affected(
+            tmp_path, AffectedPlan("backend", (empty, ran_tooling), (), ()), {}
+        )
+        == 7
     )
 
 

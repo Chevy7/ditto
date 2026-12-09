@@ -1512,8 +1512,8 @@ def _test_steps(
     """The test lanes over the selected files: tooling, fast, and the PIT cases."""
     if not selected:
         return [], ["no test imports the changed module(s): no test lane"]
-    # Tests under tooling/ run as task tooling-test runs them: serial and uncapped.
-    # The fast lane's 10s cap fails cases that legitimately take longer.
+    # Tests under tooling/ keep the fast lane's case selection but run serial and
+    # uncapped: the 10s cap fails cases that legitimately take longer.
     # shortcut: only tooling/ is rerouted, root tests/ stay in the fast command where
     # lane markers deselect them; reroute any other tree that gains uncapped tests.
     tooling = [path for path in selected if path.startswith("tooling/")]
@@ -1532,6 +1532,8 @@ def _test_steps(
                     "-m",
                     "pytest",
                     *tooling,
+                    "-m",
+                    expression,
                     "-q",
                     "-n0",
                     "--no-cov",
@@ -1896,17 +1898,20 @@ def _report_unexecuted(plan: AffectedPlan, executed: set[str]) -> None:
         )
 
 
-def _is_empty_pit(outcome: StepOutcome) -> bool:
-    """An empty PIT lane is a legitimate outcome when no non-fast PIT case exists."""
-    return outcome.step.lane == "pit" and outcome.code == _PYTEST_NO_TESTS_COLLECTED
+def _is_empty_lane(outcome: StepOutcome) -> bool:
+    """An uncapped lane that selected no case is legitimate: nothing there is owed."""
+    return (
+        outcome.step.lane in {"pit", "tooling"}
+        and outcome.code == _PYTEST_NO_TESTS_COLLECTED
+    )
 
 
 def run_affected(root: Path, plan: AffectedPlan, environment: dict[str, str]) -> int:
     """Run an affected plan and give the verdict.
 
     Only a fast lane that selected no case at all escalates to ``task check``:
-    the PIT lane owes nothing when no selected file carries the marker outside
-    the fast lane.
+    the PIT and tooling lanes owe nothing when no selected file carries a case
+    they select.
     """
     started = time.monotonic()
     print(f"verify: affected ladder for scope '{plan.level}'", flush=True)
@@ -1918,7 +1923,7 @@ def run_affected(root: Path, plan: AffectedPlan, environment: dict[str, str]) ->
         real_failed = [
             outcome
             for outcome in outcomes
-            if outcome.code != 0 and not _is_empty_pit(outcome)
+            if outcome.code != 0 and not _is_empty_lane(outcome)
         ]
         if real_failed and all(
             outcome.step.lane == "fast" and outcome.code == _PYTEST_NO_TESTS_COLLECTED
