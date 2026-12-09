@@ -1318,6 +1318,8 @@ _AFFECTED_CLASSES = frozenset(
 )
 _SCOPED_TYPE_LIMIT = 80
 _AFFECTED_WORKERS = 4
+# Test lanes whose junit evidence feeds the completeness report.
+_EVIDENCE_LANES = frozenset({"fast", "pit", "tooling"})
 _FAILED_OUTPUT_LINES = 120
 
 
@@ -1327,7 +1329,7 @@ class AffectedStep:
 
     label: str
     command: list[str]
-    # A test step writes junit evidence under its lane ("fast" or "pit").
+    # A test step writes junit evidence under its lane (see _EVIDENCE_LANES).
     lane: str = ""
     directory: str = ""
 
@@ -1504,14 +1506,44 @@ def _widened_trees(paths: Sequence[str]) -> list[str]:
 
 def _test_steps(
     selected: Sequence[str],
-    selection: module_graph.AffectedTests,
     graph: module_graph.ModuleGraph,
     expression: str,
 ) -> tuple[list[AffectedStep], list[str]]:
-    """The test lanes over the selected files: fast, and the PIT cases outside it."""
+    """The test lanes over the selected files: tooling, fast, and the PIT cases."""
     if not selected:
         return [], ["no test imports the changed module(s): no test lane"]
-    steps = [
+    # Tests under tooling/ run serial and uncapped over the cases the fast and PIT
+    # lanes would select: the fast lane's 10s cap fails cases that take longer.
+    # shortcut: only tooling/ is rerouted, root tests/ stay in the fast command where
+    # lane markers deselect them; reroute any other tree that gains uncapped tests.
+    tooling = [path for path in selected if path.startswith("tooling/")]
+    selected = [path for path in selected if not path.startswith("tooling/")]
+    steps: list[AffectedStep] = []
+    notes: list[str] = []
+    if tooling:
+        steps.append(
+            AffectedStep(
+                "tooling tests",
+                [
+                    "uv",
+                    "run",
+                    "--no-sync",
+                    "python",
+                    "-m",
+                    "pytest",
+                    *tooling,
+                    "-m",
+                    f"({expression}) or pit",
+                    "-q",
+                    "-n0",
+                    "--no-cov",
+                ],
+                lane="tooling",
+            )
+        )
+    if not selected:
+        return steps, ["only tooling tests were selected: fast lane skipped"]
+    steps.append(
         AffectedStep(
             "fast tests",
             [
@@ -1525,10 +1557,10 @@ def _test_steps(
             ],
             lane="fast",
         )
-    ]
+    )
     # A widened tree may hold PIT cases the module graph never named.
     owed = any(path not in graph.test_files for path in selected) or any(
-        graph.facts[path].pit for path in selection.selected
+        graph.facts[path].pit for path in selected
     )
     if owed:
         steps.append(
@@ -1552,8 +1584,8 @@ def _test_steps(
             )
         )
     else:
-        return steps, ["no selected test file is marked pit: PIT lane skipped"]
-    return steps, []
+        notes.append("no selected test file is marked pit: PIT lane skipped")
+    return steps, notes
 
 
 _WEB_TEST = re.compile(r"\.test\.tsx?$")
@@ -1688,7 +1720,7 @@ def affected_plan(
     trees = _widened_trees(paths)
     selected = [*selection.selected, *trees]
     code_steps, notes = _code_steps(paths, selection, root, base)
-    test_steps, test_notes = _test_steps(selected, selection, graph, expression)
+    test_steps, test_notes = _test_steps(selected, graph, expression)
     reached = len(selection.affected) - len(selection.changed)
     notes.append(
         f"{selection.changed_modules} changed module(s); {reached} file(s) reach "
@@ -1748,7 +1780,7 @@ def _start_step(
     junits: dict[str, Path],
 ) -> tuple[Future[tuple[int, str, float]], AffectedStep]:
     command = list(step.command)
-    if step.lane in {"fast", "pit"}:
+    if step.lane in _EVIDENCE_LANES:
         descriptor, name = tempfile.mkstemp(
             suffix=".xml", prefix=f"affected-{step.lane}-"
         )
@@ -1792,19 +1824,21 @@ def _run_steps(
     environment: dict[str, str],
     junits: dict[str, Path],
 ) -> list[StepOutcome]:
-    """Start the checks and the PIT lane together, then the fast and Web lanes.
+    """Start the checks and the uncapped lanes together, then the fast and Web lanes.
 
     The fast lane's 10s per-case cap and Vitest's 5s cap would be measured
     under contention (and Vitest reads ``routeTree.gen.ts`` that ``web-type``
-    maintains), so both wait for the checks; the PIT lane has no such cap and
-    keeps running beside them.
+    maintains), so both wait for the checks; the PIT and tooling lanes have no
+    such cap and keep running beside them.
     """
 
     def lanes(name: str) -> list[AffectedStep]:
         return [step for step in plan.steps if step.lane == name]
 
     with ThreadPoolExecutor(max_workers=_AFFECTED_WORKERS) as pool:
-        pit = _start_steps(pool, root, lanes("pit"), environment, junits)
+        uncapped = _start_steps(
+            pool, root, [*lanes("pit"), *lanes("tooling")], environment, junits
+        )
         checks = _start_steps(
             pool,
             root,
@@ -1821,7 +1855,7 @@ def _run_steps(
             outcomes.extend(
                 _settle(_start_steps(pool, root, web_tests, environment, junits))
             )
-        outcomes.extend(_settle(pit))
+        outcomes.extend(_settle(uncapped))
     return outcomes
 
 
@@ -1858,23 +1892,26 @@ def _report_unexecuted(plan: AffectedPlan, executed: set[str]) -> None:
     ]
     if silent:
         print(
-            f"verify: {len(silent)} selected test path(s) ran no fast or PIT case "
+            f"verify: {len(silent)} selected test path(s) ran no test-lane case "
             + "here; slow, serial and end-to-end cases are left to CI",
             flush=True,
         )
 
 
-def _is_empty_pit(outcome: StepOutcome) -> bool:
-    """An empty PIT lane is a legitimate outcome when no non-fast PIT case exists."""
-    return outcome.step.lane == "pit" and outcome.code == _PYTEST_NO_TESTS_COLLECTED
+def _is_empty_lane(outcome: StepOutcome) -> bool:
+    """An uncapped lane that selected no case is legitimate: nothing there is owed."""
+    return (
+        outcome.step.lane in {"pit", "tooling"}
+        and outcome.code == _PYTEST_NO_TESTS_COLLECTED
+    )
 
 
 def run_affected(root: Path, plan: AffectedPlan, environment: dict[str, str]) -> int:
     """Run an affected plan and give the verdict.
 
     Only a fast lane that selected no case at all escalates to ``task check``:
-    the PIT lane owes nothing when no selected file carries the marker outside
-    the fast lane.
+    the PIT and tooling lanes owe nothing when no selected file carries a case
+    they select.
     """
     started = time.monotonic()
     print(f"verify: affected ladder for scope '{plan.level}'", flush=True)
@@ -1886,7 +1923,7 @@ def run_affected(root: Path, plan: AffectedPlan, environment: dict[str, str]) ->
         real_failed = [
             outcome
             for outcome in outcomes
-            if outcome.code != 0 and not _is_empty_pit(outcome)
+            if outcome.code != 0 and not _is_empty_lane(outcome)
         ]
         if real_failed and all(
             outcome.step.lane == "fast" and outcome.code == _PYTEST_NO_TESTS_COLLECTED
@@ -1922,7 +1959,7 @@ def _verdict(
     passed_lanes = {
         outcome.step.lane
         for outcome in outcomes
-        if outcome.step.lane in {"fast", "pit"} and outcome.code == 0
+        if outcome.step.lane in _EVIDENCE_LANES and outcome.code == 0
     }
     checked_junits = {
         lane: path for lane, path in junits.items() if lane in passed_lanes

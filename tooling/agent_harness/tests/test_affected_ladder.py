@@ -482,6 +482,74 @@ def test_plan_adds_import_contracts_pit_and_trees_when_owed(tmp_path: Path) -> N
     assert any("widened to packages/app/tests" in note for note in plan.notes)
 
 
+_TOOLING_OPAQUE = "tooling/x/tests/test_spawned.py"
+_TOOLING_PIT = "tooling/x/tests/test_pit_spawned.py"
+_TOOLING_PIT_SOURCE = (
+    "import importlib\nimport pytest\n\n\n"
+    "@pytest.mark.pit\n@pytest.mark.serial\n"
+    "def test_x() -> None:\n    importlib.import_module(NAME)\n"
+)
+
+
+def test_tooling_tests_run_serial_and_uncapped_outside_the_fast_lane(
+    tmp_path: Path,
+) -> None:
+    root = _workspace(
+        tmp_path,
+        {
+            **_TREE,
+            _PIT: _PIT_SOURCE,
+            # A started module the graph cannot read keeps the test always selected.
+            _TOOLING_OPAQUE: _TREE["packages/app/tests/test_spawn.py"],
+            _TOOLING_PIT: _TOOLING_PIT_SOURCE,
+        },
+    )
+    _commit(root)
+
+    plan = affected_plan("backend", [_SERVICE], root=root, base="HEAD")
+
+    assert plan is not None
+    assert _TOOLING_OPAQUE in plan.selected
+    tooling = next(step for step in plan.steps if step.label == "tooling tests")
+    assert tooling.lane == "tooling"
+    assert _TOOLING_OPAQUE in tooling.command
+    assert "-n0" in tooling.command
+    assert "--timeout=10" not in tooling.command
+    # Same cases the fast and PIT lanes would select; only the cap and the
+    # parallelism differ, so a PIT case outside the fast lane still runs once.
+    expression = hook_module._fast_lane_expression()
+    assert tooling.command[-5:-3] == ["-m", f"({expression}) or pit"]
+    assert [step.label for step in plan.steps if _TOOLING_PIT in step.command] == [
+        "tooling tests"
+    ]
+    for label in ("fast tests", "PIT tests"):
+        assert (
+            _TOOLING_OPAQUE
+            not in next(step for step in plan.steps if step.label == label).command
+        )
+
+
+def test_a_change_only_tooling_tests_reach_owes_no_fast_lane(tmp_path: Path) -> None:
+    lonely = f"{_APP}/lonely.py"
+    root = _workspace(
+        tmp_path,
+        {
+            **{path: source for path, source in _TREE.items() if path not in _OPAQUE},
+            lonely: "LONELY = 1\n",
+            _TOOLING_OPAQUE: _TREE["packages/app/tests/test_spawn.py"],
+        },
+    )
+    base = _commit(root)
+
+    plan = affected_plan("backend", [lonely], root=root, base=base)
+
+    assert plan is not None
+    assert plan.selected == (_TOOLING_OPAQUE,)
+    assert "tooling tests" in _labels(plan)
+    assert not {"fast tests", "PIT tests"} & set(_labels(plan))
+    assert "only tooling tests were selected: fast lane skipped" in plan.notes
+
+
 def test_a_test_only_change_types_the_changed_tests_and_their_importers(
     tmp_path: Path,
 ) -> None:
@@ -695,22 +763,51 @@ def test_ladder_escalates_only_when_the_fast_lane_selects_nothing(
     assert (
         run_affected(tmp_path, AffectedPlan("backend", (empty_pit,), (), ()), {}) == 0
     )
+    empty_tooling = _step("tooling tests", "import sys; sys.exit(5)", lane="tooling")
+    ran_tooling = _step("tooling tests", "pass", lane="tooling")
+    # An empty tooling lane is legitimate too, alone or beside an empty fast lane.
+    assert (
+        run_affected(tmp_path, AffectedPlan("backend", (empty_tooling,), (), ()), {})
+        == 0
+    )
+    assert (
+        run_affected(
+            tmp_path, AffectedPlan("backend", (empty, empty_tooling), (), ()), {}
+        )
+        == 7
+    )
+    # Cases that ran in the tooling lane do not stand in for an empty fast lane.
+    assert (
+        run_affected(
+            tmp_path, AffectedPlan("backend", (empty, ran_tooling), (), ()), {}
+        )
+        == 7
+    )
 
 
 def test_the_fast_lane_waits_for_the_checks_but_not_the_pit_lane(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     release = threading.Event()
+    tooling_ran = threading.Event()
     started: dict[str, float] = {}
     ended: dict[str, float] = {}
+    commands: dict[str, list[str]] = {}
 
     def fake(command, directory, environment):
         label = command[2]
+        commands[label] = list(command)
         started[label] = time.monotonic()
         if label == "pit":
             release.wait(5)
         if label == "fast":
             release.set()
+        if label == "tooling":
+            tooling_ran.set()
+        # Four checks fill the pool once PIT holds a worker, so a tooling step
+        # queued behind them could never release them.
+        if label.startswith("check"):
+            assert tooling_ran.wait(5)
         ended[label] = time.monotonic()
         if len(command) > 3 and command[-2] == "--junitxml":
             Path(command[-1]).write_text(
@@ -721,11 +818,13 @@ def test_the_fast_lane_waits_for_the_checks_but_not_the_pit_lane(
         return 0, "", 0.0
 
     monkeypatch.setattr(hook_module, "_run_step", fake)
+    checks = [f"check-{number}" for number in range(4)]
     plan = AffectedPlan(
         "high-risk",
         (
             _step("pit", "pit", lane="pit"),
-            _step("web types", "check"),
+            *(_step(label, label) for label in checks),
+            _step("tooling", "tooling", lane="tooling"),
             _step("fast", "fast", lane="fast"),
             _step("web tests (related)", "web", lane="web-test"),
         ),
@@ -736,8 +835,11 @@ def test_the_fast_lane_waits_for_the_checks_but_not_the_pit_lane(
     assert run_affected(tmp_path, plan, {}) == 0
 
     # The PIT lane only ends once the fast lane is under way; web tests wait for checks.
-    assert started["check"] <= started["fast"] < ended["pit"]
-    assert ended["check"] <= started["web"]
+    assert max(started[label] for label in checks) <= started["fast"] < ended["pit"]
+    assert max(ended[label] for label in checks) <= started["web"]
+    # The uncapped tooling lane runs beside PIT, ahead of the checks, with evidence.
+    assert started["tooling"] < min(ended[label] for label in checks)
+    assert commands["tooling"][-2] == "--junitxml"
 
 
 def test_run_affected_cleans_junit_temp_files_on_oserror(
@@ -778,7 +880,30 @@ def test_ladder_names_selected_paths_that_ran_nothing(
     assert run_affected(tmp_path, plan, {}) == 0
 
     output = capsys.readouterr().out
-    assert "2 selected test path(s) ran no fast or PIT case" in output
+    assert "2 selected test path(s) ran no test-lane case" in output
+
+
+def test_tooling_evidence_counts_toward_the_completeness_report(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A junit classname only resolves to a module that exists on disk.
+    for module in ("a/test_x.py", "b/test_y.py"):
+        (tmp_path / module).parent.mkdir(parents=True)
+        (tmp_path / module).write_text("", encoding="utf-8")
+    plan = AffectedPlan(
+        level="backend",
+        steps=(
+            _step("tooling tests", _JUNIT, lane="tooling"),
+            _step("fast tests", _JUNIT.replace("a.test_x", "b.test_y"), lane="fast"),
+        ),
+        notes=(),
+        selected=("a/test_x.py", "b/test_y.py"),
+    )
+
+    assert run_affected(tmp_path, plan, {}) == 0
+
+    # Without the tooling lane's evidence a/test_x.py would be named as unexecuted.
+    assert "ran no " not in capsys.readouterr().out
 
 
 def test_replay_reports_the_tests_the_import_graph_cannot_reach(

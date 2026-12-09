@@ -206,7 +206,8 @@ harness 合并 fast 调用的 per-owner 非空证明自 #317-C 起由该次运�
 - 近端 conftest 的 `sys.path.insert` 仅允许暴露**本目录**测试 helper，不得共享命名。
 
 tooling 测试在默认 testpaths 之外：本地统一经 `task tooling-test`（含
-`tooling/release/tests`），CI 的 `architecture-harness` job 经 `task harness-check`
+`tooling/release/tests`；受影响阶梯把选中的 `tooling/` 测试放进串行、不限时的车道，
+用例范围等于快车道加 PIT 车道，ADR 0011，2026-12-09 补充），CI 的 `architecture-harness` job 经 `task harness-check`
 执行全套 tooling/release 测试。一致性
 证据入口：`task entry-consistency` 逐 nodeid 比较各入口标记集，漂移即 exit 1。
 

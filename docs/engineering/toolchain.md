@@ -203,9 +203,10 @@ CI 侧（9 次成功全量 PR + 3 次后端 squash push，2026-09-27 取样）�
 
 测量条件：分支 `perf/b-affected-ladder` @ `3b2f79098`、macOS ARM64、**共享机器**
 （其他会话的负载在 4.5–27 之间，没有取得无并行负载的窗口）；取三个已合并提交的改动集，
-在当前树上用 `run_affected` 各跑一次。快车道的 10 秒每用例硬顶在负载高时会把
+在当前树上用 `run_affected` 各跑一次。快车道的 10 秒每用例硬顶会把
 `test_merge_freeze_state_machine`、`test_generated_contract_ids_are_selected_after_collection`
-这类起子进程的用例判成超时，下表中、大两行各含这类假失败。
+这类工具链用例判成超时，下表中、大两行各含这类失败。当时把它记成「负载高时的假失败」是错的：
+这两条空载单独跑也要 15 秒和 23 秒（见下方 2026-12-09 的修复）。
 
 | 改动集 | 选中测试路径 | 受影响阶梯 | 开始时负载 |
 | --- | ---: | --- | ---: |
@@ -230,6 +231,19 @@ CI 侧（9 次成功全量 PR + 3 次后端 squash push，2026-09-27 取样）�
   「output file … does not exist」而判定过期，把 `noEmit` 直接写进各项目配置也不变），
   `web-lint` 1 秒，`web-architecture` 3 秒；按依赖图选出的单测 39 个文件约 20 秒
   （全量 266 个文件、2,323 例约 106 秒）。
+
+### 2026-12-09 修复：工具链测试不进快车道（local-166）
+
+上表中、大两行里的两条失败不是负载造成的。在 `b0e731cbd` 上空载单独计时
+（`pytest <nodeid> -n0 --no-cov --durations=3`，macOS ARM64，解释器启动 18 毫秒）：
+`test_merge_freeze_state_machine` 15.4 秒（被测的冻结管理脚本在写冻结失败时按 5 秒间隔重试），
+`test_generated_contract_ids_are_selected_after_collection` 23.2 秒（嵌套启动带两个工作进程的
+pytest）。受影响阶梯把 `tooling/` 下被选中的测试交给 `scripts/test.py --fast`（`--timeout=10`），
+所以 PR #8 合并后改动生产代码的分支本地 `task verify-push` 必红；全量门与远端 CI 的工具链测试走
+`task tooling-test`，不受影响。
+
+修复（`98c77aa96` 起）：`tooling/` 下的选中测试分到单独一条工具链车道（`-n0`、用例范围等于快车道
+加 PIT 车道、默认 600 秒上限），与 PIT 车道同时开始，自带 junit 证据。验证见票面 local-166。
 
 ## 本次本机证据
 
