@@ -16,6 +16,7 @@ from prefect.runtime import flow_run
 
 from ditto_apps.jobs.close_session import (
     close_needs_followup,
+    close_publication_enabled,
     nightly_close_guard,
     run_close_deadline,
     run_close_session,
@@ -51,7 +52,7 @@ def close_session_deadline_flow(morning: bool = False) -> list[dict[str, object]
             sleep(remaining)
         day = planned.astimezone(ZoneInfo("Asia/Shanghai")).date()
     outcomes = run_close_deadline(day.isoformat(), morning=morning)
-    if morning:
+    if morning and close_publication_enabled():
         _publish_previous_chart(day)
     return outcomes
 

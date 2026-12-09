@@ -1,6 +1,7 @@
 """The ETF chart end session is judged on its receipt, not on its knowledge date."""
 
 from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import Mock
 from zoneinfo import ZoneInfo
 
@@ -61,7 +62,11 @@ def _datasets(quotes: pl.DataFrame, *factor_days: date) -> dict[str, CanonicalDa
 
 
 def _service(
-    receipt: pl.DataFrame, *, market_wide: bool = True, covered: date | None = None
+    receipt: pl.DataFrame,
+    *,
+    market_wide: bool = True,
+    covered: date | None = None,
+    limits_through: date | None = _SESSION,
 ) -> PrepareEtfChartHistory:
     """Only the snapshot reader and the active chart are read; the rest stay mocked."""
     completed = Mock(
@@ -71,12 +76,25 @@ def _service(
         ),
         frame=receipt,
     )
+    publication = None
+    if covered is not None:
+        limits = (
+            {}
+            if limits_through is None
+            else {
+                "etf_limit": SimpleNamespace(
+                    files=[SimpleNamespace(end=limits_through)]
+                )
+            }
+        )
+        publication = SimpleNamespace(
+            manifest=SimpleNamespace(
+                inputs=SimpleNamespace(context={"end": covered.isoformat()}),
+                datasets=limits,
+            )
+        )
     canonical = Mock()
-    canonical.current_for_preparation.return_value = (
-        None
-        if covered is None
-        else Mock(manifest=Mock(inputs=Mock(context={"end": covered.isoformat()})))
-    )
+    canonical.current_for_preparation.return_value = publication
     return PrepareEtfChartHistory(
         Mock(read=Mock(return_value=completed)),
         Mock(),
@@ -87,11 +105,22 @@ def _service(
     )
 
 
-@pytest.mark.parametrize(("covered", "expected"), [(None, None), (_SESSION, _SESSION)])
-def test_published_through_reads_the_active_chart_end(
-    covered: date | None, expected: date | None
+@pytest.mark.parametrize(
+    ("covered", "limits_through", "expected"),
+    [
+        (None, _SESSION, None),
+        (_SESSION, _SESSION, _SESSION),
+        (_SESSION, _EARLIER, None),
+        (_SESSION, None, None),
+    ],
+    ids=["no-chart", "covered", "limits-behind", "no-limits"],
+)
+def test_published_through_requires_the_end_session_limits(
+    covered: date | None, limits_through: date | None, expected: date | None
 ) -> None:
-    service = _service(_bars(_SESSION, "s2"), covered=covered)
+    service = _service(
+        _bars(_SESSION, "s2"), covered=covered, limits_through=limits_through
+    )
 
     assert service.published_through() == expected
 

@@ -520,6 +520,7 @@ def test_prefect_deadline_uses_actual_clock_after_scheduled_start(
     time_machine.move_to(planned - timedelta(microseconds=431181), tick=False)
     day = date(2026, 12, 3)
     monkeypatch.setattr("prefect.runtime.flow_run.scheduled_start_time", planned)
+    monkeypatch.setenv("DITTO_PUBLISH_A_SHARE_HISTORY", "true")
     monkeypatch.setattr(close_session, "make_app_container", Mock())
     monkeypatch.setattr(close_session, "close_operations_root", lambda _: tmp_path)
     monkeypatch.setattr(close_session, "resolve_previous_close", lambda *_: day)
@@ -565,6 +566,7 @@ def _morning_chart(monkeypatch, *, covered, error=None):
     """Wire the morning deadline to a chart covering ``covered``; return its state."""
     state = SimpleNamespace(covered=covered, published=[], closed=False)
     monkeypatch.setattr("prefect.runtime.flow_run.scheduled_start_time", _MORNING_START)
+    monkeypatch.setenv("DITTO_PUBLISH_A_SHARE_HISTORY", "true")
 
     def run(through):
         if error is not None:
@@ -626,6 +628,16 @@ def test_failed_morning_chart_still_closes_its_container(monkeypatch):
     with pytest.raises(RuntimeError, match="receipt incomplete"):
         _morning_deadline()
     assert state.closed
+
+
+def test_morning_deadline_leaves_the_chart_where_close_publication_is_off(monkeypatch):
+    state = _morning_chart(monkeypatch, covered=None)
+    monkeypatch.setenv("DITTO_PUBLISH_A_SHARE_HISTORY", "false")
+
+    _morning_deadline()
+
+    assert state.published == []
+    assert not state.closed
 
 
 def test_readiness_reads_release_time_only_for_the_matching_version(

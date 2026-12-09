@@ -98,7 +98,7 @@ class PrepareEtfChartHistory:
             return version_id
 
     def published_through(self) -> date | None:
-        """Latest session the active chart publication already covers."""
+        """Latest session the active chart covers, its native limits included."""
         return self._covered_through(
             self._canonical.current_for_preparation(ETF_CHART_SCOPE)
         )
@@ -109,7 +109,13 @@ class PrepareEtfChartHistory:
     ) -> date | None:
         if publication is None:
             return None
-        return date.fromisoformat(str(publication.manifest.inputs.context["end"]))
+        end = date.fromisoformat(str(publication.manifest.inputs.context["end"]))
+        # Limits are optional when publishing, and the overnight repair can
+        # fetch the end session's limits after the evening publication.
+        limits = publication.manifest.datasets.get("etf_limit")
+        if limits is None or max(item.end for item in limits.files) < end:
+            return None
+        return end
 
     def _build(
         self, provider: FrozenHistoryProvider, through: date
