@@ -189,6 +189,15 @@ def require_daily_identity(frame: pl.DataFrame) -> None:
             raise ValueError(f"canonical factor input lacks {column}")
 
 
+def _session_close() -> pl.Expr:
+    """The 15:00 Asia/Shanghai close of a session's own trade date."""
+    return (
+        (pl.col("trade_date").cast(pl.Date).cast(pl.Datetime) + pl.duration(hours=15))
+        .dt.replace_time_zone("Asia/Shanghai")
+        .dt.convert_time_zone("UTC")
+    )
+
+
 def visible_daily_facts(frame: pl.DataFrame, cutoff: datetime) -> pl.DataFrame:
     """
     A daily fact is known at its knowledge date and never before its close.
@@ -204,11 +213,21 @@ def visible_daily_facts(frame: pl.DataFrame, cutoff: datetime) -> pl.DataFrame:
             .cast(pl.Datetime)
             .dt.replace_time_zone("Asia/Shanghai")
             .dt.convert_time_zone("UTC"),
-            (
-                pl.col("trade_date").cast(pl.Date).cast(pl.Datetime)
-                + pl.duration(hours=15)
-            )
-            .dt.replace_time_zone("Asia/Shanghai")
-            .dt.convert_time_zone("UTC"),
+            _session_close(),
         ).alias("availability_time")
     ).filter(pl.col("availability_time") <= cutoff.astimezone(UTC))
+
+
+def published_daily_facts(frame: pl.DataFrame, cutoff: datetime) -> pl.DataFrame:
+    """
+    A released session is readable once it has closed, for live display only.
+
+    The bound release was built before ``cutoff``, so it stands in for the
+    knowledge date: an evening chart shows the session it closed with. A session
+    that had not closed by then is left out. Decisions keep reading
+    ``visible_daily_facts``.
+    """
+    require_daily_identity(frame)
+    return frame.with_columns(_session_close().alias("availability_time")).filter(
+        pl.col("availability_time") <= cutoff.astimezone(UTC)
+    )

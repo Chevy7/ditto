@@ -21,6 +21,7 @@ from ditto_application.published_history import (
     ETF_CHART_SCOPE,
     factor_dataset,
     open_trading_schedule,
+    published_daily_facts,
     visible_daily_facts,
 )
 
@@ -33,6 +34,9 @@ class CanonicalMarket:
     publication: BoundPublication
     cutoff: datetime
     asset_class: Literal["stock", "etf"]
+    # Live display reads the sessions a release closed with; decisions leave it
+    # off and read the knowledge clock.
+    published: bool = False
 
     @classmethod
     def bind(
@@ -42,6 +46,7 @@ class CanonicalMarket:
         *,
         asset_class: Literal["stock", "etf"] = "stock",
         anchor: BoundPublication | None = None,
+        published: bool = False,
     ) -> "CanonicalMarket":
         """Bind once and reject a release carrying later inputs."""
         if cutoff.utcoffset() is None:
@@ -60,11 +65,11 @@ class CanonicalMarket:
             )
             for earlier in retained:
                 if earlier.manifest.inputs.source_cutoff <= cutoff:
-                    return cls(service, earlier, cutoff, asset_class)
+                    return cls(service, earlier, cutoff, asset_class, published)
             raise ValueError(
                 "market publication is not visible at the requested cutoff"
             )
-        return cls(service, publication, cutoff, asset_class)
+        return cls(service, publication, cutoff, asset_class, published)
 
     def read(self, dataset: str, query: CanonicalRead) -> pl.DataFrame:
         """Read raw standard rows from the bound publication."""
@@ -89,17 +94,24 @@ class CanonicalMarket:
                     observed[identity] = max(stamp, observed.get(identity, stamp))
         return observed
 
+    def _daily(self, dataset: str, query: CanonicalRead) -> pl.DataFrame:
+        """Read one daily dataset under this reader's clock."""
+        if not self.published:
+            return visible_daily_facts(self.read(dataset, query), self.cutoff)
+        # A session the release was built before it closed is not in it.
+        return published_daily_facts(
+            self.read(dataset, query),
+            min(self.cutoff, self.publication.manifest.inputs.source_cutoff),
+        )
+
     def prices(self, query: CanonicalRead) -> pl.DataFrame:
         """Enforce the market close and publication clocks on price rows."""
-        prices = visible_daily_facts(
-            self.read(f"{self.asset_class}_daily", query), self.cutoff
-        )
+        prices = self._daily(f"{self.asset_class}_daily", query)
         return etf_quote_history(prices) if self.asset_class == "etf" else prices
 
     def factors(self, query: CanonicalRead) -> pl.DataFrame:
         """Read each key's latest adjustment factor, known at its own session."""
-        factors = factor_dataset(self.asset_class)
-        return visible_daily_facts(self.read(factors, query), self.cutoff)
+        return self._daily(factor_dataset(self.asset_class), query)
 
     def adjusted_prices(
         self, query: CanonicalRead, adjustment: AdjType
