@@ -183,8 +183,8 @@ def factor_dataset(asset_class: str) -> str:
 
 
 def require_daily_identity(frame: pl.DataFrame) -> None:
-    """A daily fact carries the knowledge date and the receipt a reader applies."""
-    for column in ("knowledge_date", "source_snapshot_id"):
+    """A daily fact carries its session, knowledge date and receipt identity."""
+    for column in ("trade_date", "knowledge_date", "source_snapshot_id"):
         if column not in frame.columns or frame[column].null_count():
             raise ValueError(f"canonical factor input lacks {column}")
 
@@ -209,6 +209,11 @@ def _knowledge_time() -> pl.Expr:
     )
 
 
+def _knowledge_availability() -> pl.Expr:
+    """Known at its knowledge date and never before its close."""
+    return pl.max_horizontal(_knowledge_time(), _session_close())
+
+
 def visible_daily_facts(frame: pl.DataFrame, cutoff: datetime) -> pl.DataFrame:
     """
     A daily fact is known at its knowledge date and never before its close.
@@ -218,14 +223,12 @@ def visible_daily_facts(frame: pl.DataFrame, cutoff: datetime) -> pl.DataFrame:
     """
     require_daily_identity(frame)
     return frame.with_columns(
-        pl.max_horizontal(_knowledge_time(), _session_close()).alias(
-            "availability_time"
-        )
+        _knowledge_availability().alias("availability_time")
     ).filter(pl.col("availability_time") <= cutoff.astimezone(UTC))
 
 
 def released_daily_facts(
-    frame: pl.DataFrame, released_at: datetime, cutoff: datetime
+    frame: pl.DataFrame, released_at: datetime, *, cutoff: datetime
 ) -> pl.DataFrame:
     """
     Sessions a release built at ``released_at`` closed with, for live display only.
@@ -239,16 +242,16 @@ def released_daily_facts(
     """
     require_daily_identity(frame)
     session = pl.col("trade_date").cast(pl.Date)
-    stamped_next_day = pl.col("knowledge_date").cast(pl.Date) <= session + pl.duration(
-        days=1
-    )
+    stamped_by_next_day = pl.col("knowledge_date").cast(
+        pl.Date
+    ) <= session + pl.duration(days=1)
     return frame.with_columns(
-        pl.when(stamped_next_day)
+        pl.when(stamped_by_next_day)
         .then(_session_close())
-        .otherwise(pl.max_horizontal(_knowledge_time(), _session_close()))
+        .otherwise(_knowledge_availability())
         .alias("availability_time")
     ).filter(
-        pl.when(stamped_next_day)
+        pl.when(stamped_by_next_day)
         .then(pl.col("availability_time") <= released_at.astimezone(UTC))
         .otherwise(pl.col("availability_time") <= cutoff.astimezone(UTC))
     )

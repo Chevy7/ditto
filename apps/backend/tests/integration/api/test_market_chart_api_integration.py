@@ -769,6 +769,11 @@ def test_live_chart_shows_the_evening_session_a_chosen_cutoff_cannot_see(
 
     assert chosen.latest_price_date == _SESSIONS[-2].isoformat()
     assert [bar.close for bar in chosen.bars] == pytest.approx(_CLOSES[:4])
+    # A caller's claim cannot open the display clock on a chosen-cutoff read.
+    assert (
+        chart.get_chart(replace(request, historical_cutoff=True, released=True))
+        == chosen
+    )
 
 
 @pytest.mark.pit
@@ -848,6 +853,7 @@ def test_etf_display_reads_the_evening_session_the_decision_read_cannot_see(
     assert series["trade_date"].to_list() == [day.isoformat() for day in _SESSIONS]
 
 
+@pytest.mark.pit
 def test_chart_http_journey_reads_released_sessions_live_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -900,6 +906,7 @@ def test_chart_http_journey_reads_released_sessions_live_only(
     assert chosen["bars"][-1]["close"] == pytest.approx(10.8)
 
 
+@pytest.mark.pit
 @pytest.mark.parametrize("asset_class", ["stock", "etf"])
 def test_released_chart_refuses_a_last_session_without_its_factor(
     tmp_path: Path, asset_class: Literal["stock", "etf"]
@@ -922,6 +929,35 @@ def test_released_chart_refuses_a_last_session_without_its_factor(
         chart.get_chart(request)
 
 
+@pytest.mark.pit
+@pytest.mark.parametrize("asset_class", ["stock", "etf"])
+def test_released_week_stops_before_a_session_without_its_factor(
+    tmp_path: Path, asset_class: Literal["stock", "etf"]
+) -> None:
+    """A week keeps its earlier factored anchor instead of failing like the day."""
+    chart = _released_chart(tmp_path, asset_class, unfactored_last=True)
+    instrument_id = 1000001 if asset_class == "stock" else 2000001
+    request = MarketChartRequest(
+        instrument_id,
+        asset_class,
+        _SESSIONS[0],
+        _SESSIONS[-1],
+        "weekly",
+        "qfq",
+        False,
+        _FRIDAY_EVENING,
+    )
+
+    week = chart.get_chart(request)
+
+    assert week.adjustment_anchor_date == _SESSIONS[-2].isoformat()
+    assert week.provisional_adjustment is True
+    assert week.missing_adjustment_sessions == (_SESSIONS[-1].isoformat(),)
+    assert week.bars[-1].week is not None
+    assert (week.bars[-1].week.status, week.bars[-1].partial) == ("incomplete", True)
+
+
+@pytest.mark.pit
 def test_a_chart_without_a_release_ignores_a_caller_claiming_one(
     tmp_path: Path,
 ) -> None:
