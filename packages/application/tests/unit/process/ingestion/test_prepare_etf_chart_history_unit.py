@@ -61,9 +61,9 @@ def _datasets(quotes: pl.DataFrame, *factor_days: date) -> dict[str, CanonicalDa
 
 
 def _service(
-    receipt: pl.DataFrame, *, market_wide: bool = True
+    receipt: pl.DataFrame, *, market_wide: bool = True, covered: date | None = None
 ) -> PrepareEtfChartHistory:
-    """Only the snapshot reader is read; the other ports stay mocked."""
+    """Only the snapshot reader and the active chart are read; the rest stay mocked."""
     completed = Mock(
         snapshot=Mock(
             market_wide=market_wide,
@@ -71,14 +71,29 @@ def _service(
         ),
         frame=receipt,
     )
+    canonical = Mock()
+    canonical.current_for_preparation.return_value = (
+        None
+        if covered is None
+        else Mock(manifest=Mock(inputs=Mock(context={"end": covered.isoformat()})))
+    )
     return PrepareEtfChartHistory(
         Mock(read=Mock(return_value=completed)),
         Mock(),
-        Mock(),
+        canonical,
         ResearchExecutionSettings(),
         Mock(),
         Mock(),
     )
+
+
+@pytest.mark.parametrize(("covered", "expected"), [(None, None), (_SESSION, _SESSION)])
+def test_published_through_reads_the_active_chart_end(
+    covered: date | None, expected: date | None
+) -> None:
+    service = _service(_bars(_SESSION, "s2"), covered=covered)
+
+    assert service.published_through() == expected
 
 
 def test_evening_publication_judges_the_end_session_on_its_receipt() -> None:
@@ -142,7 +157,7 @@ def test_quotes_require_knowledge_and_receipt_identity(column: str) -> None:
         pl.concat([_bars(_EARLIER, "s1"), session]), _EARLIER, _SESSION
     )
 
-    with pytest.raises(ValueError, match=f"ETF chart quotes lack {column}"):
+    with pytest.raises(ValueError, match=f"canonical factor input lacks {column}"):
         _service(_bars(_SESSION, "s2"))._require_closed_market(
             datasets, _SESSION, _EVENING
         )

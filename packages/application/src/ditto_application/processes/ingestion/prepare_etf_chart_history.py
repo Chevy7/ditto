@@ -36,6 +36,7 @@ from ditto_application.processes.ingestion.workstation_baseline import (
 from ditto_application.published_history import (
     ETF_BASIC_DATASET,
     ETF_CHART_SCOPE,
+    require_daily_identity,
 )
 from ditto_application.queries.published_etf_listings import read_etf_listings
 from ditto_application.settings import ResearchExecutionSettings
@@ -96,13 +97,26 @@ class PrepareEtfChartHistory:
             self._workstation.advance({ETF_CHART_SCOPE: version_id}, day=through)
             return version_id
 
+    def published_through(self) -> date | None:
+        """Latest session the active chart publication already covers."""
+        return self._covered_through(
+            self._canonical.current_for_preparation(ETF_CHART_SCOPE)
+        )
+
+    @staticmethod
+    def _covered_through(
+        publication: BoundPublication | None,
+    ) -> date | None:
+        if publication is None:
+            return None
+        return date.fromisoformat(str(publication.manifest.inputs.context["end"]))
+
     def _build(
         self, provider: FrozenHistoryProvider, through: date
     ) -> tuple[dict[str, CanonicalDataset], PublicationInputs] | BoundPublication:
         previous = self._canonical.current_for_preparation(ETF_CHART_SCOPE)
-        if previous is not None and str(previous.manifest.inputs.context["end"]) > str(
-            through
-        ):
+        active = self._covered_through(previous)
+        if active is not None and active > through:
             raise AppProcessError(
                 "ETF chart publication cannot move the active date back"
             )
@@ -467,9 +481,7 @@ class PrepareEtfChartHistory:
                 "ETF chart history has invalid price or activity: "
                 + invalid.select("source_ticker", "trade_date").head(5).write_json()
             )
-        for column in ("knowledge_date", "source_snapshot_id"):
-            if column not in raw_quotes.columns or raw_quotes[column].null_count():
-                raise ValueError(f"ETF chart quotes lack {column}")
+        require_daily_identity(raw_quotes)
         # The end session is received the evening it closes but stamped with the
         # next day's knowledge date. Readers apply that date; completeness is
         # judged on the receipt, so the chart can be published that evening.

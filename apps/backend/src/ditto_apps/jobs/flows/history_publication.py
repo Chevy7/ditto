@@ -56,12 +56,15 @@ def close_session_deadline_flow(morning: bool = False) -> list[dict[str, object]
     return outcomes
 
 
-def _publish_previous_chart(scheduled_day: date) -> str:
-    """Finish the ETF chart an incomplete evening receipt left unpublished."""
+def _publish_previous_chart(scheduled_day: date) -> None:
+    """Publish the ETF chart through the previous close when it is behind."""
     container = make_app_container(read_only_metadata=True)
     try:
+        chart = container.get(PrepareEtfChartHistory)
         through = resolve_previous_close(container, scheduled_day)
-        return container.get(PrepareEtfChartHistory).run(through)
+        covered = chart.published_through()
+        if covered is None or covered < through:
+            chart.run(through)
     finally:
         container.close()
 
