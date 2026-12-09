@@ -30,6 +30,7 @@ from ditto_application.processes.ingestion.ordinary_market import (
     HistoricalRuleInputs,
     build_ordinary_rules,
 )
+from ditto_application.published_history import released_daily_facts
 from ditto_application.queries.account import AccountBaselineReadModel
 from ditto_application.queries.published_paper_inputs import (
     has_native_etf_price_limits,
@@ -270,14 +271,23 @@ class ManualSizingContextBuilder:
             ):
                 raise AppProcessError("published execution does not cover sizing date")
             day = date.fromisoformat(signal_date)
-            frame = self._canonical_data.read(
+            # The evening sizing reads the session the release closed with, so a
+            # signal day's bar stamped for the next day is still priced tonight.
+            rows = self._canonical_data.read(
                 bound,
                 f"{asset}_execution",
                 CanonicalRead(start=day, end=day, instrument_ids=instrument_ids),
-            ).filter(pl.col("knowledge_date") <= cutoff.date())
+            )
+            frame = released_daily_facts(
+                rows, bound.manifest.inputs.source_cutoff, cutoff=cutoff
+            ).select(rows.columns)
             if asset == "etf":
                 native_limits = read_published_etf_price_limits(
-                    self._canonical_data, bound, day, cutoff.date()
+                    self._canonical_data,
+                    bound,
+                    day,
+                    cutoff.date(),
+                    released_at=bound.manifest.inputs.source_cutoff,
                 )
                 verified = pl.Series(
                     [
@@ -370,6 +380,8 @@ class ManualSizingContextBuilder:
             return result
         status = signal_frame
         if day != request.signal_date:
+            # The next session's risk-warning status must be declared by the
+            # signal day; that session has no bar the release could vouch for.
             status = service.read(
                 bound,
                 "stock_status",
@@ -378,11 +390,8 @@ class ManualSizingContextBuilder:
                     end=date.fromisoformat(day),
                     instrument_ids=instrument_ids,
                 ),
-            )
-        status = status.filter(
-            pl.col("is_st").is_not_null()
-            & (pl.col("knowledge_date") <= _decision_cutoff(request).date())
-        )
+            ).filter(pl.col("knowledge_date") <= _decision_cutoff(request).date())
+        status = status.filter(pl.col("is_st").is_not_null())
         if sorted(status["instrument_id"].to_list()) != sorted(instrument_ids):
             raise AppProcessError(
                 "published sizing lacks known trade-day risk-warning status"

@@ -22,6 +22,7 @@ from ditto_application.paper_contracts import (
     PaperInstrumentRulesInput,
     PaperMarketSnapshotInput,
 )
+from ditto_application.published_history import released_daily_facts
 
 
 class PublishedPaperInputs:
@@ -231,8 +232,15 @@ def read_published_etf_price_limits(
     bound: BoundPublication,
     day: date,
     cutoff_day: date,
+    *,
+    released_at: datetime | None = None,
 ) -> dict[int, dict[str, object]]:
-    """Read only native limit facts visible on the requested decision date."""
+    """
+    Read only native limit facts visible on the requested decision date.
+
+    ``released_at`` reads the limits of the sessions the release closed with,
+    for the evening sizing read. Paper execution keeps the knowledge date.
+    """
     dataset = bound.manifest.datasets.get("etf_limit")
     if dataset is None or not dataset.files_for_window(day, day):
         return {}
@@ -246,7 +254,15 @@ def read_published_etf_price_limits(
     }
     if not required.issubset(limits.columns):
         raise AppProcessError("published ETF limits lack price or provenance evidence")
-    visible = limits.filter(pl.col("knowledge_date") <= cutoff_day)
+    if released_at is None:
+        visible = limits.filter(pl.col("knowledge_date") <= cutoff_day)
+    else:
+        end_of_day = datetime.combine(
+            cutoff_day, time.max, tzinfo=ZoneInfo("Asia/Shanghai")
+        )
+        visible = released_daily_facts(limits, released_at, cutoff=end_of_day).select(
+            limits.columns
+        )
     return {int(row["instrument_id"]): row for row in visible.iter_rows(named=True)}
 
 

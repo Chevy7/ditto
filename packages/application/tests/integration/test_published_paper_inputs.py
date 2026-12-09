@@ -194,6 +194,47 @@ def test_forward_manual_sizing_requires_the_same_native_etf_prices(
     )
 
 
+@pytest.mark.pit
+def test_evening_sizing_prices_the_etf_session_paper_execution_cannot_see(tmp_path):
+    """The sizing read follows the release; Paper execution keeps the knowledge date."""
+    service, _, datasets, inputs = _publication(tmp_path)
+    # The provider's routine stamp: a session is knowable the next day.
+    for name in ("etf_execution", "etf_limit"):
+        table = datasets[name]
+        assert isinstance(table.frame, pl.DataFrame)
+        datasets[name] = CanonicalDataset(
+            table.frame.with_columns(
+                (pl.col("knowledge_date").cast(pl.Date) + pl.duration(days=1)).alias(
+                    "knowledge_date"
+                )
+            ),
+            table.date_column,
+            table.key_columns,
+            table.time_semantics,
+        )
+    identity = service.publish(datasets, inputs)
+    builder = ManualSizingContextBuilder(
+        account_query=_AccountBaselineQuery(replace(_baseline(), positions=())),
+        market_query=_MarketQuery(pl.DataFrame()),
+        canonical_data=service,
+    )
+
+    context = builder.build(
+        ManualSizingQuery(
+            account_id="paper-a",
+            strategy_id="strategy-a",
+            signal_date="2026-01-13",
+            instrument_ids=(2_000_001,),
+            data_version_id=identity,
+            knowledge_cutoff=CUTOFF,
+        )
+    ).contexts[2_000_001]
+
+    assert (context.reference_price, context.tradability_reason) == (10.0, None)
+    paper = PublishedPaperInputs(service, identity, day="2026-01-13", cutoff=CUTOFF)
+    assert paper.prices() == {}
+
+
 @pytest.mark.parametrize(
     "failure", ["future", "date", "identity", "missing_rules", "future_bar", "calendar"]
 )

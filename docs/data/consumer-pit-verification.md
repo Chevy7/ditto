@@ -96,15 +96,23 @@ capital margin/valuation），不再 200 空列表与「无数据」不可区分
   K 线（不带 `as_of`）、叠加指标、`POST /market/bars` 与 CLI `query market bars`
   的 ETF 分支读「版本构建时已收盘的场次」（`CanonicalMarket.bind(released=True)`、
   `released_daily_facts`），界面有价格日时标出「数据截至」。带 `as_of` 的图表
-  与一切决策读取不变，仍按知识日期取数；所以界面最后一根可以比当晚决策实际
-  用到的数据新一个交易日。展示时钟到不了决策：选池入口 `CanonicalMarket.get_bars`
-  拒绝带它的 reader；图表请求进 facade 时清掉调用方自带的 `released`，只有不带
-  `as_of` 的请求在绑定版本后才设回。版本只替供应商的次日戳作保：知识日晚于场次
+  与回测、研究、信号读取不变，仍按知识日期取数；所以界面最后一根可以比当晚
+  信号实际用到的数据新一个交易日。展示时钟到不了选池：选池入口
+  `CanonicalMarket.get_bars` 拒绝带它的 reader；图表请求进 facade 时清掉调用方
+  自带的 `released`，只有不带 `as_of` 的请求在绑定版本后才设回。版本只替供应商的次日戳作保：知识日晚于场次
   次日的行仍按知识时钟（系统用例 `instrument-chart` 里盖着 2099 知识日的极值行
   照旧不可见）。发布版本里最后一场有价无因子时，日线报错，与知识时钟下同一类
   失败一致；周线停在前一个有因子的交易日，标「不完整」并沿用较早的复权锚。
   沿用旧时钟的两处：实时图表的「缺交易日」仍按 T+1 15:00 判断该不该报；
   `/technical-analysis` 仍绑定选池 run 的截止。
+- **晚间定标读信号日当天的场次（local-165 批次③，2026-12-10）**：定标给出的
+  数量在下一交易日成交，参考价取信号日收盘。`ManualSizingContextBuilder` 读
+  绑定版本里信号日的执行行情（连同同一帧里的股票风险警示状态）和 ETF 原生
+  涨跌停价时，用与展示相同的规则（`released_daily_facts`）：版本构建时刻过了
+  场次收盘即可读；知识日晚于场次次日的行仍按知识时钟；版本构建早于收盘则
+  不作保，当天的行读不到。下一交易日的风险警示状态另读，仍须在信号日已
+  声明。ETF Paper 成交链（`PublishedPaperInputs`）不变，仍按知识日期，所以
+  Paper 估值看不到当晚场次。
 - **日粒度 as_of = 上海日终**语义固化：date 精度知识（披露锚）当日全天
   不视为部分可见，`knowledge_date <= as_of_date` 即保守正确；datetime
   精度消费（选池/图表/paper）已有各自时刻规则，不新增第五套。

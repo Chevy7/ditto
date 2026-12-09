@@ -231,14 +231,16 @@ def released_daily_facts(
     frame: pl.DataFrame, released_at: datetime, *, cutoff: datetime
 ) -> pl.DataFrame:
     """
-    Sessions a release built at ``released_at`` closed with, for live display only.
+    Sessions a release built at ``released_at`` closed with, for live evening reads.
 
-    The release stands in for the provider's next-day knowledge stamp, so an
-    evening chart shows the session the nightly release closed with and leaves
-    out a session that had not closed when the release was built. A row stamped
-    to be known later than the day after its session says it is not knowable
-    yet; the release cannot vouch for it, so it keeps the knowledge clock and
-    the reader's ``cutoff``. Decisions keep reading ``visible_daily_facts``.
+    The workbench display and the evening sizing read this way. The release
+    stands in for the provider's next-day knowledge stamp, so an evening read
+    shows the session the nightly release closed with and leaves out a session
+    that had not closed when the release was built. A row stamped to be known
+    later than the day after its session says it is not knowable yet; the
+    release cannot vouch for it, so it keeps the knowledge clock and the
+    reader's ``cutoff``. Backtests and research keep reading
+    ``visible_daily_facts``.
     """
     require_daily_identity(frame)
     session = pl.col("trade_date").cast(pl.Date)
