@@ -316,7 +316,12 @@ def _bounded_chart_request(
         as_of.astimezone(_SHANGHAI).date(),
         request.delisted_on - timedelta(days=1) if request.delisted_on else end_date,
     )
-    return replace(request, start_date=start_date, end_date=end_date), as_of
+    # Only the published path binds a release and sets this again; a caller
+    # cannot claim one.
+    return (
+        replace(request, start_date=start_date, end_date=end_date, released=False),
+        as_of,
+    )
 
 
 def _stale_chart_reason(missing: tuple[str, ...], latest: str | None) -> str | None:

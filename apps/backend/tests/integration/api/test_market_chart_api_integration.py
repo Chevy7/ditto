@@ -602,13 +602,17 @@ _FRIDAY_EVENING = _FRIDAY_NIGHT + timedelta(minutes=10)
 
 
 def _nightly_releases(
-    tmp_path: Path, asset_class: Literal["stock", "etf"]
+    tmp_path: Path,
+    asset_class: Literal["stock", "etf"],
+    *,
+    unfactored_last: bool = False,
 ) -> tuple[CanonicalDataService, int]:
     """
     Publish Thursday's and Friday's nightly releases of one instrument.
 
     The provider stamps each session for the next day, so Friday's bar is only
     knowable on Saturday while Friday's release already carries it.
+    ``unfactored_last`` leaves Friday's price without its adjustment factor.
     """
     instrument_id = 1000001 if asset_class == "stock" else 2000001
     week = _SESSIONS + tuple(
@@ -627,6 +631,8 @@ def _nightly_releases(
     for released_at, sessions in ((_THURSDAY_NIGHT, 4), (_FRIDAY_NIGHT, 5)):
         days = _SESSIONS[:sessions]
         closes = _CLOSES[:sessions]
+        factored = sessions - int(unfactored_last and sessions == 5)
+        factor_days = days[:factored]
         identities = ("bars", "calendar", "factors")
         datasets = {
             "calendar": CanonicalDataset(
@@ -654,12 +660,12 @@ def _nightly_releases(
             "fund_adj" if asset_class == "etf" else "adj_factor": CanonicalDataset(
                 pl.DataFrame(
                     {
-                        "trade_date": days,
-                        "knowledge_date": days,
-                        "instrument_id": [instrument_id] * sessions,
-                        "source_ticker": ["510300.SH"] * sessions,
-                        "source_snapshot_id": ["factors"] * sessions,
-                        "adj_factor": _FACTORS[:sessions],
+                        "trade_date": factor_days,
+                        "knowledge_date": factor_days,
+                        "instrument_id": [instrument_id] * factored,
+                        "source_ticker": ["510300.SH"] * factored,
+                        "source_snapshot_id": ["factors"] * factored,
+                        "adj_factor": _FACTORS[:factored],
                     }
                 ),
                 "trade_date",
@@ -709,10 +715,15 @@ def _nightly_releases(
 
 
 def _released_chart(
-    tmp_path: Path, asset_class: Literal["stock", "etf"]
+    tmp_path: Path,
+    asset_class: Literal["stock", "etf"],
+    *,
+    unfactored_last: bool = False,
 ) -> MarketChartQueryFacade:
     """A chart over the nightly releases whose provider payloads must stay unread."""
-    store, _ = _nightly_releases(tmp_path / "canonical", asset_class)
+    store, _ = _nightly_releases(
+        tmp_path / "canonical", asset_class, unfactored_last=unfactored_last
+    )
     legacy, _, metadata = _chart(tmp_path / "legacy")
     deny = Mock(spec=FilesystemProviderPayloadStore)
     deny.read_payload.side_effect = AssertionError("provider payload must stay unread")
@@ -887,6 +898,49 @@ def test_chart_http_journey_reads_released_sessions_live_only(
     assert live["bars"][-1]["partial"] is False
     assert chosen["latest_price_date"] == _SESSIONS[-2].isoformat()
     assert chosen["bars"][-1]["close"] == pytest.approx(10.8)
+
+
+@pytest.mark.parametrize("asset_class", ["stock", "etf"])
+def test_released_chart_refuses_a_last_session_without_its_factor(
+    tmp_path: Path, asset_class: Literal["stock", "etf"]
+) -> None:
+    """A price its release has no factor for fails closed, as on the knowledge clock."""
+    chart = _released_chart(tmp_path, asset_class, unfactored_last=True)
+    instrument_id = 1000001 if asset_class == "stock" else 2000001
+    request = MarketChartRequest(
+        instrument_id,
+        asset_class,
+        _SESSIONS[0],
+        _SESSIONS[-1],
+        "daily",
+        "qfq",
+        False,
+        _FRIDAY_EVENING,
+    )
+
+    with pytest.raises(AppQueryError, match="exact adjustment factor missing"):
+        chart.get_chart(request)
+
+
+def test_a_chart_without_a_release_ignores_a_caller_claiming_one(
+    tmp_path: Path,
+) -> None:
+    chart, _, _ = _chart(tmp_path)
+    request = MarketChartRequest(
+        instrument_id=1000001,
+        asset_class="stock",
+        start_date=date(2026, 3, 9),
+        end_date=date(2026, 3, 10),
+        period="daily",
+        adjustment="none",
+        allow_experimental_data=False,
+        now=datetime(2026, 3, 10, 7, 30, tzinfo=UTC),
+    )
+    retained = chart.get_chart(request)
+
+    # The session's knowledge time is still ahead, so its bar is not final.
+    assert retained.bars[-1].partial is True
+    assert chart.get_chart(replace(request, released=True)) == retained
 
 
 def test_chart_fails_closed_without_calendar(tmp_path: Path) -> None:
