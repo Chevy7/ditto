@@ -590,6 +590,395 @@ def test_chart_reads_bound_publication_without_loading_provider_payloads(
         assert series["trade_date"].to_list() == [first.isoformat(), last.isoformat()]
 
 
+_SESSIONS = tuple(date(2026, 11, 23) + timedelta(days=offset) for offset in range(5))
+_CLOSES = [10.0, 10.2, 10.5, 10.8, 11.0]
+# An ex-date on the last session: only that session's factor keeps the latest
+# price equal to the market's.
+_FACTORS = [1.0, 1.0, 1.0, 1.0, 1.1]
+_THURSDAY_NIGHT = datetime(2026, 11, 26, 14, 55, tzinfo=UTC)
+_FRIDAY_NIGHT = datetime(2026, 11, 27, 14, 55, tzinfo=UTC)
+_THURSDAY_EVENING = _THURSDAY_NIGHT + timedelta(minutes=10)
+_FRIDAY_EVENING = _FRIDAY_NIGHT + timedelta(minutes=10)
+
+
+def _nightly_releases(
+    tmp_path: Path,
+    asset_class: Literal["stock", "etf"],
+    *,
+    unfactored_last: bool = False,
+) -> tuple[CanonicalDataService, int]:
+    """
+    Publish Thursday's and Friday's nightly releases of one instrument.
+
+    The provider stamps each session for the next day, so Friday's bar is only
+    knowable on Saturday while Friday's release already carries it.
+    ``unfactored_last`` leaves Friday's price without its adjustment factor.
+    """
+    instrument_id = 1000001 if asset_class == "stock" else 2000001
+    week = _SESSIONS + tuple(
+        _SESSIONS[-1] + timedelta(days=offset) for offset in (1, 2)
+    )
+    calendar = pl.DataFrame(
+        {
+            "trade_date": week,
+            "is_open": [day in _SESSIONS for day in week],
+            "source_snapshot_id": ["calendar"] * 7,
+            "source": ["tushare"] * 7,
+        }
+    )
+    keys = ("instrument_id", "trade_date")
+    store = CanonicalDataService(tmp_path / "canonical")
+    for released_at, sessions in ((_THURSDAY_NIGHT, 4), (_FRIDAY_NIGHT, 5)):
+        days = _SESSIONS[:sessions]
+        closes = _CLOSES[:sessions]
+        factored = sessions - int(unfactored_last and sessions == 5)
+        factor_days = days[:factored]
+        identities = ("bars", "calendar", "factors")
+        datasets = {
+            "calendar": CanonicalDataset(
+                calendar, "trade_date", ("trade_date",), "calendar"
+            ),
+            f"{asset_class}_daily": CanonicalDataset(
+                pl.DataFrame(
+                    {
+                        "trade_date": days,
+                        "knowledge_date": [day + timedelta(days=1) for day in days],
+                        "source_snapshot_id": ["bars"] * sessions,
+                        "instrument_id": [instrument_id] * sessions,
+                        "open": closes,
+                        "high": closes,
+                        "low": closes,
+                        "close": closes,
+                        "pre_close": [9.5, *_CLOSES[: sessions - 1]],
+                        "volume": [1.0] * sessions,
+                        "amount": [1.0] * sessions,
+                    }
+                ),
+                "trade_date",
+                keys,
+            ),
+            "fund_adj" if asset_class == "etf" else "adj_factor": CanonicalDataset(
+                pl.DataFrame(
+                    {
+                        "trade_date": factor_days,
+                        "knowledge_date": factor_days,
+                        "instrument_id": [instrument_id] * factored,
+                        "source_ticker": ["510300.SH"] * factored,
+                        "source_snapshot_id": ["factors"] * factored,
+                        "adj_factor": _FACTORS[:factored],
+                    }
+                ),
+                "trade_date",
+                keys,
+            ),
+        }
+        if asset_class == "stock":
+            identities += ("status",)
+            datasets["stock_status"] = CanonicalDataset(
+                pl.DataFrame(
+                    {
+                        "trade_date": days,
+                        "instrument_id": [instrument_id] * sessions,
+                        "is_suspended": [False] * sessions,
+                        "suspend_timing": [""] * sessions,
+                        "source_snapshot_id": ["status"] * sessions,
+                    }
+                ),
+                "trade_date",
+                keys,
+                "execution",
+            )
+        store.publish(
+            datasets,
+            PublicationInputs(
+                source_observations=identities,
+                source_cutoff=released_at + timedelta(seconds=1),
+                mapping_hash="1" * 64,
+                rules_hash="2" * 64,
+                code_hash="3" * 64,
+                environment_hash="4" * 64,
+                limitations=(),
+                scope_key="csi_a_share" if asset_class == "stock" else ETF_CHART_SCOPE,
+                context={
+                    "sources": [
+                        {
+                            "snapshot_id": sid,
+                            "received_at": released_at.isoformat(),
+                            "verified": True,
+                        }
+                        for sid in identities
+                    ]
+                },
+            ),
+        )
+    return store, instrument_id
+
+
+def _released_chart(
+    tmp_path: Path,
+    asset_class: Literal["stock", "etf"],
+    *,
+    unfactored_last: bool = False,
+) -> MarketChartQueryFacade:
+    """A chart over the nightly releases whose provider payloads must stay unread."""
+    store, _ = _nightly_releases(
+        tmp_path / "canonical", asset_class, unfactored_last=unfactored_last
+    )
+    legacy, _, metadata = _chart(tmp_path / "legacy")
+    deny = Mock(spec=FilesystemProviderPayloadStore)
+    deny.read_payload.side_effect = AssertionError("provider payload must stay unread")
+    return MarketChartQueryFacade(
+        legacy._snapshots, deny, metadata, legacy._market, canonical=store
+    )
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize("asset_class", ["stock", "etf"])
+def test_live_chart_shows_the_evening_session_a_chosen_cutoff_cannot_see(
+    tmp_path: Path, asset_class: Literal["stock", "etf"]
+) -> None:
+    chart = _released_chart(tmp_path, asset_class)
+    instrument_id = 1000001 if asset_class == "stock" else 2000001
+    request = MarketChartRequest(
+        instrument_id,
+        asset_class,
+        _SESSIONS[0],
+        _SESSIONS[-1],
+        "daily",
+        "qfq",
+        False,
+        _FRIDAY_EVENING,
+    )
+
+    live = chart.get_chart(request)
+
+    assert [bar.trade_date for bar in live.bars] == [
+        day.isoformat() for day in _SESSIONS
+    ]
+    assert live.latest_price_date == _SESSIONS[-1].isoformat()
+    # Anchored on Friday's factor: the ex-date session still shows its own close.
+    assert [bar.close for bar in live.bars] == pytest.approx(
+        [close / 1.1 for close in _CLOSES[:4]] + [_CLOSES[-1]]
+    )
+    assert live.adjustment_anchor_date == _SESSIONS[-1].isoformat()
+    assert not any(bar.partial for bar in live.bars)
+    assert live.stale_reason is None
+    # The same instant read as a decision cutoff: Friday's knowledge date is
+    # Saturday, so its bar is not available yet.
+    chosen = chart.get_chart(replace(request, historical_cutoff=True))
+
+    assert chosen.latest_price_date == _SESSIONS[-2].isoformat()
+    assert [bar.close for bar in chosen.bars] == pytest.approx(_CLOSES[:4])
+    # A caller's claim cannot open the display clock on a chosen-cutoff read.
+    assert (
+        chart.get_chart(replace(request, historical_cutoff=True, released=True))
+        == chosen
+    )
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize("asset_class", ["stock", "etf"])
+def test_released_week_is_final_once_complete_and_forming_before(
+    tmp_path: Path, asset_class: Literal["stock", "etf"]
+) -> None:
+    chart = _released_chart(tmp_path, asset_class)
+    instrument_id = 1000001 if asset_class == "stock" else 2000001
+    request = MarketChartRequest(
+        instrument_id,
+        asset_class,
+        _SESSIONS[0],
+        _SESSIONS[-1],
+        "weekly",
+        "qfq",
+        False,
+        _FRIDAY_EVENING,
+    )
+
+    friday = chart.get_chart(request)
+
+    assert friday.latest_price_date == _SESSIONS[-1].isoformat()
+    assert friday.bars[-1].week is not None
+    assert friday.bars[-1].week.status == "closed"
+    assert friday.bars[-1].partial is False
+    assert friday.bars[-1].close == pytest.approx(11.0)
+    # Thursday night reads Thursday's release: Friday has not closed into it.
+    thursday = chart.get_chart(replace(request, now=_THURSDAY_EVENING))
+
+    assert thursday.latest_price_date == _SESSIONS[-2].isoformat()
+    assert thursday.bars[-1].week is not None
+    assert thursday.bars[-1].week.status == "forming"
+    assert thursday.bars[-1].partial is True
+    # The same Friday instant on the knowledge clock still lacks Friday's bar.
+    chosen = chart.get_chart(replace(request, historical_cutoff=True))
+
+    assert chosen.latest_price_date == _SESSIONS[-2].isoformat()
+    assert chosen.bars[-1].week is not None
+    assert chosen.bars[-1].week.status == "forming"
+    assert chosen.bars[-1].partial is True
+
+
+@pytest.mark.pit
+def test_etf_display_reads_the_evening_session_the_decision_read_cannot_see(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, instrument_id = _nightly_releases(tmp_path, "etf")
+
+    class Evening(datetime):
+        @classmethod
+        def now(cls, tz: object = None) -> datetime:
+            return _FRIDAY_EVENING
+
+    monkeypatch.setattr("ditto_application.queries.market.datetime", Evening)
+    market = MarketQueryFacade(Mock(spec=MarketService), canonical=store)
+    window = {
+        "instrument_ids": [instrument_id],
+        "start": _SESSIONS[0].isoformat(),
+        "end": _SESSIONS[-1].isoformat(),
+        "adj": "qfq",
+    }
+
+    assert market.find_bars(**window)["trade_date"].to_list() == list(_SESSIONS[:4])
+    assert market.find_bars(**window, released=True)["trade_date"].to_list() == list(
+        _SESSIONS
+    )
+    series = market.indicator_series(
+        instrument_id=instrument_id,
+        start=_SESSIONS[0].isoformat(),
+        end=_SESSIONS[-1].isoformat(),
+        adj="qfq",
+        include={"ma"},
+        ma_windows=(2,),
+    )
+
+    assert series["trade_date"].to_list() == [day.isoformat() for day in _SESSIONS]
+
+
+@pytest.mark.pit
+def test_chart_http_journey_reads_released_sessions_live_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only a request without as_of reads the release."""
+    chart = _released_chart(tmp_path, "stock")
+    metadata = chart._metadata
+
+    class ChartProvider(Provider):
+        scope = Scope.APP
+
+        @provide
+        def chart_facade(self) -> MarketChartQueryFacade:
+            return chart
+
+        @provide
+        def metadata_facade(self) -> MetadataQueryFacade:
+            return metadata
+
+    class Evening(datetime):
+        @classmethod
+        def now(cls, tz: object = None) -> datetime:
+            return _FRIDAY_EVENING
+
+    app = FastAPI()
+    configure_exception_handlers(app)
+    setup_dishka(container=make_async_container(ChartProvider()), app=app)
+    app.include_router(router, prefix="/api/v1")
+    body = {
+        "instrument_id": 1000001,
+        "start_date": _SESSIONS[0].isoformat(),
+        "end_date": _SESSIONS[-1].isoformat(),
+        "period": "daily",
+        "adjustment": "qfq",
+    }
+    with (
+        TestClient(app) as client,
+        monkeypatch.context() as clock,
+    ):
+        clock.setattr("ditto_apps.api.routes.market.datetime", Evening)
+        live = client.post("/api/v1/market/chart", json=body).json()["data"]
+        chosen = client.post(
+            "/api/v1/market/chart",
+            json={**body, "as_of": "2026-11-27T23:05:00+08:00"},
+        ).json()["data"]
+
+    assert live["latest_price_date"] == _SESSIONS[-1].isoformat()
+    assert live["bars"][-1]["close"] == pytest.approx(11.0)
+    assert live["bars"][-1]["partial"] is False
+    assert chosen["latest_price_date"] == _SESSIONS[-2].isoformat()
+    assert chosen["bars"][-1]["close"] == pytest.approx(10.8)
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize("asset_class", ["stock", "etf"])
+def test_released_chart_refuses_a_last_session_without_its_factor(
+    tmp_path: Path, asset_class: Literal["stock", "etf"]
+) -> None:
+    """A price its release has no factor for fails closed, as on the knowledge clock."""
+    chart = _released_chart(tmp_path, asset_class, unfactored_last=True)
+    instrument_id = 1000001 if asset_class == "stock" else 2000001
+    request = MarketChartRequest(
+        instrument_id,
+        asset_class,
+        _SESSIONS[0],
+        _SESSIONS[-1],
+        "daily",
+        "qfq",
+        False,
+        _FRIDAY_EVENING,
+    )
+
+    with pytest.raises(AppQueryError, match="exact adjustment factor missing"):
+        chart.get_chart(request)
+
+
+@pytest.mark.pit
+@pytest.mark.parametrize("asset_class", ["stock", "etf"])
+def test_released_week_stops_before_a_session_without_its_factor(
+    tmp_path: Path, asset_class: Literal["stock", "etf"]
+) -> None:
+    """A week keeps its earlier factored anchor instead of failing like the day."""
+    chart = _released_chart(tmp_path, asset_class, unfactored_last=True)
+    instrument_id = 1000001 if asset_class == "stock" else 2000001
+    request = MarketChartRequest(
+        instrument_id,
+        asset_class,
+        _SESSIONS[0],
+        _SESSIONS[-1],
+        "weekly",
+        "qfq",
+        False,
+        _FRIDAY_EVENING,
+    )
+
+    week = chart.get_chart(request)
+
+    assert week.adjustment_anchor_date == _SESSIONS[-2].isoformat()
+    assert week.provisional_adjustment is True
+    assert week.missing_adjustment_sessions == (_SESSIONS[-1].isoformat(),)
+    assert week.bars[-1].week is not None
+    assert (week.bars[-1].week.status, week.bars[-1].partial) == ("incomplete", True)
+
+
+@pytest.mark.pit
+def test_a_chart_without_a_release_ignores_a_caller_claiming_one(
+    tmp_path: Path,
+) -> None:
+    chart, _, _ = _chart(tmp_path)
+    request = MarketChartRequest(
+        instrument_id=1000001,
+        asset_class="stock",
+        start_date=date(2026, 3, 9),
+        end_date=date(2026, 3, 10),
+        period="daily",
+        adjustment="none",
+        allow_experimental_data=False,
+        now=datetime(2026, 3, 10, 7, 30, tzinfo=UTC),
+    )
+    retained = chart.get_chart(request)
+
+    # The session's knowledge time is still ahead, so its bar is not final.
+    assert retained.bars[-1].partial is True
+    assert chart.get_chart(replace(request, released=True)) == retained
+
+
 def test_chart_fails_closed_without_calendar(tmp_path: Path) -> None:
     chart, _, _ = _chart(tmp_path)
     chart._snapshots = cast(

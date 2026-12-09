@@ -183,10 +183,35 @@ def factor_dataset(asset_class: str) -> str:
 
 
 def require_daily_identity(frame: pl.DataFrame) -> None:
-    """A daily fact carries the knowledge date and the receipt a reader applies."""
-    for column in ("knowledge_date", "source_snapshot_id"):
+    """A daily fact carries its session, knowledge date and receipt identity."""
+    for column in ("trade_date", "knowledge_date", "source_snapshot_id"):
         if column not in frame.columns or frame[column].null_count():
             raise ValueError(f"canonical factor input lacks {column}")
+
+
+def _session_close() -> pl.Expr:
+    """The 15:00 Asia/Shanghai close of a session's own trade date."""
+    return (
+        (pl.col("trade_date").cast(pl.Date).cast(pl.Datetime) + pl.duration(hours=15))
+        .dt.replace_time_zone("Asia/Shanghai")
+        .dt.convert_time_zone("UTC")
+    )
+
+
+def _knowledge_time() -> pl.Expr:
+    """Midnight Asia/Shanghai on a row's knowledge date."""
+    return (
+        pl.col("knowledge_date")
+        .cast(pl.Date)
+        .cast(pl.Datetime)
+        .dt.replace_time_zone("Asia/Shanghai")
+        .dt.convert_time_zone("UTC")
+    )
+
+
+def _knowledge_availability() -> pl.Expr:
+    """Known at its knowledge date and never before its close."""
+    return pl.max_horizontal(_knowledge_time(), _session_close())
 
 
 def visible_daily_facts(frame: pl.DataFrame, cutoff: datetime) -> pl.DataFrame:
@@ -198,17 +223,35 @@ def visible_daily_facts(frame: pl.DataFrame, cutoff: datetime) -> pl.DataFrame:
     """
     require_daily_identity(frame)
     return frame.with_columns(
-        pl.max_horizontal(
-            pl.col("knowledge_date")
-            .cast(pl.Date)
-            .cast(pl.Datetime)
-            .dt.replace_time_zone("Asia/Shanghai")
-            .dt.convert_time_zone("UTC"),
-            (
-                pl.col("trade_date").cast(pl.Date).cast(pl.Datetime)
-                + pl.duration(hours=15)
-            )
-            .dt.replace_time_zone("Asia/Shanghai")
-            .dt.convert_time_zone("UTC"),
-        ).alias("availability_time")
+        _knowledge_availability().alias("availability_time")
     ).filter(pl.col("availability_time") <= cutoff.astimezone(UTC))
+
+
+def released_daily_facts(
+    frame: pl.DataFrame, released_at: datetime, *, cutoff: datetime
+) -> pl.DataFrame:
+    """
+    Sessions a release built at ``released_at`` closed with, for live display only.
+
+    The release stands in for the provider's next-day knowledge stamp, so an
+    evening chart shows the session the nightly release closed with and leaves
+    out a session that had not closed when the release was built. A row stamped
+    to be known later than the day after its session says it is not knowable
+    yet; the release cannot vouch for it, so it keeps the knowledge clock and
+    the reader's ``cutoff``. Decisions keep reading ``visible_daily_facts``.
+    """
+    require_daily_identity(frame)
+    session = pl.col("trade_date").cast(pl.Date)
+    stamped_by_next_day = pl.col("knowledge_date").cast(
+        pl.Date
+    ) <= session + pl.duration(days=1)
+    return frame.with_columns(
+        pl.when(stamped_by_next_day)
+        .then(_session_close())
+        .otherwise(_knowledge_availability())
+        .alias("availability_time")
+    ).filter(
+        pl.when(stamped_by_next_day)
+        .then(pl.col("availability_time") <= released_at.astimezone(UTC))
+        .otherwise(pl.col("availability_time") <= cutoff.astimezone(UTC))
+    )

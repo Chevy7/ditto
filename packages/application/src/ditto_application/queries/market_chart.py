@@ -58,6 +58,9 @@ class MarketChartRequest:
     delisted_on: date | None = None
     exchange: str = "SSE"
     historical_cutoff: bool = False
+    # Set on the published path: the bars come from a release built before the
+    # cutoff, so a live chart's latest session is final.
+    released: bool = False
 
 
 @dataclass(frozen=True)
@@ -313,7 +316,12 @@ def _bounded_chart_request(
         as_of.astimezone(_SHANGHAI).date(),
         request.delisted_on - timedelta(days=1) if request.delisted_on else end_date,
     )
-    return replace(request, start_date=start_date, end_date=end_date), as_of
+    # Only the published path binds a release and sets this again; a caller
+    # cannot claim one.
+    return (
+        replace(request, start_date=start_date, end_date=end_date, released=False),
+        as_of,
+    )
 
 
 def _stale_chart_reason(missing: tuple[str, ...], latest: str | None) -> str | None:
@@ -365,7 +373,9 @@ def _adjustment_basis(
     weekly = request.period == "weekly"
     day = (
         max(prices)
-        if request.asset_class == "etf"
+        # A released chart anchors on its latest session; its bars are not
+        # waiting for a knowledge time the anchor has to outrank.
+        if request.asset_class == "etf" or request.released
         else _qfq_baseline_day(
             request,
             set(calendar.days) - suspensions.keys(),
@@ -645,14 +655,17 @@ def _chart_rows(
         expected = [day for day in sessions if day not in no_trade]
         complete_calendar = calendar_has_complete_authority(calendar, start, end)
         uncovered = tuple(day for day in expected if day not in by_day)
+        waiting = (
+            _daily_knowledge_at(date.fromisoformat(expected[-1])) > as_of
+            if expected
+            else True
+        )
+        # A released bar is final once its session closed. Every other chart
+        # keeps waiting for the session's T+1 knowledge time.
         partial = (
             not complete_calendar
             or bool(uncovered)
-            or (
-                _daily_knowledge_at(date.fromisoformat(expected[-1])) > as_of
-                if expected
-                else True
-            )
+            or (waiting and not request.released)
         )
         week = (
             _weekly_evidence(
@@ -873,12 +886,18 @@ class MarketChartQueryFacade:
             instrument_id=request.instrument_id,
             allow_experimental_data=request.allow_experimental_data,
         )
+        # A live chart shows what the latest release closed with; a chart read at
+        # a chosen cutoff keeps the knowledge clock.
+        released = not request.historical_cutoff
         market = CanonicalMarket.bind(
             service,
             cutoff,
             asset_class="etf" if request.asset_class == "etf" else "stock",
+            released=released,
         )
-        request = _published_chart_lifecycle(request, market)
+        request = replace(
+            _published_chart_lifecycle(request, market), released=released
+        )
         if request.start_date > request.end_date:
             return replace(
                 _empty_chart(request, cutoff),

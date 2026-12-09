@@ -75,6 +75,8 @@ class TestPostBarsHandler:
         call_kwargs = facade.find_bars.call_args.kwargs
         assert call_kwargs["asset_class"] == "stock"
         assert call_kwargs["allow_experimental_data"] is True
+        # A display read: an evening ETF shows its released session.
+        assert call_kwargs["released"] is True
 
 
 class TestGetRegimeDiagnosticsHandler:

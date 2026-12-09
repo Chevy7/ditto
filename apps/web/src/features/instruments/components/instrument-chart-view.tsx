@@ -556,15 +556,15 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 					</div>
 				) : null}
 
-				{(stale || missingSessions.length > 0) && (
+				{query.data && (stale || query.data.latest_price_date || missingSessions.length > 0) && (
 					<div className="flex flex-wrap items-baseline gap-x-6 gap-y-1 px-3 py-2.5 text-sm">
-						{stale && (
-							<span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs text-(--color-foreground-tertiary)">
-								<StaleIndicator isStale />
-								最新价格日 {query.data?.latest_price_date ?? "—"} ·{" "}
-								{query.data?.stale_reason === "missing_expected_session" ? "交易日价格缺失" : "当前没有可见价格"}
-							</span>
-						)}
+						{/* 最后一根是哪天由服务端给出，有价格日就标出来；晚间图表不在浏览器里判断新旧。 */}
+						<span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs text-(--color-foreground-tertiary)">
+							{stale && <StaleIndicator isStale />}
+							数据截至 {query.data.latest_price_date ?? "—"}
+							{stale &&
+								` · ${query.data.stale_reason === "missing_expected_session" ? "交易日价格缺失" : "当前没有可见价格"}`}
+						</span>
 						{missingSessions.length > 0 && (
 							// 长缺口（数百日）收敛为摘要行：默认折叠，主图优先；
 							// 展开后仍是完整逐日清单，不删证据

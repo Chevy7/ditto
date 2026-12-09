@@ -201,7 +201,8 @@ describe("InstrumentChartView", () => {
 		await screen.findByText(/所选日期范围没有可见行情/);
 		expect(screen.getByTestId("cockpit-stub")).toBeInTheDocument();
 		if (gap) {
-			expect(screen.getByText(/当前没有可见价格/)).toBeInTheDocument();
+			expect(screen.getByText(/数据截至 — · 当前没有可见价格/)).toBeInTheDocument();
+			expect(screen.getByTestId("stale-indicator")).toBeInTheDocument();
 			// 长缺口收敛为摘要行：默认折叠（主图优先），展开后仍见完整逐日清单
 			const gaps = screen.getByTestId("chart-gaps-1000001");
 			expect(gaps).toHaveTextContent("缺失交易日 1 天（展开查看）");
@@ -211,6 +212,8 @@ describe("InstrumentChartView", () => {
 			await user.click(within(gaps).getByText("缺失交易日 1 天（展开查看）"));
 			expect(within(gaps).getByText("2026-03-10")).toBeVisible();
 		} else {
+			// 空范围且不陈旧：没有截至日可标，交给空状态文案
+			expect(screen.queryByText(/数据截至/)).not.toBeInTheDocument();
 			expect(screen.queryByText(/当前没有可见价格/)).not.toBeInTheDocument();
 			expect(screen.queryByTestId("chart-gaps-1000001")).not.toBeInTheDocument();
 		}
@@ -237,7 +240,9 @@ describe("InstrumentChartView", () => {
 	it("休市后旧价格日不被浏览器自然日误判为 stale", async () => {
 		render(<InstrumentChartView id="1000001" />, { wrapper: createWrapper() });
 		await screen.findByTestId("cockpit-stub");
-		expect(screen.queryByText(/最新价格日/)).not.toBeInTheDocument();
+		// 截至哪天由服务端给出并标出；旧价格日本身不算 stale
+		expect(screen.getByText("数据截至 2026-03-10")).toBeInTheDocument();
+		expect(screen.queryByTestId("stale-indicator")).not.toBeInTheDocument();
 	});
 
 	it("观察日上下文锚定截至日期并以同一观察日进入图表请求", async () => {
