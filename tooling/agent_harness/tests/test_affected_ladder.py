@@ -977,7 +977,12 @@ def test_check_changed_full_flag_runs_the_whole_ladder(
 
 @pytest.mark.slow
 class TestRealRepository:
-    """Facts pinned against the current tree; they follow real imports."""
+    """
+    Facts pinned against the current tree; they follow real imports.
+
+    The tree is read, except for the generated Web route tree (see the web
+    graph test).
+    """
 
     @pytest.fixture(scope="class")
     def graph(self, tmp_path_factory: pytest.TempPathFactory) -> ModuleGraph:
@@ -1041,6 +1046,18 @@ class TestRealRepository:
 
     def test_the_web_graph_names_the_tests_that_import_a_file(self) -> None:
         root = Path(__file__).resolve().parents[3]
+        # The graph follows the generated route tree. The Web build and checks
+        # generate it; the CI harness job runs none of them, so generate it here.
+        # Its output is left visible: a failure there is the thing to read.
+        # shortcut: the tree stays behind, as after `task web-type`; a route
+        # step in that job would keep this test read-only.
+        if not (root / "apps/web/src/routeTree.gen.ts").is_file():
+            subprocess.run(
+                ["bun", "run", "routes:generate"],
+                cwd=root / "apps/web",
+                check=True,
+                timeout=300,
+            )
 
         assert hook_module._related_web_tests(root, ["src/bootstrap-failure.ts"]) == [
             "src/bootstrap-failure.test.ts"
