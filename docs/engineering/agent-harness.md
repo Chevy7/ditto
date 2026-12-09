@@ -80,11 +80,13 @@ task check-changed
   import 的模块；非代码输入
   （SQL/schema/fixture）按路径归属放大到整棵 owner 测试树。选中文件做**单次合并**的
   `--fast` 调用（10s/用例硬顶，表达式单源维护于 `tooling/quality/test_selection.py`），
-  带 `pit` 标记的选中文件另跑快车道之外的 PIT 用例（`-n0`）。静态检查：整仓 lint/format
+  带 `pit` 标记的选中文件另跑快车道之外的 PIT 用例（`-n0`）；`tooling/` 下的选中测试不在
+  pytest 默认收集范围内，按 `task tooling-test` 的口径串行、不限时另跑。静态检查：整仓 lint/format
   与架构味道，改动模块及其全部导入方的类型检查（测试侧含 `conftest.py`、测试辅助模块与
   `tests/system/fixtures/*.py`，源文件超过 80 个退回 `type-all`），生产模块的
-  import 语句有变化时加 `lint-imports`。静态检查与 PIT 车道同时开始，快车道与 Web 相关单测在静态检查
-  结束后开始（避免争用触发超时硬顶与 `routeTree.gen.ts` 竞态），与仍在跑的 PIT 车道并存；结尾汇总各步
+  import 语句有变化时加 `lint-imports`。静态检查与 PIT、工具链两条不限时车道同时开始，快车道与
+  Web 相关单测在静态检查
+  结束后开始（避免争用触发超时硬顶与 `routeTree.gen.ts` 竞态），与仍在跑的不限时车道并存；结尾汇总各步
   耗时。执行完整性：选中的测试路径一个用例都没执行时点名报告（慢、串行与端到端用例留给
   CI）；junit 证据读不到，或快车道一个用例都没选中时，升级 `task check`（PIT 车道合法退出码 5
   不屏蔽快车道的完整性核验）。

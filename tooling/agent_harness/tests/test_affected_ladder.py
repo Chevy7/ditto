@@ -482,6 +482,39 @@ def test_plan_adds_import_contracts_pit_and_trees_when_owed(tmp_path: Path) -> N
     assert any("widened to packages/app/tests" in note for note in plan.notes)
 
 
+_TOOLING_OPAQUE = "tooling/x/tests/test_spawned.py"
+
+
+def test_tooling_tests_run_serial_and_uncapped_outside_the_fast_lane(
+    tmp_path: Path,
+) -> None:
+    root = _workspace(
+        tmp_path,
+        {
+            **_TREE,
+            _PIT: _PIT_SOURCE,
+            # A started module the graph cannot read keeps the test always selected.
+            _TOOLING_OPAQUE: _TREE["packages/app/tests/test_spawn.py"],
+        },
+    )
+    _commit(root)
+
+    plan = affected_plan("backend", [_SERVICE], root=root, base="HEAD")
+
+    assert plan is not None
+    assert _TOOLING_OPAQUE in plan.selected
+    tooling = next(step for step in plan.steps if step.label == "tooling tests")
+    assert tooling.lane == "tooling"
+    assert _TOOLING_OPAQUE in tooling.command
+    assert "-n0" in tooling.command
+    assert "--timeout=10" not in tooling.command
+    for label in ("fast tests", "PIT tests"):
+        assert (
+            _TOOLING_OPAQUE
+            not in next(step for step in plan.steps if step.label == label).command
+        )
+
+
 def test_a_test_only_change_types_the_changed_tests_and_their_importers(
     tmp_path: Path,
 ) -> None:
@@ -701,6 +734,7 @@ def test_the_fast_lane_waits_for_the_checks_but_not_the_pit_lane(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     release = threading.Event()
+    uncapped = threading.Event()
     started: dict[str, float] = {}
     ended: dict[str, float] = {}
 
@@ -711,6 +745,8 @@ def test_the_fast_lane_waits_for_the_checks_but_not_the_pit_lane(
             release.wait(5)
         if label == "fast":
             release.set()
+        if label == "tooling":
+            uncapped.set()
         ended[label] = time.monotonic()
         if len(command) > 3 and command[-2] == "--junitxml":
             Path(command[-1]).write_text(
@@ -718,6 +754,9 @@ def test_the_fast_lane_waits_for_the_checks_but_not_the_pit_lane(
                 'time="0.01"/></testsuite></testsuites>',
                 encoding="utf-8",
             )
+        if label == "check":
+            # A check only finishes once the uncapped tooling lane is under way.
+            assert uncapped.wait(5)
         return 0, "", 0.0
 
     monkeypatch.setattr(hook_module, "_run_step", fake)
@@ -725,6 +764,7 @@ def test_the_fast_lane_waits_for_the_checks_but_not_the_pit_lane(
         "high-risk",
         (
             _step("pit", "pit", lane="pit"),
+            _step("tooling", "tooling", lane="tooling"),
             _step("web types", "check"),
             _step("fast", "fast", lane="fast"),
             _step("web tests (related)", "web", lane="web-test"),
@@ -738,6 +778,8 @@ def test_the_fast_lane_waits_for_the_checks_but_not_the_pit_lane(
     # The PIT lane only ends once the fast lane is under way; web tests wait for checks.
     assert started["check"] <= started["fast"] < ended["pit"]
     assert ended["check"] <= started["web"]
+    # Uncapped tooling tests start beside PIT instead of competing with the fast lane.
+    assert started["tooling"] < started["fast"]
 
 
 def test_run_affected_cleans_junit_temp_files_on_oserror(
