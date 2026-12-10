@@ -523,33 +523,19 @@ def test_changed_conditions_cannot_claim_to_correct_the_same_key(
     assert evaluation_ledger.saved() == [independent.run_id, former.run_id]
 
 
-def test_correction_of_another_window_keeps_its_link_and_replaces_nothing(
-    evaluation_ledger,
-):
+def test_another_window_cannot_claim_to_correct_its_report(evaluation_ledger):
     former = evaluation_ledger.create()
     evaluation_ledger.written += _NEXT_DAY
-    other_window = evaluation_ledger.create(
-        holding_period=2, start="2026-01-07", corrects_run_id=former.run_id
+    independent = evaluation_ledger.create(start="2026-01-07")
+    assert (
+        independent.provenance.evaluation_period != former.provenance.evaluation_period
     )
-    assert other_window.corrects_run_id == former.run_id
-    assert other_window.provenance.evaluation_period != (
-        former.provenance.evaluation_period
-    )
-    # Outside its target's key the link is a source note: each window is read alone,
-    # and a query spanning both still finds two independent reports.
-    start, end = other_window.provenance.evaluation_period
-    read_window = partial(
-        evaluation_ledger.query.get_matching_diagnostic,
-        replace(evaluation_ledger.evidence, start=start, end=end),
-        EvidenceTemporalContext(
-            evaluation_ledger.written,
-            evaluation_ledger.written,
-            _PUBLISHED_AT,
-            evaluation_ledger.version,
-        ),
-    )
-    assert read_window() == other_window
-    _ambiguous(evaluation_ledger, evaluation_ledger.written)
+    # Saved alone it is its own report; linked, it would read as a recomputation
+    # that never takes the former report's place.
+    with pytest.raises(AppCommandError) as error:
+        evaluation_ledger.create(start="2026-01-07", corrects_run_id=former.run_id)
+    assert error.value.details["code"] == "EVALUATION_CORRECTION_TARGET_INVALID"
+    assert evaluation_ledger.saved() == [independent.run_id, former.run_id]
 
 
 def test_revision_across_canonical_versions_leaves_the_former_key_to_its_report(
@@ -590,6 +576,14 @@ def test_revision_across_canonical_versions_leaves_the_former_key_to_its_report(
         ),
     )
     assert read_revision() == revision
+    # Another window is another report, whichever data version it was rebuilt on.
+    with pytest.raises(AppCommandError) as error:
+        evaluation_ledger.create(
+            corrects_run_id=former.run_id,
+            catalog_snapshot_id=corrected_version,
+            start="2026-01-07",
+        )
+    assert error.value.details["code"] == "EVALUATION_CORRECTION_TARGET_INVALID"
     evaluation_ledger.canonical.revoke(evaluation_ledger.version, "withdrawn")
     with pytest.raises(AppQueryError, match="revoked"):
         evaluation_ledger.matching(evaluation_ledger.written)

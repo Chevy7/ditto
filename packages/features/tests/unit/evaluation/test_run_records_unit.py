@@ -826,6 +826,12 @@ def test_evidence_key_is_what_one_saved_read_matches(store, field, value) -> Non
         else replace(base, provenance=_provenance(**{field: value}))
     )
     assert other.evidence_key != base.evidence_key
+    # Only a new data version may still link a report to the one it was rebuilt from.
+    assert other.revises_the_data_version_of(base) is (
+        field in ("catalog_snapshot_id", "input_version")
+    )
+    # The same key under other conditions is not a data-version revision.
+    assert not base.revises_the_data_version_of(base)
     for record in (base, other):
         store.save(record)
     provenance = base.provenance

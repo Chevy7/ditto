@@ -559,8 +559,9 @@ class FactorEvaluationRunRecord:
         Return what two reports of one factor must share to compete as evidence.
 
         This is the store's match filter restated on the record: a read names
-        one factor, version, dataset, pool, data version (as both the catalog
-        snapshot and the materialized input) and evaluation window.
+        one factor, version, dataset, pool and evaluation window, then one data
+        version as both the catalog snapshot and the materialized input (the
+        last two fields).
         """
         provenance = self.provenance
         return (
@@ -568,9 +569,9 @@ class FactorEvaluationRunRecord:
             provenance.factor_version,
             provenance.dataset_id,
             provenance.universe,
+            provenance.evaluation_period,
             provenance.catalog_snapshot_id,
             self.input_identity.data_version_id,
-            provenance.evaluation_period,
         )
 
     @property
@@ -635,6 +636,11 @@ class FactorEvaluationRunRecord:
             and self.rolling_ir_window == target.rolling_ir_window
             and own.cost_bps == corrected.cost_bps
         )
+
+    def revises_the_data_version_of(self, target: FactorEvaluationRunRecord) -> bool:
+        """Whether this run is ``target``'s report rebuilt on another data version."""
+        own, former = self.evidence_key, target.evidence_key
+        return own[:-2] == former[:-2] and own[-2:] != former[-2:]
 
     @classmethod
     def from_payload(cls, payload: object) -> FactorEvaluationRunRecord:
