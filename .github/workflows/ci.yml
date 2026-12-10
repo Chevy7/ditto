@@ -197,7 +197,12 @@ jobs:
             coverage.xml
           if-no-files-found: error
           retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
+      # 上传失败不阻断本任务：新仓库未在 Codecov 登记，OIDC 上传返回
+      # Repository not found。覆盖率地板由上面的 Verify shard completeness and
+      # coverage floor 在本地阻断，不依赖这次上传。在 Codecov 登记新仓库并确认
+      # 上传成功后删掉 continue-on-error，恢复阻断。
       - name: Publish backend coverage
+        continue-on-error: true
         uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f # v7.0.0
         with:
           disable_search: true
@@ -239,7 +244,12 @@ jobs:
           workspace: web
       - name: Web CI
         run: task web-quality
+      # 上传失败不阻断本任务：新仓库未在 Codecov 登记，OIDC 上传返回
+      # Repository not found。覆盖率地板由上面的 task web-quality 在本地阻断，
+      # 不依赖这次上传。在 Codecov 登记新仓库并确认上传成功后删掉
+      # continue-on-error，恢复阻断。
       - name: Publish Web coverage
+        continue-on-error: true
         uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f # v7.0.0
         with:
           disable_search: true

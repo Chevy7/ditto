@@ -30,7 +30,7 @@ Task 的组合任务顺序调用前置任务，失败立即传播；构建完成
 
 开发解释器使用固定 uv 版本所分发的 python-build-standalone CPython 3.13.14；项目只接受 uv managed Python。生产容器在固定 digest 的 distroless Debian 13 base 上运行 CPython 3.13.14，并把构建阶段的 uv、pip 和源码 checkout 排除在最终镜像外；显式禁止解释器下载。两者来源不同，不能仅凭同一 Python 版本宣称原生 ABI 相同。
 
-Conda 的 NumPy/BLAS、DuckDB、Polars、Lupa 由 PyPI wheel 提供；Windows 原 MKL 与新 wheel 的数学库差异通过原有数值容差验证。Conda 引入的 Lua、Graphviz/GTK 等系统组件不作为独立 Python 依赖复制；实际 Prefect 内存队列的 Lua 能力由 Lupa wheel 验收。`no-build` 禁止第三方源码编译；本地 setuptools 包正常构建。支持范围保持 Linux x86_64、macOS ARM64、Windows x64，锁定解析不替代各平台的真实执行证据。
+Conda 的 NumPy/BLAS、DuckDB、Polars、Lupa 由 PyPI wheel 提供；Windows 原 MKL 与新 wheel 的数学库差异通过原有数值容差验证。Conda 引入的 Lua、Graphviz/GTK 等系统组件不作为独立 Python 依赖复制；实际 Prefect 内存队列的 Lua 能力由 Lupa wheel 验收。`no-build` 禁止第三方源码编译；本地 setuptools 包正常构建。支持范围保持 Linux x86_64、macOS ARM64、Windows x64（Windows 自 2026-12 起不再有 CI 冒烟，锁仍为其解析），锁定解析不替代各平台的真实执行证据。
 
 ```bash
 # 显式准备独立生产环境，不修改开发 .venv
@@ -195,7 +195,8 @@ CI 侧（9 次成功全量 PR + 3 次后端 squash push，2026-09-27 取样）�
   [36263324989](https://github.com/cosmos-arc/ditto/actions/runs/36263324989)）均只执行
   Repository policy / Platform smoke / Security 组，backend-shards、backend-tests、web
   覆盖率/构建/原型/系统测试等专属 job 不再重跑；平台冒烟在 push 仍重跑 macOS
-  `check-backend`/`check-web` 与 Windows `type-all`/`web-type`——后端与 Web 的基础门
+  `check-backend`/`check-web` 与 Windows `type-all`/`web-type`（Windows 一路已于
+  2026-12-10 拿掉，平台冒烟只剩 macOS）——后端与 Web 的基础门
   在 push 有实质重跑，去重的只是分片全量、覆盖率、契约与系统测试等重门。2026-09-18 诊断中"push 到 main 一律全量 16 分钟"的描述
   不再成立。
 

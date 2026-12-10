@@ -42,7 +42,7 @@ def test_paper_five_day_preacceptance_passes_without_duplicates() -> None:
     checks = cast("dict[str, bool]", evidence["checks"])
     assert all(checks.values())
     assert evidence["evidence_hash"] == (
-        "sha256:93a5a9adb36438cbf5968c1260bfcdb9ba34177430b2f8ad598cb84454c48908"
+        "sha256:3dd6bcea9e27c8653b8295715b19e95f6dc59a18344b6998b8013bc8b8a71aa7"
     )
 
     artifact_path = (

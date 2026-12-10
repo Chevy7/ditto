@@ -355,34 +355,25 @@ def test_ci_has_explicit_pit_and_supported_platform_gates() -> None:
     assert "marker-dump" in jobs["backend-tests"]["needs"]
 
     platform = _workflow("deep-ci.yml")["jobs"]["platform-smoke"]
-    matrix = platform["strategy"]["matrix"]["include"]
-    by_name = {entry["name"]: entry for entry in matrix}
-    assert by_name["macos-arm64"]["os"] == "macos-15"
-    assert by_name["windows-x64"]["os"] == "windows-2025"
+    assert platform["runs-on"] == "macos-15"
     platform_steps = json.dumps(platform)
     assert "./.github/actions/setup-toolchain" in platform_steps
     assert "task check-backend" in platform_steps
     assert "task check-web" in platform_steps
-    assert "task type-all" in platform_steps
-    assert "task web-type" in platform_steps
 
 
-def test_windows_gate_runs_representative_units_and_a_real_loopback_api() -> None:
-    """Windows support must execute behavior, not only compile both stacks."""
-    workflow = _workflow("deep-ci.yml")
-    steps = workflow["jobs"]["platform-smoke"]["steps"]
-    windows_steps = {
-        step.get("name"): step
-        for step in steps
-        if "matrix.name == 'windows-x64'" in str(step.get("if", ""))
-    }
-    expected = {
-        "Windows backend core unit": "task platform-backend-unit",
-        "Windows Web unit": "task platform-web-unit",
-        "Windows loopback API smoke": "task platform-api-smoke",
-    }
-    for name, command in expected.items():
-        assert windows_steps[name]["run"] == command
+def test_platform_smoke_is_macos_only_and_runs_behavior_not_only_types() -> None:
+    """平台冒烟只剩 macOS（Windows 一路 2026-12 拿掉），且必须执行行为，
+    不只是让双栈通过类型检查。"""
+    platform = _workflow("deep-ci.yml")["jobs"]["platform-smoke"]
+    assert platform["runs-on"] == "macos-15"
+    # 不留只在被拿掉的那一路上才成立的步骤、条件或单项矩阵。
+    assert "windows" not in json.dumps(platform).lower()
+    assert "matrix" not in json.dumps(platform)
+
+    steps = {step.get("name"): step for step in platform["steps"]}
+    assert steps["macOS backend core unit"]["run"] == "task platform-backend-unit"
+    assert steps["macOS loopback API smoke"]["run"] == "task platform-api-smoke"
 
     workspace = yaml.safe_load((ROOT / "Taskfile.yml").read_text(encoding="utf-8"))
     tasks = workspace["tasks"]
@@ -392,11 +383,6 @@ def test_windows_gate_runs_representative_units_and_a_real_loopback_api() -> Non
     assert "test_artifact_file_primitives_unit.py" in backend
     assert "test_artifact_service_unit.py" in backend
     assert "--no-cov" in backend
-
-    web = tasks["platform-web-unit"]
-    assert web["dir"] == "apps/web"
-    assert "vitest.mjs run" in _command(web)
-    assert "src/api/compatibility.test.ts" in _command(web)
 
     assert "python -m tooling.dev.platform_smoke" in _command(
         tasks["platform-api-smoke"]

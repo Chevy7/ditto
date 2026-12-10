@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, cast
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -32,7 +33,7 @@ def test_codecov_flags_cover_current_backend_and_web_trees() -> None:
         assert removed not in serialized
 
 
-def test_ci_publishes_both_coverage_reports_with_oidc_and_fails_closed() -> None:
+def test_ci_publishes_both_coverage_reports_with_oidc() -> None:
     workflow = _yaml(ROOT / ".github" / "workflows" / "ci.yml")
     jobs = workflow["jobs"]
     for job_name, report, flags in (
@@ -55,3 +56,29 @@ def test_ci_publishes_both_coverage_reports_with_oidc_and_fails_closed() -> None
             "flags": flags,
             "use_oidc": True,
         }
+        # 两处上传都暂不阻断（新仓库未在 Codecov 登记）；地板仍由本地步骤阻断。
+        assert upload["continue-on-error"] is True
+
+
+@pytest.mark.parametrize(
+    ("job_name", "upload_name", "floor_step"),
+    [
+        (
+            "backend-tests",
+            "Publish backend coverage",
+            "Verify shard completeness and coverage floor",
+        ),
+        ("web-quality", "Publish Web coverage", "Web CI"),
+    ],
+)
+def test_coverage_floor_still_blocks_while_the_upload_does_not(
+    job_name: str, upload_name: str, floor_step: str
+) -> None:
+    """上传不阻断不得连带放松覆盖率地板：任务里只有上传步骤可以带
+    continue-on-error，跑地板的步骤保持阻断。"""
+    workflow = _yaml(ROOT / ".github" / "workflows" / "ci.yml")
+    steps = workflow["jobs"][job_name]["steps"]
+    relaxed = [step.get("name") for step in steps if step.get("continue-on-error")]
+    assert relaxed == [upload_name]
+    floor = next(step for step in steps if step.get("name") == floor_step)
+    assert "continue-on-error" not in floor
