@@ -48,10 +48,10 @@
 ### 3.1 全局壳层与导航拓扑
 
 - **单行一级顶栏（48px）**：左侧 `Ditto` 极简标识 + 五域横向导航（`今日` · `市场` · `研究` · `组合` · `系统`）+ 右侧三个**全部真实可用**的常驻工具：
-  1. **`⌘K` 命令面板按钮**：支持按股票/ETF 代码、中文名、拼音首字母、五域页面、最近策略/回测/计划即时跳转，全键盘可控；
-  2. **`QueryClock` 与 4 波次数据健康胶囊**：显示当前业务时钟（如 `POST_CLOSE 12-10` 或 `PRE_OPEN 12-11`）与 4 波次状态摘要（全绿安静中性灰，有滞后/隔离/降级源时显示琥珀徽标，如 `3 标隔离` / `fuyao 降级`），点击展开 Popover 查看各波水位并直达 `/system`；
+  1. **可执行 `⌘K` 命令面板按钮**：采用“跳转 + 动作双模面板”——支持按股票/ETF 代码、中文名、拼音首字母、五域页面、最近对象即时跳转，并直接执行高频命令（如 `> 录一笔手工成交`、`> 切换历史时点`、`> 触发 Wave 1 补数`、`> 新建因子表达式`、`> 切换红绿/暗亮`）；配全站极简快捷键（按 `?` 弹出速查卡：`G T/M/F/S/B/P/R` 切域、`J/K` 扫行、`Space` 开关 K 线分屏、`W` 加自选、`P` 记计划、`[`/`]` 逐日步进、`⌘Enter` 即测因子/快测）；
+  2. **`QueryClock` 时间旅行与 4 波次数据健康胶囊**：默认显示当前最新业务时钟（如 `POST_CLOSE 12-10` 或 `PRE_OPEN 12-11`）与 4 波次状态摘要（全绿安静中性灰，有滞后/隔离/降级源时亮琥珀点，点击展开各波水位并直达 `/system`）；**支持点击一键切入“历史时间机器（PIT Time-Travel）”**——将全站时钟拨回任意历史交易日与盘前/盘后时相，顶栏显示克制的琥珀细状态带（`历史时点视图 · 严禁剧透未来 · 一键返回今日`），全站严格按该日当时可知口径渲染宏观、行业、选股与右侧截断 K 线；
   3. **工作台偏好菜单**：日夜主题（Graphite G 暗/亮）、A 股/国际涨跌色（红涨绿跌 / 绿涨红跌）、三档密度（紧凑 34px / 标准 36px / 宽松 42px）、首页默认账户选择，支持点外与 `Esc` 关闭。
-- **常驻域内二级导航（36px）**：除 Today 外，进入 `市场` / `研究` / `组合` / `系统` 时顶栏下方固定显示当前域的全部二级 Tab，**任何核心页面在全站永远 1–2 次点击可达，绝不隐藏**。
+- **常驻域内二级导航（36px）与全局右侧联动分屏（Linked Quick-Chart Split）**：除 Today 外，进入 `市场` / `研究` / `组合` / `系统` 时顶栏下方固定显示当前域的全部二级 Tab，**任何核心页面永远 1–2 次点击可达**；全站 7 个高频列表（Today 持仓/自选、Markets 行业成分与 ETF 矩阵、Screener、Watchlist、Signals、Backtests 成交表、Review 交易表）复用同一个**右侧可拖宽（默认 45%）联动 K 线快查分屏**（`J/K` 切行即时刷新 K 线/聪明钱/排雷，`Space` 开关，`Enter` 扩为全屏 `/instruments/$id`，`Esc` 收起保焦点）。
 - **统一滚动与响应式契约**：外壳内容区保证 `min-h-0 flex-1 overflow-y-auto`（独立全屏画布页按需内控滚动），彻底消灭 Portfolio 裁切；桌面优先适配 `1536×900`、`1366×768`、`1200×800`，窄屏（`<1024px` / `390px`）自动折叠辅栏、工具栏允许换行，保障主工作面不被压扁。
 
 ### 3.2 15 核心路由全景映射表
@@ -59,17 +59,17 @@
 | 域 | v2 正式路由（共 15 个） | 核心职责与产品闭环 | 退役/合并的旧路由（共减 25 个） |
 |---|---|---|---|
 | **今日** (1) | `/` | 盘后/盘前双时相工作台（Today A 连续画布：市场广度+宏观脉冲、指定账户持仓贡献、自选越线与激活策略新信号；右栏一键续做最近因子/回测/复盘） | — |
-| **市场** (4) | `/markets` | 市场总览、A 股情绪温度计（涨跌停/连板/成交额）、**全球宏观与跨资产 Regime 板**、**申万一级行业→成分股热力图**（成交额/流通市值双模 + 行业主力资金流 + 等价可排序表） | 合并 `/markets/industries`；删除 `/markets/a-shares` |
+| **市场** (4) | `/markets` | 市场总览三视角（同页切换，不增路由）：① **宏观四象限实战仪表**（CSI300 ERP 10 年分位带、中美利差 vs 汇率、美联储净流动性 + TIPS 10Y vs 黄金/纳指、小盘风格拥挤度 `IM/IC` 贴水+涨跌停温度计）；② **申万一级行业→成分股热力图**（成交额/流通市值双模 + 行业主力资金流 + 等价可排序表）；③ **ETF 全景轮动矩阵**（大类分组、`5D/20D/60D/YTD` 动量/斜率 $R^2$/波动率/近 5 日份额净申赎/折溢价/QDII 滞后 + `J/K` 联动分屏） | 合并 `/markets/industries`；删除 `/markets/a-shares` |
 | | `/markets/screener` | 复用 5 积木前两块（可交易掩码 + 小市值排雷 + 因子打分）；支持**每日跟踪筛选新增/退出变化清单**（按标的一行聚合、行内近 10 日缩略图与命中值/阈值）、**一键无损转策略草稿**、**一键记入次日计划（保存后原行保位）** | —（重构替代旧 `SelectionPipeline`） |
 | | `/markets/watchlist` | 混合股/ETF 自选（默认各看最新并标实际行情日，可一键切“最近共同交易日”且明确留缺，彻底闭环 `local-129`）+ 次日计划回看与附注（显式绑定条件自动核对，自由文本人工核对） | — |
 | | `/instruments/$id` | 标的驾驶舱：裸 K 优先、`周线/日线`（Phase 4 加 `60m/15m`）、复权切换、ETF 净值与跨境滞后标注、**PA/ICT/威科夫/聪明钱图层开关**（Swing H/L、ICT FVG 价区、相对成交量、主力资金/ETF 份额流/筹码副图）、近 30 日解禁/减持/业绩预告排雷胶囊、观察日锚定与返回保位 | 修复 `overview`/`fundamentals` 重复 Tab 与 `?tab=` 非受控 Bug |
-| **研究** (4) | `/research/factors` | **纯 Web 2 秒级因子 IDE**：DSL 公式编辑器（`eq.*`/`fin.*`/`etf.*`/`macro.*` 跨表自动补全）、可视化可交易掩码与 MAD/行业中位数/OLS 中性化芯片、纯多头 Top 组超额（vs 全收益/ETF 基准）、Q1–Q5 单调性、IC/IR 与多期秩衰减、真实换手与扣费净超额、**独立统计色阶宏观 Regime IC**、相关性矩阵、因子目录抽屉、一键送入策略打分 | 合并 `/research`、`/research/factors/$id`、`/research/universes`（收进资产池抽屉） |
+| **研究** (4) | `/research/factors` | **纯 Web 2 秒级因子 IDE**：DSL 公式编辑器 + 左侧可折叠**字段字典与算子速查栏**（悬停看定义/单位/波次、点击插入、行内语法定位）、可视化可交易掩码与 MAD/行业中位数/OLS 中性化芯片、纯多头 Top 组超额（vs 全收益/ETF 基准）、Q1–Q5 单调性、IC/IR 与多期秩衰减、真实换手与扣费净超额、独立统计色阶宏观 Regime IC、相关性矩阵、**会话迭代草稿历史（最近 20 次）**、**今日截面 Top/Bottom 20 实票透视与行业/市值偏离条**、**轻量多因子合成器（等权/ICIR/正交 + Drop-One 贡献）**及一键送入策略打分 | 合并 `/research`、`/research/factors/$id`、`/research/universes`（收进资产池抽屉） |
 | | `/research/strategies` | 策略库：按 `Draft` / `Active` / `Archived` 三态筛选、显示核心指标/最新信号/Paper 自动跟跑开关、模板与克隆入口 | 删除 `/research/strategies/$id` 冗余中间页（点策略直入 Studio） |
 | | `/research/strategies/$id` | **统一 5 积木 Strategy Studio**：`1. 资产池与排雷` → `2. 打分排序` → `3. 宏观与择时滤网` → `4. 权重与 Buffer 缓冲换仓` → `5. 执行假设`；自动高亮相对父版本差异；顶栏内置 **`⚡ 3 秒极速初筛`**、**`🎯 20 秒写实终验`** 与 **3 态切换 / 一键激活 Paper** | 删除旧双轨编辑器、多角色短语审批弹窗与 `/research/node-descriptors` |
 | | `/research/backtests`（+ `/$id`） | **双速回测、稳健性与多运行对比台**：单运行 Tearsheet（单行口径条取代 5 层旧横幅 + 净值/基准/水下回撤 + Top-N 回撤解剖 + 月度收益矩阵 + 50万/500万/2000万容量曲线 + Walk-Forward/自动试验计数/DSR/CSCV PBO 灯）；**2D 参数高原热图 Tab**（5×5 网格 5 秒出图、点击单元格联动曲线）；**多运行对比 Tab**（12 月 3 日版区间选区、`变体 − 基线`、固定日、图下按标的展开逐笔成交差异、带区间的研究判断保存与重开） | 删除 `/research/experiments/*`（3 页）、`/research/reviews/*`（2 页）、`/research/cases/*`（2 页，判断回归回测上下文）、`/research/agent` |
-| **组合** (4) | `/portfolio/signals` | **今日执行与信号流**：激活策略今晚目标 vs 当前 Paper/Manual 持仓差异、一字板/停牌/解禁排雷提示；逐条提供**“记入实盘成交”**（预填代码/参考价）或**“放弃信号并选否决理由（PA/ICT/威科夫）”**，自动沉淀 Veto Alpha 样本 | 重命名替代易混淆的 `/portfolio/review` |
-| | `/portfolio/accounts` | **统一三账户与单账本工作面**：页首无刷新切换 `Model（只读目标）` / `Paper（自动跟跑会话与对账）` / `Manual（单事件溯源账本：代码联想录单、交割单 CSV 导入、冲正现金预览、内联 PA/ICT/威科夫结构与纪律标签芯片）` | 合并 `/portfolio`、`/portfolio/model`、`/portfolio/paper`、`/portfolio/manual`；退役 `/portfolio/transactions` 与旧 `FillLedgerList` |
-| | `/portfolio/review` | **量化 × PA/ICT/威科夫深度复盘驾驶舱**：顶栏固定 `账户 + 期间（周/月/季/自定义）`；① 左栏 Weekly Review B 带符号资金恒等式 + 右栏交互式 **Model→Paper→Manual 四腿执行 Alpha 瀑布桥图**；② **Brinson–Fachler 归因 + Top-10 盈亏贡献** 与 **PA/ICT/威科夫标签胜率期望矩阵**；③ 偏差优先计划对照 + 原位滑出 **K 线买卖点 / MAE·MFE / 聪明钱副图回放**（Phase 4 支持 `60m/15m` 下钻） | 替换旧 `/portfolio/reviews` 纯文本记事本 |
+| **组合** (4) | `/portfolio/signals` | **今日执行与信号流**：激活策略今晚目标 vs 当前 Paper/Manual 持仓差异、一字板/停牌/解禁排雷提示、内置**事前 `1R` 仓位与风险试算器**（按总资金与单笔风险 % + 入场/结构止损价自动按 100/200 股取整算股数与仓位占比）；逐条提供**“记入实盘成交”**（自动带入 `1R` 风险参数）或**“放弃信号并选否决理由（PA/ICT/威科夫）”**，自动沉淀 Veto Alpha 样本 | 重命名替代易混淆的 `/portfolio/review` |
+| | `/portfolio/accounts` | **统一三账户与单账本工作面**：页首无刷新切换 `Model（只读目标）` / `Paper（自动跟跑会话与对账）` / `Manual（单事件溯源账本：代码联想录单、交割单 CSV 导入、冲正现金预览、内联 `1R` 计划止损/目标与 PA/ICT/威科夫结构/纪律标签芯片、本地轻快照与 Markdown 笔记附件）` | 合并 `/portfolio`、`/portfolio/model`、`/portfolio/paper`、`/portfolio/manual`；退役 `/portfolio/transactions` 与旧 `FillLedgerList` |
+| | `/portfolio/review` | **量化 × PA/ICT/威科夫深度复盘驾驶舱**：顶栏固定 `账户 + 期间（周/月/季/自定义）`；① 左栏 Weekly Review B 带符号资金恒等式 + 右栏交互式 **Model→Paper→Manual 四腿执行 Alpha 瀑布桥图**；② **Brinson–Fachler 归因 + Top-10 盈亏贡献** 与 **PA/ICT/威科夫标签胜率期望矩阵（基于精确 `1R` 分母）**；③ **月度盈亏与纪律日历热力格** + 偏差优先计划对照 + 原位滑出 **K 线买卖点 / MAE·MFE / 聪明钱副图回放与 `[`/`]` 逐根推演**（Phase 4 支持 `60m/15m` 下钻）+ 一键 PNG/Markdown 复盘归档导出 | 替换旧 `/portfolio/reviews` 纯文本记事本 |
 | | `/portfolio/risk` | 组合集中度、申万行业/市值/风格暴露、滚动回撤与尾部风险、已激活策略的实盘因子滚动 IC 衰减健康灯 | 删除假 VaR Mock 工作区 |
 | **系统** (2) | `/system` | **数据湖与 4 波次运维台**：受影响用途优先 + 4 波次时间轴（08:45/17:30/20:15/22:15）+ 18 张黄金湖表水位矩阵 + `dq_anomalies` 隔离清单 + `historical_drift_log` + 真实可执行动作（单表/区间定点重拉、运行 `ditto data doctor`、切换 `fuyao` 应急通道、立即热备 SQLite） | 删除重复的 `/system/jobs`、`/system/audit` 及 `/system/agent`、`/system/approvals` |
 | | `/system/settings` | 日夜主题、CN/Intl 涨跌色、密度、首页默认账户、Tushare/FRED/中债只读源状态、TradingView Apache 2.0 署名与 `NOTICE` 入口 | 删除 `/showcase`（移出生产路由） |
@@ -100,11 +100,38 @@
 
 - **时序图唯一引擎**：沿用并增强 `ChartCockpit`（`Lightweight Charts 5.x`，~53 KiB gzip）——新增**线型（实/虚）+ 图例同步**、**价位矩形区间 Primitive**（供 ICT FVG 与单笔交易 MAE/MFE 带使用）、**悬停预览 vs 点击/回车固定交易日分离**、右侧直接标注、以及底部/设置页合规的 TradingView 链接与 `NOTICE` 署名。
 - **非时序量化可视化**：2D 参数热图、日历月度收益矩阵、因子相关性矩阵、四腿执行 Alpha 瀑布桥图、Brinson 条形图、Today 广度与持仓贡献条全部用 **轻量语义 React SVG / CSS Grid 原生组件**实现，支持单元格键盘聚焦、精确数值提示与点击交叉过滤；行业→成分股热力图优先验证已安装的 `Recharts Treemap`（若 5,000 股全量实测帧间隔超过 33ms，则切换 4 KiB `d3-hierarchy` + 轻量 SVG/Canvas 并彻底卸载 `recharts`）。
-- **表格唯一底座**：**卸载 0 消费的 `ag-grid-community`、`ag-grid-react` 与 `@radix-ui/react-dialog`**；将 42 张散乱手写 `<table>` 收敛为单一语义组件 **`DittoTable`**（粘性表头与首列、列排序、键盘 `↑/↓` 移动与 `Enter` 原位展开、`tabular-nums` 右对齐，长表按需接入轻量窗口虚拟化）。
+- **表格唯一底座**：**卸载 0 消费的 `ag-grid-community`、`ag-grid-react` 与 `@radix-ui/react-dialog`**；将 42 张散乱手写 `<table>` 收敛为单一语义组件 **`DittoTable`**（粘性表头与首列、列排序、键盘 `J/K` 与 `↑/↓` 移动、`Space` 开关联动 K 线分屏、`Enter` 原位展开、`tabular-nums` 右对齐、**内置 4 套任务预设列视图 + 本地自定义列集**，长表按需接入轻量窗口虚拟化）。
 
 ---
 
-## 5. 全站性能、交互与验收预算
+## 5. 顶尖终端级 8 项交互与功能增强规格（不破 15 路由、严控复杂度）
+
+在不增加新路由、不引入重型窗口管理器的前提下，为 Workstation v2 补充 8 项决定个人量化日常手感与研究深度的关键设计：
+
+1. **全局统一“右侧联动分屏快查抽屉”（Linked Quick-Chart Split）**：挂载于 `Today` 持仓/自选、`Markets` 行业成分与 ETF 矩阵、`Screener`、`Watchlist`、`Signals`、`Backtests` 成交、`Review` 交易 7 个列表；`J/K` 切行毫秒级刷新 K 线、相对成交量、聪明钱副图与排雷胶囊，`Space` 开关，`Enter` 全屏，`Esc` 收起保焦点，彻底消除扫盘跳页摩擦。
+2. **全站“历史时间机器”与逐根 K 线推演（PIT Time-Travel & Bar Replay）**：顶栏 `QueryClock` 不仅可读，还支持拨回任意历史交易日与 `PRE_OPEN`/`POST_CLOSE` 时相；前端透传历史时钟至查询键，顶栏呈现克制的琥珀细提示带（含“一键返回今日”），使全球宏观（当时 ALFRED 初值）、行业热力、选股器与右侧严丝合缝截断的 K 线按严格历史可知态呈现，并支持 `[`/`]` 快捷键逐根交易日步进回放。
+3. **可执行 `⌘K` 命令面板与极简快捷键矩阵**：`⌘K` 同时支持对象跳转（代码/中文名/页面/最近记录）与动作触发（`> 录一笔成交`、`> 切换历史时点`、`> 触发 Wave 1 补数`、`> 新建因子`、`> 切换红绿/暗亮`）；配 `?` 快捷键速查浮层与 `G+X` / `J/K` / `Space` / `W` / `P` / `[`/`]` / `⌘Enter` 统一操作语法。
+4. **纯 Web 因子 IDE 深度闭环（4 项轻量内嵌能力）**：
+   - 左侧可折叠 **Schema 字段字典与算子速查栏**（点击插入光标处 + 行内语法错误精确定位）；
+   - **会话草稿历史（Scratchpad History）**：自动保留最近 20 次测试记录（公式/IC/纯多头超额/换手/耗时），一键对比或回退；
+   - **今日截面 Top 20 / Bottom 20 实票透视 + 行业/市值偏离条**（联动 `J/K` K 线分屏）；
+   - **轻量多因子合成器（Factor Combiner Tab）**：勾选 2–6 个已存因子做等权/ICIR/顺序正交化合成，实时产出 Drop-One 边际贡献，一键送入 5 积木策略 Block 2。
+5. **事前 `1R` 仓位计算器 + 月度盈亏日历 + 本地盘面轻快照（闭环 R 倍数分母）**：
+   - 在 `/portfolio/signals`、次日计划与 Manual 录单表单内嵌 **Pre-Trade `1R` Position Sizer**：输入入场价、PA/ICT 结构止损价、目标价与单笔风控比例（如总资金 `1%`），自动按 A 股 `100 股` / 科创 `200 股` 取整计算建议股数、仓位占比、买入后行业集中度与 `risk_1r`（初始风险额），随单落库，使复盘页的**实际 R 倍数、标签期望 R 与 MAE/1R** 具备精确一致的分母；
+   - `/portfolio/review` 内置**月度盈亏与纪律日历热力格**（点击日期展开当日成交、计划与复盘）；
+   - 支持单笔成交与周期复盘挂载 1–3 张本地盘面快照图片与简洁 Markdown 笔记（文件存于 `data/state/attachments/`，SQLite 仅存相对路径，严禁存 Blob）。
+6. **双主线强化：宏观四象限实战仪表 + ETF 全景轮动矩阵**：在 `/markets` 内以三视角并置（不增路由），补齐 4 张可指导仓位与风格切换的跨资产关系图（CSI300 ERP 10 年分位带、中美利差 vs 汇率、美联储净流动性 + `DFII10` vs 黄金/纳指、`IM/IC` 贴水 + 小盘成交占比拥挤度）与按大类分组的 ETF 轮动矩阵（多周期动量/斜率 $R^2$/波动率/近 5 日份额净申赎/折溢价/QDII 滞后 + `J/K` 分屏联动）。
+7. **`DittoTable` 预设任务列视图**：内置 `小市值排雷`、`ETF 动量与资金`、`PA 量价强弱`、`基础行情` 4 套开箱列集，并支持本地保存自定义列序与排序偏好。
+8. **桌面级微工艺（Micro-Craft）与 4 条反过度设计红线**：
+   - 图表左上角固定单行等宽 **Data Window**（`日期 · O H L C · 涨跌幅 · 成交额 · 相对量 · 主力净流`），不遮挡形态且零抖动；
+   - 10–20s 长任务（Track 2 写实回测 / 5×5 参数扫频）采用**真实阶段进度条 + `AbortController` 可取消按钮**；
+   - 首次进入因子 IDE / Strategy Studio 提供 **3 套开箱内置经典配方**（`ETF 斜率R²动量轮动`、`小市值多因子+解禁排雷`、`全球宏观 ERP+净流动性择时`），30 秒冷启动出真图；
+   - 任意图表、Tearsheet 与周复盘支持一键导出带 PIT 日期与口径的 **PNG / Markdown 备忘录 / CSV**。
+   - **明确不做的 4 条红线**：不做自由拖拽/浮动多窗格布局引擎（如 GoldenLayout）、不做可视化连线节点画布（No-Code DAG）、不做 TradingView 自由画图工具栏与社交功能、不做全市场盘中 Tick 订单流盯盘。
+
+---
+
+## 6. 全站性能、交互与验收预算
 
 延续并升级 12 月 3 日的可量化工程预算（每阶段实测留证）：
 
@@ -118,14 +145,14 @@
 
 ---
 
-## 6. 前后端一体化五阶段执行路线图
+## 7. 前后端一体化五阶段执行路线图
 
 前端改造不再另起炉灶，而是作为垂直切片直接合入 [local-173](../evidence/734-local-handoff/local-tickets/local-173.md) 的五张分期执行票，遵循统一交付节拍：**页面与 API 契约同步定稿 → 后端实现 → `task check-contract` 生成前端类型 → 前端切片实现并同步拆除对应旧前端 → 接缝 1–4 验收与维护者合并**：
 
-| 阶段 & 票号 | 后端与数据平面交付 | 同步交付的前端切片 | 同步拆除的前端旧资产 |
+| 阶段 & 票号 | 后端与数据平面交付 | 同步交付的前端切片（含 8 项顶尖终端增强） | 同步拆除的前端旧资产 |
 |---|---|---|---|
-| **Phase 1A**<br>[local-174](../evidence/734-local-handoff/local-tickets/local-174.md) | 两层 Parquet 湖 + `<50MB` SQLite、`QueryClock`、中债 10Y、FRED ALFRED + 6 序列、全市场自动 ETF 规则、4 波次调度、健康/异常 API | Graphite G 日夜令牌与 WCAG/字体修复；单行五域顶栏 + 常驻二级 Tab + 滚裁/390px 修复；真 `⌘K` + 顶栏 `QueryClock` 4 波次健康胶囊；**System v2**（4 波次水位、隔离表、真定点重拉/`doctor`/`fuyao` 切源）；**Watchlist 混合行情日与共同日切换**（关闭 `local-129`） | 归档/删除 `apps/web/prototype/`（99.9K）、43 个原型脚本/测试（18K）、`contracts/pages/*.json` + `page-contracts.generated.ts`（10.5K）、16 假按钮 Overlay；卸载 `ag-grid` & `@radix-ui/react-dialog`；删 `NoiseLayer`/`panel-breathe`/`useAtmosphere`、Agent 顶栏入口、43 个死文件、`/system/{jobs,audit,agent,approvals}`、`/showcase` |
-| **Phase 1B**<br>[local-175](../evidence/734-local-handoff/local-tickets/local-175.md) | PIT 单季/TTM 财务、结构化解禁/回购、`adj_factor`/北交所自动隔离、清 10 条空转 L2 DQ、全链路切入 v2 拆旧 4 层、修清 11 处因子数学 Bug | **Today v2**（Today A 连续画布 + 24px 双主读数 + 定向红绿持仓贡献条 + `+390 元` 账本对账 + 紧凑全球宏观与情绪脉冲条 + 右栏一键续研）；**Markets v2**（全球宏观 Regime 板 + 申万一级行业→成分股热力图成交额/流通市值双模 + 行业资金流）；**标的排雷胶囊与隔离披露** | 删除旧 Home `Agent Brief` / 假北向 / 597 行右侧技术日志；删除 `/markets/a-shares`、`/markets/industries` 与 28 规范发布包/严格历史 UI 残余 |
-| **Phase 2**<br>[local-176](../evidence/734-local-handoff/local-tickets/local-176.md) | 统一 Polars 内存因子引擎、升级跨表 DSL、可交易掩码 & OLS 中性化、Track 1 (<3s) + Track 2 (<20s) 双速回测、Walk-Forward + DSR/CSCV PBO、裁撤 63K 实验治理 | **Factor Lab v2**（`/research/factors` 2 秒 DSL IDE + 掩码/中性化芯片 + 纯多头超额/Q1–Q5/IC 衰减/真实换手/独立色阶宏观 Regime IC/相关性矩阵）；**双速回测与对比台**（单行口径条 + 2D 参数高原热图 + 容量曲线 + 回撤解剖 + 月度矩阵 + Walk-Forward/DSR 灯 + **12 月 3 日版区间/固定日/图下逐笔成交对比与长期判断**）；全站表格收口为 `DittoTable` | 删除 `/research/experiments/*`（27 字段 7-JSON 表单）、`/research/reviews/*`、`/research/cases/*`、`/research/universes`、`/research/agent`、`/research/node-descriptors`、`HoldoutEvaluationPanel`、因子页 `Snapshot ID`/`Registry Hash` 手填区、`alpha-explorer`/`regime-page` 死代码 |
-| **Phase 3**<br>[local-177](../evidence/734-local-handoff/local-tickets/local-177.md) | 5 积木统一 `StrategySpec`、3 态治理 + Paper 自动跟跑、单一 Manual 事件账本、Brinson 归因 + Model→Paper→Manual 四腿执行 Alpha 瀑布 + MAE/MFE + PA/ICT/威科夫标签统计 | **Screener + 5 积木 Strategy Studio**（每日新增/退出变化清单、行内缩略图/命中值、一键无损转策略草稿与保位次日计划、5 积木可视编辑/父版差异/3 态激活 Paper）；**`/portfolio/signals`**（目标 vs 持仓差异 + 一键录单或**主动否决选理由**）；**`/portfolio/accounts`**（单页切 Model/Paper/Manual + 代码联想 + 内联标签芯片）；**`/portfolio/review` 深度复盘驾驶舱**（Weekly Review B + 四腿执行 Alpha 瀑布 + Brinson + 标签胜率矩阵 + K 线买卖点/MAE·MFE/ICT FVG/Swing/聪明钱副图回放）；**`/portfolio/risk`** 与全站 15 路由 `impeccable audit/polish` 终审 | 删除旧双轨策略编辑器、多角色短语审批弹窗、`/portfolio/transactions` 与旧 `FillLedgerList`/`OrdersPage`、假 Mock 工作区 `portfolio-workspace` & `risk-workspace`、1,434 行冗余 `runtime-validation.ts`；同步刷新 `PRODUCT.md`、`DESIGN.md`、`capability-maturity.md` |
+| **Phase 1A**<br>[local-174](../evidence/734-local-handoff/local-tickets/local-174.md) | 两层 Parquet 湖 + `<50MB` SQLite、`QueryClock`、中债 10Y、FRED ALFRED + 6 序列、全市场自动 ETF 规则、4 波次调度、健康/异常 API | Graphite G 日夜令牌与 WCAG/字体修复；单行五域顶栏 + 常驻二级 Tab + 滚裁/390px 修复；**可执行 `⌘K` 与统一快捷键（`G+X`/`?`）**；**顶栏 `QueryClock` 历史时间旅行切换器 + 4 波次健康胶囊**；**全局右侧联动分屏快查抽屉（Linked Quick-Chart Split）与图表固定顶部 Data Window**；**System v2**（4 波次水位、隔离表、真定点重拉/`doctor`/`fuyao` 切源）；**Watchlist 混合行情日与共同日切换**（关闭 `local-129`） | 归档/删除 `apps/web/prototype/`（99.9K）、43 个原型脚本/测试（18K）、`contracts/pages/*.json` + `page-contracts.generated.ts`（10.5K）、16 假按钮 Overlay；卸载 `ag-grid` & `@radix-ui/react-dialog`；删 `NoiseLayer`/`panel-breathe`/`useAtmosphere`、Agent 顶栏入口、43 个死文件、`/system/{jobs,audit,agent,approvals}`、`/showcase` |
+| **Phase 1B**<br>[local-175](../evidence/734-local-handoff/local-tickets/local-175.md) | PIT 单季/TTM 财务、结构化解禁/回购、`adj_factor`/北交所自动隔离、清 10 条空转 L2 DQ、全链路切入 v2 拆旧 4 层、修清 11 处因子数学 Bug | **Today v2**（Today A 连续画布 + 24px 双主读数 + 定向红绿持仓贡献条 + `+390 元` 账本对账 + 紧凑全球宏观与情绪脉冲条 + 右栏一键续研 + `J/K` 分屏联动）；**Markets v2 三视角**（**宏观四象限实战仪表** + **申万一级行业→成分股热力图双模** + **ETF 全景轮动矩阵**）；**`DittoTable` 底座与 4 套任务预设列视图**；**标的排雷胶囊与隔离披露** | 删除旧 Home `Agent Brief` / 假北向 / 597 行右侧技术日志；删除 `/markets/a-shares`、`/markets/industries` 与 28 规范发布包/严格历史 UI 残余 |
+| **Phase 2**<br>[local-176](../evidence/734-local-handoff/local-tickets/local-176.md) | 统一 Polars 内存因子引擎、升级跨表 DSL、可交易掩码 & OLS 中性化、多因子合成接口、Track 1 (<3s) + Track 2 (<20s) 双速回测与可取消进度、Walk-Forward + DSR/CSCV PBO、裁撤 63K 实验治理 | **Factor Lab v2**（`/research/factors` 2 秒 DSL IDE + **左侧字段/算子速查栏与语法定位** + 掩码/中性化芯片 + 纯多头超额/Q1–Q5/IC 衰减/真实换手/独立色阶宏观 Regime IC/相关性矩阵 + **会话草稿历史 20 条** + **今日截面 Top/Bottom 20 实票透视** + **多因子合成器 Combiner**）；**双速回测与对比台**（单行口径条 + **可取消阶段进度条** + **3 套开箱内置配方** + 2D 参数高原热图 + 容量曲线 + 回撤解剖 + 月度矩阵 + Walk-Forward/DSR 灯 + **12 月 3 日版区间/固定日/图下逐笔成交对比与长期判断**）；全站 42 张散乱手写表收口至 `DittoTable` | 删除 `/research/experiments/*`（27 字段 7-JSON 表单）、`/research/reviews/*`、`/research/cases/*`、`/research/universes`、`/research/agent`、`/research/node-descriptors`、`HoldoutEvaluationPanel`、因子页 `Snapshot ID`/`Registry Hash` 手填区、`alpha-explorer`/`regime-page` 死代码 |
+| **Phase 3**<br>[local-177](../evidence/734-local-handoff/local-tickets/local-177.md) | 5 积木统一 `StrategySpec`、3 态治理 + Paper 自动跟跑、单一 Manual 事件账本（含 `planned_entry`/`stop`/`target`/`risk_1r` 字段与 `data/state/attachments/` 路径引用）、Brinson 归因 + Model→Paper→Manual 四腿执行 Alpha 瀑布 + MAE/MFE/精确 R 倍数 + PA/ICT/威科夫标签统计 | **Screener + 5 积木 Strategy Studio**（每日新增/退出变化清单、行内缩略图/命中值、`J/K` 分屏快查、一键无损转策略草稿与保位次日计划、5 积木可视编辑/父版差异/3 态激活 Paper）；**`/portfolio/signals`**（目标 vs 持仓差异 + **事前 `1R` 仓位与风险计算器** + 一键录单或**主动否决选理由**）；**`/portfolio/accounts`**（单页切 Model/Paper/Manual + 代码联想 + `1R` 参数/PA·ICT 标签芯片 + 本地盘面快照与 Markdown 笔记）；**`/portfolio/review` 深度复盘驾驶舱**（Weekly Review B + 四腿执行 Alpha 瀑布 + Brinson + 精确 `1R` 标签胜率期望矩阵 + **月度盈亏与纪律日历热力格** + K 线回放与 **`[`/`]` 逐根推演** + 一键 PNG/Markdown 归档导出）；**`/portfolio/risk`** 与全站 15 路由 `impeccable audit/polish` 终审 | 删除旧双轨策略编辑器、多角色短语审批弹窗、`/portfolio/transactions` 与旧 `FillLedgerList`/`OrdersPage`、假 Mock 工作区 `portfolio-workspace` & `risk-workspace`、1,434 行冗余 `runtime-validation.ts`；同步刷新 `PRODUCT.md`、`DESIGN.md`、`capability-maturity.md` |
 | **Phase 4**<br>[local-178](../evidence/734-local-handoff/local-tickets/local-178.md) | 独立按需 `data/intraday_cache/`（仅自选/持仓/成交标的 `15m`/`60m`） | 标的与复盘 K 线一键切换 `周线 / 日线 / 60m / 15m`，带成交时间戳的 Manual 成交点精确锚定分钟 K 线 + 日内高低点/开盘区间标记 + 源缺失优雅回退日线 | — |

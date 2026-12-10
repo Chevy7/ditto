@@ -20,7 +20,7 @@
 ### 1. 数据层收敛为极简两层存储（取代 4 层存储与 28 个规范发布包）
 
 - **Tier 1 分析数据湖（`data/lake/`，年分区 Zstd Parquet，预期 ~2.5–3.5GB）**：取消 `source_observations/`、`provider_payloads/` 与 28 个 `canonical/` 发布包。行情、复权、涨跌停、停牌、ST 预合并为按年分区黄金宽表（`equity/daily/{year}.parquet`、`etf/daily/{year}.parquet`），财务派生统一产出 `financial_ttm.parquet`，所有金额统一为人民币元、股数为股、比率为小数。
-- **Tier 2 轻量业务状态库（`data/state/ditto.sqlite`，<50MB）**：严禁存放行情、估值、筹码、资金流或 PDF Blob；仅存证券主数据与换码别名表（`instrument_master` / `instrument_alias`）、交易日历、`lake_generations`、数据集水位表、摄取运行日志、异常隔离表（`dq_anomalies`）、历史漂移计数表（`historical_drift_log`）以及策略/Paper/Manual/复盘业务表。
+- **Tier 2 轻量业务状态库（`data/state/ditto.sqlite`，<50MB）**：严禁存放行情、估值、筹码、资金流或 PDF/图片 Blob；仅存证券主数据与换码别名表（`instrument_master` / `instrument_alias`）、交易日历、`lake_generations`、数据集水位表、摄取运行日志、异常隔离表（`dq_anomalies`）、历史漂移计数表（`historical_drift_log`）以及策略/Paper/Manual（含事前 `1R` 计划止损参数与 `data/state/attachments/` 轻快照相对路径引用）/复盘业务表。
 - **一致性与性能**：写入采用单写者文件锁 + 临时文件写入校验 + POSIX `os.replace()` 原子替换分区 + SQLite WAL 事务递增 `lake_generation_id`；Web 后端维护按 `lake_generation_id` 增量刷新的进程内只读 Arrow/Polars 热缓存。
 - **数据源与预算**：坚守 Tushare 主源 + FRED 免费宏观；中国 10 年期国债收益率通过统一 `CnBondYieldProvider` 主接中债登/中国货币网（或东财同源）免费日频收盘曲线并保留 `yc_cb` 可配置切换；FRED 补齐全球净流动性与实际利率 6 序列并真正接通 ALFRED vintage；`fuyao` 降级为按需抽检与 Tushare 故障应急源；删除 Sina 爬虫、全商品期货合约、全公募持仓、`top10_*` 文本榜与已停更的日频北向链路；保留并结构化升级高 ROI 轻量表（`limit_list`、`top_list`/`top_inst`、`earnings_forecast`/`express`、`share_float`/`repurchase`、`cyq_perf`、`index_valuation`、`margin_trading`、`fina_indicator` 核心列），并补充 `stk_holdernumber`、`stk_holdertrade`、行业资金流与 `IF/IC/IM/IH` 4 品种贴水率。
 - **Phase 2 盘中扩展隔离口**：预留独立的 `data/intraday_cache/` 目录，未来仅按需缓存自选/持仓/已成交标的的 `15m`/`60m` Parquet，严禁污染主日频数据湖。
@@ -56,7 +56,7 @@
 ### 6. 纯 Web Workstation v2 单轨架构、15 路由收口与去“合同剧院”
 
 - **取消新旧双版共存与原型/页面合同剧院**：废除 `local-058` 中的全站“旧版／新版”双布局切换与双标签页对照机制；归档/删除 `apps/web/prototype/`（~99.9K LOC）、43 份原型脚本/测试（~18K LOC）、`apps/web/contracts/pages/*.json` 与生成的 `page-contracts.generated.ts`（~10.5K LOC）及 16 个“暂不可用”占位按钮；卸载 0 消费的 `ag-grid` 与 `@radix-ui/react-dialog`，下线全局已暂停 Agent 入口与生产包内的 Mock 工作区。验收全面回归 TypeScript + OpenAPI 契约 + Playwright E2E + Impeccable 视觉/可访问性审计。
-- **信息架构大收口（39 路由 → 15 核心路由）**：保留五域横向单行顶栏（`今日 · 市场 · 研究 · 组合 · 系统`），各业务域常驻 36px 二级 Tab 彻底消灭孤儿页并修复视口滚裁；顶栏集成真实 `⌘K` 命令面板与 `QueryClock` + 4 波次数据健康胶囊。
+- **信息架构大收口（39 路由 → 15 核心路由）与终端级交互增效**：保留五域横向单行顶栏（`今日 · 市场 · 研究 · 组合 · 系统`），各业务域常驻 36px 二级 Tab 彻底消灭孤儿页并修复视口滚裁；顶栏集成**可执行 `⌘K` 命令面板**（跳页 + 高频动作，配 `G+X`/`J·K`/`Space`/`[`·`]`/`⌘Enter` 极简快捷键）与 **`QueryClock` 历史时间机器（PIT Time-Travel）+ 4 波次健康胶囊**；全站 7 个高频列表共享统一的**右侧可拖宽联动 K 线分屏抽屉**（拒绝引入 GoldenLayout 类自由拼窗与 No-Code DAG 连线画布）；在 `/markets` 内置宏观四象限实战仪表与 ETF 全景轮动矩阵，在 `/research/factors` 补齐字段字典/会话草稿/截面实票透视/多因子合成器，在 `/portfolio/signals` 与账本补齐事前 `1R` 仓位风控分母、月度盈亏纪律日历与本地快照附件。
 - **视觉工艺与四套金融语义色隔离**：全面落地 **Graphite G（矿蓝 × 中性灰）** 日夜双主题并移除 `NoiseLayer`/45s `panel-breathe`/`useAtmosphere`/径向光晕；严格隔离**市场涨跌色（含 CN/Intl 开关）**、**统计发散色（月度 IC/2D 热图/相关性独立色阶，不随红绿翻色）**、**账户专色（Model 矿蓝 / Paper 灰紫 / Manual 暖琥珀）**与**研究对比线型（实/虚 + 端点直标）**；图表统一以 `Lightweight Charts 5.x`（补齐虚线、FVG/MAE-MFE 区间 Primitive 与 TradingView 署名/`NOTICE`）+ 轻量原生 SVG/CSS 量化矩阵为主，表格收口为单一语义 `DittoTable`。
 - **前后端垂直切片同频交付**：原 `local-058` 保留精华（Graphite G、Today A、12 月 3 日回测对比、Weekly Review B、行业热力图与 K 线图层）与新增核心工作面（2 秒因子 IDE、2D 参数热图、5 积木 Studio、四腿执行 Alpha 复盘）直接并入 `local-174`–`178`，随后端阶段同步交付与验收。
 
