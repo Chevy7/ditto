@@ -7,10 +7,13 @@
 
 | 文档 | 用途 |
 |------|------|
-| [Graphite 全站 Design Token 调整建议](2026-12-03-graphite-token-change-review.md) | 新版已选 G「矿蓝 × 中性灰」，含日夜参考色、图标与选中行实测，以及其他 Token 调整建议 |
-| [当前设计 Token 与工作站成稿差距](2026-12-03-workstation-design-token-assessment.md) | 三稿同视口、官方竞品证据、实际字体与对比度、跨零资金图及分步对照 |
-| [全站产品设计与功能评估](2026-12-03-workstation-product-assessment.md) | 39 个业务入口、五域功能取舍、五项产品机会与日用验收顺序 |
-| [个人量化工作站设计复评](2026-12-03-personal-quant-workstation-review.md) | 五域 UI/UX、ChartingLens 与 Vela、回测比较首屏图稿，以及正式入口发现和逐批验法 |
+| [Ditto 个人量化平台四层评审与瘦身重塑蓝图](2026-12-10-ditto-quant-platform-simplification-blueprint.md) | 2026-12-10 四层（数据/因子/回测/策略复盘）深度评审与目标架构蓝图，对应 [ADR 0021](../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) 与 [local-173](../evidence/734-local-handoff/local-tickets/local-173.md) |
+| [Ditto 数据层 v2 完整架构与运行规格](2026-12-10-ditto-data-layer-v2-architecture.md) | 两层极简存储、双时相业务时间 PIT、18 张黄金湖表 Schema、4 波次调度、8 类降级手册与性能预算，对应 [local-174](../evidence/734-local-handoff/local-tickets/local-174.md)–[local-175](../evidence/734-local-handoff/local-tickets/local-175.md) |
+| [Ditto Workstation UI/UX v2 架构与交互蓝图](2026-12-10-ditto-workstation-ui-v2-blueprint.md) | 2026-12-10 前后端融合版 UI/UX 规格：单轨 15 路由收口、Graphite G 日夜双主题、四套金融语义色、六大核心工作面与 5 阶段前端垂直切片（吸收并升级 12 月 3 日改版成果） |
+| [Graphite 全站 Design Token 调整建议](2026-12-03-graphite-token-change-review.md) | 2026-12-03 视觉证据与实测：G「矿蓝 × 中性灰」日夜色值、图标与选中行对比度（设计方向已并入 2026-12-10 UI v2 蓝图） |
+| [当前设计 Token 与工作站成稿差距](2026-12-03-workstation-design-token-assessment.md) | 2026-12-03 竞品与原型实测：Today A、研究比较、周复盘 B 跨零资金图与排印对比（已并入 2026-12-10 UI v2 蓝图） |
+| [全站产品设计与功能评估](2026-12-03-workstation-product-assessment.md) | 2026-12-03 基线评估：旧 39 业务入口与五域现场问题（双版与旧路由保留策略已由 2026-12-10 UI v2 蓝图取代） |
+| [个人量化工作站设计复评](2026-12-03-personal-quant-workstation-review.md) | 2026-12-03 交互评审：ChartingLens/Vela 范式、回测比较首屏图稿与启发式基线（已并入 2026-12-10 UI v2 蓝图） |
 | [2026-11-17-personal-quant-data-architecture.md](2026-11-17-personal-quant-data-architecture.md) | 数据架构设计依据；纯 A 股普通研究已实施，当前范围和验收进度见 [local-050](../evidence/734-local-handoff/local-tickets/local-050.md) |
 | [2026-08-31-ditto-personal-quant-workstation-system-design.md](2026-08-31-ditto-personal-quant-workstation-system-design.md) | 历史产品/系统设计来源；旧绿地重建和 Agent 排期不覆盖后续已确认边界 |
 | [unified-feature-factor-engine/](../../packages/features/docs/design/unified-feature-factor-engine/README.md) | 统一因子/特征引擎设计（表达式编译、物化、IC、PIT 一致性） |

@@ -4,6 +4,19 @@
 
 用户要求全部切换为本地记录，等待 GitHub 恢复。当前规则见[任务记录约定](../../agents/issue-tracker.md)；本目录继续承接本地票，历史远端编号保留作关联。本次切换仅涉及任务记录，不新增 commit/push/merge 或真实数据操作授权；下方旧交付 playbook 按其历史上下文阅读，执行权限仍以当前 AGENTS 为准。
 
+### 2026-12-10 个人量化平台全栈（数据/因子/回测/策略复盘 + Workstation UI v2）重构主线（当前最高优先级）
+
+2026-12-10 维护者裁决 [ADR 0021](../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md)（项目未上线、零历史兼容包袱；纯 Web UI 一体化工作台、两层极简存储、全链路双时相业务时间 PIT、双速回测、5 积木统一策略、量化×PA/ICT/威科夫复盘闭环，以及单轨 15 路由 Workstation UI v2），设计正文见[四层评审与瘦身蓝图](../../design/2026-12-10-ditto-quant-platform-simplification-blueprint.md)、[数据层 v2 架构规格](../../design/2026-12-10-ditto-data-layer-v2-architecture.md)与[Workstation UI/UX v2 蓝图](../../design/2026-12-10-ditto-workstation-ui-v2-blueprint.md)。原前端改版票 [local-058](local-tickets/local-058.md) 已吸收合流（取消新旧双版共存与 39 路由保底，保留 Graphite G、Today A、12-03 回测对比、Weekly Review B、行业热力图与 K 线图层），前后端垂直切片融合后的执行总纲与分期子票如下：
+
+| 本地记录 | 阶段与依赖 | 标签与当前状态 |
+| --- | --- | --- |
+| [local-173 · 全栈（四层后端 + Workstation UI v2）瘦身重构总纲规格](local-tickets/local-173.md) | 总纲 Spec（父票，已合流 `local-058`） | `ready-for-agent` · 已定稿，按子票顺序前后端同频实施 |
+| [local-174 · Phase 1A 数据层 v2 地基 + UI 壳层重置/Graphite G/System v2/`local-129`](local-tickets/local-174.md) | Phase 1A · Blocked by 无 | `ready-for-agent` · **当前 Frontier，可直接认领开工** |
+| [local-175 · Phase 1B PIT 财务 TTM/旧层清理/因子 P0 + Today v2/宏观板/行业热力](local-tickets/local-175.md) | Phase 1B · Blocked by local-174 | `ready-for-agent` · 等待 Phase 1A 合并 |
+| [local-176 · Phase 2 秒级内存因子/双速回测/瘦身防过拟合 + 因子 IDE/2D 热图/12-03 对比](local-tickets/local-176.md) | Phase 2 · Blocked by local-175 | `ready-for-agent` · 等待 Phase 1B 合并 |
+| [local-177 · Phase 3 策略 5 积木/单账本/四腿 Alpha + 5 积木 Studio/复盘驾驶舱/全站终审](local-tickets/local-177.md) | Phase 3 · Blocked by local-176 | `ready-for-agent` · 等待 Phase 2 合并 |
+| [local-178 · Phase 4 按需盘中分钟缓存 + K 线分钟下钻](local-tickets/local-178.md) | Phase 4 · Blocked by local-174, local-177 | `ready-for-agent` · 等待 Phase 1A 与 Phase 3 合并 |
+
 数据架构工作已从缓存迁入持久本地记录：
 
 | 本地记录 | 当前用途 |
@@ -27,7 +40,7 @@
 
 [Ditto 行情图表引擎选型地图](local-tickets/local-108.md)已完成研究。[选型报告](../../research/2026-11-29-ditto-chart-engine-selection.md)建议继续使用 Chart Cockpit，Vela 留作独立个股研究工作区的条件候选。
 
-2026 年 12 月 3 日，[个人量化工作站全站设计复评与试用决策地图](local-tickets/local-125.md)已转入[全站 PC 体验实施规格](local-tickets/local-058.md)，标签为 `ready-for-agent`。[完整任务清单](local-tickets/local-058.md#交付顺序与工作包)列明 18 项任务的先后、并行条件、验收结果和对应的 64 条用户故事。首批做 Graphite G 回测比较与 Today 续做，次批接 Markets、次日计划和 System 恢复，Portfolio 周复盘 B 可独立验收。手机专项后置。[各批验收场景](local-tickets/local-058.md#testing-decisions)、[待本人试用的回测比较](local-tickets/local-128.md)、[待修复的市场日期误标](local-tickets/local-129.md)各有入口。竞品研究、原型和成稿评价在决策地图内索引。
+2026 年 12 月 3 日，[个人量化工作站全站设计复评与试用决策地图](local-tickets/local-125.md)已转入[全站 PC 体验实施规格](local-tickets/local-058.md)。**2026 年 12 月 10 日，`local-058` 已正式吸收合流至全栈重构总纲 [local-173](local-tickets/local-173.md)（子票 `local-174`–`178`）与 [Workstation UI/UX v2 蓝图](../../design/2026-12-10-ditto-workstation-ui-v2-blueprint.md)**：取消旧版/新版双版共存与 39 路由保底，保留全部经维护者确认的 Graphite G、Today A、回测对比、周复盘 B、行业热力图与 K 线图层设计并随后端阶段同步交付；[市场日期误标](local-tickets/local-129.md) 已并入 `local-174` 闭环。原 `local-058` 保留作设计溯源与验收样例档案。
 
 ### 当前开放队列（2026-11-20）
 

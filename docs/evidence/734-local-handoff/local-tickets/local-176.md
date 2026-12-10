@@ -1,0 +1,48 @@
+# local-176 · Phase 2：秒级内存因子 IDE、双速回测/2D 热图、12-03 多运行对比与实验治理大瘦身
+
+- 本地 ID：`local-176`
+- 状态：开放，等待前置 `local-175` 完成
+- 标签：`ready-for-agent`
+- 负责人：未认领
+- 父票：[local-173](local-173.md)
+- 关联：[ADR 0021](../../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [四层评审与瘦身蓝图](../../../design/2026-12-10-ditto-quant-platform-simplification-blueprint.md) · [Workstation UI/UX v2 蓝图](../../../design/2026-12-10-ditto-workstation-ui-v2-blueprint.md) · [ADR 0009](../../../adr/0009-impact-model-governance.md)
+- Blocked by：[local-175](local-175.md)
+- 创建：2026-12-10 · 更新：2026-12-10
+- GitHub 同步：未同步；URL：无
+
+## 目标与范围
+
+彻底释放纯 Web UI 的研究迭代速度与小市值/ETF 实盘逼真度：建成亚秒/2 秒级内存因子引擎与“向量化极速初筛 + 加速写实事件终验”双速回测引擎，将 6.3 万行机构级实验治理瘦身为高信噪比个人防过拟合工具集；**同步交付前端切片 2**：重构 Factor Lab IDE、双速回测 Tearsheet、2D 参数高原热图与 12 月 3 日定案的多运行区间/固定日对比台，统一全站表格为 `DittoTable`，并彻底拆除实验/审查/Holdout 等冗余研究路由。
+
+## 核心交付项
+
+1. **统一单一 Polars 内存因子引擎与升级 DSL（`features` 平面）**：
+   - 合并离线物化、回测因子桥、选股组装、ML 特征与独立技术分析为单一执行引擎；取消探索期落盘物化前置（保留已激活策略可选夜间缓存）；删除负收益 `SQLiteCompileCache` L2、`storage/parquet/factors/` 死代码与只锁哈希不执行的 R3 声明合同；
+   - 统一表达式时间语义（移除算子隐式不对称 `shift(1)`，统一由入口 `QueryClock` 保证可见边界）；放宽表达式长度/深度上限，保留命名空间前缀以支持 `eq.*`、`fin.*`、`etf.*`、`macro.*` 跨表混算；向量化替换 Python UDF 算子，补齐 `ts_slope`、`ts_skew`、`ts_zscore`、`cs_winsorize_mad`、`cs_neutralize`、`cs_fill_industry_median`；
+   - 原生落地可视化**可交易池掩码 + 预处理流水线**（ST/停牌/次新/一字涨跌停/板块开关/最低日均成交额/财报与解禁减持排雷 → MAD 去极值 → 行业中位数填充 → 申万一级行业 + `log(circ_mv)` OLS 中性化 → 标准化）；
+   - 升级 Web 因子诊断面板：补齐 **A 股纯多头 Top 组超额收益（vs 全收益/ETF 基准）**、真实分组换手、扣费净超额曲线、信号秩自相关衰减、真实市场/宏观 Regime 分段 IC、ETF 专属因子（斜率 $R^2$ 动量/折溢价/份额流加速度）以及多因子相关性矩阵。
+2. **Track 1 · 向量化极速初筛引擎**：
+   - 基于进程内存热宽表一次性预计算全历史信号矩阵，在 Polars/NumPy 中实现 10 年全市场 **<3 秒**（ETF **<0.5 秒**）初筛回测，支持 `next_open`/`next_vwap`/`close` 价格、一字板/停牌掩码、费滑估算；
+   - 上线 **2D 参数邻域稳健性热图**（5×5 参数网格 5 秒内产出，直观判别参数高原 vs 孤峰）。
+3. **Track 2 · 加速写实日频事件引擎与 Tearsheet 升级**：
+   - 保留 T+1/T+0、历史费率阶梯、手数规则、停牌与涨跌停微结构；改造为直接消费预计算信号矩阵、数组化行访问、交互模式默认关闭每日 Checkpoint（10 年全市场 **<20 秒**、ETF **<2 秒**）；
+   - 补齐 `next_open` 与 `next_vwap`（`amount/volume`）成交模式、一字涨跌停拦截与顺延；
+   - 修订 `VolumeShareSlippage` 为校准后的平方根市场冲击模型（$\text{base\_bps} + Y \cdot \sigma_{20d,\text{bps}} \cdot \sqrt{Q / \text{ADV}_{20d}}$）+ 单日最大 ADV 参与率上限（测小市值容量天花板）并开放给实验层；
+   - 移除回测内 FIFO 分红税档账本与 PDF 阻断（改用复权收益或简化除息现金）；
+   - 升级绩效统计：A 股年化交易日数（242/244）、算术超额 Sharpe、`net_pnl` 成交统计、`cost_drag` 计入滑点、修正换手率 `%` 显示缺陷、新增 Top-N 回撤解剖表、日历月度收益矩阵、滚动指标与资金容量曲线。
+4. **实验治理大瘦身（6.3 万行 → ~6–8 千行）**：
+   - 删除分布式 SQLite Worker 租约调度器、1,890 行 DDL SHA-256 指纹锁、23 字段预检交叉哈希、6 文件 Holdout 单次消费锁、写死 96 个月的硬门禁与重复文本记忆库；
+   - 保留并接通 4 件防过拟合利器：灵活窗口 Walk-Forward（Purge/Embargo）、自动试验计数 + DSR/CSCV PBO 风险灯、2D 参数稳健性热图、宏观/市场状态分段绩效表。
+5. **前端切片 2 · Factor Lab IDE + 双速回测与 12-03 多运行对比 + 表格统一与研究路由大清理**：
+   - **Factor Lab v2（`/research/factors`）**：零物化 <2s DSL 编辑器（跨表自动补全 + `⌘Enter` 即测）、可视化可交易池掩码与 MAD/行业中位数/OLS 中性化开关、A 股纯多头超额收益 + Q1–Q5 单调性条、IC/滚动 IR + 多期秩衰减（点击持有期联动分位图）、真实换手率与扣费净超额、**独立统计发散色阶（蓝-灰-琥珀，0 落中性、缺失斜线，绝不随行情红绿翻转）宏观 Regime IC**、相关性矩阵与一键送入策略打分；彻底删除 `Snapshot ID` / `Registry Hash` 手填区；
+   - **双速回测与对比台（`/research/backtests` + `/$id`）**：将现行 5 层顶部横幅压缩为单行口径摘要条（75%+ 首屏空间还给主图）；支持 Track 1/Track 2 切换、**2D 参数高原热图 Tab**（点击单元格右侧联动曲线与指标）、50万/500万/2000万资金容量曲线、Top-N 回撤解剖表、日历月度收益矩阵与 Walk-Forward/DSR/CSCV PBO 提示灯；**完整落地 12 月 3 日定案的多运行对比**（Chart Cockpit 升级实/虚线型与端点直标、显式选区统计按 `变体 − 基线` 百分点、悬停预览 ≠ 点击/回车固定日、图下按证券并排展开差异优先的逐笔成交与费用、主动保存研究判断持久化所选区间与运行范围并支持 Today 一键续做）；
+   - **清理与表格收口**：统一全站 42 张散乱手写 `<table>` 为单一语义组件 **`DittoTable`**；删除 `/research` 空门户、`/research/experiments/*`（27 字段 7-JSON 表单）、`/research/reviews/*`、`/research/cases/*`、`/research/universes`（改为资产池抽屉）、`/research/agent`、`/research/node-descriptors`、`HoldoutEvaluationPanel` 及 `alpha-explorer`/`regime-page` 死代码。
+
+## 验收与测试边界
+
+- **接缝 2（FastAPI 公共契约 + `task pit`）**：
+  - 向量化初筛 vs 事件回测在零摩擦同口径下逐日收益对账一致；
+  - `next_open`/`next_vwap`、一字板拒单顺延、平方根冲击随资金规模单调递增与 ADV 上限拦截全部有边界断言；
+  - 任意跨 `eq`/`fin`/`etf`/`macro` 表达式通过未来哨兵防前视测试；研究判断创建与读回完整持久化所选区间。
+- **接缝 3（Playwright `task test-system` + Impeccable 复核）**：验证因子 IDE 免物化即测与统计热图切换红绿不翻色、2D 参数热图点击联动、双速回测 Tearsheet，以及“Today 一键续做 → 对比区间 `−0.2142 pp` → 固定日费用差 `+5.00 元` → 图下展开逐笔并保持焦点 → 保存研究判断隔日重开”完整 PC 旅程。
+- **接缝 4（架构门 + 隔离真源性能实测）**：`task arch-check` / `task check-contract` / `task verify-push` 全绿；10 年真源实测满足 Web 因子评估 `<2s`、向量化快测 `<3s`、5×5 参数热图 `<5s`、写实事件终验 `<20s`。
