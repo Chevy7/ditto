@@ -703,3 +703,146 @@ def test_series_with_decision_day_counts_freezes_as_schema_eight() -> None:
     )
     assert former.schema_version == 7
     assert former.run_id != record.run_id
+
+
+def test_runs_share_one_question_only_when_the_grouping_method_differs() -> None:
+    corrected = _decision_day_record()
+    former = FactorEvaluationRunRecord.from_payload(_former_payload(corrected))
+    assert corrected.same_research_question_as(former)
+    assert former.same_research_question_as(corrected)
+
+    gross = cast("GrossForwardReturns", corrected.gross_forward_returns)
+    sample = cast("FactorEvaluationSample", corrected.sample)
+    empty_group = QuantileForwardReturns(
+        quantile=3,
+        returns=(None,) * len(corrected.dates),
+        sample_counts=(0,) * len(corrected.dates),
+        expected_counts=(0,) * len(corrected.dates),
+    )
+    for name, changed in (
+        (
+            "materialized run",
+            replace(
+                corrected,
+                input_identity=replace(
+                    corrected.input_identity, factor_run_id="another-factor-run"
+                ),
+            ),
+        ),
+        (
+            "manifest",
+            replace(
+                corrected,
+                input_identity=replace(
+                    corrected.input_identity, factor_manifest_hash="4" * 64
+                ),
+            ),
+        ),
+        (
+            "canonical version",
+            replace(
+                corrected,
+                input_identity=replace(
+                    corrected.input_identity, data_version_id="3" * 64
+                ),
+            ),
+        ),
+        (
+            "sample",
+            replace(
+                corrected, sample=sample.model_copy(update={"sample_hash": "6" * 64})
+            ),
+        ),
+        (
+            "factor",
+            replace(corrected, provenance=_provenance(factor_id="fx-other")),
+        ),
+        (
+            "factor version",
+            replace(corrected, provenance=_provenance(factor_version=2)),
+        ),
+        (
+            "dataset",
+            replace(corrected, provenance=_provenance(dataset_id="dataset-other")),
+        ),
+        ("pool", replace(corrected, provenance=_provenance(universe="etf-other"))),
+        (
+            "window",
+            replace(
+                corrected,
+                provenance=_provenance(evaluation_period=("2026-01-06", "2026-01-08")),
+            ),
+        ),
+        # The record pins the asset class to its sample, so both change together.
+        (
+            "asset class",
+            replace(
+                corrected,
+                asset_class="stock",
+                sample=sample.model_copy(update={"asset_class": "stock"}),
+            ),
+        ),
+        ("adjustment", replace(corrected, adj="hfq")),
+        ("holding period", replace(corrected, holding_period=10)),
+        (
+            "quantiles",
+            replace(
+                corrected,
+                n_quantiles=3,
+                gross_forward_returns=gross.model_copy(
+                    update={"quantiles": (*gross.quantiles, empty_group)}
+                ),
+            ),
+        ),
+        ("rolling window", replace(corrected, rolling_ir_window=3)),
+        ("cost note", replace(corrected, provenance=_provenance(cost_bps=5.0))),
+    ):
+        assert not changed.same_research_question_as(former), name
+    # Without sample evidence two runs cannot prove one question.
+    assert not _record().same_research_question_as(_record())
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("factor_version", 2),
+        ("dataset_id", "dataset-other"),
+        ("universe", "etf-other"),
+        ("catalog_snapshot_id", "9" * 64),
+        ("evaluation_period", ("2026-01-05", "2026-01-07")),
+        ("input_version", "9" * 64),
+    ],
+)
+def test_evidence_key_is_what_one_saved_read_matches(store, field, value) -> None:
+    # The save-side check trusts this key: every field a read matches on is in it.
+    base = replace(
+        _decision_day_record(), provenance=_provenance(catalog_snapshot_id="1" * 64)
+    )
+    other = (
+        replace(
+            base, input_identity=replace(base.input_identity, data_version_id=value)
+        )
+        if field == "input_version"
+        else replace(base, provenance=_provenance(**{field: value}))
+    )
+    assert other.evidence_key != base.evidence_key
+    # Only a new data version may still link a report to the one it was rebuilt from.
+    assert other.revises_the_data_version_of(base) is (
+        field in ("catalog_snapshot_id", "input_version")
+    )
+    # The same key under other conditions is not a data-version revision.
+    assert not base.revises_the_data_version_of(base)
+    for record in (base, other):
+        store.save(record)
+    provenance = base.provenance
+    assert [
+        record.run_id
+        for record in store.iter_diagnostics(
+            factor_id=provenance.factor_id,
+            factor_version=provenance.factor_version,
+            dataset_id=provenance.dataset_id,
+            universe=provenance.universe,
+            data_version_id=provenance.catalog_snapshot_id,
+            period=provenance.evaluation_period,
+        )
+    ] == [base.run_id]

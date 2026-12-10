@@ -68,6 +68,12 @@ class CreateFactorEvaluationRun:
     empty windows) propagate before anything is written, so a completed run
     always carries its full series. Content addressing plus the optional
     idempotency fence make duplicate submissions converge on one run.
+
+    A declared correction is checked against the real inputs of the run it
+    names: after the new run is evaluated, before anything is written. Two
+    reports that compete for one evidence read (``evidence_key``) may differ
+    only in the grouping method; the same report on another data version may
+    record where it came from. Any other link is refused.
     """
 
     def __init__(
@@ -94,7 +100,7 @@ class CreateFactorEvaluationRun:
             )
             if replayed is not None:
                 return replayed
-        self._validate_correction_target(factor_id, request.corrects_run_id)
+        target = self._correction_target(factor_id, request.corrects_run_id)
         series = self._facade.evaluate_series(
             factor_id,
             request.version,
@@ -165,6 +171,7 @@ class CreateFactorEvaluationRun:
                 f"评价运行身份不完整: {exc}",
                 details=identity_error_details,
             ) from exc
+        _check_correction(record, target)
         try:
             return self._store.save(
                 record,
@@ -197,19 +204,20 @@ class CreateFactorEvaluationRun:
                 },
             ) from exc
 
-    def _validate_correction_target(
+    def _correction_target(
         self,
         factor_id: str,
         corrects_run_id: str | None,
-    ) -> None:
+    ) -> FactorEvaluationRunRecord | None:
         if corrects_run_id is None:
-            return
-        original = self._store.get(corrects_run_id)
-        if original is None or original.provenance.factor_id != factor_id:
+            return None
+        target = self._store.get(corrects_run_id)
+        if target is None or target.provenance.factor_id != factor_id:
             raise AppCommandError(
                 "找不到该因子的原评价运行",
                 details={"code": "EVALUATION_CORRECTION_TARGET_INVALID"},
             )
+        return target
 
     def _replay(
         self,
@@ -243,6 +251,25 @@ class CreateFactorEvaluationRun:
             raise _idempotency_key_reused()
         validate_evaluation_input(self._canonical, stored.input_identity)
         return stored
+
+
+def _check_correction(
+    record: FactorEvaluationRunRecord, target: FactorEvaluationRunRecord | None
+) -> None:
+    """Refuse a link that is neither the same question nor a data-version revision."""
+    if target is None:
+        return
+    if record.same_research_question_as(target) or record.revises_the_data_version_of(
+        target
+    ):
+        return
+    raise AppCommandError(
+        "原评价与本次评价不是同一研究问题, 也不是同一份报告换了数据版本, "
+        + "不能声明为同题更正: 去掉关联后可作为独立研究保存; "
+        + f"factor_id={record.provenance.factor_id} "
+        + f"corrects_run_id={target.run_id}",
+        details={"code": "EVALUATION_CORRECTION_TARGET_INVALID"},
+    )
 
 
 def _idempotency_key_reused() -> AppCommandError:

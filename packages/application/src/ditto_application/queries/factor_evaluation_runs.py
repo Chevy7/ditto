@@ -221,6 +221,22 @@ def to_factor_evaluation_run_detail(
     )
 
 
+def _sole_terminal(
+    visible: list[FactorEvaluationRunRecord],
+) -> FactorEvaluationRunRecord | None:
+    """Return the one report no visible correction of the same question replaced."""
+    by_run = {record.run_id: record for record in visible}
+    superseded: set[str] = set()
+    for record in visible:
+        if record.corrects_run_id is None:
+            continue
+        target = by_run.get(record.corrects_run_id)
+        if target is not None and record.same_research_question_as(target):
+            superseded.add(target.run_id)
+    remaining = [record for record in visible if record.run_id not in superseded]
+    return remaining[0] if len(remaining) == 1 else None
+
+
 class FactorEvaluationRunQueryService:
     """Exact saved-run reads; never re-evaluates and never writes artifacts."""
 
@@ -248,7 +264,7 @@ class FactorEvaluationRunQueryService:
     def get_matching_diagnostic(
         self, query: FactorEvidenceQuery, context: EvidenceTemporalContext
     ) -> FactorEvaluationRunRecord:
-        """Resolve one diagnostic from the eligible reports at the caller's cutoff."""
+        """Resolve the report left at the caller's cutoff after visible corrections."""
         records = self._store.iter_diagnostics(
             factor_id=query.factor_id,
             factor_version=query.factor_version,
@@ -257,7 +273,7 @@ class FactorEvaluationRunQueryService:
             data_version_id=query.catalog_snapshot_id,
             period=(query.start, query.end),
         )
-        visible: FactorEvaluationRunRecord | None = None
+        visible: list[FactorEvaluationRunRecord] = []
         future = False
         with closing(records):
             for record in records:
@@ -269,28 +285,30 @@ class FactorEvaluationRunQueryService:
                 ):
                     future = True
                     continue
-                if visible is not None:
-                    raise AppQueryError(
-                        "saved factor evidence unavailable: factor_report_ambiguous",
-                        details={
-                            "code": "EVIDENCE_IDENTITY_REQUIRED",
-                            "reason": "factor_report_ambiguous",
-                            "factor_id": query.factor_id,
-                        },
-                    )
-                visible = record
-        if visible is None:
-            code, reason = (
-                ("EVIDENCE_TEMPORAL_INVALID", "factor_report_future")
-                if future
-                else ("EVIDENCE_NOT_FOUND", "factor_report_not_saved")
-            )
+                visible.append(record)
+        terminal = _sole_terminal(visible)
+        if terminal is not None:
+            validate_evaluation_input(self._canonical, terminal.input_identity)
+            return terminal
+        if visible:
+            # Several terminals or none: neither proves which report to read.
             raise AppQueryError(
-                f"saved factor evidence unavailable: {reason}",
-                details={"code": code, "reason": reason, "factor_id": query.factor_id},
+                "saved factor evidence unavailable: factor_report_ambiguous",
+                details={
+                    "code": "EVIDENCE_IDENTITY_REQUIRED",
+                    "reason": "factor_report_ambiguous",
+                    "factor_id": query.factor_id,
+                },
             )
-        validate_evaluation_input(self._canonical, visible.input_identity)
-        return visible
+        code, reason = (
+            ("EVIDENCE_TEMPORAL_INVALID", "factor_report_future")
+            if future
+            else ("EVIDENCE_NOT_FOUND", "factor_report_not_saved")
+        )
+        raise AppQueryError(
+            f"saved factor evidence unavailable: {reason}",
+            details={"code": code, "reason": reason, "factor_id": query.factor_id},
+        )
 
     def recent_page(
         self, factor_id: str, *, limit: int
