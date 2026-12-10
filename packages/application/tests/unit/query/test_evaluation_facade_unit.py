@@ -14,7 +14,10 @@ import orjson
 import polars as pl
 import pytest
 from ditto_application.exceptions import AppCommandError, AppQueryError
-from ditto_application.mutation_idempotency import build_mutation_idempotency
+from ditto_application.mutation_idempotency import (
+    MutationIdempotency,
+    build_mutation_idempotency,
+)
 from ditto_application.processes.research.create_factor_evaluation_run import (
     CreateFactorEvaluationRun,
     CreateFactorEvaluationRunRequest,
@@ -210,24 +213,6 @@ def test_actual_cost_option_changes_metrics_without_forging_input(evaluation_run
 def test_saved_evaluation_and_idempotent_replay_recheck_input(
     evaluation_runtime, sqlite_client, monkeypatch
 ):
-    from datetime import UTC, datetime, timedelta
-
-    from ditto_application.mutation_idempotency import MutationIdempotency
-    from ditto_application.processes.research.create_factor_evaluation_run import (
-        CreateFactorEvaluationRun,
-        CreateFactorEvaluationRunRequest,
-    )
-    from ditto_application.queries.evidence_contracts import (
-        EvidenceTemporalContext,
-        FactorEvidenceQuery,
-    )
-    from ditto_application.queries.factor_evaluation_runs import (
-        FactorEvaluationRunQueryService,
-    )
-    from ditto_features.storage.sqlite.evaluation_run_store import (
-        SQLiteFactorEvaluationRunStore,
-    )
-
     facade, canonical, version, _ = evaluation_runtime
     store = SQLiteFactorEvaluationRunStore(sqlite_client)
     store.init_schema()
@@ -377,7 +362,7 @@ def evaluation_ledger(evaluation_runtime, sqlite_client) -> _EvaluationLedger:
 
 @contextmanager
 def _grouped_after_pricing(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """Save the pre-fix report: same sample and labels, groups drawn after pricing."""
+    """Save the pre-fix report: the same series without decision-day group counts."""
     evaluate_series = FactorEvaluationFacade.evaluate_series
 
     def former_series(self, *args, **kwargs):
@@ -640,9 +625,11 @@ def test_correction_retry_converges_and_its_key_cannot_drop_the_target(
         == corrected
     )
     assert evaluation_ledger.create(corrects_run_id=former.run_id) == corrected
-    with pytest.raises(AppCommandError) as error:
-        evaluation_ledger.create(idempotency=key(None))
-    assert error.value.details["code"] == "IDEMPOTENCY_KEY_REUSED"
+    # Dropping or moving the target under the same key is a reused key.
+    for target in (None, corrected.run_id):
+        with pytest.raises(AppCommandError) as error:
+            evaluation_ledger.create(corrects_run_id=target, idempotency=key(target))
+        assert error.value.details["code"] == "IDEMPOTENCY_KEY_REUSED"
     assert evaluation_ledger.saved() == [corrected.run_id, former.run_id]
 
 
@@ -657,6 +644,7 @@ def test_independent_report_beside_an_explicit_correction_stays_ambiguous(
     corrected = evaluation_ledger.create(corrects_run_id=former.run_id)
     assert corrected.run_id != independent.run_id
     assert evaluation_ledger.matching(former.created_at) == former
+    # No declared link between two reports of one question: nothing proves the read.
     _ambiguous(evaluation_ledger, independent.created_at)
     # Filling in the target later adds a run; the first save is not merged away.
     _ambiguous(evaluation_ledger, corrected.created_at)

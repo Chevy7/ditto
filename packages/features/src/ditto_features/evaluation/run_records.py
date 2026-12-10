@@ -553,29 +553,24 @@ class FactorEvaluationRunRecord:
             },
         }
 
-    def same_research_question_as(self, original: FactorEvaluationRunRecord) -> bool:
+    @property
+    def evidence_key(self) -> tuple[object, ...]:
         """
-        Whether this run answered the question ``original`` answered.
+        Return what two reports of one factor must share to compete as evidence.
 
-        The grouping method and what it produced may differ; caller labels
-        must match but never stand in for the actual run and sample.
+        This is the store's match filter restated on the record: a read names
+        one factor, version, dataset, pool, data version (as both the catalog
+        snapshot and the materialized input) and evaluation window.
         """
-        own, former = self.provenance, original.provenance
+        provenance = self.provenance
         return (
-            self.input_identity == original.input_identity
-            and self.sample is not None
-            and self.sample == original.sample
-            and own.factor_id == former.factor_id
-            and own.factor_version == former.factor_version
-            and own.dataset_id == former.dataset_id
-            and own.universe == former.universe
-            and own.evaluation_period == former.evaluation_period
-            and self.asset_class == original.asset_class
-            and self.adj == original.adj
-            and self.holding_period == original.holding_period
-            and self.n_quantiles == original.n_quantiles
-            and self.rolling_ir_window == original.rolling_ir_window
-            and own.cost_bps == former.cost_bps
+            provenance.factor_id,
+            provenance.factor_version,
+            provenance.dataset_id,
+            provenance.universe,
+            provenance.catalog_snapshot_id,
+            self.input_identity.data_version_id,
+            provenance.evaluation_period,
         )
 
     @property
@@ -615,6 +610,31 @@ class FactorEvaluationRunRecord:
             if self.ic_summary is not None
             else None,
         }
+
+    def same_research_question_as(self, target: FactorEvaluationRunRecord) -> bool:
+        """
+        Whether this run answered the question ``target`` answered.
+
+        The grouping method and what it produced may differ; caller labels
+        must match but never stand in for the actual run and sample.
+        """
+        own, corrected = self.provenance, target.provenance
+        return (
+            self.input_identity == target.input_identity
+            and self.sample is not None
+            and self.sample == target.sample
+            and own.factor_id == corrected.factor_id
+            and own.factor_version == corrected.factor_version
+            and own.dataset_id == corrected.dataset_id
+            and own.universe == corrected.universe
+            and own.evaluation_period == corrected.evaluation_period
+            and self.asset_class == target.asset_class
+            and self.adj == target.adj
+            and self.holding_period == target.holding_period
+            and self.n_quantiles == target.n_quantiles
+            and self.rolling_ir_window == target.rolling_ir_window
+            and own.cost_bps == corrected.cost_bps
+        )
 
     @classmethod
     def from_payload(cls, payload: object) -> FactorEvaluationRunRecord:

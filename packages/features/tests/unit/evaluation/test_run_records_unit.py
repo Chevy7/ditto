@@ -754,6 +754,10 @@ def test_runs_share_one_question_only_when_the_grouping_method_differs() -> None
             ),
         ),
         (
+            "factor",
+            replace(corrected, provenance=_provenance(factor_id="fx-other")),
+        ),
+        (
             "factor version",
             replace(corrected, provenance=_provenance(factor_version=2)),
         ),
@@ -769,6 +773,7 @@ def test_runs_share_one_question_only_when_the_grouping_method_differs() -> None
                 provenance=_provenance(evaluation_period=("2026-01-06", "2026-01-08")),
             ),
         ),
+        # The record pins the asset class to its sample, so both change together.
         (
             "asset class",
             replace(
@@ -795,3 +800,43 @@ def test_runs_share_one_question_only_when_the_grouping_method_differs() -> None
         assert not changed.same_research_question_as(former), name
     # Without sample evidence two runs cannot prove one question.
     assert not _record().same_research_question_as(_record())
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("factor_version", 2),
+        ("dataset_id", "dataset-other"),
+        ("universe", "etf-other"),
+        ("catalog_snapshot_id", "9" * 64),
+        ("evaluation_period", ("2026-01-05", "2026-01-07")),
+        ("input_version", "9" * 64),
+    ],
+)
+def test_evidence_key_is_what_one_saved_read_matches(store, field, value) -> None:
+    # The save-side check trusts this key: every field a read matches on is in it.
+    base = replace(
+        _decision_day_record(), provenance=_provenance(catalog_snapshot_id="1" * 64)
+    )
+    other = (
+        replace(
+            base, input_identity=replace(base.input_identity, data_version_id=value)
+        )
+        if field == "input_version"
+        else replace(base, provenance=_provenance(**{field: value}))
+    )
+    assert other.evidence_key != base.evidence_key
+    for record in (base, other):
+        store.save(record)
+    provenance = base.provenance
+    assert [
+        record.run_id
+        for record in store.iter_diagnostics(
+            factor_id=provenance.factor_id,
+            factor_version=provenance.factor_version,
+            dataset_id=provenance.dataset_id,
+            universe=provenance.universe,
+            data_version_id=provenance.catalog_snapshot_id,
+            period=provenance.evaluation_period,
+        )
+    ] == [base.run_id]

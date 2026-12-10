@@ -70,8 +70,9 @@ class CreateFactorEvaluationRun:
     idempotency fence make duplicate submissions converge on one run.
 
     A declared correction is checked against the real inputs of the run it
-    names once evaluated. Inside one natural key only the grouping method may
-    differ; outside it the link only records where the run came from.
+    names: after the new run is evaluated, before anything is written. Two
+    reports that compete for one evidence read (``evidence_key``) may differ
+    only in the grouping method; elsewhere the link only records lineage.
     """
 
     def __init__(
@@ -98,7 +99,7 @@ class CreateFactorEvaluationRun:
             )
             if replayed is not None:
                 return replayed
-        original = self._correction_target(factor_id, request.corrects_run_id)
+        target = self._correction_target(factor_id, request.corrects_run_id)
         series = self._facade.evaluate_series(
             factor_id,
             request.version,
@@ -169,7 +170,7 @@ class CreateFactorEvaluationRun:
                 f"评价运行身份不完整: {exc}",
                 details=identity_error_details,
             ) from exc
-        _check_correction(record, original)
+        _check_correction(record, target)
         try:
             return self._store.save(
                 record,
@@ -209,13 +210,13 @@ class CreateFactorEvaluationRun:
     ) -> FactorEvaluationRunRecord | None:
         if corrects_run_id is None:
             return None
-        original = self._store.get(corrects_run_id)
-        if original is None or original.provenance.factor_id != factor_id:
+        target = self._store.get(corrects_run_id)
+        if target is None or target.provenance.factor_id != factor_id:
             raise AppCommandError(
                 "找不到该因子的原评价运行",
                 details={"code": "EVALUATION_CORRECTION_TARGET_INVALID"},
             )
-        return original
+        return target
 
     def _replay(
         self,
@@ -251,31 +252,21 @@ class CreateFactorEvaluationRun:
         return stored
 
 
-def _natural_key(record: FactorEvaluationRunRecord) -> tuple[object, ...]:
-    """Return the fields two reports of one factor must share to compete as evidence."""
-    provenance = record.provenance
-    return (
-        provenance.factor_version,
-        provenance.dataset_id,
-        provenance.universe,
-        record.input_identity.data_version_id,
-        provenance.evaluation_period,
-    )
-
-
 def _check_correction(
-    record: FactorEvaluationRunRecord, original: FactorEvaluationRunRecord | None
+    record: FactorEvaluationRunRecord, target: FactorEvaluationRunRecord | None
 ) -> None:
     """Refuse a correction that changed the question inside its target's key."""
-    if original is None:
+    if target is None:
         return
-    same_question = record.same_research_question_as(original)
-    if same_question or _natural_key(record) != _natural_key(original):
+    if (
+        record.same_research_question_as(target)
+        or record.evidence_key != target.evidence_key
+    ):
         return
     raise AppCommandError(
         "原评价与本次评价不是同一研究问题, 不能声明为同题更正: "
         + f"factor_id={record.provenance.factor_id} "
-        + f"corrects_run_id={original.run_id}",
+        + f"corrects_run_id={target.run_id}",
         details={"code": "EVALUATION_CORRECTION_TARGET_INVALID"},
     )
 

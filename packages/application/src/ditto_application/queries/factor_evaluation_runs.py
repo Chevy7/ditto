@@ -230,9 +230,9 @@ def _sole_terminal(
     for record in visible:
         if record.corrects_run_id is None:
             continue
-        former = by_run.get(record.corrects_run_id)
-        if former is not None and record.same_research_question_as(former):
-            superseded.add(former.run_id)
+        target = by_run.get(record.corrects_run_id)
+        if target is not None and record.same_research_question_as(target):
+            superseded.add(target.run_id)
     remaining = [record for record in visible if record.run_id not in superseded]
     return remaining[0] if len(remaining) == 1 else None
 
