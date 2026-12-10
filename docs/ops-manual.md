@@ -35,7 +35,7 @@
 
 | 组件 | 最低要求 | 推荐配置 |
 |------|----------|----------|
-| 操作系统 | Linux x86_64、macOS ARM64、Windows x64 | 与 CI 支持平台一致 |
+| 操作系统 | Linux x86_64、macOS ARM64 | 与 CI 支持平台一致（Windows 一路 2026-12 拿掉） |
 | Python | `.python-version` 固定版本 | uv managed Python |
 | 内存 | 4GB | 8GB+ |
 | 磁盘 | 10GB | 50GB+ SSD |

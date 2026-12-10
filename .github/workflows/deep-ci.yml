@@ -50,20 +50,14 @@ jobs:
           CHECK_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           MAIN_EVIDENCE: ${{ steps.evidence.outputs.outcome }}
         run: python3 -m tooling.agent_harness.ci select
+  # 只跑 macOS：维护者环境只有 macOS 与 Linux。Windows 一路（data 包的发布锁
+  # 依赖 Windows 没有的 fcntl）已于 2026-12 拿掉，不为没人用的平台维护一把
+  # 跨平台锁；它独有的两条类型门和一条 Windows 原生用例随之不再被验证。
   platform-smoke:
     needs: repository-policy
     if: ${{ contains(fromJSON(needs.repository-policy.outputs.deep || '[]'), 'platform-smoke') }}
-    name: Platform smoke (${{ matrix.name }})
-    strategy:
-      fail-fast: false
-      matrix:
-        # 只留 macOS：维护者环境只有 macOS 与 Linux。Windows 一路（data 包的
-        # 发布锁依赖 Windows 没有的 fcntl）已于 2026-12 拿掉，不为没人用的
-        # 平台维护一把跨平台锁。
-        include:
-          - name: macos-arm64
-            os: macos-15
-    runs-on: ${{ matrix.os }}
+    name: Platform smoke (macos-arm64)
+    runs-on: macos-15
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -74,13 +68,12 @@ jobs:
       # 机 brew libomp），runner 镜像未预装导致 dlopen 报 Library not loaded:
       # @rpath/libomp.dylib；brew 装回同路径即恢复动态链接解析。
       - name: Install libomp for native wheels (macOS)
-        if: ${{ matrix.name == 'macos-arm64' }}
         run: brew install libomp
       - name: Native wheel behavior
         run: task platform-native-test
       # #538 macOS 双栈门并行化：backend 326s + Web 229s 串行改并行，墙钟≈max。
       - name: macOS dual-stack gates (parallel)
-        if: ${{ matrix.name == 'macos-arm64' && (needs.repository-policy.outputs.full == 'true' || github.event_name == 'push') }}
+        if: ${{ (needs.repository-policy.outputs.full == 'true' || github.event_name == 'push') }}
         run: |
           mkdir -p build
           task check-backend >build/backend-gate.log 2>&1 &
@@ -92,10 +85,10 @@ jobs:
           wait "$web_pid" || { echo "check-web failed (tail):"; tail -50 build/web-gate.log; status=1; }
           exit $status
       - name: macOS backend core unit
-        if: ${{ matrix.name == 'macos-arm64' && needs.repository-policy.outputs.full != 'true' && github.event_name != 'push' }}
+        if: ${{ needs.repository-policy.outputs.full != 'true' && github.event_name != 'push' }}
         run: task platform-backend-unit
       - name: macOS loopback API smoke
-        if: ${{ matrix.name == 'macos-arm64' && needs.repository-policy.outputs.full != 'true' && github.event_name != 'push' }}
+        if: ${{ needs.repository-policy.outputs.full != 'true' && github.event_name != 'push' }}
         run: task platform-api-smoke
   system-e2e:
     needs: repository-policy

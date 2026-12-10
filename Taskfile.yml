@@ -258,10 +258,6 @@ tasks:
       apps/backend/tests/unit/test_loopback_binding_unit.py apps/backend/tests/unit/cli/commands/test_init_unit.py
       packages/analysis/tests/unit/test_artifact_file_primitives_unit.py packages/analysis/tests/unit/test_artifact_service_unit.py
       -q -n0 --no-cov {{.CLI_ARGS}}
-  platform-web-unit:
-    cmds:
-    - node --import ../../tooling/dev/node-runtime.mjs node_modules/vitest/vitest.mjs run src/api/compatibility.test.ts src/api/runtime-config.test.ts {{.CLI_ARGS}}
-    dir: apps/web
   platform-api-smoke:
     preconditions:
     - sh: 'test -f "{{.VENV_PYTHON}}"'

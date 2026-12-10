@@ -355,9 +355,7 @@ def test_ci_has_explicit_pit_and_supported_platform_gates() -> None:
     assert "marker-dump" in jobs["backend-tests"]["needs"]
 
     platform = _workflow("deep-ci.yml")["jobs"]["platform-smoke"]
-    matrix = platform["strategy"]["matrix"]["include"]
-    by_name = {entry["name"]: entry for entry in matrix}
-    assert by_name["macos-arm64"]["os"] == "macos-15"
+    assert platform["runs-on"] == "macos-15"
     platform_steps = json.dumps(platform)
     assert "./.github/actions/setup-toolchain" in platform_steps
     assert "task check-backend" in platform_steps
@@ -367,24 +365,15 @@ def test_ci_has_explicit_pit_and_supported_platform_gates() -> None:
 def test_platform_smoke_is_macos_only_and_runs_behavior_not_only_types() -> None:
     """平台冒烟只剩 macOS（Windows 一路 2026-12 拿掉），且必须执行行为，
     不只是让双栈通过类型检查。"""
-    workflow = _workflow("deep-ci.yml")
-    platform = workflow["jobs"]["platform-smoke"]
-    matrix = platform["strategy"]["matrix"]["include"]
-    assert [entry["name"] for entry in matrix] == ["macos-arm64"]
-    # 不留只在被拿掉的那一路上才成立的步骤或条件。
+    platform = _workflow("deep-ci.yml")["jobs"]["platform-smoke"]
+    assert platform["runs-on"] == "macos-15"
+    # 不留只在被拿掉的那一路上才成立的步骤、条件或单项矩阵。
     assert "windows" not in json.dumps(platform).lower()
+    assert "matrix" not in json.dumps(platform)
 
-    macos_steps = {
-        step.get("name"): step
-        for step in platform["steps"]
-        if "matrix.name == 'macos-arm64'" in str(step.get("if", ""))
-    }
-    expected = {
-        "macOS backend core unit": "task platform-backend-unit",
-        "macOS loopback API smoke": "task platform-api-smoke",
-    }
-    for name, command in expected.items():
-        assert macos_steps[name]["run"] == command
+    steps = {step.get("name"): step for step in platform["steps"]}
+    assert steps["macOS backend core unit"]["run"] == "task platform-backend-unit"
+    assert steps["macOS loopback API smoke"]["run"] == "task platform-api-smoke"
 
     workspace = yaml.safe_load((ROOT / "Taskfile.yml").read_text(encoding="utf-8"))
     tasks = workspace["tasks"]

@@ -14,15 +14,19 @@ merge freeze 变量与发布 attestation 的 job 局部开放。
   构建、安全快检（gitleaks+OSV）。快速门目标 p50 ≤5 分钟（#501）：目标而非门，
   超时如实报告不判失败。
 - **`deep-ci.yml` 深度层（异步，不阻断当前 PR）**：平台冒烟（只跑 macOS，双栈双门
-  并行；Windows 一路 2026-12-10 拿掉——维护者环境只有 macOS 与 Linux）、
+  并行；Windows 一路 2026-12-10 拿掉——维护者环境只有 macOS 与 Linux。被删的一路是
+  Windows 两条类型门与一条只在 Windows 原生运行的用例
+  （`test_artifact_file_primitives_unit.py` 的 reparse point 用例）的唯一执行者，
+  拿掉后这三项不再被验证）、
   容器烟测、安全全量（CodeQL）、系统 E2E、容量慢车道、Web 原型覆盖。深度层自含
   Web 构建，不跨工作流复用工件。周度 schedule（周一 01:11 UTC）强制全量，深度层
   不会被路径选择永久跳过。
 
 **Codecov 上传暂不阻断（2026-12-10 起）**：`backend-tests` 与 `web-quality` 的上传
 步骤带 `continue-on-error`——新仓库未在 Codecov 登记，上传返回
-`Repository not found`。覆盖率地板仍由同一任务里的本地校验阻断，不依赖这次上传。
-在 Codecov 登记新仓库并确认上传成功后恢复阻断。
+`Repository not found`。本地仍阻断的是后端总行覆盖率 90% 与 Web 覆盖率地板；
+`.github/codecov.yml` 里的 backend-critical 与 patch 门只在 Codecov 云端，登记前不
+生效。在 Codecov 登记新仓库并确认上传成功后恢复阻断，2027-01-10 前复审。
 
 ### Merge freeze（深度层兜底）
 
