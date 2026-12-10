@@ -1,14 +1,16 @@
 # local-058 Ditto 全站体验迭代与逐批验收规格
 
 - 本地 ID：local-058
-- 状态：开放，2026-12-03 PC 交互与 Graphite G 已纳入正式双版实施规格。待分批实施、正式候选验证与本人试用。
-- 标签：ready-for-agent
+- 状态：**已合流升级至 [local-173](local-173.md)（2026-12-10 裁决，本票停止独立排期，保留作历史设计与验收样本档案）**
+- 标签：archived
 - 负责人：未认领
 - 父票：[全站体验与视觉改版决策地图](local-051.md)（规划已归档）
-- 关联：[全站设计复评与本轮裁定](local-125.md)、[信息架构](local-053.md)、[交互旅程](local-054.md)、[Graphite 视觉](local-055.md)、[分期与验收裁定](local-056.md)、[现行纯 A 股研究签收](local-035.md)
-- Blocked by：无整体阻塞，各工作包使用下表的依赖和放行条件
-- 创建／更新：2026-11-20／2026-12-03
+- 关联：[local-173](local-173.md)（融合总纲） · [Workstation UI/UX v2 蓝图](../../../design/2026-12-10-ditto-workstation-ui-v2-blueprint.md) · [ADR 0021](../../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [全站设计复评与本轮裁定](local-125.md) · [信息架构](local-053.md) · [交互旅程](local-054.md) · [Graphite 视觉](local-055.md) · [分期与验收裁定](local-056.md)
+- Blocked by：无（已由 `local-174`–`local-178` 承接执行）
+- 创建／更新：2026-11-20／2026-12-10
 - GitHub 同步：未同步，URL 无
+
+> **2026-12-10 合流裁决摘要**：随 [ADR 0021](../../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) 全栈零兼容瘦身启动，本票原“全站旧版／新版双版本共存切换”、“39 路由逐页保底”与原型/页面合同剧院正式退役；本票经维护者确认的全部高价值 UX 决策（Graphite G 日夜色板、单行五域顶栏、Today A 连续画布与 24px 双主读数、12 月 3 日回测区间/固定日/图下逐笔成交对比、Weekly Review B 资金与偏差核对、申万行业热力图双模、混合自选日期与 K 线图层，以及 `+390 元` / `−0.2142 pp` / `240k+10k−2k=248k` 验收样例）已全部吸收并升级入 [Workstation UI/UX v2 蓝图](../../../design/2026-12-10-ditto-workstation-ui-v2-blueprint.md) 与 [local-173](local-173.md)–[local-178](local-178.md)，随各后端阶段同步交付。下方保留原规划全文作设计溯源。
 
 ## Problem Statement
 
