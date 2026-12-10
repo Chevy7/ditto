@@ -32,12 +32,12 @@ def test_codecov_flags_cover_current_backend_and_web_trees() -> None:
         assert removed not in serialized
 
 
-def test_ci_publishes_both_coverage_reports_with_oidc_and_fails_closed() -> None:
+def test_ci_publishes_both_coverage_reports_with_oidc() -> None:
     workflow = _yaml(ROOT / ".github" / "workflows" / "ci.yml")
     jobs = workflow["jobs"]
-    for job_name, report, flags in (
-        ("backend-tests", "coverage.xml", "backend,backend-critical"),
-        ("web-quality", "apps/web/coverage/coverage-final.json", "web"),
+    for job_name, report, flags, upload_blocks in (
+        ("backend-tests", "coverage.xml", "backend,backend-critical", True),
+        ("web-quality", "apps/web/coverage/coverage-final.json", "web", False),
     ):
         job = jobs[job_name]
         assert job["permissions"] == {"contents": "read", "id-token": "write"}
@@ -55,3 +55,17 @@ def test_ci_publishes_both_coverage_reports_with_oidc_and_fails_closed() -> None
             "flags": flags,
             "use_oidc": True,
         }
+        # 只有 Web 的上传暂不阻断（新仓库未在 Codecov 登记）；后端上传仍 fail-closed。
+        assert upload.get("continue-on-error", False) is (not upload_blocks)
+
+
+def test_web_coverage_floor_still_blocks_while_the_upload_does_not() -> None:
+    """上传不阻断不得连带放松覆盖率地板：web-quality 里只有上传步骤可以带
+    continue-on-error，跑地板的 Web CI 步骤保持阻断。"""
+    workflow = _yaml(ROOT / ".github" / "workflows" / "ci.yml")
+    steps = workflow["jobs"]["web-quality"]["steps"]
+    relaxed = [step.get("name") for step in steps if step.get("continue-on-error")]
+    assert relaxed == ["Publish Web coverage"]
+    web_ci = next(step for step in steps if step.get("name") == "Web CI")
+    assert web_ci["run"] == "task web-quality"
+    assert "continue-on-error" not in web_ci

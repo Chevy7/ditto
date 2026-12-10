@@ -19,6 +19,11 @@ merge freeze 变量与发布 attestation 的 job 局部开放。
   Web 构建，不跨工作流复用工件。周度 schedule（周一 01:11 UTC）强制全量，深度层
   不会被路径选择永久跳过。
 
+**Codecov 上传暂不阻断（2026-12-10 起）**：`web-quality` 的上传步骤带
+`continue-on-error`——新仓库未在 Codecov 登记，上传返回 `Repository not found`。
+覆盖率地板仍由同一任务里的本地校验阻断，不依赖这次上传。在 Codecov 登记新仓库并
+确认上传成功后恢复阻断。
+
 ### Merge freeze（深度层兜底）
 
 `deep-ci.yml` 在 main（push/周度/手动 dispatch）上以 `freeze-manager` 维护仓库变量
