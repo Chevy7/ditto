@@ -553,6 +553,31 @@ class FactorEvaluationRunRecord:
             },
         }
 
+    def same_research_question_as(self, original: FactorEvaluationRunRecord) -> bool:
+        """
+        Whether this run answered the question ``original`` answered.
+
+        The grouping method and what it produced may differ; caller labels
+        must match but never stand in for the actual run and sample.
+        """
+        own, former = self.provenance, original.provenance
+        return (
+            self.input_identity == original.input_identity
+            and self.sample is not None
+            and self.sample == original.sample
+            and own.factor_id == former.factor_id
+            and own.factor_version == former.factor_version
+            and own.dataset_id == former.dataset_id
+            and own.universe == former.universe
+            and own.evaluation_period == former.evaluation_period
+            and self.asset_class == original.asset_class
+            and self.adj == original.adj
+            and self.holding_period == original.holding_period
+            and self.n_quantiles == original.n_quantiles
+            and self.rolling_ir_window == original.rolling_ir_window
+            and own.cost_bps == former.cost_bps
+        )
+
     @property
     def payload(self) -> dict[str, object]:
         """Return the complete stored payload (identity + series + summary)."""

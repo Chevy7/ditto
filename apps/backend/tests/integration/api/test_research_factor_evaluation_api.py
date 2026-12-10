@@ -417,6 +417,50 @@ def test_http_withdrawal_isolates_one_run_and_refuses_its_detail_and_replay(
         assert response.json()["error_code"] == "EVALUATION_INPUT_REFUSED"
 
 
+def test_http_changed_conditions_cannot_claim_a_same_question_correction(
+    web: TestClient,
+) -> None:
+    path = f"/api/v1/research/factors/{FACTOR_ID}/evaluation-runs"
+    former = web.post(path, json=_body(), headers={"Idempotency-Key": "key-former"})
+    assert former.status_code == 201, former.text
+    former_id = former.json()["data"]["run_id"]
+
+    # Another holding period stays an independent study of the same key...
+    independent = web.post(
+        path,
+        json=_body(holding_period=10),
+        headers={"Idempotency-Key": "key-independent"},
+    )
+    assert independent.status_code == 201, independent.text
+    # ...and cannot be declared its same-question correction.
+    refused = web.post(
+        path,
+        json=_body(holding_period=10, corrects_run_id=former_id),
+        headers={"Idempotency-Key": "key-refused"},
+    )
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["error_code"] == "EVALUATION_CORRECTION_TARGET_INVALID"
+
+    corrected = web.post(
+        path,
+        json=_body(corrects_run_id=former_id),
+        headers={"Idempotency-Key": "key-corrected"},
+    )
+    assert corrected.status_code == 201, corrected.text
+    assert corrected.json()["data"]["corrects_run_id"] == former_id
+    # The key covers the target: dropping it reuses the key with another request.
+    reused = web.post(path, json=_body(), headers={"Idempotency-Key": "key-corrected"})
+    assert reused.status_code == 422, reused.text
+    assert reused.json()["error_code"] == "IDEMPOTENCY_KEY_REUSED"
+
+    listed = web.get(path)
+    assert [item["run_id"] for item in listed.json()["data"]] == [
+        corrected.json()["data"]["run_id"],
+        independent.json()["data"]["run_id"],
+        former_id,
+    ]
+
+
 def test_http_evaluation_run_key_reuse_with_different_request_fails_closed(
     web: TestClient,
 ) -> None:

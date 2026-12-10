@@ -703,3 +703,95 @@ def test_series_with_decision_day_counts_freezes_as_schema_eight() -> None:
     )
     assert former.schema_version == 7
     assert former.run_id != record.run_id
+
+
+def test_runs_share_one_question_only_when_the_grouping_method_differs() -> None:
+    corrected = _decision_day_record()
+    former = FactorEvaluationRunRecord.from_payload(_former_payload(corrected))
+    assert corrected.same_research_question_as(former)
+    assert former.same_research_question_as(corrected)
+
+    gross = cast("GrossForwardReturns", corrected.gross_forward_returns)
+    sample = cast("FactorEvaluationSample", corrected.sample)
+    empty_group = QuantileForwardReturns(
+        quantile=3,
+        returns=(None,) * len(corrected.dates),
+        sample_counts=(0,) * len(corrected.dates),
+        expected_counts=(0,) * len(corrected.dates),
+    )
+    for name, changed in (
+        (
+            "materialized run",
+            replace(
+                corrected,
+                input_identity=replace(
+                    corrected.input_identity, factor_run_id="another-factor-run"
+                ),
+            ),
+        ),
+        (
+            "manifest",
+            replace(
+                corrected,
+                input_identity=replace(
+                    corrected.input_identity, factor_manifest_hash="4" * 64
+                ),
+            ),
+        ),
+        (
+            "canonical version",
+            replace(
+                corrected,
+                input_identity=replace(
+                    corrected.input_identity, data_version_id="3" * 64
+                ),
+            ),
+        ),
+        (
+            "sample",
+            replace(
+                corrected, sample=sample.model_copy(update={"sample_hash": "6" * 64})
+            ),
+        ),
+        (
+            "factor version",
+            replace(corrected, provenance=_provenance(factor_version=2)),
+        ),
+        (
+            "dataset",
+            replace(corrected, provenance=_provenance(dataset_id="dataset-other")),
+        ),
+        ("pool", replace(corrected, provenance=_provenance(universe="etf-other"))),
+        (
+            "window",
+            replace(
+                corrected,
+                provenance=_provenance(evaluation_period=("2026-01-06", "2026-01-08")),
+            ),
+        ),
+        (
+            "asset class",
+            replace(
+                corrected,
+                asset_class="stock",
+                sample=sample.model_copy(update={"asset_class": "stock"}),
+            ),
+        ),
+        ("adjustment", replace(corrected, adj="hfq")),
+        ("holding period", replace(corrected, holding_period=10)),
+        (
+            "quantiles",
+            replace(
+                corrected,
+                n_quantiles=3,
+                gross_forward_returns=gross.model_copy(
+                    update={"quantiles": (*gross.quantiles, empty_group)}
+                ),
+            ),
+        ),
+        ("rolling window", replace(corrected, rolling_ir_window=3)),
+        ("cost note", replace(corrected, provenance=_provenance(cost_bps=5.0))),
+    ):
+        assert not changed.same_research_question_as(former), name
+    # Without sample evidence two runs cannot prove one question.
+    assert not _record().same_research_question_as(_record())
