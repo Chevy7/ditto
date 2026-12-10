@@ -57,7 +57,7 @@
 
 ## 2026-12-02 同口径账户长窗
 
-Top 20 和 Top 10 都在隔离账户回放中完成原请求长窗。实际净值从 2014-01-02 到 2026-11-11，共 3,125 个交易日。两组使用固定数据版 `f90f75cbdf913dd6074ec894f448489b2abf603cf98483b94480cfe0645890f9`、运行代码 `be53da271`、同一 A 股池、100 万元期初资金、20 段收益、周频、30% 目标换手上限、相同费用及滑点、显式放弃付费配股和沪深 300 基准。删除选股数量后，两份已提交策略规格完全相同。 [固定版回执](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/prepare-retained-nonholder-300209.json) · [运行与对账回执](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/matched-current-account/verified-comparison.json)
+Top 20 和 Top 10 都在隔离账户回放中完成原请求长窗。实际净值从 2014-01-02 到 2026-11-11，共 3,125 个交易日。两组使用固定数据版 `f90f75cbdf913dd6074ec894f448489b2abf603cf98483b94480cfe0645890f9`、运行代码 `be53da271`、同一 A 股池、100 万元期初资金、20 段收益、周频、30% 目标换手上限、相同费用及滑点、显式放弃付费配股和沪深 300 基准。删除选股数量后，两份已提交策略规格完全相同。 [固定版回执](/Users/chevy/Desktop/code/ditto/.cache/cleanup-20261209/worktrees/ditto-local-107/.cache/local-119-121/prepare-retained-nonholder-300209.json) · [运行与对账回执](/Users/chevy/Desktop/code/ditto/.cache/cleanup-20261209/worktrees/ditto-local-107/.cache/local-119-121/matched-current-account/verified-comparison.json)
 
 | 结果 | Top 20 | Top 10 |
 | --- | ---: | ---: |
@@ -71,6 +71,6 @@ Top 20 和 Top 10 都在隔离账户回放中完成原请求长窗。实际净�
 | 期末退市持仓账面值（元） | 13,091.85 | 24,446.61 |
 | 退市持仓按零残值的期末净值（元） | 48,502.86 | 45,298.43 |
 
-全窗沪深 300 收益为 +75.527%，2022 年起为 −17.502%。按末价保留时 Top 10 全窗领先 0.815 个百分点，2022 年起领先 0.707 个百分点。按已发生的成交追加 10 个基点，该比较段的估算领先为 0.736 个百分点。按零残值计算，Top 20 期末高 3,204.43 元。两组全窗都大幅跑输基准，排名受退市残值口径影响。 [逐日基准、成本与敏感性原值](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/matched-current-account/verified-comparison.json)
+全窗沪深 300 收益为 +75.527%，2022 年起为 −17.502%。按末价保留时 Top 10 全窗领先 0.815 个百分点，2022 年起领先 0.707 个百分点。按已发生的成交追加 10 个基点，该比较段的估算领先为 0.736 个百分点。按零残值计算，Top 20 期末高 3,204.43 元。两组全窗都大幅跑输基准，排名受退市残值口径影响。 [逐日基准、成本与敏感性原值](/Users/chevy/Desktop/code/ditto/.cache/cleanup-20261209/worktrees/ditto-local-107/.cache/local-119-121/matched-current-account/verified-comparison.json)
 
-Top 20 在 26 分 34 秒内完成，补齐了 2024-12-20 有棵树复牌估值。对过此前的 2,668 个净值点和 67,139 笔成交。Top 10 在第 1,572 日触发磁盘保护，从第 1,400 日的原账户、结算和运行检查点恢复。隔离续跑改用同一组经验证的 Parquet 字节进行内存扫描，所核市场数据表行完全一致。恢复后前 1,572 个净值点及其 38,945 笔成交的经济字段完全一致，重算期间少数同一时刻的成交列示顺序不同。两组 3,125 个基准点逐日一致，费用逐笔对平，每组三次登记后的放弃认购均为零现金、零获配。 [Top 20 前缀](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/matched-current-account/top20-verified.json) · [扫描对照](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/matched-current-account/resume-memory-reader-parity.json) · [Top 10 续跑终态](/Users/chevy/Desktop/code/ditto-local-107/.cache/local-119-121/matched-current-account/top10-resumed-detail.json)
+Top 20 在 26 分 34 秒内完成，补齐了 2024-12-20 有棵树复牌估值。对过此前的 2,668 个净值点和 67,139 笔成交。Top 10 在第 1,572 日触发磁盘保护，从第 1,400 日的原账户、结算和运行检查点恢复。隔离续跑改用同一组经验证的 Parquet 字节进行内存扫描，所核市场数据表行完全一致。恢复后前 1,572 个净值点及其 38,945 笔成交的经济字段完全一致，重算期间少数同一时刻的成交列示顺序不同。两组 3,125 个基准点逐日一致，费用逐笔对平，每组三次登记后的放弃认购均为零现金、零获配。 [Top 20 前缀](/Users/chevy/Desktop/code/ditto/.cache/cleanup-20261209/worktrees/ditto-local-107/.cache/local-119-121/matched-current-account/top20-verified.json) · [扫描对照](/Users/chevy/Desktop/code/ditto/.cache/cleanup-20261209/worktrees/ditto-local-107/.cache/local-119-121/matched-current-account/resume-memory-reader-parity.json) · [Top 10 续跑终态](/Users/chevy/Desktop/code/ditto/.cache/cleanup-20261209/worktrees/ditto-local-107/.cache/local-119-121/matched-current-account/top10-resumed-detail.json)
