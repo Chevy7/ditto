@@ -37,12 +37,12 @@
 6. **前端切片 1A · 大清理 + Graphite G 新壳 + System v2 + Watchlist 日期闭环（`local-129`）**：
    - **大拆除**：归档/删除 `apps/web/prototype/`（~99.9K LOC）、43 份原型脚本与测试（~18K LOC）、`apps/web/contracts/pages/*.json` 与 `page-contracts.generated.ts`（~10.5K LOC）、16 个“暂不可用”假按钮 Overlay；卸载 0 消费的 `ag-grid-community`、`ag-grid-react`、`@radix-ui/react-dialog`；移除 `NoiseLayer`、`useAtmosphere`、45s `panel-breathe`、首页径向光晕与顶栏渐变；下线全局已暂停 Agent 侧栏/入口、43 个死文件、重复路由 `/system/{jobs,audit,agent,approvals}` 与生产路由 `/showcase`；
    - **Graphite G 与新壳层**：上线 Graphite G（矿蓝 × 中性灰）日夜令牌，修清主按钮 3.2:1 对比度、2.3:1 焦点轮廓、10px 泛滥、固定 px 覆盖与密度命名错配；在设置页补齐 A 股/国际涨跌色切换与 TradingView Apache 2.0 署名/`NOTICE` 链接；替换为单行 48px 五域顶栏 + 36px 常驻域内二级导航，修复 Portfolio 视口滚动裁切与 390px 挤压；
-   - **顶栏常驻真能力**：落地键盘全可达的 **`⌘K` 命令面板**（代码/中文名/五域路由/最近对象）与 **`QueryClock` + 4 波次数据健康胶囊**（含滞后/隔离/`fuyao` 降级徽标与一键直达 `/system`）；
+   - **顶栏常驻真能力与终端交互底座**：落地**可执行 `⌘K` 命令面板**（代码/中文名/五域路由/最近对象跳转 + 高频动作触发如录单/切时点/触发补数/切主题）与全站统一快捷键注册表（`G+X` / `J·K` / `Space` / `W` / `P` / `[`·`]` / `⌘Enter` / `?` 速查浮层）；落地 **`QueryClock` 历史时间机器（PIT Time-Travel）+ 4 波次数据健康胶囊**（支持拨回任意历史交易日与 `PRE_OPEN`/`POST_CLOSE`，顶栏亮琥珀历史提示带与“一键回今日”，并将历史时钟透传至全站查询键）；落地全站复用的**右侧可拖宽联动 K 线快查分屏（Linked Quick-Chart Split）**及图表左上角固定单行等宽 **Data Window**；
    - **System v2（`/system` + `/system/settings`）**：按受影响用途 → 4 波次时间轴 → 18 表水位矩阵 → `dq_anomalies` 隔离表 → `historical_drift_log` 呈现，全部动作按钮绑定真实后端回执（彻底消灭假“Pipeline 重跑”）；
    - **关闭 `local-129`**：`/markets/watchlist` 落地混合股/ETF 逐行实际行情日、等待发布标注及“最近共同交易日”切换（该日缺报价标的明确留缺不填零），并同步修复 A 股目录总数与分页分母错配。
 
 ## 验收与测试边界
 
 - **接缝 1（真实 Parquet + SQLite WAL + `task pit`）**：双时相 `PRE_OPEN`/`POST_CLOSE` 未来哨兵成对通过（覆盖行情、两融/份额、跨境 QDII NAV、ALFRED vintage、美股时区跨日、中国宏观滞后）；验证开市日 0 行不推进水位、并发读时原子切换不报错、满页截断自动翻页、以及 `fuyao` 降级来源标注。
-- **接缝 2 & 3（`task check-contract` + Playwright `task test-system` + Impeccable `audit`）**：验证 15 目标路由骨架零孤儿与零滚裁、390px 窄屏无压扁、Graphite G 日夜双主题 WCAG AA 对比度与实体焦点框、`⌘K` 跳转、顶栏 4 波次健康胶囊与 System 真运维动作，以及“周三股票 / 周二 ETF / 周一缺报价”三标的混合自选共同日切换；LCP ≤ 2.5s、热查询 p95 ≤ 300ms。
+- **接缝 2 & 3（`task check-contract` + Playwright `task test-system` + Impeccable `audit`）**：验证 15 目标路由骨架零孤儿与零滚裁、390px 窄屏无压扁、Graphite G 日夜双主题 WCAG AA 对比度与实体焦点框、可执行 `⌘K` 与 `?` 快捷键、`QueryClock` 历史时间机器严密截断未来 K 线并可一键回今日、联动 K 线快查分屏 `J/K`/`Space`/`Esc` 保焦点、顶栏 4 波次健康胶囊与 System 真运维动作，以及“周三股票 / 周二 ETF / 周一缺报价”三标的混合自选共同日切换；LCP ≤ 2.5s、热查询 p95 ≤ 300ms。
 - **接缝 4（隔离真源实跑）**：在独立隔离目录完成一次真实源冷启动回填（至少含最近完整一年与多年抽样，最终全史在 `local-175` 收官），验证磁盘体积、Wave 1/2 耗时（1–2 分钟）、`CN_10Y` 与 FRED ALFRED 实测可读，以及 `task arch-check` / `task verify-push` 全绿。
