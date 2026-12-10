@@ -57,11 +57,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # 只留 macOS：维护者环境只有 macOS 与 Linux。Windows 一路（data 包的
+        # 发布锁依赖 Windows 没有的 fcntl）已于 2026-12 拿掉，不为没人用的
+        # 平台维护一把跨平台锁。
         include:
           - name: macos-arm64
             os: macos-15
-          - name: windows-x64
-            os: windows-2025
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -90,21 +91,6 @@ jobs:
           wait "$backend_pid" || { echo "check-backend failed (tail):"; tail -50 build/backend-gate.log; status=1; }
           wait "$web_pid" || { echo "check-web failed (tail):"; tail -50 build/web-gate.log; status=1; }
           exit $status
-      - name: Windows backend type gate
-        if: ${{ matrix.name == 'windows-x64' && (needs.repository-policy.outputs.full == 'true' || github.event_name == 'push') }}
-        run: task type-all
-      - name: Windows Web type gate
-        if: ${{ matrix.name == 'windows-x64' && (needs.repository-policy.outputs.full == 'true' || github.event_name == 'push') }}
-        run: task web-type
-      - name: Windows backend core unit
-        if: ${{ matrix.name == 'windows-x64' }}
-        run: task platform-backend-unit
-      - name: Windows Web unit
-        if: ${{ matrix.name == 'windows-x64' }}
-        run: task platform-web-unit
-      - name: Windows loopback API smoke
-        if: ${{ matrix.name == 'windows-x64' }}
-        run: task platform-api-smoke
       - name: macOS backend core unit
         if: ${{ matrix.name == 'macos-arm64' && needs.repository-policy.outputs.full != 'true' && github.event_name != 'push' }}
         run: task platform-backend-unit

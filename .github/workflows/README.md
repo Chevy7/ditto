@@ -13,7 +13,8 @@ merge freeze 变量与发布 attestation 的 job 局部开放。
   `tooling/release/tests`，不再单起重复的 `release-policy` job）、Web 质量/
   构建、安全快检（gitleaks+OSV）。快速门目标 p50 ≤5 分钟（#501）：目标而非门，
   超时如实报告不判失败。
-- **`deep-ci.yml` 深度层（异步，不阻断当前 PR）**：平台双栈冒烟（macOS 双门并行）、
+- **`deep-ci.yml` 深度层（异步，不阻断当前 PR）**：平台冒烟（只跑 macOS，双栈双门
+  并行；Windows 一路 2026-12-10 拿掉——维护者环境只有 macOS 与 Linux）、
   容器烟测、安全全量（CodeQL）、系统 E2E、容量慢车道、Web 原型覆盖。深度层自含
   Web 构建，不跨工作流复用工件。周度 schedule（周一 01:11 UTC）强制全量，深度层
   不会被路径选择永久跳过。
