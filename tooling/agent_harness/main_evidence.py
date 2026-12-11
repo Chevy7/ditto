@@ -90,7 +90,7 @@ def _tested_commit_from_artifacts(run_id: int) -> str | None:
 
 
 def _repo() -> str:
-    return os.environ.get("GITHUB_REPOSITORY", "cosmos-arc/ditto")
+    return os.environ.get("GITHUB_REPOSITORY", "Chevy7/ditto")
 
 
 def _merged_pr_for(commit_sha: str) -> dict[str, Any]:

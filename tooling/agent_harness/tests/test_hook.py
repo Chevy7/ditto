@@ -12,16 +12,29 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import tooling.agent_harness.hook as hook_module
-from tooling.agent_harness.hook import (
-    VerificationResult,
+import tooling.agent_harness.interactive as interactive_module
+import tooling.agent_harness.policy as policy_module
+import tooling.agent_harness.runner as runner_module
+from tooling.agent_harness.policy import (
     changed_paths,
     classify_diff,
     extract_python_paths,
     policy_violation,
+)
+from tooling.agent_harness.runner import (
+    VerificationResult,
     verification_commands,
     verification_decision,
 )
+
+
+def _is_denied(response: dict[str, object]) -> bool:
+    specific = response.get("hookSpecificOutput")
+    return (
+        isinstance(specific, dict)
+        and specific.get("hookEventName") == "PreToolUse"
+        and specific.get("permissionDecision") == "deny"
+    )
 
 
 def _initialize_repository(root: Path) -> None:
@@ -34,7 +47,7 @@ def _initialize_repository(root: Path) -> None:
     subprocess.run(["git", "config", "user.name", "Fixture"], cwd=root, check=True)
 
 
-_REPO_ROOT = hook_module.git_root(Path(__file__).resolve().parents[3])
+_REPO_ROOT = policy_module.git_root(Path(__file__).resolve().parents[3])
 
 
 def _expected_fast_dirs(paths: list[str]) -> list[str]:
@@ -43,10 +56,10 @@ def _expected_fast_dirs(paths: list[str]) -> list[str]:
     与 _backend_source_commands 相同的原料过滤（普通散文不算 owner 材料），
     期望集由共享事实层推导；事实层本身由 test_impact_scope.py 单独钉住。
     """
-    material = [p for p in paths if hook_module._backend_owner(p) is not None]
-    graph, usage = hook_module._workspace_facts(_REPO_ROOT)
+    material = [p for p in paths if policy_module.backend_owner(p) is not None]
+    graph, usage = runner_module._workspace_facts(_REPO_ROOT)
     return list(
-        hook_module.impact_scope.plan_backend_scope(
+        runner_module.impact_scope.plan_backend_scope(
             material, graph=graph, usage=usage
         ).test_dirs
     )
@@ -191,7 +204,7 @@ class CommandPolicyTests(unittest.TestCase):
         ):
             assert policy_violation(command, "main") is None
             assert (
-                hook_module.pre_tool_decision(
+                interactive_module.pre_tool_decision(
                     {"tool_name": "Bash", "tool_input": {"command": command}},
                     Path("/not/a/repository"),
                     "main",
@@ -207,13 +220,25 @@ class CommandPolicyTests(unittest.TestCase):
             "/usr/bin/git push origin feature --force": "feature",
             "git reset --hard HEAD~1": "feature",
             "git commit --no-verify -m change": "feature",
+            "git commit -n -m change": "feature",
+            "git commit -nm change": "feature",
+            "git commit -an -m change": "feature",
             "rm -rf build": "feature",
             "rm -r -f build": "feature",
             "/bin/rm -rf build": "feature",
             "python3 -m pip install foo": "feature",
+            "FOO=1 pip install foo": "feature",
+            "pip3 install foo": "feature",
+            "pip3.13 install foo": "feature",
+            "/usr/bin/pip install foo": "feature",
+            "env -i -u HOME pip install foo": "feature",
             "poetry add foo": "feature",
             "conda install foo": "feature",
             "npm install foo": "feature",
+            "NODE_ENV=prod npm install foo": "feature",
+            "NODE_ENV=prod npx eslint .": "feature",
+            "/usr/local/bin/npm ci": "feature",
+            "env FOO=1 command -p npm install foo": "feature",
             "pnpm add foo": "feature",
             "yarn install": "feature",
             "npx eslint .": "feature",
@@ -229,12 +254,34 @@ class CommandPolicyTests(unittest.TestCase):
             "git diff --check",
             "pytest packages/data/tests/test_query.py",
             "git push origin feature",
+            "git push -n origin feature",
+            "git commit -m '-n fix'",
+            "git commit -m ok -- -n",
+            "jq '.x' <<<\"$json\"",
             "rg 'npm install' tooling/agent_harness",
             "printf 'pnpm add is forbidden'",
         )
         for command in fixtures:
             with self.subTest(command=command):
                 assert policy_violation(command, "feature") is None
+
+    def test_bash_heredoc_with_patch_marker_is_not_treated_as_apply_patch(
+        self,
+    ) -> None:
+        payload = {
+            "tool_name": "Bash",
+            "tool_input": {
+                "command": (
+                    "cat <<'EOF'\n*** Update File: contracts/openapi/v1.json\nEOF\n"
+                )
+            },
+        }
+        assert (
+            interactive_module.pre_tool_decision(
+                payload, Path("/not/a/repository"), "feature"
+            )
+            == {}
+        )
 
 
 class DiffClassificationTests(unittest.TestCase):
@@ -324,13 +371,18 @@ class DiffClassificationTests(unittest.TestCase):
             "harness": [
                 ".codex/hooks.json",
                 ".zcode/config.json",
-                "tooling/agent_harness/hook.py",
+                "tooling/agent_harness/interactive.py",
             ],
             "unknown": ["unexpected/new-tool.conf"],
         }
         for name, paths in fixtures.items():
             with self.subTest(name=name):
                 assert classify_diff(paths) == name
+
+    def test_source_file_named_test_is_not_classified_as_test_tree(self) -> None:
+        path = "packages/risk/src/ditto_risk/test_helper.py"
+        assert classify_diff([path]) == "high-risk"
+        assert ["task", "pit"] in verification_commands("high-risk", [path])
 
     def test_cross_stack_and_mixed_harness_changes_fail_closed(self) -> None:
         assert (
@@ -588,7 +640,7 @@ class StopGateTests(unittest.TestCase):
 
 class HostEntryPointTests(unittest.TestCase):
     def test_cli_rejects_invalid_input_and_uses_payload_worktree(self) -> None:
-        script = Path(hook_module.__file__).resolve()
+        script = Path(interactive_module.__file__).resolve()
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             _initialize_repository(root)
@@ -620,7 +672,7 @@ class HostEntryPointTests(unittest.TestCase):
                     check=False,
                 )
                 assert result.returncode == 0, result.stderr
-                assert (json.loads(result.stdout).get("decision") == "block") is blocked
+                assert _is_denied(json.loads(result.stdout)) is blocked
 
     def test_explicit_check_fails_when_changed_paths_cannot_be_captured(
         self,
@@ -628,16 +680,16 @@ class HostEntryPointTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             with (
-                patch.object(sys, "argv", ["hook.py", "--event", "check-changed"]),
+                patch.object(sys, "argv", ["runner.py", "--event", "check-changed"]),
                 patch.object(sys, "stdout", io.StringIO()) as output,
-                patch.object(hook_module, "git_root", return_value=root),
+                patch.object(runner_module, "git_root", return_value=root),
                 patch.object(
-                    hook_module,
+                    runner_module,
                     "changed_paths",
                     side_effect=RuntimeError("git status failed"),
                 ),
             ):
-                exit_code = hook_module.main()
+                exit_code = runner_module.main()
 
         assert exit_code == 1
         assert "git status failed" in output.getvalue()
@@ -676,7 +728,7 @@ class LifecycleLatencyTests(unittest.TestCase):
                     result = subprocess.run(
                         [
                             sys.executable,
-                            str(Path(hook_module.__file__).resolve()),
+                            str(Path(interactive_module.__file__).resolve()),
                             "--event",
                             "pre-tool",
                         ],
@@ -688,12 +740,10 @@ class LifecycleLatencyTests(unittest.TestCase):
                         check=False,
                     )
                     assert result.returncode == 0
-                    assert (
-                        json.loads(result.stdout).get("decision") == "block"
-                    ) is blocked
+                    assert _is_denied(json.loads(result.stdout)) is blocked
 
     def test_stop_never_starts_project_tools_even_with_existing_changes(self) -> None:
-        script = Path(hook_module.__file__).resolve()
+        script = Path(interactive_module.__file__).resolve()
         for dirty, retry in ((False, False), (True, False), (True, True)):
             with (
                 self.subTest(dirty=dirty, retry=retry),
@@ -753,10 +803,50 @@ class LifecycleLatencyTests(unittest.TestCase):
             with patch.dict(
                 os.environ, {"PATH": f"{executable.parent}:{os.environ['PATH']}"}
             ):
-                result = hook_module.post_edit(
+                result = interactive_module.post_edit(
                     {"tool_input": {"file_path": "example.py"}}, root
                 )
             assert result.ok
+
+    def test_post_edit_formats_web_files_and_skips_generated_outputs(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "apps/web/src/sample.tsx"
+            target.parent.mkdir(parents=True)
+            target.write_text("export const x=1;\n", encoding="utf-8")
+            generated = root / "apps/web/src/api/generated/schema.d.ts"
+            generated.parent.mkdir(parents=True)
+            generated.write_text("export type X=number;\n", encoding="utf-8")
+            route_tree = root / "apps/web/src/routeTree.gen.ts"
+            route_tree.write_text("export const r=1;\n", encoding="utf-8")
+
+            marker = root / "biome-invocations.txt"
+            biome = root / "apps/web/node_modules/.bin/biome"
+            biome.parent.mkdir(parents=True)
+            biome.write_text(
+                f"#!{sys.executable}\nimport pathlib, sys\n"
+                f"pathlib.Path({str(marker)!r}).write_text(' '.join(sys.argv[1:]))\n"
+            )
+            biome.chmod(0o755)
+
+            result = interactive_module.post_edit(
+                {"tool_input": {"file_path": "apps/web/src/sample.tsx"}}, root
+            )
+            assert result.ok
+            recorded = marker.read_text(encoding="utf-8")
+            assert "format --write" in recorded
+            assert "src/sample.tsx" in recorded
+
+            marker.unlink()
+            for skipped in (
+                "apps/web/src/api/generated/schema.d.ts",
+                "apps/web/src/routeTree.gen.ts",
+            ):
+                skip_res = interactive_module.post_edit(
+                    {"tool_input": {"file_path": skipped}}, root
+                )
+                assert skip_res.ok
+                assert not marker.exists()
 
     def test_formatter_timeout_cleans_up_descendants(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -779,9 +869,9 @@ class LifecycleLatencyTests(unittest.TestCase):
                 patch.dict(
                     os.environ, {"PATH": f"{executable.parent}:{os.environ['PATH']}"}
                 ),
-                patch.object(hook_module, "FORMAT_TIMEOUT_SECONDS", 0.2),
+                patch.object(interactive_module, "FORMAT_TIMEOUT_SECONDS", 0.2),
             ):
-                result = hook_module.post_edit(
+                result = interactive_module.post_edit(
                     {"tool_input": {"file_path": "example.py"}}, root
                 )
             assert not result.ok
@@ -819,15 +909,15 @@ def test_single_and_cross_package_local_checks_share_the_package_gate() -> None:
 
 def test_fast_lane_command_shape_is_self_describing() -> None:
     """执行器从命令本身读回 scope 目录，作为完整性证明的输入。"""
-    assert hook_module.fast_lane_scope_dirs(
+    assert runner_module.fast_lane_scope_dirs(
         ["task", "test", "--", "--fast", "a/tests", "b/tests"]
     ) == ["a/tests", "b/tests"]
     assert (
-        hook_module.fast_lane_scope_dirs(["task", "test", "--", "packages/x/tests"])
+        runner_module.fast_lane_scope_dirs(["task", "test", "--", "packages/x/tests"])
         == []
     )
-    assert hook_module.fast_lane_scope_dirs(["task", "check"]) == []
-    assert hook_module.fast_lane_scope_dirs(["uv", "run", "pytest", "-q"]) == []
+    assert runner_module.fast_lane_scope_dirs(["task", "check"]) == []
+    assert runner_module.fast_lane_scope_dirs(["uv", "run", "pytest", "-q"]) == []
 
 
 def test_fast_lane_evidence_requires_every_scope_dir(tmp_path: Path) -> None:
@@ -845,19 +935,19 @@ def test_fast_lane_evidence_requires_every_scope_dir(tmp_path: Path) -> None:
     )
 
     assert (
-        hook_module.fast_lane_evidence_complete(junit, ["packages/a/tests"], tmp_path)
+        runner_module.fast_lane_evidence_complete(junit, ["packages/a/tests"], tmp_path)
         is True
     )
     # b/tests 没有任何已执行用例：不完整。
     assert (
-        hook_module.fast_lane_evidence_complete(
+        runner_module.fast_lane_evidence_complete(
             junit, ["packages/a/tests", "packages/b/tests"], tmp_path
         )
         is False
     )
     # 证据文件缺失同样 fail-closed。
     assert (
-        hook_module.fast_lane_evidence_complete(
+        runner_module.fast_lane_evidence_complete(
             tmp_path / "missing.xml", ["packages/a/tests"], tmp_path
         )
         is False
@@ -882,10 +972,10 @@ def test_fast_lane_incomplete_evidence_escalates_to_the_full_gate(
                 'name="test_fingerprint" time="0.01"/></testsuite></testsuites>',
                 encoding="utf-8",
             )
-        return subprocess.CompletedProcess(command, 0)
+        return subprocess.CompletedProcess(command, 0, stdout="")
 
-    monkeypatch.setattr(hook_module.subprocess, "run", fake_run)
-    result = hook_module.run_verification(
+    monkeypatch.setattr(runner_module.subprocess, "run", fake_run)
+    result = runner_module.run_verification(
         _REPO_ROOT,
         "backend",
         ["packages/kernel/src/ditto_kernel/errors.py"],

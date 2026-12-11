@@ -7,7 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/usr/bin/env python3 \"$(git rev-parse --show-toplevel)/tooling/agent_harness/hook.py\" --host codex --event pre-tool",
+            "command": "/usr/bin/env python3 \"$(git rev-parse --show-toplevel)/tooling/agent_harness/interactive.py\" --host codex --event pre-tool",
             "timeout": 10,
             "statusMessage": "Checking Ditto command policy"
           }
@@ -20,9 +20,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/usr/bin/env python3 \"$(git rev-parse --show-toplevel)/tooling/agent_harness/hook.py\" --host codex --event post-tool",
+            "command": "/usr/bin/env python3 \"$(git rev-parse --show-toplevel)/tooling/agent_harness/interactive.py\" --host codex --event post-tool",
             "timeout": 10,
-            "statusMessage": "Formatting edited Python files"
+            "statusMessage": "Formatting edited Python and Web files"
           }
         ]
       }
@@ -32,7 +32,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/usr/bin/env python3 \"$(git rev-parse --show-toplevel)/tooling/agent_harness/hook.py\" --host codex --event stop",
+            "command": "/usr/bin/env python3 \"$(git rev-parse --show-toplevel)/tooling/agent_harness/interactive.py\" --host codex --event stop",
             "timeout": 3,
             "statusMessage": "Checking pending changes"
           }

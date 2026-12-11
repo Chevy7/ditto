@@ -23,83 +23,77 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from tooling.quality.test_selection import FAST_LANE_EXPR
 
-
-def build_pytest_command() -> list[str]:
-    """根据参数构建 pytest 命令"""
-    args = sys.argv[1:]  # 跳过脚本名
-
-    # 默认基础参数
-    cmd = ["pytest", "-v", "--import-mode=importlib"]
-
-    # 处理特殊参数
-    has_snapshot = "--snapshot" in args
-    has_unit = "--unit" in args
-    has_integration = "--integration" in args
-    has_fast = "--fast" in args
-    has_cov = "--cov" in args
-    has_cov_xml = "--cov-xml" in args
-
-    # Consume wrapper flags only; preserve pytest options and their values.
-    wrapper_flags = {
+_UNIT_LANE_EXPR = (
+    "unit and not snapshot and not serial and not sandbox_live and not capacity"
+)
+_DEFAULT_LANE_EXPR = "not snapshot and not sandbox_live and not serial and not capacity"
+_WRAPPER_FLAGS = frozenset(
+    {
         "--snapshot",
+        "--snapshot-fix",
         "--unit",
         "--integration",
         "--fast",
         "--cov",
         "--cov-xml",
     }
-    forwarded = [arg for arg in args if arg not in wrapper_flags]
+)
 
-    # Snapshot 模式：只运行 snapshot 测试（串行）
-    if has_snapshot:
-        cmd.extend(["--snapshot-update", "-n", "0"])
-        cmd.extend(["-m", "snapshot"])
-        if forwarded:
-            cmd.extend(forwarded)
+
+def _coverage_args(*, has_cov: bool, has_cov_xml: bool) -> list[str]:
+    if has_cov_xml:
+        return [
+            "--cov",
+            "--cov-report=xml",
+            "--cov-report=json:coverage.json",
+            "--cov-report=term-missing",
+        ]
+    if has_cov:
+        return ["--cov", "--cov-report=html", "--cov-report=term-missing"]
+    return []
+
+
+def _lane_args(*, has_integration: bool, has_fast: bool, has_unit: bool) -> list[str]:
+    if has_integration:
+        return ["-m", "integration and not snapshot", "-n", "0"]
+    if has_fast:
+        # 快速测试：按资源/旅程成本选择，10s/用例硬顶超时兜住异常用例（#330 B1）
+        return ["-m", FAST_LANE_EXPR, "--timeout=10", "--no-cov", "-q"]
+    if has_unit:
+        return ["-m", _UNIT_LANE_EXPR, "-n", "auto"]
+    return ["-m", _DEFAULT_LANE_EXPR, "-n", "auto"]
+
+
+def build_pytest_command() -> list[str]:
+    """根据参数构建 pytest 命令"""
+    args = sys.argv[1:]
+    flags = set(args)
+    forwarded = [arg for arg in args if arg not in _WRAPPER_FLAGS]
+    has_fast = "--fast" in flags
+    wants_quiet = any(arg in {"-q", "--quiet"} for arg in forwarded)
+
+    cmd = ["pytest", "--import-mode=importlib"]
+    if not has_fast and not wants_quiet:
+        cmd.insert(1, "-v")
+
+    if "--snapshot" in flags or "--snapshot-fix" in flags:
+        if "--snapshot-fix" in flags:
+            cmd.append("--inline-snapshot=fix")
+        cmd.extend(["-n", "0", "-m", "snapshot", "--strict-markers"])
+        cmd.extend(forwarded)
         return cmd
 
-    # 覆盖率相关
-    if has_cov_xml:
-        cmd.extend(
-            [
-                "--cov",
-                "--cov-report=xml",
-                "--cov-report=json:coverage.json",
-                "--cov-report=term-missing",
-            ]
+    cmd.extend(
+        _coverage_args(has_cov="--cov" in flags, has_cov_xml="--cov-xml" in flags)
+    )
+    cmd.extend(
+        _lane_args(
+            has_integration="--integration" in flags,
+            has_fast=has_fast,
+            has_unit="--unit" in flags,
         )
-    elif has_cov:
-        cmd.extend(["--cov", "--cov-report=html", "--cov-report=term-missing"])
-
-    # 测试类型选择
-    if has_integration:
-        # 集成测试：串行（排除 snapshot）
-        cmd.extend(["-m", "integration and not snapshot", "-n", "0"])
-    elif has_fast:
-        # 快速测试：按资源/旅程成本选择（slow/serial/e2e/snapshot/sandbox_live/
-        # capacity），不含 unit/integration 层级——低成本真实集成可进入快速车道；
-        # 10s/用例硬顶超时兜住异常用例(挂死/失控)——0.5s 分类阈值由时长门禁
-        # 与 analyze-slow-tests 治理,硬顶只杀真异常,不误杀边界人群（#330 B1）
-        cmd.extend(
-            [
-                "-m",
-                FAST_LANE_EXPR,
-                "--timeout=10",
-                "--no-cov",
-                "-q",
-            ]
-        )
-    elif has_unit:
-        # 单元测试：并行（排除 snapshot）
-        cmd.extend(["-m", "unit and not snapshot", "-n", "auto"])
-    else:
-        # 默认：并行运行非 snapshot 测试，物理容器验收必须显式串行运行
-        cmd.extend(["-m", "not snapshot and not sandbox_live", "-n", "auto"])
-
-    # 添加路径参数
-    if forwarded:
-        cmd.extend(forwarded)
-
+    )
+    cmd.extend(forwarded)
     return cmd
 
 

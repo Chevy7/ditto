@@ -409,7 +409,7 @@ class FormatFixtureTests(unittest.TestCase):
             (ROOT / ".codex" / "hooks.json").read_text(encoding="utf-8")
         )
         config["hooks"]["PostToolUse"][0]["hooks"][0]["command"] = (
-            "echo tooling/agent_harness/hook.py --host codex --event post-tool"
+            "echo tooling/agent_harness/interactive.py --host codex --event post-tool"
         )
         errors: list[str] = []
 

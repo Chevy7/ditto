@@ -41,12 +41,12 @@ def assert_suppressions_current(path: Path, *, today: date | None = None) -> Non
         joined = ", ".join(expired)
         raise SystemExit(
             f"temporary trivy suppressions expired ({joined}); "
-            "re-decide or remove them in .trivyignore (#378)"
+            + "re-decide or remove them in .trivyignore (#378)"
         )
     unannotated = sorted(cve for cve, exp in expiries.items() if exp is None)
     if unannotated:
         joined = ", ".join(unannotated)
         raise SystemExit(
             f".trivyignore entries without '# exp:' deadline ({joined}) are not "
-            "allowed; every temporary suppression must carry one (#378)"
+            + "allowed; every temporary suppression must carry one (#378)"
         )

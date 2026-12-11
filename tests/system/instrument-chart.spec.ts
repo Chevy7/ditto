@@ -43,6 +43,15 @@ test.describe
 			const host = page.locator(`[data-chart-interaction-contract="instrument-candles-${ETF_ID}"]`);
 			await expect(host).toBeVisible();
 			await expect(host.locator("canvas").first()).toBeVisible();
+			await expect(host).toHaveAttribute("data-chart-affordances", /zoom-pan/u);
+
+			// Keyboard zoom changes the exposed visible logical range on the real ChartCockpit.
+			await host.focus();
+			const beforeRange = (await host.getAttribute("data-chart-visible-range")) ?? "";
+			await page.keyboard.press("+");
+			await expect
+				.poll(async () => (await host.getAttribute("data-chart-visible-range")) ?? "")
+				.not.toBe(beforeRange);
 
 			// Primary Answer：最新收盘 + 涨跌 + 区间（真实 API 数据）
 			const answer = page.locator("[data-primary-answer]");

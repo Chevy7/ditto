@@ -89,11 +89,11 @@ _HOST_MATCHERS = {
 _HOST_COMMAND_BASE = {
     "codex": (
         '/usr/bin/env python3 "$(git rev-parse --show-toplevel)/'
-        + 'tooling/agent_harness/hook.py"'
+        + 'tooling/agent_harness/interactive.py"'
     ),
     "zcode": (
         '"${ZCODE_PROJECT_DIR}/.venv/bin/python" '
-        '"${ZCODE_PROJECT_DIR}/tooling/agent_harness/hook.py"'
+        + '"${ZCODE_PROJECT_DIR}/tooling/agent_harness/interactive.py"'
     ),
 }
 
@@ -310,7 +310,7 @@ def _load_json(path: Path, errors: list[str]) -> dict[str, object] | None:
 
 
 def _validate_hook_target(path: Path, errors: list[str]) -> None:
-    if path.is_file() and "tooling/agent_harness/hook.py" not in path.read_text(
+    if path.is_file() and "tooling/agent_harness/interactive.py" not in path.read_text(
         encoding="utf-8"
     ):
         errors.append(f"{path.relative_to(ROOT)} does not target the shared hook")
@@ -445,7 +445,7 @@ def _validate_host_configs(errors: list[str]) -> None:
 
     _validate_hook_target(codex_path, errors)
     _validate_hook_target(zcode_path, errors)
-    hook_script = ROOT / "tooling" / "agent_harness" / "hook.py"
+    hook_script = ROOT / "tooling" / "agent_harness" / "interactive.py"
     if not hook_script.is_file():
         errors.append("shared hook target is missing")
 

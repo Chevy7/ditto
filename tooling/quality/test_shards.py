@@ -133,8 +133,8 @@ def _assign_files(
     """
     total = sum(weights.values())
     budget = (total / count) * 0.6 if total > 0 else 0.0
-    # (每记录秒, 首 nodeid, 记录)：文件粒度时长摊到记录（均匀近似）
-    units: list[tuple[float, str, list[tuple[str, bool]]]] = []
+    # (每记录秒, 首 nodeid, 记录, 所属文件)：文件粒度时长摊到记录（均匀近似）
+    units: list[tuple[float, str, list[tuple[str, bool]], str]] = []
     for name, records in groups.items():
         per_record = weights[name] / len(records)
         if weights[name] > budget and len(records) > 1:
@@ -432,7 +432,7 @@ def refresh_durations(
     if not parsed:
         raise ShardError(
             "junit evidence matched but no testcase resolved under the root — "
-            "wrong working directory or renamed paths?"
+            + "wrong working directory or renamed paths?"
         )
     for module, cases in parsed.items():
         merged[module] = sum(cases.values())

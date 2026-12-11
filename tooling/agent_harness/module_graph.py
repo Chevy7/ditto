@@ -1042,14 +1042,17 @@ def select_affected_tests(
         else frozenset()
     )
     dependent = {path for path in affected if path in graph.test_files}
+    affected_all = (set(changed) & set(graph.facts)) | affected
     return AffectedTests(
         selected=tuple(sorted(changed_tests | dependent | from_conftest | always)),
         changed=tuple(sorted(changed_tests)),
         dependents=tuple(sorted(dependent - changed_tests)),
         conftest=tuple(sorted(from_conftest - changed_tests - dependent)),
         always=tuple(sorted(always)),
-        affected=tuple(sorted(set(changed) & set(graph.facts) | affected)),
+        affected=tuple(sorted(affected_all)),
         changed_modules=len(seeds),
         opaque=graph.incomplete
-        or any(graph.facts[path].opaque for path in affected if not is_test_side(path)),
+        or any(
+            graph.facts[path].opaque for path in affected_all if not is_test_side(path)
+        ),
     )

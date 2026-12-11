@@ -806,7 +806,8 @@ def test_codeowners_and_renovate_are_canonical() -> None:
     codeowners_path = ROOT / ".github" / "CODEOWNERS"
     assert codeowners_path.is_file()
     codeowners = codeowners_path.read_text(encoding="utf-8")
-    assert "@ChevyWang" in codeowners
+    assert "@Chevy7" in codeowners
+    assert "@ChevyWang" not in codeowners
     assert "@chevy" not in codeowners
     assert not (ROOT / ".github" / "CODEOWNER").exists()
     assert not (ROOT / ".github" / "dependabot.yml").exists()

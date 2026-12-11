@@ -16,11 +16,11 @@ import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 
-from tooling.agent_harness.hook import classify_diff
 from tooling.agent_harness.impact_scope import (
     is_backend_source_path,
     is_web_source_path,
 )
+from tooling.agent_harness.policy import classify_diff
 
 FAST_JOBS = frozenset(
     {

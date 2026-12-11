@@ -71,7 +71,8 @@ repos:
         entry: uv run --no-sync basedpyright --warnings
         language: system
         types: [python]
-        files: ^(packages/[^/]+/src|apps/backend/src)/
+        files: ^(?:(?:packages/[^/]+/src|apps/backend/src|tooling/(?:agent_harness|contracts|dev|quality|release)|scripts/architecture)/|scripts/(?:type|test|analyze_slow_tests)\.py$)
+        exclude: ^tooling/[^/]+/tests/
         require_serial: true
 
       - id: basedpyright-tests
@@ -80,6 +81,15 @@ repos:
         language: system
         types: [python]
         files: ^(packages/[^/]+/tests|apps/backend/tests|tooling/[^/]+/tests|tests)/
+        require_serial: true
+
+      # Web Biome（apps/web 增量检查，与 web-lint 同一配置）
+      - id: biome-check
+        name: biome check (web, changed files)
+        entry: bash -c 'cd apps/web && ./node_modules/.bin/biome check --no-errors-on-unmatched "${@#apps/web/}"' --
+        language: system
+        files: ^apps/web/(?:src|scripts)/.*\.(?:ts|tsx|js|mjs|css|json)$
+        exclude: ^(?:apps/web/src/api/generated/|apps/web/src/routeTree\.gen\.ts|apps/web/src/types/api\.d\.ts)
         require_serial: true
 
       # --------------------------------------------------------

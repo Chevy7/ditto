@@ -11,13 +11,22 @@ from unittest.mock import patch
 
 import pytest
 
-from tooling.agent_harness import hook
+from tooling.agent_harness import interactive, runner
 from tooling.agent_harness.lease import (
     LeaseError,
     acquire_lease,
     git_lease_paths,
     release_lease,
 )
+
+
+def _is_denied(response: dict[str, object]) -> bool:
+    specific = response.get("hookSpecificOutput")
+    return (
+        isinstance(specific, dict)
+        and specific.get("hookEventName") == "PreToolUse"
+        and specific.get("permissionDecision") == "deny"
+    )
 
 
 def git(root: Path, *arguments: str) -> None:
@@ -32,18 +41,18 @@ def test_shell_context_regressions_from_independent_review(tmp_path: Path) -> No
     def bash(command: str) -> dict[str, object]:
         return invoke(root, {"tool_name": "Bash", "tool_input": {"command": command}})
 
-    assert bash("cat <<-'EOF'\n\tdata\n\tEOF\ngit reset --hard")["decision"] == "block"
-    assert bash(f"cd {other} | cat; printf x > uv.lock")["decision"] == "block"
+    assert _is_denied(bash("cat <<-'EOF'\n\tdata\n\tEOF\ngit reset --hard"))
+    assert _is_denied(bash(f"cd {other} | cat; printf x > uv.lock"))
     acquire_lease(other, owner="fixture", task="review-regression")
     try:
         assert bash(f"bun run --cwd {other} generate-contracts") == {}
-        assert bash(f"bun --cwd {other} run example > uv.lock")["decision"] == "block"
-        assert bash(f"bun --cwd {root} run generate-contracts")["decision"] == "block"
+        assert _is_denied(bash(f"bun --cwd {other} run example > uv.lock"))
+        assert _is_denied(bash(f"bun --cwd {root} run generate-contracts"))
     finally:
         release_lease(other)
     acquire_lease(root, owner="fixture", task="review-regression")
     try:
-        assert bash(f"bun --cwd {other} run generate-contracts")["decision"] == "block"
+        assert _is_denied(bash(f"bun --cwd {other} run generate-contracts"))
         assert bash(f"bun run --cwd {root} generate-contracts") == {}
         assert bash(f"bun --cwd {other} run example > uv.lock") == {}
     finally:
@@ -60,7 +69,7 @@ def repository(root: Path) -> None:
 
 def invoke(root: Path, payload: object, event: str = "pre-tool") -> dict[str, object]:
     result = subprocess.run(
-        [sys.executable, hook.__file__, "--event", event],
+        [sys.executable, interactive.__file__, "--event", event],
         cwd=root,
         input=json.dumps(payload),
         capture_output=True,
@@ -80,12 +89,12 @@ def test_target_worktree_owns_authorization(tmp_path: Path) -> None:
         "tool_name": "Write",
         "tool_input": {"file_path": str(other / "uv.lock")},
     }
-    assert invoke(root, payload)["decision"] == "block"
+    assert _is_denied(invoke(root, payload))
     acquire_lease(other, owner="fixture", task="hooks-regression")
     try:
         assert invoke(root, payload) == {}
         payload["tool_input"] = {"file_path": str(root / "uv.lock")}
-        assert invoke(root, payload)["decision"] == "block"
+        assert _is_denied(invoke(root, payload))
         for command, denied in (
             (f"git -C {other} commit -m fixture", False),
             (f"git -C {root} commit -m fixture", True),
@@ -100,7 +109,7 @@ def test_target_worktree_owns_authorization(tmp_path: Path) -> None:
                     "tool_input": {"command": command},
                 },
             )
-            assert (response.get("decision") == "block") is denied
+            assert _is_denied(response) is denied
     finally:
         release_lease(other)
 
@@ -134,7 +143,7 @@ def test_external_prose_and_quoted_heredoc_are_not_protected_writes(
         root,
         {"tool_name": "Write", "tool_input": {"file_path": str(tmp_path / "uv.lock")}},
     )
-    assert response["decision"] == "block"
+    assert _is_denied(response)
 
 
 def test_ruff_formats_only_successful_edit_at_effective_directory(
@@ -185,7 +194,7 @@ def test_verification_children_receive_isolated_keyring(tmp_path: Path) -> None:
     with patch.dict(
         os.environ, {"PATH": f"{executable}{os.pathsep}{os.environ['PATH']}"}
     ):
-        result = hook.run_verification(
+        result = runner.run_verification(
             tmp_path, "backend-tests", ["tests/test_environment.py"]
         )
     assert result.ok, result.summary
@@ -241,7 +250,7 @@ def test_host_cancellation_stops_formatter_descendants(tmp_path: Path) -> None:
     )
     executable.chmod(0o755)
     process = subprocess.Popen(
-        [sys.executable, hook.__file__, "--event", "post-tool"],
+        [sys.executable, interactive.__file__, "--event", "post-tool"],
         cwd=root,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,

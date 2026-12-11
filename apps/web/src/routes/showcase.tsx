@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, notFound } from "@tanstack/react-router";
 import { ChartCockpit, type CockpitSeriesSpec } from "@/components/chart";
 import { LoadingSkeleton, Metric, Sparkline } from "@/components/data";
 import { StatusBadge, StatusDot } from "@/components/status";
@@ -6,6 +6,11 @@ import { DittoErrorBoundary, ErrorState } from "@/lib/error-boundary";
 import { StaleIndicator } from "@/lib/stale-indicator";
 
 export const Route = createFileRoute("/showcase")({
+	beforeLoad: () => {
+		if (!import.meta.env.DEV) {
+			throw notFound();
+		}
+	},
 	component: ShowcasePage,
 	staticData: { title: "组件展示" },
 });

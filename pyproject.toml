@@ -26,7 +26,6 @@ dependencies = [
     # packaging<26.3→virtualenv 修复版不可锁）。取最小解锁跳版 0.139 线。
     "fastapi>=0.139,<0.140",
     "pydantic>=2.10,<3",
-    "pydantic-settings>=2.10,<3",
     "httpx>=0.28,<1",
     "python-dotenv>=1.0,<2",
     "loguru>=0.7,<1",
@@ -50,7 +49,6 @@ dependencies = [
     "openai-agents>=0.20.0,<0.21",
     "dishka>=1.8,<2",
     "socksio>=1.0,<2",
-    "importlib-metadata>=8",
 ]
 
 [dependency-groups]
@@ -185,6 +183,7 @@ select = [
     "ANN",
     "S",
     "T20",
+    "TID251",
 ]
 
 ignore = [
@@ -325,9 +324,21 @@ venv = ".venv"
 typeCheckingMode = "standard"
 
 # 源码目录（tests 用独立配置 pyright.tests.json）
-include = ["packages/**/src", "apps/backend/src"]
+include = [
+    "packages/**/src",
+    "apps/backend/src",
+    "tooling/agent_harness",
+    "tooling/contracts",
+    "tooling/dev",
+    "tooling/quality",
+    "tooling/release",
+    "scripts/architecture",
+    "scripts/type.py",
+    "scripts/test.py",
+    "scripts/analyze_slow_tests.py",
+]
 
-# 排除目录（tests 用独立配置）
+# 排除目录（tests 用独立配置；历史一次性脚本待 Phase 3 清理）
 exclude = [
     "**/__pycache__",
     "**/node_modules",
@@ -336,6 +347,10 @@ exclude = [
     "dist",
     "tests",
     "**/tests",
+    "scripts/evidence",
+    "scripts/ops",
+    "scripts/benchmarks",
+    "scripts/acceptance",
 ]
 
 # VS Code 体验：tests 打开也不出红黄线（诊断被抑制）
@@ -393,6 +408,7 @@ extraPaths = [
     "packages/execution/src",
     "packages/backtest/src",
     "packages/application/src",
+    "packages/agent/src",
     "apps/backend/src",
 ]
 
@@ -418,6 +434,7 @@ pythonpath = [
     "packages/execution/src",
     "packages/backtest/src",
     "packages/application/src",
+    "packages/agent/src",
     "apps/backend/src",
 ]
 

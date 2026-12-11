@@ -64,7 +64,7 @@ Inline style 不是一律禁止：图表坐标、虚拟列表尺寸、拖拽位�
   其余规则为 `generated-schema-imports-stay-in-transport-zones`、
   `generated-runtime-contracts-stay-in-core-api` 与 `legacy-api-client-is-forbidden`。
 - Biome：`correctness/noUndeclaredDependencies` 禁止使用未在 `package.json` 声明的依赖，覆盖
-  `src`、全部 `scripts` 与根级 `copilot-baseline.mjs`/`final-verify.mjs`（遗留脚本豁免
+  `src` 与全部 `scripts`（遗留脚本豁免
   formatting/organizeImports 等既有积压，声明检查不豁免；`scripts/agent_harness/**` 与三个门禁
   脚本保持完整 lint）；`style/noRestrictedGlobals` 禁止 `fetch`/`EventSource`/
   `XMLHttpRequest`/`WebSocket` 出现在 `src/api`、`src/mocks`、`src/test` 与测试模块之外——

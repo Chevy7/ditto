@@ -24,9 +24,39 @@ def clear_pyright_cache() -> None:
             shutil.rmtree(cache_dir, ignore_errors=True)
 
 
-def main() -> int:
+def _run_parallel(
+    commands: list[tuple[str, list[str]]],
+) -> int:
+    """Run basedpyright commands concurrently and flush outputs deterministically."""
+    processes: list[tuple[str, list[str], subprocess.Popen[str]]] = []
+    for label, cmd in commands:
+        print(f"Running ({label}): {' '.join(cmd)}", file=sys.stderr)
+        processes.append(
+            (
+                label,
+                cmd,
+                subprocess.Popen(
+                    cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                ),
+            )
+        )
+    exit_code = 0
+    for label, _cmd, process in processes:
+        output, _ = process.communicate()
+        if output:
+            print(f"=== {label} ===", file=sys.stderr)
+            print(output, end="")
+        if process.returncode != 0:
+            exit_code = exit_code or process.returncode
+    return exit_code
+
+
+def main(argv: list[str] | None = None) -> int:
     """主函数"""
-    args = sys.argv[1:]
+    args = list(sys.argv[1:] if argv is None else argv)
 
     # 仅在 --clean 时清除缓存，启用增量检查加速日常开发
     if "--clean" in args:
@@ -35,26 +65,26 @@ def main() -> int:
 
     has_tests = "--tests" in args
     has_all = "--all" in args
+    extra_args = [a for a in args if a not in {"--tests", "--all"}]
 
     if has_all:
-        # 运行所有类型检查
-        print("Running: basedpyright --warnings", file=sys.stderr)
-        rc1 = subprocess.run(["basedpyright", "--warnings"], check=False).returncode
-        print("\nRunning: basedpyright --project pyright.tests.json", file=sys.stderr)
-        rc2 = subprocess.run(
-            ["basedpyright", "--project", "pyright.tests.json"], check=False
-        ).returncode
-        return rc1 or rc2
-    elif has_tests:
-        # 只检查测试代码
-        print("Running: basedpyright --project pyright.tests.json", file=sys.stderr)
-        return subprocess.run(
-            ["basedpyright", "--project", "pyright.tests.json"], check=False
-        ).returncode
-    else:
-        # 默认：只检查源码
-        print("Running: basedpyright --warnings", file=sys.stderr)
-        return subprocess.run(["basedpyright", "--warnings"], check=False).returncode
+        return _run_parallel(
+            [
+                ("src", ["basedpyright", "--warnings", *extra_args]),
+                (
+                    "tests",
+                    ["basedpyright", "--project", "pyright.tests.json", *extra_args],
+                ),
+            ]
+        )
+    if has_tests:
+        cmd = ["basedpyright", "--project", "pyright.tests.json", *extra_args]
+        print(f"Running: {' '.join(cmd)}", file=sys.stderr)
+        return subprocess.run(cmd, check=False).returncode
+
+    cmd = ["basedpyright", "--warnings", *extra_args]
+    print(f"Running: {' '.join(cmd)}", file=sys.stderr)
+    return subprocess.run(cmd, check=False).returncode
 
 
 if __name__ == "__main__":
