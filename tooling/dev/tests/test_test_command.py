@@ -3,7 +3,13 @@
 import sys
 
 import pytest
-from scripts.test import build_pit_commands, build_pytest_command, run_pit_commands
+from scripts.test import (
+    _analyze_pit_args,
+    build_pit_commands,
+    build_pytest_command,
+    main,
+    run_pit_commands,
+)
 
 
 def test_pytest_options_and_paths_are_forwarded(
@@ -126,9 +132,15 @@ def test_pit_mode_respects_explicit_worker_marker_or_junit_overrides() -> None:
     for extra, expect_marker in (
         (["-n0"], True),
         (["-n", "2"], True),
+        (["-vn2"], True),
+        (["-qn0"], True),
         (["--numprocesses=0"], True),
         (["--junitxml=out.xml"], True),
+        (["--junit-xml=out.xml"], True),
+        (["--lf"], True),
+        (["--last-failed", "--lfnf=none"], True),
         (["-m", "pit and unit"], False),
+        (["-qm", "pit"], False),
     ):
         commands = build_pit_commands(extra)
         assert len(commands) == 1, extra
@@ -136,7 +148,52 @@ def test_pit_mode_respects_explicit_worker_marker_or_junit_overrides() -> None:
         if expect_marker:
             assert cmd[cmd.index("-m") + 1] == "pit"
         else:
-            assert cmd.count("-m") == 1
+            assert "-m" not in cmd or cmd.count("-m") == 1
+
+
+def test_pit_mode_handles_info_flags_cov_and_option_value_collisions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Info flags run single-phase without -m pit; --collect-only keeps -m pit.
+    for info_flag in ("--help", "--version", "--markers"):
+        cmds = build_pit_commands([info_flag])
+        assert cmds == [["pytest", "--import-mode=importlib", info_flag]]
+    for collect_flag in ("--collect-only", "--co"):
+        cmds = build_pit_commands([collect_flag])
+        assert len(cmds) == 1
+        assert cmds[0][cmds[0].index("-m") + 1] == "pit"
+        assert collect_flag in cmds[0]
+
+    # --cov=<pkg> disables hardcoded --no-cov and runs single-phase.
+    cov_cmds = build_pit_commands(["--cov=packages/data"])
+    assert len(cov_cmds) == 1
+    assert "--no-cov" not in cov_cmds[0]
+
+    # -k packages / -c pyproject.toml must not false-positive as explicit target paths.
+    assert _analyze_pit_args(["-k", "packages"]).has_explicit_target is False
+    assert _analyze_pit_args(["-c", "pyproject.toml"]).has_explicit_target is False
+    assert _analyze_pit_args(["-vv"]).has_verbosity is True
+    assert "-q" not in build_pit_commands(["-vv"])[0]
+
+    # Conflicting wrapper flags fail closed with exit code 2.
+    monkeypatch.setattr(sys, "argv", ["test.py", "--pit", "--cov"])
+    assert main() == 2
+
+    # Single-phase parallel -n 4 gets thread caps; -n 0 does not.
+    seen_envs: list[dict[str, str]] = []
+
+    def capture_env(_cmd: list[str], env: dict[str, str]) -> int:
+        seen_envs.append(env)
+        return 0
+
+    assert (
+        run_pit_commands(build_pit_commands(["-n", "4"]), {}, runner=capture_env) == 0
+    )
+    assert seen_envs[-1]["POLARS_MAX_THREADS"] == "1"
+    assert (
+        run_pit_commands(build_pit_commands(["-n", "0"]), {}, runner=capture_env) == 0
+    )
+    assert "POLARS_MAX_THREADS" not in seen_envs[-1]
 
 
 @pytest.mark.parametrize(

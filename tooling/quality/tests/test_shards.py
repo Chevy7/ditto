@@ -218,6 +218,29 @@ def test_prune_and_refresh_durations_drop_deleted_test_files(tmp_path: Path) -> 
         "pkg/tests/unit/test_live_a.py": 2.0,
     }
 
+    # Fail closed on missing manifest, total wipe (wrong root), and escaping paths.
+    with pytest.raises(ShardError, match="does not exist"):
+        prune_durations(tmp_path / "missing.json", root=tmp_path)
+
+    manifest.write_text(
+        json.dumps(
+            {
+                "pkg/tests/unit/test_live_a.py": 1.0,
+                "../outside.py": 2.0,
+                str(live_b.resolve()): 3.0,
+            }
+        ),
+        encoding="utf-8",
+    )
+    kept_safe, removed_safe = prune_durations(manifest, root=tmp_path)
+    assert kept_safe == {"pkg/tests/unit/test_live_a.py": 1.0}
+    assert set(removed_safe) == {"../outside.py", str(live_b.resolve())}
+
+    wrong_root = tmp_path / "subdir"
+    wrong_root.mkdir()
+    with pytest.raises(ShardError, match="remove every entry"):
+        prune_durations(manifest, root=wrong_root)
+
 
 @pytest.mark.parametrize(
     "corruption",

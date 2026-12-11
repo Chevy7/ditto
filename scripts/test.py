@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 # scripts/ 不在 sys.path 上；引导仓库根后共享同一 fast 选择表达式。
@@ -46,37 +47,177 @@ _WRAPPER_FLAGS = frozenset(
         "--cov-xml",
     }
 )
+_SHORT_VALUE_FLAGS = frozenset({"k", "m", "n", "c", "o", "p", "r", "W"})
+_LONG_VALUE_FLAGS = frozenset(
+    {
+        "--numprocesses",
+        "--junitxml",
+        "--junit-xml",
+        "--rootdir",
+        "--basetemp",
+        "--confcutdir",
+        "--maxfail",
+        "--tb",
+        "--timeout",
+        "--durations",
+        "--durations-min",
+        "--log-level",
+        "--log-cli-level",
+        "--cov",
+        "--cov-report",
+        "--dist",
+        "--tx",
+        "--import-mode",
+        "--lfnf",
+    }
+)
+_INFO_ONLY_FLAGS = frozenset(
+    {
+        "-h",
+        "--help",
+        "-V",
+        "--version",
+        "--markers",
+        "--fixtures",
+        "--fixtures-per-test",
+    }
+)
+_COLLECT_ONLY_FLAGS = frozenset(
+    {
+        "--collect-only",
+        "--co",
+        "--setup-plan",
+        "--setup-only",
+    }
+)
+_LAST_FAILED_FLAGS = frozenset({"--lf", "--last-failed", "--ff", "--failed-first"})
 
 
-def _has_short_flag(args: Sequence[str], flag: str) -> bool:
-    """Return True when a short flag (e.g. ``-n`` or ``-m``) appears in ``args``."""
-    return any(
-        arg == flag or (arg.startswith(flag) and not arg.startswith("--"))
-        for arg in args
-    )
+@dataclass
+class _PitArgState:
+    has_workers: bool = False
+    has_marker: bool = False
+    has_junit: bool = False
+    has_info_only: bool = False
+    has_collect_only: bool = False
+    has_last_failed: bool = False
+    has_cov: bool = False
+    has_verbosity: bool = False
+    has_explicit_target: bool = False
+    has_pyargs_or_argfile: bool = False
+    parallel_workers: bool = False
+
+    @property
+    def needs_single_phase(self) -> bool:
+        return (
+            self.has_workers
+            or self.has_marker
+            or self.has_junit
+            or self.has_info_only
+            or self.has_collect_only
+            or self.has_last_failed
+            or self.has_cov
+        )
 
 
-def _has_explicit_target_path(args: Sequence[str], *, root: Path | None = None) -> bool:
-    """Return True when ``args`` already contains an on-disk test path or nodeid."""
-    base = root or Path.cwd()
-    for arg in args:
-        if arg.startswith("-"):
-            continue
-        candidate = Path(arg.split("::", maxsplit=1)[0])
-        if (candidate if candidate.is_absolute() else base / candidate).exists():
-            return True
+def _worker_value_is_parallel(value: str) -> bool:
+    return value not in {"", "0"}
+
+
+def _path_exists(arg: str, base: Path) -> bool:
+    candidate = Path(arg.split("::", maxsplit=1)[0])
+    return (candidate if candidate.is_absolute() else base / candidate).exists()
+
+
+def _apply_short_cluster(
+    state: _PitArgState,
+    arg: str,
+    next_arg: str | None,
+) -> bool:
+    """Apply a single-dash option cluster to ``state``; return True if next consumed."""
+    chars = arg[1:]
+    for idx, ch in enumerate(chars):
+        rest = chars[idx + 1 :]
+        if ch == "n":
+            state.has_workers = True
+            value = rest if rest else (next_arg or "")
+            state.parallel_workers = _worker_value_is_parallel(value)
+            return not rest
+        if ch == "m":
+            state.has_marker = True
+            return not rest
+        if ch in _SHORT_VALUE_FLAGS:
+            return not rest
+        if ch in {"h", "V"}:
+            state.has_info_only = True
+        elif ch in {"v", "q"}:
+            state.has_verbosity = True
     return False
 
 
-def _pit_has_explicit_override(args: Sequence[str]) -> bool:
-    has_workers = _has_short_flag(args, "-n") or any(
-        arg == "--numprocesses" or arg.startswith("--numprocesses=") for arg in args
-    )
-    has_marker = _has_short_flag(args, "-m")
-    has_junit = any(
-        arg == "--junitxml" or arg.startswith("--junitxml=") for arg in args
-    )
-    return has_workers or has_marker or has_junit
+def _apply_long_option(
+    state: _PitArgState,
+    arg: str,
+    next_arg: str | None,
+) -> bool:
+    """Apply a ``--...`` option to ``state``; return True if ``next_arg`` consumed."""
+    consumed = False
+    if arg == "--pyargs":
+        state.has_pyargs_or_argfile = True
+    elif arg in _INFO_ONLY_FLAGS:
+        state.has_info_only = True
+    elif arg in _COLLECT_ONLY_FLAGS:
+        state.has_collect_only = True
+    elif arg in _LAST_FAILED_FLAGS:
+        state.has_last_failed = True
+    elif arg in {"--verbose", "--quiet"}:
+        state.has_verbosity = True
+    else:
+        name, sep, value = arg.partition("=")
+        consumed = not sep and next_arg is not None
+        if name == "--numprocesses":
+            state.has_workers = True
+            state.parallel_workers = _worker_value_is_parallel(
+                value if sep else (next_arg or "")
+            )
+        elif name in {"--junitxml", "--junit-xml"}:
+            state.has_junit = True
+        elif name == "--cov":
+            state.has_cov = True
+        else:
+            consumed = consumed and name in _LONG_VALUE_FLAGS
+    return consumed
+
+
+def _analyze_pit_args(args: Sequence[str], *, root: Path | None = None) -> _PitArgState:
+    base = root or Path.cwd()
+    state = _PitArgState()
+    after_double_dash = False
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        next_arg = args[index + 1] if index + 1 < len(args) else None
+        index += 1
+
+        if after_double_dash:
+            state.has_explicit_target = state.has_explicit_target or _path_exists(
+                arg, base
+            )
+        elif arg == "--":
+            after_double_dash = True
+        elif arg.startswith("@"):
+            state.has_pyargs_or_argfile = True
+        elif arg.startswith("--"):
+            if _apply_long_option(state, arg, next_arg):
+                index += 1
+        elif arg.startswith("-") and len(arg) > 1:
+            if _apply_short_cluster(state, arg, next_arg) and next_arg is not None:
+                index += 1
+        else:
+            state.has_explicit_target = state.has_explicit_target or _path_exists(
+                arg, base
+            )
+    return state
 
 
 def build_pit_commands(
@@ -87,22 +228,19 @@ def build_pit_commands(
 ) -> list[list[str]]:
     """Build two-phase (parallel + serial) PIT commands unless caller overrides."""
     extra = list(forwarded)
-    has_workers = _has_short_flag(extra, "-n") or any(
-        arg == "--numprocesses" or arg.startswith("--numprocesses=") for arg in extra
-    )
-    has_marker = _has_short_flag(extra, "-m")
-    has_junit = any(
-        arg == "--junitxml" or arg.startswith("--junitxml=") for arg in extra
-    )
-    quiet = [] if any(arg in {"-v", "--verbose"} for arg in extra) else ["-q"]
+    info = _analyze_pit_args(extra)
+    quiet = [] if info.has_verbosity else ["-q"]
+    no_cov = [] if info.has_cov else ["--no-cov"]
 
-    if has_workers or has_marker or has_junit:
+    if info.needs_single_phase:
         cmd = ["pytest", "--import-mode=importlib"]
-        if not has_marker:
-            cmd.extend(["-m", "pit"])
-        if not has_workers:
-            cmd.extend(["-n", "0"])
-        cmd.extend([*quiet, "--no-cov", *extra])
+        if not info.has_info_only:
+            if not info.has_marker:
+                cmd.extend(["-m", "pit"])
+            if not info.has_workers:
+                cmd.extend(["-n", "0"])
+            cmd.extend([*quiet, *no_cov])
+        cmd.extend(extra)
         return [cmd]
 
     commands: list[list[str]] = []
@@ -161,9 +299,15 @@ def _collect_pit_file_groups(
             "pit",
             *forwarded,
         ]
-        rc = subprocess.run(cmd, env=environment, check=False).returncode
-        if rc != 0:
-            return rc, [], []
+        completed = subprocess.run(
+            cmd, env=environment, capture_output=True, text=True, check=False
+        )
+        if completed.returncode != 0:
+            if completed.stdout:
+                sys.stdout.write(completed.stdout)
+            if completed.stderr:
+                sys.stderr.write(completed.stderr)
+            return completed.returncode, [], []
         if not inventory_path.is_file():
             return _PYTEST_NO_TESTS_COLLECTED, [], []
         raw: list[list[object]] = json.loads(inventory_path.read_text(encoding="utf-8"))
@@ -184,6 +328,14 @@ def _collect_pit_file_groups(
         return 0, parallel_files, serial_files
 
 
+def _parallel_env(environment: dict[str, str]) -> dict[str, str]:
+    return {
+        "POLARS_MAX_THREADS": "1",
+        "OMP_NUM_THREADS": "1",
+        **environment,
+    }
+
+
 def run_pit_commands(
     commands: Sequence[Sequence[str]],
     environment: dict[str, str],
@@ -197,26 +349,16 @@ def run_pit_commands(
         return _PYTEST_NO_TESTS_COLLECTED
     if len(commands) == 1:
         single = list(commands[0])
+        single_info = _analyze_pit_args(single[1:])
         single_env = (
-            {
-                "POLARS_MAX_THREADS": "1",
-                "OMP_NUM_THREADS": "1",
-                **environment,
-            }
-            if "-n" in single and "auto" in single
-            else environment
+            _parallel_env(environment) if single_info.parallel_workers else environment
         )
         print(f"Running: {' '.join(single)}", file=sys.stderr)
         return execute(single, single_env)
 
     parallel_cmd, serial_cmd = list(commands[0]), list(commands[1])
-    parallel_env = {
-        "POLARS_MAX_THREADS": "1",
-        "OMP_NUM_THREADS": "1",
-        **environment,
-    }
     print(f"Running (parallel PIT): {' '.join(parallel_cmd)}", file=sys.stderr)
-    rc_parallel = execute(parallel_cmd, parallel_env)
+    rc_parallel = execute(parallel_cmd, _parallel_env(environment))
     if rc_parallel not in {0, _PYTEST_NO_TESTS_COLLECTED}:
         return rc_parallel
 
@@ -299,9 +441,22 @@ def main() -> int:
     }
     args = sys.argv[1:]
     if "--pit" in args:
-        forwarded = [arg for arg in args if arg not in _WRAPPER_FLAGS]
-        if _pit_has_explicit_override(forwarded) or _has_explicit_target_path(
-            forwarded
+        conflicting = sorted(
+            {arg for arg in args if arg in _WRAPPER_FLAGS and arg != "--pit"}
+        )
+        if conflicting:
+            print(
+                "error: --pit cannot be combined with wrapper flags: "
+                + f"{', '.join(conflicting)}",
+                file=sys.stderr,
+            )
+            return 2
+        forwarded = [arg for arg in args if arg != "--pit"]
+        analysis = _analyze_pit_args(forwarded)
+        if (
+            analysis.needs_single_phase
+            or analysis.has_explicit_target
+            or analysis.has_pyargs_or_argfile
         ):
             return run_pit_commands(build_pit_commands(forwarded), environment)
         rc, parallel_files, serial_files = _collect_pit_file_groups(

@@ -407,20 +407,45 @@ def _glob_junit(pattern: str) -> list[Path]:
     return sorted(root.glob(str(Path(*rest))))
 
 
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _is_live_repo_module(base: Path, module: str) -> bool:
+    """Return True iff ``module`` is an existing file contained inside ``base``."""
+    candidate_rel = Path(module)
+    if candidate_rel.is_absolute() or ".." in candidate_rel.parts:
+        return False
+    resolved_base = base.resolve()
+    target = base / candidate_rel
+    if not target.is_file():
+        return False
+    return target.resolve().is_relative_to(resolved_base)
+
+
 def prune_durations(
     manifest: Path, *, root: Path | None = None
 ) -> tuple[dict[str, float], list[str]]:
-    """Remove manifest entries whose test files no longer exist on disk."""
-    base = root or Path.cwd()
+    """Remove manifest entries whose test files no longer exist under ``root``."""
+    if not manifest.is_file():
+        raise ShardError(f"duration manifest does not exist: {manifest}")
+    base = root or _REPO_ROOT
     existing = _read_duration_manifest(manifest)
     kept: dict[str, float] = {}
     removed: list[str] = []
     for module, seconds in sorted(existing.items()):
-        if (base / module).is_file():
+        if _is_live_repo_module(base, module):
             kept[module] = round(seconds, 3)
         else:
             removed.append(module)
-    manifest.write_text(json.dumps(kept, indent=0, separators=(",", ":")) + "\n")
+    if existing and not kept:
+        raise ShardError(
+            "prune would remove every entry from the duration manifest — "
+            + f"check --root ({base})"
+        )
+    manifest.write_text(
+        json.dumps(kept, indent=0, separators=(",", ":")) + "\n",
+        encoding="utf-8",
+    )
     return kept, removed
 
 
@@ -440,7 +465,7 @@ def refresh_durations(
     上的文件保留旧值，默认裁剪已删除文件的死条目（`prune=True`）。
     清单只是均衡权重：缺失/过期仅降精度，不影响分配确定性与完固性。
     """
-    base = root or Path.cwd()
+    base = root or _REPO_ROOT
     merged = _read_duration_manifest(manifest)
     paths: list[Path] = []
     for pattern in junit_globs:
@@ -462,10 +487,13 @@ def refresh_durations(
         merged = {
             module: seconds
             for module, seconds in merged.items()
-            if (base / module).is_file()
+            if _is_live_repo_module(base, module)
         }
     payload = {name: round(seconds, 3) for name, seconds in sorted(merged.items())}
-    manifest.write_text(json.dumps(payload, indent=0, separators=(",", ":")) + "\n")
+    manifest.write_text(
+        json.dumps(payload, indent=0, separators=(",", ":")) + "\n",
+        encoding="utf-8",
+    )
     return payload
 
 
@@ -482,6 +510,7 @@ def main() -> int:
     parser.add_argument("--index", type=int, default=0)
     parser.add_argument("--junit-glob", action="append", default=[])
     parser.add_argument("--manifest", type=Path, default=_DURATION_MANIFEST)
+    parser.add_argument("--root", type=Path, default=_REPO_ROOT)
     parser.add_argument("--no-prune", action="store_true")
     # #538：容量慢车道移深度层后，快速门合并只核分片证据；默认仍要求
     # capacity 证据（本地全量口径不变），快速门显式声明跳过。
@@ -492,9 +521,16 @@ def main() -> int:
     if args.mode == "refresh-durations":
         if not args.junit_glob:
             parser.error("refresh-durations requires at least one --junit-glob")
-        refresh_durations(args.junit_glob, args.manifest, prune=not args.no_prune)
+        refresh_durations(
+            args.junit_glob,
+            args.manifest,
+            root=args.root,
+            prune=not args.no_prune,
+        )
     elif args.mode == "prune-durations":
-        kept, removed = prune_durations(args.manifest)
+        if args.no_prune:
+            parser.error("--no-prune is only valid with refresh-durations")
+        kept, removed = prune_durations(args.manifest, root=args.root)
         print(
             f"shard_durations: pruned {len(removed)} dead entries, "
             + f"{len(kept)} remaining"
