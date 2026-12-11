@@ -28,19 +28,6 @@ def metrics_registry() -> CollectorRegistry:
     return CollectorRegistry()
 
 
-@pytest.fixture(autouse=True)
-def ensure_sqlite_cleanup() -> Generator[None]:
-    """确保 SQLite 连接在测试后正确关闭（Windows 兼容）。
-
-    Windows 文件锁机制更严格，SQLite 连接未正确关闭会导致临时文件无法删除。
-    通过强制垃圾回收确保连接在测试间被释放。
-    """
-    yield
-    import gc
-
-    gc.collect()
-
-
 # serial 由根 layering 规则按 tests/integration 目录赋予；conftest 的
 # pytestmark 声明从不生效，已删除该 no-op（#330 B1）。
 

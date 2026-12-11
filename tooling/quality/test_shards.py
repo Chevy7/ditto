@@ -407,18 +407,40 @@ def _glob_junit(pattern: str) -> list[Path]:
     return sorted(root.glob(str(Path(*rest))))
 
 
+def prune_durations(
+    manifest: Path, *, root: Path | None = None
+) -> tuple[dict[str, float], list[str]]:
+    """Remove manifest entries whose test files no longer exist on disk."""
+    base = root or Path.cwd()
+    existing = _read_duration_manifest(manifest)
+    kept: dict[str, float] = {}
+    removed: list[str] = []
+    for module, seconds in sorted(existing.items()):
+        if (base / module).is_file():
+            kept[module] = round(seconds, 3)
+        else:
+            removed.append(module)
+    manifest.write_text(json.dumps(kept, indent=0, separators=(",", ":")) + "\n")
+    return kept, removed
+
+
 def refresh_durations(
-    junit_globs: Sequence[str], manifest: Path, *, root: Path | None = None
+    junit_globs: Sequence[str],
+    manifest: Path,
+    *,
+    root: Path | None = None,
+    prune: bool = True,
 ) -> dict[str, float]:
     """
     Merge per-file totals from junit evidence into the duration manifest (#326).
 
     复用 slow_test_gate 的 junit 解析（module 定位权威实现）；批内同
     用例多次观测取最大（parse_junit 既有语义），**本批出现的文件替换
-    旧值**——优化变快或瞬时离群后清单能回落；未在本批出现的文件保留
-    旧值。清单只是均衡权重：缺失/过期仅降精度，不影响分配确定性与完
-    固性。
+    旧值**——优化变快或瞬时离群后清单能回落；未在本批出现但仍在磁盘
+    上的文件保留旧值，默认裁剪已删除文件的死条目（`prune=True`）。
+    清单只是均衡权重：缺失/过期仅降精度，不影响分配确定性与完固性。
     """
+    base = root or Path.cwd()
     merged = _read_duration_manifest(manifest)
     paths: list[Path] = []
     for pattern in junit_globs:
@@ -428,7 +450,7 @@ def refresh_durations(
         paths.extend(matched)
     # 全部 pattern 的路径聚合后一次解析：跨片/跨车道同模块观测按
     # parse_junit 既有 per-case max 聚合，结果不依赖参数顺序（#326 评审）。
-    parsed = parse_junit(paths, root or Path.cwd())
+    parsed = parse_junit(paths, base)
     if not parsed:
         raise ShardError(
             "junit evidence matched but no testcase resolved under the root — "
@@ -436,6 +458,12 @@ def refresh_durations(
         )
     for module, cases in parsed.items():
         merged[module] = sum(cases.values())
+    if prune:
+        merged = {
+            module: seconds
+            for module, seconds in merged.items()
+            if (base / module).is_file()
+        }
     payload = {name: round(seconds, 3) for name, seconds in sorted(merged.items())}
     manifest.write_text(json.dumps(payload, indent=0, separators=(",", ":")) + "\n")
     return payload
@@ -445,7 +473,8 @@ def main() -> int:
     """Run a shard or combine authenticated complete coverage."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "mode", choices=("run", "combine", "capacity", "refresh-durations")
+        "mode",
+        choices=("run", "combine", "capacity", "refresh-durations", "prune-durations"),
     )
     parser.add_argument("--output", type=Path, default=Path("build/test-shards"))
     parser.add_argument("--commit")
@@ -453,6 +482,7 @@ def main() -> int:
     parser.add_argument("--index", type=int, default=0)
     parser.add_argument("--junit-glob", action="append", default=[])
     parser.add_argument("--manifest", type=Path, default=_DURATION_MANIFEST)
+    parser.add_argument("--no-prune", action="store_true")
     # #538：容量慢车道移深度层后，快速门合并只核分片证据；默认仍要求
     # capacity 证据（本地全量口径不变），快速门显式声明跳过。
     parser.add_argument("--skip-capacity", action="store_true")
@@ -462,7 +492,13 @@ def main() -> int:
     if args.mode == "refresh-durations":
         if not args.junit_glob:
             parser.error("refresh-durations requires at least one --junit-glob")
-        refresh_durations(args.junit_glob, args.manifest)
+        refresh_durations(args.junit_glob, args.manifest, prune=not args.no_prune)
+    elif args.mode == "prune-durations":
+        kept, removed = prune_durations(args.manifest)
+        print(
+            f"shard_durations: pruned {len(removed)} dead entries, "
+            + f"{len(kept)} remaining"
+        )
     else:
         if not args.commit:
             parser.error(f"{args.mode} requires --commit")
