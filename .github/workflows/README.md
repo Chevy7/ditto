@@ -13,7 +13,7 @@ merge freeze 变量与发布 attestation 的 job 局部开放。
   OpenAPI conformance 红线证据、api-contract、架构/harness（`task harness-check` 覆盖
   `tooling/release/tests`，不再单起重复的 `release-policy` job；浅克隆）、Web 质量/
   Patch 覆盖率门/构建（纯后端改动不触发无消费者的 `web-build`）、安全快检（PR 增量 gitleaks+OSV）。
-  所有 job 经 `setup-toolchain --workspace python|web|both` 按栈隔离安装运行时。快速门目标 p50 ≤5 分钟（#501）：
+  所有 job 经 `setup-toolchain` 的 `workspace: python|web|both` 输入（底层由 `tooling/dev/toolchain.py --workspace` 执行）按栈隔离安装运行时。快速门目标 p50 ≤5 分钟（#501）：
   目标而非门，超时如实报告不判失败。
 - **`deep-ci.yml` 深度层（异步，不阻断当前 PR）**：平台冒烟（只跑 macOS，按月槽缓存 `libomp`，
   主干/全量路径顺序运行 `task check-web` 与 `task check-backend` 避免 3 vCPU 争用；Windows 一路 2026-12-10 拿掉——维护者环境只有 macOS 与 Linux。被删的一路是
@@ -80,7 +80,8 @@ coverage 4 条红线、snapshot 回归、gitleaks/OSV）合并前不变。
 `security.yml` 由两个工作流通过 `workflow_call` 调用：
 
 - 快速门：`full-analysis=false` → gitleaks（digest-pinned，逐 finding fingerprint 放行；PR 仅扫
-  `base..head` 增量，非 PR 或浅历史无法定界时回退 `--all` 全史；本地增量由 pre-commit gitleaks hook 覆盖）
+  `base..head` 增量，若浅历史无法定界则先 `--unshallow` 并在仍无法定位 merge-base 时 fail-closed
+  `exit 1`，`--all` 全史仅用于非 PR / `full-analysis=true`；本地增量由 pre-commit gitleaks hook 覆盖）
   + OSV 递归锁文件扫描；
 - 深度层：`full-analysis=true, skip-quick=true` → CodeQL（Python、JavaScript/
   TypeScript、Actions matrix，本地分析+证据工件+Code Scanning 上传）；
@@ -136,8 +137,9 @@ cache）在读取 `HEAD` 并给制品写入 `git_sha` 前，会检查 staged、u
   [GitHub Code Security](https://docs.github.com/en/code-security/concepts/code-scanning/codeql/codeql-code-scanning)；
 - 启用 artifact attestations；私有或内部仓库需要
   [GitHub Enterprise Cloud](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations)；
-- agent 侧事件消费启用时配置 `DITTO_AGENT_PAT` secret（可选，未配置时通知仅落
-  run 摘要）；
+- 配置具备 Actions Variables 读写权限的 `DITTO_AGENT_PAT` secret（**必需**：`ci-gate`、
+  `freeze-manager` 与 `release.yml` 依赖它对 `DEEP_LAYER_MERGE_FREEZE` 执行 fail-closed 读写，
+  403 会直接阻断；`notify.yml` 亦复用该 PAT 发送 `repository_dispatch`）；
 - 安装并授权 Renovate GitHub App，只保留 Renovate 一个依赖机器人；
 - 配置 tag/release ruleset，限制 `v*` tag 创建权限；
 - 如仓库属于组织，配置 Actions allowlist，仅允许已批准的 SHA-pinned Action。

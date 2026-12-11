@@ -483,4 +483,8 @@ def test_normalize_repo_path_preserves_leading_dot_directories(tmp_path: Path) -
         coverage_gate.normalize_repo_path("././packages/risk/src/limits.py", tmp_path)
         == "packages/risk/src/limits.py"
     )
+    assert (
+        coverage_gate.normalize_repo_path(".//packages/risk/src/limits.py", tmp_path)
+        == "packages/risk/src/limits.py"
+    )
     assert coverage_gate.is_ignored_path(".github/workflows/ci.yml") is False

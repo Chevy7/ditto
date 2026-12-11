@@ -74,10 +74,7 @@ class GateReport:
 
 def _strip_leading_dot_slash(path: str) -> str:
     """Strip leading ``./`` prefixes without mangling dotfiles like ``.github/...``."""
-    result = path.replace("\\", "/")
-    while result.startswith("./"):
-        result = result[2:]
-    return result
+    return re.sub(r"^(?:\./+)+", "", path.replace("\\", "/"))
 
 
 def is_ignored_path(path: str) -> bool:

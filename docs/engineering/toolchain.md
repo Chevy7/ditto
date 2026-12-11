@@ -248,9 +248,9 @@ pytest）。受影响阶梯把 `tooling/` 下被选中的测试交给 `scripts/t
 
 ### 2026-12-11 Phase 0 CI 瘦身与按栈隔离基线（`local-179` Batch 0A/0B/0C）
 
-Batch 0A–0C 对本地与远端 CI 执行了六项结构提速与隔离修复（代码事实见 `setup-toolchain/action.yml`、`ci.yml`、`deep-ci.yml`、`security.yml` 与 `deploy/docker/Dockerfile`）：
+Batch 0A–0C 对本地与远端 CI 执行了五项结构提速与隔离修复（代码事实见 `setup-toolchain/action.yml`、`ci.yml`、`deep-ci.yml`、`security.yml` 与 `deploy/docker/Dockerfile`）：
 
-- **按 Workspace 隔离运行时**：`tooling/dev/toolchain.py --workspace python|web|both` + `setup-toolchain` 条件安装，13 个 Python job 跳过 Node/Bun，Web job 跳过 `uv`/`.venv`。
+- **按 Workspace 隔离运行时**：`tooling/dev/toolchain.py --workspace python|web|both` + `setup-toolchain` 条件安装，Python-only job 跳过 Node/Bun，Web job 跳过 `uv`/`.venv`。
 - **消除重复构建与全史克隆**：纯后端快速门移除无消费者的 `web-build`；`deep-ci.yml` 新增单次 `deep-web-build` 共享 `apps/web/dist` 给 `system-e2e` 与 `container-smoke`（后者切为 `workspace: python`）；`architecture-harness` 回归浅克隆；PR 快速门 `gitleaks` 改扫 `base..head` 增量（全史保留在 `push`/`schedule`/`full-analysis`）。
 - **消除 5× pytest 重复收集**：`slow_test_gate.py --markers build/marker-dump/markers.json` 直接复用同 run 的 `marker-dump` 工件。
 - **macOS `platform-smoke` 缓存与零争用**：按月槽缓存 Homebrew `libomp`；原并行执行 `check-backend & check-web` 在 3 vCPU `macos-15` runner 上与 `scripts/type.py --all` 并发双跑 `basedpyright` 产生严重 CPU 争用（导致 Vitest 5s 交互测试超时、单次膨胀至 20–24 分钟），改为顺序先 `task check-web` 后 `task check-backend`。

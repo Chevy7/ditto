@@ -408,12 +408,32 @@ def test_merge_freeze_state_machine() -> None:
 
 def test_merge_freeze_fails_closed_on_403() -> None:
     """403=token 无变量能力：DITTO_AGENT_PAT 已就位，读写与读回均须 fail-closed."""
+    existing = {
+        "value": (
+            "deep layer red on main; lanes=container-smoke; "
+            "run=https://example.invalid/o/r/actions/runs/9; sha=aaaaaaaa"
+        )
+    }
     with pytest.MonkeyPatch().context() as patches:
         patches.delenv("GH_TOKEN", raising=False)
         for result, stubs in (
             ("success", {"GET /DEEP_LAYER_MERGE_FREEZE": [403, {}]}),
             ("failure", {"GET /DEEP_LAYER_MERGE_FREEZE": [403, {}]}),
             ("failure", {"POST /variables": [403, {}]}),
+            (
+                "failure",
+                {
+                    "GET /DEEP_LAYER_MERGE_FREEZE": [200, existing],
+                    "PATCH /DEEP_LAYER_MERGE_FREEZE": [403, {}],
+                },
+            ),
+            (
+                "failure",
+                {
+                    "GET /DEEP_LAYER_MERGE_FREEZE": [[404, {}], [403, {}]],
+                    "POST /variables": [201, {}],
+                },
+            ),
         ):
             code, output = _run_freeze_manager(
                 patches,

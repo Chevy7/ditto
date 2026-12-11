@@ -582,6 +582,20 @@ class Python39InteractiveHookCompatibilityTests(unittest.TestCase):
                 f"{rel}:{node.lineno} unconditionally imports datetime.UTC"
             )
 
+    @staticmethod
+    def _catches_import_error(node: ast.Try) -> bool:
+        for handler in node.handlers:
+            if handler.type is None:
+                return True
+            names = {
+                child.id
+                for child in ast.walk(handler.type)
+                if isinstance(child, ast.Name)
+            }
+            if names & {"ImportError", "ModuleNotFoundError", "Exception"}:
+                return True
+        return False
+
     def test_interactive_hook_modules_parse_and_avoid_py310_runtime_constructs(
         self,
     ) -> None:
@@ -599,7 +613,7 @@ class Python39InteractiveHookCompatibilityTests(unittest.TestCase):
             guarded_imports = {
                 id(stmt)
                 for node in ast.walk(tree)
-                if isinstance(node, ast.Try)
+                if isinstance(node, ast.Try) and self._catches_import_error(node)
                 for stmt in node.body
                 if isinstance(stmt, (ast.Import, ast.ImportFrom))
             }
@@ -609,6 +623,13 @@ class Python39InteractiveHookCompatibilityTests(unittest.TestCase):
                     self._assert_py39_call(rel, node)
                 elif isinstance(node, (ast.Import, ast.ImportFrom)):
                     self._assert_py39_import(rel, node, guarded_imports)
+                elif (
+                    isinstance(node, ast.Attribute)
+                    and node.attr == "UTC"
+                    and isinstance(node.value, ast.Name)
+                    and node.value.id == "datetime"
+                ):
+                    raise AssertionError(f"{rel}:{node.lineno} accesses datetime.UTC")
 
     def test_system_python3_can_import_interactive_hook_when_present(self) -> None:
         system_python = Path("/usr/bin/python3")
@@ -617,10 +638,14 @@ class Python39InteractiveHookCompatibilityTests(unittest.TestCase):
         completed = subprocess.run(
             [
                 str(system_python),
+                "-E",
                 "-B",
                 "-c",
                 "import sys; sys.path.insert(0, sys.argv[1]); "
-                "import tooling.agent_harness.interactive",
+                "import tooling.agent_harness.interactive, "
+                "tooling.agent_harness.policy, "
+                "tooling.agent_harness.lease, "
+                "tooling.agent_harness.repository_policy",
                 str(ROOT),
             ],
             capture_output=True,
