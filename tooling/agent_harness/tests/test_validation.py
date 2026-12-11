@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import json
 import shutil
 import subprocess
@@ -518,6 +519,140 @@ class FormatFixtureTests(unittest.TestCase):
             errors.clear()
             validate_module._validate_bun_only(root, errors)
             assert errors == []
+
+
+class Python39InteractiveHookCompatibilityTests(unittest.TestCase):
+    """Guard Codex interactive hook modules against Python 3.10+ regressions."""
+
+    _PY39_MODULES = (
+        "tooling/agent_harness/interactive.py",
+        "tooling/agent_harness/policy.py",
+        "tooling/agent_harness/lease.py",
+        "tooling/agent_harness/repository_policy.py",
+    )
+
+    @staticmethod
+    def _has_bitor_union(node: ast.AST) -> bool:
+        return any(
+            isinstance(child, ast.BinOp) and isinstance(child.op, ast.BitOr)
+            for child in ast.walk(node)
+        )
+
+    @classmethod
+    def _assert_py39_call(cls, rel: str, node: ast.Call) -> None:
+        func_name = (
+            node.func.id
+            if isinstance(node.func, ast.Name)
+            else node.func.attr
+            if isinstance(node.func, ast.Attribute)
+            else None
+        )
+        if func_name in {"isinstance", "issubclass"} and len(node.args) >= 2:
+            assert not cls._has_bitor_union(node.args[1]), (
+                f"{rel}:{node.lineno} uses Py3.10+ X | Y in {func_name}"
+            )
+        if func_name == "zip":
+            assert not any(kw.arg == "strict" for kw in node.keywords), (
+                f"{rel}:{node.lineno} uses Py3.10+ zip(strict=...)"
+            )
+        if func_name == "dataclass":
+            bad_kw = [
+                kw.arg
+                for kw in node.keywords
+                if kw.arg in {"slots", "kw_only", "match_args"}
+            ]
+            assert not bad_kw, f"{rel}:{node.lineno} uses Py3.10+ dataclass({bad_kw})"
+
+    @staticmethod
+    def _assert_py39_import(
+        rel: str,
+        node: ast.Import | ast.ImportFrom,
+        guarded_imports: set[int],
+    ) -> None:
+        if id(node) in guarded_imports:
+            return
+        if isinstance(node, ast.Import):
+            bad = [a.name for a in node.names if a.name == "tomllib"]
+            assert not bad, f"{rel}:{node.lineno} unconditionally imports {bad}"
+            return
+        if node.module == "tomllib":
+            raise AssertionError(f"{rel}:{node.lineno} unconditionally imports tomllib")
+        if node.module == "datetime" and any(a.name == "UTC" for a in node.names):
+            raise AssertionError(
+                f"{rel}:{node.lineno} unconditionally imports datetime.UTC"
+            )
+
+    @staticmethod
+    def _catches_import_error(node: ast.Try) -> bool:
+        for handler in node.handlers:
+            if handler.type is None:
+                return True
+            names = {
+                child.id
+                for child in ast.walk(handler.type)
+                if isinstance(child, ast.Name)
+            }
+            if names & {"ImportError", "ModuleNotFoundError", "Exception"}:
+                return True
+        return False
+
+    def test_interactive_hook_modules_parse_and_avoid_py310_runtime_constructs(
+        self,
+    ) -> None:
+        for rel in self._PY39_MODULES:
+            source = (ROOT / rel).read_text(encoding="utf-8")
+            tree = ast.parse(source, filename=rel, feature_version=(3, 9))
+            has_future_annotations = any(
+                isinstance(node, ast.ImportFrom)
+                and node.module == "__future__"
+                and any(alias.name == "annotations" for alias in node.names)
+                for node in tree.body
+            )
+            assert has_future_annotations, f"{rel} missing future annotations import"
+
+            guarded_imports = {
+                id(stmt)
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Try) and self._catches_import_error(node)
+                for stmt in node.body
+                if isinstance(stmt, (ast.Import, ast.ImportFrom))
+            }
+
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call):
+                    self._assert_py39_call(rel, node)
+                elif isinstance(node, (ast.Import, ast.ImportFrom)):
+                    self._assert_py39_import(rel, node, guarded_imports)
+                elif (
+                    isinstance(node, ast.Attribute)
+                    and node.attr == "UTC"
+                    and isinstance(node.value, ast.Name)
+                    and node.value.id == "datetime"
+                ):
+                    raise AssertionError(f"{rel}:{node.lineno} accesses datetime.UTC")
+
+    def test_system_python3_can_import_interactive_hook_when_present(self) -> None:
+        system_python = Path("/usr/bin/python3")
+        if not system_python.is_file():
+            self.skipTest("/usr/bin/python3 is not present on this host")
+        completed = subprocess.run(
+            [
+                str(system_python),
+                "-E",
+                "-B",
+                "-c",
+                "import sys; sys.path.insert(0, sys.argv[1]); "
+                "import tooling.agent_harness.interactive, "
+                "tooling.agent_harness.policy, "
+                "tooling.agent_harness.lease, "
+                "tooling.agent_harness.repository_policy",
+                str(ROOT),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert completed.returncode == 0, completed.stderr
 
 
 if __name__ == "__main__":

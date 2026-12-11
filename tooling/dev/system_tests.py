@@ -633,8 +633,8 @@ def _run_primary_cohort(
         )
         _run_playwright(root, node, "cohort.spec.ts", environment)
 
-        # Chart Cockpit showcase journey: fixture-only charts on the production
-        # web build (no API dependency, but same artifact cohort).
+        # Dev-only /showcase isolation gate: proves the production web build
+        # rejects /showcase with notFound and zero console/page errors.
         _run_playwright(root, node, "chart-cockpit.spec.ts", environment)
 
         # Real product flows through the actual UI: research and portfolio

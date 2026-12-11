@@ -418,6 +418,8 @@ def test_shadow_workflow_is_isolated_and_non_blocking() -> None:
     shadow_text = shadow_path.read_text(encoding="utf-8")
     shadow_doc = yaml.safe_load(shadow_text)
     assert shadow_doc["permissions"] == {"contents": "read"}
+    assert shadow_doc["concurrency"]["cancel-in-progress"] is False
+    assert "github.run_id" in shadow_doc["concurrency"]["group"]
     assert "DEEP_LAYER_MERGE_FREEZE" not in shadow_text
     assert "bun run" not in shadow_text
     assert "bun install" not in shadow_text

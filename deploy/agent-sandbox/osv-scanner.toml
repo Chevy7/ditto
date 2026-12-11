@@ -1,0 +1,27 @@
+# deploy/agent-sandbox 局部 OSV 豁免（osv-scanner --recursive 按锁文件/SBOM
+# 所在目录读取同级 osv-scanner.toml，不继承根配置；将其限定在本目录也避免误屏蔽
+# 主仓库其他位置的同类通告）。
+#
+# 2026-12-10/11 维护者裁决：产品侧 Agent 建设暂缓、后续重新规划；本目录的静态
+# sbom.spdx.json 不进入主应用运行时镜像或发布制品，且以下 4 条 Debian 基座通告无
+# 不重建镜像的修复版本。登记 30 天到期复审，待后续 Agent 规划重启重建或退役清理时收口。
+
+[[IgnoredVulns]]
+id = "DSA-6572-1"
+reason = "deploy/agent-sandbox/sbom.spdx.json 中 ca-certificates Debian 基座通告无不换镜像修复版；维护者已裁决 Agent 相关暂缓后续规划，该 SBOM 不进主运行时制品。"
+ignoreUntil = 2027-01-10
+
+[[IgnoredVulns]]
+id = "DLA-4792-1"
+reason = "deploy/agent-sandbox/sbom.spdx.json 中 tzdata Debian 基座通告无不换镜像修复版；维护者已裁决 Agent 相关暂缓后续规划，该 SBOM 不进主运行时制品。"
+ignoreUntil = 2027-01-10
+
+[[IgnoredVulns]]
+id = "DLA-4854-1"
+reason = "deploy/agent-sandbox/sbom.spdx.json 中 tzdata Debian 基座通告无不换镜像修复版；维护者已裁决 Agent 相关暂缓后续规划，该 SBOM 不进主运行时制品。"
+ignoreUntil = 2027-01-10
+
+[[IgnoredVulns]]
+id = "DLA-4867-1"
+reason = "deploy/agent-sandbox/sbom.spdx.json 中 tzdata Debian 基座通告无不换镜像修复版；维护者已裁决 Agent 相关暂缓后续规划，该 SBOM 不进主运行时制品。"
+ignoreUntil = 2027-01-10

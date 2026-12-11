@@ -266,7 +266,10 @@ task test -- --cov-xml
 
 # 专项
 uv run --no-sync pytest -m pit
+task test -- --snapshot           # 只读校验 @pytest.mark.snapshot（--inline-snapshot=report，CI 同步阻断）
+task test -- --snapshot-fix       # 有意刷新黄金快照（--inline-snapshot=fix）
 task type -- --tests
+task coverage-gate -- --backend-json coverage.json --branch-baseline tooling/quality/coverage_baseline.json
 ```
 
 仅测试 diff 仍需 Ruff format-check/lint 与这些测试文件的类型检查；`conftest.py` 变更
@@ -284,8 +287,14 @@ CI。选测规则改动后回放最近 30 个改了后端源码的已合并提�
 
 ## 覆盖率与证据
 
-覆盖率阈值以 [.github/codecov.yml](../../.github/codecov.yml) 和 Web 的
-[vitest.config.ts](../../apps/web/vitest.config.ts) 为准，不在说明中复制数值。覆盖率不是新增无意义断言的目标。优先证明正常路径、边界、失败恢复、PIT 隔离和关键状态转换。
+本地与 CI 均通过纯 stdlib 门禁引擎 [tooling/quality/coverage_gate.py](../../tooling/quality/coverage_gate.py)（`task coverage-gate`）权威强制 4 条 fail-closed 红线，不依赖外部云端 SaaS：
+
+1. **后端总行覆盖率**：≥ 90%（消费 `coverage.json`）；
+2. **后端分支覆盖率棘轮**：不低于 [tooling/quality/coverage_baseline.json](../../tooling/quality/coverage_baseline.json) 登记的基线（只升不降）；
+3. **高危金融包地板（`backend-critical`）**：`packages/{backtest,execution,portfolio,risk}/src/` 聚合行覆盖率 ≥ 90%；
+4. **双栈 PR Patch 覆盖率**：PR diff 命中的新增/修改可执行语句行（后端 `coverage.json` + Web `apps/web/coverage/coverage-final.json`）≥ 90%，忽略规则与 [.github/codecov.yml](../../.github/codecov.yml) 及 [vitest.config.ts](../../apps/web/vitest.config.ts) 保持同源。
+
+Web 侧全量阈值仍以 [vitest.config.ts](../../apps/web/vitest.config.ts) 为准；Codecov 上传仅作可选展示（`continue-on-error`），不影响权威阻断。覆盖率不是新增无意义断言的目标，优先证明正常路径、边界、失败恢复、PIT 隔离和关键状态转换。
 
 最终报告只列实际运行过的命令。平台、依赖或外部凭证使检查无法运行时，说明精确原因和剩余风险。
 

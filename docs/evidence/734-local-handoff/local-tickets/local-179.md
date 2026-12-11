@@ -1,9 +1,9 @@
 # local-179 · Phase 0：工程底座止血、双层 CI/发布活雷清零与双栈护栏闭环
 
 - 本地 ID：`local-179`
-- 状态：开放，待认领（Phase 0 前置止血，**当前最高优先 Frontier**）
+- 状态：实施已完成（Batch 0A/0B/0C 均已合入 `main`，待本收尾与 CI 消红 PR 合入并验证 `main` 双层转绿解除 `DEEP_LAYER_MERGE_FREEZE` 后正式关闭）
 - 标签：`ready-for-agent`
-- 负责人：未认领
+- 负责人：Codex + Antigravity（Batch 0A/0B/0C + Closeout）
 - 父票：[local-173](local-173.md)
 - 关联：[ADR 0021](../../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [工程底座与 DevOps 蓝图](../../../design/2026-12-11-ditto-engineering-devops-blueprint.md) · [ADR 0010](../../../adr/0010-polyglot-monorepo.md) · [ADR 0011](../../../adr/0011-ci-verification-scope.md) · [ADR 0015](../../../adr/0015-main-push-evidence-verification.md) · [local-174](local-174.md)
 - Blocked by：无
@@ -46,3 +46,24 @@
 - **接缝 4（交互钩子 & 租约子面）**：以系统 Python 3.9+ 在独立临时 worktree 上实跑 `interactive.py` / `.codex/hooks.json` 命令，验证全部 6 项绕过反例被 `permissionDecision: "deny"` 拒绝、here-string 与普通 Bash 放行、Py/Web `PostToolUse` 亚秒级格式化与跨 worktree 租约续期无竞态。
 - **接缝 4（双层 CI / 覆盖率 / 静态门子面）**：`task harness-check`、`task type-all`（含全量 `tooling/`+`scripts/`）、`task lint`（含 `TID251`）、`task check-web`（含 `*.type-test.ts`）、`task entry-consistency` 全绿；`replay.py --since <sha>` 历史 30 提交零漏选；覆盖率门对低于 90% 的构造补丁与低分支样本 fail-closed 拒通过；CI 状态机测试证明 `main` 深度层不跳过、主干并发不取消、freeze 写清闭环成立。
 - **接缝 4（容器与发布单源验证子面）**：`task artifact-gate`（与 `release.yml` 共用唯一 CLI）端到端通过，验证 `ditto-web.tar` 成员路径无 `./` 前缀、`docker compose` 拉起 `ditto-api` 与 `ditto-job` 均健康通过、双栈 SBOM/Trivy 扫描通过且 `release.yml` 策略测试确认深度层与全 5 制品 Attestation 校验生效。
+
+## 执行记录与收尾核验（2026-12-11）
+
+### 已合入主干的三批交付
+
+| 批次 | PR | 合并 SHA（`main`） | 核心交付与评审收口 |
+| --- | --- | --- | --- |
+| **Batch 0A** | [PR #24](https://github.com/Chevy7/ditto/pull/24) | `92593bd06`（实现 `9440e85b1` / 修复 `3fdc10cf9`） | 拆分 `policy.py`/`interactive.py`/`runner.py` 删除 `hook.py`；Py3.9 兼容与 6 绕过/2 误杀闭环；标准 `permissionDecision: "deny"`；双栈 Biome `PostToolUse` + `pre-commit`；`lease.py` 续租 `_shared_guard` 与 `routes:generate`/`build:tokens`；`module_graph.py` 3 漏洞；落地纯 stdlib `coverage_gate.py` 与 `coverage_baseline.json`（79.8%）；清零 `tooling/`+核心 `scripts/` 35 类型错；`TID251`/`extraPaths`/`scripts/type.py` 并发/`scripts/test.py --snapshot`/`*.type-test.ts`；`Chevy7/ditto` 身份、死依赖与 `0600` 权限清理 |
+| **Batch 0B** | [PR #25](https://github.com/Chevy7/ditto/pull/25) | `916168adb`（实现 `ba1766a76` / 修复 `bc10f5ed5`, `a5d059507`） | `main_evidence.verify_deep` + `ci.py` 闭合 `main` 深度层 7 天盲区；`ci.yml`/`deep-ci.yml`/`security.yml` 并发改为 PR-only `cancel-in-progress` + 非 PR `run_id` 隔离；`freeze-manager` 单调并集/读回/防乱序/防 `skipped` 污染；`coverage_gate.py` 与 `--snapshot` 接入 CI；`toolchain.py --workspace` 隔离运行时；纯后端去 `web-build`；`deep-web-build` 共享构建与 `container-smoke` 切 `workspace: python`；`slow_test_gate --markers`；PR 增量 `gitleaks`；macOS `libomp` 缓存 |
+| **Batch 0C** | [PR #26](https://github.com/Chevy7/ditto/pull/26) | `e6ad10c01`（实现 `981ba9f72` / 修复 `844dd01d2`） | `artifact_gate.py` 单源 CLI 参数化 + Web SBOM Trivy 扫描 + 单行镜像引用；`release.yml` 删重复 bash 委托 `artifact_gate` + 增 `deep-ci`/无冻结前置门 + 全 5 制品 Attestation 校验；新增 `ditto_apps.jobs.container_runner` 去除 `ditto-job` `/bin/sh` 依赖；统一 `Dockerfile` 至 Debian 13 (`slim-trixie`) 与 `--no-install-workspace` 分层 + BuildKit GHA 缓存；扩展 `.github/renovate.json` 覆盖 `pre-commit` 与 5 个安全镜像 |
+
+### 2026-12-11 审计复核与收尾修复（分支 `codex/local-179-closeout-ci-green`）
+
+复核全部交付与 `main` 实时 CI（runs `48740976475`/`48740976567`/`48754444085`/`48754444053`，存在活跃 `DEEP_LAYER_MERGE_FREEZE`：`lanes=container-smoke,platform-smoke`），在本收尾批完成余项修复：
+
+1. **OSV 快速门消红**：持 integrator lease 将 dev 传递依赖 `soupsieve` 由 `2.10` 升至 `4.1.4` 真修 3 条通告；按维护者 2026-12-11 裁决分别在根 `osv-scanner.toml`（尚无上游修复版的 `orjson`：`PYSEC-2026-4403`/`4405`/`4406`，Ditto 为本地单用户 loopback 工作站）与同目录 `deploy/agent-sandbox/osv-scanner.toml`（暂缓规划的 `deploy/agent-sandbox/sbom.spdx.json` Debian 通告：`DSA-6572-1`、`DLA-4792-1`/`4854-1`/`4867-1`）登记 30 天到期复审（`2027-01-10`）。**后续跟踪**：定期复核 `orjson` 上游修复版发布或替代迁移评估（`prefect` 传递依赖）。
+2. **容器 Trivy 消红**：下载 `release-evidence` 确认 `trivy-backend.json` 4 条 HIGH 全部来自旧 Debian 13 distroless 基座（`libc6`、`libssl3t64`×2、`libzstd1`），升级 `deploy/docker/Dockerfile` 的 `distroless/python3-debian13` 与 `distroless/base-debian13` 至含已修复版本的官方最新多架构 digest（零 `.trivyignore` 豁免）。
+3. **macOS `platform-smoke` 8/8 连续超时消红**：确认单跑 `etf-allocation-editor.test.tsx` 仅 1.47s，根因是 3 vCPU `macos-15` 上 `check-backend & check-web` 并行（叠加 Batch 0A 并发 `basedpyright`）造成严重 CPU 争用；改为顺序执行 `task check-web` 与 `task check-backend`。
+4. **Merge Freeze 403 切换 fail-closed**：确认仓库 `DITTO_AGENT_PAT` 已配置并经 live 写冻结验证，将 `ci.yml` 与 `deep-ci.yml` 全部 403 降级分支恢复为 `exit 1` 并同步 `test_repository_policy.py`。
+5. **小缺陷与文档收口**：修复 `coverage_gate.py` `.lstrip("./")` 误截点前缀路径、补齐 Codex Hook Python 3.9 兼容自动化守卫（`test_validation.py`）、修正 `docs/agents/issue-tracker.md` 残余 `cosmos-arc/ditto` 与 `system_tests.py` 过期注释、关闭 `toolchain-shadow.yml` `cancel-in-progress` 防丢主干采样、同步更新 `agent-harness.md`/`testing.md`/`toolchain.md`/`.github/workflows/README.md` 与 `local-179`/`local-180` 票据。
+6. **已知留待后续关注项（非本批阻断）**：`@tanstack/router-plugin@1.169.0` 声明 peer `@tanstack/react-router ^1.170.46` 且 `bun.lock` 存在两份 `router-core`（1.169.0 / 1.171.39），后续 Web 依赖升级批需按上游真实 peer 关系对齐而非机械同号；`routeTree.gen.ts`/`dist/tokens` 为每 worktree gitignored 产物，当前纳入跨 worktree lease 存在一定体验摩擦，可结合 `local-174` 复评；生产构建 E2E 的 Chart Cockpit PNG/CSV 导出与 axe 用例在 `/showcase` 限 DEV 后已删未迁，待 `local-176`/`177` 迁至真实业务图表面板。

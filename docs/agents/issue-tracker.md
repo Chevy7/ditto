@@ -21,11 +21,11 @@ GitHub 恢复后按以下顺序补同步：
 
 ## GitHub 恢复后的操作参考
 
-目标仓库为 [cosmos-arc/ditto 的 GitHub Issues](https://github.com/cosmos-arc/ditto/issues)。以下 CLI 约定在恢复并完成 tracker 切换后适用。
+目标仓库为 [Chevy7/ditto 的 GitHub Issues](https://github.com/Chevy7/ditto/issues)。以下 CLI 约定在恢复并完成 tracker 切换后适用。
 
 ### Conventions
 
-在此仓库的 worktree 内运行 `gh`，由 Git remote 确定目标仓库；在其他目录运行时显式指定 `--repo cosmos-arc/ditto`。
+在此仓库的 worktree 内运行 `gh`，由 Git remote 确定目标仓库；在其他目录运行时显式指定 `--repo Chevy7/ditto`。
 
 - 创建：`gh issue create --title "..." --body-file <body.md>`。
 - 读取：`gh issue view <number> --json number,title,body,labels,comments`。
