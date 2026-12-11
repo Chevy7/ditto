@@ -18,7 +18,7 @@ permissions:
 
 concurrency:
   group: security-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   codeql:
@@ -71,17 +71,43 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          fetch-depth: ${{ (github.event_name == 'pull_request' && !inputs.full-analysis) && 1 || 0 }}
           persist-credentials: false
-      - name: Gitleaks full-history scan
+      - name: Gitleaks scan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          FULL_ANALYSIS: ${{ inputs.full-analysis }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_COMMITS: ${{ github.event.pull_request.commits }}
+          GH_TOKEN: ${{ github.token }}
         run: |
+          log_opts="--all"
+          if [ "$EVENT_NAME" = "pull_request" ] && [ "$FULL_ANALYSIS" != "true" ]; then
+            if [ -z "$BASE_SHA" ] || [ -z "$HEAD_SHA" ] || [ -z "$PR_NUMBER" ]; then
+              echo "gitleaks fail-closed: missing PR commit range metadata" >&2
+              exit 1
+            fi
+            depth=$(( ${PR_COMMITS:-1} + 2 ))
+            auth_header="$(python3 -c 'import base64, os; print("AUTHORIZATION: basic " + base64.b64encode(("x-access-token:" + os.environ["GH_TOKEN"]).encode()).decode())')"
+            git -c "http.https://github.com/.extraheader=${auth_header}" \
+              fetch --no-tags --depth="$depth" origin "+refs/pull/${PR_NUMBER}/head:refs/remotes/pull/${PR_NUMBER}/head"
+            git -c "http.https://github.com/.extraheader=${auth_header}" \
+              fetch --no-tags --depth=20 origin "$BASE_SHA"
+            if ! git merge-base "$BASE_SHA" "$HEAD_SHA" >/dev/null 2>&1; then
+              git -c "http.https://github.com/.extraheader=${auth_header}" \
+                fetch --no-tags --unshallow origin "$BASE_SHA" "+refs/pull/${PR_NUMBER}/head:refs/remotes/pull/${PR_NUMBER}/head"
+            fi
+            log_opts="${BASE_SHA}..${HEAD_SHA}"
+          fi
           docker run --rm \
             --network none \
             --user "$(id -u):$(id -g)" \
             --volume "$PWD:/repo:ro" \
             --workdir /repo \
             docker.io/zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
-            git --redact --no-banner --exit-code 1 --log-opts=--all .
+            git --redact --no-banner --exit-code 1 "--log-opts=${log_opts}" .
 
   osv:
     if: ${{ !inputs.skip-quick }}

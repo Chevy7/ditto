@@ -101,15 +101,19 @@ class CiTests(unittest.TestCase):
             assert "backend-shards" in fast or "web-quality" in fast
             assert not (deep & FAST_JOBS), deep
             assert not (fast & DEEP_JOBS), fast
-        backend_fast = required_jobs(["packages/risk/src/ditto_risk/rules.py"])
+        backend_fast = required_jobs(
+            ["packages/platform/src/ditto_platform/foundation/logging.py"]
+        )
         assert {"backend-shards", "backend-tests", "marker-dump"} <= backend_fast
+        assert "web-build" not in backend_fast
         assert {
             "backend-capacity",
             "system-e2e",
             "security-full",
-        } <= deep_jobs(["packages/risk/src/ditto_risk/rules.py"])
+        } <= deep_jobs(["packages/platform/src/ditto_platform/foundation/logging.py"])
         assert "web-prototype" in deep_jobs(["apps/web/src/app.tsx"])
         assert "web-prototype" not in required_jobs(["apps/web/src/app.tsx"])
+        assert "web-build" in required_jobs(["apps/web/src/app.tsx"])
 
     def test_real_selector_checks_both_git_modes(self) -> None:
         repo = Path(__file__).resolve().parents[3]
@@ -182,8 +186,8 @@ class CiTests(unittest.TestCase):
                 expected_full = kind == "executable"
                 assert f"full={str(expected_full).lower()}" in content
 
-    def test_push_event_narrows_to_platform_smoke_only(self) -> None:
-        """push+证据 verified 时收窄；未验证/缺失退回全量（#351）."""
+    def test_push_event_narrows_deep_only_when_deep_evidence_verified(self) -> None:
+        """push+快门与深度证据均 verified 时才将深度层收窄为 platform-smoke."""
         repo = Path(__file__).resolve().parents[3]
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary) / "ci-output.txt"
@@ -200,40 +204,138 @@ class CiTests(unittest.TestCase):
                     "GITHUB_EVENT_NAME": "push",
                     "GITHUB_SHA": "0" * 40,
                     "MAIN_EVIDENCE": "verified",
+                    "DEEP_EVIDENCE": "verified",
                     "GITHUB_OUTPUT": str(output),
                 },
                 check=True,
                 capture_output=True,
             )
-            content = output.read_text()
-            selected = json.loads(content.splitlines()[0].removeprefix("required="))
-            assert selected == ["repository-policy", "security-quick"]
-            deep = json.loads(
-                next(
-                    line.removeprefix("deep=")
-                    for line in content.splitlines()
-                    if line.startswith("deep=")
-                )
+            outputs = dict(
+                line.split("=", 1) for line in output.read_text().splitlines()
             )
-            assert deep == ["platform-smoke"]
-            assert "full=false" in content
+            assert json.loads(outputs["required"]) == [
+                "repository-policy",
+                "security-quick",
+            ]
+            assert json.loads(outputs["deep"]) == ["platform-smoke"]
+            assert outputs["full"] == "false"
+            assert outputs["needs_deep_web_build"] == "false"
+
+    def test_push_with_fast_verified_but_deep_unverified_runs_scoped_deep_lanes(
+        self,
+    ) -> None:
+        """#538 盲区闭合：MAIN_EVIDENCE=verified 但深度未证时按 diff 跑深度车道."""
+        repo = Path(__file__).resolve().parents[3]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+
+            def git(*args: str) -> str:
+                return subprocess.check_output(
+                    ["git", *args], cwd=root, text=True
+                ).strip()
+
+            git("init", "--quiet")
+            git("config", "user.name", "Scope test")
+            git("config", "user.email", "scope@example.invalid")
+            target = root / "packages/platform/src/ditto_platform/foundation/logging.py"
+            target.parent.mkdir(parents=True)
+            target.write_text("x = 1\n")
+            git("add", ".")
+            git("commit", "--quiet", "-m", "base")
+            before = git("rev-parse", "HEAD")
+
+            target.write_text("x = 2\n")
+            git("add", ".")
+            git("commit", "--quiet", "-m", "backend change")
+            after = git("rev-parse", "HEAD")
+
+            output = root / ".git/ci-output.txt"
+            subprocess.run(
+                [sys.executable, "-m", "tooling.agent_harness.ci", "select"],
+                cwd=root,
+                env={
+                    **os.environ,
+                    "PYTHONPATH": str(repo),
+                    "GITHUB_EVENT_NAME": "push",
+                    "CHECK_BASE_SHA": before,
+                    "GITHUB_SHA": after,
+                    "MAIN_EVIDENCE": "verified",
+                    "DEEP_EVIDENCE": "full-required",
+                    "GITHUB_OUTPUT": str(output),
+                },
+                check=True,
+                capture_output=True,
+            )
+            outputs = dict(
+                line.split("=", 1) for line in output.read_text().splitlines()
+            )
+            assert set(json.loads(outputs["required"])) == {
+                "repository-policy",
+                "security-quick",
+            }
+            assert set(json.loads(outputs["deep"])) == {
+                "backend-capacity",
+                "system-e2e",
+                "security-full",
+                "platform-smoke",
+            }
+            assert outputs["needs_deep_web_build"] == "true"
+
+            # Mode anomaly on push fails closed to full DEEP_JOBS.
+            target.chmod(0o755)
+            git("add", ".")
+            git("commit", "--quiet", "-m", "exec bit")
+            exec_sha = git("rev-parse", "HEAD")
+            output.unlink()
+            subprocess.run(
+                [sys.executable, "-m", "tooling.agent_harness.ci", "select"],
+                cwd=root,
+                env={
+                    **os.environ,
+                    "PYTHONPATH": str(repo),
+                    "GITHUB_EVENT_NAME": "push",
+                    "CHECK_BASE_SHA": after,
+                    "GITHUB_SHA": exec_sha,
+                    "MAIN_EVIDENCE": "verified",
+                    "DEEP_EVIDENCE": "full-required",
+                    "GITHUB_OUTPUT": str(output),
+                },
+                check=True,
+                capture_output=True,
+            )
+            outputs = dict(
+                line.split("=", 1) for line in output.read_text().splitlines()
+            )
+            assert set(json.loads(outputs["deep"])) == set(DEEP_JOBS)
+            assert outputs["needs_deep_web_build"] == "true"
 
     def test_push_without_verified_evidence_requires_full_gate(self) -> None:
-        """#351：证据未 verified（缺失/不匹配/API 失败）时 push 退回全量."""
+        """#351：证据未 verified 或无有效 base 时 push 退回全量."""
         import subprocess as sp
         import tempfile as tmp
 
         repo = Path(__file__).resolve().parents[3]
-        for outcome, expected_fast, expected_deep in (
-            ("full-required", FAST_JOBS, DEEP_JOBS),
-            ("", FAST_JOBS, DEEP_JOBS),
+        for main_ev, deep_ev, expected_fast, expected_deep, expected_web_build in (
+            ("full-required", "full-required", FAST_JOBS, DEEP_JOBS, "true"),
+            ("", "", FAST_JOBS, DEEP_JOBS, "true"),
             (
+                "verified",
+                "full-required",
+                {"repository-policy", "security-quick"},
+                DEEP_JOBS,
+                "true",
+            ),
+            (
+                "verified",
                 "verified",
                 {"repository-policy", "security-quick"},
                 {"platform-smoke"},
+                "false",
             ),
         ):
-            with self.subTest(outcome=outcome or "missing"):
+            with self.subTest(
+                main_ev=main_ev or "missing", deep_ev=deep_ev or "missing"
+            ):
                 with tmp.TemporaryDirectory() as temporary:
                     output = Path(temporary) / "ci-output.txt"
                     sp.run(
@@ -242,26 +344,21 @@ class CiTests(unittest.TestCase):
                         env={
                             **os.environ,
                             "GITHUB_EVENT_NAME": "push",
+                            "CHECK_BASE_SHA": "0" * 40,
                             "GITHUB_SHA": "0" * 40,
-                            "MAIN_EVIDENCE": outcome,
+                            "MAIN_EVIDENCE": main_ev,
+                            "DEEP_EVIDENCE": deep_ev,
                             "GITHUB_OUTPUT": str(output),
                         },
                         check=True,
                         capture_output=True,
                     )
-                    content = output.read_text()
-                    selected = json.loads(
-                        content.splitlines()[0].removeprefix("required=")
+                    outputs = dict(
+                        line.split("=", 1) for line in output.read_text().splitlines()
                     )
-                    assert set(selected) == set(expected_fast)
-                    deep = json.loads(
-                        next(
-                            line.removeprefix("deep=")
-                            for line in content.splitlines()
-                            if line.startswith("deep=")
-                        )
-                    )
-                    assert set(deep) == set(expected_deep)
+                    assert set(json.loads(outputs["required"])) == set(expected_fast)
+                    assert set(json.loads(outputs["deep"])) == set(expected_deep)
+                    assert outputs["needs_deep_web_build"] == expected_web_build
 
     def test_backend_scope_selects_capacity_lane(self) -> None:
         assert "backend-capacity" in deep_jobs(
@@ -322,6 +419,41 @@ class CiTests(unittest.TestCase):
                 "platform-smoke": {"result": "failure"},
             },
         )
+        # system-e2e / container-smoke require deep-web-build to succeed.
+        assert not deep_gate_failures(
+            {"system-e2e"},
+            {
+                "repository-policy": {"result": "success"},
+                "deep-web-build": {"result": "success"},
+                "system-e2e": {"result": "success"},
+                "container-smoke": {"result": "skipped"},
+            },
+        )
+        assert deep_gate_failures(
+            {"system-e2e"},
+            {
+                "repository-policy": {"result": "success"},
+                "deep-web-build": {"result": "skipped"},
+                "system-e2e": {"result": "success"},
+            },
+        )
+        assert deep_gate_failures(
+            {"container-smoke"},
+            {
+                "repository-policy": {"result": "success"},
+                "deep-web-build": {"result": "failure"},
+                "container-smoke": {"result": "skipped"},
+            },
+        )
+
+    def test_workflows_never_cancel_main_concurrency(self) -> None:
+        workflows = Path(__file__).resolve().parents[3] / ".github/workflows"
+        for filename in ("ci.yml", "deep-ci.yml", "security.yml"):
+            workflow = yaml.safe_load((workflows / filename).read_text())
+            assert (
+                workflow["concurrency"]["cancel-in-progress"]
+                == "${{ github.event_name == 'pull_request' }}"
+            ), filename
 
 
 def test_ordinary_scopes_keep_required_cross_stack_proof() -> None:

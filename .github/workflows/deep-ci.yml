@@ -16,14 +16,16 @@ permissions:
   contents: read
 concurrency:
   group: deep-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   repository-policy:
     name: Repository policy (deep)
     outputs:
       deep: ${{ steps.scope.outputs.deep }}
       full: ${{ steps.scope.outputs.full }}
+      needs-deep-web-build: ${{ steps.scope.outputs.needs_deep_web_build }}
       main-evidence: ${{ steps.evidence.outputs.outcome }}
+      deep-evidence: ${{ steps.evidence.outputs.deep_outcome }}
     permissions:
       contents: read
       pull-requests: read
@@ -47,9 +49,43 @@ jobs:
       - name: Select deep checks from changed scope
         id: scope
         env:
-          CHECK_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CHECK_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || steps.evidence.outputs.base_sha }}
           MAIN_EVIDENCE: ${{ steps.evidence.outputs.outcome }}
+          DEEP_EVIDENCE: ${{ steps.evidence.outputs.deep_outcome }}
         run: python3 -m tooling.agent_harness.ci select
+      - name: Record tested commit (deep)
+        run: |
+          mkdir -p build/evidence
+          echo -n "$GITHUB_SHA" > build/evidence/tested-commit
+      - name: Upload tested commit evidence (deep)
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: tested-commit-deep-${{ github.run_id }}
+          path: build/evidence/tested-commit
+          if-no-files-found: error
+          retention-days: 14
+  deep-web-build:
+    needs: repository-policy
+    if: ${{ needs.repository-policy.outputs.needs-deep-web-build == 'true' }}
+    name: Deep Web build (shared)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-toolchain
+        with:
+          workspace: web
+      - name: Build production Web
+        run: task web-build
+      - name: Upload shared deep Web build
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: deep-web-dist-${{ github.run_id }}
+          path: apps/web/dist
+          if-no-files-found: error
+          retention-days: 1
   # 只跑 macOS：维护者环境只有 macOS 与 Linux。Windows 一路（data 包的发布锁
   # 依赖 Windows 没有的 fcntl）已于 2026-12 拿掉，不为没人用的平台维护一把
   # 跨平台锁；它独有的两条类型门和一条 Windows 原生用例随之不再被验证。
@@ -66,9 +102,27 @@ jobs:
       - uses: ./.github/actions/setup-toolchain
       # #567 lightgbm macOS wheel 内嵌 rpath /opt/homebrew/opt/libomp/lib（构建
       # 机 brew libomp），runner 镜像未预装导致 dlopen 报 Library not loaded:
-      # @rpath/libomp.dylib；brew 装回同路径即恢复动态链接解析。
+      # @rpath/libomp.dylib；按月槽缓存 libomp，未命中时跳过 Homebrew 自动更新快速安装。
+      - name: Resolve libomp cache slot
+        id: libomp-slot
+        run: echo "slot=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+      - name: Cache libomp for native wheels (macOS)
+        id: libomp-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /opt/homebrew/Cellar/libomp
+            /opt/homebrew/opt/libomp
+          key: libomp-${{ runner.os }}-macos-15-${{ steps.libomp-slot.outputs.slot }}
       - name: Install libomp for native wheels (macOS)
-        run: brew install libomp
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+        run: |
+          if [ ! -f /opt/homebrew/opt/libomp/lib/libomp.dylib ]; then
+            brew install libomp
+          fi
+          test -f /opt/homebrew/opt/libomp/lib/libomp.dylib
       - name: Native wheel behavior
         run: task platform-native-test
       # #538 macOS 双栈门并行化：backend 326s + Web 229s 串行改并行，墙钟≈max。
@@ -91,7 +145,9 @@ jobs:
         if: ${{ needs.repository-policy.outputs.full != 'true' && github.event_name != 'push' }}
         run: task platform-api-smoke
   system-e2e:
-    needs: repository-policy
+    needs:
+      - repository-policy
+      - deep-web-build
     if: ${{ contains(fromJSON(needs.repository-policy.outputs.deep || '[]'), 'system-e2e') }}
     name: Supervised backend-Web system test
     runs-on: ubuntu-latest
@@ -101,9 +157,18 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-toolchain
-      # 深度层自含构建：不再跨工作流复用快速门 web-dist 工件（#538）。
-      - name: Build production Web
-        run: task web-build
+      # 深度层单次共享构建（local-179 Batch 0B）：消费 deep-web-build 工件。
+      - name: Download shared deep Web build
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          name: deep-web-dist-${{ github.run_id }}
+          path: apps/web/dist
+      - name: Verify shared deep Web build present
+        run: |
+          test -f apps/web/dist/ditto-build-metadata.json || {
+            echo "Deep CI fail-closed: shared deep Web build artifact missing" >&2
+            exit 1
+          }
       - name: Cache Playwright browsers
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -126,7 +191,9 @@ jobs:
           if-no-files-found: warn
           retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
   container-smoke:
-    needs: repository-policy
+    needs:
+      - repository-policy
+      - deep-web-build
     if: ${{ contains(fromJSON(needs.repository-policy.outputs.deep || '[]'), 'container-smoke') }}
     name: Container build and readiness smoke
     runs-on: ubuntu-latest
@@ -136,9 +203,20 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-toolchain
-      # 深度层自含构建：web-build 后直接走 artifact_gate（#538）。
-      - name: Build production Web
-        run: task web-build
+        with:
+          workspace: python
+      # 深度层单次共享构建（local-179 Batch 0B）：消费 deep-web-build 工件后直接走 artifact_gate。
+      - name: Download shared deep Web build
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          name: deep-web-dist-${{ github.run_id }}
+          path: apps/web/dist
+      - name: Verify shared deep Web build present
+        run: |
+          test -f apps/web/dist/ditto-build-metadata.json && test -f apps/web/dist/ditto-runtime-config.json || {
+            echo "Deep CI fail-closed: shared deep Web build artifact missing" >&2
+            exit 1
+          }
       - name: Build once, scan, attest subject and smoke
         run: uv run --no-sync python -m tooling.release.artifact_gate
       - name: Upload artifact evidence
@@ -220,6 +298,7 @@ jobs:
     if: ${{ always() }}
     needs:
       - repository-policy
+      - deep-web-build
       - platform-smoke
       - system-e2e
       - container-smoke
@@ -243,13 +322,16 @@ jobs:
           needs = json.loads(os.environ["NEEDS_JSON"])
           if not isinstance(deep, list) or needs.get("repository-policy", {}).get("result") != "success":
               raise SystemExit("Deep CI fail-closed: policy selection missing")
+          expected = set(deep) | (
+              {"deep-web-build"} if set(deep) & {"system-e2e", "container-smoke"} else set()
+          )
           failures = {
               name: needs.get(name, {}).get("result", "missing")
-              for name in set(deep) | {
+              for name in expected | {
                   key for key in needs if key != "repository-policy"
               }
               if needs.get(name, {}).get("result") != "success"
-              and not (name not in deep and needs.get(name, {}).get("result") == "skipped")
+              and not (name not in expected and needs.get(name, {}).get("result") == "skipped")
           }
           if failures:
               raise SystemExit(f"Deep CI fail-closed: {failures}")
@@ -266,6 +348,7 @@ jobs:
     if: ${{ always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
     needs:
       - repository-policy
+      - deep-web-build
       - platform-smoke
       - system-e2e
       - container-smoke
@@ -326,7 +409,11 @@ jobs:
               if key not in {"repository-policy", "deep-gate"}
           }
           if deep_result != "success":
-              failed = sorted(k for k, v in lanes.items() if v != "success")
+              failed = sorted(
+                  k for k, v in lanes.items() if v not in {"success", "skipped"}
+              )
+              if not failed:
+                  failed = ["repository-policy"]
               value = (
                   f"deep layer red on main; lanes={','.join(failed)}; "
                   f"run={run_url}; sha={os.environ['GITHUB_SHA']}"
@@ -380,7 +467,20 @@ jobs:
           frozen_lanes = (
               set(next(iter(frozen_raw)).split(",")) if frozen_raw else set()
           )
+          all_deep_lanes = {
+              "platform-smoke",
+              "container-smoke",
+              "system-e2e",
+              "backend-capacity",
+              "web-prototype",
+              "security-full",
+          }
           green = {k for k, v in lanes.items() if v == "success"}
+          if (
+              needs.get("repository-policy", {}).get("result") == "success"
+              and all_deep_lanes <= green
+          ):
+              green.add("repository-policy")
           if not frozen_lanes <= green:
               print(
                   "merge freeze kept: red lanes not re-run green this run; "

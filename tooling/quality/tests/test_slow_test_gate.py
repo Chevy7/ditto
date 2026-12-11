@@ -1,5 +1,6 @@
 """Prove the new-test duration gate classifies, exempts, and exits as specified."""
 
+import json
 import subprocess
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -7,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from tooling.quality import slow_test_gate as gate
+from tooling.quality.required_suite_evidence import EvidenceError
 
 
 def test_threshold_follows_test_layer() -> None:
@@ -494,3 +496,146 @@ def test_report_mode_survives_collection_infra_failure(
     )
     with pytest.raises(SystemExit, match="collect-only failed"):
         gate.main(["--junit-glob", "junit-*.xml", "--root", str(tmp_path)])
+
+
+def test_markers_dump_replaces_all_head_collect_ids_and_matches_live(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """--markers makes zero collect_ids calls and matches live collection 100%."""
+    files_to_create = [
+        "packages/x/tests/unit/test_u.py",
+        "packages/x/tests/e2e/test_e.py",
+        "packages/x/tests/mix/test_m.py",
+    ]
+    for rel in files_to_create:
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("", encoding="utf-8")
+
+    marker_dump: dict[str, list[str]] = {
+        "packages/x/tests/unit/test_u.py::test_fast": ["unit"],
+        "packages/x/tests/unit/test_u.py::test_slow_exempt": ["unit", "slow"],
+        "packages/x/tests/unit/test_u.py::test_cap_exempt": ["unit", "capacity"],
+        "packages/x/tests/unit/test_u.py::test_partial[a]": ["unit", "slow"],
+        "packages/x/tests/unit/test_u.py::test_partial[b]": ["unit"],
+        "packages/x/tests/e2e/test_e.py::test_unit_in_e2e": ["unit", "e2e"],
+        "packages/x/tests/mix/test_m.py::test_int_in_mix": ["integration"],
+    }
+    markers_file = tmp_path / "build/marker-dump/markers.json"
+    markers_file.parent.mkdir(parents=True, exist_ok=True)
+    markers_file.write_text(json.dumps(marker_dump), encoding="utf-8")
+
+    rows = [
+        ("packages.x.tests.unit.test_u", "test_fast", "0.10"),
+        ("packages.x.tests.unit.test_u", "test_slow_exempt", "9.00"),
+        ("packages.x.tests.unit.test_u", "test_cap_exempt", "9.00"),
+        ("packages.x.tests.unit.test_u", "test_partial[a]", "0.10"),
+        ("packages.x.tests.unit.test_u", "test_partial[b]", "1.20"),
+        ("packages.x.tests.e2e.test_e", "test_unit_in_e2e", "1.50"),
+        ("packages.x.tests.mix.test_m", "test_int_in_mix", "2.00"),
+    ]
+    cases = "\n".join(
+        f'<testcase classname="{cls}" name="{name}" time="{sec}"/>'
+        for cls, name, sec in rows
+    )
+    (tmp_path / "junit-0-0.xml").write_text(
+        f"<testsuite>\n{cases}\n</testsuite>", encoding="utf-8"
+    )
+
+    def fake_live_collect(
+        changed_files: list[str] | None,
+        marker_expr: str | None = None,
+        *,
+        cwd: Path | None = None,
+        tolerate_collection_errors: bool = False,
+        extra_env: dict[str, str] | None = None,
+    ) -> set[str]:
+        def matches_target(nid: str) -> bool:
+            if not changed_files:
+                return True
+            file_part = nid.split("::", 1)[0]
+            return any(
+                file_part == t or file_part.startswith(t.rstrip("/") + "/")
+                for t in changed_files
+            )
+
+        selected = {nid: m for nid, m in marker_dump.items() if matches_target(nid)}
+        if marker_expr is None:
+            return set(selected)
+        if marker_expr == "slow or capacity":
+            return {
+                nid for nid, m in selected.items() if "slow" in m or "capacity" in m
+            }
+        return {nid for nid, m in selected.items() if marker_expr in m}
+
+    monkeypatch.setattr(gate, "resolve_base", lambda base, root: "base0000")
+    monkeypatch.setattr(gate, "collect_base_ids", lambda base, paths, root: set())
+
+    for scope in (
+        None,  # whole-suite mode (production change)
+        {"packages/x/tests": "packages/x/tests"},  # scoped mode (test-only change)
+        {"packages/x/tests/mix/test_m.py": "packages/x/tests/mix/test_m.py"},
+    ):
+        monkeypatch.setattr(
+            gate, "changed_test_files", lambda base, root, s=scope: (s, {})
+        )
+        monkeypatch.setattr(gate, "collect_ids", fake_live_collect)
+        live_code = gate.main(["--junit-glob", "junit-*.xml", "--root", str(tmp_path)])
+        live_out = capsys.readouterr().out
+
+        def forbid_collect(*args: object, **kwargs: object) -> set[str]:
+            raise AssertionError("collect_ids must not run when --markers is provided")
+
+        monkeypatch.setattr(gate, "collect_ids", forbid_collect)
+        dump_code = gate.main(
+            [
+                "--junit-glob",
+                "junit-*.xml",
+                "--root",
+                str(tmp_path),
+                "--markers",
+                "build/marker-dump/markers.json",
+            ]
+        )
+        dump_out = capsys.readouterr().out
+        assert dump_code == live_code
+        assert dump_out == live_out
+        expected = 0 if scope and "packages/x/tests/mix/test_m.py" in scope else 1
+        assert dump_code == expected
+
+
+def test_markers_dump_malformed_fails_closed_and_report_mode_absorbs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    bad = tmp_path / "bad-markers.json"
+    bad.write_text("{not valid json", encoding="utf-8")
+    monkeypatch.setattr(gate, "resolve_base", lambda base, root: "base0000")
+    monkeypatch.setattr(gate, "changed_test_files", lambda base, root: ({}, {}))
+
+    with pytest.raises(EvidenceError):
+        gate.main(
+            [
+                "--junit-glob",
+                "junit-*.xml",
+                "--root",
+                str(tmp_path),
+                "--markers",
+                str(bad),
+            ]
+        )
+    assert (
+        gate.main(
+            [
+                "--junit-glob",
+                "junit-*.xml",
+                "--root",
+                str(tmp_path),
+                "--markers",
+                str(bad),
+                "--report",
+            ]
+        )
+        == 0
+    )

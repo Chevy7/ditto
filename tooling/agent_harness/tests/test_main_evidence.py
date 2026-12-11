@@ -6,6 +6,7 @@ import io
 import subprocess as sp
 import zipfile
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -13,12 +14,18 @@ import pytest
 from tooling.agent_harness.main_evidence import (
     FULL_REQUIRED,
     VERIFIED,
+    resolve_base_sha,
     verify,
+    verify_deep,
+)
+from tooling.agent_harness.main_evidence import (
+    main as evidence_main,
 )
 
 _COMMIT = "c" * 40
 _HEAD = "a" * 40
 _MERGE = "m" * 40
+_BASE = "b" * 40
 
 
 class _RawZip(Exception):
@@ -29,13 +36,20 @@ class _RawZip(Exception):
         self.payload = payload
 
 
-def _pull(merged: bool = True, merge_sha: str = _COMMIT) -> dict[str, Any]:
-    return {
+def _pull(
+    merged: bool = True,
+    merge_sha: str = _COMMIT,
+    base_sha: str | None = _BASE,
+) -> dict[str, Any]:
+    pull: dict[str, Any] = {
         "number": 42,
         "merged": merged,
         "merge_commit_sha": merge_sha,
         "head": {"sha": _HEAD},
     }
+    if base_sha is not None:
+        pull["base"] = {"sha": base_sha}
+    return pull
 
 
 def _shard_zip(commit: str | None) -> bytes:
@@ -282,3 +296,221 @@ def test_observe_parses_evidence_outcome_from_logs(
             "reasons": ["pr ok"],
         }
     ]
+
+
+def _deep_responder(
+    *,
+    pulls: list[dict[str, Any]] | None = None,
+    pull_detail: dict[str, Any] | None = None,
+    deep_runs: list[dict[str, Any]] | None = None,
+    deep_jobs: list[dict[str, Any]] | None = None,
+    head_tree: str = "t" * 40,
+    main_tree: str = "t" * 40,
+    tested_commit: str | None = _MERGE,
+    deep_artifacts: list[dict[str, Any]] | None = None,
+    fast_runs: list[dict[str, Any]] | None = None,
+    fast_jobs: list[dict[str, Any]] | None = None,
+    fast_artifacts: list[dict[str, Any]] | None = None,
+) -> Callable[[str], Any]:
+    detail = pull_detail if pull_detail is not None else _pull()
+    d_runs = (
+        deep_runs
+        if deep_runs is not None
+        else [
+            {
+                "id": 17,
+                "event": "pull_request",
+                "conclusion": "success",
+                "head_sha": _HEAD,
+            }
+        ]
+    )
+    d_jobs = (
+        deep_jobs
+        if deep_jobs is not None
+        else [{"name": "Deep CI gate", "conclusion": "success"}]
+    )
+    d_artifacts = (
+        deep_artifacts
+        if deep_artifacts is not None
+        else [{"id": 199, "name": "tested-commit-deep-17"}]
+    )
+    f_runs = (
+        fast_runs
+        if fast_runs is not None
+        else [
+            {
+                "id": 7,
+                "event": "pull_request",
+                "conclusion": "success",
+                "head_sha": _HEAD,
+            }
+        ]
+    )
+    f_jobs = (
+        fast_jobs
+        if fast_jobs is not None
+        else [{"name": "CI gate", "conclusion": "success"}]
+    )
+    f_artifacts = (
+        fast_artifacts
+        if fast_artifacts is not None
+        else [{"id": 99, "name": "tested-commit-7"}]
+    )
+
+    suffix_responses: list[tuple[str, Any]] = [
+        (f"/commits/{_COMMIT}/pulls", pulls if pulls is not None else [detail]),
+        ("/pulls/42", detail),
+        (f"/git/commits/{_MERGE}", {"tree": {"sha": head_tree}}),
+        (f"/git/commits/{_COMMIT}", {"tree": {"sha": main_tree}}),
+    ]
+    contains_responses: list[tuple[str, Any]] = [
+        ("/actions/workflows/deep-ci.yml/runs", {"workflow_runs": d_runs}),
+        ("/actions/workflows/ci.yml/runs", {"workflow_runs": f_runs}),
+        ("/actions/runs/17/jobs", {"jobs": d_jobs}),
+        ("/actions/runs/7/jobs", {"jobs": f_jobs}),
+        ("/actions/runs/17/artifacts", {"artifacts": d_artifacts}),
+        ("/actions/runs/7/artifacts", {"artifacts": f_artifacts}),
+    ]
+
+    def route(endpoint: str) -> Any:
+        if endpoint.endswith(("/artifacts/199/zip", "/artifacts/99/zip")):
+            raise _RawZip(_shard_zip(tested_commit))
+        for suffix, response in suffix_responses:
+            if endpoint.endswith(suffix):
+                return response
+        for marker, response in contains_responses:
+            if marker in endpoint:
+                return response
+        raise AssertionError(f"unexpected endpoint: {endpoint}")
+
+    return route
+
+
+def test_verify_deep_happy_chain_verifies(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install(monkeypatch, _deep_responder())
+    outcome, reasons = verify_deep(_COMMIT)
+    assert outcome == VERIFIED
+    assert any("Deep CI gate succeeded" in r for r in reasons)
+    assert any("tested tree == final main tree" in r for r in reasons)
+
+
+def test_verify_deep_missing_run_requires_full(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install(monkeypatch, _deep_responder(deep_runs=[]))
+    outcome, reasons = verify_deep(_COMMIT)
+    assert outcome == FULL_REQUIRED
+    assert any("deep-ci.yml" in r for r in reasons)
+
+
+def test_verify_deep_failed_gate_requires_full(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install(
+        monkeypatch,
+        _deep_responder(deep_jobs=[{"name": "Deep CI gate", "conclusion": "failure"}]),
+    )
+    outcome, reasons = verify_deep(_COMMIT)
+    assert outcome == FULL_REQUIRED
+    assert any("Deep CI gate did not succeed" in r for r in reasons)
+
+
+def test_verify_deep_in_progress_run_requires_full(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install(
+        monkeypatch,
+        _deep_responder(
+            deep_runs=[
+                {
+                    "id": 17,
+                    "event": "pull_request",
+                    "conclusion": None,
+                    "head_sha": _HEAD,
+                }
+            ]
+        ),
+    )
+    outcome, _reasons = verify_deep(_COMMIT)
+    assert outcome == FULL_REQUIRED
+
+
+def test_verify_deep_missing_or_wrong_prefix_artifact_requires_full(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A fast-gate tested-commit- artifact must NOT satisfy deep evidence.
+    _install(
+        monkeypatch,
+        _deep_responder(deep_artifacts=[{"id": 99, "name": "tested-commit-17"}]),
+    )
+    outcome, _reasons = verify_deep(_COMMIT)
+    assert outcome == FULL_REQUIRED
+
+    _install(monkeypatch, _deep_responder(deep_artifacts=[]))
+    outcome, _reasons = verify_deep(_COMMIT)
+    assert outcome == FULL_REQUIRED
+
+
+def test_verify_deep_tree_mismatch_requires_full(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install(monkeypatch, _deep_responder(head_tree="x" * 40, main_tree="y" * 40))
+    outcome, reasons = verify_deep(_COMMIT)
+    assert outcome == FULL_REQUIRED
+    assert any("tested tree != final main tree" in r for r in reasons)
+
+
+def test_verify_deep_api_error_fails_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tooling.agent_harness.main_evidence import EvidenceApiError
+
+    def boom(*_args: str) -> Any:
+        raise EvidenceApiError("deep api down")
+
+    monkeypatch.setattr("tooling.agent_harness.main_evidence._gh", boom)
+    outcome, reasons = verify_deep(_COMMIT)
+    assert outcome == FULL_REQUIRED
+    assert any("evidence lookup failed" in r for r in reasons)
+
+
+def test_resolve_base_sha_prefers_pr_base_and_falls_back_to_parent(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    assert resolve_base_sha(_COMMIT, pull=_pull(base_sha=_BASE)) == _BASE
+
+    # When PR has no base sha, fall back to local git commit~1.
+    def git(*args: str) -> str:
+        return sp.check_output(["git", *args], cwd=tmp_path, text=True).strip()
+
+    git("init", "--quiet")
+    git("config", "user.name", "Test")
+    git("config", "user.email", "test@example.invalid")
+    (tmp_path / "f.txt").write_text("1\n", encoding="utf-8")
+    git("add", ".")
+    git("commit", "--quiet", "-m", "first")
+    first = git("rev-parse", "HEAD")
+    (tmp_path / "f.txt").write_text("2\n", encoding="utf-8")
+    git("add", ".")
+    git("commit", "--quiet", "-m", "second")
+    second = git("rev-parse", "HEAD")
+
+    monkeypatch.chdir(tmp_path)
+    assert resolve_base_sha(second, pull={}) == first
+    assert resolve_base_sha(first, pull={}) == ""
+
+
+def test_cli_verify_emits_fast_deep_and_base_sha_outputs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _install(monkeypatch, _deep_responder(deep_runs=[]))
+    out_file = tmp_path / "github_output.txt"
+    code = evidence_main(["verify", "--commit", _COMMIT, "--output", str(out_file)])
+    assert code == 0
+    lines = dict(
+        line.split("=", 1) for line in out_file.read_text(encoding="utf-8").splitlines()
+    )
+    assert lines["outcome"] == VERIFIED
+    assert lines["deep_outcome"] == FULL_REQUIRED
+    assert lines["base_sha"] == _BASE

@@ -4,7 +4,12 @@ import json
 from pathlib import Path
 
 import pytest
-from tooling.dev.toolchain import ToolchainError, validate_toolchain
+from tooling.dev import toolchain
+from tooling.dev.toolchain import (
+    ToolchainError,
+    installed_toolchains,
+    validate_toolchain,
+)
 
 
 def _workspace(tmp_path: Path) -> Path:
@@ -114,3 +119,100 @@ def test_node_mismatch_fails_closed(tmp_path: Path, node: str | None) -> None:
         actual["node"] = node
     with pytest.raises(ToolchainError, match="Node mismatch"):
         validate_toolchain(_workspace(tmp_path), actual=actual)
+
+
+def test_python_workspace_validates_without_bun_or_node(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    (root / "package.json").unlink()
+    (root / ".node-version").unlink()
+
+    validate_toolchain(
+        root,
+        actual={"python": "3.13.14", "uv": "uv 0.12.7", "task": "3.53.1"},
+        workspace="python",
+    )
+
+    with pytest.raises(ToolchainError, match="Python mismatch"):
+        validate_toolchain(
+            root,
+            actual={"python": "3.12.0", "uv": "uv 0.12.7", "task": "3.53.1"},
+            workspace="python",
+        )
+
+
+def test_web_workspace_validates_without_python_or_uv_manifest(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    (root / "pyproject.toml").unlink()
+    (root / ".python-version").unlink()
+
+    validate_toolchain(
+        root,
+        actual={"bun": "1.3.14", "node": "v24.20.0", "task": "3.53.1"},
+        workspace="web",
+    )
+
+    with pytest.raises(ToolchainError, match="Node mismatch"):
+        validate_toolchain(
+            root,
+            actual={"bun": "1.3.14", "node": "v22.0.0", "task": "3.53.1"},
+            workspace="web",
+        )
+
+
+def test_installed_toolchains_queries_only_selected_workspace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    queried: list[str] = []
+
+    def fake_run(executable: str, *arguments: str) -> str:
+        queried.append(executable)
+        return {
+            "bun": "1.3.14",
+            "node": "v24.20.0",
+            "uv": "uv 0.12.7",
+            "task": "3.53.1",
+        }[executable]
+
+    monkeypatch.setattr(toolchain, "_run_version", fake_run)
+
+    py_versions = installed_toolchains(workspace="python")
+    assert set(py_versions) == {"python", "uv", "task"}
+    assert set(queried) == {"uv", "task"}
+
+    queried.clear()
+    web_versions = installed_toolchains(workspace="web")
+    assert set(web_versions) == {"bun", "node", "task"}
+    assert set(queried) == {"bun", "node", "task"}
+
+    queried.clear()
+    both_versions = installed_toolchains(workspace="both")
+    assert set(both_versions) == {"bun", "node", "python", "uv", "task"}
+    assert set(queried) == {"bun", "node", "uv", "task"}
+
+
+def test_invalid_workspace_fails_closed(tmp_path: Path) -> None:
+    with pytest.raises(ToolchainError, match="unsupported workspace"):
+        validate_toolchain(_workspace(tmp_path), actual={}, workspace="unknown")
+    with pytest.raises(ToolchainError, match="unsupported workspace"):
+        installed_toolchains(workspace="unknown")
+
+
+def test_cli_main_accepts_workspace_flag(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str] = []
+
+    def fake_installed(workspace: str = "both") -> dict[str, str]:
+        seen.append(f"installed:{workspace}")
+        return {"bun": "1.3.14", "node": "v24.20.0", "task": "3.53.1"}
+
+    def fake_validate(
+        root: Path,
+        *,
+        actual: dict[str, str] | None = None,
+        workspace: str = "both",
+    ) -> None:
+        seen.append(f"validate:{workspace}")
+
+    monkeypatch.setattr(toolchain, "installed_toolchains", fake_installed)
+    monkeypatch.setattr(toolchain, "validate_toolchain", fake_validate)
+    assert toolchain.main(["--workspace", "web"]) == 0
+    assert seen == ["installed:web", "validate:web"]

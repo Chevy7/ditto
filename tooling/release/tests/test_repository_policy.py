@@ -63,15 +63,34 @@ def test_ci_runs_parallel_semantic_jobs_and_has_fail_closed_gate() -> None:
         deep_triggers
     )
     deep_jobs = deep["jobs"]
+    assert "deep-web-build" in deep_jobs
+    assert deep_jobs["deep-web-build"]["needs"] == "repository-policy"
+    assert (
+        deep_jobs["deep-web-build"]["if"]
+        == "${{ needs.repository-policy.outputs.needs-deep-web-build == 'true' }}"
+    )
     assert set(deep_jobs["deep-gate"]["needs"]) == set(deep_jobs) - {
         "deep-gate",
         "freeze-manager",
     }
     assert deep_jobs["deep-gate"]["if"] == "${{ always() }}"
     for name, job in deep_jobs.items():
-        if name not in {"deep-gate", "freeze-manager", "repository-policy"}:
-            assert "repository-policy" in job["needs"]
+        if name not in {
+            "deep-gate",
+            "freeze-manager",
+            "repository-policy",
+            "deep-web-build",
+        }:
+            needs = job["needs"]
+            needs_set = {needs} if isinstance(needs, str) else set(needs)
+            assert "repository-policy" in needs_set
+            if name in {"system-e2e", "container-smoke"}:
+                assert "deep-web-build" in needs_set
             assert name in job["if"]
+
+    deep_policy_steps = json.dumps(deep_jobs["repository-policy"]["steps"])
+    assert "tested-commit-deep-" in deep_policy_steps
+    assert "DEEP_EVIDENCE" in deep_policy_steps
 
 
 def test_merge_freeze_backstops_the_async_deep_layer() -> None:
@@ -164,12 +183,69 @@ def test_merge_freeze_state_machine() -> None:
             {
                 "platform-smoke": {"result": "success"},
                 "container-smoke": {"result": "failure"},
+                "system-e2e": {"result": "skipped"},
+                "web-prototype": {"result": "skipped"},
             },
             "failure",
             {"POST /variables": [201, {}]},
         )
         assert code == 0
         assert "created" in output
+        # Skipped lanes must never be polluted into frozen lanes=.
+        assert "lanes=container-smoke;" in output
+        assert "system-e2e" not in output
+        assert "web-prototype" not in output
+
+        # If every lane was skipped (e.g. repository-policy failed), fail closed
+        # to lanes=repository-policy, and only unfreeze once all deep lanes pass.
+        code, output = _run_freeze_manager(
+            patches,
+            {
+                "repository-policy": {"result": "failure"},
+                "platform-smoke": {"result": "skipped"},
+                "container-smoke": {"result": "skipped"},
+            },
+            "failure",
+            {"POST /variables": [201, {}]},
+        )
+        assert code == 0
+        assert "lanes=repository-policy;" in output
+
+        policy_frozen = {
+            "value": "deep layer red on main; lanes=repository-policy; run=u; sha=s"
+        }
+        code, output = _run_freeze_manager(
+            patches,
+            {
+                "repository-policy": {"result": "success"},
+                "platform-smoke": {"result": "success"},
+                "container-smoke": {"result": "skipped"},
+            },
+            "success",
+            {"GET /DEEP_LAYER_MERGE_FREEZE": [200, policy_frozen]},
+        )
+        assert code == 0
+        assert "kept" in output
+
+        code, output = _run_freeze_manager(
+            patches,
+            {
+                "repository-policy": {"result": "success"},
+                "platform-smoke": {"result": "success"},
+                "container-smoke": {"result": "success"},
+                "system-e2e": {"result": "success"},
+                "backend-capacity": {"result": "success"},
+                "web-prototype": {"result": "success"},
+                "security-full": {"result": "success"},
+            },
+            "success",
+            {
+                "GET /DEEP_LAYER_MERGE_FREEZE": [200, policy_frozen],
+                "DELETE /DEEP_LAYER_MERGE_FREEZE": [204, {}],
+            },
+        )
+        assert code == 0
+        assert "cleared" in output
 
         # 普通证据链 push 只跑 platform-smoke：不得清掉 container-smoke 冻结。
         code, output = _run_freeze_manager(
@@ -276,12 +352,27 @@ def test_ci_preserves_system_failure_evidence_and_checks_diff_hygiene() -> None:
     assert "github.event_name == 'pull_request'" in str(
         upload["with"]["retention-days"]
     )
-    # 深度层自含构建（#538）：system-e2e 在 job 内构建 web，不再吃快速门工件。
+    # 深度层单次共享构建（local-179 Batch 0B）：deep-web-build 产出工件，
+    # system-e2e 下载消费而不再重复执行 task web-build。
+    deep_workflow = _workflow("deep-ci.yml")
+    deep_web_steps = deep_workflow["jobs"]["deep-web-build"]["steps"]
     assert any(
         step.get("name") == "Build production Web"
         and step.get("run") == "task web-build"
+        for step in deep_web_steps
+    )
+    assert any(
+        "upload-artifact@" in str(step.get("uses", ""))
+        and "deep-web-dist-" in str(step.get("with", {}).get("name", ""))
+        for step in deep_web_steps
+    )
+    assert any(
+        "download-artifact@" in str(step.get("uses", ""))
+        and "deep-web-dist-" in str(step.get("with", {}).get("name", ""))
+        and step.get("with", {}).get("path") == "apps/web/dist"
         for step in system_steps
     )
+    assert not any(step.get("run") == "task web-build" for step in system_steps)
 
     for job_name, step_name in (
         ("backend-tests", "Upload coverage evidence"),
@@ -311,8 +402,36 @@ def test_backend_coverage_merges_shards_and_enforces_the_floor() -> None:
     )
     assert "--count 10" in coverage_step["run"]
     assert "--skip-capacity" in coverage_step["run"]
-    assert "covered_lines" in coverage_step["run"]
-    assert "0.90" in coverage_step["run"]
+    assert "tooling.quality.coverage_gate" in coverage_step["run"]
+    assert "--backend-json coverage.json" in coverage_step["run"]
+    assert (
+        "--branch-baseline tooling/quality/coverage_baseline.json"
+        in coverage_step["run"]
+    )
+    assert '--base "$BASE_SHA"' in coverage_step["run"]
+    # 黄金快照基线与 slow_test_gate 复用 marker-dump 均在 backend-tests 生效。
+    assert any(
+        step.get("run") == "task test -- --snapshot" for step in backend["steps"]
+    )
+    slow_report = next(
+        step
+        for step in backend["steps"]
+        if step.get("name") == "New test duration report"
+    )
+    assert "--markers build/marker-dump/markers.json" in slow_report["run"]
+    # architecture-harness 回归浅克隆，不再全史拉取。
+    arch_checkout = workflow["jobs"]["architecture-harness"]["steps"][0]
+    assert arch_checkout.get("with", {}).get("fetch-depth") != 0
+    # web-quality 在 PR 上以纯 stdlib coverage_gate 强制前端 Patch 覆盖率门。
+    web_steps = workflow["jobs"]["web-quality"]["steps"]
+    web_patch = next(
+        step
+        for step in web_steps
+        if "tooling.quality.coverage_gate" in step.get("run", "")
+    )
+    assert "--web-json apps/web/coverage/coverage-final.json" in web_patch["run"]
+    assert "python3 -m tooling.quality.coverage_gate" in web_patch["run"]
+    assert "continue-on-error" not in web_patch
     # 分片证据参与合并（#225）；capacity 慢车道移深度层（#538），快速门
     # 合并不再消费其工件——其自身证据由深度层 job 保全。
     artifact_downloads = json.dumps(backend["steps"])
@@ -584,6 +703,50 @@ def test_gitleaks_scan_is_single_version_and_digest_pinned() -> None:
     assert "@sha256:" in gitleaks_refs[0]
     assert "v8.18.4" not in content
 
+    workflow = _workflow("security.yml")
+    gitleaks_steps = workflow["jobs"]["gitleaks"]["steps"]
+    checkout_depth = str(gitleaks_steps[0]["with"]["fetch-depth"])
+    assert "pull_request" in checkout_depth
+    assert "!inputs.full-analysis" in checkout_depth
+    scan_run = gitleaks_steps[1]["run"]
+    assert "${BASE_SHA}..${HEAD_SHA}" in scan_run
+    assert "--all" in scan_run
+
+
+def test_setup_toolchain_and_macos_libomp_cache_isolate_runtimes() -> None:
+    action = yaml.safe_load(
+        (LOCAL_ACTIONS / "setup-toolchain" / "action.yml").read_text(encoding="utf-8")
+    )
+    steps = action["runs"]["steps"]
+    bun_step = next(s for s in steps if s.get("uses") == "./.github/actions/setup-bun")
+    uv_step = next(
+        s for s in steps if str(s.get("uses", "")).startswith("astral-sh/setup-uv@")
+    )
+    assert bun_step["if"] == "${{ inputs.workspace != 'python' }}"
+    assert uv_step["if"] == "${{ inputs.workspace != 'web' }}"
+    all_runs = "\n".join(str(s.get("run", "")) for s in steps)
+    assert "uv venv" not in all_runs
+    assert "python3 tooling/dev/toolchain.py --workspace web" in all_runs
+    assert 'task toolchain-check -- --workspace "${{ inputs.workspace }}"' in all_runs
+
+    platform_steps = _workflow("deep-ci.yml")["jobs"]["platform-smoke"]["steps"]
+    libomp_cache = next(
+        s
+        for s in platform_steps
+        if "actions/cache@" in str(s.get("uses", ""))
+        and "libomp" in str(s.get("with", {}).get("path", ""))
+    )
+    assert "/opt/homebrew/Cellar/libomp" in libomp_cache["with"]["path"]
+    assert "/opt/homebrew/opt/libomp" in libomp_cache["with"]["path"]
+    assert "macos-15" in libomp_cache["with"]["key"]
+    libomp_install = next(
+        s
+        for s in platform_steps
+        if s.get("name") == "Install libomp for native wheels (macOS)"
+    )
+    assert libomp_install["env"]["HOMEBREW_NO_AUTO_UPDATE"] == "1"
+    assert libomp_install["env"]["HOMEBREW_NO_INSTALL_CLEANUP"] == "1"
+
 
 def test_release_workflow_attests_every_release_artifact() -> None:
     workflow = _workflow("release.yml")
@@ -764,12 +927,21 @@ def test_container_readiness_smoke_uses_runtime_only_offline_credential() -> Non
         step.get("run") == "uv run --no-sync python -m tooling.release.artifact_gate"
         for step in steps
     )
-    # 深度层自含构建（#538）：容器烟测在 job 内构建 web 后走 artifact_gate。
+    # 深度层单次共享构建（local-179 Batch 0B）：container-smoke 切为 workspace: python，
+    # 下载 deep-web-build 产出的 apps/web/dist 后直接走 artifact_gate。
+    setup_step = next(
+        step
+        for step in steps
+        if step.get("uses") == "./.github/actions/setup-toolchain"
+    )
+    assert setup_step.get("with", {}).get("workspace") == "python"
     assert any(
-        step.get("name") == "Build production Web"
-        and step.get("run") == "task web-build"
+        "download-artifact@" in str(step.get("uses", ""))
+        and "deep-web-dist-" in str(step.get("with", {}).get("name", ""))
+        and step.get("with", {}).get("path") == "apps/web/dist"
         for step in steps
     )
+    assert not any(step.get("run") == "task web-build" for step in steps)
     # Runtime credentials, exact identity and immutable build/export/smoke binding
     # are exercised by test_artifact_gate, rather than duplicated shell snippets.
     dockerfile = (ROOT / "deploy" / "docker" / "Dockerfile").read_text()
