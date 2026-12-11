@@ -74,7 +74,7 @@ def _extract(root: Path, sha: str, scratch: Path, tree: Path) -> None:
 def _replay_commit(
     root: Path, sha: str, paths: list[str], scratch: Path, cache: Path
 ) -> ReplayRow:
-    tree = scratch / "tree"
+    tree = scratch / sha
     tree.mkdir()
     _extract(root, sha, scratch, tree)
     graph = module_graph.load_module_graph(tree, cache=cache)

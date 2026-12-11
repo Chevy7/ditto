@@ -77,8 +77,11 @@ def build_pytest_command() -> list[str]:
         cmd.insert(1, "-v")
 
     if "--snapshot" in flags or "--snapshot-fix" in flags:
-        if "--snapshot-fix" in flags:
-            cmd.append("--inline-snapshot=fix")
+        cmd.append(
+            "--inline-snapshot=fix"
+            if "--snapshot-fix" in flags
+            else "--inline-snapshot=report"
+        )
         cmd.extend(["-n", "0", "-m", "snapshot", "--strict-markers"])
         cmd.extend(forwarded)
         return cmd

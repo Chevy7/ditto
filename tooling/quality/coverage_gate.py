@@ -18,7 +18,7 @@ import re
 import shutil
 import subprocess
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -28,11 +28,11 @@ CRITICAL_PREFIXES = (
     "packages/portfolio/src/",
     "packages/risk/src/",
 )
-_BACKEND_PREFIXES = ("apps/backend/src/", "packages/")
+_MIN_PACKAGE_SRC_PARTS = 4
 _WEB_PREFIX = "apps/web/src/"
-_WEB_EXTENSIONS = (".ts", ".tsx", ".js", ".jsx")
+_WEB_EXTENSIONS = (".ts", ".tsx")
 _WEB_TEST_SUFFIXES = (".test.ts", ".test.tsx", ".spec.ts", ".spec.tsx")
-_HUNK_HEADER = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+_HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 _MAX_UNCOVERED_LINES_PER_CHECK = 50
 _PCT_SCALE = 100.0
 
@@ -103,33 +103,89 @@ def normalize_repo_path(raw: str, root: Path) -> str:
     return cleaned.lstrip("./")
 
 
+def _is_backend_source_path(path: str) -> bool:
+    """Return True when ``path`` is a measured backend production Python source."""
+    if not path.endswith(".py") or is_ignored_path(path):
+        return False
+    if path.startswith("apps/backend/src/"):
+        return True
+    parts = path.split("/")
+    return (
+        len(parts) >= _MIN_PACKAGE_SRC_PARTS
+        and parts[0] == "packages"
+        and parts[2] == "src"
+    )
+
+
+def _is_web_source_path(path: str) -> bool:
+    """Return True when ``path`` is a measured Web production source."""
+    return (
+        not is_ignored_path(path)
+        and path.startswith(_WEB_PREFIX)
+        and path.endswith(_WEB_EXTENSIONS)
+    )
+
+
+def _advance_hunk_counters(line: str, old_rem: int, new_rem: int) -> tuple[int, int]:
+    if line.startswith(" "):
+        return max(0, old_rem - 1), max(0, new_rem - 1)
+    if line.startswith("-"):
+        return max(0, old_rem - 1), new_rem
+    if line.startswith("+"):
+        return old_rem, max(0, new_rem - 1)
+    return old_rem, new_rem
+
+
+def _parse_plus_header(line: str) -> str | None:
+    target = line[4:].strip()
+    if target == "/dev/null":
+        return None
+    return target.removeprefix("b/").replace("\\", "/")
+
+
 def parse_unified_diff(diff_text: str) -> dict[str, set[int]]:
     """Extract added or modified 1-based line numbers per file from unified=0 diff."""
     changed: dict[str, set[int]] = {}
     current_path: str | None = None
+    awaiting_plus = False
+    old_rem = 0
+    new_rem = 0
     for line in diff_text.splitlines():
-        if line.startswith("+++ "):
-            target = line[4:].strip()
-            if target == "/dev/null":
-                current_path = None
-            else:
-                current_path = target.removeprefix("b/").replace("\\", "/")
+        if old_rem > 0 or new_rem > 0:
+            old_rem, new_rem = _advance_hunk_counters(line, old_rem, new_rem)
             continue
+        if line.startswith("diff --git "):
+            current_path, awaiting_plus = None, False
+            continue
+        if line.startswith("--- "):
+            awaiting_plus = True
+            continue
+        if awaiting_plus and line.startswith("+++ "):
+            current_path, awaiting_plus = _parse_plus_header(line), False
+            continue
+        awaiting_plus = False
         if current_path is None or not line.startswith("@@ "):
             continue
         match = _HUNK_HEADER.match(line)
         if match is None:
             continue
-        start = int(match.group(1))
-        count = int(match.group(2)) if match.group(2) is not None else 1
-        if count <= 0:
-            continue
-        changed.setdefault(current_path, set()).update(range(start, start + count))
+        old_rem = int(match.group(2)) if match.group(2) is not None else 1
+        start = int(match.group(3))
+        new_rem = int(match.group(4)) if match.group(4) is not None else 1
+        if new_rem > 0:
+            changed.setdefault(current_path, set()).update(
+                range(start, start + new_rem)
+            )
     return changed
 
 
 def collect_diff_lines(base: str, root: Path) -> dict[str, set[int]]:
     """Collect added/modified line numbers between ``base`` and ``HEAD``."""
+    base_ref = base.strip()
+    if not base_ref or base_ref.startswith("-"):
+        raise CoverageGateError(
+            "invalid --base git ref: must be non-empty and must not start with '-'"
+        )
     git_bin = shutil.which("git")
     if git_bin is None:
         raise CoverageGateError("git executable not found on PATH")
@@ -140,7 +196,7 @@ def collect_diff_lines(base: str, root: Path) -> dict[str, set[int]]:
         "diff",
         "--unified=0",
         "--no-renames",
-        f"{base}...HEAD",
+        f"{base_ref}...HEAD",
     ]
     try:
         result = subprocess.run(  # noqa: S603 - fixed git diff command with explicit args
@@ -155,7 +211,7 @@ def collect_diff_lines(base: str, root: Path) -> dict[str, set[int]]:
         raise CoverageGateError(f"failed to invoke git diff: {error}") from error
     if result.returncode != 0:
         detail = result.stderr.strip() or f"exit status {result.returncode}"
-        raise CoverageGateError(f"git diff {base}...HEAD failed: {detail}")
+        raise CoverageGateError(f"git diff {base_ref}...HEAD failed: {detail}")
     return parse_unified_diff(result.stdout)
 
 
@@ -298,27 +354,28 @@ def _check_backend_critical_floor(
     )
 
 
-def _check_backend_patch_floor(
-    files: Mapping[str, Mapping[str, object]],
+def _check_patch_floor(
+    *,
+    name: str,
+    file_line_states: Mapping[str, tuple[set[int], set[int]]],
     diff_lines: Mapping[str, set[int]],
+    is_target: Callable[[str], bool],
     patch_floor: float,
 ) -> GateCheck:
+    """Evaluate PR patch line coverage fail-closed across changed source files."""
     executable_total = 0
     covered_total = 0
     uncovered: list[str] = []
+    unmeasured: list[str] = []
     for path in sorted(diff_lines):
-        if (
-            is_ignored_path(path)
-            or not path.startswith(_BACKEND_PREFIXES)
-            or not path.endswith(".py")
-        ):
+        if not is_target(path):
             continue
-        entry = files.get(path)
-        if entry is None:
+        line_state = file_line_states.get(path)
+        if line_state is None:
+            unmeasured.append(path)
             continue
-        executed = set(_require_int_list(entry, "executed_lines", path))
-        missing = set(_require_int_list(entry, "missing_lines", path))
-        changed_exec = diff_lines[path] & (executed | missing)
+        executable, executed = line_state
+        changed_exec = diff_lines[path] & executable
         if not changed_exec:
             continue
         changed_cov = changed_exec & executed
@@ -327,22 +384,58 @@ def _check_backend_patch_floor(
         uncovered.extend(
             f"{path}:{line}" for line in sorted(changed_exec - changed_cov)
         )
+    if unmeasured:
+        missing_details = tuple(
+            f"{path} (missing from coverage report)"
+            for path in unmeasured[:_MAX_UNCOVERED_LINES_PER_CHECK]
+        )
+        return GateCheck(
+            name=name,
+            passed=False,
+            summary=(
+                f"{name}: FAIL ({len(unmeasured)} changed source file(s) "
+                + "missing from coverage report)"
+            ),
+            uncovered=missing_details,
+        )
     if executable_total == 0:
         return GateCheck(
-            name="backend-patch",
+            name=name,
             passed=True,
-            summary="backend-patch: n/a (0 executable lines)",
+            summary=f"{name}: n/a (0 executable lines)",
         )
     ratio = covered_total / executable_total
     passed = ratio >= patch_floor
     return GateCheck(
-        name="backend-patch",
+        name=name,
         passed=passed,
         summary=(
-            f"backend-patch: {ratio:.2%} ({covered_total}/{executable_total}) "
+            f"{name}: {ratio:.2%} ({covered_total}/{executable_total}) "
             + f"{'>=' if passed else '<'} {patch_floor:.2%}"
         ),
         uncovered=() if passed else tuple(uncovered[:_MAX_UNCOVERED_LINES_PER_CHECK]),
+    )
+
+
+def _check_backend_patch_floor(
+    files: Mapping[str, Mapping[str, object]],
+    diff_lines: Mapping[str, set[int]],
+    patch_floor: float,
+) -> GateCheck:
+    states: dict[str, tuple[set[int], set[int]]] = {}
+    for path in diff_lines:
+        entry = files.get(path)
+        if entry is None:
+            continue
+        executed = set(_require_int_list(entry, "executed_lines", path))
+        missing = set(_require_int_list(entry, "missing_lines", path))
+        states[path] = (executed | missing, executed)
+    return _check_patch_floor(
+        name="backend-patch",
+        file_line_states=states,
+        diff_lines=diff_lines,
+        is_target=_is_backend_source_path,
+        patch_floor=patch_floor,
     )
 
 
@@ -376,6 +469,8 @@ def _istanbul_line_hits(entry: Mapping[str, object], path: str) -> dict[int, int
 def _normalized_web_files(
     web_data: Mapping[str, object], root: Path
 ) -> dict[str, dict[int, int]]:
+    if not web_data:
+        raise CoverageGateError("web coverage JSON contains no file entries")
     normalized: dict[str, dict[int, int]] = {}
     for raw_path, entry in web_data.items():
         if not isinstance(raw_path, str) or not isinstance(entry, dict):
@@ -390,44 +485,16 @@ def _check_web_patch_floor(
     diff_lines: Mapping[str, set[int]],
     patch_floor: float,
 ) -> GateCheck:
-    executable_total = 0
-    covered_total = 0
-    uncovered: list[str] = []
-    for path in sorted(diff_lines):
-        if (
-            is_ignored_path(path)
-            or not path.startswith(_WEB_PREFIX)
-            or not path.endswith(_WEB_EXTENSIONS)
-        ):
-            continue
-        line_hits = web_files.get(path)
-        if line_hits is None:
-            continue
-        changed_exec = diff_lines[path] & set(line_hits)
-        if not changed_exec:
-            continue
-        changed_cov = {line for line in changed_exec if line_hits[line] > 0}
-        executable_total += len(changed_exec)
-        covered_total += len(changed_cov)
-        uncovered.extend(
-            f"{path}:{line}" for line in sorted(changed_exec - changed_cov)
-        )
-    if executable_total == 0:
-        return GateCheck(
-            name="web-patch",
-            passed=True,
-            summary="web-patch: n/a (0 executable lines)",
-        )
-    ratio = covered_total / executable_total
-    passed = ratio >= patch_floor
-    return GateCheck(
+    states = {
+        path: (set(hits), {line for line, count in hits.items() if count > 0})
+        for path, hits in web_files.items()
+    }
+    return _check_patch_floor(
         name="web-patch",
-        passed=passed,
-        summary=(
-            f"web-patch: {ratio:.2%} ({covered_total}/{executable_total}) "
-            + f"{'>=' if passed else '<'} {patch_floor:.2%}"
-        ),
-        uncovered=() if passed else tuple(uncovered[:_MAX_UNCOVERED_LINES_PER_CHECK]),
+        file_line_states=states,
+        diff_lines=diff_lines,
+        is_target=_is_web_source_path,
+        patch_floor=patch_floor,
     )
 
 

@@ -277,3 +277,42 @@ def test_host_cancellation_stops_formatter_descendants(tmp_path: Path) -> None:
         if process.poll() is None:
             process.kill()
             process.wait(timeout=2)
+
+
+def test_env_split_string_and_chdir_and_command_lookup_semantics(
+    tmp_path: Path,
+) -> None:
+    feature_repo = tmp_path / "feature"
+    main_repo = tmp_path / "main"
+    repository(feature_repo)
+    repository(main_repo)
+    subprocess.run(
+        ["git", "checkout", "-q", "-b", "feature/env-test"],
+        cwd=feature_repo,
+        check=True,
+    )
+
+    for blocked_cmd in (
+        'env -S "pip install requests"',
+        'env -S "git push --force"',
+        'env --split-string="git push --force"',
+        f"env -C {main_repo} git commit -m x",
+        "command -p npx eslint",
+        "command -- npx eslint",
+    ):
+        decision = interactive.pre_tool_decision(
+            {"tool_name": "Bash", "tool_input": {"command": blocked_cmd}},
+            feature_repo,
+            "feature/env-test",
+        )
+        assert decision["hookSpecificOutput"]["permissionDecision"] == "deny", (
+            blocked_cmd
+        )
+
+    for allowed_cmd in ("command -v npx", "command -V pnpx", "command -pv pip"):
+        decision = interactive.pre_tool_decision(
+            {"tool_name": "Bash", "tool_input": {"command": allowed_cmd}},
+            feature_repo,
+            "feature/env-test",
+        )
+        assert decision == {}, allowed_cmd

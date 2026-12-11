@@ -88,8 +88,8 @@ repos:
         name: biome check (web, changed files)
         entry: bash -c 'cd apps/web && ./node_modules/.bin/biome check --no-errors-on-unmatched "${@#apps/web/}"' --
         language: system
-        files: ^apps/web/(?:src|scripts)/.*\.(?:ts|tsx|js|mjs|css|json)$
-        exclude: ^(?:apps/web/src/api/generated/|apps/web/src/routeTree\.gen\.ts|apps/web/src/types/api\.d\.ts)
+        files: ^apps/web/.*\.(?:ts|tsx|js|mjs|css|json)$
+        exclude: ^(?:apps/web/src/api/generated/|apps/web/src/routeTree\.gen\.ts|apps/web/src/types/api\.d\.ts|apps/web/dist/|apps/web/node_modules/)
         require_serial: true
 
       # --------------------------------------------------------

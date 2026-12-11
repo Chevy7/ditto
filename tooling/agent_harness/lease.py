@@ -88,6 +88,7 @@ _GENERATOR_COMMAND_REGISTRY = (
             }
         ),
         "requires_write_flag": True,
+        "help_flag_is_readonly": False,
         "targets": ("contracts/openapi/v1.json",),
     },
     {
@@ -100,6 +101,7 @@ _GENERATOR_COMMAND_REGISTRY = (
             }
         ),
         "requires_write_flag": True,
+        "help_flag_is_readonly": False,
         "targets": (
             "apps/web/src/api/generated/operation-contracts.ts",
             "apps/web/src/api/generated/schema.d.ts",
@@ -113,6 +115,7 @@ _GENERATOR_COMMAND_REGISTRY = (
             }
         ),
         "requires_write_flag": False,
+        "help_flag_is_readonly": False,
         "targets": ("apps/web/src/features/shell/page-contracts.generated.ts",),
     },
     {
@@ -124,6 +127,7 @@ _GENERATOR_COMMAND_REGISTRY = (
             }
         ),
         "requires_write_flag": False,
+        "help_flag_is_readonly": False,
         "targets": ("apps/web/src/routeTree.gen.ts",),
     },
     {
@@ -136,6 +140,7 @@ _GENERATOR_COMMAND_REGISTRY = (
             }
         ),
         "requires_write_flag": False,
+        "help_flag_is_readonly": True,
         "targets": ("apps/web/dist/tokens",),
     },
 )
@@ -269,8 +274,7 @@ def _resources_for_path(path: str) -> set[str]:
 def generator_write_targets(tokens: Sequence[str]) -> tuple[str, ...]:
     """Return registered canonical outputs written by a generator command."""
     token_set = set(tokens)
-    if {"--help", "-h"} & token_set:
-        return ()
+    has_help = bool({"--help", "-h"} & token_set)
     targets: set[str] = set()
     for registration in _GENERATOR_COMMAND_REGISTRY:
         markers = registration["markers"]
@@ -278,6 +282,8 @@ def generator_write_targets(tokens: Sequence[str]) -> tuple[str, ...]:
             token in markers or any(token.endswith(f"/{marker}") for marker in markers)
             for token in tokens[:1]
         ):
+            continue
+        if has_help and registration["help_flag_is_readonly"]:
             continue
         if registration["requires_write_flag"] and "--write" not in token_set:
             continue

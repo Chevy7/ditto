@@ -370,12 +370,19 @@ class HookLeaseTests(unittest.TestCase):
                 + "tooling.contracts.export_openapi --write"
             ),
             "uv run --no-sync -m tooling.contracts.export_openapi --write",
+            "uv run --no-sync tooling/contracts/export_openapi.py --write",
+            "uv run --no-sync --script tooling/contracts/export_openapi.py --write",
+            "uv run --no-sync python -mtooling.contracts.export_openapi --write",
+            "python3 -mtooling.contracts.generate_web_schema --write",
             "uv --python 3.13 add polars",
             "bun run contract:codegen -- --write",
             "bun run --cwd apps/web generate-contracts",
             "bun apps/web/scripts/page-contract/generate.mjs",
+            "bun apps/web/scripts/page-contract/generate.mjs --help",
             "bun run routes:generate",
+            "bun run routes:generate -h",
             "bun scripts/generate-route-tree.mjs",
+            "bun scripts/generate-route-tree.mjs --help",
             "bun apps/web/scripts/generate-route-tree.mjs",
             "bun run build:tokens",
             "bun run build:tokens:check",
@@ -392,10 +399,14 @@ class HookLeaseTests(unittest.TestCase):
             "uv run python check.py --locked",
             "printf changed > bun.lock",
             "cp fixture.ts apps/web/src/features/shell/page-contracts.generated.ts",
+            "cp /tmp/routeTree.gen.ts apps/web/src",
             "cp -t contracts/openapi/ a.json",
+            "cp -ft contracts/openapi/ a.json",
+            "cp -at contracts/openapi/ a.json",
             "cp --target-directory=contracts/openapi a.json",
             "mv --target-directory . /tmp/uv.lock",
             "install -m 644 -t apps/web/src/ /tmp/routeTree.gen.ts",
+            "install -Dt contracts/openapi/ a.json",
             "mv fixture.ts apps/web/src/routeTree.gen.ts",
             "sed -i.bak 's/a/b/' apps/web/scripts/generate-route-tree.mjs",
         )
@@ -403,7 +414,7 @@ class HookLeaseTests(unittest.TestCase):
             root = Path(directory) / "main"
             _initialize_repository(root)
 
-            (root / "apps/web").mkdir(parents=True)
+            (root / "apps/web/src").mkdir(parents=True)
             for command in commands:
                 with self.subTest(command=command):
                     decision = pre_tool_decision(
@@ -412,17 +423,46 @@ class HookLeaseTests(unittest.TestCase):
                         "feature",
                     )
                     assert "lease" in _deny_reason(decision).lower()
-            assert (
-                pre_tool_decision(
-                    {
-                        "tool_name": "Bash",
-                        "tool_input": {"command": "task check-contract"},
-                    },
-                    root,
-                    "feature",
+            for readonly_cmd in (
+                "task check-contract",
+                "bun scripts/export-tokens.ts --help",
+            ):
+                assert (
+                    pre_tool_decision(
+                        {
+                            "tool_name": "Bash",
+                            "tool_input": {"command": readonly_cmd},
+                        },
+                        root,
+                        "feature",
+                    )
+                    == {}
                 )
-                == {}
+
+    def test_env_chdir_targets_other_unleased_worktree(self) -> None:
+        now = datetime(2030, 1, 1, tzinfo=UTC)
+        with tempfile.TemporaryDirectory() as directory:
+            leased = Path(directory) / "leased"
+            other = Path(directory) / "other"
+            _initialize_repository(leased)
+            _initialize_repository(other)
+            acquire_lease(
+                leased,
+                owner="integrator",
+                task="/root/integration",
+                ttl=timedelta(minutes=5),
+                now=now,
             )
+            decision = pre_tool_decision(
+                {
+                    "tool_name": "Bash",
+                    "tool_input": {"command": f"env -C {other} uv lock"},
+                },
+                leased,
+                "feature",
+                now=now,
+            )
+            assert "lease" in _deny_reason(decision).lower()
 
     def test_stop_gate_rejects_unleased_protected_diff_before_verifier(self) -> None:
         now = datetime.now(UTC)

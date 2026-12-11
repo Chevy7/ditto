@@ -44,5 +44,5 @@ export function relatedUnitTests(modules, changed, setupFiles = []) {
 		}
 	}
 	const touched = new Set([...changed, ...reached]);
-	return [...touched].filter((file) => /\.test\.tsx?$/.test(file)).sort();
+	return [...touched].filter((file) => /\.(?:test\.tsx?|type-test\.ts)$/.test(file)).sort();
 }

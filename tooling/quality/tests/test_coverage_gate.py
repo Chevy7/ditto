@@ -303,3 +303,97 @@ def test_missing_or_corrupt_inputs_fail_closed(tmp_path: Path) -> None:
     )
     with pytest.raises(coverage_gate.CoverageGateError, match="backend-critical"):
         coverage_gate.evaluate_gate(root=tmp_path, backend_json=empty_critical)
+
+
+def test_parse_unified_diff_ignores_plus_prefixed_hunk_body_lines() -> None:
+    diff_text = "\n".join(
+        [
+            "diff --git a/packages/risk/src/ditto_risk/limits.py "
+            + "b/packages/risk/src/ditto_risk/limits.py",
+            "--- a/packages/risk/src/ditto_risk/limits.py",
+            "+++ b/packages/risk/src/ditto_risk/limits.py",
+            "@@ -1,0 +2,3 @@",
+            "+++ something",
+            "+++ /dev/null",
+            "+x = 1",
+            "@@ -10,0 +22,2 @@",
+            "+y = 2",
+            "+z = 3",
+        ]
+    )
+    parsed = coverage_gate.parse_unified_diff(diff_text)
+    assert parsed == {"packages/risk/src/ditto_risk/limits.py": {2, 3, 4, 22, 23}}
+
+
+def test_empty_or_flag_like_base_ref_fails_closed(tmp_path: Path) -> None:
+    cov = _write_json(tmp_path / "cov.json", _backend_payload())
+    for bad_base in ("", "   ", "--stat"):
+        assert (
+            coverage_gate.main(
+                [
+                    "--root",
+                    str(tmp_path),
+                    "--backend-json",
+                    str(cov),
+                    f"--base={bad_base}",
+                ]
+            )
+            == 1
+        )
+        with pytest.raises(coverage_gate.CoverageGateError, match="invalid --base"):
+            coverage_gate.collect_diff_lines(bad_base, tmp_path)
+
+
+def test_empty_web_json_and_unmeasured_changed_source_files_fail_closed(
+    tmp_path: Path,
+) -> None:
+    empty_web = _write_json(tmp_path / "empty-web.json", {})
+    with pytest.raises(coverage_gate.CoverageGateError, match="no file entries"):
+        coverage_gate.evaluate_gate(
+            root=tmp_path,
+            web_json=empty_web,
+            diff_lines={"apps/web/src/app.tsx": {1, 2}},
+        )
+
+    cov_path = _write_json(tmp_path / "cov.json", _backend_payload())
+    backend_report = coverage_gate.evaluate_gate(
+        root=tmp_path,
+        backend_json=cov_path,
+        diff_lines={"packages/newpkg/src/ditto_newpkg/engine.py": {1, 2, 3}},
+    )
+    assert not backend_report.passed
+    backend_patch = next(c for c in backend_report.checks if c.name == "backend-patch")
+    assert not backend_patch.passed
+    assert any("ditto_newpkg/engine.py" in item for item in backend_patch.uncovered)
+
+    web_path = _write_json(
+        tmp_path / "web.json",
+        _web_payload(tmp_path, "apps/web/src/app.tsx", {1: 1}),
+    )
+    web_report = coverage_gate.evaluate_gate(
+        root=tmp_path,
+        web_json=web_path,
+        diff_lines={"apps/web/src/features/risk/unmeasured.tsx": {1, 2}},
+    )
+    assert not web_report.passed
+    web_patch = next(c for c in web_report.checks if c.name == "web-patch")
+    assert not web_patch.passed
+    assert any("unmeasured.tsx" in item for item in web_patch.uncovered)
+
+
+def test_coverage_gate_policy_matches_codecov_and_vitest_config() -> None:
+    repo_root = Path(__file__).resolve().parents[3]
+    codecov = (repo_root / ".github/codecov.yml").read_text(encoding="utf-8")
+    vitest = (repo_root / "apps/web/vitest.config.ts").read_text(encoding="utf-8")
+    for prefix in coverage_gate.CRITICAL_PREFIXES:
+        assert prefix in codecov
+    assert 'include: ["src/**/*.{ts,tsx}"]' in vitest
+    assert coverage_gate._WEB_EXTENSIONS == (".ts", ".tsx")
+    for ignored in (
+        "packages/risk/tests/test_x.py",
+        "conftest.py",
+        "apps/web/src/api/generated/schema.d.ts",
+        "apps/web/src/routeTree.gen.ts",
+        "apps/web/src/api/generated-api-paths.type-test.ts",
+    ):
+        assert coverage_gate.is_ignored_path(ignored)

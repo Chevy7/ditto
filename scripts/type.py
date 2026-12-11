@@ -10,10 +10,13 @@ task type 命令包装脚本
 - task type -- --all --clean # 全量清除缓存后检查所有
 """
 
+import contextlib
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
+from typing import IO
 
 
 def clear_pyright_cache() -> None:
@@ -24,34 +27,51 @@ def clear_pyright_cache() -> None:
             shutil.rmtree(cache_dir, ignore_errors=True)
 
 
+def _reap_process(process: subprocess.Popen[str]) -> None:
+    if process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+
+
 def _run_parallel(
     commands: list[tuple[str, list[str]]],
 ) -> int:
-    """Run basedpyright commands concurrently and flush outputs deterministically."""
-    processes: list[tuple[str, list[str], subprocess.Popen[str]]] = []
-    for label, cmd in commands:
-        print(f"Running ({label}): {' '.join(cmd)}", file=sys.stderr)
-        processes.append(
-            (
-                label,
-                cmd,
-                subprocess.Popen(
+    """Run basedpyright commands concurrently without pipe stalls or child leaks."""
+    running: list[tuple[str, subprocess.Popen[str], IO[str]]] = []
+    with contextlib.ExitStack() as stack:
+        try:
+            for label, cmd in commands:
+                print(f"Running ({label}): {' '.join(cmd)}", file=sys.stderr)
+                transcript = stack.enter_context(
+                    tempfile.TemporaryFile(mode="w+t", encoding="utf-8")
+                )
+                process = subprocess.Popen(
                     cmd,
-                    stdout=subprocess.PIPE,
+                    stdout=transcript,
                     stderr=subprocess.STDOUT,
                     text=True,
-                ),
-            )
-        )
-    exit_code = 0
-    for label, _cmd, process in processes:
-        output, _ = process.communicate()
-        if output:
-            print(f"=== {label} ===", file=sys.stderr)
-            print(output, end="")
-        if process.returncode != 0:
-            exit_code = exit_code or process.returncode
-    return exit_code
+                )
+                running.append((label, process, transcript))
+
+            exit_code = 0
+            for label, process, transcript in running:
+                code = process.wait()
+                transcript.seek(0)
+                output = transcript.read()
+                if output:
+                    print(f"=== {label} ===", file=sys.stderr)
+                    print(output, end="")
+                if code != 0:
+                    exit_code = exit_code or code
+            return exit_code
+        finally:
+            for _label, process, _transcript in running:
+                _reap_process(process)
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -34,6 +34,8 @@ from tooling.agent_harness.policy import (
     test_owner,
 )
 from tooling.agent_harness.repository_policy import forbidden_package_manager_paths
+from tooling.quality.slow_test_gate import parse_junit
+from tooling.quality.test_selection import FAST_LANE_EXPR
 
 MAX_FEEDBACK = 6_000
 _PYTEST_NO_TESTS_COLLECTED = 5
@@ -44,7 +46,7 @@ _SCOPED_TYPE_LIMIT = 80
 _AFFECTED_WORKERS = 4
 _EVIDENCE_LANES = frozenset({"fast", "pit", "tooling"})
 _FAILED_OUTPUT_LINES = 120
-_WEB_TEST = re.compile(r"\.test\.tsx?$")
+_WEB_TEST = re.compile(r"\.(?:test\.tsx?|type-test\.ts)$")
 
 
 @dataclass(frozen=True)
@@ -163,13 +165,63 @@ def _backend_test_commands(
     return commands
 
 
+def _workspace_signature(root: Path) -> tuple[tuple[str, int, int, int], ...]:
+    """Stat fingerprint over manifests and test files so cache never goes stale."""
+    entries: list[tuple[str, int, int, int]] = []
+    manifest_candidates: list[Path] = [
+        root / "pyproject.toml",
+        root / "apps/backend/pyproject.toml",
+    ]
+    packages_dir = root / "packages"
+    if packages_dir.is_dir():
+        manifest_candidates.extend(sorted(packages_dir.glob("*/pyproject.toml")))
+    for manifest in manifest_candidates:
+        if manifest.is_file():
+            stat = manifest.stat()
+            entries.append(
+                (
+                    manifest.relative_to(root).as_posix(),
+                    stat.st_ino,
+                    stat.st_mtime_ns,
+                    stat.st_size,
+                )
+            )
+    test_roots: list[Path] = [root / "apps/backend/tests", root / "tests"]
+    if packages_dir.is_dir():
+        test_roots.extend(sorted(packages_dir.glob("*/tests")))
+    for test_root in test_roots:
+        if not test_root.is_dir():
+            continue
+        for py_file in sorted(test_root.rglob("*.py")):
+            if py_file.is_file():
+                stat = py_file.stat()
+                entries.append(
+                    (
+                        py_file.relative_to(root).as_posix(),
+                        stat.st_ino,
+                        stat.st_mtime_ns,
+                        stat.st_size,
+                    )
+                )
+    return tuple(entries)
+
+
 @lru_cache(maxsize=8)
+def _cached_workspace_facts(
+    resolved_root: Path,
+    signature: tuple[tuple[str, int, int, int], ...],
+) -> tuple[impact_scope.WorkspaceGraph, impact_scope.TestUsageFacts]:
+    del signature
+    graph = impact_scope.load_workspace_graph(resolved_root)
+    return graph, impact_scope.test_usage_edges(resolved_root, graph)
+
+
 def _workspace_facts(
     root: Path,
 ) -> tuple[impact_scope.WorkspaceGraph, impact_scope.TestUsageFacts]:
-    """Graph + usage facts for one selection process."""
-    graph = impact_scope.load_workspace_graph(root)
-    return graph, impact_scope.test_usage_edges(root, graph)
+    """Graph + usage facts invalidated automatically whenever tree files change."""
+    resolved = root.resolve()
+    return _cached_workspace_facts(resolved, _workspace_signature(resolved))
 
 
 def _backend_source_commands(
@@ -273,29 +325,14 @@ def fast_lane_evidence_complete(
 ) -> bool:
     """Whether the run's own junit proves every scope dir executed a case."""
     try:
-        from tooling.quality.slow_test_gate import (  # noqa: PLC0415 - runner 延迟依赖 quality
-            parse_junit,
-        )
-
         durations = parse_junit([junit_path], root)
-    except (SystemExit, ImportError, OSError, SyntaxError):
+    except (SystemExit, OSError, SyntaxError):
         return False
     modules = set(durations)
     return all(
         any(module == scope or module.startswith(scope + "/") for module in modules)
         for scope in scope_dirs
     )
-
-
-def _fast_lane_expression() -> str | None:
-    """The shared fast lane expression, or None when tooling is not importable."""
-    try:
-        from tooling.quality.test_selection import (  # noqa: PLC0415 - runner 延迟依赖 quality
-            FAST_LANE_EXPR,
-        )
-    except ImportError:
-        return None
-    return FAST_LANE_EXPR
 
 
 def _is_affected_tree(path: str) -> bool:
@@ -664,10 +701,10 @@ def affected_plan(
     worktree: Path | None = None,
 ) -> AffectedPlan | None:
     """Plan the affected ladder, or None when the change set owes the full gate."""
-    expression = _fast_lane_expression()
     worktree = worktree or root
-    if expression is None or not _is_scopable(paths, worktree):
+    if not _is_scopable(paths, worktree):
         return None
+    expression = FAST_LANE_EXPR
     graph = graph or module_graph.load_module_graph(root)
     selection = module_graph.select_affected_tests(
         graph, [path for path in paths if path.endswith(".py")]
@@ -812,12 +849,8 @@ def _executed_modules(root: Path, junits: dict[str, Path]) -> set[str] | None:
     executed: set[str] = set()
     for path in junits.values():
         try:
-            from tooling.quality.slow_test_gate import (  # noqa: PLC0415 - runner 延迟依赖 quality
-                parse_junit,
-            )
-
             executed |= set(parse_junit([path], root))
-        except (SystemExit, ImportError, OSError, SyntaxError, ValueError):
+        except (SystemExit, OSError, SyntaxError, ValueError):
             return None
     return executed
 

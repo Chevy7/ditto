@@ -544,7 +544,7 @@ def test_tooling_tests_run_serial_and_uncapped_outside_the_fast_lane(
     assert "--timeout=10" not in tooling.command
     # Same cases the fast and PIT lanes would select; only the cap and the
     # parallelism differ, so a PIT case outside the fast lane still runs once.
-    expression = runner_module._fast_lane_expression()
+    expression = runner_module.FAST_LANE_EXPR
     assert tooling.command[-5:-3] == ["-m", f"({expression}) or pit"]
     assert [step.label for step in plan.steps if _TOOLING_PIT in step.command] == [
         "tooling tests"
@@ -1095,6 +1095,9 @@ class TestRealRepository:
         assert runner_module._related_web_tests(root, ["src/bootstrap-failure.ts"]) == [
             "src/bootstrap-failure.test.ts"
         ]
+        assert runner_module._related_web_tests(
+            root, ["src/api/generated-api-paths.type-test.ts"]
+        ) == ["src/api/generated-api-paths.type-test.ts"]
         assert runner_module._related_web_tests(root, ["src/not-there.ts"]) is None
         # Setup files and anything they import run before every unit test.
         for path in (
@@ -1111,3 +1114,65 @@ class TestRealRepository:
 
         assert "packages/kernel/tests/unit/test_identity.py" in selection.selected
         assert "apps/backend/tests/unit/test_main_unit.py" in selection.selected
+
+
+def test_widened_trees_does_not_cache_stale_workspace_graph(tmp_path: Path) -> None:
+    root = tmp_path / "tree"
+    (root / "packages/a/src/ditto_a").mkdir(parents=True)
+    (root / "packages/a/tests").mkdir(parents=True)
+    (root / "packages/a/pyproject.toml").write_text(
+        '[project]\nname = "ditto-a"\nversion = "0.1.0"\ndependencies = []\n',
+        encoding="utf-8",
+    )
+    (root / "packages/a/src/ditto_a/schema.sql").write_text(
+        "SELECT 1;\n", encoding="utf-8"
+    )
+    (root / "packages/a/tests/test_a.py").write_text(
+        "def test_ok(): pass\n", encoding="utf-8"
+    )
+
+    trees_before, incomplete_before = runner_module._widened_trees(
+        ["packages/a/src/ditto_a/schema.sql"], root
+    )
+    assert not incomplete_before
+    assert trees_before == ["packages/a/tests"]
+
+    # Mutate the same directory (mimicking replay reusing a scratch path) by adding a
+    # downstream consumer package depending on ditto-a.
+    (root / "packages/b/src/ditto_b").mkdir(parents=True)
+    (root / "packages/b/tests").mkdir(parents=True)
+    (root / "packages/b/pyproject.toml").write_text(
+        '[project]\nname = "ditto-b"\nversion = "0.1.0"\ndependencies = ["ditto-a"]\n',
+        encoding="utf-8",
+    )
+    (root / "packages/b/tests/test_b.py").write_text(
+        "def test_ok(): pass\n", encoding="utf-8"
+    )
+
+    trees_after, incomplete_after = runner_module._widened_trees(
+        ["packages/a/src/ditto_a/schema.sql"], root
+    )
+    assert not incomplete_after
+    assert trees_after == ["packages/a/tests", "packages/b/tests"]
+
+
+def test_web_steps_selects_type_test_files_when_edited(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _workspace(tmp_path)
+    (root / "apps/web/src/routeTree.gen.ts").parent.mkdir(parents=True, exist_ok=True)
+    (root / "apps/web/src/routeTree.gen.ts").write_text(
+        "export const routeTree = {};\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(
+        runner_module.subprocess,
+        "run",
+        lambda *_args, **_kwargs: subprocess.CompletedProcess(
+            [], 0, stdout="", stderr=""
+        ),
+    )
+    steps = runner_module._web_steps(
+        ["apps/web/src/api/generated-api-paths.type-test.ts"], root
+    )
+    test_step = next(step for step in steps if step.label == "web tests (related)")
+    assert test_step.command[-1] == "src/api/generated-api-paths.type-test.ts"

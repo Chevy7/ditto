@@ -22,45 +22,29 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 
-try:
-    from .lease import authorize_paths
-    from .policy import (
-        changed_paths,
-        classify_diff,
-        command_from_payload,
-        current_branch,
-        effective_cwd,
-        extract_edited_paths,
-        extract_python_paths,
-        extract_web_format_paths,
-        git_directory,
-        git_invocation,
-        git_root,
-        group_targets,
-        is_web_format_target,
-        policy_violation,
-        shell_commands,
-    )
-except ImportError:  # Direct script execution.
+if __package__ in {None, ""}:  # Direct script execution.
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-    from tooling.agent_harness.lease import authorize_paths
-    from tooling.agent_harness.policy import (
-        changed_paths,
-        classify_diff,
-        command_from_payload,
-        current_branch,
-        effective_cwd,
-        extract_edited_paths,
-        extract_python_paths,
-        extract_web_format_paths,
-        git_directory,
-        git_invocation,
-        git_root,
-        group_targets,
-        is_web_format_target,
-        policy_violation,
-        shell_commands,
-    )
+
+from tooling.agent_harness.lease import authorize_paths
+from tooling.agent_harness.policy import (
+    changed_paths,
+    classify_diff,
+    command_from_payload,
+    current_branch,
+    effective_cwd,
+    env_directory,
+    env_split_string_violation,
+    extract_edited_paths,
+    extract_python_paths,
+    extract_web_format_paths,
+    git_directory,
+    git_invocation,
+    git_root,
+    group_targets,
+    is_web_format_target,
+    policy_violation,
+    shell_commands,
+)
 
 MAX_FEEDBACK = 6_000
 MAX_HOOK_INPUT = 1_048_576
@@ -96,7 +80,12 @@ def pre_tool_decision(
     """Apply command policy and protected-path lease policy before a tool runs."""
     if payload.get("tool_name") == "Bash":
         for tokens, directory in shell_commands(payload, root):
-            command_directory = git_directory(tokens, directory)
+            if env_split_string_violation(tokens):
+                return _deny(
+                    f"Bash cwd {directory}: "
+                    + "env -S/--split-string is blocked; run the command directly"
+                )
+            command_directory = git_directory(tokens, env_directory(tokens, directory))
             command_branch = branch
             if command_directory != root and git_invocation(tokens) is not None:
                 command_branch = current_branch(command_directory)
