@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import tempfile
 from dataclasses import asdict
 from pathlib import Path
@@ -29,9 +31,15 @@ from tooling.quality.shadow.common import (
     utc_now_iso,
 )
 
-_TSC_DIAG_RE = re.compile(
+_TSC_LOCATED_DIAG_RE = re.compile(
     r"^(?P<path>.+?)\((?P<line>\d+),(?P<col>\d+)\):\s+"
     + r"(?P<sev>error|warning)\s+(?P<code>TS\d+):\s+(?P<msg>.+)$"
+)
+_TSC_GLOBAL_DIAG_RE = re.compile(
+    r"^(?P<sev>error|warning)\s+(?P<code>TS\d+):\s+(?P<msg>.+)$"
+)
+_DC_TS_LINE_RE = re.compile(
+    r"typescript\s+(?P<supported>\S+(?:\s+\S+)?)\s+(?P<found>\S+)"
 )
 _WEB_TSCONFIG_PROJECTS = (
     "tsconfig.browser.json",
@@ -47,32 +55,51 @@ _JS_API_CONSUMERS = (
 
 
 def parse_tsc_output(raw_output: str, web_dir: Path, root: Path) -> list[Diagnostic]:
-    """Parse standard `tsc` / `tsgo` diagnostic lines into normalized records."""
+    """Parse located and global `tsc` / `tsgo` diagnostic lines."""
     diagnostics: list[Diagnostic] = []
     for line in raw_output.splitlines():
-        match = _TSC_DIAG_RE.match(line.strip())
-        if not match:
-            continue
-        raw_path = match.group("path")
-        resolved = Path(raw_path)
-        if not resolved.is_absolute():
-            resolved = web_dir / raw_path
-        diagnostics.append(
-            Diagnostic(
-                path=normalize_rel_path(str(resolved), root),
-                line=int(match.group("line")),
-                column=int(match.group("col")),
-                code=match.group("code"),
-                severity=match.group("sev").lower(),
-                message=match.group("msg").strip(),
+        stripped = line.strip()
+        match = _TSC_LOCATED_DIAG_RE.match(stripped)
+        if match:
+            raw_path = match.group("path")
+            resolved = Path(raw_path)
+            if not resolved.is_absolute():
+                resolved = web_dir / raw_path
+            diagnostics.append(
+                Diagnostic(
+                    path=normalize_rel_path(str(resolved), root),
+                    line=int(match.group("line")),
+                    column=int(match.group("col")),
+                    code=match.group("code"),
+                    severity=match.group("sev").lower(),
+                    message=match.group("msg").strip(),
+                )
             )
-        )
+            continue
+        global_match = _TSC_GLOBAL_DIAG_RE.match(stripped)
+        if global_match:
+            diagnostics.append(
+                Diagnostic(
+                    path="",
+                    line=1,
+                    column=1,
+                    code=global_match.group("code"),
+                    severity=global_match.group("sev").lower(),
+                    message=global_match.group("msg").strip(),
+                )
+            )
     return diagnostics
 
 
+def _sanitized_cache_key(pin: ToolPin) -> str:
+    pkg_slug = re.sub(r"[^A-Za-z0-9._-]+", "-", pin.package.strip("@"))
+    return f"tsgo-bin-{pkg_slug}-{pin.version}"
+
+
 def _ensure_isolated_ts7(pin: ToolPin, cache_root: Path) -> tuple[Path | None, str]:
-    """Install exact pinned TypeScript 7.0 binary in an isolated cache directory."""
-    install_dir = (cache_root / f"tsgo-bin-{pin.version}").resolve()
+    """Install pinned TypeScript 7.0 binary atomically in an isolated cache dir."""
+    cache_root_abs = cache_root.resolve()
+    install_dir = cache_root_abs / _sanitized_cache_key(pin)
     bin_path = install_dir / "node_modules" / ".bin" / pin.binary
     pkg_json = install_dir / "node_modules" / pin.package / "package.json"
 
@@ -86,26 +113,31 @@ def _ensure_isolated_ts7(pin: ToolPin, cache_root: Path) -> tuple[Path | None, s
         if installed_ver == pin.version:
             return bin_path, ""
 
-    install_dir.mkdir(parents=True, exist_ok=True)
-    manifest = install_dir / "package.json"
-    if not manifest.exists():
-        manifest.write_text(
+    cache_root_abs.mkdir(parents=True, exist_ok=True)
+    stage_dir = cache_root_abs / f".staging-{_sanitized_cache_key(pin)}-{os.getpid()}"
+    if stage_dir.exists():
+        shutil.rmtree(stage_dir, ignore_errors=True)
+    stage_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        (stage_dir / "package.json").write_text(
             json.dumps({"name": "ditto-tsgo-shadow-bin", "private": True}, indent=2)
             + "\n",
             encoding="utf-8",
         )
-
-    cmd = [
-        "bun",
-        "add",
-        "--exact",
-        f"{pin.package}@{pin.version}",
-    ]
-    if pin.registry:
-        cmd.append(f"--registry={pin.registry}")
-    rc, _, stdout, stderr = run_timed(cmd, cwd=install_dir, timeout=180)
-    if rc != 0 or not bin_path.exists():
-        return None, excerpt_stderr(f"{stderr}\n{stdout}")
+        cmd = ["bun", "add", "--exact", f"{pin.package}@{pin.version}"]
+        if pin.registry:
+            cmd.append(f"--registry={pin.registry}")
+        rc, _, stdout, stderr = run_timed(cmd, cwd=stage_dir, timeout=180)
+        stage_bin = stage_dir / "node_modules" / ".bin" / pin.binary
+        if rc != 0 or not stage_bin.exists():
+            shutil.rmtree(stage_dir, ignore_errors=True)
+            return None, excerpt_stderr(f"{stderr}\n{stdout}")
+        if install_dir.exists():
+            shutil.rmtree(install_dir, ignore_errors=True)
+        stage_dir.replace(install_dir)
+    except OSError as exc:
+        shutil.rmtree(stage_dir, ignore_errors=True)
+        return None, str(exc)
     return bin_path, ""
 
 
@@ -167,6 +199,10 @@ _TS_SYNTHETIC_PROBES: tuple[tuple[str, str, str], ...] = (
 )
 
 
+def _probe_ts_errors(diags: list[Diagnostic]) -> list[Diagnostic]:
+    return [d for d in diags if d.severity == "error" and d.path.endswith("probe.ts")]
+
+
 def _run_ts_fault_probes(
     *,
     root: Path,
@@ -189,10 +225,7 @@ def _run_ts_fault_probes(
                 json.dumps(
                     {
                         "extends": str(base_tsconfig_abs),
-                        "compilerOptions": {
-                            "noEmit": True,
-                            "types": [],
-                        },
+                        "compilerOptions": {"noEmit": True, "types": []},
                         "include": ["probe.ts"],
                     },
                     indent=2,
@@ -215,7 +248,7 @@ def _run_ts_fault_probes(
             base_diags = parse_tsc_output(
                 f"{base_out}\n{base_err}", probe_dir, probe_dir
             )
-            base_caught = base_rc != 0 or bool(base_diags)
+            base_caught = base_rc in {0, 1, 2} and bool(_probe_ts_errors(base_diags))
 
             cand_rc, _, cand_out, cand_err = run_timed(
                 [str(ts7_bin), "-p", str(probe_tsconfig)],
@@ -225,8 +258,9 @@ def _run_ts_fault_probes(
             cand_diags = parse_tsc_output(
                 f"{cand_out}\n{cand_err}", probe_dir, probe_dir
             )
-            cand_caught = cand_rc != 0 or bool(cand_diags)
-            cand_code = cand_diags[0].code if cand_diags else ""
+            cand_errors = _probe_ts_errors(cand_diags)
+            cand_caught = cand_rc in {0, 1, 2} and bool(cand_errors)
+            cand_code = cand_errors[0].code if cand_errors else ""
             passed = base_caught and cand_caught
             results.append(
                 FaultProbeResult(
@@ -243,6 +277,73 @@ def _run_ts_fault_probes(
                 )
             )
     return results
+
+
+def _ts6_parsed_files(root: Path, web_dir: Path, project: str) -> set[str] | None:
+    """Resolve `ts.parseJsonConfigFileContent().fileNames` using TS 6 JS API."""
+    node_runtime = (root / "tooling" / "dev" / "node-runtime.mjs").resolve()
+    script = "".join(
+        [
+            "import ts from 'typescript';",
+            "import path from 'node:path';",
+            "const cfgPath = path.resolve(process.argv[1]);",
+            "const r = ts.readConfigFile(cfgPath, ts.sys.readFile);",
+            "const dir = path.dirname(cfgPath);",
+            "const p = ts.parseJsonConfigFileContent(r.config, ts.sys, dir);",
+            "console.log(JSON.stringify(p.fileNames.map((f) => path.resolve(f))));",
+        ]
+    )
+    rc, _, stdout, _ = run_timed(
+        [
+            "node",
+            "--import",
+            str(node_runtime),
+            "--input-type=module",
+            "-e",
+            script,
+            project,
+        ],
+        cwd=web_dir,
+        timeout=60,
+    )
+    if rc != 0:
+        return None
+    try:
+        items = json.loads(stdout.strip())
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(items, list):
+        return None
+    return {normalize_rel_path(str(f), root) for f in items}
+
+
+def _audit_dependency_cruiser(root: Path, web_dir: Path) -> dict[str, Any]:
+    node_runtime = (root / "tooling" / "dev" / "node-runtime.mjs").resolve()
+    dc_bin = (
+        web_dir
+        / "node_modules"
+        / "dependency-cruiser"
+        / "bin"
+        / "dependency-cruise.mjs"
+    )
+    rc, _, stdout, stderr = run_timed(
+        ["node", "--import", str(node_runtime), str(dc_bin), "--info"],
+        cwd=web_dir,
+        timeout=30,
+    )
+    combined = f"{stdout}\n{stderr}"
+    ts_match = _DC_TS_LINE_RE.search(combined)
+    version_match = re.search(r"dependency-cruiser@([^\s]+)", combined)
+    supported_range = ts_match.group("supported") if ts_match else "unknown"
+    return {
+        "exit_code": rc,
+        "dependency_cruiser_version": version_match.group(1)
+        if version_match
+        else "unknown",
+        "typescript_supported_range": supported_range,
+        "supports_ts7": "<7.0.0" not in supported_range
+        and supported_range != "unknown",
+    }
 
 
 def _audit_js_compiler_api(
@@ -266,35 +367,84 @@ def _audit_js_compiler_api(
         except json.JSONDecodeError:
             exports_keys = []
 
-    project_list_files: dict[str, dict[str, Any]] = {}
-    all_list_files_ok = True
+    show_config_projects: dict[str, dict[str, Any]] = {}
+    all_show_config_parity = True
     for project in _WEB_TSCONFIG_PROJECTS:
         rc, ms, stdout, stderr = run_timed(
-            [str(ts7_bin), "-p", project, "--listFilesOnly"],
+            [str(ts7_bin), "-p", project, "--showConfig"],
             cwd=web_dir,
             timeout=60,
         )
-        file_lines = [line.strip() for line in stdout.splitlines() if line.strip()]
-        ok = rc == 0 and len(file_lines) > 0
-        if not ok:
-            all_list_files_ok = False
-        project_list_files[project] = {
+        ts7_files: set[str] | None = None
+        if rc == 0:
+            try:
+                cfg_obj = json.loads(stdout)
+                raw_files = cfg_obj.get("files", [])
+                if isinstance(raw_files, list):
+                    ts7_files = {
+                        normalize_rel_path(str((web_dir / str(f)).resolve()), root)
+                        for f in raw_files
+                    }
+            except json.JSONDecodeError:
+                ts7_files = None
+
+        ts6_files = _ts6_parsed_files(root, web_dir, project)
+        exact_match = (
+            ts6_files is not None and ts7_files is not None and ts6_files == ts7_files
+        )
+        if not exact_match:
+            all_show_config_parity = False
+        only_ts6 = sorted(ts6_files - ts7_files) if (ts6_files and ts7_files) else []
+        only_ts7 = sorted(ts7_files - ts6_files) if (ts6_files and ts7_files) else []
+        show_config_projects[project] = {
             "exit_code": rc,
             "duration_ms": ms,
-            "file_count": len(file_lines),
+            "ts6_file_count": len(ts6_files) if ts6_files is not None else -1,
+            "ts7_file_count": len(ts7_files) if ts7_files is not None else -1,
+            "exact_match": exact_match,
+            "only_in_ts6": only_ts6[:10],
+            "only_in_ts7": only_ts7[:10],
             "stderr_excerpt": excerpt_stderr(stderr),
         }
 
     present_consumers = [rel for rel in _JS_API_CONSUMERS if (root / rel).is_file()]
+    dc_audit = _audit_dependency_cruiser(root, web_dir)
     return {
         "has_legacy_typescript_js": has_legacy_js_api,
         "package_exports": exports_keys,
         "repo_js_api_consumers": present_consumers,
-        "list_files_only_supported": all_list_files_ok,
-        "list_files_only_projects": project_list_files,
+        "show_config_exact_parity": all_show_config_parity,
+        "show_config_projects": show_config_projects,
+        "dependency_cruiser_audit": dc_audit,
         "phase5b_migration_required": (not has_legacy_js_api)
         and bool(present_consumers),
     }
+
+
+def _tool_error_report(
+    *,
+    root: Path,
+    pin: ToolPin,
+    baseline_summary: CommandSummary,
+    candidate_summary: CommandSummary,
+    base_diags: list[Diagnostic],
+    notes: list[str],
+) -> TrackReport:
+    parity = diff_diagnostics(base_diags, [], candidate_tool_error=True)
+    return TrackReport(
+        schema_version=SCHEMA_VERSION,
+        track="tsgo",
+        commit_sha=git_head_sha(root),
+        timestamp_utc=utc_now_iso(),
+        platform=host_platform_label(),
+        tool_pin=asdict(pin),
+        baseline=asdict(baseline_summary),
+        candidate=asdict(candidate_summary),
+        speedup_ratio=None,
+        parity=asdict(parity),
+        fault_probes=[],
+        notes=notes,
+    )
 
 
 def run_tsgo_shadow(
@@ -308,10 +458,34 @@ def run_tsgo_shadow(
     web_dir = root / "apps" / "web"
     isolated_cache = cache_dir or (root / ".cache" / "toolchain-shadow")
     notes: list[str] = []
-    dirty_before = git_dirty_paths(root)
 
-    # Ensure generated route tree matches current source before benchmarking.
-    run_timed(["bun", "scripts/generate-route-tree.mjs"], cwd=web_dir, timeout=60)
+    gen_rc, _, gen_out, gen_err = run_timed(
+        ["bun", "scripts/generate-route-tree.mjs"], cwd=web_dir, timeout=60
+    )
+    if gen_rc != 0:
+        msg = excerpt_stderr(f"{gen_err}\n{gen_out}")
+        notes.append(f"generate-route-tree.mjs failed (rc={gen_rc}): {msg}")
+        return _tool_error_report(
+            root=root,
+            pin=pin,
+            baseline_summary=CommandSummary(
+                command="bun scripts/generate-route-tree.mjs",
+                exit_code=gen_rc,
+                duration_ms=0,
+                diagnostic_count=0,
+                stderr_excerpt=msg,
+            ),
+            candidate_summary=CommandSummary(
+                command=f"{pin.package}@{pin.version} -b --force",
+                exit_code=gen_rc,
+                duration_ms=0,
+                diagnostic_count=0,
+            ),
+            base_diags=[],
+            notes=notes,
+        )
+
+    dirty_before = git_dirty_paths(root)
 
     baseline_cmd = [
         "node",
@@ -325,50 +499,42 @@ def run_tsgo_shadow(
         baseline_cmd, cwd=web_dir, timeout=300
     )
     base_diags = parse_tsc_output(f"{base_out}\n{base_err}", web_dir, root)
+    base_summary = CommandSummary(
+        command="tsc (TS 6.x) -b --force",
+        exit_code=base_rc,
+        duration_ms=base_ms,
+        diagnostic_count=len(base_diags),
+        error_count=sum(1 for d in base_diags if d.severity == "error"),
+        warning_count=sum(1 for d in base_diags if d.severity == "warning"),
+        stderr_excerpt=excerpt_stderr(base_err),
+    )
 
     ts7_bin, install_err = _ensure_isolated_ts7(pin, isolated_cache)
     if ts7_bin is None:
-        parity = diff_diagnostics(base_diags, [], candidate_tool_error=True)
         notes.append(
             f"Isolated install of {pin.package}@{pin.version} failed: {install_err}"
         )
-        return TrackReport(
-            schema_version=SCHEMA_VERSION,
-            track="tsgo",
-            commit_sha=git_head_sha(root),
-            timestamp_utc=utc_now_iso(),
-            platform=host_platform_label(),
-            tool_pin=asdict(pin),
-            baseline=asdict(
-                CommandSummary(
-                    command=" ".join(baseline_cmd),
-                    exit_code=base_rc,
-                    duration_ms=base_ms,
-                    diagnostic_count=len(base_diags),
-                    error_count=sum(1 for d in base_diags if d.severity == "error"),
-                    stderr_excerpt=excerpt_stderr(base_err),
-                )
+        return _tool_error_report(
+            root=root,
+            pin=pin,
+            baseline_summary=base_summary,
+            candidate_summary=CommandSummary(
+                command=f"{pin.package}@{pin.version} -b --force",
+                exit_code=127,
+                duration_ms=0,
+                diagnostic_count=0,
+                stderr_excerpt=install_err,
             ),
-            candidate=asdict(
-                CommandSummary(
-                    command=f"{pin.package}@{pin.version} -b --force",
-                    exit_code=127,
-                    duration_ms=0,
-                    diagnostic_count=0,
-                    stderr_excerpt=install_err,
-                )
-            ),
-            speedup_ratio=None,
-            parity=asdict(parity),
-            fault_probes=[],
+            base_diags=base_diags,
             notes=notes,
         )
 
     cand_cmd = [str(ts7_bin), "-b", "--force"]
     cand_rc, cand_ms, cand_out, cand_err = run_timed(cand_cmd, cwd=web_dir, timeout=300)
     cand_diags = parse_tsc_output(f"{cand_out}\n{cand_err}", web_dir, root)
-    # tsc returns 0 (clean) or 1/2 (type errors); other codes mean binary crash.
-    cand_tool_error = cand_rc not in {0, 1, 2}
+    base_broken = (base_rc not in {0, 1, 2}) or (base_rc != 0 and not base_diags)
+    cand_broken = (cand_rc not in {0, 1, 2}) or (cand_rc != 0 and not cand_diags)
+    cand_tool_error = base_broken or cand_broken
 
     parity = diff_diagnostics(
         base_diags, cand_diags, candidate_tool_error=cand_tool_error
@@ -384,10 +550,14 @@ def run_tsgo_shadow(
 
     if js_api_audit["phase5b_migration_required"]:
         consumer_cnt = len(js_api_audit["repo_js_api_consumers"])
-        list_ok = js_api_audit["list_files_only_supported"]
+        show_ok = js_api_audit["show_config_exact_parity"]
+        dc_range = js_api_audit["dependency_cruiser_audit"][
+            "typescript_supported_range"
+        ]
         notes.append(
             f"{pin.package}@{pin.version} omits lib/typescript.js; Phase 5B must "
-            + f"migrate {consumer_cnt} JS API scripts (--listFilesOnly={list_ok})."
+            + f"migrate {consumer_cnt} JS API scripts "
+            + f"(--showConfig parity={show_ok}, dep-cruiser ts={dc_range})."
         )
 
     newly_dirty = sorted(git_dirty_paths(root) - dirty_before)
@@ -401,17 +571,7 @@ def run_tsgo_shadow(
         timestamp_utc=utc_now_iso(),
         platform=host_platform_label(),
         tool_pin=asdict(pin),
-        baseline=asdict(
-            CommandSummary(
-                command="tsc (TS 6.x) -b --force",
-                exit_code=base_rc,
-                duration_ms=base_ms,
-                diagnostic_count=len(base_diags),
-                error_count=sum(1 for d in base_diags if d.severity == "error"),
-                warning_count=sum(1 for d in base_diags if d.severity == "warning"),
-                stderr_excerpt=excerpt_stderr(base_err),
-            )
-        ),
+        baseline=asdict(base_summary),
         candidate=asdict(
             CommandSummary(
                 command=f"{pin.package}@{pin.version} -b --force",

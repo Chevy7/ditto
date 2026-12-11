@@ -40,7 +40,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
       - uses: ./.github/actions/setup-toolchain
@@ -52,39 +52,45 @@ jobs:
           inputs.track == 'all' ||
           inputs.track == 'ty'
         continue-on-error: true
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INCLUDE_FAULT_PROBES: ${{ inputs.include_fault_probes }}
         shell: bash
         run: |
-          PROBE_FLAG=""
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.include_fault_probes }}" == "false" ]]; then
-            PROBE_FLAG="--skip-fault-probes"
+          args=(
+            --track ty
+            --output-dir .cache/toolchain-shadow
+            --github-summary
+            --strict
+          )
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" && "${INCLUDE_FAULT_PROBES}" == "false" ]]; then
+            args+=(--skip-fault-probes)
           fi
-          uv run --no-sync python -m tooling.quality.shadow \
-            --track ty \
-            --output-dir .cache/toolchain-shadow \
-            --github-summary \
-            --strict \
-            ${PROBE_FLAG}
+          uv run --no-sync python -m tooling.quality.shadow "${args[@]}"
       - name: Run tach architecture shadow benchmark
         if: >-
           github.event_name != 'workflow_dispatch' ||
           inputs.track == 'all' ||
           inputs.track == 'tach'
         continue-on-error: true
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INCLUDE_FAULT_PROBES: ${{ inputs.include_fault_probes }}
         shell: bash
         run: |
-          PROBE_FLAG=""
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.include_fault_probes }}" == "false" ]]; then
-            PROBE_FLAG="--skip-fault-probes"
+          args=(
+            --track tach
+            --output-dir .cache/toolchain-shadow
+            --github-summary
+            --strict
+          )
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" && "${INCLUDE_FAULT_PROBES}" == "false" ]]; then
+            args+=(--skip-fault-probes)
           fi
-          uv run --no-sync python -m tooling.quality.shadow \
-            --track tach \
-            --output-dir .cache/toolchain-shadow \
-            --github-summary \
-            --strict \
-            ${PROBE_FLAG}
+          uv run --no-sync python -m tooling.quality.shadow "${args[@]}"
       - name: Upload Python shadow benchmark reports
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.0
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: toolchain-shadow-python-${{ github.run_id }}
           path: |
@@ -104,7 +110,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
       - uses: ./.github/actions/setup-toolchain
@@ -112,21 +118,24 @@ jobs:
           workspace: web
       - name: Run TypeScript 7.0 (tsgo) shadow benchmark
         continue-on-error: true
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INCLUDE_FAULT_PROBES: ${{ inputs.include_fault_probes }}
         shell: bash
         run: |
-          PROBE_FLAG=""
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.include_fault_probes }}" == "false" ]]; then
-            PROBE_FLAG="--skip-fault-probes"
+          args=(
+            --track tsgo
+            --output-dir .cache/toolchain-shadow
+            --github-summary
+            --strict
+          )
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" && "${INCLUDE_FAULT_PROBES}" == "false" ]]; then
+            args+=(--skip-fault-probes)
           fi
-          python3 -m tooling.quality.shadow \
-            --track tsgo \
-            --output-dir .cache/toolchain-shadow \
-            --github-summary \
-            --strict \
-            ${PROBE_FLAG}
+          python3 -m tooling.quality.shadow "${args[@]}"
       - name: Upload Web shadow benchmark reports
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.0
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: toolchain-shadow-web-${{ github.run_id }}
           path: |

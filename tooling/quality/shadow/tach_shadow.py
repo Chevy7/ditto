@@ -9,7 +9,7 @@ import shutil
 import tempfile
 import tomllib
 from collections import deque
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -106,15 +106,26 @@ def _parse_tach_item(item: dict[str, Any], root: Path) -> tuple[Diagnostic, bool
     )
 
 
-def parse_tach_json(raw_stdout: str, root: Path) -> tuple[list[Diagnostic], bool]:
-    """Parse `tach check --output json` stdout and detect empty-scan warnings."""
+def parse_tach_json(raw_stdout: str, root: Path) -> tuple[list[Diagnostic], bool, bool]:
+    """Parse `tach check --output json`; return `(diags, empty_scan, valid_json)`."""
     text = raw_stdout.strip()
     if not text:
-        return [], False
+        return [], False, False
     try:
         payload = json.loads(text)
     except json.JSONDecodeError:
-        return [], False
+        return [], False, False
+
+    if isinstance(payload, dict) and "error" in payload:
+        err_diag = Diagnostic(
+            path="",
+            line=1,
+            column=1,
+            code=str(payload["error"]),
+            severity="error",
+            message=json.dumps(payload, ensure_ascii=False),
+        )
+        return [err_diag], False, True
 
     items: list[dict[str, Any]] = []
     if isinstance(payload, list):
@@ -124,6 +135,8 @@ def parse_tach_json(raw_stdout: str, root: Path) -> tuple[list[Diagnostic], bool
             val = payload.get(key)
             if isinstance(val, list):
                 items.extend(x for x in val if isinstance(x, dict))
+    else:
+        return [], False, False
 
     diagnostics: list[Diagnostic] = []
     empty_scan_detected = False
@@ -131,7 +144,7 @@ def parse_tach_json(raw_stdout: str, root: Path) -> tuple[list[Diagnostic], bool
         diag, is_empty = _parse_tach_item(item, root)
         diagnostics.append(diag)
         empty_scan_detected = empty_scan_detected or is_empty
-    return diagnostics, empty_scan_detected
+    return diagnostics, empty_scan_detected, True
 
 
 def _normalize_module_token(raw: str) -> str:
@@ -165,6 +178,18 @@ def _matches_module_prefix(node: str, pattern: str) -> bool:
     return node == pattern or node.startswith(f"{pattern}.")
 
 
+def _has_shadowing_submodule(
+    forb: str, target: str, direct_graph: dict[str, set[str]]
+) -> bool:
+    """Return True if a more-specific module in `direct_graph` shadows `forb`."""
+    return any(
+        mod != target
+        and _matches_module_prefix(mod, target)
+        and _matches_module_prefix(forb, mod)
+        for mod in direct_graph
+    )
+
+
 def _evaluate_forbidden_contract(
     sources: list[str],
     forbiddens: list[str],
@@ -172,8 +197,9 @@ def _evaluate_forbidden_contract(
     allow_indirect: bool,
     direct_graph: dict[str, set[str]],
     reachable: dict[str, set[str]],
-) -> tuple[bool, list[str]]:
+) -> tuple[bool, bool, list[str]]:
     matched_any_src = False
+    has_unsplit_forbidden = False
     gaps: set[str] = set()
     for src in sources:
         src_nodes = [m for m in direct_graph if _matches_module_prefix(m, src)]
@@ -186,7 +212,84 @@ def _evaluate_forbidden_contract(
                 for target in targets:
                     if _matches_module_prefix(target, forb):
                         gaps.add(f"{node} -> {target} (forbids {forb})")
-    return matched_any_src, sorted(gaps)
+                    elif forb.startswith(f"{target}.") and not _has_shadowing_submodule(
+                        forb, target, direct_graph
+                    ):
+                        has_unsplit_forbidden = True
+                        gaps.add(f"{node} -> {target} (unsplit parent of {forb})")
+    return matched_any_src, has_unsplit_forbidden, sorted(gaps)
+
+
+def _check_layers_contract(
+    layers: list[str],
+    reachable: dict[str, set[str]],
+) -> list[str]:
+    violations: list[str] = []
+    for idx_lower in range(1, len(layers)):
+        lower = layers[idx_lower]
+        lower_reach = reachable.get(lower, set())
+        for higher in layers[:idx_lower]:
+            if any(_matches_module_prefix(t, higher) for t in lower_reach):
+                violations.append(f"{lower} -> {higher} (violates layer order)")
+    return violations
+
+
+def _has_cycle(reachable: dict[str, set[str]]) -> bool:
+    return any(node in reach for node, reach in reachable.items())
+
+
+def _classify_contract(
+    section_cfg: configparser.SectionProxy,
+    cid: str,
+    *,
+    direct_graph: dict[str, set[str]],
+    reachable: dict[str, set[str]],
+    forbid_cycles: bool,
+) -> tuple[str, dict[str, Any] | None]:
+    ctype = section_cfg.get("type", "").strip()
+    if ctype == "layers":
+        layers = _parse_multiline_list(section_cfg.get("layers", ""))
+        gaps = _check_layers_contract(layers, reachable)
+        return ("gap", {"contract": cid, "bridges": gaps}) if gaps else ("ok", None)
+    if ctype == "acyclic_siblings":
+        ok = forbid_cycles and not _has_cycle(reachable)
+        if ok:
+            return ("ok", None)
+        return ("gap", {"contract": cid, "bridges": ["cycle or forbid_circular=false"]})
+
+    allow_indirect = (
+        section_cfg.get("allow_indirect_imports", "false").lower() == "true"
+    )
+    sources = [
+        _normalize_module_token(x)
+        for x in _parse_multiline_list(section_cfg.get("source_modules", ""))
+    ]
+    forbiddens = [
+        _normalize_module_token(x)
+        for x in _parse_multiline_list(section_cfg.get("forbidden_modules", ""))
+    ]
+    has_ignores = bool(_parse_multiline_list(section_cfg.get("ignore_imports", "")))
+    matched_any_src, has_unsplit, contract_gap = _evaluate_forbidden_contract(
+        sources,
+        forbiddens,
+        allow_indirect=allow_indirect,
+        direct_graph=direct_graph,
+        reachable=reachable,
+    )
+    if not matched_any_src or (
+        has_unsplit and all("unsplit parent of" in g for g in contract_gap)
+    ):
+        return ("deferred", None)
+    if contract_gap:
+        return (
+            "gap",
+            {
+                "contract": cid,
+                "has_importlinter_ignores": has_ignores,
+                "bridges": contract_gap,
+            },
+        )
+    return ("ok", None)
 
 
 def audit_transitive_contracts(
@@ -210,6 +313,7 @@ def audit_transitive_contracts(
     contract_sections = [
         s for s in cp.sections() if s.startswith("importlinter:contract:")
     ]
+    forbid_cycles = bool(tach_cfg.get("forbid_circular_dependencies", False))
 
     transitive_gaps: list[dict[str, Any]] = []
     subpackage_pending: list[str] = []
@@ -217,32 +321,19 @@ def audit_transitive_contracts(
 
     for section in contract_sections:
         cid = section.removeprefix("importlinter:contract:")
-        ctype = cp[section].get("type", "").strip()
-        if ctype != "forbidden":
-            verified_count += 1
-            continue
-
-        allow_indirect = (
-            cp[section].get("allow_indirect_imports", "false").lower() == "true"
-        )
-        raw_sources = _parse_multiline_list(cp[section].get("source_modules", ""))
-        raw_forbs = _parse_multiline_list(cp[section].get("forbidden_modules", ""))
-        sources = [_normalize_module_token(x) for x in raw_sources]
-        forbiddens = [_normalize_module_token(x) for x in raw_forbs]
-
-        matched_any_src, contract_gap = _evaluate_forbidden_contract(
-            sources,
-            forbiddens,
-            allow_indirect=allow_indirect,
+        kind, payload = _classify_contract(
+            cp[section],
+            cid,
             direct_graph=direct_graph,
             reachable=reachable,
+            forbid_cycles=forbid_cycles,
         )
-        if not matched_any_src:
-            subpackage_pending.append(cid)
-        elif contract_gap:
-            transitive_gaps.append({"contract": cid, "bridges": contract_gap})
-        else:
+        if kind == "ok":
             verified_count += 1
+        elif kind == "deferred":
+            subpackage_pending.append(cid)
+        elif payload is not None:
+            transitive_gaps.append(payload)
 
     return {
         "total_importlinter_contracts": len(contract_sections),
@@ -252,9 +343,7 @@ def audit_transitive_contracts(
         "ignore_type_checking_imports": bool(
             tach_cfg.get("ignore_type_checking_imports", True)
         ),
-        "forbid_circular_dependencies": bool(
-            tach_cfg.get("forbid_circular_dependencies", False)
-        ),
+        "forbid_circular_dependencies": forbid_cycles,
     }
 
 
@@ -285,43 +374,79 @@ def _create_repo_stage(
     return stage_dir
 
 
+def _located_errors(diags: list[Diagnostic]) -> list[Diagnostic]:
+    return [d for d in diags if d.severity == "error" and bool(d.path)]
+
+
+@dataclass(frozen=True)
+class _TachProbeSpec:
+    probe_id: str
+    description: str
+    files: dict[str, str]
+    tach_toml: str
+    expected_code: str
+    negative_control_toml: str | None = None
+
+
 def _run_tach_probe(
-    probe_id: str,
-    description: str,
-    files: dict[str, str],
-    tach_toml: str,
+    spec: _TachProbeSpec,
     *,
     pin: ToolPin,
     tmp_dir: Path,
 ) -> FaultProbeResult:
-    probe_dir = tmp_dir / f"probe-{probe_id}"
+    probe_dir = tmp_dir / f"probe-{spec.probe_id}"
     probe_dir.mkdir(parents=True, exist_ok=True)
-    (probe_dir / "tach.toml").write_text(tach_toml, encoding="utf-8")
-    for rel_path, content in files.items():
+    for rel_path, content in spec.files.items():
         target = probe_dir / rel_path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
 
+    (probe_dir / "tach.toml").write_text(spec.tach_toml, encoding="utf-8")
     rc, _, stdout, stderr = run_timed(
         _tach_check_command(pin), cwd=probe_dir, timeout=60
     )
-    diags, empty_scan = parse_tach_json(stdout, probe_dir)
-    caught = (rc != 0 or bool(diags)) and not empty_scan
-    code = diags[0].code if diags else ("tach-nonzero" if rc != 0 else "")
+    diags, empty_scan, valid_json = parse_tach_json(stdout, probe_dir)
+    loc_errors = _located_errors(diags)
+    matched = [d for d in loc_errors if d.code == spec.expected_code]
+    caught = valid_json and (not empty_scan) and rc == 1 and bool(matched)
+    code = matched[0].code if matched else (loc_errors[0].code if loc_errors else "")
+
+    control_ok = True
+    control_note = ""
+    if spec.negative_control_toml is not None and caught:
+        (probe_dir / "tach.toml").write_text(
+            spec.negative_control_toml, encoding="utf-8"
+        )
+        c_rc, _, c_out, _ = run_timed(
+            _tach_check_command(pin), cwd=probe_dir, timeout=60
+        )
+        c_diags, c_empty, c_valid = parse_tach_json(c_out, probe_dir)
+        control_ok = (
+            c_valid and (not c_empty) and c_rc == 0 and not _located_errors(c_diags)
+        )
+        if not control_ok:
+            control_note = f"negative control failed (rc={c_rc})"
+
+    passed = caught and control_ok
+    notes = (
+        control_note
+        if control_note
+        else ("" if passed else excerpt_stderr(f"rc={rc} {stdout}\n{stderr}"))
+    )
     return FaultProbeResult(
-        id=probe_id,
-        description=description,
+        id=spec.probe_id,
+        description=spec.description,
         baseline_caught=True,
         candidate_caught=caught,
         candidate_code=code,
         expected_candidate_catch=True,
-        passed=caught,
-        notes="" if caught else excerpt_stderr(f"{stdout}\n{stderr}"),
+        passed=passed,
+        notes=notes,
     )
 
 
 def _run_all_tach_probes(pin: ToolPin, tmp_dir: Path) -> list[FaultProbeResult]:
-    base_toml = "\n".join(
+    kernel_platform_toml = "\n".join(
         [
             "exact = false",
             "ignore_type_checking_imports = false",
@@ -336,6 +461,16 @@ def _run_all_tach_probes(pin: ToolPin, tmp_dir: Path) -> list[FaultProbeResult]:
             'path = "ditto_platform"',
             'depends_on = ["ditto_kernel"]',
             "",
+            "[[interfaces]]",
+            'from = ["ditto_kernel"]',
+            'expose = ["^[A-Za-z][A-Za-z0-9_]*$", '
+            + '"^[A-Za-z][A-Za-z0-9_]*\\\\.[A-Za-z][A-Za-z0-9_]*$"]',
+            "",
+        ]
+    )
+    capability_toml = "\n".join(
+        [
+            kernel_platform_toml,
             "[[modules]]",
             'path = "ditto_data"',
             'depends_on = ["ditto_kernel", "ditto_platform"]',
@@ -344,14 +479,10 @@ def _run_all_tach_probes(pin: ToolPin, tmp_dir: Path) -> list[FaultProbeResult]:
             'path = "ditto_strategy"',
             'depends_on = ["ditto_kernel", "ditto_platform"]',
             "",
-            "[[interfaces]]",
-            'from = ["ditto_kernel"]',
-            'expose = ["^[A-Za-z][A-Za-z0-9_]*$", '
-            + '"^[A-Za-z][A-Za-z0-9_]*\\\\.[A-Za-z][A-Za-z0-9_]*$"]',
-            "",
         ]
     )
-    cycle_toml = "\n".join(
+    # Acyclic config: mod_a -> mod_b is legal, mod_b -> mod_a via TYPE_CHECKING is NOT.
+    tc_strict_toml = "\n".join(
         [
             "exact = false",
             "ignore_type_checking_imports = false",
@@ -364,72 +495,74 @@ def _run_all_tach_probes(pin: ToolPin, tmp_dir: Path) -> list[FaultProbeResult]:
             "",
             "[[modules]]",
             'path = "mod_b"',
-            'depends_on = ["mod_a"]',
+            "depends_on = []",
             "",
         ]
     )
+    tc_ignore_control_toml = tc_strict_toml.replace(
+        "ignore_type_checking_imports = false",
+        "ignore_type_checking_imports = true",
+    )
 
-    probes = [
-        (
-            "kernel_reverse_import",
-            "ditto_kernel importing ditto_platform is rejected",
-            {
+    specs = [
+        _TachProbeSpec(
+            probe_id="kernel_reverse_import",
+            description="ditto_kernel importing ditto_platform is rejected",
+            files={
                 "src/ditto_kernel/__init__.py": "import ditto_platform\n",
                 "src/ditto_platform/__init__.py": "VALUE = 1\n",
             },
-            base_toml,
+            tach_toml=kernel_platform_toml,
+            expected_code="UndeclaredDependency",
         ),
-        (
-            "cross_capability_import",
-            "ditto_strategy directly importing ditto_data is rejected",
-            {
-                "src/ditto_kernel/__init__.py": "",
-                "src/ditto_platform/__init__.py": "",
-                "src/ditto_data/__init__.py": "X = 1\n",
+        _TachProbeSpec(
+            probe_id="cross_capability_import",
+            description="ditto_strategy directly importing ditto_data is rejected",
+            files={
+                "src/ditto_kernel/__init__.py": "K = 1\n",
+                "src/ditto_platform/__init__.py": "import ditto_kernel\n",
+                "src/ditto_data/__init__.py": "import ditto_kernel\nX = 1\n",
                 "src/ditto_strategy/__init__.py": "import ditto_data\n",
             },
-            base_toml,
+            tach_toml=capability_toml,
+            expected_code="UndeclaredDependency",
         ),
-        (
-            "type_checking_hidden_cycle",
-            "if TYPE_CHECKING: hidden circular import is caught",
-            {
-                "src/mod_a/__init__.py": "\n".join(
-                    [
-                        "from typing import TYPE_CHECKING",
-                        "if TYPE_CHECKING:",
-                        "    import mod_b",
-                        "",
-                    ]
-                ),
+        _TachProbeSpec(
+            probe_id="type_checking_hidden_cycle",
+            description=(
+                "if TYPE_CHECKING: hidden reverse import is caught (negative control)"
+            ),
+            files={
+                "src/mod_a/__init__.py": "import mod_b\nA = 1\n",
                 "src/mod_b/__init__.py": "\n".join(
                     [
                         "from typing import TYPE_CHECKING",
                         "if TYPE_CHECKING:",
                         "    import mod_a",
+                        "B = 2",
                         "",
                     ]
                 ),
             },
-            cycle_toml,
+            tach_toml=tc_strict_toml,
+            expected_code="UndeclaredDependency",
+            negative_control_toml=tc_ignore_control_toml,
         ),
-        (
-            "interface_private_bypass",
-            "Bypassing [[interfaces]] private kernel symbol is rejected",
-            {
-                "src/ditto_kernel/__init__.py": "",
+        _TachProbeSpec(
+            probe_id="interface_private_bypass",
+            description="Bypassing [[interfaces]] private kernel symbol is rejected",
+            files={
+                "src/ditto_kernel/__init__.py": "PUBLIC = 1\n",
                 "src/ditto_kernel/_internal.py": "SECRET = 1\n",
                 "src/ditto_platform/__init__.py": (
                     "from ditto_kernel._internal import SECRET\n"
                 ),
             },
-            base_toml,
+            tach_toml=kernel_platform_toml,
+            expected_code="PrivateDependency",
         ),
     ]
-    return [
-        _run_tach_probe(pid, desc, files, cfg, pin=pin, tmp_dir=tmp_dir)
-        for pid, desc, files, cfg in probes
-    ]
+    return [_run_tach_probe(spec, pin=pin, tmp_dir=tmp_dir) for spec in specs]
 
 
 def run_tach_shadow(
@@ -486,7 +619,7 @@ def run_tach_shadow(
             cwd=stage,
             timeout=180,
         )
-        raw_diags, empty_scan = parse_tach_json(cand_out, stage)
+        raw_diags, empty_scan, cand_valid = parse_tach_json(cand_out, stage)
         cand_diags = [
             Diagnostic(
                 path=d.path.removeprefix(f"{stage.as_posix()}/"),
@@ -498,7 +631,12 @@ def run_tach_shadow(
             )
             for d in raw_diags
         ]
-        cand_tool_error = empty_scan or (cand_rc not in {0, 1} and not cand_diags)
+        cand_tool_error = (
+            empty_scan
+            or (not cand_valid)
+            or (cand_rc not in {0, 1})
+            or (cand_rc != 0 and not cand_diags)
+        )
         if empty_scan:
             notes.append(
                 "tach reported NoFirstPartyImportsFound; failing closed as tool_error."
@@ -553,7 +691,8 @@ def run_tach_shadow(
                 exit_code=cand_rc,
                 duration_ms=cand_ms,
                 diagnostic_count=len(cand_diags),
-                error_count=len(cand_diags),
+                error_count=sum(1 for d in cand_diags if d.severity == "error"),
+                warning_count=sum(1 for d in cand_diags if d.severity == "warning"),
                 stderr_excerpt=excerpt_stderr(cand_err),
             )
         ),

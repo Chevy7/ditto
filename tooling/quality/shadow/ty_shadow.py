@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import tempfile
+import tomllib
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -41,18 +42,23 @@ def load_test_roots(root: Path) -> list[str]:
     return [str(entry) for entry in include]
 
 
-def parse_basedpyright_json(raw_stdout: str, root: Path) -> list[Diagnostic]:
-    """Parse `basedpyright --outputjson` stdout into normalized diagnostics."""
+def parse_basedpyright_json(
+    raw_stdout: str, root: Path
+) -> tuple[list[Diagnostic], bool]:
+    """Parse `basedpyright --outputjson` stdout; return `(diagnostics, valid_json)`."""
     text = raw_stdout.strip()
     if not text:
-        return []
+        return [], False
     try:
         payload = json.loads(text)
     except json.JSONDecodeError:
-        return []
-    items = payload.get("generalDiagnostics", [])
+        return [], False
+    if not isinstance(payload, dict) or not isinstance(
+        payload.get("generalDiagnostics"), list
+    ):
+        return [], False
     diagnostics: list[Diagnostic] = []
-    for item in items:
+    for item in payload["generalDiagnostics"]:
         if not isinstance(item, dict):
             continue
         rng = item.get("range", {})
@@ -67,20 +73,20 @@ def parse_basedpyright_json(raw_stdout: str, root: Path) -> list[Diagnostic]:
                 message=str(item.get("message", "")).strip(),
             )
         )
-    return diagnostics
+    return diagnostics, True
 
 
-def parse_ty_gitlab_json(raw_stdout: str, root: Path) -> list[Diagnostic]:
-    """Parse `ty check --output-format gitlab` JSON array into diagnostics."""
+def parse_ty_gitlab_json(raw_stdout: str, root: Path) -> tuple[list[Diagnostic], bool]:
+    """Parse `ty check --output-format gitlab` JSON; return `(diagnostics, valid)`."""
     text = raw_stdout.strip()
     if not text:
-        return []
+        return [], False
     try:
         items = json.loads(text)
     except json.JSONDecodeError:
-        return []
+        return [], False
     if not isinstance(items, list):
-        return []
+        return [], False
     diagnostics: list[Diagnostic] = []
     for item in items:
         if not isinstance(item, dict):
@@ -103,7 +109,7 @@ def parse_ty_gitlab_json(raw_stdout: str, root: Path) -> list[Diagnostic]:
                 message=str(item.get("description", "")).strip(),
             )
         )
-    return diagnostics
+    return diagnostics, True
 
 
 def _ty_base_command(pin: ToolPin) -> list[str]:
@@ -119,26 +125,11 @@ def _ty_base_command(pin: ToolPin) -> list[str]:
 
 def _write_tests_ty_config(tmp_dir: Path, root: Path) -> Path:
     """Create temporary relaxed ty config mirroring pyright.tests.json."""
-    extra_paths = [
-        str((root / rel).as_posix())
-        for rel in (
-            "typings",
-            "packages/platform/src",
-            "packages/kernel/src",
-            "packages/data/src",
-            "packages/features/src",
-            "packages/analysis/src",
-            "packages/strategy/src",
-            "packages/portfolio/src",
-            "packages/risk/src",
-            "packages/execution/src",
-            "packages/backtest/src",
-            "packages/application/src",
-            "packages/agent/src",
-            "apps/backend/src",
-        )
-    ]
+    prod_cfg = tomllib.loads(TY_SHADOW_CONFIG.read_text(encoding="utf-8"))
+    rel_paths = prod_cfg.get("environment", {}).get("extra-paths", [])
+    extra_paths = [str((root / str(rel)).as_posix()) for rel in rel_paths]
     quoted = ",\n".join(f'  "{p}"' for p in extra_paths)
+    # Mirrors pyright.tests.json reportUnnecessaryTypeIgnoreComment = "none".
     content = "\n".join(
         [
             "[environment]",
@@ -147,8 +138,8 @@ def _write_tests_ty_config(tmp_dir: Path, root: Path) -> Path:
             f"extra-paths = [\n{quoted}\n]",
             "",
             "[rules]",
-            'unused-ignore-comment = "warn"',
-            'unused-type-ignore-comment = "warn"',
+            'unused-ignore-comment = "ignore"',
+            'unused-type-ignore-comment = "ignore"',
             "",
         ]
     )
@@ -206,13 +197,13 @@ _SYNTHETIC_PROBES: tuple[tuple[str, str, bool, str], ...] = (
     ),
     (
         "strict_generic_invariance",
-        "Generic invariance (list[int] passed to list[int | float]) & return mismatch",
+        "Mutable generic invariance (list[int] passed to list[int | float])",
         True,
         "\n".join(
             [
                 "def append_float(items: list[int | float]) -> int:",
                 "    items.append(1.5)",
-                "    return 'wrong'",
+                "    return len(items)",
                 "",
                 "ints: list[int] = [1, 2]",
                 "_ = append_float(ints)",
@@ -247,6 +238,10 @@ _SYNTHETIC_PROBES: tuple[tuple[str, str, bool, str], ...] = (
         "ITEMS: tuple[str, ...] = (\n    'alpha'\n    'beta',\n)\n",
     ),
 )
+
+
+def _probe_errors(diags: list[Diagnostic], probe_name: str) -> list[Diagnostic]:
+    return [d for d in diags if d.severity == "error" and d.path.endswith(probe_name)]
 
 
 def _run_single_ty_probe(
@@ -310,10 +305,11 @@ def _run_single_ty_probe(
         cwd=root,
         timeout=60,
     )
-    base_diags = parse_basedpyright_json(base_out, probe_dir)
-    base_caught = base_rc != 0 or any(d.severity == "error" for d in base_diags)
+    base_diags, base_valid = parse_basedpyright_json(base_out, probe_dir)
+    base_errors = _probe_errors(base_diags, "probe.py")
+    base_caught = base_valid and base_rc in {0, 1} and bool(base_errors)
 
-    cand_rc, _, cand_out, _ = run_timed(
+    cand_rc, _, cand_out, cand_err = run_timed(
         [
             *_ty_base_command(pin),
             "--python",
@@ -327,15 +323,20 @@ def _run_single_ty_probe(
         cwd=root,
         timeout=60,
     )
-    cand_diags = parse_ty_gitlab_json(cand_out, probe_dir)
-    cand_caught = cand_rc != 0 or bool(cand_diags)
-    cand_code = cand_diags[0].code if cand_diags else ""
+    cand_diags, cand_valid = parse_ty_gitlab_json(cand_out, probe_dir)
+    cand_errors = _probe_errors(cand_diags, "probe.py")
+    cand_tool_failed = (not cand_valid) or (cand_rc not in {0, 1})
+    cand_caught = (not cand_tool_failed) and bool(cand_errors)
+    cand_code = cand_errors[0].code if cand_errors else ""
 
-    if expected_catch:
+    if cand_tool_failed:
+        passed = False
+        note = f"ty tool_error (rc={cand_rc}): {excerpt_stderr(cand_err, 160)}"
+    elif expected_catch:
         passed = base_caught and cand_caught
         note = "" if passed else f"baseline={base_caught}, ty={cand_caught}"
     else:
-        passed = True
+        passed = base_caught
         note = (
             "ty also flags implicit string concatenation"
             if cand_caught
@@ -354,13 +355,30 @@ def _run_single_ty_probe(
     )
 
 
+def _is_tier_tool_error(
+    base_rc: int,
+    base_valid: bool,
+    base_diags: list[Diagnostic],
+    cand_rc: int,
+    cand_valid: bool,
+    cand_diags: list[Diagnostic],
+) -> bool:
+    base_broken = (
+        (not base_valid) or (base_rc not in {0, 1}) or (base_rc != 0 and not base_diags)
+    )
+    cand_broken = (
+        (not cand_valid) or (cand_rc not in {0, 1}) or (cand_rc != 0 and not cand_diags)
+    )
+    return base_broken or cand_broken
+
+
 def run_ty_shadow(
     *,
     root: Path = REPO_ROOT,
     include_fault_probes: bool = True,
 ) -> TrackReport:
     """Execute Astral `ty` shadow parity evaluation against `basedpyright`."""
-    pin = load_pins()[("ty")]
+    pin = load_pins()["ty"]
     test_roots = load_test_roots(root)
     notes: list[str] = []
 
@@ -373,7 +391,7 @@ def run_ty_shadow(
         "--outputjson",
     ]
     pb_rc, pb_ms, pb_out, pb_err = run_timed(prod_base_cmd, cwd=root, timeout=300)
-    prod_base_diags = parse_basedpyright_json(pb_out, root)
+    prod_base_diags, pb_valid = parse_basedpyright_json(pb_out, root)
 
     tests_base_cmd = [
         "uv",
@@ -385,20 +403,22 @@ def run_ty_shadow(
         "--outputjson",
     ]
     tb_rc, tb_ms, tb_out, tb_err = run_timed(tests_base_cmd, cwd=root, timeout=300)
-    tests_base_diags = parse_basedpyright_json(tb_out, root)
+    tests_base_diags, tb_valid = parse_basedpyright_json(tb_out, root)
 
     prod_cand_cmd = [
         *_ty_base_command(pin),
         "--python",
-        ".venv",
+        str(root / ".venv"),
         "--config-file",
-        str(TY_SHADOW_CONFIG.relative_to(REPO_ROOT)),
+        str(TY_SHADOW_CONFIG),
         "--output-format",
         "gitlab",
     ]
     pc_rc, pc_ms, pc_out, pc_err = run_timed(prod_cand_cmd, cwd=root, timeout=300)
-    prod_cand_diags = parse_ty_gitlab_json(pc_out, root)
-    prod_tool_error = pc_rc not in {0, 1}
+    prod_cand_diags, pc_valid = parse_ty_gitlab_json(pc_out, root)
+    prod_tool_error = _is_tier_tool_error(
+        pb_rc, pb_valid, prod_base_diags, pc_rc, pc_valid, prod_cand_diags
+    )
 
     with tempfile.TemporaryDirectory(prefix="ditto-ty-shadow-") as tmp_str:
         tmp_dir = Path(tmp_str)
@@ -406,7 +426,7 @@ def run_ty_shadow(
         tests_cand_cmd = [
             *_ty_base_command(pin),
             "--python",
-            ".venv",
+            str(root / ".venv"),
             "--config-file",
             str(tests_ty_cfg),
             "--output-format",
@@ -414,8 +434,10 @@ def run_ty_shadow(
             *test_roots,
         ]
         tc_rc, tc_ms, tc_out, tc_err = run_timed(tests_cand_cmd, cwd=root, timeout=300)
-        tests_cand_diags = parse_ty_gitlab_json(tc_out, root)
-        tests_tool_error = tc_rc not in {0, 1}
+        tests_cand_diags, tc_valid = parse_ty_gitlab_json(tc_out, root)
+        tests_tool_error = _is_tier_tool_error(
+            tb_rc, tb_valid, tests_base_diags, tc_rc, tc_valid, tests_cand_diags
+        )
 
         probe_results: list[FaultProbeResult] = []
         if include_fault_probes:

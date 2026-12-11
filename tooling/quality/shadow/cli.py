@@ -9,8 +9,12 @@ from pathlib import Path
 
 from tooling.quality.shadow.common import (
     REPO_ROOT,
+    SCHEMA_VERSION,
     TrackReport,
+    git_head_sha,
+    host_platform_label,
     render_markdown_summary,
+    utc_now_iso,
 )
 from tooling.quality.shadow.tach_shadow import run_tach_shadow
 from tooling.quality.shadow.tsgo_shadow import run_tsgo_shadow
@@ -67,6 +71,42 @@ def _run_track(track: str, *, output_dir: Path, include_probes: bool) -> TrackRe
     raise ValueError(msg)
 
 
+def _error_report(track: str, exc: Exception) -> TrackReport:
+    return TrackReport(
+        schema_version=SCHEMA_VERSION,
+        track=track,
+        commit_sha=git_head_sha(REPO_ROOT),
+        timestamp_utc=utc_now_iso(),
+        platform=host_platform_label(),
+        tool_pin={"package": track, "version": "unknown"},
+        baseline={"command": "", "exit_code": 1, "duration_ms": 0},
+        candidate={"command": "", "exit_code": 1, "duration_ms": 0},
+        speedup_ratio=None,
+        parity={
+            "status": "tool_error",
+            "matched_count": 0,
+            "candidate_only_count": 0,
+            "baseline_only_count": 0,
+            "candidate_only_extra": [],
+            "baseline_only_missed": [],
+        },
+        fault_probes=[],
+        notes=[f"Track runner raised {type(exc).__name__}: {exc}"],
+    )
+
+
+def _run_track_isolated(
+    track: str,
+    *,
+    output_dir: Path,
+    include_probes: bool,
+) -> TrackReport:
+    try:
+        return _run_track(track, output_dir=output_dir, include_probes=include_probes)
+    except Exception as exc:
+        return _error_report(track, exc)
+
+
 def _track_has_failure(report: TrackReport) -> bool:
     parity_status = str(report.parity.get("status", ""))
     probes_ok = all(bool(p.get("passed")) for p in report.fault_probes)
@@ -83,7 +123,11 @@ def main(argv: list[str] | None = None) -> int:
     tracks = ("ty", "tach", "tsgo") if args.track == "all" else (args.track,)
     reports: list[TrackReport] = []
     for track in tracks:
-        report = _run_track(track, output_dir=output_dir, include_probes=include_probes)
+        report = _run_track_isolated(
+            track,
+            output_dir=output_dir,
+            include_probes=include_probes,
+        )
         reports.append(report)
         report_path = output_dir / f"shadow-report-{track}.json"
         report_path.write_text(

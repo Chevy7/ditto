@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import time
+from collections import Counter
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -163,6 +164,14 @@ def resolve_executable(executable: str) -> str:
     return shutil.which(executable) or executable
 
 
+def _decode_stream(value: str | bytes | None, fallback: str = "") -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return fallback
+
+
 def run_timed(
     cmd: list[str],
     *,
@@ -191,10 +200,8 @@ def run_timed(
         return 127, elapsed_ms, "", str(exc)
     except subprocess.TimeoutExpired as exc:
         elapsed_ms = int((time.perf_counter() - start) * 1000)
-        stdout = exc.stdout if isinstance(exc.stdout, str) else ""
-        stderr = (
-            exc.stderr if isinstance(exc.stderr, str) else f"Timed out after {timeout}s"
-        )
+        stdout = _decode_stream(exc.stdout)
+        stderr = _decode_stream(exc.stderr, fallback=f"Timed out after {timeout}s")
         return 124, elapsed_ms, stdout, stderr
     elapsed_ms = int((time.perf_counter() - start) * 1000)
     return completed.returncode, elapsed_ms, completed.stdout, completed.stderr
@@ -214,7 +221,7 @@ def diff_diagnostics(
     sample_limit: int = _DIAGNOSTIC_SAMPLE_LIMIT,
     candidate_tool_error: bool = False,
 ) -> ParitySummary:
-    """Classify baseline vs candidate diagnostics by normalized (path, line)."""
+    """Compare diagnostics by multiset `(path, line, severity)` with count parity."""
     if candidate_tool_error:
         return ParitySummary(
             status="tool_error",
@@ -225,17 +232,30 @@ def diff_diagnostics(
             baseline_only_missed=[asdict(d) for d in baseline[:sample_limit]],
         )
 
-    base_keys = {(d.path, d.line) for d in baseline}
-    cand_keys = {(d.path, d.line) for d in candidate}
+    base_remaining = Counter((d.path, d.line, d.severity) for d in baseline)
+    cand_only: list[Diagnostic] = []
+    matched_count = 0
+    for diag in candidate:
+        key = (diag.path, diag.line, diag.severity)
+        if base_remaining[key] > 0:
+            base_remaining[key] -= 1
+            matched_count += 1
+        else:
+            cand_only.append(diag)
 
-    matched_keys = base_keys & cand_keys
-    cand_only = [d for d in candidate if (d.path, d.line) not in base_keys]
-    base_only = [d for d in baseline if (d.path, d.line) not in cand_keys]
+    cand_remaining = Counter((d.path, d.line, d.severity) for d in candidate)
+    base_only: list[Diagnostic] = []
+    for diag in baseline:
+        key = (diag.path, diag.line, diag.severity)
+        if cand_remaining[key] > 0:
+            cand_remaining[key] -= 1
+        else:
+            base_only.append(diag)
 
     status = "pass" if not cand_only and not base_only else "drift"
     return ParitySummary(
         status=status,
-        matched_count=len(matched_keys),
+        matched_count=matched_count,
         candidate_only_count=len(cand_only),
         baseline_only_count=len(base_only),
         candidate_only_extra=[asdict(d) for d in cand_only[:sample_limit]],
@@ -244,14 +264,18 @@ def diff_diagnostics(
 
 
 def git_head_sha(root: Path) -> str:
-    """Return current git HEAD short SHA or 'unknown' outside a git tree."""
+    """Return current git HEAD SHA or 'unknown' outside a git tree."""
     rc, _, stdout, _ = run_timed(["git", "rev-parse", "HEAD"], cwd=root, timeout=15)
     return stdout.strip() if rc == 0 and stdout.strip() else "unknown"
 
 
 def git_dirty_paths(root: Path) -> set[str]:
-    """Return paths currently reported by `git status --porcelain`."""
-    rc, _, stdout, _ = run_timed(["git", "status", "--porcelain"], cwd=root, timeout=15)
+    """Return all dirty/untracked paths reported by `git status --porcelain`."""
+    rc, _, stdout, _ = run_timed(
+        ["git", "status", "--porcelain", "--untracked-files=all"],
+        cwd=root,
+        timeout=15,
+    )
     if rc != 0:
         return set()
     return {
