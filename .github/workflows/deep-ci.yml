@@ -360,6 +360,7 @@ jobs:
       - deep-gate
     permissions:
       actions: write
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -384,11 +385,14 @@ jobs:
           needs = json.loads(os.environ["NEEDS_JSON"])
           deep_result = os.environ["DEEP_RESULT"]
           name = "DEEP_LAYER_MERGE_FREEZE"
+          current_run_id = int(os.environ["GITHUB_RUN_ID"])
+          current_sha = os.environ["GITHUB_SHA"]
           run_url = (
               f"{os.environ['GITHUB_SERVER_URL']}/{repo}/actions/runs/"
-              f"{os.environ['GITHUB_RUN_ID']}"
+              f"{current_run_id}"
           )
           api = f"https://api.github.com/repos/{repo}/actions/variables"
+          compare_api = f"https://api.github.com/repos/{repo}/compare"
 
           def call(url, method, payload=None):
               request = urllib.request.Request(
@@ -407,15 +411,28 @@ jobs:
               except urllib.error.HTTPError as error:
                   return error.code, error.read().decode()
 
-          def parse_frozen_lanes(frozen_value):
-              frozen_raw = {
-                  part.strip().removeprefix("lanes=")
-                  for part in frozen_value.split(";")
-                  if part.strip().startswith("lanes=")
-              }
-              if not frozen_raw:
-                  return set()
-              return {item for item in next(iter(frozen_raw)).split(",") if item}
+          def parse_freeze_meta(frozen_value):
+              lanes_set = set()
+              parsed_run_url = None
+              parsed_run_id = None
+              parsed_sha = None
+              for raw_part in frozen_value.split(";"):
+                  part = raw_part.strip()
+                  if part.startswith("lanes="):
+                      lanes_set = {
+                          item.strip()
+                          for item in part.removeprefix("lanes=").split(",")
+                          if item.strip()
+                      }
+                  elif part.startswith("run="):
+                      parsed_run_url = part.removeprefix("run=").strip() or None
+                      if parsed_run_url and "/runs/" in parsed_run_url:
+                          tail = parsed_run_url.rsplit("/runs/", 1)[1].split("/", 1)[0]
+                          if tail.isdigit():
+                              parsed_run_id = int(tail)
+                  elif part.startswith("sha="):
+                      parsed_sha = part.removeprefix("sha=").strip() or None
+              return lanes_set, parsed_run_id, parsed_run_url, parsed_sha
 
           def parse_json_list(raw):
               if not raw:
@@ -429,6 +446,13 @@ jobs:
               ):
                   return None
               return set(parsed)
+
+          def warn_403(context):
+              print(
+                  f"::warning::merge freeze {context} with this token (403); "
+                  "freeze mechanism is OFF — configure DITTO_AGENT_PAT or "
+                  "grant variables access to enable it"
+              )
 
           lanes = {
               key: value.get("result")
@@ -454,45 +478,48 @@ jobs:
               if not failed_set:
                   failed_set.add("repository-policy")
 
-              for attempt in range(3):
-                  # Monotonic union: read existing freeze so previously frozen lanes
-                  # skipped by this run are never erased on PATCH.
+              for attempt in range(4):
+                  # Pure monotonic union + read-back verification so concurrent
+                  # or out-of-order main runs can never drop a frozen lane.
                   get_status, get_body = call(f"{api}/{name}", "GET")
                   if get_status == 403:
-                      print(
-                          "::warning::merge freeze cannot be read/set with this token "
-                          "(403); freeze mechanism is OFF — configure "
-                          "DITTO_AGENT_PAT or grant variables access to enable it"
-                      )
+                      warn_403("cannot be read/set")
                       sys.exit(0)
                   if get_status == 200:
-                      existing = parse_frozen_lanes(json.loads(get_body)["value"])
-                      combined = sorted((existing - green) | failed_set)
+                      ex_lanes, ex_run_id, ex_run_url, ex_sha = parse_freeze_meta(
+                          json.loads(get_body)["value"]
+                      )
+                      combined = sorted(ex_lanes | failed_set)
+                      keep_existing_meta = (
+                          ex_run_id is not None and current_run_id < ex_run_id
+                      )
+                      eff_run_url = (
+                          ex_run_url if keep_existing_meta and ex_run_url else run_url
+                      )
+                      eff_sha = (
+                          ex_sha if keep_existing_meta and ex_sha else current_sha
+                      )
                       value = (
                           f"deep layer red on main; lanes={','.join(combined)}; "
-                          f"run={run_url}; sha={os.environ['GITHUB_SHA']}"
+                          f"run={eff_run_url}; sha={eff_sha}"
                       )
-                      patch_status, patch_body = call(
+                      write_mode = "updated"
+                      write_status, write_body = call(
                           f"{api}/{name}", "PATCH", {"value": value}
                       )
-                      if patch_status in (200, 204):
-                          print(f"merge freeze set (updated): {value}")
-                          sys.exit(0)
-                      if patch_status == 403:
-                          print(
-                              "::warning::merge freeze cannot be set with this token "
-                              "(403); freeze mechanism is OFF — configure "
-                              "DITTO_AGENT_PAT or grant variables access to enable it"
-                          )
-                          sys.exit(0)
-                      print(
-                          f"freeze update attempt {attempt + 1} failed: "
-                          f"{patch_status} {patch_body[:200]}",
-                          file=sys.stderr,
+                      write_ok = write_status in (200, 204)
+                  elif get_status == 404:
+                      combined = sorted(failed_set)
+                      value = (
+                          f"deep layer red on main; lanes={','.join(combined)}; "
+                          f"run={run_url}; sha={current_sha}"
                       )
-                      time.sleep(5)
-                      continue
-                  if get_status != 404:
+                      write_mode = "created"
+                      write_status, write_body = call(
+                          api, "POST", {"name": name, "value": value}
+                      )
+                      write_ok = write_status in (201, 204)
+                  else:
                       print(
                           f"freeze read attempt {attempt + 1} failed: "
                           f"{get_status} {get_body[:200]}",
@@ -501,28 +528,40 @@ jobs:
                       time.sleep(5)
                       continue
 
-                  combined = sorted(failed_set)
-                  value = (
-                      f"deep layer red on main; lanes={','.join(combined)}; "
-                      f"run={run_url}; sha={os.environ['GITHUB_SHA']}"
-                  )
-                  status, body = call(api, "POST", {"name": name, "value": value})
-                  if status in (201, 204):
-                      print(f"merge freeze set (created): {value}")
+                  if write_status == 403:
+                      warn_403("cannot be set")
                       sys.exit(0)
-                  if status == 403:
-                      # 与读侧一致的降级：POST 403=token 无变量写能力，机制
-                      # 离线非状态危害。
+                  if not write_ok:
                       print(
-                          "::warning::merge freeze cannot be set with this token "
-                          "(403); freeze mechanism is OFF — configure "
-                          "DITTO_AGENT_PAT or grant variables access to enable it"
+                          f"freeze write attempt {attempt + 1} failed: "
+                          f"{write_status} {write_body[:200]}",
+                          file=sys.stderr,
                       )
+                      time.sleep(5)
+                      continue
+
+                  rb_status, rb_body = call(f"{api}/{name}", "GET")
+                  if rb_status == 403:
+                      warn_403("cannot be verified")
                       sys.exit(0)
-                  print(
-                      f"freeze write attempt {attempt + 1} failed: {status} {body[:200]}",
-                      file=sys.stderr,
-                  )
+                  if rb_status == 200:
+                      rb_lanes, _, _, _ = parse_freeze_meta(
+                          json.loads(rb_body)["value"]
+                      )
+                      if failed_set <= rb_lanes:
+                          print(f"merge freeze set ({write_mode}): {value}")
+                          sys.exit(0)
+                      print(
+                          f"freeze read-back clobbered on attempt {attempt + 1}: "
+                          f"missing={sorted(failed_set - rb_lanes)}; retrying",
+                          file=sys.stderr,
+                      )
+                  else:
+                      print(
+                          f"freeze read-back attempt {attempt + 1} failed: "
+                          f"{rb_status} {rb_body[:200]}",
+                          file=sys.stderr,
+                      )
                   time.sleep(5)
               print("failed to set merge freeze variable after retries", file=sys.stderr)
               sys.exit(1)
@@ -535,16 +574,39 @@ jobs:
           # 告警放行与 ci-gate 一致——此时写侧同样不可用，机制整体离线，
           # 失败退出只产生每次 push 的永久红噪。其余状态仍 fail-loud。
           if status == 403:
-              print(
-                  "::warning::merge freeze variable unreadable with this token "
-                  "(403); freeze mechanism is OFF — configure DITTO_AGENT_PAT "
-                  "or grant variables access to enable it"
-              )
+              warn_403("variable unreadable")
               sys.exit(0)
           if status != 200:
               print(f"freeze read failed with {status}; leaving state untouched", file=sys.stderr)
               sys.exit(1)
-          frozen_lanes = parse_frozen_lanes(json.loads(body)["value"])
+          frozen_lanes, frozen_run_id, _, frozen_sha = parse_freeze_meta(
+              json.loads(body)["value"]
+          )
+          if not frozen_lanes:
+              print(
+                  "merge freeze kept: malformed or manual freeze value without lanes=",
+              )
+              sys.exit(0)
+          if frozen_run_id is None or current_run_id < frozen_run_id:
+              print(
+                  "merge freeze kept: current run cannot clear newer/unattributed freeze; "
+                  f"current_run={current_run_id} frozen_run={frozen_run_id}",
+              )
+              sys.exit(0)
+          if frozen_sha and frozen_sha != current_sha:
+              cmp_status, cmp_body = call(
+                  f"{compare_api}/{frozen_sha}...{current_sha}", "GET"
+              )
+              cmp_state = (
+                  json.loads(cmp_body).get("status") if cmp_status == 200 else None
+              )
+              if cmp_state not in {"ahead", "identical"}:
+                  print(
+                      "merge freeze kept: current commit is not ahead of frozen sha; "
+                      f"frozen_sha={frozen_sha[:12]} current_sha={current_sha[:12]} "
+                      f"compare={cmp_status}/{cmp_state}",
+                  )
+                  sys.exit(0)
           if not frozen_lanes <= green:
               print(
                   "merge freeze kept: red lanes not re-run green this run; "

@@ -111,7 +111,7 @@ def test_merge_freeze_backstops_the_async_deep_layer() -> None:
 
     deep = _workflow("deep-ci.yml")
     manager = deep["jobs"]["freeze-manager"]
-    assert manager["permissions"] == {"actions": "write"}
+    assert manager["permissions"] == {"actions": "write", "contents": "read"}
     assert "always()" in manager["if"]
     assert "github.event_name != 'pull_request'" in manager["if"]
     assert "github.ref == 'refs/heads/main'" in manager["if"]
@@ -129,30 +129,57 @@ def _run_freeze_manager(
     *,
     selected_deep: list[str] | None = None,
     all_deep: list[str] | None = None,
+    run_id: str = "10",
+    sha: str = "s" * 8,
 ) -> tuple[int, str]:
-    """Run the freeze-manager python body against a stubbed variables API."""
+    """Run the freeze-manager python body against a stubbed variables/compare API."""
     from tooling.agent_harness.ci import DEEP_JOBS
 
     workflow = _workflow("deep-ci.yml")
     script = workflow["jobs"]["freeze-manager"]["steps"][0]["run"]
     body = script.split("<<'PY'\n", 1)[1].rsplit("\n          PY", 1)[0]
     stub = (
-        "import json as _json, os as _os, urllib.error, urllib.request\n"
+        "import json as _json, os as _os, time as _time, urllib.error, urllib.request\n"
+        "_time.sleep = lambda _s: None\n"
         "_STATES = _json.loads(_os.environ['STUB_STATES'])\n"
+        "_VAR_STORE = None\n"
         "class _Resp:\n"
         "    def __init__(self, code, payload):\n"
         "        self.status, self._payload = code, _json.dumps(payload).encode()\n"
         "    def read(self): return self._payload\n"
         "    def __enter__(self): return self\n"
         "    def __exit__(self, *a): return False\n"
+        "def _pop_entry(key):\n"
+        "    entry = _STATES.get(key)\n"
+        "    if isinstance(entry, list) and entry and isinstance(entry[0], list):\n"
+        "        return entry.pop(0) if len(entry) > 1 else entry[0]\n"
+        "    return entry\n"
+        "def _http_err(url, code):\n"
+        "    return urllib.error.HTTPError(url, code, 'stub', {}, None)\n"
         "def _fake_urlopen(request):\n"
+        "    global _VAR_STORE\n"
+        "    if '/compare/' in request.full_url:\n"
+        "        key = 'GET /compare/' + request.full_url.split('/compare/', 1)[1]\n"
+        "        entry = _pop_entry(key)\n"
+        "        code, payload = entry if entry else (404, {})\n"
+        "        if code >= 400:\n"
+        "            raise _http_err(request.full_url, code)\n"
+        "        return _Resp(code, payload)\n"
         "    tail = request.full_url.split('/variables')[-1]\n"
         "    key = request.get_method() + ' ' + (tail if tail else '/variables')\n"
-        "    entry = _STATES.get(key)\n"
+        "    entry = _pop_entry(key)\n"
+        "    get_key = 'GET /DEEP_LAYER_MERGE_FREEZE'\n"
+        "    if entry is None and key == get_key and _VAR_STORE is not None:\n"
+        "        return _Resp(200, {'value': _VAR_STORE})\n"
         "    code, payload = entry if entry else (404, {})\n"
         "    if code >= 400:\n"
-        "        err = urllib.error.HTTPError\n"
-        "        raise err(request.full_url, code, 'stub', {}, None)\n"
+        "        raise _http_err(request.full_url, code)\n"
+        "    if request.get_method() in ('POST', 'PATCH') and request.data:\n"
+        "        _VAR_STORE = _json.loads(request.data.decode()).get('value')\n"
+        "        cur = _STATES.get(get_key)\n"
+        "        is_seq = isinstance(cur, list) and cur and isinstance(cur[0], list)\n"
+        "        if get_key in _STATES and not is_seq:\n"
+        "            _STATES[get_key] = [200, {'value': _VAR_STORE}]\n"
         "    return _Resp(code, payload)\n"
         "urllib.request.urlopen = _fake_urlopen\n"
     )
@@ -180,8 +207,8 @@ def _run_freeze_manager(
                 "GH_TOKEN": "stub",
                 "GITHUB_REPOSITORY": "o/r",
                 "GITHUB_SERVER_URL": "https://example.invalid",
-                "GITHUB_RUN_ID": "1",
-                "GITHUB_SHA": "s" * 8,
+                "GITHUB_RUN_ID": run_id,
+                "GITHUB_SHA": sha,
                 "STUB_STATES": json.dumps(stub_states),
                 "DEEP_RESULT": deep_result,
                 "DEEP_JOBS": json.dumps(inferred_selected),
@@ -197,7 +224,12 @@ def _run_freeze_manager(
 
 def test_merge_freeze_state_machine() -> None:
     """红设冻结、窄绿不清、覆盖才解冻、删除失败须 loud（#538 消红非 outranked）."""
-    frozen = {"value": "deep layer red on main; lanes=container-smoke; run=u; sha=s"}
+    frozen = {
+        "value": (
+            "deep layer red on main; lanes=container-smoke; "
+            "run=https://example.invalid/o/r/actions/runs/5; sha=ssssssss"
+        )
+    }
     with pytest.MonkeyPatch().context() as patches:
         patches.delenv("GH_TOKEN", raising=False)
         code, output = _run_freeze_manager(
@@ -271,7 +303,10 @@ def test_merge_freeze_state_machine() -> None:
         assert "lanes=repository-policy;" in output
 
         policy_frozen = {
-            "value": "deep layer red on main; lanes=repository-policy; run=u; sha=s"
+            "value": (
+                "deep layer red on main; lanes=repository-policy; "
+                "run=https://example.invalid/o/r/actions/runs/5; sha=ssssssss"
+            )
         }
         code, output = _run_freeze_manager(
             patches,
@@ -387,6 +422,137 @@ def test_merge_freeze_state_machine() -> None:
         )
         assert code == 0
         assert "mechanism is OFF" in output
+
+
+def test_merge_freeze_concurrent_ordering_readback_and_malformed_guards() -> None:
+    """Concurrent main runs must not out-of-order clear or clobber freezes."""
+    newer_frozen = {
+        "value": (
+            "deep layer red on main; lanes=backend-capacity; "
+            "run=https://example.invalid/o/r/actions/runs/20; sha=mmmm2222"
+        )
+    }
+    with pytest.MonkeyPatch().context() as patches:
+        patches.delenv("GH_TOKEN", raising=False)
+        # 1. Older green run (run_id=15 < 20) cannot DELETE newer freeze even if green.
+        code, output = _run_freeze_manager(
+            patches,
+            {"backend-capacity": {"result": "success"}},
+            "success",
+            {
+                "GET /DEEP_LAYER_MERGE_FREEZE": [200, newer_frozen],
+                "DELETE /DEEP_LAYER_MERGE_FREEZE": [204, {}],
+            },
+            run_id="15",
+            sha="mmmm1111",
+        )
+        assert code == 0
+        assert "kept" in output
+        assert "older" in output or "cannot clear" in output
+
+        # 2. Even with run_id=21 > 20, a behind commit (compare=behind) cannot DELETE.
+        code, output = _run_freeze_manager(
+            patches,
+            {"backend-capacity": {"result": "success"}},
+            "success",
+            {
+                "GET /DEEP_LAYER_MERGE_FREEZE": [200, newer_frozen],
+                "GET /compare/mmmm2222...mmmm1111": [200, {"status": "behind"}],
+                "DELETE /DEEP_LAYER_MERGE_FREEZE": [204, {}],
+            },
+            run_id="21",
+            sha="mmmm1111",
+        )
+        assert code == 0
+        assert "kept" in output
+        assert "not ahead" in output
+
+        # 3. Newer commit ahead of frozen sha clears when lanes pass green.
+        code, output = _run_freeze_manager(
+            patches,
+            {"backend-capacity": {"result": "success"}},
+            "success",
+            {
+                "GET /DEEP_LAYER_MERGE_FREEZE": [200, newer_frozen],
+                "GET /compare/mmmm2222...mmmm3333": [200, {"status": "ahead"}],
+                "DELETE /DEEP_LAYER_MERGE_FREEZE": [204, {}],
+            },
+            run_id="22",
+            sha="mmmm3333",
+        )
+        assert code == 0
+        assert "cleared" in output
+
+        # 4. Older failing run preserves pure union AND newer watermark (run=20).
+        code, output = _run_freeze_manager(
+            patches,
+            {
+                "backend-capacity": {"result": "success"},
+                "platform-smoke": {"result": "failure"},
+            },
+            "failure",
+            {
+                "GET /DEEP_LAYER_MERGE_FREEZE": [200, newer_frozen],
+                "PATCH /DEEP_LAYER_MERGE_FREEZE": [204, {}],
+            },
+            run_id="15",
+            sha="mmmm1111",
+        )
+        assert code == 0
+        assert "lanes=backend-capacity,platform-smoke;" in output
+        assert "/runs/20;" in output
+        assert "sha=mmmm2222" in output
+
+        # 5. Concurrent PATCH clobber detected by read-back retries and preserves union.
+        clobbered = {
+            "value": (
+                "deep layer red on main; lanes=container-smoke,web-prototype; "
+                "run=https://example.invalid/o/r/actions/runs/21; sha=mmmm2222"
+            )
+        }
+        merged = {
+            "value": (
+                "deep layer red on main; "
+                "lanes=backend-capacity,container-smoke,web-prototype; "
+                "run=https://example.invalid/o/r/actions/runs/21; sha=mmmm2222"
+            )
+        }
+        code, output = _run_freeze_manager(
+            patches,
+            {"backend-capacity": {"result": "failure"}},
+            "failure",
+            {
+                "GET /DEEP_LAYER_MERGE_FREEZE": [
+                    [200, newer_frozen],  # attempt 1 initial GET
+                    [200, clobbered],  # attempt 1 read-back (clobbered!)
+                    [200, clobbered],  # attempt 2 initial GET sees concurrent writer
+                    [200, merged],  # attempt 2 read-back confirms union persisted
+                ],
+                "PATCH /DEEP_LAYER_MERGE_FREEZE": [204, {}],
+            },
+            run_id="22",
+            sha="mmmm3333",
+        )
+        assert code == 0
+        assert "clobbered" in output
+        assert "lanes=backend-capacity,container-smoke,web-prototype;" in output
+
+        # 6. Manual/malformed freeze without lanes= is kept rather than deleted.
+        for bad_value in ("manual freeze", "deep layer red on main; lanes=; run=u"):
+            code, output = _run_freeze_manager(
+                patches,
+                {"backend-capacity": {"result": "success"}},
+                "success",
+                {
+                    "GET /DEEP_LAYER_MERGE_FREEZE": [200, {"value": bad_value}],
+                    "DELETE /DEEP_LAYER_MERGE_FREEZE": [204, {}],
+                },
+                run_id="99",
+                sha="mmmm9999",
+            )
+            assert code == 0
+            assert "kept" in output
+            assert "without lanes=" in output
 
 
 def test_ci_preserves_system_failure_evidence_and_checks_diff_hygiene() -> None:
