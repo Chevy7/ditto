@@ -156,6 +156,92 @@ def test_refresh_durations_merges_junit_totals(tmp_path: Path) -> None:
     assert rerun == merged
 
 
+def test_prune_and_refresh_durations_drop_deleted_test_files(tmp_path: Path) -> None:
+    """删除的测试文件不再滞留权重清单，仍在磁盘上的既有条目保留。"""
+    from tooling.quality.test_shards import prune_durations, refresh_durations
+
+    live_a = tmp_path / "pkg/tests/unit/test_live_a.py"
+    live_b = tmp_path / "pkg/tests/unit/test_live_b.py"
+    live_a.parent.mkdir(parents=True)
+    live_a.write_text("def test_a():\n    pass\n", encoding="utf-8")
+    live_b.write_text("def test_b():\n    pass\n", encoding="utf-8")
+
+    manifest = tmp_path / "durations.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "pkg/tests/unit/test_live_a.py": 1.2,
+                "pkg/tests/unit/test_live_b.py": 3.4,
+                "pkg/tests/unit/test_deleted.py": 9.9,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    kept, removed = prune_durations(manifest, root=tmp_path)
+    assert kept == {
+        "pkg/tests/unit/test_live_a.py": 1.2,
+        "pkg/tests/unit/test_live_b.py": 3.4,
+    }
+    assert removed == ["pkg/tests/unit/test_deleted.py"]
+
+    # Re-inject a stale entry and confirm refresh_durations prunes by default.
+    manifest.write_text(
+        json.dumps(
+            {
+                "pkg/tests/unit/test_live_b.py": 3.4,
+                "pkg/tests/unit/test_ghost.py": 5.5,
+            }
+        ),
+        encoding="utf-8",
+    )
+    junit = tmp_path / "junit-0-False.xml"
+    junit.write_text(
+        '<testsuites><testsuite tests="1" errors="0" failures="0">'
+        '<testcase classname="pkg.tests.unit.test_live_a" name="test_a" time="2.0"/>'
+        "</testsuite></testsuites>",
+        encoding="utf-8",
+    )
+    refreshed = refresh_durations([str(junit)], manifest, root=tmp_path)
+    assert refreshed == {
+        "pkg/tests/unit/test_live_a.py": 2.0,
+        "pkg/tests/unit/test_live_b.py": 3.4,
+    }
+
+    # With prune=False, ghost entry is preserved.
+    manifest.write_text(
+        json.dumps({"pkg/tests/unit/test_ghost.py": 5.5}), encoding="utf-8"
+    )
+    unpruned = refresh_durations([str(junit)], manifest, root=tmp_path, prune=False)
+    assert unpruned == {
+        "pkg/tests/unit/test_ghost.py": 5.5,
+        "pkg/tests/unit/test_live_a.py": 2.0,
+    }
+
+    # Fail closed on missing manifest, total wipe (wrong root), and escaping paths.
+    with pytest.raises(ShardError, match="does not exist"):
+        prune_durations(tmp_path / "missing.json", root=tmp_path)
+
+    manifest.write_text(
+        json.dumps(
+            {
+                "pkg/tests/unit/test_live_a.py": 1.0,
+                "../outside.py": 2.0,
+                str(live_b.resolve()): 3.0,
+            }
+        ),
+        encoding="utf-8",
+    )
+    kept_safe, removed_safe = prune_durations(manifest, root=tmp_path)
+    assert kept_safe == {"pkg/tests/unit/test_live_a.py": 1.0}
+    assert set(removed_safe) == {"../outside.py", str(live_b.resolve())}
+
+    wrong_root = tmp_path / "subdir"
+    wrong_root.mkdir()
+    with pytest.raises(ShardError, match="remove every entry"):
+        prune_durations(manifest, root=wrong_root)
+
+
 @pytest.mark.parametrize(
     "corruption",
     [

@@ -128,7 +128,8 @@ coverage 阈值。
 
 **时长感知分片（#326）**：分片分配从排序轮询改为**文件级时长加权 LPT**——
 `tooling/quality/shard_durations.json`（文件→实测秒，`test_shards
-refresh-durations --junit-glob ...` 从 CI junit 刷新，同文件多次观测取最大）
+refresh-durations --junit-glob ...` 从 CI junit 刷新，同文件多次观测取最大并默认裁剪已删文件；
+离线清理死条目可执行 `test_shards prune-durations`）
 为权重清单；文件是分配单元（fixture 亲和：同文件不跨片），单文件重量超过
 理想均值 60% 时按有序 nodeid 轮询拆分（亲和是优化不是硬约束——实测 852s
 巨文件曾把均衡下限钉死在 2.16x）。缺清单/新文件按 0.4s×用例数保守估重：
@@ -265,7 +266,8 @@ task test -- --integration
 task test -- --cov-xml
 
 # 专项
-uv run --no-sync pytest -m pit
+task pit                          # PIT 专项：单次清点后并行跑非 serial（-n auto）+ 串行跑 serial（-n 0）
+task contract-conformance         # OpenAPI conformance + validation error envelope 兼容回归
 task test -- --snapshot           # 只读校验 @pytest.mark.snapshot（--inline-snapshot=report，CI 同步阻断）
 task test -- --snapshot-fix       # 有意刷新黄金快照（--inline-snapshot=fix）
 task type -- --tests

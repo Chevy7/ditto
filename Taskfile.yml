@@ -76,7 +76,7 @@ tasks:
     - sh: 'test -f "{{.VENV_PYTHON}}"'
       msg: Python environment is missing; run task python-install explicitly.
     cmds:
-    - uv run --no-sync pytest -m pit -q -n0 --no-cov {{.CLI_ARGS}}
+    - uv run --no-sync python scripts/test.py --pit {{.CLI_ARGS}}
   harness-validate:
     preconditions:
     - sh: 'test -f "{{.VENV_PYTHON}}"'
@@ -221,7 +221,7 @@ tasks:
     - sh: 'test -f "{{.VENV_PYTHON}}"'
       msg: Python environment is missing; run task python-install explicitly.
     cmds:
-    - uv run --no-sync pytest apps/backend/tests/contract/test_openapi_conformance.py -q -n0 --no-cov
+    - uv run --no-sync pytest apps/backend/tests/contract/test_openapi_conformance.py apps/backend/tests/contract/test_validation_error_compatibility.py -q -n0 --no-cov
       {{.CLI_ARGS}}
   cohort-compatibility-check:
     preconditions:
