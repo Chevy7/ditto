@@ -5,9 +5,9 @@
 - 标签：`ready-for-agent`
 - 负责人：未认领
 - 父票：[local-173](local-173.md)
-- 关联：[ADR 0021](../../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [四层评审与瘦身蓝图](../../../design/2026-12-10-ditto-quant-platform-simplification-blueprint.md) · [数据层 v2 架构规格](../../../design/2026-12-10-ditto-data-layer-v2-architecture.md) · [Workstation UI/UX v2 蓝图](../../../design/2026-12-10-ditto-workstation-ui-v2-blueprint.md) · [local-154](local-154.md) · [local-161](local-161.md) · [local-162](local-162.md)
+- 关联：[ADR 0021](../../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [四层评审与瘦身蓝图](../../../design/2026-12-10-ditto-quant-platform-simplification-blueprint.md) · [数据层 v2 架构规格](../../../design/2026-12-10-ditto-data-layer-v2-architecture.md) · [Workstation UI/UX v2 蓝图](../../../design/2026-12-10-ditto-workstation-ui-v2-blueprint.md) · [工程底座与 DevOps 蓝图](../../../design/2026-12-11-ditto-engineering-devops-blueprint.md) · [local-154](local-154.md) · [local-161](local-161.md) · [local-162](local-162.md)
 - Blocked by：[local-174](local-174.md)
-- 创建：2026-12-10 · 更新：2026-12-10
+- 创建：2026-12-10 · 更新：2026-12-11
 - GitHub 同步：未同步；URL：无
 
 ## 目标与范围
@@ -34,6 +34,12 @@
    - **Today v2（`/`）**：按 Today A 连续画布重构，采用双 24px 主读数（市场上涨占比 + 指定首页账户当日扣费后持仓损益），修正定向红绿零线贡献条与含成交/费用/外部入金的对账展开；新增紧凑**全球宏观与情绪脉冲条**（中债10Y/美债10Y/ERP/美联储净流动性/成交额/涨跌停比）、自选越线、右栏一键续做与 `J/K` 分屏联动；彻底删除旧首页死 `Agent Brief`、假北向脉搏、597 行右侧技术日志与 `opacity-10` 按钮；
    - **Markets v2 三视角（`/markets`）与 `DittoTable` 预设列视图**：同页无缝切换 ① **宏观四象限实战仪表**（CSI300 ERP 10 年历史分位带、中美利差 vs 汇率、美联储净流动性 + `DFII10` TIPS vs 黄金/纳指、`IM/IC` 贴水 + 小盘成交占比拥挤度，支持 ALFRED 修正注记与 PIT 时间机器）；② **申万一级行业→成分股热力图**（面积默认成交额、一键切换流通市值 `circ_mv`；着色可切当日涨跌或行业主力净流；点击行业放大看成分与普涨/集中度并返回保位；配等价可键盘排序表清晰标出停牌、未归类、缺值与零涨跌）；③ **ETF 全景轮动矩阵**（按宽基/行业主题/红利/债券/黄金商品/跨境 QDII 分组，一屏扫读 `5D/20D/60D/YTD` 动量、斜率 $R^2$、波动率、近 5 日份额净申赎、折溢价与 QDII 净值滞后 + `J/K` 联动分屏）；同步落地 **`DittoTable` 底座与 4 套任务预设列视图**（`小市值排雷` / `ETF 动量与资金` / `PA 量价强弱` / `基础行情` + 本地自定义列集）；合并退役旧 `/markets/a-shares` 与 `/markets/industries`；
    - **标的页排雷与隔离披露（`/instruments/$id`）**：展示结构化近 30 日解禁/增减持/业绩预告排雷胶囊、复权异常隔离提示与跨境 ETF 净值滞后标注，修复 `overview`/`fundamentals` 重复 Tab 与 `?tab=` 非受控状态，移除旧 28 发布包与严格/普通历史模式 UI。
+6. **工程底座同频切片 1B · `conftest` 减负、PIT 并行化、架构零闲置门与 `QueryClock` 属性测试**：
+   - 随旧 4 层与 `sources/sina/` 删除同步重构 `.importlinter`（补齐 `storage.macro` 与 `platform` 缺口，将 `unmatched_ignore_imports_alerting` 统一收紧为 `error`）与 `check_architecture_smells.py`（补齐 `apps/backend` 5 项漏查、新增双向外部依赖检查、删除所有过期豁免并增加**白名单零闲置强断言**）；
+   - 拆分包级重型 `conftest.py` 的顶层生产导入，把 `task verify-push` 中位选测文件数由 ~531（37%）压降至 **<100（<10%）**；
+   - 对全部 `@pytest.mark.pit` 文件执行 `#226` 同款并行资源审计，将纯 Polars/独立 `tmp_path` SQLite 用例解除串行限制（本地 `task pit` 由 287s 压降至 **<45s**）；
+   - 新增基于 `Hypothesis` 的**双时相 `QueryClock(as_of_date, PRE_OPEN|POST_CLOSE)` 未来哨兵属性模糊测试**；
+   - 将困在 `apps/backend/tests/integration/api/` 的 6 个纯 mock `*_router_unit.py` 迁回 `unit/api/`，将 `test_factor_backtest_integration.py` 迁回 `integration/`，移除 Windows 遗留的每测试 `gc.collect()` 并修复后端 integration observability 全局状态泄漏。
 
 ## 验收与测试边界
 

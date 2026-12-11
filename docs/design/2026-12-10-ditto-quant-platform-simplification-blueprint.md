@@ -166,13 +166,15 @@ flowchart LR
 
 前端改造已于 2026-12-10 正式与本蓝图融合（详设见 [2026-12-10-ditto-workstation-ui-v2-blueprint.md](2026-12-10-ditto-workstation-ui-v2-blueprint.md)）：废除原 `local-058` 的全站新旧双版共存与 ~128K LOC 原型/页面合同剧院，将 39 个碎片业务路由收敛为 **15 个高密度核心路由**（零孤儿页、零滚裁），全面落地 **Graphite G（矿蓝 × 中性灰）** 日夜双主题与四套金融语义色隔离，并作为垂直切片直接随下列五阶段同步交付。
 
-详细规格与分期可认领子票见本地任务跟踪器（[本地任务入口](../evidence/734-local-handoff/README.md)）：
+详细规格与分期可认领子票见本地任务跟踪器（[本地任务入口](../evidence/734-local-handoff/README.md)），工程底座、AI Coding Harness、CI/CD 与测试现代化详设见 [2026-12-11-ditto-engineering-devops-blueprint.md](2026-12-11-ditto-engineering-devops-blueprint.md)：
 
-- **总纲规格**：[local-173](../evidence/734-local-handoff/local-tickets/local-173.md)（`ready-for-agent`，已吸收合流原 [local-058](../evidence/734-local-handoff/local-tickets/local-058.md)）
-- **Phase 1A**（[local-174](../evidence/734-local-handoff/local-tickets/local-174.md)）：数据层 v2 地基（两层湖/双时相 PIT/中债/ALFRED/4 波次）+ **前端 Slice 1A**（拆除 128K 原型合同剧院、Graphite G 新壳/常驻二级 Tab/真 `⌘K`/`QueryClock` 健康胶囊、System v2 与 Watchlist 日期闭环 `local-129`）
-- **Phase 1B**（[local-175](../evidence/734-local-handoff/local-tickets/local-175.md)）：PIT 财务单季/TTM、结构化事件表、异常隔离、旧层大清理与因子 P0 数学清零 + **前端 Slice 1B**（Today v2 连续画布与宏观脉冲条、全球宏观 Regime 板、申万行业热力图成交额/流通市值双模与标的排雷胶囊）
-- **Phase 2**（[local-176](../evidence/734-local-handoff/local-tickets/local-176.md)）：Web 秒级内存因子引擎、双速回测与瘦身防过拟合 + **前端 Slice 2**（2 秒因子 IDE、双速回测 Tearsheet、2D 参数高原热图、12 月 3 日版多运行对比与长期判断、删实验官僚表单与统一 `DittoTable`）
-- **Phase 3**（[local-177](../evidence/734-local-handoff/local-tickets/local-177.md)）：5 积木统一策略、Paper 自动跟跑、单手工账本与量化×PA/ICT/威科夫归因引擎 + **前端 Slice 3**（选股器零损耗转策略、5 积木 Studio、今日信号与主动否决流、单页三账户与内联标签录单、四腿执行 Alpha 瀑布/Brinson/K 线回放复盘驾驶舱与全站 15 路由 `polish`）
+- **总纲规格**：[local-173](../evidence/734-local-handoff/local-tickets/local-173.md)（`ready-for-agent`，已吸收合流原 [local-058](../evidence/734-local-handoff/local-tickets/local-058.md) 与工程底座改造计划）
+- **Phase 0（前置工程止血）**（[local-179](../evidence/734-local-handoff/local-tickets/local-179.md)）：清零 Codex Hook 崩溃与策略绕过、#538 双层 CI 主干 7 天盲区、`release.yml` tar Bug、容器 `/bin/sh` 崩溃、本地覆盖率/Patch 90% 门与双栈 Biome Hook 等 14 项 P0/P1 活雷
+- **Phase 1A**（[local-174](../evidence/734-local-handoff/local-tickets/local-174.md)）：数据层 v2 地基（两层湖/双时相 PIT/中债/ALFRED/4 波次）+ **前端 Slice 1A**（拆除 128K 原型合同剧院、Graphite G 新壳/常驻二级 Tab/真 `⌘K`/`QueryClock` 健康胶囊、System v2 与 Watchlist 日期闭环 `local-129`）+ 退役幽灵 `turbo.json` 与 `web-prototype`、接入 WCAG 对比度门
+- **Phase 1B**（[local-175](../evidence/734-local-handoff/local-tickets/local-175.md)）：PIT 财务单季/TTM、结构化事件表、异常隔离、旧层大清理与因子 P0 数学清零 + **前端 Slice 1B**（Today v2 连续画布与宏观脉冲条、全球宏观 Regime 板、申万行业热力图成交额/流通市值双模与标的排雷胶囊）+ 拆 `conftest`、PIT 并行化、架构零闲置门与 `QueryClock` 属性测试
+- **Phase 2**（[local-176](../evidence/734-local-handoff/local-tickets/local-176.md)）：Web 秒级内存因子引擎、双速回测与瘦身防过拟合 + **前端 Slice 2**（2 秒因子 IDE、双速回测 Tearsheet、2D 参数高原热图、12 月 3 日版多运行对比与长期判断、删实验官僚表单与统一 `DittoTable`）+ 16 回测 E2E 下沉 ASGI、双速等价 Oracle 与全量 Schemathesis
+- **Phase 3**（[local-177](../evidence/734-local-handoff/local-tickets/local-177.md)）：5 积木统一策略、Paper 自动跟跑、单手工账本与量化×PA/ICT/威科夫归因引擎 + **前端 Slice 3**（选股器零损耗转策略、5 积木 Studio、今日信号与主动否决流、单页三账户与内联标签录单、四腿执行 Alpha 瀑布/Brinson/K 线回放复盘驾驶舱与全站 15 路由 `polish`）+ 账本属性测试、精炼 8–12 条 E2E、`uv_build` 与 4–6 均衡分片
 - **Phase 4**（[local-178](../evidence/734-local-handoff/local-tickets/local-178.md)）：按需盘中分钟缓存 + **前端 Slice 4**（标的与复盘图 `周/日/60m/15m` 无缝下钻与成交时间戳精确锚定）
+- **Phase 5（原生极速跃迁）**（[local-180](../evidence/734-local-handoff/local-tickets/local-180.md)）：TypeScript 7.0 (`tsgo`)、Astral `ty` 1.0 影子切换、`tach`（Rust）模块边界瘦身与容器 `linux/arm64` 多架构支持
 
 同步需在各阶段收尾时刷新 [capability-maturity.md](../architecture/capability-maturity.md)、[DESIGN.md](../../apps/web/DESIGN.md) 与 [PRODUCT.md](../../apps/web/PRODUCT.md)，保持文档基线与实现一致。
