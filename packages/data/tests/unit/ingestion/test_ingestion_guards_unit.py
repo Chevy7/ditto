@@ -13,15 +13,29 @@ from ditto_data.ingestion.guards import (
     fetch_with_bisection_guard,
     validate_explicit_data_roots,
 )
-from ditto_data.sources.throttle import parse_retry_after_seconds
+from ditto_data.sources.throttle import (
+    MinIntervalThrottle,
+    parse_retry_after_seconds,
+    retry_after_backoff_seconds,
+)
 
 
 @pytest.mark.unit
 def test_retry_after_header_parsing() -> None:
     assert parse_retry_after_seconds("15") == 15.0
     assert parse_retry_after_seconds("200", cap_seconds=120.0) == 120.0
+    assert parse_retry_after_seconds("-5") == 0.0
+    assert parse_retry_after_seconds("   ") is None
     assert parse_retry_after_seconds("invalid") is None
     assert parse_retry_after_seconds(None) is None
+    assert parse_retry_after_seconds("Mon, 01 Jan 2020 00:00:00 GMT") == 0.0
+    assert retry_after_backoff_seconds("5", attempt=2) == 5.0
+    assert retry_after_backoff_seconds(None, attempt=3, base_seconds=1.0) == 4.0
+
+    throttle = MinIntervalThrottle(0.005)
+    throttle.wait()
+    throttle.wait()
+    MinIntervalThrottle(0.0).wait()
 
 
 @pytest.mark.unit

@@ -721,3 +721,64 @@ def test_cli_bootstrap_validates_year_range_and_fails_closed_without_credentials
     )
     assert dry_run.exit_code == 0
     assert '"doctor_ok": true' in dry_run.stdout
+
+    # doctor, backup, wave, and probe-proxy CLI subcommands
+    backup_res = runner.invoke(
+        data_cli_app,
+        ["backup", "--data-root", data_root, "--state-root", state_root],
+    )
+    assert backup_res.exit_code == 0
+    assert '"integrity_ok": true' in backup_res.stdout
+
+    doc_res = runner.invoke(
+        data_cli_app,
+        ["doctor", "--data-root", data_root, "--state-root", state_root],
+    )
+    assert doc_res.exit_code == 0
+    assert '"ok": true' in doc_res.stdout
+
+    bad_wave = runner.invoke(
+        data_cli_app,
+        [
+            "wave",
+            "--wave",
+            "invalid",
+            "--data-root",
+            data_root,
+            "--state-root",
+            state_root,
+        ],
+    )
+    assert bad_wave.exit_code == 2
+
+    wave_res = runner.invoke(
+        data_cli_app,
+        [
+            "wave",
+            "--wave",
+            "wave3",
+            "--date",
+            "2026-06-05",
+            "--data-root",
+            data_root,
+            "--state-root",
+            state_root,
+        ],
+    )
+    assert wave_res.exit_code == 0
+    assert '"backup_created": true' in wave_res.stdout
+
+    no_tok_probe = runner.invoke(data_cli_app, ["probe-proxy"])
+    assert no_tok_probe.exit_code == 2
+
+    monkeypatch.setattr(
+        "ditto_apps.cli.commands.data.resolve_runtime_secret",
+        lambda *_args, **_kwargs: "demo-tok",
+    )
+    monkeypatch.setattr(
+        "ditto_apps.cli.commands.data.run_readonly_proxy_probe",
+        lambda **_kwargs: {"ok": True, "endpoints": 5},
+    )
+    ok_probe = runner.invoke(data_cli_app, ["probe-proxy", "--date", "2026-06-05"])
+    assert ok_probe.exit_code == 0
+    assert '"endpoints": 5' in ok_probe.stdout

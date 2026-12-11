@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from typing import Any, cast
 
 import pytest
 from ditto_kernel.query_clock import POST_CLOSE, PRE_OPEN, QueryClock
@@ -38,7 +39,7 @@ def test_query_clock_fails_closed_on_missing_or_invalid_inputs() -> None:
         QueryClock(datetime(2026, 6, 1, 9, 0), PRE_OPEN)
 
     with pytest.raises(ValueError, match="phase"):
-        QueryClock(date(2026, 6, 1), "pre_open")  # type: ignore[arg-type]
+        QueryClock(date(2026, 6, 1), cast(Any, "pre_open"))
 
     with pytest.raises(ValueError, match="as_of_date"):
         QueryClock.parse(None, PRE_OPEN)
@@ -51,3 +52,21 @@ def test_query_clock_fails_closed_on_missing_or_invalid_inputs() -> None:
 
     parsed = QueryClock.parse("2026-06-01", "POST_CLOSE")
     assert parsed == QueryClock.post_close(date(2026, 6, 1))
+    assert QueryClock.parse(date(2026, 6, 1), "PRE_OPEN") == QueryClock.pre_open(
+        date(2026, 6, 1)
+    )
+
+    with pytest.raises(TypeError, match="date"):
+        QueryClock(as_of_date=cast(Any, "2026-06-01"), phase=PRE_OPEN)
+
+    with pytest.raises(TypeError, match="datetime"):
+        QueryClock.parse(datetime(2026, 6, 1, 9, 0), PRE_OPEN)
+
+    with pytest.raises(ValueError, match="as_of_date"):
+        QueryClock.parse("2026-6-1", PRE_OPEN)
+
+    assert QueryClock.__lt__(parsed, "other") is NotImplemented
+    assert QueryClock.__le__(parsed, "other") is NotImplemented
+    assert QueryClock.__gt__(parsed, "other") is NotImplemented
+    assert QueryClock.__ge__(parsed, "other") is NotImplemented
+    assert parsed > QueryClock.pre_open(date(2026, 6, 1))

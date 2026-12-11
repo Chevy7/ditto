@@ -406,3 +406,106 @@ def test_di_provider_state_paths_match_cli_layout(tmp_path: Path) -> None:
     assert store.db_path == data_root / "state" / "ditto.sqlite"
     assert backup.backup_dir == data_root / "state" / "backups"
     assert fallback.state_path == data_root / "state" / "fallback_source_state.json"
+
+
+@pytest.mark.integration
+def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
+    tmp_path: Path,
+) -> None:
+    """Cover unknown dataset, optional_skip, callback failure, and AppLakeV2Provider."""
+    from typing import cast
+
+    from ditto_application.providers_lake_v2 import AppLakeV2Provider
+    from ditto_application.queries.market import MarketQueryFacade
+    from ditto_application.queries.metadata import MetadataQueryFacade
+    from ditto_data.config import DataSourceSettings
+    from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
+
+    provider = LakeV2DataProvider()
+    data_root = tmp_path / "data_root"
+    store = provider.state_control_store(data_root)
+    backup = provider.sqlite_backup_service(store, data_root)
+    reader = provider.lake_partition_reader(data_root)
+    cache = provider.lake_hot_cache(reader, store)
+    writer = provider.lake_partition_writer(data_root, store)
+    _ = provider.lake_query_service(cache, store)
+    fallback = provider.fallback_guard(data_root)
+    bond = provider.cn_bond_yield_provider()
+    assert isinstance(bond, CnBondYieldProvider)
+
+    app_provider = AppLakeV2Provider()
+    doc = app_provider.data_lake_doctor(reader, store, backup)
+    sched = app_provider.data_lake_wave_scheduler(
+        store, writer, backup, bond, DataSourceSettings()
+    )
+    _ = app_provider.system_v2_operator_actions(sched, doc, backup, fallback)
+    _ = app_provider.system_data_health_query(store, fallback, DataSourceSettings())
+    _ = app_provider.watchlist_quotes_query(
+        cast(MarketQueryFacade, object()),
+        cast(MetadataQueryFacade, object()),
+    )
+
+    def _boom_callback(_day: date) -> None:
+        msg = "downstream offline"
+        raise RuntimeError(msg)
+
+    def _raise_err(_day: date) -> WaveTaskPayload:
+        msg = "upstream timeout"
+        raise RuntimeError(msg)
+
+    edge_sched = DataLakeWaveScheduler(
+        control_store=store,
+        lake_writer=writer,
+        backup_service=backup,
+        task_handlers={
+            "equity_daily": lambda d: WaveTaskPayload(
+                frame=pl.DataFrame(),
+                partition_key="2026",
+                optional_skip=True,
+                degraded_reason="proxy_unsupported",
+            ),
+            "macro_cn_macro": _raise_err,
+            "equity_moneyflow": lambda d: WaveTaskPayload(
+                frame=pl.DataFrame(),
+                partition_key="2026",
+                optional_skip=True,
+            ),
+        },
+        on_eod_signal_ready=_boom_callback,
+    )
+    bad = edge_sched.run_single_dataset(
+        "nonexistent_table", target_date=date(2026, 6, 5)
+    )
+    assert bad.status == "failed"
+
+    skip_res = edge_sched.run_single_dataset(
+        "equity_daily", target_date=date(2026, 6, 5)
+    )
+    assert skip_res.status == "skipped"
+
+    err_res = edge_sched.run_single_dataset(
+        "macro_cn_macro", target_date=date(2026, 6, 5)
+    )
+    assert err_res.status == "failed"
+
+    w2 = edge_sched.run_wave("wave2", target_date=date(2026, 6, 5))
+    assert w2.triggered_downstream_signal is False
+
+    # Bootstrap non-yearly ("all") dataset + reset_checkpoint + inverted years
+    bootstrap = DataLakeBootstrapV2(
+        control_store=store,
+        lake_writer=writer,
+        doctor=doc,
+        sources=BootstrapSources(
+            calendar_fetcher=lambda: [(date(2026, 6, 5), True)],
+            instrument_fetcher=lambda: [],
+            yearly_dataset_fetcher=lambda _k, _y: _sample_cn_bond(date(2026, 6, 5)),
+            dataset_keys=("macro_cn_macro",),
+        ),
+    )
+    with pytest.raises(AppProcessError, match="end_year"):
+        bootstrap.run(start_year=2026, end_year=2025)
+    r1 = bootstrap.run(start_year=2026, end_year=2026, reset_checkpoint=True)
+    assert r1.completed_partitions == 1
+    r2 = bootstrap.run(start_year=2026, end_year=2026)
+    assert r2.skipped_from_checkpoint == 1

@@ -279,3 +279,77 @@ def test_cn_bond_yield_partial_10y_corruption_prior_filter_and_dedup(
     assert deduped.degraded is False
     assert deduped.frame.height == 2
     assert deduped.frame.unique(subset=["indicator_code", "obs_date"]).height == 2
+
+
+@pytest.mark.unit
+def test_cn_bond_yield_auto_complement_fallback_and_validation(respx_mock) -> None:
+    """Cover auto mode 1Y complement, ChinaBond fallback, retries, and edge guards."""
+    cb_html = (
+        "<table>"
+        "<tr><td>1.0</td><td>1.1104</td></tr>"
+        "<tr><td>10.0</td><td>1.5200</td></tr>"
+        "<tr><td>bad</td><td>notnum</td></tr>"
+        "<tr><td>single_cell</td></tr>"
+        "</table>"
+    )
+    # 1) Auto mode: Eastmoney succeeds + ChinaBond complements 1Y
+    respx_mock.get("https://datacenter-web.eastmoney.com/api/data/v1/get").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "success": True,
+                "result": {
+                    "pages": 1,
+                    "data": [
+                        {
+                            "SOLAR_DATE": "2026-06-05 00:00:00",
+                            "EMM00166466": 1.5173,
+                        }
+                    ],
+                },
+            },
+        )
+    )
+    respx_mock.post("https://yield.chinabond.com.cn/cbweb-mn/yc/ycDetail").mock(
+        return_value=httpx.Response(200, text=cb_html)
+    )
+    auto_provider = CnBondYieldProvider(
+        provider_mode="auto", min_request_interval=0.0, max_retries=2
+    )
+    assert auto_provider.provider_mode == "auto"
+    auto_res = auto_provider.fetch(
+        start_date=date(2026, 6, 5), end_date=date(2026, 6, 5)
+    )
+    assert auto_res.provider_used == "eastmoney+chinabond"
+    assert set(auto_res.frame["indicator_code"].to_list()) == {
+        "CN_BOND_YIELD_1Y",
+        "CN_BOND_YIELD_10Y",
+    }
+
+    # 2) Auto mode: Eastmoney HTTP 503 fails over to ChinaBond HTML
+    respx_mock.get("https://datacenter-web.eastmoney.com/api/data/v1/get").mock(
+        return_value=httpx.Response(503, headers={"Retry-After": "0"})
+    )
+    fb_res = auto_provider.fetch(start_date=date(2026, 6, 5), end_date=date(2026, 6, 5))
+    assert fb_res.provider_used == "chinabond"
+    assert not fb_res.degraded
+
+    # 3) Validation edges: inverted date range, empty FRED crosscheck, missing yc_cb
+    with pytest.raises(ValueError, match="end_date"):
+        auto_provider.fetch(start_date=date(2026, 6, 6), end_date=date(2026, 6, 5))
+
+    empty_check = cross_check_with_fred_monthly(pl.DataFrame(), pl.DataFrame())
+    assert empty_check.months_compared == 0
+    assert empty_check.within_tolerance is True
+
+    no_month_overlap = cross_check_with_fred_monthly(
+        auto_res.frame,
+        pl.DataFrame({"obs_date": [date(2025, 1, 1)], "value": [2.0]}),
+    )
+    assert no_month_overlap.months_compared == 0
+
+    yc_provider = CnBondYieldProvider(
+        provider_mode="tushare_yc_cb", min_request_interval=0.0
+    )
+    with pytest.raises(RuntimeError):
+        yc_provider.fetch(start_date=date(2026, 6, 5), end_date=date(2026, 6, 5))

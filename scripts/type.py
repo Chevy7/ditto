@@ -11,12 +11,15 @@ task type 命令包装脚本
 """
 
 import contextlib
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 from typing import IO
+
+_MACOS_GHA_NODE_MAX_OLD_SPACE_MB = 5120
 
 
 def clear_pyright_cache() -> None:
@@ -36,6 +39,38 @@ def _reap_process(process: subprocess.Popen[str]) -> None:
     except subprocess.TimeoutExpired:
         process.kill()
         process.wait()
+
+
+def _is_macos_gha() -> bool:
+    """Return True on memory-constrained GitHub Actions macOS runners (7 GB RAM)."""
+    return sys.platform == "darwin" and os.environ.get("GITHUB_ACTIONS") == "true"
+
+
+def _child_env() -> dict[str, str] | None:
+    """Ensure solo basedpyright on macOS GHA does not hit V8's ~3.5 GB default cap."""
+    if not _is_macos_gha():
+        return None
+    env = dict(os.environ)
+    existing = env.get("NODE_OPTIONS", "")
+    if "--max-old-space-size" not in existing:
+        flag = f"--max-old-space-size={_MACOS_GHA_NODE_MAX_OLD_SPACE_MB}"
+        env["NODE_OPTIONS"] = f"{existing} {flag}".strip()
+    return env
+
+
+def _run_sequential(
+    commands: list[tuple[str, list[str]]],
+    *,
+    env: dict[str, str] | None = None,
+) -> int:
+    """Run basedpyright commands sequentially to avoid overlapping V8 heaps."""
+    exit_code = 0
+    for label, cmd in commands:
+        print(f"Running ({label}): {' '.join(cmd)}", file=sys.stderr)
+        completed = subprocess.run(cmd, check=False, env=env)
+        if completed.returncode != 0:
+            exit_code = exit_code or completed.returncode
+    return exit_code
 
 
 def _run_parallel(
@@ -88,23 +123,24 @@ def main(argv: list[str] | None = None) -> int:
     extra_args = [a for a in args if a not in {"--tests", "--all"}]
 
     if has_all:
-        return _run_parallel(
-            [
-                ("src", ["basedpyright", "--warnings", *extra_args]),
-                (
-                    "tests",
-                    ["basedpyright", "--project", "pyright.tests.json", *extra_args],
-                ),
-            ]
-        )
+        commands = [
+            ("src", ["basedpyright", "--warnings", *extra_args]),
+            (
+                "tests",
+                ["basedpyright", "--project", "pyright.tests.json", *extra_args],
+            ),
+        ]
+        if _is_macos_gha():
+            return _run_sequential(commands, env=_child_env())
+        return _run_parallel(commands)
     if has_tests:
         cmd = ["basedpyright", "--project", "pyright.tests.json", *extra_args]
         print(f"Running: {' '.join(cmd)}", file=sys.stderr)
-        return subprocess.run(cmd, check=False).returncode
+        return subprocess.run(cmd, check=False, env=_child_env()).returncode
 
     cmd = ["basedpyright", "--warnings", *extra_args]
     print(f"Running: {' '.join(cmd)}", file=sys.stderr)
-    return subprocess.run(cmd, check=False).returncode
+    return subprocess.run(cmd, check=False, env=_child_env()).returncode
 
 
 if __name__ == "__main__":
