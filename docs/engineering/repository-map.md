@@ -47,7 +47,7 @@ IDE 抑制语义依赖「一个 pyright 项目只有一个配置文件」的机�
 | 目录 | 作用 | 关键引用 |
 |---|---|---|
 | `.agents/` | 宿主无关 skill 唯一编辑源：`skills/ditto-pit-safety/` + `skills/registry.toml` | validator `SKILL_REGISTRY`；Codex/ZCode 直读；CI skill-validation |
-| `.codex/` | Codex 宿主薄适配：hooks 接共享 `tooling/agent_harness/hook.py --host codex` | validator `_validate_host_configs` |
+| `.codex/` | Codex 宿主薄适配：hooks 接共享 `tooling/agent_harness/interactive.py --host codex` | validator `_validate_host_configs` |
 | `.zcode/` | ZCode 宿主薄适配：hooks 嵌套 `hooks.events` 且要求 `enabled: true` | validator `_validate_host_configs` |
 | `packages/` | 13 个能力包（kernel 零依赖核心 → application 编排 → agent 消费者），各含 AGENTS.md | `.importlinter` 契约；pytest testpaths |
 | `apps/` | `backend`（唯一 Python composition root，FastAPI/CLI/Jobs）与 `web`（React SPA） | Taskfile、release workflow |

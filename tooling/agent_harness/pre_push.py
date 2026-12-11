@@ -16,13 +16,14 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from tooling.agent_harness.hook import (
+from tooling.agent_harness.policy import classify_diff
+from tooling.agent_harness.runner import (
     AffectedPlan,
     affected_plan,
-    classify_diff,
     needs_full_check_fallback,
     prepare_fast_lane,
     run_affected,
+    sanitized_environment,
     verification_commands,
 )
 
@@ -166,20 +167,6 @@ def _deferred_scope_note(level: str, resolve_usage: bool) -> list[str]:
     ]
 
 
-def _sanitized_environment() -> dict[str, str]:
-    # Git exports repository selectors to hooks; the check subprocesses must
-    # not inherit them. Tests create foreign repositories.
-    environment = {
-        **os.environ,
-        "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring",
-    }
-    for name in subprocess.check_output(
-        ["git", "rev-parse", "--local-env-vars"], cwd=Path.cwd(), text=True
-    ).splitlines():
-        environment.pop(name, None)
-    return environment
-
-
 def _run_explicit_verification(
     commands: list[list[str]], root: Path, environment: dict[str, str]
 ) -> int:
@@ -240,7 +227,7 @@ def main(argv: list[str] | None = None) -> int:
                 root, from_ref, to_ref, local_branch, default_target="HEAD"
             )
             if plan is not None:
-                return run_affected(root, plan, _sanitized_environment())
+                return run_affected(root, plan, sanitized_environment(root))
         level, commands, notes = push_verification_plan(
             root,
             from_ref,
@@ -268,7 +255,7 @@ def main(argv: list[str] | None = None) -> int:
         report("pre-push: `task verify-push --full` runs every command above")
         report("pre-push: PR CI remains the authoritative merge gate")
         return 0
-    return _run_explicit_verification(commands, root, _sanitized_environment())
+    return _run_explicit_verification(commands, root, sanitized_environment(root))
 
 
 if __name__ == "__main__":

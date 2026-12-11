@@ -77,13 +77,30 @@ def test_tests_gate_runs_without_baseline() -> None:
 
 
 def test_prod_include_covers_backend_source() -> None:
-    """apps/backend/src 必须显式在生产门 include 里（曾仅是 extraPaths）."""
+    """apps/backend/src、tooling 与核心 scripts 必须显式在生产门 include 里."""
     with _PYPROJECT.open("rb") as handle:
         pyproject = tomllib.load(handle)
-    include = pyproject["tool"]["basedpyright"]["include"]
-    assert "apps/backend/src" in include
+    pyright = pyproject["tool"]["basedpyright"]
+    include = pyright["include"]
+    expected = (
+        "apps/backend/src",
+        "tooling/agent_harness",
+        "tooling/contracts",
+        "tooling/dev",
+        "tooling/quality",
+        "tooling/release",
+        "scripts/architecture",
+        "scripts/type.py",
+        "scripts/test.py",
+        "scripts/analyze_slow_tests.py",
+    )
+    for entry in expected:
+        assert entry in include, f"missing from [tool.basedpyright].include: {entry}"
     for entry in include:
         assert "*" not in entry or "**" in entry, f"单星 glob 不可用: {entry}"
+    assert "packages/agent/src" in pyright["extraPaths"]
+    pythonpath = pyproject["tool"]["pytest"]["ini_options"]["pythonpath"]
+    assert "packages/agent/src" in pythonpath
 
 
 def test_guard_self_check_disk_enumeration_is_non_trivial() -> None:

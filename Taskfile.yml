@@ -108,7 +108,7 @@ tasks:
     - sh: 'test -f "{{.VENV_PYTHON}}"'
       msg: Python environment is missing; run task python-install explicitly.
     cmds:
-    - uv run --no-sync basedpyright tooling/agent_harness {{.CLI_ARGS}}
+    - uv run --no-sync basedpyright tooling/agent_harness tooling/contracts tooling/dev tooling/quality tooling/release {{.CLI_ARGS}}
   harness-check:
     cmds:
     - task: python-environment-check
@@ -121,7 +121,7 @@ tasks:
     - sh: 'test -f "{{.VENV_PYTHON}}"'
       msg: Python environment is missing; run task python-install explicitly.
     cmds:
-    - uv run --no-sync python tooling/agent_harness/hook.py --event check-changed {{.CLI_ARGS}}
+    - uv run --no-sync python -m tooling.agent_harness.runner --event check-changed {{.CLI_ARGS}}
   verify-push:
     desc: Run the verification owed by the push range (affected scope; --full for every check)
     preconditions:
@@ -314,7 +314,7 @@ tasks:
   clean:
     cmds:
     - "rm -rf dist/ build/ *.egg-info .pytest_cache .ruff_cache htmlcov .coverage coverage.xml\
-      \ **/__pycache__\n {{.CLI_ARGS}}"
+      \ test-results/ .turbo/ .turbo-local/ **/__pycache__\n {{.CLI_ARGS}}"
   pre-commit-install:
     preconditions:
     - sh: 'test -f "{{.VENV_PYTHON}}"'
@@ -391,3 +391,9 @@ tasks:
       msg: Python environment is missing; run task python-install explicitly.
     cmds:
     - uv run --no-sync python -m tooling.quality.test_shards combine {{.CLI_ARGS}}
+  coverage-gate:
+    preconditions:
+    - sh: 'test -f "{{.VENV_PYTHON}}"'
+      msg: Python environment is missing; run task python-install explicitly.
+    cmds:
+    - uv run --no-sync python -m tooling.quality.coverage_gate {{.CLI_ARGS}}

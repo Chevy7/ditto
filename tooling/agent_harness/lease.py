@@ -67,8 +67,16 @@ _GENERATOR_PATH_REGISTRY = (
     },
     {
         "name": "design-token",
-        "paths": frozenset({"apps/web/scripts/export-tokens.ts"}),
-        "prefixes": ("apps/web/scripts/export-tokens/",),
+        "paths": frozenset(
+            {
+                "apps/web/scripts/export-tokens.ts",
+                "apps/web/dist/tokens",
+            }
+        ),
+        "prefixes": (
+            "apps/web/scripts/export-tokens/",
+            "apps/web/dist/tokens/",
+        ),
     },
 )
 _GENERATOR_COMMAND_REGISTRY = (
@@ -80,6 +88,7 @@ _GENERATOR_COMMAND_REGISTRY = (
             }
         ),
         "requires_write_flag": True,
+        "help_flag_is_readonly": False,
         "targets": ("contracts/openapi/v1.json",),
     },
     {
@@ -92,6 +101,7 @@ _GENERATOR_COMMAND_REGISTRY = (
             }
         ),
         "requires_write_flag": True,
+        "help_flag_is_readonly": False,
         "targets": (
             "apps/web/src/api/generated/operation-contracts.ts",
             "apps/web/src/api/generated/schema.d.ts",
@@ -105,7 +115,33 @@ _GENERATOR_COMMAND_REGISTRY = (
             }
         ),
         "requires_write_flag": False,
+        "help_flag_is_readonly": False,
         "targets": ("apps/web/src/features/shell/page-contracts.generated.ts",),
+    },
+    {
+        "markers": frozenset(
+            {
+                "routes:generate",
+                "apps/web/scripts/generate-route-tree.mjs",
+                "scripts/generate-route-tree.mjs",
+            }
+        ),
+        "requires_write_flag": False,
+        "help_flag_is_readonly": False,
+        "targets": ("apps/web/src/routeTree.gen.ts",),
+    },
+    {
+        "markers": frozenset(
+            {
+                "build:tokens",
+                "build:tokens:check",
+                "apps/web/scripts/export-tokens.ts",
+                "scripts/export-tokens.ts",
+            }
+        ),
+        "requires_write_flag": False,
+        "help_flag_is_readonly": True,
+        "targets": ("apps/web/dist/tokens",),
     },
 )
 _GENERATED_CONTRACT_PREFIXES = ("apps/web/src/api/generated/",)
@@ -238,6 +274,7 @@ def _resources_for_path(path: str) -> set[str]:
 def generator_write_targets(tokens: Sequence[str]) -> tuple[str, ...]:
     """Return registered canonical outputs written by a generator command."""
     token_set = set(tokens)
+    has_help = bool({"--help", "-h"} & token_set)
     targets: set[str] = set()
     for registration in _GENERATOR_COMMAND_REGISTRY:
         markers = registration["markers"]
@@ -245,6 +282,8 @@ def generator_write_targets(tokens: Sequence[str]) -> tuple[str, ...]:
             token in markers or any(token.endswith(f"/{marker}") for marker in markers)
             for token in tokens[:1]
         ):
+            continue
+        if has_help and registration["help_flag_is_readonly"]:
             continue
         if registration["requires_write_flag"] and "--write" not in token_set:
             continue
@@ -269,8 +308,9 @@ def _aware_utc(value: datetime, context: str) -> datetime:
 def _timestamp(value: object, context: str) -> datetime:
     if not isinstance(value, str):
         raise LeaseError(f"{context} must be an ISO-8601 string")
+    normalized = f"{value[:-1]}+00:00" if value.endswith("Z") else value
     try:
-        parsed = datetime.fromisoformat(value)
+        parsed = datetime.fromisoformat(normalized)
     except ValueError as error:
         raise LeaseError(f"{context} must be an ISO-8601 timestamp") from error
     return _aware_utc(parsed, context)
@@ -473,18 +513,19 @@ def authorize_paths(
     try:
         metadata = git_lease_paths(root)
         current_time = _aware_utc(now or datetime.now(_UTC), "now")
-        shared = _read_record(metadata.lease_path, "shared lease", optional=False)
-        if shared is None:
-            raise LeaseError("missing active integrator lease")
-        if shared.expires_at <= current_time:
-            raise LeaseError("integrator lease is expired; acquire a new lease")
-        identity = _read_record(
-            metadata.identity_path, "worktree lease identity", optional=True
-        )
-        if identity is None:
-            raise _lease_conflict(shared)
-        if identity != shared or shared.worktree != metadata.worktree.as_posix():
-            raise _lease_conflict(shared)
+        with _shared_guard(metadata):
+            shared = _read_record(metadata.lease_path, "shared lease", optional=False)
+            if shared is None:
+                raise LeaseError("missing active integrator lease")
+            if shared.expires_at <= current_time:
+                raise LeaseError("integrator lease is expired; acquire a new lease")
+            identity = _read_record(
+                metadata.identity_path, "worktree lease identity", optional=True
+            )
+            if identity is None:
+                raise _lease_conflict(shared)
+            if identity != shared or shared.worktree != metadata.worktree.as_posix():
+                raise _lease_conflict(shared)
     except (LeaseError, OSError, subprocess.SubprocessError) as error:
         return LeaseDecision(False, f"Protected write lease denied: {error}", resources)
     return LeaseDecision(True, "", resources)

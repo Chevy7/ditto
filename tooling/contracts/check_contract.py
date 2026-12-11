@@ -61,7 +61,7 @@ def _approve_or_fail(
             details = "no findings were enumerated to match against the registry"
         raise oasdiff.OasdiffError(
             f"oasdiff found breaking changes against {resolution.kind} baseline "
-            f"not covered by the approved-breaks registry: {details}"
+            + f"not covered by the approved-breaks registry: {details}"
         )
     matched = {(entry.rule_id, entry.fingerprint): entry for entry in entries}
     for finding in findings:
@@ -113,7 +113,7 @@ def _reject_stale_entries(
     if stale:
         details = "; ".join(
             f"{entry.rule_id} fingerprint={entry.fingerprint} "
-            f"approved-by={entry.approved_by} added={entry.added}"
+            + f"approved-by={entry.approved_by} added={entry.added}"
             for entry in stale
         )
         raise oasdiff.OasdiffError(

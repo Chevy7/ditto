@@ -277,10 +277,10 @@ APPS_REGISTRY_COMPOSITION_ALLOWANCES = (
         owner="apps NextDayPlan composition adapter",
         reason=(
             "The composition root converts an Application-owned post-market "
-            "record contract into the isolated Analysis NextDayPlan domain "
-            "and binds the Analysis-owned append-only plan store to the "
-            "Application persistence ports; ordinary application processes "
-            "never import Analysis.",
+            + "record contract into the isolated Analysis NextDayPlan domain "
+            + "and binds the Analysis-owned append-only plan store to the "
+            + "Application persistence ports; ordinary application processes "
+            + "never import Analysis."
         ),
     ),
     CompositionImportAllowance(
@@ -294,10 +294,10 @@ APPS_REGISTRY_COMPOSITION_ALLOWANCES = (
         owner="apps ResearchJudgment composition adapter",
         reason=(
             "The composition root converts an Application-owned research "
-            "record contract into the isolated Analysis ResearchJudgment "
-            "domain and binds the Analysis-owned append-only judgment store "
-            "to the Application persistence ports; ordinary application "
-            "processes never import Analysis.",
+            + "record contract into the isolated Analysis ResearchJudgment "
+            + "domain and binds the Analysis-owned append-only judgment store "
+            + "to the Application persistence ports; ordinary application "
+            + "processes never import Analysis."
         ),
     ),
     CompositionImportAllowance(
@@ -312,10 +312,10 @@ APPS_REGISTRY_COMPOSITION_ALLOWANCES = (
         owner="apps AccountPeriodReview composition adapter",
         reason=(
             "The composition root converts an Application-owned post-period "
-            "review contract into the isolated Analysis AccountPeriodReview "
-            "domain and binds the Analysis-owned append-only review store to "
-            "the Application persistence ports; ordinary application "
-            "processes never import Analysis.",
+            + "review contract into the isolated Analysis AccountPeriodReview "
+            + "domain and binds the Analysis-owned append-only review store to "
+            + "the Application persistence ports; ordinary application "
+            + "processes never import Analysis."
         ),
     ),
     CompositionImportAllowance(
@@ -499,7 +499,7 @@ APPS_REGISTRY_COMPOSITION_ALLOWANCES = (
         owner="apps ingestion registry context",
         reason=(
             "Ingestion registry context owns data service and runtime policy "
-            "Protocol wiring for application ingestion handlers; published refresh "
+            + "Protocol wiring for application ingestion handlers; published refresh "
             + "also binds the evidence root and existing FRED series configuration."
         ),
     ),
@@ -2020,7 +2020,7 @@ def check_execution_sqlite_legacy_not_extension_point(rel_path: str) -> list[str
         return []
     return [
         f"{rel_path}: execution sqlite legacy storage is not a permanent "
-        "extension point; use ditto_execution.storage.sqlite.trade"
+        + "extension point; use ditto_execution.storage.sqlite.trade"
     ]
 
 
@@ -2088,14 +2088,14 @@ def check_apps_non_registry_capability_imports(source: str, rel_path: str) -> li
         if is_registry:
             errors.append(
                 f"{rel_path}: apps registry composition allowance cannot use "
-                f"wildcard import from {module!r}; import explicit owned "
-                "symbols or protocols"
+                + f"wildcard import from {module!r}; import explicit owned "
+                + "symbols or protocols"
             )
         else:
             errors.append(
                 f"{rel_path}: apps host composition allowance cannot use "
-                f"wildcard import from {module!r}; import explicit owned "
-                "symbols or protocols"
+                + f"wildcard import from {module!r}; import explicit owned "
+                + "symbols or protocols"
             )
     for module in sorted(_imported_modules_from_source(source)):
         root = module.split(".")[0]
@@ -2104,13 +2104,13 @@ def check_apps_non_registry_capability_imports(source: str, rel_path: str) -> li
         if is_registry:
             errors.append(
                 f"{rel_path}: apps registry module imports unowned capability "
-                f"package {module!r}; add an owned exact registry composition "
-                "allowance or use application facades"
+                + f"package {module!r}; add an owned exact registry composition "
+                + "allowance or use application facades"
             )
             continue
         errors.append(
             f"{rel_path}: apps non-registry module imports capability package "
-            f"{module!r}; use application facades or registry composition"
+            + f"{module!r}; use application facades or registry composition"
         )
     return errors
 
@@ -2286,7 +2286,7 @@ def check_application_provider_no_environment_reads(
             continue
         errors.append(
             f"{rel_path}: application provider reads environment via {kind}; "
-            "route configuration through apps/platform settings"
+            + "route configuration through apps/platform settings"
         )
     return errors
 
@@ -2348,7 +2348,7 @@ def check_experiment_source_no_type_checking(
         return []
     return [
         f"{rel_path}: experiment source imports TYPE_CHECKING; extract a neutral "
-        "contract instead of hiding an import cycle"
+        + "contract instead of hiding an import cycle"
     ]
 
 
@@ -2372,8 +2372,8 @@ def check_process_provider_wiring_only(
     )
     return [
         f"{rel_path}: application process provider declares behavior class "
-        f"{class_name!r}; move behavior to its owning query, builder, or process "
-        "adapter module"
+        + f"{class_name!r}; move behavior to its owning query, builder, or process "
+        + "adapter module"
         for class_name in behavior_classes
     ]
 
@@ -2746,7 +2746,7 @@ def _external_dependency_for_module(module: str) -> str:
     return _EXTERNAL_IMPORT_TO_DEP.get(root, root)
 
 
-def _is_optional_import_guard(handler: ast.excepthandler) -> bool:
+def _is_optional_import_guard(handler: ast.ExceptHandler) -> bool:
     """Return True when an except handler catches missing optional imports."""
     if any(isinstance(node, ast.Raise) for node in ast.walk(handler)):
         return False
@@ -2852,7 +2852,7 @@ def check_external_package_metadata(root: Path) -> list[str]:
         if missing:
             errors.append(
                 f"{pyproject.relative_to(root)}: "
-                f"missing external runtime dependencies {missing}"
+                + f"missing external runtime dependencies {missing}"
             )
     return errors
 
@@ -2900,7 +2900,7 @@ def check_runtime_package_versions_removed(root: Path) -> list[str]:
         if version_file.exists():
             errors.append(
                 f"{version_file.relative_to(root)}: remove runtime _version.py; "
-                "use package metadata instead"
+                + "use package metadata instead"
             )
         init_file = pkg_root / "__init__.py"
         if init_file.exists() and "__version__" in init_file.read_text(
@@ -2908,7 +2908,7 @@ def check_runtime_package_versions_removed(root: Path) -> list[str]:
         ):
             errors.append(
                 f"{init_file.relative_to(root)}: remove runtime __version__; "
-                "use package metadata instead"
+                + "use package metadata instead"
             )
 
     pyproject = root / "pyproject.toml"
@@ -2925,7 +2925,7 @@ def check_runtime_package_versions_removed(root: Path) -> list[str]:
         if bad_entries:
             errors.append(
                 "pyproject.toml: commitizen version_files must not manage "
-                f"runtime package versions {bad_entries}"
+                + f"runtime package versions {bad_entries}"
             )
     return errors
 

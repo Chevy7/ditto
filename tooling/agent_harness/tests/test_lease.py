@@ -13,11 +13,7 @@ from typing import Never
 
 import pytest
 
-from tooling.agent_harness.hook import (
-    extract_edited_paths,
-    pre_tool_decision,
-    verification_decision,
-)
+from tooling.agent_harness.interactive import pre_tool_decision
 from tooling.agent_harness.lease import (
     LeaseConflict,
     acquire_lease,
@@ -26,6 +22,19 @@ from tooling.agent_harness.lease import (
     protected_resources,
     release_lease,
 )
+from tooling.agent_harness.policy import extract_edited_paths
+from tooling.agent_harness.runner import verification_decision
+
+
+def _deny_reason(response: dict[str, object]) -> str:
+    specific = response.get("hookSpecificOutput")
+    assert isinstance(specific, dict)
+    assert specific.get("hookEventName") == "PreToolUse"
+    assert specific.get("permissionDecision") == "deny"
+    reason = specific.get("permissionDecisionReason")
+    assert isinstance(reason, str)
+    return reason
+
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
@@ -78,7 +87,9 @@ class ProtectedPathTests(unittest.TestCase):
                 "generator-config",
             ),
             "apps/web/src/routeTree.gen.ts": ("generator-config",),
-            "tooling/agent_harness/hook.py": (),
+            "apps/web/dist/tokens": ("generator-config",),
+            "apps/web/dist/tokens/tokens/base.json": ("generator-config",),
+            "tooling/agent_harness/interactive.py": (),
             "docs/migrations/2026-09-04/README.md": (),
         }
 
@@ -255,6 +266,51 @@ class SharedLeaseTests(unittest.TestCase):
             assert released == acquired
             assert replacement.owner == "next-integrator"
 
+    def test_concurrent_renewal_and_authorize_has_zero_false_conflicts(self) -> None:
+        now = datetime(2030, 1, 1, tzinfo=UTC)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "main"
+            _initialize_repository(root)
+            acquire_lease(
+                root,
+                owner="integrator",
+                task="/root/integration",
+                ttl=timedelta(minutes=5),
+                now=now,
+            )
+            failures: list[str] = []
+            stop = threading.Event()
+
+            def renew_loop() -> None:
+                for step in range(100):
+                    acquire_lease(
+                        root,
+                        owner="integrator",
+                        task="/root/integration",
+                        ttl=timedelta(minutes=5, seconds=step),
+                        now=now,
+                    )
+                stop.set()
+
+            def auth_loop() -> None:
+                while not stop.is_set():
+                    decision = authorize_paths(
+                        root, ("contracts/openapi/v1.json",), now=now
+                    )
+                    if not decision.allowed:
+                        failures.append(decision.reason)
+
+            renewer = threading.Thread(target=renew_loop)
+            authorizers = [threading.Thread(target=auth_loop) for _ in range(3)]
+            renewer.start()
+            for thread in authorizers:
+                thread.start()
+            renewer.join()
+            for thread in authorizers:
+                thread.join()
+
+            assert failures == []
+
 
 class HookLeaseTests(unittest.TestCase):
     def test_extract_edited_paths_covers_structured_write_and_patch_operations(
@@ -303,16 +359,35 @@ class HookLeaseTests(unittest.TestCase):
             )
             allowed = pre_tool_decision(payload, root, "feature", now=now)
 
-            assert blocked["decision"] == "block"
-            assert "lease" in blocked["reason"].lower()
+            assert "lease" in _deny_reason(blocked).lower()
             assert allowed == {}
 
     def test_known_bash_writers_cannot_bypass_pre_write_lease(self) -> None:
         commands = (
             "uv run --no-sync python -m tooling.contracts.export_openapi --write",
+            (
+                "uv run --no-sync --python 3.13 python -m "
+                + "tooling.contracts.export_openapi --write"
+            ),
+            "uv run --no-sync -m tooling.contracts.export_openapi --write",
+            "uv run --no-sync tooling/contracts/export_openapi.py --write",
+            "uv run --no-sync --script tooling/contracts/export_openapi.py --write",
+            "uv run --no-sync python -mtooling.contracts.export_openapi --write",
+            "python3 -mtooling.contracts.generate_web_schema --write",
+            "uv --python 3.13 add polars",
             "bun run contract:codegen -- --write",
             "bun run --cwd apps/web generate-contracts",
             "bun apps/web/scripts/page-contract/generate.mjs",
+            "bun apps/web/scripts/page-contract/generate.mjs --help",
+            "bun run routes:generate",
+            "bun run routes:generate -h",
+            "bun scripts/generate-route-tree.mjs",
+            "bun scripts/generate-route-tree.mjs --help",
+            "bun apps/web/scripts/generate-route-tree.mjs",
+            "bun run build:tokens",
+            "bun run build:tokens:check",
+            "bun scripts/export-tokens.ts",
+            "bun apps/web/scripts/export-tokens.ts",
             "bun install",
             "uv lock",
             "uv sync",
@@ -324,6 +399,14 @@ class HookLeaseTests(unittest.TestCase):
             "uv run python check.py --locked",
             "printf changed > bun.lock",
             "cp fixture.ts apps/web/src/features/shell/page-contracts.generated.ts",
+            "cp /tmp/routeTree.gen.ts apps/web/src",
+            "cp -t contracts/openapi/ a.json",
+            "cp -ft contracts/openapi/ a.json",
+            "cp -at contracts/openapi/ a.json",
+            "cp --target-directory=contracts/openapi a.json",
+            "mv --target-directory . /tmp/uv.lock",
+            "install -m 644 -t apps/web/src/ /tmp/routeTree.gen.ts",
+            "install -Dt contracts/openapi/ a.json",
             "mv fixture.ts apps/web/src/routeTree.gen.ts",
             "sed -i.bak 's/a/b/' apps/web/scripts/generate-route-tree.mjs",
         )
@@ -331,7 +414,7 @@ class HookLeaseTests(unittest.TestCase):
             root = Path(directory) / "main"
             _initialize_repository(root)
 
-            (root / "apps/web").mkdir(parents=True)
+            (root / "apps/web/src").mkdir(parents=True)
             for command in commands:
                 with self.subTest(command=command):
                     decision = pre_tool_decision(
@@ -339,19 +422,47 @@ class HookLeaseTests(unittest.TestCase):
                         root,
                         "feature",
                     )
-                    assert decision["decision"] == "block"
-                    assert "lease" in decision["reason"].lower()
-            assert (
-                pre_tool_decision(
-                    {
-                        "tool_name": "Bash",
-                        "tool_input": {"command": "task check-contract"},
-                    },
-                    root,
-                    "feature",
+                    assert "lease" in _deny_reason(decision).lower()
+            for readonly_cmd in (
+                "task check-contract",
+                "bun scripts/export-tokens.ts --help",
+            ):
+                assert (
+                    pre_tool_decision(
+                        {
+                            "tool_name": "Bash",
+                            "tool_input": {"command": readonly_cmd},
+                        },
+                        root,
+                        "feature",
+                    )
+                    == {}
                 )
-                == {}
+
+    def test_env_chdir_targets_other_unleased_worktree(self) -> None:
+        now = datetime(2030, 1, 1, tzinfo=UTC)
+        with tempfile.TemporaryDirectory() as directory:
+            leased = Path(directory) / "leased"
+            other = Path(directory) / "other"
+            _initialize_repository(leased)
+            _initialize_repository(other)
+            acquire_lease(
+                leased,
+                owner="integrator",
+                task="/root/integration",
+                ttl=timedelta(minutes=5),
+                now=now,
             )
+            decision = pre_tool_decision(
+                {
+                    "tool_name": "Bash",
+                    "tool_input": {"command": f"env -C {other} uv lock"},
+                },
+                leased,
+                "feature",
+                now=now,
+            )
+            assert "lease" in _deny_reason(decision).lower()
 
     def test_stop_gate_rejects_unleased_protected_diff_before_verifier(self) -> None:
         now = datetime.now(UTC)
@@ -379,7 +490,7 @@ class HookLeaseTests(unittest.TestCase):
     def test_non_protected_write_needs_no_git_or_lease(self) -> None:
         payload = {
             "tool_name": "Edit",
-            "tool_input": {"file_path": "tooling/agent_harness/hook.py"},
+            "tool_input": {"file_path": "tooling/agent_harness/interactive.py"},
         }
 
         assert pre_tool_decision(payload, Path("/not/a/repository"), "feature") == {}
@@ -402,7 +513,7 @@ class HookLeaseTests(unittest.TestCase):
             blocked = subprocess.run(
                 (
                     sys.executable,
-                    str(PROJECT_ROOT / "tooling/agent_harness/hook.py"),
+                    str(PROJECT_ROOT / "tooling/agent_harness/interactive.py"),
                     "--host",
                     "codex",
                     "--event",
@@ -422,7 +533,7 @@ class HookLeaseTests(unittest.TestCase):
             allowed = subprocess.run(
                 (
                     sys.executable,
-                    str(PROJECT_ROOT / "tooling/agent_harness/hook.py"),
+                    str(PROJECT_ROOT / "tooling/agent_harness/interactive.py"),
                     "--host",
                     "codex",
                     "--event",
@@ -435,7 +546,7 @@ class HookLeaseTests(unittest.TestCase):
                 check=True,
             )
 
-        assert json.loads(blocked.stdout)["decision"] == "block"
+        assert "lease" in _deny_reason(json.loads(blocked.stdout)).lower()
         assert json.loads(allowed.stdout) == {}
 
 

@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 
 from tooling.agent_harness import pre_push
-from tooling.agent_harness.hook import AffectedPlan
 from tooling.agent_harness.pre_push import push_verification_plan
+from tooling.agent_harness.runner import AffectedPlan
 
 
 def _git(root: Path, *args: str) -> str:
@@ -128,7 +128,7 @@ def test_verify_mode_runs_the_plan_and_propagates_failure(
         ),
     )
     monkeypatch.setattr(
-        pre_push, "_sanitized_environment", lambda: {"PATH": "/usr/bin:/bin"}
+        pre_push, "sanitized_environment", lambda _root=None: {"PATH": "/usr/bin:/bin"}
     )
     with pytest.raises(SystemExit) as raised:
         pre_push.main(["--verify"])
@@ -177,7 +177,7 @@ def test_verify_mode_defaults_target_to_head(tmp_path: Path) -> None:
 def test_hook_plan_defers_usage_scan_to_verify(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from tooling.agent_harness import hook as hook_module
+    from tooling.agent_harness import runner as runner_module
 
     _git(tmp_path, "init", "--quiet")
     _git(tmp_path, "config", "user.name", "Test")
@@ -200,7 +200,7 @@ def test_hook_plan_defers_usage_scan_to_verify(
     def _no_scan(*args: object, **kwargs: object) -> bool:
         raise AssertionError("hook-mode planning must not run the AST usage scan")
 
-    monkeypatch.setattr(hook_module, "_workspace_facts", _no_scan)
+    monkeypatch.setattr(runner_module, "_workspace_facts", _no_scan)
     level, commands, notes = push_verification_plan(
         tmp_path, base, target, resolve_usage=False
     )
@@ -221,7 +221,7 @@ def test_hook_plan_defers_usage_scan_to_verify(
             TestUsageFacts(used_by_tests={}, incomplete=True),
         )
 
-    monkeypatch.setattr(hook_module, "_workspace_facts", _incomplete_usage)
+    monkeypatch.setattr(runner_module, "_workspace_facts", _incomplete_usage)
     _, commands, _ = push_verification_plan(tmp_path, base, target)
     assert commands == [["task", "check"]]
 

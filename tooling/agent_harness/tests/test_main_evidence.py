@@ -234,7 +234,7 @@ def test_repo_helper_reads_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
     assert _repo() == os.environ["GITHUB_REPOSITORY"]
     monkeypatch.delenv("GITHUB_REPOSITORY")
-    assert _repo() == "cosmos-arc/ditto"
+    assert _repo() == "Chevy7/ditto"
 
 
 def test_observe_parses_evidence_outcome_from_logs(

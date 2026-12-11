@@ -43,7 +43,7 @@ export default defineConfig({
 					environment: "jsdom",
 					retry: 0,
 					setupFiles: ["./src/test/setup.ts"],
-					include: ["src/**/*.test.{ts,tsx}"],
+					include: ["src/**/*.test.{ts,tsx}", "src/**/*.type-test.ts"],
 				},
 			},
 			{
@@ -63,6 +63,7 @@ export default defineConfig({
 			include: ["src/**/*.{ts,tsx}"],
 			exclude: [
 				"src/**/*.test.{ts,tsx}",
+				"src/**/*.type-test.ts",
 				"src/**/*.d.ts",
 				"src/api/generated/**",
 				"src/test/**",

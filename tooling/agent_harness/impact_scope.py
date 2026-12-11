@@ -39,6 +39,8 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from tooling.agent_harness.policy import classify_diff
+
 _OWNER_PREFIXES = ("packages/", "apps/backend/")
 _BACKEND = "apps/backend"
 
@@ -403,9 +405,6 @@ def turbo_compare(
     escalation on the wrapper side satisfies the contract by widening to the
     full gate; a backend-lane miss with no escalation is a real gap.
     """
-    # hook 在模块级导入本模块（脚本直跑回退），此处只能延迟反向导入。
-    from tooling.agent_harness.hook import classify_diff  # noqa: PLC0415 - 防 hook 环
-
     paths = diff_paths(root, base, head)
     graph = load_workspace_graph(root)
     usage = test_usage_edges(root, graph)

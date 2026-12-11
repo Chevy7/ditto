@@ -22,8 +22,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from tooling.agent_harness import module_graph
-from tooling.agent_harness.hook import affected_plan, classify_diff
 from tooling.agent_harness.impact_scope import diff_paths
+from tooling.agent_harness.policy import classify_diff
+from tooling.agent_harness.runner import affected_plan
 
 
 @dataclass(frozen=True)
@@ -50,7 +51,15 @@ def _git(root: Path, *arguments: str) -> list[str]:
 
 def _extract(root: Path, sha: str, scratch: Path, tree: Path) -> None:
     """Unpack a commit's Python trees, asking only for the ones it has."""
-    roots = _git(root, "ls-tree", "--name-only", sha, "--", *module_graph.SCAN_ROOTS)
+    roots = _git(
+        root,
+        "ls-tree",
+        "--name-only",
+        sha,
+        "--",
+        *module_graph.SCAN_ROOTS,
+        "apps/backend/pyproject.toml",
+    )
     archive = scratch / "tree.tar"
     subprocess.run(
         ["git", "archive", f"--output={archive}", sha, *roots],
@@ -65,7 +74,7 @@ def _extract(root: Path, sha: str, scratch: Path, tree: Path) -> None:
 def _replay_commit(
     root: Path, sha: str, paths: list[str], scratch: Path, cache: Path
 ) -> ReplayRow:
-    tree = scratch / "tree"
+    tree = scratch / sha
     tree.mkdir()
     _extract(root, sha, scratch, tree)
     graph = module_graph.load_module_graph(tree, cache=cache)

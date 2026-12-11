@@ -52,9 +52,9 @@ Inline style 不是一律禁止：图表坐标、虚拟列表尺寸、拖拽位�
 
 ## 机器门禁布局
 
-`bun run arch:check` 由三层组成（自定义 TS-AST 网络扫描器、leaf-dependency 与 visual-audit 已随 #155 退役）：
+Web 静态架构门禁由三层分工组成（自定义 TS-AST 网络扫描器、leaf-dependency 与 visual-audit 已随 #155 退役）；`bun run arch:check` 执行 dependency-cruiser 与正则/令牌门，Biome 静态规则由 `bun run lint`（`task web-lint` / `task web-static` / `task check-web`）独立执行，避免重复运行 Biome：
 
-- `bun run deps:check`（`scripts/run-dependency-cruise.mjs`）：运行 dependency-cruiser 并校验
+- `bun run deps:check`（`scripts/run-dependency-cruise.mjs`，`arch:check`）：运行 dependency-cruiser 并校验
   汇总——巡航必须覆盖源码、TypeScript parser 必须加载、不允许 error 级违规。zone 规则除
   feature/workflow 隔离（见上）外，还包括 `transport-implementation-is-confined-to-core-api`
   （openapi-fetch 只能出现在 `src/api`）、`core-api-client-surface-stays-in-transport-zones`
@@ -63,13 +63,13 @@ Inline style 不是一律禁止：图表坐标、虚拟列表尺寸、拖拽位�
   启动经 `bootstrap`，配置来自 `runtime-config`；type-contract 模块如 `market-contract.ts` 保持可达。
   其余规则为 `generated-schema-imports-stay-in-transport-zones`、
   `generated-runtime-contracts-stay-in-core-api` 与 `legacy-api-client-is-forbidden`。
-- Biome：`correctness/noUndeclaredDependencies` 禁止使用未在 `package.json` 声明的依赖，覆盖
-  `src`、全部 `scripts` 与根级 `copilot-baseline.mjs`/`final-verify.mjs`（遗留脚本豁免
+- Biome（`bun run lint` / `task web-lint`）：`correctness/noUndeclaredDependencies` 禁止使用未在 `package.json` 声明的依赖，覆盖
+  `src` 与全部 `scripts`（遗留脚本豁免
   formatting/organizeImports 等既有积压，声明检查不豁免；`scripts/agent_harness/**` 与三个门禁
   脚本保持完整 lint）；`style/noRestrictedGlobals` 禁止 `fetch`/`EventSource`/
   `XMLHttpRequest`/`WebSocket` 出现在 `src/api`、`src/mocks`、`src/test` 与测试模块之外——
   网络访问只属于传输层与测试。
-- `tooling/quality/frontend_gates.mjs` 正则门：`VITE_API_BASE_URL`（生产 API 路由必须来自
+- `tooling/quality/frontend_gates.mjs` 正则门（`arch:check`）：`VITE_API_BASE_URL`（生产 API 路由必须来自
   runtime config）、`navigator.sendBeacon` 越区（含计算访问）、`window.`/`globalThis[]` 等
   限定、可选链或常量折叠计算形式的网络全局访问（Biome 只识别裸标识符；匹配前剥离注释，
   字符串字面量保留以维持带引号计算键可见，正文误报按 fail-closed 处理；非静态可解析的

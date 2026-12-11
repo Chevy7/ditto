@@ -12,13 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from tooling.agent_harness import hook as hook_module
-from tooling.agent_harness.hook import (
-    AffectedPlan,
-    AffectedStep,
-    affected_plan,
-    run_affected,
-)
+from tooling.agent_harness import runner as runner_module
 from tooling.agent_harness.module_graph import (
     ModuleGraph,
     load_module_graph,
@@ -26,6 +20,12 @@ from tooling.agent_harness.module_graph import (
     select_affected_tests,
 )
 from tooling.agent_harness.replay import replay
+from tooling.agent_harness.runner import (
+    AffectedPlan,
+    AffectedStep,
+    affected_plan,
+    run_affected,
+)
 
 _APP = "packages/app/src/ditto_app"
 _SERVICE = f"{_APP}/service.py"
@@ -34,6 +34,9 @@ _PROCESS = (
     "planning_process.py"
 )
 _TREE = {
+    "packages/app/pyproject.toml": (
+        '[project]\nname = "ditto-app"\nversion = "0.1.0"\ndependencies = []\n'
+    ),
     f"{_APP}/__init__.py": "",
     f"{_SERVICE}": "VALUE = 1\n",
     f"{_APP}/other.py": "from .service import VALUE as ALIAS\n",
@@ -81,6 +84,10 @@ _TREE = {
     "packages/app/tests/test_dynamic.py": (
         "import importlib\nNAME = 'ditto_app'\n"
         "def test_x():\n    importlib.import_module(NAME)\n"
+    ),
+    "apps/backend/pyproject.toml": (
+        '[project]\nname = "ditto-apps"\nversion = "0.1.0"\n'
+        'dependencies = ["ditto-app"]\n'
     ),
     "apps/backend/src/ditto_apps/__init__.py": "",
     "apps/backend/src/ditto_apps/api/__init__.py": "",
@@ -255,6 +262,23 @@ def test_an_opaque_file_on_the_path_forces_a_wider_gate(tmp_path: Path) -> None:
 
     # base.py reaches tool.py, a bare __import__ the AST cannot follow.
     assert select_affected_tests(graph, ["tooling/x/base.py"]).opaque is True
+    # Changing an opaque non-test file directly flags opaque even without importers.
+    assert select_affected_tests(graph, ["tooling/x/tool.py"]).opaque is True
+    opaque_leaf_root = _workspace(
+        tmp_path / "leaf",
+        {
+            **_TREE,
+            f"{_APP}/opaque_leaf.py": (
+                "def load(name):\n    return __import__(name)\n"
+            ),
+        },
+    )
+    leaf_graph = load_module_graph(opaque_leaf_root)
+    assert select_affected_tests(leaf_graph, [f"{_APP}/opaque_leaf.py"]).opaque is True
+    assert (
+        affected_plan("backend", [f"{_APP}/opaque_leaf.py"], root=opaque_leaf_root)
+        is None
+    )
 
 
 def test_a_deleted_module_still_selects_its_importers(tmp_path: Path) -> None:
@@ -477,9 +501,12 @@ def test_plan_adds_import_contracts_pit_and_trees_when_owed(tmp_path: Path) -> N
     pit = next(step for step in plan.steps if step.label == "PIT tests")
     assert pit.lane == "pit"
     assert "-n0" in pit.command
-    # A non-code input under the package widens to its whole test tree.
+    # A non-code production input widens to its own and downstream consumer test trees.
     assert "packages/app/tests" in plan.selected
-    assert any("widened to packages/app/tests" in note for note in plan.notes)
+    assert "apps/backend/tests" in plan.selected
+    assert any(
+        "widened to" in note and "packages/app/tests" in note for note in plan.notes
+    )
 
 
 _TOOLING_OPAQUE = "tooling/x/tests/test_spawned.py"
@@ -517,7 +544,7 @@ def test_tooling_tests_run_serial_and_uncapped_outside_the_fast_lane(
     assert "--timeout=10" not in tooling.command
     # Same cases the fast and PIT lanes would select; only the cap and the
     # parallelism differ, so a PIT case outside the fast lane still runs once.
-    expression = hook_module._fast_lane_expression()
+    expression = runner_module.FAST_LANE_EXPR
     assert tooling.command[-5:-3] == ["-m", f"({expression}) or pit"]
     assert [step.label for step in plan.steps if _TOOLING_PIT in step.command] == [
         "tooling tests"
@@ -638,7 +665,7 @@ def test_plan_keeps_the_full_gate_for_what_it_cannot_scope(tmp_path: Path) -> No
     # An opaque non-test file on the path from a change widens to the full gate.
     assert affected_plan("backend", [_SERVICE], root=root) is None
     # Harness material keeps the whole ladder, alone or mixed with backend code.
-    harness = ["tooling/agent_harness/hook.py"]
+    harness = ["tooling/agent_harness/interactive.py"]
     assert affected_plan("harness", harness, root=root) is None
     assert affected_plan("root", [*harness, _SERVICE], root=root) is None
 
@@ -665,7 +692,7 @@ def test_plan_types_the_whole_repository_when_the_scope_is_large(
 ) -> None:
     root = _workspace(tmp_path)
     _commit(root)
-    monkeypatch.setattr(hook_module, "_SCOPED_TYPE_LIMIT", 1)
+    monkeypatch.setattr(runner_module, "_SCOPED_TYPE_LIMIT", 1)
 
     plan = affected_plan("backend", [_SERVICE], root=root, base="HEAD")
 
@@ -679,7 +706,7 @@ def test_plan_scopes_web_checks_and_keeps_the_system_journey(
 ) -> None:
     root = _workspace(tmp_path)
     monkeypatch.setattr(
-        hook_module, "_related_web_tests", lambda root, files: ["src/app.test.tsx"]
+        runner_module, "_related_web_tests", lambda root, files: ["src/app.test.tsx"]
     )
 
     scoped = affected_plan(
@@ -690,13 +717,19 @@ def test_plan_scopes_web_checks_and_keeps_the_system_journey(
     inside = affected_plan("web", ["apps/web/src/app.tsx"], root=root)
     route_edit = affected_plan("web", ["apps/web/src/routes/index.tsx"], root=root)
     # A file outside the Web dependency graph keeps the whole check-web.
-    monkeypatch.setattr(hook_module, "_related_web_tests", lambda root, files: None)
+    monkeypatch.setattr(runner_module, "_related_web_tests", lambda root, files: None)
     unknown = affected_plan("web", ["apps/web/src/styles/unknown.css"], root=root)
     outside = affected_plan("web", ["apps/web/vite.config.ts"], root=root)
 
     assert scoped is not None
     assert "system end-to-end" in _labels(scoped)
     assert inside is not None
+    assert "web-routes-generate" in _labels(inside)
+    prep = next(step for step in inside.steps if step.label == "web-routes-generate")
+    assert prep.lane == "prep"
+    web_types = next(step for step in inside.steps if step.label == "web types")
+    assert "tsc" in " ".join(web_types.command)
+    assert "routes:generate" not in " ".join(web_types.command)
     step = next(step for step in inside.steps if step.label == "web tests (related)")
     assert step.command[-1] == "src/app.test.tsx"
     assert step.lane == "web-test"
@@ -741,7 +774,7 @@ def test_ladder_escalates_only_when_the_fast_lane_selects_nothing(
             return subprocess.CompletedProcess(command, 7)
         return real_run(command, *args, **kwargs)
 
-    monkeypatch.setattr(hook_module.subprocess, "run", _run)
+    monkeypatch.setattr(runner_module.subprocess, "run", _run)
     empty = _step("fast tests", "import sys; sys.exit(5)", lane="fast")
     empty_pit = _step("PIT tests", "import sys; sys.exit(5)", lane="pit")
     corrupt_fast = _step("fast tests", "pass", lane="fast")
@@ -817,7 +850,7 @@ def test_the_fast_lane_waits_for_the_checks_but_not_the_pit_lane(
             )
         return 0, "", 0.0
 
-    monkeypatch.setattr(hook_module, "_run_step", fake)
+    monkeypatch.setattr(runner_module, "_run_step", fake)
     checks = [f"check-{number}" for number in range(4)]
     plan = AffectedPlan(
         "high-risk",
@@ -846,7 +879,7 @@ def test_run_affected_cleans_junit_temp_files_on_oserror(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     created: list[Path] = []
-    real_mkstemp = hook_module.tempfile.mkstemp
+    real_mkstemp = runner_module.tempfile.mkstemp
 
     def track_mkstemp(*args, **kwargs):
         fd, name = real_mkstemp(*args, **kwargs)
@@ -856,8 +889,8 @@ def test_run_affected_cleans_junit_temp_files_on_oserror(
     def fail_step(*args, **kwargs):
         raise FileNotFoundError("missing binary")
 
-    monkeypatch.setattr(hook_module.tempfile, "mkstemp", track_mkstemp)
-    monkeypatch.setattr(hook_module, "_run_step", fail_step)
+    monkeypatch.setattr(runner_module.tempfile, "mkstemp", track_mkstemp)
+    monkeypatch.setattr(runner_module, "_run_step", fail_step)
     plan = AffectedPlan("backend", (_step("fast tests", "pass", lane="fast"),), (), ())
 
     with pytest.raises(FileNotFoundError):
@@ -956,18 +989,18 @@ def test_check_changed_full_flag_runs_the_whole_ladder(
 ) -> None:
     seen: list[str] = []
 
-    def decision(root, paths, verifier=hook_module.run_verification, *, now=None):
+    def decision(root, paths, verifier=runner_module.run_verification, *, now=None):
         seen.append(verifier.__name__)
         return {}
 
-    monkeypatch.setattr(hook_module, "changed_paths", lambda root: ["x.py"])
-    monkeypatch.setattr(hook_module, "verification_decision", decision)
+    monkeypatch.setattr(runner_module, "changed_paths", lambda root: ["x.py"])
+    monkeypatch.setattr(runner_module, "verification_decision", decision)
 
     def check_changed(*flags: str) -> int:
         monkeypatch.setattr(
-            sys, "argv", ["hook.py", "--event", "check-changed", *flags]
+            sys, "argv", ["runner.py", "--event", "check-changed", *flags]
         )
-        return hook_module.main()
+        return runner_module.main()
 
     assert check_changed("--full") == 0
     assert check_changed() == 0
@@ -1059,17 +1092,20 @@ class TestRealRepository:
                 timeout=300,
             )
 
-        assert hook_module._related_web_tests(root, ["src/bootstrap-failure.ts"]) == [
+        assert runner_module._related_web_tests(root, ["src/bootstrap-failure.ts"]) == [
             "src/bootstrap-failure.test.ts"
         ]
-        assert hook_module._related_web_tests(root, ["src/not-there.ts"]) is None
+        assert runner_module._related_web_tests(
+            root, ["src/api/generated-api-paths.type-test.ts"]
+        ) == ["src/api/generated-api-paths.type-test.ts"]
+        assert runner_module._related_web_tests(root, ["src/not-there.ts"]) is None
         # Setup files and anything they import run before every unit test.
         for path in (
             "src/test/setup.ts",
             "src/mocks/server.ts",
             "src/api/runtime-config.ts",
         ):
-            assert hook_module._related_web_tests(root, [path]) is None, path
+            assert runner_module._related_web_tests(root, [path]) is None, path
 
     def test_a_kernel_change_reaches_every_layer(self, graph: ModuleGraph) -> None:
         selection = select_affected_tests(
@@ -1078,3 +1114,65 @@ class TestRealRepository:
 
         assert "packages/kernel/tests/unit/test_identity.py" in selection.selected
         assert "apps/backend/tests/unit/test_main_unit.py" in selection.selected
+
+
+def test_widened_trees_does_not_cache_stale_workspace_graph(tmp_path: Path) -> None:
+    root = tmp_path / "tree"
+    (root / "packages/a/src/ditto_a").mkdir(parents=True)
+    (root / "packages/a/tests").mkdir(parents=True)
+    (root / "packages/a/pyproject.toml").write_text(
+        '[project]\nname = "ditto-a"\nversion = "0.1.0"\ndependencies = []\n',
+        encoding="utf-8",
+    )
+    (root / "packages/a/src/ditto_a/schema.sql").write_text(
+        "SELECT 1;\n", encoding="utf-8"
+    )
+    (root / "packages/a/tests/test_a.py").write_text(
+        "def test_ok(): pass\n", encoding="utf-8"
+    )
+
+    trees_before, incomplete_before = runner_module._widened_trees(
+        ["packages/a/src/ditto_a/schema.sql"], root
+    )
+    assert not incomplete_before
+    assert trees_before == ["packages/a/tests"]
+
+    # Mutate the same directory (mimicking replay reusing a scratch path) by adding a
+    # downstream consumer package depending on ditto-a.
+    (root / "packages/b/src/ditto_b").mkdir(parents=True)
+    (root / "packages/b/tests").mkdir(parents=True)
+    (root / "packages/b/pyproject.toml").write_text(
+        '[project]\nname = "ditto-b"\nversion = "0.1.0"\ndependencies = ["ditto-a"]\n',
+        encoding="utf-8",
+    )
+    (root / "packages/b/tests/test_b.py").write_text(
+        "def test_ok(): pass\n", encoding="utf-8"
+    )
+
+    trees_after, incomplete_after = runner_module._widened_trees(
+        ["packages/a/src/ditto_a/schema.sql"], root
+    )
+    assert not incomplete_after
+    assert trees_after == ["packages/a/tests", "packages/b/tests"]
+
+
+def test_web_steps_selects_type_test_files_when_edited(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _workspace(tmp_path)
+    (root / "apps/web/src/routeTree.gen.ts").parent.mkdir(parents=True, exist_ok=True)
+    (root / "apps/web/src/routeTree.gen.ts").write_text(
+        "export const routeTree = {};\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(
+        runner_module.subprocess,
+        "run",
+        lambda *_args, **_kwargs: subprocess.CompletedProcess(
+            [], 0, stdout="", stderr=""
+        ),
+    )
+    steps = runner_module._web_steps(
+        ["apps/web/src/api/generated-api-paths.type-test.ts"], root
+    )
+    test_step = next(step for step in steps if step.label == "web tests (related)")
+    assert test_step.command[-1] == "src/api/generated-api-paths.type-test.ts"

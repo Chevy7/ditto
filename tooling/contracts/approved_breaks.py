@@ -11,9 +11,11 @@ weaken anything by itself.
 from __future__ import annotations
 
 import re
+from collections.abc import Hashable
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -29,11 +31,11 @@ class _UniqueKeyLoader(yaml.SafeLoader):
     """SafeLoader that rejects duplicate mapping keys instead of last-wins."""
 
     def construct_mapping(
-        self, node: yaml.Node, deep: bool = False
-    ) -> dict[object, object]:
-        seen: set[object] = set()
+        self, node: yaml.MappingNode, deep: bool = False
+    ) -> dict[Hashable, Any]:
+        seen: set[Hashable] = set()
         for key_node, _ in node.value:
-            key = self.construct_object(key_node, deep=deep)
+            key: Any = self.construct_object(key_node, deep=deep)
             try:
                 duplicate = key in seen
             except TypeError as error:

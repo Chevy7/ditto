@@ -400,7 +400,7 @@ def deleted_paths(raw: str) -> set[str]:
 
 
 def gate_scope(
-    name_status: Mapping[str, str], deleted: set[str] = frozenset()
+    name_status: Mapping[str, str], deleted: set[str] | frozenset[str] = frozenset()
 ) -> dict[str, str] | None:
     """
     Gate scope for the head-vs-base collection diff; None = whole suite.
@@ -572,13 +572,13 @@ def _report_outcome(
         count = len(blind_unmeasured)
         print(
             f"[slow-test-gate] note: {count} new case(s) outside managed test paths;"
-            " no junit evidence by design; not gated"
+            + " no junit evidence by design; not gated"
         )
     if hard_unmeasured:
         count = len(hard_unmeasured)
         print(
             f"[slow-test-gate] FAIL: {count} new case(s) have no junit evidence"
-            " from the shard lanes:"
+            + " from the shard lanes:"
         )
         for file, case in sorted(hard_unmeasured):
             print(f"  {file}::{case}")
@@ -632,7 +632,7 @@ def _evaluate(root: Path, junit_glob: str, base: str) -> int:
             return 0
         raw_collected = collect_ids(head_targets, cwd=root)
         collected_cases = _case_set(raw_collected)
-        base_cases = collect_base_ids(base_sha, files.values(), root)
+        base_cases = collect_base_ids(base_sha, list(files.values()), root)
     new_cases = new_tests_at_head(files, collected_cases, base_cases)
     if not new_cases:
         count = len(files)

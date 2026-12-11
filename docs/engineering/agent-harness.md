@@ -9,6 +9,9 @@ AGENTS.md                    跨宿主共享根指令
 packages/*/AGENTS.md         包级约束
 .agents/skills/              Skills 唯一编辑源
 tooling/agent_harness/       验证、hooks 和测试
+  policy.py                  共享命令与路径策略（Py3.9+ stdlib）
+  interactive.py             Codex/ZCode 同步 hook 入口（Py3.9+ stdlib）
+  runner.py                  check-changed 与 affected 阶梯执行器
   lease.py                   common-dir 单写者 lease
 .codex/hooks.json            Codex 薄适配
 .zcode/config.json           ZCode 薄适配（hooks 嵌套于 hooks.events，且需 enabled: true）
@@ -39,12 +42,12 @@ name 为小写字母数字单词以单连字符连接（≤64 字符）、descri
 | 事件 | 匹配 | 共享策略 |
 |---|---|---|
 | PreToolUse | Bash/Edit/Write/apply_patch（按宿主能力） | 阻止危险命令，并在结构化写工具执行前检查受保护路径 lease |
-| PostToolUse | Edit/Write/apply_patch | 只对能精确解析出的 Python 文件限时运行 Ruff format；不安装环境、不执行 lint fix |
+| PostToolUse | Edit/Write/apply_patch | 对能精确解析出的 Python 文件限时运行 Ruff format，对 `apps/web/` 下 Biome 管控文件（跳过生成目录）限时运行 Biome format；不安装环境、不执行 lint fix |
 | Stop | 全部 | 快速提示工作区仍有改动；不执行测试、查询工具版本或宣称验证通过 |
 
 同步 hooks 的职责是快速反馈，不是每次回复后的 CI。两个宿主的预算一致：
 PreToolUse 10 秒；PostToolUse 10 秒（格式化内部 5 秒，超时清理本次进程组）；
-Stop 3 秒。格式化使用 已准备 `.venv` 中的 `ruff format <files>`，仅消费已准备好的
+Stop 3 秒。格式化使用已准备 `.venv` 中的 `ruff format <files>` 与 `apps/web/node_modules/.bin/biome format --write <files>`，仅消费已准备好的
 环境。环境缺失、超时或格式化失败会提供非阻断反馈，不掩盖问题，也不替换已完成工具
 的原始结果。命令策略和受保护写入仍在 PreToolUse 阻断。
 
@@ -119,7 +122,7 @@ enabled/trust 状态；不要使用 bypass 参数代替审阅。官方事件语�
 - `contracts/**` 与 `apps/web/src/api/generated/**`；
 - 根 `bun.lock`、`uv.lock`；
 - 非 `docs/**` 的 migration 目录或 `migration_*` 源文件；
-- `.redocly.yaml`、`tooling/contracts/**` 和 Web OpenAPI generator script。
+- `.redocly.yaml`、`tooling/contracts/**`、Web OpenAPI/routeTree/design-token 生成器脚本及其受管输出（`apps/web/src/routeTree.gen.ts`、`apps/web/dist/tokens/**`）。
 
 共享 lease 与原子 guard 位于 Git common-dir，因此同一仓库的所有 worktree 共享协作授权；元数据更新使用 OS 文件锁；owner/task/worktree/lease ID/acquired/expiry 的本地 identity 位于各自 git-dir，
 不会在 worktree 间共享。活动 lease 冲突、身份缺失、metadata 损坏或已过期都会
@@ -181,7 +184,7 @@ PR 复用 changed-scope 选择检查；仅 skill 文本选择 `skill-validation`
 - 不新增通用 planning/debugging/review/worktree/subagent skill；使用宿主原生能力。
 - 新 skill 必须解决 Ditto 特有知识或可复用流程，保留标准 `name`/`description`；可选 metadata 与正文长度不设仓库私有格式门。
 - Hook 保持标准库实现和窄策略，不做宽泛 shell 语义判断。
-- 自动修复只发生在 PostToolUse 的明确 Python 文件；Stop、`check` 和 `ci` 必须只读。
+- 自动修复只发生在 PostToolUse 的明确 Python 文件与 `apps/web/` Biome 管控文件（跳过生成物）；Stop、`check` 和 `ci` 必须只读。
 - `docs/archive`、`docs/plans/archive` 等历史目录不参加活跃 workflow 依赖扫描。
 - hook 以 payload 的会话目录与工具目录解析目标；文件绝对路径按实际目标 worktree 授权。
   `cd` 与 `git -C` 的明确目录调用可识别。shell 策略只覆盖已识别语法；宿主专用工具和
