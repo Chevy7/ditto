@@ -102,4 +102,5 @@
 - 四层评审与重塑蓝图：[2026-12-10-ditto-quant-platform-simplification-blueprint.md](../design/2026-12-10-ditto-quant-platform-simplification-blueprint.md)
 - 数据层 v2 完整架构与运行规格：[2026-12-10-ditto-data-layer-v2-architecture.md](../design/2026-12-10-ditto-data-layer-v2-architecture.md)
 - Workstation UI/UX v2 前后端融合蓝图：[2026-12-10-ditto-workstation-ui-v2-blueprint.md](../design/2026-12-10-ditto-workstation-ui-v2-blueprint.md)
-- 本地执行总纲规格与分期子票：[local-173](../evidence/734-local-handoff/local-tickets/local-173.md)（子票 [local-174](../evidence/734-local-handoff/local-tickets/local-174.md)–[local-178](../evidence/734-local-handoff/local-tickets/local-178.md)，已吸收合流原 [local-058](../evidence/734-local-handoff/local-tickets/local-058.md)）
+- 工程底座、AI Coding Harness、CI/CD 与测试现代化蓝图：[2026-12-11-ditto-engineering-devops-blueprint.md](../design/2026-12-11-ditto-engineering-devops-blueprint.md)
+- 本地执行总纲规格与分期子票：[local-173](../evidence/734-local-handoff/local-tickets/local-173.md)（前置工程止血 [local-179](../evidence/734-local-handoff/local-tickets/local-179.md)、业务与工程切片 [local-174](../evidence/734-local-handoff/local-tickets/local-174.md)–[local-178](../evidence/734-local-handoff/local-tickets/local-178.md)、原生工具链跃迁 [local-180](../evidence/734-local-handoff/local-tickets/local-180.md)，已吸收合流原 [local-058](../evidence/734-local-handoff/local-tickets/local-058.md)）

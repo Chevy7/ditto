@@ -5,9 +5,9 @@
 - 标签：`ready-for-agent`
 - 负责人：未认领
 - 父票：[local-173](local-173.md)
-- 关联：[ADR 0021](../../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [四层评审与瘦身蓝图](../../../design/2026-12-10-ditto-quant-platform-simplification-blueprint.md) · [Workstation UI/UX v2 蓝图](../../../design/2026-12-10-ditto-workstation-ui-v2-blueprint.md) · [ADR 0009](../../../adr/0009-impact-model-governance.md)
+- 关联：[ADR 0021](../../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [四层评审与瘦身蓝图](../../../design/2026-12-10-ditto-quant-platform-simplification-blueprint.md) · [Workstation UI/UX v2 蓝图](../../../design/2026-12-10-ditto-workstation-ui-v2-blueprint.md) · [工程底座与 DevOps 蓝图](../../../design/2026-12-11-ditto-engineering-devops-blueprint.md) · [ADR 0009](../../../adr/0009-impact-model-governance.md)
 - Blocked by：[local-175](local-175.md)
-- 创建：2026-12-10 · 更新：2026-12-10
+- 创建：2026-12-10 · 更新：2026-12-11
 - GitHub 同步：未同步；URL：无
 
 ## 目标与范围
@@ -37,6 +37,10 @@
    - **Factor Lab v2（`/research/factors`）**：零物化 <2s DSL 编辑器（跨表自动补全 + `⌘Enter` 即测 + **左侧可折叠字段字典/算子速查栏点击插入与行内语法报错定位**）、可视化可交易池掩码与 MAD/行业中位数/OLS 中性化开关、A 股纯多头超额收益 + Q1–Q5 单调性条、IC/滚动 IR + 多期秩衰减（点击持有期联动分位图）、真实换手率与扣费净超额、**独立统计发散色阶（蓝-灰-琥珀，0 落中性、缺失斜线，绝不随行情红绿翻转）宏观 Regime IC**、相关性矩阵、**最近 20 次会话草稿历史（Scratchpad 对比与回退）**、**今日截面 Top 20 / Bottom 20 实票透视与行业/市值偏离条（支持 `J/K` 分屏快查）**、**轻量多因子合成器（等权/ICIR/顺序正交化 + Drop-One 边际贡献 → 一键送入 5 积木策略 Block 2）**；彻底删除 `Snapshot ID` / `Registry Hash` 手填区；
    - **双速回测与对比台（`/research/backtests` + `/$id`）**：将现行 5 层顶部横幅压缩为单行口径摘要条（75%+ 首屏空间还给主图）；支持 Track 1/Track 2 切换、**10–20s 长任务真实阶段进度条 + `AbortController` 可取消按钮**、**冷启动 3 套内置经典配方**（`ETF 斜率R²动量轮动`、`小市值多因子+解禁排雷`、`全球宏观 ERP+净流动性择时`）、**2D 参数高原热图 Tab**（点击单元格右侧联动曲线与指标）、50万/500万/2000万资金容量曲线、Top-N 回撤解剖表、日历月度收益矩阵与 Walk-Forward/DSR/CSCV PBO 提示灯；**完整落地 12 月 3 日定案的多运行对比**（Chart Cockpit 升级实/虚线型与端点直标、显式选区统计按 `变体 − 基线` 百分点、悬停预览 ≠ 点击/回车固定日、图下按证券并排展开差异优先的逐笔成交与费用、主动保存研究判断持久化所选区间与运行范围并支持 Today 一键续做）；
    - **清理与表格收口**：统一全站 42 张散乱手写 `<table>` 为单一语义组件 **`DittoTable`**；删除 `/research` 空门户、`/research/experiments/*`（27 字段 7-JSON 表单）、`/research/reviews/*`、`/research/cases/*`、`/research/universes`（改为资产池抽屉）、`/research/agent`、`/research/node-descriptors`、`HoldoutEvaluationPanel` 及 `alpha-explorer`/`regime-page` 死代码。
+6. **工程底座同频切片 2 · 回测 E2E 下沉、双速等价 Oracle 与全量契约模糊校验**：
+   - 将 `tests/system/` 中 16 个纯后端回测会计口径变体（创业板/科创板/退市/分红/派息/费率/份额折算等）下沉为亚秒级 FastAPI ASGI 集成测试，消除系统层倒金字塔并退役 905 秒级巨型实验单测文件；
+   - 新增基于 `Hypothesis` 的 **Track 1（Polars 向量化）vs Track 2（事件驱动）零摩擦同口径数值等价 Oracle 属性测试**；
+   - 将 `task contract-conformance` 中的 Schemathesis 覆盖率从 3/215 (1.4%) 扩展至全量只读 GET 与 422 校验路由（基于轻量隔离夹具 ASGI app），并将 `test_validation_error_compatibility.py` 正式纳入 `task contract-conformance`。
 
 ## 验收与测试边界
 

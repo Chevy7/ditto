@@ -1,13 +1,13 @@
 # local-174 · Phase 1A：数据层 v2 地基 + Workstation UI 壳层重置、Graphite G、System v2 与 `local-129` 闭环
 
 - 本地 ID：`local-174`
-- 状态：开放，待认领（Phase 1 首个可执行单元）
+- 状态：开放，等待前置 `local-179`（Phase 0 工程止血）完成后开工
 - 标签：`ready-for-agent`
 - 负责人：未认领
 - 父票：[local-173](local-173.md)
-- 关联：[ADR 0021](../../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [数据层 v2 架构规格](../../../design/2026-12-10-ditto-data-layer-v2-architecture.md) · [Workstation UI/UX v2 蓝图](../../../design/2026-12-10-ditto-workstation-ui-v2-blueprint.md) · [local-129](local-129.md) · [local-175](local-175.md)
-- Blocked by：无
-- 创建：2026-12-10 · 更新：2026-12-10
+- 关联：[ADR 0021](../../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [数据层 v2 架构规格](../../../design/2026-12-10-ditto-data-layer-v2-architecture.md) · [Workstation UI/UX v2 蓝图](../../../design/2026-12-10-ditto-workstation-ui-v2-blueprint.md) · [工程底座与 DevOps 蓝图](../../../design/2026-12-11-ditto-engineering-devops-blueprint.md) · [local-129](local-129.md) · [local-179](local-179.md) · [local-175](local-175.md)
+- Blocked by：[local-179](local-179.md)
+- 创建：2026-12-10 · 更新：2026-12-11
 - GitHub 同步：未同步；URL：无
 
 ## 目标与范围
@@ -40,6 +40,10 @@
    - **顶栏常驻真能力与终端交互底座**：落地**可执行 `⌘K` 命令面板**（代码/中文名/五域路由/最近对象跳转 + 高频动作触发如录单/切时点/触发补数/切主题）与全站统一快捷键注册表（`G+X` / `J·K` / `Space` / `W` / `P` / `[`·`]` / `⌘Enter` / `?` 速查浮层）；落地 **`QueryClock` 历史时间机器（PIT Time-Travel）+ 4 波次数据健康胶囊**（支持拨回任意历史交易日与 `PRE_OPEN`/`POST_CLOSE`，顶栏亮琥珀历史提示带与“一键回今日”，并将历史时钟透传至全站查询键）；落地全站复用的**右侧可拖宽联动 K 线快查分屏（Linked Quick-Chart Split）**及图表左上角固定单行等宽 **Data Window**；
    - **System v2（`/system` + `/system/settings`）**：按受影响用途 → 4 波次时间轴 → 18 表水位矩阵 → `dq_anomalies` 隔离表 → `historical_drift_log` 呈现，全部动作按钮绑定真实后端回执（彻底消灭假“Pipeline 重跑”）；
    - **关闭 `local-129`**：`/markets/watchlist` 落地混合股/ETF 逐行实际行情日、等待发布标注及“最近共同交易日”切换（该日缺报价标的明确留缺不填零），并同步修复 A 股目录总数与分页分母错配。
+7. **工程底座同频切片 1A · 退役幽灵 Turbo、原型测试车道与接入 WCAG 静态门**：
+   - 正式退役幽灵控制面：删除 `turbo.json`、`pyproject.toml` 中的 `[tool.turbo]`、`package.json` 中的 `turbo` 依赖与 `tooling/agent_harness/impact_scope.py` 中的 `turbo-compare`，同步修订 `AGENTS.md` 与 `.github/workflows/README.md` 确立 `Taskfile.yml + uv + bun + module_graph` 唯一控制面；
+   - 随原型剧院拆除同步从 `deep-ci.yml`、`ci.py`、`Taskfile.yml` 与 `lease.py` 移除 `web-prototype` 车道与旧 `page-contracts` 租约保护路径（保留并归档历史证据）；
+   - 将 `audit:tokens:contrast`（686 行 WCAG AA 双主题矩阵门）与 `build:tokens:check` 正式接入 `Taskfile.yml` 的 `web-static` 与 CI `web-quality`。
 
 ## 验收与测试边界
 

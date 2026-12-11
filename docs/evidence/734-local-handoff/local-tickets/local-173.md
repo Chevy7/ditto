@@ -1,14 +1,14 @@
-# local-173 · Ditto 个人量化平台全栈（数据/因子/回测/策略复盘 + Workstation UI v2）瘦身重构完整规格
+# local-173 · Ditto 个人量化平台全栈（数据/因子/回测/策略复盘 + Workstation UI v2 + 工程与 DevOps 底座）瘦身重构完整规格
 
 - 本地 ID：`local-173`
-- 状态：开放（规格已定稿，已吸收合流原 [local-058](local-058.md) 前端改版精华；按子票 `local-174` → `local-178` 前后端垂直切片分期认领实施）
+- 状态：开放（规格已定稿，已吸收合流原 [local-058](local-058.md) 前端改版精华与 2026-12-11 工程底座/AI Coding Harness/CI·CD/测试现代化计划；按子票 `local-179`（Phase 0 前置止血）→ `local-174`–`local-178`（业务与工程同频切片）→ `local-180`（Phase 5 原生极速工具链）分期认领实施）
 - 标签：`ready-for-agent`
 - 负责人：未认领
 - 父票：无（总纲规格）
-- 子票：[local-174](local-174.md)（Phase 1A 数据层 v2 地基 + UI 壳层重置/Graphite G/System v2/`local-129`） · [local-175](local-175.md)（Phase 1B PIT 财务 TTM/旧层清理/因子 P0 + Today v2/宏观板/行业热力） · [local-176](local-176.md)（Phase 2 秒级内存因子/双速回测/瘦身防过拟合 + 因子 IDE/2D 热图/12-03 多运行对比） · [local-177](local-177.md)（Phase 3 策略 5 积木/单账本/四腿 Alpha + 5 积木 Studio/信号否决/复盘驾驶舱/全站终审） · [local-178](local-178.md)（Phase 4 按需盘中分钟缓存 + K 线分钟下钻）
-- 关联：[ADR 0021](../../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [四层评审与瘦身蓝图](../../../design/2026-12-10-ditto-quant-platform-simplification-blueprint.md) · [数据层 v2 架构规格](../../../design/2026-12-10-ditto-data-layer-v2-architecture.md) · [Workstation UI/UX v2 蓝图](../../../design/2026-12-10-ditto-workstation-ui-v2-blueprint.md) · [ADR 0020](../../../adr/0020-point-in-time-by-business-time-only.md) · [local-058](local-058.md)（已合流） · [local-129](local-129.md) · [local-138](local-138.md) · [local-152](local-152.md) · [local-154](local-154.md) · [local-161](local-161.md) · [local-162](local-162.md)
+- 子票：[local-179](local-179.md)（Phase 0 工程底座止血/双层 CI 与发布活雷清零/双栈护栏闭环） · [local-174](local-174.md)（Phase 1A 数据层 v2 地基 + UI 壳层重置/Graphite G/System v2/`local-129` + 退役幽灵 Turbo 与原型车道） · [local-175](local-175.md)（Phase 1B PIT 财务 TTM/旧层清理/因子 P0 + Today v2/宏观板/行业热力 + `conftest`/PIT 并行/架构门收口） · [local-176](local-176.md)（Phase 2 秒级内存因子/双速回测/瘦身防过拟合 + 因子 IDE/2D 热图/12-03 对比 + 回测 E2E 下沉/双速 Oracle/全量契约） · [local-177](local-177.md)（Phase 3 策略 5 积木/单账本/四腿 Alpha + 5 积木 Studio/信号否决/复盘驾驶舱/全站终审 + 账本属性测试/`uv_build`/4–6 均衡分片） · [local-178](local-178.md)（Phase 4 按需盘中分钟缓存 + K 线分钟下钻） · [local-180](local-180.md)（Phase 5 2026 原生极速工具链 `tsgo`/`ty`/`tach` 与多架构容器跃迁）
+- 关联：[ADR 0021](../../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [四层评审与瘦身蓝图](../../../design/2026-12-10-ditto-quant-platform-simplification-blueprint.md) · [数据层 v2 架构规格](../../../design/2026-12-10-ditto-data-layer-v2-architecture.md) · [Workstation UI/UX v2 蓝图](../../../design/2026-12-10-ditto-workstation-ui-v2-blueprint.md) · [工程底座与 DevOps 蓝图](../../../design/2026-12-11-ditto-engineering-devops-blueprint.md) · [ADR 0010](../../../adr/0010-polyglot-monorepo.md) · [ADR 0011](../../../adr/0011-ci-verification-scope.md) · [ADR 0015](../../../adr/0015-main-push-evidence-verification.md) · [ADR 0020](../../../adr/0020-point-in-time-by-business-time-only.md) · [local-058](local-058.md)（已合流） · [local-129](local-129.md) · [local-138](local-138.md) · [local-152](local-152.md) · [local-154](local-154.md) · [local-161](local-161.md) · [local-162](local-162.md)
 - Blocked by：无
-- 创建：2026-12-10 · 更新：2026-12-10
+- 创建：2026-12-10 · 更新：2026-12-11
 - GitHub 同步：未同步；URL：无
 
 ## Problem Statement
@@ -22,6 +22,7 @@
 3. **回测太慢、小市值关键假设失真，而外部实验治理过重**：10 年全市场 A 股回测需约 35 分钟，无法在 Web 中交互式对比变体或看参数稳健性；回测仅支持 `close` 成交、缺少一字板过滤、市场冲击滑点量级错误；外部实验控制面却承载了数万行分布式 Worker 租约调度、写死 96 个月的硬门禁与繁复的预检交叉哈希，反而未产出参数邻域稳健性、市场状态分段等核心诊断。
 4. **策略抽象碎片化且复盘缺少核心量化归因**：六套并行策略/选股/轮动模型互不兼容，改参数到 Paper 需十余步审批流转，手工账户存在两套重叠存储栈；而事后复盘仍只是不读证据的纯文本记事本，既没有 Brinson 行业/选股归因，也无法定量回答“我用 PA/ICT/威科夫主观择时执行，相对模型机械执行究竟创造了正 Alpha 还是负摩擦”。
 5. **前端壳层、路由与视觉交互同样被机构治理和原型包袱拖垮**：39 个碎片业务路由中多个核心页（含实盘手工账本）没有任何点击入口，4 个组合页存在视口滚动裁切，390px 窄屏首页主区被挤剩 14px；首页与回测首屏被假北向数据、已暂停 Agent 空壳与 5 层官僚横幅占据；因子、实验、审批与手工录入页充斥原始 JSON、SHA-256 哈希、多角色确认短语与数字证券 ID；为维护 35 份页面合同还保留了十余个“点开即告暂不可用”的假按钮，全站存在大量 10px 极小字、主按钮与焦点对比度不达标、装饰性噪点与边框呼吸动效，且原前端改版计划（`local-058`）要求在 39 个路由上维护新旧两套布局，与本次零兼容大瘦身正面冲突。
+6. **工程底座、AI Coding Harness、CI/CD 与测试体系同样累积了过度自研治理税且出现多处静默失效**：仓库自定义治理与架构检查代码已膨胀至近三万行并存在四套重叠任务/范围控制面（含无人调用的幽灵 Turborepo 配置），超出单人维护带宽导致多道关键护栏在无人察觉中失灵——Codex 全部交互钩子因系统 Python 版本与巨石钩子模块耦合而在本机静默崩溃放行，前端完全缺乏实时与提交期钩子；双层 CI 在 `main` 合并后因证据链只校验快速门而跳过大部分深度车道（留出最长 7 天盲区），且主干开启自动取消并发；正式发布工作流存在必现的 Web 压缩包路径前缀不匹配且不校验深度层与冻结状态；容器编排对无 Shell 的 Distroless 镜像调用了 `/bin/sh`；关键金融包与新增代码覆盖率门禁因云端服务未注册全部空转，快照回归测试损坏且从未在 CI 执行，契约模糊测试仅覆盖 1.4% 接口；本地受影响选测被重型测试夹具放大到全仓近四成、PIT 全串行耗时近 5 分钟、静态类型与架构检查固定税超 75 秒、系统 E2E 堆叠十余个纯后端回测变体耗时十余分钟，严重拖慢个人与 AI 代理的高频迭代闭环。
 
 ## Solution
 
@@ -32,6 +33,7 @@
 3. **双速回测引擎 + 轻量防过拟合诊断**：新增向量化极速初筛引擎（10 年全市场 <3 秒）驱动交互对比与 2D 参数高原热图；加速日频事件验证引擎（10 年 <20 秒），补齐 `next_open` / `next_vwap` 成交、一字板过滤、校准平方根冲击模型与 ADV 参与率上限，剥离回测内清算所级 FIFO 分红税档；大幅裁剪分布式实验治理，聚焦 Walk-Forward、自动试验计数 + DSR/CSCV PBO、参数高原热图与宏观分段绩效。
 4. **单一 5 积木策略模型 + 量化×PA/ICT/威科夫复盘驾驶舱**：将 6 套策略/选股/轮动抽象统一为 5 积木可组合模型，选股器一键无损转策略，审批流压缩为 `Draft / Active / Archived` 三态；Paper 按激活策略自动机械跟跑，Manual 收敛为单一事件溯源账本；打造自动化 Brinson 归因、Model → Paper → Manual 四腿执行 Alpha 瀑布、日/周 K 线信号与买卖点回放（含 MAE/MFE 与聪明钱/威科夫副图）以及结构化 PA/ICT/威科夫标签胜率统计；并在 Phase 4 预留仅限自选/持仓/成交标的的按需 `15m`/`60m` 盘中分钟缓存。
 5. **单轨 Workstation UI/UX v2（39 路由 → 15 核心路由 + Graphite G + 前后端同频切片）**：彻底取消“全站新旧双版共存”与十余万行原型冻结/页面合同剧院，吸收 2026-12-03 改版的全部高价值设计（Graphite G 矿蓝×中性灰日夜色板、单行五域顶栏、Today A 连续画布、ChartingLens/Vela 区间与固定日交互、Weekly Review B 资金与偏差核对、行业热力图与 K 线图层），补齐全局 `⌘K`、顶栏 `QueryClock` 4 波次健康胶囊、全球宏观板、2 秒因子 IDE、2D 参数热图、5 积木 Studio 与量化×主观复盘驾驶舱；统一清零导航孤儿页、视口滚裁、AI 装饰噪点、对比度与四套金融语义色串色问题，并随 Phase 1A–4 垂直切片同步交付。
+6. **零静默失效的极简工程底座、双栈 AI Harness 与 2026 原生极速工具链（Phase 0 前置止血 + 同频瘦身 + Phase 5 跃迁）**：在大规模业务重构前先以 Phase 0 清零全部 P0/P1 工程活雷（交互钩子纯标准库解耦修复 Codex 崩溃与绕过、闭合双层 CI 在 `main` 的 7 天深度层盲区与并发误取消、发布流程收口至单源制品门禁并修通容器编排、落地不依赖外部 SaaS 的本地+CI 权威覆盖率/分支/Patch 90% 门禁、补齐双栈实时/提交期钩子与全量工具链静态类型检查、消除 CI 跨栈冗余环境与全史克隆浪费）；随后与业务切片同频退役幽灵 Turborepo 与原型测试车道、解耦重型测试夹具与并行化 PIT 套件、把 16 个纯回测系统 E2E 下沉为快速接口集成测试、补齐三组核心量化 Hypothesis 属性测试、全量扩展契约模糊校验并迁至原生 Rust 构建后端 `uv_build` 与均衡 4–6 分片；最后通过 Phase 5 影子验证切换 TypeScript 7.0 (`tsgo`)、Astral `ty` 1.0、`tach`（Rust）与多架构容器，实现本地受影响验证 <45 秒、快速 CI ≤3–4 分钟、全仓静态门 <5 秒且自定义治理代码减半的业界顶尖工程闭环。
 
 ## User Stories
 
@@ -111,6 +113,24 @@
 60. 作为跨策略扫表用户，我希望 `DittoTable` 内置“小市值排雷 / ETF 动量与资金 / PA 量价强弱 / 基础行情”预设列视图并支持本地保存自定义列序与排序，以便按当前研究任务一秒切换视角。
 61. 作为重度图表与长回测使用者，我希望 K 线与净值图左上角固定单行等宽悬浮 Data Window 不遮挡形态，10–20 秒写实回测与参数扫频展示真实阶段进度条且支持一键取消，首次打开因子与策略工作台提供 3 套内置经典模板以便 30 秒内跑出第一张真图。
 
+### F. 工程底座、AI Coding Harness、CI/CD 与测试体系现代化
+
+62. 作为高频使用 AI 编码代理（Codex、ZCode 等）的个人全栈开发者，我希望交互式 PreToolUse、PostToolUse 与 Stop 钩子在默认系统 Python 环境下零崩溃、毫秒级启动且严格阻断危险命令与越权写入（消除环境变量前缀、`pip3`、`git commit -n`、参数重排等绕过及合法 here-string 误杀），以便所有代理会话始终处于真实生效而非静默放行的护栏保护之下。
+63. 作为全栈开发者，我希望 Python 与 TypeScript/Web 享有完全对等的本地微循环体验——保存/编辑后亚秒级自动格式化、提交前增量 lint/类型/密钥检查覆盖双栈与内部工具链代码，以便在离开编辑器之前就拦住低级格式、类型与风格问题。
+64. 作为仓库维护者，我希望整个 Monorepo 只有一套真实生效的单一任务与依赖控制面（彻底退役无人消费的幽灵构建编排配置），并统一前后端编译器、路由生成器、仓库身份与依赖声明（自动检出缺失与冗余依赖），以便任何开发者或 AI 代理都能零歧义定位唯一权威入口。
+65. 作为依靠双层 CI 保障主干质量的维护者，我希望 PR 合入主干后异步深度层（系统 E2E、容器烟测、全量安全扫描、容量慢道与平台冒烟）按变更范围真实在主干运行、主干流水线不被后续合并中途取消，且一旦深度层标红便立即可靠触发合并冻结，彻底消灭最长 7 天的深度层盲区。
+66. 作为追求发布可信度的维护者，我希望正式发布工作流与本地制品验证共用唯一权威执行入口，在发布前强制确认深度层全绿且无合并冻结，同时对前后端压缩包、运行时配置、双栈 SBOM、镜像与前端依赖漏洞以及全部制品签名证明完成一致且无路径漂移的端到端校验。
+67. 作为量化风控与账本代码维护者，我希望后端总行覆盖率、分支覆盖率棘轮基线、核心高危能力包（回测/执行/组合/风控）90% 地板以及双栈 PR 新增代码（Patch）90% 覆盖率均在仓库内本地与 CI 同步强制执行，不再因外部云覆盖率服务未接入而静默失效。
+68. 作为回测与跨栈契约维护者，我希望回测黄金基线快照测试在本地与 CI 均能真实执行而非参数崩溃或被跳过，前端类型合同测试真实运行且不污染覆盖率，后端契约模糊一致性测试覆盖全量只读与 422 错误路径，以便接口与黄金收益基线的任何静默漂移都能第一时间暴露。
+69. 作为追求高研发吞吐的维护者，我希望 CI 不再在纯 Python 任务上安装 Node/Bun、不再在纯后端 PR 上空转前端构建或跨工作流重复编译三次前端、不再对全部任务全史拉取数百兆 Git 历史或重复做 5 遍测试收集，使 PR 阻断快速门中位耗时压进 3–4 分钟以内。
+70. 作为每天频繁运行本地推前验证的开发者，我希望包级测试夹具轻量化不再因单模块小改拖带全仓近四成测试，且本地受影响闭包修复动态导入自改动与非源码资产下游覆盖漏洞，使本地推前验证中位耗时压降至 45 秒以内。
+71. 作为严格遵守业务时间 PIT 的量化研究员，我希望安全可并行的 PIT 套件并行执行使本地 `task pit` 从近 5 分钟压缩至 45 秒以内，并拥有基于属性测试（Hypothesis）的随机双时相未来哨兵、双速回测零摩擦数值等价以及手工/Paper 账本守恒三大自动化不变量防线。
+72. 作为纯 Web 工作站开发者，我希望测试金字塔结构健康——纯后端回测会计变体回归亚秒级接口集成测试，系统 E2E 精炼聚焦 15 核心路由的 8–12 条高杠杆真实浏览器旅程（100% 含无障碍审计与 macOS WebKit 烟测），设计令牌 WCAG 对比度与导出校验接入常驻静态门，系统测试全量耗时控制在 2 分钟以内。
+73. 作为本地容器与运维使用者，我希望 Docker Compose 中的后台调度服务无需依赖无 Shell 基础镜像里不存在的 `/bin/sh` 即可稳定启动，镜像构建使用同发行版基座与分层依赖缓存并支持 macOS ARM64 原生架构，安全扫描器与 pre-commit 钩子全部纳入自动化依赖升级覆盖。
+74. 作为注重长期可维护性的个人开发者，我希望架构边界白名单自带“零闲置强校验”（过期豁免自动报错防越权常驻），全部内部工程工具与脚本均纳入静态类型保护，并随业务瘦身将自定义治理代码维护面压减约一半。
+75. 作为追求极致本地响应速度的开发者，我希望在业务主体稳定后将 Python 构建后端迁至原生 `uv_build`、并将双栈静态类型与架构边界检查经影子验证跃迁至 2026 原生极速工具链（TypeScript 7.0 原生编译器、Astral `ty` 与 Rust 模块边界检查器），实现全仓静态门 5 秒内完成。
+76. 作为自动化分片运维者，我希望后端 CI 分片数随瘦身后体量重校为 4–6 个均衡分片且分片耗时权重清单定期自动刷新，彻底消除新增/删改测试导致的分片失衡。
+
 ## Implementation Decisions
 
 权威长期架构与 Schema 定义落盘于 [ADR 0021](../../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md)、[四层评审与瘦身蓝图](../../../design/2026-12-10-ditto-quant-platform-simplification-blueprint.md) 与 [数据层 v2 架构规格](../../../design/2026-12-10-ditto-data-layer-v2-architecture.md)；以下记录跨模块实现裁决与关键状态机/契约形状：
@@ -169,26 +189,45 @@
      - `/markets` 以三视角同页承载宏观四象限实战仪表（ERP 10Y 分位 / 中美利差 vs 汇率 / 净流动性+TIPS / 小盘拥挤度）、申万行业热力双模与 ETF 全景轮动矩阵；
      - 长任务（Track 2 回测 / 参数网格）提供真实阶段进度流与可取消能力；因子与策略冷启动内置 3 套经典开箱配方；图表与复盘支持带 PIT 口径的 PNG / Markdown / CSV 归档导出。
    - 前端页面需求与 `/api/v1` 契约在每个阶段同步定稿（上线前允许原位破坏性更新并同步刷新全部消费者），按 5 个垂直切片随 `local-174`–`178` 同频交付，每阶段交付前按 Operate 模式执行可访问性、渲染性能与跨页一致性复核。
+7. **工程底座、AI Coding Harness、CI/CD 与测试体系契约（工程平面与跨栈门禁）**：
+   - **单一控制面与依赖权威**：正式退役幽灵 Turborepo 配置与对照器，确立根任务编排门面 + `uv` Python 工作区 + `bun` 隔离工作区 + 模块级/前端依赖图影响选择器的唯一控制面；所有 13 个 Python 工作区成员统一迁移至原生 Rust 构建后端 `uv_build` 与一致的 Python 版本上下界，统一双栈 TypeScript 主版本与路由套件精确版本，并将双向依赖完整性检查（防漏声明与防死依赖）扩展至后端宿主应用。
+   - **AI Coding Harness 分层与双栈对等**：将交互式钩子运行时、纯函数命令/路径策略与本地受影响验证执行器物理拆分为三个无循环依赖的模块——交互层严格限定零第三方依赖、纯标准库且兼容系统 Python 3.9+（毫秒级冷启动），输出符合宿主规范的 `permissionDecision: "deny"` 拒绝协议并统一剥离环境变量前缀与路径前缀以闭合命令绕过与 here-string/补丁正则误杀；PostToolUse 与 pre-commit 全面补齐前端 Biome 增量格式化/检查与内部工具链类型检查；修复模块导入图对被改动态导入文件本身及非源码生产资产下游消费者的漏选漏洞；跨 worktree 租约在共享文件锁内闭合续租竞态并随原型拆除收窄受保护集合。
+   - **双层 CI 状态机、发布单源化与容器修复**：
+     ```text
+     PR (cancel-in-progress=true)  ──► Fast Gate (<=3-4min) ──► CI gate (+ Merge Freeze check)
+                                                                       │ (merge to main)
+     main (cancel-in-progress=false) ─► Deep CI (按变更范围真实执行适用深度车道，或验同树已绿)
+                                           ├─ 任一红 ──► 实时置位 DEEP_LAYER_MERGE_FREEZE
+                                           └─ 全绿   ──► 校验全部历史红车道已复绿后清冻结 ──► Release 允许切包
+     ```
+     按工作区隔离 CI 运行时准备（Python 任务不装 Node/Bun，Web 任务不装 Python 环境）；移除纯后端 PR 无消费者的前端构建；深度层内单次构建前端供 E2E 与容器烟测共享；快速门密钥扫描改为 PR 增量区间（全史保留在周度安全全检）；慢测试报告直接复用同任务已收集的标记清单消除重复收集；发布工作流彻底删除内联脚本副本，统一委托制品门禁公共 CLI 执行（保证无 `./` 前缀差异、强制校验深度层绿灯/无冻结/生产运行时配置/双栈 SBOM 漏洞扫描/全制品签名证明）；容器基础镜像统一至同一发行版基座并拆分依赖缓存层，支持 `linux/arm64`，调度容器改用 Python 入口摆脱对无 Shell Distroless 镜像 `/bin/sh` 的依赖；Renovate 扩展覆盖 pre-commit 钩子与工作流内钉死摘要的安全镜像。
+   - **测试金字塔重构、本地权威覆盖率与量化属性测试**：落地无外部 SaaS 依赖的本地+CI 权威覆盖率门禁（同时阻断总行 ≥90%、分支棘轮基线、高危金融包 ≥90% 与双栈 PR Patch ≥90%）；修复内联快照参数并将其纳入 CI 常规证明；修正测试包装器并发与过滤语义；把前端类型测试纳入测试执行并移出覆盖率与浏览器编译图；对包级测试夹具去重以压低受影响选测中位数至 <100 文件，对 PIT 套件做资源隔离审计并解除安全子集的强制串行；补齐三大核心 Hypothesis 属性测试（双时相 `QueryClock` 未来哨兵、双速回测零摩擦数值等价 Oracle、事件溯源账本守恒与冲正幂等）；将 16 个纯后端回测口径系统 E2E 下沉为快速接口集成测试，系统 E2E 精炼至 8–12 条全量无障碍覆盖的核心旅程，并把后端分片随瘦身重校为 4–6 片配自动耗时清单刷新；契约模糊校验扩展覆盖全量只读与 422 路由。
+   - **静态门全覆与 2026 原生极速工具链跃迁**：先将全部内部工程工具与脚本纳入静态类型检查清零存量错误、启用 ruff 禁导规则与完整 `extraPaths`/`pythonpath`、为架构白名单增加“零闲置强校验”并接入前端 WCAG 对比度与令牌导出校验；随后在 Phase 5 以影子验证平滑切换至 TypeScript 7.0 原生编译器、Astral `ty` 1.0（Python 类型）与 `tach`（Rust 模块边界），将全仓静态固定税压至 5 秒以内并将手写架构嗅探脚本瘦身至 300 行以内。
 
 ## Testing Decisions
 
-所有测试坚持**只验外部可观察行为，不耦合内部私有实现细节**，收敛为 4 条复用既有基础设施的最高层测试接缝：
+所有测试坚持**只验外部可观察行为，不耦合内部私有实现细节**，全程零新增低层接缝，统一复用并增强 4 条最高层既有公共接缝：
 
 1. **接缝 1 · 数据层公共摄取与查询入口（真实 Parquet + 真实 SQLite WAL + `task pit`）**
    - 覆盖模块：数据湖写入协调器（Wave 1–4）、`LakeQueryService(as_of_date, phase)`、PIT 财务单季/TTM 派生器、复权异常隔离与 DQ 引擎、`ditto data doctor`。
-   - 验证方式：外部 HTTP 源注入确定性/录制夹具，落盘真实临时 Parquet 与 SQLite WAL；所有 PIT 规则均配 `@pytest.mark.pit` 未来哨兵成对用例（截止外排除 + 邻近截止内消费），覆盖 `PRE_OPEN`/`POST_CLOSE`、TTM 跨季、ALFRED vintage、美股时区跨日、跨境 QDII NAV 滞后、晚到空值合并、开市日 0 行空返不推进水位、以及并发读时的 POSIX 原子替换一致性。
+   - 验证方式：外部 HTTP 源注入确定性/录制夹具，落盘真实临时 Parquet 与 SQLite WAL；所有 PIT 规则均配 `@pytest.mark.pit` 未来哨兵成对用例（截止外排除 + 邻近截止内消费），覆盖 `PRE_OPEN`/`POST_CLOSE`、TTM 跨季、ALFRED vintage、美股时区跨日、跨境 QDII NAV 滞后、晚到空值合并、开市日 0 行空返不推进水位、以及并发读时的 POSIX 原子替换一致性；**新增**基于 `Hypothesis` 的双时相 `QueryClock` 未来哨兵属性模糊测试，并对并行化后的 PIT 套件执行 `-n auto` 与 `-n0` 等价对照验证。
    - 仓库先例：既有 `packages/data/tests/integration`（独立 `tmp_path` + `:memory:`/WAL，已解除串行限制）与 `@pytest.mark.pit` 未来哨兵套件。
 2. **接缝 2 · FastAPI `/api/v1/*` 公共契约入口（真实 DI 装配 + `task check-contract`）**
    - 覆盖模块：因子即时评估与多因子合成（含 Drop-One 贡献与今日截面 Top/Bottom 20）、双速回测与参数热图（含可取消任务进度）、轻量 Walk-Forward/DSR 对比、统一 5 积木策略与选股器转换、宏观四象限与 ETF 轮动矩阵聚合、Paper 自动跟跑、单一 Manual 事件账本（含 `1R` 事前仓位试算、A 股 100/200 股取整与轻快照路径校验）、以及 Brinson/四腿执行 Alpha/精确 R 倍数标签胜率/月度日历复盘接口。
-   - 验证方式：通过真实装配容器后的 FastAPI 公共端点断言端到端结果与 OpenAPI 契约一致性，包括 11 处因子数学修正的手算基准、向量化初筛 vs 事件回测在零摩擦同口径下逐日收益一致、`next_open`/`next_vwap`/一字板/平方根滑点/ADV 上限、策略 3 态流转、多因子合成 Drop-One 归因、`1R` 仓位取整与期望 R 倍数对平、以及四腿执行 Alpha 恒等式对平。
+   - 验证方式：通过真实装配容器后的 FastAPI 公共端点断言端到端结果与 OpenAPI 契约一致性，包括 11 处因子数学修正的手算基准、向量化初筛 vs 事件回测在零摩擦同口径下逐日收益一致、`next_open`/`next_vwap`/一字板/平方根滑点/ADV 上限、策略 3 态流转、多因子合成 Drop-One 归因、`1R` 仓位取整与期望 R 倍数对平、以及四腿执行 Alpha 恒等式对平；**新增**：① 承接原系统测试中下沉的 16 个纯回测会计口径变体（亚秒级 ASGI 集成验收）；② 两组 `Hypothesis` 量化属性测试（Track 1 vs Track 2 回测等价 Oracle、Manual/Paper 事件账本守恒与冲正幂等）；③ `task contract-conformance` 扩展覆盖全量只读/422 路由并纳入验证错误兼容检查与 `@pytest.mark.snapshot` 黄金基线回归。
    - 仓库先例：既有 `apps/backend/tests/integration` 与 OpenAPI 契约 conformance 套件。
-3. **接缝 3 · Web UI 全栈用户旅程与视觉/性能验收（既有 Playwright 系统测试 `task test-system` + Impeccable 复核）**
+3. **接缝 3 · Web UI 全栈用户旅程与视觉/性能验收（既有 Playwright 系统测试 `task test-system` + `task web-static` + Impeccable 复核）**
    - 覆盖模块：15 核心路由全可达性与零滚裁、可执行 `⌘K` 与统一快捷键（`G+X`/`J·K`/`Space`/`[`·`]`/`?`）、顶栏 `QueryClock` 4 波次健康胶囊与 **PIT 历史时间机器（验证历史日期 K 线右侧严密截断、不泄露未来 K 线，一键回今日恢复）**、全局右侧联动 K 线快查分屏、System 真运维动作、Watchlist 混合行情日与共同日切换（含“周三股票 / 周二 ETF / 周一缺报价”三标的核验）、Today v2 含成交/费用/外部入金对账（`+390 元` 损益 vs `+1,390 元` 权益增量）、`/markets` 三视角（宏观四象限 / 行业热力双模 / ETF 全景轮动矩阵）、`DittoTable` 预设列视图切换、2 秒因子 IDE（字段字典/草稿历史/截面透视/多因子合成）、双速回测（含可取消进度条与 3 套内置配方）与 2D 参数热图、12 月 3 日定案回测对比（区间 `−0.2142 pp`、固定日费用差 `+5.00 元`、图下并排逐笔成交与带区间判断重开）、选股器变化清单写计划原行返回与一键转 5 积木策略、今日信号执行/`1R` 仓位试算/主动否决流、单页三账户与代码联想 Manual 记账（含 `1R` 与轻快照附件）、Weekly Review B 资金恒等式（`240k + 10k - 2k = 248k`）与四腿执行 Alpha 瀑布/Brinson/月度盈亏日历/K 线回放与逐根推演/精确 R 倍数标签胜率（及 Phase 4 分钟下钻）。
-   - 验证方式：真实编译后的 Web SPA + 同身份 FastAPI + 隔离夹具数据湖，在约定 PC 视口（`1536×900`、`1366×768`、`1200×800` 及窄屏无压扁抽查）和日夜双主题下走通正常、空态、冷启动配方、降级/滞后徽标、键盘导航与失败恢复，核验 Web Vitals（LCP ≤ 2.5s / INP ≤ 200ms / CLS ≤ 0.1）、热查询 p95 ≤ 300ms、60Hz 交互帧间隔 ≤ 33ms 及 WCAG 2.2 AA 对比度。
-   - 仓库先例：既有 `tests/system/` Playwright 系统 E2E 套件（回测多运行、成交下钻、筛选与自选、Manual 账本、复盘、断连与版本兼容用例）。
-4. **接缝 4 · 架构门与每阶段单次隔离真源收官演练（`task arch-check` / `task verify-push`）**
-   - 覆盖模块：全仓包依赖边界与真实上游接入性能/容量验证。
-   - 验证方式：每批拆除旧层后跑 `task arch-check` 保证零越界与无死引用；每阶段收官在独立隔离目录执行一次真实 Tushare 代理 + FRED + 中债免费曲线实跑，实证磁盘体积（~2.5–3.5GB）、单波收盘耗时（1–2 分钟）、10 年快测（<3 秒）与写实事件回测（<20 秒）。
+   - 验证方式：真实编译后的 Web SPA + 同身份 FastAPI + 隔离夹具数据湖，收敛精炼为 **8–12 条高杠杆全栈 Playwright 旅程**（100% 启用 `@axe-core/playwright` 无障碍审计，macOS 深度冒烟加跑 WebKit 烟测，退役原型测试车道）；在约定 PC 视口（`1536×900`、`1366×768`、`1200×800` 及窄屏无压扁抽查）和日夜双主题下走通正常、空态、冷启动配方、降级/滞后徽标、键盘导航与失败恢复，核验 Web Vitals（LCP ≤ 2.5s / INP ≤ 200ms / CLS ≤ 0.1）、热查询 p95 ≤ 300ms、60Hz 交互帧间隔 ≤ 33ms 及 WCAG 2.2 AA 对比度（接入常驻令牌对比度门与前端类型测试执行）。
+   - 仓库先例：既有 `tests/system/` Playwright 系统 E2E 套件与 Web Vitest/Design Token 审计套件。
+4. **接缝 4 · 工程门禁、AI Harness 与发布制品公共入口（`task harness-check` / `task verify-push` / `task arch-check` / `task artifact-gate` + 每阶段隔离真源收官演练）**
+   - 覆盖模块：交互式代理钩子与跨 worktree 单写者租约、受影响选测闭包与双层 CI 门禁状态机、本地权威覆盖率与全仓静态类型/架构边界门禁、容器编排与单源发布制品证明，以及真实上游接入性能/容量。
+   - 验证方式：
+     - **交互钩子与租约子面**：在真实系统 Python 3.9+ 与临时 Git worktree 上经公共 stdin/stdout 契约验证危险命令拦截（含绕过与合法反例）、标准 Deny 协议、Py/Web 双栈自动格式化与跨 worktree 原子租约；
+     - **受影响选测、双层 CI 与静态门子面**：经 `task verify-push` 与历史 30 提交回放验证零漏选与中位耗时目标；经状态机回归验证 `main` 深度层不留 7 天盲区、主干并发不取消与合并冻结闭环；经本地权威覆盖率门验证总行/分支/关键包/双栈 Patch 四条红线；经 `task arch-check` 与全量类型门验证零越界、零死引用、零闲置豁免白名单及原生极速工具链（`tsgo`/`ty`/`tach`）与旧门诊断等价；
+     - **容器与发布单源验证子面**：以 `task artifact-gate` 单一公共入口端到端验证无 `./` 前缀 Web 压缩包、生产运行时配置、同基座 Distroless 镜像、`docker compose`（API 与调度服务无 `/bin/sh` 真实拉起健康）、双栈 SBOM/漏洞扫描、全制品 Attestation 校验及深度层绿灯/无冻结前置门；
+     - **隔离真源收官演练**：每阶段业务收官在独立隔离目录执行一次真实 Tushare 代理 + FRED + 中债免费曲线实跑，实证磁盘体积（~2.5–3.5GB）、单波收盘耗时（1–2 分钟）、10 年快测（<3 秒）与写实事件回测（<20 秒）。
+   - 仓库先例：既有 `tooling/agent_harness/tests`、`tooling/quality/tests`、`tooling/release/tests` 与历史提交回放验收器。
 
 ## Out of Scope
 
@@ -200,20 +239,25 @@
 - 本轮不扩展产品 Agent、MCP、公告文本因子或新增重型 ML 训练平台（下线全局前台占位，仅保留后端边界隔离）。
 - 不在 Ditto 内重造完整 TradingView 式自由画图工具栏与社区功能（盘中细粒度画线盯盘继续由外部看盘软件承担）；手机端专项设计与独立布局后置（本轮聚焦 PC 桌面与笔记本，窄屏仅确保辅栏折叠、不压扁主工作面且动作可达）。
 - 不引入重型自由拖拽/浮动多窗格布局管理器（如 GoldenLayout，由统一右侧联动 K 线分屏替代）、不建设可视化拖拽连线节点画布（No-Code DAG，由 5 积木结构化编辑器与 DSL 替代）、不建设全市场实时 Tick / 逐笔盘口订单流盯盘界面。
+- **工程与 DevOps 刻意克制边界**：不引入 Nx / Bazel / Pants 或 Turborepo 远程缓存服务（跨提交测试结果缓存与 fail-closed 证据原则冲突）；不启用 GitHub Merge Queue、多角色人工审批流、自托管 PR-Agent 或恢复 Windows CI；不对全仓恢复常态化 Mutation Testing（改由 Hypothesis 量化属性测试 + 双速回测对偶核验替代）；不引入 Kubernetes / Terraform / 多环境云端 Staging 集群；不为凑覆盖率数字编写无意义的内部 Mock 断言。
 
 ## Further Notes
 
-### 分期执行计划与依赖拓扑（前后端垂直切片同频交付）
+### 分期执行计划与依赖拓扑（工程止血前置 + 前后端与工程同频切片 + 原生极速跃迁）
 
 ```mermaid
 flowchart LR
-    P1A["local-174 · Phase 1A\n后端: 两层湖/双时相PIT/中债/ALFRED/4波次\n前端: 拆原型合同剧院/Graphite G新壳/真⌘K\n+ 顶栏QueryClock胶囊/System v2/修local-129"] --> P1B["local-175 · Phase 1B\n后端: PIT TTM/异常隔离/拆旧4层/清11因子Bug\n前端: Today v2+宏观脉冲/全球宏观板\n+ 申万行业热力双模/标的排雷胶囊"]
-    P1B --> P2["local-176 · Phase 2\n后端: 统一内存因子/双速回测/瘦身防过拟合\n前端: 2秒因子IDE/双速Tearsheet/2D热图\n+ 12-03多运行对比/DittoTable/删实验官僚页"]
-    P2 --> P3["local-177 · Phase 3\n后端: 5积木策略/3态Paper/单账本/四腿Alpha\n前端: 选股转策略/5积木Studio/信号否决流\n+ 单页三账户/复盘驾驶舱/全站15路由polish"]
+    P0["local-179 · Phase 0 (Frontier)\n工程底座止血: 修Codex崩溃与绕过/闭合#538主干7天盲区\n+ release单源修tar Bug/容器修/bin/sh/本地覆盖率与Patch 90%门\n+ 双栈Biome Hook/CI按workspace提速/tooling类型清零"] --> P1A["local-174 · Phase 1A\n后端: 两层湖/双时相PIT/中债/ALFRED/4波次\n前端: 拆原型合同剧院/Graphite G新壳/真⌘K/QueryClock/System v2\n工程: 退役幽灵turbo.json与web-prototype/接入WCAG对比度门"]
+    P1A --> P1B["local-175 · Phase 1B\n后端: PIT TTM/异常隔离/拆旧4层/清11因子Bug\n前端: Today v2+宏观脉冲/全球宏观板/行业热力/排雷胶囊\n工程: 拆conftest压选测/PIT并行<45s/架构零闲置门/QueryClock属性测"]
+    P1B --> P2["local-176 · Phase 2\n后端: 统一内存因子/双速回测/瘦身防过拟合\n前端: 2秒因子IDE/双速Tearsheet/2D热图/12-03对比/DittoTable\n工程: 下沉16回测E2E至ASGI/双速Oracle属性测/全量Schemathesis"]
+    P2 --> P3["local-177 · Phase 3\n后端: 5积木策略/3态Paper/单账本/四腿Alpha\n前端: 选股转策略/5积木Studio/信号否决/三账户/复盘驾驶舱/终审\n工程: 账本属性测/精炼8-12条E2E+WebKit/uv_build/4-6均衡分片"]
     P1A --> P4["local-178 · Phase 4\n后端: 按需自选/持仓 15m/60m 分钟缓存\n前端: 标的与复盘图 周/日/60m/15m 下钻"]
     P3 --> P4
+    P3 --> P5["local-180 · Phase 5\n原生极速工具链: TypeScript 7.0(tsgo)/Astral ty 1.0影子切换\n+ Tach(Rust)模块边界瘦身/容器linux/arm64多架构"]
+    P0 -. "可提前并行影子评测" .-> P5
 ```
 
-- **执行纪律**：每张子票在独立工作分支/worktree 交付，遵循“页面与 API 契约同步定稿 → 后端实现 → 契约生成 → 前端切片实现与旧前端清理 → 接缝验证 + `task arch-check` + `task verify-push` + Impeccable 复核 → 维护者确认合并”的节奏；合并后不自动进入下一批未授权的真实生产根写入。
+- **执行纪律**：每张子票在独立工作分支/worktree 交付，遵循“页面与 API/工程契约同步定稿 → 后端/工程实现 → 契约生成 → 前端切片实现与旧层清理 → 四接缝验证 + `task harness-check` + `task arch-check` + `task verify-push` + Impeccable 复核 → 维护者确认合并”的节奏；合并后不自动进入下一批未授权的真实生产根写入。
+- **高风险工程变更授权点**：涉及新增/升级核心构建与检查依赖（`uv_build`、`tsgo`、`ty`、`tach`）、CI 权限与仓库变量 Token（`DITTO_AGENT_PAT` / GitHub App）及发布工作流改动时，各批次实施前按根 `AGENTS.md` 向维护者核对精确目标与授权范围。
 - **权限前置核实**：`local-174` 启动后第一步即以只读探针核实当前 Tushare 代理对新增接口（`stk_holdernumber`、`stk_holdertrade`、`moneyflow_ind_ths`、`moneyflow_dc`、中金所 `IF/IC/IM/IH` 期货日线）的实际可用性，不通的接口按设计优雅降级跳过而不阻塞主线。
-- **文档同步**：各阶段合并前同步更新 `capability-maturity.md`、`CONTEXT.md`、`apps/web/DESIGN.md` 与 `apps/web/PRODUCT.md` 中对应口径，保证仓库知识与实现单一真相。
+- **文档同步**：各阶段合并前同步更新 `AGENTS.md`、`docs/engineering/{agent-harness,testing,toolchain,repository-map}.md`、`.github/workflows/README.md`、`capability-maturity.md`、`CONTEXT.md`、`apps/web/DESIGN.md` 与 `apps/web/PRODUCT.md` 中对应口径，保证仓库知识与实现单一真相。

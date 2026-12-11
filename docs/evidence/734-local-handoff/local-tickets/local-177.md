@@ -5,9 +5,9 @@
 - 标签：`ready-for-agent`
 - 负责人：未认领
 - 父票：[local-173](local-173.md)
-- 关联：[ADR 0021](../../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [四层评审与瘦身蓝图](../../../design/2026-12-10-ditto-quant-platform-simplification-blueprint.md) · [Workstation UI/UX v2 蓝图](../../../design/2026-12-10-ditto-workstation-ui-v2-blueprint.md)
+- 关联：[ADR 0021](../../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [四层评审与瘦身蓝图](../../../design/2026-12-10-ditto-quant-platform-simplification-blueprint.md) · [Workstation UI/UX v2 蓝图](../../../design/2026-12-10-ditto-workstation-ui-v2-blueprint.md) · [工程底座与 DevOps 蓝图](../../../design/2026-12-11-ditto-engineering-devops-blueprint.md)
 - Blocked by：[local-176](local-176.md)
-- 创建：2026-12-10 · 更新：2026-12-10
+- 创建：2026-12-10 · 更新：2026-12-11
 - GitHub 同步：未同步；URL：无
 
 ## 目标与范围
@@ -35,6 +35,11 @@
    - **今日信号与统一三账户（`/portfolio/signals` + `/portfolio/accounts`）**：`/portfolio/signals` 展示激活策略目标 vs 持仓差异、一字板/解禁排雷，内嵌**事前 `1R` 仓位与风险计算器**（按总资金、单笔风险 %、入场价与结构止损价自动按 100/200 股取整算股数与买入后行业集中度），提供一键“记入实盘成交”（自动带入 `1R` 参数）或**“放弃信号并选 PA/ICT/威科夫否决理由”**；`/portfolio/accounts` 页首无刷新切换 `Model / Paper / Manual`（统一账户专色：矿蓝/灰紫/暖琥珀），Manual 录入改用代码/中文名联想（彻底消灭数字 ID）+ 内联 `1R` 止损目标与 PA/ICT/威科夫结构/纪律标签芯片 + 1–3 张本地轻快照图片与 Markdown 笔记附件 + 冲正前后现金对比；彻底删除 `/portfolio/transactions`、旧 `FillLedgerList`/`OrdersPage`、假 Mock 工作区 `portfolio-workspace`/`risk-workspace` 及 1,434 行冗余手写 `runtime-validation.ts`；
    - **深度复盘驾驶舱（`/portfolio/review`）与 K 线图层（`/instruments/$id`）**：整合 12 月 3 日 Weekly Review B（左栏带符号资金恒等式 `期初 + 净入金 + 扣费后损益 = 期末`、点分项直达账本）+ 右栏**交互式四腿执行 Alpha 瀑布桥图**（点击柱子联动筛选对应成交）+ **Brinson 归因与 Top-10 贡献** + **精确 `1R` 分母的 PA/ICT/威科夫标签胜率期望矩阵** + **月度盈亏与纪律日历热力格**（点击日期展开当日成交/计划/笔记）+ 偏差优先的计划/附注对照 + 原位滑出 **Chart Cockpit K 线交易回放与 `[`/`]` 逐根推演（Bar Replay）**（模型信号日、买卖箭头、MAE/MFE 价位带、ICT FVG 价区 Primitive、Swing H/L、相对成交量与主力大单/ETF 份额流副图）+ **一键导出带 PIT 口径的高清 PNG / Markdown 复盘备忘录 / CSV**；
    - **风险中心（`/portfolio/risk`）与全站终审**：落地集中度/行业/市值暴露与实盘激活因子滚动 IC 衰减健康灯；对全部 15 核心路由执行一次完整的 `impeccable audit` + `polish` 日夜跨页一致性终审，同步更新 `docs/architecture/capability-maturity.md`、`CONTEXT.md`、`apps/web/DESIGN.md` 与 `apps/web/PRODUCT.md`。
+5. **工程底座同频切片 3 · 账本属性测试、精炼 E2E 金字塔、`uv_build` 与均衡分片收口**：
+   - 新增基于 `Hypothesis` 的 **Manual/Paper 事件溯源账本现金/持仓守恒、负余额拒绝与冲正重放幂等性属性测试**；
+   - 围绕 15 核心路由将 `tests/system/` 精炼收口为 **8–12 条高杠杆全栈 Playwright 旅程**（100% 覆盖 `@axe-core/playwright` 无障碍审计，macOS 深度层加跑 WebKit 烟测，全量 `task test-system` 耗时压至 **<2 分钟**）；随单组件迁移移除 334 KiB `recharts` 依赖；
+   - 将 13 个 Python workspace 包的构建后端由 `setuptools/wheel` 统一迁移至 Astral 原生 Rust 构建后端 **`uv_build`**，并统一 `requires-python = ">=3.13,<3.14"`；
+   - 依据全栈瘦身后的真实测试体量将 CI 后端分片重校为 **4–6 个均衡分片**（PR 快速门 p50 **≤3–4 分钟**），建立周度自动刷新 `tooling/quality/shard_durations.json` 的机制，并清理 `scripts/acceptance/` 与 `scripts/evidence/` 中已无消费的历史旧层脚本。
 
 ## 验收与测试边界
 
