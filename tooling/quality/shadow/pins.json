@@ -1,0 +1,24 @@
+{
+  "resolved_on": "2026-12-11",
+  "tools": {
+    "ty": {
+      "package": "ty",
+      "version": "1.4.0",
+      "binary": "ty",
+      "runner": "uvx"
+    },
+    "tach": {
+      "package": "tach",
+      "version": "0.35.3",
+      "binary": "tach",
+      "runner": "uvx"
+    },
+    "tsgo": {
+      "package": "typescript",
+      "version": "7.0.2",
+      "binary": "tsc",
+      "runner": "bun_isolated",
+      "registry": "https://registry.npmjs.org"
+    }
+  }
+}

@@ -48,6 +48,14 @@ token 无变量能力时降级告警放行——此时写侧同样不可用，�
 防递归，供 agent 侧自动化消费。宿主会话轮询仍是本地兜底。PR 级 concurrency 组以
 新 push 取消旧 SHA 的运行，不浪费 runner 与注意力。
 
+### 原生静态工具链影子评测（`toolchain-shadow.yml`，local-180 Phase 5A）
+
+`toolchain-shadow.yml` 是完全独立、非阻断的只读观测工作流，在 `main` push、每日定时
+（UTC 02:17）与手动 `workflow_dispatch` 上并行对比 Astral `ty`、TypeScript 7.0
+（`tsgo`）与 `tach` 对现有静态门的诊断对等性、合成故障拦截力与耗时加速比，产物保留
+30 天。它不进入 `ditto-main` Required Checks、不修改任何锁文件、不读写
+`DEEP_LAYER_MERGE_FREEZE`。
+
 ## Required checks
 
 分支保护只要求一个稳定名称（ruleset 无 merge queue 规则，未启用 merge queue）：
