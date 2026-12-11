@@ -13,6 +13,7 @@
     "bun",
     "nodenv",
     "pyenv",
+    "pre-commit",
     "custom.regex"
   ],
   "automerge": false,
@@ -40,10 +41,30 @@
       "description": "Keep Docker tags and immutable digests synchronized",
       "matchManagers": [
         "dockerfile",
-        "docker-compose"
+        "docker-compose",
+        "custom.regex"
+      ],
+      "matchDatasources": [
+        "docker"
       ],
       "groupName": "container-images",
       "pinDigests": true
+    },
+    {
+      "description": "Group pre-commit hook updates",
+      "matchManagers": [
+        "pre-commit"
+      ],
+      "groupName": "pre-commit-hooks"
+    },
+    {
+      "description": "Keep gitleaks synchronized between pre-commit and security workflow",
+      "matchPackageNames": [
+        "docker.io/zricethezav/gitleaks",
+        "https://github.com/gitleaks/gitleaks",
+        "gitleaks/gitleaks"
+      ],
+      "groupName": "gitleaks"
     },
     {
       "description": "Group Web patch and minor updates",
@@ -103,6 +124,18 @@
       ],
       "depNameTemplate": "astral-sh/uv",
       "datasourceTemplate": "github-releases"
+    },
+    {
+      "customType": "regex",
+      "description": "Pin and update security scanner container images in workflows and artifact gate",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/.*\\.yml$/",
+        "/^tooling/release/artifact_gate\\.py$/"
+      ],
+      "matchStrings": [
+        "(?<depName>(?:docker\\.io/zricethezav/gitleaks|ghcr\\.io/google/osv-scanner|docker\\.io/lycheeverse/lychee|ghcr\\.io/aquasecurity/trivy|ghcr\\.io/anchore/syft)):(?<currentValue>[^@\\s\"']+)@(?<currentDigest>sha256:[0-9a-f]{64})"
+      ],
+      "datasourceTemplate": "docker"
     }
   ]
 }

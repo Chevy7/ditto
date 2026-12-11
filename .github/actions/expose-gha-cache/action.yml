@@ -1,0 +1,5 @@
+name: Expose GitHub Actions cache runtime
+description: Export BuildKit GHA cache environment variables for inline docker buildx steps
+runs:
+  using: node24
+  main: index.cjs
