@@ -1,0 +1,173 @@
+# Shadow evaluation configuration for tach (Phase 5A / local-180).
+# Read-only architecture proof mirroring .importlinter; production cutover happens in Phase 5B.
+
+exact = false
+ignore_type_checking_imports = false
+forbid_circular_dependencies = true
+root_module = "ignore"
+
+source_roots = [
+  "packages/platform/src",
+  "packages/kernel/src",
+  "packages/data/src",
+  "packages/features/src",
+  "packages/analysis/src",
+  "packages/strategy/src",
+  "packages/portfolio/src",
+  "packages/risk/src",
+  "packages/execution/src",
+  "packages/backtest/src",
+  "packages/application/src",
+  "packages/agent/src",
+  "apps/backend/src",
+]
+
+exclude = [
+  "**/tests/**",
+  "**/__pycache__/**",
+]
+
+[[modules]]
+path = "ditto_kernel"
+depends_on = []
+
+[[modules]]
+path = "ditto_platform"
+depends_on = ["ditto_kernel"]
+
+[[modules]]
+path = "ditto_portfolio"
+depends_on = ["ditto_kernel"]
+
+[[modules]]
+path = "ditto_data"
+depends_on = ["ditto_kernel", "ditto_platform"]
+
+[[modules]]
+path = "ditto_features.errors"
+depends_on = ["ditto_kernel", "ditto_platform"]
+
+[[modules]]
+path = "ditto_features.derived_types"
+depends_on = ["ditto_kernel", "ditto_platform", "ditto_features.errors"]
+
+[[modules]]
+path = "ditto_features.validation"
+depends_on = ["ditto_kernel", "ditto_platform", "ditto_features.errors", "ditto_features.derived_types"]
+
+[[modules]]
+path = "ditto_features.expression"
+depends_on = [
+  "ditto_kernel",
+  "ditto_platform",
+  "ditto_features.errors",
+  "ditto_features.derived_types",
+  "ditto_features.validation",
+]
+
+[[modules]]
+path = "ditto_features.materialization"
+depends_on = [
+  "ditto_kernel",
+  "ditto_platform",
+  "ditto_features.errors",
+  "ditto_features.derived_types",
+  "ditto_features.expression",
+]
+
+[[modules]]
+path = "ditto_features"
+depends_on = [
+  "ditto_kernel",
+  "ditto_platform",
+  "ditto_features.errors",
+  "ditto_features.derived_types",
+  "ditto_features.validation",
+  "ditto_features.expression",
+  "ditto_features.materialization",
+]
+
+[[modules]]
+path = "ditto_analysis"
+depends_on = ["ditto_kernel", "ditto_platform"]
+
+[[modules]]
+path = "ditto_strategy"
+depends_on = ["ditto_kernel", "ditto_platform"]
+
+[[modules]]
+path = "ditto_risk"
+depends_on = ["ditto_kernel", "ditto_portfolio"]
+
+[[modules]]
+path = "ditto_execution"
+depends_on = ["ditto_kernel", "ditto_platform", "ditto_portfolio"]
+
+[[modules]]
+path = "ditto_backtest"
+depends_on = [
+  "ditto_kernel",
+  "ditto_data",
+  "ditto_strategy",
+  "ditto_portfolio",
+  "ditto_risk",
+  "ditto_execution",
+]
+
+[[modules]]
+path = "ditto_application"
+depends_on = [
+  "ditto_kernel",
+  "ditto_platform",
+  "ditto_data",
+  "ditto_features",
+  "ditto_features.errors",
+  "ditto_features.derived_types",
+  "ditto_features.validation",
+  "ditto_features.expression",
+  "ditto_features.materialization",
+  "ditto_analysis",
+  "ditto_strategy",
+  "ditto_portfolio",
+  "ditto_risk",
+  "ditto_execution",
+  "ditto_backtest",
+]
+
+[[modules]]
+path = "ditto_agent"
+depends_on = [
+  "ditto_kernel",
+  "ditto_platform",
+  "ditto_application",
+]
+
+[[modules]]
+path = "ditto_apps"
+depends_on = [
+  "ditto_kernel",
+  "ditto_platform",
+  "ditto_data",
+  "ditto_features",
+  "ditto_features.errors",
+  "ditto_features.derived_types",
+  "ditto_features.validation",
+  "ditto_features.expression",
+  "ditto_features.materialization",
+  "ditto_analysis",
+  "ditto_strategy",
+  "ditto_portfolio",
+  "ditto_risk",
+  "ditto_execution",
+  "ditto_backtest",
+  "ditto_application",
+  "ditto_agent",
+]
+
+# Representative public-surface interface proof (blocks leading-underscore private imports from ditto_kernel)
+[[interfaces]]
+from = ["ditto_kernel"]
+expose = [
+  "^[A-Za-z][A-Za-z0-9_]*$",
+  "^[A-Za-z][A-Za-z0-9_]*\\.[A-Za-z][A-Za-z0-9_]*$",
+]

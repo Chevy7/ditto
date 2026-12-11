@@ -1,0 +1,64 @@
+# Shadow evaluation configuration for Astral ty (Phase 5A / local-180).
+# Read-only mirror of pyproject.toml [tool.basedpyright]; never replaces basedpyright yet.
+
+[environment]
+python-version = "3.13"
+python-platform = "all"
+extra-paths = [
+  "typings",
+  "packages/platform/src",
+  "packages/kernel/src",
+  "packages/data/src",
+  "packages/features/src",
+  "packages/analysis/src",
+  "packages/strategy/src",
+  "packages/portfolio/src",
+  "packages/risk/src",
+  "packages/execution/src",
+  "packages/backtest/src",
+  "packages/application/src",
+  "packages/agent/src",
+  "apps/backend/src",
+]
+
+[src]
+include = [
+  "packages",
+  "apps/backend/src",
+  "tooling/agent_harness",
+  "tooling/contracts",
+  "tooling/dev",
+  "tooling/quality",
+  "tooling/release",
+  "scripts/architecture",
+  "scripts/type.py",
+  "scripts/test.py",
+  "scripts/analyze_slow_tests.py",
+]
+exclude = [
+  "**/__pycache__",
+  "**/node_modules",
+  ".venv",
+  "build",
+  "dist",
+  "tests",
+  "**/tests",
+  "scripts/evidence",
+  "scripts/ops",
+  "scripts/benchmarks",
+  "scripts/acceptance",
+]
+
+[rules]
+# Mirrors pyproject.toml reportUnnecessaryTypeIgnoreComment = "error"
+unused-ignore-comment = "error"
+unused-type-ignore-comment = "error"
+
+# Mirrors pyproject.toml strict = ["packages/**/src"]
+[[overrides]]
+include = ["packages/*/src/**"]
+
+[overrides.rules]
+possibly-unresolved-reference = "error"
+redundant-cast = "error"
+missing-type-argument = "error"
