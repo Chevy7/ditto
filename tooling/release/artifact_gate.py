@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
@@ -22,13 +23,23 @@ from pathlib import Path
 from tooling.release.environment_identity import environment_identity
 from tooling.release.trivy_ignore import assert_suppressions_current
 
-_SYFT = (
-    "ghcr.io/anchore/syft:v1.51.1@sha256:"
-    "95fe0835e5bebc6f8b1f8acef68d47d63d594ef4c0f25c097ff853b23cbac74c"
+_SYFT = "ghcr.io/anchore/syft:v1.51.1@sha256:95fe0835e5bebc6f8b1f8acef68d47d63d594ef4c0f25c097ff853b23cbac74c"  # noqa: E501
+_TRIVY = "ghcr.io/aquasecurity/trivy:0.74.0@sha256:62b1e65e8869bc4b4c6aa4fa2b21595256c7c2f6018a9d9ad61caf87187c1969"  # noqa: E501
+_BUILDX_CACHE_SCOPE_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
+_WEB_SBOM_CONTAINER_PATH = "/work/ditto-web.spdx.json"
+_TEMPORARY_REPORT_FILENAMES = (
+    "image-id.txt",
+    "ditto-backend.syft.json",
+    "trivy-backend.json",
+    "trivy-web.json",
 )
-_TRIVY = (
-    "ghcr.io/aquasecurity/trivy:0.74.0@sha256:"
-    "62b1e65e8869bc4b4c6aa4fa2b21595256c7c2f6018a9d9ad61caf87187c1969"
+_MANAGED_OUTPUT_FILENAMES = (
+    "SHA256SUMS",
+    "ditto-image.tar",
+    "ditto-web.tar",
+    "ditto-backend.spdx.json",
+    "ditto-web.spdx.json",
+    *_TEMPORARY_REPORT_FILENAMES,
 )
 _GIT_SHA_LENGTH = 40
 _HTTP_OK = 200
@@ -177,7 +188,14 @@ def _syft_sandbox_arguments() -> list[str]:
     ]
 
 
-def _trivy_backend_arguments(output: Path, workspace: Path) -> list[str]:
+def _trivy_arguments(
+    output: Path,
+    workspace: Path,
+    *,
+    subcommand: str,
+    report_filename: str,
+    target_args: Sequence[str],
+) -> list[str]:
     """
     Gate only on fixable HIGH/CRITICAL findings.
 
@@ -195,13 +213,11 @@ def _trivy_backend_arguments(output: Path, workspace: Path) -> list[str]:
         "--volume",
         f"{workspace / '.trivyignore'}:/work/.trivyignore:ro",
         _TRIVY,
-        "image",
-        "--input",
-        "/work/ditto-image.tar",
+        subcommand,
         "--format",
         "json",
         "--output",
-        "/work/trivy-backend.json",
+        f"/work/{report_filename}",
         "--exit-code",
         "1",
         "--severity",
@@ -209,7 +225,134 @@ def _trivy_backend_arguments(output: Path, workspace: Path) -> list[str]:
         "--ignore-unfixed",
         "--ignorefile",
         "/work/.trivyignore",
+        *target_args,
     ]
+
+
+def _trivy_backend_arguments(output: Path, workspace: Path) -> list[str]:
+    """Scan the exported backend OCI image archive for fixable HIGH/CRITICAL CVEs."""
+    return _trivy_arguments(
+        output,
+        workspace,
+        subcommand="image",
+        report_filename="trivy-backend.json",
+        target_args=("--input", "/work/ditto-image.tar"),
+    )
+
+
+def _trivy_web_sbom_arguments(output: Path, workspace: Path) -> list[str]:
+    """Scan the bound Web SPDX SBOM for fixable HIGH/CRITICAL vulnerabilities."""
+    return _trivy_arguments(
+        output,
+        workspace,
+        subcommand="sbom",
+        report_filename="trivy-web.json",
+        target_args=("--list-all-pkgs", _WEB_SBOM_CONTAINER_PATH),
+    )
+
+
+def _verify_web_trivy_report(path: Path, *, package_manifest: Path) -> None:
+    report = _json_object(path.read_bytes(), label="trivy web report")
+    artifact_name = report.get("ArtifactName")
+    artifact_type = report.get("ArtifactType")
+    if artifact_name != _WEB_SBOM_CONTAINER_PATH or artifact_type != "spdx":
+        raise ArtifactGateError(
+            "trivy web report subject is invalid: "
+            + f"ArtifactName={artifact_name!r}, ArtifactType={artifact_type!r}"
+        )
+    results = report.get("Results")
+    if not isinstance(results, list) or not results:
+        raise ArtifactGateError(
+            "trivy web report decoded zero SBOM results; refusing vacuous pass"
+        )
+    scanned_packages: set[str] = set()
+    for entry in results:
+        if not isinstance(entry, dict):
+            continue
+        packages = entry.get("Packages")
+        if not isinstance(packages, list):
+            continue
+        for package in packages:
+            if isinstance(package, dict) and isinstance(package.get("Name"), str):
+                scanned_packages.add(package["Name"])
+    _, _, direct_dependencies = _web_package_metadata(package_manifest)
+    missing = sorted(direct_dependencies.difference(scanned_packages))
+    if missing:
+        raise ArtifactGateError(
+            "trivy web report did not scan direct runtime dependencies: "
+            + ", ".join(missing)
+        )
+    sys.stdout.write(
+        f"trivy web sbom verified: {artifact_name} ({len(scanned_packages)} packages)\n"
+    )
+
+
+def _docker_build_arguments(
+    docker: str,
+    *,
+    image_tag: str,
+    image_id_file: Path,
+    release: ReleaseCoordinates,
+    environment_lock_sha: str,
+    buildx_cache_scope: str | None,
+) -> list[str]:
+    if not image_tag or any(char.isspace() for char in image_tag):
+        raise ArtifactGateError(f"invalid image tag: {image_tag!r}")
+    command = [docker]
+    if buildx_cache_scope is not None:
+        if _BUILDX_CACHE_SCOPE_PATTERN.fullmatch(buildx_cache_scope) is None:
+            raise ArtifactGateError(
+                f"invalid buildx cache scope: {buildx_cache_scope!r}"
+            )
+        command.extend(
+            [
+                "buildx",
+                "build",
+                "--platform",
+                "linux/amd64",
+                "--pull",
+                "--load",
+                "--provenance=false",
+                "--sbom=false",
+                "--cache-from",
+                f"type=gha,scope={buildx_cache_scope}",
+                "--cache-to",
+                f"type=gha,mode=max,scope={buildx_cache_scope}",
+            ]
+        )
+    else:
+        command.extend(["build", "--platform", "linux/amd64", "--pull"])
+    command.extend(
+        [
+            "--iidfile",
+            str(image_id_file),
+            "--file",
+            "deploy/docker/Dockerfile",
+            "--tag",
+            image_tag,
+            "--build-arg",
+            f"DITTO_PRODUCT_VERSION={release.product_version}",
+            "--build-arg",
+            f"DITTO_GIT_SHA={release.git_sha}",
+            "--build-arg",
+            f"DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH={environment_lock_sha}",
+            "--build-arg",
+            f"DITTO_API_CONTRACT_VERSION={release.api_contract_version}",
+            "--build-arg",
+            f"DITTO_API_CONTRACT_SHA256={release.api_contract_sha256}",
+            ".",
+        ]
+    )
+    return command
+
+
+def _resolve_output_dir(workspace: Path, output_dir: Path | None) -> Path:
+    if output_dir is None:
+        return workspace / "dist"
+    expanded = output_dir.expanduser()
+    if expanded.is_absolute():
+        return expanded.resolve()
+    return (workspace / expanded).resolve()
 
 
 def _sha256(path: Path) -> str:
@@ -753,89 +896,14 @@ def _verify_scanner_subject(path: Path, *, image: str, scanner: str) -> None:
     sys.stdout.write(f"{scanner} subject verified: {image}\n")
 
 
-def run_artifact_gate(root: Path) -> None:
-    """Build both artifacts, generate SBOMs, scan the image, and prove readiness."""
-    workspace = root.expanduser().resolve(strict=True)
-    if not (workspace / ".trivyignore").is_file():
-        raise ArtifactGateError(
-            ".trivyignore is missing; the trivy gate mounts it explicitly (#378)"
-        )
-    assert_suppressions_current(workspace / ".trivyignore")
-    docker = _executable("docker")
-    _run(
-        [docker, "version", "--format", "{{.Server.Version}}"],
-        cwd=workspace,
-        timeout_seconds=_DOCKER_PROBE_TIMEOUT_SECONDS,
-    )
-    version, git_sha, contract_sha = _release_identity(workspace)
-    environment_lock_sha = environment_identity(workspace)
-    web_dist = workspace / "apps" / "web" / "dist"
-    _verify_live_runtime_config(web_dist)
-    output = workspace / "dist"
-    output.mkdir(parents=True, exist_ok=True)
-    image = f"ditto-ci:{git_sha[:12]}"
-    image_id_file = output / "image-id.txt"
-    image_id_file.unlink(missing_ok=True)
-    _run(
-        [
-            docker,
-            "build",
-            "--platform",
-            "linux/amd64",
-            "--pull",
-            "--iidfile",
-            str(image_id_file),
-            "--file",
-            "deploy/docker/Dockerfile",
-            "--tag",
-            image,
-            "--build-arg",
-            f"DITTO_PRODUCT_VERSION={version}",
-            "--build-arg",
-            f"DITTO_GIT_SHA={git_sha}",
-            "--build-arg",
-            f"DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH={environment_lock_sha}",
-            "--build-arg",
-            "DITTO_API_CONTRACT_VERSION=v1",
-            "--build-arg",
-            f"DITTO_API_CONTRACT_SHA256={contract_sha}",
-            ".",
-        ],
-        cwd=workspace,
-        timeout_seconds=_DOCKER_BUILD_TIMEOUT_SECONDS,
-    )
-    image = image_id_file.read_text(encoding="utf-8").strip()
-    if re.fullmatch(r"sha256:[0-9a-f]{64}", image) is None:
-        raise ValueError("Docker build did not produce an immutable image ID")
-    sys.stdout.write(f"Artifact subject: {image}\n")
-    sys.stdout.flush()
-    image_tar = output / "ditto-image.tar"
-    web_tar = output / "ditto-web.tar"
-    _run(
-        [docker, "save", "--output", str(image_tar), image],
-        cwd=workspace,
-        timeout_seconds=_DOCKER_EXPORT_TIMEOUT_SECONDS,
-    )
-    config_digest = _archive_image_config(image_tar)
-    sys.stdout.write(f"Exported config subject: {config_digest}\n")
-    git = _executable("git")
-    commit_timestamp = int(
-        _run(
-            [git, "show", "-s", "--format=%ct", git_sha],
-            cwd=workspace,
-            capture_output=True,
-            timeout_seconds=_GIT_TIMEOUT_SECONDS,
-        )
-    )
-    release = ReleaseCoordinates(
-        product_version=version,
-        git_sha=git_sha,
-        api_contract_version="v1",
-        api_contract_sha256=contract_sha,
-    )
-    _normalized_web_tar(web_dist, web_tar, timestamp=commit_timestamp)
-    _verify_web_artifact_metadata(web_tar, release=release)
-
+def _generate_and_scan_sboms(
+    docker: str,
+    workspace: Path,
+    output: Path,
+    *,
+    config_digest: str,
+    web_tar: Path,
+) -> None:
     _run_ephemeral_container(
         docker,
         workspace,
@@ -885,6 +953,109 @@ def run_artifact_gate(root: Path) -> None:
         web_tar=web_tar,
         package_manifest=workspace / "apps" / "web" / "package.json",
     )
+    _run_ephemeral_container(
+        docker,
+        workspace,
+        purpose="trivy-web",
+        arguments=_trivy_web_sbom_arguments(output, workspace),
+        timeout_seconds=_SCANNER_TIMEOUT_SECONDS,
+    )
+    _verify_web_trivy_report(
+        output / "trivy-web.json",
+        package_manifest=workspace / "apps" / "web" / "package.json",
+    )
+
+
+def run_artifact_gate(
+    root: Path,
+    *,
+    expected_version: str | None = None,
+    output_dir: Path | None = None,
+    image_tag: str | None = None,
+    buildx_cache_scope: str | None = None,
+    prune_scanner_reports: bool = False,
+) -> None:
+    """Build both artifacts, generate SBOMs, scan, and prove readiness."""
+    workspace = root.expanduser().resolve(strict=True)
+    if not (workspace / ".trivyignore").is_file():
+        raise ArtifactGateError(
+            ".trivyignore is missing; the trivy gate mounts it explicitly (#378)"
+        )
+    assert_suppressions_current(workspace / ".trivyignore")
+    docker = _executable("docker")
+    _run(
+        [docker, "version", "--format", "{{.Server.Version}}"],
+        cwd=workspace,
+        timeout_seconds=_DOCKER_PROBE_TIMEOUT_SECONDS,
+    )
+    version, git_sha, contract_sha = _release_identity(workspace)
+    if expected_version is not None:
+        if not expected_version.strip():
+            raise ArtifactGateError("expected version must be a non-empty string")
+        if version != expected_version:
+            raise ArtifactGateError(
+                f"expected version {expected_version!r} does not match "
+                + f"package.json version {version!r}"
+            )
+    release = ReleaseCoordinates(
+        product_version=version,
+        git_sha=git_sha,
+        api_contract_version="v1",
+        api_contract_sha256=contract_sha,
+    )
+    environment_lock_sha = environment_identity(workspace)
+    web_dist = workspace / "apps" / "web" / "dist"
+    _verify_live_runtime_config(web_dist)
+    output = _resolve_output_dir(workspace, output_dir)
+    output.mkdir(parents=True, exist_ok=True)
+    for filename in _MANAGED_OUTPUT_FILENAMES:
+        (output / filename).unlink(missing_ok=True)
+    resolved_tag = f"ditto-ci:{git_sha[:12]}" if image_tag is None else image_tag
+    image_id_file = output / "image-id.txt"
+    _run(
+        _docker_build_arguments(
+            docker,
+            image_tag=resolved_tag,
+            image_id_file=image_id_file,
+            release=release,
+            environment_lock_sha=environment_lock_sha,
+            buildx_cache_scope=buildx_cache_scope,
+        ),
+        cwd=workspace,
+        timeout_seconds=_DOCKER_BUILD_TIMEOUT_SECONDS,
+    )
+    image = image_id_file.read_text(encoding="utf-8").strip()
+    if re.fullmatch(r"sha256:[0-9a-f]{64}", image) is None:
+        raise ValueError("Docker build did not produce an immutable image ID")
+    sys.stdout.write(f"Artifact subject: {image}\n")
+    sys.stdout.flush()
+    image_tar = output / "ditto-image.tar"
+    web_tar = output / "ditto-web.tar"
+    _run(
+        [docker, "save", "--output", str(image_tar), image],
+        cwd=workspace,
+        timeout_seconds=_DOCKER_EXPORT_TIMEOUT_SECONDS,
+    )
+    config_digest = _archive_image_config(image_tar)
+    sys.stdout.write(f"Exported config subject: {config_digest}\n")
+    git = _executable("git")
+    commit_timestamp = int(
+        _run(
+            [git, "show", "-s", "--format=%ct", git_sha],
+            cwd=workspace,
+            capture_output=True,
+            timeout_seconds=_GIT_TIMEOUT_SECONDS,
+        )
+    )
+    _normalized_web_tar(web_dist, web_tar, timestamp=commit_timestamp)
+    _verify_web_artifact_metadata(web_tar, release=release)
+    _generate_and_scan_sboms(
+        docker,
+        workspace,
+        output,
+        config_digest=config_digest,
+        web_tar=web_tar,
+    )
     _smoke_container(docker, workspace, image, release=release)
     _run_ephemeral_container(
         docker,
@@ -906,13 +1077,61 @@ def run_artifact_gate(root: Path) -> None:
         "".join(f"{_sha256(path)}  {path.name}\n" for path in evidence_paths),
         encoding="utf-8",
     )
+    if prune_scanner_reports:
+        for filename in _TEMPORARY_REPORT_FILENAMES:
+            (output / filename).unlink(missing_ok=True)
 
 
-def main() -> int:
-    """Run the root-local artifact gate."""
+def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="python -m tooling.release.artifact_gate",
+        description=(
+            "Build, scan, smoke, and checksum the backend OCI image and Web "
+            "release artifact."
+        ),
+    )
+    parser.add_argument(
+        "--expected-version",
+        default=None,
+        help="Require root package.json version to match this exact release version.",
+    )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=None,
+        help="Artifact output directory (defaults to <repo>/dist).",
+    )
+    parser.add_argument(
+        "--image-tag",
+        default=None,
+        help="OCI image tag for docker build (defaults to ditto-ci:<sha12>).",
+    )
+    parser.add_argument(
+        "--buildx-cache-scope",
+        default=None,
+        help="Enable docker buildx --load with GitHub Actions cache scope.",
+    )
+    parser.add_argument(
+        "--prune-scanner-reports",
+        action="store_true",
+        help="Remove temporary scanner/build reports after verification succeeds.",
+    )
+    return parser.parse_args(list(argv) if argv is not None else None)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the root-local or release-configured artifact gate."""
+    args = _parse_args(argv)
     root = Path(__file__).resolve().parents[2]
     try:
-        run_artifact_gate(root)
+        run_artifact_gate(
+            root,
+            expected_version=args.expected_version,
+            output_dir=args.output,
+            image_tag=args.image_tag,
+            buildx_cache_scope=args.buildx_cache_scope,
+            prune_scanner_reports=bool(args.prune_scanner_reports),
+        )
     except (
         ArtifactGateError,
         OSError,

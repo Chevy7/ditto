@@ -16,6 +16,8 @@ from typing import Any
 import pytest
 import yaml
 
+from tooling.release import artifact_gate
+
 ROOT = Path(__file__).resolve().parents[3]
 WORKFLOWS = ROOT / ".github" / "workflows"
 LOCAL_ACTIONS = ROOT / ".github" / "actions"
@@ -1137,6 +1139,30 @@ def test_release_workflow_attests_every_release_artifact() -> None:
         if step.get("name") == "Upload verified release staging"
     )
     assert staging["with"]["retention-days"] == 1
+    verify_step = next(
+        step
+        for step in publish["steps"]
+        if step.get("name") == "Export and verify attestation bundle"
+    )
+    verify_script = verify_step["run"]
+    assert 'gh attestation verify "$subject"' in verify_script
+    for required_subject in (
+        "dist/ditto-image.tar",
+        "dist/ditto-backend.spdx.json",
+        "dist/ditto-web.tar",
+        "dist/ditto-web.spdx.json",
+        "dist/SHA256SUMS",
+    ):
+        assert required_subject in verify_script
+    for required_flag in (
+        "--repo",
+        "--bundle dist/ditto-release.attestation.json",
+        "--signer-workflow",
+        "--source-digest",
+        "--source-ref",
+        "--deny-self-hosted-runners",
+    ):
+        assert required_flag in verify_script
     content = (WORKFLOWS / "release.yml").read_text()
     for required in (
         "actions/attest-build-provenance@",
@@ -1171,7 +1197,7 @@ def test_contract_gate_validates_the_checked_in_policy() -> None:
 
 
 def test_release_requires_main_ci_and_verifies_the_exact_runtime_subject() -> None:
-    """A tag must not turn an unverified commit or unstarted image into a release."""
+    """A tag must pass main CI + Deep CI + unfreeze and delegate to artifact_gate."""
     workflow = _workflow("release.yml")
     steps = workflow["jobs"]["build"]["steps"]
     provenance = next(
@@ -1182,57 +1208,166 @@ def test_release_requires_main_ci_and_verifies_the_exact_runtime_subject() -> No
     for required in (
         "git merge-base --is-ancestor",
         "origin/main",
-        "actions/workflows/ci.yml/runs",
+        "actions/workflows/${workflow_file}/runs",
+        'latest_main_conclusion "ci.yml" \'["push"]\'',
+        'latest_main_conclusion "deep-ci.yml" '
+        + '\'["push","workflow_dispatch","schedule"]\'',
         "head_sha=$GITHUB_SHA",
-        '.event == "push"',
         '.head_branch == "main"',
+        "sort_by([(.run_started_at // .created_at), .id])",
         'latest_conclusion" = "success"',
+        'latest_deep_conclusion" = "success"',
+        "actions/variables/DEEP_LAYER_MERGE_FREEZE",
+        '"404"',
+        "exit 1",
     ):
         assert required in provenance
     assert "status=success" not in provenance
 
-    image_build = next(
-        step for step in steps if step.get("name") == "Build OCI release artifact"
+    # Execute the checked-in jq filter on an equal-second tie to verify the
+    # newer queued/failed run (id=200) is never shadowed by an older success (id=100).
+    jq_bin = shutil.which("jq")
+    assert jq_bin is not None
+    jq_filter = provenance.split("jq --raw-output", 1)[1].split("'", 2)[1]
+    tie_payload = json.dumps(
+        {
+            "workflow_runs": [
+                {
+                    "id": 200,
+                    "head_sha": "a" * 40,
+                    "head_branch": "main",
+                    "event": "workflow_dispatch",
+                    "created_at": "2026-12-11T01:00:05Z",
+                    "run_started_at": None,
+                    "conclusion": None,
+                },
+                {
+                    "id": 100,
+                    "head_sha": "a" * 40,
+                    "head_branch": "main",
+                    "event": "push",
+                    "created_at": "2026-12-11T01:00:05Z",
+                    "run_started_at": "2026-12-11T01:00:05Z",
+                    "conclusion": "success",
+                },
+            ]
+        }
     )
-    assert image_build["with"]["load"] is True
-    assert "ditto-release:${{ github.sha }}" in image_build["with"]["tags"]
+    tie_result = subprocess.run(  # noqa: S603 - executes checked-in jq filter
+        [
+            jq_bin,
+            "--raw-output",
+            "--arg",
+            "sha",
+            "a" * 40,
+            "--argjson",
+            "events",
+            '["push","workflow_dispatch","schedule"]',
+            jq_filter,
+        ],
+        input=tie_payload,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert tie_result.stdout.strip() == ""
 
-    verification = next(
-        step["run"]
+    toolchain_step = next(
+        step
         for step in steps
-        if step.get("name") == "Verify and export the release image"
+        if step.get("uses") == "./.github/actions/setup-toolchain"
     )
-    for required in (
-        "docker image inspect",
-        "65532:65532",
-        "TUSHARE_TOKEN=ci-smoke-offline-credential",
-        "/readyz",
-        "/api/v1/status",
-        ".product_version == $version",
-        ".git_sha == $sha",
-        '.api_contract_version == "v1"',
-        ".api_contract_sha256 == $contract",
-        "docker save --output dist/ditto-image.tar",
-        "trivy:0.74.0@sha256:",
-        "--severity HIGH,CRITICAL",
-        "--ignore-unfixed",
-    ):
-        assert required in verification
+    assert toolchain_step.get("with", {}).get("workspace") == "both"
+    assert any(
+        str(step.get("uses", "")).startswith("docker/setup-buildx-action@")
+        for step in steps
+    )
 
-    sbom = next(
-        step["run"]
-        for step in steps
-        if step.get("name") == "Generate SPDX SBOMs and verify release evidence"
+    web_index, web_step = next(
+        (idx, step)
+        for idx, step in enumerate(steps)
+        if step.get("name") == "Build immutable Web release artifact"
     )
+    expose_index = next(
+        idx
+        for idx, step in enumerate(steps)
+        if step.get("uses") == "./.github/actions/expose-gha-cache"
+    )
+    gate_index, gate_step = next(
+        (idx, step)
+        for idx, step in enumerate(steps)
+        if "tooling.release.artifact_gate" in str(step.get("run", ""))
+    )
+    # Expose GHA cache token only after web-build, immediately before artifact_gate.
+    assert web_index < expose_index < gate_index
+    assert web_step["run"] == "task web-build"
+    assert web_step["env"]["DITTO_PRODUCT_VERSION"] == (
+        "${{ steps.identity.outputs.product_version }}"
+    )
+    assert web_step["env"]["DITTO_GIT_SHA"] == "${{ github.sha }}"
+
+    gate_run = gate_step["run"]
     for required in (
-        "_verify_web_artifact_metadata",
-        "_bind_and_verify_web_sbom",
-        "_canonicalize_spdx_sbom",
-        "apps/web/package.json",
-        "package.json bun.lock",
+        "uv run --no-sync python -m tooling.release.artifact_gate",
+        '--expected-version "${{ steps.identity.outputs.product_version }}"',
+        '--image-tag "ditto-release:${{ github.sha }}"',
+        "--buildx-cache-scope ditto-release",
+        "--prune-scanner-reports",
     ):
-        assert required in sbom
-    assert "$PWD/apps/web/dist:/web:ro" not in sbom
+        assert required in gate_run
+
+    # Build job must not duplicate tar/syft/trivy/docker-save shell logic.
+    build_text = json.dumps(steps)
+    for duplicated in (
+        "docker/build-push-action@",
+        "docker save",
+        "ghcr.io/anchore/syft:",
+        "ghcr.io/aquasecurity/trivy:",
+        "--directory apps/web/dist",
+    ):
+        assert duplicated not in build_text
+
+
+def test_expose_gha_cache_action_forwards_only_cache_variables() -> None:
+    action_dir = LOCAL_ACTIONS / "expose-gha-cache"
+    action_yaml = yaml.safe_load(
+        (action_dir / "action.yml").read_text(encoding="utf-8")
+    )
+    assert action_yaml["runs"]["using"] == "node24"
+    script_path = action_dir / action_yaml["runs"]["main"]
+    assert script_path.is_file()
+
+    node_bin = shutil.which("node")
+    assert node_bin is not None
+    with tempfile.TemporaryDirectory() as temporary:
+        env_file = Path(temporary) / "github_env"
+        env_file.write_text("", encoding="utf-8")
+        completed = subprocess.run(  # noqa: S603 - executes checked-in local action
+            [node_bin, str(script_path)],
+            env={
+                "PATH": os.environ.get("PATH", ""),
+                "GITHUB_ENV": str(env_file),
+                "ACTIONS_CACHE_URL": "https://cache.example/",
+                "ACTIONS_RESULTS_URL": "https://results.example/",
+                "ACTIONS_CACHE_SERVICE_V2": "true",
+                "ACTIONS_RUNTIME_TOKEN": "super-secret-token",
+                "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "must-not-leak",
+            },
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert "::add-mask::super-secret-token" in completed.stdout
+        exported = env_file.read_text(encoding="utf-8")
+        assert "ACTIONS_CACHE_URL<<" in exported
+        assert "https://cache.example/" in exported
+        assert "ACTIONS_RESULTS_URL<<" in exported
+        assert "https://results.example/" in exported
+        assert "ACTIONS_CACHE_SERVICE_V2<<" in exported
+        assert "ACTIONS_RUNTIME_TOKEN<<" in exported
+        assert "super-secret-token" in exported
+        assert "ACTIONS_ID_TOKEN_REQUEST_TOKEN" not in exported
+        assert "must-not-leak" not in exported
 
 
 def test_release_injects_exact_research_code_and_environment_lock() -> None:
@@ -1245,32 +1380,53 @@ def test_release_injects_exact_research_code_and_environment_lock() -> None:
         in dockerfile
     )
 
+    # Build args come from artifact_gate (no unused identity output).
     workflow = _workflow("release.yml")
     steps = workflow["jobs"]["build"]["steps"]
     identity_script = next(
         step["run"] for step in steps if step.get("id") == "identity"
     )
-    assert "tooling.release.environment_identity" in identity_script
-    assert "environment_lock_sha256=" in identity_script
+    assert "environment_lock_sha256=" not in identity_script
 
-    image_build = next(
-        step for step in steps if step.get("name") == "Build OCI release artifact"
+    build_args = artifact_gate._docker_build_arguments(
+        "docker",
+        image_tag="ditto-release:" + "a" * 40,
+        image_id_file=Path("/tmp/image-id.txt"),
+        release=artifact_gate.ReleaseCoordinates(
+            product_version="1.2.3",
+            git_sha="a" * 40,
+            api_contract_version="v1",
+            api_contract_sha256="b" * 64,
+        ),
+        environment_lock_sha="e" * 64,
+        buildx_cache_scope="ditto-release",
     )
-    build_args = image_build["with"]["build-args"]
-    assert "DITTO_GIT_SHA=${{ github.sha }}" in build_args
-    assert (
-        "DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH="
-        "${{ steps.identity.outputs.environment_lock_sha256 }}"
-    ) in build_args
+    assert f"DITTO_GIT_SHA={'a' * 40}" in build_args
+    assert f"DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH={'e' * 64}" in build_args
 
 
 def test_docker_runtime_is_digest_pinned_non_root_and_readyz_gated() -> None:
-    dockerfile = (ROOT / "deploy" / "docker" / "Dockerfile").read_text()
+    dockerfile = (ROOT / "deploy" / "docker" / "Dockerfile").read_text(encoding="utf-8")
     from_lines = [
         line.strip() for line in dockerfile.splitlines() if line.startswith("FROM ")
     ]
     assert len(from_lines) >= 2
     assert all(re.search(r"@sha256:[0-9a-f]{64}", line) for line in from_lines)
+    # Builder and python-runtime must stay on Debian 13 (trixie) matching distroless.
+    assert "slim-bookworm" not in dockerfile
+    trixie_lines = [line for line in from_lines if "slim-trixie@sha256:" in line]
+    assert len(trixie_lines) == 2
+    assert "debian13@sha256:" in dockerfile
+    # Split third-party dependencies into a cached BuildKit layer before copying src.
+    assert "--mount=type=cache,target=/root/.cache/uv" in dockerfile
+    assert "--no-install-workspace" in dockerfile
+    workspace = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    members = workspace["tool"]["uv"]["workspace"]["members"]
+    no_install_idx = dockerfile.index("--no-install-workspace")
+    for member in members:
+        manifest_copy = f"COPY {member}/pyproject.toml ./{member}/pyproject.toml"
+        assert manifest_copy in dockerfile
+        assert dockerfile.index(manifest_copy) < no_install_idx
     assert re.search(r"^USER (?!root|0(?:\D|$))", dockerfile, re.MULTILINE)
     assert "/readyz" in dockerfile
     assert "DITTO_DATA_ROOT" not in dockerfile
@@ -1285,7 +1441,16 @@ def test_container_readiness_smoke_uses_runtime_only_offline_credential() -> Non
     workflow = _workflow("deep-ci.yml")
     steps = workflow["jobs"]["container-smoke"]["steps"]
     assert any(
-        step.get("run") == "uv run --no-sync python -m tooling.release.artifact_gate"
+        str(step.get("uses", "")).startswith("docker/setup-buildx-action@")
+        for step in steps
+    )
+    assert any(
+        step.get("uses") == "./.github/actions/expose-gha-cache" for step in steps
+    )
+    assert any(
+        step.get("run")
+        == "uv run --no-sync python -m tooling.release.artifact_gate "
+        + "--buildx-cache-scope ditto-ci"
         for step in steps
     )
     # 深度层单次共享构建（local-179 Batch 0B）：container-smoke 切为 workspace: python，
@@ -1312,12 +1477,30 @@ def test_container_readiness_smoke_uses_runtime_only_offline_credential() -> Non
     production_config = (ROOT / "config" / "production" / "data_source.env").read_text()
     assert "TUSHARE_TOKEN=your_token_here" not in production_config
 
-    compose = yaml.safe_load(
-        (ROOT / "deploy" / "docker" / "docker-compose.yml").read_text()
+    compose_raw = (ROOT / "deploy" / "docker" / "docker-compose.yml").read_text(
+        encoding="utf-8"
     )
+    assert "/bin/sh" not in compose_raw
+    compose = yaml.safe_load(compose_raw)
     for service_name in ("ditto-api", "ditto-job"):
-        token_input = compose["services"][service_name]["environment"]["TUSHARE_TOKEN"]
+        service = compose["services"][service_name]
+        token_input = service["environment"]["TUSHARE_TOKEN"]
         assert token_input.startswith("${TUSHARE_TOKEN:?")
+        health_test = service["healthcheck"]["test"]
+        assert health_test[:2] == ["CMD", "/usr/local/bin/python"]
+        assert "127.0.0.1:" in health_test[3]
+        assert "status == 200" in health_test[3]
+    job = compose["services"]["ditto-job"]
+    assert job["entrypoint"] == [
+        "/usr/local/bin/python",
+        "-m",
+        "ditto_apps.jobs.container_runner",
+    ]
+    assert job["environment"]["DITTO_PREFECT_WORK_POOL"] == (
+        "${DITTO_PREFECT_WORK_POOL:-default}"
+    )
+    assert job["command"] == ["--pool", "${DITTO_PREFECT_WORK_POOL:-default}"]
+    assert job["stop_grace_period"] == "15s"
 
 
 def test_checked_in_deploy_images_are_immutable() -> None:
@@ -1352,8 +1535,76 @@ def test_codeowners_and_renovate_are_canonical() -> None:
         "docker-compose",
         "npm",
         "pep621",
+        "pre-commit",
+        "custom.regex",
     }
+    # Renovate pre-commit manager defaults to disabled even when in enabledManagers.
+    assert renovate.get("pre-commit") == {"enabled": True}
     assert renovate["automerge"] is False
+
+    docker_custom_managers = [
+        manager
+        for manager in renovate.get("customManagers", [])
+        if manager.get("customType") == "regex"
+        and manager.get("datasourceTemplate") == "docker"
+    ]
+    assert len(docker_custom_managers) == 1
+    scanner_manager = docker_custom_managers[0]
+    assert scanner_manager.get("versioningTemplate") == "docker"
+    file_patterns = [
+        re.compile(pattern.strip("/"))
+        for pattern in scanner_manager["managerFilePatterns"]
+    ]
+    target_files = [
+        ".github/workflows/security.yml",
+        "tooling/release/artifact_gate.py",
+    ]
+    for relative_path in target_files:
+        assert any(pattern.search(relative_path) for pattern in file_patterns), (
+            f"Renovate managerFilePatterns missed {relative_path}"
+        )
+
+    matched_images: dict[str, tuple[str, str]] = {}
+    for raw_pattern in scanner_manager["matchStrings"]:
+        py_pattern = re.compile(
+            re.sub(r"\(\?<([A-Za-z_]\w*)>", r"(?P<\1>", raw_pattern)
+        )
+        for relative_path in target_files:
+            content = (ROOT / relative_path).read_text(encoding="utf-8")
+            for match in py_pattern.finditer(content):
+                dep_name = match.group("depName")
+                current_value = match.group("currentValue")
+                current_digest = match.group("currentDigest")
+                assert current_value
+                assert re.fullmatch(r"sha256:[0-9a-f]{64}", current_digest)
+                matched_images[dep_name] = (current_value, current_digest)
+
+    assert set(matched_images) == {
+        "docker.io/zricethezav/gitleaks",
+        "ghcr.io/google/osv-scanner",
+        "docker.io/lycheeverse/lychee",
+        "ghcr.io/aquasecurity/trivy",
+        "ghcr.io/anchore/syft",
+    }
+
+    container_rule = next(
+        rule
+        for rule in renovate["packageRules"]
+        if rule.get("groupName") == "container-images"
+    )
+    assert {"dockerfile", "docker-compose", "custom.regex"} <= set(
+        container_rule["matchManagers"]
+    )
+    assert container_rule.get("matchDatasources") == ["docker"]
+    assert container_rule.get("pinDigests") is True
+
+    gitleaks_rule = next(
+        rule for rule in renovate["packageRules"] if rule.get("groupName") == "gitleaks"
+    )
+    assert "docker.io/zricethezav/gitleaks" in gitleaks_rule["matchPackageNames"]
+    assert any(
+        "gitleaks/gitleaks" in name for name in gitleaks_rule["matchPackageNames"]
+    )
 
 
 def test_root_ci_includes_security_and_built_artifact_gates() -> None:

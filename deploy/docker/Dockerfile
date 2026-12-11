@@ -1,21 +1,39 @@
 # Renovate updates tags and digests together; builds always consume immutable bases.
 FROM ghcr.io/astral-sh/uv:0.12.7@sha256:95f2aa1fe59274951cfe9b0cbc7972e879ff1004bc8945d130a32eb0dbd85945 AS uv
-FROM docker.io/library/python:3.13.14-slim-bookworm@sha256:67a1e1f215ccda113cfc024e8639049257e88f273898f595b61476d128d387e8 AS builder
+FROM docker.io/library/python:3.13.14-slim-trixie@sha256:9662417aace5ae7b8e2609cce472b72a8958e134ba372808abe9cc1a0c0125e6 AS builder
 
 WORKDIR /opt/ditto
 COPY --from=uv /uv /usr/local/bin/uv
 ENV UV_PYTHON_PREFERENCE=only-system UV_PYTHON_DOWNLOADS=never
 COPY uv.lock pyproject.toml .python-version README.md ./
+COPY packages/agent/pyproject.toml ./packages/agent/pyproject.toml
+COPY packages/analysis/pyproject.toml ./packages/analysis/pyproject.toml
+COPY packages/application/pyproject.toml ./packages/application/pyproject.toml
+COPY packages/backtest/pyproject.toml ./packages/backtest/pyproject.toml
+COPY packages/data/pyproject.toml ./packages/data/pyproject.toml
+COPY packages/execution/pyproject.toml ./packages/execution/pyproject.toml
+COPY packages/features/pyproject.toml ./packages/features/pyproject.toml
+COPY packages/kernel/pyproject.toml ./packages/kernel/pyproject.toml
+COPY packages/platform/pyproject.toml ./packages/platform/pyproject.toml
+COPY packages/portfolio/pyproject.toml ./packages/portfolio/pyproject.toml
+COPY packages/risk/pyproject.toml ./packages/risk/pyproject.toml
+COPY packages/strategy/pyproject.toml ./packages/strategy/pyproject.toml
+COPY apps/backend/pyproject.toml ./apps/backend/pyproject.toml
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --locked --no-dev --all-packages --no-install-workspace --python /usr/local/bin/python
 COPY packages/ ./packages/
 COPY apps/backend/ ./apps/backend/
-RUN uv sync --locked --no-dev --all-packages --no-editable --python /usr/local/bin/python \
+# Keep --locked without --offline here: stage 1 (--no-install-workspace) does not
+# populate PEP 517 build-backend deps (`wheel`) into /root/.cache/uv on cold runners.
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --locked --no-dev --all-packages --no-editable --python /usr/local/bin/python \
     && mkdir -p /runtime/var/lib/ditto/state /runtime/var/cache/ditto /runtime/var/log/ditto \
     && chown -R 65532:65532 /runtime/var \
     && rm -rf /usr/local/lib/python3.13/ensurepip \
     && find /usr/local/lib/python3.13/site-packages -maxdepth 1 \
          \( -name 'pip*' -o -name 'setuptools*' -o -name 'wheel*' \) -exec rm -rf {} +
 
-FROM docker.io/library/python:3.13.14-slim-bookworm@sha256:67a1e1f215ccda113cfc024e8639049257e88f273898f595b61476d128d387e8 AS python-runtime
+FROM docker.io/library/python:3.13.14-slim-trixie@sha256:9662417aace5ae7b8e2609cce472b72a8958e134ba372808abe9cc1a0c0125e6 AS python-runtime
 RUN rm -rf /usr/local/lib/python3.13/ensurepip \
     && find /usr/local/lib/python3.13/site-packages -maxdepth 1 \
          \( -name 'pip*' -o -name 'setuptools*' -o -name 'wheel*' \) -exec rm -rf {} +

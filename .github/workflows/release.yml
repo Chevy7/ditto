@@ -35,35 +35,49 @@ jobs:
       - name: Verify release source provenance
         env:
           GH_TOKEN: ${{ github.token }}
+          FREEZE_TOKEN: ${{ secrets.DITTO_AGENT_PAT || github.token }}
         run: |
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
-          runs_json="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&per_page=100")"
-          latest_conclusion="$(
-            jq --raw-output --arg sha "$GITHUB_SHA" '
+
+          latest_main_conclusion() {
+            local workflow_file="$1"
+            local events_json="$2"
+            local runs_json
+            runs_json="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/${workflow_file}/runs?head_sha=$GITHUB_SHA&per_page=100")"
+            jq --raw-output --arg sha "$GITHUB_SHA" --argjson events "$events_json" '
               [
                 .workflow_runs[]
                 | select(
                     .head_sha == $sha
-                    and .event == "push"
                     and .head_branch == "main"
+                    and (.event as $ev | $events | index($ev) != null)
                   )
               ]
-              | sort_by(.run_started_at // .created_at)
+              | sort_by([(.run_started_at // .created_at), .id])
               | reverse
               | .[0].conclusion // ""
             ' <<<"$runs_json"
-          )"
+          }
+
+          latest_conclusion="$(latest_main_conclusion "ci.yml" '["push"]')"
           test "$latest_conclusion" = "success"
-      - uses: ./.github/actions/setup-bun
-        id: bun
-      - name: Cache Bun install artifacts
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+
+          latest_deep_conclusion="$(latest_main_conclusion "deep-ci.yml" '["push","workflow_dispatch","schedule"]')"
+          test "$latest_deep_conclusion" = "success"
+
+          freeze_status="$(curl -sS -o /tmp/release-freeze.json -w '%{http_code}' \
+            -H "Authorization: Bearer $FREEZE_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/variables/DEEP_LAYER_MERGE_FREEZE")"
+          if [ "$freeze_status" != "404" ]; then
+            echo "Release fail-closed: DEEP_LAYER_MERGE_FREEZE check returned HTTP $freeze_status (expected 404)" >&2
+            cat /tmp/release-freeze.json >&2 || true
+            exit 1
+          fi
+      - uses: ./.github/actions/setup-toolchain
         with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ steps.bun.outputs.version }}-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            bun-${{ runner.os }}-${{ steps.bun.outputs.version }}-
+          workspace: both
       - name: Resolve immutable release identity
         id: identity
         env:
@@ -76,157 +90,30 @@ jobs:
             product_version="$REQUESTED_VERSION"
           fi
           printf '%s' "$product_version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
-          manifest_version="$(python3 -c 'import json; print(json.load(open("package.json", encoding="utf-8"))["version"])')"
+          manifest_version="$(uv run --no-sync python -c 'import json; print(json.load(open("package.json", encoding="utf-8"))["version"])')"
           test "$product_version" = "$manifest_version"
           contract_sha256="$(sha256sum contracts/openapi/v1.json | cut -d ' ' -f 1)"
-          environment_lock_sha256="$(python3 -m tooling.release.environment_identity)"
           {
             echo "product_version=$product_version"
             echo "contract_sha256=$contract_sha256"
-            echo "environment_lock_sha256=$environment_lock_sha256"
           } >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
-      - name: Prepare artifact directory
-        run: mkdir -p dist
-      - name: Install the frozen Web workspace
-        run: bun install --frozen-lockfile --registry=https://registry.npmjs.org
       - name: Build immutable Web release artifact
         env:
           DITTO_PRODUCT_VERSION: ${{ steps.identity.outputs.product_version }}
           DITTO_GIT_SHA: ${{ github.sha }}
           DITTO_API_CONTRACT_VERSION: v1
           DITTO_API_CONTRACT_SHA256: ${{ steps.identity.outputs.contract_sha256 }}
-        run: |
-          bun run --cwd apps/web build
-          source_date_epoch="$(git show -s --format=%ct "$GITHUB_SHA")"
-          tar \
-            --sort=name \
-            --mtime="@$source_date_epoch" \
-            --owner=0 \
-            --group=0 \
-            --numeric-owner \
-            --format=gnu \
-            --create \
-            --file dist/ditto-web.tar \
-            --directory apps/web/dist \
-            .
-      - name: Verify trivy suppression deadlines
-        run: >
-          python3 -c "import sys; sys.path.insert(0, '.');
-          from pathlib import Path;
-          from tooling.release.trivy_ignore import assert_suppressions_current;
-          assert_suppressions_current(Path('.trivyignore'))"
-      - name: Build OCI release artifact
-        id: image
-        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
-        with:
-          context: .
-          platforms: linux/amd64
-          file: deploy/docker/Dockerfile
-          push: false
-          load: true
-          tags: ditto-release:${{ github.sha }}
-          build-args: |
-            DITTO_PRODUCT_VERSION=${{ steps.identity.outputs.product_version }}
-            DITTO_GIT_SHA=${{ github.sha }}
-            DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH=${{ steps.identity.outputs.environment_lock_sha256 }}
-            DITTO_API_CONTRACT_VERSION=v1
-            DITTO_API_CONTRACT_SHA256=${{ steps.identity.outputs.contract_sha256 }}
-          provenance: false
-          sbom: false
-      - name: Verify and export the release image
-        env:
-          IMAGE: ${{ steps.image.outputs.imageid }}
-          PRODUCT_VERSION: ${{ steps.identity.outputs.product_version }}
-          CONTRACT_SHA256: ${{ steps.identity.outputs.contract_sha256 }}
-        run: |
-          test "$(docker image inspect --format '{{.Config.User}}' "$IMAGE")" = "65532:65532"
-          container_id="$(docker run --detach --rm --env TUSHARE_TOKEN=ci-smoke-offline-credential --publish 127.0.0.1::8000 "$IMAGE")"
-          trap 'docker logs "$container_id"; docker stop "$container_id"' EXIT
-          port="$(docker port "$container_id" 8000/tcp | sed 's/.*://')"
-          ready=0
-          for attempt in $(seq 1 60); do
-            echo "release readiness attempt $attempt/60"
-            if curl --fail --silent --show-error "http://127.0.0.1:$port/readyz"; then
-              ready=1
-              break
-            fi
-            sleep 1
-          done
-          test "$ready" -eq 1
-          curl --fail --silent --show-error --max-time 5 "http://127.0.0.1:$port/api/v1/status" \
-            | jq --exit-status --arg version "$PRODUCT_VERSION" --arg sha "$GITHUB_SHA" --arg contract "$CONTRACT_SHA256" \
-                '.product_version == $version and .git_sha == $sha and .api_contract_version == "v1" and .api_contract_sha256 == $contract'
-          docker stop "$container_id"
-          trap - EXIT
-          docker save --output dist/ditto-image.tar "$IMAGE"
-          docker run --rm \
-            --volume "$PWD/dist:/work" \
-            --volume "$PWD/.trivyignore:/work/.trivyignore:ro" \
-            --volume ditto-trivy-cache:/root/.cache/trivy \
-            ghcr.io/aquasecurity/trivy:0.74.0@sha256:62b1e65e8869bc4b4c6aa4fa2b21595256c7c2f6018a9d9ad61caf87187c1969 \
-            image --input /work/ditto-image.tar --format json --output /work/trivy-backend.json --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed --ignorefile /work/.trivyignore
-      - name: Generate SPDX SBOMs and verify release evidence
-        env:
-          PRODUCT_VERSION: ${{ steps.identity.outputs.product_version }}
-          CONTRACT_SHA256: ${{ steps.identity.outputs.contract_sha256 }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/web-sbom/apps/web"
-          install -m 0644 package.json bun.lock "$RUNNER_TEMP/web-sbom/"
-          install -m 0644 apps/web/package.json "$RUNNER_TEMP/web-sbom/apps/web/package.json"
-          docker run --rm \
-            --network none \
-            --volume "$PWD/dist:/work" \
-            ghcr.io/anchore/syft:v1.51.1@sha256:95fe0835e5bebc6f8b1f8acef68d47d63d594ef4c0f25c097ff853b23cbac74c \
-            docker-archive:/work/ditto-image.tar \
-            --output spdx-json=/work/ditto-backend.spdx.json \
-            --output syft-json=/work/ditto-backend.syft.json
-          docker run --rm \
-            --network none \
-            --volume "$RUNNER_TEMP/web-sbom:/web:ro" \
-            --volume "$PWD/dist:/work" \
-            ghcr.io/anchore/syft:v1.51.1@sha256:95fe0835e5bebc6f8b1f8acef68d47d63d594ef4c0f25c097ff853b23cbac74c \
-            dir:/web \
-            --output spdx-json=/work/ditto-web.spdx.json
-          python3 - <<'PY'
-          import os
-          from pathlib import Path
-          from tooling.release.artifact_gate import (
-              ReleaseCoordinates,
-              _archive_image_config,
-              _bind_and_verify_web_sbom,
-              _canonicalize_spdx_sbom,
-              _verify_scanner_subject,
-              _verify_web_artifact_metadata,
-          )
-
-          release = ReleaseCoordinates(
-              product_version=os.environ["PRODUCT_VERSION"],
-              git_sha=os.environ["GITHUB_SHA"],
-              api_contract_version="v1",
-              api_contract_sha256=os.environ["CONTRACT_SHA256"],
-          )
-          config_digest = _archive_image_config(Path("dist/ditto-image.tar"))
-          _verify_scanner_subject(Path("dist/ditto-backend.syft.json"), image=config_digest, scanner="syft")
-          _verify_scanner_subject(Path("dist/trivy-backend.json"), image=config_digest, scanner="trivy")
-          _verify_web_artifact_metadata(Path("dist/ditto-web.tar"), release=release)
-          _canonicalize_spdx_sbom(Path("dist/ditto-backend.spdx.json"), label="backend SPDX SBOM")
-          _bind_and_verify_web_sbom(
-              Path("dist/ditto-web.spdx.json"),
-              web_tar=Path("dist/ditto-web.tar"),
-              package_manifest=Path("apps/web/package.json"),
-          )
-          PY
-          rm dist/ditto-backend.syft.json dist/trivy-backend.json
-          (
-            cd dist
-            sha256sum \
-              ditto-image.tar \
-              ditto-backend.spdx.json \
-              ditto-web.tar \
-              ditto-web.spdx.json \
-              > SHA256SUMS
-          )
+        run: task web-build
+      - name: Expose GHA cache runtime for BuildKit
+        uses: ./.github/actions/expose-gha-cache
+      - name: Build, scan, smoke, and verify release artifacts
+        run: >-
+          uv run --no-sync python -m tooling.release.artifact_gate
+          --expected-version "${{ steps.identity.outputs.product_version }}"
+          --image-tag "ditto-release:${{ github.sha }}"
+          --buildx-cache-scope ditto-release
+          --prune-scanner-reports
       - name: Upload verified release staging
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -268,18 +155,27 @@ jobs:
             dist/SHA256SUMS
       - name: Export and verify attestation bundle
         env:
+          GH_TOKEN: ${{ github.token }}
           ATTESTATION_BUNDLE: ${{ steps.attest.outputs.bundle-path }}
         run: |
           test -n "$ATTESTATION_BUNDLE"
           test -s "$ATTESTATION_BUNDLE"
           install -m 0644 "$ATTESTATION_BUNDLE" dist/ditto-release.attestation.json
-          gh attestation verify dist/ditto-image.tar \
-            --repo "$GITHUB_REPOSITORY" \
-            --bundle dist/ditto-release.attestation.json \
-            --signer-workflow "github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml" \
-            --source-digest "$GITHUB_SHA" \
-            --source-ref "$GITHUB_REF" \
-            --deny-self-hosted-runners
+          for subject in \
+            dist/ditto-image.tar \
+            dist/ditto-backend.spdx.json \
+            dist/ditto-web.tar \
+            dist/ditto-web.spdx.json \
+            dist/SHA256SUMS
+          do
+            gh attestation verify "$subject" \
+              --repo "$GITHUB_REPOSITORY" \
+              --bundle dist/ditto-release.attestation.json \
+              --signer-workflow "github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-digest "$GITHUB_SHA" \
+              --source-ref "$GITHUB_REF" \
+              --deny-self-hosted-runners
+          done
       - name: Upload immutable release artifacts
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:

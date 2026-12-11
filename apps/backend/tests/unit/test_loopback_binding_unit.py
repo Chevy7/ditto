@@ -6,6 +6,7 @@ import inspect
 import tomllib
 from pathlib import Path
 
+import ditto_apps.jobs.container_runner as job_runner
 import ditto_apps.main as app_main
 import yaml
 
@@ -55,13 +56,13 @@ def test_container_listeners_use_bridge_interface_behind_loopback_publication() 
     api_command = compose["services"]["ditto-api"]["command"]
     host_index = api_command.index("--host")
     assert api_command[host_index + 1] == "0.0.0.0"  # noqa: S104 - bridge bind
-    job_command = compose["services"]["ditto-job"]["command"]
-    job_script = job_command[0] if isinstance(job_command, list) else job_command
-    assert "--host 0.0.0.0" in job_script
+    server_command = job_runner.build_server_command()
+    job_host_index = server_command.index("--host")
+    assert server_command[job_host_index + 1] == "0.0.0.0"  # noqa: S104 - bridge bind
 
 
-def test_prefect_job_shell_program_is_one_entrypoint_argument() -> None:
-    """Compose must pass the complete server/readiness/worker program to ``sh -c``."""
+def test_prefect_job_uses_distroless_python_container_runner() -> None:
+    """Distroless image has no /bin/sh; ditto-job must launch Python runner directly."""
     compose = yaml.safe_load(
         (PROJECT_ROOT / "deploy" / "docker" / "docker-compose.yml").read_text(
             encoding="utf-8"
@@ -69,14 +70,30 @@ def test_prefect_job_shell_program_is_one_entrypoint_argument() -> None:
     )
     job = compose["services"]["ditto-job"]
 
-    assert job["entrypoint"] == ["/bin/sh", "-c"]
-    assert isinstance(job["command"], list)
-    assert len(job["command"]) == 1
-    script = job["command"][0]
-    assert "prefect server start --host 0.0.0.0 &" in script
-    assert "server_pid=$$!" in script
-    assert "urllib.request.urlopen" in script
-    assert "exec prefect worker start --pool default" in script
+    assert job["entrypoint"] == [
+        "/usr/local/bin/python",
+        "-m",
+        "ditto_apps.jobs.container_runner",
+    ]
+    assert job["command"] == ["--pool", "${DITTO_PREFECT_WORK_POOL:-default}"]
+    assert job_runner.build_server_command()[1:] == [
+        "-m",
+        "prefect",
+        "server",
+        "start",
+        "--host",
+        "0.0.0.0",  # noqa: S104 - bridge bind behind loopback publication
+        "--port",
+        "4200",
+    ]
+    assert job_runner.build_worker_command(pool="default")[1:] == [
+        "-m",
+        "prefect",
+        "worker",
+        "start",
+        "--pool",
+        "default",
+    ]
 
 
 def test_container_runtime_roots_and_readiness_match_application_contract() -> None:
