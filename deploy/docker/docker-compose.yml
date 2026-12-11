@@ -67,6 +67,7 @@ services:
       TUSHARE_TOKEN: "${TUSHARE_TOKEN:?Set a non-placeholder TUSHARE_TOKEN}"
       PREFECT_HOME: /var/lib/ditto/prefect
       PREFECT_API_DATABASE_CONNECTION_URL: sqlite+aiosqlite:////var/lib/ditto/prefect/prefect.db
+      DITTO_PREFECT_WORK_POOL: ${DITTO_PREFECT_WORK_POOL:-default}
     volumes:
       - ${DITTO_STATE_PATH:-/opt/ditto/state}:/var/lib/ditto/state
       - ${DITTO_CACHE_PATH:-/opt/ditto/cache}:/var/cache/ditto
@@ -90,7 +91,8 @@ services:
       resources:
         limits:
           memory: 2G
-    command: ["--pool", "default"]
+    stop_grace_period: 15s
+    command: ["--pool", "${DITTO_PREFECT_WORK_POOL:-default}"]
 
 networks:
   ditto-network:

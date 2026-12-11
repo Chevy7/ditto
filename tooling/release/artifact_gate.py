@@ -33,6 +33,14 @@ _TEMPORARY_REPORT_FILENAMES = (
     "trivy-backend.json",
     "trivy-web.json",
 )
+_MANAGED_OUTPUT_FILENAMES = (
+    "SHA256SUMS",
+    "ditto-image.tar",
+    "ditto-web.tar",
+    "ditto-backend.spdx.json",
+    "ditto-web.spdx.json",
+    *_TEMPORARY_REPORT_FILENAMES,
+)
 _GIT_SHA_LENGTH = 40
 _HTTP_OK = 200
 _OFFLINE_READINESS_VALUE = "ci-smoke-offline-credential"
@@ -180,7 +188,14 @@ def _syft_sandbox_arguments() -> list[str]:
     ]
 
 
-def _trivy_backend_arguments(output: Path, workspace: Path) -> list[str]:
+def _trivy_arguments(
+    output: Path,
+    workspace: Path,
+    *,
+    subcommand: str,
+    report_filename: str,
+    target_args: Sequence[str],
+) -> list[str]:
     """
     Gate only on fixable HIGH/CRITICAL findings.
 
@@ -198,13 +213,11 @@ def _trivy_backend_arguments(output: Path, workspace: Path) -> list[str]:
         "--volume",
         f"{workspace / '.trivyignore'}:/work/.trivyignore:ro",
         _TRIVY,
-        "image",
-        "--input",
-        "/work/ditto-image.tar",
+        subcommand,
         "--format",
         "json",
         "--output",
-        "/work/trivy-backend.json",
+        f"/work/{report_filename}",
         "--exit-code",
         "1",
         "--severity",
@@ -212,36 +225,33 @@ def _trivy_backend_arguments(output: Path, workspace: Path) -> list[str]:
         "--ignore-unfixed",
         "--ignorefile",
         "/work/.trivyignore",
+        *target_args,
     ]
+
+
+def _trivy_backend_arguments(output: Path, workspace: Path) -> list[str]:
+    """Scan the exported backend OCI image archive for fixable HIGH/CRITICAL CVEs."""
+    return _trivy_arguments(
+        output,
+        workspace,
+        subcommand="image",
+        report_filename="trivy-backend.json",
+        target_args=("--input", "/work/ditto-image.tar"),
+    )
 
 
 def _trivy_web_sbom_arguments(output: Path, workspace: Path) -> list[str]:
     """Scan the bound Web SPDX SBOM for fixable HIGH/CRITICAL vulnerabilities."""
-    return [
-        "--volume",
-        "ditto-trivy-cache:/root/.cache/trivy",
-        "--volume",
-        f"{output}:/work",
-        "--volume",
-        f"{workspace / '.trivyignore'}:/work/.trivyignore:ro",
-        _TRIVY,
-        "sbom",
-        "--format",
-        "json",
-        "--output",
-        "/work/trivy-web.json",
-        "--exit-code",
-        "1",
-        "--severity",
-        "HIGH,CRITICAL",
-        "--ignore-unfixed",
-        "--ignorefile",
-        "/work/.trivyignore",
-        _WEB_SBOM_CONTAINER_PATH,
-    ]
+    return _trivy_arguments(
+        output,
+        workspace,
+        subcommand="sbom",
+        report_filename="trivy-web.json",
+        target_args=("--list-all-pkgs", _WEB_SBOM_CONTAINER_PATH),
+    )
 
 
-def _verify_web_trivy_report(path: Path) -> None:
+def _verify_web_trivy_report(path: Path, *, package_manifest: Path) -> None:
     report = _json_object(path.read_bytes(), label="trivy web report")
     artifact_name = report.get("ArtifactName")
     artifact_type = report.get("ArtifactType")
@@ -250,7 +260,31 @@ def _verify_web_trivy_report(path: Path) -> None:
             "trivy web report subject is invalid: "
             + f"ArtifactName={artifact_name!r}, ArtifactType={artifact_type!r}"
         )
-    sys.stdout.write(f"trivy web sbom verified: {artifact_name}\n")
+    results = report.get("Results")
+    if not isinstance(results, list) or not results:
+        raise ArtifactGateError(
+            "trivy web report decoded zero SBOM results; refusing vacuous pass"
+        )
+    scanned_packages: set[str] = set()
+    for entry in results:
+        if not isinstance(entry, dict):
+            continue
+        packages = entry.get("Packages")
+        if not isinstance(packages, list):
+            continue
+        for package in packages:
+            if isinstance(package, dict) and isinstance(package.get("Name"), str):
+                scanned_packages.add(package["Name"])
+    _, _, direct_dependencies = _web_package_metadata(package_manifest)
+    missing = sorted(direct_dependencies.difference(scanned_packages))
+    if missing:
+        raise ArtifactGateError(
+            "trivy web report did not scan direct runtime dependencies: "
+            + ", ".join(missing)
+        )
+    sys.stdout.write(
+        f"trivy web sbom verified: {artifact_name} ({len(scanned_packages)} packages)\n"
+    )
 
 
 def _docker_build_arguments(
@@ -926,7 +960,10 @@ def _generate_and_scan_sboms(
         arguments=_trivy_web_sbom_arguments(output, workspace),
         timeout_seconds=_SCANNER_TIMEOUT_SECONDS,
     )
-    _verify_web_trivy_report(output / "trivy-web.json")
+    _verify_web_trivy_report(
+        output / "trivy-web.json",
+        package_manifest=workspace / "apps" / "web" / "package.json",
+    )
 
 
 def run_artifact_gate(
@@ -971,7 +1008,7 @@ def run_artifact_gate(
     _verify_live_runtime_config(web_dist)
     output = _resolve_output_dir(workspace, output_dir)
     output.mkdir(parents=True, exist_ok=True)
-    for filename in _TEMPORARY_REPORT_FILENAMES:
+    for filename in _MANAGED_OUTPUT_FILENAMES:
         (output / filename).unlink(missing_ok=True)
     resolved_tag = f"ditto-ci:{git_sha[:12]}" if image_tag is None else image_tag
     image_id_file = output / "image-id.txt"

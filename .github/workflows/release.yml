@@ -39,40 +39,31 @@ jobs:
         run: |
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
-          runs_json="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&per_page=100")"
-          latest_conclusion="$(
-            jq --raw-output --arg sha "$GITHUB_SHA" '
+
+          latest_main_conclusion() {
+            local workflow_file="$1"
+            local events_json="$2"
+            local runs_json
+            runs_json="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/${workflow_file}/runs?head_sha=$GITHUB_SHA&per_page=100")"
+            jq --raw-output --arg sha "$GITHUB_SHA" --argjson events "$events_json" '
               [
                 .workflow_runs[]
                 | select(
                     .head_sha == $sha
-                    and .event == "push"
                     and .head_branch == "main"
+                    and (.event as $ev | $events | index($ev) != null)
                   )
               ]
-              | sort_by(.run_started_at // .created_at)
+              | sort_by([(.run_started_at // .created_at), .id])
               | reverse
               | .[0].conclusion // ""
             ' <<<"$runs_json"
-          )"
+          }
+
+          latest_conclusion="$(latest_main_conclusion "ci.yml" '["push"]')"
           test "$latest_conclusion" = "success"
 
-          deep_runs_json="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deep-ci.yml/runs?head_sha=$GITHUB_SHA&per_page=100")"
-          latest_deep_conclusion="$(
-            jq --raw-output --arg sha "$GITHUB_SHA" '
-              [
-                .workflow_runs[]
-                | select(
-                    .head_sha == $sha
-                    and .head_branch == "main"
-                    and (.event == "push" or .event == "workflow_dispatch" or .event == "schedule")
-                  )
-              ]
-              | sort_by(.run_started_at // .created_at)
-              | reverse
-              | .[0].conclusion // ""
-            ' <<<"$deep_runs_json"
-          )"
+          latest_deep_conclusion="$(latest_main_conclusion "deep-ci.yml" '["push","workflow_dispatch","schedule"]')"
           test "$latest_deep_conclusion" = "success"
 
           freeze_status="$(curl -sS -o /tmp/release-freeze.json -w '%{http_code}' \
@@ -102,15 +93,11 @@ jobs:
           manifest_version="$(uv run --no-sync python -c 'import json; print(json.load(open("package.json", encoding="utf-8"))["version"])')"
           test "$product_version" = "$manifest_version"
           contract_sha256="$(sha256sum contracts/openapi/v1.json | cut -d ' ' -f 1)"
-          environment_lock_sha256="$(uv run --no-sync python -m tooling.release.environment_identity)"
           {
             echo "product_version=$product_version"
             echo "contract_sha256=$contract_sha256"
-            echo "environment_lock_sha256=$environment_lock_sha256"
           } >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
-      - name: Expose GHA cache runtime for BuildKit
-        uses: ./.github/actions/expose-gha-cache
       - name: Build immutable Web release artifact
         env:
           DITTO_PRODUCT_VERSION: ${{ steps.identity.outputs.product_version }}
@@ -118,6 +105,8 @@ jobs:
           DITTO_API_CONTRACT_VERSION: v1
           DITTO_API_CONTRACT_SHA256: ${{ steps.identity.outputs.contract_sha256 }}
         run: task web-build
+      - name: Expose GHA cache runtime for BuildKit
+        uses: ./.github/actions/expose-gha-cache
       - name: Build, scan, smoke, and verify release artifacts
         run: >-
           uv run --no-sync python -m tooling.release.artifact_gate

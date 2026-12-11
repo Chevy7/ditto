@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import http.client
+import math
 import os
 import signal
 import subprocess
@@ -106,8 +107,8 @@ def build_server_command(
     host: str = DEFAULT_SERVER_HOST,
     port: int = DEFAULT_SERVER_PORT,
 ) -> list[str]:
-    """Build the shell-free Prefect server argv."""
-    command = [
+    """Build the shell-free Prefect server argv with explicit port binding."""
+    return [
         sys.executable,
         "-m",
         "prefect",
@@ -115,10 +116,9 @@ def build_server_command(
         "start",
         "--host",
         host,
+        "--port",
+        str(port),
     ]
-    if port != DEFAULT_SERVER_PORT:
-        command.extend(["--port", str(port)])
-    return command
 
 
 def build_worker_command(*, pool: str = DEFAULT_WORK_POOL) -> list[str]:
@@ -141,7 +141,8 @@ def build_worker_env(
 ) -> dict[str, str]:
     """Ensure the co-located worker talks to the local Prefect server."""
     env = dict(base_env)
-    env.setdefault("PREFECT_API_URL", f"http://127.0.0.1:{port}/api")
+    if not env.get("PREFECT_API_URL", "").strip():
+        env["PREFECT_API_URL"] = f"http://127.0.0.1:{port}/api"
     return env
 
 
@@ -156,22 +157,30 @@ def _normalize_exit_code(returncode: int, *, zero_as_error: bool = False) -> int
 def _terminate_process(
     process: _ProcessLike,
     *,
+    label: str,
     timeout_seconds: float,
 ) -> None:
     if process.poll() is not None:
         return
     try:
         process.terminate()
-    except ProcessLookupError:
+    except OSError as error:
+        sys.stderr.write(f"ditto-job: failed to terminate {label}: {error}\n")
         return
     try:
         process.wait(timeout=timeout_seconds)
     except subprocess.TimeoutExpired:
         try:
             process.kill()
-        except ProcessLookupError:
+        except OSError as error:
+            sys.stderr.write(f"ditto-job: failed to kill {label}: {error}\n")
             return
-        process.wait(timeout=timeout_seconds)
+        try:
+            process.wait(timeout=timeout_seconds)
+        except (subprocess.TimeoutExpired, OSError) as error:
+            sys.stderr.write(f"ditto-job: failed to reap {label} after kill: {error}\n")
+    except OSError as error:
+        sys.stderr.write(f"ditto-job: error waiting for {label}: {error}\n")
 
 
 def _validate_config(config: RunnerConfig) -> None:
@@ -189,8 +198,8 @@ def _validate_config(config: RunnerConfig) -> None:
         ("request_timeout", config.request_timeout),
         ("shutdown_timeout", config.shutdown_timeout),
     ):
-        if value <= 0:
-            raise ValueError(f"{name} must be positive: {value}")
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError(f"{name} must be finite and positive: {value}")
 
 
 def _wait_for_server_health(
@@ -200,26 +209,27 @@ def _wait_for_server_health(
     runtime: RunnerRuntime,
     health_url: str,
     stop_requested: Callable[[], int | None],
-) -> tuple[bool, int]:
+) -> int | None:
+    """Return ``None`` when server is healthy, otherwise the exit code to return."""
     deadline = runtime.monotonic() + config.health_timeout
     while True:
         if stop_requested() is not None:
-            return False, 0
+            return 0
         server_rc = server.poll()
         if server_rc is not None:
             sys.stderr.write(
                 f"ditto-job: prefect server exited early with code {server_rc}\n"
             )
-            return False, _normalize_exit_code(server_rc, zero_as_error=True)
+            return _normalize_exit_code(server_rc, zero_as_error=True)
         if runtime.probe_health(health_url, config.request_timeout):
-            return True, 0
+            return None
         remaining = deadline - runtime.monotonic()
         if remaining <= 0:
             sys.stderr.write(
                 "ditto-job: prefect server health check timed out after "
                 + f"{config.health_timeout:.1f}s ({health_url})\n"
             )
-            return False, 1
+            return 1
         runtime.sleep(min(config.poll_interval, remaining))
 
 
@@ -238,9 +248,9 @@ def _supervise_processes(
         worker_rc = worker.poll()
         if worker_rc is not None:
             sys.stderr.write(
-                f"ditto-job: prefect worker exited with code {worker_rc}\n"
+                f"ditto-job: prefect worker exited unexpectedly with code {worker_rc}\n"
             )
-            return _normalize_exit_code(worker_rc)
+            return _normalize_exit_code(worker_rc, zero_as_error=True)
         server_rc = server.poll()
         if server_rc is not None:
             sys.stderr.write(
@@ -279,45 +289,58 @@ def run_container_job(
     health_url = f"http://127.0.0.1:{resolved_config.port}/api/health"
 
     try:
-        server = resolved_runtime.popen(
-            build_server_command(
-                host=resolved_config.host,
-                port=resolved_config.port,
+        try:
+            server = resolved_runtime.popen(
+                build_server_command(
+                    host=resolved_config.host,
+                    port=resolved_config.port,
+                )
             )
-        )
-        ready, exit_code = _wait_for_server_health(
-            server,
-            config=resolved_config,
-            runtime=resolved_runtime,
-            health_url=health_url,
-            stop_requested=lambda: stop_signal,
-        )
-        if not ready:
-            return exit_code
-        if stop_signal is not None:
-            return 0
-        worker = resolved_runtime.popen(
-            build_worker_command(pool=resolved_config.pool),
-            env=build_worker_env(os.environ, port=resolved_config.port),
-        )
-        return _supervise_processes(
-            server,
-            worker,
-            poll_interval=resolved_config.poll_interval,
-            sleep=resolved_runtime.sleep,
-            stop_requested=lambda: stop_signal,
-        )
+            readiness_exit = _wait_for_server_health(
+                server,
+                config=resolved_config,
+                runtime=resolved_runtime,
+                health_url=health_url,
+                stop_requested=lambda: stop_signal,
+            )
+            if readiness_exit is not None:
+                return readiness_exit
+            if stop_signal is not None:
+                return 0
+            worker = resolved_runtime.popen(
+                build_worker_command(pool=resolved_config.pool),
+                env=build_worker_env(os.environ, port=resolved_config.port),
+            )
+            return _supervise_processes(
+                server,
+                worker,
+                poll_interval=resolved_config.poll_interval,
+                sleep=resolved_runtime.sleep,
+                stop_requested=lambda: stop_signal,
+            )
+        finally:
+            per_process_timeout = resolved_config.shutdown_timeout / 2.0
+            if worker is not None:
+                _terminate_process(
+                    worker,
+                    label="prefect worker",
+                    timeout_seconds=per_process_timeout,
+                )
+            if server is not None:
+                _terminate_process(
+                    server,
+                    label="prefect server",
+                    timeout_seconds=per_process_timeout,
+                )
     finally:
-        if worker is not None:
-            _terminate_process(worker, timeout_seconds=resolved_config.shutdown_timeout)
-        if server is not None:
-            _terminate_process(server, timeout_seconds=resolved_config.shutdown_timeout)
         for sig, previous in previous_handlers.items():
             signal.signal(sig, previous)
 
 
 def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
-    default_pool = os.environ.get("DITTO_PREFECT_WORK_POOL") or DEFAULT_WORK_POOL
+    default_pool = (
+        os.environ.get("DITTO_PREFECT_WORK_POOL", "").strip() or DEFAULT_WORK_POOL
+    )
     parser = argparse.ArgumentParser(
         prog="python -m ditto_apps.jobs.container_runner",
         description="Run Prefect server and worker inside the Distroless job image.",
@@ -327,58 +350,14 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=default_pool,
         help="Prefect work pool name (defaults to DITTO_PREFECT_WORK_POOL or default).",
     )
-    parser.add_argument(
-        "--host",
-        default=DEFAULT_SERVER_HOST,
-        help="Bind host for Prefect server (default: 0.0.0.0).",
-    )
-    parser.add_argument(
-        "--port",
-        type=int,
-        default=DEFAULT_SERVER_PORT,
-        help="Port for Prefect server (default: 4200).",
-    )
-    parser.add_argument(
-        "--health-timeout",
-        type=float,
-        default=DEFAULT_HEALTH_TIMEOUT_SECONDS,
-        help="Seconds to wait for Prefect server readiness (default: 30).",
-    )
-    parser.add_argument(
-        "--poll-interval",
-        type=float,
-        default=DEFAULT_POLL_INTERVAL_SECONDS,
-        help="Seconds between health polls (default: 1).",
-    )
-    parser.add_argument(
-        "--request-timeout",
-        type=float,
-        default=DEFAULT_REQUEST_TIMEOUT_SECONDS,
-        help="Timeout in seconds for each health request (default: 3).",
-    )
-    parser.add_argument(
-        "--shutdown-timeout",
-        type=float,
-        default=DEFAULT_SHUTDOWN_TIMEOUT_SECONDS,
-        help="Seconds to wait before SIGKILL during shutdown (default: 10).",
-    )
     return parser.parse_args(list(argv) if argv is not None else None)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entrypoint for the Distroless Prefect job container."""
     args = _parse_args(argv)
-    config = RunnerConfig(
-        pool=args.pool,
-        host=args.host,
-        port=args.port,
-        health_timeout=args.health_timeout,
-        poll_interval=args.poll_interval,
-        request_timeout=args.request_timeout,
-        shutdown_timeout=args.shutdown_timeout,
-    )
     try:
-        return run_container_job(config)
+        return run_container_job(RunnerConfig(pool=args.pool))
     except ValueError as error:
         sys.stderr.write(f"ditto-job: invalid configuration: {error}\n")
         return 2

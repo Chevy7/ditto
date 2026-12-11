@@ -23,6 +23,8 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --all-packages --no-install-workspace --python /usr/local/bin/python
 COPY packages/ ./packages/
 COPY apps/backend/ ./apps/backend/
+# Keep --locked without --offline here: stage 1 (--no-install-workspace) does not
+# populate PEP 517 build-backend deps (`wheel`) into /root/.cache/uv on cold runners.
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --all-packages --no-editable --python /usr/local/bin/python \
     && mkdir -p /runtime/var/lib/ditto/state /runtime/var/cache/ditto /runtime/var/log/ditto \

@@ -571,6 +571,7 @@ def test_trivy_web_sbom_arguments_and_report_verification(tmp_path: Path) -> Non
     )
     assert "sbom" in arguments
     assert "--ignore-unfixed" in arguments
+    assert "--list-all-pkgs" in arguments
     assert arguments[arguments.index("--format") + 1] == "json"
     assert arguments[arguments.index("--output") + 1] == "/work/trivy-web.json"
     assert arguments[arguments.index("--exit-code") + 1] == "1"
@@ -578,8 +579,48 @@ def test_trivy_web_sbom_arguments_and_report_verification(tmp_path: Path) -> Non
     assert arguments[arguments.index("--ignorefile") + 1] == "/work/.trivyignore"
     assert arguments[-1] == "/work/ditto-web.spdx.json"
 
+    manifest = tmp_path / "package.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "name": "@ditto/web",
+                "version": "1.2.3",
+                "dependencies": {
+                    "@tanstack/react-router": "1.168.48",
+                    "react": "19.2.4",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
     valid_report = tmp_path / "trivy-web.json"
     valid_report.write_text(
+        json.dumps(
+            {
+                "ArtifactName": "/work/ditto-web.spdx.json",
+                "ArtifactType": "spdx",
+                "Results": [
+                    {
+                        "Target": "/work/ditto-web.spdx.json",
+                        "Type": "npm",
+                        "Packages": [
+                            {"Name": "react", "Version": "19.2.4"},
+                            {
+                                "Name": "@tanstack/react-router",
+                                "Version": "1.168.48",
+                            },
+                        ],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    artifact_gate._verify_web_trivy_report(valid_report, package_manifest=manifest)
+
+    # Empty Results must fail closed rather than pass vacuously.
+    empty_report = tmp_path / "trivy-web-empty.json"
+    empty_report.write_text(
         json.dumps(
             {
                 "ArtifactName": "/work/ditto-web.spdx.json",
@@ -589,7 +630,27 @@ def test_trivy_web_sbom_arguments_and_report_verification(tmp_path: Path) -> Non
         ),
         encoding="utf-8",
     )
-    artifact_gate._verify_web_trivy_report(valid_report)
+    with pytest.raises(artifact_gate.ArtifactGateError, match=r"zero SBOM results"):
+        artifact_gate._verify_web_trivy_report(empty_report, package_manifest=manifest)
+
+    # Missing direct dependency in scanned packages must fail closed.
+    partial_report = tmp_path / "trivy-web-partial.json"
+    partial_report.write_text(
+        json.dumps(
+            {
+                "ArtifactName": "/work/ditto-web.spdx.json",
+                "ArtifactType": "spdx",
+                "Results": [{"Packages": [{"Name": "react", "Version": "19.2.4"}]}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(
+        artifact_gate.ArtifactGateError, match=r"direct runtime.*react-router"
+    ):
+        artifact_gate._verify_web_trivy_report(
+            partial_report, package_manifest=manifest
+        )
 
     bad_report = tmp_path / "trivy-web-bad.json"
     bad_report.write_text(
@@ -597,7 +658,7 @@ def test_trivy_web_sbom_arguments_and_report_verification(tmp_path: Path) -> Non
         encoding="utf-8",
     )
     with pytest.raises(artifact_gate.ArtifactGateError, match=r"trivy web"):
-        artifact_gate._verify_web_trivy_report(bad_report)
+        artifact_gate._verify_web_trivy_report(bad_report, package_manifest=manifest)
 
 
 def test_docker_build_arguments_support_default_and_buildx_gha_cache() -> None:
@@ -649,6 +710,21 @@ def test_docker_build_arguments_support_default_and_buildx_gha_cache() -> None:
         )
 
 
+def _stage_web_manifest(root: Path) -> None:
+    manifest = root / "apps" / "web" / "package.json"
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_text(
+        json.dumps(
+            {
+                "name": "@ditto/web",
+                "version": "1.2.3",
+                "dependencies": {"react": "19.2.4"},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
 def _install_full_gate_stubs(
     monkeypatch: pytest.MonkeyPatch,
     *,
@@ -657,10 +733,13 @@ def _install_full_gate_stubs(
     ephemeral_purposes: list[str],
     build_commands: list[list[str]],
     fail_web_trivy: bool = False,
+    fail_build: bool = False,
 ) -> None:
     def fake_run(command: list[str], **_kwargs: object) -> str:
         if "build" in command[:3]:
             build_commands.append(command)
+            if fail_build:
+                raise artifact_gate.ArtifactGateError("docker build failed")
             Path(command[command.index("--iidfile") + 1]).write_text(
                 image_id, encoding="utf-8"
             )
@@ -706,7 +785,9 @@ def _install_full_gate_stubs(
                     {
                         "ArtifactName": "/work/ditto-web.spdx.json",
                         "ArtifactType": "spdx",
-                        "Results": [],
+                        "Results": [
+                            {"Packages": [{"Name": "react", "Version": "19.2.4"}]}
+                        ],
                     }
                 ),
                 encoding="utf-8",
@@ -739,32 +820,50 @@ def _install_full_gate_stubs(
         monkeypatch.setattr(artifact_gate, name, lambda *_args, **_kwargs: None)
 
 
-def test_web_trivy_failure_blocks_gate_before_checksums(
+def test_web_trivy_failure_and_early_build_failure_clear_stale_checksums(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     _stage_current_trivyignore(tmp_path)
-    _install_full_gate_stubs(
-        monkeypatch,
-        image_id="sha256:" + "d" * 64,
-        config_digest="sha256:" + "e" * 64,
-        ephemeral_purposes=[],
-        build_commands=[],
-        fail_web_trivy=True,
-    )
-    out_fail = tmp_path / "out-fail"
-    with pytest.raises(artifact_gate.ArtifactGateError, match=r"trivy sbom"):
-        artifact_gate.run_artifact_gate(
-            tmp_path,
-            expected_version="1.2.3",
-            output_dir=out_fail,
+    _stage_web_manifest(tmp_path)
+
+    for fail_build, fail_web_trivy, match in (
+        (True, False, r"docker build failed"),
+        (False, True, r"trivy sbom"),
+    ):
+        _install_full_gate_stubs(
+            monkeypatch,
+            image_id="sha256:" + "d" * 64,
+            config_digest="sha256:" + "e" * 64,
+            ephemeral_purposes=[],
+            build_commands=[],
+            fail_build=fail_build,
+            fail_web_trivy=fail_web_trivy,
         )
-    assert not (out_fail / "SHA256SUMS").exists()
+        out_fail = tmp_path / f"out-fail-{fail_build}"
+        out_fail.mkdir(parents=True, exist_ok=True)
+        for stale in (
+            "SHA256SUMS",
+            "ditto-image.tar",
+            "ditto-web.tar",
+            "ditto-backend.spdx.json",
+            "ditto-web.spdx.json",
+        ):
+            (out_fail / stale).write_text("stale", encoding="utf-8")
+
+        with pytest.raises(artifact_gate.ArtifactGateError, match=match):
+            artifact_gate.run_artifact_gate(
+                tmp_path,
+                expected_version="1.2.3",
+                output_dir=out_fail,
+            )
+        assert not (out_fail / "SHA256SUMS").exists()
 
 
 def test_prune_scanner_reports_keeps_exact_release_artifacts(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     _stage_current_trivyignore(tmp_path)
+    _stage_web_manifest(tmp_path)
     ephemeral_purposes: list[str] = []
     build_commands: list[list[str]] = []
     _install_full_gate_stubs(

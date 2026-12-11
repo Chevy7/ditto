@@ -75,7 +75,7 @@ def test_prefect_job_uses_distroless_python_container_runner() -> None:
         "-m",
         "ditto_apps.jobs.container_runner",
     ]
-    assert job["command"] == ["--pool", "default"]
+    assert job["command"] == ["--pool", "${DITTO_PREFECT_WORK_POOL:-default}"]
     assert job_runner.build_server_command()[1:] == [
         "-m",
         "prefect",
@@ -83,6 +83,8 @@ def test_prefect_job_uses_distroless_python_container_runner() -> None:
         "start",
         "--host",
         "0.0.0.0",  # noqa: S104 - bridge bind behind loopback publication
+        "--port",
+        "4200",
     ]
     assert job_runner.build_worker_command(pool="default")[1:] == [
         "-m",

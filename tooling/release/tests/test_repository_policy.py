@@ -16,6 +16,8 @@ from typing import Any
 import pytest
 import yaml
 
+from tooling.release import artifact_gate
+
 ROOT = Path(__file__).resolve().parents[3]
 WORKFLOWS = ROOT / ".github" / "workflows"
 LOCAL_ACTIONS = ROOT / ".github" / "actions"
@@ -1206,13 +1208,13 @@ def test_release_requires_main_ci_and_verifies_the_exact_runtime_subject() -> No
     for required in (
         "git merge-base --is-ancestor",
         "origin/main",
-        "actions/workflows/ci.yml/runs",
-        "actions/workflows/deep-ci.yml/runs",
+        "actions/workflows/${workflow_file}/runs",
+        'latest_main_conclusion "ci.yml" \'["push"]\'',
+        'latest_main_conclusion "deep-ci.yml" '
+        + '\'["push","workflow_dispatch","schedule"]\'',
         "head_sha=$GITHUB_SHA",
-        '.event == "push"',
         '.head_branch == "main"',
-        '"workflow_dispatch"',
-        '"schedule"',
+        "sort_by([(.run_started_at // .created_at), .id])",
         'latest_conclusion" = "success"',
         'latest_deep_conclusion" = "success"',
         "actions/variables/DEEP_LAYER_MERGE_FREEZE",
@@ -1221,6 +1223,54 @@ def test_release_requires_main_ci_and_verifies_the_exact_runtime_subject() -> No
     ):
         assert required in provenance
     assert "status=success" not in provenance
+
+    # Execute the checked-in jq filter on an equal-second tie to verify the
+    # newer queued/failed run (id=200) is never shadowed by an older success (id=100).
+    jq_bin = shutil.which("jq")
+    assert jq_bin is not None
+    jq_filter = provenance.split("jq --raw-output", 1)[1].split("'", 2)[1]
+    tie_payload = json.dumps(
+        {
+            "workflow_runs": [
+                {
+                    "id": 200,
+                    "head_sha": "a" * 40,
+                    "head_branch": "main",
+                    "event": "workflow_dispatch",
+                    "created_at": "2026-12-11T01:00:05Z",
+                    "run_started_at": None,
+                    "conclusion": None,
+                },
+                {
+                    "id": 100,
+                    "head_sha": "a" * 40,
+                    "head_branch": "main",
+                    "event": "push",
+                    "created_at": "2026-12-11T01:00:05Z",
+                    "run_started_at": "2026-12-11T01:00:05Z",
+                    "conclusion": "success",
+                },
+            ]
+        }
+    )
+    tie_result = subprocess.run(  # noqa: S603 - executes checked-in jq filter
+        [
+            jq_bin,
+            "--raw-output",
+            "--arg",
+            "sha",
+            "a" * 40,
+            "--argjson",
+            "events",
+            '["push","workflow_dispatch","schedule"]',
+            jq_filter,
+        ],
+        input=tie_payload,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert tie_result.stdout.strip() == ""
 
     toolchain_step = next(
         step
@@ -1232,26 +1282,30 @@ def test_release_requires_main_ci_and_verifies_the_exact_runtime_subject() -> No
         str(step.get("uses", "")).startswith("docker/setup-buildx-action@")
         for step in steps
     )
-    assert any(
-        step.get("uses") == "./.github/actions/expose-gha-cache" for step in steps
-    )
 
-    web_step = next(
-        step
-        for step in steps
+    web_index, web_step = next(
+        (idx, step)
+        for idx, step in enumerate(steps)
         if step.get("name") == "Build immutable Web release artifact"
     )
+    expose_index = next(
+        idx
+        for idx, step in enumerate(steps)
+        if step.get("uses") == "./.github/actions/expose-gha-cache"
+    )
+    gate_index, gate_step = next(
+        (idx, step)
+        for idx, step in enumerate(steps)
+        if "tooling.release.artifact_gate" in str(step.get("run", ""))
+    )
+    # Expose GHA cache token only after web-build, immediately before artifact_gate.
+    assert web_index < expose_index < gate_index
     assert web_step["run"] == "task web-build"
     assert web_step["env"]["DITTO_PRODUCT_VERSION"] == (
         "${{ steps.identity.outputs.product_version }}"
     )
     assert web_step["env"]["DITTO_GIT_SHA"] == "${{ github.sha }}"
 
-    gate_step = next(
-        step
-        for step in steps
-        if "tooling.release.artifact_gate" in str(step.get("run", ""))
-    )
     gate_run = gate_step["run"]
     for required in (
         "uv run --no-sync python -m tooling.release.artifact_gate",
@@ -1326,19 +1380,29 @@ def test_release_injects_exact_research_code_and_environment_lock() -> None:
         in dockerfile
     )
 
+    # Build args come from artifact_gate (no unused identity output).
     workflow = _workflow("release.yml")
     steps = workflow["jobs"]["build"]["steps"]
     identity_script = next(
         step["run"] for step in steps if step.get("id") == "identity"
     )
-    assert "tooling.release.environment_identity" in identity_script
-    assert "environment_lock_sha256=" in identity_script
+    assert "environment_lock_sha256=" not in identity_script
 
-    gate_source = (ROOT / "tooling" / "release" / "artifact_gate.py").read_text(
-        encoding="utf-8"
+    build_args = artifact_gate._docker_build_arguments(
+        "docker",
+        image_tag="ditto-release:" + "a" * 40,
+        image_id_file=Path("/tmp/image-id.txt"),
+        release=artifact_gate.ReleaseCoordinates(
+            product_version="1.2.3",
+            git_sha="a" * 40,
+            api_contract_version="v1",
+            api_contract_sha256="b" * 64,
+        ),
+        environment_lock_sha="e" * 64,
+        buildx_cache_scope="ditto-release",
     )
-    assert "DITTO_GIT_SHA={release.git_sha}" in gate_source
-    assert "DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH={environment_lock_sha}" in gate_source
+    assert f"DITTO_GIT_SHA={'a' * 40}" in build_args
+    assert f"DITTO_RESEARCH_ENVIRONMENT_LOCK_HASH={'e' * 64}" in build_args
 
 
 def test_docker_runtime_is_digest_pinned_non_root_and_readyz_gated() -> None:
@@ -1432,7 +1496,11 @@ def test_container_readiness_smoke_uses_runtime_only_offline_credential() -> Non
         "-m",
         "ditto_apps.jobs.container_runner",
     ]
-    assert job["command"] == ["--pool", "default"]
+    assert job["environment"]["DITTO_PREFECT_WORK_POOL"] == (
+        "${DITTO_PREFECT_WORK_POOL:-default}"
+    )
+    assert job["command"] == ["--pool", "${DITTO_PREFECT_WORK_POOL:-default}"]
+    assert job["stop_grace_period"] == "15s"
 
 
 def test_checked_in_deploy_images_are_immutable() -> None:
@@ -1470,6 +1538,8 @@ def test_codeowners_and_renovate_are_canonical() -> None:
         "pre-commit",
         "custom.regex",
     }
+    # Renovate pre-commit manager defaults to disabled even when in enabledManagers.
+    assert renovate.get("pre-commit") == {"enabled": True}
     assert renovate["automerge"] is False
 
     docker_custom_managers = [
@@ -1480,6 +1550,7 @@ def test_codeowners_and_renovate_are_canonical() -> None:
     ]
     assert len(docker_custom_managers) == 1
     scanner_manager = docker_custom_managers[0]
+    assert scanner_manager.get("versioningTemplate") == "docker"
     file_patterns = [
         re.compile(pattern.strip("/"))
         for pattern in scanner_manager["managerFilePatterns"]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import http.server
+import math
 import os
 import signal
 import subprocess
@@ -27,6 +28,7 @@ class _FakeProcess:
         poll_sequence: Sequence[int | None] | None = None,
         terminate_returncode: int = 0,
         timeout_on_terminate: bool = False,
+        timeout_after_kill: bool = False,
         on_poll: Callable[[int], None] | None = None,
     ) -> None:
         self.command = command
@@ -34,11 +36,13 @@ class _FakeProcess:
         self._poll_sequence = list(poll_sequence) if poll_sequence is not None else []
         self._terminate_returncode = terminate_returncode
         self._timeout_on_terminate = timeout_on_terminate
+        self._timeout_after_kill = timeout_after_kill
         self._on_poll = on_poll
         self.returncode: int | None = None
         self.terminated = False
         self.killed = False
         self.poll_calls = 0
+        self.wait_timeouts: list[float | None] = []
 
     def poll(self) -> int | None:
         self.poll_calls += 1
@@ -60,9 +64,13 @@ class _FakeProcess:
 
     def kill(self) -> None:
         self.killed = True
-        self.returncode = -signal.SIGKILL
+        if not self._timeout_after_kill:
+            self.returncode = -signal.SIGKILL
 
     def wait(self, timeout: float | None = None) -> int:
+        self.wait_timeouts.append(timeout)
+        if self._timeout_after_kill:
+            raise subprocess.TimeoutExpired(self.command, timeout=timeout or 0.0)
         if self._timeout_on_terminate and not self.killed:
             raise subprocess.TimeoutExpired(self.command, timeout=timeout or 0.0)
         if self.returncode is None:
@@ -141,6 +149,8 @@ def test_runner_starts_server_waits_for_health_then_starts_worker_and_stops_on_s
         "start",
         "--host",
         "0.0.0.0",  # noqa: S104 - container bridge listener behind loopback publication
+        "--port",
+        "4200",
     ]
     assert worker.command == [
         sys.executable,
@@ -247,6 +257,36 @@ def test_runner_stops_server_and_propagates_worker_failure_exit_code() -> None:
     assert spawned[0].terminated is True
 
 
+def test_runner_fails_closed_when_worker_exits_zero_without_stop_signal() -> None:
+    spawned: list[_FakeProcess] = []
+
+    def fake_popen(
+        command: Sequence[str], *, env: Mapping[str, str] | None = None
+    ) -> _FakeProcess:
+        cmd = list(command)
+        proc = _FakeProcess(
+            cmd,
+            env=env,
+            poll_sequence=[0] if "worker" in cmd else None,
+        )
+        spawned.append(proc)
+        return proc
+
+    exit_code = container_runner.run_container_job(
+        RunnerConfig(pool="default"),
+        runtime=RunnerRuntime(
+            popen=fake_popen,
+            probe_health=lambda _url, _timeout: True,
+            sleep=lambda _seconds: None,
+            monotonic=_fake_clock(0.5),
+        ),
+    )
+
+    assert exit_code == 1
+    assert len(spawned) == 2
+    assert spawned[0].terminated is True
+
+
 def test_runner_stops_worker_when_server_crashes_after_startup() -> None:
     spawned: list[_FakeProcess] = []
 
@@ -275,6 +315,61 @@ def test_runner_stops_worker_when_server_crashes_after_startup() -> None:
     assert exit_code == 128 + signal.SIGKILL
     assert len(spawned) == 2
     assert spawned[1].terminated is True
+
+
+def test_runner_stops_server_and_restores_signals_even_when_worker_teardown_times_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    spawned: list[_FakeProcess] = []
+    handlers: dict[int, Callable[[int, Any], Any]] = {}
+
+    def fake_signal(sig: int, handler: Any) -> Any:
+        previous = handlers.get(sig, signal.SIG_DFL)
+        handlers[sig] = handler
+        return previous
+
+    def trigger_sigterm_on_first_worker_poll(call_count: int) -> None:
+        if call_count == 1:
+            handlers[signal.SIGTERM](signal.SIGTERM, None)
+
+    def fake_popen(
+        command: Sequence[str], *, env: Mapping[str, str] | None = None
+    ) -> _FakeProcess:
+        cmd = list(command)
+        if "worker" in cmd:
+            proc = _FakeProcess(
+                cmd,
+                env=env,
+                timeout_on_terminate=True,
+                timeout_after_kill=True,
+                on_poll=trigger_sigterm_on_first_worker_poll,
+            )
+        else:
+            proc = _FakeProcess(cmd, env=env)
+        spawned.append(proc)
+        return proc
+
+    monkeypatch.setattr(container_runner.signal, "signal", fake_signal)
+
+    exit_code = container_runner.run_container_job(
+        RunnerConfig(pool="default", shutdown_timeout=8.0),
+        runtime=RunnerRuntime(
+            popen=fake_popen,
+            probe_health=lambda _url, _timeout: True,
+            sleep=lambda _seconds: None,
+            monotonic=_fake_clock(0.5),
+        ),
+    )
+
+    assert exit_code == 0
+    server, worker = spawned
+    assert worker.terminated is True
+    assert worker.killed is True
+    assert worker.wait_timeouts == [4.0, 4.0]
+    assert server.terminated is True
+    assert server.wait_timeouts == [4.0]
+    assert handlers[signal.SIGTERM] == signal.SIG_DFL
+    assert handlers[signal.SIGINT] == signal.SIG_DFL
 
 
 def test_runner_stops_server_gracefully_on_sigterm_during_readiness(
@@ -315,6 +410,34 @@ def test_runner_stops_server_gracefully_on_sigterm_during_readiness(
     assert spawned[0].terminated is True
 
 
+@pytest.mark.parametrize(
+    "build_config",
+    [
+        pytest.param(lambda v: RunnerConfig(health_timeout=v), id="health_timeout"),
+        pytest.param(lambda v: RunnerConfig(poll_interval=v), id="poll_interval"),
+        pytest.param(lambda v: RunnerConfig(request_timeout=v), id="request_timeout"),
+        pytest.param(lambda v: RunnerConfig(shutdown_timeout=v), id="shutdown_timeout"),
+    ],
+)
+@pytest.mark.parametrize("bad_value", [math.nan, math.inf, -math.inf, 0.0, -1.0])
+def test_runner_rejects_non_finite_and_non_positive_timeouts_before_spawning(
+    build_config: Callable[[float], RunnerConfig], bad_value: float
+) -> None:
+    spawned: list[object] = []
+
+    def forbidden_popen(*_args: object, **_kwargs: object) -> _FakeProcess:
+        spawned.append(True)
+        raise AssertionError("must not spawn subprocess for invalid config")
+
+    config = build_config(bad_value)
+    with pytest.raises(ValueError, match="finite and positive"):
+        container_runner.run_container_job(
+            config,
+            runtime=RunnerRuntime(popen=forbidden_popen),
+        )
+    assert spawned == []
+
+
 def test_probe_loopback_health_checks_real_loopback_http_and_rejects_non_loopback() -> (
     None
 ):
@@ -348,7 +471,7 @@ def test_probe_loopback_health_checks_real_loopback_http_and_rejects_non_loopbac
         container_runner.probe_loopback_health("file:///etc/passwd", 1.0)
 
 
-def test_main_resolves_pool_from_env_or_cli_and_respects_existing_api_url(
+def test_main_resolves_pool_from_env_or_cli_and_normalizes_blank_api_url(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     observed: list[RunnerConfig] = []
@@ -368,6 +491,19 @@ def test_main_resolves_pool_from_env_or_cli_and_respects_existing_api_url(
 
     assert container_runner.main(["--pool", "  "]) == 2
 
+    # Empty or whitespace PREFECT_API_URL must resolve to local server, not ephemeral.
+    assert (
+        container_runner.build_worker_env({"PREFECT_API_URL": ""}, port=4200)[
+            "PREFECT_API_URL"
+        ]
+        == "http://127.0.0.1:4200/api"
+    )
+    assert (
+        container_runner.build_worker_env({"PREFECT_API_URL": "   "}, port=4200)[
+            "PREFECT_API_URL"
+        ]
+        == "http://127.0.0.1:4200/api"
+    )
     monkeypatch.setenv("PREFECT_API_URL", "http://custom-prefect:4200/api")
     worker_env = container_runner.build_worker_env(os.environ, port=4200)
     assert worker_env["PREFECT_API_URL"] == "http://custom-prefect:4200/api"

@@ -16,6 +16,9 @@
     "pre-commit",
     "custom.regex"
   ],
+  "pre-commit": {
+    "enabled": true
+  },
   "automerge": false,
   "dependencyDashboard": true,
   "lockFileMaintenance": {
@@ -135,7 +138,8 @@
       "matchStrings": [
         "(?<depName>(?:docker\\.io/zricethezav/gitleaks|ghcr\\.io/google/osv-scanner|docker\\.io/lycheeverse/lychee|ghcr\\.io/aquasecurity/trivy|ghcr\\.io/anchore/syft)):(?<currentValue>[^@\\s\"']+)@(?<currentDigest>sha256:[0-9a-f]{64})"
       ],
-      "datasourceTemplate": "docker"
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "docker"
     }
   ]
 }
