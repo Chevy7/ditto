@@ -284,9 +284,14 @@ test.describe.serial("post-market observation to anchored instrument workspace o
 		await page.getByTestId("watchlist-mode-latest").click();
 		await expect(page.getByTestId("watchlist-common-date-header")).toHaveCount(0);
 
-		// Space opens Linked Quick-Chart Split; J advances row & switches chart target; Esc closes and restores focus.
+		// Space on a focused button keeps native button behavior (must not hijack into quick chart).
 		await page.keyboard.press("Space");
 		const split = page.getByTestId("linked-quick-chart-pane");
+		await expect(split).toHaveCount(0);
+
+		// Focus the Watchlist row link, then Space opens Linked Quick-Chart Split; J advances row & switches chart target; Esc closes and restores focus.
+		await page.getByRole("link", { name: STOCK_NAME }).focus();
+		await page.keyboard.press("Space");
 		await expect(split).toBeVisible();
 		await expect(split).toContainText(STOCK_NAME);
 		await expect(split.getByTestId(`chart-data-window-quick-chart-${STOCK_ID}`)).toBeVisible();
