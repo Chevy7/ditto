@@ -5,7 +5,9 @@ runs:
   steps:
     - uses: ./.github/actions/setup-bun
       id: bun
+      if: ${{ inputs.workspace != 'python' }}
     - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+      if: ${{ inputs.workspace != 'web' }}
       with:
         version-file: pyproject.toml
         enable-cache: true
@@ -37,16 +39,15 @@ runs:
       shell: bash
       run: task python-install
       if: ${{ inputs.workspace != 'web' }}
-    - name: Prepare Python interpreter for Web-only jobs
+    - name: Validate runtime versions
+      if: ${{ inputs.workspace != 'web' }}
+      shell: bash
+      run: task toolchain-check -- --workspace "${{ inputs.workspace }}"
+    - name: Validate Web runtime versions
       if: ${{ inputs.workspace == 'web' }}
       shell: bash
-      run: uv venv --python "$(cat .python-version)" .venv
-      env:
-        UV_PYTHON_DOWNLOADS: automatic
-    - name: Validate runtime versions
-      shell: bash
-      run: task toolchain-check
+      run: python3 tooling/dev/toolchain.py --workspace web
 inputs:
   workspace:
-    description: 'Dependency preparation: both, python, or web (runtimes always pinned)'
+    description: 'Workspace runtime and dependency preparation: both, python, or web'
     default: both

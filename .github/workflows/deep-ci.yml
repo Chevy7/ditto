@@ -15,15 +15,18 @@ name: Deep CI
 permissions:
   contents: read
 concurrency:
-  group: deep-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: deep-ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.ref, github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   repository-policy:
     name: Repository policy (deep)
     outputs:
       deep: ${{ steps.scope.outputs.deep }}
+      all-deep: ${{ steps.scope.outputs.all_deep }}
       full: ${{ steps.scope.outputs.full }}
+      needs-deep-web-build: ${{ steps.scope.outputs.needs_deep_web_build }}
       main-evidence: ${{ steps.evidence.outputs.outcome }}
+      deep-evidence: ${{ steps.evidence.outputs.deep_outcome }}
     permissions:
       contents: read
       pull-requests: read
@@ -47,9 +50,43 @@ jobs:
       - name: Select deep checks from changed scope
         id: scope
         env:
-          CHECK_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CHECK_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || steps.evidence.outputs.base_sha }}
           MAIN_EVIDENCE: ${{ steps.evidence.outputs.outcome }}
+          DEEP_EVIDENCE: ${{ steps.evidence.outputs.deep_outcome }}
         run: python3 -m tooling.agent_harness.ci select
+      - name: Record tested commit (deep)
+        run: |
+          mkdir -p build/evidence
+          echo -n "$GITHUB_SHA" > build/evidence/tested-commit
+      - name: Upload tested commit evidence (deep)
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: tested-commit-deep-${{ github.run_id }}
+          path: build/evidence/tested-commit
+          if-no-files-found: error
+          retention-days: 14
+  deep-web-build:
+    needs: repository-policy
+    if: ${{ needs.repository-policy.outputs.needs-deep-web-build == 'true' }}
+    name: Deep Web build (shared)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-toolchain
+        with:
+          workspace: web
+      - name: Build production Web
+        run: task web-build
+      - name: Upload shared deep Web build
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: deep-web-dist-${{ github.run_id }}
+          path: apps/web/dist
+          if-no-files-found: error
+          retention-days: 1
   # 只跑 macOS：维护者环境只有 macOS 与 Linux。Windows 一路（data 包的发布锁
   # 依赖 Windows 没有的 fcntl）已于 2026-12 拿掉，不为没人用的平台维护一把
   # 跨平台锁；它独有的两条类型门和一条 Windows 原生用例随之不再被验证。
@@ -66,9 +103,27 @@ jobs:
       - uses: ./.github/actions/setup-toolchain
       # #567 lightgbm macOS wheel 内嵌 rpath /opt/homebrew/opt/libomp/lib（构建
       # 机 brew libomp），runner 镜像未预装导致 dlopen 报 Library not loaded:
-      # @rpath/libomp.dylib；brew 装回同路径即恢复动态链接解析。
+      # @rpath/libomp.dylib；按月槽缓存 libomp，未命中时跳过 Homebrew 自动更新快速安装。
+      - name: Resolve libomp cache slot
+        id: libomp-slot
+        run: echo "slot=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+      - name: Cache libomp for native wheels (macOS)
+        id: libomp-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /opt/homebrew/Cellar/libomp
+            /opt/homebrew/opt/libomp
+          key: libomp-${{ runner.os }}-macos-15-${{ steps.libomp-slot.outputs.slot }}
       - name: Install libomp for native wheels (macOS)
-        run: brew install libomp
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+        run: |
+          if [ ! -f /opt/homebrew/opt/libomp/lib/libomp.dylib ]; then
+            brew install libomp
+          fi
+          test -f /opt/homebrew/opt/libomp/lib/libomp.dylib
       - name: Native wheel behavior
         run: task platform-native-test
       # #538 macOS 双栈门并行化：backend 326s + Web 229s 串行改并行，墙钟≈max。
@@ -91,7 +146,9 @@ jobs:
         if: ${{ needs.repository-policy.outputs.full != 'true' && github.event_name != 'push' }}
         run: task platform-api-smoke
   system-e2e:
-    needs: repository-policy
+    needs:
+      - repository-policy
+      - deep-web-build
     if: ${{ contains(fromJSON(needs.repository-policy.outputs.deep || '[]'), 'system-e2e') }}
     name: Supervised backend-Web system test
     runs-on: ubuntu-latest
@@ -101,9 +158,18 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-toolchain
-      # 深度层自含构建：不再跨工作流复用快速门 web-dist 工件（#538）。
-      - name: Build production Web
-        run: task web-build
+      # 深度层单次共享构建（local-179 Batch 0B）：消费 deep-web-build 工件。
+      - name: Download shared deep Web build
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          name: deep-web-dist-${{ github.run_id }}
+          path: apps/web/dist
+      - name: Verify shared deep Web build present
+        run: |
+          test -f apps/web/dist/ditto-build-metadata.json || {
+            echo "Deep CI fail-closed: shared deep Web build artifact missing" >&2
+            exit 1
+          }
       - name: Cache Playwright browsers
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -126,7 +192,9 @@ jobs:
           if-no-files-found: warn
           retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
   container-smoke:
-    needs: repository-policy
+    needs:
+      - repository-policy
+      - deep-web-build
     if: ${{ contains(fromJSON(needs.repository-policy.outputs.deep || '[]'), 'container-smoke') }}
     name: Container build and readiness smoke
     runs-on: ubuntu-latest
@@ -136,9 +204,20 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-toolchain
-      # 深度层自含构建：web-build 后直接走 artifact_gate（#538）。
-      - name: Build production Web
-        run: task web-build
+        with:
+          workspace: python
+      # 深度层单次共享构建（local-179 Batch 0B）：消费 deep-web-build 工件后直接走 artifact_gate。
+      - name: Download shared deep Web build
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          name: deep-web-dist-${{ github.run_id }}
+          path: apps/web/dist
+      - name: Verify shared deep Web build present
+        run: |
+          test -f apps/web/dist/ditto-build-metadata.json && test -f apps/web/dist/ditto-runtime-config.json || {
+            echo "Deep CI fail-closed: shared deep Web build artifact missing" >&2
+            exit 1
+          }
       - name: Build once, scan, attest subject and smoke
         run: uv run --no-sync python -m tooling.release.artifact_gate
       - name: Upload artifact evidence
@@ -220,6 +299,7 @@ jobs:
     if: ${{ always() }}
     needs:
       - repository-policy
+      - deep-web-build
       - platform-smoke
       - system-e2e
       - container-smoke
@@ -233,6 +313,7 @@ jobs:
       - name: Require every selected deep job to succeed
         env:
           DEEP_JOBS: ${{ needs.repository-policy.outputs.deep }}
+          NEEDS_DEEP_WEB_BUILD: ${{ needs.repository-policy.outputs.needs-deep-web-build }}
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: |
           python3 - <<'PYTHON'
@@ -243,13 +324,16 @@ jobs:
           needs = json.loads(os.environ["NEEDS_JSON"])
           if not isinstance(deep, list) or needs.get("repository-policy", {}).get("result") != "success":
               raise SystemExit("Deep CI fail-closed: policy selection missing")
+          expected = set(deep) | (
+              {"deep-web-build"} if os.environ.get("NEEDS_DEEP_WEB_BUILD") == "true" else set()
+          )
           failures = {
               name: needs.get(name, {}).get("result", "missing")
-              for name in set(deep) | {
+              for name in expected | {
                   key for key in needs if key != "repository-policy"
               }
               if needs.get(name, {}).get("result") != "success"
-              and not (name not in deep and needs.get(name, {}).get("result") == "skipped")
+              and not (name not in expected and needs.get(name, {}).get("result") == "skipped")
           }
           if failures:
               raise SystemExit(f"Deep CI fail-closed: {failures}")
@@ -266,6 +350,7 @@ jobs:
     if: ${{ always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
     needs:
       - repository-policy
+      - deep-web-build
       - platform-smoke
       - system-e2e
       - container-smoke
@@ -275,6 +360,7 @@ jobs:
       - deep-gate
     permissions:
       actions: write
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -282,6 +368,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.DITTO_AGENT_PAT || github.token }}
           DEEP_RESULT: ${{ needs.deep-gate.result }}
+          DEEP_JOBS: ${{ needs.repository-policy.outputs.deep }}
+          ALL_DEEP_JOBS: ${{ needs.repository-policy.outputs.all-deep }}
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: |
           python3 - <<'PY'
@@ -297,11 +385,14 @@ jobs:
           needs = json.loads(os.environ["NEEDS_JSON"])
           deep_result = os.environ["DEEP_RESULT"]
           name = "DEEP_LAYER_MERGE_FREEZE"
+          current_run_id = int(os.environ["GITHUB_RUN_ID"])
+          current_sha = os.environ["GITHUB_SHA"]
           run_url = (
               f"{os.environ['GITHUB_SERVER_URL']}/{repo}/actions/runs/"
-              f"{os.environ['GITHUB_RUN_ID']}"
+              f"{current_run_id}"
           )
           api = f"https://api.github.com/repos/{repo}/actions/variables"
+          compare_api = f"https://api.github.com/repos/{repo}/compare"
 
           def call(url, method, payload=None):
               request = urllib.request.Request(
@@ -320,36 +411,157 @@ jobs:
               except urllib.error.HTTPError as error:
                   return error.code, error.read().decode()
 
+          def parse_freeze_meta(frozen_value):
+              lanes_set = set()
+              parsed_run_url = None
+              parsed_run_id = None
+              parsed_sha = None
+              for raw_part in frozen_value.split(";"):
+                  part = raw_part.strip()
+                  if part.startswith("lanes="):
+                      lanes_set = {
+                          item.strip()
+                          for item in part.removeprefix("lanes=").split(",")
+                          if item.strip()
+                      }
+                  elif part.startswith("run="):
+                      parsed_run_url = part.removeprefix("run=").strip() or None
+                      if parsed_run_url and "/runs/" in parsed_run_url:
+                          tail = parsed_run_url.rsplit("/runs/", 1)[1].split("/", 1)[0]
+                          if tail.isdigit():
+                              parsed_run_id = int(tail)
+                  elif part.startswith("sha="):
+                      parsed_sha = part.removeprefix("sha=").strip() or None
+              return lanes_set, parsed_run_id, parsed_run_url, parsed_sha
+
+          def parse_json_list(raw):
+              if not raw:
+                  return None
+              try:
+                  parsed = json.loads(raw)
+              except json.JSONDecodeError:
+                  return None
+              if not isinstance(parsed, list) or not all(
+                  isinstance(item, str) for item in parsed
+              ):
+                  return None
+              return set(parsed)
+
+          def warn_403(context):
+              print(
+                  f"::warning::merge freeze {context} with this token (403); "
+                  "freeze mechanism is OFF — configure DITTO_AGENT_PAT or "
+                  "grant variables access to enable it"
+              )
+
           lanes = {
               key: value.get("result")
               for key, value in needs.items()
               if key not in {"repository-policy", "deep-gate"}
           }
+          policy_ok = needs.get("repository-policy", {}).get("result") == "success"
+          selected_deep = parse_json_list(os.environ.get("DEEP_JOBS", ""))
+          all_deep_lanes = parse_json_list(os.environ.get("ALL_DEEP_JOBS", "")) or set()
+          green = {k for k, v in lanes.items() if v == "success"}
+          if policy_ok and all_deep_lanes and all_deep_lanes <= green:
+              green.add("repository-policy")
+
           if deep_result != "success":
-              failed = sorted(k for k, v in lanes.items() if v != "success")
-              value = (
-                  f"deep layer red on main; lanes={','.join(failed)}; "
-                  f"run={run_url}; sha={os.environ['GITHUB_SHA']}"
-              )
-              for attempt in range(3):
-                  status, body = call(api, "POST", {"name": name, "value": value})
-                  if status in (201, 204):
-                      print(f"merge freeze set (created): {value}")
+              failed_set = {
+                  k for k, v in lanes.items() if v not in {"success", "skipped"}
+              }
+              if not policy_ok or selected_deep is None:
+                  failed_set.add("repository-policy")
+              else:
+                  # Include selected lanes masked as skipped (e.g. when deep-web-build fails).
+                  failed_set |= {k for k in selected_deep if lanes.get(k) != "success"}
+              if not failed_set:
+                  failed_set.add("repository-policy")
+
+              for attempt in range(4):
+                  # Pure monotonic union + read-back verification so concurrent
+                  # or out-of-order main runs can never drop a frozen lane.
+                  get_status, get_body = call(f"{api}/{name}", "GET")
+                  if get_status == 403:
+                      warn_403("cannot be read/set")
                       sys.exit(0)
-                  patch_status, _ = call(f"{api}/{name}", "PATCH", {"value": value})
-                  if patch_status in (200, 204):
-                      print(f"merge freeze set (updated): {value}")
-                      sys.exit(0)
-                  if status == 403:
-                      # 与读侧一致的降级：POST 403=token 无变量写能力，机制
-                      # 离线非状态危害。
-                      print(
-                          "::warning::merge freeze cannot be set with this token "
-                          "(403); freeze mechanism is OFF — configure "
-                          "DITTO_AGENT_PAT or grant variables access to enable it"
+                  if get_status == 200:
+                      ex_lanes, ex_run_id, ex_run_url, ex_sha = parse_freeze_meta(
+                          json.loads(get_body)["value"]
                       )
+                      combined = sorted(ex_lanes | failed_set)
+                      keep_existing_meta = (
+                          ex_run_id is not None and current_run_id < ex_run_id
+                      )
+                      eff_run_url = (
+                          ex_run_url if keep_existing_meta and ex_run_url else run_url
+                      )
+                      eff_sha = (
+                          ex_sha if keep_existing_meta and ex_sha else current_sha
+                      )
+                      value = (
+                          f"deep layer red on main; lanes={','.join(combined)}; "
+                          f"run={eff_run_url}; sha={eff_sha}"
+                      )
+                      write_mode = "updated"
+                      write_status, write_body = call(
+                          f"{api}/{name}", "PATCH", {"value": value}
+                      )
+                      write_ok = write_status in (200, 204)
+                  elif get_status == 404:
+                      combined = sorted(failed_set)
+                      value = (
+                          f"deep layer red on main; lanes={','.join(combined)}; "
+                          f"run={run_url}; sha={current_sha}"
+                      )
+                      write_mode = "created"
+                      write_status, write_body = call(
+                          api, "POST", {"name": name, "value": value}
+                      )
+                      write_ok = write_status in (201, 204)
+                  else:
+                      print(
+                          f"freeze read attempt {attempt + 1} failed: "
+                          f"{get_status} {get_body[:200]}",
+                          file=sys.stderr,
+                      )
+                      time.sleep(5)
+                      continue
+
+                  if write_status == 403:
+                      warn_403("cannot be set")
                       sys.exit(0)
-                  print(f"freeze write attempt {attempt + 1} failed: {status} {body[:200]}", file=sys.stderr)
+                  if not write_ok:
+                      print(
+                          f"freeze write attempt {attempt + 1} failed: "
+                          f"{write_status} {write_body[:200]}",
+                          file=sys.stderr,
+                      )
+                      time.sleep(5)
+                      continue
+
+                  rb_status, rb_body = call(f"{api}/{name}", "GET")
+                  if rb_status == 403:
+                      warn_403("cannot be verified")
+                      sys.exit(0)
+                  if rb_status == 200:
+                      rb_lanes, _, _, _ = parse_freeze_meta(
+                          json.loads(rb_body)["value"]
+                      )
+                      if failed_set <= rb_lanes:
+                          print(f"merge freeze set ({write_mode}): {value}")
+                          sys.exit(0)
+                      print(
+                          f"freeze read-back clobbered on attempt {attempt + 1}: "
+                          f"missing={sorted(failed_set - rb_lanes)}; retrying",
+                          file=sys.stderr,
+                      )
+                  else:
+                      print(
+                          f"freeze read-back attempt {attempt + 1} failed: "
+                          f"{rb_status} {rb_body[:200]}",
+                          file=sys.stderr,
+                      )
                   time.sleep(5)
               print("failed to set merge freeze variable after retries", file=sys.stderr)
               sys.exit(1)
@@ -362,25 +574,39 @@ jobs:
           # 告警放行与 ci-gate 一致——此时写侧同样不可用，机制整体离线，
           # 失败退出只产生每次 push 的永久红噪。其余状态仍 fail-loud。
           if status == 403:
-              print(
-                  "::warning::merge freeze variable unreadable with this token "
-                  "(403); freeze mechanism is OFF — configure DITTO_AGENT_PAT "
-                  "or grant variables access to enable it"
-              )
+              warn_403("variable unreadable")
               sys.exit(0)
           if status != 200:
               print(f"freeze read failed with {status}; leaving state untouched", file=sys.stderr)
               sys.exit(1)
-          frozen_value = json.loads(body)["value"]
-          frozen_raw = {
-              part.strip().removeprefix("lanes=")
-              for part in frozen_value.split(";")
-              if part.strip().startswith("lanes=")
-          }
-          frozen_lanes = (
-              set(next(iter(frozen_raw)).split(",")) if frozen_raw else set()
+          frozen_lanes, frozen_run_id, _, frozen_sha = parse_freeze_meta(
+              json.loads(body)["value"]
           )
-          green = {k for k, v in lanes.items() if v == "success"}
+          if not frozen_lanes:
+              print(
+                  "merge freeze kept: malformed or manual freeze value without lanes=",
+              )
+              sys.exit(0)
+          if frozen_run_id is None or current_run_id < frozen_run_id:
+              print(
+                  "merge freeze kept: current run cannot clear newer/unattributed freeze; "
+                  f"current_run={current_run_id} frozen_run={frozen_run_id}",
+              )
+              sys.exit(0)
+          if frozen_sha and frozen_sha != current_sha:
+              cmp_status, cmp_body = call(
+                  f"{compare_api}/{frozen_sha}...{current_sha}", "GET"
+              )
+              cmp_state = (
+                  json.loads(cmp_body).get("status") if cmp_status == 200 else None
+              )
+              if cmp_state not in {"ahead", "identical"}:
+                  print(
+                      "merge freeze kept: current commit is not ahead of frozen sha; "
+                      f"frozen_sha={frozen_sha[:12]} current_sha={current_sha[:12]} "
+                      f"compare={cmp_status}/{cmp_state}",
+                  )
+                  sys.exit(0)
           if not frozen_lanes <= green:
               print(
                   "merge freeze kept: red lanes not re-run green this run; "

@@ -30,7 +30,10 @@ import tempfile
 import xml.etree.ElementTree as ET
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
+
+from tooling.quality.required_suite_evidence import EvidenceError, load_marker_dump
 
 UNIT_THRESHOLD = 0.5
 INTEGRATION_THRESHOLD = 5.0
@@ -606,8 +609,100 @@ def _report_outcome(
     return 1
 
 
-def _evaluate(root: Path, junit_glob: str, base: str) -> int:
+@dataclass(frozen=True, slots=True)
+class _MarkerSets:
+    collected: set[str]
+    slow: set[str]
+    unit: set[str]
+    integration: set[str]
+
+
+def _matches_head_target(file_part: str, target: str) -> bool:
+    if file_part == target:
+        return True
+    return not target.endswith(".py") and file_part.startswith(target.rstrip("/") + "/")
+
+
+def _marker_sets_from_dump(
+    dump: Mapping[str, list[str]],
+    targets: Sequence[str] | None,
+) -> _MarkerSets:
+    """Derive total, exempt, unit, and integration nodeid sets from markers.json."""
+    raw_collected: set[str] = set()
+    raw_slow: set[str] = set()
+    raw_unit: set[str] = set()
+    raw_integration: set[str] = set()
+    for nodeid, markers in dump.items():
+        normalized = normalize_case(nodeid)
+        if normalized is None:
+            continue
+        file_part = normalized[0]
+        if targets is not None and not any(
+            _matches_head_target(file_part, target) for target in targets
+        ):
+            continue
+        raw_collected.add(nodeid)
+        marker_set = set(markers)
+        if "slow" in marker_set or "capacity" in marker_set:
+            raw_slow.add(nodeid)
+        if "unit" in marker_set:
+            raw_unit.add(nodeid)
+        if "integration" in marker_set:
+            raw_integration.add(nodeid)
+    return _MarkerSets(
+        collected=raw_collected,
+        slow=raw_slow,
+        unit=raw_unit,
+        integration=raw_integration,
+    )
+
+
+def _load_optional_markers(
+    root: Path, markers: Path | None
+) -> dict[str, list[str]] | None:
+    if markers is None:
+        return None
+    markers_path = markers if markers.is_absolute() else root / markers
+    dump = load_marker_dump(markers_path)
+    if not dump:
+        raise EvidenceError(f"marker dump is empty: {markers_path}")
+    return dump
+
+
+def _head_collection(
+    root: Path,
+    targets: Sequence[str] | None,
+    marker_dump: Mapping[str, list[str]] | None,
+) -> tuple[set[str], _MarkerSets | None]:
+    if marker_dump is not None:
+        derived = _marker_sets_from_dump(marker_dump, targets)
+        return derived.collected, derived
+    return collect_ids(targets, cwd=root), None
+
+
+def _resolve_marker_sets(
+    root: Path,
+    head_targets: Sequence[str] | None,
+    precomputed: _MarkerSets | None,
+) -> tuple[set[str], set[str], set[str]]:
+    if precomputed is not None:
+        return precomputed.slow, precomputed.unit, precomputed.integration
+    return (
+        collect_ids(head_targets, _EXEMPT_MARKER_EXPR, cwd=root),
+        collect_ids(head_targets, "unit", cwd=root),
+        collect_ids(head_targets, "integration", cwd=root),
+    )
+
+
+def _evaluate(
+    root: Path,
+    junit_glob: str,
+    base: str,
+    *,
+    markers: Path | None = None,
+) -> int:
     """Run the analysis; exit 1 when findings block (default mode)."""
+    marker_dump = _load_optional_markers(root, markers)
     base_sha = resolve_base(base, root)
     scope, renames = changed_test_files(base_sha, root)
     files = scope
@@ -617,7 +712,7 @@ def _evaluate(root: Path, junit_glob: str, base: str) -> int:
 
     head_targets: list[str] | None = None
     if files is None:
-        raw_collected = collect_ids(None, cwd=root)
+        raw_collected, precomputed = _head_collection(root, None, marker_dump)
         collected_cases = _case_set(raw_collected)
         base_cases = collect_base_ids(base_sha, None, root)
         files = {file: renames.get(file, file) for file, _ in collected_cases}
@@ -630,7 +725,7 @@ def _evaluate(root: Path, junit_glob: str, base: str) -> int:
         if not head_targets:
             print("[slow-test-gate] no head test targets exist; pass")
             return 0
-        raw_collected = collect_ids(head_targets, cwd=root)
+        raw_collected, precomputed = _head_collection(root, head_targets, marker_dump)
         collected_cases = _case_set(raw_collected)
         base_cases = collect_base_ids(base_sha, list(files.values()), root)
     new_cases = new_tests_at_head(files, collected_cases, base_cases)
@@ -646,15 +741,12 @@ def _evaluate(root: Path, junit_glob: str, base: str) -> int:
         return 1
 
     durations = parse_junit(junit_paths, root)
-    marker_targets = head_targets if head_targets is not None else None
-    raw_slow_marked = collect_ids(marker_targets, _EXEMPT_MARKER_EXPR, cwd=root)
+    raw_slow_marked, raw_unit_marked, raw_integration_marked = _resolve_marker_sets(
+        root, head_targets, precomputed
+    )
     exempt_functions = all_marked_functions(raw_collected, raw_slow_marked)
-    unit_functions = all_marked_functions(
-        raw_collected, collect_ids(marker_targets, "unit", cwd=root)
-    )
-    integration_functions = all_marked_functions(
-        raw_collected, collect_ids(marker_targets, "integration", cwd=root)
-    )
+    unit_functions = all_marked_functions(raw_collected, raw_unit_marked)
+    integration_functions = all_marked_functions(raw_collected, raw_integration_marked)
     unit_by_file: dict[str, set[str]] = {}
     integration_by_file: dict[str, set[str]] = {}
     for file, name in unit_functions:
@@ -685,15 +777,27 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--root", default=".", help="repository root")
     parser.add_argument(
+        "--markers",
+        type=Path,
+        default=None,
+        help="pre-collected marker dump JSON (avoids repeated pytest collection)",
+    )
+    parser.add_argument(
         "--report",
         action="store_true",
         help="report findings without blocking; exit 0 even on violations",
     )
     args = parser.parse_args(argv)
     try:
-        code = _evaluate(Path(args.root), args.junit_glob, args.base)
+        code = _evaluate(
+            Path(args.root),
+            args.junit_glob,
+            args.base,
+            markers=args.markers,
+        )
     except (
         SystemExit,
+        EvidenceError,
         ET.ParseError,
         OSError,
         subprocess.SubprocessError,

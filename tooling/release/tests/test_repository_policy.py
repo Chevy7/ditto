@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -63,15 +64,34 @@ def test_ci_runs_parallel_semantic_jobs_and_has_fail_closed_gate() -> None:
         deep_triggers
     )
     deep_jobs = deep["jobs"]
+    assert "deep-web-build" in deep_jobs
+    assert deep_jobs["deep-web-build"]["needs"] == "repository-policy"
+    assert (
+        deep_jobs["deep-web-build"]["if"]
+        == "${{ needs.repository-policy.outputs.needs-deep-web-build == 'true' }}"
+    )
     assert set(deep_jobs["deep-gate"]["needs"]) == set(deep_jobs) - {
         "deep-gate",
         "freeze-manager",
     }
     assert deep_jobs["deep-gate"]["if"] == "${{ always() }}"
     for name, job in deep_jobs.items():
-        if name not in {"deep-gate", "freeze-manager", "repository-policy"}:
-            assert "repository-policy" in job["needs"]
+        if name not in {
+            "deep-gate",
+            "freeze-manager",
+            "repository-policy",
+            "deep-web-build",
+        }:
+            needs = job["needs"]
+            needs_set = {needs} if isinstance(needs, str) else set(needs)
+            assert "repository-policy" in needs_set
+            if name in {"system-e2e", "container-smoke"}:
+                assert "deep-web-build" in needs_set
             assert name in job["if"]
+
+    deep_policy_steps = json.dumps(deep_jobs["repository-policy"]["steps"])
+    assert "tested-commit-deep-" in deep_policy_steps
+    assert "DEEP_EVIDENCE" in deep_policy_steps
 
 
 def test_merge_freeze_backstops_the_async_deep_layer() -> None:
@@ -91,7 +111,7 @@ def test_merge_freeze_backstops_the_async_deep_layer() -> None:
 
     deep = _workflow("deep-ci.yml")
     manager = deep["jobs"]["freeze-manager"]
-    assert manager["permissions"] == {"actions": "write"}
+    assert manager["permissions"] == {"actions": "write", "contents": "read"}
     assert "always()" in manager["if"]
     assert "github.event_name != 'pull_request'" in manager["if"]
     assert "github.ref == 'refs/heads/main'" in manager["if"]
@@ -106,31 +126,77 @@ def _run_freeze_manager(
     needs: dict[str, dict[str, str]],
     deep_result: str,
     stub_states: dict[str, list],
+    *,
+    selected_deep: list[str] | None = None,
+    all_deep: list[str] | None = None,
+    run_id: str = "10",
+    sha: str = "s" * 8,
 ) -> tuple[int, str]:
-    """Run the freeze-manager python body against a stubbed variables API."""
+    """Run the freeze-manager python body against a stubbed variables/compare API."""
+    from tooling.agent_harness.ci import DEEP_JOBS
+
     workflow = _workflow("deep-ci.yml")
     script = workflow["jobs"]["freeze-manager"]["steps"][0]["run"]
     body = script.split("<<'PY'\n", 1)[1].rsplit("\n          PY", 1)[0]
     stub = (
-        "import json as _json, os as _os, urllib.error, urllib.request\n"
+        "import json as _json, os as _os, time as _time, urllib.error, urllib.request\n"
+        "_time.sleep = lambda _s: None\n"
         "_STATES = _json.loads(_os.environ['STUB_STATES'])\n"
+        "_VAR_STORE = None\n"
         "class _Resp:\n"
         "    def __init__(self, code, payload):\n"
         "        self.status, self._payload = code, _json.dumps(payload).encode()\n"
         "    def read(self): return self._payload\n"
         "    def __enter__(self): return self\n"
         "    def __exit__(self, *a): return False\n"
+        "def _pop_entry(key):\n"
+        "    entry = _STATES.get(key)\n"
+        "    if isinstance(entry, list) and entry and isinstance(entry[0], list):\n"
+        "        return entry.pop(0) if len(entry) > 1 else entry[0]\n"
+        "    return entry\n"
+        "def _http_err(url, code):\n"
+        "    return urllib.error.HTTPError(url, code, 'stub', {}, None)\n"
         "def _fake_urlopen(request):\n"
+        "    global _VAR_STORE\n"
+        "    if '/compare/' in request.full_url:\n"
+        "        key = 'GET /compare/' + request.full_url.split('/compare/', 1)[1]\n"
+        "        entry = _pop_entry(key)\n"
+        "        code, payload = entry if entry else (404, {})\n"
+        "        if code >= 400:\n"
+        "            raise _http_err(request.full_url, code)\n"
+        "        return _Resp(code, payload)\n"
         "    tail = request.full_url.split('/variables')[-1]\n"
         "    key = request.get_method() + ' ' + (tail if tail else '/variables')\n"
-        "    entry = _STATES.get(key)\n"
+        "    entry = _pop_entry(key)\n"
+        "    get_key = 'GET /DEEP_LAYER_MERGE_FREEZE'\n"
+        "    if entry is None and key == get_key and _VAR_STORE is not None:\n"
+        "        return _Resp(200, {'value': _VAR_STORE})\n"
         "    code, payload = entry if entry else (404, {})\n"
         "    if code >= 400:\n"
-        "        err = urllib.error.HTTPError\n"
-        "        raise err(request.full_url, code, 'stub', {}, None)\n"
+        "        raise _http_err(request.full_url, code)\n"
+        "    if request.get_method() in ('POST', 'PATCH') and request.data:\n"
+        "        _VAR_STORE = _json.loads(request.data.decode()).get('value')\n"
+        "        cur = _STATES.get(get_key)\n"
+        "        is_seq = isinstance(cur, list) and cur and isinstance(cur[0], list)\n"
+        "        if get_key in _STATES and not is_seq:\n"
+        "            _STATES[get_key] = [200, {'value': _VAR_STORE}]\n"
         "    return _Resp(code, payload)\n"
         "urllib.request.urlopen = _fake_urlopen\n"
     )
+    resolved_needs = {
+        "repository-policy": {"result": "success"},
+        **needs,
+    }
+    inferred_selected = (
+        selected_deep
+        if selected_deep is not None
+        else sorted(
+            k
+            for k, v in resolved_needs.items()
+            if k in DEEP_JOBS and v.get("result") != "skipped"
+        )
+    )
+    resolved_all_deep = sorted(DEEP_JOBS) if all_deep is None else all_deep
     with tempfile.TemporaryDirectory() as temporary:
         path = Path(temporary) / "freeze_manager.py"
         path.write_text(stub + body, encoding="utf-8")
@@ -141,11 +207,13 @@ def _run_freeze_manager(
                 "GH_TOKEN": "stub",
                 "GITHUB_REPOSITORY": "o/r",
                 "GITHUB_SERVER_URL": "https://example.invalid",
-                "GITHUB_RUN_ID": "1",
-                "GITHUB_SHA": "s" * 8,
+                "GITHUB_RUN_ID": run_id,
+                "GITHUB_SHA": sha,
                 "STUB_STATES": json.dumps(stub_states),
                 "DEEP_RESULT": deep_result,
-                "NEEDS_JSON": json.dumps(needs),
+                "DEEP_JOBS": json.dumps(inferred_selected),
+                "ALL_DEEP_JOBS": json.dumps(resolved_all_deep),
+                "NEEDS_JSON": json.dumps(resolved_needs),
             },
             capture_output=True,
             text=True,
@@ -156,7 +224,12 @@ def _run_freeze_manager(
 
 def test_merge_freeze_state_machine() -> None:
     """红设冻结、窄绿不清、覆盖才解冻、删除失败须 loud（#538 消红非 outranked）."""
-    frozen = {"value": "deep layer red on main; lanes=container-smoke; run=u; sha=s"}
+    frozen = {
+        "value": (
+            "deep layer red on main; lanes=container-smoke; "
+            "run=https://example.invalid/o/r/actions/runs/5; sha=ssssssss"
+        )
+    }
     with pytest.MonkeyPatch().context() as patches:
         patches.delenv("GH_TOKEN", raising=False)
         code, output = _run_freeze_manager(
@@ -164,12 +237,109 @@ def test_merge_freeze_state_machine() -> None:
             {
                 "platform-smoke": {"result": "success"},
                 "container-smoke": {"result": "failure"},
+                "system-e2e": {"result": "skipped"},
+                "web-prototype": {"result": "skipped"},
             },
             "failure",
             {"POST /variables": [201, {}]},
         )
         assert code == 0
         assert "created" in output
+        # Skipped lanes must never be polluted into frozen lanes=.
+        assert "lanes=container-smoke;" in output
+        assert "system-e2e" not in output
+        assert "web-prototype" not in output
+
+        # Monotonic union: a later failing run that skips an already-frozen lane
+        # must preserve that lane in PATCH rather than erasing it.
+        code, output = _run_freeze_manager(
+            patches,
+            {
+                "platform-smoke": {"result": "success"},
+                "backend-capacity": {"result": "failure"},
+                "container-smoke": {"result": "skipped"},
+            },
+            "failure",
+            {
+                "GET /DEEP_LAYER_MERGE_FREEZE": [200, frozen],
+                "PATCH /DEEP_LAYER_MERGE_FREEZE": [204, {}],
+            },
+        )
+        assert code == 0
+        assert "updated" in output
+        assert "lanes=backend-capacity,container-smoke;" in output
+
+        # When deep-web-build fails, GitHub marks downstream selected lanes
+        # skipped; freeze-manager must still record those owed lanes in lanes=.
+        code, output = _run_freeze_manager(
+            patches,
+            {
+                "deep-web-build": {"result": "failure"},
+                "platform-smoke": {"result": "success"},
+                "system-e2e": {"result": "skipped"},
+                "container-smoke": {"result": "skipped"},
+            },
+            "failure",
+            {"POST /variables": [201, {}]},
+            selected_deep=["container-smoke", "platform-smoke", "system-e2e"],
+        )
+        assert code == 0
+        assert "lanes=container-smoke,deep-web-build,system-e2e;" in output
+
+        # If every lane was skipped (e.g. repository-policy failed), fail closed
+        # to lanes=repository-policy, and only unfreeze once all deep lanes pass.
+        code, output = _run_freeze_manager(
+            patches,
+            {
+                "repository-policy": {"result": "failure"},
+                "platform-smoke": {"result": "skipped"},
+                "container-smoke": {"result": "skipped"},
+            },
+            "failure",
+            {"POST /variables": [201, {}]},
+            selected_deep=[],
+        )
+        assert code == 0
+        assert "lanes=repository-policy;" in output
+
+        policy_frozen = {
+            "value": (
+                "deep layer red on main; lanes=repository-policy; "
+                "run=https://example.invalid/o/r/actions/runs/5; sha=ssssssss"
+            )
+        }
+        code, output = _run_freeze_manager(
+            patches,
+            {
+                "repository-policy": {"result": "success"},
+                "platform-smoke": {"result": "success"},
+                "container-smoke": {"result": "skipped"},
+            },
+            "success",
+            {"GET /DEEP_LAYER_MERGE_FREEZE": [200, policy_frozen]},
+        )
+        assert code == 0
+        assert "kept" in output
+
+        code, output = _run_freeze_manager(
+            patches,
+            {
+                "repository-policy": {"result": "success"},
+                "platform-smoke": {"result": "success"},
+                "container-smoke": {"result": "success"},
+                "system-e2e": {"result": "success"},
+                "backend-capacity": {"result": "success"},
+                "web-prototype": {"result": "success"},
+                "security-full": {"result": "success"},
+            },
+            "success",
+            {
+                "GET /DEEP_LAYER_MERGE_FREEZE": [200, policy_frozen],
+                "DELETE /DEEP_LAYER_MERGE_FREEZE": [204, {}],
+            },
+        )
+        assert code == 0
+        assert "cleared" in output
 
         # 普通证据链 push 只跑 platform-smoke：不得清掉 container-smoke 冻结。
         code, output = _run_freeze_manager(
@@ -254,6 +424,137 @@ def test_merge_freeze_state_machine() -> None:
         assert "mechanism is OFF" in output
 
 
+def test_merge_freeze_concurrent_ordering_readback_and_malformed_guards() -> None:
+    """Concurrent main runs must not out-of-order clear or clobber freezes."""
+    newer_frozen = {
+        "value": (
+            "deep layer red on main; lanes=backend-capacity; "
+            "run=https://example.invalid/o/r/actions/runs/20; sha=mmmm2222"
+        )
+    }
+    with pytest.MonkeyPatch().context() as patches:
+        patches.delenv("GH_TOKEN", raising=False)
+        # 1. Older green run (run_id=15 < 20) cannot DELETE newer freeze even if green.
+        code, output = _run_freeze_manager(
+            patches,
+            {"backend-capacity": {"result": "success"}},
+            "success",
+            {
+                "GET /DEEP_LAYER_MERGE_FREEZE": [200, newer_frozen],
+                "DELETE /DEEP_LAYER_MERGE_FREEZE": [204, {}],
+            },
+            run_id="15",
+            sha="mmmm1111",
+        )
+        assert code == 0
+        assert "kept" in output
+        assert "older" in output or "cannot clear" in output
+
+        # 2. Even with run_id=21 > 20, a behind commit (compare=behind) cannot DELETE.
+        code, output = _run_freeze_manager(
+            patches,
+            {"backend-capacity": {"result": "success"}},
+            "success",
+            {
+                "GET /DEEP_LAYER_MERGE_FREEZE": [200, newer_frozen],
+                "GET /compare/mmmm2222...mmmm1111": [200, {"status": "behind"}],
+                "DELETE /DEEP_LAYER_MERGE_FREEZE": [204, {}],
+            },
+            run_id="21",
+            sha="mmmm1111",
+        )
+        assert code == 0
+        assert "kept" in output
+        assert "not ahead" in output
+
+        # 3. Newer commit ahead of frozen sha clears when lanes pass green.
+        code, output = _run_freeze_manager(
+            patches,
+            {"backend-capacity": {"result": "success"}},
+            "success",
+            {
+                "GET /DEEP_LAYER_MERGE_FREEZE": [200, newer_frozen],
+                "GET /compare/mmmm2222...mmmm3333": [200, {"status": "ahead"}],
+                "DELETE /DEEP_LAYER_MERGE_FREEZE": [204, {}],
+            },
+            run_id="22",
+            sha="mmmm3333",
+        )
+        assert code == 0
+        assert "cleared" in output
+
+        # 4. Older failing run preserves pure union AND newer watermark (run=20).
+        code, output = _run_freeze_manager(
+            patches,
+            {
+                "backend-capacity": {"result": "success"},
+                "platform-smoke": {"result": "failure"},
+            },
+            "failure",
+            {
+                "GET /DEEP_LAYER_MERGE_FREEZE": [200, newer_frozen],
+                "PATCH /DEEP_LAYER_MERGE_FREEZE": [204, {}],
+            },
+            run_id="15",
+            sha="mmmm1111",
+        )
+        assert code == 0
+        assert "lanes=backend-capacity,platform-smoke;" in output
+        assert "/runs/20;" in output
+        assert "sha=mmmm2222" in output
+
+        # 5. Concurrent PATCH clobber detected by read-back retries and preserves union.
+        clobbered = {
+            "value": (
+                "deep layer red on main; lanes=container-smoke,web-prototype; "
+                "run=https://example.invalid/o/r/actions/runs/21; sha=mmmm2222"
+            )
+        }
+        merged = {
+            "value": (
+                "deep layer red on main; "
+                "lanes=backend-capacity,container-smoke,web-prototype; "
+                "run=https://example.invalid/o/r/actions/runs/21; sha=mmmm2222"
+            )
+        }
+        code, output = _run_freeze_manager(
+            patches,
+            {"backend-capacity": {"result": "failure"}},
+            "failure",
+            {
+                "GET /DEEP_LAYER_MERGE_FREEZE": [
+                    [200, newer_frozen],  # attempt 1 initial GET
+                    [200, clobbered],  # attempt 1 read-back (clobbered!)
+                    [200, clobbered],  # attempt 2 initial GET sees concurrent writer
+                    [200, merged],  # attempt 2 read-back confirms union persisted
+                ],
+                "PATCH /DEEP_LAYER_MERGE_FREEZE": [204, {}],
+            },
+            run_id="22",
+            sha="mmmm3333",
+        )
+        assert code == 0
+        assert "clobbered" in output
+        assert "lanes=backend-capacity,container-smoke,web-prototype;" in output
+
+        # 6. Manual/malformed freeze without lanes= is kept rather than deleted.
+        for bad_value in ("manual freeze", "deep layer red on main; lanes=; run=u"):
+            code, output = _run_freeze_manager(
+                patches,
+                {"backend-capacity": {"result": "success"}},
+                "success",
+                {
+                    "GET /DEEP_LAYER_MERGE_FREEZE": [200, {"value": bad_value}],
+                    "DELETE /DEEP_LAYER_MERGE_FREEZE": [204, {}],
+                },
+                run_id="99",
+                sha="mmmm9999",
+            )
+            assert code == 0
+            assert "kept" in output
+            assert "without lanes=" in output
+
+
 def test_ci_preserves_system_failure_evidence_and_checks_diff_hygiene() -> None:
     workflow = _workflow("ci.yml")
     repository_steps = workflow["jobs"]["repository-policy"]["steps"]
@@ -276,12 +577,27 @@ def test_ci_preserves_system_failure_evidence_and_checks_diff_hygiene() -> None:
     assert "github.event_name == 'pull_request'" in str(
         upload["with"]["retention-days"]
     )
-    # 深度层自含构建（#538）：system-e2e 在 job 内构建 web，不再吃快速门工件。
+    # 深度层单次共享构建（local-179 Batch 0B）：deep-web-build 产出工件，
+    # system-e2e 下载消费而不再重复执行 task web-build。
+    deep_workflow = _workflow("deep-ci.yml")
+    deep_web_steps = deep_workflow["jobs"]["deep-web-build"]["steps"]
     assert any(
         step.get("name") == "Build production Web"
         and step.get("run") == "task web-build"
+        for step in deep_web_steps
+    )
+    assert any(
+        "upload-artifact@" in str(step.get("uses", ""))
+        and "deep-web-dist-" in str(step.get("with", {}).get("name", ""))
+        for step in deep_web_steps
+    )
+    assert any(
+        "download-artifact@" in str(step.get("uses", ""))
+        and "deep-web-dist-" in str(step.get("with", {}).get("name", ""))
+        and step.get("with", {}).get("path") == "apps/web/dist"
         for step in system_steps
     )
+    assert not any(step.get("run") == "task web-build" for step in system_steps)
 
     for job_name, step_name in (
         ("backend-tests", "Upload coverage evidence"),
@@ -311,8 +627,42 @@ def test_backend_coverage_merges_shards_and_enforces_the_floor() -> None:
     )
     assert "--count 10" in coverage_step["run"]
     assert "--skip-capacity" in coverage_step["run"]
-    assert "covered_lines" in coverage_step["run"]
-    assert "0.90" in coverage_step["run"]
+    assert "tooling.quality.coverage_gate" in coverage_step["run"]
+    assert "--backend-json coverage.json" in coverage_step["run"]
+    assert (
+        "--branch-baseline tooling/quality/coverage_baseline.json"
+        in coverage_step["run"]
+    )
+    assert "HEAD^2" in coverage_step["run"]
+    assert "HEAD^1" in coverage_step["run"]
+    assert '--base "$patch_base"' in coverage_step["run"]
+    # 黄金快照基线与 slow_test_gate 复用 marker-dump 均在 backend-tests 生效。
+    assert any(
+        step.get("run") == "task test -- --snapshot" for step in backend["steps"]
+    )
+    slow_report = next(
+        step
+        for step in backend["steps"]
+        if step.get("name") == "New test duration report"
+    )
+    assert "--markers build/marker-dump/markers.json" in slow_report["run"]
+    # architecture-harness 回归浅克隆，不再全史拉取。
+    arch_checkout = workflow["jobs"]["architecture-harness"]["steps"][0]
+    assert arch_checkout.get("with", {}).get("fetch-depth") != 0
+    # web-quality 在 PR 上以纯 stdlib coverage_gate + HEAD^1 强制前端 Patch 覆盖率门。
+    web_steps = workflow["jobs"]["web-quality"]["steps"]
+    web_patch = next(
+        step
+        for step in web_steps
+        if "tooling.quality.coverage_gate" in step.get("run", "")
+    )
+    assert "--web-json apps/web/coverage/coverage-final.json" in web_patch["run"]
+    assert "python3 -m tooling.quality.coverage_gate" in web_patch["run"]
+    assert "HEAD^2" in web_patch["run"]
+    assert "HEAD^1" in web_patch["run"]
+    assert '--base "$patch_base"' in web_patch["run"]
+    assert "--unshallow" not in web_patch["run"]
+    assert "continue-on-error" not in web_patch
     # 分片证据参与合并（#225）；capacity 慢车道移深度层（#538），快速门
     # 合并不再消费其工件——其自身证据由深度层 job 保全。
     artifact_downloads = json.dumps(backend["steps"])
@@ -584,6 +934,180 @@ def test_gitleaks_scan_is_single_version_and_digest_pinned() -> None:
     assert "@sha256:" in gitleaks_refs[0]
     assert "v8.18.4" not in content
 
+    workflow = _workflow("security.yml")
+    gitleaks_steps = workflow["jobs"]["gitleaks"]["steps"]
+    checkout_depth = str(gitleaks_steps[0]["with"]["fetch-depth"])
+    assert "pull_request" in checkout_depth
+    assert "!inputs.full-analysis" in checkout_depth
+    scan_run = gitleaks_steps[1]["run"]
+    assert "${BASE_SHA}..${HEAD_SHA}" in scan_run
+    assert "--all" in scan_run
+    assert "--max-parents=0" in scan_run
+
+
+def _git_out(cwd: Path, *args: str) -> str:
+    git_bin = shutil.which("git")
+    assert git_bin is not None
+    return subprocess.check_output(  # noqa: S603 - fixed git command in temp repo
+        [git_bin, *args], cwd=cwd, text=True
+    ).strip()
+
+
+def _run_gitleaks_prep(
+    clone: Path,
+    origin: Path,
+    ref_num: str,
+    prep_script: str,
+    *,
+    base_sha: str,
+    head_sha: str,
+    pr_commits: str,
+) -> subprocess.CompletedProcess[str]:
+    bash_bin = shutil.which("bash")
+    assert bash_bin is not None
+    clone.mkdir()
+    _git_out(clone, "init")
+    _git_out(clone, "remote", "add", "origin", str(origin))
+    _git_out(
+        clone,
+        "fetch",
+        "--no-tags",
+        "--depth=2",
+        "origin",
+        f"+refs/pull/{ref_num}/merge:refs/remotes/pull/{ref_num}/merge",
+    )
+    _git_out(clone, "checkout", "--force", f"refs/remotes/pull/{ref_num}/merge")
+    return subprocess.run(  # noqa: S603 - executes checked-in security.yml guard
+        [bash_bin, "-euo", "pipefail", "-c", prep_script],
+        cwd=clone,
+        env={
+            **os.environ,
+            "EVENT_NAME": "pull_request",
+            "FULL_ANALYSIS": "false",
+            "BASE_SHA": base_sha,
+            "HEAD_SHA": head_sha,
+            "PR_NUMBER": ref_num,
+            "PR_COMMITS": pr_commits,
+            "GH_TOKEN": "stub",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def _commit_file(repo: Path, filename: str, content: str, msg: str) -> str:
+    (repo / filename).write_text(content, encoding="utf-8")
+    _git_out(repo, "add", ".")
+    _git_out(repo, "commit", "-m", msg)
+    return _git_out(repo, "rev-parse", "HEAD")
+
+
+def test_gitleaks_incremental_guard_handles_merge_and_force_push() -> None:
+    """PR gitleaks fetch guard must reject shallow roots and survive force-pushes."""
+    scan_run = _workflow("security.yml")["jobs"]["gitleaks"]["steps"][1]["run"]
+    prep_script = (
+        scan_run.split("docker run --rm", 1)[0] + '\necho "LOG_OPTS=$log_opts"\n'
+    )
+    with tempfile.TemporaryDirectory() as temporary:
+        tmp = Path(temporary)
+        origin = tmp / "origin"
+        origin.mkdir()
+        _git_out(origin, "init", "-b", "main")
+        _git_out(origin, "config", "user.name", "Test")
+        _git_out(origin, "config", "user.email", "test@example.invalid")
+        _git_out(origin, "config", "uploadpack.allowReachableSHA1InWant", "true")
+        _commit_file(origin, "m0.txt", "m0\n", "m0")
+        _git_out(origin, "checkout", "-b", "pr")
+        c1 = _commit_file(origin, "c1.txt", "c1\n", "c1")
+
+        _git_out(origin, "checkout", "main")
+        m25 = ""
+        for idx in range(1, 26):
+            m25 = _commit_file(origin, f"m{idx}.txt", f"m{idx}\n", f"m{idx}")
+
+        _git_out(origin, "checkout", "pr")
+        _git_out(origin, "merge", "--no-ff", "main", "-m", "c2 merge main")
+        c2 = _git_out(origin, "rev-parse", "HEAD")
+        _git_out(origin, "update-ref", "refs/pull/42/head", c2)
+        _git_out(origin, "checkout", "-b", "pr-merge", m25)
+        _git_out(origin, "merge", "--no-ff", "pr", "-m", "synthetic merge")
+        _git_out(
+            origin,
+            "update-ref",
+            "refs/pull/42/merge",
+            _git_out(origin, "rev-parse", "HEAD"),
+        )
+
+        clone1 = tmp / "clone1"
+        res1 = _run_gitleaks_prep(
+            clone1, origin, "42", prep_script, base_sha=m25, head_sha=c2, pr_commits="2"
+        )
+        assert res1.returncode == 0, res1.stderr
+        assert f"LOG_OPTS={m25}..{c2}" in res1.stdout
+        assert set(_git_out(clone1, "rev-list", f"{m25}..{c2}").splitlines()) == {
+            c1,
+            c2,
+        }
+        assert _git_out(clone1, "rev-list", "--max-parents=0", f"{m25}..{c2}") == ""
+
+        # Force-push moves refs/pull/43/head after depth-2 checkout of Merge(m25, a1).
+        _git_out(origin, "checkout", "-b", "pr-force", m25)
+        a1 = _commit_file(origin, "a1.txt", "a1\n", "a1")
+        _git_out(origin, "checkout", "-b", "pr-force-merge", m25)
+        _git_out(origin, "merge", "--no-ff", "pr-force", "-m", "synthetic merge a1")
+        _git_out(
+            origin,
+            "update-ref",
+            "refs/pull/43/merge",
+            _git_out(origin, "rev-parse", "HEAD"),
+        )
+        _git_out(origin, "checkout", "-b", "pr-force-v2", m25)
+        a2 = _commit_file(origin, "a2.txt", "a2\n", "a2 force pushed")
+        _git_out(origin, "update-ref", "refs/pull/43/head", a2)
+
+        clone2 = tmp / "clone2"
+        res2 = _run_gitleaks_prep(
+            clone2, origin, "43", prep_script, base_sha=m25, head_sha=a1, pr_commits="1"
+        )
+        assert res2.returncode == 0, res2.stderr
+        assert set(_git_out(clone2, "rev-list", f"{m25}..{a1}").splitlines()) == {a1}
+
+
+def test_setup_toolchain_and_macos_libomp_cache_isolate_runtimes() -> None:
+    action = yaml.safe_load(
+        (LOCAL_ACTIONS / "setup-toolchain" / "action.yml").read_text(encoding="utf-8")
+    )
+    steps = action["runs"]["steps"]
+    bun_step = next(s for s in steps if s.get("uses") == "./.github/actions/setup-bun")
+    uv_step = next(
+        s for s in steps if str(s.get("uses", "")).startswith("astral-sh/setup-uv@")
+    )
+    assert bun_step["if"] == "${{ inputs.workspace != 'python' }}"
+    assert uv_step["if"] == "${{ inputs.workspace != 'web' }}"
+    all_runs = "\n".join(str(s.get("run", "")) for s in steps)
+    assert "uv venv" not in all_runs
+    assert "python3 tooling/dev/toolchain.py --workspace web" in all_runs
+    assert 'task toolchain-check -- --workspace "${{ inputs.workspace }}"' in all_runs
+
+    platform_steps = _workflow("deep-ci.yml")["jobs"]["platform-smoke"]["steps"]
+    libomp_cache = next(
+        s
+        for s in platform_steps
+        if "actions/cache@" in str(s.get("uses", ""))
+        and "libomp" in str(s.get("with", {}).get("path", ""))
+    )
+    assert "/opt/homebrew/Cellar/libomp" in libomp_cache["with"]["path"]
+    assert "/opt/homebrew/opt/libomp" in libomp_cache["with"]["path"]
+    assert "macos-15" in libomp_cache["with"]["key"]
+    libomp_install = next(
+        s
+        for s in platform_steps
+        if s.get("name") == "Install libomp for native wheels (macOS)"
+    )
+    assert libomp_install["env"]["HOMEBREW_NO_AUTO_UPDATE"] == "1"
+    assert libomp_install["env"]["HOMEBREW_NO_INSTALL_CLEANUP"] == "1"
+
 
 def test_release_workflow_attests_every_release_artifact() -> None:
     workflow = _workflow("release.yml")
@@ -764,12 +1288,21 @@ def test_container_readiness_smoke_uses_runtime_only_offline_credential() -> Non
         step.get("run") == "uv run --no-sync python -m tooling.release.artifact_gate"
         for step in steps
     )
-    # 深度层自含构建（#538）：容器烟测在 job 内构建 web 后走 artifact_gate。
+    # 深度层单次共享构建（local-179 Batch 0B）：container-smoke 切为 workspace: python，
+    # 下载 deep-web-build 产出的 apps/web/dist 后直接走 artifact_gate。
+    setup_step = next(
+        step
+        for step in steps
+        if step.get("uses") == "./.github/actions/setup-toolchain"
+    )
+    assert setup_step.get("with", {}).get("workspace") == "python"
     assert any(
-        step.get("name") == "Build production Web"
-        and step.get("run") == "task web-build"
+        "download-artifact@" in str(step.get("uses", ""))
+        and "deep-web-dist-" in str(step.get("with", {}).get("name", ""))
+        and step.get("with", {}).get("path") == "apps/web/dist"
         for step in steps
     )
+    assert not any(step.get("run") == "task web-build" for step in steps)
     # Runtime credentials, exact identity and immutable build/export/smoke binding
     # are exercised by test_artifact_gate, rather than duplicated shell snippets.
     dockerfile = (ROOT / "deploy" / "docker" / "Dockerfile").read_text()

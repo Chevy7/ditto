@@ -397,3 +397,74 @@ def test_coverage_gate_policy_matches_codecov_and_vitest_config() -> None:
         "apps/web/src/api/generated-api-paths.type-test.ts",
     ):
         assert coverage_gate.is_ignored_path(ignored)
+
+
+def test_pr_merge_head_parent_prevents_base_drift_dilution(tmp_path: Path) -> None:
+    """When main advances M1->M2 before merge commit, HEAD^1 isolates PR patch."""
+    git_bin = shutil.which("git")
+    assert git_bin is not None
+
+    def git(*args: str) -> str:
+        return subprocess.check_output(  # noqa: S603 - fixed git command in temp repo
+            [git_bin, *args], cwd=tmp_path, text=True
+        ).strip()
+
+    git("init", "-b", "main")
+    git("config", "user.name", "Test")
+    git("config", "user.email", "test@example.invalid")
+    main_file = tmp_path / "packages/risk/src/ditto_risk/main_mod.py"
+    pr_file = tmp_path / "packages/risk/src/ditto_risk/pr_mod.py"
+    main_file.parent.mkdir(parents=True)
+    main_file.write_text("base = 1\n", encoding="utf-8")
+    git("add", ".")
+    git("commit", "-m", "m1")
+    m1 = git("rev-parse", "HEAD")
+
+    # PR branch adds 5 uncovered lines.
+    git("checkout", "-b", "pr")
+    pr_file.write_text(
+        "".join(f"p{i} = {i}\n" for i in range(1, 6)),
+        encoding="utf-8",
+    )
+    git("add", ".")
+    git("commit", "-m", "pr untested")
+
+    # Concurrently main advances to M2 with 100 covered lines.
+    git("checkout", "main")
+    main_file.write_text(
+        "base = 1\n" + "".join(f"m{i} = {i}\n" for i in range(2, 102)),
+        encoding="utf-8",
+    )
+    git("add", ".")
+    git("commit", "-m", "m2 covered")
+    git("merge", "--no-ff", "pr", "-m", "merge pr")
+
+    cov_path = _write_json(
+        tmp_path / "coverage.json",
+        _backend_payload(
+            extra_files={
+                "packages/risk/src/ditto_risk/main_mod.py": {
+                    "executed_lines": list(range(1, 102)),
+                    "missing_lines": [],
+                    "summary": {"covered_lines": 101, "num_statements": 101},
+                },
+                "packages/risk/src/ditto_risk/pr_mod.py": {
+                    "executed_lines": [],
+                    "missing_lines": [1, 2, 3, 4, 5],
+                    "summary": {"covered_lines": 0, "num_statements": 5},
+                },
+            }
+        ),
+    )
+
+    # Drifted base M1 is diluted by M2's 100 covered lines (100/105 = 95.24%).
+    drifted = coverage_gate.evaluate_gate(root=tmp_path, backend_json=cov_path, base=m1)
+    assert next(c for c in drifted.checks if c.name == "backend-patch").passed
+
+    # Exact merge parent HEAD^1 isolates PR's 0/5 = 0.00% and fails closed.
+    exact = coverage_gate.evaluate_gate(
+        root=tmp_path, backend_json=cov_path, base="HEAD^1"
+    )
+    patch_check = next(c for c in exact.checks if c.name == "backend-patch")
+    assert not patch_check.passed
+    assert "0.00% (0/5)" in patch_check.summary

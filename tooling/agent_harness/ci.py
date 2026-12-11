@@ -57,9 +57,9 @@ _FAST_BACKEND = {
     "backend-tests",
     "architecture-harness",
     "api-contract",
-    "web-build",
 }
 _DEEP_BACKEND = {"backend-capacity", "system-e2e", "security-full"}
+_DEEP_WEB_BUILD_CONSUMERS = frozenset({"system-e2e", "container-smoke"})
 
 
 def _tiers(paths: Sequence[str], *, full: bool) -> tuple[set[str], set[str]]:
@@ -93,13 +93,57 @@ def deep_jobs(paths: Sequence[str], *, full: bool = False) -> set[str]:
 
 def _emit(required: set[str], deep: set[str]) -> None:
     full = required == set(FAST_JOBS) and deep == set(DEEP_JOBS)
+    needs_deep_web_build = bool(deep & _DEEP_WEB_BUILD_CONSUMERS)
     output = (
-        f"required={json.dumps(sorted(required))}\ndeep={json.dumps(sorted(deep))}\n"
+        f"required={json.dumps(sorted(required))}\n"
+        f"deep={json.dumps(sorted(deep))}\n"
+        f"all_deep={json.dumps(sorted(DEEP_JOBS))}\n"
         f"full={str(full).lower()}\n"
+        f"needs_deep_web_build={str(needs_deep_web_build).lower()}\n"
     )
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as stream:
         stream.write(output)
     print(output, end="")
+
+
+def _diff_paths(base_sha: str, head_sha: str) -> tuple[list[str], bool]:
+    """Collect changed paths between commits; fail closed (full=True) on any anomaly."""
+    if (
+        not base_sha
+        or not head_sha
+        or base_sha.startswith("-")
+        or head_sha.startswith("-")
+        or not base_sha.strip("0")
+        or not head_sha.strip("0")
+    ):
+        return [], True
+    # Disable rename folding so both sides and both modes are checked.
+    proc = subprocess.run(
+        [
+            "git",
+            "diff",
+            "--raw",
+            "-z",
+            "--no-renames",
+            base_sha,
+            head_sha,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return [], True
+    paths: list[str] = []
+    full = False
+    raw = proc.stdout.split("\0")
+    for index in range(0, len(raw) - 1, 2):
+        header, path = raw[index : index + 2]
+        paths.append(path)
+        modes = header.split()[:2]
+        if any(mode.lstrip(":") not in {"100644", "000000"} for mode in modes):
+            full = True
+    return paths, full
 
 
 def main() -> int:
@@ -108,41 +152,37 @@ def main() -> int:
     parser.parse_args()
     event = os.environ.get("GITHUB_EVENT_NAME", "")
     if event == "push":
-        # push 到 main 沿用 PR 已验证的等价内容（#351：由 main_evidence
-        # 机器核验身份链——合并 PR 关联/head CI gate 成功/tested tree ==
-        # final tree）；核验未通过或缺失时退回全量。
-        if os.environ.get("MAIN_EVIDENCE") == "verified":
-            required, deep = set(_ALWAYS), {"platform-smoke"}
+        # push 到 main：若快速门同树证据未验证（直接推送、树漂移、或冻结期间经
+        # --admin 合入的修复 PR），双层一律回退全量，确保全部冻结车道在 main
+        # 复跑并自动解冻。仅当 MAIN_EVIDENCE=verified 时收窄快速门；深度层再按
+        # DEEP_EVIDENCE=verified 收窄为 platform-smoke，否则按实际 diff 补跑。
+        if os.environ.get("MAIN_EVIDENCE") != "verified":
+            _emit(set(FAST_JOBS), set(DEEP_JOBS))
+            return 0
+        required = set(_ALWAYS)
+        if os.environ.get("DEEP_EVIDENCE") == "verified":
+            deep = {"platform-smoke"}
         else:
-            required, deep = set(FAST_JOBS), set(DEEP_JOBS)
+            paths, diff_full = _diff_paths(
+                os.environ.get("CHECK_BASE_SHA", "").strip(),
+                os.environ.get("GITHUB_SHA", "").strip(),
+            )
+            if diff_full:
+                deep = set(DEEP_JOBS)
+            else:
+                _, scoped_deep = _tiers(paths, full=False)
+                deep = scoped_deep | {"platform-smoke"}
         _emit(required, deep)
         return 0
-    full = event != "pull_request"
-    paths: list[str] = []
-    if not full:
-        # Disable rename folding so both sides and both modes are checked.
-        raw = (
-            subprocess.check_output(
-                [
-                    "git",
-                    "diff",
-                    "--raw",
-                    "-z",
-                    "--no-renames",
-                    os.environ["CHECK_BASE_SHA"],
-                    os.environ["GITHUB_SHA"],
-                ]
-            )
-            .decode()
-            .split("\0")
+    if event == "pull_request":
+        paths, diff_full = _diff_paths(
+            os.environ.get("CHECK_BASE_SHA", "").strip(),
+            os.environ.get("GITHUB_SHA", "").strip(),
         )
-        for index in range(0, len(raw) - 1, 2):
-            header, path = raw[index : index + 2]
-            paths.append(path)
-            modes = header.split()[:2]
-            if any(mode.lstrip(":") not in {"100644", "000000"} for mode in modes):
-                full = True
-    required, deep = _tiers(paths, full=full)
+        required, deep = _tiers(paths, full=diff_full)
+        _emit(required, deep)
+        return 0
+    required, deep = _tiers([], full=True)
     _emit(required, deep)
     return 0
 

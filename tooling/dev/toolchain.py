@@ -3,15 +3,18 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import shutil
 import subprocess
 import sys
 import tomllib
+from collections.abc import Sequence
 from pathlib import Path
 
 VERSION_PATTERN = re.compile(r"(?P<version>\d+\.\d+(?:\.\d+)?)")
+WORKSPACE_CHOICES = ("both", "python", "web")
 
 
 class ToolchainError(RuntimeError):
@@ -31,15 +34,22 @@ def _run_version(executable: str, *arguments: str) -> str:
     return output
 
 
-def installed_toolchains() -> dict[str, str]:
-    """Return versions from the executables used by the current process."""
-    return {
-        "bun": _run_version("bun", "--version"),
-        "node": _run_version("node", "--version"),
-        "uv": _run_version("uv", "--version"),
-        "task": _run_version("task", "--version"),
-        "python": ".".join(str(part) for part in sys.version_info[:3]),
-    }
+def _validate_workspace_choice(workspace: str) -> None:
+    if workspace not in WORKSPACE_CHOICES:
+        raise ToolchainError(f"unsupported workspace: {workspace!r}")
+
+
+def installed_toolchains(workspace: str = "both") -> dict[str, str]:
+    """Return versions from the executables required by ``workspace``."""
+    _validate_workspace_choice(workspace)
+    versions: dict[str, str] = {"task": _run_version("task", "--version")}
+    if workspace in {"both", "web"}:
+        versions["bun"] = _run_version("bun", "--version")
+        versions["node"] = _run_version("node", "--version")
+    if workspace in {"both", "python"}:
+        versions["uv"] = _run_version("uv", "--version")
+        versions["python"] = ".".join(str(part) for part in sys.version_info[:3])
+    return versions
 
 
 def validate_node(root: Path, version: str) -> None:
@@ -84,45 +94,78 @@ def _uv_requirement_satisfied(found: str, requirement: str) -> bool:
     return True
 
 
-def validate_toolchain(root: Path, *, actual: dict[str, str] | None = None) -> None:
-    """Validate installed tools against root manifests without mutating anything."""
-    package = json.loads((root / "package.json").read_text(encoding="utf-8"))
-    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
-    manager = package.get("packageManager", "")
-    if not isinstance(manager, str) or not re.fullmatch(r"bun@\d+\.\d+\.\d+", manager):
-        raise ToolchainError("package.json must pin packageManager to bun@<version>")
-    expected = {
-        "bun": manager.removeprefix("bun@"),
-        "python": (root / ".python-version")
-        .read_text(encoding="utf-8")
-        .strip()
-        .removeprefix("cpython-"),
-        "task": (root / ".task-version").read_text(encoding="utf-8").strip(),
-    }
-    versions = installed_toolchains() if actual is None else actual
-    for name, version in expected.items():
-        found = VERSION_PATTERN.search(versions.get(name, ""))
-        if not found or found.group("version") != version:
-            label = {"bun": "Bun", "python": "Python", "task": "Task"}.get(name, name)
-            raise ToolchainError(
-                f"{label} mismatch: expected {version}, got {versions.get(name)!r}"
-            )
-    uv_found = VERSION_PATTERN.search(versions.get("uv", ""))
-    uv_requirement = project["tool"]["uv"]["required-version"]
-    if not uv_found or not _uv_requirement_satisfied(
-        uv_found.group("version"), uv_requirement
-    ):
+def _require_exact_version(versions: dict[str, str], name: str, expected: str) -> None:
+    found = VERSION_PATTERN.search(versions.get(name, ""))
+    if not found or found.group("version") != expected:
+        label = {"bun": "Bun", "python": "Python", "task": "Task"}.get(name, name)
         raise ToolchainError(
-            f"uv mismatch: required {uv_requirement}, got {versions.get('uv')!r}"
+            f"{label} mismatch: expected {expected}, got {versions.get(name)!r}"
         )
-    validate_node(root, versions.get("node", ""))
 
 
-def main() -> int:
+def validate_toolchain(
+    root: Path,
+    *,
+    actual: dict[str, str] | None = None,
+    workspace: str = "both",
+) -> None:
+    """Validate installed tools against root manifests without mutating anything."""
+    _validate_workspace_choice(workspace)
+    versions = installed_toolchains(workspace) if actual is None else actual
+    check_web = workspace in {"both", "web"}
+    check_python = workspace in {"both", "python"}
+
+    if check_web:
+        package = json.loads((root / "package.json").read_text(encoding="utf-8"))
+        manager = package.get("packageManager", "")
+        if not isinstance(manager, str) or not re.fullmatch(
+            r"bun@\d+\.\d+\.\d+", manager
+        ):
+            raise ToolchainError(
+                "package.json must pin packageManager to bun@<version>"
+            )
+        _require_exact_version(versions, "bun", manager.removeprefix("bun@"))
+
+    if check_python:
+        python_expected = (
+            (root / ".python-version")
+            .read_text(encoding="utf-8")
+            .strip()
+            .removeprefix("cpython-")
+        )
+        _require_exact_version(versions, "python", python_expected)
+
+    task_expected = (root / ".task-version").read_text(encoding="utf-8").strip()
+    _require_exact_version(versions, "task", task_expected)
+
+    if check_python:
+        project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+        uv_found = VERSION_PATTERN.search(versions.get("uv", ""))
+        uv_requirement = project["tool"]["uv"]["required-version"]
+        if not uv_found or not _uv_requirement_satisfied(
+            uv_found.group("version"), uv_requirement
+        ):
+            raise ToolchainError(
+                f"uv mismatch: required {uv_requirement}, got {versions.get('uv')!r}"
+            )
+
+    if check_web:
+        validate_node(root, versions.get("node", ""))
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--workspace",
+        choices=WORKSPACE_CHOICES,
+        default="both",
+        help="Validate tools for both stacks, python only, or web only",
+    )
+    args = parser.parse_args(argv)
     root = Path(__file__).resolve().parents[2]
     try:
-        versions = installed_toolchains()
-        validate_toolchain(root, actual=versions)
+        versions = installed_toolchains(workspace=args.workspace)
+        validate_toolchain(root, actual=versions, workspace=args.workspace)
     except (OSError, ValueError, ToolchainError, tomllib.TOMLDecodeError) as error:
         print(f"Toolchain validation failed: {error}", file=sys.stderr)
         return 1
