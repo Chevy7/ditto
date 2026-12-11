@@ -61,7 +61,7 @@
 
 复核全部交付与 `main` 实时 CI（runs `48740976475`/`48740976567`/`48754444085`/`48754444053`，存在活跃 `DEEP_LAYER_MERGE_FREEZE`：`lanes=container-smoke,platform-smoke`），在本收尾批完成余项修复：
 
-1. **OSV 快速门消红**：持 integrator lease 将 dev 传递依赖 `soupsieve` 由 `2.10` 升至 `4.1.4` 真修 3 条通告；按维护者 2026-12-11 裁决在 `osv-scanner.toml` 对尚无上游修复版的 `orjson`（`PYSEC-2026-4403`/`4405`/`4406`，Ditto 为本地单用户 loopback 工作站）及暂缓规划的 `deploy/agent-sandbox/sbom.spdx.json` Debian 通告（`DSA-6572-1`、`DLA-4792-1`/`4854-1`/`4867-1`）登记 30 天到期复审（`2027-01-10`）。**后续跟踪**：定期复核 `orjson` 上游修复版发布或替代迁移评估（`prefect` 传递依赖）。
+1. **OSV 快速门消红**：持 integrator lease 将 dev 传递依赖 `soupsieve` 由 `2.10` 升至 `4.1.4` 真修 3 条通告；按维护者 2026-12-11 裁决分别在根 `osv-scanner.toml`（尚无上游修复版的 `orjson`：`PYSEC-2026-4403`/`4405`/`4406`，Ditto 为本地单用户 loopback 工作站）与同目录 `deploy/agent-sandbox/osv-scanner.toml`（暂缓规划的 `deploy/agent-sandbox/sbom.spdx.json` Debian 通告：`DSA-6572-1`、`DLA-4792-1`/`4854-1`/`4867-1`）登记 30 天到期复审（`2027-01-10`）。**后续跟踪**：定期复核 `orjson` 上游修复版发布或替代迁移评估（`prefect` 传递依赖）。
 2. **容器 Trivy 消红**：下载 `release-evidence` 确认 `trivy-backend.json` 4 条 HIGH 全部来自旧 Debian 13 distroless 基座（`libc6`、`libssl3t64`×2、`libzstd1`），升级 `deploy/docker/Dockerfile` 的 `distroless/python3-debian13` 与 `distroless/base-debian13` 至含已修复版本的官方最新多架构 digest（零 `.trivyignore` 豁免）。
 3. **macOS `platform-smoke` 8/8 连续超时消红**：确认单跑 `etf-allocation-editor.test.tsx` 仅 1.47s，根因是 3 vCPU `macos-15` 上 `check-backend & check-web` 并行（叠加 Batch 0A 并发 `basedpyright`）造成严重 CPU 争用；改为顺序执行 `task check-web` 与 `task check-backend`。
 4. **Merge Freeze 403 切换 fail-closed**：确认仓库 `DITTO_AGENT_PAT` 已配置并经 live 写冻结验证，将 `ci.yml` 与 `deep-ci.yml` 全部 403 降级分支恢复为 `exit 1` 并同步 `test_repository_policy.py`。
