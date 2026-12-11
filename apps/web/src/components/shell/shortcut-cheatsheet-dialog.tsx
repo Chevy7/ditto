@@ -1,0 +1,101 @@
+import { useEffect, useRef } from "react";
+import { SHORTCUT_GROUPS, type ShortcutGroup } from "@/lib/keyboard-registry";
+
+export interface ShortcutCheatsheetDialogProps {
+	readonly open: boolean;
+	readonly onOpenChange: (open: boolean) => void;
+	readonly groups?: readonly ShortcutGroup[];
+}
+
+export function ShortcutCheatsheetDialog({
+	open,
+	onOpenChange,
+	groups = SHORTCUT_GROUPS,
+}: ShortcutCheatsheetDialogProps) {
+	const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+	const returnFocusRef = useRef<HTMLElement | null>(null);
+
+	useEffect(() => {
+		if (open) {
+			returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+			requestAnimationFrame(() => {
+				closeButtonRef.current?.focus();
+			});
+		} else if (returnFocusRef.current) {
+			const previous = returnFocusRef.current;
+			returnFocusRef.current = null;
+			if (previous.isConnected) {
+				previous.focus();
+			}
+		}
+	}, [open]);
+
+	if (!open) return null;
+
+	return (
+		<div data-slot="shortcut-cheatsheet-backdrop" className="fixed inset-0 z-50 flex items-center justify-center p-4">
+			<button
+				type="button"
+				tabIndex={-1}
+				aria-label="关闭快捷键速查背景"
+				onClick={() => onOpenChange(false)}
+				className="fixed inset-0 bg-(--color-surface-overlay)"
+			/>
+			<div
+				role="dialog"
+				aria-modal="true"
+				aria-label="快捷键速查"
+				data-testid="shortcut-cheatsheet-dialog"
+				className="relative z-10 flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-lg border border-(--color-border-strong) bg-(--color-surface-2)"
+			>
+				<div className="flex items-center justify-between border-b border-(--color-border) px-4 py-3">
+					<div>
+						<h2 className="text-base font-semibold text-(--color-foreground)">全站快捷键速查</h2>
+						<p className="text-xs text-(--color-foreground-tertiary)">
+							输入框聚焦时自动抑制单键快捷键，保留 ⌘K / ⌘Enter / Esc
+						</p>
+					</div>
+					<button
+						ref={closeButtonRef}
+						type="button"
+						aria-label="关闭快捷键速查"
+						data-testid="shortcut-cheatsheet-close"
+						onClick={() => onOpenChange(false)}
+						className="rounded border border-(--color-border) bg-(--color-surface-1) px-2 py-1 text-xs text-(--color-foreground-secondary) hover:bg-(--color-interaction-hover-subtle-bg)"
+					>
+						关闭 (Esc)
+					</button>
+				</div>
+
+				<div className="grid grid-cols-1 gap-4 overflow-y-auto p-4 md:grid-cols-2">
+					{groups.map((group) => (
+						<section
+							key={group.title}
+							aria-label={group.title}
+							className="rounded-md border border-(--color-border-subtle) bg-(--color-surface-1) p-3"
+						>
+							<h3 className="mb-2 text-xs font-semibold text-(--color-foreground-secondary)">{group.title}</h3>
+							<ul className="space-y-1.5">
+								{group.items.map((item) => (
+									<li key={`${group.title}-${item.label}`} className="flex items-center justify-between gap-2 text-xs">
+										<span className="text-(--color-foreground-secondary)">{item.label}</span>
+										<span className="flex shrink-0 items-center gap-1">
+											{item.keys.map((keyLabel) => (
+												<kbd
+													key={keyLabel}
+													className="rounded border border-(--color-border) bg-(--color-surface-2) px-1.5 py-0.5 font-data text-xs text-(--color-foreground)"
+												>
+													{keyLabel}
+												</kbd>
+											))}
+										</span>
+									</li>
+								))}
+							</ul>
+						</section>
+					))}
+				</div>
+			</div>
+		</div>
+	);
+}

@@ -71,7 +71,7 @@ task check-changed
 - Harness（含与后端混合）：完整阶梯，即包含 `harness-check` 的根 `check`。
 - 仅测试：改动的测试、导入它的测试与整棵所属测试树（改的是 `conftest.py` 时），整仓
   Ruff format-check/lint，以及这些测试文件的类型检查。
-- Web `design/specs`、`contracts/pages`、原型交互合同与 `prototype` 是机器消费来源；本地检查追加 `web-prototype`，普通 `docs` 阅读说明保留轻量路径。
+- Web `design/specs` 是机器消费来源，触发 `check-web`（含 WCAG 对比度与令牌导出校验）；普通 `docs` 阅读说明保留轻量路径。
 - Web `apps/web/src` 改动：环境检查、lint、类型、产品/令牌/架构审计，以及按 dependency-cruiser
   依赖图选出的单测（`vitest run <文件>`，在静态检查结束后执行；`vitest related` 在本项目配置下找不到任何测试）；
   触及 `vitest.config.ts` 的全局 `setupFiles`、`apps/web/src/routes/`、缺少 `routeTree.gen.ts`、

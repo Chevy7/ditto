@@ -16,6 +16,32 @@ export type InstrumentCatalog = {
 	readonly total: number;
 };
 
+export type InstrumentCatalogSummary = {
+	readonly total: number;
+	readonly exchangeCounts: Readonly<Record<string, number>>;
+};
+
+export type InstrumentCatalogSummaryFilter = Omit<InstrumentCatalogFilter, "limit" | "offset">;
+
+export async function fetchInstrumentCatalogSummary(
+	filter: InstrumentCatalogSummaryFilter = {},
+): Promise<InstrumentCatalogSummary> {
+	const data = await apiClient.get("/api/v1/metadata/instruments/summary", {
+		params: {
+			query: {
+				...(filter.assetClass ? { asset_class: filter.assetClass } : {}),
+				...(filter.exchange ? { exchange: filter.exchange } : {}),
+				...(filter.isActive === undefined ? {} : { is_active: filter.isActive }),
+				...(filter.search ? { search: filter.search } : {}),
+			},
+		},
+	});
+	return {
+		total: data.total,
+		exchangeCounts: data.exchange_counts ?? {},
+	};
+}
+
 export async function fetchInstrumentCatalog(filter: InstrumentCatalogFilter = {}): Promise<InstrumentCatalog> {
 	const limit = filter.limit ?? 100;
 	const offset = filter.offset ?? 0;

@@ -1,27 +1,29 @@
 /* ─────────────────────────────────────────────
- * Ditto Design Tokens — Data Visualization Layer
- * Layer 4: Charts, sparklines, heatmaps, grids
- * Quantitative platform specific tokens.
+ * Ditto Design Tokens — Data Visualization Layer (Graphite G)
+ * Layer 4: Four physically isolated financial color scales:
+ *   1) Market direction (--chart-series-up/down, follows CN/Intl)
+ *   2) Statistical diverging (--stat-neg/zero/pos, NEVER flips with CN/Intl)
+ *   3) Account identities (--chart-combo-model/paper/manual)
+ *   4) Research comparison runs (--chart-run-1..8 + neutral benchmark)
  * ───────────────────────────────────────────── */
 
 :root {
-	/* ── Data Freshness (visual decay for real-time data) ── */
-	/* Older data visually recedes — opacity-based time-fade */
+	/* ── Data Freshness (static opacity scale) ── */
 	--data-freshness-live: 1;
-	--data-freshness-recent: 0.85; /* < 30s */
-	--data-freshness-aging: 0.65; /* 30s - 5min */
-	--data-freshness-stale: 0.4; /* 5min - 30min */
-	--data-freshness-expired: 0.25; /* > 30min */
-	--data-freshness-transition: var(--motion-duration-slow) var(--motion-easing-standard);
+	--data-freshness-recent: 0.85;
+	--data-freshness-aging: 0.65;
+	--data-freshness-stale: 0.4;
+	--data-freshness-expired: 0.25;
+	--data-freshness-transition: var(--motion-duration-normal) var(--motion-easing-standard);
 
-	/* ── Data State (connection/feed status) ── */
+	/* ── Data State ── */
 	--data-state-live-fg: var(--text-primary);
 	--data-state-updating-fg: var(--brand-accent);
 	--data-state-stale-fg: var(--text-data-stale);
 	--data-state-disconnected-fg: var(--text-secondary);
-	--data-fresh-color: oklch(0.92 0.004 253);
-	--data-recent-color: oklch(0.92 0.004 253 / 0.8);
-	--data-stale-color: oklch(0.92 0.004 253 / 0.5);
+	--data-fresh-color: oklch(0.94664 0.00507 228.82);
+	--data-recent-color: oklch(0.82434 0.00979 222.078);
+	--data-stale-color: oklch(0.72764 0.01442 226.637);
 
 	/* ── Chart Pane ── */
 	--chart-bg: var(--surface-app);
@@ -31,7 +33,7 @@
 	--chart-crosshair-label: var(--text-secondary);
 	--chart-axis-text: var(--text-tertiary);
 	--chart-axis-line: var(--border-subtle);
-	--chart-zero-line: oklch(1 0 0 / 0.2);
+	--chart-zero-line: oklch(1 0 0 / 0.22);
 	--chart-palette-1: var(--asset-equity);
 	--chart-palette-2: var(--asset-fixed-income);
 	--chart-palette-3: var(--asset-commodity);
@@ -39,136 +41,156 @@
 	--chart-palette-5: var(--asset-fx);
 	--chart-palette-6: var(--asset-volatility);
 
-	/* ── Chart Series (derived from market tokens, with alpha) ── */
-	/* 涨跌色属 Market 业务语义域（红涨绿跌为 CN 默认），禁跨域复用；intl 切换经 data-market-region 生效 */
+	/* ── Scale 1: Market Direction (CN default: red up / green down; Intl flips via data-market-region) ── */
 	--chart-series-up: var(--market-up-fg);
 	--chart-series-up-area: oklch(from var(--market-up-fg) l c h / 0.08);
 	--chart-series-down: var(--market-down-fg);
 	--chart-series-down-area: oklch(from var(--market-down-fg) l c h / 0.08);
-	/* 中性序列线由 chart 层自持亮度（market-flat-fg 在两主题均不满足线条 4.5:1） */
-	--chart-series-neutral: oklch(0.62 0.012 253);
+	--chart-series-neutral: oklch(0.7 0.012 232);
 	--chart-series-neutral-area: oklch(from var(--chart-series-neutral) l c h / 0.04);
 
-	/* ── Chart Cockpit：三组合固定专属色（Model/Paper/Manual，与域签名色体系对齐） ── */
-	--chart-combo-model: oklch(0.72 0.12 255); /* blue → 模型组合 */
-	--chart-combo-paper: oklch(0.72 0.14 310); /* purple → paper 组合 */
-	--chart-combo-manual: oklch(0.78 0.13 75); /* amber → 手工账户 */
+	/* ── Scale 2: Statistical Diverging (Deep Blue ↔ Neutral Gray 0 ↔ Warm Amber; NEVER flips with CN/Intl) ── */
+	--stat-neg-5: oklch(0.48 0.11 248);
+	--stat-neg-4: oklch(0.54 0.095 246);
+	--stat-neg-3: oklch(0.6 0.078 244);
+	--stat-neg-2: oklch(0.66 0.056 242);
+	--stat-neg-1: oklch(0.72 0.036 240);
+	--stat-zero: oklch(0.35111 0.01 240);
+	--stat-pos-1: oklch(0.76 0.045 68);
+	--stat-pos-2: oklch(0.75 0.075 64);
+	--stat-pos-3: oklch(0.74 0.105 60);
+	--stat-pos-4: oklch(0.72 0.13 55);
+	--stat-pos-5: oklch(0.7 0.145 50);
+	--stat-missing-stripe: oklch(0.48403 0.02252 236.155 / 0.35);
 
-	/* ── Chart Cockpit：8 色顺序 run 色板（多 run 叠加 + 图例开关） ── */
-	--chart-run-1: oklch(0.7 0.13 245); /* blue */
-	--chart-run-2: oklch(0.75 0.11 200); /* cyan */
-	--chart-run-3: oklch(0.72 0.11 170); /* teal */
-	--chart-run-4: oklch(0.78 0.11 115); /* olive */
-	--chart-run-5: oklch(0.8 0.12 90); /* sand */
-	--chart-run-6: oklch(0.74 0.14 55); /* orange */
-	--chart-run-7: oklch(0.7 0.14 295); /* purple */
-	--chart-run-8: oklch(0.7 0.15 330); /* magenta */
+	/* ── Scale 3: Account Identity Colors (locked site-wide: Model=Mineral Blue, Paper=Slate Purple, Manual=Warm Amber) ── */
+	--chart-combo-model: oklch(0.78081 0.06101 242.522);
+	--chart-combo-paper: oklch(0.755 0.095 296);
+	--chart-combo-manual: oklch(0.795 0.115 74);
 
-	/* ── Chart Cockpit：Q1–Q5 分位单色渐进色带（Q5 最强调）+ LS 对比强调色 ── */
-	--chart-quantile-1: oklch(0.6 0.1 250);
-	--chart-quantile-2: oklch(0.68 0.11 250);
-	--chart-quantile-3: oklch(0.75 0.12 250);
-	--chart-quantile-4: oklch(0.81 0.12 250);
-	--chart-quantile-5: oklch(0.86 0.12 250);
-	--chart-ls-spread: oklch(0.78 0.14 70);
+	/* ── Scale 4: Research Run Comparison Palette (8 slots + line styles; run-1 vs run-2 luma ratio ~1.71:1) ── */
+	--chart-run-1: oklch(0.84 0.062 240); /* light mineral blue — primary baseline */
+	--chart-run-2: oklch(0.7 0.088 292); /* muted slate-violet — distinct grayscale separation */
+	--chart-run-3: oklch(0.76 0.105 175); /* teal */
+	--chart-run-4: oklch(0.81 0.105 112); /* olive */
+	--chart-run-5: oklch(0.82 0.11 84); /* warm sand */
+	--chart-run-6: oklch(0.76 0.13 52); /* warm amber-orange */
+	--chart-run-7: oklch(0.74 0.12 212); /* cyan */
+	--chart-run-8: oklch(0.73 0.135 332); /* magenta */
+
+	/* ── Quantile Scale (Q1–Q5 monochrome mineral blue ramp + L/S spread) ── */
+	--chart-quantile-1: oklch(0.68 0.06 244);
+	--chart-quantile-2: oklch(0.73 0.068 243);
+	--chart-quantile-3: oklch(0.78 0.072 242);
+	--chart-quantile-4: oklch(0.83 0.068 240);
+	--chart-quantile-5: oklch(0.88 0.056 238);
+	--chart-ls-spread: oklch(0.8 0.125 72);
 
 	/* ── Sparkline ── */
 	--sparkline-width: 48px;
 	--sparkline-height: 20px;
 	--sparkline-stroke-width: 1.5px;
-	--sparkline-color: oklch(0.6 0.18 235);
-	--sparkline-negative-color: oklch(0.65 0.2 25);
+	--sparkline-color: var(--brand-accent);
+	--sparkline-negative-color: var(--red-500);
 
-	/* ── Heatmap ── */
-	/* Sequential scale: single-direction magnitude (5 steps) */
+	/* ── Heatmap (legacy scale tokens preserved for compatibility) ── */
 	--heatmap-1-bg: oklch(from var(--market-down-fg) l c h / 0.12);
 	--heatmap-2-bg: oklch(from var(--market-down-fg) l c h / 0.24);
-	--heatmap-3-bg: oklch(1 0 0 / 0); /* neutral midpoint */
+	--heatmap-3-bg: oklch(1 0 0 / 0);
 	--heatmap-4-bg: oklch(from var(--market-up-fg) l c h / 0.24);
 	--heatmap-5-bg: oklch(from var(--market-up-fg) l c h / 0.42);
-	--heatmap-scale-0: oklch(0.3 0.04 253);
-	--heatmap-scale-1: oklch(0.45 0.08 235);
-	--heatmap-scale-2: oklch(0.55 0.12 235);
-	--heatmap-scale-3: oklch(0.65 0.16 235);
-	--heatmap-scale-4: oklch(0.72 0.18 235);
+	--heatmap-scale-0: oklch(0.32 0.03 245);
+	--heatmap-scale-1: oklch(0.45 0.06 244);
+	--heatmap-scale-2: oklch(0.56 0.08 243);
+	--heatmap-scale-3: oklch(0.68 0.09 242);
+	--heatmap-scale-4: oklch(0.78 0.06 242);
 
-	/* ── Asset Class Colors (7 qualitative colors, Paul Tol bright, colorblind-safe) ── */
-	--asset-equity: oklch(0.623 0.127 252); /* blue */
-	--asset-fixed-income: oklch(0.753 0.157 75); /* amber */
-	--asset-crypto: oklch(0.634 0.197 327); /* magenta */
-	--asset-commodity: oklch(0.591 0.142 153); /* green */
-	--asset-fx: oklch(0.702 0.137 199); /* cyan */
-	--asset-volatility: oklch(0.746 0.165 50); /* orange */
-	--asset-alternative: oklch(0.604 0.109 305); /* purple */
+	/* ── Asset Class Colors (7 qualitative colors, colorblind-safe) ── */
+	--asset-equity: oklch(0.72 0.095 246);
+	--asset-fixed-income: oklch(0.79 0.125 75);
+	--asset-crypto: oklch(0.71 0.155 327);
+	--asset-commodity: oklch(0.72 0.12 155);
+	--asset-fx: oklch(0.76 0.11 202);
+	--asset-volatility: oklch(0.765 0.135 50);
+	--asset-alternative: oklch(0.725 0.105 302);
 
-	/* ── Status LED / Pulse ── */
+	/* ── Status LED ── */
 	--status-connected-color: var(--brand-accent);
 	--status-degraded-color: var(--amber-500);
 	--status-error-color: var(--red-500);
 	--status-pulse-duration: 2s;
 	--status-pulse-easing: ease-in-out;
-	--status-led-healthy: oklch(0.72 0.17 155);
-	--status-led-degraded: oklch(0.78 0.14 65);
-	--status-led-warning: oklch(0.8 0.16 90);
-	--status-led-critical: oklch(0.62 0.22 25); /* #555：0.6→0.62 dark 双底 ≥4.6:1 */
-	--status-led-live: oklch(0.75 0.15 195);
-	--status-led-idle: oklch(0.593 0.03 253); /* #555：0.55→0.593 dark 双底 ≥4.6:1 */
-	--status-led-error: oklch(0.65 0.2 25);
-	--status-led-info: oklch(0.68 0.12 253);
+	--status-led-healthy: oklch(0.76 0.13 155);
+	--status-led-degraded: oklch(0.8 0.12 68);
+	--status-led-warning: oklch(0.82 0.13 86);
+	--status-led-critical: oklch(0.72 0.17 24);
+	--status-led-live: oklch(0.78 0.11 200);
+	--status-led-idle: oklch(0.7 0.02 238);
+	--status-led-error: oklch(0.73 0.16 24);
+	--status-led-info: oklch(0.78 0.06 242);
 	--risk-gauge-track: oklch(1 0 0 / 0.06);
-	--risk-gauge-fg: oklch(0.64 0.12 235);
+	--risk-gauge-fg: var(--brand-accent);
 }
 
-/* ── Light Mode Data Viz Adjustments ──
- * Chart grid lines, crosshairs, and zero lines use white in dark mode.
- * In light mode, switch to black-at-opacity for visibility on white surfaces.
- * Chart series colors (涨跌/组合/run/分位) 换用白底专用明度（同一色相体系，
- * 双主题均过 WCAG AA 4.5:1，由 audit:tokens:contrast 双主题段守护）。
- */
+/* ── Light Mode Data Viz Adjustments (Graphite G Light) ── */
 [data-theme="light"] {
-	/* Status LED 白底校准（#553/#555）：LED fg 为 dark-first，light 表面 ≥4.5:1 */
-	--status-led-healthy: oklch(0.504 0.17 155);
-	--status-led-degraded: oklch(0.542 0.14 65);
-	--status-led-warning: oklch(0.533 0.096 90);
-	--status-led-critical: oklch(0.558 0.22 25);
-	--status-led-live: oklch(0.495 0.15 195);
-	--status-led-idle: oklch(0.533 0.03 253);
-	--status-led-error: oklch(0.558 0.2 25);
-	--status-led-info: oklch(0.535 0.12 253);
+	--status-led-healthy: oklch(0.455 0.135 155);
+	--status-led-degraded: oklch(0.475 0.125 65);
+	--status-led-warning: oklch(0.47 0.095 88);
+	--status-led-critical: oklch(0.49 0.185 24);
+	--status-led-live: oklch(0.445 0.125 198);
+	--status-led-idle: oklch(0.47 0.025 236);
+	--status-led-error: oklch(0.49 0.175 24);
+	--status-led-info: oklch(0.455 0.085 248);
 
 	--chart-grid: oklch(0 0 0 / 0.06);
 	--chart-grid-major: oklch(0 0 0 / 0.1);
-	--chart-crosshair: oklch(0 0 0 / 0.2);
-	--chart-zero-line: oklch(0 0 0 / 0.15);
+	--chart-crosshair: oklch(0 0 0 / 0.22);
+	--chart-zero-line: oklch(0 0 0 / 0.16);
 
-	--chart-series-up: oklch(0.55 0.19 27);
-	--chart-series-down: oklch(0.52 0.12 150);
-	--chart-series-neutral: oklch(0.46 0.012 253);
+	--chart-series-up: oklch(0.49 0.175 24);
+	--chart-series-down: oklch(0.46 0.115 152);
+	--chart-series-neutral: oklch(0.46 0.015 236);
 
-	--chart-combo-model: oklch(0.5 0.16 255);
-	--chart-combo-paper: oklch(0.48 0.16 310);
-	--chart-combo-manual: oklch(0.55 0.12 75);
+	/* Scale 2 Light (Deep Blue ↔ Neutral Gray 0 ↔ Warm Amber; NEVER flips with CN/Intl) */
+	--stat-neg-5: oklch(0.38 0.095 248);
+	--stat-neg-4: oklch(0.46 0.085 246);
+	--stat-neg-3: oklch(0.55 0.072 244);
+	--stat-neg-2: oklch(0.67 0.052 242);
+	--stat-neg-1: oklch(0.81 0.03 240);
+	--stat-zero: oklch(0.88087 0.00606 170.426);
+	--stat-pos-1: oklch(0.86 0.04 72);
+	--stat-pos-2: oklch(0.76 0.075 66);
+	--stat-pos-3: oklch(0.65 0.108 58);
+	--stat-pos-4: oklch(0.55 0.13 50);
+	--stat-pos-5: oklch(0.46 0.14 44);
+	--stat-missing-stripe: oklch(0.61053 0.02408 235.262 / 0.35);
 
-	--chart-run-1: oklch(0.5 0.15 245);
-	--chart-run-2: oklch(0.5 0.1 210);
-	--chart-run-3: oklch(0.48 0.09 175);
-	--chart-run-4: oklch(0.5 0.1 120);
-	--chart-run-5: oklch(0.55 0.11 90);
-	--chart-run-6: oklch(0.55 0.13 50);
-	--chart-run-7: oklch(0.48 0.15 295);
-	--chart-run-8: oklch(0.5 0.16 330);
+	/* Scale 3 Light: Account Identities */
+	--chart-combo-model: oklch(0.4729 0.08099 248.293);
+	--chart-combo-paper: oklch(0.46 0.12 296);
+	--chart-combo-manual: oklch(0.49 0.115 64);
 
-	/* 色带方向随主题反转以保持「Q5 最强调」在白底上成立 */
-	--chart-quantile-1: oklch(0.55 0.13 250);
-	--chart-quantile-2: oklch(0.5 0.13 250);
-	--chart-quantile-3: oklch(0.45 0.13 250);
-	--chart-quantile-4: oklch(0.4 0.13 250);
-	--chart-quantile-5: oklch(0.35 0.13 250);
-	--chart-ls-spread: oklch(0.55 0.12 70);
+	/* Scale 4 Light: Research Runs (run-1 vs run-2 luma separation ~1.66:1) */
+	--chart-run-1: oklch(0.38 0.085 248); /* deep mineral blue */
+	--chart-run-2: oklch(0.49 0.085 296); /* lighter slate-violet */
+	--chart-run-3: oklch(0.44 0.09 176);
+	--chart-run-4: oklch(0.455 0.095 118);
+	--chart-run-5: oklch(0.485 0.1 84);
+	--chart-run-6: oklch(0.49 0.125 48);
+	--chart-run-7: oklch(0.445 0.11 212);
+	--chart-run-8: oklch(0.465 0.135 332);
+
+	--chart-quantile-1: oklch(0.5 0.08 248);
+	--chart-quantile-2: oklch(0.455 0.085 248);
+	--chart-quantile-3: oklch(0.41 0.088 248);
+	--chart-quantile-4: oklch(0.365 0.088 248);
+	--chart-quantile-5: oklch(0.32 0.085 248);
+	--chart-ls-spread: oklch(0.485 0.115 66);
 }
 
-/* light + intl：涨跌换位为绿涨红跌（同一对 light 明度，对比度等价） */
+/* Light + Intl: ONLY market series flips; statistical scale stays invariant */
 [data-theme="light"][data-market-region="intl"] {
-	--chart-series-up: oklch(0.52 0.12 150);
-	--chart-series-down: oklch(0.55 0.19 27);
+	--chart-series-up: oklch(0.46 0.115 152);
+	--chart-series-down: oklch(0.49 0.175 24);
 }

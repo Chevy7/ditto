@@ -122,7 +122,7 @@ class CiTests(unittest.TestCase):
             "system-e2e",
             "security-full",
         } <= deep_jobs(["packages/platform/src/ditto_platform/foundation/logging.py"])
-        assert "web-prototype" in deep_jobs(["apps/web/src/app.tsx"])
+        assert "web-prototype" not in deep_jobs(["apps/web/src/app.tsx"])
         assert "web-prototype" not in required_jobs(["apps/web/src/app.tsx"])
         assert "web-build" in required_jobs(["apps/web/src/app.tsx"])
 
@@ -513,7 +513,6 @@ def test_ordinary_scopes_keep_required_cross_stack_proof() -> None:
         "api-contract",
     } <= web_fast
     assert {
-        "web-prototype",
         "system-e2e",
         "security-full",
     } <= deep_jobs(["apps/web/src/features/watchlist/card.tsx"])

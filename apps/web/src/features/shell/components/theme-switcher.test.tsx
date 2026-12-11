@@ -6,7 +6,7 @@ import { ThemeSwitcher } from "./theme-switcher";
 
 describe("ThemeSwitcher", () => {
 	beforeEach(() => {
-		useUIPreferences.setState({ theme: "dark", density: "default" });
+		useUIPreferences.setState({ theme: "dark", density: "compact", marketRegion: "cn" });
 	});
 
 	it("renders the account-scoped view preferences trigger", () => {

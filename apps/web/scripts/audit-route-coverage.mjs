@@ -2,13 +2,62 @@
 
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
-import { auditRouteCoverage, deriveExpectedProductRoutes, normalizeRoute } from "./audit-route-coverage-core.mjs";
+import { auditRouteCoverage, normalizeRoute } from "./audit-route-coverage-core.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const ROUTES_DIR = resolve(ROOT, "src/routes");
-const CONTRACTS_DIR = resolve(ROOT, "contracts/pages");
-const EDITION_MANIFEST_PATH = resolve(ROOT, "prototype/.edition-manifest.json");
-const ALLOWED_NON_PRODUCT_ROUTES = ["/showcase", "/research/node-descriptors", "/instruments"];
+
+/**
+ * Authoritative Workstation route inventory (Phase 1A baseline -> target v2 IA).
+ * Routes retired in Phase 1A (/showcase, /system/{jobs,audit,agent,approvals})
+ * are explicitly forbidden.
+ */
+const EXPECTED_PRODUCT_ROUTES = [
+	"/",
+	"/instruments/$id",
+	"/markets",
+	"/markets/a-shares",
+	"/markets/industries",
+	"/markets/screener",
+	"/markets/watchlist",
+	"/portfolio",
+	"/portfolio/manual",
+	"/portfolio/model",
+	"/portfolio/paper",
+	"/portfolio/review",
+	"/portfolio/reviews",
+	"/portfolio/risk",
+	"/portfolio/transactions",
+	"/research",
+	"/research/agent",
+	"/research/backtests",
+	"/research/backtests/$id",
+	"/research/cases",
+	"/research/cases/$id",
+	"/research/experiments",
+	"/research/experiments/$id",
+	"/research/experiments/new",
+	"/research/factors",
+	"/research/factors/$id",
+	"/research/reviews",
+	"/research/reviews/$id",
+	"/research/strategies",
+	"/research/strategies/$id",
+	"/research/strategies/$id/studio",
+	"/research/universes",
+	"/system",
+	"/system/settings",
+];
+
+const ALLOWED_NON_PRODUCT_ROUTES = ["/research/node-descriptors", "/instruments"];
+
+const RETIRED_ROUTES = [
+	"/showcase",
+	"/system/jobs",
+	"/system/audit",
+	"/system/agent",
+	"/system/approvals",
+];
 
 const ROUTE_CALL_PATTERN = /createFileRoute\(\s*["'`]([^"'`]+)["'`]\s*\)/g;
 
@@ -29,20 +78,6 @@ async function collectRouteFiles(directory) {
 	}
 
 	return files;
-}
-
-async function readProductRouteSources() {
-	const [contractFiles, manifestSource] = await Promise.all([
-		readdir(CONTRACTS_DIR),
-		readFile(EDITION_MANIFEST_PATH, "utf-8"),
-	]);
-	const contracts = await Promise.all(
-		contractFiles
-			.filter((file) => file.endsWith(".contract.json"))
-			.sort()
-			.map(async (file) => JSON.parse(await readFile(resolve(CONTRACTS_DIR, file), "utf-8"))),
-	);
-	return deriveExpectedProductRoutes(contracts, JSON.parse(manifestSource));
 }
 
 async function readActualRoutes() {
@@ -84,17 +119,19 @@ function formatRouteList(title, routes) {
 	return [title, ...routes.map((route) => `  - ${route}`)];
 }
 
-const [actualEntries, expectedRoutes] = await Promise.all([readActualRoutes(), readProductRouteSources()]);
+const actualEntries = await readActualRoutes();
 const actualRouteGroups = groupByRoute(actualEntries);
 const actualRoutes = [...actualRouteGroups.keys()].sort();
-const { missingRoutes, unexpectedRoutes } = auditRouteCoverage({
-	expectedRoutes,
+const { missingRoutes, unexpectedRoutes, retiredRoutesPresent } = auditRouteCoverage({
+	expectedRoutes: EXPECTED_PRODUCT_ROUTES,
 	actualRoutes,
 	allowedNonProductRoutes: ALLOWED_NON_PRODUCT_ROUTES,
+	retiredRoutes: RETIRED_ROUTES,
 });
 const failures = [
 	...formatRouteList("Missing IA routes:", missingRoutes),
 	...formatRouteList("Unexpected product routes:", unexpectedRoutes),
+	...formatRouteList("Retired routes must remain deleted:", retiredRoutesPresent),
 ];
 
 if (failures.length > 0) {
@@ -103,4 +140,4 @@ if (failures.length > 0) {
 	process.exit(1);
 }
 
-console.log(`[audit:routes] ${expectedRoutes.length} contract/manifest product routes covered.`);
+console.log(`[audit:routes] ${EXPECTED_PRODUCT_ROUTES.length} authoritative product routes verified.`);

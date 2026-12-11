@@ -330,12 +330,10 @@ describe("reference-resolver", () => {
     it("resolves var() references — --prefix stripped correctly", () => {
       const tokens = parseAllTokenFiles(TOKENS_DIR);
       const resolved = resolveAllTokens(tokens);
-      const textLink = resolved.get("{semantic.text.link}");
-      expect(textLink).toBeDefined();
-      // parseTokenValue strips the -- prefix from var(--brand-400) → "brand-400"
-      // buildReferenceMap stores keys without --, so lookup succeeds.
-      expect(textLink!.$value).toBe("{base.brand.400}");
-      expect(textLink!.$type).toBe("color");
+      const borderFocus = resolved.get("{semantic.border.focus}");
+      expect(borderFocus).toBeDefined();
+      expect(borderFocus!.$value).toBe("{semantic.brand.accent}");
+      expect(borderFocus!.$type).toBe("color");
     });
 
     it("resolves oklch with alpha to 8-digit hex", () => {
@@ -354,9 +352,9 @@ describe("reference-resolver", () => {
       expect(brand500).toBeDefined();
       const ext = brand500!.$extensions?.["com.ditto-app"];
       expect(ext).toBeDefined();
-      // Only :root tokens are processed, so this is the dark value
+      // Only :root tokens are processed, so this is the Graphite G dark mineral blue value
       expect(ext?.oklch).toContain("oklch(0.");
-      expect(ext?.oklch).toContain("235");
+      expect(ext?.oklch).toContain("242.522");
     });
 
     it("stores source file and layer in extensions", () => {
@@ -387,28 +385,18 @@ describe("reference-resolver", () => {
       expect(border!.$type).toBe("composite");
     });
 
-    it("resolves relative oklch tokens to hex with extensions", () => {
+    it("resolves solid focus ring reference and relative oklch area tokens", () => {
       const tokens = parseAllTokenFiles(TOKENS_DIR);
       const resolved = resolveAllTokens(tokens);
-      // DTCG path for "interaction-focus-ring" with layer prefix stripped:
-      // "focus-ring" → "{interaction.focus.ring}"
       const focusRing = resolved.get("{interaction.focus.ring}");
       expect(focusRing).toBeDefined();
       expect(focusRing!.$type).toBe("color");
-      // Should have resolved the relative oklch to an 8-digit hex (alpha < 1)
-      expect(focusRing!.$value).toMatch(/^#[0-9a-f]{8}$/);
-    });
+      expect(focusRing!.$value).toBe("{semantic.brand.accent}");
 
-    it("resolves runtime-dynamic tokens — classified as color with dynamic extension", () => {
-      const tokens = parseAllTokenFiles(TOKENS_DIR);
-      const resolved = resolveAllTokens(tokens);
-      const atmosphere = resolved.get("{atmosphere.surface.app.atmosphere}");
-      expect(atmosphere).toBeDefined();
-      // RUNTIME_DYNAMIC_RE now matches calc() + var() patterns per channel.
-      // Resolved as runtimeDynamic → color with dynamic: true in extensions.
-      expect(atmosphere!.$type).toBe("color");
-      const ext = atmosphere!.$extensions?.["com.ditto-app"];
-      expect(ext?.dynamic).toBe(true);
+      const riskLowBg = resolved.get("{domain.risk.low.bg}");
+      expect(riskLowBg).toBeDefined();
+      expect(riskLowBg!.$type).toBe("color");
+      expect(riskLowBg!.$value).toMatch(/^#[0-9a-f]{8}$/);
     });
 
     it("only includes :root (default) tokens — theme overrides excluded", () => {

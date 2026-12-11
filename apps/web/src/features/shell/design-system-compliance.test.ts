@@ -15,7 +15,7 @@ const NEGATIVE_LETTER_SPACING_PATTERNS: readonly RegExp[] = [
 	/\btracking-tight\b/,
 ];
 
-const FEATURE_INLINE_STYLE_ALLOWLIST = new Set(["features/shell/components/noise-layer.tsx"]);
+const FEATURE_INLINE_STYLE_ALLOWLIST = new Set<string>([]);
 
 const COMPONENT_INLINE_STYLE_ALLOWLIST = new Set([
 	"components/chart/area-chart.tsx",
@@ -24,7 +24,8 @@ const COMPONENT_INLINE_STYLE_ALLOWLIST = new Set([
 	"components/chart/cockpit/chart-legend.tsx",
 	"components/chart/line-chart.tsx",
 	"components/data/flow-bar.tsx",
-	"components/indicator/confidence-bar/confidence-bar.tsx",
+	// 联动 K 线分屏宽度由拖拽状态驱动
+	"components/shell/linked-quick-chart-split.tsx",
 ]);
 
 function relativeSourcePath(filePath: string): string {

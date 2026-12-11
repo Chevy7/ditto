@@ -179,10 +179,7 @@ const CHART_SERIES_PATTERNS = [
 ];
 const CHART_SURFACE = "chart-bg";
 
-const STATIC_AUDIT_TOKEN_VALUES = Object.freeze({
-  // Atmosphere defaults all runtime offsets to zero, so the static audit uses the base app surface.
-  "surface-app-atmosphere": "var(--neutral-0)",
-});
+const STATIC_AUDIT_TOKEN_VALUES = Object.freeze({});
 
 // ── Build token map ──
 

@@ -1,20 +1,19 @@
-import { type ReactNode, useState } from "react";
+import type { ReactNode } from "react";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { ContextSection } from "@/components/domain/context-section";
-import { PageActionBar } from "@/components/domain/page-action-overlay";
 import { ContextBar, ContextBarItem, ContextBarSep } from "@/components/indicator/context-bar";
 import { Button } from "@/components/ui/button";
 import { Panel, PanelBody, PanelHeader, RadarLayout, StatusBar } from "@/features/shell";
 import { ErrorState } from "@/lib/error-boundary";
 import type { MarketContext } from "../api/market-evidence";
-import { MarketsOverviewOverlay, type MarketsOverviewOverlayId, marketsOverviewActions } from "./market-page-overlays";
 import type {
 	MarketCatalogInstrument,
 	MarketCatalogQuery,
+	MarketCatalogSummaryQuery,
 	MarketContextQuery,
-	MarketObservationQuery,
+	MarketObservationDatesQuery,
 } from "./market-view-contracts";
-import { observationAnchorLabel } from "./market-view-contracts";
+import { observationDatesLabel } from "./market-view-contracts";
 
 const CONTEXT_CATEGORIES = new Set(["global", "rates", "fx", "commodity", "macro"]);
 
@@ -247,21 +246,24 @@ function EvidenceRail({
 
 export function MarketsPage({
 	catalogQuery,
+	summaryQuery,
 	contextQuery,
 	observationQuery,
 	etfCandidates,
 	h10Rates,
 }: {
 	readonly catalogQuery: MarketCatalogQuery;
+	readonly summaryQuery?: MarketCatalogSummaryQuery;
 	readonly contextQuery: MarketContextQuery;
-	readonly observationQuery: MarketObservationQuery;
+	readonly observationQuery: MarketObservationDatesQuery;
 	readonly etfCandidates?: ReactNode;
 	readonly h10Rates?: ReactNode;
 }) {
-	const [activeOverlay, setActiveOverlay] = useState<MarketsOverviewOverlayId | null>(null);
 	const items = catalogQuery.data?.items ?? [];
-	const exchangeCounts = countBy(items, "exchange");
-	const assetCounts = countBy(items, "asset_class");
+	const exchangeCounts: Array<[string, number]> = summaryQuery?.data
+		? Object.entries(summaryQuery.data.exchangeCounts).sort(([left], [right]) => left.localeCompare(right))
+		: countBy(items, "exchange");
+	const totalInstruments = summaryQuery?.data?.total ?? catalogQuery.data?.total;
 	const context = contextQuery.isError ? undefined : contextQuery.data;
 
 	return (
@@ -288,12 +290,8 @@ export function MarketsPage({
 						<ContextBarItem
 							data-info-level="l1"
 							data-info-unit="market-observation-anchor"
-							label="最近完整交易日"
-							value={observationAnchorLabel(
-								observationQuery.data,
-								observationQuery.isError,
-								observationQuery.isLoading,
-							)}
+							label="最新行情日"
+							value={observationDatesLabel(observationQuery.data, observationQuery.isError, observationQuery.isLoading)}
 						/>
 						<ContextBarSep />
 						<ContextBarItem label="Regime" value={regimeLabel(context?.regime_label)} />
@@ -303,7 +301,11 @@ export function MarketsPage({
 						<ContextBarItem
 							label="标的覆盖"
 							value={
-								catalogQuery.isError ? "加载失败" : catalogQuery.data ? `${catalogQuery.data.total} 个标的` : "加载中"
+								summaryQuery?.isError && catalogQuery.isError
+									? "加载失败"
+									: totalInstruments !== undefined
+										? `${totalInstruments} 个标的`
+										: "加载中"
 							}
 						/>
 					</ContextBar>
@@ -322,7 +324,6 @@ export function MarketsPage({
 									市场上下文仍未加载价格、涨跌、资金流或相关性。
 								</p>
 							</div>
-							<PageActionBar ariaLabel="市场页面操作" actions={marketsOverviewActions} onOpen={setActiveOverlay} />
 						</div>
 					</div>
 				}
@@ -399,13 +400,6 @@ export function MarketsPage({
 				rightRail={<EvidenceRail context={context} exchangeCounts={exchangeCounts} />}
 			/>
 			<StatusBar />
-			<MarketsOverviewOverlay
-				active={activeOverlay}
-				assetSummary={assetCounts.map(([name, count]) => `${name} ${count}`).join(" · ")}
-				exchangeSummary={exchangeCounts.map(([name, count]) => `${name} ${count}`).join(" · ")}
-				onClose={() => setActiveOverlay(null)}
-				total={catalogQuery.data?.total ?? 0}
-			/>
 		</>
 	);
 }

@@ -1,7 +1,8 @@
+import type { ReactNode } from "react";
 import type { DomainId } from "../types";
 
 /** Outline-style SVG children for each domain icon (viewBox 20x20) */
-function iconChildren(domainId: DomainId): React.ReactNode {
+function iconChildren(domainId: DomainId): ReactNode {
 	switch (domainId) {
 		case "home":
 			return <path d="M3 10.5V17a1 1 0 001 1h4v-5h4v5h4a1 1 0 001-1v-6.5L10 3 3 10.5z" />;
@@ -40,13 +41,14 @@ function iconChildren(domainId: DomainId): React.ReactNode {
 
 interface DomainIconProps {
 	readonly domainId: DomainId;
+	readonly active?: boolean;
 }
 
 /**
- * Renders an outline-style SVG icon for a given domain.
- * Uses 20x20 viewBox with stroke-based rendering matching the prototype.
+ * Renders a primary navigation icon at 18px with optical stroke weight:
+ * 1.75px inactive / 2px active (per Graphite G token review).
  */
-export function DomainIcon({ domainId }: DomainIconProps) {
+export function DomainIcon({ domainId, active = false }: DomainIconProps) {
 	return (
 		<svg
 			width={18}
@@ -54,7 +56,9 @@ export function DomainIcon({ domainId }: DomainIconProps) {
 			viewBox="0 0 20 20"
 			fill="none"
 			stroke="currentColor"
-			strokeWidth={1.5}
+			strokeWidth={active ? 2 : 1.75}
+			strokeLinecap="round"
+			strokeLinejoin="round"
 			xmlns="http://www.w3.org/2000/svg"
 			role="img"
 			aria-hidden="true"

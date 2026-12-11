@@ -47,15 +47,6 @@ _GENERATOR_PATH_REGISTRY = (
         "prefixes": ("tooling/contracts/", "apps/web/scripts/gen-api"),
     },
     {
-        "name": "page-contract",
-        "paths": frozenset(
-            {
-                "apps/web/src/features/shell/page-contracts.generated.ts",
-            }
-        ),
-        "prefixes": ("apps/web/scripts/page-contract/",),
-    },
-    {
         "name": "route-tree",
         "paths": frozenset(
             {
@@ -106,17 +97,6 @@ _GENERATOR_COMMAND_REGISTRY = (
             "apps/web/src/api/generated/operation-contracts.ts",
             "apps/web/src/api/generated/schema.d.ts",
         ),
-    },
-    {
-        "markers": frozenset(
-            {
-                "generate-contracts",
-                "apps/web/scripts/page-contract/generate.mjs",
-            }
-        ),
-        "requires_write_flag": False,
-        "help_flag_is_readonly": False,
-        "targets": ("apps/web/src/features/shell/page-contracts.generated.ts",),
     },
     {
         "markers": frozenset(

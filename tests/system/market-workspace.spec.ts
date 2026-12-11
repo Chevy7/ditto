@@ -108,7 +108,7 @@ test.describe.serial("post-market observation to anchored instrument workspace o
 		const anchor = await fetchStandardAnchor(page);
 		await page.goto(`${webOrigin}/markets`);
 		const anchorItem = page.locator('[data-info-unit="market-observation-anchor"]');
-		await expect(anchorItem).toContainText("最近完整交易日");
+		await expect(anchorItem).toContainText("最新行情日");
 		await expect(anchorItem).toContainText(anchor);
 		await expect(anchorItem).not.toContainText("2027-12-31");
 		// 本 fixture 未播种市场上下文证据：上下文面板如实失败并提供重试，
@@ -258,6 +258,47 @@ test.describe.serial("post-market observation to anchored instrument workspace o
 		await expect(row.locator('[data-quote-field="close"]')).toHaveText(quote.closeText);
 		await expect(row.locator('[data-quote-field="change"]')).toHaveText(quote.changeText);
 		await expect(row.locator('[data-quote-field="date"]')).toHaveText(`行情日 ${quote.tradeDate}`);
+		expect(browserErrors).toEqual([]);
+	});
+
+	test("Watchlist supports common-date toggle and Space/J/K/Esc linked quick-chart split with focus restoration", async ({
+		page,
+	}) => {
+		const browserErrors = captureBrowserErrors(page);
+		const anchor = await fetchStandardAnchor(page);
+		await page.setViewportSize({ width: 1366, height: 768 });
+		await page.addInitScript(
+			(ids: string) => {
+				window.localStorage.setItem("ditto.market-watchlist.v1", ids);
+			},
+			JSON.stringify([STOCK_ID, ETF_ID]),
+		);
+
+		await page.goto(`${webOrigin}/markets/watchlist`, { waitUntil: "networkidle" });
+		await expect(page.getByRole("link", { name: STOCK_NAME })).toBeVisible();
+		await expect(page.getByRole("link", { name: ETF_NAME })).toBeVisible();
+
+		// Switch 各看最新 -> 最近共同交易日 -> 各看最新.
+		await page.getByTestId("watchlist-mode-common").click();
+		await expect(page.getByTestId("watchlist-common-date-header")).toContainText(anchor);
+		await page.getByTestId("watchlist-mode-latest").click();
+		await expect(page.getByTestId("watchlist-common-date-header")).toHaveCount(0);
+
+		// Space opens Linked Quick-Chart Split; J advances row & switches chart target; Esc closes and restores focus.
+		await page.keyboard.press("Space");
+		const split = page.getByTestId("linked-quick-chart-pane");
+		await expect(split).toBeVisible();
+		await expect(split).toContainText(STOCK_NAME);
+		await expect(split.getByTestId(`chart-data-window-quick-chart-${STOCK_ID}`)).toBeVisible();
+		await expect(split.getByTestId(`chart-tv-attribution-quick-chart-${STOCK_ID}`)).toBeVisible();
+
+		await page.keyboard.press("j");
+		await expect(split).toContainText(ETF_NAME);
+		await expect(split.getByTestId(`chart-data-window-quick-chart-${ETF_ID}`)).toBeVisible();
+
+		await page.keyboard.press("Escape");
+		await expect(split).toHaveCount(0);
+		await expect(page.getByRole("link", { name: ETF_NAME })).toBeFocused();
 		expect(browserErrors).toEqual([]);
 	});
 });

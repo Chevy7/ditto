@@ -39,6 +39,12 @@ export type CockpitBar = {
 	readonly open?: number | null;
 	readonly high?: number | null;
 	readonly low?: number | null;
+	/** 成交额（元） */
+	readonly amount?: number | null;
+	/** 相对量 / 量比 */
+	readonly relativeVolume?: number | null;
+	/** 主力净流入（元） */
+	readonly mainNetInflow?: number | null;
 	readonly sourceSnapshotIds?: readonly string[];
 	readonly firstTradeDate?: string;
 	readonly lastTradeDate?: string;

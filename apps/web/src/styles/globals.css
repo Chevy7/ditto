@@ -1,7 +1,6 @@
 @import "tailwindcss";
 @import "./design-tokens/tokens-base.css";
 @import "./design-tokens/tokens-semantic.css";
-@import "./design-tokens/tokens-atmosphere.css";
 @import "./design-tokens/tokens-shell.css";
 @import "./design-tokens/tokens-data-viz.css";
 @import "./design-tokens/tokens-component.css";
@@ -266,14 +265,14 @@
 	--color-progress: var(--brand-500);
 	--height-progress: 2px;
 
-	/* ── 字号 ── */
+	/* ── 字号（对齐 24px Today 双主读数与 rem 缩放） ── */
 	--text-xs: var(--font-size-10);
 	--text-sm: var(--font-size-12);
 	--text-base: var(--font-size-13);
 	--text-md: var(--font-size-14);
 	--text-lg: var(--font-size-16);
 	--text-xl: var(--font-size-18);
-	--text-2xl: var(--font-size-20);
+	--text-2xl: var(--font-size-24);
 	--text-3xl: var(--font-size-24);
 	--text-4xl: var(--font-size-24);
 
@@ -332,6 +331,7 @@
 	--width-detail: var(--shell-detail-width);
 	--width-drawer: var(--shell-drawer-width);
 	--height-header: var(--shell-header-height);
+	--height-subnav: var(--shell-subnav-height);
 	--height-context-bar: var(--shell-context-bar-height);
 	--height-scope-strip: var(--shell-scope-strip-height);
 	--height-status-bar: var(--shell-status-bar-height);
@@ -364,25 +364,9 @@
 	--size-checkbox: 16px;
 }
 
-/* ── React 兼容别名（桥接旧代码 → 共享 token） ──
- * 注意：@theme inline 不生成 :root 变量，所以这里必须用具体值，
- *       不能用 var(--spacing-*) 等 @theme inline 内部变量。
- */
+/* ── React 兼容别名（保留 rem 根字号缩放，不覆盖 --space-* / --font-size-*） ── */
 :root {
-	/* 间距兼容（旧 --space-* → 新 --spacing-*） */
-	--space-6: 6px;
-	--space-8: 8px;
-	--space-10: 10px;
-	--space-12: 12px;
-	--space-16: 16px;
-
-	/* 字号兼容（旧 --font-size-* → 新 --text-*） */
-	--font-size-10: 10px;
-	--font-size-12: 12px;
-	--font-size-13: 13px;
-	--font-size-14: 14px;
-
-	/* 密度兼容（旧短名 → 新 prototype 标准名） */
+	/* 密度兼容 */
 	--row-height: var(--density-row-height);
 	--cell-gap: var(--density-cell-padding-x);
 	--cell-padding-y: var(--density-cell-padding-y);
@@ -390,8 +374,6 @@
 	--font-delta: var(--density-font-delta);
 	--section-gap: var(--density-section-gap);
 	--list-gap: var(--density-section-gap);
-	/* 注意：--density-gutter/--density-strip-height/--density-action-height/--density-panel-padding
-     由 tokens-density.css :root 定义，此处不可重复声明（自引用会导致循环引用，运行时 undefined） */
 
 	/* 表面/边框兼容别名 */
 	--color-surface-hover: var(--interaction-hover-subtle-bg);
@@ -402,19 +384,19 @@
 	--color-status-warning: var(--risk-medium-fg);
 	--color-border-primary: var(--border-strong);
 
-	/* ── Sidebar Collapse (v3) ── */
+	/* ── Sidebar Collapse ── */
 	--sidebar-width: var(--shell-sidebar-width);
 	--activity-width: var(--shell-analytical-activity-width);
 }
 
-/* Tailwind v4 Preflight 已包含 * { box-sizing/margin/padding/border } reset
- * ❌ 勿在此添加自定义 reset — unlayered CSS 会覆盖 @layer utilities 中的
- *    spacing utilities (p-3, py-3, px-4, gap-4 等)
- */
-
 html {
 	height: 100%;
-	transition: background 60s linear;
+	caret-color: var(--brand-accent);
+}
+
+::selection {
+	background: color-mix(in oklch, var(--brand-accent) 26%, transparent);
+	color: var(--text-primary);
 }
 
 body {
@@ -485,314 +467,35 @@ body {
 	animation: sparkline-draw 0.6s ease-out forwards;
 }
 
-/* ── Panel hover glow (per prototype R4) ── */
-[data-slot="panel"],
-[data-slot="decision-banner"] {
-	transition: box-shadow var(--duration-normal) var(--ease-default);
-}
-[data-slot="panel"]:hover,
-[data-slot="decision-banner"]:hover {
-	box-shadow:
-		0 0 0 1px color-mix(in oklch, var(--color-brand-500) 6%, transparent),
-		0 1px 3px color-mix(in oklch, var(--color-brand-500) 3%, transparent);
+/* ── Solid 2px WCAG 2.2 AA Keyboard Focus Ring (no semi-transparent halo) ── */
+:focus-visible {
+	outline: 2px solid var(--border-focus);
+	outline-offset: 2px;
 }
 
-/* ── Critical alert dot pulse ── */
-@keyframes dot-critical-pulse {
-	0%,
-	100% {
-		opacity: 1;
-	}
-	50% {
-		opacity: 0.4;
-	}
+/* ── Table selected row: 2% mineral-blue tint + 2px solid left rail ── */
+tr[data-selected="true"],
+[data-row-selected="true"] {
+	background-color: var(--interaction-selected-bg);
+	box-shadow: inset 2px 0 var(--brand-accent);
 }
 
-/* ── Live status dot: opacity pulse (matches prototype) ── */
-@keyframes dot-live-pulse {
-	0%,
-	100% {
-		opacity: 1;
-	}
-	50% {
-		opacity: 0.6;
-	}
-}
-
-/* ── Entry & feedback animations ── */
-/* value-flash / conclusion-appear / tab-reveal share the same keyframes;
-   consumers pick semantic name via animation-name alias */
-@keyframes reveal-up {
-	0% {
-		opacity: 0;
-		transform: translateY(4px);
-	}
-	100% {
-		opacity: 1;
-		transform: translateY(0);
-	}
-}
-
-/* ── Scroll reveal entrance ── */
-.reveal-up {
-	opacity: 0;
-	transform: translateY(4px);
-}
-.reveal-up.is-visible {
-	animation: reveal-up 400ms ease-out forwards;
-}
-
-@keyframes status-breathe {
-	0%,
-	100% {
-		opacity: 0.7;
-	}
-	50% {
-		opacity: 1;
-	}
-}
-
-/* ── Focus-visible ring system ── */
-[data-slot="panel"] button:focus-visible,
-[data-slot="rail"] button:focus-visible,
-[data-slot="header"] button:focus-visible,
-[data-slot="decision-banner"] button:focus-visible {
-	outline: none;
-	box-shadow: var(--focus-ring-shadow);
-	border-radius: var(--radius-sm);
-}
-
-/* ══════════════════════════════════════════════
- * Phase 5 — Stagger entrance
- * ══════════════════════════════════════════════ */
-
-.reveal-up.stagger-1 {
-	animation-delay: 60ms;
-}
-.reveal-up.stagger-2 {
-	animation-delay: 120ms;
-}
-
-/* ── Market card hover: inset accent glow ── */
-[data-slot="market-card"] {
-	transition: box-shadow var(--duration-fast) var(--ease-out);
-}
-[data-slot="market-card"]:hover {
-	box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--color-accent) 20%, transparent);
-}
-
-/* ── Queue item hover: negative-margin expansion ── */
-[data-slot="queue-item"] {
-	transition:
-		margin var(--duration-fast) var(--ease-out),
-		padding var(--duration-fast) var(--ease-out),
-		box-shadow var(--duration-fast) var(--ease-out);
-}
-[data-slot="queue-item"]:hover {
-	margin-left: calc(var(--spacing-1) * -1);
-	margin-right: calc(var(--spacing-1) * -1);
-	padding-left: calc(var(--spacing-3) + var(--spacing-1));
-	padding-right: calc(var(--spacing-3) + var(--spacing-1));
-	border-radius: var(--radius-sm);
-	box-shadow: var(--queue-hover-shadow);
-}
-/* ── Secondary panel child hover (per prototype) ── */
-[data-slot="home-secondary"] > * {
-	transition:
-		border-color var(--duration-fast) var(--ease-out),
-		box-shadow var(--duration-fast) var(--ease-out);
-}
-[data-slot="home-secondary"] > *:hover {
-	border-color: color-mix(in oklch, var(--color-accent) 10%, transparent);
-	box-shadow: 0 1px 4px -1px color-mix(in oklch, var(--color-accent) 4%, transparent);
-}
-
-/* ── Context section: dual-line separator via sidebar divide ── */
-[data-slot="sidebar-rail"] > [data-slot="collapsible"] {
-	position: relative;
-}
-[data-slot="sidebar-rail"] > [data-slot="collapsible"] + [data-slot="collapsible"]::before {
-	content: "";
-	position: absolute;
-	top: 0;
-	left: 0;
-	right: 0;
-	height: 1px;
-	background: color-mix(in oklch, var(--color-foreground) 3%, transparent);
-	pointer-events: none;
-}
-
-[data-slot="rail-right-light"] {
-	background-image: linear-gradient(
-		to bottom,
-		transparent 0%,
-		color-mix(in oklch, var(--color-accent) 12%, transparent) 20%,
-		color-mix(in oklch, var(--color-accent) 20%, transparent) 50%,
-		color-mix(in oklch, var(--color-accent) 12%, transparent) 80%,
-		transparent 100%
-	);
-}
-
-/* ── Status badge hover glow (per prototype) ── */
-[data-slot="status-badge"] {
-	transition:
-		box-shadow var(--duration-normal) var(--ease-default),
-		transform var(--duration-fast) var(--ease-out);
-}
-[data-slot="status-badge"]:hover {
-	box-shadow: 0 0 0 1px color-mix(in oklch, var(--color-foreground-secondary) 12%, transparent);
-}
-
-/* ── Data typography: monospace + tabular alignment ── */
+/* ── Data typography: JetBrains Mono + tabular alignment + slashed zero ── */
 .font-data {
 	font-family: var(--font-data);
-	font-variant-numeric: tabular-nums;
+	font-variant-numeric: tabular-nums slashed-zero;
 	letter-spacing: 0;
 }
 
 /* ── Positions summary: header accent border ── */
 [data-slot="positions-summary"] thead tr {
-	border-bottom: 2px solid color-mix(in oklch, var(--color-accent) 35%, transparent);
+	border-bottom: 1px solid var(--border-default);
 }
 
-/* ── Missing keyframes from prototype ── */
-@keyframes value-flash {
-	0% {
-		opacity: 0.85;
-		transform: translateY(0.5px);
-	}
-	100% {
-		opacity: 1;
-		transform: translateY(0);
-	}
-}
-
-@keyframes value-flash-up {
-	0% {
-		opacity: 0.85;
-	}
-	100% {
-		opacity: 1;
-	}
-}
-
-@keyframes value-flash-down {
-	0% {
-		opacity: 0.85;
-	}
-	100% {
-		opacity: 1;
-	}
-}
-
-@keyframes panel-breathe {
-	0%,
-	100% {
-		border-color: var(--border-subtle);
-	}
-	50% {
-		border-color: color-mix(in oklch, var(--border-subtle) 90%, var(--color-signature-line) 10%);
-	}
-}
-
-@keyframes task-breathe {
-	0%,
-	100% {
-		opacity: 1;
-	}
-	50% {
-		opacity: 0.88;
-	}
-}
-
-@keyframes conclusion-appear {
-	from {
-		opacity: 0;
-		transform: translateY(4px);
-	}
-	to {
-		opacity: 1;
-		transform: translateY(0);
-	}
-}
-
-@keyframes tab-reveal {
-	from {
-		opacity: 0;
-		transform: translateY(4px);
-	}
-	to {
-		opacity: 1;
-		transform: translateY(0);
-	}
-}
-
-/* ── Active / pressed micro-feedback ── */
-[data-slot="decision-banner"] button:active {
-	transform: scale(0.97);
-	transition: transform var(--duration-fast) var(--ease-out);
-}
-
-[data-slot="queue-item"]:active {
-	background: var(--color-interaction-hover-strong-bg);
-}
-
-/* ── Pulse strip / Context bar brand glow ── */
-[data-slot="pulse-strip"],
-[data-slot="session-strip"],
-[data-slot="context-bar"] {
-	position: relative;
-	border-bottom: 1px solid color-mix(in oklch, var(--color-accent) 8%, var(--color-border-subtle));
-	box-shadow: 0 1px 4px -1px color-mix(in oklch, var(--color-accent) 6%, transparent);
-}
-
-/* ── Pulse item hover micro-feedback (per prototype) ── */
-[data-slot="pulse-strip"] > div {
-	border-radius: var(--radius-sm);
-	transition: background var(--duration-fast) var(--ease-default);
-}
-[data-slot="pulse-strip"] > div:hover {
-	background: var(--color-interaction-hover-subtle-bg);
-}
-
-/* ── Decision banner brand left border ── */
-[data-slot="decision-banner"] {
-	border-left: 2px solid color-mix(in oklch, var(--color-accent) 35%, transparent);
-}
-
-/* ── Home main-primary ambient glow (per prototype) ── */
-[data-slot="home-primary"] {
-	position: relative;
-}
-[data-slot="home-primary"]::before {
-	content: "";
-	position: absolute;
-	top: -40px;
-	left: 20%;
-	right: 20%;
-	height: 80px;
-	background: radial-gradient(
-		ellipse at center,
-		color-mix(in oklch, var(--color-accent) 3%, transparent) 0%,
-		transparent 70%
-	);
-	pointer-events: none;
-	z-index: 0;
-}
-[data-slot="home-primary"] > * {
-	position: relative;
-	z-index: 1;
-}
-
-/* ── Sidebar Collapse Transition (v3) ── */
+/* ── Sidebar Collapse Transition ── */
 [data-sidebar-collapsed] {
 	--sidebar-width: var(--shell-sidebar-collapsed-width);
 	--activity-width: var(--shell-sidebar-collapsed-width);
-}
-
-/* ── Panel breathe: sub-perceptual border color animation ── */
-[data-slot="panel"] {
-	animation: panel-breathe var(--atmosphere-breathe-duration, 45s) ease-in-out infinite;
 }
 
 /* Sidebar grid-template-columns transition */
@@ -809,49 +512,52 @@ body {
 		animation-iteration-count: 1;
 		transition-duration: 0.01ms;
 	}
-	.reveal-up {
-		opacity: 1;
-		transform: none;
-	}
 }
 
-/* ── Header accent line: 5-stop gradient (per prototype) ── */
-[data-slot="header"]::after {
-	background: linear-gradient(
-		90deg,
-		transparent 0%,
-		var(--color-signature-line) 15%,
-		var(--color-signature-line) 25%,
-		color-mix(in oklch, var(--color-signature-line) 15%, transparent) 60%,
-		transparent 100%
+/* ── Statistical Diverging Heatmap (physically isolated from CN/Intl Market colors) ── */
+/* Missing value: empty cell with subtle diagonal hatch pattern */
+.heat-cell[data-heat="none"] {
+	background: repeating-linear-gradient(
+		-45deg,
+		transparent,
+		transparent 3px,
+		var(--stat-missing-stripe) 3px,
+		var(--stat-missing-stripe) 4px
 	);
 }
-
-/* ── Factor monthly IC heatmap cells: discrete sign × magnitude buckets ── */
-.heat-cell[data-heat="none"] {
-	background: transparent;
+/* Exact 0.000: neutral gray midpoint (never mapped to positive bucket) */
+.heat-cell[data-heat="zero"] {
+	background: var(--stat-zero);
 }
-.heat-cell[data-heat^="up-"],
-.heat-cell[data-heat^="down-"] {
-	--heat-token: var(--chart-series-up);
+.heat-cell[data-heat="neg-1"] {
+	background: var(--stat-neg-1);
 }
-.heat-cell[data-heat^="down-"] {
-	--heat-token: var(--chart-series-down);
+.heat-cell[data-heat="neg-2"] {
+	background: var(--stat-neg-2);
 }
-.heat-cell[data-heat$="-1"] {
-	background: color-mix(in oklch, var(--heat-token) 22%, transparent);
+.heat-cell[data-heat="neg-3"] {
+	background: var(--stat-neg-3);
 }
-.heat-cell[data-heat$="-2"] {
-	background: color-mix(in oklch, var(--heat-token) 38%, transparent);
+.heat-cell[data-heat="neg-4"] {
+	background: var(--stat-neg-4);
 }
-.heat-cell[data-heat$="-3"] {
-	background: color-mix(in oklch, var(--heat-token) 54%, transparent);
+.heat-cell[data-heat="neg-5"] {
+	background: var(--stat-neg-5);
 }
-.heat-cell[data-heat$="-4"] {
-	background: color-mix(in oklch, var(--heat-token) 70%, transparent);
+.heat-cell[data-heat="pos-1"] {
+	background: var(--stat-pos-1);
 }
-.heat-cell[data-heat$="-5"] {
-	background: color-mix(in oklch, var(--heat-token) 85%, transparent);
+.heat-cell[data-heat="pos-2"] {
+	background: var(--stat-pos-2);
+}
+.heat-cell[data-heat="pos-3"] {
+	background: var(--stat-pos-3);
+}
+.heat-cell[data-heat="pos-4"] {
+	background: var(--stat-pos-4);
+}
+.heat-cell[data-heat="pos-5"] {
+	background: var(--stat-pos-5);
 }
 
 /* ── Portfolio drift chart: 单 as_of 三组合两两权重漂移发散条 ──

@@ -28,4 +28,31 @@ describe("ETF NAV display adapter", () => {
 			points,
 		});
 	});
+
+	it("sends paired QueryClock as_of_date + phase and rejects unpaired clock args fail-closed", async () => {
+		await expect(
+			fetchEtfNav("1", { startDate: "2026-09-29", endDate: "2026-09-30", asOfDate: "2026-09-30" }),
+		).rejects.toThrow("成对提供");
+
+		server.use(
+			http.post("/api/v1/market/etf-nav", async ({ request }) => {
+				expect(await request.json()).toEqual({
+					instrument_id: 1,
+					start_date: "2026-09-29",
+					end_date: "2026-09-30",
+					as_of_date: "2026-09-30",
+					phase: "PRE_OPEN",
+				});
+				return HttpResponse.json({ data: { instrument_id: 1, points: [] } });
+			}),
+		);
+		expect(
+			await fetchEtfNav("1", {
+				startDate: "2026-09-29",
+				endDate: "2026-09-30",
+				asOfDate: "2026-09-30",
+				phase: "PRE_OPEN",
+			}),
+		).toEqual({ instrument_id: 1, points: [] });
+	});
 });

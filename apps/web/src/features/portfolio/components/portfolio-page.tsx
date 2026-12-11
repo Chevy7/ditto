@@ -135,7 +135,7 @@ export function PortfolioPage({ comparisonRunId, mode, resolveInstrument }: Port
 	if (liveMode && accountMode === "comparison") {
 		const etfAllocation = search.get("etfAllocation");
 		return (
-			<div className="flex flex-col gap-6">
+			<div className="flex min-h-full flex-col gap-(--section-gap) p-(--density-panel-padding) pb-8">
 				{etfAllocation && (
 					<ETFAllocationReview
 						allocationId={etfAllocation}

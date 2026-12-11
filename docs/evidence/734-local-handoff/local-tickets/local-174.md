@@ -1,13 +1,13 @@
 # local-174 · Phase 1A：数据层 v2 地基 + Workstation UI 壳层重置、Graphite G、System v2 与 `local-129` 闭环
 
 - 本地 ID：`local-174`
-- 状态：进行中（Batch 1A-1 数据层 v2 地基 + 退役幽灵 Turbo 已在独立分支完成待评审合入；Batch 1A-2 前端切片待合入后开工）
-- 标签：`in-progress`
-- 负责人：Antigravity（Batch 1A-1）
+- 状态：已完成（Batch 1A-1 已合入 `main`；Batch 1A-2 前端切片、CI 门禁升级与 `local-129` 闭环已在独立分支完成待评审合入）
+- 标签：`in-review`
+- 负责人：Antigravity（Batch 1A-1 & Batch 1A-2）
 - 父票：[local-173](local-173.md)
 - 关联：[ADR 0021](../../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [数据层 v2 架构规格](../../../design/2026-12-10-ditto-data-layer-v2-architecture.md) · [Workstation UI/UX v2 蓝图](../../../design/2026-12-10-ditto-workstation-ui-v2-blueprint.md) · [工程底座与 DevOps 蓝图](../../../design/2026-12-11-ditto-engineering-devops-blueprint.md) · [local-129](local-129.md) · [local-179](local-179.md) · [local-175](local-175.md)
 - Blocked by：无（[local-179](local-179.md) Phase 0 已合入 `main`）
-- 创建：2026-12-10 · 更新：2026-12-11
+- 创建：2026-12-10 · 更新：2026-12-12
 - GitHub 同步：未同步；URL：无
 
 ## 目标与范围
@@ -104,7 +104,22 @@
 - **架构边界与标准对齐**：
   - `LakeV2DataProvider` 统一落盘于 `data_root / "state"` 与 CLI 路径对齐；`v2_cli_facade.py` 从 `providers_lake_v2.py` 拆分，CLI 经 `registry/infra/config.py:resolve_runtime_secret` 注入凭证，`lake_v2_runtime.py` 零 keyring 延迟导入；`DQ*`/`ETF*` 大写缩写规范化；`DATASET_AFFECTED_USES` 全量对齐 26 个物理湖表键；`WatchlistQuotesQueryService` 隔离未知标的（不传 `find_bars`）并按跨资产最新日标示 `waiting_update`；`metadata/instruments/summary` 聚合下沉至 `MetadataQueryFacade.summarize_instruments`；`DATA_LAKE_V2_WAVE_SCHEDULE` 单源派生自 `WAVE_DEFINITIONS`；混放的集成测试移入 `tests/integration/` 并补齐全部回归测试，重新导出并核验 `contracts/openapi/v1.json` 与 Web 生成契约。
 
-### 5. 下一步（Batch 1A-2 交接边界）
+### 5. 执行记录与交接（Batch 1A-2 · 2026-12-12）
 
-- Batch 1A-1 已提供前端切片 1A 所需的全部后端/OpenAPI 契约（`/api/v1/system/data-health`、4 个 `/api/v1/system/actions/*`、`POST /api/v1/market/watchlist-quotes`、`GET /api/v1/metadata/instruments/summary`、`/api/v1/market/*` 成对 `as_of_date`/`phase` `QueryClock` 参数）。
-- Batch 1A-2 将基于本批合入后开工，执行前端 ~128K LOC 原型/合同大拆除、Graphite G 日夜双主题、新壳层、`⌘K`/`QueryClock` 时间机器/联动 K 线分屏、System v2 UI、`local-129` Watchlist UI、退役 `web-prototype` CI 车道并接入 WCAG 静态门。
+- **分支 / 基线**：`codex/local-174-batch-1a2-ui-v2-shell-graphite-system`（基于 `main@d2e6503f1`，隔离 worktree `/Users/chevy/Desktop/code/ditto-wt-local-174-1a2`）
+- **覆盖范围**：`local-174` 交付项 #6 与 #7 前端/CI 部分，并彻底关闭 `local-129`。
+- **核心交付摘要（W1–W6）**：
+  - **W1 大拆除与死代码清理**：移除 `apps/web/prototype/`、`apps/web/contracts/`（保留根 `contracts/openapi/`）、43+ 份原型/合同脚本与测试、全部「暂不可用」假按钮 Overlay、`NoiseLayer`/`useAtmosphere`/`tokens-atmosphere.css`、`AgentLauncherSidecar` 与 `ContextActionsProvider`、退役路由 `/system/{jobs,audit,agent,approvals}` 与 `/showcase`、0 消费依赖 `ag-grid-community`/`ag-grid-react`（保留 `radix-ui@1.4.3`）、System v1 死代码及 43 个不可达文件，刷新 `bun.lock` 与 `routeTree.gen.ts`。
+  - **W2 Graphite G 日夜双主题与四套物理隔离金融语义色标**：落地矿蓝 × 中性灰 OKLCH 双主题、`--brand-accent-fg`（深色主按钮对比度 ≥ 5.8:1）、2px solid `--border-focus`、2% 选中行 + 2px 矿蓝左轨、4 套物理隔离色标（行情 / 统计发散 `--stat-neg/zero/pos-*` + 45° 细斜线 / 账户组合 `--chart-combo-{model,paper,manual}` / 研究实验 `--chart-run-1..8`）、统一密度 `dense`/`compact`/`comfortable`（兼容迁移 `"default" -> "compact"`）、A 股/国际涨跌色切换，重建 429 条 DTCG 令牌并同步 `oklch.ts`。
+  - **W3 单行 48px 五域顶栏与布局修复**：删除 56px 左侧 `Rail`，上线 48px 五域水平主导航（`今日 · 市场 · 研究 · 组合 · 系统`）+ 36px 常驻域内二级导航（`/` 省略、`/research` 恢复），重构纵向 flex 壳层 `<main className="relative min-h-0 flex-1 overflow-y-auto">` 修复 Portfolio 滚动裁切，修复 `<1024px` 与 `390px` 窄屏挤压。
+  - **W4 终端交互底座与 `ChartCockpit` 升级**：落地 `useQueryClockStore`（`live`/`historical`、`PRE_OPEN`/`POST_CLOSE`、`[`/`]` 交易日步进、未来日期 fail-closed 钳制）并透传至图表/指标/市场上下文/自选查询键；落地统一快捷键注册表（`⌘K`、`?`、`G+T/M/F/S/B/P/R`、`J`/`K`、`Space`、`Enter`、`Esc`、`W`、`P`、`[`/`]`、`⌘Enter`，输入焦点内自动抑制单键）；落地按需懒加载的可执行 `⌘K` 命令面板（含 `>` 动作触发）与 `?` 速查浮层、`LinkedQuickChartSplit`（45% 可拖宽 + `localStorage` 持久化 + `Esc` 还焦）；升级 `ChartCockpit`（固定单行等宽 OHLC Data Window、悬停预览与点击/`Enter` 钉住交易日分离、实线/虚线/点线样式联动 `ChartLegend`、`PriceZones` 区域图元、TradingView Apache 2.0 署名与根 `NOTICE`）。
+  - **W5 System v2 + Watchlist `local-129` 闭环 + `/markets` 服务端统计**：落地 5 层 System v2 运维控制台（受影响用途 → 4 波次时间轴 → 水位矩阵 + 真定点重拉 → `dq_anomalies` → `historical_drift_log` → `doctor`/`backup-sqlite`/`fallback-source` 真实回执）与干净 `/system/settings`；关闭 `local-129`（移除 `stock === etf ? stock : null` 阻断；`WatchlistQuotesQueryService` 优先读取发布版 `CanonicalMarket` 保障表图同口径并严格 fail-closed；前端支持「各看最新」与「最近共同交易日」切换、显式「周X待更新」与「缺周X报价」绝不填 0 回填，并修复 `change_pct` 小数比率转百分比）；`/markets` 接入 `GET /api/v1/metadata/instruments/summary` 服务端分母。
+  - **W6 CI 与 Harness 门禁升级**：移除 `web-prototype` 车道与旧 `page-contract` 租约保护路径；将 `audit:tokens:dead-links --ci`、`audit:tokens:contrast`（双主题 WCAG AA 矩阵）、`build:tokens:check` 与 `chart-fallback-sync` 接入 `Taskfile.yml` 的 `web-token-check` / `web-static` / `web-quality`。
+- **实测验证结果**：
+  - `task web-static`：通过（Biome 0 错误、`tsc -b` 0 错误、34 条生产路由核验、0 死链令牌、WCAG AA 双主题 0 失败、429 令牌重建一致、11/11 脚本测试、依赖边界全绿）；
+  - `task web-quality`：通过（255 份前端单测全绿，全局与 API 分支覆盖率均达标）；
+  - `task web-build`：通过（首屏 JS gzip `192.99 KiB / 300.00 KiB`、CSS gzip `26.38 KiB / 120.00 KiB`、最大单块 `381.69 KiB / 500.00 KiB`、48 个懒加载入口）；
+  - `task pit`（222 passed）& `task arch-check`（43/43 import-linter 契约全绿 + 架构异味检查通过）& `task harness-check` & `task check-contract`：全部通过；
+  - Playwright 真实浏览器端到端验收（`primary` 含新增 `workstation-v2.spec.ts` 与 `cohort.spec.ts` 全路由 Axe WCAG AA、`market-workspace` 7/7 含 `Space`/`J`/`Esc` 联动 K 线分屏、`watchlist-journey`、`agent-approval`、`instrument-chart`、`research-governance`）：全部 0 失败；
+  - Impeccable 静态审计：0 errors，仅 1 条 spec 明确要求的选中行 2px 矿蓝左轨提示。
+- **下阶段交接**：本批合入 `main` 后，Phase 1A（`local-174`）完整收官，可启动 `local-175`（Phase 1B）。

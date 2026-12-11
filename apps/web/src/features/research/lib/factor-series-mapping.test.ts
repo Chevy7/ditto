@@ -56,17 +56,19 @@ describe("monthlyIcRows", () => {
 });
 
 describe("heatmapBucket", () => {
-	it("buckets by sign and magnitude with a none hole", () => {
+	it("buckets by statistical sign and magnitude with distinct zero and missing holes", () => {
 		expect(heatmapBucket(null)).toBe("none");
-		expect(heatmapBucket(0.001)).toBe("up-1");
-		expect(heatmapBucket(-0.001)).toBe("down-1");
-		expect(heatmapBucket(0.05)).toBe("up-3");
-		expect(heatmapBucket(-0.05)).toBe("down-3");
+		expect(heatmapBucket(0)).toBe("zero");
+		expect(heatmapBucket(-0)).toBe("zero");
+		expect(heatmapBucket(0.001)).toBe("pos-1");
+		expect(heatmapBucket(-0.001)).toBe("neg-1");
+		expect(heatmapBucket(0.05)).toBe("pos-3");
+		expect(heatmapBucket(-0.05)).toBe("neg-3");
 	});
 
 	it("caps the magnitude bucket at level 5", () => {
-		expect(heatmapBucket(0.4)).toBe("up-5");
-		expect(heatmapBucket(-0.9)).toBe("down-5");
+		expect(heatmapBucket(0.4)).toBe("pos-5");
+		expect(heatmapBucket(-0.9)).toBe("neg-5");
 	});
 });
 

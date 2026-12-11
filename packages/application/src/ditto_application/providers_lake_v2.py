@@ -10,6 +10,7 @@ from ditto_data.config import DataSourceSettings
 from ditto_data.ingestion.guards import FuyaoEmergencyFallbackGuard
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_data.services.lake_v2_runtime import (
     WaveFetchBatch,
     build_lake_v2_wave_handlers,
@@ -129,9 +130,11 @@ class AppLakeV2Provider(Provider):
         self,
         market_facade: MarketQueryFacade,
         metadata_facade: MetadataQueryFacade,
+        canonical: CanonicalDataService,
     ) -> WatchlistQuotesQueryService:
         """Provide mixed-date / common-date Watchlist quotes service."""
         return WatchlistQuotesQueryService(
             market_facade=market_facade,
             metadata_facade=metadata_facade,
+            canonical=canonical,
         )

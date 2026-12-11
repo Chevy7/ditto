@@ -1285,16 +1285,7 @@ def _is_high_risk_path(path: str) -> bool:
 
 
 def is_web_input(path: str) -> bool:
-    return (
-        path.startswith(
-            (
-                "apps/web/design/specs/",
-                "apps/web/contracts/pages/",
-                "apps/web/prototype/",
-            )
-        )
-        or path == "apps/web/contracts/prototype-chart-interactions.md"
-    )
+    return path.startswith(("apps/web/design/specs/",))
 
 
 def _material_category(path: str) -> str | None:

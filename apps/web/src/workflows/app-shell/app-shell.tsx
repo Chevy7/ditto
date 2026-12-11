@@ -1,34 +1,137 @@
+import { useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import { useState } from "react";
-import { AgentContextActions, AgentLauncherSidecar } from "@/features/agent";
-import { WorkspaceShell } from "@/features/shell";
-import { ContextActionsProvider, type ContextActionsRequest } from "@/providers";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { useQueryClockStore, WorkspaceShell } from "@/features/shell";
+import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
+import { QueryClockPillWorkflow, QueryClockTimeTravelBanner } from "./query-clock-pill-workflow";
+
+const LazyCommandPaletteWorkflow = lazy(() =>
+	import("./command-palette-workflow").then((module) => ({ default: module.CommandPaletteWorkflow })),
+);
+const LazyShortcutCheatsheetDialog = lazy(() =>
+	import("@/components/shell").then((module) => ({ default: module.ShortcutCheatsheetDialog })),
+);
 
 interface AppShellProps {
 	readonly children: ReactNode;
 }
 
-function renderAgentContextActions(request: ContextActionsRequest): ReactNode {
-	return <AgentContextActions {...request} />;
-}
-
 export function AppShell({ children }: AppShellProps) {
-	const [isAgentLauncherOpen, setIsAgentLauncherOpen] = useState(false);
+	const navigate = useNavigate();
+	const stepTradingDay = useQueryClockStore((state) => state.stepTradingDay);
+	const [isCommandOpen, setIsCommandOpen] = useState(false);
+	const [hasOpenedCommand, setHasOpenedCommand] = useState(false);
+	const [isCheatsheetOpen, setIsCheatsheetOpen] = useState(false);
+	const [hasOpenedCheatsheet, setHasOpenedCheatsheet] = useState(false);
+	const [isClockPopoverOpen, setIsClockPopoverOpen] = useState(false);
+	const [actionFeedback, setActionFeedback] = useState<string | null>(null);
+
+	const openCommand = useCallback(() => {
+		setHasOpenedCommand(true);
+		setIsCheatsheetOpen(false);
+		setIsClockPopoverOpen(false);
+		setIsCommandOpen(true);
+	}, []);
+
+	const toggleCommand = useCallback(() => {
+		setHasOpenedCommand(true);
+		setIsCheatsheetOpen(false);
+		setIsClockPopoverOpen(false);
+		setIsCommandOpen((prev) => !prev);
+	}, []);
+
+	const toggleCheatsheet = useCallback(() => {
+		setHasOpenedCheatsheet(true);
+		setIsCommandOpen(false);
+		setIsClockPopoverOpen(false);
+		setIsCheatsheetOpen((prev) => !prev);
+	}, []);
+
+	const handleFeedback = useCallback((message: string) => {
+		setActionFeedback(message);
+	}, []);
+
+	useEffect(() => {
+		if (!actionFeedback) return;
+		const timer = window.setTimeout(() => setActionFeedback(null), 5000);
+		return () => window.clearTimeout(timer);
+	}, [actionFeedback]);
+
+	useEffect(() => {
+		return attachGlobalShortcuts({
+			onOpenCommandPalette: toggleCommand,
+			onToggleCheatsheet: toggleCheatsheet,
+			onEscape: () => {
+				if (isCommandOpen) {
+					setIsCommandOpen(false);
+					return true;
+				}
+				if (isCheatsheetOpen) {
+					setIsCheatsheetOpen(false);
+					return true;
+				}
+				if (isClockPopoverOpen) {
+					setIsClockPopoverOpen(false);
+					return true;
+				}
+				return false;
+			},
+			onNavigate: (path) => {
+				setIsCommandOpen(false);
+				setIsCheatsheetOpen(false);
+				setIsClockPopoverOpen(false);
+				void navigate({ to: path });
+			},
+			onStepClock: (delta) => {
+				stepTradingDay(delta);
+			},
+		});
+	}, [isCheatsheetOpen, isClockPopoverOpen, isCommandOpen, navigate, stepTradingDay, toggleCheatsheet, toggleCommand]);
 
 	return (
-		<ContextActionsProvider renderActions={renderAgentContextActions}>
-			<WorkspaceShell
-				onOpenLauncher={() => setIsAgentLauncherOpen(true)}
-				launcher={(activeDomain) => (
-					<AgentLauncherSidecar
-						domain={activeDomain}
-						open={isAgentLauncherOpen}
-						onOpenChange={setIsAgentLauncherOpen}
-					/>
-				)}
-			>
-				{children}
-			</WorkspaceShell>
-		</ContextActionsProvider>
+		<WorkspaceShell
+			onOpenCommand={openCommand}
+			clockPill={<QueryClockPillWorkflow open={isClockPopoverOpen} onOpenChange={setIsClockPopoverOpen} />}
+			timeTravelBanner={<QueryClockTimeTravelBanner />}
+			overlays={
+				<>
+					{hasOpenedCommand && (
+						<Suspense fallback={null}>
+							<LazyCommandPaletteWorkflow
+								open={isCommandOpen}
+								onOpenChange={setIsCommandOpen}
+								onOpenClockPopover={() => setIsClockPopoverOpen(true)}
+								onActionFeedback={handleFeedback}
+							/>
+						</Suspense>
+					)}
+					{hasOpenedCheatsheet && (
+						<Suspense fallback={null}>
+							<LazyShortcutCheatsheetDialog open={isCheatsheetOpen} onOpenChange={setIsCheatsheetOpen} />
+						</Suspense>
+					)}
+					{actionFeedback && (
+						<div
+							role="status"
+							aria-live="polite"
+							data-testid="app-shell-action-feedback"
+							className="fixed right-4 bottom-4 z-50 flex items-center gap-3 rounded-md border border-(--color-border-strong) bg-(--color-surface-2) px-3 py-2 text-xs text-(--color-foreground)"
+						>
+							<span>{actionFeedback}</span>
+							<button
+								type="button"
+								aria-label="关闭通知"
+								onClick={() => setActionFeedback(null)}
+								className="text-(--color-foreground-tertiary) hover:text-(--color-foreground)"
+							>
+								×
+							</button>
+						</div>
+					)}
+				</>
+			}
+		>
+			{children}
+		</WorkspaceShell>
 	);
 }

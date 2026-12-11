@@ -5,12 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { researchHandlers } from "@/mocks/handlers/research";
 import { server } from "@/mocks/server";
 import { ExperimentListPage } from "./experiment-list-page";
-import { ExperimentQueue } from "./experiment-queue";
 import { FactorListPage } from "./factor-list-page";
-import { FactorTable } from "./factor-table";
-import { RecentRuns } from "./recent-runs";
 import { ResearchPage } from "./research-page";
-import { ResearchPulseStrip } from "./research-pulse-strip";
 import { UniverseListPage } from "./universe-list-page";
 
 vi.mock("@tanstack/react-router", async () => {
@@ -92,71 +88,5 @@ describe("Research route page contract handoffs", () => {
 		expect(screen.getByText("股票池目录")).toBeInTheDocument();
 		expect(screen.getByText("Universes")).toBeInTheDocument();
 		expect(screen.getByRole("complementary", { name: "股票池详情" })).toBeInTheDocument();
-	});
-});
-
-describe("ResearchPulseStrip", () => {
-	it("渲染 4 个脉动指标", async () => {
-		render(<ResearchPulseStrip />, { wrapper: createWrapper() });
-
-		await expect(screen.findByText("活跃因子")).resolves.toBeInTheDocument();
-		await expect(screen.findByText("衰减因子")).resolves.toBeInTheDocument();
-		await expect(screen.findByText("失败因子")).resolves.toBeInTheDocument();
-		await expect(screen.findByText("审核队列")).resolves.toBeInTheDocument();
-	});
-
-	it("显示正确的数值", async () => {
-		render(<ResearchPulseStrip />, { wrapper: createWrapper() });
-
-		await expect(screen.findByText(/42/)).resolves.toBeInTheDocument();
-	});
-});
-
-describe("FactorTable", () => {
-	it("渲染因子监控标题", async () => {
-		render(<FactorTable />, { wrapper: createWrapper() });
-
-		await expect(screen.findByText("因子监控")).resolves.toBeInTheDocument();
-	});
-
-	it("显示因子列表", async () => {
-		render(<FactorTable />, { wrapper: createWrapper() });
-
-		await expect(screen.findByText("动量因子")).resolves.toBeInTheDocument();
-		await expect(screen.findByText("价值因子")).resolves.toBeInTheDocument();
-	});
-});
-
-describe("RecentRuns", () => {
-	it("渲染近期运行标题", async () => {
-		render(<RecentRuns />, { wrapper: createWrapper() });
-
-		await expect(screen.findByText("近期运行")).resolves.toBeInTheDocument();
-	});
-
-	it("显示运行列表", async () => {
-		render(<RecentRuns />, { wrapper: createWrapper() });
-
-		await expect(screen.findByText("动量策略 v3 回测")).resolves.toBeInTheDocument();
-	});
-});
-
-describe("ExperimentQueue", () => {
-	it("渲染实验标题", async () => {
-		render(<ExperimentQueue />, { wrapper: createWrapper() });
-
-		await expect(screen.findByText("实验")).resolves.toBeInTheDocument();
-	});
-
-	it("渲染审核队列标题", async () => {
-		render(<ExperimentQueue />, { wrapper: createWrapper() });
-
-		await expect(screen.findByText("审核队列")).resolves.toBeInTheDocument();
-	});
-
-	it("显示审核项目", async () => {
-		render(<ExperimentQueue />, { wrapper: createWrapper() });
-
-		await expect(screen.findByText("情绪因子 v2")).resolves.toBeInTheDocument();
 	});
 });

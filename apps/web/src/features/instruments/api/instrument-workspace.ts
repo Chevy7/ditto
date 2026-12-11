@@ -1,5 +1,6 @@
 import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
+import type { QueryClockPhase } from "@/features/shell";
 
 export type InstrumentIdentity = components["schemas"]["Instrument"];
 export type InstrumentChart = components["schemas"]["MarketChartResponse"];
@@ -13,6 +14,8 @@ export type InstrumentBarRange = {
 	readonly allowExperimental: boolean;
 	readonly period: "daily" | "weekly" | "monthly";
 	readonly asOf?: string;
+	readonly asOfDate?: string;
+	readonly phase?: QueryClockPhase;
 };
 
 export function parseInstrumentId(value: string): number {
@@ -35,6 +38,11 @@ export async function fetchInstrumentBars(value: string, range: InstrumentBarRan
 	if (!range.startDate || !range.endDate || range.startDate > range.endDate) {
 		throw new Error("行情查询日期范围无效");
 	}
+	const hasClockDate = range.asOfDate !== undefined;
+	const hasClockPhase = range.phase !== undefined;
+	if (hasClockDate !== hasClockPhase) {
+		throw new Error("QueryClock asOfDate 与 phase 必须成对提供");
+	}
 
 	return apiClient.post("/api/v1/market/chart", {
 		body: {
@@ -45,6 +53,7 @@ export async function fetchInstrumentBars(value: string, range: InstrumentBarRan
 			period: range.period,
 			start_date: range.startDate,
 			...(range.asOf ? { as_of: range.asOf } : {}),
+			...(range.asOfDate && range.phase ? { as_of_date: range.asOfDate, phase: range.phase } : {}),
 		},
 	});
 }

@@ -42,13 +42,12 @@ DEEP_JOBS = frozenset(
         "container-smoke",
         "system-e2e",
         "backend-capacity",
-        "web-prototype",
         "security-full",
     }
 )
 _ALWAYS = {"repository-policy", "security-quick"}
 _FAST_WEB = {"web-quality", "web-build", "api-contract"}
-_DEEP_WEB = {"web-prototype", "system-e2e", "security-full"}
+_DEEP_WEB = {"system-e2e", "security-full"}
 _FAST_BACKEND = {
     "backend-types",
     "marker-dump",

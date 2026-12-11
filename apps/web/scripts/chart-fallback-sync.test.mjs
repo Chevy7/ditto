@@ -13,8 +13,6 @@ function buildTokenMap() {
     allCss += `${css.match(/:root\s*\{([^}]*)\}/su)?.[1] ?? ""}\n`;
   }
   const tokens = extractTokensFromCss(allCss);
-  // 与 audit-wcag-contrast 相同的静态处理：atmosphere 默认抵消运行时偏移
-  tokens["surface-app-atmosphere"] = "var(--neutral-0)";
   return new Map(Object.entries(tokens));
 }
 

@@ -1,294 +1,103 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { delay, HttpResponse, http } from "msw";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { aiHandlers } from "@/mocks/handlers/ai";
+import { beforeEach, describe, expect, it } from "vitest";
 import { systemHandlers } from "@/mocks/handlers/system";
 import { server } from "@/mocks/server";
 import { SystemSettingsPage } from "./settings-page";
 import { SystemPage } from "./system-page";
 
-function createQueryClient(): QueryClient {
-	return new QueryClient({
+function createWrapper() {
+	const queryClient = new QueryClient({
 		defaultOptions: {
 			queries: { retry: false, refetchOnWindowFocus: false },
+			mutations: { retry: false },
 		},
 	});
-}
-
-function createWrapper() {
-	const queryClient = createQueryClient();
 	return function Wrapper({ children }: { children: ReactNode }) {
 		return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
 	};
 }
 
 beforeEach(() => {
-	server.use(...systemHandlers, ...aiHandlers);
+	window.localStorage.clear();
+	document.documentElement.removeAttribute("data-theme");
+	document.documentElement.removeAttribute("data-density");
+	document.documentElement.removeAttribute("data-market-region");
+	server.use(...systemHandlers);
 });
 
-describe("System route page contract handoffs", () => {
-	it("live 模式使用 catalog 治理 API，而不是 prototype only 空态", async () => {
-		vi.stubEnv("VITE_USE_MOCK", "false");
+describe("SystemPage v2", () => {
+	it("renders all 5 operational layers: affected-uses banner, 4-wave timeline, watermark matrix, dq_anomalies, and drift log", async () => {
 		render(<SystemPage />, { wrapper: createWrapper() });
 
-		expect(screen.queryByText("prototype only")).not.toBeInTheDocument();
-		await expect(screen.findByText("Catalog assets")).resolves.toBeInTheDocument();
-		await expect(screen.findAllByText("stock_daily")).resolves.not.toHaveLength(0);
-		await expect(screen.findByText("Source health")).resolves.toBeInTheDocument();
+		expect(await screen.findByTestId("system-affected-banner")).toHaveTextContent("ETF 盘后净值与情绪待 Wave 2/3 同步");
+		expect(screen.getByTestId("system-waves-timeline")).toHaveTextContent("Wave 1 · 盘后行情");
+		expect(screen.getByTestId("system-wave-wave4")).toHaveTextContent("08:45");
+		expect(screen.getByTestId("system-watermarks-table")).toHaveTextContent("equity_daily");
+		expect(screen.getByTestId("system-anomalies-table")).toHaveTextContent("ADJ_SUSPECT_JUMP");
+		expect(screen.getByTestId("system-drift-panel")).toHaveTextContent("macro_fred_alfred");
 	});
 
-	it("covers SystemPage route composition", async () => {
-		const user = userEvent.setup();
+	it("executes real backend refetch, doctor, backup-sqlite, and fallback-source actions and displays receipts", async () => {
 		render(<SystemPage />, { wrapper: createWrapper() });
+		await screen.findByTestId("system-watermarks-table");
 
-		await expect(screen.findByRole("main", { name: "平台治理总览" })).resolves.toBeInTheDocument();
-		await expect(screen.findByText("Source health")).resolves.toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: "任务详情" }));
-		expect(screen.getByRole("dialog", { name: "任务详情" })).toHaveTextContent("Dataset");
-	});
-
-	it("keeps source notes and active recovery out of the operator queue", async () => {
-		const day = "2026-11-27";
-		let morning = false;
-		server.use(
-			http.get("/api/v1/ingestion/catalog/source-health/summary", () =>
-				HttpResponse.json({
-					data: {
-						trade_dates: [day],
-						attention_required: [
-							{
-								dataset_id: "calendar",
-								selected_source: "tushare",
-								selected_freshness_status: "fresh",
-								attention_severity: "info",
-								attention_reasons: ["unsupported_sources_present"],
-							},
-							{
-								dataset_id: "stock_daily",
-								selected_source: "tushare",
-								selected_freshness_status: "missing",
-								attention_severity: "critical",
-								attention_reasons: ["selected_source_missing"],
-							},
-						],
-						failover_count: 0,
-						no_fallback_source_count: 1,
-						selected_source_counts: [],
-						status_counts: [],
-						total_reports: 2,
-					},
-				}),
-			),
-			http.get("/api/v1/ingestion/close-readiness", () =>
-				HttpResponse.json({
-					data: {
-						trade_date: day,
-						calendar_status: "open",
-						schedule: {
-							status: morning ? "repair_window" : "running",
-							checked_at: morning ? "2026-11-28T02:15:00+08:00" : "2026-11-27T22:48:00+08:00",
-						},
-						datasets: [{ dataset: "stock_daily", ready: false }],
-						deadlines: [
-							{ checked_at: "2026-11-27T22:45:01+08:00", missing: ["stock_daily"] },
-							...(morning ? [{ checked_at: "2026-11-28T07:30:01+08:00", missing: ["stock_daily"] }] : []),
-						],
-					},
-				}),
-			),
-		);
-		const user = userEvent.setup();
-		render(<SystemPage />, { wrapper: createWrapper() });
-		await expect(screen.findByText("来源说明与待补（2）")).resolves.toBeVisible();
-		expect(screen.getByText("当前无待办")).toBeVisible();
-		await user.click(screen.getByRole("button", { name: "任务详情" }));
-		expect(screen.getByRole("dialog")).toHaveTextContent("当前无待办");
-		await user.keyboard("{Escape}");
-
-		morning = true;
-		await user.click(screen.getByRole("button", { name: "刷新证据" }));
-		const queue = await screen.findByRole("list", { name: "来源待办" });
-		expect(queue).toHaveTextContent("stock_daily");
-		expect(queue).toHaveTextContent("A 股收盘价格与执行");
-		expect(queue).not.toHaveTextContent("calendar");
-		expect(screen.getByText("来源说明与待补（1）")).toBeVisible();
-	});
-
-	it("surfaces a blocked night run and distinguishes unavailable cutoff evidence", async () => {
-		let available = true;
-		let archiveFailure = false;
-		server.use(
-			http.get("/api/v1/ingestion/close-readiness", ({ request }) =>
-				available
-					? HttpResponse.json({
-							data: {
-								trade_date: new URL(request.url).searchParams.get("trade_date"),
-								calendar_status: "open",
-								schedule: archiveFailure
-									? { status: "completed" }
-									: { status: "blocked", issues: ["NIGHTLY_DEPLOYMENT_PAUSED"] },
-								datasets: [],
-								deadlines: archiveFailure ? [{ missing: [] }] : [],
-								publication: archiveFailure ? { scope_issues: { csi_etf_broad: "VERSION_UNAVAILABLE" } } : null,
-							},
-						})
-					: HttpResponse.json({ detail: "cutoff unavailable" }, { status: 503 }),
-			),
-		);
-		const user = userEvent.setup();
-		render(<SystemPage />, { wrapper: createWrapper() });
-		const queue = await screen.findByRole("list", { name: "来源待办" });
-		expect(queue).toHaveTextContent("收盘夜链");
-		expect(queue).toHaveTextContent("NIGHTLY_DEPLOYMENT_PAUSED");
-
-		archiveFailure = true;
-		await user.click(screen.getByRole("button", { name: "刷新证据" }));
-		await expect(screen.findByText("ETF 规范发布")).resolves.toBeVisible();
-		expect(screen.getByRole("list", { name: "来源待办" })).toHaveTextContent("VERSION_UNAVAILABLE");
-		expect(screen.queryByText("收盘夜链")).not.toBeInTheDocument();
-
-		available = false;
-		await user.click(screen.getByRole("button", { name: "刷新证据" }));
-		await expect(screen.findByText("待办尚无法核验")).resolves.toBeVisible();
-		await user.click(screen.getByRole("button", { name: "任务详情" }));
-		expect(screen.getByRole("dialog")).toHaveTextContent("待办尚无法核验");
-	});
-
-	it("catalog 为空时保持 fail-closed 空态", async () => {
-		server.use(http.get("/api/v1/ingestion/catalog/assets", () => HttpResponse.json({ data: [] })));
-		render(<SystemPage />, { wrapper: createWrapper() });
-
-		await expect(screen.findByText(/尚无 catalog asset/)).resolves.toBeInTheDocument();
-		expect(screen.queryByText("tushare")).not.toBeInTheDocument();
-	});
-
-	it("catalog API 失败时提供可重试错误态", async () => {
-		server.use(
-			http.get("/api/v1/ingestion/catalog/assets", () =>
-				HttpResponse.json({ detail: "catalog unavailable" }, { status: 503 }),
-			),
-		);
-		render(<SystemPage />, { wrapper: createWrapper() });
-
-		await expect(screen.findByText("Catalog API 不可用")).resolves.toBeInTheDocument();
-		await expect(screen.findByRole("alert")).resolves.toHaveTextContent("catalog unavailable");
-		expect(screen.getByRole("button", { name: "重试" })).toBeInTheDocument();
-	});
-
-	it("distinguishes loading, dated evidence, failure, and measured zero counts", async () => {
-		const firstDay = "2026-08-30";
-		const failedDay = "2026-08-31";
-		const latestDay = "2026-08-28";
-		let release: () => void = () => undefined;
-		const responsePending = new Promise<void>((resolve) => {
-			release = resolve;
+		fireEvent.change(screen.getByTestId("system-refetch-date"), { target: { value: "2026-10-15" } });
+		fireEvent.click(screen.getByTestId("system-refetch-equity_daily"));
+		await waitFor(() => {
+			expect(screen.getByTestId("system-action-receipt")).toHaveTextContent("定点重拉回执 · equity_daily");
 		});
+
+		fireEvent.click(screen.getByTestId("system-action-doctor"));
+		await waitFor(() => {
+			expect(screen.getByTestId("system-action-receipt")).toHaveTextContent("ditto data doctor 体检回执");
+		});
+
+		fireEvent.click(screen.getByTestId("system-action-backup"));
+		await waitFor(() => {
+			expect(screen.getByTestId("system-action-receipt")).toHaveTextContent("SQLite 热备完成");
+		});
+
+		fireEvent.click(screen.getByTestId("system-action-fallback"));
+		await waitFor(() => {
+			expect(screen.getByTestId("system-action-receipt")).toHaveTextContent("fuyao 应急切源回执");
+		});
+	});
+
+	it("renders fail-closed error state when data-health API fails", async () => {
 		server.use(
-			http.get("/api/v1/ingestion/catalog/source-health/summary", async ({ request }) => {
-				const scope = new URL(request.url).searchParams;
-				const day = scope.get("trade_dates") ?? latestDay;
-				await responsePending;
-				if (day === failedDay) {
-					await delay(20);
-					return HttpResponse.json({ detail: "source health timed out" }, { status: 504 });
-				}
-				return HttpResponse.json({
-					data: {
-						dataset_ids: scope.getAll("dataset_ids"),
-						trade_dates: [day],
-						attention_required: [],
-						failover_count: 0,
-						no_fallback_source_count: 0,
-						reports: [],
-						selected_source_counts: [],
-						status_counts: [],
-						total_reports: 2,
-					},
-				});
-			}),
+			http.get("/api/v1/system/data-health", () =>
+				HttpResponse.json({ detail: "health store offline" }, { status: 503 }),
+			),
 		);
 		render(<SystemPage />, { wrapper: createWrapper() });
-		const date = screen.getByLabelText("交易日");
-		fireEvent.change(date, { target: { value: firstDay } });
-		await screen.findByText("来源健康加载中");
-		release();
-		const attention = (await screen.findByText("需要关注")).parentElement;
-		expect(attention).not.toBeNull();
-		await expect(within(attention as HTMLElement).findByText("0")).resolves.toBeInTheDocument();
-		fireEvent.change(date, { target: { value: failedDay } });
-		await expect(screen.findByText("上次证据 ·")).resolves.toBeInTheDocument();
-		expect(screen.getByText(firstDay, { selector: "time" })).toBeInTheDocument();
-		await expect(screen.findByRole("alert")).resolves.toHaveTextContent("source health timed out");
-		expect(screen.queryByText("healthy")).not.toBeInTheDocument();
-		expect(within(attention as HTMLElement).queryByText("0")).not.toBeInTheDocument();
-		fireEvent.change(date, { target: { value: "" } });
-		await expect(screen.findByText(latestDay, { selector: "time" })).resolves.toBeInTheDocument();
-		expect(date).toHaveValue(latestDay);
+		expect(await screen.findByRole("alert")).toHaveTextContent("无法加载数据健康状态");
 	});
+});
 
-	it("renders System Settings from server-reported runtime capabilities", async () => {
-		server.use(
-			http.get("/api/v1/status", () =>
-				HttpResponse.json({
-					status: "running",
-					version: "runtime-build-42",
-					environment: "production-cn",
-					features: { data_collection: true, data_validation: true, backtest: true, trading: true },
-					observability: { level: "INFO", structured: true },
-				}),
-			),
-			http.get("/api/v1/agent/capabilities", () =>
-				HttpResponse.json({
-					data: {
-						enabled: true,
-						runtime_state: "available",
-						provider: "fixture-provider",
-						available_profiles: ["balanced", "quality"],
-						default_profile: "balanced",
-						degradation_reason: null,
-						checked_at: "2026-08-30T07:40:00Z",
-					},
-				}),
-			),
-		);
+describe("SystemSettingsPage v2", () => {
+	it("updates Graphite G theme, CN/Intl market colors, density, and home account, and displays read-only upstream sources & TradingView attribution", async () => {
 		render(<SystemSettingsPage />, { wrapper: createWrapper() });
 
-		await expect(screen.findByText("runtime-build-42")).resolves.toBeInTheDocument();
-		expect(screen.getAllByText("production-cn")).not.toHaveLength(0);
-		expect(screen.getByText("fixture-provider")).toBeInTheDocument();
-		expect(screen.getByText("2 catalog assets")).toBeInTheDocument();
-		expect(screen.queryByText("3 groups")).not.toBeInTheDocument();
-		expect(screen.queryByText("Change Log")).not.toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "测试券商" })).not.toBeInTheDocument();
-		expect(screen.queryByText(/Broker connection/i)).not.toBeInTheDocument();
-	});
+		await waitFor(() => {
+			expect(screen.getByTestId("settings-upstream-sources")).toHaveTextContent("tushare");
+		});
+		expect(screen.getByTestId("settings-upstream-sources")).toHaveTextContent("fuyao");
+		expect(screen.getByTestId("settings-tradingview-link")).toHaveAttribute("href", "https://www.tradingview.com/");
+		expect(screen.queryByText("暂不可用")).not.toBeInTheDocument();
 
-	it("keeps System Settings partial failures and empty catalog explicit", async () => {
-		server.use(
-			http.get("/api/v1/status", () => HttpResponse.json({ detail: "status unavailable" }, { status: 503 })),
-			http.get("/api/v1/ingestion/catalog/assets", () => HttpResponse.json({ data: [] })),
-			http.get("/api/v1/agent/capabilities", () =>
-				HttpResponse.json({
-					data: {
-						enabled: false,
-						runtime_state: "degraded",
-						provider: null,
-						available_profiles: [],
-						default_profile: null,
-						degradation_reason: "provider configuration missing",
-						checked_at: "2026-08-30T07:40:00Z",
-					},
-				}),
-			),
-		);
-		render(<SystemSettingsPage />, { wrapper: createWrapper() });
+		fireEvent.click(screen.getByTestId("settings-theme-light"));
+		expect(document.documentElement).toHaveAttribute("data-theme", "light");
 
-		await expect(screen.findByText("status unavailable")).resolves.toBeInTheDocument();
-		expect(screen.getByText(/Catalog 未报告任何资产/)).toBeInTheDocument();
-		expect(screen.getByText("provider configuration missing")).toBeInTheDocument();
-		expect(screen.getAllByRole("button", { name: "重试" })).toHaveLength(1);
+		fireEvent.click(screen.getByTestId("settings-region-intl"));
+		expect(document.documentElement).toHaveAttribute("data-market-region", "intl");
+
+		fireEvent.click(screen.getByTestId("settings-density-dense"));
+		expect(document.documentElement).toHaveAttribute("data-density", "dense");
+
+		fireEvent.click(screen.getByTestId("settings-home-account-paper"));
+		expect(screen.getByTestId("settings-home-account-paper")).toHaveAttribute("aria-pressed", "true");
 	});
 });

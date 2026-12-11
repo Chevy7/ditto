@@ -45,15 +45,15 @@ def test_shell_context_regressions_from_independent_review(tmp_path: Path) -> No
     assert _is_denied(bash(f"cd {other} | cat; printf x > uv.lock"))
     acquire_lease(other, owner="fixture", task="review-regression")
     try:
-        assert bash(f"bun run --cwd {other} generate-contracts") == {}
+        assert bash(f"bun run --cwd {other} routes:generate") == {}
         assert _is_denied(bash(f"bun --cwd {other} run example > uv.lock"))
-        assert _is_denied(bash(f"bun --cwd {root} run generate-contracts"))
+        assert _is_denied(bash(f"bun --cwd {root} run routes:generate"))
     finally:
         release_lease(other)
     acquire_lease(root, owner="fixture", task="review-regression")
     try:
-        assert _is_denied(bash(f"bun --cwd {other} run generate-contracts"))
-        assert bash(f"bun run --cwd {root} generate-contracts") == {}
+        assert _is_denied(bash(f"bun --cwd {other} run routes:generate"))
+        assert bash(f"bun run --cwd {root} routes:generate") == {}
         assert bash(f"bun --cwd {other} run example > uv.lock") == {}
     finally:
         release_lease(root)

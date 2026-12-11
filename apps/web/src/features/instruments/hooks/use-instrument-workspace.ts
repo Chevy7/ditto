@@ -1,6 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
+import { type QueryClockKey, selectQueryClockKey, useQueryClockStore } from "@/features/shell";
 import { type CapitalProfileRange, fetchCapitalProfile } from "../api/capital-profile";
-import { fetchEtfNav, fetchIndicatorSeries, type IndicatorSeriesRange } from "../api/indicator-overlays";
+import {
+	type EtfNavRange,
+	fetchEtfNav,
+	fetchIndicatorSeries,
+	type IndicatorSeriesRange,
+} from "../api/indicator-overlays";
 import {
 	fetchInstrumentBars,
 	fetchInstrumentIdentity,
@@ -17,14 +23,27 @@ function hasValidId(id: string): boolean {
 	}
 }
 
+function useActiveQueryClockKey(): QueryClockKey {
+	const mode = useQueryClockStore((state) => state.mode);
+	const asOfDate = useQueryClockStore((state) => state.asOfDate);
+	const phase = useQueryClockStore((state) => state.phase);
+	const livePhase = useQueryClockStore((state) => state.livePhase);
+	return selectQueryClockKey({ mode, asOfDate, phase, livePhase });
+}
+
 export const instrumentKeys = {
 	all: ["instruments"] as const,
-	bars: (id: string, range: InstrumentBarRange) => [...instrumentKeys.all, id, "bars", range] as const,
+	bars: (id: string, range: InstrumentBarRange, clock?: QueryClockKey) =>
+		clock
+			? ([...instrumentKeys.all, id, "bars", range, clock] as const)
+			: ([...instrumentKeys.all, id, "bars", range] as const),
 	detail: (id: string) => [...instrumentKeys.all, id, "identity"] as const,
 	indicators: (id: string, range: IndicatorSeriesRange) =>
 		[...instrumentKeys.all, id, "indicator-series", range] as const,
-	nav: (id: string, range: { readonly startDate: string; readonly endDate: string }) =>
-		[...instrumentKeys.all, id, "etf-nav", range] as const,
+	nav: (id: string, range: EtfNavRange, clock?: QueryClockKey) =>
+		clock
+			? ([...instrumentKeys.all, id, "etf-nav", range, clock] as const)
+			: ([...instrumentKeys.all, id, "etf-nav", range] as const),
 	profile: (id: string, range: CapitalProfileRange) => [...instrumentKeys.all, id, "capital-profile", range] as const,
 };
 
@@ -37,10 +56,15 @@ export function useInstrumentDetail(id: string) {
 }
 
 export function useInstrumentChart(id: string, range: InstrumentBarRange) {
+	const clock = useActiveQueryClockKey();
+	const effectiveRange: InstrumentBarRange =
+		range.asOfDate === undefined && clock.mode === "historical" && clock.asOfDate
+			? { ...range, asOfDate: clock.asOfDate, phase: clock.phase }
+			: range;
 	return useQuery({
-		queryKey: instrumentKeys.bars(id, range),
-		queryFn: () => fetchInstrumentBars(id, range),
-		enabled: hasValidId(id) && range.startDate.length > 0 && range.endDate.length > 0,
+		queryKey: instrumentKeys.bars(id, effectiveRange, clock),
+		queryFn: () => fetchInstrumentBars(id, effectiveRange),
+		enabled: hasValidId(id) && effectiveRange.startDate.length > 0 && effectiveRange.endDate.length > 0,
 	});
 }
 
@@ -52,11 +76,16 @@ export function useIndicatorSeries(id: string, range: IndicatorSeriesRange) {
 	});
 }
 
-export function useEtfNav(id: string, range: { readonly startDate: string; readonly endDate: string }) {
+export function useEtfNav(id: string, range: EtfNavRange) {
+	const clock = useActiveQueryClockKey();
+	const effectiveRange: EtfNavRange =
+		range.asOfDate === undefined && clock.mode === "historical" && clock.asOfDate
+			? { ...range, asOfDate: clock.asOfDate, phase: clock.phase }
+			: range;
 	return useQuery({
-		queryKey: instrumentKeys.nav(id, range),
-		queryFn: () => fetchEtfNav(id, range),
-		enabled: hasValidId(id) && range.startDate.length > 0 && range.endDate.length > 0,
+		queryKey: instrumentKeys.nav(id, effectiveRange, clock),
+		queryFn: () => fetchEtfNav(id, effectiveRange),
+		enabled: hasValidId(id) && effectiveRange.startDate.length > 0 && effectiveRange.endDate.length > 0,
 	});
 }
 

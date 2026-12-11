@@ -1,6 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { describe, expect, it } from "vitest";
 import { ASharesPage } from "@/workflows/market-pages";
@@ -21,15 +20,10 @@ describe("ASharesPage", () => {
 		await expect(screen.findByText("宁德时代")).resolves.toBeInTheDocument();
 	});
 
-	it("不会把 metadata 列表冒充收盘快照", async () => {
+	it("不会把 metadata 列表冒充收盘快照且不展示假操作弹窗", async () => {
 		render(<ASharesPage />, { wrapper: wrapper() });
 		await expect(screen.findByText(/价格与涨跌未查询/)).resolves.toBeInTheDocument();
-	});
-
-	it("AI overlay 在缺少行情快照时保持阻断", async () => {
-		const user = userEvent.setup();
-		render(<ASharesPage />, { wrapper: wrapper() });
-		await user.click(screen.getByRole("button", { name: "AI 解读" }));
-		expect(screen.getByRole("dialog", { name: "AI 解读" })).toHaveTextContent("行情 snapshot");
+		expect(screen.queryByRole("button", { name: "AI 解读" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "北向资金" })).not.toBeInTheDocument();
 	});
 });

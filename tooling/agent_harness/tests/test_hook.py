@@ -198,9 +198,9 @@ class CommandPolicyTests(unittest.TestCase):
             "printf '%s ' git reset --hard",
             "printf 'hello; git reset --hard'",
             "rg 'pip install' .",
-            "cat apps/web/scripts/page-contract/generate.mjs",
+            "cat apps/web/scripts/export-tokens.ts",
             "printf '>' uv.lock",
-            "python3 -c 'print(1)' apps/web/scripts/page-contract/generate.mjs",
+            "python3 -c 'print(1)' apps/web/scripts/export-tokens.ts",
         ):
             assert policy_violation(command, "main") is None
             assert (
@@ -320,7 +320,7 @@ class DiffClassificationTests(unittest.TestCase):
         for path in (
             ".codex/hooks.json",
             "tooling/contracts/check_contract.py",
-            "apps/web/scripts/page-contract/schema/contract.schema.json",
+            "apps/web/scripts/export-tokens.ts",
             "unknown/input.yaml",
         ):
             with self.subTest(path=path):
@@ -344,15 +344,9 @@ class DiffClassificationTests(unittest.TestCase):
             ]
 
     def test_relocated_machine_prose_runs_its_consumers(self) -> None:
-        for path in (
-            "apps/web/design/specs/04_interaction_state_spec.md",
-            "apps/web/contracts/prototype-chart-interactions.md",
-            "apps/web/contracts/pages/home.contract.json",
-            "apps/web/prototype/page-home.html",
-        ):
+        for path in ("apps/web/design/specs/04_interaction_state_spec.md",):
             assert verification_commands(classify_diff([path]), [path]) == [
                 ["task", "check-web"],
-                ["task", "web-prototype"],
             ]
         path = "apps/backend/tests/fixtures/contracts/r3-v1-api-surface.md"
         assert classify_diff([path]) == "backend-tests"

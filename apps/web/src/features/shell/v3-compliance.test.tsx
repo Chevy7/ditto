@@ -94,16 +94,6 @@ describe("v3 Interaction Framework Compliance", () => {
 			expect(el).toBeTruthy();
 			expect(el.className).toContain("w-(--width-sidebar-collapsed)");
 		});
-
-		it("IntelligenceCollapsedSidebar uses --width-sidebar-collapsed", async () => {
-			const { IntelligenceCollapsedSidebar } = await import(
-				"@/features/markets/components/intelligence-collapsed-sidebar"
-			);
-			render(<IntelligenceCollapsedSidebar />);
-			const el = document.querySelector("[data-slot='sidebar-collapsed']") as HTMLElement;
-			expect(el).toBeTruthy();
-			expect(el.className).toContain("w-(--width-sidebar-collapsed)");
-		});
 	});
 
 	describe("L1/L2/L3 annotation coverage", () => {

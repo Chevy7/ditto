@@ -15,7 +15,7 @@ describe("css-parser", () => {
   // ── parseAllTokenFiles ──────────────────────
 
   describe("parseAllTokenFiles", () => {
-    it("parses all 9 token files and returns a non-empty array", () => {
+    it("parses all 8 token files and returns a non-empty array", () => {
       const tokens = parseAllTokenFiles(TOKENS_DIR);
       expect(tokens.length).toBeGreaterThan(0);
     });
@@ -26,7 +26,6 @@ describe("css-parser", () => {
       const expectedLayers: readonly TokenLayer[] = [
         "base",
         "semantic",
-        "atmosphere",
         "shell",
         "data-viz",
         "component",
@@ -57,7 +56,7 @@ describe("css-parser", () => {
         (t) => t.name === "brand-500" && t.selector === ":root",
       );
       expect(brand500).toBeDefined();
-      expect(brand500!.value).toBe("oklch(0.64 0.12 235)");
+      expect(brand500!.value).toBe("oklch(0.78081 0.06101 242.522)");
       expect(brand500!.layer).toBe("base");
     });
 
@@ -112,23 +111,29 @@ describe("css-parser", () => {
       expect(upSym!.value).toBe('"\\25B2"');
     });
 
-    it("extracts semantic layer tokens with var() references", () => {
+    it("extracts semantic layer tokens with pure Graphite G oklch values and var() references", () => {
       const tokens = parseAllTokenFiles(TOKENS_DIR);
       const surfaceApp = tokens.find(
         (t) => t.name === "surface-app" && t.selector === ":root",
       );
       expect(surfaceApp).toBeDefined();
-      expect(surfaceApp!.value).toContain("var(--surface-app-atmosphere");
+      expect(surfaceApp!.value).toBe("oklch(0.22354 0.01233 248.378)");
       expect(surfaceApp!.layer).toBe("semantic");
+
+      const borderFocus = tokens.find(
+        (t) => t.name === "border-focus" && t.selector === ":root",
+      );
+      expect(borderFocus).toBeDefined();
+      expect(borderFocus!.value).toBe("var(--brand-accent)");
     });
 
-    it("extracts interaction layer tokens with relative oklch", () => {
+    it("extracts interaction layer solid focus ring tokens", () => {
       const tokens = parseAllTokenFiles(TOKENS_DIR);
       const focusRing = tokens.find(
         (t) => t.name === "interaction-focus-ring" && t.selector === ":root",
       );
       expect(focusRing).toBeDefined();
-      expect(focusRing!.value).toContain("from var(--brand-500)");
+      expect(focusRing!.value).toBe("var(--brand-accent)");
       expect(focusRing!.layer).toBe("interaction");
     });
 
@@ -184,13 +189,12 @@ describe("css-parser", () => {
 
     it("normalizes multi-line values (collapses whitespace)", () => {
       const tokens = parseAllTokenFiles(TOKENS_DIR);
-      const atmosphere = tokens.find(
-        (t) => t.name === "surface-app-atmosphere" && t.selector === ":root",
+      const fontUi = tokens.find(
+        (t) => t.name === "font-family-ui" && t.selector === ":root",
       );
-      expect(atmosphere).toBeDefined();
-      // Multi-line calc() should be collapsed to single-line
-      expect(atmosphere!.value).not.toContain("\n");
-      expect(atmosphere!.value).toContain("calc(");
+      expect(fontUi).toBeDefined();
+      expect(fontUi!.value).not.toContain("\n");
+      expect(fontUi!.value).toContain('"Inter"');
     });
 
     it("finds light-mode overrides for base tokens", () => {
@@ -199,7 +203,7 @@ describe("css-parser", () => {
         (t) => t.name === "neutral-0" && t.selector === '[data-theme="light"]',
       );
       expect(lightNeutral0).toBeDefined();
-      expect(lightNeutral0!.value).toBe("oklch(0.988 0.001 253)");
+      expect(lightNeutral0!.value).toBe("oklch(0.94724 0.00542 117.926)");
     });
 
     it("finds tokens with transparent values", () => {

@@ -22,17 +22,17 @@ const INPUT_CLASS =
 	"rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2 py-1.5 font-data text-sm text-(--color-foreground) disabled:opacity-60";
 
 const LEG_COLORS: Readonly<Record<ComparisonLegKind, string>> = {
-	model: "var(--chart-palette-1)",
-	paper: "var(--chart-palette-2)",
-	manual: "var(--chart-palette-3)",
+	model: "var(--chart-combo-model)",
+	paper: "var(--chart-combo-paper)",
+	manual: "var(--chart-combo-manual)",
 };
 
-const BENCHMARK_COLOR = "var(--chart-palette-4)";
+const BENCHMARK_COLOR = "var(--chart-series-neutral)";
 
 const LEG_TEXT_CLASSES: Readonly<Record<ComparisonLegKind, string>> = {
-	model: "text-blue-700",
-	paper: "text-emerald-700",
-	manual: "text-amber-700",
+	model: "text-(--chart-combo-model)",
+	paper: "text-(--chart-combo-paper)",
+	manual: "text-(--chart-combo-manual)",
 };
 
 const LEG_LABELS: Readonly<Record<ComparisonLegKind, string>> = {

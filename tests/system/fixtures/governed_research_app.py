@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 # These deterministic builders already back the focused backend integration
@@ -70,6 +71,11 @@ from ditto_apps.api.routes.system import router as system_router
 from ditto_apps.api.routes.universe import router as universe_router
 from ditto_apps.config.runtime import resolve_cors_origins
 from ditto_apps.middleware import api_error_handler
+from ditto_apps.models.common import APIResponse
+from ditto_apps.models.system_v2 import (
+    QueryClockBoundaryResponse,
+    SystemDataHealthResponse,
+)
 from ditto_apps.openapi_contract import canonical_contract_sha256
 from ditto_apps.registry.container import make_app_container
 from ditto_platform.foundation import (
@@ -352,6 +358,34 @@ async def prepare_review() -> dict[str, object]:
 
 
 app.include_router(system_router)
+
+
+@app.get(
+    "/api/v1/system/data-health",
+    response_model=APIResponse[SystemDataHealthResponse],
+)
+async def _fixture_system_data_health() -> APIResponse[SystemDataHealthResponse]:
+    """Answer shell QueryClock bootstrap without mounting full Data Layer v2."""
+    return APIResponse(
+        data=SystemDataHealthResponse(
+            overall_status="healthy",
+            affected_uses=[],
+            current_clock=QueryClockBoundaryResponse(
+                as_of_date=datetime.now(UTC).date().isoformat(),
+                phase="POST_CLOSE",
+            ),
+            waves=[],
+            datasets=[],
+            anomalies=[],
+            drift_logs=[],
+            sqlite_size_bytes=0,
+            sqlite_budget_bytes=1024 * 1024 * 1024,
+            sqlite_within_budget=True,
+            upstream_sources=[],
+        )
+    )
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=list(resolve_cors_origins()),

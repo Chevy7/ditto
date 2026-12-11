@@ -264,30 +264,6 @@ jobs:
       MKL_NUM_THREADS: '1'
       POLARS_MAX_THREADS: '1'
       PYTHON_KEYRING_BACKEND: keyring.backends.null.Keyring
-  web-prototype:
-    needs: repository-policy
-    if: ${{ contains(fromJSON(needs.repository-policy.outputs.deep || '[]'), 'web-prototype') }}
-    name: web-prototype
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-toolchain
-        with:
-          workspace: web
-      - name: Cache Playwright browsers
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            playwright-${{ runner.os }}-
-      - name: Prepare browser
-        run: task browser-install -- --with-deps
-      - name: Prototype coverage of product flows
-        run: task web-prototype
   security-full:
     needs: repository-policy
     if: ${{ contains(fromJSON(needs.repository-policy.outputs.deep || '[]'), 'security-full') }}
@@ -310,7 +286,6 @@ jobs:
       - system-e2e
       - container-smoke
       - backend-capacity
-      - web-prototype
       - security-full
     permissions: {}
     runs-on: ubuntu-latest
@@ -361,7 +336,6 @@ jobs:
       - system-e2e
       - container-smoke
       - backend-capacity
-      - web-prototype
       - security-full
       - deep-gate
     permissions:

@@ -12,7 +12,9 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AsOfWatermark } from "./as-of-watermark";
 import { ChartCockpit, type CockpitSeriesSpec } from "./chart-cockpit";
+import { ChartLegend } from "./chart-legend";
 import { broadcastCrosshairTime, joinRangeGroup } from "./cockpit-link";
+import { PriceZones } from "./price-zones";
 
 /**
  * lightweight-charts 依赖 canvas 2D，jsdom 无法承载；这里 mock 引擎，
@@ -348,7 +350,7 @@ describe("ChartCockpit 数据映射", () => {
 		});
 		expect(chartStub.addSeries).toHaveBeenCalledWith(
 			expect.anything(),
-			expect.objectContaining({ color: "rgba(235, 98, 104, 0.25)" }),
+			expect.objectContaining({ color: "rgba(252, 125, 126, 0.25)" }),
 			0,
 		);
 	});
@@ -462,7 +464,7 @@ describe("ChartCockpit 数据映射", () => {
 		});
 		expect(chartStub.addSeries).toHaveBeenCalledWith(
 			expect.anything(),
-			expect.objectContaining({ upColor: "#eb6268", downColor: "#53ae77" }),
+			expect.objectContaining({ upColor: "#fc7d7e", downColor: "#6cc28c" }),
 			0,
 		);
 		expect(seriesDataCalls[0]).toEqual([{ time: 100, open: 10, high: 11, low: 9, close: 10.5 }, { time: 200 }]);
@@ -628,8 +630,181 @@ describe("ChartCockpit 主图区间底色", () => {
 		renderCockpit({
 			bands: [{ id: "dd-1", from: 100, to: 300, color: "var(--chart-series-down)" }],
 		});
-		// 主图 pane 挂载水位线 + 底色两个 primitive
-		expect(attachPrimitive).toHaveBeenCalledTimes(2);
+		// 主图 pane 挂载水位线 + 底色 + 价格区间 + 钉住日竖线四个 primitive
+		expect(attachPrimitive).toHaveBeenCalledTimes(4);
+	});
+});
+
+describe("ChartCockpit W4 升级（Data Window / 钉住日 / lineStyle / PriceZones / TradingView 署名）", () => {
+	it("renders fixed single-line OHLC Data Window, separates hover preview from click/Enter pinned day, and shows TradingView attribution", () => {
+		const onPinTimeChange = vi.fn();
+		const t1 = Date.UTC(2026, 9, 15) / 1000;
+		const t2 = Date.UTC(2026, 9, 16) / 1000;
+		renderCockpit({
+			series: [
+				{
+					id: "candle",
+					kind: "candle",
+					color: "var(--chart-run-1)",
+					bars: [
+						{
+							time: t1,
+							open: 100,
+							high: 105,
+							low: 99,
+							close: 104,
+							volume: 1000,
+							amount: 250_000_000,
+							relativeVolume: 1.45,
+							mainNetInflow: 15_000_000,
+						},
+						{
+							time: t2,
+							open: 104,
+							high: 110,
+							low: 103,
+							close: 109.2,
+							volume: 1500,
+							amount: 320_000_000,
+							relativeVolume: 1.8,
+							mainNetInflow: -8_500_000,
+						},
+					],
+				},
+			],
+			onPinTimeChange,
+		});
+
+		const dataWindow = screen.getByTestId("chart-data-window-spec-close");
+		expect(dataWindow).toHaveTextContent("2026-10-16");
+		expect(dataWindow).toHaveTextContent("O 104.00");
+		expect(dataWindow).toHaveTextContent("C 109.20");
+		expect(dataWindow).toHaveTextContent("+5.00%");
+		expect(dataWindow).toHaveTextContent("额 3.20亿");
+		expect(dataWindow).toHaveTextContent("量比 1.80x");
+		expect(dataWindow).toHaveTextContent("主力 −850.0万");
+
+		// Click t1 to pin it
+		act(() => {
+			for (const handler of clickHandlers) {
+				handler({ time: t1 as Time, point: { x: 10, y: 10 } } as MouseEventParams<Time>);
+			}
+		});
+		expect(onPinTimeChange).toHaveBeenCalledWith(t1);
+		expect(screen.getByTestId("chart-data-window-spec-close")).toHaveTextContent("已钉住 2026-10-15");
+
+		// Hover t2 previews t2, leaving crosshair reverts to pinned t1 (NOT latest bar!)
+		act(() => {
+			for (const handler of crosshairHandlers) {
+				handler({ time: t2 as Time, point: { x: 20, y: 20 } } as unknown as MouseEventParams<Time>);
+			}
+		});
+		expect(screen.getByTestId("chart-data-window-spec-close")).toHaveTextContent("2026-10-16");
+
+		act(() => {
+			for (const handler of crosshairHandlers) {
+				handler({ time: undefined, point: undefined } as unknown as MouseEventParams<Time>);
+			}
+		});
+		expect(screen.getByTestId("chart-data-window-spec-close")).toHaveTextContent("2026-10-15");
+
+		// Unpin via Escape key on chart host
+		const host = screen.getByLabelText("演示收盘价图表（fixture）");
+		fireEvent.keyDown(host, { key: "Escape" });
+		expect(onPinTimeChange).toHaveBeenLastCalledWith(null);
+
+		// Pin via Enter key on chart host
+		fireEvent.keyDown(host, { key: "Enter" });
+		expect(onPinTimeChange).toHaveBeenLastCalledWith(t2);
+
+		// TradingView Apache 2.0 attribution footer
+		const attribution = screen.getByTestId("chart-tv-attribution-spec-close");
+		expect(attribution).toHaveAttribute("href", "https://www.tradingview.com/");
+		expect(attribution).toHaveTextContent("TradingView Lightweight Charts");
+	});
+
+	it("passes lineStyle to LineSeries and ChartLegend and renders PriceZones primitive", () => {
+		renderCockpit({
+			series: [
+				{ id: "dashed-series", bars: BARS, color: "var(--chart-run-1)", lineStyle: "dashed" },
+				{ id: "dotted-series", bars: BARS, color: "var(--chart-run-2)", lineStyle: "dotted" },
+			],
+			overlays: [{ id: "ma20", points: BARS, color: "var(--chart-run-3)", lineStyle: "dashed" }],
+			priceZones: [
+				{
+					id: "support",
+					from: 100,
+					to: 300,
+					lowPrice: 9.5,
+					highPrice: 10.5,
+					color: "var(--brand-accent)",
+					label: "支撑带",
+				},
+			],
+		});
+
+		const lineCalls = chartStub.addSeries.mock.calls.map((call) => call[1] as { lineStyle?: number });
+		expect(lineCalls.some((opts) => opts?.lineStyle === 2)).toBe(true); // LineStyle.Dashed
+		expect(lineCalls.some((opts) => opts?.lineStyle === 1)).toBe(true); // LineStyle.Dotted
+
+		// Verify PriceZones coordinate math & canvas drawing
+		const ctx = {
+			save: vi.fn(),
+			restore: vi.fn(),
+			fillRect: vi.fn(),
+			strokeRect: vi.fn(),
+			fillText: vi.fn(),
+			fillStyle: "",
+			strokeStyle: "",
+			lineWidth: 1,
+			font: "",
+		};
+		const zones = new PriceZones({
+			zones: [
+				{
+					from: 100,
+					to: 300,
+					lowPrice: 9.5,
+					highPrice: 10.5,
+					fill: "rgba(0,0,0,0.1)",
+					borderColor: "#123456",
+					label: "支撑带",
+				},
+			],
+			priceToCoordinate: (price) => (price === 10.5 ? (20 as Coordinate) : (60 as Coordinate)),
+		});
+		zones.attached({
+			chart: chartStub as unknown as PaneAttachedParameter<Time>["chart"],
+			requestUpdate: vi.fn(),
+		} as PaneAttachedParameter<Time>);
+		zones.updateAllViews();
+		const renderer = zones.paneViews()[0]?.renderer();
+		expect(renderer).not.toBeNull();
+		renderer?.draw({
+			useMediaCoordinateSpace: (
+				cb: (scope: { context: typeof ctx; mediaSize: { width: number; height: number } }) => void,
+			) => cb({ context: ctx, mediaSize: { width: 200, height: 100 } }),
+		} as unknown as Parameters<NonNullable<typeof renderer>["draw"]>[0]);
+		expect(ctx.fillRect).toHaveBeenCalled();
+		expect(ctx.strokeRect).toHaveBeenCalled();
+		expect(ctx.fillText).toHaveBeenCalledWith("支撑带", expect.any(Number), expect.any(Number));
+		zones.detached();
+
+		// Verify ChartLegend renders dashed/dotted indicators
+		const onToggle = vi.fn();
+		render(
+			<ChartLegend
+				ariaLabel="测试图例"
+				onToggle={onToggle}
+				items={[
+					{ id: "s1", label: "实线", color: "var(--chart-run-1)", visible: true, lineStyle: "solid" },
+					{ id: "s2", label: "虚线", color: "var(--chart-run-2)", visible: true, lineStyle: "dashed" },
+					{ id: "s3", label: "点线", color: "var(--chart-run-3)", visible: false, lineStyle: "dotted" },
+				]}
+			/>,
+		);
+		expect(screen.getByRole("button", { name: "虚线" })).toHaveAttribute("data-legend-line-style", "dashed");
+		expect(screen.getByRole("button", { name: "点线" })).toHaveAttribute("data-legend-line-style", "dotted");
 	});
 });
 

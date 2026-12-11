@@ -105,12 +105,12 @@ export function withAlpha(color: string, alpha: number): string {
  * 会失败。仅用于无 CSS 环境（jsdom）与 token 解析失败时兜底。
  */
 export const CHART_FALLBACK_COLORS: Readonly<Record<string, string>> = {
-	"var(--chart-bg)": "#0c0f13",
+	"var(--chart-bg)": "#171c21",
 	"var(--chart-grid)": "rgba(255, 255, 255, 0.06)",
 	"var(--chart-crosshair)": "rgba(255, 255, 255, 0.25)",
-	"var(--chart-axis-text)": "#7f8286",
-	"var(--chart-axis-line)": "#212326",
-	"var(--chart-series-up)": "#eb6268",
-	"var(--chart-series-down)": "#53ae77",
-	"var(--chart-series-neutral)": "#81878d",
+	"var(--chart-axis-text)": "#9ea9ae",
+	"var(--chart-axis-line)": "#38434a",
+	"var(--chart-series-up)": "#fc7d7e",
+	"var(--chart-series-down)": "#6cc28c",
+	"var(--chart-series-neutral)": "#97a0a5",
 };
