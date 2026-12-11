@@ -99,22 +99,16 @@ async def get_instruments_summary(
 ) -> APIResponse[InstrumentCatalogSummaryResponse]:
     """Return exact server-side total and per-exchange counts for filtered catalog."""
     asset_class_str = asset_class.value if asset_class else None
-    df = await asyncio.to_thread(
-        facade.find_securities,
+    total, counts = await asyncio.to_thread(
+        facade.summarize_instruments,
         asset_class=asset_class_str,
         exchange=exchange,
         is_active=is_active,
         search=search,
     )
-    counts: dict[str, int] = {}
-    if not df.is_empty() and "exchange" in df.columns:
-        for row in df.group_by("exchange").len().sort("exchange").iter_rows(named=True):
-            ex = row.get("exchange")
-            if ex is not None:
-                counts[str(ex)] = int(row["len"])
     return APIResponse(
         data=InstrumentCatalogSummaryResponse(
-            total=df.height,
+            total=total,
             exchange_counts=counts,
         )
     )

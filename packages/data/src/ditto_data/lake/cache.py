@@ -88,19 +88,18 @@ class LakeHotCache:
     ) -> pl.DataFrame:
         """Return dataset DataFrame, incrementally reloading only changed partitions."""
         spec = get_lake_dataset_spec(dataset_key)
-        disk_partitions = self._reader.list_partitions(dataset_key)
-        if years is not None and spec.partitioned_by_year:
-            allowed = {str(y) for y in years}
-            target_partitions = tuple(p for p in disk_partitions if p in allowed)
-        else:
-            target_partitions = disk_partitions
-
-        if not target_partitions:
-            return empty_lake_frame(dataset_key)
-
-        latest_gens = self._control_store.partition_generations(dataset_key)
-
         with self._lock:
+            disk_partitions = self._reader.list_partitions(dataset_key)
+            if years is not None and spec.partitioned_by_year:
+                allowed = {str(y) for y in years}
+                target_partitions = tuple(p for p in disk_partitions if p in allowed)
+            else:
+                target_partitions = disk_partitions
+
+            if not target_partitions:
+                return empty_lake_frame(dataset_key)
+
+            latest_gens = self._control_store.partition_generations(dataset_key)
             signature, frames = self._sync_cached_partitions(
                 dataset_key=dataset_key,
                 disk_partitions=disk_partitions,

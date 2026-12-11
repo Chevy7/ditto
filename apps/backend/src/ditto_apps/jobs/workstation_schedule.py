@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from ditto_application.data_lake_waves import WAVE_DEFINITIONS, WaveName
+
 from ditto_apps.jobs.flows.deploy import SCHEDULE_EOD
 
 type WorkstationStage = Literal["data", "selection", "paper", "eod"]
@@ -71,28 +73,21 @@ class WaveScheduleEntry:
     single_table_fault_isolated: bool = True
 
 
+def _wave_entry(wave: WaveName) -> WaveScheduleEntry:
+    spec = WAVE_DEFINITIONS[wave]
+    return WaveScheduleEntry(
+        wave=spec.wave,
+        cron=spec.cron,
+        trigger="cron",
+        depends_on=(),
+        schedule_time_shanghai=spec.schedule_time_shanghai,
+    )
+
+
 DATA_LAKE_V2_WAVE_SCHEDULE: tuple[WaveScheduleEntry, ...] = (
-    WaveScheduleEntry(
-        wave="wave4",
-        cron="45 8 * * 1-5",
-        trigger="cron",
-        depends_on=(),
-        schedule_time_shanghai="08:45",
-    ),
-    WaveScheduleEntry(
-        wave="wave1",
-        cron="30 17 * * 1-5",
-        trigger="cron",
-        depends_on=(),
-        schedule_time_shanghai="17:30",
-    ),
-    WaveScheduleEntry(
-        wave="wave2",
-        cron="15 20 * * 1-5",
-        trigger="cron",
-        depends_on=(),
-        schedule_time_shanghai="20:15",
-    ),
+    _wave_entry("wave4"),
+    _wave_entry("wave1"),
+    _wave_entry("wave2"),
     WaveScheduleEntry(
         wave="eod_signal_paper",
         cron="20 20 * * 1-5",
@@ -100,27 +95,9 @@ DATA_LAKE_V2_WAVE_SCHEDULE: tuple[WaveScheduleEntry, ...] = (
         depends_on=("wave2",),
         schedule_time_shanghai="20:20",
     ),
-    WaveScheduleEntry(
-        wave="wave3",
-        cron="15 22 * * 1-5",
-        trigger="cron",
-        depends_on=(),
-        schedule_time_shanghai="22:15",
-    ),
-    WaveScheduleEntry(
-        wave="weekly",
-        cron="0 3 * * 6",
-        trigger="cron",
-        depends_on=(),
-        schedule_time_shanghai="Sat 03:00",
-    ),
-    WaveScheduleEntry(
-        wave="monthly",
-        cron="0 4 1-7 * 6",
-        trigger="cron",
-        depends_on=(),
-        schedule_time_shanghai="First Sat 04:00",
-    ),
+    _wave_entry("wave3"),
+    _wave_entry("weekly"),
+    _wave_entry("monthly"),
 )
 
 __all__ = [

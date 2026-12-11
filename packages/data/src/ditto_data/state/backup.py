@@ -220,9 +220,20 @@ class SQLiteBackupService:
                 return False
 
     def restore_backup(self, backup_path: Path, target_db_path: Path) -> Path:
-        """Restore a verified backup archive atomically to ``target_db_path``."""
+        """Restore a verified backup archive atomically, clearing stale WAL sidecars."""
         target_db_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_target = target_db_path.parent / f".{target_db_path.name}.restore.tmp"
+        fd, tmp_name = tempfile.mkstemp(
+            dir=target_db_path.parent,
+            prefix=f".{target_db_path.name}.restore.",
+            suffix=".tmp",
+        )
+        os.close(fd)
+        tmp_target = Path(tmp_name)
+        sidecars = (
+            Path(f"{target_db_path}-wal"),
+            Path(f"{target_db_path}-shm"),
+            Path(f"{target_db_path}-journal"),
+        )
         try:
             _decompress_to_file(backup_path, tmp_target)
             if not _check_sqlite_integrity(tmp_target):
@@ -231,7 +242,11 @@ class SQLiteBackupService:
                     f"{backup_path}"
                 )
                 raise RuntimeError(msg)
+            for sidecar in sidecars:
+                sidecar.unlink(missing_ok=True)
             tmp_target.replace(target_db_path)
+            for sidecar in sidecars:
+                sidecar.unlink(missing_ok=True)
             return target_db_path
         finally:
             tmp_target.unlink(missing_ok=True)

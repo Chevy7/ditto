@@ -88,7 +88,23 @@
   - **`ditto data doctor`**：核心核验 `32.7 ms`（CLI 端到端 `4.11s`，`< 30s` 约束），`ok=true`。
 - **实跑捕获并即场修复的缺陷**：`classify_etf_rules` 对超 100 行前导 `NULL` 的 `delist_date` 触发 Polars `infer_schema_length=100` 类型推断报错，已改为原表 mask 过滤保 schema 并补单元测试回归锁死。
 
-### 4. 下一步（Batch 1A-2 交接边界）
+### 4. 三轴独立评审与修复闭环（Standards / Spec / Adversarial Correctness）
+
+在 `ee0fa7b66`（M1–M6 初版）与 `9fd3eb2f3`（首批治理/DI/契约修复）基础上，由 3 个独立同模型子代理分别执行 Standards、Spec 与 Adversarial Correctness 评审，发现并全量闭环修复：
+
+- **PIT 与时间语义修复**：
+  - `POST /api/v1/market/etf-nav` 在提供 `QueryClock` 时向 `read_etf_nav_display` 透传 `cutoff`（`POST_CLOSE=20:30 CST`、`PRE_OPEN=09:00 CST`），杜绝 QDII/晚披露净值泄漏；
+  - `POST /api/v1/market/chart` 统一 `_clock_to_shanghai_cutoff`（`POST_CLOSE=20:30 CST`），修复当日晚间 `POST_CLOSE(today)` 误报 422、历史 `POST_CLOSE(D)` 漏当日 K 线及 `as_of` 覆盖更严格 `QueryClock` 的问题；
+  - `GET /api/v1/market/context` 将时区感知校验前移至 `try` 块且早于 `min(..., clock_dt)`，避免 naive datetime 触发 HTTP 500；
+  - `LakeQueryService` 移除交易日历缺失时 `weekday() < 5` fail-open 回退；`macro_fx_commodity` 切至 `next_pre_open_trade_date`；`index_daily` 改为 CN/SSE/SZSE/BSE/CSI/SW 显式白名单；FRED ALFRED 保留 `value=None` 撤回记录且对非日频序列按真实 `realtime_start` 锚定；财务表 `start_date`/`end_date` 合并 `coalesce(f_ann_date, ann_date)`。
+- **存储、并发、数据源与状态控制面修复**：
+  - `LakePartitionWriter` 全部 PK join 启用 `nulls_equal=True` 并对 `f_ann_date` coalesce，消除 nullable PK 重复与假漂移；`LakeHotCache` 锁内保护分区列举与代际读取；`SQLiteBackupService.restore_backup` 与所有状态/检查点 JSON 改用 `tempfile.mkstemp` 原子写并在恢复前后清理 `-wal/-shm/-journal` 残余；
+  - `VALUATION_METRICS_MAPPING` 保持既有 SQLite 单位（万元/万股/%）避免历史断崖，新增 `normalize_valuation_metrics_for_lake` 供 Tier 1 Lake 转换 SI/小数单位；`CnBondYieldProvider` 修复 10Y 基准部分坏数漏降级、`prior_frame` 未来/非债过滤与东财分页去重；`compute_china_macro_period_end` 修复季度末公式；`classify_etf_rules` 避免自由现金流/黄金股票 ETF 误判 T+0；
+  - `StateControlStore` 修复多分区 `row_count` 汇总与 PIT `resolve_instrument_id` 优先查 `instrument_alias`；`DataLakeWaveScheduler` 每次成功写库落 `run_id` 恢复波次健康、`EMPTY_SUSPECT` 统一 `L1_REJECT_WRITE` 并避免重复记录、`run_date_range` 支持区间重拉且 `ok` 不再把 `skipped` 标为成功；`DataLakeDoctorV2` 经 `LakePartitionReader.inspect_lake_files` 执行 Parquet Schema + SHA-256 校验；`DataLakeBootstrapV2` 不再对空分区写入检查点，CLI `ditto data bootstrap` 严格校验 `end_year >= start_year` 且缺凭证 fail-closed。
+- **架构边界与标准对齐**：
+  - `LakeV2DataProvider` 统一落盘于 `data_root / "state"` 与 CLI 路径对齐；`v2_cli_facade.py` 从 `providers_lake_v2.py` 拆分，CLI 经 `registry/infra/config.py:resolve_runtime_secret` 注入凭证，`lake_v2_runtime.py` 零 keyring 延迟导入；`DQ*`/`ETF*` 大写缩写规范化；`DATASET_AFFECTED_USES` 全量对齐 26 个物理湖表键；`WatchlistQuotesQueryService` 隔离未知标的（不传 `find_bars`）并按跨资产最新日标示 `waiting_update`；`metadata/instruments/summary` 聚合下沉至 `MetadataQueryFacade.summarize_instruments`；`DATA_LAKE_V2_WAVE_SCHEDULE` 单源派生自 `WAVE_DEFINITIONS`；混放的集成测试移入 `tests/integration/` 并补齐全部回归测试，重新导出并核验 `contracts/openapi/v1.json` 与 Web 生成契约。
+
+### 5. 下一步（Batch 1A-2 交接边界）
 
 - Batch 1A-1 已提供前端切片 1A 所需的全部后端/OpenAPI 契约（`/api/v1/system/data-health`、4 个 `/api/v1/system/actions/*`、`POST /api/v1/market/watchlist-quotes`、`GET /api/v1/metadata/instruments/summary`、`/api/v1/market/*` 成对 `as_of_date`/`phase` `QueryClock` 参数）。
 - Batch 1A-2 将基于本批合入后开工，执行前端 ~128K LOC 原型/合同大拆除、Graphite G 日夜双主题、新壳层、`⌘K`/`QueryClock` 时间机器/联动 K 线分屏、System v2 UI、`local-129` Watchlist UI、退役 `web-prototype` CI 车道并接入 WCAG 静态门。

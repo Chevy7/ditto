@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 1a4f03ed7b1789a200a6e376852b9016035ae24cfc98750f2649b6d49a26e173
+ * Schema SHA-256: 3a9ca6c3f5f535f239b00c5c43ebeee81bd8a924bf4fdacab0f414fec14035cd
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -10918,6 +10918,40 @@ export interface components {
             universe_id: string;
         };
         /**
+         * DQAnomalyResponse
+         * @description One quarantined or degraded data-quality anomaly from ``dq_anomalies``.
+         */
+        DQAnomalyResponse: {
+            /** Anomaly Id */
+            anomaly_id: number;
+            /** Dataset Key */
+            dataset_key: string;
+            /** Detected At */
+            detected_at: string;
+            /**
+             * Disposition
+             * @enum {string}
+             */
+            disposition: "open" | "quarantined" | "resolved" | "ignored";
+            /** Instrument Id */
+            instrument_id?: number | null;
+            /** Reason */
+            reason: string;
+            /** Resolved At */
+            resolved_at?: string | null;
+            /** Rule Code */
+            rule_code: string;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "L1_REJECT_WRITE" | "L2_QUARANTINE_ROW" | "L3_DEGRADE_WITH_BADGE";
+            /** Trade Date */
+            trade_date?: string | null;
+            /** Ts Code */
+            ts_code?: string | null;
+        };
+        /**
          * DQDatasetSummary
          * @description 单个数据集的 DQ 检查摘要.
          */
@@ -12291,40 +12325,6 @@ export interface components {
             status: "pass" | "warn" | "fail";
         };
         /**
-         * DqAnomalyResponse
-         * @description One quarantined or degraded data-quality anomaly from ``dq_anomalies``.
-         */
-        DqAnomalyResponse: {
-            /** Anomaly Id */
-            anomaly_id: number;
-            /** Dataset Key */
-            dataset_key: string;
-            /** Detected At */
-            detected_at: string;
-            /**
-             * Disposition
-             * @enum {string}
-             */
-            disposition: "open" | "quarantined" | "resolved" | "ignored";
-            /** Instrument Id */
-            instrument_id?: number | null;
-            /** Reason */
-            reason: string;
-            /** Resolved At */
-            resolved_at?: string | null;
-            /** Rule Code */
-            rule_code: string;
-            /**
-             * Severity
-             * @enum {string}
-             */
-            severity: "L1_REJECT_WRITE" | "L2_QUARANTINE_ROW" | "L3_DEGRADE_WITH_BADGE";
-            /** Trade Date */
-            trade_date?: string | null;
-            /** Ts Code */
-            ts_code?: string | null;
-        };
-        /**
          * ETFAllocationBody
          * @description One explicit ETF research allocation revision.
          */
@@ -12713,7 +12713,7 @@ export interface components {
         EtfNavQuery: {
             /**
              * As Of Date
-             * @description 可选 QueryClock 观察日
+             * @description 可选 QueryClock 观察日 (与 phase 成对提供, 启用 PIT 截断)
              */
             as_of_date?: string | null;
             /**
@@ -12726,7 +12726,7 @@ export interface components {
              * @description 标的 ID
              */
             instrument_id: number;
-            /** @description 可选 QueryClock 阶段 */
+            /** @description 可选 QueryClock 阶段 (PRE_OPEN/POST_CLOSE, 与 as_of_date 成对) */
             phase?: components["schemas"]["QueryPhase"] | null;
             /**
              * Start Date
@@ -15922,7 +15922,10 @@ export interface components {
             allow_experimental_data: boolean;
             /** As Of */
             as_of?: string | null;
-            /** As Of Date */
+            /**
+             * As Of Date
+             * @description 可选 QueryClock 观察日 (与 phase 成对提供, 启用 PIT 截断)
+             */
             as_of_date?: string | null;
             /**
              * End Date
@@ -15937,6 +15940,7 @@ export interface components {
              * @enum {string}
              */
             period: "daily" | "weekly" | "monthly";
+            /** @description 可选 QueryClock 阶段 (PRE_OPEN/POST_CLOSE, 与 as_of_date 成对) */
             phase?: components["schemas"]["QueryPhase"] | null;
             /**
              * Start Date
@@ -17911,6 +17915,16 @@ export interface components {
              */
             dataset_key: string;
             /**
+             * End Date
+             * @description Optional range end date (defaults to target_date)
+             */
+            end_date?: string | null;
+            /**
+             * Start Date
+             * @description Optional range start date (defaults to target_date)
+             */
+            start_date?: string | null;
+            /**
              * Target Date
              * @description Target business date (defaults to today)
              */
@@ -19470,7 +19484,7 @@ export interface components {
             /** Affected Uses */
             affected_uses?: string[];
             /** Anomalies */
-            anomalies: components["schemas"]["DqAnomalyResponse"][];
+            anomalies: components["schemas"]["DQAnomalyResponse"][];
             current_clock: components["schemas"]["QueryClockBoundaryResponse"];
             /** Datasets */
             datasets: components["schemas"]["DatasetHealthEntryResponse"][];
@@ -20271,7 +20285,7 @@ export interface components {
         WatchlistQuotesQuery: {
             /**
              * As Of Date
-             * @description 可选 QueryClock 观察日
+             * @description 可选 QueryClock 观察日 (与 phase 成对提供, 启用 PIT 截断)
              */
             as_of_date?: string | null;
             /**
@@ -20286,7 +20300,7 @@ export interface components {
              * @enum {string}
              */
             mode: "latest" | "common_date";
-            /** @description 可选 QueryClock 阶段 */
+            /** @description 可选 QueryClock 阶段 (PRE_OPEN/POST_CLOSE, 与 as_of_date 成对) */
             phase?: components["schemas"]["QueryPhase"] | null;
             /**
              * Target Date

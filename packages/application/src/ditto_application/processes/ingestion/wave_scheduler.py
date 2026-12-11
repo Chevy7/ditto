@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import time
+import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 
 import polars as pl
@@ -14,7 +15,7 @@ from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.writer import LakePartitionWriter, LakeWriteOptions
 from ditto_data.state.backup import SQLiteBackupService
 from ditto_data.state.control_store import (
-    DqAnomalyInput,
+    DQAnomalyInput,
     IngestionRunInput,
     StateControlStore,
 )
@@ -261,6 +262,7 @@ class DataLakeWaveScheduler:
                     status=wm_status,
                     degraded_reason=payload.degraded_reason,
                     merge_existing=True,
+                    run_id=uuid.uuid4().hex,
                     target_date=target_date,
                     duration_ms=(time.monotonic() - started) * 1000.0,
                 ),
@@ -269,36 +271,38 @@ class DataLakeWaveScheduler:
                 dataset_key=dataset_key,
                 status="degraded" if payload.degraded_reason else "success",
                 rows_fetched=payload.frame.height,
-                rows_written=commit.row_count,
+                rows_written=payload.frame.height,
                 duration_ms=(time.monotonic() - started) * 1000.0,
                 generation_id=commit.lake_generation_id,
                 error_message=payload.degraded_reason,
             )
         except EmptySuspectError as exc:
             elapsed_ms = (time.monotonic() - started) * 1000.0
-            self._store.record_ingestion_run(
-                IngestionRunInput(
-                    wave=effective_wave,
-                    dataset_key=dataset_key,
-                    target_date=target_date,
-                    status="empty_suspect",
-                    rows_fetched=exc.row_count,
-                    rows_written=0,
-                    duration_ms=elapsed_ms,
-                    error_message=str(exc),
-                    update_watermark_status="empty_suspect",
+            if not exc.recorded_in_store:
+                self._store.record_ingestion_run(
+                    IngestionRunInput(
+                        wave=effective_wave,
+                        dataset_key=dataset_key,
+                        target_date=target_date,
+                        status="empty_suspect",
+                        source=exc.source,
+                        rows_fetched=exc.row_count,
+                        rows_written=0,
+                        duration_ms=elapsed_ms,
+                        error_message=str(exc),
+                        update_watermark_status="empty_suspect",
+                    )
                 )
-            )
-            self._store.record_dq_anomaly(
-                DqAnomalyInput(
-                    dataset_key=dataset_key,
-                    trade_date=target_date,
-                    severity="L3_DEGRADE_WITH_BADGE",
-                    rule_code="EMPTY_SUSPECT",
-                    reason=str(exc),
-                    disposition="open",
+                self._store.record_dq_anomaly(
+                    DQAnomalyInput(
+                        dataset_key=dataset_key,
+                        trade_date=target_date,
+                        severity="L1_REJECT_WRITE",
+                        rule_code="EMPTY_SUSPECT",
+                        reason=str(exc),
+                        disposition="open",
+                    )
                 )
-            )
             return WaveTaskOutcome(
                 dataset_key=dataset_key,
                 status="empty_suspect",
@@ -338,3 +342,50 @@ class DataLakeWaveScheduler:
                 duration_ms=elapsed_ms,
                 error_message=detail,
             )
+
+    def run_date_range(
+        self,
+        dataset_key: str,
+        *,
+        start_date: date,
+        end_date: date,
+        wave: str | None = None,
+    ) -> WaveTaskOutcome:
+        """Execute targeted refetch for ``dataset_key`` over ``[start, end]``."""
+        if start_date == end_date:
+            return self.run_single_dataset(
+                dataset_key, target_date=start_date, wave=wave
+            )
+        started = time.monotonic()
+        total_fetched = 0
+        total_written = 0
+        last_gen: int | None = None
+        last_error: str | None = None
+        worst_status: TaskOutcomeStatus = "success"
+        current = start_date
+        while current <= end_date:
+            outcome = self.run_single_dataset(
+                dataset_key, target_date=current, wave=wave
+            )
+            total_fetched += outcome.rows_fetched
+            total_written += outcome.rows_written
+            if outcome.generation_id is not None:
+                last_gen = outcome.generation_id
+            if outcome.error_message:
+                last_error = outcome.error_message
+            if outcome.status in {"failed", "empty_suspect"}:
+                worst_status = outcome.status
+            elif outcome.status == "degraded" and worst_status == "success":
+                worst_status = "degraded"
+            elif outcome.status == "skipped" and worst_status == "success":
+                worst_status = "skipped"
+            current += timedelta(days=1)
+        return WaveTaskOutcome(
+            dataset_key=dataset_key,
+            status=worst_status,
+            rows_fetched=total_fetched,
+            rows_written=total_written,
+            duration_ms=(time.monotonic() - started) * 1000.0,
+            generation_id=last_gen,
+            error_message=last_error,
+        )

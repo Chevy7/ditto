@@ -5,8 +5,8 @@ from __future__ import annotations
 from ditto_data.lake.cache import CachedPartition, LakeHotCache
 from ditto_data.lake.etf_rules import (
     DEFAULT_QDII_NAV_LAG_DAYS,
-    EtfCategory,
-    EtfRuleClassification,
+    ETFCategory,
+    ETFRuleClassification,
     classify_etf_record,
     classify_etf_rules,
     is_lof_instrument,
@@ -24,7 +24,7 @@ from ditto_data.lake.layout import (
     validate_lake_root,
 )
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.lake.reader import LakeFileInspection, LakePartitionReader
 from ditto_data.lake.schemas import (
     LAKE_SCHEMAS,
     empty_lake_frame,
@@ -45,9 +45,10 @@ __all__ = [
     "LAKE_PARQUET_ROW_GROUP_SIZE",
     "LAKE_SCHEMAS",
     "CachedPartition",
-    "EtfCategory",
-    "EtfRuleClassification",
+    "ETFCategory",
+    "ETFRuleClassification",
     "LakeDatasetSpec",
+    "LakeFileInspection",
     "LakeHotCache",
     "LakePartitionReader",
     "LakePartitionWriter",

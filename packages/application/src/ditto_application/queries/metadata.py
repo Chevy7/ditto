@@ -359,3 +359,32 @@ class MetadataQueryFacade:
             end=end,
             only_open=only_open,
         )
+
+    def summarize_instruments(
+        self,
+        *,
+        asset_class: str | None = None,
+        exchange: str | None = None,
+        is_active: bool | None = None,
+        search: str | None = None,
+    ) -> tuple[int, dict[str, int]]:
+        """Return exact total and per-exchange instrument counts without page bias."""
+        df = self.find_securities(
+            asset_class=asset_class,
+            exchange=exchange,
+            is_active=is_active,
+            search=search,
+        )
+        exchange_counts: dict[str, int] = {}
+        if not df.is_empty() and "exchange" in df.columns:
+            grouped = (
+                df.filter(pl.col("exchange").is_not_null())
+                .group_by("exchange")
+                .len()
+                .sort("exchange")
+            )
+            exchange_counts = {
+                str(row["exchange"]): int(row["len"])
+                for row in grouped.iter_rows(named=True)
+            }
+        return df.height, exchange_counts

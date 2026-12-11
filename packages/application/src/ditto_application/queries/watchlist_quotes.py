@@ -83,15 +83,21 @@ class WatchlistQuotesQueryService:
         meta_by_id: dict[int, Mapping[str, object]] = {}
         ids_by_asset_class: dict[str, list[int]] = {}
         for iid in ordered_ids:
-            meta = self._metadata.get_instrument(iid) or {
-                "instrument_id": iid,
-                "ticker": str(iid),
-                "name": f"#{iid}",
-                "asset_class": "stock",
-            }
-            meta_by_id[iid] = meta
-            ac = str(meta.get("asset_class") or "stock").lower()
-            ids_by_asset_class.setdefault(ac, []).append(iid)
+            found = self._metadata.get_instrument(iid)
+            if found is None:
+                # Unknown/unindexed ID: never fabricate asset_class='stock' or
+                # pass to find_bars (which validates InstrumentIdRange).
+                meta_by_id[iid] = {
+                    "instrument_id": iid,
+                    "ticker": str(iid),
+                    "name": f"#{iid}",
+                    "asset_class": "unknown",
+                }
+                continue
+            meta_by_id[iid] = found
+            ac = str(found.get("asset_class") or "unknown").lower()
+            if ac != "unknown":
+                ids_by_asset_class.setdefault(ac, []).append(iid)
         return meta_by_id, ids_by_asset_class
 
     @staticmethod
@@ -168,6 +174,10 @@ class WatchlistQuotesQueryService:
             )
             for ac, ac_ids in ids_by_asset_class.items()
         }
+        market_latest_date = max(
+            (d for d in asset_class_latest.values() if d is not None),
+            default=None,
+        )
         common_trade_date = self._resolve_common_date(
             asset_class_latest=asset_class_latest,
             target_date=target_date,
@@ -177,11 +187,16 @@ class WatchlistQuotesQueryService:
         items: list[WatchlistQuoteItem] = []
         for iid in ordered_ids:
             meta = meta_by_id[iid]
-            ac = str(meta.get("asset_class") or "stock").lower()
+            ac = str(meta.get("asset_class") or "unknown").lower()
             ticker = str(meta.get("ticker") or iid)
             name = str(meta.get("name") or ticker)
             hist = history_by_id.get(iid, [])
             ac_latest = asset_class_latest.get(ac)
+            reference_latest = (
+                max(ac_latest, market_latest_date)
+                if ac_latest is not None and market_latest_date is not None
+                else (market_latest_date or ac_latest)
+            )
             if mode == "common_date":
                 items.append(
                     self._build_common_date_item(
@@ -202,7 +217,7 @@ class WatchlistQuotesQueryService:
                         name=name,
                         asset_class=ac,
                         hist=hist,
-                        ac_latest=ac_latest,
+                        reference_latest=reference_latest,
                     )
                 )
 
@@ -249,7 +264,7 @@ class WatchlistQuotesQueryService:
         name: str,
         asset_class: str,
         hist: list[tuple[date, float]],
-        ac_latest: date | None,
+        reference_latest: date | None,
     ) -> WatchlistQuoteItem:
         if not hist:
             return WatchlistQuoteItem(
@@ -262,7 +277,9 @@ class WatchlistQuotesQueryService:
                 prev_close=None,
                 change=None,
                 change_pct=None,
-                waiting_update=ac_latest is not None,
+                waiting_update=(
+                    asset_class != "unknown" and reference_latest is not None
+                ),
                 missing_reason="NO_HISTORY",
             )
         quote_date, close_val = hist[-1]
@@ -273,7 +290,7 @@ class WatchlistQuotesQueryService:
             if (change is not None and prev_close is not None and prev_close > 0.0)
             else None
         )
-        waiting = ac_latest is not None and quote_date < ac_latest
+        waiting = reference_latest is not None and quote_date < reference_latest
         return WatchlistQuoteItem(
             instrument_id=instrument_id,
             ticker=ticker,

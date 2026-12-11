@@ -16043,6 +16043,105 @@
         "title": "CreateUniverseRequest",
         "type": "object"
       },
+      "DQAnomalyResponse": {
+        "description": "One quarantined or degraded data-quality anomaly from ``dq_anomalies``.",
+        "properties": {
+          "anomaly_id": {
+            "title": "Anomaly Id",
+            "type": "integer"
+          },
+          "dataset_key": {
+            "title": "Dataset Key",
+            "type": "string"
+          },
+          "detected_at": {
+            "title": "Detected At",
+            "type": "string"
+          },
+          "disposition": {
+            "enum": [
+              "open",
+              "quarantined",
+              "resolved",
+              "ignored"
+            ],
+            "title": "Disposition",
+            "type": "string"
+          },
+          "instrument_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instrument Id"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "rule_code": {
+            "title": "Rule Code",
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "L1_REJECT_WRITE",
+              "L2_QUARANTINE_ROW",
+              "L3_DEGRADE_WITH_BADGE"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "trade_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trade Date"
+          },
+          "ts_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ts Code"
+          }
+        },
+        "required": [
+          "anomaly_id",
+          "dataset_key",
+          "severity",
+          "rule_code",
+          "reason",
+          "disposition",
+          "detected_at"
+        ],
+        "title": "DQAnomalyResponse",
+        "type": "object"
+      },
       "DQDatasetSummary": {
         "description": "单个数据集的 DQ 检查摘要.",
         "properties": {
@@ -19113,105 +19212,6 @@
         "title": "DoctorCheckItemResponse",
         "type": "object"
       },
-      "DqAnomalyResponse": {
-        "description": "One quarantined or degraded data-quality anomaly from ``dq_anomalies``.",
-        "properties": {
-          "anomaly_id": {
-            "title": "Anomaly Id",
-            "type": "integer"
-          },
-          "dataset_key": {
-            "title": "Dataset Key",
-            "type": "string"
-          },
-          "detected_at": {
-            "title": "Detected At",
-            "type": "string"
-          },
-          "disposition": {
-            "enum": [
-              "open",
-              "quarantined",
-              "resolved",
-              "ignored"
-            ],
-            "title": "Disposition",
-            "type": "string"
-          },
-          "instrument_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Instrument Id"
-          },
-          "reason": {
-            "title": "Reason",
-            "type": "string"
-          },
-          "resolved_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Resolved At"
-          },
-          "rule_code": {
-            "title": "Rule Code",
-            "type": "string"
-          },
-          "severity": {
-            "enum": [
-              "L1_REJECT_WRITE",
-              "L2_QUARANTINE_ROW",
-              "L3_DEGRADE_WITH_BADGE"
-            ],
-            "title": "Severity",
-            "type": "string"
-          },
-          "trade_date": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Trade Date"
-          },
-          "ts_code": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ts Code"
-          }
-        },
-        "required": [
-          "anomaly_id",
-          "dataset_key",
-          "severity",
-          "rule_code",
-          "reason",
-          "disposition",
-          "detected_at"
-        ],
-        "title": "DqAnomalyResponse",
-        "type": "object"
-      },
       "ETFAllocationBody": {
         "additionalProperties": false,
         "description": "One explicit ETF research allocation revision.",
@@ -20233,7 +20233,7 @@
                 "type": "null"
               }
             ],
-            "description": "可选 QueryClock 观察日",
+            "description": "可选 QueryClock 观察日 (与 phase 成对提供, 启用 PIT 截断)",
             "title": "As Of Date"
           },
           "end_date": {
@@ -20263,7 +20263,7 @@
                 "type": "null"
               }
             ],
-            "description": "可选 QueryClock 阶段"
+            "description": "可选 QueryClock 阶段 (PRE_OPEN/POST_CLOSE, 与 as_of_date 成对)"
           },
           "start_date": {
             "anyOf": [
@@ -27285,6 +27285,7 @@
                 "type": "null"
               }
             ],
+            "description": "可选 QueryClock 观察日 (与 phase 成对提供, 启用 PIT 截断)",
             "title": "As Of Date"
           },
           "end_date": {
@@ -27315,7 +27316,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "可选 QueryClock 阶段 (PRE_OPEN/POST_CLOSE, 与 as_of_date 成对)"
           },
           "start_date": {
             "format": "date",
@@ -31731,6 +31733,32 @@
             "title": "Dataset Key",
             "type": "string"
           },
+          "end_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional range end date (defaults to target_date)",
+            "title": "End Date"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional range start date (defaults to target_date)",
+            "title": "Start Date"
+          },
           "target_date": {
             "anyOf": [
               {
@@ -35056,7 +35084,7 @@
           },
           "anomalies": {
             "items": {
-              "$ref": "#/components/schemas/DqAnomalyResponse"
+              "$ref": "#/components/schemas/DQAnomalyResponse"
             },
             "title": "Anomalies",
             "type": "array"
@@ -36701,7 +36729,7 @@
                 "type": "null"
               }
             ],
-            "description": "可选 QueryClock 观察日",
+            "description": "可选 QueryClock 观察日 (与 phase 成对提供, 启用 PIT 截断)",
             "title": "As Of Date"
           },
           "instrument_ids": {
@@ -36733,7 +36761,7 @@
                 "type": "null"
               }
             ],
-            "description": "可选 QueryClock 阶段"
+            "description": "可选 QueryClock 阶段 (PRE_OPEN/POST_CLOSE, 与 as_of_date 成对)"
           },
           "target_date": {
             "anyOf": [

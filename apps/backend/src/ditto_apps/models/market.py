@@ -57,7 +57,30 @@ def _parse_adjustment(v: str | Adjustment) -> Adjustment:
 AdjustmentField = Annotated[Adjustment, BeforeValidator(_parse_adjustment)]
 
 
-class BarsQuery(BaseModel):
+class _OptionalQueryClockMixin(BaseModel):
+    """Shared optional paired ``QueryClock`` (``as_of_date``, ``phase``) fields."""
+
+    as_of_date: DateField = Field(
+        default=None,
+        description="可选 QueryClock 观察日 (与 phase 成对提供, 启用 PIT 截断)",
+    )
+    phase: QueryPhase | None = Field(
+        default=None,
+        description="可选 QueryClock 阶段 (PRE_OPEN/POST_CLOSE, 与 as_of_date 成对)",
+    )
+
+    @model_validator(mode="after")
+    def _validate_query_clock_pair(self) -> Self:
+        """Validate optional paired QueryClock parameters fail-closed."""
+        if (self.as_of_date is None) != (self.phase is None):
+            msg = "as_of_date and phase must be provided together as a QueryClock pair"
+            raise ValueError(msg)
+        if self.as_of_date is not None and self.phase is not None:
+            QueryClock(as_of_date=self.as_of_date, phase=self.phase)
+        return self
+
+
+class BarsQuery(_OptionalQueryClockMixin):
     """
     K 线查询参数模型.
 
@@ -84,14 +107,6 @@ class BarsQuery(BaseModel):
         description="显式允许 experimental 数据集进入研究态查询",
     )
     limit: int = Field(default=1000, ge=1, le=10000, description="返回数量限制")
-    as_of_date: DateField = Field(
-        default=None,
-        description="可选 QueryClock 观察日 (与 phase 成对提供, 启用 PIT 截断)",
-    )
-    phase: QueryPhase | None = Field(
-        default=None,
-        description="可选 QueryClock 阶段 (PRE_OPEN/POST_CLOSE, 与 as_of_date 成对)",
-    )
 
     model_config = ConfigDict(
         strict=True,
@@ -101,12 +116,12 @@ class BarsQuery(BaseModel):
     @model_validator(mode="after")
     def validate_date_range(self) -> Self:
         """
-        验证日期范围: start_date <= end_date，并严格成对校验可选 QueryClock。
+        验证日期范围: start_date <= end_date.
 
         如果只提供了一个日期，则跳过校验。
 
         Raises:
-            ValueError: 如果 start_date > end_date 或 QueryClock 半截提供
+            ValueError: 如果 start_date > end_date
 
         """
         if (
@@ -119,11 +134,6 @@ class BarsQuery(BaseModel):
                 f"end_date ({self.end_date})"
             )
             raise ValueError(msg)
-        if (self.as_of_date is None) != (self.phase is None):
-            msg = "as_of_date and phase must be provided together as a QueryClock pair"
-            raise ValueError(msg)
-        if self.as_of_date is not None and self.phase is not None:
-            QueryClock(as_of_date=self.as_of_date, phase=self.phase)
         return self
 
 
@@ -160,7 +170,7 @@ class Bar(BaseModel):
     )
 
 
-class MarketChartQuery(BaseModel):
+class MarketChartQuery(_OptionalQueryClockMixin):
     """Chart read under an explicit historical cutoff or the server clock."""
 
     instrument_id: int = Field(gt=0)
@@ -170,19 +180,11 @@ class MarketChartQuery(BaseModel):
     adjustment: AdjustmentField = Adjustment.NONE
     allow_experimental_data: bool = False
     as_of: AwareDatetime | None = None
-    as_of_date: date | None = None
-    phase: QueryPhase | None = None
 
     @model_validator(mode="after")
     def valid_range(self) -> Self:
         if self.start_date > self.end_date:
             raise ValueError("start_date must not exceed end_date")
-        if (self.as_of_date is None) != (self.phase is None):
-            raise ValueError(
-                "as_of_date and phase must be provided together as a QueryClock pair"
-            )
-        if self.as_of_date is not None and self.phase is not None:
-            QueryClock(as_of_date=self.as_of_date, phase=self.phase)
         return self
 
 
@@ -289,28 +291,15 @@ class IndicatorSeriesResponse(BaseModel):
     series: list[IndicatorSeriesColumn] = Field(description="指标序列列")
 
 
-class EtfNavQuery(BaseModel):
+class EtfNavQuery(_OptionalQueryClockMixin):
     """ETF 净值查询参数模型."""
 
     instrument_id: int = Field(description="标的 ID")
     start_date: DateField = Field(default=None, description="开始日期")
     end_date: DateField = Field(default=None, description="结束日期")
-    as_of_date: DateField = Field(default=None, description="可选 QueryClock 观察日")
-    phase: QueryPhase | None = Field(default=None, description="可选 QueryClock 阶段")
-
-    @model_validator(mode="after")
-    def validate_query_clock(self) -> Self:
-        """Validate optional paired QueryClock parameters fail-closed."""
-        if (self.as_of_date is None) != (self.phase is None):
-            raise ValueError(
-                "as_of_date and phase must be provided together as a QueryClock pair"
-            )
-        if self.as_of_date is not None and self.phase is not None:
-            QueryClock(as_of_date=self.as_of_date, phase=self.phase)
-        return self
 
 
-class WatchlistQuotesQuery(BaseModel):
+class WatchlistQuotesQuery(_OptionalQueryClockMixin):
     """Watchlist mixed-date / common-date quotes query (local-129)."""
 
     model_config = ConfigDict(extra="forbid")
@@ -325,19 +314,6 @@ class WatchlistQuotesQuery(BaseModel):
     target_date: date | None = Field(
         default=None, description="可选指定对齐日期（common_date 模式下优先）"
     )
-    as_of_date: date | None = Field(default=None, description="可选 QueryClock 观察日")
-    phase: QueryPhase | None = Field(default=None, description="可选 QueryClock 阶段")
-
-    @model_validator(mode="after")
-    def validate_clock(self) -> Self:
-        """Validate optional paired QueryClock parameters fail-closed."""
-        if (self.as_of_date is None) != (self.phase is None):
-            raise ValueError(
-                "as_of_date and phase must be provided together as a QueryClock pair"
-            )
-        if self.as_of_date is not None and self.phase is not None:
-            QueryClock(as_of_date=self.as_of_date, phase=self.phase)
-        return self
 
 
 class WatchlistQuoteItemResponse(BaseModel):

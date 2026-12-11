@@ -31,6 +31,7 @@ LAKE_PARQUET_ROW_GROUP_SIZE: Final[int] = 131_072
 type WaveName = Literal["wave1", "wave2", "wave3", "wave4", "weekly", "monthly"]
 type VisibilityRule = Literal[
     "post_close_trade_date",
+    "next_pre_open_trade_date",
     "etf_daily_composite",
     "pledge_margin_composite",
     "financial_ann_date",
@@ -368,7 +369,7 @@ _SPECS: Final[tuple[LakeDatasetSpec, ...]] = (
         sort_columns=("trade_date", "symbol"),
         primary_key_columns=("symbol", "trade_date"),
         wave="wave4",
-        visibility_rule="post_close_trade_date",
+        visibility_rule="next_pre_open_trade_date",
     ),
     # --- Reference (2 physical paths, 1 family) ---
     LakeDatasetSpec(

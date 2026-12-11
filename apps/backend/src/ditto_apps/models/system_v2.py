@@ -3,16 +3,16 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 __all__ = [
     "BackupSqliteReceiptResponse",
+    "DQAnomalyResponse",
     "DatasetHealthEntryResponse",
     "DoctorActionReceiptResponse",
     "DoctorCheckItemResponse",
-    "DqAnomalyResponse",
     "FallbackSourceActionRequest",
     "FallbackSourceReceiptResponse",
     "HistoricalDriftResponse",
@@ -69,7 +69,7 @@ class DatasetHealthEntryResponse(BaseModel):
     updated_at: str | None = None
 
 
-class DqAnomalyResponse(BaseModel):
+class DQAnomalyResponse(BaseModel):
     """One quarantined or degraded data-quality anomaly from ``dq_anomalies``."""
 
     model_config = ConfigDict(strict=True)
@@ -126,7 +126,7 @@ class SystemDataHealthResponse(BaseModel):
     current_clock: QueryClockBoundaryResponse
     waves: list[WaveHealthSummaryResponse]
     datasets: list[DatasetHealthEntryResponse]
-    anomalies: list[DqAnomalyResponse]
+    anomalies: list[DQAnomalyResponse]
     drift_logs: list[HistoricalDriftResponse]
     sqlite_size_bytes: int
     sqlite_budget_bytes: int
@@ -143,9 +143,30 @@ class RefetchActionRequest(BaseModel):
     target_date: date | None = Field(
         default=None, description="Target business date (defaults to today)"
     )
+    start_date: date | None = Field(
+        default=None, description="Optional range start date (defaults to target_date)"
+    )
+    end_date: date | None = Field(
+        default=None, description="Optional range end date (defaults to target_date)"
+    )
     wave: Literal["wave4", "wave1", "wave2", "wave3", "weekly", "monthly"] | None = (
         Field(default=None, description="Optional explicit wave context")
     )
+
+    @model_validator(mode="after")
+    def validate_date_range(self) -> Self:
+        """Reject inverted date ranges fail-closed."""
+        if (
+            self.start_date is not None
+            and self.end_date is not None
+            and self.end_date < self.start_date
+        ):
+            msg = (
+                f"end_date ({self.end_date.isoformat()}) must be >= "
+                f"start_date ({self.start_date.isoformat()})"
+            )
+            raise ValueError(msg)
+        return self
 
 
 class RefetchActionReceiptResponse(BaseModel):

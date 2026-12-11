@@ -211,7 +211,11 @@ class MacroFredAdapter(BaseFredAdapter):
             if indicator is None:
                 continue
 
-            if indicator.need_pit:
+            # Query ALFRED full vintage history for revised series AND all
+            # non-daily (weekly/monthly/quarterly) series so realtime_start
+            # reflects actual US release dates rather than period-start obs_date.
+            uses_alfred_release = indicator.need_pit or indicator.frequency != "daily"
+            if uses_alfred_release:
                 df = self._client.get_series_observations(
                     series_id=indicator.series_id,
                     observation_start=start_date,
@@ -229,33 +233,36 @@ class MacroFredAdapter(BaseFredAdapter):
             if df.height == 0:
                 continue
 
+            has_rt_start = "realtime_start" in df.columns
+            has_rt_end = "realtime_end" in df.columns
             rt_start_expr = (
                 pl.col("realtime_start").cast(pl.Date)
-                if indicator.need_pit
+                if uses_alfred_release and has_rt_start
                 else pl.col("date").cast(pl.Date)
             )
             rt_end_expr = (
                 pl.col("realtime_end").cast(pl.Date)
-                if indicator.need_pit
+                if uses_alfred_release and has_rt_end
                 else pl.lit(datetime.date(9999, 12, 31), dtype=pl.Date)
             )
-            transformed = (
-                df.filter(pl.col("value").is_not_null())
-                .select(
-                    pl.lit(code, dtype=pl.String).alias("indicator_code"),
-                    pl.lit(indicator.series_id, dtype=pl.String).alias("series_id"),
-                    pl.col("date").cast(pl.Date).alias("obs_date"),
-                    rt_start_expr.alias("realtime_start"),
-                    rt_end_expr.alias("realtime_end"),
-                    pl.col("value").cast(pl.Float64).alias("value"),
-                    pl.lit(indicator.need_pit, dtype=pl.Boolean).alias("need_pit"),
-                    pl.lit(indicator.frequency, dtype=pl.String).alias("frequency"),
-                    pl.lit(indicator.unit, dtype=pl.String).alias("unit"),
-                )
-                .filter(
-                    pl.col("obs_date").is_not_null()
-                    & pl.col("realtime_start").is_not_null()
-                )
+            # Keep null value rows for need_pit=True series so ALFRED retractions
+            # supersede prior non-null vintages instead of resurrecting them.
+            filtered_df = (
+                df if indicator.need_pit else df.filter(pl.col("value").is_not_null())
+            )
+            transformed = filtered_df.select(
+                pl.lit(code, dtype=pl.String).alias("indicator_code"),
+                pl.lit(indicator.series_id, dtype=pl.String).alias("series_id"),
+                pl.col("date").cast(pl.Date).alias("obs_date"),
+                rt_start_expr.alias("realtime_start"),
+                rt_end_expr.alias("realtime_end"),
+                pl.col("value").cast(pl.Float64, strict=False).alias("value"),
+                pl.lit(indicator.need_pit, dtype=pl.Boolean).alias("need_pit"),
+                pl.lit(indicator.frequency, dtype=pl.String).alias("frequency"),
+                pl.lit(indicator.unit, dtype=pl.String).alias("unit"),
+            ).filter(
+                pl.col("obs_date").is_not_null()
+                & pl.col("realtime_start").is_not_null()
             )
             if transformed.height > 0:
                 results.append(transformed)

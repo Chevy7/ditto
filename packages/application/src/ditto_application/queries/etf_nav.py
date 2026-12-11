@@ -28,10 +28,15 @@ class EtfNavDisplay:
 
 
 def read_etf_nav_display(
-    canonical: CanonicalDataService | None, window: CanonicalRead
+    canonical: CanonicalDataService | None,
+    window: CanonicalRead,
+    *,
+    cutoff: datetime | None = None,
 ) -> EtfNavDisplay:
-    """Select the current standard version once for this display request."""
+    """Select the current standard version once for display or PIT-cutoff reads."""
     now = datetime.now(UTC)
+    effective_cutoff = cutoff if cutoff is not None else now
+    is_latest_display = cutoff is None
     version = canonical.current_version_id(ETF_NAV_DATASET) if canonical else None
     if canonical is None or version is None:
         return EtfNavDisplay(
@@ -44,7 +49,7 @@ def read_etf_nav_display(
                 None,
                 ("暂无已完成的 ETF 净值标准发布。",),
                 None,
-                now.astimezone(_SHANGHAI).date(),
+                effective_cutoff.astimezone(_SHANGHAI).date(),
                 "observation",
             ),
             None,
@@ -56,7 +61,13 @@ def read_etf_nav_display(
     missing_acc = inputs.context.get("missing_acc_nav")
     unknown = inputs.context.get("unknown_disclosures")
     return EtfNavDisplay(
-        read_etf_nav(canonical, publication, window, cutoff=now, latest_display=True),
+        read_etf_nav(
+            canonical,
+            publication,
+            window,
+            cutoff=effective_cutoff,
+            latest_display=is_latest_display,
+        ),
         DatasetCoverageView(
             dataset=ETF_NAV_DATASET,
             domain="market",

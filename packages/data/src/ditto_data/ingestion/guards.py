@@ -18,6 +18,7 @@ Enforces the four non-negotiable ingestion invariants from the v2 architecture:
 from __future__ import annotations
 
 import os
+import tempfile
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -30,7 +31,7 @@ import polars as pl
 from ditto_platform.foundation import logger
 
 from ditto_data.state.control_store import (
-    DqAnomalyInput,
+    DQAnomalyInput,
     IngestionRunInput,
     StateControlStore,
 )
@@ -78,6 +79,8 @@ class EmptySuspectError(RuntimeError):
         row_count: int,
         baseline_row_count: int | None,
         reason: str,
+        source: str = "tushare",
+        recorded_in_store: bool = False,
     ) -> None:
         super().__init__(
             f"EMPTY_SUSPECT for {dataset_key} on {target_date}: {reason} "
@@ -88,6 +91,8 @@ class EmptySuspectError(RuntimeError):
         self.row_count = row_count
         self.baseline_row_count = baseline_row_count
         self.reason = reason
+        self.source = source
+        self.recorded_in_store = recorded_in_store
 
 
 @dataclass(frozen=True, slots=True)
@@ -313,10 +318,10 @@ def run_with_empty_suspect_retries(
         )
     )
     control_store.record_dq_anomaly(
-        DqAnomalyInput(
+        DQAnomalyInput(
             dataset_key=config.dataset_key,
             trade_date=config.target_date,
-            severity="L3_DEGRADE_WITH_BADGE",
+            severity="L1_REJECT_WRITE",
             rule_code="EMPTY_SUSPECT",
             reason=error_detail,
             disposition="open",
@@ -328,6 +333,8 @@ def run_with_empty_suspect_retries(
         row_count=last_decision.row_count,
         baseline_row_count=last_decision.baseline_row_count,
         reason=last_decision.reason,
+        source=config.source,
+        recorded_in_store=True,
     )
 
 
@@ -422,9 +429,18 @@ class FuyaoEmergencyFallbackGuard:
                 "updated_at": state.updated_at,
             }
         )
-        tmp_path = self._state_root / f".{_FALLBACK_STATE_FILENAME}.tmp.{os.getpid()}"
-        tmp_path.write_bytes(raw)
-        tmp_path.replace(self._state_path)
+        fd, tmp_name = tempfile.mkstemp(
+            dir=self._state_root,
+            prefix=f".{_FALLBACK_STATE_FILENAME}.",
+            suffix=".tmp",
+        )
+        os.close(fd)
+        tmp_path = Path(tmp_name)
+        try:
+            tmp_path.write_bytes(raw)
+            tmp_path.replace(self._state_path)
+        finally:
+            tmp_path.unlink(missing_ok=True)
         return state
 
     def effective_source(self, *, primary_source: str = "tushare") -> str:

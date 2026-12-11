@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from ditto_data.state import (
     CONTROL_TABLE_NAMES,
-    DqAnomalyInput,
+    DQAnomalyInput,
     InstrumentMasterRow,
     LakeCommitRecord,
     SQLiteBackupService,
@@ -149,7 +149,7 @@ def test_control_store_instruments_aliases_watermarks_and_atomic_generations(
     assert wm.row_count == 5105
 
     store.record_dq_anomaly(
-        DqAnomalyInput(
+        DQAnomalyInput(
             dataset_key="equity_daily",
             trade_date=date(2026, 6, 8),
             instrument_id=1001,
@@ -194,3 +194,122 @@ def test_sqlite_online_backup_verify_restore_and_retention(tmp_path: Path) -> No
     assert stale in pruned
     assert not stale.exists()
     assert receipt.backup_path.exists()
+
+
+@pytest.mark.integration
+def test_control_store_aggregates_multi_partition_rows_and_pit_recycled_alias(
+    tmp_path: Path,
+) -> None:
+    """Multi-year commits aggregate row counts; PIT alias overrides current master."""
+    store = StateControlStore(tmp_path / "state")
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=100,
+                ts_code="000001.OLD",
+                ticker="000001",
+                name="旧实体",
+                asset_class="stock",
+                exchange="SZSE",
+                board="MAIN",
+                list_date=date(1995, 1, 1),
+                delist_date=date(2005, 1, 1),
+                is_active=False,
+            ),
+            InstrumentMasterRow(
+                instrument_id=200,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="新实体",
+                asset_class="stock",
+                exchange="SZSE",
+                board="MAIN",
+                list_date=date(2005, 1, 1),
+                is_active=True,
+            ),
+        ]
+    )
+    store.upsert_alias(
+        instrument_id=100,
+        source="tushare",
+        alias_code="000001.SZ",
+        effective_from=date(1995, 1, 1),
+        effective_to=date(2005, 1, 1),
+    )
+
+    assert store.resolve_instrument_id("000001.SZ", as_of_date=date(2000, 6, 1)) == 100
+    assert store.resolve_instrument_id("000001.SZ", as_of_date=date(2006, 6, 1)) == 200
+    assert store.resolve_instrument_id("000001.SZ") == 200
+
+    store.commit_lake_write(
+        LakeCommitRecord(
+            dataset_key="equity_daily",
+            partition_key="2025",
+            wave="wave1",
+            latest_business_date=date(2025, 12, 31),
+            row_count=1000,
+            checksum_sha256="1" * 64,
+        )
+    )
+    store.commit_lake_write(
+        LakeCommitRecord(
+            dataset_key="equity_daily",
+            partition_key="2026",
+            wave="wave1",
+            latest_business_date=date(2026, 6, 5),
+            row_count=200,
+            checksum_sha256="2" * 64,
+        )
+    )
+    wm = store.get_watermark("equity_daily")
+    assert wm is not None
+    assert wm.row_count == 1200
+
+    # Updating 2026 replaces only 2026's contribution, keeping 2025 intact.
+    store.commit_lake_write(
+        LakeCommitRecord(
+            dataset_key="equity_daily",
+            partition_key="2026",
+            wave="wave1",
+            latest_business_date=date(2026, 6, 8),
+            row_count=250,
+            checksum_sha256="3" * 64,
+        )
+    )
+    wm2 = store.get_watermark("equity_daily")
+    assert wm2 is not None
+    assert wm2.row_count == 1250
+
+
+@pytest.mark.integration
+def test_sqlite_restore_cleans_stale_wal_sidecars_on_live_db(tmp_path: Path) -> None:
+    """Restoring over an active WAL database must unlink stale -wal/-shm sidecars."""
+    store = StateControlStore(tmp_path / "state")
+    store.upsert_trading_calendar("SSE", [(date(2026, 6, 5), True)])
+
+    backup_dir = tmp_path / "backups"
+    service = SQLiteBackupService(store.db_path, backup_dir)
+    receipt = service.create_backup()
+
+    # Write uncheckpointed post-backup data into WAL mode while holding a reader open
+    wal_conn = sqlite3.connect(store.db_path)
+    wal_conn.execute("PRAGMA wal_autocheckpoint=0")
+    wal_conn.execute(
+        "INSERT INTO trading_calendar ("
+        "exchange, trade_date, is_open, prev_open_date, next_open_date, session_ordinal"
+        ") VALUES ('SSE', '2026-06-08', 1, '2026-06-05', NULL, 2)"
+    )
+    wal_conn.commit()
+    wal_path = Path(f"{store.db_path}-wal")
+    assert wal_path.exists()
+    assert wal_path.stat().st_size > 0
+    wal_conn.close()
+
+    service.restore_backup(receipt.backup_path, store.db_path)
+    assert not wal_path.exists()
+
+    reopened = StateControlStore(tmp_path / "state")
+    assert reopened.integrity_check() == "ok"
+    assert reopened.is_trading_day(date(2026, 6, 5)) is True
+    with pytest.raises(LookupError):
+        reopened.is_trading_day(date(2026, 6, 8))

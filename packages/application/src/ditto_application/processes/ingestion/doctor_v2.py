@@ -5,12 +5,10 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Literal
 
-import polars as pl
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
-from ditto_data.lake.schemas import LAKE_SCHEMAS
+from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.state.backup import SQLiteBackupService
 from ditto_data.state.control_store import StateControlStore
 
@@ -59,11 +57,11 @@ class DataLakeDoctorV2:
     def __init__(
         self,
         *,
-        lake_root: Path,
+        lake_reader: LakePartitionReader,
         control_store: StateControlStore,
         backup_service: SQLiteBackupService | None = None,
     ) -> None:
-        self._lake_root = lake_root.expanduser()
+        self._reader = lake_reader
         self._store = control_store
         self._backup = backup_service
 
@@ -93,7 +91,7 @@ class DataLakeDoctorV2:
                 status="pass" if budget.within_budget else "fail",
                 detail=(
                     f"{budget.total_bytes / (1024 * 1024):.2f} MB / "
-                    + f"{budget.budget_bytes / (1024 * 1024):.0f} MB"
+                    f"{budget.budget_bytes / (1024 * 1024):.0f} MB"
                 ),
                 duration_ms=(time.monotonic() - t0) * 1000.0,
             )
@@ -126,42 +124,25 @@ class DataLakeDoctorV2:
                     )
                 )
 
-        # 4. Tier 1 Parquet readability & schema validation
+        # 4. Tier 1 Parquet readability, schema & committed checksum validation
         t0 = time.monotonic()
-        parquet_checked = 0
-        parquet_errors: list[str] = []
-        if self._lake_root.exists():
-            for dataset_key, spec in LAKE_DATASET_SPECS.items():
-                if spec.partitioned_by_year:
-                    ds_dir = spec.dataset_dir(self._lake_root)
-                    pq_paths = (
-                        sorted(ds_dir.glob("*.parquet")) if ds_dir.exists() else []
-                    )
-                else:
-                    single = spec.partition_path(self._lake_root)
-                    pq_paths = [single] if single.is_file() else []
-                expected_cols = set(LAKE_SCHEMAS[dataset_key])
-                for pq_path in pq_paths:
-                    parquet_checked += 1
-                    try:
-                        actual_schema = pl.read_parquet_schema(pq_path)
-                        missing = expected_cols - set(actual_schema)
-                        if missing:
-                            parquet_errors.append(
-                                f"{dataset_key}/{pq_path.name}: "
-                                + f"missing columns {sorted(missing)}"
-                            )
-                    except Exception as exc:
-                        parquet_errors.append(
-                            f"{dataset_key}/{pq_path.name}: unreadable ({exc})"
-                        )
+        expected_checksums = {
+            dataset_key: self._store.latest_partition_checksums(dataset_key)
+            for dataset_key in LAKE_DATASET_SPECS
+        }
+        inspection = self._reader.inspect_lake_files(expected_checksums)
+        parquet_checked = inspection.checked_files
+        parquet_errors = (
+            *inspection.schema_errors,
+            *inspection.checksum_errors,
+        )
         checks.append(
             DoctorCheckItem(
                 name="parquet_golden_lake",
                 status="pass" if not parquet_errors else "fail",
                 detail=(
                     f"Checked {parquet_checked} Parquet files; "
-                    + f"errors={len(parquet_errors)}"
+                    f"errors={len(parquet_errors)}"
                 ),
                 duration_ms=(time.monotonic() - t0) * 1000.0,
             )
@@ -181,9 +162,9 @@ class DataLakeDoctorV2:
                 status="warn" if (failed_wm or open_anomalies) else "pass",
                 detail=(
                     f"watermarks={len(watermarks)}/{len(LAKE_DATASET_SPECS)}, "
-                    + f"failed_or_suspect={len(failed_wm)}, "
-                    + f"open_anomalies={len(open_anomalies)}, "
-                    + f"recent_drifts={len(drifts)}"
+                    f"failed_or_suspect={len(failed_wm)}, "
+                    f"open_anomalies={len(open_anomalies)}, "
+                    f"recent_drifts={len(drifts)}"
                 ),
                 duration_ms=(time.monotonic() - t0) * 1000.0,
             )
@@ -205,7 +186,7 @@ class DataLakeDoctorV2:
             sqlite_within_budget=budget.within_budget,
             latest_backup_valid=latest_backup_valid,
             parquet_files_checked=parquet_checked,
-            parquet_errors=tuple(parquet_errors),
+            parquet_errors=parquet_errors,
             dataset_watermarks_count=len(watermarks),
             open_anomaly_count=len(open_anomalies),
             recent_drift_count=len(drifts),

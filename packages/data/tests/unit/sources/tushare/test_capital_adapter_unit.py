@@ -15,6 +15,9 @@ from ditto_data.sources.tushare._announcement_range import fetch_corporate_actio
 from ditto_data.sources.tushare.adapters.capital import CapitalTushareAdapter
 from ditto_data.sources.tushare.adapters.fundamental import FundamentalTushareAdapter
 from ditto_data.sources.tushare.client import TushareClient, retain_tushare_row_identity
+from ditto_data.sources.tushare.processors.mappings.capital import (
+    normalize_valuation_metrics_for_lake,
+)
 
 
 class TestCapitalTushareAdapterFetchValuationMetrics:
@@ -54,7 +57,7 @@ class TestCapitalTushareAdapterFetchValuationMetrics:
         assert "pb_ratio" in result.columns
         assert result["source_ticker"][0] == "000001.SZ"
         assert "free_share" in mock_client.query.call_args.kwargs["fields"].split(",")
-        assert result["free_float_shares"][0] == pytest.approx(1234567.0)
+        assert result["free_float_shares"][0] == pytest.approx(123.4567)
         assert result["knowledge_date"][0] == date(2024, 1, 2)
         assert (
             result["effective_from"][0]
@@ -83,11 +86,11 @@ class TestCapitalTushareAdapterFetchValuationMetrics:
         assert len(result) == 0
         assert "source_ticker" in result.columns
 
-    def test_fetch_valuation_metrics_extracts_v2_columns_and_normalizes_units(
+    def test_fetch_valuation_metrics_preserves_legacy_units_and_normalizes_for_lake(
         self,
         mocker: pytest_mock.MockFixture,
     ) -> None:
-        """daily_basic adds v2 fields and converts 万元->元, 万股->股, %->decimal."""
+        """Legacy SQLite keeps 万元/万股/%; Lake helper converts to SI/decimal."""
         mock_response = pl.DataFrame(
             {
                 "ts_code": ["000001.SZ"],
@@ -97,13 +100,13 @@ class TestCapitalTushareAdapterFetchValuationMetrics:
                 "pb": [0.75],
                 "ps": [1.4],
                 "ps_ttm": [1.35],
-                "dv_ratio": [4.5],  # % -> 0.045
-                "dv_ttm": [4.8],  # % -> 0.048
-                "total_mv": [20_000_000.0],  # 万元 -> 2e11 元
-                "circ_mv": [18_000_000.0],  # 万元 -> 1.8e11 元
-                "turnover_rate_f": [2.25],  # % -> 0.0225
+                "dv_ratio": [4.5],  # %
+                "dv_ttm": [4.8],  # %
+                "total_mv": [20_000_000.0],  # 万元
+                "circ_mv": [18_000_000.0],  # 万元
+                "turnover_rate_f": [2.25],  # %
                 "volume_ratio": [1.35],
-                "free_share": [1_500_000.0],  # 万股 -> 1.5e10 股
+                "free_share": [1_500_000.0],  # 万股
             }
         )
         mock_client = mocker.Mock()
@@ -121,15 +124,26 @@ class TestCapitalTushareAdapterFetchValuationMetrics:
             "turnover_rate_f",
             "volume_ratio",
         }.issubset(requested)
+        # Legacy SQLite parity: units remain unchanged (万元/万股/%)
         assert result["pe_ttm"][0] == pytest.approx(8.1)
         assert result["ps_ttm"][0] == pytest.approx(1.35)
-        assert result["dividend_yield"][0] == pytest.approx(0.045)
-        assert result["dv_ttm"][0] == pytest.approx(0.048)
-        assert result["market_cap"][0] == pytest.approx(2.0e11)
-        assert result["circ_mv"][0] == pytest.approx(1.8e11)
-        assert result["turnover_rate_f"][0] == pytest.approx(0.0225)
+        assert result["dividend_yield"][0] == pytest.approx(4.5)
+        assert result["dv_ttm"][0] == pytest.approx(4.8)
+        assert result["market_cap"][0] == pytest.approx(20_000_000.0)
+        assert result["circ_mv"][0] == pytest.approx(18_000_000.0)
+        assert result["turnover_rate_f"][0] == pytest.approx(2.25)
         assert result["volume_ratio"][0] == pytest.approx(1.35)
-        assert result["free_float_shares"][0] == pytest.approx(1.5e10)
+        assert result["free_float_shares"][0] == pytest.approx(1_500_000.0)
+
+        # Tier 1 Parquet Lake helper converts 万元->元, 万股->股, %->decimal
+        lake_df = normalize_valuation_metrics_for_lake(result)
+        assert lake_df["dividend_yield"][0] == pytest.approx(0.045)
+        assert lake_df["dv_ttm"][0] == pytest.approx(0.048)
+        assert lake_df["market_cap"][0] == pytest.approx(2.0e11)
+        assert lake_df["circ_mv"][0] == pytest.approx(1.8e11)
+        assert lake_df["turnover_rate_f"][0] == pytest.approx(0.0225)
+        assert lake_df["free_float_shares"][0] == pytest.approx(1.5e10)
+        assert lake_df["volume_ratio"][0] == pytest.approx(1.35)
 
 
 class TestCapitalTushareAdapterFetchDividend:

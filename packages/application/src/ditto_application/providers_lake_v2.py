@@ -1,21 +1,18 @@
-"""Application-layer Dishka DI provider and CLI facade for Data Layer v2."""
+"""Application-layer Dishka DI provider for Data Layer v2."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable
 from datetime import date
-from pathlib import Path
-from typing import Any
 
 from dishka import Provider, Scope, provide
 from ditto_data.config import DataSourceSettings
 from ditto_data.ingestion.guards import FuyaoEmergencyFallbackGuard
+from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.services.lake_v2_runtime import (
-    build_lake_v2_runtime,
-)
-from ditto_data.services.lake_v2_runtime import (
-    run_readonly_proxy_probe as _run_data_proxy_probe,
+    WaveFetchBatch,
+    build_lake_v2_wave_handlers,
 )
 from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
 from ditto_data.state.backup import SQLiteBackupService
@@ -34,27 +31,23 @@ from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_application.queries.system_data_health import SystemDataHealthQueryService
 from ditto_application.queries.watchlist_quotes import WatchlistQuotesQueryService
 
-__all__ = [
-    "AppLakeV2Provider",
-    "build_v2_cli_services",
-    "run_readonly_proxy_probe",
-]
+__all__ = ["AppLakeV2Provider"]
 
 
-def _default_wave_handlers(
-    *,
-    cn_bond_provider: CnBondYieldProvider,
-) -> dict[str, Any]:
-    def _fetch_cn_bond_day(target_date: date) -> WaveTaskPayload:
-        result = cn_bond_provider.fetch(start_date=target_date, end_date=target_date)
+def _adapt_wave_handler(
+    fn: Callable[[date], WaveFetchBatch],
+) -> Callable[[date], WaveTaskPayload]:
+    def _wrapped(target_date: date) -> WaveTaskPayload:
+        batch = fn(target_date)
         return WaveTaskPayload(
-            frame=result.frame,
-            partition_key="all",
-            source=result.provider_used,
-            degraded_reason=result.degraded_reason,
+            frame=batch.frame,
+            partition_key=batch.partition_key,
+            source=batch.source,
+            degraded_reason=batch.degraded_reason,
+            optional_skip=batch.optional_skip,
         )
 
-    return {"macro_cn_macro": _fetch_cn_bond_day}
+    return _wrapped
 
 
 class AppLakeV2Provider(Provider):
@@ -65,13 +58,13 @@ class AppLakeV2Provider(Provider):
     @provide
     def data_lake_doctor(
         self,
-        data_root: Path,
+        lake_reader: LakePartitionReader,
         store: StateControlStore,
         backup: SQLiteBackupService,
     ) -> DataLakeDoctorV2:
         """Provide fast (<30s) Parquet + SQLite + Backup health inspector."""
         return DataLakeDoctorV2(
-            lake_root=data_root / "lake",
+            lake_reader=lake_reader,
             control_store=store,
             backup_service=backup,
         )
@@ -83,13 +76,21 @@ class AppLakeV2Provider(Provider):
         writer: LakePartitionWriter,
         backup: SQLiteBackupService,
         cn_bond_provider: CnBondYieldProvider,
+        source_settings: DataSourceSettings,
     ) -> DataLakeWaveScheduler:
         """Provide decoupled 4-wave Data Layer v2 scheduler."""
+        raw_handlers = build_lake_v2_wave_handlers(
+            control_store=store,
+            cn_bond_provider=cn_bond_provider,
+            source_settings=source_settings,
+        )
         return DataLakeWaveScheduler(
             control_store=store,
             lake_writer=writer,
             backup_service=backup,
-            task_handlers=_default_wave_handlers(cn_bond_provider=cn_bond_provider),
+            task_handlers={
+                key: _adapt_wave_handler(fn) for key, fn in raw_handlers.items()
+            },
         )
 
     @provide
@@ -111,14 +112,12 @@ class AppLakeV2Provider(Provider):
     @provide
     def system_data_health_query(
         self,
-        data_root: Path,
         store: StateControlStore,
         fallback_guard: FuyaoEmergencyFallbackGuard,
         source_settings: DataSourceSettings,
     ) -> SystemDataHealthQueryService:
         """Provide read-only System v2 data health query service."""
         return SystemDataHealthQueryService(
-            lake_root=data_root / "lake",
             control_store=store,
             fallback_guard=fallback_guard,
             tushare_configured=bool(source_settings.tushare_token),
@@ -136,48 +135,3 @@ class AppLakeV2Provider(Provider):
             market_facade=market_facade,
             metadata_facade=metadata_facade,
         )
-
-
-def build_v2_cli_services(
-    *,
-    data_root: Path,
-    state_root: Path,
-) -> tuple[
-    Path,
-    SQLiteBackupService,
-    DataLakeDoctorV2,
-    DataLakeWaveScheduler,
-]:
-    """Assemble Data Layer v2 CLI services via Application layer."""
-    bundle = build_lake_v2_runtime(data_root=data_root, state_root=state_root)
-    doctor = DataLakeDoctorV2(
-        lake_root=bundle.lake_root,
-        control_store=bundle.control_store,
-        backup_service=bundle.backup_service,
-    )
-    scheduler = DataLakeWaveScheduler(
-        control_store=bundle.control_store,
-        lake_writer=bundle.partition_writer,
-        backup_service=bundle.backup_service,
-        task_handlers=_default_wave_handlers(cn_bond_provider=bundle.cn_bond_provider),
-    )
-    return (
-        bundle.control_store.db_path,
-        bundle.backup_service,
-        doctor,
-        scheduler,
-    )
-
-
-def run_readonly_proxy_probe(
-    *,
-    base_url: str,
-    token: str | None = None,
-    probe_date: date | None = None,
-) -> Mapping[str, object]:
-    """Run read-only M1 Tushare proxy probe via data-layer service facade."""
-    return _run_data_proxy_probe(
-        base_url=base_url,
-        token=token,
-        probe_date=probe_date,
-    )

@@ -72,7 +72,7 @@ def compute_china_macro_period_end(obs_date: date, frequency: str) -> date:
         last_day = calendar.monthrange(obs_date.year, obs_date.month)[1]
         return date(obs_date.year, obs_date.month, last_day)
     if frequency == "quarterly":
-        end_month = obs_date.month + 2
+        end_month = ((obs_date.month - 1) // 3 + 1) * 3
         last_day = calendar.monthrange(obs_date.year, end_month)[1]
         return date(obs_date.year, end_month, last_day)
     return obs_date

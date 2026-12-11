@@ -5,7 +5,6 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 from datetime import date
-from typing import Literal
 
 from ditto_data.ingestion.guards import (
     FallbackSourceState,
@@ -13,6 +12,8 @@ from ditto_data.ingestion.guards import (
 )
 from ditto_data.state.backup import SQLiteBackupReceipt, SQLiteBackupService
 
+from ditto_application.data_lake_waves import WaveName
+from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.ingestion.doctor_v2 import (
     DataLakeDoctorV2,
     DoctorReport,
@@ -60,13 +61,23 @@ class SystemV2OperatorActions:
         *,
         dataset_key: str,
         target_date: date,
-        wave: Literal["wave4", "wave1", "wave2", "wave3", "weekly", "monthly"]
-        | None = None,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        wave: WaveName | None = None,
     ) -> WaveTaskOutcome:
-        """Execute targeted refetch for a single lake dataset."""
-        return self._scheduler.run_single_dataset(
+        """Execute targeted single-day or date-range refetch for a lake dataset."""
+        resolved_start = start_date or target_date
+        resolved_end = end_date or target_date
+        if resolved_end < resolved_start:
+            msg = (
+                f"end_date ({resolved_end.isoformat()}) must be >= "
+                f"start_date ({resolved_start.isoformat()})"
+            )
+            raise AppProcessError(msg)
+        return self._scheduler.run_date_range(
             dataset_key,
-            target_date=target_date,
+            start_date=resolved_start,
+            end_date=resolved_end,
             wave=wave,
         )
 

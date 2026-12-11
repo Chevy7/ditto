@@ -20,8 +20,8 @@ import polars as pl
 
 __all__ = [
     "DEFAULT_QDII_NAV_LAG_DAYS",
-    "EtfCategory",
-    "EtfRuleClassification",
+    "ETFCategory",
+    "ETFRuleClassification",
     "classify_etf_record",
     "classify_etf_rules",
     "is_lof_instrument",
@@ -29,7 +29,7 @@ __all__ = [
 
 DEFAULT_QDII_NAV_LAG_DAYS: Final[int] = 2
 
-type EtfCategory = Literal[
+type ETFCategory = Literal[
     "broad_equity",
     "sector_theme",
     "dividend",
@@ -40,7 +40,17 @@ type EtfCategory = Literal[
     "money_market",
 ]
 
-_MONEY_MARKET_KEYWORDS = ("货币", "添益", "快线", "现金", "理财", "保证金", "银华日利")
+_MONEY_MARKET_KEYWORDS = (
+    "货币",
+    "添益",
+    "快线",
+    "现金添益",
+    "现金宝",
+    "理财",
+    "保证金",
+    "银华日利",
+)
+_GOLD_EQUITY_EXCLUSIONS = ("黄金股", "黄金产业", "黄金采掘", "黄金矿")
 _BOND_KEYWORDS = (
     "国债",
     "政金债",
@@ -112,10 +122,10 @@ _TWENTY_PCT_KEYWORDS = ("创业板", "科创", "双创")
 
 
 @dataclass(frozen=True, slots=True)
-class EtfRuleClassification:
+class ETFRuleClassification:
     """Derived trading and NAV rules for a single ETF."""
 
-    etf_category: EtfCategory
+    etf_category: ETFCategory
     settlement_cycle: Literal[0, 1]
     limit_pct: float
     nav_lag_days: int
@@ -146,12 +156,12 @@ def classify_etf_record(
     ts_code: str,
     name: str,
     index_name: str | None = None,
-) -> EtfRuleClassification:
+) -> ETFRuleClassification:
     """Derive category, T+0/T+1 settlement, limit_pct, and QDII NAV lag for one ETF."""
     combined = f"{name} {index_name or ''}".upper()
 
     if any(kw.upper() in combined for kw in _MONEY_MARKET_KEYWORDS):
-        return EtfRuleClassification(
+        return ETFRuleClassification(
             etf_category="money_market",
             settlement_cycle=0,
             limit_pct=0.10,
@@ -159,15 +169,18 @@ def classify_etf_record(
         )
 
     if any(kw.upper() in combined for kw in _BOND_KEYWORDS):
-        return EtfRuleClassification(
+        return ETFRuleClassification(
             etf_category="bond",
             settlement_cycle=0,
             limit_pct=0.10,
             nav_lag_days=0,
         )
 
-    if any(kw.upper() in combined for kw in _GOLD_COMMODITY_KEYWORDS):
-        return EtfRuleClassification(
+    is_gold_equity = any(kw.upper() in combined for kw in _GOLD_EQUITY_EXCLUSIONS)
+    if not is_gold_equity and any(
+        kw.upper() in combined for kw in _GOLD_COMMODITY_KEYWORDS
+    ):
+        return ETFRuleClassification(
             etf_category="gold_commodity",
             settlement_cycle=0,
             limit_pct=0.10,
@@ -175,7 +188,7 @@ def classify_etf_record(
         )
 
     if any(kw.upper() in combined for kw in _QDII_KEYWORDS):
-        return EtfRuleClassification(
+        return ETFRuleClassification(
             etf_category="cross_border_qdii",
             settlement_cycle=0,
             limit_pct=0.10,
@@ -183,7 +196,7 @@ def classify_etf_record(
         )
 
     if any(kw.upper() in combined for kw in _HK_KEYWORDS):
-        return EtfRuleClassification(
+        return ETFRuleClassification(
             etf_category="hk_connect",
             settlement_cycle=0,
             limit_pct=0.10,
@@ -200,13 +213,13 @@ def classify_etf_record(
     )
 
     if any(kw.upper() in combined for kw in _DIVIDEND_KEYWORDS):
-        category: EtfCategory = "dividend"
+        category: ETFCategory = "dividend"
     elif any(kw.upper() in combined for kw in _BROAD_KEYWORDS):
         category = "broad_equity"
     else:
         category = "sector_theme"
 
-    return EtfRuleClassification(
+    return ETFRuleClassification(
         etf_category=category,
         settlement_cycle=1,
         limit_pct=limit_pct,

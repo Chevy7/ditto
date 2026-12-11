@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-import os
 import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date
-from typing import Final, cast
 
-import orjson
 import polars as pl
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.writer import LakePartitionWriter
@@ -26,8 +23,6 @@ __all__ = [
     "BootstrapSources",
     "DataLakeBootstrapV2",
 ]
-
-_CHECKPOINT_FILENAME: Final[str] = "bootstrap_v2_checkpoint.json"
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,25 +68,6 @@ class DataLakeBootstrapV2:
         self._yearly_fetcher = sources.yearly_dataset_fetcher
         self._dataset_keys = tuple(sources.dataset_keys)
         self._exchange = sources.exchange
-        self._checkpoint_path = self._store.state_root / _CHECKPOINT_FILENAME
-
-    def _load_completed_keys(self) -> set[str]:
-        if not self._checkpoint_path.exists():
-            return set()
-        raw_obj: object = orjson.loads(self._checkpoint_path.read_bytes())
-        if not isinstance(raw_obj, dict):
-            return set()
-        raw_dict = cast(dict[str, object], raw_obj)
-        items = raw_dict.get("completed")
-        if not isinstance(items, list):
-            return set()
-        return {str(item) for item in cast(list[object], items)}
-
-    def _save_completed_keys(self, completed: set[str]) -> None:
-        payload = orjson.dumps({"completed": sorted(completed)})
-        tmp_path = self._store.state_root / f".{_CHECKPOINT_FILENAME}.tmp.{os.getpid()}"
-        tmp_path.write_bytes(payload)
-        tmp_path.replace(self._checkpoint_path)
 
     def run(
         self,
@@ -106,9 +82,11 @@ class DataLakeBootstrapV2:
             raise AppProcessError(msg)
         started = time.monotonic()
 
-        completed: set[str] = set() if reset_checkpoint else self._load_completed_keys()
-        if reset_checkpoint and self._checkpoint_path.exists():
-            self._checkpoint_path.unlink()
+        if reset_checkpoint:
+            self._store.clear_bootstrap_checkpoint()
+            completed: set[str] = set()
+        else:
+            completed = self._store.load_bootstrap_checkpoint()
 
         # Phase 1: Trading calendar
         cal_count = self._store.upsert_trading_calendar(
@@ -117,7 +95,7 @@ class DataLakeBootstrapV2:
         # Phase 2: Instrument master
         inst_count = self._store.upsert_instruments(self._instrument_fetcher())
 
-        # Phase 3: Resumable yearly backfill
+        # Phase 3: Resumable yearly backfill (only checkpoint non-empty writes)
         skipped_count = 0
         for dataset_key in self._dataset_keys:
             spec = LAKE_DATASET_SPECS[dataset_key]
@@ -134,8 +112,8 @@ class DataLakeBootstrapV2:
                         partition_key="all",
                         merge_existing=True,
                     )
-                completed.add(token)
-                self._save_completed_keys(completed)
+                    completed.add(token)
+                    self._store.save_bootstrap_checkpoint(completed)
                 continue
 
             for year in range(start_year, end_year + 1):
@@ -151,8 +129,8 @@ class DataLakeBootstrapV2:
                         partition_key=str(year),
                         merge_existing=True,
                     )
-                completed.add(token)
-                self._save_completed_keys(completed)
+                    completed.add(token)
+                    self._store.save_bootstrap_checkpoint(completed)
 
         # Phase 4: Run doctor verification
         doctor_report = self._doctor.run()

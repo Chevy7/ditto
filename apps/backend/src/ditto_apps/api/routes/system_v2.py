@@ -8,19 +8,21 @@ from typing import Annotated
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
+from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.ingestion.system_v2_actions import (
     SystemV2OperatorActions,
 )
 from ditto_application.queries.system_data_health import SystemDataHealthQueryService
 from fastapi import APIRouter
 
+from ditto_apps.api.errors import UnprocessableEntityError
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.system_v2 import (
     BackupSqliteReceiptResponse,
     DatasetHealthEntryResponse,
     DoctorActionReceiptResponse,
     DoctorCheckItemResponse,
-    DqAnomalyResponse,
+    DQAnomalyResponse,
     FallbackSourceActionRequest,
     FallbackSourceReceiptResponse,
     HistoricalDriftResponse,
@@ -92,7 +94,7 @@ async def get_system_data_health(
                 for d in view.datasets
             ],
             anomalies=[
-                DqAnomalyResponse(
+                DQAnomalyResponse(
                     anomaly_id=a.anomaly_id,
                     dataset_key=a.dataset_key,
                     trade_date=a.trade_date.isoformat() if a.trade_date else None,
@@ -158,16 +160,23 @@ async def action_refetch_dataset(
     actions: Annotated[SystemV2OperatorActions, FromComponent()],
 ) -> APIResponse[RefetchActionReceiptResponse]:
     """Trigger targeted refetch for one Tier 1 dataset and return execution receipt."""
-    target = body.target_date or date.today()
-    outcome = await asyncio.to_thread(
-        actions.refetch_dataset,
-        dataset_key=body.dataset_key,
-        target_date=target,
-        wave=body.wave,
-    )
+    target = body.target_date or body.end_date or body.start_date or date.today()
+    try:
+        outcome = await asyncio.to_thread(
+            actions.refetch_dataset,
+            dataset_key=body.dataset_key,
+            target_date=target,
+            start_date=body.start_date,
+            end_date=body.end_date,
+            wave=body.wave,
+        )
+    except AppProcessError as exc:
+        raise UnprocessableEntityError(
+            str(exc), error_code="SYSTEM_REFETCH_INVALID"
+        ) from exc
     return APIResponse(
         data=RefetchActionReceiptResponse(
-            ok=outcome.status in {"success", "degraded", "skipped"},
+            ok=outcome.status in {"success", "degraded"},
             dataset_key=outcome.dataset_key,
             status=outcome.status,
             rows_fetched=outcome.rows_fetched,

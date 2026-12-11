@@ -304,7 +304,13 @@ class CnBondYieldProvider:
             )
 
         valid_frame, invalid_count = self._filter_bounds(frame)
-        if not valid_frame.is_empty():
+        has_benchmark_10y = (
+            not valid_frame.is_empty()
+            and not valid_frame.filter(
+                pl.col("indicator_code") == "CN_BOND_YIELD_10Y"
+            ).is_empty()
+        )
+        if not valid_frame.is_empty() and has_benchmark_10y:
             return CnBondYieldFetchResult(
                 frame=valid_frame.sort(["indicator_code", "obs_date"]),
                 provider_used=provider_used,
@@ -312,6 +318,33 @@ class CnBondYieldProvider:
                 severity="OK",
                 carry_forward_days=0,
                 degraded_reason=None,
+            )
+
+        if not valid_frame.is_empty() and not has_benchmark_10y:
+            missing_10y_reason = (
+                "Benchmark CN_BOND_YIELD_10Y missing or breached bounds "
+                f"({invalid_count} invalid rows dropped)"
+            )
+            carried = self._carry_forward_or_fail(
+                target_date=end_date,
+                prior_frame=prior_frame,
+                carry_forward_days_used=carry_forward_days_used,
+                reason=missing_10y_reason,
+                provider_used=provider_used,
+                only_codes=("CN_BOND_YIELD_10Y",),
+            )
+            merged = (
+                pl.concat([valid_frame, carried.frame], how="vertical")
+                .unique(subset=["indicator_code", "obs_date"], keep="first")
+                .sort(["indicator_code", "obs_date"])
+            )
+            return CnBondYieldFetchResult(
+                frame=merged,
+                provider_used=f"{provider_used}+carry_forward_10y",
+                degraded=True,
+                severity="L3_DEGRADE_WITH_BADGE",
+                carry_forward_days=carried.carry_forward_days,
+                degraded_reason=missing_10y_reason,
             )
 
         if failure_reason is None:
@@ -494,7 +527,9 @@ class CnBondYieldProvider:
 
         if not rows:
             return _empty_bond_frame()
-        return pl.DataFrame(rows, schema=_CN_BOND_OUTPUT_SCHEMA)
+        return pl.DataFrame(rows, schema=_CN_BOND_OUTPUT_SCHEMA).unique(
+            subset=["indicator_code", "obs_date"], keep="first"
+        )
 
     def _fetch_chinabond(self, start_date: date, end_date: date) -> pl.DataFrame:
         rows: list[dict[str, object]] = []
@@ -527,7 +562,9 @@ class CnBondYieldProvider:
 
         if not rows:
             return _empty_bond_frame()
-        return pl.DataFrame(rows, schema=_CN_BOND_OUTPUT_SCHEMA)
+        return pl.DataFrame(rows, schema=_CN_BOND_OUTPUT_SCHEMA).unique(
+            subset=["indicator_code", "obs_date"], keep="first"
+        )
 
     def _fetch_tushare_yc_cb(self, start_date: date, end_date: date) -> pl.DataFrame:
         if self._tushare_adapter is None:
@@ -561,7 +598,9 @@ class CnBondYieldProvider:
             )
         if not rows:
             return _empty_bond_frame()
-        return pl.DataFrame(rows, schema=_CN_BOND_OUTPUT_SCHEMA)
+        return pl.DataFrame(rows, schema=_CN_BOND_OUTPUT_SCHEMA).unique(
+            subset=["indicator_code", "obs_date"], keep="first"
+        )
 
     @staticmethod
     def _filter_bounds(frame: pl.DataFrame) -> tuple[pl.DataFrame, int]:
@@ -584,6 +623,7 @@ class CnBondYieldProvider:
         carry_forward_days_used: int,
         reason: str,
         provider_used: str,
+        only_codes: tuple[str, ...] | None = None,
     ) -> CnBondYieldFetchResult:
         next_carry_days = carry_forward_days_used + 1
         if next_carry_days > MAX_CARRY_FORWARD_TRADING_DAYS:
@@ -600,8 +640,20 @@ class CnBondYieldProvider:
             )
             raise RuntimeError(msg)
 
+        allowed_codes = list(only_codes or CN_BOND_YIELD_CODES)
+        eligible = prior_frame.filter(
+            pl.col("indicator_code").is_in(allowed_codes)
+            & (pl.col("obs_date").cast(pl.Date) <= target_date)
+        )
+        if eligible.is_empty():
+            msg = (
+                "CN bond yield unavailable and prior_frame has no eligible "
+                f"bond rows <= {target_date.isoformat()}: {reason}"
+            )
+            raise RuntimeError(msg)
+
         latest_per_code = (
-            prior_frame.sort(["indicator_code", "obs_date"])
+            eligible.sort(["indicator_code", "obs_date"])
             .group_by("indicator_code", maintain_order=True)
             .last()
             .with_columns(

@@ -9,7 +9,9 @@ a single atomic SQLite transaction.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
+import tempfile
 import uuid
 from bisect import bisect_left, bisect_right
 from collections.abc import Generator, Iterable, Sequence
@@ -18,14 +20,18 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from importlib.resources import files
 from pathlib import Path
-from typing import Final, Literal
+from typing import Final, Literal, cast
+
+import orjson
 
 __all__ = [
     "CONTROL_TABLE_NAMES",
     "DEFAULT_STATE_SQLITE_BUDGET_BYTES",
+    "DQAnomalyInput",
+    "DQAnomalyRow",
+    "DQDisposition",
+    "DQSeverity",
     "DatasetWatermarkRow",
-    "DqAnomalyInput",
-    "DqAnomalyRow",
     "HistoricalDriftRow",
     "IngestionRunInput",
     "IngestionRunRow",
@@ -55,10 +61,11 @@ type WatermarkStatus = Literal[
 type RunStatus = Literal[
     "running", "success", "empty_suspect", "degraded", "failed", "skipped"
 ]
-type DqSeverity = Literal[
+type DQSeverity = Literal[
     "L1_REJECT_WRITE", "L2_QUARANTINE_ROW", "L3_DEGRADE_WITH_BADGE"
 ]
-type DqDisposition = Literal["open", "quarantined", "resolved", "ignored"]
+type DQDisposition = Literal["open", "quarantined", "resolved", "ignored"]
+_BOOTSTRAP_CHECKPOINT_FILENAME: Final[str] = "bootstrap_v2_checkpoint.json"
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,7 +136,7 @@ class IngestionRunRow:
 
 
 @dataclass(frozen=True, slots=True)
-class DqAnomalyRow:
+class DQAnomalyRow:
     """Quarantined or degraded data-quality finding in ``dq_anomalies``."""
 
     anomaly_id: int
@@ -137,10 +144,10 @@ class DqAnomalyRow:
     trade_date: date | None
     instrument_id: int | None
     ts_code: str | None
-    severity: DqSeverity
+    severity: DQSeverity
     rule_code: str
     reason: str
-    disposition: DqDisposition
+    disposition: DQDisposition
     detected_at: str
     resolved_at: str | None
 
@@ -212,17 +219,17 @@ class IngestionRunInput:
 
 
 @dataclass(frozen=True, slots=True)
-class DqAnomalyInput:
+class DQAnomalyInput:
     """Input payload for inserting a structured DQ anomaly record."""
 
     dataset_key: str
-    severity: DqSeverity
+    severity: DQSeverity
     rule_code: str
     reason: str
     trade_date: date | None = None
     instrument_id: int | None = None
     ts_code: str | None = None
-    disposition: DqDisposition = "quarantined"
+    disposition: DQDisposition = "quarantined"
 
 
 def _now_iso() -> str:
@@ -628,12 +635,6 @@ class StateControlStore:
     ) -> int | None:
         """Resolve canonical ``ts_code`` or PIT alias to stable ``instrument_id``."""
         with self._connect(readonly=True) as conn:
-            direct = conn.execute(
-                "SELECT instrument_id FROM instrument_master WHERE ts_code = ?",
-                (code,),
-            ).fetchone()
-            if direct is not None:
-                return int(direct["instrument_id"])
             if as_of_date is not None:
                 day_str = as_of_date.isoformat()
                 alias_row = conn.execute(
@@ -646,7 +647,15 @@ class StateControlStore:
                     """,
                     (source, code, day_str, day_str),
                 ).fetchone()
-            else:
+                if alias_row is not None:
+                    return int(alias_row["instrument_id"])
+            direct = conn.execute(
+                "SELECT instrument_id FROM instrument_master WHERE ts_code = ?",
+                (code,),
+            ).fetchone()
+            if direct is not None:
+                return int(direct["instrument_id"])
+            if as_of_date is None:
                 alias_row = conn.execute(
                     """
                     SELECT instrument_id FROM instrument_alias
@@ -655,7 +664,9 @@ class StateControlStore:
                     """,
                     (source, code),
                 ).fetchone()
-        return int(alias_row["instrument_id"]) if alias_row is not None else None
+                if alias_row is not None:
+                    return int(alias_row["instrument_id"])
+        return None
 
     def exchange_counts(
         self,
@@ -749,6 +760,28 @@ class StateControlStore:
                     else incoming_iso
                 )
 
+            total_rows_row = conn.execute(
+                """
+                SELECT COALESCE(SUM(g.row_count), 0) AS total_rows
+                FROM lake_generations AS g
+                INNER JOIN (
+                    SELECT partition_key, MAX(lake_generation_id) AS max_gen
+                    FROM lake_generations
+                    WHERE dataset_key = ?
+                    GROUP BY partition_key
+                ) AS latest
+                    ON g.partition_key = latest.partition_key
+                   AND g.lake_generation_id = latest.max_gen
+                WHERE g.dataset_key = ?
+                """,
+                (record.dataset_key, record.dataset_key),
+            ).fetchone()
+            dataset_total_rows = (
+                int(total_rows_row["total_rows"])
+                if total_rows_row is not None
+                else record.row_count
+            )
+
             conn.execute(
                 """
                 INSERT INTO dataset_watermarks (
@@ -771,7 +804,7 @@ class StateControlStore:
                     record.dataset_key,
                     record.wave,
                     effective_latest,
-                    record.row_count,
+                    dataset_total_rows,
                     generation_id,
                     record.status,
                     record.source,
@@ -963,6 +996,63 @@ class StateControlStore:
             ).fetchall()
         return {str(row["partition_key"]): int(row["max_gen"]) for row in rows}
 
+    def latest_partition_checksums(self, dataset_key: str) -> dict[str, str]:
+        """Return latest committed SHA-256 checksum per partition for a dataset."""
+        with self._connect(readonly=True) as conn:
+            rows = conn.execute(
+                """
+                SELECT g.partition_key, g.checksum_sha256
+                FROM lake_generations AS g
+                INNER JOIN (
+                    SELECT partition_key, MAX(lake_generation_id) AS max_gen
+                    FROM lake_generations
+                    WHERE dataset_key = ?
+                    GROUP BY partition_key
+                ) AS latest
+                    ON g.partition_key = latest.partition_key
+                   AND g.lake_generation_id = latest.max_gen
+                WHERE g.dataset_key = ?
+                """,
+                (dataset_key, dataset_key),
+            ).fetchall()
+        return {str(row["partition_key"]): str(row["checksum_sha256"]) for row in rows}
+
+    def load_bootstrap_checkpoint(self) -> set[str]:
+        """Load persisted completed bootstrap partition tokens from ``state_root``."""
+        checkpoint_path = self._state_root / _BOOTSTRAP_CHECKPOINT_FILENAME
+        if not checkpoint_path.exists():
+            return set()
+        raw_obj: object = orjson.loads(checkpoint_path.read_bytes())
+        if not isinstance(raw_obj, dict):
+            return set()
+        raw_dict = cast(dict[str, object], raw_obj)
+        items = raw_dict.get("completed")
+        if not isinstance(items, list):
+            return set()
+        return {str(item) for item in cast(list[object], items)}
+
+    def save_bootstrap_checkpoint(self, completed: Iterable[str]) -> None:
+        """Atomically persist completed bootstrap partition tokens in ``state_root``."""
+        checkpoint_path = self._state_root / _BOOTSTRAP_CHECKPOINT_FILENAME
+        payload = orjson.dumps({"completed": sorted(set(completed))})
+        fd, tmp_name = tempfile.mkstemp(
+            dir=self._state_root,
+            prefix=f".{_BOOTSTRAP_CHECKPOINT_FILENAME}.",
+            suffix=".tmp",
+        )
+        os.close(fd)
+        tmp_path = Path(tmp_name)
+        try:
+            tmp_path.write_bytes(payload)
+            tmp_path.replace(checkpoint_path)
+        finally:
+            tmp_path.unlink(missing_ok=True)
+
+    def clear_bootstrap_checkpoint(self) -> None:
+        """Delete the bootstrap checkpoint file if present."""
+        checkpoint_path = self._state_root / _BOOTSTRAP_CHECKPOINT_FILENAME
+        checkpoint_path.unlink(missing_ok=True)
+
     def get_watermark(self, dataset_key: str) -> DatasetWatermarkRow | None:
         """Read one dataset watermark row."""
         with self._connect(readonly=True) as conn:
@@ -1038,7 +1128,7 @@ class StateControlStore:
     # DQ Anomalies & Historical Drift Log
     # ------------------------------------------------------------------
 
-    def record_dq_anomaly(self, record: DqAnomalyInput) -> int:
+    def record_dq_anomaly(self, record: DQAnomalyInput) -> int:
         """Insert a structured DQ anomaly into ``dq_anomalies``."""
         now = _now_iso()
         with self._connect() as conn, conn:
@@ -1067,9 +1157,9 @@ class StateControlStore:
         self,
         *,
         dataset_key: str | None = None,
-        disposition: DqDisposition | None = None,
+        disposition: DQDisposition | None = None,
         limit: int = 200,
-    ) -> list[DqAnomalyRow]:
+    ) -> list[DQAnomalyRow]:
         """List DQ anomalies ordered newest first."""
         with self._connect(readonly=True) as conn:
             rows = conn.execute(
@@ -1083,7 +1173,7 @@ class StateControlStore:
                 (dataset_key, dataset_key, disposition, disposition, limit),
             ).fetchall()
         return [
-            DqAnomalyRow(
+            DQAnomalyRow(
                 anomaly_id=int(row["anomaly_id"]),
                 dataset_key=str(row["dataset_key"]),
                 trade_date=_parse_optional_date(row["trade_date"]),

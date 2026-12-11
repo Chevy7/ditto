@@ -1,4 +1,4 @@
-"""Integration tests for Parquet lake, atomic swap, hot cache, and ETF rules."""
+"""Integration tests for Parquet lake, atomic swap, and hot cache."""
 
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ from ditto_data.lake import (
     LakeHotCache,
     LakePartitionReader,
     LakePartitionWriter,
-    classify_etf_rules,
 )
 from ditto_data.state import StateControlStore
 
@@ -26,6 +25,7 @@ def test_lake_layout_covers_18_families_and_26_physical_paths() -> None:
 
 
 @pytest.mark.integration
+@pytest.mark.pit
 def test_lake_writer_atomic_replace_and_concurrent_reads(tmp_path: Path) -> None:
     store = StateControlStore(tmp_path / "state")
     lake_root = tmp_path / "data" / "lake"
@@ -188,93 +188,130 @@ def test_hot_cache_incrementally_reloads_only_changed_year_partition(
     assert read_log == [("equity_daily", "2026")]
 
 
-@pytest.mark.unit
-def test_etf_rule_engine_classifies_all_categories_and_filters_lof() -> None:
-    etf_basic = pl.DataFrame(
-        {
-            "ts_code": [
-                "510300.SH",
-                "159915.SZ",
-                "588000.SH",
-                "511010.SH",
-                "518880.SH",
-                "513100.SH",
-                "511990.SH",
-                "513050.SH",
-                "510880.SH",
-                "163406.SZ",
-            ],
-            "name": [
-                "华泰柏瑞沪深300ETF",
-                "易方达创业板ETF",
-                "华夏科创50ETF",
-                "国泰上证5年期国债ETF",
-                "华安黄金ETF",
-                "国泰纳斯达克100ETF(QDII)",
-                "华宝添益货币ETF",
-                "易方达中概互联港股ETF",
-                "华泰柏瑞红利ETF",
-                "兴全合润LOF",
-            ],
-            "fund_type": ["ETF"] * 9 + ["LOF"],
-            "index_name": [
-                "沪深300指数",
-                "创业板指数",
-                "上证科创板50成份指数",
-                "上证5年期国债指数",
-                "上海黄金交易所Au99.99",
-                "纳斯达克100指数",
-                "活期存款利率",
-                "中证海外中国互联网50指数",
-                "上证红利指数",
-                "",
-            ],
-        }
-    )
+@pytest.mark.integration
+@pytest.mark.pit
+def test_lake_writer_nullable_f_ann_date_yearly_and_idempotent_merge(
+    tmp_path: Path,
+) -> None:
+    """Nullable f_ann_date coalesces to ann_date with zero drift on re-write."""
+    store = StateControlStore(tmp_path / "state")
+    lake_root = tmp_path / "data" / "lake"
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    reader = LakePartitionReader(lake_root=lake_root)
 
-    classified = classify_etf_rules(etf_basic)
-    by_code = {row["ts_code"]: row for row in classified.to_dicts()}
-
-    # LOF filtered out
-    assert "163406.SZ" not in by_code
-    assert classified.height == 9
-
-    # Broad A-share equity: T+1, 10%, nav_lag=0
-    assert by_code["510300.SH"]["etf_category"] == "broad_equity"
-    assert by_code["510300.SH"]["settlement_cycle"] == 1
-    assert by_code["510300.SH"]["limit_pct"] == pytest.approx(0.10)
-    assert by_code["510300.SH"]["nav_lag_days"] == 0
-
-    # ChiNext & STAR: T+1, 20%
-    assert by_code["159915.SZ"]["limit_pct"] == pytest.approx(0.20)
-    assert by_code["588000.SH"]["limit_pct"] == pytest.approx(0.20)
-
-    # Bond, gold, QDII, money market, HK: T+0
-    assert by_code["511010.SH"]["etf_category"] == "bond"
-    assert by_code["511010.SH"]["settlement_cycle"] == 0
-    assert by_code["518880.SH"]["etf_category"] == "gold_commodity"
-    assert by_code["518880.SH"]["settlement_cycle"] == 0
-    assert by_code["513100.SH"]["etf_category"] == "cross_border_qdii"
-    assert by_code["513100.SH"]["settlement_cycle"] == 0
-    assert by_code["513100.SH"]["nav_lag_days"] == 2
-    assert by_code["511990.SH"]["etf_category"] == "money_market"
-    assert by_code["511990.SH"]["settlement_cycle"] == 0
-    assert by_code["513050.SH"]["settlement_cycle"] == 0
-    assert by_code["510880.SH"]["etf_category"] == "dividend"
-
-
-@pytest.mark.unit
-def test_etf_rules_preserves_nullable_column_schema_beyond_100_rows() -> None:
-    """Sparse nullable columns like delist_date must not fail schema inference."""
-    rows = 120
     frame = pl.DataFrame(
         {
-            "ts_code": [f"51{i:04d}.SH" for i in range(rows)],
-            "name": ["沪深300ETF"] * rows,
-            "fund_type": ["ETF"] * rows,
-            "delist_date": [None] * (rows - 1) + ["20260401"],
+            "instrument_id": [1],
+            "ts_code": ["000001.SZ"],
+            "end_date": [date(2026, 3, 31)],
+            "f_ann_date": pl.Series([None], dtype=pl.Date),
+            "ann_date": [date(2026, 4, 15)],
+            "statement_type": ["income"],
+            "report_type": [1],
+            "update_flag": [1],
+            "total_revenue": [1e9],
+            "n_income": [1e8],
+            "total_assets": [1e10],
+            "total_liab": [5e9],
+            "total_hldr_eqy_exc_min_int": [5e9],
+            "n_cashflow_act": [2e8],
         }
     )
-    classified = classify_etf_rules(frame)
-    assert classified.height == rows
-    assert classified["delist_date"][-1] == "20260401"
+
+    receipts = writer.write_yearly_frame(
+        "equity_financial_raw",
+        frame,
+        merge_existing=True,
+    )
+    assert len(receipts) == 1
+    assert receipts[0].partition_key == "2026"
+    assert receipts[0].row_count == 1
+
+    # Re-writing identical nullable-PK row must NOT duplicate or report false drift.
+    second_receipts = writer.write_yearly_frame(
+        "equity_financial_raw",
+        frame,
+        merge_existing=True,
+    )
+    assert len(second_receipts) == 1
+    assert second_receipts[0].row_count == 1
+    assert second_receipts[0].rows_added == 0
+    assert second_receipts[0].rows_removed == 0
+    assert second_receipts[0].rows_modified == 0
+    stored = reader.read_partition("equity_financial_raw", "2026")
+    assert stored.height == 1
+
+
+@pytest.mark.integration
+def test_hot_cache_concurrent_reloads_keep_consistent_generations(
+    tmp_path: Path,
+) -> None:
+    """Concurrent readers + writers must never regress or corrupt cached generations."""
+    store = StateControlStore(tmp_path / "state")
+    lake_root = tmp_path / "data" / "lake"
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    reader = LakePartitionReader(lake_root=lake_root)
+    cache = LakeHotCache(reader=reader, control_store=store)
+
+    def _row(close: float) -> pl.DataFrame:
+        return pl.DataFrame(
+            {
+                "instrument_id": [1],
+                "trade_date": [date(2026, 6, 5)],
+                "ts_code": ["000001.SZ"],
+                "board": ["MAIN"],
+                "open": [close],
+                "high": [close],
+                "low": [close],
+                "close": [close],
+                "pre_close": [close],
+                "volume": [1000.0],
+                "amount": [10000.0],
+                "adj_factor": [1.0],
+                "up_limit": [close * 1.1],
+                "down_limit": [close * 0.9],
+                "limit_rule": ["NORMAL"],
+                "is_suspended": [False],
+                "is_st": [False],
+                "is_limit_up": [False],
+                "is_limit_down": [False],
+                "is_one_word_limit": [False],
+                "adj_status": ["OK"],
+                "source": ["tushare"],
+            }
+        )
+
+    writer.write_partition("equity_daily", _row(10.0), partition_key="2026")
+
+    errors: list[Exception] = []
+    stop_event = threading.Event()
+
+    def _reader_worker() -> None:
+        last_close = 0.0
+        while not stop_event.is_set():
+            try:
+                df = cache.get_dataset("equity_daily")
+                assert df.height == 1
+                val = float(df["close"][0])
+                assert val >= last_close
+                last_close = val
+            except Exception as exc:  # pragma: no cover - asserted empty
+                errors.append(exc)
+                return
+
+    threads = [threading.Thread(target=_reader_worker) for _ in range(6)]
+    for t in threads:
+        t.start()
+    try:
+        for step in range(1, 9):
+            writer.write_partition(
+                "equity_daily", _row(10.0 + step), partition_key="2026"
+            )
+    finally:
+        stop_event.set()
+        for t in threads:
+            t.join(timeout=10.0)
+
+    assert not errors
+    final_df = cache.get_dataset("equity_daily")
+    assert float(final_df["close"][0]) == pytest.approx(18.0)

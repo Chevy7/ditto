@@ -25,8 +25,8 @@ class LakeV2DataProvider(Provider):
 
     @provide
     def state_control_store(self, data_root: Path) -> StateControlStore:
-        """Provide the WAL-mode Tier 2 SQLite control store."""
-        return StateControlStore(data_root)
+        """Provide the WAL-mode Tier 2 SQLite control store under ``data/state/``."""
+        return StateControlStore(data_root / "state")
 
     @provide
     def sqlite_backup_service(
@@ -37,7 +37,7 @@ class LakeV2DataProvider(Provider):
         """Provide online hot-backup service for ``ditto.sqlite``."""
         return SQLiteBackupService(
             db_path=store.db_path,
-            backup_dir=data_root / "backups",
+            backup_dir=data_root / "state" / "backups",
         )
 
     @provide
@@ -81,7 +81,7 @@ class LakeV2DataProvider(Provider):
     @provide
     def fallback_guard(self, data_root: Path) -> FuyaoEmergencyFallbackGuard:
         """Provide persisted manual toggle for ``fuyao_fallback`` source."""
-        return FuyaoEmergencyFallbackGuard(state_root=data_root)
+        return FuyaoEmergencyFallbackGuard(state_root=data_root / "state")
 
     @provide
     def cn_bond_yield_provider(self) -> CnBondYieldProvider:

@@ -118,7 +118,9 @@ def _compute_modified_rows(
 ) -> tuple[int, tuple[str, ...]]:
     if not value_cols:
         return 0, ()
-    joined = existing.join(incoming, on=pk_cols, how="inner", suffix="__new")
+    joined = existing.join(
+        incoming, on=pk_cols, how="inner", suffix="__new", nulls_equal=True
+    )
     if joined.height == 0:
         return 0, ()
     diff_expr = pl.any_horizontal(
@@ -149,8 +151,8 @@ def _compute_drift(
     old_keys = existing.select(pk_cols)
     new_keys = incoming.select(pk_cols)
 
-    added_df = new_keys.join(old_keys, on=pk_cols, how="anti")
-    removed_df = old_keys.join(new_keys, on=pk_cols, how="anti")
+    added_df = new_keys.join(old_keys, on=pk_cols, how="anti", nulls_equal=True)
+    removed_df = old_keys.join(new_keys, on=pk_cols, how="anti", nulls_equal=True)
     modified_count, sample_keys = _compute_modified_rows(
         existing, incoming, pk_cols, value_cols
     )
@@ -219,6 +221,7 @@ class LakePartitionWriter:
                     validated_incoming.select(pk_cols),
                     on=pk_cols,
                     how="anti",
+                    nulls_equal=True,
                 )
                 combined = pl.concat([kept_existing, validated_incoming])
                 final_frame = validate_and_align_frame(dataset_key, combined)
@@ -322,9 +325,12 @@ class LakePartitionWriter:
         validated = validate_and_align_frame(dataset_key, frame)
         if validated.height == 0:
             return []
-        with_year = validated.with_columns(
-            pl.col(spec.date_column).dt.year().alias("_partition_year")
+        year_expr = (
+            pl.coalesce(["f_ann_date", "ann_date"]).dt.year()
+            if spec.date_column == "f_ann_date" and "ann_date" in validated.columns
+            else pl.col(spec.date_column).dt.year()
         )
+        with_year = validated.with_columns(year_expr.alias("_partition_year"))
         years = sorted(
             int(y)
             for y in with_year.get_column("_partition_year")

@@ -452,8 +452,9 @@ class MarketQueryFacade:
         instrument_id: int | None = None,
         start: str | None = None,
         end: str | None = None,
+        cutoff: datetime | None = None,
     ) -> EtfNavDisplay:
-        """Read latest charts and coverage on one completed publication."""
+        """Read latest or PIT-cutoff ETF NAV and coverage on one publication."""
         return read_etf_nav_display(
             self._canonical,
             CanonicalRead(
@@ -461,6 +462,7 @@ class MarketQueryFacade:
                 end=date.fromisoformat(end) if end else None,
                 instrument_ids=(instrument_id,) if instrument_id is not None else None,
             ),
+            cutoff=cutoff,
         )
 
     def _assert_market_bars_allowed(

@@ -21,7 +21,7 @@ from ditto_data.state.control_store import StateControlStore
 
 __all__ = ["LakeQueryService"]
 
-_WEEKDAY_LIMIT: Final[int] = 5
+_CN_INDEX_MARKETS: Final[tuple[str, ...]] = ("CN", "SSE", "SZSE", "BSE", "CSI", "SW")
 
 _ETF_SHARE_COLUMNS = (
     "fund_share",
@@ -65,12 +65,7 @@ class LakeQueryService:
 
     def _slot_for_announcement_date(self, ann_date: date) -> QueryClock:
         """Trading day -> POST_CLOSE(A); non-trading day -> PRE_OPEN(next_open(A))."""
-        try:
-            is_open = self._control_store.is_trading_day(
-                ann_date, exchange=self._exchange
-            )
-        except LookupError:
-            is_open = ann_date.weekday() < _WEEKDAY_LIMIT
+        is_open = self._control_store.is_trading_day(ann_date, exchange=self._exchange)
         if is_open:
             return QueryClock.post_close(ann_date)
         return QueryClock.pre_open(self._next_cn_trading_day(ann_date))
@@ -115,6 +110,9 @@ class LakeQueryService:
         handlers: dict[str, Callable[[pl.DataFrame, QueryClock], pl.DataFrame]] = {
             "post_close_trade_date": lambda df, clk: self._apply_post_close_filter(
                 df, spec.date_column, clk
+            ),
+            "next_pre_open_trade_date": lambda df, clk: (
+                self._apply_next_pre_open_filter(df, spec.date_column, clk)
             ),
             "etf_daily_composite": self._apply_etf_daily_visibility,
             "pledge_margin_composite": self._apply_pledge_margin_visibility,
@@ -180,10 +178,15 @@ class LakeQueryService:
         frame = self._apply_visibility_rule(spec, frame, validated_clock)
 
         if not frame.is_empty() and spec.date_column in frame.columns:
+            date_expr = (
+                pl.coalesce(["f_ann_date", "ann_date"])
+                if spec.date_column == "f_ann_date" and "ann_date" in frame.columns
+                else pl.col(spec.date_column)
+            )
             if start_date is not None:
-                frame = frame.filter(pl.col(spec.date_column) >= start_date)
+                frame = frame.filter(date_expr >= start_date)
             if end_date is not None:
-                frame = frame.filter(pl.col(spec.date_column) <= end_date)
+                frame = frame.filter(date_expr <= end_date)
 
         return frame
 
@@ -338,8 +341,11 @@ class LakeQueryService:
         frame: pl.DataFrame,
         clock: QueryClock,
     ) -> pl.DataFrame:
-        global_rows = frame.filter(pl.col("market") == "GLOBAL")
-        cn_rows = frame.filter(pl.col("market") != "GLOBAL")
+        is_cn = pl.col("market").is_not_null() & (
+            pl.col("market").cast(pl.String).str.to_uppercase().is_in(_CN_INDEX_MARKETS)
+        )
+        cn_rows = frame.filter(is_cn)
+        global_rows = frame.filter(~is_cn)
 
         visible_global = (
             self._apply_next_pre_open_filter(global_rows, "trade_date", clock)
@@ -381,19 +387,25 @@ class LakeQueryService:
         market_rows = frame.filter(~pl.col("need_pit"))
 
         visible_market = (
-            self._apply_next_pre_open_filter(market_rows, "obs_date", clock)
+            self._apply_next_pre_open_filter(market_rows, "realtime_start", clock)
             if not market_rows.is_empty()
             else market_rows
         )
+        if not visible_market.is_empty():
+            visible_market = visible_market.filter(pl.col("value").is_not_null())
         if not pit_rows.is_empty():
             visible_pit = self._apply_next_pre_open_filter(
                 pit_rows, "realtime_start", clock
             )
             if not visible_pit.is_empty():
-                # Backward as-of vintage selection: latest visible realtime_start wins
-                visible_pit = visible_pit.sort(
-                    ["indicator_code", "obs_date", "realtime_start"]
-                ).unique(subset=["indicator_code", "obs_date"], keep="last")
+                # Backward as-of vintage selection: latest visible realtime_start wins.
+                # Null retractions stay until after dedup so retracted values never
+                # resurrect, then are dropped.
+                visible_pit = (
+                    visible_pit.sort(["indicator_code", "obs_date", "realtime_start"])
+                    .unique(subset=["indicator_code", "obs_date"], keep="last")
+                    .filter(pl.col("value").is_not_null())
+                )
         else:
             visible_pit = pit_rows
 

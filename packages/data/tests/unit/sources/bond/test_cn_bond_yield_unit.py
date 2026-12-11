@@ -188,3 +188,94 @@ def test_cn_bond_yield_tushare_yc_cb_mode_and_fred_monthly_crosscheck() -> None:
     divergent = pl.DataFrame({"obs_date": [date(2026, 6, 1)], "value": [0.0450]})
     bad_check = cross_check_with_fred_monthly(result.frame, divergent)
     assert bad_check.within_tolerance is False
+
+
+@pytest.mark.unit
+def test_cn_bond_yield_partial_10y_corruption_prior_filter_and_dedup(
+    respx_mock,
+) -> None:
+    """Corrupt 10Y benchmark must degrade; prior_frame must exclude future/non-bond."""
+    # Page returns valid 2Y (1.1%) but out-of-bounds 10Y (15.0%) -> benchmark invalid!
+    respx_mock.get("https://datacenter-web.eastmoney.com/api/data/v1/get").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "success": True,
+                "result": {
+                    "pages": 1,
+                    "count": 2,
+                    "data": [
+                        {
+                            "SOLAR_DATE": "2026-06-05 00:00:00",
+                            "EMM00588704": 1.10,
+                            "EMM00166466": 15.0,  # out of [0, 8]% bounds
+                        },
+                        {
+                            "SOLAR_DATE": "2026-06-05 00:00:00",
+                            "EMM00588704": 1.10,
+                            "EMM00166466": 15.0,  # duplicate pagination row
+                        },
+                    ],
+                },
+            },
+        )
+    )
+    # prior_frame mixes non-bond CN_CPI_YOY and a FUTURE 2026-06-10 bond row!
+    prior_frame = pl.DataFrame(
+        {
+            "indicator_code": [
+                "CN_CPI_YOY",
+                "CN_BOND_YIELD_10Y",
+                "CN_BOND_YIELD_10Y",
+            ],
+            "obs_date": [date(2026, 6, 4), date(2026, 6, 4), date(2026, 6, 10)],
+            "period_end": [date(2026, 6, 4), date(2026, 6, 4), date(2026, 6, 10)],
+            "available_date": [date(2026, 6, 4), date(2026, 6, 4), date(2026, 6, 10)],
+            "value": [0.02, 0.0175, 0.0999],
+            "frequency": ["monthly", "daily", "daily"],
+            "source": ["tushare", "eastmoney", "eastmoney"],
+        }
+    )
+
+    provider = CnBondYieldProvider(provider_mode="eastmoney", min_request_interval=0.0)
+    degraded = provider.fetch(
+        start_date=date(2026, 6, 5),
+        end_date=date(2026, 6, 5),
+        prior_frame=prior_frame,
+    )
+    assert degraded.degraded is True
+    assert degraded.severity == "L3_DEGRADE_WITH_BADGE"
+    degraded_map = {r["indicator_code"]: r["value"] for r in degraded.frame.to_dicts()}
+    assert "CN_CPI_YOY" not in degraded_map
+    assert degraded_map["CN_BOND_YIELD_10Y"] == pytest.approx(0.0175)
+    assert degraded_map["CN_BOND_YIELD_2Y"] == pytest.approx(0.0110)
+
+    # Deduplication across Eastmoney duplicate page entries on valid response
+    respx_mock.get("https://datacenter-web.eastmoney.com/api/data/v1/get").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "success": True,
+                "result": {
+                    "pages": 1,
+                    "count": 2,
+                    "data": [
+                        {
+                            "SOLAR_DATE": "2026-06-05 00:00:00",
+                            "EMM00588704": 1.11,
+                            "EMM00166466": 1.52,
+                        },
+                        {
+                            "SOLAR_DATE": "2026-06-05 00:00:00",
+                            "EMM00588704": 1.11,
+                            "EMM00166466": 1.52,
+                        },
+                    ],
+                },
+            },
+        )
+    )
+    deduped = provider.fetch(start_date=date(2026, 6, 5), end_date=date(2026, 6, 5))
+    assert deduped.degraded is False
+    assert deduped.frame.height == 2
+    assert deduped.frame.unique(subset=["indicator_code", "obs_date"]).height == 2

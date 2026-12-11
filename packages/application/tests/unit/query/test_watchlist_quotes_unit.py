@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Any
+from typing import Any, cast
 
 import polars as pl
 import pytest
+from ditto_application.queries.market import MarketQueryFacade
+from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_application.queries.watchlist_quotes import WatchlistQuotesQueryService
 from ditto_kernel.query_clock import QueryClock
 
@@ -14,6 +16,7 @@ from ditto_kernel.query_clock import QueryClock
 class _StubMarketFacade:
     def __init__(self, bars: pl.DataFrame) -> None:
         self._bars = bars
+        self.requested_ids: list[list[int]] = []
 
     def find_bars(
         self,
@@ -28,6 +31,7 @@ class _StubMarketFacade:
         limit: int | None = None,
         released: bool = False,
     ) -> pl.DataFrame:
+        self.requested_ids.append(list(instrument_ids or []))
         df = self._bars
         if instrument_ids:
             df = df.filter(pl.col("instrument_id").is_in(instrument_ids))
@@ -86,9 +90,10 @@ def test_watchlist_quotes_mixed_date_and_common_date_modes_no_zero_fill() -> Non
         },
     }
 
+    market_stub = _StubMarketFacade(bars)
     svc = WatchlistQuotesQueryService(
-        market_facade=_StubMarketFacade(bars),  # type: ignore[arg-type]
-        metadata_facade=_StubMetadataFacade(instruments),  # type: ignore[arg-type]
+        market_facade=cast(MarketQueryFacade, market_stub),
+        metadata_facade=cast(MetadataQueryFacade, _StubMetadataFacade(instruments)),
     )
 
     # 1) Latest-per-instrument mode: independent stock vs etf dates + waiting_update
@@ -104,10 +109,11 @@ def test_watchlist_quotes_mixed_date_and_common_date_modes_no_zero_fill() -> Non
     assert by_id[1].quote_date == wed
     assert by_id[1].close == pytest.approx(11.0)
     assert by_id[1].waiting_update is False
+    # ETF1 (Tue) lags behind market latest (Wed stock) -> waiting_update=True
     assert by_id[2_000_001].quote_date == tue
     assert by_id[2_000_001].close == pytest.approx(4.2)
-    assert by_id[2_000_001].waiting_update is False
-    # Mon-only ETF lags behind ETF latest date (Tue) -> flagged waiting_update
+    assert by_id[2_000_001].waiting_update is True
+    # Mon-only ETF lags behind both ETF latest (Tue) and market latest (Wed)
     assert by_id[2_000_002].quote_date == mon
     assert by_id[2_000_002].close == pytest.approx(1.05)
     assert by_id[2_000_002].waiting_update is True
@@ -138,3 +144,40 @@ def test_watchlist_quotes_mixed_date_and_common_date_modes_no_zero_fill() -> Non
     pre_by_id = {item.instrument_id: item for item in pre_open_wed.items}
     assert pre_by_id[1].quote_date == tue
     assert pre_by_id[1].close == pytest.approx(10.5)
+    assert pre_by_id[2_000_001].waiting_update is False
+
+
+@pytest.mark.unit
+def test_watchlist_quotes_skips_unknown_instruments_without_calling_find_bars() -> None:
+    """Unknown instrument IDs must not be bucketed as 'stock' or passed to find_bars."""
+    wed = date(2026, 6, 10)
+    bars = pl.DataFrame(
+        {
+            "instrument_id": [1],
+            "trade_date": [wed],
+            "close": [11.0],
+        }
+    )
+    instruments = {
+        1: {
+            "instrument_id": 1,
+            "ticker": "000001",
+            "name": "平安银行",
+            "asset_class": "stock",
+            "exchange": "SZSE",
+        },
+    }
+    market_stub = _StubMarketFacade(bars)
+    svc = WatchlistQuotesQueryService(
+        market_facade=cast(MarketQueryFacade, market_stub),
+        metadata_facade=cast(MetadataQueryFacade, _StubMetadataFacade(instruments)),
+    )
+
+    view = svc.get_quotes(instrument_ids=[1, 9_999_999], mode="latest")
+    # 9_999_999 MUST NOT have been passed to find_bars!
+    assert all(9_999_999 not in batch for batch in market_stub.requested_ids)
+    by_id = {item.instrument_id: item for item in view.items}
+    assert by_id[9_999_999].asset_class == "unknown"
+    assert by_id[9_999_999].close is None
+    assert by_id[9_999_999].missing_reason == "NO_HISTORY"
+    assert "unknown" not in view.asset_class_latest_dates

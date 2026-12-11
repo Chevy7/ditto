@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Any
+from typing import Any, cast
 
 import polars as pl
 import pytest
@@ -14,6 +14,7 @@ from ditto_data.sources.tushare.adapters.futures_basis import (
 from ditto_data.sources.tushare.adapters.smart_money_v2 import (
     SmartMoneyV2TushareAdapter,
 )
+from ditto_data.sources.tushare.client import TushareClient
 
 
 class _StubClient:
@@ -85,7 +86,7 @@ def test_smart_money_v2_normalizes_units_and_respects_optional_skip() -> None:
     )
 
     adapter = SmartMoneyV2TushareAdapter(
-        _client=client,  # type: ignore[arg-type]
+        _client=cast(TushareClient, client),
         optional_skip={"moneyflow_dc": True},
     )
 
@@ -108,7 +109,7 @@ def test_smart_money_v2_normalizes_units_and_respects_optional_skip() -> None:
     assert all(api != "moneyflow_dc" for api, _ in client.calls)
 
     # Non-skipped adapter converts 万元 -> 元 and % -> decimal
-    active_adapter = SmartMoneyV2TushareAdapter(_client=client)  # type: ignore[arg-type]
+    active_adapter = SmartMoneyV2TushareAdapter(_client=cast(TushareClient, client))
     dc_active = active_adapter.fetch_moneyflow_dc(trade_date="2026-06-05")
     assert dc_active["net_amount"][0] == pytest.approx(1_000_000.0)
     assert dc_active["net_amount_rate"][0] == pytest.approx(0.0328)
@@ -168,7 +169,7 @@ def test_futures_basis_adapter_computes_cffex_four_products_basis() -> None:
         }
     )
 
-    adapter = FuturesBasisTushareAdapter(_client=client)  # type: ignore[arg-type]
+    adapter = FuturesBasisTushareAdapter(_client=cast(TushareClient, client))
     basis_df = adapter.fetch_basis(
         start_date=date(2026, 6, 5),
         end_date=date(2026, 6, 5),

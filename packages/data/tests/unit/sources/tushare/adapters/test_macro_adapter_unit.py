@@ -409,3 +409,32 @@ class TestMacroTushareAdapterFetchIndicators:
         )
 
         assert result["date"][0] == date(2024, 1, 15)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("obs_date", "expected"),
+    [
+        ((2025, 1, 1), (2025, 3, 31)),
+        ((2025, 2, 15), (2025, 3, 31)),
+        ((2025, 3, 31), (2025, 3, 31)),
+        ((2025, 4, 1), (2025, 6, 30)),
+        ((2025, 6, 30), (2025, 6, 30)),
+        ((2025, 7, 1), (2025, 9, 30)),
+        ((2025, 9, 30), (2025, 9, 30)),
+        ((2025, 10, 1), (2025, 12, 31)),
+        ((2025, 11, 20), (2025, 12, 31)),
+        ((2025, 12, 31), (2025, 12, 31)),
+    ],
+)
+def test_compute_china_macro_period_end_quarterly_all_dates(
+    obs_date: tuple[int, int, int],
+    expected: tuple[int, int, int],
+) -> None:
+    from datetime import date
+
+    from ditto_data.sources.tushare.adapters.macro import compute_china_macro_period_end
+
+    assert compute_china_macro_period_end(date(*obs_date), "quarterly") == date(
+        *expected
+    )

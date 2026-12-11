@@ -50,6 +50,7 @@ __all__ = [
     "data_root_init_directories_from_data_store",
     "data_store_settings_type",
     "load_data_store_settings",
+    "resolve_runtime_secret",
 ]
 
 
@@ -184,6 +185,11 @@ def _read_keyring_secret(service: str, key: str) -> str | None:
         )
         return None
     return holder["value"]
+
+
+def resolve_runtime_secret(env_var: str, service: str, key: str) -> str | None:
+    """Resolve one runtime secret via env var first, then timeout-guarded keyring."""
+    return os.getenv(env_var) or _load_keyring_secret(service, key)
 
 
 def preload_runtime_secrets() -> None:

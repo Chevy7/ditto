@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime
-from pathlib import Path
 from typing import Final, Literal
 from zoneinfo import ZoneInfo
 
@@ -12,7 +11,7 @@ from ditto_data.ingestion.guards import FuyaoEmergencyFallbackGuard
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.state.control_store import (
     DatasetWatermarkRow,
-    DqAnomalyRow,
+    DQAnomalyRow,
     HistoricalDriftRow,
     StateControlStore,
 )
@@ -21,6 +20,7 @@ from ditto_kernel.query_clock import QueryClock
 from ditto_application.data_lake_waves import WAVE_DEFINITIONS
 
 __all__ = [
+    "DATASET_AFFECTED_USES",
     "DatasetHealthEntry",
     "SystemDataHealthQueryService",
     "SystemDataHealthView",
@@ -31,22 +31,40 @@ __all__ = [
 _SHANGHAI_TZ: Final[ZoneInfo] = ZoneInfo("Asia/Shanghai")
 _A_SHARE_CLOSE_HOUR: Final[int] = 15
 
-_DATASET_AFFECTED_USES: Final[dict[str, tuple[str, ...]]] = {
+DATASET_AFFECTED_USES: Final[dict[str, tuple[str, ...]]] = {
     "equity_daily": ("market_chart", "watchlist", "backtest", "paper_trading"),
     "equity_daily_basic": ("factor_screening", "backtest", "selection"),
-    "etf_daily": ("market_chart", "watchlist", "etf_screening", "backtest"),
-    "etf_nav": ("etf_screening", "etf_premium_discount"),
-    "etf_shares": ("etf_flow_monitor",),
+    "equity_moneyflow": ("smart_money_radar", "factor_screening"),
+    "equity_cyq_perf": ("chip_distribution", "factor_screening"),
+    "equity_financial_raw": ("fundamental_factors", "backtest"),
+    "equity_financial_ttm": ("fundamental_factors", "backtest", "selection"),
+    "equity_earnings_events": ("earnings_monitor", "instrument_risk_flags"),
+    "smart_limit_list": ("market_breadth", "sentiment_radar"),
+    "smart_top_list_inst": ("smart_money_radar",),
+    "smart_industry_flow": ("sector_rotation", "markets_heatmap"),
+    "smart_pledge_margin": ("instrument_risk_flags", "leverage_monitor"),
+    "smart_share_float": ("instrument_risk_flags", "unlock_calendar"),
+    "smart_repurchase": ("corporate_actions", "instrument_risk_flags"),
+    "smart_holder_number": ("ownership_concentration", "factor_screening"),
+    "smart_holder_trade": ("insider_activity", "instrument_risk_flags"),
+    "etf_daily": (
+        "market_chart",
+        "watchlist",
+        "etf_screening",
+        "etf_premium_discount",
+        "etf_flow_monitor",
+        "backtest",
+    ),
+    "etf_dividend": ("etf_total_return", "backtest"),
     "index_daily": ("market_context", "benchmark", "backtest"),
+    "index_weights": ("benchmark_attribution", "sector_rotation"),
     "index_valuation": ("market_context", "valuation_radar"),
-    "macro_cn_bond_yield": ("market_context", "equity_bond_spread"),
+    "index_futures_basis": ("market_context", "hedging_cost"),
     "macro_us_fred": ("market_context", "global_macro"),
-    "macro_cn_macro": ("market_context", "china_macro"),
-    "futures_basis": ("market_context", "hedging_cost"),
-    "financial_income": ("fundamental_factors", "backtest"),
-    "financial_balance": ("fundamental_factors", "backtest"),
-    "financial_cashflow": ("fundamental_factors", "backtest"),
-    "financial_indicator": ("fundamental_factors", "selection"),
+    "macro_cn_macro": ("market_context", "china_macro", "equity_bond_spread"),
+    "macro_fx_commodity": ("market_context", "global_macro"),
+    "ref_dividend": ("total_return_adjustment", "backtest"),
+    "ref_industry_member": ("sector_rotation", "markets_heatmap", "factor_neutralize"),
 }
 
 
@@ -103,7 +121,7 @@ class SystemDataHealthView:
     current_clock: QueryClock
     waves: tuple[WaveHealthSummary, ...]
     datasets: tuple[DatasetHealthEntry, ...]
-    anomalies: tuple[DqAnomalyRow, ...]
+    anomalies: tuple[DQAnomalyRow, ...]
     drift_logs: tuple[HistoricalDriftRow, ...]
     sqlite_size_bytes: int
     sqlite_budget_bytes: int
@@ -117,13 +135,11 @@ class SystemDataHealthQueryService:
     def __init__(
         self,
         *,
-        lake_root: Path,
         control_store: StateControlStore,
         fallback_guard: FuyaoEmergencyFallbackGuard,
         tushare_configured: bool = True,
         fred_configured: bool = True,
     ) -> None:
-        self._lake_root = lake_root.expanduser()
         self._store = control_store
         self._fallback = fallback_guard
         self._tushare_configured = tushare_configured
@@ -153,12 +169,12 @@ class SystemDataHealthQueryService:
             if status in {"failed", "empty_suspect"}:
                 has_critical = True
                 affected_uses.update(
-                    _DATASET_AFFECTED_USES.get(dataset_key, ("data_completeness",))
+                    DATASET_AFFECTED_USES.get(dataset_key, ("data_completeness",))
                 )
             elif status == "degraded":
                 has_degraded = True
                 affected_uses.update(
-                    _DATASET_AFFECTED_USES.get(dataset_key, ("data_freshness",))
+                    DATASET_AFFECTED_USES.get(dataset_key, ("data_freshness",))
                 )
             dataset_entries.append(
                 DatasetHealthEntry(

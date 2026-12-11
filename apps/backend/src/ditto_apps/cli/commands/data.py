@@ -3,15 +3,21 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import date
 from pathlib import Path
 from typing import Literal, cast
 
 import typer
-from ditto_application.providers_lake_v2 import (
+from ditto_application.exceptions import AppProcessError
+from ditto_application.processes.ingestion.v2_cli_facade import (
+    V2CliCredentials,
     build_v2_cli_services,
     run_readonly_proxy_probe,
+    run_v2_cli_bootstrap,
 )
+
+from ditto_apps.registry.infra.config import resolve_runtime_secret
 
 __all__ = ["app"]
 
@@ -23,6 +29,14 @@ app = typer.Typer(
     ),
     no_args_is_help=True,
 )
+
+
+def _resolve_cli_credentials() -> V2CliCredentials:
+    return V2CliCredentials(
+        tushare_token=resolve_runtime_secret("TUSHARE_TOKEN", "tushare", "token"),
+        fred_api_key=resolve_runtime_secret("FRED_API_KEY", "fred", "api_key"),
+        http_base_url=os.getenv("TUSHARE_HTTP_BASE_URL") or None,
+    )
 
 
 def _resolve_roots(
@@ -52,8 +66,19 @@ def probe_proxy_cmd(
     ),
 ) -> None:
     """Run read-only M1 probe of the 5 candidate Tushare v2 endpoints."""
+    token = resolve_runtime_secret("TUSHARE_TOKEN", "tushare", "token")
+    if not token:
+        typer.echo(
+            "Error: TUSHARE_TOKEN is not configured in env or system keyring.",
+            err=True,
+        )
+        raise typer.Exit(code=2)
     target_date = date.fromisoformat(probe_date) if probe_date else date.today()
-    summary = run_readonly_proxy_probe(base_url=base_url, probe_date=target_date)
+    summary = run_readonly_proxy_probe(
+        base_url=base_url,
+        token=token,
+        probe_date=target_date,
+    )
     typer.echo(json.dumps(summary, ensure_ascii=False, indent=2))
 
 
@@ -136,7 +161,11 @@ def wave_cmd(
         typer.echo(f"Error: wave must be one of {valid_waves}", err=True)
         raise typer.Exit(code=2)
     d_root, s_root = _resolve_roots(data_root, state_root)
-    _, _, _, scheduler = build_v2_cli_services(data_root=d_root, state_root=s_root)
+    _, _, _, scheduler = build_v2_cli_services(
+        data_root=d_root,
+        state_root=s_root,
+        credentials=_resolve_cli_credentials(),
+    )
     typed_wave = cast(
         Literal["wave4", "wave1", "wave2", "wave3", "weekly", "monthly"], wave
     )
@@ -186,11 +215,17 @@ def bootstrap_cmd(
     ),
 ) -> None:
     """Initialize explicit Data Layer v2 roots and run resumable bootstrap + doctor."""
+    if end_year < start_year:
+        typer.echo(
+            f"Error: --end-year ({end_year}) must be >= --start-year ({start_year}).",
+            err=True,
+        )
+        raise typer.Exit(code=2)
     d_root, s_root = _resolve_roots(data_root, state_root)
-    sqlite_path, backup, doctor, _ = build_v2_cli_services(
-        data_root=d_root, state_root=s_root
-    )
     if dry_run:
+        sqlite_path, backup, doctor, _ = build_v2_cli_services(
+            data_root=d_root, state_root=s_root
+        )
         backup_receipt = backup.create_backup()
         doc_report = doctor.run()
         typer.echo(
@@ -211,8 +246,17 @@ def bootstrap_cmd(
         if not doc_report.ok:
             raise typer.Exit(code=1)
         return
-    # Full bootstrap executes year-range sync then verifies with doctor
-    doc_report = doctor.run()
+    try:
+        sqlite_path, report = run_v2_cli_bootstrap(
+            data_root=d_root,
+            state_root=s_root,
+            start_year=start_year,
+            end_year=end_year,
+            credentials=_resolve_cli_credentials(),
+        )
+    except AppProcessError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
     typer.echo(
         json.dumps(
             {
@@ -220,12 +264,16 @@ def bootstrap_cmd(
                 "start_year": start_year,
                 "end_year": end_year,
                 "sqlite_path": str(sqlite_path),
-                "doctor_ok": doc_report.ok,
-                "doctor_duration_ms": round(doc_report.duration_ms, 2),
+                "calendar_days_synced": report.calendar_days_synced,
+                "instruments_synced": report.instruments_synced,
+                "completed_partitions": report.completed_partitions,
+                "skipped_from_checkpoint": report.skipped_from_checkpoint,
+                "doctor_ok": report.ok,
+                "doctor_duration_ms": round(report.doctor_report.duration_ms, 2),
             },
             ensure_ascii=False,
             indent=2,
         )
     )
-    if not doc_report.ok:
+    if not report.ok:
         raise typer.Exit(code=1)
