@@ -11,7 +11,7 @@ name: CI
 permissions:
   contents: read
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.ref, github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   repository-policy:
@@ -21,7 +21,6 @@ jobs:
       deep: ${{ steps.scope.outputs.deep }}
       full: ${{ steps.scope.outputs.full }}
       main-evidence: ${{ steps.evidence.outputs.outcome }}
-      deep-evidence: ${{ steps.evidence.outputs.deep_outcome }}
     permissions:
       contents: read
       pull-requests: read
@@ -181,10 +180,15 @@ jobs:
         run: |-
           task backend-coverage-combine -- --count 10 --skip-capacity --commit "$GITHUB_SHA"
           if [ "$EVENT_NAME" = "pull_request" ]; then
+            if git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
+              patch_base="$(git rev-parse HEAD^1)"
+            else
+              patch_base="$BASE_SHA"
+            fi
             uv run --no-sync python -m tooling.quality.coverage_gate \
               --backend-json coverage.json \
               --branch-baseline tooling/quality/coverage_baseline.json \
-              --base "$BASE_SHA"
+              --base "$patch_base"
           else
             uv run --no-sync python -m tooling.quality.coverage_gate \
               --backend-json coverage.json \
@@ -214,9 +218,8 @@ jobs:
           if-no-files-found: error
           retention-days: ${{ github.event_name == 'pull_request' && 14 || 30 }}
       # 上传失败不阻断本任务：新仓库未在 Codecov 登记，OIDC 上传返回
-      # Repository not found。覆盖率地板由上面的 Verify shard completeness and
-      # coverage floor 在本地阻断，不依赖这次上传。在 Codecov 登记新仓库并确认
-      # 上传成功后删掉 continue-on-error，恢复阻断。
+      # Repository not found。总行/分支棘轮/高危包/PR Patch 四条覆盖率红线均由
+      # 上方的 tooling.quality.coverage_gate 在本地强阻断，Codecov 仅作可选展示。
       - name: Publish backend coverage
         continue-on-error: true
         uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f # v7.0.0
@@ -264,20 +267,18 @@ jobs:
         if: ${{ github.event_name == 'pull_request' }}
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ -n "$BASE_SHA" ] && ! git merge-base "$BASE_SHA" HEAD >/dev/null 2>&1; then
-            auth_header="$(python3 -c 'import base64, os; print("AUTHORIZATION: basic " + base64.b64encode(("x-access-token:" + os.environ["GH_TOKEN"]).encode()).decode())')"
-            git -c "http.https://github.com/.extraheader=${auth_header}" \
-              fetch --no-tags --unshallow origin "$BASE_SHA" "$GITHUB_REF"
+          if git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
+            patch_base="$(git rev-parse HEAD^1)"
+          else
+            patch_base="$BASE_SHA"
           fi
           python3 -m tooling.quality.coverage_gate \
             --web-json apps/web/coverage/coverage-final.json \
-            --base "$BASE_SHA"
+            --base "$patch_base"
       # 上传失败不阻断本任务：新仓库未在 Codecov 登记，OIDC 上传返回
-      # Repository not found。覆盖率地板由上面的 task web-quality 在本地阻断，
-      # 不依赖这次上传。在 Codecov 登记新仓库并确认上传成功后删掉
-      # continue-on-error，恢复阻断。
+      # Repository not found。Web 整体覆盖率地板由 task web-quality 阻断，
+      # PR Patch 90% 门由上方 tooling.quality.coverage_gate 在本地阻断，Codecov 仅作展示。
       - name: Publish Web coverage
         continue-on-error: true
         uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f # v7.0.0

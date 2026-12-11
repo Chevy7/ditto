@@ -197,22 +197,34 @@ def test_invalid_workspace_fails_closed(tmp_path: Path) -> None:
         installed_toolchains(workspace="unknown")
 
 
-def test_cli_main_accepts_workspace_flag(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: list[str] = []
+def test_cli_main_accepts_workspace_flag(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    real_run_version = toolchain._run_version
 
-    def fake_installed(workspace: str = "both") -> dict[str, str]:
-        seen.append(f"installed:{workspace}")
-        return {"bun": "1.3.14", "node": "v24.20.0", "task": "3.53.1"}
-
-    def fake_validate(
-        root: Path,
-        *,
-        actual: dict[str, str] | None = None,
-        workspace: str = "both",
-    ) -> None:
-        seen.append(f"validate:{workspace}")
-
-    monkeypatch.setattr(toolchain, "installed_toolchains", fake_installed)
-    monkeypatch.setattr(toolchain, "validate_toolchain", fake_validate)
     assert toolchain.main(["--workspace", "web"]) == 0
-    assert seen == ["installed:web", "validate:web"]
+    web_out = capsys.readouterr().out
+    assert "bun=" in web_out
+    assert "node=" in web_out
+    assert "task=" in web_out
+    assert "uv=" not in web_out
+    assert "python=" not in web_out
+
+    assert toolchain.main(["--workspace", "python"]) == 0
+    py_out = capsys.readouterr().out
+    assert "python=" in py_out
+    assert "uv=" in py_out
+    assert "task=" in py_out
+    assert "bun=" not in py_out
+    assert "node=" not in py_out
+
+    # A broken bun binary must fail --workspace web while leaving python green.
+    def bad_bun(executable: str, *arguments: str) -> str:
+        if executable == "bun":
+            return "0.0.1"
+        return real_run_version(executable, *arguments)
+
+    monkeypatch.setattr(toolchain, "_run_version", bad_bun)
+    assert toolchain.main(["--workspace", "web"]) == 1
+    assert "Bun mismatch" in capsys.readouterr().err
+    assert toolchain.main(["--workspace", "python"]) == 0

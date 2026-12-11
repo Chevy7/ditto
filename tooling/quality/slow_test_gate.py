@@ -30,6 +30,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from tooling.quality.required_suite_evidence import EvidenceError, load_marker_dump
@@ -608,6 +609,14 @@ def _report_outcome(
     return 1
 
 
+@dataclass(frozen=True, slots=True)
+class _MarkerSets:
+    collected: set[str]
+    slow: set[str]
+    unit: set[str]
+    integration: set[str]
+
+
 def _matches_head_target(file_part: str, target: str) -> bool:
     if file_part == target:
         return True
@@ -617,7 +626,7 @@ def _matches_head_target(file_part: str, target: str) -> bool:
 def _marker_sets_from_dump(
     dump: Mapping[str, list[str]],
     targets: Sequence[str] | None,
-) -> tuple[set[str], set[str], set[str], set[str]]:
+) -> _MarkerSets:
     """Derive total, exempt, unit, and integration nodeid sets from markers.json."""
     raw_collected: set[str] = set()
     raw_slow: set[str] = set()
@@ -640,7 +649,12 @@ def _marker_sets_from_dump(
             raw_unit.add(nodeid)
         if "integration" in marker_set:
             raw_integration.add(nodeid)
-    return raw_collected, raw_slow, raw_unit, raw_integration
+    return _MarkerSets(
+        collected=raw_collected,
+        slow=raw_slow,
+        unit=raw_unit,
+        integration=raw_integration,
+    )
 
 
 def _load_optional_markers(
@@ -649,29 +663,30 @@ def _load_optional_markers(
     if markers is None:
         return None
     markers_path = markers if markers.is_absolute() else root / markers
-    return load_marker_dump(markers_path)
+    dump = load_marker_dump(markers_path)
+    if not dump:
+        raise EvidenceError(f"marker dump is empty: {markers_path}")
+    return dump
 
 
 def _head_collection(
     root: Path,
     targets: Sequence[str] | None,
     marker_dump: Mapping[str, list[str]] | None,
-) -> tuple[set[str], tuple[set[str], set[str], set[str]] | None]:
+) -> tuple[set[str], _MarkerSets | None]:
     if marker_dump is not None:
-        raw_collected, raw_slow, raw_unit, raw_int = _marker_sets_from_dump(
-            marker_dump, targets
-        )
-        return raw_collected, (raw_slow, raw_unit, raw_int)
+        derived = _marker_sets_from_dump(marker_dump, targets)
+        return derived.collected, derived
     return collect_ids(targets, cwd=root), None
 
 
 def _resolve_marker_sets(
     root: Path,
     head_targets: Sequence[str] | None,
-    precomputed: tuple[set[str], set[str], set[str]] | None,
+    precomputed: _MarkerSets | None,
 ) -> tuple[set[str], set[str], set[str]]:
     if precomputed is not None:
-        return precomputed
+        return precomputed.slow, precomputed.unit, precomputed.integration
     return (
         collect_ids(head_targets, _EXEMPT_MARKER_EXPR, cwd=root),
         collect_ids(head_targets, "unit", cwd=root),

@@ -95,7 +95,9 @@ def _emit(required: set[str], deep: set[str]) -> None:
     full = required == set(FAST_JOBS) and deep == set(DEEP_JOBS)
     needs_deep_web_build = bool(deep & _DEEP_WEB_BUILD_CONSUMERS)
     output = (
-        f"required={json.dumps(sorted(required))}\ndeep={json.dumps(sorted(deep))}\n"
+        f"required={json.dumps(sorted(required))}\n"
+        f"deep={json.dumps(sorted(deep))}\n"
+        f"all_deep={json.dumps(sorted(DEEP_JOBS))}\n"
         f"full={str(full).lower()}\n"
         f"needs_deep_web_build={str(needs_deep_web_build).lower()}\n"
     )
@@ -150,14 +152,14 @@ def main() -> int:
     parser.parse_args()
     event = os.environ.get("GITHUB_EVENT_NAME", "")
     if event == "push":
-        # push 到 main：快速门沿用 PR 已验证的同树证据（#351）；深度层不再凭快速门
-        # 证据跳过，仅当 DEEP_EVIDENCE=verified 时收窄为 platform-smoke，否则按
-        # <BEFORE_SHA>..GITHUB_SHA 实际 diff 补跑适用深度车道（异常 fail-closed 全量）。
-        required = (
-            set(_ALWAYS)
-            if os.environ.get("MAIN_EVIDENCE") == "verified"
-            else set(FAST_JOBS)
-        )
+        # push 到 main：若快速门同树证据未验证（直接推送、树漂移、或冻结期间经
+        # --admin 合入的修复 PR），双层一律回退全量，确保全部冻结车道在 main
+        # 复跑并自动解冻。仅当 MAIN_EVIDENCE=verified 时收窄快速门；深度层再按
+        # DEEP_EVIDENCE=verified 收窄为 platform-smoke，否则按实际 diff 补跑。
+        if os.environ.get("MAIN_EVIDENCE") != "verified":
+            _emit(set(FAST_JOBS), set(DEEP_JOBS))
+            return 0
+        required = set(_ALWAYS)
         if os.environ.get("DEEP_EVIDENCE") == "verified":
             deep = {"platform-smoke"}
         else:

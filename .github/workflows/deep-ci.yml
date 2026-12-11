@@ -15,13 +15,14 @@ name: Deep CI
 permissions:
   contents: read
 concurrency:
-  group: deep-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: deep-ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.ref, github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   repository-policy:
     name: Repository policy (deep)
     outputs:
       deep: ${{ steps.scope.outputs.deep }}
+      all-deep: ${{ steps.scope.outputs.all_deep }}
       full: ${{ steps.scope.outputs.full }}
       needs-deep-web-build: ${{ steps.scope.outputs.needs_deep_web_build }}
       main-evidence: ${{ steps.evidence.outputs.outcome }}
@@ -312,6 +313,7 @@ jobs:
       - name: Require every selected deep job to succeed
         env:
           DEEP_JOBS: ${{ needs.repository-policy.outputs.deep }}
+          NEEDS_DEEP_WEB_BUILD: ${{ needs.repository-policy.outputs.needs-deep-web-build }}
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: |
           python3 - <<'PYTHON'
@@ -323,7 +325,7 @@ jobs:
           if not isinstance(deep, list) or needs.get("repository-policy", {}).get("result") != "success":
               raise SystemExit("Deep CI fail-closed: policy selection missing")
           expected = set(deep) | (
-              {"deep-web-build"} if set(deep) & {"system-e2e", "container-smoke"} else set()
+              {"deep-web-build"} if os.environ.get("NEEDS_DEEP_WEB_BUILD") == "true" else set()
           )
           failures = {
               name: needs.get(name, {}).get("result", "missing")
@@ -365,6 +367,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.DITTO_AGENT_PAT || github.token }}
           DEEP_RESULT: ${{ needs.deep-gate.result }}
+          DEEP_JOBS: ${{ needs.repository-policy.outputs.deep }}
+          ALL_DEEP_JOBS: ${{ needs.repository-policy.outputs.all-deep }}
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: |
           python3 - <<'PY'
@@ -403,29 +407,108 @@ jobs:
               except urllib.error.HTTPError as error:
                   return error.code, error.read().decode()
 
+          def parse_frozen_lanes(frozen_value):
+              frozen_raw = {
+                  part.strip().removeprefix("lanes=")
+                  for part in frozen_value.split(";")
+                  if part.strip().startswith("lanes=")
+              }
+              if not frozen_raw:
+                  return set()
+              return {item for item in next(iter(frozen_raw)).split(",") if item}
+
+          def parse_json_list(raw):
+              if not raw:
+                  return None
+              try:
+                  parsed = json.loads(raw)
+              except json.JSONDecodeError:
+                  return None
+              if not isinstance(parsed, list) or not all(
+                  isinstance(item, str) for item in parsed
+              ):
+                  return None
+              return set(parsed)
+
           lanes = {
               key: value.get("result")
               for key, value in needs.items()
               if key not in {"repository-policy", "deep-gate"}
           }
+          policy_ok = needs.get("repository-policy", {}).get("result") == "success"
+          selected_deep = parse_json_list(os.environ.get("DEEP_JOBS", ""))
+          all_deep_lanes = parse_json_list(os.environ.get("ALL_DEEP_JOBS", "")) or set()
+          green = {k for k, v in lanes.items() if v == "success"}
+          if policy_ok and all_deep_lanes and all_deep_lanes <= green:
+              green.add("repository-policy")
+
           if deep_result != "success":
-              failed = sorted(
+              failed_set = {
                   k for k, v in lanes.items() if v not in {"success", "skipped"}
-              )
-              if not failed:
-                  failed = ["repository-policy"]
-              value = (
-                  f"deep layer red on main; lanes={','.join(failed)}; "
-                  f"run={run_url}; sha={os.environ['GITHUB_SHA']}"
-              )
+              }
+              if not policy_ok or selected_deep is None:
+                  failed_set.add("repository-policy")
+              else:
+                  # Include selected lanes masked as skipped (e.g. when deep-web-build fails).
+                  failed_set |= {k for k in selected_deep if lanes.get(k) != "success"}
+              if not failed_set:
+                  failed_set.add("repository-policy")
+
               for attempt in range(3):
+                  # Monotonic union: read existing freeze so previously frozen lanes
+                  # skipped by this run are never erased on PATCH.
+                  get_status, get_body = call(f"{api}/{name}", "GET")
+                  if get_status == 403:
+                      print(
+                          "::warning::merge freeze cannot be read/set with this token "
+                          "(403); freeze mechanism is OFF — configure "
+                          "DITTO_AGENT_PAT or grant variables access to enable it"
+                      )
+                      sys.exit(0)
+                  if get_status == 200:
+                      existing = parse_frozen_lanes(json.loads(get_body)["value"])
+                      combined = sorted((existing - green) | failed_set)
+                      value = (
+                          f"deep layer red on main; lanes={','.join(combined)}; "
+                          f"run={run_url}; sha={os.environ['GITHUB_SHA']}"
+                      )
+                      patch_status, patch_body = call(
+                          f"{api}/{name}", "PATCH", {"value": value}
+                      )
+                      if patch_status in (200, 204):
+                          print(f"merge freeze set (updated): {value}")
+                          sys.exit(0)
+                      if patch_status == 403:
+                          print(
+                              "::warning::merge freeze cannot be set with this token "
+                              "(403); freeze mechanism is OFF — configure "
+                              "DITTO_AGENT_PAT or grant variables access to enable it"
+                          )
+                          sys.exit(0)
+                      print(
+                          f"freeze update attempt {attempt + 1} failed: "
+                          f"{patch_status} {patch_body[:200]}",
+                          file=sys.stderr,
+                      )
+                      time.sleep(5)
+                      continue
+                  if get_status != 404:
+                      print(
+                          f"freeze read attempt {attempt + 1} failed: "
+                          f"{get_status} {get_body[:200]}",
+                          file=sys.stderr,
+                      )
+                      time.sleep(5)
+                      continue
+
+                  combined = sorted(failed_set)
+                  value = (
+                      f"deep layer red on main; lanes={','.join(combined)}; "
+                      f"run={run_url}; sha={os.environ['GITHUB_SHA']}"
+                  )
                   status, body = call(api, "POST", {"name": name, "value": value})
                   if status in (201, 204):
                       print(f"merge freeze set (created): {value}")
-                      sys.exit(0)
-                  patch_status, _ = call(f"{api}/{name}", "PATCH", {"value": value})
-                  if patch_status in (200, 204):
-                      print(f"merge freeze set (updated): {value}")
                       sys.exit(0)
                   if status == 403:
                       # 与读侧一致的降级：POST 403=token 无变量写能力，机制
@@ -436,7 +519,10 @@ jobs:
                           "DITTO_AGENT_PAT or grant variables access to enable it"
                       )
                       sys.exit(0)
-                  print(f"freeze write attempt {attempt + 1} failed: {status} {body[:200]}", file=sys.stderr)
+                  print(
+                      f"freeze write attempt {attempt + 1} failed: {status} {body[:200]}",
+                      file=sys.stderr,
+                  )
                   time.sleep(5)
               print("failed to set merge freeze variable after retries", file=sys.stderr)
               sys.exit(1)
@@ -458,29 +544,7 @@ jobs:
           if status != 200:
               print(f"freeze read failed with {status}; leaving state untouched", file=sys.stderr)
               sys.exit(1)
-          frozen_value = json.loads(body)["value"]
-          frozen_raw = {
-              part.strip().removeprefix("lanes=")
-              for part in frozen_value.split(";")
-              if part.strip().startswith("lanes=")
-          }
-          frozen_lanes = (
-              set(next(iter(frozen_raw)).split(",")) if frozen_raw else set()
-          )
-          all_deep_lanes = {
-              "platform-smoke",
-              "container-smoke",
-              "system-e2e",
-              "backend-capacity",
-              "web-prototype",
-              "security-full",
-          }
-          green = {k for k, v in lanes.items() if v == "success"}
-          if (
-              needs.get("repository-policy", {}).get("result") == "success"
-              and all_deep_lanes <= green
-          ):
-              green.add("repository-policy")
+          frozen_lanes = parse_frozen_lanes(json.loads(body)["value"])
           if not frozen_lanes <= green:
               print(
                   "merge freeze kept: red lanes not re-run green this run; "

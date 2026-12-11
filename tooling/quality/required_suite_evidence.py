@@ -35,9 +35,12 @@ def load_marker_dump(path: Path) -> dict[str, list[str]]:
     except (OSError, json.JSONDecodeError) as error:
         raise EvidenceError(f"marker dump unreadable: {error}") from error
     if not isinstance(dump, dict) or not all(
-        isinstance(markers, list) for markers in dump.values()
+        isinstance(nodeid, str)
+        and isinstance(markers, list)
+        and all(isinstance(marker, str) for marker in markers)
+        for nodeid, markers in dump.items()
     ):
-        raise EvidenceError("marker dump is not a {nodeid: [markers]} mapping")
+        raise EvidenceError("marker dump is not a {nodeid: [str]} mapping")
     return dump
 
 

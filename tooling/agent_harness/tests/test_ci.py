@@ -38,18 +38,29 @@ def gate_failures(required: set[str], results: Mapping[str, object]) -> bool:
     return completed.returncode != 0
 
 
-def deep_gate_failures(deep: set[str], results: Mapping[str, object]) -> bool:
+def deep_gate_failures(
+    deep: set[str],
+    results: Mapping[str, object],
+    *,
+    needs_deep_web_build: bool | None = None,
+) -> bool:
     workflow = yaml.safe_load(
         (
             Path(__file__).resolve().parents[3] / ".github/workflows/deep-ci.yml"
         ).read_text()
     )
     script = workflow["jobs"]["deep-gate"]["steps"][0]["run"]
+    needs_web = (
+        bool(deep & {"system-e2e", "container-smoke"})
+        if needs_deep_web_build is None
+        else needs_deep_web_build
+    )
     completed = subprocess.run(
         ["bash", "-c", script],
         env={
             **os.environ,
             "DEEP_JOBS": json.dumps(sorted(deep)),
+            "NEEDS_DEEP_WEB_BUILD": str(needs_web).lower(),
             "NEEDS_JSON": json.dumps(results),
         },
         capture_output=True,
@@ -218,6 +229,7 @@ class CiTests(unittest.TestCase):
                 "security-quick",
             ]
             assert json.loads(outputs["deep"]) == ["platform-smoke"]
+            assert json.loads(outputs["all_deep"]) == sorted(DEEP_JOBS)
             assert outputs["full"] == "false"
             assert outputs["needs_deep_web_build"] == "false"
 
@@ -309,6 +321,35 @@ class CiTests(unittest.TestCase):
             assert set(json.loads(outputs["deep"])) == set(DEEP_JOBS)
             assert outputs["needs_deep_web_build"] == "true"
 
+            # When MAIN_EVIDENCE is not verified (e.g. --admin merge during an
+            # active merge freeze), push MUST run full DEEP_JOBS even when
+            # DEEP_EVIDENCE=verified or the diff is backend-only, so frozen
+            # lanes re-run on main and auto-unfreeze.
+            for deep_ev in ("verified", "full-required"):
+                output.unlink()
+                subprocess.run(
+                    [sys.executable, "-m", "tooling.agent_harness.ci", "select"],
+                    cwd=root,
+                    env={
+                        **os.environ,
+                        "PYTHONPATH": str(repo),
+                        "GITHUB_EVENT_NAME": "push",
+                        "CHECK_BASE_SHA": before,
+                        "GITHUB_SHA": after,
+                        "MAIN_EVIDENCE": "full-required",
+                        "DEEP_EVIDENCE": deep_ev,
+                        "GITHUB_OUTPUT": str(output),
+                    },
+                    check=True,
+                    capture_output=True,
+                )
+                outputs = dict(
+                    line.split("=", 1) for line in output.read_text().splitlines()
+                )
+                assert set(json.loads(outputs["required"])) == set(FAST_JOBS)
+                assert set(json.loads(outputs["deep"])) == set(DEEP_JOBS)
+                assert outputs["needs_deep_web_build"] == "true"
+
     def test_push_without_verified_evidence_requires_full_gate(self) -> None:
         """#351：证据未 verified 或无有效 base 时 push 退回全量."""
         import subprocess as sp
@@ -317,6 +358,7 @@ class CiTests(unittest.TestCase):
         repo = Path(__file__).resolve().parents[3]
         for main_ev, deep_ev, expected_fast, expected_deep, expected_web_build in (
             ("full-required", "full-required", FAST_JOBS, DEEP_JOBS, "true"),
+            ("full-required", "verified", FAST_JOBS, DEEP_JOBS, "true"),
             ("", "", FAST_JOBS, DEEP_JOBS, "true"),
             (
                 "verified",
@@ -450,10 +492,17 @@ class CiTests(unittest.TestCase):
         workflows = Path(__file__).resolve().parents[3] / ".github/workflows"
         for filename in ("ci.yml", "deep-ci.yml", "security.yml"):
             workflow = yaml.safe_load((workflows / filename).read_text())
+            concurrency = workflow["concurrency"]
             assert (
-                workflow["concurrency"]["cancel-in-progress"]
+                concurrency["cancel-in-progress"]
                 == "${{ github.event_name == 'pull_request' }}"
             ), filename
+            # Non-PR runs must isolate concurrency groups by github.run_id so a
+            # 3rd push to main cannot cancel a queued 2nd push.
+            assert "github.run_id" in concurrency["group"], filename
+            assert "github.event_name == 'pull_request'" in concurrency["group"], (
+                filename
+            )
 
 
 def test_ordinary_scopes_keep_required_cross_stack_proof() -> None:

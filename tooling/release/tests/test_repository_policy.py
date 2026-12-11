@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -125,8 +126,13 @@ def _run_freeze_manager(
     needs: dict[str, dict[str, str]],
     deep_result: str,
     stub_states: dict[str, list],
+    *,
+    selected_deep: list[str] | None = None,
+    all_deep: list[str] | None = None,
 ) -> tuple[int, str]:
     """Run the freeze-manager python body against a stubbed variables API."""
+    from tooling.agent_harness.ci import DEEP_JOBS
+
     workflow = _workflow("deep-ci.yml")
     script = workflow["jobs"]["freeze-manager"]["steps"][0]["run"]
     body = script.split("<<'PY'\n", 1)[1].rsplit("\n          PY", 1)[0]
@@ -150,6 +156,20 @@ def _run_freeze_manager(
         "    return _Resp(code, payload)\n"
         "urllib.request.urlopen = _fake_urlopen\n"
     )
+    resolved_needs = {
+        "repository-policy": {"result": "success"},
+        **needs,
+    }
+    inferred_selected = (
+        selected_deep
+        if selected_deep is not None
+        else sorted(
+            k
+            for k, v in resolved_needs.items()
+            if k in DEEP_JOBS and v.get("result") != "skipped"
+        )
+    )
+    resolved_all_deep = sorted(DEEP_JOBS) if all_deep is None else all_deep
     with tempfile.TemporaryDirectory() as temporary:
         path = Path(temporary) / "freeze_manager.py"
         path.write_text(stub + body, encoding="utf-8")
@@ -164,7 +184,9 @@ def _run_freeze_manager(
                 "GITHUB_SHA": "s" * 8,
                 "STUB_STATES": json.dumps(stub_states),
                 "DEEP_RESULT": deep_result,
-                "NEEDS_JSON": json.dumps(needs),
+                "DEEP_JOBS": json.dumps(inferred_selected),
+                "ALL_DEEP_JOBS": json.dumps(resolved_all_deep),
+                "NEEDS_JSON": json.dumps(resolved_needs),
             },
             capture_output=True,
             text=True,
@@ -196,6 +218,42 @@ def test_merge_freeze_state_machine() -> None:
         assert "system-e2e" not in output
         assert "web-prototype" not in output
 
+        # Monotonic union: a later failing run that skips an already-frozen lane
+        # must preserve that lane in PATCH rather than erasing it.
+        code, output = _run_freeze_manager(
+            patches,
+            {
+                "platform-smoke": {"result": "success"},
+                "backend-capacity": {"result": "failure"},
+                "container-smoke": {"result": "skipped"},
+            },
+            "failure",
+            {
+                "GET /DEEP_LAYER_MERGE_FREEZE": [200, frozen],
+                "PATCH /DEEP_LAYER_MERGE_FREEZE": [204, {}],
+            },
+        )
+        assert code == 0
+        assert "updated" in output
+        assert "lanes=backend-capacity,container-smoke;" in output
+
+        # When deep-web-build fails, GitHub marks downstream selected lanes
+        # skipped; freeze-manager must still record those owed lanes in lanes=.
+        code, output = _run_freeze_manager(
+            patches,
+            {
+                "deep-web-build": {"result": "failure"},
+                "platform-smoke": {"result": "success"},
+                "system-e2e": {"result": "skipped"},
+                "container-smoke": {"result": "skipped"},
+            },
+            "failure",
+            {"POST /variables": [201, {}]},
+            selected_deep=["container-smoke", "platform-smoke", "system-e2e"],
+        )
+        assert code == 0
+        assert "lanes=container-smoke,deep-web-build,system-e2e;" in output
+
         # If every lane was skipped (e.g. repository-policy failed), fail closed
         # to lanes=repository-policy, and only unfreeze once all deep lanes pass.
         code, output = _run_freeze_manager(
@@ -207,6 +265,7 @@ def test_merge_freeze_state_machine() -> None:
             },
             "failure",
             {"POST /variables": [201, {}]},
+            selected_deep=[],
         )
         assert code == 0
         assert "lanes=repository-policy;" in output
@@ -408,7 +467,9 @@ def test_backend_coverage_merges_shards_and_enforces_the_floor() -> None:
         "--branch-baseline tooling/quality/coverage_baseline.json"
         in coverage_step["run"]
     )
-    assert '--base "$BASE_SHA"' in coverage_step["run"]
+    assert "HEAD^2" in coverage_step["run"]
+    assert "HEAD^1" in coverage_step["run"]
+    assert '--base "$patch_base"' in coverage_step["run"]
     # 黄金快照基线与 slow_test_gate 复用 marker-dump 均在 backend-tests 生效。
     assert any(
         step.get("run") == "task test -- --snapshot" for step in backend["steps"]
@@ -422,7 +483,7 @@ def test_backend_coverage_merges_shards_and_enforces_the_floor() -> None:
     # architecture-harness 回归浅克隆，不再全史拉取。
     arch_checkout = workflow["jobs"]["architecture-harness"]["steps"][0]
     assert arch_checkout.get("with", {}).get("fetch-depth") != 0
-    # web-quality 在 PR 上以纯 stdlib coverage_gate 强制前端 Patch 覆盖率门。
+    # web-quality 在 PR 上以纯 stdlib coverage_gate + HEAD^1 强制前端 Patch 覆盖率门。
     web_steps = workflow["jobs"]["web-quality"]["steps"]
     web_patch = next(
         step
@@ -431,6 +492,10 @@ def test_backend_coverage_merges_shards_and_enforces_the_floor() -> None:
     )
     assert "--web-json apps/web/coverage/coverage-final.json" in web_patch["run"]
     assert "python3 -m tooling.quality.coverage_gate" in web_patch["run"]
+    assert "HEAD^2" in web_patch["run"]
+    assert "HEAD^1" in web_patch["run"]
+    assert '--base "$patch_base"' in web_patch["run"]
+    assert "--unshallow" not in web_patch["run"]
     assert "continue-on-error" not in web_patch
     # 分片证据参与合并（#225）；capacity 慢车道移深度层（#538），快速门
     # 合并不再消费其工件——其自身证据由深度层 job 保全。
@@ -711,6 +776,136 @@ def test_gitleaks_scan_is_single_version_and_digest_pinned() -> None:
     scan_run = gitleaks_steps[1]["run"]
     assert "${BASE_SHA}..${HEAD_SHA}" in scan_run
     assert "--all" in scan_run
+    assert "--max-parents=0" in scan_run
+
+
+def _git_out(cwd: Path, *args: str) -> str:
+    git_bin = shutil.which("git")
+    assert git_bin is not None
+    return subprocess.check_output(  # noqa: S603 - fixed git command in temp repo
+        [git_bin, *args], cwd=cwd, text=True
+    ).strip()
+
+
+def _run_gitleaks_prep(
+    clone: Path,
+    origin: Path,
+    ref_num: str,
+    prep_script: str,
+    *,
+    base_sha: str,
+    head_sha: str,
+    pr_commits: str,
+) -> subprocess.CompletedProcess[str]:
+    bash_bin = shutil.which("bash")
+    assert bash_bin is not None
+    clone.mkdir()
+    _git_out(clone, "init")
+    _git_out(clone, "remote", "add", "origin", str(origin))
+    _git_out(
+        clone,
+        "fetch",
+        "--no-tags",
+        "--depth=2",
+        "origin",
+        f"+refs/pull/{ref_num}/merge:refs/remotes/pull/{ref_num}/merge",
+    )
+    _git_out(clone, "checkout", "--force", f"refs/remotes/pull/{ref_num}/merge")
+    return subprocess.run(  # noqa: S603 - executes checked-in security.yml guard
+        [bash_bin, "-euo", "pipefail", "-c", prep_script],
+        cwd=clone,
+        env={
+            **os.environ,
+            "EVENT_NAME": "pull_request",
+            "FULL_ANALYSIS": "false",
+            "BASE_SHA": base_sha,
+            "HEAD_SHA": head_sha,
+            "PR_NUMBER": ref_num,
+            "PR_COMMITS": pr_commits,
+            "GH_TOKEN": "stub",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def _commit_file(repo: Path, filename: str, content: str, msg: str) -> str:
+    (repo / filename).write_text(content, encoding="utf-8")
+    _git_out(repo, "add", ".")
+    _git_out(repo, "commit", "-m", msg)
+    return _git_out(repo, "rev-parse", "HEAD")
+
+
+def test_gitleaks_incremental_guard_handles_merge_and_force_push() -> None:
+    """PR gitleaks fetch guard must reject shallow roots and survive force-pushes."""
+    scan_run = _workflow("security.yml")["jobs"]["gitleaks"]["steps"][1]["run"]
+    prep_script = (
+        scan_run.split("docker run --rm", 1)[0] + '\necho "LOG_OPTS=$log_opts"\n'
+    )
+    with tempfile.TemporaryDirectory() as temporary:
+        tmp = Path(temporary)
+        origin = tmp / "origin"
+        origin.mkdir()
+        _git_out(origin, "init", "-b", "main")
+        _git_out(origin, "config", "user.name", "Test")
+        _git_out(origin, "config", "user.email", "test@example.invalid")
+        _git_out(origin, "config", "uploadpack.allowReachableSHA1InWant", "true")
+        _commit_file(origin, "m0.txt", "m0\n", "m0")
+        _git_out(origin, "checkout", "-b", "pr")
+        c1 = _commit_file(origin, "c1.txt", "c1\n", "c1")
+
+        _git_out(origin, "checkout", "main")
+        m25 = ""
+        for idx in range(1, 26):
+            m25 = _commit_file(origin, f"m{idx}.txt", f"m{idx}\n", f"m{idx}")
+
+        _git_out(origin, "checkout", "pr")
+        _git_out(origin, "merge", "--no-ff", "main", "-m", "c2 merge main")
+        c2 = _git_out(origin, "rev-parse", "HEAD")
+        _git_out(origin, "update-ref", "refs/pull/42/head", c2)
+        _git_out(origin, "checkout", "-b", "pr-merge", m25)
+        _git_out(origin, "merge", "--no-ff", "pr", "-m", "synthetic merge")
+        _git_out(
+            origin,
+            "update-ref",
+            "refs/pull/42/merge",
+            _git_out(origin, "rev-parse", "HEAD"),
+        )
+
+        clone1 = tmp / "clone1"
+        res1 = _run_gitleaks_prep(
+            clone1, origin, "42", prep_script, base_sha=m25, head_sha=c2, pr_commits="2"
+        )
+        assert res1.returncode == 0, res1.stderr
+        assert f"LOG_OPTS={m25}..{c2}" in res1.stdout
+        assert set(_git_out(clone1, "rev-list", f"{m25}..{c2}").splitlines()) == {
+            c1,
+            c2,
+        }
+        assert _git_out(clone1, "rev-list", "--max-parents=0", f"{m25}..{c2}") == ""
+
+        # Force-push moves refs/pull/43/head after depth-2 checkout of Merge(m25, a1).
+        _git_out(origin, "checkout", "-b", "pr-force", m25)
+        a1 = _commit_file(origin, "a1.txt", "a1\n", "a1")
+        _git_out(origin, "checkout", "-b", "pr-force-merge", m25)
+        _git_out(origin, "merge", "--no-ff", "pr-force", "-m", "synthetic merge a1")
+        _git_out(
+            origin,
+            "update-ref",
+            "refs/pull/43/merge",
+            _git_out(origin, "rev-parse", "HEAD"),
+        )
+        _git_out(origin, "checkout", "-b", "pr-force-v2", m25)
+        a2 = _commit_file(origin, "a2.txt", "a2\n", "a2 force pushed")
+        _git_out(origin, "update-ref", "refs/pull/43/head", a2)
+
+        clone2 = tmp / "clone2"
+        res2 = _run_gitleaks_prep(
+            clone2, origin, "43", prep_script, base_sha=m25, head_sha=a1, pr_commits="1"
+        )
+        assert res2.returncode == 0, res2.stderr
+        assert set(_git_out(clone2, "rev-list", f"{m25}..{a1}").splitlines()) == {a1}
 
 
 def test_setup_toolchain_and_macos_libomp_cache_isolate_runtimes() -> None:

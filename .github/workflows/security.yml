@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: security-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: security-${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.ref, github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -71,7 +71,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: ${{ (github.event_name == 'pull_request' && !inputs.full-analysis) && 1 || 0 }}
+          fetch-depth: ${{ (github.event_name == 'pull_request' && !inputs.full-analysis) && 2 || 0 }}
           persist-credentials: false
       - name: Gitleaks scan
         env:
@@ -91,13 +91,43 @@ jobs:
             fi
             depth=$(( ${PR_COMMITS:-1} + 2 ))
             auth_header="$(python3 -c 'import base64, os; print("AUTHORIZATION: basic " + base64.b64encode(("x-access-token:" + os.environ["GH_TOKEN"]).encode()).decode())')"
-            git -c "http.https://github.com/.extraheader=${auth_header}" \
-              fetch --no-tags --depth="$depth" origin "+refs/pull/${PR_NUMBER}/head:refs/remotes/pull/${PR_NUMBER}/head"
+            if ! git -c "http.https://github.com/.extraheader=${auth_header}" \
+                fetch --no-tags --depth="$depth" origin "$HEAD_SHA"; then
+              git -c "http.https://github.com/.extraheader=${auth_header}" \
+                fetch --no-tags --depth="$depth" origin "+refs/pull/${PR_NUMBER}/head:refs/remotes/pull/${PR_NUMBER}/head"
+            fi
             git -c "http.https://github.com/.extraheader=${auth_header}" \
               fetch --no-tags --depth=20 origin "$BASE_SHA"
-            if ! git merge-base "$BASE_SHA" "$HEAD_SHA" >/dev/null 2>&1; then
-              git -c "http.https://github.com/.extraheader=${auth_header}" \
-                fetch --no-tags --unshallow origin "$BASE_SHA" "+refs/pull/${PR_NUMBER}/head:refs/remotes/pull/${PR_NUMBER}/head"
+            git_dir="$(git rev-parse --git-dir)"
+            need_unshallow=0
+            if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null || ! git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null; then
+              need_unshallow=1
+            elif ! git merge-base "$BASE_SHA" "$HEAD_SHA" >/dev/null 2>&1; then
+              need_unshallow=1
+            elif [ -f "${git_dir}/shallow" ] && [ -n "$(git rev-list --max-parents=0 "${BASE_SHA}..${HEAD_SHA}" 2>/dev/null)" ]; then
+              need_unshallow=1
+            fi
+            if [ "$need_unshallow" -eq 1 ]; then
+              if [ -f "${git_dir}/shallow" ]; then
+                if ! git -c "http.https://github.com/.extraheader=${auth_header}" \
+                    fetch --no-tags --unshallow origin "$BASE_SHA" "$HEAD_SHA"; then
+                  git -c "http.https://github.com/.extraheader=${auth_header}" \
+                    fetch --no-tags --unshallow origin "$BASE_SHA" "+refs/pull/${PR_NUMBER}/head:refs/remotes/pull/${PR_NUMBER}/head"
+                fi
+              else
+                if ! git -c "http.https://github.com/.extraheader=${auth_header}" \
+                    fetch --no-tags origin "$BASE_SHA" "$HEAD_SHA"; then
+                  git -c "http.https://github.com/.extraheader=${auth_header}" \
+                    fetch --no-tags origin "$BASE_SHA" "+refs/pull/${PR_NUMBER}/head:refs/remotes/pull/${PR_NUMBER}/head"
+                fi
+              fi
+            fi
+            git cat-file -e "${BASE_SHA}^{commit}"
+            git cat-file -e "${HEAD_SHA}^{commit}"
+            git merge-base "$BASE_SHA" "$HEAD_SHA" >/dev/null
+            if [ -f "${git_dir}/shallow" ] && [ -n "$(git rev-list --max-parents=0 "${BASE_SHA}..${HEAD_SHA}")" ]; then
+              echo "gitleaks fail-closed: shallow root remains in ${BASE_SHA}..${HEAD_SHA}" >&2
+              exit 1
             fi
             log_opts="${BASE_SHA}..${HEAD_SHA}"
           fi

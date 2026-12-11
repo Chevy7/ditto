@@ -69,6 +69,9 @@ def _responder(
     main_tree: str = "t" * 40,
     tested_commit: str | None = _MERGE,
     artifacts: list[dict[str, Any]] | None = None,
+    deep_runs: list[dict[str, Any]] | None = None,
+    deep_jobs: list[dict[str, Any]] | None = None,
+    deep_artifacts: list[dict[str, Any]] | None = None,
 ) -> Callable[[str], Any]:
     runs = (
         workflow_runs
@@ -90,22 +93,55 @@ def _responder(
     artifact_list = (
         artifacts if artifacts is not None else [{"id": 99, "name": "tested-commit-7"}]
     )
+    d_runs = (
+        deep_runs
+        if deep_runs is not None
+        else [
+            {
+                "id": 17,
+                "event": "pull_request",
+                "conclusion": "success",
+                "head_sha": _HEAD,
+            }
+        ]
+    )
+    d_jobs = (
+        deep_jobs
+        if deep_jobs is not None
+        else [{"name": "Deep CI gate", "conclusion": "success"}]
+    )
+    d_artifacts = (
+        deep_artifacts
+        if deep_artifacts is not None
+        else [{"id": 199, "name": "tested-commit-deep-17"}]
+    )
     detail = pull_detail if pull_detail is not None else _pull()
+    suffix_responses: list[tuple[str, Any]] = [
+        (f"/commits/{_COMMIT}/pulls", pulls if pulls is not None else [detail]),
+        ("/pulls/42", detail),
+        (f"/git/commits/{_MERGE}", {"tree": {"sha": head_tree}}),
+        (f"/git/commits/{_COMMIT}", {"tree": {"sha": main_tree}}),
+    ]
+    contains_responses: list[tuple[str, Any]] = [
+        ("/actions/workflows/deep-ci.yml/runs", {"workflow_runs": d_runs}),
+        ("/actions/workflows/ci.yml/runs", {"workflow_runs": runs}),
+        ("/actions/runs/17/jobs", {"jobs": d_jobs}),
+        ("/actions/runs/7/jobs", {"jobs": jobs}),
+        ("/actions/runs/17/artifacts", {"artifacts": d_artifacts}),
+        ("/actions/runs/7/artifacts", {"artifacts": artifact_list}),
+    ]
 
     def route(endpoint: str) -> Any:
-        if endpoint.endswith(f"/commits/{_COMMIT}/pulls"):
-            return pulls if pulls is not None else [detail]
-        if endpoint.endswith("/pulls/42"):
-            return detail
-        if "/actions/workflows/ci.yml/runs" in endpoint:
-            return {"workflow_runs": runs}
-        if endpoint.endswith("/artifacts/99/zip"):
+        if endpoint.endswith(("/artifacts/199/zip", "/artifacts/99/zip")):
             raise _RawZip(_shard_zip(tested_commit))
+        for suffix, response in suffix_responses:
+            if endpoint.endswith(suffix):
+                return response
+        for marker, response in contains_responses:
+            if marker in endpoint:
+                return response
         if "/actions/runs/" in endpoint and "/jobs" in endpoint:
             return {"jobs": jobs}
-        if endpoint.endswith((f"/git/commits/{_MERGE}", f"/git/commits/{_COMMIT}")):
-            sha = head_tree if endpoint.endswith(_MERGE) else main_tree
-            return {"tree": {"sha": sha}}
         if "/actions/runs/" in endpoint and "/artifacts" in endpoint:
             return {"artifacts": artifact_list}
         raise AssertionError(f"unexpected endpoint: {endpoint}")
@@ -298,97 +334,8 @@ def test_observe_parses_evidence_outcome_from_logs(
     ]
 
 
-def _deep_responder(
-    *,
-    pulls: list[dict[str, Any]] | None = None,
-    pull_detail: dict[str, Any] | None = None,
-    deep_runs: list[dict[str, Any]] | None = None,
-    deep_jobs: list[dict[str, Any]] | None = None,
-    head_tree: str = "t" * 40,
-    main_tree: str = "t" * 40,
-    tested_commit: str | None = _MERGE,
-    deep_artifacts: list[dict[str, Any]] | None = None,
-    fast_runs: list[dict[str, Any]] | None = None,
-    fast_jobs: list[dict[str, Any]] | None = None,
-    fast_artifacts: list[dict[str, Any]] | None = None,
-) -> Callable[[str], Any]:
-    detail = pull_detail if pull_detail is not None else _pull()
-    d_runs = (
-        deep_runs
-        if deep_runs is not None
-        else [
-            {
-                "id": 17,
-                "event": "pull_request",
-                "conclusion": "success",
-                "head_sha": _HEAD,
-            }
-        ]
-    )
-    d_jobs = (
-        deep_jobs
-        if deep_jobs is not None
-        else [{"name": "Deep CI gate", "conclusion": "success"}]
-    )
-    d_artifacts = (
-        deep_artifacts
-        if deep_artifacts is not None
-        else [{"id": 199, "name": "tested-commit-deep-17"}]
-    )
-    f_runs = (
-        fast_runs
-        if fast_runs is not None
-        else [
-            {
-                "id": 7,
-                "event": "pull_request",
-                "conclusion": "success",
-                "head_sha": _HEAD,
-            }
-        ]
-    )
-    f_jobs = (
-        fast_jobs
-        if fast_jobs is not None
-        else [{"name": "CI gate", "conclusion": "success"}]
-    )
-    f_artifacts = (
-        fast_artifacts
-        if fast_artifacts is not None
-        else [{"id": 99, "name": "tested-commit-7"}]
-    )
-
-    suffix_responses: list[tuple[str, Any]] = [
-        (f"/commits/{_COMMIT}/pulls", pulls if pulls is not None else [detail]),
-        ("/pulls/42", detail),
-        (f"/git/commits/{_MERGE}", {"tree": {"sha": head_tree}}),
-        (f"/git/commits/{_COMMIT}", {"tree": {"sha": main_tree}}),
-    ]
-    contains_responses: list[tuple[str, Any]] = [
-        ("/actions/workflows/deep-ci.yml/runs", {"workflow_runs": d_runs}),
-        ("/actions/workflows/ci.yml/runs", {"workflow_runs": f_runs}),
-        ("/actions/runs/17/jobs", {"jobs": d_jobs}),
-        ("/actions/runs/7/jobs", {"jobs": f_jobs}),
-        ("/actions/runs/17/artifacts", {"artifacts": d_artifacts}),
-        ("/actions/runs/7/artifacts", {"artifacts": f_artifacts}),
-    ]
-
-    def route(endpoint: str) -> Any:
-        if endpoint.endswith(("/artifacts/199/zip", "/artifacts/99/zip")):
-            raise _RawZip(_shard_zip(tested_commit))
-        for suffix, response in suffix_responses:
-            if endpoint.endswith(suffix):
-                return response
-        for marker, response in contains_responses:
-            if marker in endpoint:
-                return response
-        raise AssertionError(f"unexpected endpoint: {endpoint}")
-
-    return route
-
-
 def test_verify_deep_happy_chain_verifies(monkeypatch: pytest.MonkeyPatch) -> None:
-    _install(monkeypatch, _deep_responder())
+    _install(monkeypatch, _responder())
     outcome, reasons = verify_deep(_COMMIT)
     assert outcome == VERIFIED
     assert any("Deep CI gate succeeded" in r for r in reasons)
@@ -398,7 +345,7 @@ def test_verify_deep_happy_chain_verifies(monkeypatch: pytest.MonkeyPatch) -> No
 def test_verify_deep_missing_run_requires_full(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _install(monkeypatch, _deep_responder(deep_runs=[]))
+    _install(monkeypatch, _responder(deep_runs=[]))
     outcome, reasons = verify_deep(_COMMIT)
     assert outcome == FULL_REQUIRED
     assert any("deep-ci.yml" in r for r in reasons)
@@ -409,7 +356,7 @@ def test_verify_deep_failed_gate_requires_full(
 ) -> None:
     _install(
         monkeypatch,
-        _deep_responder(deep_jobs=[{"name": "Deep CI gate", "conclusion": "failure"}]),
+        _responder(deep_jobs=[{"name": "Deep CI gate", "conclusion": "failure"}]),
     )
     outcome, reasons = verify_deep(_COMMIT)
     assert outcome == FULL_REQUIRED
@@ -421,7 +368,7 @@ def test_verify_deep_in_progress_run_requires_full(
 ) -> None:
     _install(
         monkeypatch,
-        _deep_responder(
+        _responder(
             deep_runs=[
                 {
                     "id": 17,
@@ -442,12 +389,12 @@ def test_verify_deep_missing_or_wrong_prefix_artifact_requires_full(
     # A fast-gate tested-commit- artifact must NOT satisfy deep evidence.
     _install(
         monkeypatch,
-        _deep_responder(deep_artifacts=[{"id": 99, "name": "tested-commit-17"}]),
+        _responder(deep_artifacts=[{"id": 99, "name": "tested-commit-17"}]),
     )
     outcome, _reasons = verify_deep(_COMMIT)
     assert outcome == FULL_REQUIRED
 
-    _install(monkeypatch, _deep_responder(deep_artifacts=[]))
+    _install(monkeypatch, _responder(deep_artifacts=[]))
     outcome, _reasons = verify_deep(_COMMIT)
     assert outcome == FULL_REQUIRED
 
@@ -455,7 +402,7 @@ def test_verify_deep_missing_or_wrong_prefix_artifact_requires_full(
 def test_verify_deep_tree_mismatch_requires_full(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _install(monkeypatch, _deep_responder(head_tree="x" * 40, main_tree="y" * 40))
+    _install(monkeypatch, _responder(head_tree="x" * 40, main_tree="y" * 40))
     outcome, reasons = verify_deep(_COMMIT)
     assert outcome == FULL_REQUIRED
     assert any("tested tree != final main tree" in r for r in reasons)
@@ -504,7 +451,7 @@ def test_resolve_base_sha_prefers_pr_base_and_falls_back_to_parent(
 def test_cli_verify_emits_fast_deep_and_base_sha_outputs(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    _install(monkeypatch, _deep_responder(deep_runs=[]))
+    _install(monkeypatch, _responder(deep_runs=[]))
     out_file = tmp_path / "github_output.txt"
     code = evidence_main(["verify", "--commit", _COMMIT, "--output", str(out_file)])
     assert code == 0

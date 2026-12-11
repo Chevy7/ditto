@@ -609,33 +609,42 @@ def test_markers_dump_replaces_all_head_collect_ids_and_matches_live(
 def test_markers_dump_malformed_fails_closed_and_report_mode_absorbs(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    bad = tmp_path / "bad-markers.json"
-    bad.write_text("{not valid json", encoding="utf-8")
     monkeypatch.setattr(gate, "resolve_base", lambda base, root: "base0000")
     monkeypatch.setattr(gate, "changed_test_files", lambda base, root: ({}, {}))
 
-    with pytest.raises(EvidenceError):
-        gate.main(
-            [
-                "--junit-glob",
-                "junit-*.xml",
-                "--root",
-                str(tmp_path),
-                "--markers",
-                str(bad),
-            ]
+    cases = [
+        ("invalid-json.json", "{not valid json"),
+        ("empty.json", "{}"),
+        (
+            "non-string-markers.json",
+            json.dumps({"packages/x/tests/unit/test_u.py::test_u": [["bad"]]}),
+        ),
+    ]
+    for filename, payload in cases:
+        bad = tmp_path / filename
+        bad.write_text(payload, encoding="utf-8")
+        with pytest.raises(EvidenceError):
+            gate.main(
+                [
+                    "--junit-glob",
+                    "junit-*.xml",
+                    "--root",
+                    str(tmp_path),
+                    "--markers",
+                    str(bad),
+                ]
+            )
+        assert (
+            gate.main(
+                [
+                    "--junit-glob",
+                    "junit-*.xml",
+                    "--root",
+                    str(tmp_path),
+                    "--markers",
+                    str(bad),
+                    "--report",
+                ]
+            )
+            == 0
         )
-    assert (
-        gate.main(
-            [
-                "--junit-glob",
-                "junit-*.xml",
-                "--root",
-                str(tmp_path),
-                "--markers",
-                str(bad),
-                "--report",
-            ]
-        )
-        == 0
-    )

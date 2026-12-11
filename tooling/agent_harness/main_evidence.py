@@ -17,6 +17,7 @@ import json
 import os
 import subprocess
 import zipfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +28,33 @@ _ZERO_SHA = "0" * _SHA_LENGTH
 _HEX_CHARS = frozenset("0123456789abcdef")
 _FAST_ARTIFACT_PREFIX = "tested-commit-"
 _DEEP_ARTIFACT_PREFIX = "tested-commit-deep-"
+
+
+@dataclass(frozen=True, slots=True)
+class _WorkflowSpec:
+    workflow: str
+    gate_job: str
+    artifact_prefix: str
+
+
+_FAST_SPEC = _WorkflowSpec(
+    workflow="ci.yml",
+    gate_job="CI gate",
+    artifact_prefix=_FAST_ARTIFACT_PREFIX,
+)
+_DEEP_SPEC = _WorkflowSpec(
+    workflow="deep-ci.yml",
+    gate_job="Deep CI gate",
+    artifact_prefix=_DEEP_ARTIFACT_PREFIX,
+)
+
+
+def _error_label(error: Exception) -> str:
+    return (
+        "evidence lookup failed"
+        if isinstance(error, EvidenceApiError)
+        else "unexpected evidence error"
+    )
 
 
 def _is_full_sha(value: object) -> bool:
@@ -105,7 +133,7 @@ def _tested_commit_from_artifacts(
         blob = _gh_raw(f"repos/{_repo()}/actions/artifacts/{artifact_id}/zip")
         with zipfile.ZipFile(io.BytesIO(blob)) as archive:
             for name in archive.namelist():
-                if Path(name).name in {"tested-commit", "tested-commit-deep"}:
+                if Path(name).name == "tested-commit":
                     commit = archive.read(name).decode("utf-8").strip()
                     if commit:
                         return commit
@@ -185,10 +213,8 @@ def _tested_gate_result(
 
 def _verify_workflow(
     commit_sha: str,
+    spec: _WorkflowSpec,
     *,
-    workflow: str,
-    gate_job: str,
-    artifact_prefix: str,
     pull: dict[str, Any] | None = None,
 ) -> tuple[str, list[str]]:
     """Verify PR evidence for one workflow; any doubt resolves to full-required."""
@@ -206,18 +232,22 @@ def _verify_workflow(
             return full("merged pull request exposes no head sha")
         pr_number = resolved_pull.get("number")
         reasons.append(f"pr #{pr_number} head {head_sha[:12]} merged at this commit")
-        latest = _latest_pr_run(head_sha, workflow=workflow)
+        latest = _latest_pr_run(head_sha, workflow=spec.workflow)
         gate_ok, tested_sha = (
             _tested_gate_result(
-                latest, gate_job=gate_job, artifact_prefix=artifact_prefix
+                latest,
+                gate_job=spec.gate_job,
+                artifact_prefix=spec.artifact_prefix,
             )
             if latest is not None
             else (False, None)
         )
         if latest is None or not gate_ok or tested_sha is None:
-            return full(f"{gate_job} did not succeed in the latest {workflow} run")
+            return full(
+                f"{spec.gate_job} did not succeed in the latest {spec.workflow} run"
+            )
         reasons.append(
-            f"{gate_job} succeeded in {workflow} run {latest['id']} "
+            f"{spec.gate_job} succeeded in {spec.workflow} run {latest['id']} "
             + f"(tested {tested_sha[:12]})"
         )
         tested_tree, main_tree = _tree_oid(tested_sha), _tree_oid(commit_sha)
@@ -226,33 +256,18 @@ def _verify_workflow(
             return full(f"tested tree != final main tree ({mismatch})")
         reasons.append(f"tested tree == final main tree ({main_tree[:12]})")
     except Exception as error:
-        label = (
-            "evidence lookup failed"
-            if isinstance(error, EvidenceApiError)
-            else "unexpected evidence error"
-        )
-        return full(f"{label}: {error}")
+        return full(f"{_error_label(error)}: {error}")
     return VERIFIED, reasons
 
 
 def verify(commit_sha: str) -> tuple[str, list[str]]:
     """Return (outcome, reasons) for ci.yml; any doubt resolves to full-required."""
-    return _verify_workflow(
-        commit_sha,
-        workflow="ci.yml",
-        gate_job="CI gate",
-        artifact_prefix=_FAST_ARTIFACT_PREFIX,
-    )
+    return _verify_workflow(commit_sha, _FAST_SPEC)
 
 
 def verify_deep(commit_sha: str) -> tuple[str, list[str]]:
     """Return (outcome, reasons) for deep-ci.yml; doubts resolve to full-required."""
-    return _verify_workflow(
-        commit_sha,
-        workflow="deep-ci.yml",
-        gate_job="Deep CI gate",
-        artifact_prefix=_DEEP_ARTIFACT_PREFIX,
-    )
+    return _verify_workflow(commit_sha, _DEEP_SPEC)
 
 
 def resolve_base_sha(commit_sha: str, *, pull: dict[str, Any] | None = None) -> str:
@@ -421,31 +436,14 @@ def _run_verify_cli(commit_sha: str, output_path: str | None) -> int:
     try:
         pull = _merged_pr_for(commit_sha)
     except Exception as error:
-        label = (
-            "evidence lookup failed"
-            if isinstance(error, EvidenceApiError)
-            else "unexpected evidence error"
-        )
-        pull_failure = f"{label}: {error}"
+        pull_failure = f"{_error_label(error)}: {error}"
     if pull_failure is not None:
         outcome, reasons = FULL_REQUIRED, [pull_failure]
         deep_outcome, deep_reasons = FULL_REQUIRED, [pull_failure]
         base_sha = resolve_base_sha(commit_sha, pull={})
     else:
-        outcome, reasons = _verify_workflow(
-            commit_sha,
-            workflow="ci.yml",
-            gate_job="CI gate",
-            artifact_prefix=_FAST_ARTIFACT_PREFIX,
-            pull=pull,
-        )
-        deep_outcome, deep_reasons = _verify_workflow(
-            commit_sha,
-            workflow="deep-ci.yml",
-            gate_job="Deep CI gate",
-            artifact_prefix=_DEEP_ARTIFACT_PREFIX,
-            pull=pull,
-        )
+        outcome, reasons = _verify_workflow(commit_sha, _FAST_SPEC, pull=pull)
+        deep_outcome, deep_reasons = _verify_workflow(commit_sha, _DEEP_SPEC, pull=pull)
         base_sha = resolve_base_sha(commit_sha, pull=pull)
     for reason in reasons:
         print(f"main-evidence: {reason}")
