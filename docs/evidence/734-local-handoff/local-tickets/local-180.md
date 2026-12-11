@@ -1,9 +1,9 @@
 # local-180 · Phase 5：2026 原生极速静态工具链（tsgo / ty / tach）与多架构容器跃迁
 
 - 本地 ID：`local-180`
-- 状态：开放（可于 `local-179` 完成后先行开展只读影子基准评测；正式切换等待 `local-177` 瘦身收官后落地）
+- 状态：进行中 — **Phase 5A（只读影子评测）已于 2026-12-11 合入 `main` 并启动 2 周观察窗口**；Phase 5B（正式切换与容器多架构）仍等待 `local-177` 瘦身收官后落地
 - 标签：`ready-for-agent`
-- 负责人：未认领
+- 负责人：Codex（Phase 5A 已落地）；Phase 5B 待认领
 - 父票：[local-173](local-173.md)
 - 关联：[ADR 0021](../../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [工程底座与 DevOps 蓝图](../../../design/2026-12-11-ditto-engineering-devops-blueprint.md) · [local-179](local-179.md) · [local-177](local-177.md)
 - Blocked by：[local-179](local-179.md), [local-177](local-177.md)（影子基准可于 `local-179` 后提前并行）
@@ -34,3 +34,14 @@
   - 构造一组故意注入的类型违例（含 Protocol 不匹配、严格空值、非法 `Any`、`tooling/` 错误）与架构越界导入（跨能力平面直导、`kernel` 反向导入、私有子模块越权导入），证明 `tsgo`、`ty` 与 `tach` 100% 检出无漏报；
   - 同机实测对比切换前后耗时：全仓静态门（`lint` + `fmt-check` + `type-all` + `arch-check` + `web-static`）合计 **<5–8s**，本地 `task verify-push` 中位耗时 **<45s**；
   - `task artifact-gate` 在 `linux/arm64`（macOS ARM64 本机）与 `linux/amd64`（CI）双平台均通过 `/readyz`、身份回读、SBOM 与 Trivy 门禁。
+
+## Phase 5A 进度与 2 周观察窗口（2026-12-11）
+
+- **已合入 PR**：[PR #27](https://github.com/Chevy7/ditto/pull/27)，合并 SHA `bc9596c0c`（实现 `265fd0a63`，评审加固 `1b9a32eb4`）。
+- **落地组件**：`tooling/quality/shadow/{__init__,__main__,cli,common,ty_shadow,tsgo_shadow,tach_shadow}.py`、`pins.json`（精确钉版本：`ty 1.4.0`、`tach 0.35.3`、`typescript 7.0.2`）、`ty.shadow.toml`、`tach.shadow.toml`、14 条单测（`tooling/quality/tests/test_toolchain_shadow.py`），以及独立非阻断只读工作流 `.github/workflows/toolchain-shadow.yml`（不进 `CI gate`、不读写 `DEEP_LAYER_MERGE_FREEZE`；已改为 `cancel-in-progress: false` + `run_id` 隔离，避免连续主干推送取消采样）。
+- **首轮实跑证据**：2026-12-11 `main@bc9596c0c` 触发 [run 48754443796](https://github.com/Chevy7/ditto/actions/runs/48754443796)，执行成功（2m39s），2 周观察窗口正式开启（2026-12-11 至 2026-12-25）。
+- **Phase 5B 切换准入量化门（Go/No-Go Rubric）**：
+  - **样本量**：至少连续 14 天且覆盖 ≥ 10 个不同 `main` SHA 的定时/推送影子报告。
+  - **故障拦截力**：三条 Track 合成故障探针（`ty` 6 探针、`tsgo` 5 探针、`tach` 4 探针）连续 100% 检出，零 `tool_error`。
+  - **诊断对等性**：`ty` 与 `basedpyright` 在 `packages/**/src` strict 与 `apps/backend/src`/`tooling/` 差异项逐条归类为可解释项（无静默漏报）；`tsgo` 与 `tsc -b` 四个 tsconfig 子项目 `--showConfig` 严格标志零降级且完成 `dependency-cruiser` 无 TS loader 解耦实测；`tach` 随 `local-177` 瘦身后全覆盖物理模块边界契约并允许 `check_architecture_smells.py` 收缩至 <300 行。
+  - **性能加速**：全仓静态门目标压至 <5–8s，满足维护者依赖升级授权后再启动 Phase 5B 正式切换。

@@ -72,9 +72,17 @@ class GateReport:
         return all(check.passed for check in self.checks)
 
 
+def _strip_leading_dot_slash(path: str) -> str:
+    """Strip leading ``./`` prefixes without mangling dotfiles like ``.github/...``."""
+    result = path.replace("\\", "/")
+    while result.startswith("./"):
+        result = result[2:]
+    return result
+
+
 def is_ignored_path(path: str) -> bool:
     """Return True when a repo-relative path matches Codecov/Vitest exclusions."""
-    normalized = path.replace("\\", "/").lstrip("./")
+    normalized = _strip_leading_dot_slash(path)
     if "/tests/" in normalized or normalized.startswith("tests/"):
         return True
     if normalized == "conftest.py" or normalized.endswith("/conftest.py"):
@@ -100,7 +108,7 @@ def normalize_repo_path(raw: str, root: Path) -> str:
             marker = f"/{anchor}"
             if marker in cleaned:
                 return cleaned[cleaned.index(marker) + 1 :]
-    return cleaned.lstrip("./")
+    return _strip_leading_dot_slash(cleaned)
 
 
 def _is_backend_source_path(path: str) -> bool:

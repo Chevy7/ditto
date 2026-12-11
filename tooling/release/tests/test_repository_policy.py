@@ -106,10 +106,12 @@ def test_merge_freeze_backstops_the_async_deep_layer() -> None:
     )
     script = freeze_check["run"]
     assert "DEEP_LAYER_MERGE_FREEZE" in script
-    # 200=冻结失败、404=放行、403=能力缺失降级告警、其余状态 fail-closed。
+    # 200=冻结、404=放行、403 与其余非 404 状态均 fail-closed（PAT 已就位）。
     for case in ("200)", "404)", "403)", "*)"):
         assert case in script
-    assert "exit 1" in script
+    assert "::warning::" not in script
+    branch_403 = script.split("403)", maxsplit=1)[1].split(";;", maxsplit=1)[0]
+    assert "exit 1" in branch_403
 
     deep = _workflow("deep-ci.yml")
     manager = deep["jobs"]["freeze-manager"]
@@ -403,27 +405,24 @@ def test_merge_freeze_state_machine() -> None:
         assert code == 1
         assert "retries" in output
 
+
+def test_merge_freeze_fails_closed_on_403() -> None:
+    """403=token 无变量能力：DITTO_AGENT_PAT 已就位，读写与读回均须 fail-closed."""
     with pytest.MonkeyPatch().context() as patches:
         patches.delenv("GH_TOKEN", raising=False)
-        # 403=token 无变量能力（live 实证 GITHUB_TOKEN）：读写双侧一致降级
-        # 告警放行，机制整体离线，不允许每次 push 的永久红噪。
-        code, output = _run_freeze_manager(
-            patches,
-            {"container-smoke": {"result": "success"}},
-            "success",
-            {"GET /DEEP_LAYER_MERGE_FREEZE": [403, {}]},
-        )
-        assert code == 0
-        assert "mechanism is OFF" in output
-
-        code, output = _run_freeze_manager(
-            patches,
-            {"container-smoke": {"result": "failure"}},
-            "failure",
-            {"POST /variables": [403, {}]},
-        )
-        assert code == 0
-        assert "mechanism is OFF" in output
+        for result, stubs in (
+            ("success", {"GET /DEEP_LAYER_MERGE_FREEZE": [403, {}]}),
+            ("failure", {"GET /DEEP_LAYER_MERGE_FREEZE": [403, {}]}),
+            ("failure", {"POST /variables": [403, {}]}),
+        ):
+            code, output = _run_freeze_manager(
+                patches,
+                {"container-smoke": {"result": result}},
+                result,
+                stubs,
+            )
+            assert code == 1
+            assert "403, fail-closed" in output
 
 
 def test_merge_freeze_concurrent_ordering_readback_and_malformed_guards() -> None:

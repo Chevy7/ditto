@@ -4,7 +4,7 @@ Task 是根任务图；uv 管理 13 个 Python distribution；Bun 保留 Web 安
 
 ## 准备与只读检查
 
-工具来源为 [uv release](https://github.com/astral-sh/uv/releases/tag/0.12.7)、[Task release](https://github.com/go-task/task/releases/tag/v3.53.1)、[Node 官方归档](https://nodejs.org/dist/v24.20.0/) 和 [Bun release](https://github.com/oven-sh/bun/releases/tag/bun-v1.3.14)。使用对应平台归档及发布校验和安装声明版本，再将可执行文件加入 PATH。CI 的 `setup-toolchain` action 从相同声明安装。
+工具来源为 [uv release](https://github.com/astral-sh/uv/releases/tag/0.12.7)、[Task release](https://github.com/go-task/task/releases/tag/v3.53.1)、[Node 官方归档](https://nodejs.org/dist/v24.20.0/) 和 [Bun release](https://github.com/oven-sh/bun/releases/tag/bun-v1.3.14)。使用对应平台归档及发布校验和安装声明版本，再将可执行文件加入 PATH。CI 的 `setup-toolchain` action 从相同声明按需安装，并通过 `tooling/dev/toolchain.py --workspace python|web|both`（纯 stdlib）做按栈隔离校验：Python-only job 不再安装 Node/Bun，Web-only job 不再安装 `uv` 或构建空 `.venv`（直接用系统 `python3` 运行 `toolchain.py --workspace web` 与 `coverage_gate.py`）。
 
 ```bash
 task bootstrap                 # uv locked sync、Bun frozen install、oasdiff 准备
@@ -245,6 +245,16 @@ pytest）。受影响阶梯把 `tooling/` 下被选中的测试交给 `scripts/t
 
 修复（`98c77aa96` 起）：`tooling/` 下的选中测试分到单独一条工具链车道（`-n0`、用例范围等于快车道
 加 PIT 车道、默认 600 秒上限），与 PIT 车道同时开始，自带 junit 证据。验证见票面 local-166。
+
+### 2026-12-11 Phase 0 CI 瘦身与按栈隔离基线（`local-179` Batch 0A/0B/0C）
+
+Batch 0A–0C 对本地与远端 CI 执行了六项结构提速与隔离修复（代码事实见 `setup-toolchain/action.yml`、`ci.yml`、`deep-ci.yml`、`security.yml` 与 `deploy/docker/Dockerfile`）：
+
+- **按 Workspace 隔离运行时**：`tooling/dev/toolchain.py --workspace python|web|both` + `setup-toolchain` 条件安装，13 个 Python job 跳过 Node/Bun，Web job 跳过 `uv`/`.venv`。
+- **消除重复构建与全史克隆**：纯后端快速门移除无消费者的 `web-build`；`deep-ci.yml` 新增单次 `deep-web-build` 共享 `apps/web/dist` 给 `system-e2e` 与 `container-smoke`（后者切为 `workspace: python`）；`architecture-harness` 回归浅克隆；PR 快速门 `gitleaks` 改扫 `base..head` 增量（全史保留在 `push`/`schedule`/`full-analysis`）。
+- **消除 5× pytest 重复收集**：`slow_test_gate.py --markers build/marker-dump/markers.json` 直接复用同 run 的 `marker-dump` 工件。
+- **macOS `platform-smoke` 缓存与零争用**：按月槽缓存 Homebrew `libomp`；原并行执行 `check-backend & check-web` 在 3 vCPU `macos-15` runner 上与 `scripts/type.py --all` 并发双跑 `basedpyright` 产生严重 CPU 争用（导致 Vitest 5s 交互测试超时、单次膨胀至 20–24 分钟），改为顺序先 `task check-web` 后 `task check-backend`。
+- **容器构建分层缓存**：`deploy/docker/Dockerfile` 统一 Debian 13 (`slim-trixie` + `distroless/*-debian13`) 并拆分 `--no-install-workspace` 第三方依赖层，接入 BuildKit GHA cache（`--buildx-cache-scope`）。
 
 ## 本次本机证据
 

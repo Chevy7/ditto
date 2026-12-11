@@ -468,3 +468,19 @@ def test_pr_merge_head_parent_prevents_base_drift_dilution(tmp_path: Path) -> No
     patch_check = next(c for c in exact.checks if c.name == "backend-patch")
     assert not patch_check.passed
     assert "0.00% (0/5)" in patch_check.summary
+
+
+def test_normalize_repo_path_preserves_leading_dot_directories(tmp_path: Path) -> None:
+    assert (
+        coverage_gate.normalize_repo_path(".github/workflows/ci.yml", tmp_path)
+        == ".github/workflows/ci.yml"
+    )
+    assert (
+        coverage_gate.normalize_repo_path("./.github/workflows/ci.yml", tmp_path)
+        == ".github/workflows/ci.yml"
+    )
+    assert (
+        coverage_gate.normalize_repo_path("././packages/risk/src/limits.py", tmp_path)
+        == "packages/risk/src/limits.py"
+    )
+    assert coverage_gate.is_ignored_path(".github/workflows/ci.yml") is False

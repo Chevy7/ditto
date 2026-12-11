@@ -8,45 +8,47 @@ merge freeze 变量与发布 attestation 的 job 局部开放。
 
 - **`ci.yml` 快速门（阻断合并）**：repository 策略选择、backend 质量与类型（`backend-types`
   单 job 内依次执行 format/lint/type-all）、无过滤
-  marker 收集（`marker-dump`）、10 分片重切、coverage 合并与 90% 地板、PIT marker 与
+  marker 收集（`marker-dump`）、10 分片重切、coverage 合并与本地权威覆盖率 4 条红线
+  （`tooling.quality.coverage_gate`）、`@pytest.mark.snapshot` 黄金快照回归、PIT marker 与
   OpenAPI conformance 红线证据、api-contract、架构/harness（`task harness-check` 覆盖
-  `tooling/release/tests`，不再单起重复的 `release-policy` job）、Web 质量/
-  构建、安全快检（gitleaks+OSV）。快速门目标 p50 ≤5 分钟（#501）：目标而非门，
-  超时如实报告不判失败。
-- **`deep-ci.yml` 深度层（异步，不阻断当前 PR）**：平台冒烟（只跑 macOS，双栈双门
-  并行；Windows 一路 2026-12-10 拿掉——维护者环境只有 macOS 与 Linux。被删的一路是
+  `tooling/release/tests`，不再单起重复的 `release-policy` job；浅克隆）、Web 质量/
+  Patch 覆盖率门/构建（纯后端改动不触发无消费者的 `web-build`）、安全快检（PR 增量 gitleaks+OSV）。
+  所有 job 经 `setup-toolchain --workspace python|web|both` 按栈隔离安装运行时。快速门目标 p50 ≤5 分钟（#501）：
+  目标而非门，超时如实报告不判失败。
+- **`deep-ci.yml` 深度层（异步，不阻断当前 PR）**：平台冒烟（只跑 macOS，按月槽缓存 `libomp`，
+  主干/全量路径顺序运行 `task check-web` 与 `task check-backend` 避免 3 vCPU 争用；Windows 一路 2026-12-10 拿掉——维护者环境只有 macOS 与 Linux。被删的一路是
   Windows 两条类型门与一条只在 Windows 原生运行的用例
   （`test_artifact_file_primitives_unit.py` 的 reparse point 用例）的唯一执行者，
   拿掉后这三项不再被验证）、
-  容器烟测、安全全量（CodeQL）、系统 E2E、容量慢车道、Web 原型覆盖。深度层自含
-  Web 构建，不跨工作流复用工件。周度 schedule（周一 01:11 UTC）强制全量，深度层
-  不会被路径选择永久跳过。
+  共享 `deep-web-build`（单次构建 `apps/web/dist` 供 `system-e2e` 与 `container-smoke` 复用，
+  后者切为 `workspace: python` 并启用 BuildKit GHA 缓存）、安全全量（CodeQL）、系统 E2E、容量慢车道、
+  Web 原型覆盖。周度 schedule（周一 01:11 UTC）强制全量，深度层不会被路径选择永久跳过。
 
-**Codecov 上传暂不阻断（2026-12-10 起）**：`backend-tests` 与 `web-quality` 的上传
-步骤带 `continue-on-error`——新仓库未在 Codecov 登记，上传返回
-`Repository not found`。本地仍阻断的是后端总行覆盖率 90% 与 Web 覆盖率地板；
-`.github/codecov.yml` 里的 backend-critical 与 patch 门只在 Codecov 云端，登记前不
-生效。在 Codecov 登记新仓库并确认上传成功后恢复阻断，2027-01-10 前复审。
+**本地权威覆盖率门禁与 Codecov（2026-12-11 local-179）**：`backend-tests` 与 `web-quality`
+已切换至无云端 SaaS 依赖的 `tooling.quality.coverage_gate` 强制阻断全部 4 条红线（后端总行 ≥90%、
+分支棘轮基线 `tooling/quality/coverage_baseline.json`、`backend-critical` ≥90%、双栈 PR Patch ≥90%）。
+Codecov 上传仍保留 `continue-on-error` 仅作可选展示（新仓库未在 Codecov 登记不影响权威门禁）。
 
 ### Merge freeze（深度层兜底）
 
 `deep-ci.yml` 在 main（push/周度/手动 dispatch）上以 `freeze-manager` 维护仓库变量
-`DEEP_LAYER_MERGE_FREEZE`：深度层红 → 写入变量（值记录红车道与来源 run），此时
-`ci.yml` 的 `ci-gate` 对所有 PR 拒绝通过（变量 API 意外状态亦判冻结，fail-closed；
-token 无变量能力时降级告警放行——此时写侧同样不可用，机制整体离线）；解冻条件是
-冻结值记录的全部红车道在本轮实际跑绿（普通证据链 push 只跑 platform-smoke，不得
-清掉其他车道的冻结——红要被解决，不是被 outranked）。写/删失败重试后 loud 失败。
-重跑历史红 run 会以其原 SHA 重写冻结，解冻以 main 当前树的 dispatch/周度复跑为准。
+`DEEP_LAYER_MERGE_FREEZE`：深度层红 → 单调并集写入/更新变量并读回校验（值记录红车道、来源 run 与 SHA，
+防止并发或乱序 run 覆盖或提前清空较新的冻结），此时 `ci.yml` 的 `ci-gate` 对所有 PR 拒绝通过。
+**403 与其他非 404 状态一律 fail-closed（exit 1）**：仓库已配置并实证可用 `DITTO_AGENT_PAT`，
+不允许因权限退化静默跳过冻结读写。解冻条件是当前 run 不早于冻结 run、当前提交不落后于冻结 SHA、
+且冻结值记录的全部红车道在本轮实际跑绿。写/删失败重试后 loud 失败。
 冻结期间的修复 PR 经维护者确认其 PR 深度层结果后由维护者手动合并（仓库既有
 `--admin` 通道），合入后 main 深度层复绿自动解冻。变量读写优先 `DITTO_AGENT_PAT`。
 
-### 事件驱动通知（`notify.yml`）
+### 事件驱动通知（`notify.yml`）与并发保护
 
 `pull_request_review`（submitted）与 `workflow_run`（CI/Deep CI completed）事件被
 `notify.yml` 转成机器可读 JSON（run 摘要与日志）；配置 `DITTO_AGENT_PAT` secret 后
 额外发送 `repository_dispatch`（`ditto-loop-event`），PAT 触发绕开 GITHUB_TOKEN 事件
-防递归，供 agent 侧自动化消费。宿主会话轮询仍是本地兜底。PR 级 concurrency 组以
-新 push 取消旧 SHA 的运行，不浪费 runner 与注意力。
+防递归，供 agent 侧自动化消费。宿主会话轮询仍是本地兜底。`ci.yml`、`deep-ci.yml` 与
+`security.yml` 均仅对 `pull_request` 开启 `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`；
+非 PR（`main` push/schedule/dispatch）按 `github.run_id` 隔离并发组且绝不互相取消，确保主干
+验证、冻结状态机与发布溯源完整。
 
 ### 原生静态工具链影子评测（`toolchain-shadow.yml`，local-180 Phase 5A）
 
@@ -63,21 +65,26 @@ token 无变量能力时降级告警放行——此时写侧同样不可用，�
 - `CI gate`
 
 选择层在 `tooling/agent_harness/ci.py`（代码单一权威，不引入 YAML policy 层），输出
-`required`（快速门 job）与 `deep`（深度层 job）两组。主分支 push 沿用 PR 证据链核验
-（#351）而非重跑全量。普通文档保留轻量路径，skill 文本/镜像增加
-结构检查；根配置、共享工具、契约与未知范围 fail-closed 到全量双层。
+`required`（快速门 job）、`deep`（深度层 job）与 `needs_deep_web_build`。主分支 push 时：
+- 快速门仍核验 PR 同树证据（`MAIN_EVIDENCE`，#351），命中后收窄为常驻门，未命中则回退全量快速门；
+- 深度层**不再凭快速门证据跳过**：仅当同树已有绿灯 `deep-ci.yml` 证据（`DEEP_EVIDENCE`，经
+  `tested-commit-deep-*` 工件核验）时收窄为 `platform-smoke`，否则按 `CHECK_BASE_SHA..GITHUB_SHA`
+  diff 真实执行适用深度车道 + `platform-smoke`（基线缺失或出现非常规文件模式时 fail-closed 到全量深度层），
+  闭合 7 天盲区。
+普通文档保留轻量路径，skill 文本/镜像增加结构检查；根配置、共享工具、契约与未知范围 fail-closed 到全量双层。
 
 `ci-gate`/`deep-gate` 要求各自选中的检查全部成功，不适用的检查允许跳过；失败、取消、
 缺失结果或错误跳过均不能通过。快速门的红线保障（PIT marker、OpenAPI conformance、
-coverage 地板、gitleaks/OSV）合并前不变。
+coverage 4 条红线、snapshot 回归、gitleaks/OSV）合并前不变。
 
 `security.yml` 由两个工作流通过 `workflow_call` 调用：
 
-- 快速门：`full-analysis=false` → gitleaks 完整历史扫描（digest-pinned，逐 finding
-  fingerprint 放行；本地增量由 pre-commit gitleaks hook 覆盖）+ OSV 递归锁文件扫描；
+- 快速门：`full-analysis=false` → gitleaks（digest-pinned，逐 finding fingerprint 放行；PR 仅扫
+  `base..head` 增量，非 PR 或浅历史无法定界时回退 `--all` 全史；本地增量由 pre-commit gitleaks hook 覆盖）
+  + OSV 递归锁文件扫描；
 - 深度层：`full-analysis=true, skip-quick=true` → CodeQL（Python、JavaScript/
   TypeScript、Actions matrix，本地分析+证据工件+Code Scanning 上传）；
-- 周度：`skip-quick=false` 全量强制，另含文档链接检查（docs-links）。
+- 周度：`skip-quick=false` 全量强制（gitleaks `--all` 全史），另含文档链接检查（docs-links）。
 
 扫描器容器均固定 image digest。`security-gate` 按所选安全范围区分不适用与失败。
 
@@ -100,19 +107,22 @@ worktree 缓存污染主仓。
 
 ## Release artifacts
 
-`release.yml` 在 `vX.Y.Z` tag 或显式手动版本上构建并验证最小发布集：backend
-Docker image tar（distroless 基座，真实启动并通过 `/readyz` 与身份回读）、
-Web 静态制品 tar、各一份 SPDX SBOM、单次 Trivy HIGH/CRITICAL 扫描、
-`SHA256SUMS` 与 GitHub 原生 artifact attestation。发布 SHA 必须位于 `main`，
-并且该精确 SHA 已有成功的 `ci.yml` 运行。Tag 运行把上述制品作为长期 GitHub
-Release 附件发布；手动运行只保留 90 天 Actions artifact。工作流不部署服务，
-也不推送容器 registry。
+`release.yml` 在 `vX.Y.Z` tag 或显式手动版本上构建并验证最小发布集：统一委托单源 CLI
+`python -m tooling.release.artifact_gate` 构建与核验 backend Docker image tar（Debian 13
+distroless 基座，真实启动并通过 `/readyz` 与四字段身份回读）、Web 静态制品 tar（无 `./` 前缀，
+并核验 live runtime config）、Backend 与 Web 各一份 SPDX SBOM、双栈 Trivy HIGH/CRITICAL 扫描
+（容器镜像 + Web SBOM）、`SHA256SUMS` 与 GitHub 原生 artifact attestation。发布前置门要求：
+发布 SHA 位于 `main`、该精确 SHA 已有成功的 `ci.yml` 与 `deep-ci.yml` 运行，且仓库无活跃的
+`DEEP_LAYER_MERGE_FREEZE`（仅 HTTP 404 放行）。`publish` job 零 checkout，并对全部 5 项制品
+逐一执行 `gh attestation verify` 后，Tag 运行发布为 GitHub Release 附件、手动运行保留 90 天
+Actions artifact。工作流不部署服务，也不推送容器 registry。
 
 cohort manifest/自验证封套/离线 verifier/next-cohort 兼容策略注册链已于
 2026-09 退役（issue #152）；回加条件为出现外部用户或需要离线分发的部署目标。
 
-根 `task artifact-gate`（深度层 `container-smoke` 同一入口，自含 `task web-build`）
-在读取 `HEAD` 并给制品写入 `git_sha` 前，会检查 staged、unstaged tracked 以及所有
+根 `task artifact-gate`（与 `release.yml` 及深度层 `container-smoke` 共用同一 CLI 权威实现；
+深度层中由前置 `deep-web-build` 产出 `apps/web/dist` 供 `container-smoke` 消费，并启用 BuildKit GHA
+cache）在读取 `HEAD` 并给制品写入 `git_sha` 前，会检查 staged、unstaged tracked 以及所有
 未被 ignore 的 untracked 文件；任何 dirty source 都会 fail closed。被 ignore 的构建
 输出不影响 provenance 检查。
 

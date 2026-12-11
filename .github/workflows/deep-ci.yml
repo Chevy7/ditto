@@ -126,19 +126,16 @@ jobs:
           test -f /opt/homebrew/opt/libomp/lib/libomp.dylib
       - name: Native wheel behavior
         run: task platform-native-test
-      # #538 macOS 双栈门并行化：backend 326s + Web 229s 串行改并行，墙钟≈max。
-      - name: macOS dual-stack gates (parallel)
+      # macOS-15 标准 runner 为 3 vCPU；Batch 0A 起 backend type-all 并发双跑 basedpyright
+      # 且 test-fast 启动多 worker，与 Vitest (5s 严格超时) 并行会造成严重 CPU 争用导致交互测试超时
+      # （实证 8/8 连续失败且墙钟膨胀至 20–24 分钟）。按 testing.md 资源隔离约定改为顺序执行：
+      # 先跑更快的 Web 门禁，再独占 CPU 跑后端门禁，兼顾零争用与更短总耗时。
+      - name: macOS Web gate
         if: ${{ (needs.repository-policy.outputs.full == 'true' || github.event_name == 'push') }}
-        run: |
-          mkdir -p build
-          task check-backend >build/backend-gate.log 2>&1 &
-          backend_pid=$!
-          task check-web >build/web-gate.log 2>&1 &
-          web_pid=$!
-          status=0
-          wait "$backend_pid" || { echo "check-backend failed (tail):"; tail -50 build/backend-gate.log; status=1; }
-          wait "$web_pid" || { echo "check-web failed (tail):"; tail -50 build/web-gate.log; status=1; }
-          exit $status
+        run: task check-web
+      - name: macOS backend gate
+        if: ${{ (needs.repository-policy.outputs.full == 'true' || github.event_name == 'push') }}
+        run: task check-backend
       - name: macOS backend core unit
         if: ${{ needs.repository-policy.outputs.full != 'true' && github.event_name != 'push' }}
         run: task platform-backend-unit
@@ -450,12 +447,13 @@ jobs:
                   return None
               return set(parsed)
 
-          def warn_403(context):
+          def fail_403(context):
               print(
-                  f"::warning::merge freeze {context} with this token (403); "
-                  "freeze mechanism is OFF — configure DITTO_AGENT_PAT or "
-                  "grant variables access to enable it"
+                  f"merge freeze {context} with this token (403, fail-closed) — "
+                  "verify DITTO_AGENT_PAT secret or repository variables permission",
+                  file=sys.stderr,
               )
+              sys.exit(1)
 
           lanes = {
               key: value.get("result")
@@ -486,8 +484,7 @@ jobs:
                   # or out-of-order main runs can never drop a frozen lane.
                   get_status, get_body = call(f"{api}/{name}", "GET")
                   if get_status == 403:
-                      warn_403("cannot be read/set")
-                      sys.exit(0)
+                      fail_403("cannot be read/set")
                   if get_status == 200:
                       ex_lanes, ex_run_id, ex_run_url, ex_sha = parse_freeze_meta(
                           json.loads(get_body)["value"]
@@ -532,8 +529,7 @@ jobs:
                       continue
 
                   if write_status == 403:
-                      warn_403("cannot be set")
-                      sys.exit(0)
+                      fail_403("cannot be set")
                   if not write_ok:
                       print(
                           f"freeze write attempt {attempt + 1} failed: "
@@ -545,8 +541,7 @@ jobs:
 
                   rb_status, rb_body = call(f"{api}/{name}", "GET")
                   if rb_status == 403:
-                      warn_403("cannot be verified")
-                      sys.exit(0)
+                      fail_403("cannot be verified")
                   if rb_status == 200:
                       rb_lanes, _, _, _ = parse_freeze_meta(
                           json.loads(rb_body)["value"]
@@ -573,12 +568,10 @@ jobs:
           if status == 404:
               print("merge freeze absent and deep layer green; nothing to do")
               sys.exit(0)
-          # 403=token 无变量能力（live 实证 GITHUB_TOKEN 即如此）：读侧降级
-          # 告警放行与 ci-gate 一致——此时写侧同样不可用，机制整体离线，
-          # 失败退出只产生每次 push 的永久红噪。其余状态仍 fail-loud。
+          # 403 一律 fail-closed（DITTO_AGENT_PAT 已配置并经 live 核验，与 ci-gate 一致，
+          # 不允许因权限退化静默跳过冻结读写）。其余状态同样 fail-loud。
           if status == 403:
-              warn_403("variable unreadable")
-              sys.exit(0)
+              fail_403("variable unreadable")
           if status != 200:
               print(f"freeze read failed with {status}; leaving state untouched", file=sys.stderr)
               sys.exit(1)

@@ -11,13 +11,13 @@
 | 本地记录 | 阶段与依赖 | 标签与当前状态 |
 | --- | --- | --- |
 | [local-173 · 全栈（四层后端 + Workstation UI v2 + 工程与 DevOps 底座）瘦身重构总纲规格](local-tickets/local-173.md) | 总纲 Spec（父票，已合流 `local-058` 与工程底座计划） | `ready-for-agent` · 已定稿，按子票顺序同频实施 |
-| [local-179 · Phase 0 工程底座止血、双层 CI/发布活雷清零与双栈护栏闭环](local-tickets/local-179.md) | Phase 0 · Blocked by 无 | `ready-for-agent` · **当前 Frontier，建议优先认领开工** |
-| [local-174 · Phase 1A 数据层 v2 地基 + UI 壳层重置/Graphite G/System v2/`local-129` + 退役幽灵 Turbo](local-tickets/local-174.md) | Phase 1A · Blocked by local-179 | `ready-for-agent` · 等待 Phase 0 护栏闭环 |
+| [local-179 · Phase 0 工程底座止血、双层 CI/发布活雷清零与双栈护栏闭环](local-tickets/local-179.md) | Phase 0 · Blocked by 无 | `ready-for-agent` · Batch 0A/0B/0C 已合入（PR #24/#25/#26），收尾与 CI 消红 PR 待合并解冻后关闭 |
+| [local-174 · Phase 1A 数据层 v2 地基 + UI 壳层重置/Graphite G/System v2/`local-129` + 退役幽灵 Turbo](local-tickets/local-174.md) | Phase 1A · Blocked by local-179 | `ready-for-agent` · 待 `local-179` 收尾 PR 合入与主干解冻后即刻解锁（下一 Frontier） |
 | [local-175 · Phase 1B PIT 财务 TTM/旧层清理/因子 P0 + Today v2/宏观板/行业热力 + `conftest`/PIT 并行](local-tickets/local-175.md) | Phase 1B · Blocked by local-174 | `ready-for-agent` · 等待 Phase 1A 合并 |
 | [local-176 · Phase 2 秒级内存因子/双速回测/瘦身防过拟合 + 因子 IDE/2D 热图/12-03 对比 + E2E 下沉/全量契约](local-tickets/local-176.md) | Phase 2 · Blocked by local-175 | `ready-for-agent` · 等待 Phase 1B 合并 |
 | [local-177 · Phase 3 策略 5 积木/单账本/四腿 Alpha + 5 积木 Studio/复盘驾驶舱/全站终审 + `uv_build`/均衡分片](local-tickets/local-177.md) | Phase 3 · Blocked by local-176 | `ready-for-agent` · 等待 Phase 2 合并 |
 | [local-178 · Phase 4 按需盘中分钟缓存 + K 线分钟下钻](local-tickets/local-178.md) | Phase 4 · Blocked by local-174, local-177 | `ready-for-agent` · 等待 Phase 1A 与 Phase 3 合并 |
-| [local-180 · Phase 5 2026 原生极速静态工具链（`tsgo`/`ty`/`tach`）与多架构容器跃迁](local-tickets/local-180.md) | Phase 5 · Blocked by local-179, local-177（影子基准可在 179 后并行） | `ready-for-agent` · 等待主体瘦身收官后正式切换 |
+| [local-180 · Phase 5 2026 原生极速静态工具链（`tsgo`/`ty`/`tach`）与多架构容器跃迁](local-tickets/local-180.md) | Phase 5 · Blocked by local-179, local-177（影子基准可在 179 后并行） | `ready-for-agent` · Phase 5A 只读影子评测已合入（PR #27，2 周观察窗口开启）；Phase 5B 等待主体瘦身收官后正式切换 |
 
 数据架构工作已从缓存迁入持久本地记录：
 

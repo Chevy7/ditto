@@ -422,9 +422,8 @@ jobs:
               raise SystemExit(f"CI fail-closed: {failures}")
           PYTHON
       # #538 merge freeze：main 上深度层未消红期间拒绝新合并；解冻=红车道复绿。
-      # 200=冻结（fail）；404=未冻结；403=token 无变量能力（freeze 写侧同样
-      # 不可用，机制整体离线——降级放行但显著告警，避免仓库被不可自愈的
-      # 配置错误砖死）；其余状态按冻结处理（fail-closed）。优先 DITTO_AGENT_PAT。
+      # 200=冻结（fail）；404=未冻结；403 与其余非 404 状态一律 fail-closed（DITTO_AGENT_PAT
+      # 已配置并经 live 核验，不允许因权限退化静默旁路冻结门）。优先 DITTO_AGENT_PAT。
       - name: Merge freeze check (deep layer red on main)
         env:
           GH_TOKEN: ${{ secrets.DITTO_AGENT_PAT || github.token }}
@@ -443,7 +442,9 @@ jobs:
               echo "merge freeze: not set (deep layer green on main)"
               ;;
             403)
-              echo "::warning::merge freeze variable unreadable with this token (403); freeze mechanism is OFF — configure DITTO_AGENT_PAT or grant variables access to enable it" >&2
+              echo "merge freeze: variable unreadable with this token (403, fail-closed) — verify DITTO_AGENT_PAT secret or repository variables permission" >&2
+              cat /tmp/freeze.json >&2 || true
+              exit 1
               ;;
             *)
               echo "merge freeze: unexpected variables API status $code (fail-closed)" >&2

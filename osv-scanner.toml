@@ -11,9 +11,53 @@
 # （2026-12-10 local-167：2026-12-09 扫描报出的 37 条 PyPI 通告真修 34 条——
 # filelock 4.2.8→4.3.0（30 条）、semver 3.0.4→3.1.3、opentelemetry-api
 # 1.45.1→1.45.2、tornado 6.6→6.6.1、soupsieve 2.9.2→2.10.0（只修
-# GHSA-4j63-6c4x-wfg4）。soupsieve 余下 3 条（GHSA-6655-6qjp-jx7x、
-# GHSA-7g44-g9rc-x53w、GHSA-mmhr-3c5m-f64f）修复版是 major 跳版（3.0.2 /
-# 4.0.0），未升也未豁免，扫描会继续报出，待维护者定。）
+# GHSA-4j63-6c4x-wfg4）。）
+# （2026-12-11 local-179 收口：soupsieve 2.10→4.1.4 真修余下 3 条通告
+# GHSA-6655-6qjp-jx7x、GHSA-7g44-g9rc-x53w、GHSA-mmhr-3c5m-f64f；对无上游
+# 修复版的 orjson 3 条新通告与暂缓建设的 deploy/agent-sandbox/sbom.spdx.json
+# 4 条 Debian 基座通告按维护者裁决登记 30 天到期复审豁免。）
+
+# orjson 3.11.8/3.11.9（2026-12 披露的键缓存碰撞与解析器漏洞，上游尚未发布官方修复版；
+# 且 prefect 传递依赖 orjson，无法单方面移除）：Ditto 为本地优先单用户 loopback 工作站，
+# JSON 输入全部来自受信任本地环境与已鉴权工作区数据，无多租户/不可信外部 JWT 或公共 API 暴露面。
+# 登记 30 天到期复审，同步在 local-179 追踪上游修复版发布或替代库迁移评估。
+[[IgnoredVulns]]
+id = "PYSEC-2026-4403"
+reason = "orjson 尚无上游修复版且由 prefect 传递依赖；Ditto 为本地优先单用户 loopback 工作站、无不可信外部 JSON 暴露面，30 天复审跟踪上游修复。"
+ignoreUntil = 2027-01-10
+
+[[IgnoredVulns]]
+id = "PYSEC-2026-4405"
+reason = "orjson 尚无上游修复版且由 prefect 传递依赖；Ditto 为本地优先单用户 loopback 工作站、无不可信外部 JSON 暴露面，30 天复审跟踪上游修复。"
+ignoreUntil = 2027-01-10
+
+[[IgnoredVulns]]
+id = "PYSEC-2026-4406"
+reason = "orjson 尚无上游修复版且由 prefect 传递依赖；Ditto 为本地优先单用户 loopback 工作站、无不可信外部 JSON 暴露面，30 天复审跟踪上游修复。"
+ignoreUntil = 2027-01-10
+
+# deploy/agent-sandbox/sbom.spdx.json（2026-12-10/11 维护者裁决：产品侧 Agent 建设暂缓，
+# 后续重新规划；该静态 SBOM 不进入主应用运行时镜像或发布制品，且当前无不重建镜像的修复版本）。
+# 登记 30 天到期复审，待后续 Agent 规划明确重启重建或退役清理该目录时一并收口。
+[[IgnoredVulns]]
+id = "DSA-6572-1"
+reason = "deploy/agent-sandbox/sbom.spdx.json 中 ca-certificates Debian 基座通告无不换镜像修复版；维护者已裁决 Agent 相关暂缓后续规划，该 SBOM 不进主运行时制品。"
+ignoreUntil = 2027-01-10
+
+[[IgnoredVulns]]
+id = "DLA-4792-1"
+reason = "deploy/agent-sandbox/sbom.spdx.json 中 tzdata Debian 基座通告无不换镜像修复版；维护者已裁决 Agent 相关暂缓后续规划，该 SBOM 不进主运行时制品。"
+ignoreUntil = 2027-01-10
+
+[[IgnoredVulns]]
+id = "DLA-4854-1"
+reason = "deploy/agent-sandbox/sbom.spdx.json 中 tzdata Debian 基座通告无不换镜像修复版；维护者已裁决 Agent 相关暂缓后续规划，该 SBOM 不进主运行时制品。"
+ignoreUntil = 2027-01-10
+
+[[IgnoredVulns]]
+id = "DLA-4867-1"
+reason = "deploy/agent-sandbox/sbom.spdx.json 中 tzdata Debian 基座通告无不换镜像修复版；维护者已裁决 Agent 相关暂缓后续规划，该 SBOM 不进主运行时制品。"
+ignoreUntil = 2027-01-10
 
 # glob/minimatch（2026-10-30 第三波新公告，扫描间 OSV 库新增）：构建期
 # 工具链传递依赖（glob 13.0.6、minimatch 10.2.6/5.1.9），修复版均为 major
