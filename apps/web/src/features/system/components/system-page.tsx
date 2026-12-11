@@ -2,6 +2,7 @@ import { useState } from "react";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { StatusBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
+import { IdentityText } from "@/components/ui/identity-text";
 import { OpsConsoleLayout, Panel, PanelBody, PanelHeader, StatusBar } from "@/features/shell";
 import type {
 	BackupSqliteReceipt,
@@ -116,7 +117,7 @@ function ReceiptBanner({ receipt, onDismiss }: { readonly receipt: ActionReceipt
 							<p className="font-data text-(--color-foreground-secondary)">
 								路径 {receipt.data.backup_path} · {formatMiB(receipt.data.raw_bytes)} →{" "}
 								{formatMiB(receipt.data.compressed_bytes)} ({receipt.data.compression}) · sha256{" "}
-								{receipt.data.sha256.slice(0, 12)}
+								<IdentityText value={receipt.data.sha256} />
 							</p>
 						</>
 					)}
@@ -146,10 +147,17 @@ export function SystemPage() {
 	const [targetDate, setTargetDate] = useState("");
 	const [receipt, setReceipt] = useState<ActionReceipt | null>(null);
 	const [refetchingKey, setRefetchingKey] = useState<string | null>(null);
+	const [pendingFallbackConfirm, setPendingFallbackConfirm] = useState(false);
 
 	const health = healthQuery.data;
 	const fuyaoSource = health?.upstream_sources.find((source) => source.provider === "fuyao");
 	const fuyaoActive = Boolean(fuyaoSource?.active);
+	const canToggleFallback =
+		!healthQuery.isLoading &&
+		!healthQuery.isError &&
+		!healthQuery.isFetching &&
+		!fallbackMutation.isPending &&
+		Boolean(health);
 
 	const handleDoctor = () => {
 		doctorMutation.mutate(undefined, {
@@ -165,8 +173,10 @@ export function SystemPage() {
 		});
 	};
 
-	const handleFallbackToggle = () => {
+	const handleConfirmFallbackToggle = () => {
+		if (!canToggleFallback) return;
 		const nextEnabled = !fuyaoActive;
+		setPendingFallbackConfirm(false);
 		fallbackMutation.mutate(
 			{ enabled: nextEnabled, reason: nextEnabled ? "operator manual emergency failover" : "restore primary source" },
 			{
@@ -177,6 +187,7 @@ export function SystemPage() {
 	};
 
 	const handleDatasetRefetch = (datasetKey: string, wave: string) => {
+		if (refetchMutation.isPending) return;
 		setRefetchingKey(datasetKey);
 		const validWave =
 			wave === "wave4" ||
@@ -251,8 +262,8 @@ export function SystemPage() {
 								size="xs"
 								variant="outline"
 								data-testid="system-action-fallback"
-								disabled={fallbackMutation.isPending}
-								onClick={handleFallbackToggle}
+								disabled={!canToggleFallback}
+								onClick={() => setPendingFallbackConfirm((open) => !open)}
 							>
 								{fuyaoActive ? "切回主源 (关闭 fuyao)" : "fuyao 应急切源"}
 							</Button>
@@ -271,8 +282,43 @@ export function SystemPage() {
 				main={
 					<section
 						aria-label="数据湖与 4 波次运维总览"
-						className="flex flex-col gap-(--section-gap) p-(--density-panel-padding)"
+						className="flex h-full flex-col gap-(--section-gap) overflow-y-auto p-(--density-panel-padding)"
 					>
+						{pendingFallbackConfirm && (
+							<div
+								role="alertdialog"
+								aria-label="确认切换应急数据源"
+								data-testid="system-fallback-confirm"
+								className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-(--feedback-banner-warning-border) bg-(--feedback-banner-warning-bg) p-3 text-xs text-(--color-foreground)"
+							>
+								<p className="font-medium">
+									{fuyaoActive
+										? "确认关闭 fuyao 应急源并恢复 Tushare 主源？"
+										: "高风险运维操作：确认切换至 fuyao 应急降级数据源？切换期间将标注 L3 降级来源。"}
+								</p>
+								<div className="flex shrink-0 items-center gap-2">
+									<Button
+										type="button"
+										size="xs"
+										variant="default"
+										data-testid="system-fallback-confirm-submit"
+										disabled={!canToggleFallback}
+										onClick={handleConfirmFallbackToggle}
+									>
+										确认执行
+									</Button>
+									<Button
+										type="button"
+										size="xs"
+										variant="outline"
+										data-testid="system-fallback-confirm-cancel"
+										onClick={() => setPendingFallbackConfirm(false)}
+									>
+										取消
+									</Button>
+								</div>
+							</div>
+						)}
 						{receipt && <ReceiptBanner receipt={receipt} onDismiss={() => setReceipt(null)} />}
 
 						{healthQuery.isLoading ? (
@@ -466,7 +512,7 @@ export function SystemPage() {
 																	size="xs"
 																	variant="outline"
 																	data-testid={`system-refetch-${dataset.dataset_key}`}
-																	disabled={refetchingKey === dataset.dataset_key}
+																	disabled={refetchMutation.isPending}
 																	onClick={() => handleDatasetRefetch(dataset.dataset_key, dataset.wave)}
 																>
 																	{refetchingKey === dataset.dataset_key ? "重拉中…" : "定点重拉"}

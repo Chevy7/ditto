@@ -1,5 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
 
 const MIN_WIDTH_PCT = 30;
 const MAX_WIDTH_PCT = 65;
@@ -82,14 +83,12 @@ export function LinkedQuickChartSplit({
 
 	useEffect(() => {
 		if (!open) return;
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key === "Escape") {
-				event.preventDefault();
+		return attachGlobalShortcuts({
+			onEscape: () => {
 				handleClose();
-			}
-		};
-		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
+				return true;
+			},
+		});
 	}, [open, handleClose]);
 
 	useEffect(() => {

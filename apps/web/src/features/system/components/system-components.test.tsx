@@ -59,14 +59,64 @@ describe("SystemPage v2", () => {
 		await waitFor(() => {
 			expect(screen.getByTestId("system-action-receipt")).toHaveTextContent("SQLite 热备完成");
 		});
+		// SHA-256 digest uses IdentityText (expandable full identity + copy button instead of manual slice).
+		const shaToggle = screen.getByRole("button", { expanded: false });
+		fireEvent.click(shaToggle);
+		expect(screen.getByRole("button", { name: /复制/ })).toBeInTheDocument();
+
+		// fuyao emergency fallback requires explicit confirmation before firing.
+		fireEvent.click(screen.getByTestId("system-action-fallback"));
+		expect(screen.getByTestId("system-fallback-confirm")).toBeInTheDocument();
+		fireEvent.click(screen.getByTestId("system-fallback-confirm-cancel"));
+		expect(screen.queryByTestId("system-fallback-confirm")).not.toBeInTheDocument();
 
 		fireEvent.click(screen.getByTestId("system-action-fallback"));
+		fireEvent.click(screen.getByTestId("system-fallback-confirm-submit"));
 		await waitFor(() => {
 			expect(screen.getByTestId("system-action-receipt")).toHaveTextContent("fuyao 应急切源回执");
 		});
 	});
 
-	it("renders fail-closed error state when data-health API fails", async () => {
+	it("disables fallback button on error/loading and locks sibling refetch buttons while a refetch is pending", async () => {
+		const pending: { resolve?: (res: Response) => void } = {};
+		server.use(
+			http.post(
+				"/api/v1/system/actions/refetch",
+				() =>
+					new Promise<Response>((resolve) => {
+						pending.resolve = resolve;
+					}),
+			),
+		);
+		render(<SystemPage />, { wrapper: createWrapper() });
+		await screen.findByTestId("system-watermarks-table");
+
+		fireEvent.click(screen.getByTestId("system-refetch-equity_daily"));
+		await waitFor(() => {
+			expect(screen.getByTestId("system-refetch-equity_daily")).toBeDisabled();
+			expect(screen.getByTestId("system-refetch-etf_daily")).toBeDisabled();
+			expect(pending.resolve).toBeDefined();
+		});
+
+		pending.resolve?.(
+			HttpResponse.json({
+				data: {
+					ok: true,
+					dataset_key: "equity_daily",
+					status: "completed",
+					rows_fetched: 100,
+					rows_written: 100,
+					generation_id: 9,
+					duration_ms: 120,
+				},
+			}),
+		);
+		await waitFor(() => {
+			expect(screen.getByTestId("system-action-receipt")).toHaveTextContent("定点重拉回执 · equity_daily");
+		});
+	});
+
+	it("renders fail-closed error state when data-health API fails and keeps fallback disabled", async () => {
 		server.use(
 			http.get("/api/v1/system/data-health", () =>
 				HttpResponse.json({ detail: "health store offline" }, { status: 503 }),
@@ -74,6 +124,7 @@ describe("SystemPage v2", () => {
 		);
 		render(<SystemPage />, { wrapper: createWrapper() });
 		expect(await screen.findByRole("alert")).toHaveTextContent("无法加载数据健康状态");
+		expect(screen.getByTestId("system-action-fallback")).toBeDisabled();
 	});
 });
 
@@ -96,7 +147,11 @@ describe("SystemSettingsPage v2", () => {
 
 		fireEvent.click(screen.getByTestId("settings-density-dense"));
 		expect(document.documentElement).toHaveAttribute("data-density", "dense");
+		expect(screen.getByTestId("settings-density-dense")).toHaveTextContent("紧凑 (34px)");
+		expect(screen.getByTestId("settings-density-compact")).toHaveTextContent("标准 (36px)");
+		expect(screen.getByTestId("settings-density-comfortable")).toHaveTextContent("宽松 (42px)");
 
+		expect(screen.getByTestId("settings-home-account-model")).toHaveAttribute("aria-pressed", "true");
 		fireEvent.click(screen.getByTestId("settings-home-account-paper"));
 		expect(screen.getByTestId("settings-home-account-paper")).toHaveAttribute("aria-pressed", "true");
 	});

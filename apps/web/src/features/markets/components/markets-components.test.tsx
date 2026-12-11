@@ -4,8 +4,9 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/mocks/server";
-import { WatchlistPage } from "@/workflows/market-pages";
+import { ASharesPage, WatchlistPage } from "@/workflows/market-pages";
 
 const mockNavigate = vi.fn();
 
@@ -14,6 +15,37 @@ vi.mock("@tanstack/react-router", async () => {
 	return {
 		...actual,
 		useNavigate: () => mockNavigate,
+		Link: ({
+			children,
+			to,
+			params,
+			search,
+			...props
+		}: {
+			children: ReactNode;
+			to: string;
+			params?: Record<string, string>;
+			search?: Record<string, string | undefined>;
+			[key: string]: unknown;
+		}) => {
+			let href = to;
+			if (params) {
+				for (const [k, v] of Object.entries(params)) {
+					href = href.replace(`$${k}`, v);
+				}
+			}
+			if (search) {
+				const qs = new URLSearchParams(
+					Object.entries(search).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+				).toString();
+				if (qs) href = `${href}?${qs}`;
+			}
+			return (
+				<a href={href} {...props}>
+					{children}
+				</a>
+			);
+		},
 	};
 });
 
@@ -42,6 +74,7 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	localStorage.clear();
 	sessionStorage.clear();
+	useQueryClockStore.getState().reset();
 });
 
 describe("WatchlistPage (local-129 & keyboard linked quick-chart split)", () => {
@@ -260,5 +293,69 @@ describe("WatchlistPage (local-129 & keyboard linked quick-chart split)", () => 
 		expect(screen.getByRole("dialog", { name: "批量删除自选" })).toHaveTextContent("localStorage");
 		await user.click(screen.getByRole("button", { name: "确认清空" }));
 		await expect(screen.findByText("尚未添加标的")).resolves.toBeInTheDocument();
+	});
+
+	it("historical QueryClock mode never falls back to live close-readiness dates", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-12-11", "POST_CLOSE");
+		useQueryClockStore.getState().enterHistorical("2026-06-01", "POST_CLOSE");
+		server.use(
+			http.get("/api/v1/ingestion/close-readiness", () =>
+				HttpResponse.json({
+					data: {
+						workstation_baseline: {
+							baseline_id: "baseline-live",
+							scope_through: { csi_a_share: "2026-12-11", csi_etf_broad: "2026-12-11" },
+						},
+					},
+				}),
+			),
+			http.post("/api/v1/market/watchlist-quotes", () =>
+				HttpResponse.json({
+					data: {
+						mode: "latest",
+						common_trade_date: "2026-06-01",
+						asset_class_latest_dates: { stock: "2026-06-01" },
+						items: [
+							{
+								instrument_id: 1000001,
+								ticker: "600519",
+								name: "贵州茅台",
+								asset_class: "stock",
+								quote_date: "2026-06-01",
+								close: 1600.0,
+								prev_close: 1590.0,
+								change: 10.0,
+								change_pct: 10.0 / 1590.0,
+								waiting_update: false,
+								missing_reason: null,
+							},
+						],
+					},
+				}),
+			),
+		);
+		localStorage.setItem("ditto.market-watchlist.v1", "[1000001]");
+		render(<WatchlistPage />, { wrapper: wrapper() });
+
+		await expect(screen.findByText("1600.00")).resolves.toBeInTheDocument();
+		expect(screen.getByTestId("watchlist-anchor")).toHaveTextContent("A股 2026-06-01");
+		expect(document.body.textContent).not.toContain("2026-12-11");
+	});
+
+	it("ASharesPage renders server-side exchange summary counts rather than 100-row sample totals", async () => {
+		server.use(
+			http.get("/api/v1/metadata/instruments/summary", () =>
+				HttpResponse.json({
+					data: {
+						total: 5583,
+						exchange_counts: { SSE: 2290, SZSE: 2993, BSE: 300 },
+					},
+				}),
+			),
+		);
+		render(<ASharesPage />, { wrapper: wrapper() });
+		await expect(screen.findByText("2290")).resolves.toBeInTheDocument();
+		expect(screen.getByText("2993")).toBeInTheDocument();
+		expect(screen.getByText("300")).toBeInTheDocument();
 	});
 });

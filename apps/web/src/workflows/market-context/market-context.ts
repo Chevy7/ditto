@@ -1,6 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { fetchMarketContext, type MarketContext } from "@/features/markets";
-import { type QueryClockKey, type QueryClockPhase, selectQueryClockKey, useQueryClockStore } from "@/features/shell";
+import {
+	type QueryClockKey,
+	type QueryClockPhase,
+	selectQueryClockKey,
+	toQueryClockParams,
+	useQueryClockStore,
+} from "@/features/shell";
 
 export const currentMarketContextKeys = {
 	all: ["market-evidence", "context"] as const,
@@ -35,8 +41,8 @@ export function useCurrentMarketContext(asOf?: string) {
 	const phase = useQueryClockStore((state) => state.phase);
 	const livePhase = useQueryClockStore((state) => state.livePhase);
 	const clock = selectQueryClockKey({ mode, asOfDate, phase, livePhase });
-	const historicalClock =
-		clock.mode === "historical" && clock.asOfDate ? { asOfDate: clock.asOfDate, phase: clock.phase } : undefined;
+	const clockParams = toQueryClockParams(clock);
+	const historicalClock = clockParams ? { asOfDate: clockParams.as_of_date, phase: clockParams.phase } : undefined;
 	const effectiveAsOf =
 		asOf ??
 		(historicalClock

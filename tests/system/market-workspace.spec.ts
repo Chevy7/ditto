@@ -299,6 +299,22 @@ test.describe.serial("post-market observation to anchored instrument workspace o
 		await page.keyboard.press("Escape");
 		await expect(split).toHaveCount(0);
 		await expect(page.getByRole("link", { name: ETF_NAME })).toBeFocused();
+
+		// Dial QueryClock into historical mode (2026-11-10 POST_CLOSE) and verify SPA navigation preserves clock.
+		await page.getByTestId("query-clock-pill").click();
+		await page.getByTestId("query-clock-date-input").fill("2026-11-10");
+		await page.getByTestId("query-clock-phase-POST_CLOSE").click();
+		await expect(page.getByTestId("query-clock-time-travel-banner")).toContainText("2026-11-10 盘后 POST_CLOSE");
+		await page.getByTestId("query-clock-pill").click();
+
+		// Click STOCK_NAME via SPA Link -> historical QueryClock survives navigation to /instruments/$id!
+		await page.getByRole("link", { name: STOCK_NAME }).click();
+		await expect(page).toHaveURL(new RegExp(`/instruments/${STOCK_ID}`));
+		await expect(page.getByTestId("query-clock-time-travel-banner")).toContainText("2026-11-10 盘后 POST_CLOSE");
+
+		// Return to live restores full live mode.
+		await page.getByTestId("query-clock-banner-return-live").click();
+		await expect(page.getByTestId("query-clock-time-travel-banner")).toHaveCount(0);
 		expect(browserErrors).toEqual([]);
 	});
 });

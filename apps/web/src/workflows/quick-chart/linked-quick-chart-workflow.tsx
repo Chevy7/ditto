@@ -118,6 +118,7 @@ export function LinkedQuickChartWorkflow({
 					</div>
 				) : (
 					<ChartCockpit
+						key={target?.instrumentId ?? "none"}
 						chartId={`quick-chart-${target?.instrumentId ?? "none"}`}
 						rangeId={`quick-chart-range-${target?.instrumentId ?? "none"}`}
 						ariaLabel={`${target?.ticker ?? ""} ${target?.name ?? ""} 联动 K 线快查`}

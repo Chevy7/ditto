@@ -4,6 +4,8 @@ export type DomainId = "home" | "markets" | "research" | "portfolio" | "system";
 export interface DomainSubNavItem {
 	readonly label: string;
 	readonly path: string;
+	/** Optional global G+X chord shortcut matching CHORD_ROUTES. */
+	readonly shortcut?: string;
 	/** True when active matching should require exact pathname match (e.g. domain index). */
 	readonly exact?: boolean;
 }
@@ -15,8 +17,8 @@ export interface Domain {
 	readonly label: string;
 	/** 路由前缀 */
 	readonly path: string;
-	/** 全局跳转快捷键提示 */
-	readonly shortcut: string;
+	/** 全局跳转快捷键提示（与 keyboard-registry CHORD_ROUTES 单源一致） */
+	readonly shortcut?: string;
 	/** 36px 常驻域内二级导航项（Today 为空） */
 	readonly subNav: readonly DomainSubNavItem[];
 }
@@ -47,12 +49,11 @@ export const DOMAINS: readonly Domain[] = [
 		id: "research",
 		label: "研究",
 		path: "/research",
-		shortcut: "G F",
 		subNav: [
 			{ label: "研究总览", path: "/research", exact: true },
-			{ label: "因子实验室", path: "/research/factors" },
-			{ label: "策略库", path: "/research/strategies" },
-			{ label: "回测对比", path: "/research/backtests" },
+			{ label: "因子实验室", path: "/research/factors", shortcut: "G F" },
+			{ label: "策略库", path: "/research/strategies", shortcut: "G S" },
+			{ label: "回测对比", path: "/research/backtests", shortcut: "G B" },
 			{ label: "资产池", path: "/research/universes" },
 			{ label: "实验", path: "/research/experiments" },
 			{ label: "评审", path: "/research/reviews" },
@@ -77,7 +78,7 @@ export const DOMAINS: readonly Domain[] = [
 		id: "system",
 		label: "系统",
 		path: "/system",
-		shortcut: "G S",
+		shortcut: "G R",
 		subNav: [
 			{ label: "数据湖运维", path: "/system", exact: true },
 			{ label: "工作台设置", path: "/system/settings" },

@@ -40,15 +40,6 @@ export function fetchMarketContext(scope: MarketContextScope): Promise<MarketCon
 	});
 }
 
-/** Calendar dataset ingestion status projection (see backend DatasetStatusResponse). */
-export type MarketCalendarStatus = {
-	readonly dataset: string;
-	readonly latest_date: string | null;
-	readonly latest_status: string | null;
-	readonly record_count: number;
-	readonly catalog_freshness_at: string | null;
-};
-
 export type MacroEvidenceRange = {
 	readonly allowExperimentalData: boolean;
 	readonly endDate: string;

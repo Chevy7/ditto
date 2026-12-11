@@ -59,6 +59,7 @@ export function AppShell({ children }: AppShellProps) {
 
 	useEffect(() => {
 		return attachGlobalShortcuts({
+			priority: "modal",
 			onOpenCommandPalette: toggleCommand,
 			onToggleCheatsheet: toggleCheatsheet,
 			onEscape: () => {

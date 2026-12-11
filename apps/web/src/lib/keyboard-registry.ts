@@ -1,10 +1,14 @@
 /**
  * Global terminal keyboard shortcut registry.
  *
+ * - Uses a single shared per-target dispatcher so multiple mounted listeners
+ *   (e.g. AppShell + WatchlistPage + LinkedQuickChartSplit) never hijack or
+ *   shadow each other regardless of React effect re-registration order.
  * - Suppresses bare single-key and G+X chords while focus is inside an editable control
  *   (`input`, `textarea`, `select`, `contentEditable`, `textbox`, `combobox`).
- * - Always allows `⌘K`/`Ctrl+K`, `⌘Enter`/`Ctrl+Enter`, and `Escape`.
- * - Tracks `G` + second-key chords within an 800ms timeout window.
+ * - Leaves `Space` on buttons/controls and `Enter` on links/buttons to native/router activation.
+ * - Always allows `⌘K`/`Ctrl+K`, `⌘Enter`/`Ctrl+Enter`, and layered `Escape` (modal priority first, then LIFO).
+ * - Tracks `G` + second-key chords within an 800ms timeout window globally per target.
  */
 
 export interface ShortcutEntry {
@@ -69,13 +73,20 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
 	},
 ];
 
+interface TargetElementLike {
+	readonly tagName?: string;
+	readonly isContentEditable?: boolean;
+	readonly getAttribute?: (name: string) => string | null;
+}
+
+function asTargetElement(target: EventTarget | null): TargetElementLike | null {
+	if (!target || typeof target !== "object") return null;
+	return target as TargetElementLike;
+}
+
 export function isEditableTarget(target: EventTarget | null): boolean {
-	if (!target || typeof target !== "object") return false;
-	const el = target as {
-		readonly tagName?: string;
-		readonly isContentEditable?: boolean;
-		readonly getAttribute?: (name: string) => string | null;
-	};
+	const el = asTargetElement(target);
+	if (!el) return false;
 	const tag = el.tagName?.toUpperCase();
 	if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
 	if (el.isContentEditable) return true;
@@ -83,7 +94,35 @@ export function isEditableTarget(target: EventTarget | null): boolean {
 	return role === "textbox" || role === "combobox";
 }
 
+function isSpaceNativeControlTarget(target: EventTarget | null): boolean {
+	const el = asTargetElement(target);
+	if (!el) return false;
+	const tag = el.tagName?.toUpperCase();
+	if (tag === "BUTTON" || tag === "SUMMARY") return true;
+	const role = el.getAttribute?.("role");
+	return (
+		role === "button" ||
+		role === "checkbox" ||
+		role === "switch" ||
+		role === "tab" ||
+		role === "menuitem" ||
+		role === "option" ||
+		role === "radio" ||
+		role === "slider"
+	);
+}
+
+function isEnterNativeControlTarget(target: EventTarget | null): boolean {
+	const el = asTargetElement(target);
+	if (!el) return false;
+	const tag = el.tagName?.toUpperCase();
+	if (tag === "BUTTON" || tag === "A" || tag === "SUMMARY") return true;
+	const role = el.getAttribute?.("role");
+	return role === "button" || role === "link" || role === "menuitem" || role === "tab" || role === "option";
+}
+
 export interface GlobalShortcutHandlers {
+	readonly priority?: "modal" | "default";
 	readonly onOpenCommandPalette?: () => void;
 	readonly onToggleCheatsheet?: () => void;
 	readonly onEscape?: () => boolean | undefined;
@@ -98,23 +137,49 @@ export interface ShortcutRegistryOptions {
 	readonly target?: EventTarget;
 }
 
-/**
- * Attach global keyboard listener returning a cleanup function.
- */
-export function attachGlobalShortcuts(
-	handlers: GlobalShortcutHandlers,
-	options: ShortcutRegistryOptions = {},
-): () => void {
-	const chordWindowMs = options.chordWindowMs ?? 800;
-	const target = options.target ?? window;
-	let pendingPrefix: "g" | null = null;
-	let chordTimer: ReturnType<typeof setTimeout> | null = null;
+interface SubscriberEntry {
+	readonly handlers: GlobalShortcutHandlers;
+	readonly chordWindowMs: number;
+}
+
+interface TargetDispatcher {
+	readonly subscribers: SubscriberEntry[];
+	pendingPrefix: "g" | null;
+	chordTimer: ReturnType<typeof setTimeout> | null;
+	readonly listener: (rawEvent: Event) => void;
+}
+
+const dispatchers = new WeakMap<EventTarget, TargetDispatcher>();
+
+function findLatestHandler<K extends keyof GlobalShortcutHandlers>(
+	subscribers: readonly SubscriberEntry[],
+	key: K,
+): NonNullable<GlobalShortcutHandlers[K]> | undefined {
+	for (let i = subscribers.length - 1; i >= 0; i--) {
+		const candidate = subscribers[i]?.handlers[key];
+		if (candidate) {
+			return candidate as NonNullable<GlobalShortcutHandlers[K]>;
+		}
+	}
+	return undefined;
+}
+
+function getOrCreateDispatcher(target: EventTarget): TargetDispatcher {
+	const existing = dispatchers.get(target);
+	if (existing) return existing;
+
+	const state: TargetDispatcher = {
+		subscribers: [],
+		pendingPrefix: null,
+		chordTimer: null,
+		listener: () => {},
+	};
 
 	const clearChord = () => {
-		pendingPrefix = null;
-		if (chordTimer !== null) {
-			clearTimeout(chordTimer);
-			chordTimer = null;
+		state.pendingPrefix = null;
+		if (state.chordTimer !== null) {
+			clearTimeout(state.chordTimer);
+			state.chordTimer = null;
 		}
 	};
 
@@ -127,26 +192,37 @@ export function attachGlobalShortcuts(
 
 		// Modifier-safe commands that remain active inside editable inputs.
 		if (hasCommandMod && !event.altKey && lower === "k") {
-			event.preventDefault();
-			clearChord();
-			handlers.onOpenCommandPalette?.();
+			const openCommand = findLatestHandler(state.subscribers, "onOpenCommandPalette");
+			if (openCommand) {
+				event.preventDefault();
+				clearChord();
+				openCommand();
+			}
 			return;
 		}
 
 		if (hasCommandMod && !event.altKey && key === "Enter") {
-			if (handlers.onConfirm) {
+			const confirm = findLatestHandler(state.subscribers, "onConfirm");
+			if (confirm) {
 				event.preventDefault();
 				clearChord();
-				handlers.onConfirm();
+				confirm();
 			}
 			return;
 		}
 
 		if (key === "Escape") {
 			clearChord();
-			const handled = handlers.onEscape?.();
-			if (handled) {
-				event.preventDefault();
+			// Modal-priority subscribers dismiss topmost overlays first, then default LIFO subscribers.
+			const ordered = [
+				...[...state.subscribers].reverse().filter((s) => s.handlers.priority === "modal"),
+				...[...state.subscribers].reverse().filter((s) => s.handlers.priority !== "modal"),
+			];
+			for (const sub of ordered) {
+				if (sub.handlers.onEscape?.()) {
+					event.preventDefault();
+					return;
+				}
 			}
 			return;
 		}
@@ -157,67 +233,128 @@ export function attachGlobalShortcuts(
 			return;
 		}
 
-		// Resolve second key of G+<target> chord.
-		if (pendingPrefix === "g") {
+		const navigate = findLatestHandler(state.subscribers, "onNavigate");
+
+		// Resolve second key of G+<target> chord globally before any single-key list handler.
+		if (state.pendingPrefix === "g") {
 			clearChord();
 			const route = CHORD_ROUTES[lower];
-			if (route && handlers.onNavigate) {
+			if (route && navigate) {
 				event.preventDefault();
-				handlers.onNavigate(route);
+				navigate(route);
 				return;
 			}
 		}
 
-		if (lower === "g" && !event.shiftKey) {
-			pendingPrefix = "g";
-			if (chordTimer !== null) clearTimeout(chordTimer);
-			chordTimer = setTimeout(clearChord, chordWindowMs);
+		if (lower === "g" && !event.shiftKey && navigate) {
+			state.pendingPrefix = "g";
+			if (state.chordTimer !== null) clearTimeout(state.chordTimer);
+			const windowMs = state.subscribers.findLast((s) => Boolean(s.handlers.onNavigate))?.chordWindowMs ?? 800;
+			state.chordTimer = setTimeout(clearChord, windowMs);
 			return;
 		}
 
 		if (key === "?") {
-			event.preventDefault();
-			handlers.onToggleCheatsheet?.();
+			const toggleCheatsheet = findLatestHandler(state.subscribers, "onToggleCheatsheet");
+			if (toggleCheatsheet) {
+				event.preventDefault();
+				toggleCheatsheet();
+			}
 			return;
 		}
 
 		if (key === "[") {
-			event.preventDefault();
-			handlers.onStepClock?.(-1);
+			const stepClock = findLatestHandler(state.subscribers, "onStepClock");
+			if (stepClock) {
+				event.preventDefault();
+				stepClock(-1);
+			}
 			return;
 		}
 
 		if (key === "]") {
-			event.preventDefault();
-			handlers.onStepClock?.(1);
+			const stepClock = findLatestHandler(state.subscribers, "onStepClock");
+			if (stepClock) {
+				event.preventDefault();
+				stepClock(1);
+			}
 			return;
 		}
 
-		if (!handlers.onListKey) return;
+		const onListKey = findLatestHandler(state.subscribers, "onListKey");
+		if (!onListKey) return;
 
 		if (lower === "j" && !event.shiftKey) {
 			event.preventDefault();
-			handlers.onListKey("j");
+			onListKey("j");
 		} else if (lower === "k" && !event.shiftKey) {
 			event.preventDefault();
-			handlers.onListKey("k");
+			onListKey("k");
 		} else if (key === " " || key === "Spacebar") {
+			if (isSpaceNativeControlTarget(event.target)) return;
 			event.preventDefault();
-			handlers.onListKey("space");
+			onListKey("space");
 		} else if (key === "Enter") {
-			handlers.onListKey("enter");
+			if (isEnterNativeControlTarget(event.target)) return;
+			event.preventDefault();
+			onListKey("enter");
 		} else if (lower === "w" && !event.shiftKey) {
 			event.preventDefault();
-			handlers.onListKey("w");
+			onListKey("w");
 		} else if (lower === "p" && !event.shiftKey) {
 			event.preventDefault();
-			handlers.onListKey("p");
+			onListKey("p");
 		}
 	};
 
+	const dispatcher: TargetDispatcher = {
+		subscribers: state.subscribers,
+		get pendingPrefix() {
+			return state.pendingPrefix;
+		},
+		set pendingPrefix(value) {
+			state.pendingPrefix = value;
+		},
+		get chordTimer() {
+			return state.chordTimer;
+		},
+		set chordTimer(value) {
+			state.chordTimer = value;
+		},
+		listener: onKeyDown,
+	};
+
 	target.addEventListener("keydown", onKeyDown);
+	dispatchers.set(target, dispatcher);
+	return dispatcher;
+}
+
+/**
+ * Attach global keyboard listener returning a cleanup function.
+ */
+export function attachGlobalShortcuts(
+	handlers: GlobalShortcutHandlers,
+	options: ShortcutRegistryOptions = {},
+): () => void {
+	const chordWindowMs = options.chordWindowMs ?? 800;
+	const target = options.target ?? window;
+	const dispatcher = getOrCreateDispatcher(target);
+	const entry: SubscriberEntry = { handlers, chordWindowMs };
+	dispatcher.subscribers.push(entry);
+
 	return () => {
-		clearChord();
-		target.removeEventListener("keydown", onKeyDown);
+		const idx = dispatcher.subscribers.indexOf(entry);
+		if (idx >= 0) {
+			dispatcher.subscribers.splice(idx, 1);
+		}
+		if (dispatcher.subscribers.length === 0) {
+			if (dispatcher.chordTimer !== null) {
+				clearTimeout(dispatcher.chordTimer);
+				dispatcher.chordTimer = null;
+			}
+			dispatcher.pendingPrefix = null;
+			target.removeEventListener("keydown", dispatcher.listener);
+			dispatchers.delete(target);
+		}
 	};
 }

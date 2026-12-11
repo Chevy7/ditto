@@ -7,7 +7,7 @@ describe("useUIPreferences store", () => {
 			theme: "dark",
 			density: "compact",
 			marketRegion: "cn",
-			defaultHomeAccount: "",
+			defaultHomeAccount: "model",
 			sidebarCollapsed: false,
 		});
 		document.documentElement.removeAttribute("data-theme");
@@ -84,5 +84,27 @@ describe("useUIPreferences store", () => {
 
 		useUIPreferences.getState().toggleSidebarCollapsed();
 		expect(document.documentElement.getAttribute("data-sidebar-collapsed")).toBeNull();
+	});
+
+	it("syncs persisted theme, density, and marketRegion to documentElement upon rehydration", async () => {
+		window.localStorage.setItem(
+			"ditto-ui-prefs",
+			JSON.stringify({
+				state: {
+					theme: "light",
+					density: "dense",
+					marketRegion: "intl",
+					defaultHomeAccount: "manual",
+					sidebarCollapsed: false,
+				},
+				version: 2,
+			}),
+		);
+
+		await useUIPreferences.persist.rehydrate();
+		expect(document.documentElement).toHaveAttribute("data-theme", "light");
+		expect(document.documentElement).toHaveAttribute("data-density", "dense");
+		expect(document.documentElement).toHaveAttribute("data-market-region", "intl");
+		expect(useUIPreferences.getState().defaultHomeAccount).toBe("manual");
 	});
 });

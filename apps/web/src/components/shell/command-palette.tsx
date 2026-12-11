@@ -55,10 +55,14 @@ export function CommandPalette({
 	const returnFocusRef = useRef<HTMLElement | null>(null);
 	const listboxId = useId();
 
+	const onQueryChangeRef = useRef(onQueryChange);
+	onQueryChangeRef.current = onQueryChange;
+
 	useEffect(() => {
 		if (open) {
 			returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 			setQuery(initialQuery);
+			onQueryChangeRef.current?.(initialQuery);
 			setActiveIndex(0);
 			requestAnimationFrame(() => {
 				inputRef.current?.focus();
@@ -119,6 +123,7 @@ export function CommandPalette({
 			const selected = filteredItems[clampedIndex];
 			if (selected) {
 				event.preventDefault();
+				event.stopPropagation();
 				executeItem(selected);
 			}
 		}

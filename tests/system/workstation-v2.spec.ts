@@ -75,11 +75,16 @@ test.describe.serial("Workstation v2 (Batch 1A-2) shell, Graphite G, QueryClock,
 		await expect(tvLink).toHaveAttribute("href", "https://www.tradingview.com/");
 		await expect(page.getByText("暂不可用")).toHaveCount(0);
 
-		// Toggle Graphite G light/dark and CN/Intl market region.
+		// Toggle Graphite G light/dark and CN/Intl market region, and verify reload DOM sync.
 		await page.getByTestId("settings-theme-light").click();
 		await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 		await page.getByTestId("settings-region-intl").click();
 		await expect(page.locator("html")).toHaveAttribute("data-market-region", "intl");
+
+		await page.reload({ waitUntil: "networkidle" });
+		await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+		await expect(page.locator("html")).toHaveAttribute("data-market-region", "intl");
+
 		await page.getByTestId("settings-theme-dark").click();
 		await page.getByTestId("settings-region-cn").click();
 
@@ -126,15 +131,24 @@ test.describe.serial("Workstation v2 (Batch 1A-2) shell, Graphite G, QueryClock,
 		expect(browserErrors).toEqual([]);
 	});
 
-	test("System v2 executes real doctor and backup-sqlite actions with receipts", async ({ page }) => {
+	test("System v2 scrolls cleanly and executes real doctor, backup-sqlite, and confirmed fallback actions", async ({
+		page,
+	}) => {
 		const browserErrors = captureBrowserErrors(page);
 		await page.setViewportSize({ width: 1366, height: 768 });
 		await page.goto(`${webOrigin}/system`, { waitUntil: "networkidle" });
+
+		// Verify /system main container is scrollable (never clipped by OpsConsoleLayout).
+		const systemMainOverflow = await page
+			.getByRole("region", { name: "数据湖与 4 波次运维总览" })
+			.evaluate((el) => window.getComputedStyle(el).overflowY);
+		expect(["auto", "scroll"]).toContain(systemMainOverflow);
 
 		await expect(page.getByTestId("system-affected-banner")).toBeVisible();
 		await expect(page.getByTestId("system-waves-timeline")).toBeVisible();
 		await expect(page.getByTestId("system-watermarks-table")).toBeVisible();
 		await expect(page.getByTestId("system-anomalies-table")).toBeVisible();
+		await page.getByTestId("system-drift-panel").scrollIntoViewIfNeeded();
 		await expect(page.getByTestId("system-drift-panel")).toBeVisible();
 
 		await page.getByTestId("system-action-doctor").click();

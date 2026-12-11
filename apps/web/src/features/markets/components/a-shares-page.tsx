@@ -1,8 +1,14 @@
 import { AnalyticalLayout, Panel, PanelBody, PanelHeader } from "@/features/shell";
 import { ASharesOverview } from "./a-shares-overview";
-import type { MarketCatalogQuery } from "./market-view-contracts";
+import type { MarketCatalogQuery, MarketCatalogSummaryQuery } from "./market-view-contracts";
 
-export function ASharesPage({ catalog }: { readonly catalog: MarketCatalogQuery }) {
+export function ASharesPage({
+	catalog,
+	summaryQuery,
+}: {
+	readonly catalog: MarketCatalogQuery;
+	readonly summaryQuery?: MarketCatalogSummaryQuery | undefined;
+}) {
 	return (
 		<AnalyticalLayout
 			strip={
@@ -19,7 +25,7 @@ export function ASharesPage({ catalog }: { readonly catalog: MarketCatalogQuery 
 					data-info-unit="a-shares-main"
 					className="h-full overflow-y-auto p-(--density-panel-padding)"
 				>
-					<ASharesOverview query={catalog} />
+					<ASharesOverview query={catalog} summaryQuery={summaryQuery} />
 				</div>
 			}
 			activity={

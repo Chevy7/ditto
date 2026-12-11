@@ -1,8 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useQueryClockStore } from "@/features/shell";
+import { server } from "@/mocks/server";
 import { LinkedQuickChartWorkflow } from "@/workflows/quick-chart";
 import { AppShell } from "./app-shell";
 
@@ -180,7 +182,7 @@ describe("AppShell workflow", () => {
 		fireEvent.keyDown(window, { key: "k", metaKey: true });
 		fireEvent.change(await screen.findByTestId("command-palette-input"), { target: { value: ">手工成交" } });
 		fireEvent.click(screen.getByTestId("command-item-action-manual-trade"));
-		expect(mockNavigate).toHaveBeenCalledWith({ to: "/portfolio" });
+		expect(mockNavigate).toHaveBeenCalledWith({ to: "/portfolio/manual" });
 
 		fireEvent.keyDown(window, { key: "k", metaKey: true });
 		fireEvent.change(await screen.findByTestId("command-palette-input"), { target: { value: ">因子" } });
@@ -238,5 +240,80 @@ describe("AppShell workflow", () => {
 			params: { id: "1000001" },
 			search: { tab: "chart", observeDate: "2026-03-09" },
 		});
+	});
+
+	it("resets CommandPalette query on reopen, supports pinyin initials, surfaces ok:false receipts, snaps clamped future QueryClock dates, and layers Escape cleanly", async () => {
+		const onCloseSplit = vi.fn();
+		renderWithQuery(
+			<AppShell>
+				<LinkedQuickChartWorkflow
+					open
+					onClose={onCloseSplit}
+					target={{ instrumentId: 1000001, ticker: "600519", name: "贵州茅台", observeDate: "2026-10-16" }}
+				>
+					<div>Watchlist Body</div>
+				</LinkedQuickChartWorkflow>
+			</AppShell>,
+		);
+
+		await waitFor(() => {
+			expect(screen.getByTestId("query-clock-pill")).toHaveTextContent("2026-10-16");
+		});
+
+		// 1) Layered Escape: open '?' cheatsheet while quick chart is open; first Esc dismisses dialog only.
+		fireEvent.keyDown(window, { key: "?" });
+		expect(await screen.findByTestId("shortcut-cheatsheet-dialog")).toBeInTheDocument();
+		fireEvent.keyDown(window, { key: "Escape" });
+		expect(screen.queryByTestId("shortcut-cheatsheet-dialog")).not.toBeInTheDocument();
+		expect(onCloseSplit).not.toHaveBeenCalled();
+
+		// Second Escape closes the quick-chart split.
+		fireEvent.keyDown(window, { key: "Escape" });
+		expect(onCloseSplit).toHaveBeenCalledTimes(1);
+
+		// 2) Typing '> wave1' in Cmd+K, closing via Esc, and reopening resets queryText so instruments reappear & pinyin works.
+		fireEvent.keyDown(window, { key: "k", metaKey: true });
+		const input = await screen.findByTestId("command-palette-input");
+		fireEvent.change(input, { target: { value: "> wave1" } });
+		fireEvent.keyDown(input, { key: "Escape" });
+		expect(screen.queryByTestId("command-palette-dialog")).not.toBeInTheDocument();
+
+		fireEvent.keyDown(window, { key: "k", metaKey: true });
+		const reopenedInput = await screen.findByTestId("command-palette-input");
+		expect(reopenedInput).toHaveValue("");
+		fireEvent.change(reopenedInput, { target: { value: "gzmt" } });
+		await waitFor(() => {
+			expect(screen.getByTestId("command-item-instrument-1000001")).toBeInTheDocument();
+		});
+
+		// 3) ok: false operator receipt reports failure rather than completion.
+		server.use(
+			http.post("/api/v1/system/actions/refetch", () =>
+				HttpResponse.json({
+					data: {
+						ok: false,
+						dataset_key: "equity_daily",
+						status: "failed",
+						rows_fetched: 0,
+						rows_written: 0,
+						generation_id: null,
+						duration_ms: 42,
+						detail: "EMPTY_SUSPECT",
+					},
+				}),
+			),
+		);
+		fireEvent.change(reopenedInput, { target: { value: ">Wave 1" } });
+		fireEvent.click(screen.getByTestId("command-item-action-wave1-refetch"));
+		await waitFor(() => {
+			expect(screen.getByTestId("app-shell-action-feedback")).toHaveTextContent("Wave 1 补数失败");
+			expect(screen.getByTestId("app-shell-action-feedback")).toHaveTextContent("EMPTY_SUSPECT");
+		});
+
+		// 4) Entering a future date > liveDate into QueryClock popover snaps input back to clamped liveDate.
+		fireEvent.click(screen.getByTestId("query-clock-pill"));
+		const dateInput = screen.getByTestId("query-clock-date-input");
+		fireEvent.change(dateInput, { target: { value: "2026-12-31" } });
+		expect(dateInput).toHaveValue("2026-10-16");
 	});
 });

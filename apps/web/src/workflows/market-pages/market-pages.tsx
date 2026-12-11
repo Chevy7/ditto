@@ -90,7 +90,8 @@ export function MarketsPage() {
 /** Cross-feature composition for the A-share identity catalog. */
 export function ASharesPage() {
 	const catalog = useMarketCatalog({ assetClass: "stock", isActive: true, limit: 100 });
-	return <ASharesView catalog={catalog} />;
+	const summaryQuery = useMarketCatalogSummary({ assetClass: "stock", isActive: true });
+	return <ASharesView catalog={catalog} summaryQuery={summaryQuery} />;
 }
 
 /** Cross-feature composition for the browser-local watchlist. */

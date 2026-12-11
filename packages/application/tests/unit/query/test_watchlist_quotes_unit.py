@@ -8,6 +8,8 @@ from typing import Any, cast
 import polars as pl
 import pytest
 from ditto_application.canonical_market import CanonicalMarket
+from ditto_application.exceptions import AppQueryError
+from ditto_application.published_history import ETF_CHART_SCOPE
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_application.queries.watchlist_quotes import WatchlistQuotesQueryService
@@ -219,6 +221,32 @@ class _FakeCanonicalMarket:
         return df
 
 
+class _StubCanonicalService:
+    """Minimal CanonicalDataService stand-in exposing scope publication status."""
+
+    def __init__(
+        self,
+        *,
+        current_scopes: set[str] | None = None,
+        baseline_scopes: set[str] | None = None,
+    ) -> None:
+        self.current_scopes = set(current_scopes or set())
+        self.baseline_scopes = set(baseline_scopes or set())
+
+    def workstation_baseline(self) -> Any:
+        if not self.baseline_scopes:
+            return None
+
+        class _Baseline:
+            def __init__(self, scopes: set[str]) -> None:
+                self.version_ids = dict.fromkeys(scopes, "a" * 64)
+
+        return _Baseline(self.baseline_scopes)
+
+    def current_version_id(self, scope_key: str) -> str | None:
+        return "a" * 64 if scope_key in self.current_scopes else None
+
+
 @pytest.mark.unit
 @pytest.mark.pit
 def test_watchlist_quotes_canonical_pit_future_sentinel_and_fail_closed(
@@ -287,10 +315,14 @@ def test_watchlist_quotes_canonical_pit_future_sentinel_and_fail_closed(
         }
     )
     market_stub = _StubMarketFacade(legacy_sentinel)
+    canonical_stub = _StubCanonicalService(
+        current_scopes={ETF_CHART_SCOPE},
+        baseline_scopes={"csi_a_share"},
+    )
     svc = WatchlistQuotesQueryService(
         market_facade=cast(MarketQueryFacade, market_stub),
         metadata_facade=cast(MetadataQueryFacade, _StubMetadataFacade(instruments)),
-        canonical=cast(CanonicalDataService, object()),
+        canonical=cast(CanonicalDataService, canonical_stub),
     )
 
     # 1) Historical POST_CLOSE(Wed): exclude Thu sentinel (999999.0), include Wed.
@@ -324,7 +356,50 @@ def test_watchlist_quotes_canonical_pit_future_sentinel_and_fail_closed(
     assert live_view.items[0].close == pytest.approx(999999.0)
 
     # 4) Without a canonical publication, fall back only to legacy range-valid IDs.
-    def _no_canonical_bind(
+    canonical_stub.baseline_scopes.clear()
+    canonical_stub.current_scopes.clear()
+    fallback_view = svc.get_quotes(instrument_ids=[4_000_001], mode="latest")
+    assert fallback_view.items[0].missing_reason == "NO_HISTORY"
+    assert market_stub.requested_ids == []
+
+
+@pytest.mark.unit
+def test_watchlist_quotes_missing_etf_canonical_does_not_abort_stock_batch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Missing etf_market_chart fails closed without calling find_bars."""
+    tue = date(2026, 11, 9)
+    wed = date(2026, 11, 10)
+    stock_frame = pl.DataFrame(
+        {
+            "instrument_id": [1_000_001, 1_000_001],
+            "trade_date": [tue, wed],
+            "close": [10.0, 10.5],
+        }
+    )
+    instruments = {
+        1_000_001: {
+            "instrument_id": 1_000_001,
+            "ticker": "000001",
+            "name": "平安银行",
+            "asset_class": "stock",
+        },
+        2_000_001: {
+            "instrument_id": 2_000_001,
+            "ticker": "510300",
+            "name": "沪深300ETF",
+            "asset_class": "etf",
+        },
+    }
+
+    class _StrictEtfMarketFacade(_StubMarketFacade):
+        def find_bars(self, **kwargs: Any) -> pl.DataFrame:
+            if kwargs.get("asset_class") == "etf":
+                msg = "no completed canonical data; prepare data first"
+                raise AppQueryError(msg)
+            return super().find_bars(**kwargs)
+
+    def _stock_only_bind(
         cls: type[CanonicalMarket],
         service: CanonicalDataService,
         cutoff: datetime,
@@ -333,10 +408,21 @@ def test_watchlist_quotes_canonical_pit_future_sentinel_and_fail_closed(
         anchor: object = None,
         released: bool = False,
     ) -> _FakeCanonicalMarket:
-        _ = (cls, service, cutoff, asset_class, anchor, released)
-        raise ValueError("no completed canonical data; prepare data first")
+        _ = (cls, service, cutoff, anchor)
+        assert asset_class == "stock"
+        return _FakeCanonicalMarket(stock_frame, released=released)
 
-    monkeypatch.setattr(CanonicalMarket, "bind", classmethod(_no_canonical_bind))
-    fallback_view = svc.get_quotes(instrument_ids=[4_000_001], mode="latest")
-    assert fallback_view.items[0].missing_reason == "NO_HISTORY"
-    assert market_stub.requested_ids == []
+    monkeypatch.setattr(CanonicalMarket, "bind", classmethod(_stock_only_bind))
+    canonical_stub = _StubCanonicalService(baseline_scopes={"csi_a_share"})
+    svc = WatchlistQuotesQueryService(
+        market_facade=cast(MarketQueryFacade, _StrictEtfMarketFacade(stock_frame)),
+        metadata_facade=cast(MetadataQueryFacade, _StubMetadataFacade(instruments)),
+        canonical=cast(CanonicalDataService, canonical_stub),
+    )
+
+    view = svc.get_quotes(instrument_ids=[1_000_001, 2_000_001], mode="latest")
+    by_id = {item.instrument_id: item for item in view.items}
+    assert by_id[1_000_001].close == pytest.approx(10.5)
+    assert by_id[1_000_001].quote_date == wed
+    assert by_id[2_000_001].close is None
+    assert by_id[2_000_001].missing_reason == "NO_HISTORY"

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { DOMAINS } from "@/features/navigation";
 import { attachGlobalShortcuts, CHORD_ROUTES, isEditableTarget, SHORTCUT_GROUPS } from "./keyboard-registry";
 
 describe("keyboard-registry", () => {
@@ -130,5 +131,95 @@ describe("keyboard-registry", () => {
 		}
 		expect(onListKey.mock.calls.map((call) => call[0])).toEqual(["j", "k", "space", "enter", "w", "p"]);
 		detach();
+	});
+
+	it("preserves shell shortcuts and G+P chords when a list-only listener attaches before the shell listener", () => {
+		const onListKey = vi.fn();
+		const onOpenCommandPalette = vi.fn();
+		const onToggleCheatsheet = vi.fn();
+		const onNavigate = vi.fn();
+		const onStepClock = vi.fn();
+
+		// Register list-only listener FIRST, then shell listener SECOND (simulating AppShell effect re-run).
+		const detachList = attachGlobalShortcuts({ onListKey });
+		const detachShell = attachGlobalShortcuts({
+			priority: "modal",
+			onOpenCommandPalette,
+			onToggleCheatsheet,
+			onNavigate,
+			onStepClock,
+		});
+
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, cancelable: true }));
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "?", shiftKey: true, cancelable: true }));
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "[", cancelable: true }));
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "]", cancelable: true }));
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "g", cancelable: true }));
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "p", cancelable: true }));
+
+		expect(onOpenCommandPalette).toHaveBeenCalledTimes(1);
+		expect(onToggleCheatsheet).toHaveBeenCalledTimes(1);
+		expect(onStepClock).toHaveBeenNthCalledWith(1, -1);
+		expect(onStepClock).toHaveBeenNthCalledWith(2, 1);
+		expect(onNavigate).toHaveBeenCalledWith("/portfolio");
+		expect(onListKey).not.toHaveBeenCalled();
+
+		detachShell();
+		detachList();
+	});
+
+	it("does not hijack Space on buttons or Enter on links/buttons, and runs modal Escape before default Escape", () => {
+		const onListKey = vi.fn();
+		const onSplitEscape = vi.fn(() => true);
+		const onModalEscape = vi.fn(() => true);
+
+		const button = document.createElement("button");
+		const link = document.createElement("a");
+		link.href = "/instruments/1";
+		document.body.append(button, link);
+
+		const detachSplit = attachGlobalShortcuts({ onEscape: onSplitEscape, onListKey });
+		const detachModal = attachGlobalShortcuts({ priority: "modal", onEscape: onModalEscape });
+
+		const spaceEv = new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true });
+		button.dispatchEvent(spaceEv);
+		expect(spaceEv.defaultPrevented).toBe(false);
+		expect(onListKey).not.toHaveBeenCalled();
+
+		const enterLinkEv = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+		link.dispatchEvent(enterLinkEv);
+		expect(enterLinkEv.defaultPrevented).toBe(false);
+		expect(onListKey).not.toHaveBeenCalled();
+
+		// First Escape handled by modal priority only; split stays open.
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+		expect(onModalEscape).toHaveBeenCalledTimes(1);
+		expect(onSplitEscape).not.toHaveBeenCalled();
+
+		detachModal();
+		// Second Escape reaches split pane.
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+		expect(onSplitEscape).toHaveBeenCalledTimes(1);
+
+		detachSplit();
+		button.remove();
+		link.remove();
+	});
+
+	it("keeps every DOMAINS / subNav shortcut 1-to-1 aligned with CHORD_ROUTES", () => {
+		const declared: Array<{ readonly shortcut: string; readonly path: string }> = [];
+		for (const domain of DOMAINS) {
+			if (domain.shortcut) declared.push({ shortcut: domain.shortcut, path: domain.path });
+			for (const sub of domain.subNav) {
+				if (sub.shortcut) declared.push({ shortcut: sub.shortcut, path: sub.path });
+			}
+		}
+		expect(declared.length).toBe(Object.keys(CHORD_ROUTES).length);
+		for (const { shortcut, path } of declared) {
+			const match = /^G\s+([A-Z])$/u.exec(shortcut);
+			expect(match, `Invalid shortcut format: ${shortcut}`).not.toBeNull();
+			const secondKey = match![1]!.toLowerCase();
+			expect(CHORD_ROUTES[secondKey]).toBe(path);
+		}
 	});
 });

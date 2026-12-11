@@ -821,6 +821,25 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		publishPaneHeights,
 	]);
 
+	// 当 chartId 切换或当前序列已截断（不含已钉住的交易日）时，清除陈旧钉住状态。
+	useEffect(() => {
+		if (pinnedTime === null) return;
+		const existsInSeries = series.some((spec) => spec.bars.some((bar) => bar.time === pinnedTime));
+		if (!existsInSeries) {
+			updatePinnedTime(null);
+		}
+	}, [pinnedTime, series, updatePinnedTime]);
+
+	const prevChartIdRef = useRef(chartId);
+	useEffect(() => {
+		if (prevChartIdRef.current !== chartId) {
+			prevChartIdRef.current = chartId;
+			if (pinnedTime !== null) {
+				updatePinnedTime(null);
+			}
+		}
+	}, [chartId, pinnedTime, updatePinnedTime]);
+
 	// 钉住交易日竖虚线同步（不重建序列，避免重置缩放区间）。
 	useEffect(() => {
 		if (pinnedTime !== null) {

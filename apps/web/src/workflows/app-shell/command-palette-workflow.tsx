@@ -18,31 +18,76 @@ interface RecentVisit {
 const ROUTE_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
 	"/": ["today", "home", "jr", "jinri", "g t"],
 	"/markets": ["markets", "sc", "shichang", "g m"],
+	"/markets/screener": ["screener", "xg", "xuangu"],
 	"/markets/watchlist": ["watchlist", "zx", "zixuan"],
 	"/markets/a-shares": ["ashares", "agu", "ag"],
-	"/markets/etf": ["etf", "jijin"],
-	"/markets/macro": ["macro", "hg", "hongguan"],
+	"/markets/industries": ["industries", "hy", "hangye"],
 	"/research": ["research", "yj", "yanjiu"],
 	"/research/factors": ["factors", "yz", "yinzi", "g f"],
 	"/research/strategies": ["strategies", "cl", "celue", "g s"],
 	"/research/backtests": ["backtests", "hc", "huice", "g b"],
-	"/research/selection": ["selection", "xg", "xuangu"],
+	"/research/universes": ["universes", "zcp", "zichanchi"],
+	"/research/experiments": ["experiments", "sy", "shiyan"],
+	"/research/reviews": ["reviews", "ps", "pingshen"],
 	"/portfolio": ["portfolio", "zh", "zuhe", "g p"],
-	"/portfolio/risk": ["risk", "fk", "fengkong"],
+	"/portfolio/model": ["model", "mx", "moxing"],
+	"/portfolio/paper": ["paper", "mn", "moni"],
+	"/portfolio/manual": ["manual", "sg", "shougong"],
+	"/portfolio/review": ["signal", "xh", "xinhao"],
 	"/portfolio/reviews": ["reviews", "fp", "fupan"],
+	"/portfolio/risk": ["risk", "fk", "fengkong"],
 	"/system": ["system", "xt", "xitong", "health", "g r"],
 	"/system/settings": ["settings", "sz", "shezhi"],
 };
 
-const COMMON_PINYIN_INITIALS: Readonly<Record<string, string>> = {
-	贵州茅台: "gzmt",
-	宁德时代: "ndsd",
-	比亚迪: "byd",
-	沪深300ETF: "hs300etf",
-	中证500ETF: "zz500etf",
-	中国平安: "zgpa",
-	招商银行: "zsyh",
-};
+const PINYIN_BOUNDARIES: ReadonlyArray<readonly [string, string]> = [
+	["a", "阿"],
+	["b", "芭"],
+	["c", "擦"],
+	["d", "搭"],
+	["e", "蛾"],
+	["f", "发"],
+	["g", "噶"],
+	["h", "哈"],
+	["j", "击"],
+	["k", "喀"],
+	["l", "垃"],
+	["m", "妈"],
+	["n", "拿"],
+	["o", "哦"],
+	["p", "啪"],
+	["q", "期"],
+	["r", "然"],
+	["s", "撒"],
+	["t", "塌"],
+	["w", "挖"],
+	["x", "昔"],
+	["y", "压"],
+	["z", "匝"],
+];
+
+const zhCollator = new Intl.Collator("zh-Hans-CN");
+
+function toPinyinInitials(text: string): string {
+	let result = "";
+	for (const ch of text) {
+		if (/[a-zA-Z0-9]/u.test(ch)) {
+			result += ch.toLowerCase();
+			continue;
+		}
+		if (ch < "\u4e00" || ch > "\u9fff") continue;
+		let matched = "";
+		for (let i = PINYIN_BOUNDARIES.length - 1; i >= 0; i--) {
+			const boundary = PINYIN_BOUNDARIES[i];
+			if (boundary && zhCollator.compare(ch, boundary[1]) >= 0) {
+				matched = boundary[0];
+				break;
+			}
+		}
+		result += matched;
+	}
+	return result;
+}
 
 function readRecentVisits(): RecentVisit[] {
 	try {
@@ -91,32 +136,40 @@ export function CommandPaletteWorkflow({
 	const { theme, setTheme, marketRegion, setMarketRegion } = useUIPreferences();
 	const stepTradingDay = useQueryClockStore((state) => state.stepTradingDay);
 
+	const trimmedQuery = queryText.trim();
 	const isActionQuery = queryText.trimStart().startsWith(">");
+	// Pure ASCII letters (e.g. "gzmt" / "payh") are matched client-side against pinyin initials
+	// because the backend search parameter matches ticker/name substrings only.
+	const isLikelyPinyinQuery = !isActionQuery && /^[a-zA-Z]{2,12}$/u.test(trimmedQuery);
+	const serverSearch = !isActionQuery && trimmedQuery && !isLikelyPinyinQuery ? trimmedQuery : undefined;
+
 	const catalogQuery = useQuery({
-		queryKey: ["command-palette", "instruments", isActionQuery ? "" : queryText.trim()],
+		queryKey: ["command-palette", "instruments", serverSearch ?? "", isLikelyPinyinQuery ? "pinyin" : "default"],
 		queryFn: () =>
 			fetchInstrumentCatalog({
-				limit: 20,
-				...(queryText.trim() && !isActionQuery ? { search: queryText.trim() } : {}),
+				limit: isLikelyPinyinQuery ? 100 : 20,
+				...(serverSearch ? { search: serverSearch } : {}),
 			}),
 		enabled: open && !isActionQuery,
 		staleTime: 60_000,
 	});
 
 	const items = useMemo<CommandPaletteItem[]>(() => {
-		const recents = readRecentVisits().map<CommandPaletteItem>((entry) => ({
-			id: `recent-${entry.path}`,
-			kind: "recent",
-			label: entry.label,
-			description: entry.path,
-			keywords: [entry.path],
-			onSelect: () => {
-				void navigate({ to: entry.path });
-			},
-		}));
+		const recents = open
+			? readRecentVisits().map<CommandPaletteItem>((entry) => ({
+					id: `recent-${entry.path}`,
+					kind: "recent",
+					label: entry.label,
+					description: entry.path,
+					keywords: [entry.path],
+					onSelect: () => {
+						void navigate({ to: entry.path });
+					},
+				}))
+			: [];
 
 		const instrumentItems = (catalogQuery.data?.items ?? []).map<CommandPaletteItem>((inst) => {
-			const pinyin = COMMON_PINYIN_INITIALS[inst.name];
+			const pinyin = toPinyinInitials(inst.name);
 			return {
 				id: `instrument-${inst.instrument_id}`,
 				kind: "instrument",
@@ -146,7 +199,7 @@ export function CommandPaletteWorkflow({
 					kind: "route",
 					label: domain.label,
 					description: domain.path,
-					shortcut: domain.shortcut,
+					...(domain.shortcut ? { shortcut: domain.shortcut } : {}),
 					keywords: ROUTE_KEYWORDS[domain.path] ?? [domain.path],
 					onSelect: () => {
 						recordRecentVisit(domain.path, domain.label);
@@ -162,6 +215,7 @@ export function CommandPaletteWorkflow({
 					kind: "route",
 					label: `${domain.label} · ${sub.label}`,
 					description: sub.path,
+					...(sub.shortcut ? { shortcut: sub.shortcut } : {}),
 					keywords: ROUTE_KEYWORDS[sub.path] ?? [sub.path],
 					onSelect: () => {
 						recordRecentVisit(sub.path, `${domain.label} · ${sub.label}`);
@@ -176,11 +230,11 @@ export function CommandPaletteWorkflow({
 				id: "action-manual-trade",
 				kind: "action",
 				label: "录一笔手工成交",
-				description: "前往组合工作台打开手工账户记账入口",
+				description: "前往手工账本打开真实成交录入工作台",
 				keywords: ["trade", "manual", "chengjiao", "shougong"],
 				onSelect: () => {
-					void navigate({ to: "/portfolio" });
-					onActionFeedback("已跳转组合工作台，可录入真实手工成交");
+					void navigate({ to: "/portfolio/manual" });
+					onActionFeedback("已跳转手工账本，可录入真实手工成交");
 				},
 			},
 			{
@@ -204,6 +258,10 @@ export function CommandPaletteWorkflow({
 					void triggerSystemRefetch({ dataset_key: "equity_daily", wave: "wave1" })
 						.then((receipt) => {
 							void queryClient.invalidateQueries({ queryKey: systemDataHealthKeys.all });
+							if (!receipt.ok) {
+								onActionFeedback(`Wave 1 补数失败（${receipt.status}）：${receipt.detail ?? receipt.dataset_key}`);
+								return;
+							}
 							onActionFeedback(`Wave 1 补数完成：${receipt.dataset_key} 写入 ${receipt.rows_written} 行`);
 						})
 						.catch((err: unknown) => {
@@ -255,6 +313,12 @@ export function CommandPaletteWorkflow({
 					void runSystemDoctor()
 						.then((receipt) => {
 							void queryClient.invalidateQueries({ queryKey: systemDataHealthKeys.all });
+							if (!receipt.ok) {
+								onActionFeedback(
+									`系统体检异常：SQLite ${receipt.sqlite_integrity} · Parquet 错误 ${(receipt.parquet_errors ?? []).length} 项`,
+								);
+								return;
+							}
 							onActionFeedback(
 								`系统体检完成：SQLite ${receipt.sqlite_integrity} · Parquet 检查 ${receipt.parquet_files_checked} 项`,
 							);
@@ -273,6 +337,7 @@ export function CommandPaletteWorkflow({
 		navigate,
 		onActionFeedback,
 		onOpenClockPopover,
+		open,
 		queryClient,
 		setMarketRegion,
 		setTheme,

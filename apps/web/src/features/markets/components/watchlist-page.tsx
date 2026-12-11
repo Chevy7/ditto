@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/api/errors";
@@ -10,6 +10,7 @@ import {
 	PanelBody,
 	PanelHeader,
 	selectQueryClockKey,
+	toQueryClockParams,
 	useQueryClockStore,
 } from "@/features/shell";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
@@ -31,7 +32,16 @@ const watchlistActions = [
 ] as const;
 
 const SELECTED_ID_STORAGE_KEY = "ditto.watchlist-selected-id.v1";
+const MODE_STORAGE_KEY = "ditto.watchlist-mode.v1";
 const WEEKDAY_ZH = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"] as const;
+
+function readStoredMode(): WatchlistQuotesMode {
+	try {
+		return window.sessionStorage.getItem(MODE_STORAGE_KEY) === "common_date" ? "common_date" : "latest";
+	} catch {
+		return "latest";
+	}
+}
 
 function weekdayLabel(isoDate: string | null | undefined): string {
 	if (!isoDate) return "";
@@ -91,7 +101,7 @@ export function WatchlistPage({
 }) {
 	const navigate = useNavigate();
 	const [ids, setIds] = useState<number[]>(readLocalWatchlist);
-	const [mode, setMode] = useState<WatchlistQuotesMode>("latest");
+	const [mode, setMode] = useState<WatchlistQuotesMode>(readStoredMode);
 	const [selectedId, setSelectedId] = useState<number | null>(() => readStoredSelectedId(readLocalWatchlist()));
 	const [quickChartOpen, setQuickChartOpen] = useState(false);
 	const [activeOverlay, setActiveOverlay] = useState<WatchlistOverlayId | null>(null);
@@ -131,13 +141,22 @@ export function WatchlistPage({
 		}
 	}, [selectedId]);
 
+	useEffect(() => {
+		try {
+			window.sessionStorage.setItem(MODE_STORAGE_KEY, mode);
+		} catch {
+			// Ignore restricted sessionStorage.
+		}
+	}, [mode]);
+
+	const clockParams = toQueryClockParams(clockKey);
 	const quotesQuery = useQuery({
 		queryKey: ["watchlist-quotes", ids, mode, clockKey],
 		queryFn: () =>
 			fetchWatchlistQuotes({
 				instrumentIds: ids,
 				mode,
-				...(clockMode === "historical" && clockAsOfDate ? { asOfDate: clockAsOfDate, phase: clockPhase } : {}),
+				...(clockParams ? { asOfDate: clockParams.as_of_date, phase: clockParams.phase } : {}),
 			}),
 		enabled: ids.length > 0,
 		retry: false,
@@ -151,10 +170,18 @@ export function WatchlistPage({
 		return map;
 	}, [quotesQuery.data]);
 
-	// Independent asset-class latest dates: prefer batch watchlist-quotes response, fall back to close-readiness.
-	const stockLatestDate = quotesQuery.data?.asset_class_latest_dates?.["stock"] ?? observationQuery.data?.stock ?? null;
-	const etfLatestDate = quotesQuery.data?.asset_class_latest_dates?.["etf"] ?? observationQuery.data?.etf ?? null;
-	const commonTradeDate = quotesQuery.data?.common_trade_date ?? observationQuery.data?.commonDate ?? null;
+	// Independent asset-class latest dates: in historical QueryClock mode never fall back
+	// to live close-readiness dates (fail closed so future dates never leak into headers/badges).
+	const isHistoricalClock = clockKey.mode === "historical";
+	const stockLatestDate = isHistoricalClock
+		? (quotesQuery.data?.asset_class_latest_dates?.["stock"] ?? null)
+		: (quotesQuery.data?.asset_class_latest_dates?.["stock"] ?? observationQuery.data?.stock ?? null);
+	const etfLatestDate = isHistoricalClock
+		? (quotesQuery.data?.asset_class_latest_dates?.["etf"] ?? null)
+		: (quotesQuery.data?.asset_class_latest_dates?.["etf"] ?? observationQuery.data?.etf ?? null);
+	const commonTradeDate = isHistoricalClock
+		? (quotesQuery.data?.common_trade_date ?? null)
+		: (quotesQuery.data?.common_trade_date ?? observationQuery.data?.commonDate ?? null);
 	const marketLatestDate = useMemo(() => {
 		const candidates = [stockLatestDate, etfLatestDate].filter((value): value is string => Boolean(value));
 		if (candidates.length === 0) return null;
@@ -548,10 +575,7 @@ function WatchlistEntryRow({
 
 	const instrument = entry.data;
 	const observeDate = mode === "common_date" ? commonTradeDate : (quoteItem?.quote_date ?? null);
-	const href =
-		observeDate && quoteItem?.close != null
-			? `/instruments/${instrument.instrument_id}?tab=chart&observeDate=${observeDate}`
-			: `/instruments/${instrument.instrument_id}`;
+	const linkSearch = observeDate && quoteItem?.close != null ? ({ tab: "chart", observeDate } as const) : undefined;
 
 	return (
 		<li
@@ -567,15 +591,17 @@ function WatchlistEntryRow({
 			}`}
 		>
 			<div className="min-w-[11rem] flex-1">
-				<a
+				<Link
 					ref={registerRowRef}
-					href={href}
+					to="/instruments/$id"
+					params={{ id: String(instrument.instrument_id) }}
+					{...(linkSearch ? { search: linkSearch } : {})}
 					onFocus={onSelect}
 					onClick={onSelect}
 					className="font-medium hover:text-(--color-accent)"
 				>
 					{instrument.name}
-				</a>
+				</Link>
 				<p className="font-mono text-xs text-(--color-foreground-tertiary)">ID {instrument.instrument_id}</p>
 			</div>
 			<span className="w-32 font-mono text-xs text-(--color-foreground-secondary)">

@@ -1,4 +1,4 @@
-import type { MarketCalendarStatus, MarketContext } from "../api/market-evidence";
+import type { MarketContext } from "../api/market-evidence";
 
 /** Query state supplied by an app workflow to a Markets-owned view. */
 export interface MarketQueryResult<T> {
@@ -59,26 +59,10 @@ export interface MarketCatalogSummary {
 	readonly exchangeCounts: Readonly<Record<string, number>>;
 }
 
-/** Calendar dataset ingestion status projection. */
-export type { MarketCalendarStatus } from "../api/market-evidence";
-
-/**
- * 最新可见行情快照（最近一根日 K 收盘与对前一根的涨跌）。
- */
-export interface MarketQuoteSnapshot {
-	readonly change: number | null;
-	readonly changePercent: number | null;
-	readonly close: number;
-	readonly tradeDate: string;
-}
-
 export type WatchlistSearchFn = (term: string, offset: number) => Promise<MarketCatalog>;
 export type WatchlistEntryFn = (instrumentId: number) => Promise<MarketCatalogInstrument>;
-export type WatchlistQuoteFn = (instrumentId: number, anchorDate: string) => Promise<MarketQuoteSnapshot | null>;
 
 export type MarketCatalogQuery = MarketQueryResult<MarketCatalog>;
 export type MarketCatalogSummaryQuery = MarketQueryResult<MarketCatalogSummary>;
-export type MarketCalendarStatusQuery = MarketQueryResult<MarketCalendarStatus>;
-export type MarketObservationQuery = MarketQueryResult<string | null>;
 export type MarketObservationDatesQuery = MarketQueryResult<MarketAssetLatestDates>;
 export type MarketContextQuery = MarketQueryResult<MarketContext>;

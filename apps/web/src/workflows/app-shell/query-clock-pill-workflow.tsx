@@ -131,9 +131,12 @@ export function QueryClockPillWorkflow({ open, onOpenChange }: QueryClockPillWor
 								max={liveDate ?? undefined}
 								onChange={(event) => {
 									const nextDate = event.target.value;
-									setDraftDate(nextDate);
 									if (nextDate) {
 										enterHistorical(nextDate, activePhase);
+										const clamped = useQueryClockStore.getState().asOfDate;
+										setDraftDate(clamped ?? nextDate);
+									} else {
+										setDraftDate("");
 									}
 								}}
 								className="min-w-0 flex-1 rounded border border-(--color-border) bg-(--color-surface-1) px-2 py-1 font-data text-xs text-(--color-foreground)"

@@ -63,9 +63,9 @@ const REGION_OPTIONS: ReadonlyArray<{ readonly value: MarketRegion; readonly lab
 ];
 
 const DENSITY_OPTIONS: ReadonlyArray<{ readonly value: Density; readonly label: string }> = [
-	{ value: "dense", label: "高密 (34px)" },
-	{ value: "compact", label: "紧凑 (36px)" },
-	{ value: "comfortable", label: "舒展 (42px)" },
+	{ value: "dense", label: "紧凑 (34px)" },
+	{ value: "compact", label: "标准 (36px)" },
+	{ value: "comfortable", label: "宽松 (42px)" },
 ];
 
 const HOME_ACCOUNT_OPTIONS = [
@@ -103,7 +103,7 @@ export function SystemSettingsPage() {
 			main={
 				<section
 					aria-label="系统设置"
-					className="grid grid-cols-1 gap-(--section-gap) p-(--density-panel-padding) lg:grid-cols-2"
+					className="grid h-full content-start grid-cols-1 gap-(--section-gap) overflow-y-auto p-(--density-panel-padding) lg:grid-cols-2"
 				>
 					{/* 1. 工作台偏好 */}
 					<Panel data-info-level="l1" data-info-unit="workbench-preferences">

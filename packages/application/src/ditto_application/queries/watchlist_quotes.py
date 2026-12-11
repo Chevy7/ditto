@@ -14,6 +14,7 @@ from ditto_data.services.canonical_data import CanonicalDataService, CanonicalRe
 from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.canonical_market import CanonicalMarket
+from ditto_application.published_history import ETF_CHART_SCOPE
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_application.queries.metadata import MetadataQueryFacade
 
@@ -116,6 +117,19 @@ def _filter_legacy_range_ids(asset_class: str, ids: list[int]) -> list[int]:
     except ValueError:
         return ids
     return [iid for iid in ids if id_range.min_id <= iid <= id_range.max_id]
+
+
+def _has_canonical_publication(
+    service: CanonicalDataService,
+    asset_class: Literal["stock", "etf"],
+) -> bool:
+    """Check whether a canonical publication exists for ``asset_class``."""
+    scope = ETF_CHART_SCOPE if asset_class == "etf" else "csi_a_share"
+    if asset_class == "stock":
+        baseline = service.workstation_baseline()
+        if baseline is not None and scope in baseline.version_ids:
+            return True
+    return service.current_version_id(scope) is not None
 
 
 class WatchlistQuotesQueryService:
@@ -293,8 +307,15 @@ class WatchlistQuotesQueryService:
         end_date: date | None,
         clock: QueryClock | None,
     ) -> pl.DataFrame | None:
-        """Read published canonical bars; returns ``None`` only if no release exists."""
+        """Read canonical bars; returns ``None`` only for stock legacy fallback."""
         if self._canonical is None:
+            return None
+        if not _has_canonical_publication(self._canonical, asset_class):
+            # When CanonicalDataService is wired, MarketQueryFacade.find_bars also
+            # binds CanonicalMarket for ETFs and would raise AppQueryError; fail
+            # closed per asset class so missing ETF data never aborts stock rows.
+            if asset_class == "etf":
+                return pl.DataFrame(schema=_EMPTY_BARS_SCHEMA)
             return None
         cutoff, released = _canonical_cutoff(clock, datetime.now(UTC))
         try:
@@ -304,9 +325,7 @@ class WatchlistQuotesQueryService:
                 asset_class=asset_class,
                 released=released,
             )
-        except ValueError as exc:
-            if "no completed canonical data" in str(exc):
-                return None
+        except ValueError:
             # Fail closed when a publication exists but is not visible at cutoff.
             return pl.DataFrame(schema=_EMPTY_BARS_SCHEMA)
         prices = market.prices(

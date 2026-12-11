@@ -7,17 +7,10 @@ exact loopback CORS origin so the immutable production Web build can bootstrap.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
-
 from apps.backend.tests.live_acceptance_app import app
 from ditto_apps.api.app_metadata import BuildMetadata
 from ditto_apps.api.routes.system import router as system_router
 from ditto_apps.config.runtime import resolve_cors_origins
-from ditto_apps.models.common import APIResponse
-from ditto_apps.models.system_v2 import (
-    QueryClockBoundaryResponse,
-    SystemDataHealthResponse,
-)
 from ditto_apps.openapi_contract import canonical_contract_sha256
 from ditto_platform.foundation import (
     Environment,
@@ -26,6 +19,8 @@ from ditto_platform.foundation import (
     SystemSettings,
 )
 from fastapi.middleware.cors import CORSMiddleware
+
+from tests.system.fixtures.system_v2_health import register_fixture_system_data_health
 
 app.state.build_metadata = BuildMetadata.from_environment(
     generated_contract_sha256=canonical_contract_sha256()
@@ -41,32 +36,7 @@ app.state.settings = Settings(
     ),
 )
 app.include_router(system_router)
-
-
-@app.get(
-    "/api/v1/system/data-health",
-    response_model=APIResponse[SystemDataHealthResponse],
-)
-async def _fixture_system_data_health() -> APIResponse[SystemDataHealthResponse]:
-    """Answer shell QueryClock bootstrap without mounting full Data Layer v2."""
-    return APIResponse(
-        data=SystemDataHealthResponse(
-            overall_status="healthy",
-            affected_uses=[],
-            current_clock=QueryClockBoundaryResponse(
-                as_of_date=datetime.now(UTC).date().isoformat(),
-                phase="POST_CLOSE",
-            ),
-            waves=[],
-            datasets=[],
-            anomalies=[],
-            drift_logs=[],
-            sqlite_size_bytes=0,
-            sqlite_budget_bytes=1024 * 1024 * 1024,
-            sqlite_within_budget=True,
-            upstream_sources=[],
-        )
-    )
+register_fixture_system_data_health(app)
 
 
 app.add_middleware(

@@ -998,4 +998,63 @@ describe("ChartCockpit 导出", () => {
 			vi.mocked(document.createElement).mockRestore();
 		}
 	});
+
+	it("clears pinnedTime and notifies onPinTimeChange(null) when chartId changes or series truncates the pinned day", () => {
+		const onPinTimeChange = vi.fn();
+		const fullSeries = [
+			{
+				id: "close",
+				kind: "candle" as const,
+				color: "var(--chart-series-up)",
+				bars: [
+					{ time: 100, open: 10, high: 11, low: 9, close: 10.5, volume: 1000 },
+					{ time: 200, open: 10.5, high: 12, low: 10, close: 11.5, volume: 1200 },
+				],
+			},
+		];
+		const view = renderCockpit({ series: fullSeries, onPinTimeChange });
+		const host = screen.getByLabelText("演示收盘价图表（fixture）");
+
+		// Pin latest bar (time = 200) via Enter.
+		fireEvent.keyDown(host, { key: "Enter" });
+		expect(screen.getByTestId("chart-data-window-spec-close")).toHaveAttribute("data-pinned", "200");
+		expect(onPinTimeChange).toHaveBeenLastCalledWith(200);
+
+		// Truncate series to drop time = 200 -> pinned state clears automatically.
+		view.rerender(
+			<ChartCockpit
+				chartId="spec-close"
+				rangeId="spec-range"
+				ariaLabel="演示收盘价图表（fixture）"
+				series={[
+					{
+						id: "close",
+						kind: "candle",
+						color: "var(--chart-series-up)",
+						bars: [{ time: 100, open: 10, high: 11, low: 9, close: 10.5, volume: 1000 }],
+					},
+				]}
+				identity={{ dataSourceName: "fixture", snapshotId: null }}
+				onPinTimeChange={onPinTimeChange}
+			/>,
+		);
+		expect(screen.getByTestId("chart-data-window-spec-close")).not.toHaveAttribute("data-pinned");
+		expect(onPinTimeChange).toHaveBeenLastCalledWith(null);
+
+		// Pin time = 100, then switch chartId -> pinned state clears cleanly.
+		fireEvent.keyDown(host, { key: "Enter" });
+		expect(screen.getByTestId("chart-data-window-spec-close")).toHaveAttribute("data-pinned", "100");
+		view.rerender(
+			<ChartCockpit
+				chartId="spec-close-next"
+				rangeId="spec-range"
+				ariaLabel="演示收盘价图表（fixture）"
+				series={fullSeries}
+				identity={{ dataSourceName: "fixture", snapshotId: null }}
+				onPinTimeChange={onPinTimeChange}
+			/>,
+		);
+		expect(screen.getByTestId("chart-data-window-spec-close-next")).not.toHaveAttribute("data-pinned");
+		expect(onPinTimeChange).toHaveBeenLastCalledWith(null);
+	});
 });
