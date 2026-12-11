@@ -102,6 +102,7 @@ from ditto_data.config.data_store import DataStoreSettings
 from ditto_data.di import (
     CapitalProvider,
     FundamentalProvider,
+    LakeV2DataProvider,
     MacroProvider,
     MarketProvider,
     MetadataProvider,
@@ -359,10 +360,10 @@ class _SnapshotReaderStub:
 class TestAppProviderStructure:
     """验证 App 层 Provider 结构."""
 
-    def test_get_app_providers_returns_eleven_providers(self) -> None:
-        """get_app_providers() 应返回 11 个职责内聚的 Provider 实例."""
+    def test_get_app_providers_returns_twelve_providers(self) -> None:
+        """get_app_providers() 应返回 12 个职责内聚的 Provider 实例."""
         providers = get_app_providers()
-        assert len(providers) == 11
+        assert len(providers) == 12
         assert any(
             isinstance(provider, AppAccountLedgerProvider) for provider in providers
         )
@@ -372,6 +373,7 @@ class TestAppProviderStructure:
         assert "AppAccountLedgerProvider" in names
         assert "AppPaperProvider" in names
         assert "AppCommandProvider" in names
+        assert "AppLakeV2Provider" in names
         assert "AppMarketQueryProvider" in names
         assert "AppStrategyQueryProvider" in names
         assert "AppPortfolioQueryProvider" in names
@@ -804,6 +806,7 @@ class TestAppProviderIntegration:
             MarketProvider(),
             CapitalProvider(),
             FundamentalProvider(),
+            LakeV2DataProvider(),
             MacroProvider(),
             FeaturesStorageProvider(),
             AnalysisStorageProvider(),

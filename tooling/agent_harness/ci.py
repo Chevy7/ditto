@@ -3,8 +3,7 @@
 #538 双层门禁：阻断合并的快速门（质量/类型/分片/coverage 与 PIT、OpenAPI
 红线）与异步深度层（平台/容器/安全全量/系统 E2E/容量慢车道）。深度层红由
 merge freeze 兜底：main 上深度层未消红期间快速门拒绝新合并。路径分类与
-fail-closed 升级留在本层（turbo 只承担图/缓存事实，对未知路径 fail-open，
-兜底职责在此，#526 四条件之一）。
+fail-closed 升级均由本层与 `tooling/agent_harness/impact_scope.py` 单源承担。
 """
 
 from __future__ import annotations

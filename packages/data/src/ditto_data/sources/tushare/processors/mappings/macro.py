@@ -71,7 +71,7 @@ TUSHARE_MACRO_INDICATORS: dict[str, TushareMacroIndicator] = {
         unit="%",
         description="国内生产总值同比增长率",
         need_pit=True,
-        release_lag_days=15,  # 季度后约15天发布
+        release_lag_days=20,  # 季度后经验发布滞后 +20d
         range_params=("start_q", "end_q"),
     ),
     # === Prices ===
@@ -85,7 +85,7 @@ TUSHARE_MACRO_INDICATORS: dict[str, TushareMacroIndicator] = {
         unit="%",
         description="居民消费价格指数同比增长率",
         need_pit=True,
-        release_lag_days=10,  # 月度后约10天发布
+        release_lag_days=12,  # 月度后经验发布滞后 +12d
         range_params=_MONTHLY_RANGE_PARAMS,
     ),
     "CN_PPI_YOY": TushareMacroIndicator(
@@ -98,7 +98,7 @@ TUSHARE_MACRO_INDICATORS: dict[str, TushareMacroIndicator] = {
         unit="%",
         description="工业生产者出厂价格指数同比增长率",
         need_pit=True,
-        release_lag_days=10,
+        release_lag_days=12,
         range_params=_MONTHLY_RANGE_PARAMS,
     ),
     # === Survey ===
@@ -129,7 +129,7 @@ TUSHARE_MACRO_INDICATORS: dict[str, TushareMacroIndicator] = {
         unit="%",
         description="广义货币供应量同比增长率",
         need_pit=True,
-        release_lag_days=12,
+        release_lag_days=15,
         range_params=_MONTHLY_RANGE_PARAMS,
     ),
     "CN_M1_YOY": TushareMacroIndicator(
@@ -142,7 +142,7 @@ TUSHARE_MACRO_INDICATORS: dict[str, TushareMacroIndicator] = {
         unit="%",
         description="狭义货币供应量同比增长率",
         need_pit=True,
-        release_lag_days=12,
+        release_lag_days=15,
         range_params=_MONTHLY_RANGE_PARAMS,
     ),
     "CN_M0_YOY": TushareMacroIndicator(
@@ -155,7 +155,7 @@ TUSHARE_MACRO_INDICATORS: dict[str, TushareMacroIndicator] = {
         unit="%",
         description="流通中现金同比增长率",
         need_pit=True,
-        release_lag_days=12,
+        release_lag_days=15,
         range_params=_MONTHLY_RANGE_PARAMS,
     ),
     # === Social Financing（社融，sf_month doc_id=310）===
@@ -171,7 +171,7 @@ TUSHARE_MACRO_INDICATORS: dict[str, TushareMacroIndicator] = {
         unit="亿元",
         description="社会融资规模增量当月值",
         need_pit=True,
-        release_lag_days=12,
+        release_lag_days=15,
         range_params=_MONTHLY_RANGE_PARAMS,
     ),
     "CN_SF_FLOW_CUM": TushareMacroIndicator(
@@ -184,7 +184,7 @@ TUSHARE_MACRO_INDICATORS: dict[str, TushareMacroIndicator] = {
         unit="亿元",
         description="社会融资规模增量累计值(年初至当月)",
         need_pit=True,
-        release_lag_days=12,
+        release_lag_days=15,
         range_params=_MONTHLY_RANGE_PARAMS,
     ),
     "CN_SF_STOCK": TushareMacroIndicator(
@@ -197,7 +197,7 @@ TUSHARE_MACRO_INDICATORS: dict[str, TushareMacroIndicator] = {
         unit="万亿元",
         description="社会融资规模存量(期末值)",
         need_pit=True,
-        release_lag_days=12,
+        release_lag_days=15,
         range_params=_MONTHLY_RANGE_PARAMS,
     ),
     # === Credit ===

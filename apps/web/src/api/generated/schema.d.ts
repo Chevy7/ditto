@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 5622878b9786bd4dcd044aa278e30bf5990db88aee8411021ec6b4e4d8c01f3f
+ * Schema SHA-256: 3a9ca6c3f5f535f239b00c5c43ebeee81bd8a924bf4fdacab0f414fec14035cd
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -2472,6 +2472,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/market/watchlist-quotes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Watchlist Quotes
+         * @description Query Watchlist quotes in mixed-date ``latest`` or exact ``common_date`` mode.
+         *
+         *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
+         */
+        post: operations["market_post_watchlist_quotes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/metadata/etf-candidates": {
         parameters: {
             query?: never;
@@ -2563,6 +2585,28 @@ export interface paths {
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
         get: operations["metadata_list_instruments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/metadata/instruments/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Instruments Summary
+         * @description Return exact server-side total and per-exchange counts for filtered catalog.
+         *
+         *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
+         */
+        get: operations["metadata_get_instruments_summary"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4479,6 +4523,116 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/actions/backup-sqlite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Action Backup Sqlite
+         * @description Create a verified online SQLite hot backup and return exact receipt.
+         *
+         *     Capability maturity: `infrastructure`. Foundation surface supporting product workflows.
+         */
+        post: operations["system_action_backup_sqlite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/actions/doctor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Action Run Doctor
+         * @description Run Tier 1 Parquet + Tier 2 SQLite doctor inspection and return real receipt.
+         *
+         *     Capability maturity: `infrastructure`. Foundation surface supporting product workflows.
+         */
+        post: operations["system_action_doctor"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/actions/fallback-source": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Action Toggle Fallback Source
+         * @description Toggle manual ``fuyao_fallback`` emergency source and persist state.
+         *
+         *     Capability maturity: `infrastructure`. Foundation surface supporting product workflows.
+         */
+        post: operations["system_action_fallback_source"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/actions/refetch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Action Refetch Dataset
+         * @description Trigger targeted refetch for one Tier 1 dataset and return execution receipt.
+         *
+         *     Capability maturity: `infrastructure`. Foundation surface supporting product workflows.
+         */
+        post: operations["system_action_refetch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/data-health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get System Data Health
+         * @description Read Data Layer v2 health: affected uses, waves, 26 datasets, DQ & drift.
+         *
+         *     Capability maturity: `infrastructure`. Foundation surface supporting product workflows.
+         */
+        get: operations["system_get_data_health"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/technical-analysis/snapshots/query": {
         parameters: {
             query?: never;
@@ -4859,6 +5013,18 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
+        /** APIResponse[BackupSqliteReceiptResponse] */
+        APIResponse_BackupSqliteReceiptResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["BackupSqliteReceiptResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
         /** APIResponse[BenchmarkNavResponse] */
         APIResponse_BenchmarkNavResponse_: {
             /** @description 响应数据 */
@@ -5111,6 +5277,18 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
+        /** APIResponse[DoctorActionReceiptResponse] */
+        APIResponse_DoctorActionReceiptResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["DoctorActionReceiptResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
         /** APIResponse[ETFAllocationReviewResponse] */
         APIResponse_ETFAllocationReviewResponse_: {
             /** @description 响应数据 */
@@ -5303,6 +5481,18 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
+        /** APIResponse[FallbackSourceReceiptResponse] */
+        APIResponse_FallbackSourceReceiptResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["FallbackSourceReceiptResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
         /** APIResponse[FillAdjustmentResponse] */
         APIResponse_FillAdjustmentResponse_: {
             /** @description 响应数据 */
@@ -5415,6 +5605,18 @@ export interface components {
         APIResponse_IngestionStatusResponse_: {
             /** @description 响应数据 */
             data: components["schemas"]["IngestionStatusResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
+        /** APIResponse[InstrumentCatalogSummaryResponse] */
+        APIResponse_InstrumentCatalogSummaryResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["InstrumentCatalogSummaryResponse"];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -5699,6 +5901,18 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
+        /** APIResponse[RefetchActionReceiptResponse] */
+        APIResponse_RefetchActionReceiptResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["RefetchActionReceiptResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
         /** APIResponse[RegimeDiagnosticsResponse] */
         APIResponse_RegimeDiagnosticsResponse_: {
             /** @description 响应数据 */
@@ -5963,6 +6177,18 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
+        /** APIResponse[SystemDataHealthResponse] */
+        APIResponse_SystemDataHealthResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["SystemDataHealthResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
         /** APIResponse[TechnicalAnalysisSnapshotResponse] */
         APIResponse_TechnicalAnalysisSnapshotResponse_: {
             /** @description 响应数据 */
@@ -5991,6 +6217,18 @@ export interface components {
         APIResponse_UniverseResponse_: {
             /** @description 响应数据 */
             data: components["schemas"]["UniverseResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
+        /** APIResponse[WatchlistQuotesResponse] */
+        APIResponse_WatchlistQuotesResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["WatchlistQuotesResponse"];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -8695,6 +8933,39 @@ export interface components {
             sample_pool: string;
         };
         /**
+         * BackupSqliteReceiptResponse
+         * @description Execution receipt returned by ``POST /api/v1/system/actions/backup-sqlite``.
+         */
+        BackupSqliteReceiptResponse: {
+            /**
+             * Action
+             * @default backup_sqlite
+             * @constant
+             */
+            action: "backup_sqlite";
+            /** Backup Path */
+            backup_path: string;
+            /** Compressed Bytes */
+            compressed_bytes: number;
+            /**
+             * Compression
+             * @enum {string}
+             */
+            compression: "zstd" | "gzip";
+            /** Created At */
+            created_at: string;
+            /** Duration Ms */
+            duration_ms: number;
+            /** Integrity Ok */
+            integrity_ok: boolean;
+            /** Ok */
+            ok: boolean;
+            /** Raw Bytes */
+            raw_bytes: number;
+            /** Sha256 */
+            sha256: string;
+        };
+        /**
          * Bar
          * @description K 线响应模型.
          *
@@ -8782,6 +9053,11 @@ export interface components {
              */
             allow_experimental_data: boolean;
             /**
+             * As Of Date
+             * @description 可选 QueryClock 观察日 (与 phase 成对提供, 启用 PIT 截断)
+             */
+            as_of_date?: string | null;
+            /**
              * Asset Class
              * @description 资产类别过滤
              */
@@ -8802,6 +9078,8 @@ export interface components {
              * @default 1000
              */
             limit: number;
+            /** @description 可选 QueryClock 阶段 (PRE_OPEN/POST_CLOSE, 与 as_of_date 成对) */
+            phase?: components["schemas"]["QueryPhase"] | null;
             /**
              * Start Date
              * @description 开始日期
@@ -10640,6 +10918,40 @@ export interface components {
             universe_id: string;
         };
         /**
+         * DQAnomalyResponse
+         * @description One quarantined or degraded data-quality anomaly from ``dq_anomalies``.
+         */
+        DQAnomalyResponse: {
+            /** Anomaly Id */
+            anomaly_id: number;
+            /** Dataset Key */
+            dataset_key: string;
+            /** Detected At */
+            detected_at: string;
+            /**
+             * Disposition
+             * @enum {string}
+             */
+            disposition: "open" | "quarantined" | "resolved" | "ignored";
+            /** Instrument Id */
+            instrument_id?: number | null;
+            /** Reason */
+            reason: string;
+            /** Resolved At */
+            resolved_at?: string | null;
+            /** Rule Code */
+            rule_code: string;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "L1_REJECT_WRITE" | "L2_QUARANTINE_ROW" | "L3_DEGRADE_WITH_BADGE";
+            /** Trade Date */
+            trade_date?: string | null;
+            /** Ts Code */
+            ts_code?: string | null;
+        };
+        /**
          * DQDatasetSummary
          * @description 单个数据集的 DQ 检查摘要.
          */
@@ -11526,6 +11838,37 @@ export interface components {
             run_id: string;
         };
         /**
+         * DatasetHealthEntryResponse
+         * @description Watermark and storage status for one physical Tier 1 lake dataset.
+         */
+        DatasetHealthEntryResponse: {
+            /** Dataset Key */
+            dataset_key: string;
+            /** Degraded Reason */
+            degraded_reason?: string | null;
+            /** Family */
+            family: string;
+            /** Lake Generation Id */
+            lake_generation_id: number;
+            /** Latest Business Date */
+            latest_business_date?: string | null;
+            /**
+             * Optional Skip
+             * @default false
+             */
+            optional_skip: boolean;
+            /** Row Count */
+            row_count: number;
+            /** Source */
+            source: string;
+            /** Status */
+            status: string;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Wave */
+            wave: string;
+        };
+        /**
          * DatasetMaturitySummaryResponse
          * @description Maturity-aware dataset status summary.
          */
@@ -11925,6 +12268,63 @@ export interface components {
             policy: string;
         };
         /**
+         * DoctorActionReceiptResponse
+         * @description Execution receipt returned by ``POST /api/v1/system/actions/doctor``.
+         */
+        DoctorActionReceiptResponse: {
+            /**
+             * Action
+             * @default doctor
+             * @constant
+             */
+            action: "doctor";
+            /** Checked At */
+            checked_at: string;
+            /** Checks */
+            checks: components["schemas"]["DoctorCheckItemResponse"][];
+            /** Dataset Watermarks Count */
+            dataset_watermarks_count: number;
+            /** Duration Ms */
+            duration_ms: number;
+            /** Latest Backup Valid */
+            latest_backup_valid?: boolean | null;
+            /** Ok */
+            ok: boolean;
+            /** Open Anomaly Count */
+            open_anomaly_count: number;
+            /** Parquet Errors */
+            parquet_errors?: string[];
+            /** Parquet Files Checked */
+            parquet_files_checked: number;
+            /** Recent Drift Count */
+            recent_drift_count: number;
+            /** Sqlite Budget Bytes */
+            sqlite_budget_bytes: number;
+            /** Sqlite Integrity */
+            sqlite_integrity: string;
+            /** Sqlite Size Bytes */
+            sqlite_size_bytes: number;
+            /** Sqlite Within Budget */
+            sqlite_within_budget: boolean;
+        };
+        /**
+         * DoctorCheckItemResponse
+         * @description Single check item from ``POST /api/v1/system/actions/doctor``.
+         */
+        DoctorCheckItemResponse: {
+            /** Detail */
+            detail: string;
+            /** Duration Ms */
+            duration_ms: number;
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pass" | "warn" | "fail";
+        };
+        /**
          * ETFAllocationBody
          * @description One explicit ETF research allocation revision.
          */
@@ -12312,6 +12712,11 @@ export interface components {
          */
         EtfNavQuery: {
             /**
+             * As Of Date
+             * @description 可选 QueryClock 观察日 (与 phase 成对提供, 启用 PIT 截断)
+             */
+            as_of_date?: string | null;
+            /**
              * End Date
              * @description 结束日期
              */
@@ -12321,6 +12726,8 @@ export interface components {
              * @description 标的 ID
              */
             instrument_id: number;
+            /** @description 可选 QueryClock 阶段 (PRE_OPEN/POST_CLOSE, 与 as_of_date 成对) */
+            phase?: components["schemas"]["QueryPhase"] | null;
             /**
              * Start Date
              * @description 开始日期
@@ -13389,6 +13796,46 @@ export interface components {
             trade_date: string;
         };
         /**
+         * FallbackSourceActionRequest
+         * @description Request body for ``POST /api/v1/system/actions/fallback-source``.
+         */
+        FallbackSourceActionRequest: {
+            /**
+             * Enabled
+             * @description Enable or disable fuyao emergency fallback
+             */
+            enabled: boolean;
+            /**
+             * Reason
+             * @description Operator reason for toggle
+             */
+            reason?: string | null;
+        };
+        /**
+         * FallbackSourceReceiptResponse
+         * @description Execution receipt returned by ``POST /api/v1/system/actions/fallback-source``.
+         */
+        FallbackSourceReceiptResponse: {
+            /**
+             * Action
+             * @default fallback_source
+             * @constant
+             */
+            action: "fallback_source";
+            /** Active Source */
+            active_source: string;
+            /** Duration Ms */
+            duration_ms: number;
+            /** Enabled */
+            enabled: boolean;
+            /** Ok */
+            ok: boolean;
+            /** Reason */
+            reason?: string | null;
+            /** Updated At */
+            updated_at: string;
+        };
+        /**
          * FeeBillResponse
          * @description One actual fill, including entries that remain open at the end of the run.
          */
@@ -14026,6 +14473,32 @@ export interface components {
             status: "ok";
             /** Timestamp */
             timestamp: number;
+        };
+        /**
+         * HistoricalDriftResponse
+         * @description One upstream retroactive rewrite diff record from ``historical_drift_log``.
+         */
+        HistoricalDriftResponse: {
+            /** Business Date Max */
+            business_date_max?: string | null;
+            /** Business Date Min */
+            business_date_min?: string | null;
+            /** Dataset Key */
+            dataset_key: string;
+            /** Drift Id */
+            drift_id: number;
+            /** Partition Key */
+            partition_key: string;
+            /** Recorded At */
+            recorded_at: string;
+            /** Rows Added */
+            rows_added: number;
+            /** Rows Modified */
+            rows_modified: number;
+            /** Rows Removed */
+            rows_removed: number;
+            /** Sample Keys */
+            sample_keys?: string[];
         };
         /**
          * HistoricalSourceResponse
@@ -14963,6 +15436,24 @@ export interface components {
              */
             ticker: string;
         };
+        /**
+         * InstrumentCatalogSummaryResponse
+         * @description Server-side full-catalog instrument totals grouped by exchange.
+         */
+        InstrumentCatalogSummaryResponse: {
+            /**
+             * Exchange Counts
+             * @description 按交易所分组的精确服务端计数
+             */
+            exchange_counts?: {
+                [key: string]: number;
+            };
+            /**
+             * Total
+             * @description 匹配过滤条件的标的总数
+             */
+            total: number;
+        };
         IsoCalendarDateStr: string;
         /**
          * IssuerNoticeResponse
@@ -15432,6 +15923,11 @@ export interface components {
             /** As Of */
             as_of?: string | null;
             /**
+             * As Of Date
+             * @description 可选 QueryClock 观察日 (与 phase 成对提供, 启用 PIT 截断)
+             */
+            as_of_date?: string | null;
+            /**
              * End Date
              * Format: date
              */
@@ -15444,6 +15940,8 @@ export interface components {
              * @enum {string}
              */
             period: "daily" | "weekly" | "monthly";
+            /** @description 可选 QueryClock 阶段 (PRE_OPEN/POST_CLOSE, 与 as_of_date 成对) */
+            phase?: components["schemas"]["QueryPhase"] | null;
             /**
              * Start Date
              * Format: date
@@ -17243,6 +17741,21 @@ export interface components {
             quantile: number;
         };
         /**
+         * QueryClockBoundaryResponse
+         * @description Current server-side ``QueryClock`` temporal visibility boundary.
+         */
+        QueryClockBoundaryResponse: {
+            /** As Of Date */
+            as_of_date: string;
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "PRE_OPEN" | "POST_CLOSE";
+        };
+        /** @enum {string} */
+        QueryPhase: "PRE_OPEN" | "POST_CLOSE";
+        /**
          * ReactivateStrategyRequest
          * @description Reactivate one published version with an optimistic pointer CAS guard.
          */
@@ -17362,6 +17875,65 @@ export interface components {
         RecoverPaperSessionBody: {
             /** Idempotency Key */
             idempotency_key: string;
+        };
+        /**
+         * RefetchActionReceiptResponse
+         * @description Execution receipt returned by ``POST /api/v1/system/actions/refetch``.
+         */
+        RefetchActionReceiptResponse: {
+            /**
+             * Action
+             * @default refetch
+             * @constant
+             */
+            action: "refetch";
+            /** Dataset Key */
+            dataset_key: string;
+            /** Detail */
+            detail?: string | null;
+            /** Duration Ms */
+            duration_ms: number;
+            /** Generation Id */
+            generation_id?: number | null;
+            /** Ok */
+            ok: boolean;
+            /** Rows Fetched */
+            rows_fetched: number;
+            /** Rows Written */
+            rows_written: number;
+            /** Status */
+            status: string;
+        };
+        /**
+         * RefetchActionRequest
+         * @description Request body for ``POST /api/v1/system/actions/refetch``.
+         */
+        RefetchActionRequest: {
+            /**
+             * Dataset Key
+             * @description Target lake dataset key
+             */
+            dataset_key: string;
+            /**
+             * End Date
+             * @description Optional range end date (defaults to target_date)
+             */
+            end_date?: string | null;
+            /**
+             * Start Date
+             * @description Optional range start date (defaults to target_date)
+             */
+            start_date?: string | null;
+            /**
+             * Target Date
+             * @description Target business date (defaults to today)
+             */
+            target_date?: string | null;
+            /**
+             * Wave
+             * @description Optional explicit wave context
+             */
+            wave?: ("wave4" | "wave1" | "wave2" | "wave3" | "weekly" | "monthly") | null;
         };
         /**
          * RegimeDiagnosticsResponse
@@ -18905,6 +19477,36 @@ export interface components {
             reason: string;
         };
         /**
+         * SystemDataHealthResponse
+         * @description Full System v2 data health payload for ``GET /api/v1/system/data-health``.
+         */
+        SystemDataHealthResponse: {
+            /** Affected Uses */
+            affected_uses?: string[];
+            /** Anomalies */
+            anomalies: components["schemas"]["DQAnomalyResponse"][];
+            current_clock: components["schemas"]["QueryClockBoundaryResponse"];
+            /** Datasets */
+            datasets: components["schemas"]["DatasetHealthEntryResponse"][];
+            /** Drift Logs */
+            drift_logs: components["schemas"]["HistoricalDriftResponse"][];
+            /**
+             * Overall Status
+             * @enum {string}
+             */
+            overall_status: "healthy" | "degraded" | "critical";
+            /** Sqlite Budget Bytes */
+            sqlite_budget_bytes: number;
+            /** Sqlite Size Bytes */
+            sqlite_size_bytes: number;
+            /** Sqlite Within Budget */
+            sqlite_within_budget: boolean;
+            /** Upstream Sources */
+            upstream_sources: components["schemas"]["UpstreamSourceStatusResponse"][];
+            /** Waves */
+            waves: components["schemas"]["WaveHealthSummaryResponse"][];
+        };
+        /**
          * SystemFeatures
          * @description Product capabilities exposed by the status endpoint.
          */
@@ -19564,6 +20166,28 @@ export interface components {
             name: string;
         };
         /**
+         * UpstreamSourceStatusResponse
+         * @description Read-only upstream source readiness (never contains credentials).
+         */
+        UpstreamSourceStatusResponse: {
+            /** Active */
+            active: boolean;
+            /** Detail */
+            detail: string;
+            /** Provider */
+            provider: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "primary" | "secondary" | "emergency_fallback";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ready" | "degraded" | "standby" | "unconfigured";
+        };
+        /**
          * Valuation
          * @description 估值指标响应模型.
          *
@@ -19622,6 +20246,112 @@ export interface components {
             adjustment_id: components["schemas"]["NonBlankStr"];
             /** @description 人工修正原因 */
             reason: components["schemas"]["NonBlankStr"];
+        };
+        /**
+         * WatchlistQuoteItemResponse
+         * @description Single Watchlist quote item with explicit quote_date and missing_reason.
+         */
+        WatchlistQuoteItemResponse: {
+            /** Asset Class */
+            asset_class: string;
+            /** Change */
+            change?: number | null;
+            /** Change Pct */
+            change_pct?: number | null;
+            /** Close */
+            close?: number | null;
+            /** Instrument Id */
+            instrument_id: number;
+            /** Missing Reason */
+            missing_reason?: ("NO_QUOTE_ON_DATE" | "NO_HISTORY") | null;
+            /** Name */
+            name: string;
+            /** Prev Close */
+            prev_close?: number | null;
+            /** Quote Date */
+            quote_date?: string | null;
+            /** Ticker */
+            ticker: string;
+            /**
+             * Waiting Update
+             * @default false
+             */
+            waiting_update: boolean;
+        };
+        /**
+         * WatchlistQuotesQuery
+         * @description Watchlist mixed-date / common-date quotes query (local-129).
+         */
+        WatchlistQuotesQuery: {
+            /**
+             * As Of Date
+             * @description 可选 QueryClock 观察日 (与 phase 成对提供, 启用 PIT 截断)
+             */
+            as_of_date?: string | null;
+            /**
+             * Instrument Ids
+             * @description 自选标的 ID 列表
+             */
+            instrument_ids: number[];
+            /**
+             * Mode
+             * @description latest=各标的最新行情; common_date=共同交易日对齐(缺失不填0)
+             * @default latest
+             * @enum {string}
+             */
+            mode: "latest" | "common_date";
+            /** @description 可选 QueryClock 阶段 (PRE_OPEN/POST_CLOSE, 与 as_of_date 成对) */
+            phase?: components["schemas"]["QueryPhase"] | null;
+            /**
+             * Target Date
+             * @description 可选指定对齐日期（common_date 模式下优先）
+             */
+            target_date?: string | null;
+        };
+        /**
+         * WatchlistQuotesResponse
+         * @description Watchlist quotes batch with independent asset-class latest publishable dates.
+         */
+        WatchlistQuotesResponse: {
+            /** Asset Class Latest Dates */
+            asset_class_latest_dates?: {
+                [key: string]: string | null;
+            };
+            /** Common Trade Date */
+            common_trade_date?: string | null;
+            /** Items */
+            items: components["schemas"]["WatchlistQuoteItemResponse"][];
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "latest" | "common_date";
+        };
+        /**
+         * WaveHealthSummaryResponse
+         * @description Status summary for one decoupled Data Layer v2 ingestion wave.
+         */
+        WaveHealthSummaryResponse: {
+            /** Cron */
+            cron: string;
+            /** Failed Datasets */
+            failed_datasets?: string[];
+            /** Label */
+            label: string;
+            /** Last Duration Ms */
+            last_duration_ms?: number | null;
+            /** Last Run At */
+            last_run_at?: string | null;
+            /** Latest Status */
+            latest_status: string;
+            /** Ready Datasets */
+            ready_datasets: number;
+            /** Schedule Time Shanghai */
+            schedule_time_shanghai: string;
+            /** Total Datasets */
+            total_datasets: number;
+            /** Wave */
+            wave: string;
         };
         /**
          * WorkstationBaselineStatus
@@ -29075,6 +29805,8 @@ export interface operations {
                 knowledge_cutoff: string;
                 publication_cutoff: string;
                 source_snapshot_id?: string[] | null;
+                as_of_date?: string | null;
+                phase?: ("PRE_OPEN" | "POST_CLOSE") | null;
             };
             header?: {
                 /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
@@ -29699,6 +30431,96 @@ export interface operations {
             };
         };
     };
+    market_post_watchlist_quotes: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WatchlistQuotesQuery"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_WatchlistQuotesResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     metadata_list_etf_candidates: {
         parameters: {
             query: {
@@ -29999,6 +30821,97 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIResponse_list_Instrument__"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    metadata_get_instruments_summary: {
+        parameters: {
+            query?: {
+                asset_class?: components["schemas"]["AssetClass"] | null;
+                exchange?: string | null;
+                is_active?: boolean | null;
+                search?: string | null;
+            };
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_InstrumentCatalogSummaryResponse_"];
                 };
             };
             /** @description Bad request */
@@ -38366,6 +39279,444 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIResponse_StrategySpecValidationResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    system_action_backup_sqlite: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_BackupSqliteReceiptResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    system_action_doctor: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_DoctorActionReceiptResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    system_action_fallback_source: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FallbackSourceActionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_FallbackSourceReceiptResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    system_action_refetch: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RefetchActionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_RefetchActionReceiptResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    system_get_data_health: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_SystemDataHealthResponse_"];
                 };
             };
             /** @description Bad request */

@@ -14,6 +14,7 @@
 ## 共享契约说明
 
 - 事前定量参考价：`MarketSnapshot.sizing_reference`、`SizingReference`、`SizingPriceField`（`ditto_kernel.trading`）。提供者是回测的两条行情装配，即 `ditto_backtest.data_feed` 与 application 层的冻结研究行情适配器；消费者是 `ditto_execution` 的计划器与 `target_diff`，以及 `ditto_risk` 的盘前估值。是否启用由回测引擎按引擎版本决定，kernel 不判断版本；Paper 不传该字段，沿用执行价。「参考价可用」只在 `MarketSnapshot.sizing_price` 一处判定。
+- 双时相业务时钟：`QueryClock`、`QueryPhase`、`PRE_OPEN`、`POST_CLOSE`（`ditto_kernel.query_clock`，仅叶模块导入）。定义全序关系 `PRE_OPEN(D) < POST_CLOSE(D) < PRE_OPEN(D+1)`，缺省或非法参数 fail-closed、禁止隐式回退本机 `date.today()`。提供者为 `ditto_apps` HTTP/CLI 入口与工作台前端查询参数；消费者为 `ditto_data.lake.query_service`、`ditto_application` 查询/调度服务与回测/因子 PIT 读取边界。
 
 ## 验证与参考
 

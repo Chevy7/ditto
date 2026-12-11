@@ -114,6 +114,13 @@ FRED_INDICATOR_CODES: frozenset[str] = frozenset(
         "COMMOD_WTI_IMF",
         "COMMOD_NATGAS_EU_IMF",
         "COMMOD_ALLFNF_IMF",
+        # Data Layer v2 macro liquidity & real yield extensions
+        "US_FED_BALANCE_SHEET",
+        "US_TREASURY_TGA",
+        "US_FED_ON_RRP",
+        "US_TIPS_REAL_YIELD_10Y",
+        "US_CHICAGO_NFCI",
+        "US_INITIAL_CLAIMS",
         # 已退役（#432 改名/清理前的旧代码，存量行仍是 FRED 数据）
         "US_CPI_YOY",
         "US_CPI_CORE_YOY",

@@ -93,7 +93,10 @@ class CapitalMarketTushareAdapter(BaseTushareAdapter):
         with tushare_fetch_error_handler("valuation_metrics", "daily_basic"):
             params: dict[str, str] = {
                 "api_name": "daily_basic",
-                "fields": "ts_code,trade_date,pe,pb,ps,dv_ratio,total_mv,free_share",
+                "fields": (
+                    "ts_code,trade_date,pe,pe_ttm,pb,ps,ps_ttm,dv_ratio,dv_ttm,"
+                    + "total_mv,circ_mv,turnover_rate_f,volume_ratio,free_share"
+                ),
             }
 
             if ts_code:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+from typing import Final
 
 import polars as pl
 
@@ -10,7 +11,22 @@ from ditto_data.sources.fred.adapters.base import BaseFredAdapter
 from ditto_data.sources.fred.indicators import get_fred_indicator
 from ditto_data.sources.schemas.macro_schemas import MACRO_INDICATOR_SOURCE_SCHEMA
 
-__all__ = ["MacroFredAdapter"]
+__all__ = ["ALFRED_FULL_HISTORY_REALTIME_START", "MacroFredAdapter"]
+
+ALFRED_FULL_HISTORY_REALTIME_START: Final[str] = "1776-07-04"
+_ALFRED_OPEN_REALTIME_END: Final[str] = "9999-12-31"
+
+_MACRO_US_FRED_LAKE_SCHEMA: Final[dict[str, pl.DataType | type[pl.DataType]]] = {
+    "indicator_code": pl.String,
+    "series_id": pl.String,
+    "obs_date": pl.Date,
+    "realtime_start": pl.Date,
+    "realtime_end": pl.Date,
+    "value": pl.Float64,
+    "need_pit": pl.Boolean,
+    "frequency": pl.String,
+    "unit": pl.String,
+}
 
 
 def _take_latest_vintage_as_of(
@@ -169,3 +185,90 @@ class MacroFredAdapter(BaseFredAdapter):
             return pl.DataFrame(schema=MACRO_INDICATOR_SOURCE_SCHEMA.schema)
 
         return pl.concat(results)
+
+    def fetch_alfred_vintages(
+        self,
+        codes: list[str],
+        start_date: str,
+        end_date: str,
+        *,
+        realtime_start: str = ALFRED_FULL_HISTORY_REALTIME_START,
+        realtime_end: str = _ALFRED_OPEN_REALTIME_END,
+    ) -> pl.DataFrame:
+        """
+        Fetch full ALFRED vintage history for ``macro_us_fred`` Parquet storage.
+
+        For ``need_pit=True`` series (9 revised US macro series), passes
+        ``realtime_start='1776-07-04'`` and ``realtime_end='9999-12-31'`` so all
+        historical release vintages are preserved verbatim without collapsing or
+        overwriting ``realtime_start`` with the retrieval date.
+        For ``need_pit=False`` daily/weekly market series, anchors ``realtime_start``
+        to ``obs_date`` (US close -> next China PRE_OPEN shift is applied at read time).
+        """
+        results: list[pl.DataFrame] = []
+        for code in codes:
+            indicator = get_fred_indicator(code)
+            if indicator is None:
+                continue
+
+            # Query ALFRED full vintage history for revised series AND all
+            # non-daily (weekly/monthly/quarterly) series so realtime_start
+            # reflects actual US release dates rather than period-start obs_date.
+            uses_alfred_release = indicator.need_pit or indicator.frequency != "daily"
+            if uses_alfred_release:
+                df = self._client.get_series_observations(
+                    series_id=indicator.series_id,
+                    observation_start=start_date,
+                    observation_end=end_date,
+                    realtime_start=realtime_start,
+                    realtime_end=realtime_end,
+                )
+            else:
+                df = self._client.get_series_observations(
+                    series_id=indicator.series_id,
+                    observation_start=start_date,
+                    observation_end=end_date,
+                )
+
+            if df.height == 0:
+                continue
+
+            has_rt_start = "realtime_start" in df.columns
+            has_rt_end = "realtime_end" in df.columns
+            rt_start_expr = (
+                pl.col("realtime_start").cast(pl.Date)
+                if uses_alfred_release and has_rt_start
+                else pl.col("date").cast(pl.Date)
+            )
+            rt_end_expr = (
+                pl.col("realtime_end").cast(pl.Date)
+                if uses_alfred_release and has_rt_end
+                else pl.lit(datetime.date(9999, 12, 31), dtype=pl.Date)
+            )
+            # Keep null value rows for need_pit=True series so ALFRED retractions
+            # supersede prior non-null vintages instead of resurrecting them.
+            filtered_df = (
+                df if indicator.need_pit else df.filter(pl.col("value").is_not_null())
+            )
+            transformed = filtered_df.select(
+                pl.lit(code, dtype=pl.String).alias("indicator_code"),
+                pl.lit(indicator.series_id, dtype=pl.String).alias("series_id"),
+                pl.col("date").cast(pl.Date).alias("obs_date"),
+                rt_start_expr.alias("realtime_start"),
+                rt_end_expr.alias("realtime_end"),
+                pl.col("value").cast(pl.Float64, strict=False).alias("value"),
+                pl.lit(indicator.need_pit, dtype=pl.Boolean).alias("need_pit"),
+                pl.lit(indicator.frequency, dtype=pl.String).alias("frequency"),
+                pl.lit(indicator.unit, dtype=pl.String).alias("unit"),
+            ).filter(
+                pl.col("obs_date").is_not_null()
+                & pl.col("realtime_start").is_not_null()
+            )
+            if transformed.height > 0:
+                results.append(transformed)
+
+        if not results:
+            return pl.DataFrame(schema=_MACRO_US_FRED_LAKE_SCHEMA)
+        return pl.concat(results, how="vertical").sort(
+            ["indicator_code", "obs_date", "realtime_start"]
+        )

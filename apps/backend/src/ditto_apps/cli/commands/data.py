@@ -1,0 +1,279 @@
+"""Data Layer v2 CLI (`ditto data probe-proxy|doctor|wave|backup|bootstrap`)."""
+
+from __future__ import annotations
+
+import json
+import os
+from datetime import date
+from pathlib import Path
+from typing import Literal, cast
+
+import typer
+from ditto_application.exceptions import AppProcessError
+from ditto_application.processes.ingestion.v2_cli_facade import (
+    V2CliCredentials,
+    build_v2_cli_services,
+    run_readonly_proxy_probe,
+    run_v2_cli_bootstrap,
+)
+
+from ditto_apps.registry.infra.config import resolve_runtime_secret
+
+__all__ = ["app"]
+
+app = typer.Typer(
+    name="data",
+    help=(
+        "Data Layer v2 数据湖运维命令 "
+        "(probe-proxy / doctor / wave / backup / bootstrap)"
+    ),
+    no_args_is_help=True,
+)
+
+
+def _resolve_cli_credentials() -> V2CliCredentials:
+    return V2CliCredentials(
+        tushare_token=resolve_runtime_secret("TUSHARE_TOKEN", "tushare", "token"),
+        fred_api_key=resolve_runtime_secret("FRED_API_KEY", "fred", "api_key"),
+        http_base_url=os.getenv("TUSHARE_HTTP_BASE_URL") or None,
+    )
+
+
+def _resolve_roots(
+    data_root: Path | None,
+    state_root: Path | None,
+) -> tuple[Path, Path]:
+    if data_root is None or state_root is None:
+        typer.echo(
+            "Error: explicit absolute --data-root and --state-root are required.",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+    return data_root.expanduser(), state_root.expanduser()
+
+
+@app.command("probe-proxy")
+def probe_proxy_cmd(
+    base_url: str = typer.Option(
+        "https://t.xiaodefa.top/",
+        "--base-url",
+        help="Tushare proxy base URL",
+    ),
+    probe_date: str | None = typer.Option(
+        None,
+        "--date",
+        help="Probe business date (YYYY-MM-DD, defaults to today)",
+    ),
+) -> None:
+    """Run read-only M1 probe of the 5 candidate Tushare v2 endpoints."""
+    token = resolve_runtime_secret("TUSHARE_TOKEN", "tushare", "token")
+    if not token:
+        typer.echo(
+            "Error: TUSHARE_TOKEN is not configured in env or system keyring.",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+    target_date = date.fromisoformat(probe_date) if probe_date else date.today()
+    summary = run_readonly_proxy_probe(
+        base_url=base_url,
+        token=token,
+        probe_date=target_date,
+    )
+    typer.echo(json.dumps(summary, ensure_ascii=False, indent=2))
+
+
+@app.command("doctor")
+def doctor_cmd(
+    data_root: Path = typer.Option(
+        ..., "--data-root", help="Explicit absolute data root"
+    ),
+    state_root: Path = typer.Option(
+        ..., "--state-root", help="Explicit absolute state root"
+    ),
+) -> None:
+    """Run fast (<30s) Tier 1 Parquet + Tier 2 SQLite + backup integrity checks."""
+    d_root, s_root = _resolve_roots(data_root, state_root)
+    _, _, doctor, _ = build_v2_cli_services(data_root=d_root, state_root=s_root)
+    report = doctor.run()
+    payload = {
+        "ok": report.ok,
+        "checked_at": report.checked_at,
+        "duration_ms": round(report.duration_ms, 2),
+        "sqlite_integrity": report.sqlite_integrity,
+        "sqlite_size_bytes": report.sqlite_size_bytes,
+        "sqlite_within_budget": report.sqlite_within_budget,
+        "latest_backup_valid": report.latest_backup_valid,
+        "parquet_files_checked": report.parquet_files_checked,
+        "parquet_errors": list(report.parquet_errors),
+        "checks": [
+            {
+                "name": c.name,
+                "status": c.status,
+                "detail": c.detail,
+                "duration_ms": round(c.duration_ms, 2),
+            }
+            for c in report.checks
+        ],
+    }
+    typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
+    if not report.ok:
+        raise typer.Exit(code=1)
+
+
+@app.command("backup")
+def backup_cmd(
+    data_root: Path = typer.Option(
+        ..., "--data-root", help="Explicit absolute data root"
+    ),
+    state_root: Path = typer.Option(
+        ..., "--state-root", help="Explicit absolute state root"
+    ),
+) -> None:
+    """Run verified online hot backup of ``ditto.sqlite``."""
+    d_root, s_root = _resolve_roots(data_root, state_root)
+    _, backup, _, _ = build_v2_cli_services(data_root=d_root, state_root=s_root)
+    receipt = backup.create_backup()
+    typer.echo(json.dumps(receipt.to_dict(), ensure_ascii=False, indent=2))
+
+
+@app.command("wave")
+def wave_cmd(
+    wave: str = typer.Option(
+        ...,
+        "--wave",
+        help="Wave name: wave4 | wave1 | wave2 | wave3 | weekly | monthly",
+    ),
+    target_date: str | None = typer.Option(
+        None,
+        "--date",
+        help="Target business date (YYYY-MM-DD, defaults to today)",
+    ),
+    data_root: Path = typer.Option(
+        ..., "--data-root", help="Explicit absolute data root"
+    ),
+    state_root: Path = typer.Option(
+        ..., "--state-root", help="Explicit absolute state root"
+    ),
+) -> None:
+    """Run one decoupled Data Layer v2 ingestion wave."""
+    valid_waves = ("wave4", "wave1", "wave2", "wave3", "weekly", "monthly")
+    if wave not in valid_waves:
+        typer.echo(f"Error: wave must be one of {valid_waves}", err=True)
+        raise typer.Exit(code=2)
+    d_root, s_root = _resolve_roots(data_root, state_root)
+    _, _, _, scheduler = build_v2_cli_services(
+        data_root=d_root,
+        state_root=s_root,
+        credentials=_resolve_cli_credentials(),
+    )
+    typed_wave = cast(
+        Literal["wave4", "wave1", "wave2", "wave3", "weekly", "monthly"], wave
+    )
+    report = scheduler.run_wave(
+        typed_wave,
+        target_date=date.fromisoformat(target_date) if target_date else date.today(),
+    )
+    payload = {
+        "wave": report.wave,
+        "target_date": report.target_date.isoformat(),
+        "duration_ms": round(report.duration_ms, 2),
+        "failed_datasets": list(report.failed_datasets),
+        "skipped_datasets": list(report.skipped_datasets),
+        "backup_created": report.backup_created,
+        "outcomes": [
+            {
+                "dataset_key": o.dataset_key,
+                "status": o.status,
+                "rows_written": o.rows_written,
+                "duration_ms": round(o.duration_ms, 2),
+                "error_message": o.error_message,
+            }
+            for o in report.outcomes
+        ],
+    }
+    typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
+
+
+@app.command("bootstrap")
+def bootstrap_cmd(
+    start_year: int = typer.Option(
+        2020, "--start-year", help="First year to bootstrap"
+    ),
+    end_year: int = typer.Option(
+        date.today().year, "--end-year", help="Last year to bootstrap"
+    ),
+    data_root: Path = typer.Option(
+        ..., "--data-root", help="Explicit absolute data root"
+    ),
+    state_root: Path = typer.Option(
+        ..., "--state-root", help="Explicit absolute state root"
+    ),
+    dry_run: bool = typer.Option(
+        False,
+        "--dry-run",
+        help="Validate roots, initialize SQLite state, and run doctor (no fetch)",
+    ),
+) -> None:
+    """Initialize explicit Data Layer v2 roots and run resumable bootstrap + doctor."""
+    if end_year < start_year:
+        typer.echo(
+            f"Error: --end-year ({end_year}) must be >= --start-year ({start_year}).",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+    d_root, s_root = _resolve_roots(data_root, state_root)
+    if dry_run:
+        sqlite_path, backup, doctor, _ = build_v2_cli_services(
+            data_root=d_root, state_root=s_root
+        )
+        backup_receipt = backup.create_backup()
+        doc_report = doctor.run()
+        typer.echo(
+            json.dumps(
+                {
+                    "mode": "dry_run",
+                    "start_year": start_year,
+                    "end_year": end_year,
+                    "sqlite_path": str(sqlite_path),
+                    "backup_path": str(backup_receipt.backup_path),
+                    "doctor_ok": doc_report.ok,
+                    "doctor_duration_ms": round(doc_report.duration_ms, 2),
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        if not doc_report.ok:
+            raise typer.Exit(code=1)
+        return
+    try:
+        sqlite_path, report = run_v2_cli_bootstrap(
+            data_root=d_root,
+            state_root=s_root,
+            start_year=start_year,
+            end_year=end_year,
+            credentials=_resolve_cli_credentials(),
+        )
+    except AppProcessError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    typer.echo(
+        json.dumps(
+            {
+                "mode": "bootstrap",
+                "start_year": start_year,
+                "end_year": end_year,
+                "sqlite_path": str(sqlite_path),
+                "calendar_days_synced": report.calendar_days_synced,
+                "instruments_synced": report.instruments_synced,
+                "completed_partitions": report.completed_partitions,
+                "skipped_from_checkpoint": report.skipped_from_checkpoint,
+                "doctor_ok": report.ok,
+                "doctor_duration_ms": round(report.doctor_report.duration_ms, 2),
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+    if not report.ok:
+        raise typer.Exit(code=1)

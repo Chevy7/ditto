@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, date, datetime
-from typing import Annotated, Never
+from datetime import UTC, date, datetime, time, timedelta
+from typing import Annotated, Literal, Never
+from zoneinfo import ZoneInfo
 
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
@@ -36,7 +37,9 @@ from ditto_application.queries.market_context import (
 from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_application.queries.next_day_plans import NextDayPlanQueryService
 from ditto_application.queries.snapshot_readiness import SnapshotReadinessQuery
-from fastapi import APIRouter, Path, Query, status
+from ditto_application.queries.watchlist_quotes import WatchlistQuotesQueryService
+from ditto_kernel.query_clock import QueryClock
+from fastapi import APIRouter, Depends, Path, Query, status
 
 from ditto_apps.api.errors import NotFoundError, UnprocessableEntityError
 from ditto_apps.models.common import APIResponse, DataCoverageInfo
@@ -62,10 +65,125 @@ from ditto_apps.models.market import (
     RegimeIndicatorResponse,
     RegimeObservationResponse,
     RegimeTransitionResponse,
+    WatchlistQuoteItemResponse,
+    WatchlistQuotesQuery,
+    WatchlistQuotesResponse,
     to_bar_list,
 )
 
 router = APIRouter(prefix="/market", tags=["market"])
+
+_SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
+
+
+def _clock_to_shanghai_cutoff(clock: QueryClock) -> datetime:
+    """Convert ``QueryClock`` to a timezone-aware Shanghai cutoff timestamp."""
+    if clock.phase == "PRE_OPEN":
+        return datetime.combine(clock.as_of_date, time(9, 0), tzinfo=_SHANGHAI_TZ)
+    return datetime.combine(clock.as_of_date, time(20, 30), tzinfo=_SHANGHAI_TZ)
+
+
+def _clock_daily_end_bound(clock: QueryClock, requested_end: date | None) -> date:
+    """Resolve inclusive daily trade_date upper bound from ``QueryClock``."""
+    clock_bound = (
+        clock.as_of_date - timedelta(days=1)
+        if clock.phase == "PRE_OPEN"
+        else clock.as_of_date
+    )
+    if requested_end is None:
+        return clock_bound
+    return min(requested_end, clock_bound)
+
+
+def _resolve_clock_chart_bounds(
+    query: MarketChartQuery,
+    clock: QueryClock,
+    now: datetime,
+) -> tuple[date, datetime, bool]:
+    """Resolve ``(end_date, effective_now, historical_cutoff)`` for a ``QueryClock``."""
+    now_shanghai = now.astimezone(_SHANGHAI_TZ)
+    if clock.as_of_date > now_shanghai.date() or (
+        clock.as_of_date == now_shanghai.date()
+        and clock.phase == "POST_CLOSE"
+        and now_shanghai.time() < time(15, 0)
+    ):
+        raise UnprocessableEntityError(
+            "Chart cutoff must not be in the future",
+            error_code="MARKET_CHART_UNAVAILABLE",
+        )
+
+    clock_end_date = _clock_daily_end_bound(clock, query.end_date)
+    clock_cutoff = _clock_to_shanghai_cutoff(clock)
+
+    if query.as_of is not None:
+        strict_now = min(query.as_of, clock_cutoff, now)
+        strict_end = min(clock_end_date, strict_now.astimezone(_SHANGHAI_TZ).date())
+        if strict_end < query.start_date:
+            clamp_dt = min(
+                strict_now,
+                datetime.combine(strict_end, time(20, 30), tzinfo=_SHANGHAI_TZ),
+            )
+            return query.end_date, clamp_dt, True
+        return strict_end, strict_now, True
+
+    if clock_end_date < query.start_date:
+        clamp_dt = min(
+            datetime.combine(clock_end_date, time(20, 30), tzinfo=_SHANGHAI_TZ),
+            now,
+        )
+        return query.end_date, clamp_dt, True
+
+    if clock.phase == "POST_CLOSE" and clock.as_of_date == now_shanghai.date():
+        # Live post-close today (>= 15:00 CST): read published release through today.
+        return clock_end_date, now, False
+
+    if clock.phase == "POST_CLOSE":
+        # Historical POST_CLOSE(D): expose day D on both canonical (knowledge_date=D+1)
+        # and retained-snapshot (_daily_knowledge_at=D+1 15:00) paths while clamping
+        # end_date <= D so day D+1 never enters the window.
+        post_close_knowledge = min(
+            datetime.combine(
+                clock_end_date + timedelta(days=1),
+                time(15, 0),
+                tzinfo=_SHANGHAI_TZ,
+            ),
+            now,
+        )
+        return clock_end_date, post_close_knowledge, True
+
+    return clock_end_date, min(clock_cutoff, now), True
+
+
+def _resolve_chart_request_bounds(
+    query: MarketChartQuery,
+    now: datetime,
+) -> tuple[date, datetime, bool, bool]:
+    """Resolve ``(end_date, effective_now, historical_cutoff, has_clock)``."""
+    if query.as_of is not None:
+        if query.as_of.utcoffset() is None:
+            raise UnprocessableEntityError(
+                "Chart cutoff must include UTC offset",
+                error_code="MARKET_CHART_UNAVAILABLE",
+            )
+        if query.as_of > now:
+            raise UnprocessableEntityError(
+                "Chart cutoff must not be in the future",
+                error_code="MARKET_CHART_UNAVAILABLE",
+            )
+
+    if query.as_of_date is None or query.phase is None:
+        return (
+            query.end_date,
+            query.as_of or now,
+            query.as_of is not None,
+            False,
+        )
+
+    clock = QueryClock(as_of_date=query.as_of_date, phase=query.phase)
+    end_date, effective_now, historical_cutoff = _resolve_clock_chart_bounds(
+        query, clock, now
+    )
+    return end_date, effective_now, historical_cutoff, True
 
 
 @router.post(
@@ -81,11 +199,9 @@ async def post_chart(
 ) -> APIResponse[MarketChartResponse]:
     """Read exact retained price and calendar evidence for the chart."""
     now = datetime.now(UTC)
-    if query.as_of is not None and query.as_of > now:
-        raise UnprocessableEntityError(
-            "Chart cutoff must not be in the future",
-            error_code="MARKET_CHART_UNAVAILABLE",
-        )
+    effective_end_date, effective_now, historical_cutoff, has_clock = (
+        _resolve_chart_request_bounds(query, now)
+    )
     instrument = await asyncio.to_thread(metadata.get_instrument, query.instrument_id)
     if instrument is None:
         raise NotFoundError("Instrument not found")
@@ -96,17 +212,17 @@ async def post_chart(
                 instrument_id=query.instrument_id,
                 asset_class=str(instrument["asset_class"]),
                 start_date=query.start_date,
-                end_date=query.end_date,
+                end_date=effective_end_date,
                 period=query.period,
                 adjustment=query.adjustment.value,
                 allow_experimental_data=query.allow_experimental_data,
-                now=query.as_of or now,
-                historical_cutoff=query.as_of is not None,
+                now=effective_now,
+                historical_cutoff=historical_cutoff,
                 delisted_on=date.fromisoformat(str(instrument["delist_date"]))
-                if query.as_of is None and instrument.get("delist_date")
+                if not historical_cutoff and instrument.get("delist_date")
                 else None,
                 listed_on=date.fromisoformat(str(instrument["list_date"]))
-                if query.as_of is None and instrument.get("list_date")
+                if not historical_cutoff and instrument.get("list_date")
                 else None,
                 # The calendar dataset is keyed by exchange; a non-SSE chart
                 # must derive sessions from matching calendar evidence, not
@@ -118,7 +234,10 @@ async def post_chart(
         raise UnprocessableEntityError(
             str(error), error_code="MARKET_CHART_UNAVAILABLE"
         ) from error
-    return APIResponse(data=MarketChartResponse.model_validate(view))
+    return APIResponse(
+        data=MarketChartResponse.model_validate(view),
+        read_semantics="pit_asof" if has_clock else None,
+    )
 
 
 def _market_context_response(view: MarketContextView) -> MarketContextResponse:
@@ -218,6 +337,21 @@ def _regime_response(view: RegimeDiagnosticsView) -> RegimeDiagnosticsResponse:
     )
 
 
+def _optional_query_clock_params(
+    as_of_date: date | None = None,
+    phase: Literal["PRE_OPEN", "POST_CLOSE"] | None = None,
+) -> QueryClock | None:
+    """Validate optional paired QueryClock query parameters fail-closed."""
+    if (as_of_date is None) != (phase is None):
+        raise UnprocessableEntityError(
+            "as_of_date and phase must be provided together as a QueryClock pair",
+            error_code="MARKET_CONTEXT_INVALID",
+        )
+    if as_of_date is not None and phase is not None:
+        return QueryClock(as_of_date=as_of_date, phase=phase)
+    return None
+
+
 @router.get(
     "/context",
     response_model=APIResponse[MarketContextResponse],
@@ -231,27 +365,37 @@ async def get_market_context(
     knowledge_cutoff: datetime,
     publication_cutoff: datetime,
     source_snapshot_id: Annotated[list[str] | None, Query()] = None,
+    query_clock: QueryClock | None = Depends(_optional_query_clock_params),
 ) -> APIResponse[MarketContextResponse]:
     """Read one market context from explicit or server-resolved snapshots."""
+    resolved_clock = query_clock if isinstance(query_clock, QueryClock) else None
     resolved = tuple(source_snapshot_id or ())
     try:
+        if any(
+            value.utcoffset() is None
+            for value in (as_of, knowledge_cutoff, publication_cutoff)
+        ):
+            raise ValueError("market context requires timezone-aware cutoffs")
+        effective_as_of = as_of
+        effective_knowledge_cutoff = knowledge_cutoff
+        effective_publication_cutoff = publication_cutoff
+        if resolved_clock is not None:
+            clock_dt = _clock_to_shanghai_cutoff(resolved_clock)
+            effective_as_of = min(as_of, clock_dt)
+            effective_knowledge_cutoff = min(knowledge_cutoff, clock_dt)
+            effective_publication_cutoff = min(publication_cutoff, clock_dt)
         if not resolved:
-            if any(
-                value.utcoffset() is None
-                for value in (as_of, knowledge_cutoff, publication_cutoff)
-            ):
-                raise ValueError("market context requires timezone-aware cutoffs")
             resolved = await asyncio.to_thread(
                 readiness.market_context_snapshot_ids,
-                as_of=as_of,
-                knowledge_cutoff=knowledge_cutoff,
+                as_of=effective_as_of,
+                knowledge_cutoff=effective_knowledge_cutoff,
             )
         view = await asyncio.to_thread(
             facade.get_context,
             MarketContextRequest(
-                as_of=as_of,
-                knowledge_cutoff=knowledge_cutoff,
-                publication_cutoff=publication_cutoff,
+                as_of=effective_as_of,
+                knowledge_cutoff=effective_knowledge_cutoff,
+                publication_cutoff=effective_publication_cutoff,
                 source_snapshot_ids=resolved,
             ),
         )
@@ -330,12 +474,19 @@ async def post_bars(
 
     """
     # 调用 facade（在线程池中执行，避免阻塞事件循环）；limit 下推到查询管道。
-    # ETF 读版本已收盘的场次，和实时 K 线一致。
+    # 若显式传入 QueryClock (as_of_date, phase)，严格收紧截止边界并标注 pit_asof。
+    effective_end = query.end_date
+    has_clock = query.as_of_date is not None and query.phase is not None
+    if query.as_of_date is not None and query.phase is not None:
+        effective_end = _clock_daily_end_bound(
+            QueryClock(as_of_date=query.as_of_date, phase=query.phase),
+            query.end_date,
+        )
     df = await asyncio.to_thread(
         facade.find_bars,
         instrument_ids=query.instrument_ids or [],
         start=query.start_date.isoformat() if query.start_date else None,
-        end=query.end_date.isoformat() if query.end_date else None,
+        end=effective_end.isoformat() if effective_end else None,
         adj=query.adjustment.value,
         asset_class=query.asset_class,
         allow_experimental_data=query.allow_experimental_data,
@@ -346,7 +497,10 @@ async def post_bars(
     # 转换为模型列表
     bars = to_bar_list(df)
 
-    return APIResponse(data=bars, read_semantics="latest_available")
+    return APIResponse(
+        data=bars,
+        read_semantics="pit_asof" if has_clock else "latest_available",
+    )
 
 
 @router.post(
@@ -411,24 +565,90 @@ async def post_etf_nav(
     facade: Annotated[MarketQueryFacade, FromComponent()],
 ) -> APIResponse[EtfNavResponse]:
     """查询同一标准发布的最新可见 ETF 单位净值和实际覆盖范围。"""
+    effective_end = query.end_date
+    clock_cutoff: datetime | None = None
+    has_clock = query.as_of_date is not None and query.phase is not None
+    if query.as_of_date is not None and query.phase is not None:
+        clock = QueryClock(as_of_date=query.as_of_date, phase=query.phase)
+        effective_end = _clock_daily_end_bound(clock, query.end_date)
+        clock_cutoff = _clock_to_shanghai_cutoff(clock)
     view = await asyncio.to_thread(
         facade.get_etf_nav_display,
         instrument_id=query.instrument_id,
         start=query.start_date.isoformat() if query.start_date else None,
-        end=query.end_date.isoformat() if query.end_date else None,
+        end=effective_end.isoformat() if effective_end else None,
+        cutoff=clock_cutoff,
     )
     points = [
         EtfNavPoint(nav_date=str(row["trade_date"]), nav=float(row["unit_nav"]))
         for row in view.rows.to_dicts()
         if row.get("unit_nav") is not None
     ]
+    semantics: Literal["pit_asof", "latest_available"] = (
+        "pit_asof" if has_clock else "latest_available"
+    )
     return APIResponse(
-        read_semantics="latest_available",
+        read_semantics=semantics,
         data=EtfNavResponse(
             instrument_id=query.instrument_id,
             points=points,
+            read_semantics=semantics,
             data_version_id=view.data_version_id,
             data_coverage=DataCoverageInfo.from_view(view.coverage),
+        ),
+    )
+
+
+@router.post(
+    "/watchlist-quotes",
+    response_model=APIResponse[WatchlistQuotesResponse],
+    operation_id="market_post_watchlist_quotes",
+)
+@inject
+async def post_watchlist_quotes(
+    query: WatchlistQuotesQuery,
+    service: Annotated[WatchlistQuotesQueryService, FromComponent()],
+) -> APIResponse[WatchlistQuotesResponse]:
+    """Query Watchlist quotes in mixed-date ``latest`` or exact ``common_date`` mode."""
+    clock = (
+        QueryClock(as_of_date=query.as_of_date, phase=query.phase)
+        if query.as_of_date is not None and query.phase is not None
+        else None
+    )
+    view = await asyncio.to_thread(
+        service.get_quotes,
+        instrument_ids=query.instrument_ids,
+        mode=query.mode,
+        target_date=query.target_date,
+        clock=clock,
+    )
+    return APIResponse(
+        read_semantics="pit_asof" if clock is not None else "latest_available",
+        data=WatchlistQuotesResponse(
+            mode=view.mode,
+            common_trade_date=(
+                view.common_trade_date.isoformat() if view.common_trade_date else None
+            ),
+            asset_class_latest_dates={
+                ac: (day.isoformat() if day else None)
+                for ac, day in view.asset_class_latest_dates.items()
+            },
+            items=[
+                WatchlistQuoteItemResponse(
+                    instrument_id=item.instrument_id,
+                    ticker=item.ticker,
+                    name=item.name,
+                    asset_class=item.asset_class,
+                    quote_date=item.quote_date.isoformat() if item.quote_date else None,
+                    close=item.close,
+                    prev_close=item.prev_close,
+                    change=item.change,
+                    change_pct=item.change_pct,
+                    waiting_update=item.waiting_update,
+                    missing_reason=item.missing_reason,
+                )
+                for item in view.items
+            ],
         ),
     )
 

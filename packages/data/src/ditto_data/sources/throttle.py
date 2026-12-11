@@ -9,6 +9,55 @@ from __future__ import annotations
 
 import threading
 import time
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
+
+__all__ = [
+    "MinIntervalThrottle",
+    "parse_retry_after_seconds",
+    "retry_after_backoff_seconds",
+]
+
+
+def parse_retry_after_seconds(
+    header_value: str | None,
+    *,
+    cap_seconds: float = 120.0,
+) -> float | None:
+    """Parse HTTP ``Retry-After`` (seconds or HTTP-date), clamped to ``cap_seconds``."""
+    if header_value is None:
+        return None
+    raw = header_value.strip()
+    if not raw:
+        return None
+    try:
+        delay = float(raw)
+    except ValueError:
+        try:
+            target = parsedate_to_datetime(raw)
+        except (TypeError, ValueError):
+            return None
+        if target.tzinfo is None:
+            target = target.replace(tzinfo=UTC)
+        delay = (target - datetime.now(UTC)).total_seconds()
+    if delay < 0.0:
+        return 0.0
+    return min(delay, max(0.0, cap_seconds))
+
+
+def retry_after_backoff_seconds(
+    header_value: str | None,
+    *,
+    attempt: int,
+    base_seconds: float = 1.0,
+    cap_seconds: float = 120.0,
+) -> float:
+    """Return ``Retry-After`` delay when present, else capped exponential backoff."""
+    parsed = parse_retry_after_seconds(header_value, cap_seconds=cap_seconds)
+    if parsed is not None:
+        return parsed
+    exponent = max(0, attempt - 1)
+    return min(max(0.0, base_seconds) * (2.0**exponent), max(0.0, cap_seconds))
 
 
 class MinIntervalThrottle:

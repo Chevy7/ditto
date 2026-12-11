@@ -6,7 +6,12 @@ import polars as pl
 
 from ditto_data.sources.tushare.processors.column_mapping import ColumnMapping
 
-# Valuation Metrics (PE/PB) - PIT data
+# Valuation Metrics (PE/PB/PS/MV/Turnover) - PIT data
+# Legacy SQLite storage preserves upstream Tushare units (market_cap/circ_mv in
+# 万元, free_float_shares in 万股, dividend_yield/dv_ttm/turnover_rate_f in %) so
+# existing 12M+ SQLite rows and OnDuplicate.VERIFY_IDENTICAL stay unit-consistent.
+# Tier 1 Parquet v2 writes normalize to SI/decimal via
+# ``normalize_valuation_metrics_for_lake``.
 VALUATION_METRICS_MAPPING = ColumnMapping(
     rename={
         "ts_code": "source_ticker",
@@ -20,29 +25,62 @@ VALUATION_METRICS_MAPPING = ColumnMapping(
     date_columns={"trade_date": "%Y%m%d"},
     float_columns=[
         "pe_ratio",
+        "pe_ttm",
         "pb_ratio",
         "ps_ratio",
+        "ps_ttm",
         "dividend_yield",
+        "dv_ttm",
         "market_cap",
+        "circ_mv",
+        "turnover_rate_f",
+        "volume_ratio",
         "free_float_shares",
     ],
     computed_columns={
         "knowledge_date": pl.col("trade_date") + pl.duration(days=1),
-        # Tushare daily_basic publishes free_share in units of 10,000 shares.
-        "free_float_shares": pl.col("free_float_shares") * 10_000,
     },
     output_columns=(
         "source_ticker",
         "trade_date",
         "knowledge_date",
         "pe_ratio",
+        "pe_ttm",
         "pb_ratio",
         "ps_ratio",
+        "ps_ttm",
         "dividend_yield",
+        "dv_ttm",
         "market_cap",
+        "circ_mv",
+        "turnover_rate_f",
+        "volume_ratio",
         "free_float_shares",
     ),
 )
+
+
+def normalize_valuation_metrics_for_lake(frame: pl.DataFrame) -> pl.DataFrame:
+    """Convert ``VALUATION_METRICS_MAPPING`` output into Lake v2 SI/decimal units."""
+    if frame.is_empty():
+        return frame
+    conversions: list[pl.Expr] = []
+    if "market_cap" in frame.columns:
+        conversions.append((pl.col("market_cap") * 10_000.0).alias("market_cap"))
+    if "circ_mv" in frame.columns:
+        conversions.append((pl.col("circ_mv") * 10_000.0).alias("circ_mv"))
+    if "free_float_shares" in frame.columns:
+        conversions.append(
+            (pl.col("free_float_shares") * 10_000.0).alias("free_float_shares")
+        )
+    if "dividend_yield" in frame.columns:
+        conversions.append((pl.col("dividend_yield") / 100.0).alias("dividend_yield"))
+    if "dv_ttm" in frame.columns:
+        conversions.append((pl.col("dv_ttm") / 100.0).alias("dv_ttm"))
+    if "turnover_rate_f" in frame.columns:
+        conversions.append((pl.col("turnover_rate_f") / 100.0).alias("turnover_rate_f"))
+    return frame.with_columns(conversions) if conversions else frame
+
 
 # Dividend - PIT data
 # P015 修复：添加 div_proc 字段区分预案/实施
@@ -764,4 +802,5 @@ __all__ = [
     "TOP_INST_MAPPING",
     "TOP_LIST_MAPPING",
     "VALUATION_METRICS_MAPPING",
+    "normalize_valuation_metrics_for_lake",
 ]

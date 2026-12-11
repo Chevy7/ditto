@@ -16,6 +16,7 @@ from enum import StrEnum
 from typing import Annotated, Any, Literal, Self
 
 import polars as pl
+from ditto_kernel.query_clock import QueryClock, QueryPhase
 from pydantic import (
     AwareDatetime,
     BaseModel,
@@ -56,7 +57,30 @@ def _parse_adjustment(v: str | Adjustment) -> Adjustment:
 AdjustmentField = Annotated[Adjustment, BeforeValidator(_parse_adjustment)]
 
 
-class BarsQuery(BaseModel):
+class _OptionalQueryClockMixin(BaseModel):
+    """Shared optional paired ``QueryClock`` (``as_of_date``, ``phase``) fields."""
+
+    as_of_date: DateField = Field(
+        default=None,
+        description="可选 QueryClock 观察日 (与 phase 成对提供, 启用 PIT 截断)",
+    )
+    phase: QueryPhase | None = Field(
+        default=None,
+        description="可选 QueryClock 阶段 (PRE_OPEN/POST_CLOSE, 与 as_of_date 成对)",
+    )
+
+    @model_validator(mode="after")
+    def _validate_query_clock_pair(self) -> Self:
+        """Validate optional paired QueryClock parameters fail-closed."""
+        if (self.as_of_date is None) != (self.phase is None):
+            msg = "as_of_date and phase must be provided together as a QueryClock pair"
+            raise ValueError(msg)
+        if self.as_of_date is not None and self.phase is not None:
+            QueryClock(as_of_date=self.as_of_date, phase=self.phase)
+        return self
+
+
+class BarsQuery(_OptionalQueryClockMixin):
     """
     K 线查询参数模型.
 
@@ -146,7 +170,7 @@ class Bar(BaseModel):
     )
 
 
-class MarketChartQuery(BaseModel):
+class MarketChartQuery(_OptionalQueryClockMixin):
     """Chart read under an explicit historical cutoff or the server clock."""
 
     instrument_id: int = Field(gt=0)
@@ -267,12 +291,58 @@ class IndicatorSeriesResponse(BaseModel):
     series: list[IndicatorSeriesColumn] = Field(description="指标序列列")
 
 
-class EtfNavQuery(BaseModel):
+class EtfNavQuery(_OptionalQueryClockMixin):
     """ETF 净值查询参数模型."""
 
     instrument_id: int = Field(description="标的 ID")
     start_date: DateField = Field(default=None, description="开始日期")
     end_date: DateField = Field(default=None, description="结束日期")
+
+
+class WatchlistQuotesQuery(_OptionalQueryClockMixin):
+    """Watchlist mixed-date / common-date quotes query (local-129)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    instrument_ids: list[int] = Field(
+        min_length=1, max_length=200, description="自选标的 ID 列表"
+    )
+    mode: Literal["latest", "common_date"] = Field(
+        default="latest",
+        description="latest=各标的最新行情; common_date=共同交易日对齐(缺失不填0)",
+    )
+    target_date: date | None = Field(
+        default=None, description="可选指定对齐日期（common_date 模式下优先）"
+    )
+
+
+class WatchlistQuoteItemResponse(BaseModel):
+    """Single Watchlist quote item with explicit quote_date and missing_reason."""
+
+    model_config = ConfigDict(strict=True)
+
+    instrument_id: int
+    ticker: str
+    name: str
+    asset_class: str
+    quote_date: str | None = None
+    close: float | None = None
+    prev_close: float | None = None
+    change: float | None = None
+    change_pct: float | None = None
+    waiting_update: bool = False
+    missing_reason: Literal["NO_QUOTE_ON_DATE", "NO_HISTORY"] | None = None
+
+
+class WatchlistQuotesResponse(BaseModel):
+    """Watchlist quotes batch with independent asset-class latest publishable dates."""
+
+    model_config = ConfigDict(strict=True)
+
+    mode: Literal["latest", "common_date"]
+    common_trade_date: str | None = None
+    asset_class_latest_dates: dict[str, str | None] = Field(default_factory=dict)
+    items: list[WatchlistQuoteItemResponse]
 
 
 class EtfNavPoint(BaseModel):
@@ -558,6 +628,9 @@ __all__ = [
     "RegimeIndicatorResponse",
     "RegimeObservationResponse",
     "RegimeTransitionResponse",
+    "WatchlistQuoteItemResponse",
+    "WatchlistQuotesQuery",
+    "WatchlistQuotesResponse",
     "to_bar",
     "to_bar_list",
 ]

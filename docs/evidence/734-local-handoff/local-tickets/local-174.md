@@ -1,12 +1,12 @@
 # local-174 · Phase 1A：数据层 v2 地基 + Workstation UI 壳层重置、Graphite G、System v2 与 `local-129` 闭环
 
 - 本地 ID：`local-174`
-- 状态：开放，等待前置 `local-179`（Phase 0 工程止血）完成后开工
-- 标签：`ready-for-agent`
-- 负责人：未认领
+- 状态：进行中（Batch 1A-1 数据层 v2 地基 + 退役幽灵 Turbo 已在独立分支完成待评审合入；Batch 1A-2 前端切片待合入后开工）
+- 标签：`in-progress`
+- 负责人：Antigravity（Batch 1A-1）
 - 父票：[local-173](local-173.md)
 - 关联：[ADR 0021](../../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [数据层 v2 架构规格](../../../design/2026-12-10-ditto-data-layer-v2-architecture.md) · [Workstation UI/UX v2 蓝图](../../../design/2026-12-10-ditto-workstation-ui-v2-blueprint.md) · [工程底座与 DevOps 蓝图](../../../design/2026-12-11-ditto-engineering-devops-blueprint.md) · [local-129](local-129.md) · [local-179](local-179.md) · [local-175](local-175.md)
-- Blocked by：[local-179](local-179.md)
+- Blocked by：无（[local-179](local-179.md) Phase 0 已合入 `main`）
 - 创建：2026-12-10 · 更新：2026-12-11
 - GitHub 同步：未同步；URL：无
 
@@ -50,3 +50,61 @@
 - **接缝 1（真实 Parquet + SQLite WAL + `task pit`）**：双时相 `PRE_OPEN`/`POST_CLOSE` 未来哨兵成对通过（覆盖行情、两融/份额、跨境 QDII NAV、ALFRED vintage、美股时区跨日、中国宏观滞后）；验证开市日 0 行不推进水位、并发读时原子切换不报错、满页截断自动翻页、以及 `fuyao` 降级来源标注。
 - **接缝 2 & 3（`task check-contract` + Playwright `task test-system` + Impeccable `audit`）**：验证 15 目标路由骨架零孤儿与零滚裁、390px 窄屏无压扁、Graphite G 日夜双主题 WCAG AA 对比度与实体焦点框、可执行 `⌘K` 与 `?` 快捷键、`QueryClock` 历史时间机器严密截断未来 K 线并可一键回今日、联动 K 线快查分屏 `J/K`/`Space`/`Esc` 保焦点、顶栏 4 波次健康胶囊与 System 真运维动作，以及“周三股票 / 周二 ETF / 周一缺报价”三标的混合自选共同日切换；LCP ≤ 2.5s、热查询 p95 ≤ 300ms。
 - **接缝 4（隔离真源实跑）**：在独立隔离目录完成一次真实源冷启动回填（至少含最近完整一年与多年抽样，最终全史在 `local-175` 收官），验证磁盘体积、Wave 1/2 耗时（1–2 分钟）、`CN_10Y` 与 FRED ALFRED 实测可读，以及 `task arch-check` / `task verify-push` 全绿。
+
+## 执行记录与交接（Batch 1A-1 · 2026-12-11）
+
+- **分支 / 基线**：`codex/local-174-batch-1a1-data-lake-v2-foundation`（基于 `main@f1e27fb56`，隔离 worktree `/Users/chevy/Desktop/code/ditto-wt-local-174-1a1`）
+- **覆盖范围**：`local-174` 交付项 #1–#5 及 #7 后端部分（退役幽灵 Turbo 控制面）；保留既有 SQLite 生产业务读取不破坏，未触碰前端组件/样式与 `web-prototype` 车道（归属 Batch 1A-2）。
+
+### 1. M1 前置只读代理探针实测清单（`2026-12-11`，`https://t.xiaodefa.top/`）
+
+| 接口 | 查询契约说明 | 实测可用 | `optional_skip` |
+| --- | --- | --- | --- |
+| `stk_holdernumber` | 按日期区间只读探测 | 是（`available=true`） | `false` |
+| `stk_holdertrade` | 按日期区间只读探测 | 是（`available=true`） | `false` |
+| `moneyflow_ind_ths` | 按交易日只读探测（90 个同花顺行业） | 是（`available=true`） | `false` |
+| `moneyflow_dc` | 按交易日只读探测（全市场个股东财资金流） | 是（`available=true`） | `false` |
+| `fut_daily` (CFFEX) | 须按显式 `ts_code`（`IF.CFX`/`IC.CFX`/`IM.CFX`/`IH.CFX`）查询，传 `exchange="CFFEX"` 代理返回 0 行 | 是（`available=true`） | `false` |
+
+### 2. 核心交付摘要（M2–M6）
+
+- **M2 存储与控制面**：落地 `ditto_data.lake`（18 类家族 / 26 条物理路径、Zstd L3 `row_group_size=131_072`、统一元/股/小数物理单位、`fcntl` 单写者锁 + 读回校验 + `Path.replace` 原子切换、按 `lake_generation_id` 驱动的增量进程内热缓存）与 `ditto_data.state`（`ditto.sqlite` WAL 8 控制表 + SQLite Online Backup 热备与完整性核验）。
+- **M3 双时相 PIT**：在 `ditto_kernel.query_clock`（零三方依赖、零 I/O）定义 `QueryClock(as_of_date, phase: PRE_OPEN | POST_CLOSE)`；在 `LakeQueryService` 固化全部 18 类数据湖表的严格可见性规则与 fail-closed 未来哨兵。
+- **M4 数据源补漏与守卫**：`daily_basic` 补齐 6 列（`pe_ttm`/`ps_ttm`/`dv_ttm`/`circ_mv`/`turnover_rate_f`/`volume_ratio`）及规范单位换算；新增 `CnBondYieldProvider`（Eastmoney 主源 + ChinaBond 1Y 补齐与兜底 + `tushare_yc_cb` 可选切换 + 5 日 T-1 沿用 `L3_DEGRADE_WITH_BADGE` + FRED 月频交叉校验）；FRED 补齐 6 个流动性/实际利率序列（9 个 ALFRED `need_pit=True` 序列全史 `realtime_start="1776-07-04"` 留存）；中国宏观替换为 `period_end + 经验发布滞后`（PMI `+1d`、CPI/PPI `+12d`、M2/社融 `+15d`、GDP `+20d`、LPR/SHIBOR `+0d`）；新增 `SmartMoneyV2TushareAdapter`、`FuturesBasisTushareAdapter`、`classify_etf_rules` 自动 ETF 分类引擎与 `ditto_data.ingestion.guards`（满页二分、`EMPTY_SUSPECT` 拒绝推进水位、显式根校验、`fuyao` 应急切源守卫）。
+- **M5 4 波次调度、CLI 与 HTTP/OpenAPI 契约**：新增 `DataLakeWaveScheduler`（Wave 4/1/2/3/weekly/monthly 隔离调度）、`DataLakeDoctorV2`、`DataLakeBootstrapV2` 与 `ditto data {probe-proxy,doctor,wave,backup,bootstrap}` CLI；暴露 5 个 System v2 运维路由（`GET /api/v1/system/data-health`、`POST /api/v1/system/actions/{refetch,doctor,backup-sqlite,fallback-source}`）、`POST /api/v1/market/watchlist-quotes`（支撑 `local-129` 逐行实际行情日、资产独立最新日与共同交易日 `NO_QUOTE_ON_DATE` 语义）、`GET /api/v1/metadata/instruments/summary`（服务端交易所计数），以及 `/api/v1/market/{bars,chart,etf-nav,context}` 成对 `as_of_date`/`phase` `QueryClock` 参数；同步更新 `contracts/openapi/v1.json` 与 `apps/web/src/api/generated/*`。
+- **M6 退役幽灵 Turbo 控制面**：删除 `turbo.json`、`[tool.turbo]`、根 `"turbo"` 依赖及 `impact_scope.py` 中 `turbo-compare` 逻辑，刷新 `bun.lock`，更新 `AGENTS.md`、`.github/workflows/README.md` 与 `Taskfile.yml` 确立 `Taskfile + uv + bun + module_graph/dependency-cruiser` 唯一控制面。
+
+### 3. 接缝 4 隔离真源实跑实测（临时隔离目录，结束后已完整清除，零触碰生产数据）
+
+- **实跑范围**：`2024-01-01 .. 2026-12-11`（含完整 2025 年 + 2024/2026 抽样回填与 `2026-12-11` 全市场日度波次）；同步交易日历 1,096 天、全市场标的 7,855 条（5,583 只 A 股 + 从 3,062 只场内基金中自动过滤 LOF 后归类的 2,272 只 8 类 ETF）。
+- **真源数据核验**：
+  - `CN_BOND_YIELD_10Y`（Eastmoney 主源 + ChinaBond 1Y 补齐）：733 个交易日，小数区间 `[0.01517, 0.02560]`，严格落在 `(0.005, 0.08)` 内；
+  - FRED ALFRED 全史修订：2,100 行，其中 `US_CPI_INDEX` 保留 69 行 / 34 个独立 `realtime_start` vintage，`LakeQueryService` 向后 `as-of` 查询通过；
+  - CFFEX 股指期货贴水（`IF/IC/IM/IH`）：2,852 行；`daily_basic` v2（6 新列 + SI/小数单位）：2,846 行；`smart_industry_flow`（THS 90 行业，元/小数单位）：90 行 / 3.55s。
+- **波次耗时与体积 / 体检**：
+  - **Wave 1 全市场单日实测**：`24.22s`（`equity_daily` 6,487 行、`equity_daily_basic` 6,487 行、`etf_daily` 1,726 行、`index_futures_basis` 2,852 行）；
+  - **Wave 2 全市场单日实测**：`41.32s`（`equity_moneyflow` DC 5,583 行、`smart_holder_number` 1,767 行、`smart_holder_trade` 706 行；叠加 `smart_industry_flow` 3.55s 总计 ~44.9s，均远低于 1–2 分钟目标）；
+  - **存储体积与热缓存**：Parquet 数据湖 `1.43 MB`、`ditto.sqlite` `1.64 MB`（`< 50 MB` 硬约束）、热备压缩包 `394 KB`（`integrity_ok=true`）；`equity_daily`（8,421 行）冷查 `5.4 ms`、热缓存 `1.2 ms`；
+  - **`ditto data doctor`**：核心核验 `32.7 ms`（CLI 端到端 `4.11s`，`< 30s` 约束），`ok=true`。
+- **实跑捕获并即场修复的缺陷**：`classify_etf_rules` 对超 100 行前导 `NULL` 的 `delist_date` 触发 Polars `infer_schema_length=100` 类型推断报错，已改为原表 mask 过滤保 schema 并补单元测试回归锁死。
+
+### 4. 三轴独立评审与修复闭环（Standards / Spec / Adversarial Correctness）
+
+在 `ee0fa7b66`（M1–M6 初版）与 `9fd3eb2f3`（首批治理/DI/契约修复）基础上，由 3 个独立同模型子代理分别执行 Standards、Spec 与 Adversarial Correctness 评审，发现并全量闭环修复：
+
+- **PIT 与时间语义修复**：
+  - `POST /api/v1/market/etf-nav` 在提供 `QueryClock` 时向 `read_etf_nav_display` 透传 `cutoff`（`POST_CLOSE=20:30 CST`、`PRE_OPEN=09:00 CST`），杜绝 QDII/晚披露净值泄漏；
+  - `POST /api/v1/market/chart` 统一 `_clock_to_shanghai_cutoff`（`POST_CLOSE=20:30 CST`），修复当日晚间 `POST_CLOSE(today)` 误报 422、历史 `POST_CLOSE(D)` 漏当日 K 线及 `as_of` 覆盖更严格 `QueryClock` 的问题；
+  - `GET /api/v1/market/context` 将时区感知校验前移至 `try` 块且早于 `min(..., clock_dt)`，避免 naive datetime 触发 HTTP 500；
+  - `LakeQueryService` 移除交易日历缺失时 `weekday() < 5` fail-open 回退；`macro_fx_commodity` 切至 `next_pre_open_trade_date`；`index_daily` 改为 CN/SSE/SZSE/BSE/CSI/SW 显式白名单；FRED ALFRED 保留 `value=None` 撤回记录且对非日频序列按真实 `realtime_start` 锚定；财务表 `start_date`/`end_date` 合并 `coalesce(f_ann_date, ann_date)`。
+- **存储、并发、数据源与状态控制面修复**：
+  - `LakePartitionWriter` 全部 PK join 启用 `nulls_equal=True` 并对 `f_ann_date` coalesce，消除 nullable PK 重复与假漂移；`LakeHotCache` 锁内保护分区列举与代际读取；`SQLiteBackupService.restore_backup` 与所有状态/检查点 JSON 改用 `tempfile.mkstemp` 原子写并在恢复前后清理 `-wal/-shm/-journal` 残余；
+  - `VALUATION_METRICS_MAPPING` 保持既有 SQLite 单位（万元/万股/%）避免历史断崖，新增 `normalize_valuation_metrics_for_lake` 供 Tier 1 Lake 转换 SI/小数单位；`CnBondYieldProvider` 修复 10Y 基准部分坏数漏降级、`prior_frame` 未来/非债过滤与东财分页去重；`compute_china_macro_period_end` 修复季度末公式；`classify_etf_rules` 避免自由现金流/黄金股票 ETF 误判 T+0；
+  - `StateControlStore` 修复多分区 `row_count` 汇总与 PIT `resolve_instrument_id` 优先查 `instrument_alias`；`DataLakeWaveScheduler` 每次成功写库落 `run_id` 恢复波次健康、`EMPTY_SUSPECT` 统一 `L1_REJECT_WRITE` 并避免重复记录、`run_date_range` 支持区间重拉且 `ok` 不再把 `skipped` 标为成功；`DataLakeDoctorV2` 经 `LakePartitionReader.inspect_lake_files` 执行 Parquet Schema + SHA-256 校验；`DataLakeBootstrapV2` 不再对空分区写入检查点，CLI `ditto data bootstrap` 严格校验 `end_year >= start_year` 且缺凭证 fail-closed。
+- **架构边界与标准对齐**：
+  - `LakeV2DataProvider` 统一落盘于 `data_root / "state"` 与 CLI 路径对齐；`v2_cli_facade.py` 从 `providers_lake_v2.py` 拆分，CLI 经 `registry/infra/config.py:resolve_runtime_secret` 注入凭证，`lake_v2_runtime.py` 零 keyring 延迟导入；`DQ*`/`ETF*` 大写缩写规范化；`DATASET_AFFECTED_USES` 全量对齐 26 个物理湖表键；`WatchlistQuotesQueryService` 隔离未知标的（不传 `find_bars`）并按跨资产最新日标示 `waiting_update`；`metadata/instruments/summary` 聚合下沉至 `MetadataQueryFacade.summarize_instruments`；`DATA_LAKE_V2_WAVE_SCHEDULE` 单源派生自 `WAVE_DEFINITIONS`；混放的集成测试移入 `tests/integration/` 并补齐全部回归测试，重新导出并核验 `contracts/openapi/v1.json` 与 Web 生成契约。
+
+### 5. 下一步（Batch 1A-2 交接边界）
+
+- Batch 1A-1 已提供前端切片 1A 所需的全部后端/OpenAPI 契约（`/api/v1/system/data-health`、4 个 `/api/v1/system/actions/*`、`POST /api/v1/market/watchlist-quotes`、`GET /api/v1/metadata/instruments/summary`、`/api/v1/market/*` 成对 `as_of_date`/`phase` `QueryClock` 参数）。
+- Batch 1A-2 将基于本批合入后开工，执行前端 ~128K LOC 原型/合同大拆除、Graphite G 日夜双主题、新壳层、`⌘K`/`QueryClock` 时间机器/联动 K 线分屏、System v2 UI、`local-129` Watchlist UI、退役 `web-prototype` CI 车道并接入 WCAG 静态门。

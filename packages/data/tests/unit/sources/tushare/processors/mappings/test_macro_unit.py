@@ -37,7 +37,7 @@ class TestTushareMacroIndicatorMetadata:
         assert gdp.category == "economic"
         assert gdp.frequency == "quarterly"
         assert gdp.need_pit is True
-        assert gdp.release_lag_days == 15
+        assert gdp.release_lag_days == 20
 
     def test_cpi_indicator_has_correct_metadata(self) -> None:
         """CPI indicator has correct metadata."""

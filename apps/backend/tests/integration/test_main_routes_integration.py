@@ -89,6 +89,7 @@ class TestMainRoutesAssembly:
             "source",
             "strategy",
             "system",
+            "system_v2",
             "technical_analysis",
             "trade",
             "universe",

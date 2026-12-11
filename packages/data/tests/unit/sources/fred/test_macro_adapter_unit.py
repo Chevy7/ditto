@@ -416,3 +416,141 @@ class TestNullValueFilter:
         )
         # 折叠取最新 vintage(null)→过滤后无行；绝不输出早 vintage 的 3.7。
         assert result.height == 0
+
+
+class TestFredV2ExtensionsAndFullAlfredVintages:
+    """Data Layer v2: 6 new FRED indicators + 9 ALFRED full-vintage series."""
+
+    def test_v2_indicators_registered_and_nine_pit_series(self) -> None:
+        from ditto_data.sources.fred.indicators import FRED_INDICATORS
+
+        expected_new = {
+            "US_FED_BALANCE_SHEET": ("WALCL", False),
+            "US_TREASURY_TGA": ("WTREGEN", False),
+            "US_FED_ON_RRP": ("RRPONTSYD", False),
+            "US_TIPS_REAL_YIELD_10Y": ("DFII10", False),
+            "US_CHICAGO_NFCI": ("NFCI", False),
+            "US_INITIAL_CLAIMS": ("ICSA", True),
+        }
+        for code, (series_id, need_pit) in expected_new.items():
+            ind = FRED_INDICATORS[code]
+            assert ind.series_id == series_id
+            assert ind.need_pit is need_pit
+
+        pit_codes = {code for code, ind in FRED_INDICATORS.items() if ind.need_pit}
+        assert len(pit_codes) == 9
+        assert "US_INITIAL_CLAIMS" in pit_codes
+
+    def test_fetch_alfred_vintages_preserves_all_revisions_with_1776_window(
+        self, respx_mock
+    ) -> None:
+        captured: dict[str, str] = {}
+
+        def side_effect(request: httpx.Request) -> httpx.Response:
+            captured.update(dict(request.url.params))
+            return httpx.Response(
+                200,
+                json={
+                    "realtime_start": "1776-07-04",
+                    "realtime_end": "9999-12-31",
+                    "series_id": "ICSA",
+                    "observations": [
+                        {
+                            "realtime_start": "2026-05-07",
+                            "realtime_end": "2026-05-13",
+                            "date": "2026-05-02",
+                            "value": "210000",
+                        },
+                        {
+                            "realtime_start": "2026-05-14",
+                            "realtime_end": "9999-12-31",
+                            "date": "2026-05-02",
+                            "value": "215000",
+                        },
+                    ],
+                },
+            )
+
+        respx_mock.get("https://api.stlouisfed.org/fred/series/observations").mock(
+            side_effect=side_effect
+        )
+        adapter = MacroFredAdapter(api_key="test_key")
+        vintages = adapter.fetch_alfred_vintages(
+            codes=["US_INITIAL_CLAIMS"],
+            start_date="2026-05-01",
+            end_date="2026-05-31",
+        )
+        assert captured.get("realtime_start") == "1776-07-04"
+        assert captured.get("realtime_end") == "9999-12-31"
+        assert vintages.height == 2
+        assert vintages["realtime_start"].to_list() == [
+            datetime.date(2026, 5, 7),
+            datetime.date(2026, 5, 14),
+        ]
+        assert vintages["value"].to_list() == [210000.0, 215000.0]
+        assert vintages["need_pit"].to_list() == [True, True]
+
+    def test_fetch_alfred_vintages_retains_null_retractions_and_non_daily_realtime(
+        self, respx_mock
+    ) -> None:
+        """Retracted '.' vintages stay for need_pit; weekly series query ALFRED."""
+        seen_params: dict[str, dict[str, str]] = {}
+
+        def side_effect(request: httpx.Request) -> httpx.Response:
+            params = dict(request.url.params)
+            series_id = params["series_id"]
+            seen_params[series_id] = params
+            if series_id == "CPIAUCSL":
+                obs = [
+                    {
+                        "realtime_start": "2026-06-05",
+                        "realtime_end": "2026-06-07",
+                        "date": "2026-05-01",
+                        "value": "315.1",
+                    },
+                    {
+                        "realtime_start": "2026-06-08",
+                        "realtime_end": "9999-12-31",
+                        "date": "2026-05-01",
+                        "value": ".",  # Retracted vintage
+                    },
+                ]
+            else:
+                # WALCL (US_FED_BALANCE_SHEET): weekly, need_pit=False
+                obs = [
+                    {
+                        "realtime_start": "2026-06-05",
+                        "realtime_end": "9999-12-31",
+                        "date": "2026-06-03",
+                        "value": "6800000",
+                    }
+                ]
+            return httpx.Response(
+                200,
+                json={
+                    "realtime_start": "1776-07-04",
+                    "realtime_end": "9999-12-31",
+                    "series_id": series_id,
+                    "observations": obs,
+                },
+            )
+
+        respx_mock.get("https://api.stlouisfed.org/fred/series/observations").mock(
+            side_effect=side_effect
+        )
+        adapter = MacroFredAdapter(api_key="test_key")
+        frame = adapter.fetch_alfred_vintages(
+            codes=["US_CPI_INDEX", "US_FED_BALANCE_SHEET"],
+            start_date="2026-05-01",
+            end_date="2026-06-10",
+        )
+
+        # Weekly non-PIT series MUST still query ALFRED for true realtime_start
+        assert seen_params["WALCL"].get("realtime_start") == "1776-07-04"
+        cpi_rows = frame.filter(frame["indicator_code"] == "US_CPI_INDEX").sort(
+            "realtime_start"
+        )
+        assert cpi_rows["value"].to_list() == [315.1, None]
+        walcl_rows = frame.filter(frame["indicator_code"] == "US_FED_BALANCE_SHEET")
+        assert walcl_rows["obs_date"].to_list() == [datetime.date(2026, 6, 3)]
+        assert walcl_rows["realtime_start"].to_list() == [datetime.date(2026, 6, 5)]

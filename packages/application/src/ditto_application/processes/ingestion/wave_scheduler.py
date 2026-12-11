@@ -1,0 +1,391 @@
+"""Decoupled 4-wave Data Layer v2 ingestion scheduler with fault isolation."""
+
+from __future__ import annotations
+
+import time
+import uuid
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from typing import Literal
+
+import polars as pl
+from ditto_data.ingestion.guards import EmptySuspectError
+from ditto_data.lake.layout import LAKE_DATASET_SPECS
+from ditto_data.lake.writer import LakePartitionWriter, LakeWriteOptions
+from ditto_data.state.backup import SQLiteBackupService
+from ditto_data.state.control_store import (
+    DQAnomalyInput,
+    IngestionRunInput,
+    StateControlStore,
+)
+from ditto_platform.foundation import logger
+
+from ditto_application.data_lake_waves import WAVE_DEFINITIONS, WaveName
+
+__all__ = [
+    "DataLakeWaveScheduler",
+    "WaveRunReport",
+    "WaveTaskOutcome",
+    "WaveTaskPayload",
+]
+
+type TaskOutcomeStatus = Literal[
+    "success", "degraded", "empty_suspect", "failed", "skipped"
+]
+
+
+@dataclass(frozen=True, slots=True)
+class WaveTaskPayload:
+    """Data batch returned by one injected dataset fetch handler."""
+
+    frame: pl.DataFrame
+    partition_key: str
+    source: str = "tushare"
+    degraded_reason: str | None = None
+    optional_skip: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class WaveTaskOutcome:
+    """Execution receipt for a single dataset within a wave run."""
+
+    dataset_key: str
+    status: TaskOutcomeStatus
+    rows_fetched: int
+    rows_written: int
+    duration_ms: float
+    generation_id: int | None = None
+    error_message: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class WaveRunReport:
+    """Complete structured outcome of one decoupled wave run."""
+
+    wave: WaveName
+    target_date: date
+    started_at: str
+    finished_at: str
+    duration_ms: float
+    outcomes: tuple[WaveTaskOutcome, ...]
+    failed_datasets: tuple[str, ...]
+    skipped_datasets: tuple[str, ...]
+    triggered_downstream_signal: bool = False
+    backup_created: bool = False
+    backup_path: str | None = None
+
+
+class DataLakeWaveScheduler:
+    """Orchestrates Wave 4/1/2/3/weekly/monthly with per-dataset fault isolation."""
+
+    def __init__(
+        self,
+        *,
+        control_store: StateControlStore,
+        lake_writer: LakePartitionWriter,
+        task_handlers: Mapping[str, Callable[[date], WaveTaskPayload]],
+        backup_service: SQLiteBackupService | None = None,
+        on_eod_signal_ready: Callable[[date], None] | None = None,
+    ) -> None:
+        self._store = control_store
+        self._writer = lake_writer
+        self._handlers = dict(task_handlers)
+        self._backup = backup_service
+        self._on_eod_signal_ready = on_eod_signal_ready
+
+    def _resolve_wave_datasets(
+        self,
+        wave: WaveName,
+        only_datasets: tuple[str, ...] | None,
+    ) -> list[str]:
+        spec = WAVE_DEFINITIONS[wave]
+        target_datasets = list(only_datasets or spec.datasets)
+        if spec.retries_failed_daily and only_datasets is None:
+            for wm in self._store.list_watermarks():
+                if (
+                    wm.status in {"failed", "empty_suspect"}
+                    and wm.dataset_key in self._handlers
+                    and wm.dataset_key not in target_datasets
+                ):
+                    target_datasets.append(wm.dataset_key)
+        return target_datasets
+
+    def _trigger_eod_signal(self, target_date: date) -> bool:
+        if self._on_eod_signal_ready is None:
+            return False
+        try:
+            self._on_eod_signal_ready(target_date)
+            return True
+        except Exception as exc:
+            logger.warning(
+                "Wave2 EOD signal callback failed",
+                event="wave2_eod_signal_error",
+                error=str(exc),
+            )
+            return False
+
+    def _run_wave_backup(self) -> tuple[bool, str | None]:
+        if self._backup is None:
+            return False, None
+        try:
+            receipt = self._backup.create_backup()
+            return receipt.integrity_ok, str(receipt.backup_path)
+        except Exception as exc:
+            logger.warning(
+                "Wave3 SQLite online backup failed",
+                event="wave3_backup_error",
+                error=str(exc),
+            )
+            return False, None
+
+    def run_wave(
+        self,
+        wave: WaveName,
+        *,
+        target_date: date,
+        only_datasets: tuple[str, ...] | None = None,
+    ) -> WaveRunReport:
+        """Run one wave; individual dataset failures never block sibling tables."""
+        spec = WAVE_DEFINITIONS[wave]
+        started_iso = datetime.now(UTC).isoformat()
+        started = time.monotonic()
+
+        target_datasets = self._resolve_wave_datasets(wave, only_datasets)
+        outcomes: list[WaveTaskOutcome] = []
+        failed: list[str] = []
+        skipped: list[str] = []
+
+        for dataset_key in target_datasets:
+            outcome = self.run_single_dataset(
+                dataset_key,
+                target_date=target_date,
+                wave=wave,
+            )
+            outcomes.append(outcome)
+            if outcome.status in {"failed", "empty_suspect"}:
+                failed.append(dataset_key)
+            elif outcome.status == "skipped":
+                skipped.append(dataset_key)
+
+        triggered_signal = (
+            self._trigger_eod_signal(target_date)
+            if spec.triggers_eod_signal and not failed
+            else False
+        )
+        backup_created, backup_path = (
+            self._run_wave_backup() if spec.runs_sqlite_backup else (False, None)
+        )
+
+        return WaveRunReport(
+            wave=wave,
+            target_date=target_date,
+            started_at=started_iso,
+            finished_at=datetime.now(UTC).isoformat(),
+            duration_ms=(time.monotonic() - started) * 1000.0,
+            outcomes=tuple(outcomes),
+            failed_datasets=tuple(failed),
+            skipped_datasets=tuple(skipped),
+            triggered_downstream_signal=triggered_signal,
+            backup_created=backup_created,
+            backup_path=backup_path,
+        )
+
+    def run_single_dataset(
+        self,
+        dataset_key: str,
+        *,
+        target_date: date,
+        wave: str | None = None,
+    ) -> WaveTaskOutcome:
+        """Execute a single dataset fetch + atomic Parquet write with isolation."""
+        if dataset_key not in LAKE_DATASET_SPECS:
+            return WaveTaskOutcome(
+                dataset_key=dataset_key,
+                status="failed",
+                rows_fetched=0,
+                rows_written=0,
+                duration_ms=0.0,
+                error_message=f"Unknown lake dataset_key: {dataset_key!r}",
+            )
+
+        effective_wave = wave or LAKE_DATASET_SPECS[dataset_key].wave
+        handler = self._handlers.get(dataset_key)
+        if handler is None:
+            return WaveTaskOutcome(
+                dataset_key=dataset_key,
+                status="skipped",
+                rows_fetched=0,
+                rows_written=0,
+                duration_ms=0.0,
+                error_message="No fetch handler registered for dataset",
+            )
+
+        started = time.monotonic()
+        try:
+            payload = handler(target_date)
+            elapsed_ms = (time.monotonic() - started) * 1000.0
+            if payload.optional_skip:
+                self._store.record_ingestion_run(
+                    IngestionRunInput(
+                        wave=effective_wave,
+                        dataset_key=dataset_key,
+                        target_date=target_date,
+                        status="skipped",
+                        source=payload.source,
+                        rows_fetched=0,
+                        rows_written=0,
+                        duration_ms=elapsed_ms,
+                        error_message=payload.degraded_reason or "optional_skip",
+                        update_watermark_status="optional_skip",
+                        optional_skip=True,
+                    )
+                )
+                return WaveTaskOutcome(
+                    dataset_key=dataset_key,
+                    status="skipped",
+                    rows_fetched=0,
+                    rows_written=0,
+                    duration_ms=elapsed_ms,
+                    error_message=payload.degraded_reason or "optional_skip",
+                )
+
+            wm_status: Literal["ready", "degraded"] = (
+                "degraded" if payload.degraded_reason else "ready"
+            )
+            commit = self._writer.write_partition(
+                dataset_key,
+                payload.frame,
+                partition_key=payload.partition_key,
+                options=LakeWriteOptions(
+                    source=payload.source,
+                    status=wm_status,
+                    degraded_reason=payload.degraded_reason,
+                    merge_existing=True,
+                    run_id=uuid.uuid4().hex,
+                    target_date=target_date,
+                    duration_ms=(time.monotonic() - started) * 1000.0,
+                ),
+            )
+            return WaveTaskOutcome(
+                dataset_key=dataset_key,
+                status="degraded" if payload.degraded_reason else "success",
+                rows_fetched=payload.frame.height,
+                rows_written=payload.frame.height,
+                duration_ms=(time.monotonic() - started) * 1000.0,
+                generation_id=commit.lake_generation_id,
+                error_message=payload.degraded_reason,
+            )
+        except EmptySuspectError as exc:
+            elapsed_ms = (time.monotonic() - started) * 1000.0
+            if not exc.recorded_in_store:
+                self._store.record_ingestion_run(
+                    IngestionRunInput(
+                        wave=effective_wave,
+                        dataset_key=dataset_key,
+                        target_date=target_date,
+                        status="empty_suspect",
+                        source=exc.source,
+                        rows_fetched=exc.row_count,
+                        rows_written=0,
+                        duration_ms=elapsed_ms,
+                        error_message=str(exc),
+                        update_watermark_status="empty_suspect",
+                    )
+                )
+                self._store.record_dq_anomaly(
+                    DQAnomalyInput(
+                        dataset_key=dataset_key,
+                        trade_date=target_date,
+                        severity="L1_REJECT_WRITE",
+                        rule_code="EMPTY_SUSPECT",
+                        reason=str(exc),
+                        disposition="open",
+                    )
+                )
+            return WaveTaskOutcome(
+                dataset_key=dataset_key,
+                status="empty_suspect",
+                rows_fetched=exc.row_count,
+                rows_written=0,
+                duration_ms=elapsed_ms,
+                error_message=str(exc),
+            )
+        except Exception as exc:
+            elapsed_ms = (time.monotonic() - started) * 1000.0
+            detail = f"{type(exc).__name__}: {exc}"
+            self._store.record_ingestion_run(
+                IngestionRunInput(
+                    wave=effective_wave,
+                    dataset_key=dataset_key,
+                    target_date=target_date,
+                    status="failed",
+                    rows_fetched=0,
+                    rows_written=0,
+                    duration_ms=elapsed_ms,
+                    error_message=detail,
+                    update_watermark_status="failed",
+                )
+            )
+            logger.warning(
+                "Dataset wave ingestion failed (isolated)",
+                event="wave_dataset_failed",
+                wave=effective_wave,
+                dataset_key=dataset_key,
+                error=detail,
+            )
+            return WaveTaskOutcome(
+                dataset_key=dataset_key,
+                status="failed",
+                rows_fetched=0,
+                rows_written=0,
+                duration_ms=elapsed_ms,
+                error_message=detail,
+            )
+
+    def run_date_range(
+        self,
+        dataset_key: str,
+        *,
+        start_date: date,
+        end_date: date,
+        wave: str | None = None,
+    ) -> WaveTaskOutcome:
+        """Execute targeted refetch for ``dataset_key`` over ``[start, end]``."""
+        if start_date == end_date:
+            return self.run_single_dataset(
+                dataset_key, target_date=start_date, wave=wave
+            )
+        started = time.monotonic()
+        total_fetched = 0
+        total_written = 0
+        last_gen: int | None = None
+        last_error: str | None = None
+        worst_status: TaskOutcomeStatus = "success"
+        current = start_date
+        while current <= end_date:
+            outcome = self.run_single_dataset(
+                dataset_key, target_date=current, wave=wave
+            )
+            total_fetched += outcome.rows_fetched
+            total_written += outcome.rows_written
+            if outcome.generation_id is not None:
+                last_gen = outcome.generation_id
+            if outcome.error_message:
+                last_error = outcome.error_message
+            if outcome.status in {"failed", "empty_suspect"}:
+                worst_status = outcome.status
+            elif outcome.status == "degraded" and worst_status == "success":
+                worst_status = "degraded"
+            elif outcome.status == "skipped" and worst_status == "success":
+                worst_status = "skipped"
+            current += timedelta(days=1)
+        return WaveTaskOutcome(
+            dataset_key=dataset_key,
+            status=worst_status,
+            rows_fetched=total_fetched,
+            rows_written=total_written,
+            duration_ms=(time.monotonic() - started) * 1000.0,
+            generation_id=last_gen,
+            error_message=last_error,
+        )

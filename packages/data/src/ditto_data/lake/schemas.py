@@ -1,0 +1,426 @@
+"""
+Polars schemas and L1 pre-write validation for all 26 Tier 1 lake tables.
+
+Physical unit invariants:
+- Monetary amounts & market values -> RMB yuan (Float64)
+- Share / unit quantities -> shares or fund units (Float64)
+- Ratios, yields, returns, turnover -> decimal fraction (Float64, e.g. 0.052 = 5.2%)
+- Identity -> stable ``instrument_id: Int64`` + ``ts_code: String``
+"""
+
+from __future__ import annotations
+
+from typing import Final
+
+import polars as pl
+
+from ditto_data.lake.layout import get_lake_dataset_spec
+
+__all__ = [
+    "LAKE_SCHEMAS",
+    "empty_lake_frame",
+    "get_lake_schema",
+    "validate_and_align_frame",
+]
+
+type SchemaMap = dict[str, pl.DataType | type[pl.DataType]]
+
+LAKE_SCHEMAS: Final[dict[str, SchemaMap]] = {
+    "equity_daily": {
+        "instrument_id": pl.Int64,
+        "trade_date": pl.Date,
+        "ts_code": pl.String,
+        "board": pl.String,
+        "open": pl.Float64,
+        "high": pl.Float64,
+        "low": pl.Float64,
+        "close": pl.Float64,
+        "pre_close": pl.Float64,
+        "volume": pl.Float64,
+        "amount": pl.Float64,
+        "adj_factor": pl.Float64,
+        "up_limit": pl.Float64,
+        "down_limit": pl.Float64,
+        "limit_rule": pl.String,
+        "is_suspended": pl.Boolean,
+        "is_st": pl.Boolean,
+        "is_limit_up": pl.Boolean,
+        "is_limit_down": pl.Boolean,
+        "is_one_word_limit": pl.Boolean,
+        "adj_status": pl.String,
+        "source": pl.String,
+    },
+    "equity_daily_basic": {
+        "instrument_id": pl.Int64,
+        "trade_date": pl.Date,
+        "ts_code": pl.String,
+        "pe": pl.Float64,
+        "pe_ttm": pl.Float64,
+        "pb": pl.Float64,
+        "ps": pl.Float64,
+        "ps_ttm": pl.Float64,
+        "dv_ratio": pl.Float64,
+        "dv_ttm": pl.Float64,
+        "total_mv": pl.Float64,
+        "circ_mv": pl.Float64,
+        "free_share": pl.Float64,
+        "turnover_rate_f": pl.Float64,
+        "volume_ratio": pl.Float64,
+    },
+    "equity_moneyflow": {
+        "instrument_id": pl.Int64,
+        "trade_date": pl.Date,
+        "ts_code": pl.String,
+        "source_caliber": pl.String,
+        "net_amount": pl.Float64,
+        "buy_elg_amount": pl.Float64,
+        "sell_elg_amount": pl.Float64,
+        "buy_lg_amount": pl.Float64,
+        "sell_lg_amount": pl.Float64,
+        "buy_md_amount": pl.Float64,
+        "sell_md_amount": pl.Float64,
+        "buy_sm_amount": pl.Float64,
+        "sell_sm_amount": pl.Float64,
+        "net_amount_rate": pl.Float64,
+    },
+    "equity_cyq_perf": {
+        "instrument_id": pl.Int64,
+        "trade_date": pl.Date,
+        "ts_code": pl.String,
+        "his_low": pl.Float64,
+        "his_high": pl.Float64,
+        "cost_5pct": pl.Float64,
+        "cost_15pct": pl.Float64,
+        "cost_50pct": pl.Float64,
+        "cost_85pct": pl.Float64,
+        "cost_95pct": pl.Float64,
+        "weight_avg": pl.Float64,
+        "winner_rate": pl.Float64,
+    },
+    "equity_financial_raw": {
+        "instrument_id": pl.Int64,
+        "ts_code": pl.String,
+        "end_date": pl.Date,
+        "f_ann_date": pl.Date,
+        "ann_date": pl.Date,
+        "statement_type": pl.String,
+        "report_type": pl.Int64,
+        "update_flag": pl.Int64,
+        "total_revenue": pl.Float64,
+        "n_income": pl.Float64,
+        "total_assets": pl.Float64,
+        "total_liab": pl.Float64,
+        "total_hldr_eqy_exc_min_int": pl.Float64,
+        "n_cashflow_act": pl.Float64,
+    },
+    "equity_financial_ttm": {
+        "instrument_id": pl.Int64,
+        "ts_code": pl.String,
+        "end_date": pl.Date,
+        "f_ann_date": pl.Date,
+        "ann_date": pl.Date,
+        "available_date": pl.Date,
+        "revenue_q": pl.Float64,
+        "net_profit_q": pl.Float64,
+        "revenue_ttm": pl.Float64,
+        "net_profit_ttm": pl.Float64,
+        "profit_dedt_ttm": pl.Float64,
+        "roe_q": pl.Float64,
+        "fcff_ttm": pl.Float64,
+    },
+    "equity_earnings_events": {
+        "instrument_id": pl.Int64,
+        "ts_code": pl.String,
+        "event_type": pl.String,
+        "end_date": pl.Date,
+        "ann_date": pl.Date,
+        "p_change_min": pl.Float64,
+        "p_change_max": pl.Float64,
+        "net_profit_min": pl.Float64,
+        "net_profit_max": pl.Float64,
+        "revenue": pl.Float64,
+        "n_income": pl.Float64,
+        "summary": pl.String,
+    },
+    "smart_limit_list": {
+        "instrument_id": pl.Int64,
+        "trade_date": pl.Date,
+        "ts_code": pl.String,
+        "limit_type": pl.String,
+        "close": pl.Float64,
+        "pct_change": pl.Float64,
+        "amount": pl.Float64,
+        "limit_amount": pl.Float64,
+        "open_times": pl.Int64,
+        "limit_times": pl.Int64,
+    },
+    "smart_top_list_inst": {
+        "instrument_id": pl.Int64,
+        "trade_date": pl.Date,
+        "ts_code": pl.String,
+        "side": pl.String,
+        "exalter": pl.String,
+        "reason": pl.String,
+        "buy_amount": pl.Float64,
+        "sell_amount": pl.Float64,
+        "net_buy_amount": pl.Float64,
+    },
+    "smart_industry_flow": {
+        "trade_date": pl.Date,
+        "ts_code": pl.String,
+        "industry": pl.String,
+        "lead_stock": pl.String,
+        "pct_change": pl.Float64,
+        "company_num": pl.Int64,
+        "net_buy_amount": pl.Float64,
+        "net_sell_amount": pl.Float64,
+        "net_amount": pl.Float64,
+    },
+    "smart_pledge_margin": {
+        "instrument_id": pl.Int64,
+        "trade_date": pl.Date,
+        "ts_code": pl.String,
+        "record_type": pl.String,
+        "margin_buy_balance": pl.Float64,
+        "short_sell_balance": pl.Float64,
+        "margin_buy_amount": pl.Float64,
+        "short_sell_volume": pl.Float64,
+        "pledge_ratio": pl.Float64,
+        "total_shares": pl.Float64,
+    },
+    "smart_share_float": {
+        "instrument_id": pl.Int64,
+        "ts_code": pl.String,
+        "ann_date": pl.Date,
+        "float_date": pl.Date,
+        "float_share": pl.Float64,
+        "float_ratio": pl.Float64,
+        "holder_name": pl.String,
+        "share_type": pl.String,
+    },
+    "smart_repurchase": {
+        "instrument_id": pl.Int64,
+        "ts_code": pl.String,
+        "ann_date": pl.Date,
+        "end_date": pl.Date,
+        "exp_date": pl.Date,
+        "proc": pl.String,
+        "vol": pl.Float64,
+        "amount": pl.Float64,
+    },
+    "smart_holder_number": {
+        "instrument_id": pl.Int64,
+        "ts_code": pl.String,
+        "ann_date": pl.Date,
+        "end_date": pl.Date,
+        "holder_num": pl.Float64,
+    },
+    "smart_holder_trade": {
+        "instrument_id": pl.Int64,
+        "ts_code": pl.String,
+        "ann_date": pl.Date,
+        "holder_name": pl.String,
+        "holder_type": pl.String,
+        "in_de": pl.String,
+        "change_vol": pl.Float64,
+        "change_ratio": pl.Float64,
+        "after_share": pl.Float64,
+        "after_ratio": pl.Float64,
+        "avg_price": pl.Float64,
+        "total_share": pl.Float64,
+    },
+    "etf_daily": {
+        "instrument_id": pl.Int64,
+        "trade_date": pl.Date,
+        "ts_code": pl.String,
+        "etf_category": pl.String,
+        "open": pl.Float64,
+        "high": pl.Float64,
+        "low": pl.Float64,
+        "close": pl.Float64,
+        "pre_close": pl.Float64,
+        "volume": pl.Float64,
+        "amount": pl.Float64,
+        "fund_adj": pl.Float64,
+        "adj_status": pl.String,
+        "unit_nav": pl.Float64,
+        "accum_nav": pl.Float64,
+        "nav_as_of_date": pl.Date,
+        "nav_available_date": pl.Date,
+        "nav_premium_rate": pl.Float64,
+        "lagged_premium_rate": pl.Float64,
+        "fund_share": pl.Float64,
+        "share_as_of_date": pl.Date,
+        "share_change_1d": pl.Float64,
+        "est_net_flow_cny": pl.Float64,
+        "settlement_cycle": pl.Int64,
+        "limit_pct": pl.Float64,
+        "source": pl.String,
+    },
+    "etf_dividend": {
+        "instrument_id": pl.Int64,
+        "ts_code": pl.String,
+        "ann_date": pl.Date,
+        "ex_date": pl.Date,
+        "record_date": pl.Date,
+        "pay_date": pl.Date,
+        "div_cash": pl.Float64,
+    },
+    "index_daily": {
+        "index_code": pl.String,
+        "trade_date": pl.Date,
+        "market": pl.String,
+        "open": pl.Float64,
+        "high": pl.Float64,
+        "low": pl.Float64,
+        "close": pl.Float64,
+        "pre_close": pl.Float64,
+        "volume": pl.Float64,
+        "amount": pl.Float64,
+        "pct_change": pl.Float64,
+    },
+    "index_weights": {
+        "index_code": pl.String,
+        "instrument_id": pl.Int64,
+        "ts_code": pl.String,
+        "obs_date": pl.Date,
+        "weight": pl.Float64,
+    },
+    "index_valuation": {
+        "index_code": pl.String,
+        "trade_date": pl.Date,
+        "total_mv": pl.Float64,
+        "float_mv": pl.Float64,
+        "pe": pl.Float64,
+        "pe_ttm": pl.Float64,
+        "pb": pl.Float64,
+        "turnover_rate": pl.Float64,
+    },
+    "index_futures_basis": {
+        "trade_date": pl.Date,
+        "product": pl.String,
+        "ts_code": pl.String,
+        "spot_index_code": pl.String,
+        "futures_close": pl.Float64,
+        "futures_settle": pl.Float64,
+        "spot_close": pl.Float64,
+        "basis": pl.Float64,
+        "basis_rate": pl.Float64,
+        "annualized_basis_rate": pl.Float64,
+        "volume": pl.Float64,
+        "open_interest": pl.Float64,
+    },
+    "macro_us_fred": {
+        "indicator_code": pl.String,
+        "series_id": pl.String,
+        "obs_date": pl.Date,
+        "realtime_start": pl.Date,
+        "realtime_end": pl.Date,
+        "value": pl.Float64,
+        "need_pit": pl.Boolean,
+        "frequency": pl.String,
+        "unit": pl.String,
+    },
+    "macro_cn_macro": {
+        "indicator_code": pl.String,
+        "obs_date": pl.Date,
+        "period_end": pl.Date,
+        "available_date": pl.Date,
+        "value": pl.Float64,
+        "frequency": pl.String,
+        "source": pl.String,
+    },
+    "macro_fx_commodity": {
+        "symbol": pl.String,
+        "trade_date": pl.Date,
+        "category": pl.String,
+        "close": pl.Float64,
+        "pct_change": pl.Float64,
+        "source": pl.String,
+    },
+    "ref_dividend": {
+        "instrument_id": pl.Int64,
+        "ts_code": pl.String,
+        "ann_date": pl.Date,
+        "ex_date": pl.Date,
+        "record_date": pl.Date,
+        "pay_date": pl.Date,
+        "cash_div_tax": pl.Float64,
+        "stk_div": pl.Float64,
+        "div_proc": pl.String,
+    },
+    "ref_industry_member": {
+        "instrument_id": pl.Int64,
+        "ts_code": pl.String,
+        "industry_code": pl.String,
+        "industry_name": pl.String,
+        "effective_from": pl.Date,
+        "effective_to": pl.Date,
+    },
+}
+
+
+def get_lake_schema(dataset_key: str) -> SchemaMap:
+    """Return canonical Polars schema for ``dataset_key`` or raise KeyError."""
+    schema = LAKE_SCHEMAS.get(dataset_key)
+    if schema is None:
+        msg = f"No Tier 1 lake schema registered for {dataset_key!r}"
+        raise KeyError(msg)
+    return schema
+
+
+def empty_lake_frame(dataset_key: str) -> pl.DataFrame:
+    """Construct a zero-row Polars DataFrame with canonical column types."""
+    return pl.DataFrame(schema=get_lake_schema(dataset_key))
+
+
+def validate_and_align_frame(
+    dataset_key: str,
+    frame: pl.DataFrame,
+    *,
+    allow_null_pk: bool = False,
+) -> pl.DataFrame:
+    """Validate L1 schema + primary-key uniqueness, cast dtypes, and sort."""
+    spec = get_lake_dataset_spec(dataset_key)
+    schema = get_lake_schema(dataset_key)
+
+    missing = [col for col in schema if col not in frame.columns]
+    if missing:
+        msg = f"L1 DQ reject for {dataset_key!r}: missing required columns {missing}"
+        raise ValueError(msg)
+
+    aligned = frame.select(
+        [
+            pl.col(name).cast(dtype, strict=False).alias(name)
+            for name, dtype in schema.items()
+        ]
+    )
+
+    if aligned.height > 0:
+        pk_cols = list(spec.primary_key_columns)
+        if not allow_null_pk:
+            # Allow nullable f_ann_date on financial tables (dropped at read time
+            # if both dates are null).
+            strict_pk = [
+                col
+                for col in pk_cols
+                if not (
+                    dataset_key.startswith("equity_financial") and col == "f_ann_date"
+                )
+            ]
+            for col in strict_pk:
+                if aligned.get_column(col).null_count() > 0:
+                    msg = (
+                        f"L1 DQ reject for {dataset_key!r}: primary key column "
+                        + f"{col!r} contains null values"
+                    )
+                    raise ValueError(msg)
+        unique_count = aligned.select(pk_cols).unique().height
+        if unique_count != aligned.height:
+            msg = (
+                f"L1 DQ reject for {dataset_key!r}: duplicate primary key rows "
+                + f"detected on {pk_cols} ({aligned.height - unique_count} duplicates)"
+            )
+            raise ValueError(msg)
+
+    return aligned.sort(list(spec.sort_columns), nulls_last=True)

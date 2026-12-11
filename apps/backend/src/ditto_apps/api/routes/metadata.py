@@ -25,6 +25,7 @@ from ditto_apps.models.metadata import (
     ETFCandidateResponse,
     IndustryClassificationResponse,
     Instrument,
+    InstrumentCatalogSummaryResponse,
     to_instrument,
     to_instrument_list,
 )
@@ -80,6 +81,36 @@ async def list_etf_candidates(
         raise BadRequestError(str(exc)) from exc
     return APIResponse(
         data=[ETFCandidateResponse.model_validate(asdict(row)) for row in rows]
+    )
+
+
+@router.get(
+    "/instruments/summary",
+    response_model=APIResponse[InstrumentCatalogSummaryResponse],
+    operation_id="metadata_get_instruments_summary",
+)
+@inject
+async def get_instruments_summary(
+    facade: Annotated[MetadataQueryFacade, FromComponent()],
+    asset_class: AssetClass | None = None,
+    exchange: str | None = None,
+    is_active: bool | None = None,
+    search: str | None = None,
+) -> APIResponse[InstrumentCatalogSummaryResponse]:
+    """Return exact server-side total and per-exchange counts for filtered catalog."""
+    asset_class_str = asset_class.value if asset_class else None
+    total, counts = await asyncio.to_thread(
+        facade.summarize_instruments,
+        asset_class=asset_class_str,
+        exchange=exchange,
+        is_active=is_active,
+        search=search,
+    )
+    return APIResponse(
+        data=InstrumentCatalogSummaryResponse(
+            total=total,
+            exchange_counts=counts,
+        )
     )
 
 

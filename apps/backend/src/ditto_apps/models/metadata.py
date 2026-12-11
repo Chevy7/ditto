@@ -71,6 +71,17 @@ class Instrument(BaseModel):
     )
 
 
+class InstrumentCatalogSummaryResponse(BaseModel):
+    """Server-side full-catalog instrument totals grouped by exchange."""
+
+    model_config = ConfigDict(strict=True)
+
+    total: int = Field(ge=0, description="匹配过滤条件的标的总数")
+    exchange_counts: dict[str, int] = Field(
+        default_factory=dict, description="按交易所分组的精确服务端计数"
+    )
+
+
 class IndustryClassificationResponse(BaseModel):
     """An industry classification and its parent, if recorded."""
 
@@ -190,6 +201,7 @@ def to_instrument_list(df: pl.DataFrame) -> list[Instrument]:
 
 __all__ = [
     "Instrument",
+    "InstrumentCatalogSummaryResponse",
     "InstrumentQuery",
     "to_instrument",
     "to_instrument_list",

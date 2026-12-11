@@ -178,6 +178,7 @@ OpenAPI prefix registry.
 | `/portfolio` | initial-focus | `api/routes/portfolio_comparison.py` |
 | `/ingestion` | infrastructure | `api/routes/ingestion.py` |
 | `/source` | infrastructure | `api/routes/source.py` |
+| `/system` | infrastructure | `api/routes/system_v2.py` |
 | `/api/v1/logs` | debug | `api/routes/debug.py` |
 
 `/market` is initial-focus for ETF/index daily reads, but explicit

@@ -89,22 +89,14 @@ coverage 4 条红线、snapshot 回归、gitleaks/OSV）合并前不变。
 
 扫描器容器均固定 image digest。`security-gate` 按所选安全范围区分不适用与失败。
 
-## Turborepo 控制面（#526/#538）
+## 构建与范围控制面（ADR-0021）
 
-根 `turbo.json` 是任务图/缓存/affected 的图事实源（`experimentalPythonWorkspaces` +
-`experimentalTaskCommand`，turbo 精确 pin `2.11.7` + `bun.lock` 锁定，升级需显式同步
-两处）。根 Taskfile 是零改动 facade：`task` 入口与本地验证阶梯保持不变，全退役待迁移
-实测后另裁。turbo 对未知路径 affected=0 是结构性 fail-open，验证范围选择的 fail-closed
-兜底由 `tooling/agent_harness`（`classify_diff`/根门路径）承担；迁移验收比较器：
+根 `Taskfile.yml` + `uv` + `bun` + `tooling/agent_harness/impact_scope.py`（Python 包依赖图与 Web dependency-cruiser）构成唯一本地与 CI 控制面；早期的幽灵 Turborepo 控制面（`turbo.json` 与 `turbo` devDependency）已在 Batch 1A-1 退役。路径分类与 fail-closed 验证范围升级由 `tooling/agent_harness` 单源承担；历史范围回放命令：
 
 ```bash
-uv run --no-sync python -m tooling.agent_harness.impact_scope turbo-compare \
+uv run --no-sync python -m tooling.agent_harness.impact_scope report \
   --base <sha> --head <sha>
 ```
-
-对历史 base/head 回放并断言 turbo 选择 ∪ wrapper 升级 ⊇ 策略闭包的单调性。本地缓存
-一律 `--cache-dir`（比较器用 `.turbo-local/cache`，已忽略入库），不得写默认共享
-worktree 缓存污染主仓。
 
 ## Release artifacts
 

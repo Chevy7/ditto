@@ -40,6 +40,7 @@ def test_type_script_forwards_extra_args(monkeypatch: pytest.MonkeyPatch) -> Non
 def test_type_script_runs_all_in_parallel_via_tempfiles(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     parallel_cmds: list[list[str]] = []
 
     class _FakePopen:
@@ -79,6 +80,7 @@ def test_type_script_runs_all_in_parallel_via_tempfiles(
 def test_run_parallel_reaps_started_children_on_spawn_error_and_interrupt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     spawned: list[_TrackingPopen] = []
 
     class _TrackingPopen:
@@ -145,3 +147,35 @@ def test_run_parallel_reaps_started_children_on_spawn_error_and_interrupt(
     assert len(interrupted) == 2
     assert all(proc.terminated for proc in interrupted)
     assert all(proc.wait_calls >= 1 for proc in interrupted)
+
+
+def test_type_script_runs_sequentially_with_heap_budget_on_macos_gha(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(type_script.sys, "platform", "darwin")
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.delenv("NODE_OPTIONS", raising=False)
+
+    seen_cmds: list[list[str]] = []
+    seen_envs: list[dict[str, str] | None] = []
+
+    def _fake_run(
+        cmd: list[str],
+        *,
+        env: dict[str, str] | None = None,
+        **_kwargs: object,
+    ) -> _FakeCompleted:
+        seen_cmds.append(list(cmd))
+        seen_envs.append(env)
+        return _FakeCompleted()
+
+    monkeypatch.setattr(type_script.subprocess, "run", _fake_run)
+    assert type_script.main(["--all"]) == 0
+    assert seen_cmds == [
+        ["basedpyright", "--warnings"],
+        ["basedpyright", "--project", "pyright.tests.json"],
+    ]
+    assert all(
+        env is not None and "--max-old-space-size=5120" in env.get("NODE_OPTIONS", "")
+        for env in seen_envs
+    )
