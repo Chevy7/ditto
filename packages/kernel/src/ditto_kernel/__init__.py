@@ -21,6 +21,7 @@ from ditto_kernel.market import (
     TimeSpec,
 )
 from ditto_kernel.order import OrderSide, OrderType
+from ditto_kernel.query_clock import POST_CLOSE, PRE_OPEN, QueryClock, QueryPhase
 from ditto_kernel.strategy import (
     ExecutionPolicy,
     ImpactModel,
@@ -42,6 +43,8 @@ __all__ = [
     "DEFAULT_MIN_COMMISSION",
     "DEFAULT_PIT_TIME_COLUMN",
     "PIT_POLICY_FAIL_CLOSED",
+    "POST_CLOSE",
+    "PRE_OPEN",
     "AmbiguousTickerError",
     "AssetClass",
     "Clock",
@@ -60,6 +63,8 @@ __all__ = [
     "NoIdentifierProvidedError",
     "OrderSide",
     "OrderType",
+    "QueryClock",
+    "QueryPhase",
     "RealtimeClock",
     "RiskScope",
     "SimpleEventBus",

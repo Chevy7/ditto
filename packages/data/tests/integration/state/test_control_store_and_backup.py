@@ -1,0 +1,188 @@
+"""Integration tests for Tier 2 SQLite 8-table control store and online backup."""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from ditto_data.state import (
+    CONTROL_TABLE_NAMES,
+    InstrumentMasterRow,
+    SQLiteBackupService,
+    StateControlStore,
+)
+
+
+@pytest.mark.integration
+def test_control_store_creates_eight_wal_tables_and_calendar_precomputation(
+    tmp_path: Path,
+) -> None:
+    store = StateControlStore(tmp_path / "state")
+
+    assert store.db_path == tmp_path / "state" / "ditto.sqlite"
+    assert store.journal_mode().lower() == "wal"
+    assert store.table_names() == frozenset(CONTROL_TABLE_NAMES)
+    assert len(CONTROL_TABLE_NAMES) == 8
+    assert store.integrity_check() == "ok"
+    assert store.check_size_budget().within_budget is True
+
+    # Populate a small calendar with a weekend gap (Fri Jun 5 .. Mon Jun 8).
+    store.upsert_trading_calendar(
+        exchange="SSE",
+        days=[
+            (date(2026, 6, 4), True),
+            (date(2026, 6, 5), True),
+            (date(2026, 6, 6), False),
+            (date(2026, 6, 7), False),
+            (date(2026, 6, 8), True),
+        ],
+    )
+
+    assert store.is_trading_day(date(2026, 6, 5)) is True
+    assert store.is_trading_day(date(2026, 6, 6)) is False
+    assert store.next_trading_day(date(2026, 6, 5)) == date(2026, 6, 8)
+    assert store.next_trading_day(date(2026, 6, 6)) == date(2026, 6, 8)
+    assert store.on_or_next_trading_day(date(2026, 6, 5)) == date(2026, 6, 5)
+    assert store.on_or_next_trading_day(date(2026, 6, 6)) == date(2026, 6, 8)
+    assert store.prev_trading_day(date(2026, 6, 8)) == date(2026, 6, 5)
+    assert store.offset_trading_days(date(2026, 6, 4), 2) == date(2026, 6, 8)
+
+    with sqlite3.connect(store.db_path) as conn:
+        row = conn.execute(
+            "SELECT session_ordinal, prev_open_date, next_open_date "
+            + "FROM trading_calendar WHERE exchange='SSE' AND trade_date='2026-06-05'"
+        ).fetchone()
+    assert row == (2, "2026-06-04", "2026-06-08")
+
+
+@pytest.mark.integration
+def test_control_store_instruments_aliases_watermarks_and_atomic_generations(
+    tmp_path: Path,
+) -> None:
+    store = StateControlStore(tmp_path / "state")
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=1001,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="平安银行",
+                asset_class="stock",
+                exchange="SZSE",
+                board="MAIN",
+                list_date=date(1991, 4, 3),
+                is_active=True,
+            ),
+            InstrumentMasterRow(
+                instrument_id=2001,
+                ts_code="600519.SH",
+                ticker="600519",
+                name="贵州茅台",
+                asset_class="stock",
+                exchange="SSE",
+                board="MAIN",
+                list_date=date(2001, 8, 27),
+                is_active=True,
+            ),
+        ]
+    )
+    store.upsert_alias(
+        instrument_id=1001,
+        source="tushare",
+        alias_code="000001.OLD",
+        effective_from=date(1991, 4, 3),
+        effective_to=date(2012, 6, 14),
+    )
+
+    assert store.resolve_instrument_id("000001.SZ") == 1001
+    assert (
+        store.resolve_instrument_id("000001.OLD", as_of_date=date(2010, 1, 1)) == 1001
+    )
+    assert (
+        store.resolve_instrument_id("000001.OLD", as_of_date=date(2012, 6, 14)) is None
+    )
+    assert store.exchange_counts(asset_class="stock", is_active=True) == {
+        "SSE": 1,
+        "SZSE": 1,
+    }
+
+    gen1 = store.commit_lake_write(
+        dataset_key="equity_daily",
+        partition_key="2026",
+        wave="wave1",
+        latest_business_date=date(2026, 6, 5),
+        row_count=5100,
+        checksum_sha256="a" * 64,
+        source="tushare",
+        status="ready",
+        drift_counts=(5100, 0, 0),
+        drift_date_range=(date(2026, 6, 5), date(2026, 6, 5)),
+    )
+    gen2 = store.commit_lake_write(
+        dataset_key="equity_daily",
+        partition_key="2026",
+        wave="wave1",
+        latest_business_date=date(2026, 6, 8),
+        row_count=5105,
+        checksum_sha256="b" * 64,
+        source="tushare",
+        status="ready",
+        drift_counts=(5, 0, 1),
+        drift_date_range=(date(2026, 6, 5), date(2026, 6, 8)),
+    )
+    assert gen2 == gen1 + 1
+    assert store.latest_generation_id("equity_daily") == gen2
+
+    wm = store.get_watermark("equity_daily")
+    assert wm is not None
+    assert wm.latest_business_date == date(2026, 6, 8)
+    assert wm.lake_generation_id == gen2
+    assert wm.row_count == 5105
+
+    store.record_dq_anomaly(
+        dataset_key="equity_daily",
+        trade_date=date(2026, 6, 8),
+        instrument_id=1001,
+        ts_code="000001.SZ",
+        severity="L2_QUARANTINE_ROW",
+        rule_code="ADJ_JUMP",
+        reason="unexplained adj_factor jump > 0.5%",
+    )
+    anomalies = store.list_dq_anomalies(dataset_key="equity_daily")
+    assert len(anomalies) == 1
+    assert anomalies[0].severity == "L2_QUARANTINE_ROW"
+    assert len(store.list_drift_logs(dataset_key="equity_daily")) == 2
+
+
+@pytest.mark.integration
+def test_sqlite_online_backup_verify_restore_and_retention(tmp_path: Path) -> None:
+    store = StateControlStore(tmp_path / "state")
+    store.upsert_trading_calendar("SSE", [(date(2026, 6, 5), True)])
+
+    backup_dir = tmp_path / "backups"
+    service = SQLiteBackupService(store.db_path, backup_dir)
+    receipt = service.create_backup()
+
+    assert receipt.backup_path.is_file()
+    assert receipt.compressed_bytes > 0
+    assert receipt.integrity_ok is True
+    assert service.verify_backup(receipt.backup_path) is True
+
+    restored = tmp_path / "restored" / "ditto.sqlite"
+    service.restore_backup(receipt.backup_path, restored)
+    restored_store = StateControlStore(restored.parent)
+    assert restored_store.is_trading_day(date(2026, 6, 5)) is True
+
+    # Create an old synthetic backup > 30 days old and verify retention prunes it
+    stale = backup_dir / "ditto-20250101T000000Z.sqlite.gz"
+    stale.write_bytes(receipt.backup_path.read_bytes())
+    old_ts = (datetime.now(UTC) - timedelta(days=40)).timestamp()
+    os.utime(stale, (old_ts, old_ts))
+
+    pruned = service.prune_old_backups(retention_days=30)
+    assert stale in pruned
+    assert not stale.exists()
+    assert receipt.backup_path.exists()

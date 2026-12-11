@@ -188,36 +188,47 @@ class TestMacroTushareAdapterFetchIndicators:
             )
         assert "missing macro field: pmi010000" in str(error.value.__cause__)
 
-    def test_historical_macro_bootstrap_is_visible_only_from_retrieval_date(
+    def test_historical_macro_uses_period_end_plus_empirical_lag(
         self,
     ) -> None:
-        """A provider lag estimate must never masquerade as publication truth."""
+        """China macro knowledge_date uses period_end + empirical lag."""
         from datetime import date
 
         from ditto_data.sources.tushare.adapters.macro import MacroTushareAdapter
 
+        def mock_query(**kwargs):  # type: ignore[no-untyped-def]
+            api = kwargs.get("api_name")
+            if api == "cn_pmi":
+                return pl.DataFrame({"month": ["202401"], "pmi010000": [49.2]})
+            if api == "cn_cpi":
+                return pl.DataFrame({"month": ["202401"], "nt_yoy": [0.7]})
+            if api == "cn_m":
+                return pl.DataFrame({"month": ["202401"], "m2_yoy": [8.7]})
+            if api == "cn_gdp":
+                return pl.DataFrame({"quarter": ["2024Q1"], "gdp_yoy": [5.3]})
+            return pl.DataFrame()
+
         mock_client = MagicMock()
-        mock_client.query.return_value = pl.DataFrame(
-            {
-                "month": ["202401"],
-                "nt_yoy": [0.7],
-            }
-        )
+        mock_client.query.side_effect = mock_query
 
         adapter = MacroTushareAdapter(_client=mock_client)
         result = adapter.fetch_indicators(
-            codes=["CN_CPI_YOY"],
+            codes=["CN_PMI_MFG", "CN_CPI_YOY", "CN_M2_YOY", "CN_GDP_YOY"],
             start_date="2024-01-01",
-            end_date="2024-01-31",
-            observed_on=date(2026, 9, 1),
+            end_date="2024-03-31",
+            observed_on=date(2026, 9, 1),  # Must NOT override empirical lag!
         )
 
-        assert result.height == 1
-        assert result["date"][0] == date(2024, 1, 1)
-        assert result["knowledge_date"][0] == date(2026, 9, 1)
+        by_code = {
+            row["indicator_code"]: row["knowledge_date"] for row in result.to_dicts()
+        }
+        assert by_code["CN_PMI_MFG"] == date(2024, 2, 1)  # Jan 31 + 1d
+        assert by_code["CN_CPI_YOY"] == date(2024, 2, 12)  # Jan 31 + 12d
+        assert by_code["CN_M2_YOY"] == date(2024, 2, 15)  # Jan 31 + 15d
+        assert by_code["CN_GDP_YOY"] == date(2024, 4, 20)  # Mar 31 + 20d
 
-    def test_historical_daily_macro_also_uses_retrieval_date(self) -> None:
-        """Historical SHIBOR fetches cannot claim same-day provider visibility."""
+    def test_historical_daily_macro_uses_same_day_zero_lag(self) -> None:
+        """Daily SHIBOR publishes same day (+0d), never stamped with retrieval date."""
         from datetime import date
 
         from ditto_data.sources.tushare.adapters.macro import MacroTushareAdapter
@@ -240,7 +251,12 @@ class TestMacroTushareAdapterFetchIndicators:
 
         assert result.height == 1
         assert result["date"][0] == date(2024, 1, 15)
-        assert result["knowledge_date"][0] == date(2026, 9, 1)
+        assert result["knowledge_date"][0] == date(2024, 1, 15)
+
+        range_res = adapter.fetch_macro_indicators_range(
+            "2024-01-15", "2024-01-15", observed_on=date(2026, 9, 1)
+        )
+        assert range_res["knowledge_date"][0] == date(2024, 1, 15)
 
     def test_fetch_multiple_indicators_from_same_api(self) -> None:
         """M0, M1, M2 from same cn_m API use single call."""

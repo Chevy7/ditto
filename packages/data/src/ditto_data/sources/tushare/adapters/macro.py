@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import calendar
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 
 import polars as pl
 from ditto_platform.foundation import logger, traced
@@ -63,6 +64,29 @@ def _to_quarter(compact_date: str) -> str:
     """Convert a compact YYYYMMDD date to the provider's YYYYQq form."""
     month = int(compact_date[4:6])
     return f"{compact_date[:4]}Q{(month - 1) // 3 + 1}"
+
+
+def compute_china_macro_period_end(obs_date: date, frequency: str) -> date:
+    """Resolve the reporting period end date for a China macro observation."""
+    if frequency == "monthly":
+        last_day = calendar.monthrange(obs_date.year, obs_date.month)[1]
+        return date(obs_date.year, obs_date.month, last_day)
+    if frequency == "quarterly":
+        end_month = obs_date.month + 2
+        last_day = calendar.monthrange(obs_date.year, end_month)[1]
+        return date(obs_date.year, end_month, last_day)
+    return obs_date
+
+
+def compute_china_macro_knowledge_date(
+    obs_date: date,
+    *,
+    frequency: str,
+    release_lag_days: int,
+) -> date:
+    """Derive deterministic PIT knowledge date from ``period_end + empirical lag``."""
+    period_end = compute_china_macro_period_end(obs_date, frequency)
+    return period_end + timedelta(days=release_lag_days)
 
 
 class MacroTushareAdapter(BaseTushareAdapter):
@@ -150,7 +174,8 @@ class MacroTushareAdapter(BaseTushareAdapter):
                 pl.lit(False).alias("need_pit"),
                 pl.col("date"),
                 pl.col("value"),
-                pl.lit(observed_on or date.today()).alias("knowledge_date"),
+                # SHIBOR publishes same day (+0d); never stamp retrieval date.
+                pl.col("date").alias("knowledge_date"),
                 pl.lit("tushare").alias("source"),
                 pl.lit("%").alias("unit"),
                 pl.lit("Shanghai interbank offered rate overnight").alias(
@@ -206,7 +231,7 @@ class MacroTushareAdapter(BaseTushareAdapter):
             api_to_indicators,
             compact_start,
             compact_end,
-            observed_on or date.today(),
+            observed_on,
         )
 
         if not results:
@@ -255,7 +280,7 @@ class MacroTushareAdapter(BaseTushareAdapter):
         api_to_indicators: dict[str, list[TushareMacroIndicator]],
         compact_start: str,
         compact_end: str,
-        observed_on: date,
+        observed_on: date | None,
     ) -> list[pl.DataFrame]:
         """
         Fetch and transform indicators from each API group.
@@ -290,7 +315,7 @@ class MacroTushareAdapter(BaseTushareAdapter):
         indicators: list[TushareMacroIndicator],
         compact_start: str,
         compact_end: str,
-        observed_on: date,
+        observed_on: date | None,
     ) -> list[pl.DataFrame]:
         """
         Fetch indicators from a single API and transform results.
@@ -400,7 +425,7 @@ class MacroTushareAdapter(BaseTushareAdapter):
         response: pl.DataFrame,
         indicator: TushareMacroIndicator,
         date_field: str,
-        observed_on: date,
+        observed_on: date | None,
     ) -> pl.DataFrame:
         """
         Transform API response to MACRO_INDICATOR_SOURCE_SCHEMA.
@@ -443,17 +468,28 @@ class MacroTushareAdapter(BaseTushareAdapter):
         if df.height == 0:
             return empty_macro_dataframe()
 
-        # Tushare's China macro endpoints expose current values without a
-        # historical publication/vintage timestamp. Historical bootstrap is
-        # therefore visible only from the actual retrieval date. Fixed lag
-        # estimates are metadata hints, never PIT evidence.
+        # Data Layer v2 PIT policy: derive deterministic knowledge_date from
+        # reporting period_end + indicator empirical publication lag
+        # (PMI +1d, CPI/PPI +12d, M2/SF +15d, GDP +20d, LPR/SHIBOR +0d).
+        # Never stamp retrieval date (`observed_on` / `date.today()`), which
+        # would blind historical backtests across all prior years.
+        _ = observed_on
         result = df.with_columns(
             pl.lit(indicator.code).alias("indicator_code"),
             pl.lit(indicator.name).alias("indicator_name"),
             pl.lit(indicator.category).alias("category"),
             pl.lit(indicator.frequency).alias("frequency"),
             pl.lit(indicator.need_pit).alias("need_pit"),
-            pl.lit(observed_on).alias("knowledge_date"),
+            pl.col("date")
+            .map_elements(
+                lambda d: compute_china_macro_knowledge_date(
+                    d,
+                    frequency=indicator.frequency,
+                    release_lag_days=indicator.release_lag_days,
+                ),
+                return_dtype=pl.Date,
+            )
+            .alias("knowledge_date"),
             pl.lit("tushare").alias("source"),
             pl.lit(indicator.unit).alias("unit"),
             pl.lit(indicator.description).alias("description"),

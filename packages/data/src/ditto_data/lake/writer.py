@@ -1,0 +1,341 @@
+"""
+Single-writer atomic Tier 1 Parquet partition writer.
+
+Protocol (ADR 0021):
+1. Acquire exclusive OS file lock (``fcntl.flock`` on ``data/lake/.writer.lock``).
+2. Validate L1 schema and primary-key uniqueness, align types, and sort.
+3. Diff against existing partition to compute ``historical_drift_log`` counts.
+4. Write temporary Zstd level 3 Parquet file (``row_group_size = 131_072``),
+   ``fsync`` file, verify readback, then atomically swap via POSIX ``os.replace``
+   plus parent directory ``fsync`` (preserving open reader inodes with zero error).
+5. Commit watermark + monotonic ``lake_generation_id`` + drift counts in one
+   atomic SQLite WAL transaction on :class:`StateControlStore`.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import os
+import tempfile
+from collections.abc import Generator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+
+import polars as pl
+
+from ditto_data.lake.layout import (
+    LAKE_PARQUET_COMPRESSION,
+    LAKE_PARQUET_COMPRESSION_LEVEL,
+    LAKE_PARQUET_ROW_GROUP_SIZE,
+    LakeDatasetSpec,
+    get_lake_dataset_spec,
+    validate_lake_root,
+)
+from ditto_data.lake.schemas import validate_and_align_frame
+from ditto_data.state.control_store import StateControlStore, WatermarkStatus
+
+__all__ = [
+    "LakePartitionWriter",
+    "LakeWriteReceipt",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class LakeWriteReceipt:
+    """Immutable commit receipt emitted after atomic partition swap."""
+
+    dataset_key: str
+    partition_key: str
+    path: Path
+    row_count: int
+    checksum_sha256: str
+    lake_generation_id: int
+    latest_business_date: date | None
+    rows_added: int
+    rows_removed: int
+    rows_modified: int
+    source: str
+
+
+def _fsync_dir(directory: Path) -> None:
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    fd = os.open(directory, flags)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _extract_date_bounds(
+    frame: pl.DataFrame, date_col: str
+) -> tuple[date | None, date | None]:
+    if frame.height == 0 or date_col not in frame.columns:
+        return None, None
+    non_null_dates = frame.get_column(date_col).drop_nulls()
+    if non_null_dates.len() == 0:
+        return None, None
+    min_raw = non_null_dates.min()
+    max_raw = non_null_dates.max()
+    min_d = min_raw if isinstance(min_raw, date) else None
+    max_d = max_raw if isinstance(max_raw, date) else None
+    return min_d, max_d
+
+
+def _compute_modified_rows(
+    existing: pl.DataFrame,
+    incoming: pl.DataFrame,
+    pk_cols: list[str],
+    value_cols: list[str],
+) -> tuple[int, tuple[str, ...]]:
+    if not value_cols:
+        return 0, ()
+    joined = existing.join(incoming, on=pk_cols, how="inner", suffix="__new")
+    if joined.height == 0:
+        return 0, ()
+    diff_expr = pl.any_horizontal(
+        [pl.col(col).ne_missing(pl.col(f"{col}__new")) for col in value_cols]
+    )
+    changed = joined.filter(diff_expr)
+    if changed.height == 0:
+        return 0, ()
+    sample_keys = tuple(
+        "|".join(str(part) for part in row)
+        for row in changed.select(pk_cols).head(5).iter_rows()
+    )
+    return changed.height, sample_keys
+
+
+def _compute_drift(
+    spec: LakeDatasetSpec,
+    existing: pl.DataFrame | None,
+    incoming: pl.DataFrame,
+) -> tuple[int, int, int, tuple[date | None, date | None], tuple[str, ...]]:
+    date_bounds = _extract_date_bounds(incoming, spec.date_column)
+    if existing is None or existing.height == 0:
+        return incoming.height, 0, 0, date_bounds, ()
+
+    pk_cols = list(spec.primary_key_columns)
+    value_cols = [col for col in incoming.columns if col not in pk_cols]
+
+    old_keys = existing.select(pk_cols)
+    new_keys = incoming.select(pk_cols)
+
+    added_df = new_keys.join(old_keys, on=pk_cols, how="anti")
+    removed_df = old_keys.join(new_keys, on=pk_cols, how="anti")
+    modified_count, sample_keys = _compute_modified_rows(
+        existing, incoming, pk_cols, value_cols
+    )
+
+    return (
+        added_df.height,
+        removed_df.height,
+        modified_count,
+        date_bounds,
+        sample_keys,
+    )
+
+
+class LakePartitionWriter:
+    """Single-writer atomic Parquet partition writer bound to Tier 2 control state."""
+
+    def __init__(
+        self,
+        *,
+        lake_root: Path,
+        control_store: StateControlStore,
+    ) -> None:
+        self._lake_root = validate_lake_root(lake_root)
+        self._lake_root.mkdir(parents=True, exist_ok=True)
+        self._control_store = control_store
+        self._lock_path = self._lake_root / ".writer.lock"
+
+    @contextmanager
+    def _single_writer_lock(self) -> Generator[None]:
+        self._lock_path.parent.mkdir(parents=True, exist_ok=True)
+        with self._lock_path.open("a+b") as lock_file:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+    def write_partition(  # noqa: PLR0913 - explicit keyword-only commit metadata
+        self,
+        dataset_key: str,
+        frame: pl.DataFrame,
+        *,
+        partition_key: str = "all",
+        source: str = "tushare",
+        status: WatermarkStatus = "ready",
+        degraded_reason: str | None = None,
+        merge_existing: bool = False,
+        run_id: str | None = None,
+        target_date: date | None = None,
+        duration_ms: float = 0.0,
+    ) -> LakeWriteReceipt:
+        """Atomically write (or upsert-merge) one Parquet partition and commit state."""
+        spec = get_lake_dataset_spec(dataset_key)
+        validated_incoming = validate_and_align_frame(dataset_key, frame)
+        target_path = spec.partition_path(self._lake_root, partition_key)
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+
+        with self._single_writer_lock():
+            existing: pl.DataFrame | None = (
+                pl.read_parquet(target_path) if target_path.is_file() else None
+            )
+            if merge_existing and existing is not None and existing.height > 0:
+                pk_cols = list(spec.primary_key_columns)
+                kept_existing = existing.join(
+                    validated_incoming.select(pk_cols),
+                    on=pk_cols,
+                    how="anti",
+                )
+                combined = pl.concat([kept_existing, validated_incoming])
+                final_frame = validate_and_align_frame(dataset_key, combined)
+            else:
+                final_frame = validated_incoming
+
+            added, removed, modified, date_range, sample_keys = _compute_drift(
+                spec, existing, final_frame
+            )
+
+            fd, tmp_name = tempfile.mkstemp(
+                dir=target_path.parent,
+                prefix=f".{target_path.name}.",
+                suffix=".tmp",
+            )
+            os.close(fd)
+            tmp_path = Path(tmp_name)
+            try:
+                final_frame.write_parquet(
+                    tmp_path,
+                    compression=LAKE_PARQUET_COMPRESSION,
+                    compression_level=LAKE_PARQUET_COMPRESSION_LEVEL,
+                    row_group_size=LAKE_PARQUET_ROW_GROUP_SIZE,
+                    statistics=True,
+                )
+                with tmp_path.open("rb") as fh:
+                    os.fsync(fh.fileno())
+                # Read-back verification before atomic swap
+                verified = pl.read_parquet(tmp_path)
+                if verified.height != final_frame.height:
+                    msg = (
+                        f"Parquet read-back row mismatch for "
+                        f"{dataset_key}/{partition_key}: "
+                        f"expected {final_frame.height}, got {verified.height}"
+                    )
+                    raise RuntimeError(msg)
+                checksum = _file_sha256(tmp_path)
+                tmp_path.replace(target_path)
+                _fsync_dir(target_path.parent)
+            finally:
+                tmp_path.unlink(missing_ok=True)
+
+            latest_date = date_range[1]
+            generation_id = self._control_store.commit_lake_write(
+                dataset_key=dataset_key,
+                partition_key=partition_key,
+                wave=spec.wave,
+                latest_business_date=latest_date,
+                row_count=final_frame.height,
+                checksum_sha256=checksum,
+                source=source,
+                status=status,
+                degraded_reason=degraded_reason,
+                drift_counts=(added, removed, modified),
+                drift_date_range=date_range,
+                drift_sample_keys=sample_keys,
+                run_id=run_id,
+                target_date=target_date,
+                rows_fetched=frame.height,
+                duration_ms=duration_ms,
+            )
+
+        return LakeWriteReceipt(
+            dataset_key=dataset_key,
+            partition_key=partition_key,
+            path=target_path,
+            row_count=final_frame.height,
+            checksum_sha256=checksum,
+            lake_generation_id=generation_id,
+            latest_business_date=latest_date,
+            rows_added=added,
+            rows_removed=removed,
+            rows_modified=modified,
+            source=source,
+        )
+
+    def write_yearly_frame(  # noqa: PLR0913 - explicit keyword-only commit metadata
+        self,
+        dataset_key: str,
+        frame: pl.DataFrame,
+        *,
+        source: str = "tushare",
+        status: WatermarkStatus = "ready",
+        degraded_reason: str | None = None,
+        merge_existing: bool = True,
+        run_id: str | None = None,
+        target_date: date | None = None,
+        duration_ms: float = 0.0,
+    ) -> list[LakeWriteReceipt]:
+        """Split a multi-year DataFrame by year and atomically commit each partition."""
+        spec = get_lake_dataset_spec(dataset_key)
+        if not spec.partitioned_by_year:
+            return [
+                self.write_partition(
+                    dataset_key,
+                    frame,
+                    partition_key="all",
+                    source=source,
+                    status=status,
+                    degraded_reason=degraded_reason,
+                    merge_existing=merge_existing,
+                    run_id=run_id,
+                    target_date=target_date,
+                    duration_ms=duration_ms,
+                )
+            ]
+        validated = validate_and_align_frame(dataset_key, frame)
+        if validated.height == 0:
+            return []
+        with_year = validated.with_columns(
+            pl.col(spec.date_column).dt.year().alias("_partition_year")
+        )
+        years = sorted(
+            int(y)
+            for y in with_year.get_column("_partition_year")
+            .drop_nulls()
+            .unique()
+            .to_list()
+        )
+        receipts: list[LakeWriteReceipt] = []
+        for year in years:
+            part = with_year.filter(pl.col("_partition_year") == year).drop(
+                "_partition_year"
+            )
+            receipts.append(
+                self.write_partition(
+                    dataset_key,
+                    part,
+                    partition_key=str(year),
+                    source=source,
+                    status=status,
+                    degraded_reason=degraded_reason,
+                    merge_existing=merge_existing,
+                    run_id=run_id,
+                    target_date=target_date,
+                    duration_ms=duration_ms,
+                )
+            )
+        return receipts

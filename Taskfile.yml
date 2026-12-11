@@ -314,7 +314,7 @@ tasks:
   clean:
     cmds:
     - "rm -rf dist/ build/ *.egg-info .pytest_cache .ruff_cache htmlcov .coverage coverage.xml\
-      \ test-results/ .turbo/ .turbo-local/ **/__pycache__\n {{.CLI_ARGS}}"
+      \ test-results/ **/__pycache__\n {{.CLI_ARGS}}"
   pre-commit-install:
     preconditions:
     - sh: 'test -f "{{.VENV_PYTHON}}"'

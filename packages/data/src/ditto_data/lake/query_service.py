@@ -1,0 +1,413 @@
+"""
+Unified fail-closed two-phase PIT query service across all 18 Tier 1 lake families.
+
+Every query requires an explicit :class:`ditto_kernel.query_clock.QueryClock`
+(``PRE_OPEN(D)`` or ``POST_CLOSE(D)``). Wall-clock ``date.today()`` is never
+substituted.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from datetime import date
+from typing import Final
+
+import polars as pl
+from ditto_kernel.query_clock import POST_CLOSE, QueryClock
+
+from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.layout import LakeDatasetSpec, get_lake_dataset_spec
+from ditto_data.state.control_store import StateControlStore
+
+__all__ = ["LakeQueryService"]
+
+_WEEKDAY_LIMIT: Final[int] = 5
+
+_ETF_SHARE_COLUMNS = (
+    "fund_share",
+    "share_as_of_date",
+    "share_change_1d",
+    "est_net_flow_cny",
+)
+_ETF_NAV_COLUMNS = (
+    "unit_nav",
+    "accum_nav",
+    "nav_as_of_date",
+    "nav_available_date",
+    "nav_premium_rate",
+    "lagged_premium_rate",
+)
+
+
+def _require_clock(clock: object) -> QueryClock:
+    if not isinstance(clock, QueryClock):
+        msg = (
+            "LakeQueryService requires an explicit QueryClock(as_of_date, phase) "
+            + f"(fail-closed), got {type(clock).__name__}"
+        )
+        raise TypeError(msg)
+    return clock
+
+
+class LakeQueryService:
+    """PIT-enforced read facade over the Tier 1 Parquet lake and hot cache."""
+
+    def __init__(
+        self,
+        *,
+        cache: LakeHotCache,
+        control_store: StateControlStore,
+        exchange: str = "SSE",
+    ) -> None:
+        self._cache = cache
+        self._control_store = control_store
+        self._exchange = exchange
+
+    def _slot_for_announcement_date(self, ann_date: date) -> QueryClock:
+        """Trading day -> POST_CLOSE(A); non-trading day -> PRE_OPEN(next_open(A))."""
+        try:
+            is_open = self._control_store.is_trading_day(
+                ann_date, exchange=self._exchange
+            )
+        except LookupError:
+            is_open = ann_date.weekday() < _WEEKDAY_LIMIT
+        if is_open:
+            return QueryClock.post_close(ann_date)
+        return QueryClock.pre_open(self._next_cn_trading_day(ann_date))
+
+    def _next_cn_trading_day(self, day: date) -> date:
+        """First CN trading day > ``day`` (fail-closed if calendar missing)."""
+        return self._control_store.next_trading_day(day, exchange=self._exchange)
+
+    def _is_post_close_visible(
+        self, business_day: date | None, clock: QueryClock
+    ) -> bool:
+        if business_day is None:
+            return False
+        return QueryClock.post_close(business_day) <= clock
+
+    def _is_next_pre_open_visible(
+        self, business_day: date | None, clock: QueryClock
+    ) -> bool:
+        if business_day is None:
+            return False
+        try:
+            next_open = self._next_cn_trading_day(business_day)
+        except LookupError:
+            return False
+        return QueryClock.pre_open(next_open) <= clock
+
+    def _is_announcement_visible(self, ann_day: date | None, clock: QueryClock) -> bool:
+        if ann_day is None:
+            return False
+        try:
+            slot = self._slot_for_announcement_date(ann_day)
+        except LookupError:
+            return False
+        return slot <= clock
+
+    def _apply_visibility_rule(
+        self,
+        spec: LakeDatasetSpec,
+        frame: pl.DataFrame,
+        clock: QueryClock,
+    ) -> pl.DataFrame:
+        handlers: dict[str, Callable[[pl.DataFrame, QueryClock], pl.DataFrame]] = {
+            "post_close_trade_date": lambda df, clk: self._apply_post_close_filter(
+                df, spec.date_column, clk
+            ),
+            "etf_daily_composite": self._apply_etf_daily_visibility,
+            "pledge_margin_composite": self._apply_pledge_margin_visibility,
+            "financial_ann_date": self._apply_financial_visibility,
+            "event_ann_date": lambda df, clk: self._apply_event_visibility(
+                df, spec.date_column, clk
+            ),
+            "index_daily_market": self._apply_index_daily_visibility,
+            "index_weights_next_pre_open": lambda df, clk: (
+                self._apply_next_pre_open_filter(df, "obs_date", clk)
+            ),
+            "industry_half_open": self._apply_industry_half_open,
+            "us_fred_alfred": self._apply_us_fred_alfred_visibility,
+            "cn_macro_empirical_lag": self._apply_cn_macro_visibility,
+        }
+        handler = handlers.get(spec.visibility_rule)
+        return handler(frame, clock) if handler is not None else frame
+
+    def query(
+        self,
+        dataset_key: str,
+        *,
+        clock: QueryClock,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        instrument_ids: Sequence[int] | None = None,
+        include_quarantined: bool = False,
+    ) -> pl.DataFrame:
+        """Read PIT-visible rows of ``dataset_key`` strictly truncated at ``clock``."""
+        validated_clock = _require_clock(clock)
+        spec = get_lake_dataset_spec(dataset_key)
+
+        years: tuple[int, ...] | None = None
+        if spec.partitioned_by_year and start_date is not None:
+            upper_year = (
+                min(end_date.year, validated_clock.as_of_date.year)
+                if end_date
+                else validated_clock.as_of_date.year
+            )
+            years = tuple(range(start_date.year, upper_year + 1))
+
+        frame = self._cache.get_dataset(dataset_key, years=years)
+        if frame.is_empty():
+            return frame
+
+        if instrument_ids is not None and "instrument_id" in frame.columns:
+            frame = frame.filter(pl.col("instrument_id").is_in(list(instrument_ids)))
+            if frame.is_empty():
+                return frame
+
+        if (
+            spec.quarantine_column is not None
+            and not include_quarantined
+            and spec.quarantine_column in frame.columns
+        ):
+            frame = frame.filter(
+                pl.col(spec.quarantine_column).is_null()
+                | (pl.col(spec.quarantine_column) != "SUSPECT_JUMP")
+            )
+            if frame.is_empty():
+                return frame
+
+        frame = self._apply_visibility_rule(spec, frame, validated_clock)
+
+        if not frame.is_empty() and spec.date_column in frame.columns:
+            if start_date is not None:
+                frame = frame.filter(pl.col(spec.date_column) >= start_date)
+            if end_date is not None:
+                frame = frame.filter(pl.col(spec.date_column) <= end_date)
+
+        return frame
+
+    @staticmethod
+    def _apply_post_close_filter(
+        frame: pl.DataFrame,
+        date_col: str,
+        clock: QueryClock,
+    ) -> pl.DataFrame:
+        if clock.phase == POST_CLOSE:
+            return frame.filter(pl.col(date_col) <= clock.as_of_date)
+        return frame.filter(pl.col(date_col) < clock.as_of_date)
+
+    def _apply_next_pre_open_filter(
+        self,
+        frame: pl.DataFrame,
+        date_col: str,
+        clock: QueryClock,
+    ) -> pl.DataFrame:
+        unique_days = frame.get_column(date_col).drop_nulls().unique().to_list()
+        visible_days = [
+            day
+            for day in unique_days
+            if isinstance(day, date) and self._is_next_pre_open_visible(day, clock)
+        ]
+        if not visible_days:
+            return frame.head(0)
+        return frame.filter(pl.col(date_col).is_in(visible_days))
+
+    def _apply_etf_daily_visibility(
+        self,
+        frame: pl.DataFrame,
+        clock: QueryClock,
+    ) -> pl.DataFrame:
+        # 1. Price/bar rows visible at POST_CLOSE(trade_date)
+        visible = self._apply_post_close_filter(frame, "trade_date", clock)
+        if visible.is_empty():
+            return visible
+
+        # 2. Shares visible only at PRE_OPEN(next_trading_day(share_as_of_date))
+        share_days = (
+            visible.get_column("share_as_of_date").drop_nulls().unique().to_list()
+        )
+        visible_share_days = [
+            day
+            for day in share_days
+            if isinstance(day, date) and self._is_next_pre_open_visible(day, clock)
+        ]
+        share_ok = (
+            pl.col("share_as_of_date").is_in(visible_share_days)
+            if visible_share_days
+            else pl.lit(False)
+        )
+
+        # 3. NAV visible at POST_CLOSE(nav_available_date) (domestic D+0, QDII D+lag)
+        nav_days = (
+            visible.get_column("nav_available_date").drop_nulls().unique().to_list()
+        )
+        visible_nav_days = [
+            day
+            for day in nav_days
+            if isinstance(day, date) and self._is_announcement_visible(day, clock)
+        ]
+        nav_ok = (
+            pl.col("nav_available_date").is_in(visible_nav_days)
+            if visible_nav_days
+            else pl.lit(False)
+        )
+
+        return visible.with_columns(
+            *[
+                pl.when(share_ok).then(pl.col(col)).otherwise(None).alias(col)
+                for col in _ETF_SHARE_COLUMNS
+                if col in visible.columns
+            ],
+            *[
+                pl.when(nav_ok).then(pl.col(col)).otherwise(None).alias(col)
+                for col in _ETF_NAV_COLUMNS
+                if col in visible.columns
+            ],
+        )
+
+    def _apply_pledge_margin_visibility(
+        self,
+        frame: pl.DataFrame,
+        clock: QueryClock,
+    ) -> pl.DataFrame:
+        margin_rows = frame.filter(pl.col("record_type") == "margin")
+        other_rows = frame.filter(pl.col("record_type") != "margin")
+
+        visible_margin = (
+            self._apply_next_pre_open_filter(margin_rows, "trade_date", clock)
+            if not margin_rows.is_empty()
+            else margin_rows
+        )
+        visible_other = (
+            self._apply_event_visibility(other_rows, "trade_date", clock)
+            if not other_rows.is_empty()
+            else other_rows
+        )
+        if visible_margin.is_empty():
+            return visible_other
+        if visible_other.is_empty():
+            return visible_margin
+        return pl.concat([visible_margin, visible_other]).sort(
+            ["trade_date", "instrument_id"]
+        )
+
+    def _apply_financial_visibility(
+        self,
+        frame: pl.DataFrame,
+        clock: QueryClock,
+    ) -> pl.DataFrame:
+        with_anchor = frame.with_columns(
+            pl.coalesce(["f_ann_date", "ann_date"]).alias("_effective_ann_date")
+        ).filter(pl.col("_effective_ann_date").is_not_null())
+        if with_anchor.is_empty():
+            return frame.head(0)
+        unique_days = with_anchor.get_column("_effective_ann_date").unique().to_list()
+        visible_days = [
+            day
+            for day in unique_days
+            if isinstance(day, date) and self._is_announcement_visible(day, clock)
+        ]
+        if not visible_days:
+            return frame.head(0)
+        return with_anchor.filter(
+            pl.col("_effective_ann_date").is_in(visible_days)
+        ).drop("_effective_ann_date")
+
+    def _apply_event_visibility(
+        self,
+        frame: pl.DataFrame,
+        date_col: str,
+        clock: QueryClock,
+    ) -> pl.DataFrame:
+        non_null = frame.filter(pl.col(date_col).is_not_null())
+        if non_null.is_empty():
+            return frame.head(0)
+        unique_days = non_null.get_column(date_col).unique().to_list()
+        visible_days = [
+            day
+            for day in unique_days
+            if isinstance(day, date) and self._is_announcement_visible(day, clock)
+        ]
+        if not visible_days:
+            return frame.head(0)
+        return non_null.filter(pl.col(date_col).is_in(visible_days))
+
+    def _apply_index_daily_visibility(
+        self,
+        frame: pl.DataFrame,
+        clock: QueryClock,
+    ) -> pl.DataFrame:
+        global_rows = frame.filter(pl.col("market") == "GLOBAL")
+        cn_rows = frame.filter(pl.col("market") != "GLOBAL")
+
+        visible_global = (
+            self._apply_next_pre_open_filter(global_rows, "trade_date", clock)
+            if not global_rows.is_empty()
+            else global_rows
+        )
+        visible_cn = (
+            self._apply_post_close_filter(cn_rows, "trade_date", clock)
+            if not cn_rows.is_empty()
+            else cn_rows
+        )
+        if visible_global.is_empty():
+            return visible_cn
+        if visible_cn.is_empty():
+            return visible_global
+        return pl.concat([visible_cn, visible_global]).sort(
+            ["trade_date", "index_code"]
+        )
+
+    @staticmethod
+    def _apply_industry_half_open(
+        frame: pl.DataFrame,
+        clock: QueryClock,
+    ) -> pl.DataFrame:
+        return frame.filter(
+            (pl.col("effective_from") <= clock.as_of_date)
+            & (
+                pl.col("effective_to").is_null()
+                | (pl.col("effective_to") > clock.as_of_date)
+            )
+        )
+
+    def _apply_us_fred_alfred_visibility(
+        self,
+        frame: pl.DataFrame,
+        clock: QueryClock,
+    ) -> pl.DataFrame:
+        pit_rows = frame.filter(pl.col("need_pit"))
+        market_rows = frame.filter(~pl.col("need_pit"))
+
+        visible_market = (
+            self._apply_next_pre_open_filter(market_rows, "obs_date", clock)
+            if not market_rows.is_empty()
+            else market_rows
+        )
+        if not pit_rows.is_empty():
+            visible_pit = self._apply_next_pre_open_filter(
+                pit_rows, "realtime_start", clock
+            )
+            if not visible_pit.is_empty():
+                # Backward as-of vintage selection: latest visible realtime_start wins
+                visible_pit = visible_pit.sort(
+                    ["indicator_code", "obs_date", "realtime_start"]
+                ).unique(subset=["indicator_code", "obs_date"], keep="last")
+        else:
+            visible_pit = pit_rows
+
+        if visible_market.is_empty():
+            return visible_pit
+        if visible_pit.is_empty():
+            return visible_market
+        return pl.concat([visible_market, visible_pit]).sort(
+            ["indicator_code", "obs_date", "realtime_start"]
+        )
+
+    def _apply_cn_macro_visibility(
+        self,
+        frame: pl.DataFrame,
+        clock: QueryClock,
+    ) -> pl.DataFrame:
+        return self._apply_event_visibility(frame, "available_date", clock)

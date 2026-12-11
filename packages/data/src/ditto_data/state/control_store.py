@@ -1,0 +1,1113 @@
+"""
+Tier 2 lightweight SQLite control store (data/state/ditto.sqlite).
+
+Maintains the 8 operational control tables in WAL mode (<50 MB budget) and
+commits Parquet partition generation increments and dataset watermarks inside
+a single atomic SQLite transaction.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import uuid
+from bisect import bisect_left, bisect_right
+from collections.abc import Generator, Iterable, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+from importlib.resources import files
+from pathlib import Path
+from typing import Final, Literal
+
+__all__ = [
+    "CONTROL_TABLE_NAMES",
+    "DEFAULT_STATE_SQLITE_BUDGET_BYTES",
+    "DatasetWatermarkRow",
+    "DqAnomalyRow",
+    "HistoricalDriftRow",
+    "IngestionRunRow",
+    "InstrumentMasterRow",
+    "LakeGenerationRow",
+    "SQLiteSizeBudgetStatus",
+    "StateControlStore",
+]
+
+CONTROL_TABLE_NAMES: Final[tuple[str, ...]] = (
+    "instrument_master",
+    "instrument_alias",
+    "trading_calendar",
+    "lake_generations",
+    "dataset_watermarks",
+    "ingestion_runs",
+    "dq_anomalies",
+    "historical_drift_log",
+)
+
+DEFAULT_STATE_SQLITE_BUDGET_BYTES: Final[int] = 50 * 1024 * 1024
+
+type WatermarkStatus = Literal[
+    "ready", "degraded", "empty_suspect", "failed", "optional_skip", "pending"
+]
+type RunStatus = Literal[
+    "running", "success", "empty_suspect", "degraded", "failed", "skipped"
+]
+type DqSeverity = Literal[
+    "L1_REJECT_WRITE", "L2_QUARANTINE_ROW", "L3_DEGRADE_WITH_BADGE"
+]
+type DqDisposition = Literal["open", "quarantined", "resolved", "ignored"]
+
+
+@dataclass(frozen=True, slots=True)
+class InstrumentMasterRow:
+    """Stable instrument identity row in ``instrument_master``."""
+
+    instrument_id: int
+    ts_code: str
+    ticker: str
+    name: str
+    asset_class: Literal["stock", "etf", "index", "futures"]
+    exchange: str
+    board: str | None = None
+    list_date: date | None = None
+    delist_date: date | None = None
+    is_active: bool = True
+    etf_category: str | None = None
+    settlement_cycle: int | None = None
+    limit_pct: float | None = None
+    nav_lag_days: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class LakeGenerationRow:
+    """Committed generation entry in ``lake_generations``."""
+
+    lake_generation_id: int
+    dataset_key: str
+    partition_key: str
+    row_count: int
+    checksum_sha256: str
+    source: str
+    committed_at: str
+
+
+@dataclass(frozen=True, slots=True)
+class DatasetWatermarkRow:
+    """Authoritative dataset freshness watermark in ``dataset_watermarks``."""
+
+    dataset_key: str
+    wave: str
+    latest_business_date: date | None
+    row_count: int
+    lake_generation_id: int
+    status: WatermarkStatus
+    source: str
+    degraded_reason: str | None
+    optional_skip: bool
+    updated_at: str
+
+
+@dataclass(frozen=True, slots=True)
+class IngestionRunRow:
+    """Single wave/dataset execution log entry in ``ingestion_runs``."""
+
+    run_id: str
+    wave: str
+    dataset_key: str
+    target_date: date | None
+    status: RunStatus
+    source: str
+    rows_fetched: int
+    rows_written: int
+    duration_ms: float
+    error_message: str | None
+    started_at: str
+    finished_at: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class DqAnomalyRow:
+    """Quarantined or degraded data-quality finding in ``dq_anomalies``."""
+
+    anomaly_id: int
+    dataset_key: str
+    trade_date: date | None
+    instrument_id: int | None
+    ts_code: str | None
+    severity: DqSeverity
+    rule_code: str
+    reason: str
+    disposition: DqDisposition
+    detected_at: str
+    resolved_at: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class HistoricalDriftRow:
+    """Upstream retroactive rewrite diff entry in ``historical_drift_log``."""
+
+    drift_id: int
+    dataset_key: str
+    partition_key: str
+    business_date_min: date | None
+    business_date_max: date | None
+    rows_added: int
+    rows_removed: int
+    rows_modified: int
+    sample_keys: tuple[str, ...]
+    recorded_at: str
+
+
+@dataclass(frozen=True, slots=True)
+class SQLiteSizeBudgetStatus:
+    """Byte-size audit result for ``ditto.sqlite`` + WAL/SHM sidecars."""
+
+    total_bytes: int
+    budget_bytes: int
+    within_budget: bool
+
+
+def _now_iso() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _parse_optional_date(raw: object) -> date | None:
+    if raw is None or raw == "":
+        return None
+    return date.fromisoformat(str(raw))
+
+
+def _load_schema_sql() -> str:
+    return (
+        files("ditto_data.state").joinpath("schema_v2.sql").read_text(encoding="utf-8")
+    )
+
+
+class StateControlStore:
+    """WAL-mode SQLite control store for the 8 Data Layer v2 state tables."""
+
+    def __init__(self, state_root: Path, *, db_filename: str = "ditto.sqlite") -> None:
+        resolved = state_root.expanduser()
+        if not resolved.is_absolute():
+            msg = f"state_root must be an absolute path, got {state_root!r}"
+            raise ValueError(msg)
+        self._state_root = resolved
+        self._state_root.mkdir(parents=True, exist_ok=True)
+        self._db_path = self._state_root / db_filename
+        self._ensure_initialized()
+
+    @property
+    def state_root(self) -> Path:
+        """Return the explicit Tier 2 state directory."""
+        return self._state_root
+
+    @property
+    def db_path(self) -> Path:
+        """Return the ``ditto.sqlite`` path."""
+        return self._db_path
+
+    @contextmanager
+    def _connect(self, *, readonly: bool = False) -> Generator[sqlite3.Connection]:
+        if readonly:
+            uri = f"file:{self._db_path.as_posix()}?mode=ro"
+            conn = sqlite3.connect(uri, uri=True, timeout=30.0)
+        else:
+            conn = sqlite3.connect(self._db_path, timeout=30.0)
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("PRAGMA busy_timeout = 5000")
+            if not readonly:
+                conn.execute("PRAGMA foreign_keys = ON")
+            yield conn
+        finally:
+            conn.close()
+
+    def _ensure_initialized(self) -> None:
+        schema_sql = _load_schema_sql()
+        with self._connect() as conn:
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute("PRAGMA synchronous = NORMAL")
+            conn.executescript(schema_sql)
+            conn.commit()
+
+    def journal_mode(self) -> str:
+        """Return active SQLite journal mode."""
+        with self._connect(readonly=True) as conn:
+            row = conn.execute("PRAGMA journal_mode").fetchone()
+            return str(row[0]) if row is not None else ""
+
+    def table_names(self) -> frozenset[str]:
+        """Return user table names present in ``ditto.sqlite``."""
+        with self._connect(readonly=True) as conn:
+            rows = conn.execute(
+                """
+                SELECT name FROM sqlite_master
+                WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+                """
+            ).fetchall()
+            return frozenset(str(row["name"]) for row in rows)
+
+    def integrity_check(self) -> str:
+        """Execute read-only SQLite ``PRAGMA integrity_check``."""
+        with self._connect(readonly=True) as conn:
+            rows = conn.execute("PRAGMA integrity_check").fetchall()
+            messages = [str(row[0]) for row in rows]
+            return "ok" if messages == ["ok"] else "; ".join(messages)
+
+    def check_size_budget(
+        self,
+        *,
+        budget_bytes: int = DEFAULT_STATE_SQLITE_BUDGET_BYTES,
+    ) -> SQLiteSizeBudgetStatus:
+        """Verify ``ditto.sqlite`` + WAL/SHM sidecars stay under the 50 MB budget."""
+        total = 0
+        for suffix in ("", "-wal", "-shm"):
+            candidate = Path(f"{self._db_path}{suffix}")
+            if candidate.exists():
+                total += candidate.stat().st_size
+        return SQLiteSizeBudgetStatus(
+            total_bytes=total,
+            budget_bytes=budget_bytes,
+            within_budget=total < budget_bytes,
+        )
+
+    # ------------------------------------------------------------------
+    # Trading Calendar (with precomputed session_ordinal / prev / next)
+    # ------------------------------------------------------------------
+
+    def upsert_trading_calendar(
+        self,
+        exchange: str,
+        days: Iterable[tuple[date, bool]],
+    ) -> int:
+        """Upsert calendar days and recompute ordinal/prev_open/next_open."""
+        incoming = {day.isoformat(): 1 if is_open else 0 for day, is_open in days}
+        if not incoming:
+            return 0
+        with self._connect() as conn:
+            existing = {
+                str(row["trade_date"]): int(row["is_open"])
+                for row in conn.execute(
+                    """
+                    SELECT trade_date, is_open
+                    FROM trading_calendar
+                    WHERE exchange = ?
+                    """,
+                    (exchange,),
+                ).fetchall()
+            }
+            merged = {**existing, **incoming}
+            sorted_dates = sorted(merged)
+            open_dates = [d for d in sorted_dates if merged[d] == 1]
+
+            ordinal_map = {d: idx + 1 for idx, d in enumerate(open_dates)}
+            payload: list[tuple[str, str, int, int | None, str | None, str | None]] = []
+            for day_str in sorted_dates:
+                is_open_flag = merged[day_str]
+                left_idx = bisect_left(open_dates, day_str)
+                right_idx = bisect_right(open_dates, day_str)
+                prev_open = open_dates[left_idx - 1] if left_idx > 0 else None
+                next_open = (
+                    open_dates[right_idx] if right_idx < len(open_dates) else None
+                )
+                payload.append(
+                    (
+                        exchange,
+                        day_str,
+                        is_open_flag,
+                        ordinal_map.get(day_str),
+                        prev_open,
+                        next_open,
+                    )
+                )
+
+            with conn:
+                conn.executemany(
+                    """
+                    INSERT INTO trading_calendar (
+                        exchange, trade_date, is_open,
+                        session_ordinal, prev_open_date, next_open_date
+                    ) VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(exchange, trade_date) DO UPDATE SET
+                        is_open = excluded.is_open,
+                        session_ordinal = excluded.session_ordinal,
+                        prev_open_date = excluded.prev_open_date,
+                        next_open_date = excluded.next_open_date
+                    """,
+                    payload,
+                )
+        return len(incoming)
+
+    def _load_open_days(self, exchange: str = "SSE") -> list[date]:
+        with self._connect(readonly=True) as conn:
+            rows = conn.execute(
+                """
+                SELECT trade_date FROM trading_calendar
+                WHERE exchange = ? AND is_open = 1
+                ORDER BY trade_date ASC
+                """,
+                (exchange,),
+            ).fetchall()
+        return [date.fromisoformat(str(row["trade_date"])) for row in rows]
+
+    def is_trading_day(self, day: date, *, exchange: str = "SSE") -> bool:
+        """Return whether ``day`` is open (fail-closed if unrecorded)."""
+        with self._connect(readonly=True) as conn:
+            row = conn.execute(
+                """
+                SELECT is_open FROM trading_calendar
+                WHERE exchange = ? AND trade_date = ?
+                """,
+                (exchange, day.isoformat()),
+            ).fetchone()
+        if row is None:
+            msg = (
+                f"Trading calendar has no record for {day.isoformat()} "
+                f"(exchange={exchange})"
+            )
+            raise LookupError(msg)
+        return bool(row["is_open"])
+
+    def next_trading_day(self, day: date, *, exchange: str = "SSE") -> date:
+        """Return the first open trading day strictly after ``day``."""
+        with self._connect(readonly=True) as conn:
+            row = conn.execute(
+                """
+                SELECT trade_date FROM trading_calendar
+                WHERE exchange = ? AND is_open = 1 AND trade_date > ?
+                ORDER BY trade_date ASC LIMIT 1
+                """,
+                (exchange, day.isoformat()),
+            ).fetchone()
+        if row is None:
+            msg = (
+                f"No open trading day strictly after {day.isoformat()} "
+                f"(exchange={exchange})"
+            )
+            raise LookupError(msg)
+        return date.fromisoformat(str(row["trade_date"]))
+
+    def on_or_next_trading_day(self, day: date, *, exchange: str = "SSE") -> date:
+        """Return ``day`` if open, else the first open trading day after ``day``."""
+        with self._connect(readonly=True) as conn:
+            row = conn.execute(
+                """
+                SELECT trade_date FROM trading_calendar
+                WHERE exchange = ? AND is_open = 1 AND trade_date >= ?
+                ORDER BY trade_date ASC LIMIT 1
+                """,
+                (exchange, day.isoformat()),
+            ).fetchone()
+        if row is None:
+            msg = (
+                f"No open trading day on or after {day.isoformat()} "
+                f"(exchange={exchange})"
+            )
+            raise LookupError(msg)
+        return date.fromisoformat(str(row["trade_date"]))
+
+    def prev_trading_day(self, day: date, *, exchange: str = "SSE") -> date:
+        """Return the latest open trading day strictly before ``day``."""
+        with self._connect(readonly=True) as conn:
+            row = conn.execute(
+                """
+                SELECT trade_date FROM trading_calendar
+                WHERE exchange = ? AND is_open = 1 AND trade_date < ?
+                ORDER BY trade_date DESC LIMIT 1
+                """,
+                (exchange, day.isoformat()),
+            ).fetchone()
+        if row is None:
+            msg = (
+                f"No open trading day strictly before {day.isoformat()} "
+                f"(exchange={exchange})"
+            )
+            raise LookupError(msg)
+        return date.fromisoformat(str(row["trade_date"]))
+
+    def offset_trading_days(
+        self,
+        day: date,
+        offset: int,
+        *,
+        exchange: str = "SSE",
+    ) -> date:
+        """Advance or step back by ``offset`` open trading sessions from ``day``."""
+        open_days = self._load_open_days(exchange)
+        if not open_days:
+            msg = f"Trading calendar is empty for exchange={exchange}"
+            raise LookupError(msg)
+        if offset == 0:
+            return self.on_or_next_trading_day(day, exchange=exchange)
+        if offset > 0:
+            idx = bisect_left(open_days, day)
+            # If day is open, +1 is next open session; if closed, first open > day.
+            target_idx = (
+                idx + offset
+                if idx < len(open_days) and open_days[idx] == day
+                else idx + offset - 1
+            )
+        else:
+            idx = bisect_left(open_days, day)
+            target_idx = idx + offset
+        if target_idx < 0 or target_idx >= len(open_days):
+            msg = (
+                f"Trading calendar cannot offset {day.isoformat()} by {offset} "
+                f"sessions (exchange={exchange})"
+            )
+            raise LookupError(msg)
+        return open_days[target_idx]
+
+    def calendar_bounds(
+        self, *, exchange: str = "SSE"
+    ) -> tuple[date | None, date | None]:
+        """Return ``(min_open_date, max_open_date)`` recorded in the calendar."""
+        with self._connect(readonly=True) as conn:
+            row = conn.execute(
+                """
+                SELECT MIN(trade_date) AS min_d, MAX(trade_date) AS max_d
+                FROM trading_calendar
+                WHERE exchange = ? AND is_open = 1
+                """,
+                (exchange,),
+            ).fetchone()
+        if row is None:
+            return None, None
+        return _parse_optional_date(row["min_d"]), _parse_optional_date(row["max_d"])
+
+    # ------------------------------------------------------------------
+    # Instruments & Aliases
+    # ------------------------------------------------------------------
+
+    def upsert_instruments(self, rows: Iterable[InstrumentMasterRow]) -> int:
+        """Upsert instrument master rows."""
+        now = _now_iso()
+        items = [
+            (
+                row.instrument_id,
+                row.ts_code,
+                row.ticker,
+                row.name,
+                row.asset_class,
+                row.exchange,
+                row.board,
+                row.list_date.isoformat() if row.list_date else None,
+                row.delist_date.isoformat() if row.delist_date else None,
+                1 if row.is_active else 0,
+                row.etf_category,
+                row.settlement_cycle,
+                row.limit_pct,
+                row.nav_lag_days,
+                now,
+            )
+            for row in rows
+        ]
+        if not items:
+            return 0
+        with self._connect() as conn, conn:
+            conn.executemany(
+                """
+                INSERT INTO instrument_master (
+                    instrument_id, ts_code, ticker, name, asset_class, exchange, board,
+                    list_date, delist_date, is_active, etf_category, settlement_cycle,
+                    limit_pct, nav_lag_days, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(instrument_id) DO UPDATE SET
+                    ts_code = excluded.ts_code,
+                    ticker = excluded.ticker,
+                    name = excluded.name,
+                    asset_class = excluded.asset_class,
+                    exchange = excluded.exchange,
+                    board = excluded.board,
+                    list_date = excluded.list_date,
+                    delist_date = excluded.delist_date,
+                    is_active = excluded.is_active,
+                    etf_category = excluded.etf_category,
+                    settlement_cycle = excluded.settlement_cycle,
+                    limit_pct = excluded.limit_pct,
+                    nav_lag_days = excluded.nav_lag_days,
+                    updated_at = excluded.updated_at
+                """,
+                items,
+            )
+        return len(items)
+
+    def upsert_alias(
+        self,
+        *,
+        instrument_id: int,
+        source: str,
+        alias_code: str,
+        effective_from: date,
+        effective_to: date | None = None,
+    ) -> None:
+        """Record a half-open ``[effective_from, effective_to)`` ticker alias."""
+        with self._connect() as conn, conn:
+            conn.execute(
+                """
+                INSERT INTO instrument_alias (
+                    instrument_id, source, alias_code, effective_from, effective_to
+                ) VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(source, alias_code, effective_from) DO UPDATE SET
+                    instrument_id = excluded.instrument_id,
+                    effective_to = excluded.effective_to
+                """,
+                (
+                    instrument_id,
+                    source,
+                    alias_code,
+                    effective_from.isoformat(),
+                    effective_to.isoformat() if effective_to else None,
+                ),
+            )
+
+    def resolve_instrument_id(
+        self,
+        code: str,
+        *,
+        as_of_date: date | None = None,
+        source: str = "tushare",
+    ) -> int | None:
+        """Resolve canonical ``ts_code`` or PIT alias to stable ``instrument_id``."""
+        with self._connect(readonly=True) as conn:
+            direct = conn.execute(
+                "SELECT instrument_id FROM instrument_master WHERE ts_code = ?",
+                (code,),
+            ).fetchone()
+            if direct is not None:
+                return int(direct["instrument_id"])
+            if as_of_date is not None:
+                day_str = as_of_date.isoformat()
+                alias_row = conn.execute(
+                    """
+                    SELECT instrument_id FROM instrument_alias
+                    WHERE source = ? AND alias_code = ?
+                      AND effective_from <= ?
+                      AND (effective_to IS NULL OR effective_to > ?)
+                    ORDER BY effective_from DESC LIMIT 1
+                    """,
+                    (source, code, day_str, day_str),
+                ).fetchone()
+            else:
+                alias_row = conn.execute(
+                    """
+                    SELECT instrument_id FROM instrument_alias
+                    WHERE source = ? AND alias_code = ?
+                    ORDER BY effective_from DESC LIMIT 1
+                    """,
+                    (source, code),
+                ).fetchone()
+        return int(alias_row["instrument_id"]) if alias_row is not None else None
+
+    def exchange_counts(
+        self,
+        *,
+        asset_class: str | None = None,
+        is_active: bool | None = None,
+        search: str | None = None,
+    ) -> dict[str, int]:
+        """Return server-side aggregated instrument counts grouped by exchange."""
+        active_flag = None if is_active is None else (1 if is_active else 0)
+        like_val = f"%{search}%" if search else None
+        with self._connect(readonly=True) as conn:
+            rows = conn.execute(
+                """
+                SELECT exchange, COUNT(*) AS cnt
+                FROM instrument_master
+                WHERE (? IS NULL OR asset_class = ?)
+                  AND (? IS NULL OR is_active = ?)
+                  AND (
+                      ? IS NULL
+                      OR ticker LIKE ?
+                      OR name LIKE ?
+                      OR ts_code LIKE ?
+                  )
+                GROUP BY exchange
+                ORDER BY exchange ASC
+                """,
+                (
+                    asset_class,
+                    asset_class,
+                    active_flag,
+                    active_flag,
+                    like_val,
+                    like_val,
+                    like_val,
+                    like_val,
+                ),
+            ).fetchall()
+        return {str(row["exchange"]): int(row["cnt"]) for row in rows}
+
+    # ------------------------------------------------------------------
+    # Atomic Lake Generation + Watermark + Drift + Run Commit
+    # ------------------------------------------------------------------
+
+    def commit_lake_write(  # noqa: PLR0913 - atomic commit record across 4 state tables
+        self,
+        *,
+        dataset_key: str,
+        partition_key: str,
+        wave: str,
+        latest_business_date: date | None,
+        row_count: int,
+        checksum_sha256: str,
+        source: str = "tushare",
+        status: WatermarkStatus = "ready",
+        degraded_reason: str | None = None,
+        optional_skip: bool = False,
+        drift_counts: tuple[int, int, int] | None = None,
+        drift_date_range: tuple[date | None, date | None] = (None, None),
+        drift_sample_keys: Sequence[str] = (),
+        run_id: str | None = None,
+        target_date: date | None = None,
+        rows_fetched: int | None = None,
+        duration_ms: float = 0.0,
+    ) -> int:
+        """Atomically record a Parquet commit: increment generation + watermark."""
+        now = _now_iso()
+        with self._connect() as conn, conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO lake_generations (
+                    dataset_key, partition_key, row_count,
+                    checksum_sha256, source, committed_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (dataset_key, partition_key, row_count, checksum_sha256, source, now),
+            )
+            generation_id = int(cursor.lastrowid or 0)
+            existing_wm = conn.execute(
+                """
+                SELECT latest_business_date
+                FROM dataset_watermarks
+                WHERE dataset_key = ?
+                """,
+                (dataset_key,),
+            ).fetchone()
+            effective_latest: str | None
+            if latest_business_date is None:
+                effective_latest = (
+                    str(existing_wm["latest_business_date"])
+                    if existing_wm is not None and existing_wm["latest_business_date"]
+                    else None
+                )
+            else:
+                incoming_iso = latest_business_date.isoformat()
+                prev_iso = (
+                    str(existing_wm["latest_business_date"])
+                    if existing_wm is not None and existing_wm["latest_business_date"]
+                    else None
+                )
+                effective_latest = (
+                    max(prev_iso, incoming_iso)
+                    if prev_iso is not None
+                    else incoming_iso
+                )
+
+            conn.execute(
+                """
+                INSERT INTO dataset_watermarks (
+                    dataset_key, wave, latest_business_date, row_count,
+                    lake_generation_id, status, source, degraded_reason,
+                    optional_skip, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(dataset_key) DO UPDATE SET
+                    wave = excluded.wave,
+                    latest_business_date = excluded.latest_business_date,
+                    row_count = excluded.row_count,
+                    lake_generation_id = excluded.lake_generation_id,
+                    status = excluded.status,
+                    source = excluded.source,
+                    degraded_reason = excluded.degraded_reason,
+                    optional_skip = excluded.optional_skip,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    dataset_key,
+                    wave,
+                    effective_latest,
+                    row_count,
+                    generation_id,
+                    status,
+                    source,
+                    degraded_reason,
+                    1 if optional_skip else 0,
+                    now,
+                ),
+            )
+            if drift_counts is not None:
+                added, removed, modified = drift_counts
+                min_d, max_d = drift_date_range
+                conn.execute(
+                    """
+                    INSERT INTO historical_drift_log (
+                        dataset_key, partition_key, business_date_min,
+                        business_date_max, rows_added, rows_removed,
+                        rows_modified, sample_keys_json, recorded_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        dataset_key,
+                        partition_key,
+                        min_d.isoformat() if min_d else None,
+                        max_d.isoformat() if max_d else None,
+                        added,
+                        removed,
+                        modified,
+                        json.dumps(list(drift_sample_keys), ensure_ascii=False),
+                        now,
+                    ),
+                )
+            if run_id is not None:
+                run_status: RunStatus = (
+                    "degraded" if status == "degraded" else "success"
+                )
+                conn.execute(
+                    """
+                    INSERT INTO ingestion_runs (
+                        run_id, wave, dataset_key, target_date, status, source,
+                        rows_fetched, rows_written, duration_ms, error_message,
+                        started_at, finished_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(run_id) DO UPDATE SET
+                        status = excluded.status,
+                        rows_fetched = excluded.rows_fetched,
+                        rows_written = excluded.rows_written,
+                        duration_ms = excluded.duration_ms,
+                        error_message = excluded.error_message,
+                        finished_at = excluded.finished_at
+                    """,
+                    (
+                        run_id,
+                        wave,
+                        dataset_key,
+                        target_date.isoformat() if target_date else effective_latest,
+                        run_status,
+                        source,
+                        row_count if rows_fetched is None else rows_fetched,
+                        row_count,
+                        duration_ms,
+                        degraded_reason,
+                        now,
+                        now,
+                    ),
+                )
+        return generation_id
+
+    def record_ingestion_run(  # noqa: PLR0913 - explicit ingestion run audit contract
+        self,
+        *,
+        wave: str,
+        dataset_key: str,
+        status: RunStatus,
+        target_date: date | None = None,
+        source: str = "tushare",
+        rows_fetched: int = 0,
+        rows_written: int = 0,
+        duration_ms: float = 0.0,
+        error_message: str | None = None,
+        run_id: str | None = None,
+        update_watermark_status: WatermarkStatus | None = None,
+        optional_skip: bool | None = None,
+    ) -> str:
+        """Record an ingestion run without advancing business watermark."""
+        resolved_run_id = run_id or uuid.uuid4().hex
+        now = _now_iso()
+        with self._connect() as conn, conn:
+            conn.execute(
+                """
+                INSERT INTO ingestion_runs (
+                    run_id, wave, dataset_key, target_date, status, source,
+                    rows_fetched, rows_written, duration_ms, error_message,
+                    started_at, finished_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(run_id) DO UPDATE SET
+                    status = excluded.status,
+                    rows_fetched = excluded.rows_fetched,
+                    rows_written = excluded.rows_written,
+                    duration_ms = excluded.duration_ms,
+                    error_message = excluded.error_message,
+                    finished_at = excluded.finished_at
+                """,
+                (
+                    resolved_run_id,
+                    wave,
+                    dataset_key,
+                    target_date.isoformat() if target_date else None,
+                    status,
+                    source,
+                    rows_fetched,
+                    rows_written,
+                    duration_ms,
+                    error_message,
+                    now,
+                    now,
+                ),
+            )
+            if update_watermark_status is not None:
+                existing = conn.execute(
+                    """
+                    SELECT latest_business_date, row_count,
+                           lake_generation_id, optional_skip
+                    FROM dataset_watermarks
+                    WHERE dataset_key = ?
+                    """,
+                    (dataset_key,),
+                ).fetchone()
+                prev_date = existing["latest_business_date"] if existing else None
+                prev_rows = int(existing["row_count"]) if existing else 0
+                prev_gen = int(existing["lake_generation_id"]) if existing else 0
+                prev_skip = (
+                    int(existing["optional_skip"])
+                    if existing and optional_skip is None
+                    else (1 if optional_skip else 0)
+                )
+                conn.execute(
+                    """
+                    INSERT INTO dataset_watermarks (
+                        dataset_key, wave, latest_business_date, row_count,
+                        lake_generation_id, status, source, degraded_reason,
+                        optional_skip, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(dataset_key) DO UPDATE SET
+                        wave = excluded.wave,
+                        status = excluded.status,
+                        source = excluded.source,
+                        degraded_reason = excluded.degraded_reason,
+                        optional_skip = excluded.optional_skip,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        dataset_key,
+                        wave,
+                        prev_date,
+                        prev_rows,
+                        prev_gen,
+                        update_watermark_status,
+                        source,
+                        error_message,
+                        prev_skip,
+                        now,
+                    ),
+                )
+        return resolved_run_id
+
+    def latest_generation_id(
+        self,
+        dataset_key: str | None = None,
+        *,
+        partition_key: str | None = None,
+    ) -> int:
+        """Return latest ``lake_generation_id`` globally, per dataset, or partition."""
+        with self._connect(readonly=True) as conn:
+            row = conn.execute(
+                """
+                SELECT COALESCE(MAX(lake_generation_id), 0) AS max_gen
+                FROM lake_generations
+                WHERE (? IS NULL OR dataset_key = ?)
+                  AND (? IS NULL OR partition_key = ?)
+                """,
+                (dataset_key, dataset_key, partition_key, partition_key),
+            ).fetchone()
+        return int(row["max_gen"]) if row is not None else 0
+
+    def partition_generations(self, dataset_key: str) -> dict[str, int]:
+        """Return ``{partition_key: max_lake_generation_id}`` for cache refresh."""
+        with self._connect(readonly=True) as conn:
+            rows = conn.execute(
+                """
+                SELECT partition_key, MAX(lake_generation_id) AS max_gen
+                FROM lake_generations
+                WHERE dataset_key = ?
+                GROUP BY partition_key
+                """,
+                (dataset_key,),
+            ).fetchall()
+        return {str(row["partition_key"]): int(row["max_gen"]) for row in rows}
+
+    def get_watermark(self, dataset_key: str) -> DatasetWatermarkRow | None:
+        """Read one dataset watermark row."""
+        with self._connect(readonly=True) as conn:
+            row = conn.execute(
+                "SELECT * FROM dataset_watermarks WHERE dataset_key = ?",
+                (dataset_key,),
+            ).fetchone()
+        if row is None:
+            return None
+        return self._row_to_watermark(row)
+
+    def list_watermarks(self) -> list[DatasetWatermarkRow]:
+        """Return all dataset watermarks ordered by wave and dataset key."""
+        with self._connect(readonly=True) as conn:
+            rows = conn.execute(
+                "SELECT * FROM dataset_watermarks ORDER BY wave ASC, dataset_key ASC"
+            ).fetchall()
+        return [self._row_to_watermark(row) for row in rows]
+
+    @staticmethod
+    def _row_to_watermark(row: sqlite3.Row) -> DatasetWatermarkRow:
+        return DatasetWatermarkRow(
+            dataset_key=str(row["dataset_key"]),
+            wave=str(row["wave"]),
+            latest_business_date=_parse_optional_date(row["latest_business_date"]),
+            row_count=int(row["row_count"]),
+            lake_generation_id=int(row["lake_generation_id"]),
+            status=row["status"],
+            source=str(row["source"]),
+            degraded_reason=row["degraded_reason"],
+            optional_skip=bool(row["optional_skip"]),
+            updated_at=str(row["updated_at"]),
+        )
+
+    def list_ingestion_runs(
+        self,
+        *,
+        wave: str | None = None,
+        dataset_key: str | None = None,
+        limit: int = 50,
+    ) -> list[IngestionRunRow]:
+        """List recent ingestion runs ordered newest first."""
+        with self._connect(readonly=True) as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM ingestion_runs
+                WHERE (? IS NULL OR wave = ?)
+                  AND (? IS NULL OR dataset_key = ?)
+                ORDER BY started_at DESC
+                LIMIT ?
+                """,
+                (wave, wave, dataset_key, dataset_key, limit),
+            ).fetchall()
+        return [
+            IngestionRunRow(
+                run_id=str(row["run_id"]),
+                wave=str(row["wave"]),
+                dataset_key=str(row["dataset_key"]),
+                target_date=_parse_optional_date(row["target_date"]),
+                status=row["status"],
+                source=str(row["source"]),
+                rows_fetched=int(row["rows_fetched"]),
+                rows_written=int(row["rows_written"]),
+                duration_ms=float(row["duration_ms"]),
+                error_message=row["error_message"],
+                started_at=str(row["started_at"]),
+                finished_at=row["finished_at"],
+            )
+            for row in rows
+        ]
+
+    # ------------------------------------------------------------------
+    # DQ Anomalies & Historical Drift Log
+    # ------------------------------------------------------------------
+
+    def record_dq_anomaly(  # noqa: PLR0913 - explicit DQ anomaly record fields
+        self,
+        *,
+        dataset_key: str,
+        severity: DqSeverity,
+        rule_code: str,
+        reason: str,
+        trade_date: date | None = None,
+        instrument_id: int | None = None,
+        ts_code: str | None = None,
+        disposition: DqDisposition = "quarantined",
+    ) -> int:
+        """Insert a structured DQ anomaly into ``dq_anomalies``."""
+        now = _now_iso()
+        with self._connect() as conn, conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO dq_anomalies (
+                    dataset_key, trade_date, instrument_id, ts_code, severity,
+                    rule_code, reason, disposition, detected_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    dataset_key,
+                    trade_date.isoformat() if trade_date else None,
+                    instrument_id,
+                    ts_code,
+                    severity,
+                    rule_code,
+                    reason,
+                    disposition,
+                    now,
+                ),
+            )
+            return int(cursor.lastrowid or 0)
+
+    def list_dq_anomalies(
+        self,
+        *,
+        dataset_key: str | None = None,
+        disposition: DqDisposition | None = None,
+        limit: int = 200,
+    ) -> list[DqAnomalyRow]:
+        """List DQ anomalies ordered newest first."""
+        with self._connect(readonly=True) as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM dq_anomalies
+                WHERE (? IS NULL OR dataset_key = ?)
+                  AND (? IS NULL OR disposition = ?)
+                ORDER BY anomaly_id DESC
+                LIMIT ?
+                """,
+                (dataset_key, dataset_key, disposition, disposition, limit),
+            ).fetchall()
+        return [
+            DqAnomalyRow(
+                anomaly_id=int(row["anomaly_id"]),
+                dataset_key=str(row["dataset_key"]),
+                trade_date=_parse_optional_date(row["trade_date"]),
+                instrument_id=(
+                    int(row["instrument_id"])
+                    if row["instrument_id"] is not None
+                    else None
+                ),
+                ts_code=row["ts_code"],
+                severity=row["severity"],
+                rule_code=str(row["rule_code"]),
+                reason=str(row["reason"]),
+                disposition=row["disposition"],
+                detected_at=str(row["detected_at"]),
+                resolved_at=row["resolved_at"],
+            )
+            for row in rows
+        ]
+
+    def list_drift_logs(
+        self,
+        *,
+        dataset_key: str | None = None,
+        limit: int = 100,
+    ) -> list[HistoricalDriftRow]:
+        """List historical drift log records ordered newest first."""
+        with self._connect(readonly=True) as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM historical_drift_log
+                WHERE (? IS NULL OR dataset_key = ?)
+                ORDER BY drift_id DESC
+                LIMIT ?
+                """,
+                (dataset_key, dataset_key, limit),
+            ).fetchall()
+        result: list[HistoricalDriftRow] = []
+        for row in rows:
+            raw_keys = json.loads(str(row["sample_keys_json"] or "[]"))
+            result.append(
+                HistoricalDriftRow(
+                    drift_id=int(row["drift_id"]),
+                    dataset_key=str(row["dataset_key"]),
+                    partition_key=str(row["partition_key"]),
+                    business_date_min=_parse_optional_date(row["business_date_min"]),
+                    business_date_max=_parse_optional_date(row["business_date_max"]),
+                    rows_added=int(row["rows_added"]),
+                    rows_removed=int(row["rows_removed"]),
+                    rows_modified=int(row["rows_modified"]),
+                    sample_keys=tuple(str(k) for k in raw_keys),
+                    recorded_at=str(row["recorded_at"]),
+                )
+            )
+        return result

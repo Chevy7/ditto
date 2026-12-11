@@ -7,6 +7,7 @@ from dishka import Provider
 from .capital import CapitalProvider
 from .fundamental import FundamentalProvider
 from .golden import GoldenDatasetProvider
+from .lake_v2 import LakeV2DataProvider
 from .macro import MacroProvider
 from .market import MarketProvider
 from .metadata import MetadataProvider
@@ -34,5 +35,6 @@ def get_data_providers(*, read_only_metadata: bool = False) -> list[Provider]:
         CapitalProvider(),
         MacroProvider(),
         GoldenDatasetProvider(),
+        LakeV2DataProvider(),
         QualityProvider(),
     ]

@@ -646,6 +646,80 @@ FRED_INDICATORS: dict[str, FredIndicator] = {
         ),
         need_pit=False,
     ),
+    # === Data Layer v2 Macro Liquidity & Real Yield Extensions ===
+    "US_FED_BALANCE_SHEET": FredIndicator(
+        series_id="WALCL",
+        code="US_FED_BALANCE_SHEET",
+        name="美联储总资产(周)",
+        category="money_supply",
+        frequency="weekly",
+        unit="百万美元",
+        description=(
+            "Federal Reserve Total Assets (Less Eliminations from Consolidation, "
+            + "Wednesday Level)"
+        ),
+        need_pit=False,
+    ),
+    "US_TREASURY_TGA": FredIndicator(
+        series_id="WTREGEN",
+        code="US_TREASURY_TGA",
+        name="美国财政部一般账户余额(TGA·周)",
+        category="money_supply",
+        frequency="weekly",
+        unit="百万美元",
+        description=(
+            "U.S. Treasury General Account Deposits with Federal Reserve Banks "
+            + "(Weekly)"
+        ),
+        need_pit=False,
+    ),
+    "US_FED_ON_RRP": FredIndicator(
+        series_id="RRPONTSYD",
+        code="US_FED_ON_RRP",
+        name="美联储隔夜逆回购规模(ON RRP·日)",
+        category="money_supply",
+        frequency="daily",
+        unit="十亿美元",
+        description=(
+            "Overnight Reverse Repurchase Agreements: Treasury Securities Sold by Fed"
+        ),
+        need_pit=False,
+    ),
+    "US_TIPS_REAL_YIELD_10Y": FredIndicator(
+        series_id="DFII10",
+        code="US_TIPS_REAL_YIELD_10Y",
+        name="美国10年期TIPS实际收益率(日)",
+        category="interest_rate",
+        frequency="daily",
+        unit="%",
+        description=(
+            "Market Yield on U.S. Treasury Securities at 10-Year Constant Maturity, "
+            + "Inflation-Indexed"
+        ),
+        need_pit=False,
+    ),
+    "US_CHICAGO_NFCI": FredIndicator(
+        series_id="NFCI",
+        code="US_CHICAGO_NFCI",
+        name="芝加哥联储金融状况指数(NFCI·周)",
+        category="credit",
+        frequency="weekly",
+        unit="指数",
+        description="Chicago Fed National Financial Conditions Index",
+        need_pit=False,
+    ),
+    "US_INITIAL_CLAIMS": FredIndicator(
+        series_id="ICSA",
+        code="US_INITIAL_CLAIMS",
+        name="美国初请失业金人数(周)",
+        category="employment",
+        frequency="weekly",
+        unit="人",
+        description=(
+            "Initial Claims, Seasonally Adjusted (ALFRED revised weekly release)"
+        ),
+        need_pit=True,
+    ),
 }
 
 

@@ -53,4 +53,79 @@ WORKSTATION_SCHEDULE: tuple[WorkstationScheduleEntry, ...] = (
     ),
 )
 
-__all__ = ["WORKSTATION_SCHEDULE", "WorkstationScheduleEntry"]
+type DataLakeWaveStage = Literal[
+    "wave4", "wave1", "wave2", "eod_signal_paper", "wave3", "weekly", "monthly"
+]
+
+
+@dataclass(frozen=True, slots=True)
+class WaveScheduleEntry:
+    """One decoupled Data Layer v2 schedule entry (4 daily waves + weekly/monthly)."""
+
+    wave: DataLakeWaveStage
+    cron: str | None
+    trigger: WorkstationTrigger
+    depends_on: tuple[DataLakeWaveStage, ...]
+    schedule_time_shanghai: str
+    timezone: str = "Asia/Shanghai"
+    single_table_fault_isolated: bool = True
+
+
+DATA_LAKE_V2_WAVE_SCHEDULE: tuple[WaveScheduleEntry, ...] = (
+    WaveScheduleEntry(
+        wave="wave4",
+        cron="45 8 * * 1-5",
+        trigger="cron",
+        depends_on=(),
+        schedule_time_shanghai="08:45",
+    ),
+    WaveScheduleEntry(
+        wave="wave1",
+        cron="30 17 * * 1-5",
+        trigger="cron",
+        depends_on=(),
+        schedule_time_shanghai="17:30",
+    ),
+    WaveScheduleEntry(
+        wave="wave2",
+        cron="15 20 * * 1-5",
+        trigger="cron",
+        depends_on=(),
+        schedule_time_shanghai="20:15",
+    ),
+    WaveScheduleEntry(
+        wave="eod_signal_paper",
+        cron="20 20 * * 1-5",
+        trigger="after_success",
+        depends_on=("wave2",),
+        schedule_time_shanghai="20:20",
+    ),
+    WaveScheduleEntry(
+        wave="wave3",
+        cron="15 22 * * 1-5",
+        trigger="cron",
+        depends_on=(),
+        schedule_time_shanghai="22:15",
+    ),
+    WaveScheduleEntry(
+        wave="weekly",
+        cron="0 3 * * 6",
+        trigger="cron",
+        depends_on=(),
+        schedule_time_shanghai="Sat 03:00",
+    ),
+    WaveScheduleEntry(
+        wave="monthly",
+        cron="0 4 1-7 * 6",
+        trigger="cron",
+        depends_on=(),
+        schedule_time_shanghai="First Sat 04:00",
+    ),
+)
+
+__all__ = [
+    "DATA_LAKE_V2_WAVE_SCHEDULE",
+    "WORKSTATION_SCHEDULE",
+    "WaveScheduleEntry",
+    "WorkstationScheduleEntry",
+]

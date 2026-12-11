@@ -698,6 +698,47 @@
         "title": "APIResponse[BacktestRunTriggerResponse]",
         "type": "object"
       },
+      "APIResponse_BackupSqliteReceiptResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/BackupSqliteReceiptResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[BackupSqliteReceiptResponse]",
+        "type": "object"
+      },
       "APIResponse_BenchmarkNavResponse_": {
         "properties": {
           "data": {
@@ -1559,6 +1600,47 @@
         "title": "APIResponse[DisclosureRowsResponse]",
         "type": "object"
       },
+      "APIResponse_DoctorActionReceiptResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/DoctorActionReceiptResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[DoctorActionReceiptResponse]",
+        "type": "object"
+      },
       "APIResponse_ETFAllocationReviewResponse_": {
         "properties": {
           "data": {
@@ -2215,6 +2297,47 @@
         "title": "APIResponse[FactorEvaluationSeriesResponse]",
         "type": "object"
       },
+      "APIResponse_FallbackSourceReceiptResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/FallbackSourceReceiptResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[FallbackSourceReceiptResponse]",
+        "type": "object"
+      },
       "APIResponse_FillAdjustmentResponse_": {
         "properties": {
           "data": {
@@ -2623,6 +2746,47 @@
           "data"
         ],
         "title": "APIResponse[IngestionStatusResponse]",
+        "type": "object"
+      },
+      "APIResponse_InstrumentCatalogSummaryResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/InstrumentCatalogSummaryResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[InstrumentCatalogSummaryResponse]",
         "type": "object"
       },
       "APIResponse_Instrument_": {
@@ -3568,6 +3732,47 @@
         "title": "APIResponse[PortfolioScenarioPreviewResponse]",
         "type": "object"
       },
+      "APIResponse_RefetchActionReceiptResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/RefetchActionReceiptResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[RefetchActionReceiptResponse]",
+        "type": "object"
+      },
       "APIResponse_RegimeDiagnosticsResponse_": {
         "properties": {
           "data": {
@@ -4470,6 +4675,47 @@
         "title": "APIResponse[StrategyVersionStateResponse]",
         "type": "object"
       },
+      "APIResponse_SystemDataHealthResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/SystemDataHealthResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[SystemDataHealthResponse]",
+        "type": "object"
+      },
       "APIResponse_TechnicalAnalysisSnapshotResponse_": {
         "properties": {
           "data": {
@@ -4598,6 +4844,47 @@
           "data"
         ],
         "title": "APIResponse[UniverseResponse]",
+        "type": "object"
+      },
+      "APIResponse_WatchlistQuotesResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/WatchlistQuotesResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[WatchlistQuotesResponse]",
         "type": "object"
       },
       "APIResponse_WorkstationInputResponse_": {
@@ -11655,6 +11942,70 @@
         "title": "BacktestUsageContextResponse",
         "type": "object"
       },
+      "BackupSqliteReceiptResponse": {
+        "description": "Execution receipt returned by ``POST /api/v1/system/actions/backup-sqlite``.",
+        "properties": {
+          "action": {
+            "const": "backup_sqlite",
+            "default": "backup_sqlite",
+            "title": "Action",
+            "type": "string"
+          },
+          "backup_path": {
+            "title": "Backup Path",
+            "type": "string"
+          },
+          "compressed_bytes": {
+            "title": "Compressed Bytes",
+            "type": "integer"
+          },
+          "compression": {
+            "enum": [
+              "zstd",
+              "gzip"
+            ],
+            "title": "Compression",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "number"
+          },
+          "integrity_ok": {
+            "title": "Integrity Ok",
+            "type": "boolean"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "raw_bytes": {
+            "title": "Raw Bytes",
+            "type": "integer"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "backup_path",
+          "compression",
+          "raw_bytes",
+          "compressed_bytes",
+          "sha256",
+          "integrity_ok",
+          "duration_ms",
+          "created_at"
+        ],
+        "title": "BackupSqliteReceiptResponse",
+        "type": "object"
+      },
       "Bar": {
         "description": "K 线响应模型.\n\nAttributes:\n    instrument_id: 标的 ID\n    trade_date: 交易日期 (YYYY-MM-DD)\n    open: 开盘价\n    high: 最高价\n    low: 最低价\n    close: 收盘价\n    volume: 成交量 (保留2位小数)\n    amount: 成交额\n    turnover_rate: 换手率 (可选)",
         "properties": {
@@ -11738,6 +12089,19 @@
             "title": "Allow Experimental Data",
             "type": "boolean"
           },
+          "as_of_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "可选 QueryClock 观察日 (与 phase 成对提供, 启用 PIT 截断)",
+            "title": "As Of Date"
+          },
           "asset_class": {
             "anyOf": [
               {
@@ -11786,6 +12150,17 @@
             "minimum": 1.0,
             "title": "Limit",
             "type": "integer"
+          },
+          "phase": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QueryPhase"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "可选 QueryClock 阶段 (PRE_OPEN/POST_CLOSE, 与 as_of_date 成对)"
           },
           "start_date": {
             "anyOf": [
@@ -17732,6 +18107,88 @@
         "title": "DataLineageRunResponse",
         "type": "object"
       },
+      "DatasetHealthEntryResponse": {
+        "description": "Watermark and storage status for one physical Tier 1 lake dataset.",
+        "properties": {
+          "dataset_key": {
+            "title": "Dataset Key",
+            "type": "string"
+          },
+          "degraded_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Degraded Reason"
+          },
+          "family": {
+            "title": "Family",
+            "type": "string"
+          },
+          "lake_generation_id": {
+            "title": "Lake Generation Id",
+            "type": "integer"
+          },
+          "latest_business_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Business Date"
+          },
+          "optional_skip": {
+            "default": false,
+            "title": "Optional Skip",
+            "type": "boolean"
+          },
+          "row_count": {
+            "title": "Row Count",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "wave": {
+            "title": "Wave",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dataset_key",
+          "family",
+          "wave",
+          "row_count",
+          "lake_generation_id",
+          "status",
+          "source"
+        ],
+        "title": "DatasetHealthEntryResponse",
+        "type": "object"
+      },
       "DatasetMaturitySummaryResponse": {
         "description": "Maturity-aware dataset status summary.",
         "properties": {
@@ -18524,6 +18981,235 @@
           "balances"
         ],
         "title": "DividendStatementResponse",
+        "type": "object"
+      },
+      "DoctorActionReceiptResponse": {
+        "description": "Execution receipt returned by ``POST /api/v1/system/actions/doctor``.",
+        "properties": {
+          "action": {
+            "const": "doctor",
+            "default": "doctor",
+            "title": "Action",
+            "type": "string"
+          },
+          "checked_at": {
+            "title": "Checked At",
+            "type": "string"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/DoctorCheckItemResponse"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "dataset_watermarks_count": {
+            "title": "Dataset Watermarks Count",
+            "type": "integer"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "number"
+          },
+          "latest_backup_valid": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Backup Valid"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "open_anomaly_count": {
+            "title": "Open Anomaly Count",
+            "type": "integer"
+          },
+          "parquet_errors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Parquet Errors",
+            "type": "array"
+          },
+          "parquet_files_checked": {
+            "title": "Parquet Files Checked",
+            "type": "integer"
+          },
+          "recent_drift_count": {
+            "title": "Recent Drift Count",
+            "type": "integer"
+          },
+          "sqlite_budget_bytes": {
+            "title": "Sqlite Budget Bytes",
+            "type": "integer"
+          },
+          "sqlite_integrity": {
+            "title": "Sqlite Integrity",
+            "type": "string"
+          },
+          "sqlite_size_bytes": {
+            "title": "Sqlite Size Bytes",
+            "type": "integer"
+          },
+          "sqlite_within_budget": {
+            "title": "Sqlite Within Budget",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "checked_at",
+          "duration_ms",
+          "sqlite_integrity",
+          "sqlite_size_bytes",
+          "sqlite_budget_bytes",
+          "sqlite_within_budget",
+          "parquet_files_checked",
+          "dataset_watermarks_count",
+          "open_anomaly_count",
+          "recent_drift_count",
+          "checks"
+        ],
+        "title": "DoctorActionReceiptResponse",
+        "type": "object"
+      },
+      "DoctorCheckItemResponse": {
+        "description": "Single check item from ``POST /api/v1/system/actions/doctor``.",
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pass",
+              "warn",
+              "fail"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "status",
+          "detail",
+          "duration_ms"
+        ],
+        "title": "DoctorCheckItemResponse",
+        "type": "object"
+      },
+      "DqAnomalyResponse": {
+        "description": "One quarantined or degraded data-quality anomaly from ``dq_anomalies``.",
+        "properties": {
+          "anomaly_id": {
+            "title": "Anomaly Id",
+            "type": "integer"
+          },
+          "dataset_key": {
+            "title": "Dataset Key",
+            "type": "string"
+          },
+          "detected_at": {
+            "title": "Detected At",
+            "type": "string"
+          },
+          "disposition": {
+            "enum": [
+              "open",
+              "quarantined",
+              "resolved",
+              "ignored"
+            ],
+            "title": "Disposition",
+            "type": "string"
+          },
+          "instrument_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instrument Id"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "rule_code": {
+            "title": "Rule Code",
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "L1_REJECT_WRITE",
+              "L2_QUARANTINE_ROW",
+              "L3_DEGRADE_WITH_BADGE"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "trade_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trade Date"
+          },
+          "ts_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ts Code"
+          }
+        },
+        "required": [
+          "anomaly_id",
+          "dataset_key",
+          "severity",
+          "rule_code",
+          "reason",
+          "disposition",
+          "detected_at"
+        ],
+        "title": "DqAnomalyResponse",
         "type": "object"
       },
       "ETFAllocationBody": {
@@ -19537,6 +20223,19 @@
       "EtfNavQuery": {
         "description": "ETF 净值查询参数模型.",
         "properties": {
+          "as_of_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "可选 QueryClock 观察日",
+            "title": "As Of Date"
+          },
           "end_date": {
             "anyOf": [
               {
@@ -19554,6 +20253,17 @@
             "description": "标的 ID",
             "title": "Instrument Id",
             "type": "integer"
+          },
+          "phase": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QueryPhase"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "可选 QueryClock 阶段"
           },
           "start_date": {
             "anyOf": [
@@ -22167,6 +22877,86 @@
         "title": "FactorLabelExclusionResponse",
         "type": "object"
       },
+      "FallbackSourceActionRequest": {
+        "additionalProperties": false,
+        "description": "Request body for ``POST /api/v1/system/actions/fallback-source``.",
+        "properties": {
+          "enabled": {
+            "description": "Enable or disable fuyao emergency fallback",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 240,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Operator reason for toggle",
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "FallbackSourceActionRequest",
+        "type": "object"
+      },
+      "FallbackSourceReceiptResponse": {
+        "description": "Execution receipt returned by ``POST /api/v1/system/actions/fallback-source``.",
+        "properties": {
+          "action": {
+            "const": "fallback_source",
+            "default": "fallback_source",
+            "title": "Action",
+            "type": "string"
+          },
+          "active_source": {
+            "title": "Active Source",
+            "type": "string"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "number"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "enabled",
+          "active_source",
+          "updated_at",
+          "duration_ms"
+        ],
+        "title": "FallbackSourceReceiptResponse",
+        "type": "object"
+      },
       "FeeBillResponse": {
         "description": "One actual fill, including entries that remain open at the end of the run.",
         "properties": {
@@ -23207,6 +23997,79 @@
           "features"
         ],
         "title": "HealthResponse",
+        "type": "object"
+      },
+      "HistoricalDriftResponse": {
+        "description": "One upstream retroactive rewrite diff record from ``historical_drift_log``.",
+        "properties": {
+          "business_date_max": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Business Date Max"
+          },
+          "business_date_min": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Business Date Min"
+          },
+          "dataset_key": {
+            "title": "Dataset Key",
+            "type": "string"
+          },
+          "drift_id": {
+            "title": "Drift Id",
+            "type": "integer"
+          },
+          "partition_key": {
+            "title": "Partition Key",
+            "type": "string"
+          },
+          "recorded_at": {
+            "title": "Recorded At",
+            "type": "string"
+          },
+          "rows_added": {
+            "title": "Rows Added",
+            "type": "integer"
+          },
+          "rows_modified": {
+            "title": "Rows Modified",
+            "type": "integer"
+          },
+          "rows_removed": {
+            "title": "Rows Removed",
+            "type": "integer"
+          },
+          "sample_keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sample Keys",
+            "type": "array"
+          }
+        },
+        "required": [
+          "drift_id",
+          "dataset_key",
+          "partition_key",
+          "rows_added",
+          "rows_removed",
+          "rows_modified",
+          "recorded_at"
+        ],
+        "title": "HistoricalDriftResponse",
         "type": "object"
       },
       "HistoricalSourceResponse": {
@@ -25306,6 +26169,30 @@
         "title": "Instrument",
         "type": "object"
       },
+      "InstrumentCatalogSummaryResponse": {
+        "description": "Server-side full-catalog instrument totals grouped by exchange.",
+        "properties": {
+          "exchange_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "按交易所分组的精确服务端计数",
+            "title": "Exchange Counts",
+            "type": "object"
+          },
+          "total": {
+            "description": "匹配过滤条件的标的总数",
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total"
+        ],
+        "title": "InstrumentCatalogSummaryResponse",
+        "type": "object"
+      },
       "IsoCalendarDateStr": {
         "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
         "type": "string"
@@ -26388,6 +27275,18 @@
             ],
             "title": "As Of"
           },
+          "as_of_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of Date"
+          },
           "end_date": {
             "format": "date",
             "title": "End Date",
@@ -26407,6 +27306,16 @@
             ],
             "title": "Period",
             "type": "string"
+          },
+          "phase": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QueryPhase"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "start_date": {
             "format": "date",
@@ -30512,6 +31421,36 @@
         "title": "QuantileNavColumn",
         "type": "object"
       },
+      "QueryClockBoundaryResponse": {
+        "description": "Current server-side ``QueryClock`` temporal visibility boundary.",
+        "properties": {
+          "as_of_date": {
+            "title": "As Of Date",
+            "type": "string"
+          },
+          "phase": {
+            "enum": [
+              "PRE_OPEN",
+              "POST_CLOSE"
+            ],
+            "title": "Phase",
+            "type": "string"
+          }
+        },
+        "required": [
+          "as_of_date",
+          "phase"
+        ],
+        "title": "QueryClockBoundaryResponse",
+        "type": "object"
+      },
+      "QueryPhase": {
+        "enum": [
+          "PRE_OPEN",
+          "POST_CLOSE"
+        ],
+        "type": "string"
+      },
       "ReactivateStrategyRequest": {
         "description": "Reactivate one published version with an optimistic pointer CAS guard.",
         "properties": {
@@ -30713,6 +31652,123 @@
           "idempotency_key"
         ],
         "title": "RecoverPaperSessionBody",
+        "type": "object"
+      },
+      "RefetchActionReceiptResponse": {
+        "description": "Execution receipt returned by ``POST /api/v1/system/actions/refetch``.",
+        "properties": {
+          "action": {
+            "const": "refetch",
+            "default": "refetch",
+            "title": "Action",
+            "type": "string"
+          },
+          "dataset_key": {
+            "title": "Dataset Key",
+            "type": "string"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "number"
+          },
+          "generation_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generation Id"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "rows_fetched": {
+            "title": "Rows Fetched",
+            "type": "integer"
+          },
+          "rows_written": {
+            "title": "Rows Written",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "dataset_key",
+          "status",
+          "rows_fetched",
+          "rows_written",
+          "duration_ms"
+        ],
+        "title": "RefetchActionReceiptResponse",
+        "type": "object"
+      },
+      "RefetchActionRequest": {
+        "additionalProperties": false,
+        "description": "Request body for ``POST /api/v1/system/actions/refetch``.",
+        "properties": {
+          "dataset_key": {
+            "description": "Target lake dataset key",
+            "minLength": 1,
+            "title": "Dataset Key",
+            "type": "string"
+          },
+          "target_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Target business date (defaults to today)",
+            "title": "Target Date"
+          },
+          "wave": {
+            "anyOf": [
+              {
+                "enum": [
+                  "wave4",
+                  "wave1",
+                  "wave2",
+                  "wave3",
+                  "weekly",
+                  "monthly"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional explicit wave context",
+            "title": "Wave"
+          }
+        },
+        "required": [
+          "dataset_key"
+        ],
+        "title": "RefetchActionRequest",
         "type": "object"
       },
       "RegimeDiagnosticsResponse": {
@@ -33988,6 +35044,91 @@
         "title": "SubmitReviewRequest",
         "type": "object"
       },
+      "SystemDataHealthResponse": {
+        "description": "Full System v2 data health payload for ``GET /api/v1/system/data-health``.",
+        "properties": {
+          "affected_uses": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Affected Uses",
+            "type": "array"
+          },
+          "anomalies": {
+            "items": {
+              "$ref": "#/components/schemas/DqAnomalyResponse"
+            },
+            "title": "Anomalies",
+            "type": "array"
+          },
+          "current_clock": {
+            "$ref": "#/components/schemas/QueryClockBoundaryResponse"
+          },
+          "datasets": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetHealthEntryResponse"
+            },
+            "title": "Datasets",
+            "type": "array"
+          },
+          "drift_logs": {
+            "items": {
+              "$ref": "#/components/schemas/HistoricalDriftResponse"
+            },
+            "title": "Drift Logs",
+            "type": "array"
+          },
+          "overall_status": {
+            "enum": [
+              "healthy",
+              "degraded",
+              "critical"
+            ],
+            "title": "Overall Status",
+            "type": "string"
+          },
+          "sqlite_budget_bytes": {
+            "title": "Sqlite Budget Bytes",
+            "type": "integer"
+          },
+          "sqlite_size_bytes": {
+            "title": "Sqlite Size Bytes",
+            "type": "integer"
+          },
+          "sqlite_within_budget": {
+            "title": "Sqlite Within Budget",
+            "type": "boolean"
+          },
+          "upstream_sources": {
+            "items": {
+              "$ref": "#/components/schemas/UpstreamSourceStatusResponse"
+            },
+            "title": "Upstream Sources",
+            "type": "array"
+          },
+          "waves": {
+            "items": {
+              "$ref": "#/components/schemas/WaveHealthSummaryResponse"
+            },
+            "title": "Waves",
+            "type": "array"
+          }
+        },
+        "required": [
+          "overall_status",
+          "current_clock",
+          "waves",
+          "datasets",
+          "anomalies",
+          "drift_logs",
+          "sqlite_size_bytes",
+          "sqlite_budget_bytes",
+          "sqlite_within_budget",
+          "upstream_sources"
+        ],
+        "title": "SystemDataHealthResponse",
+        "type": "object"
+      },
       "SystemFeatures": {
         "description": "Product capabilities exposed by the status endpoint.",
         "properties": {
@@ -35308,6 +36449,51 @@
         "title": "UpdateUniverseRequest",
         "type": "object"
       },
+      "UpstreamSourceStatusResponse": {
+        "description": "Read-only upstream source readiness (never contains credentials).",
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "primary",
+              "secondary",
+              "emergency_fallback"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "degraded",
+              "standby",
+              "unconfigured"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "role",
+          "active",
+          "status",
+          "detail"
+        ],
+        "title": "UpstreamSourceStatusResponse",
+        "type": "object"
+      },
       "Valuation": {
         "description": "估值指标响应模型.\n\nAttributes:\n    instrument_id: 标的 ID\n    trade_date: 交易日期\n    pe_ratio: 市盈率 (可选)\n    pb_ratio: 市净率\n    ps_ratio: 市销率 (可选)\n    dividend_yield: 股息率 (可选)\n    market_cap: 市值",
         "properties": {
@@ -35395,6 +36581,302 @@
           "reason"
         ],
         "title": "VoidFillRequest",
+        "type": "object"
+      },
+      "WatchlistQuoteItemResponse": {
+        "description": "Single Watchlist quote item with explicit quote_date and missing_reason.",
+        "properties": {
+          "asset_class": {
+            "title": "Asset Class",
+            "type": "string"
+          },
+          "change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change"
+          },
+          "change_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Pct"
+          },
+          "close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close"
+          },
+          "instrument_id": {
+            "title": "Instrument Id",
+            "type": "integer"
+          },
+          "missing_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "NO_QUOTE_ON_DATE",
+                  "NO_HISTORY"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing Reason"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "prev_close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev Close"
+          },
+          "quote_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote Date"
+          },
+          "ticker": {
+            "title": "Ticker",
+            "type": "string"
+          },
+          "waiting_update": {
+            "default": false,
+            "title": "Waiting Update",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "instrument_id",
+          "ticker",
+          "name",
+          "asset_class"
+        ],
+        "title": "WatchlistQuoteItemResponse",
+        "type": "object"
+      },
+      "WatchlistQuotesQuery": {
+        "additionalProperties": false,
+        "description": "Watchlist mixed-date / common-date quotes query (local-129).",
+        "properties": {
+          "as_of_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "可选 QueryClock 观察日",
+            "title": "As Of Date"
+          },
+          "instrument_ids": {
+            "description": "自选标的 ID 列表",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Instrument Ids",
+            "type": "array"
+          },
+          "mode": {
+            "default": "latest",
+            "description": "latest=各标的最新行情; common_date=共同交易日对齐(缺失不填0)",
+            "enum": [
+              "latest",
+              "common_date"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "phase": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QueryPhase"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "可选 QueryClock 阶段"
+          },
+          "target_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "可选指定对齐日期（common_date 模式下优先）",
+            "title": "Target Date"
+          }
+        },
+        "required": [
+          "instrument_ids"
+        ],
+        "title": "WatchlistQuotesQuery",
+        "type": "object"
+      },
+      "WatchlistQuotesResponse": {
+        "description": "Watchlist quotes batch with independent asset-class latest publishable dates.",
+        "properties": {
+          "asset_class_latest_dates": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Asset Class Latest Dates",
+            "type": "object"
+          },
+          "common_trade_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Common Trade Date"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/WatchlistQuoteItemResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "mode": {
+            "enum": [
+              "latest",
+              "common_date"
+            ],
+            "title": "Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode",
+          "items"
+        ],
+        "title": "WatchlistQuotesResponse",
+        "type": "object"
+      },
+      "WaveHealthSummaryResponse": {
+        "description": "Status summary for one decoupled Data Layer v2 ingestion wave.",
+        "properties": {
+          "cron": {
+            "title": "Cron",
+            "type": "string"
+          },
+          "failed_datasets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Failed Datasets",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "last_duration_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Duration Ms"
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "latest_status": {
+            "title": "Latest Status",
+            "type": "string"
+          },
+          "ready_datasets": {
+            "title": "Ready Datasets",
+            "type": "integer"
+          },
+          "schedule_time_shanghai": {
+            "title": "Schedule Time Shanghai",
+            "type": "string"
+          },
+          "total_datasets": {
+            "title": "Total Datasets",
+            "type": "integer"
+          },
+          "wave": {
+            "title": "Wave",
+            "type": "string"
+          }
+        },
+        "required": [
+          "wave",
+          "label",
+          "schedule_time_shanghai",
+          "cron",
+          "latest_status",
+          "ready_datasets",
+          "total_datasets"
+        ],
+        "title": "WaveHealthSummaryResponse",
         "type": "object"
       },
       "WorkstationBaselineStatus": {
@@ -50486,6 +51968,43 @@
             }
           },
           {
+            "in": "query",
+            "name": "as_of_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "As Of Date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "phase",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "PRE_OPEN",
+                    "POST_CLOSE"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Phase"
+            }
+          },
+          {
             "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
             "in": "header",
             "name": "X-Ditto-API-Contract-Version",
@@ -51358,6 +52877,123 @@
         "x-ditto-maturity": "initial-focus"
       }
     },
+    "/api/v1/market/watchlist-quotes": {
+      "post": {
+        "description": "Query Watchlist quotes in mixed-date ``latest`` or exact ``common_date`` mode.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "market_post_watchlist_quotes",
+        "parameters": [
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WatchlistQuotesQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_WatchlistQuotesResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Post Watchlist Quotes",
+        "tags": [
+          "market"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
     "/api/v1/metadata/etf-candidates": {
       "get": {
         "description": "Compare ETFs by exposure using one explicit published reference snapshot.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
@@ -52014,6 +53650,177 @@
           }
         },
         "summary": "List Instruments",
+        "tags": [
+          "metadata"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
+    "/api/v1/metadata/instruments/summary": {
+      "get": {
+        "description": "Return exact server-side total and per-exchange counts for filtered catalog.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "metadata_get_instruments_summary",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "asset_class",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/AssetClass"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Asset Class"
+            }
+          },
+          {
+            "in": "query",
+            "name": "exchange",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Exchange"
+            }
+          },
+          {
+            "in": "query",
+            "name": "is_active",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Is Active"
+            }
+          },
+          {
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Search"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_InstrumentCatalogSummaryResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Get Instruments Summary",
         "tags": [
           "metadata"
         ],
@@ -64361,6 +66168,561 @@
         "x-ditto-maturity": "initial-focus"
       }
     },
+    "/api/v1/system/actions/backup-sqlite": {
+      "post": {
+        "description": "Create a verified online SQLite hot backup and return exact receipt.\n\nCapability maturity: `infrastructure`. Foundation surface supporting product workflows.",
+        "operationId": "system_action_backup_sqlite",
+        "parameters": [
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_BackupSqliteReceiptResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Action Backup Sqlite",
+        "tags": [
+          "system"
+        ],
+        "x-ditto-maturity": "infrastructure"
+      }
+    },
+    "/api/v1/system/actions/doctor": {
+      "post": {
+        "description": "Run Tier 1 Parquet + Tier 2 SQLite doctor inspection and return real receipt.\n\nCapability maturity: `infrastructure`. Foundation surface supporting product workflows.",
+        "operationId": "system_action_doctor",
+        "parameters": [
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_DoctorActionReceiptResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Action Run Doctor",
+        "tags": [
+          "system"
+        ],
+        "x-ditto-maturity": "infrastructure"
+      }
+    },
+    "/api/v1/system/actions/fallback-source": {
+      "post": {
+        "description": "Toggle manual ``fuyao_fallback`` emergency source and persist state.\n\nCapability maturity: `infrastructure`. Foundation surface supporting product workflows.",
+        "operationId": "system_action_fallback_source",
+        "parameters": [
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FallbackSourceActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_FallbackSourceReceiptResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Action Toggle Fallback Source",
+        "tags": [
+          "system"
+        ],
+        "x-ditto-maturity": "infrastructure"
+      }
+    },
+    "/api/v1/system/actions/refetch": {
+      "post": {
+        "description": "Trigger targeted refetch for one Tier 1 dataset and return execution receipt.\n\nCapability maturity: `infrastructure`. Foundation surface supporting product workflows.",
+        "operationId": "system_action_refetch",
+        "parameters": [
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefetchActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_RefetchActionReceiptResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Action Refetch Dataset",
+        "tags": [
+          "system"
+        ],
+        "x-ditto-maturity": "infrastructure"
+      }
+    },
+    "/api/v1/system/data-health": {
+      "get": {
+        "description": "Read Data Layer v2 health: affected uses, waves, 26 datasets, DQ & drift.\n\nCapability maturity: `infrastructure`. Foundation surface supporting product workflows.",
+        "operationId": "system_get_data_health",
+        "parameters": [
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_SystemDataHealthResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Get System Data Health",
+        "tags": [
+          "system"
+        ],
+        "x-ditto-maturity": "infrastructure"
+      }
+    },
     "/api/v1/technical-analysis/snapshots/query": {
       "post": {
         "description": "Compute one exact snapshot from retained, server-resolved data.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
@@ -65689,6 +68051,11 @@
     {
       "description": "Capability maturity: `infrastructure`. Foundation surface supporting product workflows.",
       "name": "source",
+      "x-ditto-maturity": "infrastructure"
+    },
+    {
+      "description": "Capability maturity: `infrastructure`. Foundation surface supporting product workflows.",
+      "name": "system",
       "x-ditto-maturity": "infrastructure"
     },
     {

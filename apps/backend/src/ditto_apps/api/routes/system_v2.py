@@ -1,0 +1,272 @@
+"""System v2 Data Health & Operator Action HTTP routes (Data Layer v2)."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import date
+from typing import Annotated
+
+from dishka import FromComponent
+from dishka.integrations.fastapi import inject
+from ditto_application.processes.ingestion.system_v2_actions import (
+    SystemV2OperatorActions,
+)
+from ditto_application.queries.system_data_health import SystemDataHealthQueryService
+from fastapi import APIRouter
+
+from ditto_apps.models.common import APIResponse
+from ditto_apps.models.system_v2 import (
+    BackupSqliteReceiptResponse,
+    DatasetHealthEntryResponse,
+    DoctorActionReceiptResponse,
+    DoctorCheckItemResponse,
+    DqAnomalyResponse,
+    FallbackSourceActionRequest,
+    FallbackSourceReceiptResponse,
+    HistoricalDriftResponse,
+    QueryClockBoundaryResponse,
+    RefetchActionReceiptResponse,
+    RefetchActionRequest,
+    SystemDataHealthResponse,
+    UpstreamSourceStatusResponse,
+    WaveHealthSummaryResponse,
+)
+
+__all__ = ["router"]
+
+router = APIRouter(prefix="/system", tags=["system"])
+
+
+@router.get(
+    "/data-health",
+    response_model=APIResponse[SystemDataHealthResponse],
+    operation_id="system_get_data_health",
+)
+@inject
+async def get_system_data_health(
+    service: Annotated[SystemDataHealthQueryService, FromComponent()],
+) -> APIResponse[SystemDataHealthResponse]:
+    """Read Data Layer v2 health: affected uses, waves, 26 datasets, DQ & drift."""
+    view = await asyncio.to_thread(service.get_data_health)
+    return APIResponse(
+        data=SystemDataHealthResponse(
+            overall_status=view.overall_status,
+            affected_uses=list(view.affected_uses),
+            current_clock=QueryClockBoundaryResponse(
+                as_of_date=view.current_clock.as_of_date.isoformat(),
+                phase=view.current_clock.phase,
+            ),
+            waves=[
+                WaveHealthSummaryResponse(
+                    wave=w.wave,
+                    label=w.label,
+                    schedule_time_shanghai=w.schedule_time_shanghai,
+                    cron=w.cron,
+                    latest_status=w.latest_status,
+                    last_run_at=w.last_run_at,
+                    last_duration_ms=w.last_duration_ms,
+                    ready_datasets=w.ready_datasets,
+                    total_datasets=w.total_datasets,
+                    failed_datasets=list(w.failed_datasets),
+                )
+                for w in view.waves
+            ],
+            datasets=[
+                DatasetHealthEntryResponse(
+                    dataset_key=d.dataset_key,
+                    family=d.family,
+                    wave=d.wave,
+                    latest_business_date=(
+                        d.latest_business_date.isoformat()
+                        if d.latest_business_date
+                        else None
+                    ),
+                    row_count=d.row_count,
+                    lake_generation_id=d.lake_generation_id,
+                    status=d.status,
+                    source=d.source,
+                    degraded_reason=d.degraded_reason,
+                    optional_skip=d.optional_skip,
+                    updated_at=d.updated_at,
+                )
+                for d in view.datasets
+            ],
+            anomalies=[
+                DqAnomalyResponse(
+                    anomaly_id=a.anomaly_id,
+                    dataset_key=a.dataset_key,
+                    trade_date=a.trade_date.isoformat() if a.trade_date else None,
+                    instrument_id=a.instrument_id,
+                    ts_code=a.ts_code,
+                    severity=a.severity,
+                    rule_code=a.rule_code,
+                    reason=a.reason,
+                    disposition=a.disposition,
+                    detected_at=a.detected_at,
+                    resolved_at=a.resolved_at,
+                )
+                for a in view.anomalies
+            ],
+            drift_logs=[
+                HistoricalDriftResponse(
+                    drift_id=dl.drift_id,
+                    dataset_key=dl.dataset_key,
+                    partition_key=dl.partition_key,
+                    business_date_min=(
+                        dl.business_date_min.isoformat()
+                        if dl.business_date_min
+                        else None
+                    ),
+                    business_date_max=(
+                        dl.business_date_max.isoformat()
+                        if dl.business_date_max
+                        else None
+                    ),
+                    rows_added=dl.rows_added,
+                    rows_removed=dl.rows_removed,
+                    rows_modified=dl.rows_modified,
+                    sample_keys=list(dl.sample_keys),
+                    recorded_at=dl.recorded_at,
+                )
+                for dl in view.drift_logs
+            ],
+            sqlite_size_bytes=view.sqlite_size_bytes,
+            sqlite_budget_bytes=view.sqlite_budget_bytes,
+            sqlite_within_budget=view.sqlite_within_budget,
+            upstream_sources=[
+                UpstreamSourceStatusResponse(
+                    provider=s.provider,
+                    role=s.role,
+                    active=s.active,
+                    status=s.status,
+                    detail=s.detail,
+                )
+                for s in view.upstream_sources
+            ],
+        )
+    )
+
+
+@router.post(
+    "/actions/refetch",
+    response_model=APIResponse[RefetchActionReceiptResponse],
+    operation_id="system_action_refetch",
+)
+@inject
+async def action_refetch_dataset(
+    body: RefetchActionRequest,
+    actions: Annotated[SystemV2OperatorActions, FromComponent()],
+) -> APIResponse[RefetchActionReceiptResponse]:
+    """Trigger targeted refetch for one Tier 1 dataset and return execution receipt."""
+    target = body.target_date or date.today()
+    outcome = await asyncio.to_thread(
+        actions.refetch_dataset,
+        dataset_key=body.dataset_key,
+        target_date=target,
+        wave=body.wave,
+    )
+    return APIResponse(
+        data=RefetchActionReceiptResponse(
+            ok=outcome.status in {"success", "degraded", "skipped"},
+            dataset_key=outcome.dataset_key,
+            status=outcome.status,
+            rows_fetched=outcome.rows_fetched,
+            rows_written=outcome.rows_written,
+            generation_id=outcome.generation_id,
+            duration_ms=round(outcome.duration_ms, 2),
+            detail=outcome.error_message,
+        )
+    )
+
+
+@router.post(
+    "/actions/doctor",
+    response_model=APIResponse[DoctorActionReceiptResponse],
+    operation_id="system_action_doctor",
+)
+@inject
+async def action_run_doctor(
+    actions: Annotated[SystemV2OperatorActions, FromComponent()],
+) -> APIResponse[DoctorActionReceiptResponse]:
+    """Run Tier 1 Parquet + Tier 2 SQLite doctor inspection and return real receipt."""
+    report = await asyncio.to_thread(actions.run_doctor)
+    return APIResponse(
+        data=DoctorActionReceiptResponse(
+            ok=report.ok,
+            checked_at=report.checked_at,
+            duration_ms=round(report.duration_ms, 2),
+            sqlite_integrity=report.sqlite_integrity,
+            sqlite_size_bytes=report.sqlite_size_bytes,
+            sqlite_budget_bytes=report.sqlite_budget_bytes,
+            sqlite_within_budget=report.sqlite_within_budget,
+            latest_backup_valid=report.latest_backup_valid,
+            parquet_files_checked=report.parquet_files_checked,
+            parquet_errors=list(report.parquet_errors),
+            dataset_watermarks_count=report.dataset_watermarks_count,
+            open_anomaly_count=report.open_anomaly_count,
+            recent_drift_count=report.recent_drift_count,
+            checks=[
+                DoctorCheckItemResponse(
+                    name=c.name,
+                    status=c.status,
+                    detail=c.detail,
+                    duration_ms=round(c.duration_ms, 2),
+                )
+                for c in report.checks
+            ],
+        )
+    )
+
+
+@router.post(
+    "/actions/backup-sqlite",
+    response_model=APIResponse[BackupSqliteReceiptResponse],
+    operation_id="system_action_backup_sqlite",
+)
+@inject
+async def action_backup_sqlite(
+    actions: Annotated[SystemV2OperatorActions, FromComponent()],
+) -> APIResponse[BackupSqliteReceiptResponse]:
+    """Create a verified online SQLite hot backup and return exact receipt."""
+    receipt = await asyncio.to_thread(actions.backup_sqlite)
+    return APIResponse(
+        data=BackupSqliteReceiptResponse(
+            ok=receipt.integrity_ok,
+            backup_path=str(receipt.backup_path),
+            compression=receipt.compression,
+            raw_bytes=receipt.raw_bytes,
+            compressed_bytes=receipt.compressed_bytes,
+            sha256=receipt.sha256,
+            integrity_ok=receipt.integrity_ok,
+            duration_ms=round(receipt.duration_ms, 2),
+            created_at=receipt.created_at,
+        )
+    )
+
+
+@router.post(
+    "/actions/fallback-source",
+    response_model=APIResponse[FallbackSourceReceiptResponse],
+    operation_id="system_action_fallback_source",
+)
+@inject
+async def action_toggle_fallback_source(
+    body: FallbackSourceActionRequest,
+    actions: Annotated[SystemV2OperatorActions, FromComponent()],
+) -> APIResponse[FallbackSourceReceiptResponse]:
+    """Toggle manual ``fuyao_fallback`` emergency source and persist state."""
+    receipt = await asyncio.to_thread(
+        actions.set_fallback_source,
+        enabled=body.enabled,
+        reason=body.reason,
+    )
+    return APIResponse(
+        data=FallbackSourceReceiptResponse(
+            ok=True,
+            enabled=receipt.enabled,
+            active_source=receipt.active_source,
+            reason=receipt.reason,
+            updated_at=receipt.updated_at,
+            duration_ms=round(receipt.duration_ms, 2),
+        )
+    )

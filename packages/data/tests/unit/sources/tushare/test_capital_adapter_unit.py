@@ -83,6 +83,54 @@ class TestCapitalTushareAdapterFetchValuationMetrics:
         assert len(result) == 0
         assert "source_ticker" in result.columns
 
+    def test_fetch_valuation_metrics_extracts_v2_columns_and_normalizes_units(
+        self,
+        mocker: pytest_mock.MockFixture,
+    ) -> None:
+        """daily_basic adds v2 fields and converts 万元->元, 万股->股, %->decimal."""
+        mock_response = pl.DataFrame(
+            {
+                "ts_code": ["000001.SZ"],
+                "trade_date": ["20260605"],
+                "pe": [8.5],
+                "pe_ttm": [8.1],
+                "pb": [0.75],
+                "ps": [1.4],
+                "ps_ttm": [1.35],
+                "dv_ratio": [4.5],  # % -> 0.045
+                "dv_ttm": [4.8],  # % -> 0.048
+                "total_mv": [20_000_000.0],  # 万元 -> 2e11 元
+                "circ_mv": [18_000_000.0],  # 万元 -> 1.8e11 元
+                "turnover_rate_f": [2.25],  # % -> 0.0225
+                "volume_ratio": [1.35],
+                "free_share": [1_500_000.0],  # 万股 -> 1.5e10 股
+            }
+        )
+        mock_client = mocker.Mock()
+        mock_client.query.return_value = mock_response
+
+        adapter = CapitalTushareAdapter(_client=mock_client)
+        result = adapter.fetch_valuation_metrics(trade_date="20260605")
+
+        requested = set(mock_client.query.call_args.kwargs["fields"].split(","))
+        assert {
+            "pe_ttm",
+            "ps_ttm",
+            "dv_ttm",
+            "circ_mv",
+            "turnover_rate_f",
+            "volume_ratio",
+        }.issubset(requested)
+        assert result["pe_ttm"][0] == pytest.approx(8.1)
+        assert result["ps_ttm"][0] == pytest.approx(1.35)
+        assert result["dividend_yield"][0] == pytest.approx(0.045)
+        assert result["dv_ttm"][0] == pytest.approx(0.048)
+        assert result["market_cap"][0] == pytest.approx(2.0e11)
+        assert result["circ_mv"][0] == pytest.approx(1.8e11)
+        assert result["turnover_rate_f"][0] == pytest.approx(0.0225)
+        assert result["volume_ratio"][0] == pytest.approx(1.35)
+        assert result["free_float_shares"][0] == pytest.approx(1.5e10)
+
 
 class TestCapitalTushareAdapterFetchDividend:
     """Tests for fetch_dividend method."""

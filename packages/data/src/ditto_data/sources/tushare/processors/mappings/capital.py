@@ -6,7 +6,11 @@ import polars as pl
 
 from ditto_data.sources.tushare.processors.column_mapping import ColumnMapping
 
-# Valuation Metrics (PE/PB) - PIT data
+# Valuation Metrics (PE/PB/PS/MV/Turnover) - PIT data
+# Unit normalization per Data Layer v2 canonical units:
+# - total_mv / circ_mv: Tushare 万元 -> RMB yuan (* 10_000)
+# - free_share: Tushare 万股 -> shares (* 10_000)
+# - dv_ratio / dv_ttm / turnover_rate_f: Tushare % -> decimal (/ 100)
 VALUATION_METRICS_MAPPING = ColumnMapping(
     rename={
         "ts_code": "source_ticker",
@@ -20,26 +24,43 @@ VALUATION_METRICS_MAPPING = ColumnMapping(
     date_columns={"trade_date": "%Y%m%d"},
     float_columns=[
         "pe_ratio",
+        "pe_ttm",
         "pb_ratio",
         "ps_ratio",
+        "ps_ttm",
         "dividend_yield",
+        "dv_ttm",
         "market_cap",
+        "circ_mv",
+        "turnover_rate_f",
+        "volume_ratio",
         "free_float_shares",
     ],
     computed_columns={
         "knowledge_date": pl.col("trade_date") + pl.duration(days=1),
+        "dividend_yield": pl.col("dividend_yield") / 100.0,
+        "dv_ttm": pl.col("dv_ttm") / 100.0,
+        "market_cap": pl.col("market_cap") * 10_000.0,
+        "circ_mv": pl.col("circ_mv") * 10_000.0,
+        "turnover_rate_f": pl.col("turnover_rate_f") / 100.0,
         # Tushare daily_basic publishes free_share in units of 10,000 shares.
-        "free_float_shares": pl.col("free_float_shares") * 10_000,
+        "free_float_shares": pl.col("free_float_shares") * 10_000.0,
     },
     output_columns=(
         "source_ticker",
         "trade_date",
         "knowledge_date",
         "pe_ratio",
+        "pe_ttm",
         "pb_ratio",
         "ps_ratio",
+        "ps_ttm",
         "dividend_yield",
+        "dv_ttm",
         "market_cap",
+        "circ_mv",
+        "turnover_rate_f",
+        "volume_ratio",
         "free_float_shares",
     ),
 )

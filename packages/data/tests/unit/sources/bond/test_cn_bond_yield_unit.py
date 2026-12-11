@@ -1,0 +1,190 @@
+"""Unit tests for CnBondYieldProvider (Eastmoney, ChinaBond, yc_cb, L3 degrade)."""
+
+from __future__ import annotations
+
+from datetime import date
+
+import httpx
+import polars as pl
+import pytest
+from ditto_data.sources.bond.cn_bond_yield import (
+    CN_BOND_YIELD_CODES,
+    CnBondYieldProvider,
+    cross_check_with_fred_monthly,
+)
+
+
+@pytest.mark.unit
+def test_cn_bond_yield_eastmoney_parses_exact_tenors_in_decimal(respx_mock) -> None:
+    respx_mock.get("https://datacenter-web.eastmoney.com/api/data/v1/get").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "success": True,
+                "result": {
+                    "pages": 1,
+                    "count": 2,
+                    "data": [
+                        {
+                            "SOLAR_DATE": "2026-06-05 00:00:00",
+                            "EMM00588704": 1.1093,  # 2Y
+                            "EMM00166462": 1.2646,  # 5Y
+                            "EMM00166466": 1.5173,  # 10Y
+                            "EMM00166469": 1.9763,  # 30Y
+                        },
+                        {
+                            "SOLAR_DATE": "2026-06-04 00:00:00",
+                            "EMM00588704": 1.1200,
+                            "EMM00166462": 1.2700,
+                            "EMM00166466": 1.5300,
+                            "EMM00166469": 1.9900,
+                        },
+                    ],
+                },
+            },
+        )
+    )
+
+    provider = CnBondYieldProvider(provider_mode="eastmoney", min_request_interval=0.0)
+    result = provider.fetch(
+        start_date=date(2026, 6, 4),
+        end_date=date(2026, 6, 5),
+    )
+
+    assert not result.degraded
+    assert result.frame.height == 8
+    rows = {
+        (r["indicator_code"], r["obs_date"]): r["value"]
+        for r in result.frame.to_dicts()
+    }
+    assert rows[("CN_BOND_YIELD_2Y", date(2026, 6, 5))] == pytest.approx(0.011093)
+    assert rows[("CN_BOND_YIELD_5Y", date(2026, 6, 5))] == pytest.approx(0.012646)
+    assert rows[("CN_BOND_YIELD_10Y", date(2026, 6, 5))] == pytest.approx(0.015173)
+    assert rows[("CN_BOND_YIELD_30Y", date(2026, 6, 5))] == pytest.approx(0.019763)
+    assert set(CN_BOND_YIELD_CODES) == {
+        "CN_BOND_YIELD_1Y",
+        "CN_BOND_YIELD_2Y",
+        "CN_BOND_YIELD_5Y",
+        "CN_BOND_YIELD_10Y",
+        "CN_BOND_YIELD_30Y",
+    }
+
+
+@pytest.mark.unit
+def test_cn_bond_yield_chinabond_parses_all_five_tenors(respx_mock) -> None:
+    html = """
+    <table>
+      <tr><td>1.0</td><td>1.1104</td></tr>
+      <tr><td>2.0</td><td>1.1093</td></tr>
+      <tr><td>5.0</td><td>1.2646</td></tr>
+      <tr><td>10.0</td><td>1.5173</td></tr>
+      <tr><td>30.0</td><td>1.9763</td></tr>
+    </table>
+    """
+    respx_mock.post("https://yield.chinabond.com.cn/cbweb-mn/yc/ycDetail").mock(
+        return_value=httpx.Response(200, text=html)
+    )
+
+    provider = CnBondYieldProvider(provider_mode="chinabond", min_request_interval=0.0)
+    result = provider.fetch(
+        start_date=date(2026, 6, 5),
+        end_date=date(2026, 6, 5),
+    )
+
+    assert result.frame.height == 5
+    by_code = {r["indicator_code"]: r["value"] for r in result.frame.to_dicts()}
+    assert by_code["CN_BOND_YIELD_1Y"] == pytest.approx(0.011104)
+    assert by_code["CN_BOND_YIELD_10Y"] == pytest.approx(0.015173)
+    assert by_code["CN_BOND_YIELD_30Y"] == pytest.approx(0.019763)
+
+
+@pytest.mark.unit
+def test_cn_bond_yield_carry_forward_and_bounds_degradation(respx_mock) -> None:
+    # Out-of-bounds value (12.0% > 8.0%) triggers carry-forward from T-1 with L3 alert
+    respx_mock.get("https://datacenter-web.eastmoney.com/api/data/v1/get").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "success": True,
+                "result": {
+                    "pages": 1,
+                    "count": 1,
+                    "data": [
+                        {
+                            "SOLAR_DATE": "2026-06-05 00:00:00",
+                            "EMM00588704": 12.0,
+                            "EMM00166462": 12.0,
+                            "EMM00166466": 12.0,
+                            "EMM00166469": 12.0,
+                        }
+                    ],
+                },
+            },
+        )
+    )
+    prior_frame = pl.DataFrame(
+        {
+            "indicator_code": ["CN_BOND_YIELD_10Y"],
+            "obs_date": [date(2026, 6, 4)],
+            "period_end": [date(2026, 6, 4)],
+            "available_date": [date(2026, 6, 4)],
+            "value": [0.0185],
+            "frequency": ["daily"],
+            "source": ["eastmoney"],
+        }
+    )
+
+    provider = CnBondYieldProvider(provider_mode="eastmoney", min_request_interval=0.0)
+    degraded = provider.fetch(
+        start_date=date(2026, 6, 5),
+        end_date=date(2026, 6, 5),
+        prior_frame=prior_frame,
+        carry_forward_days_used=2,
+    )
+    assert degraded.degraded is True
+    assert degraded.severity == "L3_DEGRADE_WITH_BADGE"
+    assert degraded.carry_forward_days == 3
+    assert degraded.frame["value"][0] == pytest.approx(0.0185)
+    assert degraded.frame["obs_date"][0] == date(2026, 6, 5)
+
+    # Exceeding 5 trading days of carry-forward must fail closed
+    with pytest.raises(RuntimeError, match="5 trading days"):
+        provider.fetch(
+            start_date=date(2026, 6, 5),
+            end_date=date(2026, 6, 5),
+            prior_frame=prior_frame,
+            carry_forward_days_used=5,
+        )
+
+
+@pytest.mark.unit
+def test_cn_bond_yield_tushare_yc_cb_mode_and_fred_monthly_crosscheck() -> None:
+    class _StubBondAdapter:
+        def fetch_bond_yield(
+            self, codes: list[str], start_date: str, end_date: str
+        ) -> pl.DataFrame:
+            return pl.DataFrame(
+                {
+                    "indicator_code": ["CN_BOND_YIELD_10Y"],
+                    "date": [date(2026, 6, 5)],
+                    "value": [1.85],  # percent from yc_cb
+                }
+            )
+
+    provider = CnBondYieldProvider(
+        provider_mode="tushare_yc_cb",
+        tushare_adapter=_StubBondAdapter(),
+        min_request_interval=0.0,
+    )
+    result = provider.fetch(start_date=date(2026, 6, 5), end_date=date(2026, 6, 5))
+    assert result.frame["value"][0] == pytest.approx(0.0185)
+    assert result.frame["source"][0] == "tushare_yc_cb"
+
+    # Cross-check against FRED monthly IRLTLT01CNM156N
+    fred_monthly = pl.DataFrame({"obs_date": [date(2026, 6, 1)], "value": [0.0188]})
+    ok_check = cross_check_with_fred_monthly(result.frame, fred_monthly)
+    assert ok_check.within_tolerance is True
+
+    divergent = pl.DataFrame({"obs_date": [date(2026, 6, 1)], "value": [0.0450]})
+    bad_check = cross_check_with_fred_monthly(result.frame, divergent)
+    assert bad_check.within_tolerance is False

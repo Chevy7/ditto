@@ -16,6 +16,7 @@ from enum import StrEnum
 from typing import Annotated, Any, Literal, Self
 
 import polars as pl
+from ditto_kernel.query_clock import QueryClock, QueryPhase
 from pydantic import (
     AwareDatetime,
     BaseModel,
@@ -83,6 +84,14 @@ class BarsQuery(BaseModel):
         description="显式允许 experimental 数据集进入研究态查询",
     )
     limit: int = Field(default=1000, ge=1, le=10000, description="返回数量限制")
+    as_of_date: DateField = Field(
+        default=None,
+        description="可选 QueryClock 观察日 (与 phase 成对提供, 启用 PIT 截断)",
+    )
+    phase: QueryPhase | None = Field(
+        default=None,
+        description="可选 QueryClock 阶段 (PRE_OPEN/POST_CLOSE, 与 as_of_date 成对)",
+    )
 
     model_config = ConfigDict(
         strict=True,
@@ -92,12 +101,12 @@ class BarsQuery(BaseModel):
     @model_validator(mode="after")
     def validate_date_range(self) -> Self:
         """
-        验证日期范围: start_date <= end_date.
+        验证日期范围: start_date <= end_date，并严格成对校验可选 QueryClock。
 
         如果只提供了一个日期，则跳过校验。
 
         Raises:
-            ValueError: 如果 start_date > end_date
+            ValueError: 如果 start_date > end_date 或 QueryClock 半截提供
 
         """
         if (
@@ -110,6 +119,11 @@ class BarsQuery(BaseModel):
                 f"end_date ({self.end_date})"
             )
             raise ValueError(msg)
+        if (self.as_of_date is None) != (self.phase is None):
+            msg = "as_of_date and phase must be provided together as a QueryClock pair"
+            raise ValueError(msg)
+        if self.as_of_date is not None and self.phase is not None:
+            QueryClock(as_of_date=self.as_of_date, phase=self.phase)
         return self
 
 
@@ -156,11 +170,19 @@ class MarketChartQuery(BaseModel):
     adjustment: AdjustmentField = Adjustment.NONE
     allow_experimental_data: bool = False
     as_of: AwareDatetime | None = None
+    as_of_date: date | None = None
+    phase: QueryPhase | None = None
 
     @model_validator(mode="after")
     def valid_range(self) -> Self:
         if self.start_date > self.end_date:
             raise ValueError("start_date must not exceed end_date")
+        if (self.as_of_date is None) != (self.phase is None):
+            raise ValueError(
+                "as_of_date and phase must be provided together as a QueryClock pair"
+            )
+        if self.as_of_date is not None and self.phase is not None:
+            QueryClock(as_of_date=self.as_of_date, phase=self.phase)
         return self
 
 
@@ -273,6 +295,78 @@ class EtfNavQuery(BaseModel):
     instrument_id: int = Field(description="标的 ID")
     start_date: DateField = Field(default=None, description="开始日期")
     end_date: DateField = Field(default=None, description="结束日期")
+    as_of_date: DateField = Field(default=None, description="可选 QueryClock 观察日")
+    phase: QueryPhase | None = Field(default=None, description="可选 QueryClock 阶段")
+
+    @model_validator(mode="after")
+    def validate_query_clock(self) -> Self:
+        """Validate optional paired QueryClock parameters fail-closed."""
+        if (self.as_of_date is None) != (self.phase is None):
+            raise ValueError(
+                "as_of_date and phase must be provided together as a QueryClock pair"
+            )
+        if self.as_of_date is not None and self.phase is not None:
+            QueryClock(as_of_date=self.as_of_date, phase=self.phase)
+        return self
+
+
+class WatchlistQuotesQuery(BaseModel):
+    """Watchlist mixed-date / common-date quotes query (local-129)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    instrument_ids: list[int] = Field(
+        min_length=1, max_length=200, description="自选标的 ID 列表"
+    )
+    mode: Literal["latest", "common_date"] = Field(
+        default="latest",
+        description="latest=各标的最新行情; common_date=共同交易日对齐(缺失不填0)",
+    )
+    target_date: date | None = Field(
+        default=None, description="可选指定对齐日期（common_date 模式下优先）"
+    )
+    as_of_date: date | None = Field(default=None, description="可选 QueryClock 观察日")
+    phase: QueryPhase | None = Field(default=None, description="可选 QueryClock 阶段")
+
+    @model_validator(mode="after")
+    def validate_clock(self) -> Self:
+        """Validate optional paired QueryClock parameters fail-closed."""
+        if (self.as_of_date is None) != (self.phase is None):
+            raise ValueError(
+                "as_of_date and phase must be provided together as a QueryClock pair"
+            )
+        if self.as_of_date is not None and self.phase is not None:
+            QueryClock(as_of_date=self.as_of_date, phase=self.phase)
+        return self
+
+
+class WatchlistQuoteItemResponse(BaseModel):
+    """Single Watchlist quote item with explicit quote_date and missing_reason."""
+
+    model_config = ConfigDict(strict=True)
+
+    instrument_id: int
+    ticker: str
+    name: str
+    asset_class: str
+    quote_date: str | None = None
+    close: float | None = None
+    prev_close: float | None = None
+    change: float | None = None
+    change_pct: float | None = None
+    waiting_update: bool = False
+    missing_reason: Literal["NO_QUOTE_ON_DATE", "NO_HISTORY"] | None = None
+
+
+class WatchlistQuotesResponse(BaseModel):
+    """Watchlist quotes batch with independent asset-class latest publishable dates."""
+
+    model_config = ConfigDict(strict=True)
+
+    mode: Literal["latest", "common_date"]
+    common_trade_date: str | None = None
+    asset_class_latest_dates: dict[str, str | None] = Field(default_factory=dict)
+    items: list[WatchlistQuoteItemResponse]
 
 
 class EtfNavPoint(BaseModel):
@@ -558,6 +652,9 @@ __all__ = [
     "RegimeIndicatorResponse",
     "RegimeObservationResponse",
     "RegimeTransitionResponse",
+    "WatchlistQuoteItemResponse",
+    "WatchlistQuotesQuery",
+    "WatchlistQuotesResponse",
     "to_bar",
     "to_bar_list",
 ]
