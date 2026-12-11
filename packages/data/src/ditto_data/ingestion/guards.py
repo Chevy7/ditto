@@ -29,13 +29,18 @@ import orjson
 import polars as pl
 from ditto_platform.foundation import logger
 
-from ditto_data.state.control_store import StateControlStore
+from ditto_data.state.control_store import (
+    DqAnomalyInput,
+    IngestionRunInput,
+    StateControlStore,
+)
 
 __all__ = [
     "DEFAULT_EMPTY_SUSPECT_DROP_RATIO",
     "DEFAULT_PROVIDER_PAGE_CAPS",
     "EmptySuspectDecision",
     "EmptySuspectError",
+    "EmptySuspectRetryConfig",
     "FallbackSourceState",
     "FuyaoEmergencyFallbackGuard",
     "evaluate_empty_suspect",
@@ -229,23 +234,30 @@ def evaluate_empty_suspect(
     )
 
 
-def run_with_empty_suspect_retries(  # noqa: PLR0913 - explicit retry/watermark contract
+@dataclass(frozen=True, slots=True)
+class EmptySuspectRetryConfig:
+    """Retry and watermark-guard parameters for suspect empty daily batches."""
+
+    dataset_key: str
+    wave: str
+    target_date: date | None
+    baseline_row_count: int | None
+    is_open_trading_day: bool
+    source: str = "tushare"
+    high_cardinality_daily: bool = True
+    max_drop_ratio: float = DEFAULT_EMPTY_SUSPECT_DROP_RATIO
+    max_attempts: int = 3
+    backoff_seconds: float = 1.0
+
+
+def run_with_empty_suspect_retries(
     fetcher: Callable[[], pl.DataFrame],
     *,
-    dataset_key: str,
-    wave: str,
-    target_date: date | None,
-    baseline_row_count: int | None,
-    is_open_trading_day: bool,
+    config: EmptySuspectRetryConfig,
     control_store: StateControlStore,
-    source: str = "tushare",
-    high_cardinality_daily: bool = True,
-    max_drop_ratio: float = DEFAULT_EMPTY_SUSPECT_DROP_RATIO,
-    max_attempts: int = 3,
-    backoff_seconds: float = 1.0,
 ) -> pl.DataFrame:
     """Retry suspect empty/truncated fetches; fail closed without advancing."""
-    attempts = max(1, max_attempts)
+    attempts = max(1, config.max_attempts)
     last_decision: EmptySuspectDecision | None = None
     started = time.monotonic()
 
@@ -253,10 +265,10 @@ def run_with_empty_suspect_retries(  # noqa: PLR0913 - explicit retry/watermark 
         frame = fetcher()
         decision = evaluate_empty_suspect(
             row_count=frame.height,
-            baseline_row_count=baseline_row_count,
-            is_open_trading_day=is_open_trading_day,
-            high_cardinality_daily=high_cardinality_daily,
-            max_drop_ratio=max_drop_ratio,
+            baseline_row_count=config.baseline_row_count,
+            is_open_trading_day=config.is_open_trading_day,
+            high_cardinality_daily=config.high_cardinality_daily,
+            max_drop_ratio=config.max_drop_ratio,
         )
         if not decision.is_suspect:
             return frame
@@ -264,48 +276,55 @@ def run_with_empty_suspect_retries(  # noqa: PLR0913 - explicit retry/watermark 
         logger.warning(
             "EMPTY_SUSPECT batch detected; refusing commit",
             event="ingestion_empty_suspect_attempt",
-            dataset_key=dataset_key,
+            dataset_key=config.dataset_key,
             attempt=attempt,
             max_attempts=attempts,
             row_count=decision.row_count,
             baseline_row_count=decision.baseline_row_count,
             reason=decision.reason,
         )
-        if attempt < attempts and backoff_seconds > 0.0:
-            time.sleep(backoff_seconds * attempt)
+        if attempt < attempts and config.backoff_seconds > 0.0:
+            time.sleep(config.backoff_seconds * attempt)
 
     if last_decision is None:
-        msg = f"EMPTY_SUSPECT retry loop ended without evaluation for {dataset_key}"
+        msg = (
+            "EMPTY_SUSPECT retry loop ended without evaluation for "
+            f"{config.dataset_key}"
+        )
         raise RuntimeError(msg)
     duration_ms = (time.monotonic() - started) * 1000.0
     error_detail = (
         f"EMPTY_SUSPECT after {attempts} attempts: {last_decision.reason} "
-        + f"(rows={last_decision.row_count}, "
-        + f"baseline={last_decision.baseline_row_count})"
+        f"(rows={last_decision.row_count}, "
+        f"baseline={last_decision.baseline_row_count})"
     )
     control_store.record_ingestion_run(
-        wave=wave,
-        dataset_key=dataset_key,
-        target_date=target_date,
-        status="empty_suspect",
-        source=source,
-        rows_fetched=last_decision.row_count,
-        rows_written=0,
-        duration_ms=duration_ms,
-        error_message=error_detail,
-        update_watermark_status="empty_suspect",
+        IngestionRunInput(
+            wave=config.wave,
+            dataset_key=config.dataset_key,
+            target_date=config.target_date,
+            status="empty_suspect",
+            source=config.source,
+            rows_fetched=last_decision.row_count,
+            rows_written=0,
+            duration_ms=duration_ms,
+            error_message=error_detail,
+            update_watermark_status="empty_suspect",
+        )
     )
     control_store.record_dq_anomaly(
-        dataset_key=dataset_key,
-        trade_date=target_date,
-        severity="L3_DEGRADE_WITH_BADGE",
-        rule_code="EMPTY_SUSPECT",
-        reason=error_detail,
-        disposition="open",
+        DqAnomalyInput(
+            dataset_key=config.dataset_key,
+            trade_date=config.target_date,
+            severity="L3_DEGRADE_WITH_BADGE",
+            rule_code="EMPTY_SUSPECT",
+            reason=error_detail,
+            disposition="open",
+        )
     )
     raise EmptySuspectError(
-        dataset_key=dataset_key,
-        target_date=target_date,
+        dataset_key=config.dataset_key,
+        target_date=config.target_date,
         row_count=last_decision.row_count,
         baseline_row_count=last_decision.baseline_row_count,
         reason=last_decision.reason,

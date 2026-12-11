@@ -31,7 +31,11 @@ from ditto_data.lake.schemas import (
     get_lake_schema,
     validate_and_align_frame,
 )
-from ditto_data.lake.writer import LakePartitionWriter, LakeWriteReceipt
+from ditto_data.lake.writer import (
+    LakePartitionWriter,
+    LakeWriteOptions,
+    LakeWriteReceipt,
+)
 
 __all__ = [
     "DEFAULT_QDII_NAV_LAG_DAYS",
@@ -48,6 +52,7 @@ __all__ = [
     "LakePartitionReader",
     "LakePartitionWriter",
     "LakeQueryService",
+    "LakeWriteOptions",
     "LakeWriteReceipt",
     "VisibilityRule",
     "WaveName",

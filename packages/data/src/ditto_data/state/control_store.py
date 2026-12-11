@@ -24,10 +24,13 @@ __all__ = [
     "CONTROL_TABLE_NAMES",
     "DEFAULT_STATE_SQLITE_BUDGET_BYTES",
     "DatasetWatermarkRow",
+    "DqAnomalyInput",
     "DqAnomalyRow",
     "HistoricalDriftRow",
+    "IngestionRunInput",
     "IngestionRunRow",
     "InstrumentMasterRow",
+    "LakeCommitRecord",
     "LakeGenerationRow",
     "SQLiteSizeBudgetStatus",
     "StateControlStore",
@@ -165,6 +168,61 @@ class SQLiteSizeBudgetStatus:
     total_bytes: int
     budget_bytes: int
     within_budget: bool
+
+
+@dataclass(frozen=True, slots=True)
+class LakeCommitRecord:
+    """Atomic commit payload for one Tier 1 Parquet partition write."""
+
+    dataset_key: str
+    partition_key: str
+    wave: str
+    latest_business_date: date | None
+    row_count: int
+    checksum_sha256: str
+    source: str = "tushare"
+    status: WatermarkStatus = "ready"
+    degraded_reason: str | None = None
+    optional_skip: bool = False
+    drift_counts: tuple[int, int, int] | None = None
+    drift_date_range: tuple[date | None, date | None] = (None, None)
+    drift_sample_keys: Sequence[str] = ()
+    run_id: str | None = None
+    target_date: date | None = None
+    rows_fetched: int | None = None
+    duration_ms: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class IngestionRunInput:
+    """Input payload for recording an ingestion run audit entry."""
+
+    wave: str
+    dataset_key: str
+    status: RunStatus
+    target_date: date | None = None
+    source: str = "tushare"
+    rows_fetched: int = 0
+    rows_written: int = 0
+    duration_ms: float = 0.0
+    error_message: str | None = None
+    run_id: str | None = None
+    update_watermark_status: WatermarkStatus | None = None
+    optional_skip: bool | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DqAnomalyInput:
+    """Input payload for inserting a structured DQ anomaly record."""
+
+    dataset_key: str
+    severity: DqSeverity
+    rule_code: str
+    reason: str
+    trade_date: date | None = None
+    instrument_id: int | None = None
+    ts_code: str | None = None
+    disposition: DqDisposition = "quarantined"
 
 
 def _now_iso() -> str:
@@ -642,27 +700,7 @@ class StateControlStore:
     # Atomic Lake Generation + Watermark + Drift + Run Commit
     # ------------------------------------------------------------------
 
-    def commit_lake_write(  # noqa: PLR0913 - atomic commit record across 4 state tables
-        self,
-        *,
-        dataset_key: str,
-        partition_key: str,
-        wave: str,
-        latest_business_date: date | None,
-        row_count: int,
-        checksum_sha256: str,
-        source: str = "tushare",
-        status: WatermarkStatus = "ready",
-        degraded_reason: str | None = None,
-        optional_skip: bool = False,
-        drift_counts: tuple[int, int, int] | None = None,
-        drift_date_range: tuple[date | None, date | None] = (None, None),
-        drift_sample_keys: Sequence[str] = (),
-        run_id: str | None = None,
-        target_date: date | None = None,
-        rows_fetched: int | None = None,
-        duration_ms: float = 0.0,
-    ) -> int:
+    def commit_lake_write(self, record: LakeCommitRecord) -> int:
         """Atomically record a Parquet commit: increment generation + watermark."""
         now = _now_iso()
         with self._connect() as conn, conn:
@@ -673,7 +711,14 @@ class StateControlStore:
                     checksum_sha256, source, committed_at
                 ) VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (dataset_key, partition_key, row_count, checksum_sha256, source, now),
+                (
+                    record.dataset_key,
+                    record.partition_key,
+                    record.row_count,
+                    record.checksum_sha256,
+                    record.source,
+                    now,
+                ),
             )
             generation_id = int(cursor.lastrowid or 0)
             existing_wm = conn.execute(
@@ -682,17 +727,17 @@ class StateControlStore:
                 FROM dataset_watermarks
                 WHERE dataset_key = ?
                 """,
-                (dataset_key,),
+                (record.dataset_key,),
             ).fetchone()
             effective_latest: str | None
-            if latest_business_date is None:
+            if record.latest_business_date is None:
                 effective_latest = (
                     str(existing_wm["latest_business_date"])
                     if existing_wm is not None and existing_wm["latest_business_date"]
                     else None
                 )
             else:
-                incoming_iso = latest_business_date.isoformat()
+                incoming_iso = record.latest_business_date.isoformat()
                 prev_iso = (
                     str(existing_wm["latest_business_date"])
                     if existing_wm is not None and existing_wm["latest_business_date"]
@@ -723,21 +768,21 @@ class StateControlStore:
                     updated_at = excluded.updated_at
                 """,
                 (
-                    dataset_key,
-                    wave,
+                    record.dataset_key,
+                    record.wave,
                     effective_latest,
-                    row_count,
+                    record.row_count,
                     generation_id,
-                    status,
-                    source,
-                    degraded_reason,
-                    1 if optional_skip else 0,
+                    record.status,
+                    record.source,
+                    record.degraded_reason,
+                    1 if record.optional_skip else 0,
                     now,
                 ),
             )
-            if drift_counts is not None:
-                added, removed, modified = drift_counts
-                min_d, max_d = drift_date_range
+            if record.drift_counts is not None:
+                added, removed, modified = record.drift_counts
+                min_d, max_d = record.drift_date_range
                 conn.execute(
                     """
                     INSERT INTO historical_drift_log (
@@ -747,20 +792,20 @@ class StateControlStore:
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
-                        dataset_key,
-                        partition_key,
+                        record.dataset_key,
+                        record.partition_key,
                         min_d.isoformat() if min_d else None,
                         max_d.isoformat() if max_d else None,
                         added,
                         removed,
                         modified,
-                        json.dumps(list(drift_sample_keys), ensure_ascii=False),
+                        json.dumps(list(record.drift_sample_keys), ensure_ascii=False),
                         now,
                     ),
                 )
-            if run_id is not None:
+            if record.run_id is not None:
                 run_status: RunStatus = (
-                    "degraded" if status == "degraded" else "success"
+                    "degraded" if record.status == "degraded" else "success"
                 )
                 conn.execute(
                     """
@@ -778,40 +823,33 @@ class StateControlStore:
                         finished_at = excluded.finished_at
                     """,
                     (
-                        run_id,
-                        wave,
-                        dataset_key,
-                        target_date.isoformat() if target_date else effective_latest,
+                        record.run_id,
+                        record.wave,
+                        record.dataset_key,
+                        (
+                            record.target_date.isoformat()
+                            if record.target_date
+                            else effective_latest
+                        ),
                         run_status,
-                        source,
-                        row_count if rows_fetched is None else rows_fetched,
-                        row_count,
-                        duration_ms,
-                        degraded_reason,
+                        record.source,
+                        (
+                            record.row_count
+                            if record.rows_fetched is None
+                            else record.rows_fetched
+                        ),
+                        record.row_count,
+                        record.duration_ms,
+                        record.degraded_reason,
                         now,
                         now,
                     ),
                 )
         return generation_id
 
-    def record_ingestion_run(  # noqa: PLR0913 - explicit ingestion run audit contract
-        self,
-        *,
-        wave: str,
-        dataset_key: str,
-        status: RunStatus,
-        target_date: date | None = None,
-        source: str = "tushare",
-        rows_fetched: int = 0,
-        rows_written: int = 0,
-        duration_ms: float = 0.0,
-        error_message: str | None = None,
-        run_id: str | None = None,
-        update_watermark_status: WatermarkStatus | None = None,
-        optional_skip: bool | None = None,
-    ) -> str:
+    def record_ingestion_run(self, record: IngestionRunInput) -> str:
         """Record an ingestion run without advancing business watermark."""
-        resolved_run_id = run_id or uuid.uuid4().hex
+        resolved_run_id = record.run_id or uuid.uuid4().hex
         now = _now_iso()
         with self._connect() as conn, conn:
             conn.execute(
@@ -831,20 +869,20 @@ class StateControlStore:
                 """,
                 (
                     resolved_run_id,
-                    wave,
-                    dataset_key,
-                    target_date.isoformat() if target_date else None,
-                    status,
-                    source,
-                    rows_fetched,
-                    rows_written,
-                    duration_ms,
-                    error_message,
+                    record.wave,
+                    record.dataset_key,
+                    record.target_date.isoformat() if record.target_date else None,
+                    record.status,
+                    record.source,
+                    record.rows_fetched,
+                    record.rows_written,
+                    record.duration_ms,
+                    record.error_message,
                     now,
                     now,
                 ),
             )
-            if update_watermark_status is not None:
+            if record.update_watermark_status is not None:
                 existing = conn.execute(
                     """
                     SELECT latest_business_date, row_count,
@@ -852,15 +890,15 @@ class StateControlStore:
                     FROM dataset_watermarks
                     WHERE dataset_key = ?
                     """,
-                    (dataset_key,),
+                    (record.dataset_key,),
                 ).fetchone()
                 prev_date = existing["latest_business_date"] if existing else None
                 prev_rows = int(existing["row_count"]) if existing else 0
                 prev_gen = int(existing["lake_generation_id"]) if existing else 0
                 prev_skip = (
                     int(existing["optional_skip"])
-                    if existing and optional_skip is None
-                    else (1 if optional_skip else 0)
+                    if existing and record.optional_skip is None
+                    else (1 if record.optional_skip else 0)
                 )
                 conn.execute(
                     """
@@ -878,14 +916,14 @@ class StateControlStore:
                         updated_at = excluded.updated_at
                     """,
                     (
-                        dataset_key,
-                        wave,
+                        record.dataset_key,
+                        record.wave,
                         prev_date,
                         prev_rows,
                         prev_gen,
-                        update_watermark_status,
-                        source,
-                        error_message,
+                        record.update_watermark_status,
+                        record.source,
+                        record.error_message,
                         prev_skip,
                         now,
                     ),
@@ -1000,18 +1038,7 @@ class StateControlStore:
     # DQ Anomalies & Historical Drift Log
     # ------------------------------------------------------------------
 
-    def record_dq_anomaly(  # noqa: PLR0913 - explicit DQ anomaly record fields
-        self,
-        *,
-        dataset_key: str,
-        severity: DqSeverity,
-        rule_code: str,
-        reason: str,
-        trade_date: date | None = None,
-        instrument_id: int | None = None,
-        ts_code: str | None = None,
-        disposition: DqDisposition = "quarantined",
-    ) -> int:
+    def record_dq_anomaly(self, record: DqAnomalyInput) -> int:
         """Insert a structured DQ anomaly into ``dq_anomalies``."""
         now = _now_iso()
         with self._connect() as conn, conn:
@@ -1023,14 +1050,14 @@ class StateControlStore:
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    dataset_key,
-                    trade_date.isoformat() if trade_date else None,
-                    instrument_id,
-                    ts_code,
-                    severity,
-                    rule_code,
-                    reason,
-                    disposition,
+                    record.dataset_key,
+                    record.trade_date.isoformat() if record.trade_date else None,
+                    record.instrument_id,
+                    record.ts_code,
+                    record.severity,
+                    record.rule_code,
+                    record.reason,
+                    record.disposition,
                     now,
                 ),
             )

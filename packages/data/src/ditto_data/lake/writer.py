@@ -35,12 +35,30 @@ from ditto_data.lake.layout import (
     validate_lake_root,
 )
 from ditto_data.lake.schemas import validate_and_align_frame
-from ditto_data.state.control_store import StateControlStore, WatermarkStatus
+from ditto_data.state.control_store import (
+    LakeCommitRecord,
+    StateControlStore,
+    WatermarkStatus,
+)
 
 __all__ = [
     "LakePartitionWriter",
+    "LakeWriteOptions",
     "LakeWriteReceipt",
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class LakeWriteOptions:
+    """Optional commit and audit metadata for a Parquet partition write."""
+
+    source: str = "tushare"
+    status: WatermarkStatus = "ready"
+    degraded_reason: str | None = None
+    merge_existing: bool = False
+    run_id: str | None = None
+    target_date: date | None = None
+    duration_ms: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,21 +188,22 @@ class LakePartitionWriter:
             finally:
                 fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
-    def write_partition(  # noqa: PLR0913 - explicit keyword-only commit metadata
+    def write_partition(
         self,
         dataset_key: str,
         frame: pl.DataFrame,
         *,
         partition_key: str = "all",
-        source: str = "tushare",
-        status: WatermarkStatus = "ready",
-        degraded_reason: str | None = None,
-        merge_existing: bool = False,
-        run_id: str | None = None,
-        target_date: date | None = None,
-        duration_ms: float = 0.0,
+        source: str | None = None,
+        merge_existing: bool | None = None,
+        options: LakeWriteOptions | None = None,
     ) -> LakeWriteReceipt:
         """Atomically write (or upsert-merge) one Parquet partition and commit state."""
+        opts = options or LakeWriteOptions()
+        eff_source = source if source is not None else opts.source
+        eff_merge = (
+            merge_existing if merge_existing is not None else opts.merge_existing
+        )
         spec = get_lake_dataset_spec(dataset_key)
         validated_incoming = validate_and_align_frame(dataset_key, frame)
         target_path = spec.partition_path(self._lake_root, partition_key)
@@ -194,7 +213,7 @@ class LakePartitionWriter:
             existing: pl.DataFrame | None = (
                 pl.read_parquet(target_path) if target_path.is_file() else None
             )
-            if merge_existing and existing is not None and existing.height > 0:
+            if eff_merge and existing is not None and existing.height > 0:
                 pk_cols = list(spec.primary_key_columns)
                 kept_existing = existing.join(
                     validated_incoming.select(pk_cols),
@@ -244,22 +263,24 @@ class LakePartitionWriter:
 
             latest_date = date_range[1]
             generation_id = self._control_store.commit_lake_write(
-                dataset_key=dataset_key,
-                partition_key=partition_key,
-                wave=spec.wave,
-                latest_business_date=latest_date,
-                row_count=final_frame.height,
-                checksum_sha256=checksum,
-                source=source,
-                status=status,
-                degraded_reason=degraded_reason,
-                drift_counts=(added, removed, modified),
-                drift_date_range=date_range,
-                drift_sample_keys=sample_keys,
-                run_id=run_id,
-                target_date=target_date,
-                rows_fetched=frame.height,
-                duration_ms=duration_ms,
+                LakeCommitRecord(
+                    dataset_key=dataset_key,
+                    partition_key=partition_key,
+                    wave=spec.wave,
+                    latest_business_date=latest_date,
+                    row_count=final_frame.height,
+                    checksum_sha256=checksum,
+                    source=eff_source,
+                    status=opts.status,
+                    degraded_reason=opts.degraded_reason,
+                    drift_counts=(added, removed, modified),
+                    drift_date_range=date_range,
+                    drift_sample_keys=sample_keys,
+                    run_id=opts.run_id,
+                    target_date=opts.target_date,
+                    rows_fetched=frame.height,
+                    duration_ms=opts.duration_ms,
+                )
             )
 
         return LakeWriteReceipt(
@@ -273,21 +294,17 @@ class LakePartitionWriter:
             rows_added=added,
             rows_removed=removed,
             rows_modified=modified,
-            source=source,
+            source=eff_source,
         )
 
-    def write_yearly_frame(  # noqa: PLR0913 - explicit keyword-only commit metadata
+    def write_yearly_frame(
         self,
         dataset_key: str,
         frame: pl.DataFrame,
         *,
-        source: str = "tushare",
-        status: WatermarkStatus = "ready",
-        degraded_reason: str | None = None,
+        source: str | None = None,
         merge_existing: bool = True,
-        run_id: str | None = None,
-        target_date: date | None = None,
-        duration_ms: float = 0.0,
+        options: LakeWriteOptions | None = None,
     ) -> list[LakeWriteReceipt]:
         """Split a multi-year DataFrame by year and atomically commit each partition."""
         spec = get_lake_dataset_spec(dataset_key)
@@ -298,12 +315,8 @@ class LakePartitionWriter:
                     frame,
                     partition_key="all",
                     source=source,
-                    status=status,
-                    degraded_reason=degraded_reason,
                     merge_existing=merge_existing,
-                    run_id=run_id,
-                    target_date=target_date,
-                    duration_ms=duration_ms,
+                    options=options,
                 )
             ]
         validated = validate_and_align_frame(dataset_key, frame)
@@ -330,12 +343,8 @@ class LakePartitionWriter:
                     part,
                     partition_key=str(year),
                     source=source,
-                    status=status,
-                    degraded_reason=degraded_reason,
                     merge_existing=merge_existing,
-                    run_id=run_id,
-                    target_date=target_date,
-                    duration_ms=duration_ms,
+                    options=options,
                 )
             )
         return receipts

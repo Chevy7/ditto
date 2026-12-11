@@ -9,6 +9,7 @@ import polars as pl
 import pytest
 from ditto_data.ingestion.guards import (
     EmptySuspectError,
+    EmptySuspectRetryConfig,
     FuyaoEmergencyFallbackGuard,
     evaluate_empty_suspect,
     fetch_with_bisection_guard,
@@ -128,14 +129,16 @@ def test_empty_suspect_refuses_to_advance_watermark_or_overwrite_parquet(
     with pytest.raises(EmptySuspectError):
         run_with_empty_suspect_retries(
             _empty_fetcher,
-            dataset_key="equity_daily",
-            wave="wave1",
-            target_date=date(2026, 6, 5),
-            baseline_row_count=4,
-            is_open_trading_day=True,
+            config=EmptySuspectRetryConfig(
+                dataset_key="equity_daily",
+                wave="wave1",
+                target_date=date(2026, 6, 5),
+                baseline_row_count=4,
+                is_open_trading_day=True,
+                max_attempts=3,
+                backoff_seconds=0.0,
+            ),
             control_store=store,
-            max_attempts=3,
-            backoff_seconds=0.0,
         )
 
     assert attempts == 3

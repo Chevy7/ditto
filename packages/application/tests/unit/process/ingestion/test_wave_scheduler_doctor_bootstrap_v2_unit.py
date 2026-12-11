@@ -8,7 +8,10 @@ from pathlib import Path
 import polars as pl
 import pytest
 from ditto_application.data_lake_waves import WAVE_DEFINITIONS
-from ditto_application.processes.ingestion.bootstrap_v2 import DataLakeBootstrapV2
+from ditto_application.processes.ingestion.bootstrap_v2 import (
+    BootstrapSources,
+    DataLakeBootstrapV2,
+)
 from ditto_application.processes.ingestion.doctor_v2 import DataLakeDoctorV2
 from ditto_application.processes.ingestion.wave_scheduler import (
     DataLakeWaveScheduler,
@@ -211,20 +214,25 @@ def test_bootstrap_v2_resumes_from_completed_year_checkpoints(tmp_path: Path) ->
         control_store=store,
         lake_writer=writer,
         doctor=doctor,
-        calendar_fetcher=lambda: [(date(2024, 6, 5), True), (date(2025, 6, 5), True)],
-        instrument_fetcher=lambda: [
-            InstrumentMasterRow(
-                instrument_id=1,
-                ts_code="000001.SZ",
-                ticker="000001",
-                name="平安银行",
-                asset_class="stock",
-                exchange="SZSE",
-                board="MAIN",
-            )
-        ],
-        yearly_dataset_fetcher=_fetch_year,
-        dataset_keys=("equity_daily",),
+        sources=BootstrapSources(
+            calendar_fetcher=lambda: [
+                (date(2024, 6, 5), True),
+                (date(2025, 6, 5), True),
+            ],
+            instrument_fetcher=lambda: [
+                InstrumentMasterRow(
+                    instrument_id=1,
+                    ts_code="000001.SZ",
+                    ticker="000001",
+                    name="平安银行",
+                    asset_class="stock",
+                    exchange="SZSE",
+                    board="MAIN",
+                )
+            ],
+            yearly_dataset_fetcher=_fetch_year,
+            dataset_keys=("equity_daily",),
+        ),
     )
 
     # First run completes 2024 then fails on 2025

@@ -21,6 +21,7 @@ from ditto_apps.registry.infra import NotificationProvider
 from ditto_data.di import (
     CapitalProvider,
     FundamentalProvider,
+    LakeV2DataProvider,
     MacroProvider,
     MarketProvider,
     MetadataProvider,
@@ -156,6 +157,7 @@ def _make_full_container():
         MarketProvider(),
         CapitalProvider(),
         FundamentalProvider(),
+        LakeV2DataProvider(),
         MacroProvider(),
         FeaturesStorageProvider(),
         AnalysisStorageProvider(),

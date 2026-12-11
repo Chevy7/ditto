@@ -15,6 +15,7 @@ from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 
+from ditto_application.exceptions import AppProcessError
 from ditto_application.processes.ingestion.doctor_v2 import (
     DataLakeDoctorV2,
     DoctorReport,
@@ -22,6 +23,7 @@ from ditto_application.processes.ingestion.doctor_v2 import (
 
 __all__ = [
     "BootstrapReport",
+    "BootstrapSources",
     "DataLakeBootstrapV2",
 ]
 
@@ -41,29 +43,36 @@ class BootstrapReport:
     doctor_report: DoctorReport
 
 
+@dataclass(frozen=True, slots=True)
+class BootstrapSources:
+    """Injected source fetchers and target datasets for cold-start bootstrap."""
+
+    calendar_fetcher: Callable[[], Iterable[tuple[date, bool]]]
+    instrument_fetcher: Callable[[], Iterable[InstrumentMasterRow]]
+    yearly_dataset_fetcher: Callable[[str, int], pl.DataFrame]
+    dataset_keys: Sequence[str]
+    exchange: str = "SSE"
+
+
 class DataLakeBootstrapV2:
     """Resumable cold-start orchestrator persisting ``(dataset, year)`` checkpoints."""
 
-    def __init__(  # noqa: PLR0913 - explicit dependency injection parameters
+    def __init__(
         self,
         *,
         control_store: StateControlStore,
         lake_writer: LakePartitionWriter,
         doctor: DataLakeDoctorV2,
-        calendar_fetcher: Callable[[], Iterable[tuple[date, bool]]],
-        instrument_fetcher: Callable[[], Iterable[InstrumentMasterRow]],
-        yearly_dataset_fetcher: Callable[[str, int], pl.DataFrame],
-        dataset_keys: Sequence[str],
-        exchange: str = "SSE",
+        sources: BootstrapSources,
     ) -> None:
         self._store = control_store
         self._writer = lake_writer
         self._doctor = doctor
-        self._calendar_fetcher = calendar_fetcher
-        self._instrument_fetcher = instrument_fetcher
-        self._yearly_fetcher = yearly_dataset_fetcher
-        self._dataset_keys = tuple(dataset_keys)
-        self._exchange = exchange
+        self._calendar_fetcher = sources.calendar_fetcher
+        self._instrument_fetcher = sources.instrument_fetcher
+        self._yearly_fetcher = sources.yearly_dataset_fetcher
+        self._dataset_keys = tuple(sources.dataset_keys)
+        self._exchange = sources.exchange
         self._checkpoint_path = self._store.state_root / _CHECKPOINT_FILENAME
 
     def _load_completed_keys(self) -> set[str]:
@@ -94,7 +103,7 @@ class DataLakeBootstrapV2:
         """Execute resumable 4-phase cold-start bootstrap."""
         if end_year < start_year:
             msg = f"end_year ({end_year}) must be >= start_year ({start_year})"
-            raise ValueError(msg)
+            raise AppProcessError(msg)
         started = time.monotonic()
 
         completed: set[str] = set() if reset_checkpoint else self._load_completed_keys()

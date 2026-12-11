@@ -285,8 +285,9 @@ async def get_market_context(
     effective_as_of = as_of
     effective_knowledge_cutoff = knowledge_cutoff
     effective_publication_cutoff = publication_cutoff
-    if query_clock is not None:
-        clock_dt = _clock_to_shanghai_cutoff(query_clock)
+    resolved_clock = query_clock if isinstance(query_clock, QueryClock) else None
+    if resolved_clock is not None:
+        clock_dt = _clock_to_shanghai_cutoff(resolved_clock)
         effective_as_of = min(as_of, clock_dt)
         effective_knowledge_cutoff = min(knowledge_cutoff, clock_dt)
         effective_publication_cutoff = min(publication_cutoff, clock_dt)

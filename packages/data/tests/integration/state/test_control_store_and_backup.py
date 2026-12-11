@@ -10,7 +10,9 @@ from pathlib import Path
 import pytest
 from ditto_data.state import (
     CONTROL_TABLE_NAMES,
+    DqAnomalyInput,
     InstrumentMasterRow,
+    LakeCommitRecord,
     SQLiteBackupService,
     StateControlStore,
 )
@@ -110,28 +112,32 @@ def test_control_store_instruments_aliases_watermarks_and_atomic_generations(
     }
 
     gen1 = store.commit_lake_write(
-        dataset_key="equity_daily",
-        partition_key="2026",
-        wave="wave1",
-        latest_business_date=date(2026, 6, 5),
-        row_count=5100,
-        checksum_sha256="a" * 64,
-        source="tushare",
-        status="ready",
-        drift_counts=(5100, 0, 0),
-        drift_date_range=(date(2026, 6, 5), date(2026, 6, 5)),
+        LakeCommitRecord(
+            dataset_key="equity_daily",
+            partition_key="2026",
+            wave="wave1",
+            latest_business_date=date(2026, 6, 5),
+            row_count=5100,
+            checksum_sha256="a" * 64,
+            source="tushare",
+            status="ready",
+            drift_counts=(5100, 0, 0),
+            drift_date_range=(date(2026, 6, 5), date(2026, 6, 5)),
+        )
     )
     gen2 = store.commit_lake_write(
-        dataset_key="equity_daily",
-        partition_key="2026",
-        wave="wave1",
-        latest_business_date=date(2026, 6, 8),
-        row_count=5105,
-        checksum_sha256="b" * 64,
-        source="tushare",
-        status="ready",
-        drift_counts=(5, 0, 1),
-        drift_date_range=(date(2026, 6, 5), date(2026, 6, 8)),
+        LakeCommitRecord(
+            dataset_key="equity_daily",
+            partition_key="2026",
+            wave="wave1",
+            latest_business_date=date(2026, 6, 8),
+            row_count=5105,
+            checksum_sha256="b" * 64,
+            source="tushare",
+            status="ready",
+            drift_counts=(5, 0, 1),
+            drift_date_range=(date(2026, 6, 5), date(2026, 6, 8)),
+        )
     )
     assert gen2 == gen1 + 1
     assert store.latest_generation_id("equity_daily") == gen2
@@ -143,13 +149,15 @@ def test_control_store_instruments_aliases_watermarks_and_atomic_generations(
     assert wm.row_count == 5105
 
     store.record_dq_anomaly(
-        dataset_key="equity_daily",
-        trade_date=date(2026, 6, 8),
-        instrument_id=1001,
-        ts_code="000001.SZ",
-        severity="L2_QUARANTINE_ROW",
-        rule_code="ADJ_JUMP",
-        reason="unexplained adj_factor jump > 0.5%",
+        DqAnomalyInput(
+            dataset_key="equity_daily",
+            trade_date=date(2026, 6, 8),
+            instrument_id=1001,
+            ts_code="000001.SZ",
+            severity="L2_QUARANTINE_ROW",
+            rule_code="ADJ_JUMP",
+            reason="unexplained adj_factor jump > 0.5%",
+        )
     )
     anomalies = store.list_dq_anomalies(dataset_key="equity_daily")
     assert len(anomalies) == 1

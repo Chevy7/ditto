@@ -11,9 +11,13 @@ from typing import Literal
 import polars as pl
 from ditto_data.ingestion.guards import EmptySuspectError
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
-from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.lake.writer import LakePartitionWriter, LakeWriteOptions
 from ditto_data.state.backup import SQLiteBackupService
-from ditto_data.state.control_store import StateControlStore
+from ditto_data.state.control_store import (
+    DqAnomalyInput,
+    IngestionRunInput,
+    StateControlStore,
+)
 from ditto_platform.foundation import logger
 
 from ditto_application.data_lake_waves import WAVE_DEFINITIONS, WaveName
@@ -222,17 +226,19 @@ class DataLakeWaveScheduler:
             elapsed_ms = (time.monotonic() - started) * 1000.0
             if payload.optional_skip:
                 self._store.record_ingestion_run(
-                    wave=effective_wave,
-                    dataset_key=dataset_key,
-                    target_date=target_date,
-                    status="skipped",
-                    source=payload.source,
-                    rows_fetched=0,
-                    rows_written=0,
-                    duration_ms=elapsed_ms,
-                    error_message=payload.degraded_reason or "optional_skip",
-                    update_watermark_status="optional_skip",
-                    optional_skip=True,
+                    IngestionRunInput(
+                        wave=effective_wave,
+                        dataset_key=dataset_key,
+                        target_date=target_date,
+                        status="skipped",
+                        source=payload.source,
+                        rows_fetched=0,
+                        rows_written=0,
+                        duration_ms=elapsed_ms,
+                        error_message=payload.degraded_reason or "optional_skip",
+                        update_watermark_status="optional_skip",
+                        optional_skip=True,
+                    )
                 )
                 return WaveTaskOutcome(
                     dataset_key=dataset_key,
@@ -250,12 +256,14 @@ class DataLakeWaveScheduler:
                 dataset_key,
                 payload.frame,
                 partition_key=payload.partition_key,
-                source=payload.source,
-                status=wm_status,
-                degraded_reason=payload.degraded_reason,
-                merge_existing=True,
-                target_date=target_date,
-                duration_ms=(time.monotonic() - started) * 1000.0,
+                options=LakeWriteOptions(
+                    source=payload.source,
+                    status=wm_status,
+                    degraded_reason=payload.degraded_reason,
+                    merge_existing=True,
+                    target_date=target_date,
+                    duration_ms=(time.monotonic() - started) * 1000.0,
+                ),
             )
             return WaveTaskOutcome(
                 dataset_key=dataset_key,
@@ -269,23 +277,27 @@ class DataLakeWaveScheduler:
         except EmptySuspectError as exc:
             elapsed_ms = (time.monotonic() - started) * 1000.0
             self._store.record_ingestion_run(
-                wave=effective_wave,
-                dataset_key=dataset_key,
-                target_date=target_date,
-                status="empty_suspect",
-                rows_fetched=exc.row_count,
-                rows_written=0,
-                duration_ms=elapsed_ms,
-                error_message=str(exc),
-                update_watermark_status="empty_suspect",
+                IngestionRunInput(
+                    wave=effective_wave,
+                    dataset_key=dataset_key,
+                    target_date=target_date,
+                    status="empty_suspect",
+                    rows_fetched=exc.row_count,
+                    rows_written=0,
+                    duration_ms=elapsed_ms,
+                    error_message=str(exc),
+                    update_watermark_status="empty_suspect",
+                )
             )
             self._store.record_dq_anomaly(
-                dataset_key=dataset_key,
-                trade_date=target_date,
-                severity="L3_DEGRADE_WITH_BADGE",
-                rule_code="EMPTY_SUSPECT",
-                reason=str(exc),
-                disposition="open",
+                DqAnomalyInput(
+                    dataset_key=dataset_key,
+                    trade_date=target_date,
+                    severity="L3_DEGRADE_WITH_BADGE",
+                    rule_code="EMPTY_SUSPECT",
+                    reason=str(exc),
+                    disposition="open",
+                )
             )
             return WaveTaskOutcome(
                 dataset_key=dataset_key,
@@ -299,15 +311,17 @@ class DataLakeWaveScheduler:
             elapsed_ms = (time.monotonic() - started) * 1000.0
             detail = f"{type(exc).__name__}: {exc}"
             self._store.record_ingestion_run(
-                wave=effective_wave,
-                dataset_key=dataset_key,
-                target_date=target_date,
-                status="failed",
-                rows_fetched=0,
-                rows_written=0,
-                duration_ms=elapsed_ms,
-                error_message=detail,
-                update_watermark_status="failed",
+                IngestionRunInput(
+                    wave=effective_wave,
+                    dataset_key=dataset_key,
+                    target_date=target_date,
+                    status="failed",
+                    rows_fetched=0,
+                    rows_written=0,
+                    duration_ms=elapsed_ms,
+                    error_message=detail,
+                    update_watermark_status="failed",
+                )
             )
             logger.warning(
                 "Dataset wave ingestion failed (isolated)",
