@@ -1358,16 +1358,27 @@ def test_expose_gha_cache_action_forwards_only_cache_variables() -> None:
             check=True,
         )
         assert "::add-mask::super-secret-token" in completed.stdout
-        exported = env_file.read_text(encoding="utf-8")
-        assert "ACTIONS_CACHE_URL<<" in exported
-        assert "https://cache.example/" in exported
-        assert "ACTIONS_RESULTS_URL<<" in exported
-        assert "https://results.example/" in exported
-        assert "ACTIONS_CACHE_SERVICE_V2<<" in exported
-        assert "ACTIONS_RUNTIME_TOKEN<<" in exported
-        assert "super-secret-token" in exported
-        assert "ACTIONS_ID_TOKEN_REQUEST_TOKEN" not in exported
-        assert "must-not-leak" not in exported
+        parsed_env: dict[str, str] = {}
+        lines = env_file.read_text(encoding="utf-8").splitlines()
+        idx = 0
+        while idx < len(lines):
+            key, delimiter = lines[idx].split("<<", maxsplit=1)
+            assert delimiter.startswith("ghadelimiter_")
+            value_lines: list[str] = []
+            idx += 1
+            while idx < len(lines) and lines[idx] != delimiter:
+                value_lines.append(lines[idx])
+                idx += 1
+            assert idx < len(lines)
+            assert lines[idx] == delimiter
+            parsed_env[key] = "\n".join(value_lines)
+            idx += 1
+        assert parsed_env == {
+            "ACTIONS_CACHE_URL": "https://cache.example/",
+            "ACTIONS_RESULTS_URL": "https://results.example/",
+            "ACTIONS_CACHE_SERVICE_V2": "true",
+            "ACTIONS_RUNTIME_TOKEN": "super-secret-token",
+        }
 
 
 def test_release_injects_exact_research_code_and_environment_lock() -> None:
