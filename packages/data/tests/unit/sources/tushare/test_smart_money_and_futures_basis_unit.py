@@ -185,3 +185,79 @@ def test_futures_basis_adapter_computes_cffex_four_products_basis() -> None:
     assert by_prod["IM"]["annualized_basis_rate"] == pytest.approx(
         -0.02 * (252.0 / 21.0)
     )
+
+
+@pytest.mark.unit
+def test_smart_money_v2_optional_skip_empty_and_missing_columns() -> None:
+    empty_client = _StubClient(
+        {
+            "stk_holdernumber": pl.DataFrame(),
+            "stk_holdertrade": pl.DataFrame(),
+            "moneyflow_ind_ths": pl.DataFrame(),
+            "moneyflow_dc": pl.DataFrame(),
+        }
+    )
+    skipped = SmartMoneyV2TushareAdapter(
+        _client=cast(TushareClient, empty_client),
+        optional_skip={
+            "stk_holdernumber": True,
+            "stk_holdertrade": True,
+            "moneyflow_ind_ths": True,
+            "moneyflow_dc": True,
+        },
+    )
+    assert skipped.fetch_holder_number(ts_code="000001.SZ").is_empty()
+    assert skipped.fetch_holder_trade(ann_date="2026-06-05").is_empty()
+    assert skipped.fetch_industry_flow_ths(trade_date="2026-06-05").is_empty()
+    assert skipped.fetch_moneyflow_dc(trade_date="2026-06-05").is_empty()
+    assert empty_client.calls == []
+
+    active = SmartMoneyV2TushareAdapter(_client=cast(TushareClient, empty_client))
+    assert active.fetch_holder_number(ts_code="000001.SZ").is_empty()
+    assert active.fetch_holder_trade(
+        ts_code="000001.SZ", ann_date="2026-06-05"
+    ).is_empty()
+    assert active.fetch_industry_flow_ths(
+        start_date="2026-06-01", end_date="2026-06-05"
+    ).is_empty()
+    assert active.fetch_moneyflow_dc(
+        ts_code="000001.SZ", start_date="2026-06-01", end_date="2026-06-05"
+    ).is_empty()
+
+    # Partial columns exercise _opt_* fallback literals
+    sparse_client = _StubClient(
+        {
+            "stk_holdernumber": pl.DataFrame(
+                {
+                    "ts_code": ["000001.SZ"],
+                    "ann_date": ["20260605"],
+                    "end_date": ["20260331"],
+                }
+            ),
+            "moneyflow_ind_ths": pl.DataFrame(
+                {"trade_date": ["20260605"], "ts_code": ["881101.TI"]}
+            ),
+        }
+    )
+    sparse = SmartMoneyV2TushareAdapter(_client=cast(TushareClient, sparse_client))
+    hn_sparse = sparse.fetch_holder_number(ts_code="000001.SZ")
+    assert hn_sparse["holder_num"][0] is None
+    ind_sparse = sparse.fetch_industry_flow_ths(trade_date="2026-06-05")
+    assert ind_sparse["company_num"][0] is None
+    assert ind_sparse["industry"][0] is None
+
+    # FuturesBasisTushareAdapter empty response + inverted date range
+    empty_fut_client = _StubClient({"fut_daily": pl.DataFrame()})
+    fb = FuturesBasisTushareAdapter(_client=cast(TushareClient, empty_fut_client))
+    assert fb.fetch_basis(
+        start_date=date(2026, 6, 5),
+        end_date=date(2026, 6, 5),
+        spot_index_daily=pl.DataFrame(
+            {"index_code": [], "trade_date": [], "close": []},
+            schema={
+                "index_code": pl.String,
+                "trade_date": pl.Date,
+                "close": pl.Float64,
+            },
+        ),
+    ).is_empty()

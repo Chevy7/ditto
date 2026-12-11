@@ -1010,3 +1010,48 @@ def test_pit_financial_date_range_coalesces_null_f_ann_date(tmp_path: Path) -> N
         end_date=date(2026, 6, 10),
     )
     assert df["instrument_id"].to_list() == [3]
+
+    # Exercise instrument_ids, empty dataset, and start/end date filters
+    assert (
+        service.query(
+            "equity_financial_ttm",
+            clock=QueryClock.post_close(fri),
+            instrument_ids=[3],
+        ).height
+        == 1
+    )
+    assert service.query(
+        "equity_financial_ttm",
+        clock=QueryClock.post_close(fri),
+        instrument_ids=[999],
+    ).is_empty()
+    assert service.query(
+        "equity_daily",
+        clock=QueryClock.post_close(fri),
+        start_date=date(2026, 6, 1),
+        end_date=date(2026, 6, 10),
+    ).is_empty()
+
+    writer.write_partition(
+        "ref_industry_member",
+        pl.DataFrame(
+            {
+                "instrument_id": [1],
+                "ts_code": ["000001.SZ"],
+                "industry_code": ["801780.SI"],
+                "industry_name": ["银行"],
+                "effective_from": [date(2026, 6, 1)],
+                "effective_to": [None],
+            }
+        ),
+        partition_key="all",
+    )
+    assert (
+        service.query(
+            "ref_industry_member",
+            clock=QueryClock.post_close(fri),
+            start_date=date(2026, 6, 1),
+            end_date=date(2026, 6, 10),
+        ).height
+        == 1
+    )

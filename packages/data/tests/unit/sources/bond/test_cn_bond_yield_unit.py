@@ -353,3 +353,37 @@ def test_cn_bond_yield_auto_complement_fallback_and_validation(respx_mock) -> No
     )
     with pytest.raises(RuntimeError):
         yc_provider.fetch(start_date=date(2026, 6, 5), end_date=date(2026, 6, 5))
+
+    # 4) Auto mode: Eastmoney ok, ChinaBond 1Y complement errors -> keeps eastmoney
+    respx_mock.get("https://datacenter-web.eastmoney.com/api/data/v1/get").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "success": True,
+                "result": {
+                    "pages": 1,
+                    "data": [
+                        {
+                            "SOLAR_DATE": "2026-06-05 00:00:00",
+                            "EMM00166466": 1.52,
+                        }
+                    ],
+                },
+            },
+        )
+    )
+    respx_mock.post("https://yield.chinabond.com.cn/cbweb-mn/yc/ycDetail").mock(
+        return_value=httpx.Response(500)
+    )
+    em_only = auto_provider.fetch(
+        start_date=date(2026, 6, 5), end_date=date(2026, 6, 5)
+    )
+    assert em_only.provider_used == "eastmoney"
+    assert em_only.degraded is False
+
+    # 5) Empty Eastmoney payload & failing ChinaBond without prior_frame -> RuntimeError
+    respx_mock.get("https://datacenter-web.eastmoney.com/api/data/v1/get").mock(
+        return_value=httpx.Response(200, json={"success": True, "result": None})
+    )
+    with pytest.raises(RuntimeError):
+        auto_provider.fetch(start_date=date(2026, 6, 5), end_date=date(2026, 6, 5))

@@ -68,10 +68,42 @@ def test_bisection_guard_recovers_all_rows_when_full_page_cap_hit() -> None:
     assert recovered.height == 20
     assert len(calls) > 1
 
+    # Inverted window raises ValueError; single-day hit cap stops without infinite split
+    with pytest.raises(ValueError, match="end_date"):
+        fetch_with_bisection_guard(
+            _capped_fetch,
+            start_date=date(2026, 6, 5),
+            end_date=date(2026, 6, 1),
+            page_cap=6,
+        )
+    single_day = fetch_with_bisection_guard(
+        lambda s, e: pl.DataFrame({"trade_date": [s, s]}),
+        start_date=date(2026, 6, 5),
+        end_date=date(2026, 6, 5),
+        page_cap=2,
+    )
+    assert single_day.height == 2
+
 
 @pytest.mark.unit
 @pytest.mark.pit
 def test_evaluate_empty_suspect_thresholds() -> None:
+    closed_decision = evaluate_empty_suspect(
+        row_count=0,
+        baseline_row_count=4,
+        is_open_trading_day=False,
+        high_cardinality_daily=True,
+    )
+    assert closed_decision.is_suspect is False
+
+    low_card = evaluate_empty_suspect(
+        row_count=1,
+        baseline_row_count=100,
+        is_open_trading_day=True,
+        high_cardinality_daily=False,
+    )
+    assert low_card.is_suspect is False
+
     zero_decision = evaluate_empty_suspect(
         row_count=0,
         baseline_row_count=4,

@@ -181,3 +181,21 @@ def test_watchlist_quotes_skips_unknown_instruments_without_calling_find_bars() 
     assert by_id[9_999_999].close is None
     assert by_id[9_999_999].missing_reason == "NO_HISTORY"
     assert "unknown" not in view.asset_class_latest_dates
+
+    # Empty instrument list & explicit target_date & known instrument with no bars
+    empty_view = svc.get_quotes(instrument_ids=[], mode="latest")
+    assert empty_view.items == ()
+    assert empty_view.common_trade_date is None
+
+    explicit_common = svc.get_quotes(
+        instrument_ids=[1], mode="common_date", target_date=date(2026, 6, 9)
+    )
+    assert explicit_common.common_trade_date == date(2026, 6, 9)
+    assert explicit_common.items[0].missing_reason == "NO_QUOTE_ON_DATE"
+
+    no_bars_svc = WatchlistQuotesQueryService(
+        market_facade=cast(MarketQueryFacade, _StubMarketFacade(bars.head(0))),
+        metadata_facade=cast(MetadataQueryFacade, _StubMetadataFacade(instruments)),
+    )
+    no_bars_view = no_bars_svc.get_quotes(instrument_ids=[1], mode="latest")
+    assert no_bars_view.items[0].missing_reason == "NO_HISTORY"

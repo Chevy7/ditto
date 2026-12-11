@@ -315,3 +315,32 @@ def test_hot_cache_concurrent_reloads_keep_consistent_generations(
     assert not errors
     final_df = cache.get_dataset("equity_daily")
     assert float(final_df["close"][0]) == pytest.approx(18.0)
+
+    # Reader & HotCache edge branches: missing partition, columns, years, invalidate
+    assert reader.read_partition("equity_daily", "2020", columns=["close"]).columns == [
+        "close"
+    ]
+    assert reader.read_partition("equity_daily", "2026", columns=["close"]).columns == [
+        "close"
+    ]
+    assert reader.read_dataset("macro_cn_macro", columns=["value"]).is_empty()
+    assert reader.read_dataset(
+        "equity_daily", partition_keys=("2020",), columns=["close"]
+    ).is_empty()
+    assert reader.read_dataset("equity_daily", columns=["close"]).height == 1
+
+    assert cache.get_dataset("equity_daily", years=(2026,)).height == 1
+    assert cache.get_dataset("equity_daily", years=(2020,)).is_empty()
+    assert cache.cached_partition_count() >= 1
+    cache.invalidate("equity_daily")
+    assert cache.cached_partition_count() == 0
+    _ = cache.get_dataset("equity_daily")
+    cache.invalidate()
+    assert cache.cached_partition_count() == 0
+
+    # Schema inspection catches missing columns on a malformed Parquet file
+    bad_path = lake_root / "macro" / "cn_macro.parquet"
+    bad_path.parent.mkdir(parents=True, exist_ok=True)
+    pl.DataFrame({"only_one_col": [1]}).write_parquet(bad_path)
+    insp = reader.inspect_lake_files()
+    assert any("missing columns" in err for err in insp.schema_errors)

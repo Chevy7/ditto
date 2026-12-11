@@ -313,3 +313,27 @@ def test_sqlite_restore_cleans_stale_wal_sidecars_on_live_db(tmp_path: Path) -> 
     assert reopened.is_trading_day(date(2026, 6, 5)) is True
     with pytest.raises(LookupError):
         reopened.is_trading_day(date(2026, 6, 8))
+
+    # Exercise remaining calendar/query/backup error branches
+    assert reopened.offset_trading_days(date(2026, 6, 5), 0) == date(2026, 6, 5)
+    with pytest.raises(LookupError):
+        reopened.next_trading_day(date(2026, 6, 5))
+    with pytest.raises(LookupError):
+        reopened.prev_trading_day(date(2026, 6, 5))
+    with pytest.raises(LookupError):
+        reopened.on_or_next_trading_day(date(2026, 6, 8))
+    with pytest.raises(LookupError):
+        reopened.offset_trading_days(date(2026, 6, 5), -1)
+    assert reopened.exchange_counts() == {}
+    assert reopened.list_dq_anomalies(disposition="open") == []
+    assert reopened.list_drift_logs() == []
+
+    # Backup verification/restore failure branches
+    missing_archive = backup_dir / "does-not-exist.sqlite.gz"
+    assert service.verify_backup(missing_archive) is False
+    corrupt_archive = backup_dir / "corrupt.sqlite.gz"
+    corrupt_archive.write_bytes(b"not-a-valid-gzip-archive")
+    assert service.verify_backup(corrupt_archive) is False
+    with pytest.raises(FileNotFoundError):
+        service.restore_backup(missing_archive, tmp_path / "nope" / "ditto.sqlite")
+    assert service.prune_old_backups(retention_days=30) == []
