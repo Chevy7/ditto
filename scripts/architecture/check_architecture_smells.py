@@ -2560,19 +2560,112 @@ def _is_optional_import_guard(handler: ast.ExceptHandler) -> bool:
     return False
 
 
-def _optional_import_nodes(tree: ast.AST) -> set[ast.AST]:
-    """Find import nodes inside try bodies guarded by ImportError handlers."""
-    optional_nodes: set[ast.AST] = set()
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Try):
-            continue
-        if not any(_is_optional_import_guard(handler) for handler in node.handlers):
-            continue
-        for body_node in node.body:
-            for nested in ast.walk(body_node):
-                if isinstance(nested, ast.Import | ast.ImportFrom):
-                    optional_nodes.add(nested)
-    return optional_nodes
+def _child_stmt_suites(
+    stmt: ast.stmt,
+    *,
+    in_optional: bool,
+) -> list[tuple[list[ast.stmt], bool]]:
+    """Return ``(statement_list, is_optional)`` child suites for compound statements."""
+    if isinstance(stmt, ast.Try | ast.TryStar):
+        body_optional = in_optional or any(
+            _is_optional_import_guard(handler) for handler in stmt.handlers
+        )
+        suites: list[tuple[list[ast.stmt], bool]] = [(stmt.body, body_optional)]
+        suites.extend((handler.body, in_optional) for handler in stmt.handlers)
+        suites.append((stmt.orelse, in_optional))
+        suites.append((stmt.finalbody, in_optional))
+        return suites
+    if isinstance(stmt, ast.Match):
+        return [(case.body, in_optional) for case in stmt.cases]
+    return [
+        (nested, in_optional)
+        for attr in ("body", "orelse")
+        if isinstance(nested := getattr(stmt, attr, None), list)
+    ]
+
+
+def _collect_stmt_imports(
+    stmts: list[ast.stmt],
+    local_modules: set[str],
+    required: set[str],
+    all_used: set[str],
+    *,
+    in_optional: bool = False,
+) -> None:
+    """Walk only statement suites (never expression subtrees) in one pass."""
+    for stmt in stmts:
+        if isinstance(stmt, ast.Import):
+            for alias in stmt.names:
+                _record_external_module(
+                    alias.name,
+                    local_modules,
+                    required,
+                    all_used,
+                    in_optional=in_optional,
+                )
+        elif isinstance(stmt, ast.ImportFrom):
+            if stmt.level == 0 and stmt.module is not None:
+                _record_external_module(
+                    stmt.module,
+                    local_modules,
+                    required,
+                    all_used,
+                    in_optional=in_optional,
+                )
+        else:
+            for child_stmts, child_optional in _child_stmt_suites(
+                stmt, in_optional=in_optional
+            ):
+                _collect_stmt_imports(
+                    child_stmts,
+                    local_modules,
+                    required,
+                    all_used,
+                    in_optional=child_optional,
+                )
+
+
+def _record_external_module(
+    module: str,
+    local_modules: set[str],
+    required: set[str],
+    all_used: set[str],
+    *,
+    in_optional: bool,
+) -> None:
+    root = module.split(".", maxsplit=1)[0]
+    if (
+        root in local_modules
+        or root in _STDLIB_MODULES
+        or root == "__future__"
+        or root.startswith("ditto_")
+    ):
+        return
+    dep = _external_dependency_for_module(module)
+    all_used.add(dep)
+    if not in_optional:
+        required.add(dep)
+
+
+def _external_imports_pair_in_file(
+    path: Path,
+    local_modules: set[str],
+) -> tuple[set[str], set[str]]:
+    """Return ``(required_deps, all_deps)`` from one Python source file in one pass."""
+    try:
+        source = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return set(), set()
+    if "import" not in source:
+        return set(), set()
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return set(), set()
+    required: set[str] = set()
+    all_used: set[str] = set()
+    _collect_stmt_imports(tree.body, local_modules, required, all_used)
+    return required, all_used
 
 
 def _external_imports_in_file(
@@ -2582,35 +2675,8 @@ def _external_imports_in_file(
     include_optional: bool = False,
 ) -> set[str]:
     """Scan direct external import roots from one Python source file."""
-    try:
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-    except (OSError, SyntaxError, UnicodeDecodeError):
-        return set()
-
-    optional_imports = set() if include_optional else _optional_import_nodes(tree)
-    imports: set[str] = set()
-    for node in ast.walk(tree):
-        if node in optional_imports:
-            continue
-        modules: list[str] = []
-        if isinstance(node, ast.Import):
-            modules = [alias.name for alias in node.names]
-        elif isinstance(node, ast.ImportFrom):
-            if node.level > 0 or node.module is None:
-                continue
-            modules = [node.module]
-
-        for module in modules:
-            root = module.split(".")[0]
-            if (
-                root in local_modules
-                or root in _STDLIB_MODULES
-                or root == "__future__"
-                or root.startswith("ditto_")
-            ):
-                continue
-            imports.add(_external_dependency_for_module(module))
-    return imports
+    required, all_used = _external_imports_pair_in_file(path, local_modules)
+    return all_used if include_optional else required
 
 
 def _is_external_runtime_import_source(path: Path) -> bool:
@@ -2622,24 +2688,28 @@ def _is_external_runtime_import_source(path: Path) -> bool:
     )
 
 
+def _scan_external_pkg_imports_pair(src_dir: Path) -> tuple[set[str], set[str]]:
+    """Scan ``(required, all_used)`` external runtime dependencies in one pass."""
+    local_modules = _package_local_top_level_modules(src_dir)
+    required: set[str] = set()
+    all_used: set[str] = set()
+    for py_file in sorted(src_dir.rglob("*.py")):
+        if not _is_external_runtime_import_source(py_file):
+            continue
+        file_req, file_all = _external_imports_pair_in_file(py_file, local_modules)
+        required.update(file_req)
+        all_used.update(file_all)
+    return required, all_used
+
+
 def _scan_external_pkg_imports(
     src_dir: Path,
     *,
     include_optional: bool = False,
 ) -> set[str]:
     """Scan direct runtime external dependencies imported from a package's src/."""
-    local_modules = _package_local_top_level_modules(src_dir)
-    deps: set[str] = set()
-    for py_file in sorted(src_dir.rglob("*.py")):
-        if not _is_external_runtime_import_source(py_file):
-            continue
-        for import_root in _external_imports_in_file(
-            py_file,
-            local_modules,
-            include_optional=include_optional,
-        ):
-            deps.add(import_root)
-    return deps
+    required, all_used = _scan_external_pkg_imports_pair(src_dir)
+    return all_used if include_optional else required
 
 
 def check_external_package_metadata(root: Path) -> list[str]:
@@ -2657,11 +2727,8 @@ def check_external_package_metadata(root: Path) -> list[str]:
         if not pyproject.exists() or not src_dir.is_dir():
             continue
 
-        required = _scan_external_pkg_imports(src_dir, include_optional=False)
-        all_imported = {
-            _normalize_dep_name(dep)
-            for dep in _scan_external_pkg_imports(src_dir, include_optional=True)
-        }
+        required, raw_all_imported = _scan_external_pkg_imports_pair(src_dir)
+        all_imported = {_normalize_dep_name(dep) for dep in raw_all_imported}
         declared_all = _declared_dependency_names(pyproject)
         declared_ext = {dep for dep in declared_all if not dep.startswith("ditto-")}
 
