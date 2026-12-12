@@ -76,7 +76,6 @@ function stripVarPrefix(name: string): string {
 const LAYER_ORDER: readonly TokenLayer[] = [
   "base",
   "semantic",
-  "atmosphere",
   "shell",
   "data-viz",
   "component",

@@ -5,7 +5,6 @@ export {
 	type AgentConsoleSurface,
 } from "./agent-console-page";
 export { AgentContextActions } from "./agent-context-actions";
-export { AgentLauncherSidecar } from "./agent-launcher-sidecar";
 export {
 	AgentApprovalExactActionDialog,
 	AgentArtifactPreviewDrawer,

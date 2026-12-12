@@ -1,60 +1,58 @@
 /* ─────────────────────────────────────────────
- * Ditto Design Tokens — Domain Semantic Layer
- * Layer 7: Business domain colors
- * Maps domain states to foundation primitives.
- * These get overridden per-style for visual differentiation.
+ * Ditto Design Tokens — Domain Semantic Layer (Graphite G)
+ * Layer 7: Business domain colors calibrated for Graphite G dark & light surfaces
  * ───────────────────────────────────────────── */
 
 :root {
-	/* ── Domain bg intermediate variables (DRY) ── */
-	--domain-bg-green: oklch(0.228 0.0238 162);
-	--domain-bg-amber: oklch(0.2229 0.0212 76.17);
-	--domain-bg-orange: oklch(0.2165 0.0265 47.45);
-	--domain-bg-red: oklch(0.2242 0.0365 8.74);
-	--domain-bg-cyan: oklch(0.216 0.0237 225.57);
+	/* ── Domain bg intermediate variables ── */
+	--domain-bg-green: oklch(0.285 0.025 160);
+	--domain-bg-amber: oklch(0.29 0.024 78);
+	--domain-bg-orange: oklch(0.285 0.028 48);
+	--domain-bg-red: oklch(0.285 0.036 16);
+	--domain-bg-cyan: oklch(0.28 0.024 225);
 
-	/* ── Market Domain — CN default: 红涨绿跌 ── */
-	--market-up-fg: oklch(0.67 0.17 20); /* red (CN: 涨) */
-	--market-up-bg: oklch(0.67 0.17 20 / 0.1);
-	--market-up-subtle: oklch(0.67 0.17 20 / 0.08);
-	--market-down-fg: oklch(0.68 0.12 155); /* green (CN: 跌) */
-	--market-down-bg: oklch(0.68 0.12 155 / 0.1);
-	--market-down-subtle: oklch(0.68 0.12 155 / 0.08);
+	/* ── Market Domain — CN default: 红涨绿跌 (≥4.6:1 on panel-base & 2% selected row) ── */
+	--market-up-fg: oklch(0.735 0.155 21);
+	--market-up-bg: oklch(0.735 0.155 21 / 0.1);
+	--market-up-subtle: oklch(0.735 0.155 21 / 0.06);
+	--market-down-fg: oklch(0.745 0.115 155);
+	--market-down-bg: oklch(0.745 0.115 155 / 0.1);
+	--market-down-subtle: oklch(0.745 0.115 155 / 0.06);
 	--market-flat-fg: var(--neutral-500);
 	--market-flat-bg: transparent;
-	--market-strong-fg: var(--red-600); /* red (CN: 涨/强势) */
-	--market-weak-fg: var(--green-600); /* green (CN: 跌/弱势) */
+	--market-strong-fg: var(--red-600);
+	--market-weak-fg: var(--green-600);
 
 	/* ── Risk Domain ── */
 	--risk-low-fg: var(--green-500);
-	--risk-low-bg: oklch(from var(--domain-bg-green) l c h / 0.2);
+	--risk-low-bg: oklch(from var(--domain-bg-green) l c h / 0.25);
 	--risk-medium-fg: var(--amber-500);
-	--risk-medium-bg: oklch(from var(--domain-bg-amber) l c h / 0.2);
+	--risk-medium-bg: oklch(from var(--domain-bg-amber) l c h / 0.25);
 	--risk-high-fg: var(--orange-500);
-	--risk-high-bg: oklch(from var(--domain-bg-orange) l c h / 0.2);
+	--risk-high-bg: oklch(from var(--domain-bg-orange) l c h / 0.25);
 	--risk-critical-fg: var(--red-600);
-	--risk-critical-bg: oklch(from var(--domain-bg-red) l c h / 0.25);
+	--risk-critical-bg: oklch(from var(--domain-bg-red) l c h / 0.28);
 	--risk-near-limit-fg: var(--amber-600);
 	--risk-breach-fg: var(--red-600);
 
 	/* ── Execution Domain ── */
 	--execution-pending-fg: var(--amber-500);
-	--execution-pending-bg: oklch(from var(--domain-bg-amber) l c h / 0.2);
+	--execution-pending-bg: oklch(from var(--domain-bg-amber) l c h / 0.25);
 	--execution-partial-fg: var(--cyan-500);
-	--execution-partial-bg: oklch(from var(--domain-bg-cyan) l c h / 0.2);
+	--execution-partial-bg: oklch(from var(--domain-bg-cyan) l c h / 0.25);
 	--execution-filled-fg: var(--green-500);
-	--execution-filled-bg: oklch(from var(--domain-bg-green) l c h / 0.2);
+	--execution-filled-bg: oklch(from var(--domain-bg-green) l c h / 0.25);
 	--execution-cancelled-fg: var(--neutral-500);
 	--execution-rejected-fg: var(--red-600);
-	--execution-rejected-bg: oklch(from var(--domain-bg-red) l c h / 0.25);
+	--execution-rejected-bg: oklch(from var(--domain-bg-red) l c h / 0.28);
 
 	/* ── System Domain ── */
 	--system-healthy-fg: var(--green-500);
-	--system-healthy-bg: oklch(from var(--domain-bg-green) l c h / 0.2);
+	--system-healthy-bg: oklch(from var(--domain-bg-green) l c h / 0.25);
 	--system-degraded-fg: var(--amber-500);
-	--system-degraded-bg: oklch(from var(--domain-bg-amber) l c h / 0.2);
+	--system-degraded-bg: oklch(from var(--domain-bg-amber) l c h / 0.25);
 	--system-stale-fg: var(--orange-500);
-	--system-stale-bg: oklch(from var(--domain-bg-orange) l c h / 0.2);
+	--system-stale-bg: oklch(from var(--domain-bg-orange) l c h / 0.25);
 	--system-down-fg: var(--red-600);
 	--system-down-bg: oklch(from var(--domain-bg-red) l c h / 0.3);
 	--system-recovering-fg: var(--cyan-500);
@@ -62,119 +60,112 @@
 	/* ── Data Quality Domain ── */
 	--data-quality-fresh-fg: var(--green-500);
 	--data-quality-delayed-fg: var(--amber-500);
-	--data-quality-delayed-bg: oklch(from var(--domain-bg-amber) l c h / 0.2);
+	--data-quality-delayed-bg: oklch(from var(--domain-bg-amber) l c h / 0.25);
 	--data-quality-missing-fg: var(--red-500);
-	--data-quality-missing-bg: oklch(from var(--domain-bg-red) l c h / 0.25);
+	--data-quality-missing-bg: oklch(from var(--domain-bg-red) l c h / 0.28);
 	--data-quality-partial-fg: var(--orange-500);
 	--data-quality-revised-fg: var(--purple-500);
 
 	/* ── Model Domain ── */
 	--model-stable-fg: var(--green-500);
-	--model-stable-bg: oklch(from var(--domain-bg-green) l c h / 0.2);
+	--model-stable-bg: oklch(from var(--domain-bg-green) l c h / 0.25);
 	--model-degrading-fg: var(--amber-500);
-	--model-degrading-bg: oklch(from var(--domain-bg-amber) l c h / 0.2);
+	--model-degrading-bg: oklch(from var(--domain-bg-amber) l c h / 0.25);
 	--model-drifting-fg: var(--orange-500);
-	--model-drifting-bg: oklch(from var(--domain-bg-orange) l c h / 0.2);
+	--model-drifting-bg: oklch(from var(--domain-bg-orange) l c h / 0.25);
 	--model-invalid-fg: var(--red-600);
-	--model-invalid-bg: oklch(from var(--domain-bg-red) l c h / 0.25);
+	--model-invalid-bg: oklch(from var(--domain-bg-red) l c h / 0.28);
 	--model-candidate-fg: var(--cyan-500);
 
 	/* ── Agent Domain ── */
 	--agent-idle-fg: var(--neutral-500);
 	--agent-running-fg: var(--brand-500);
-	--agent-running-bg: oklch(from var(--brand-500) l c h / 0.25);
+	--agent-running-bg: oklch(from var(--brand-500) l c h / 0.22);
 	--agent-waiting-approval-fg: var(--amber-500);
-	--agent-waiting-approval-bg: oklch(from var(--domain-bg-amber) l c h / 0.2);
+	--agent-waiting-approval-bg: oklch(from var(--domain-bg-amber) l c h / 0.25);
 	--agent-blocked-fg: var(--red-500);
-	--agent-blocked-bg: oklch(from var(--domain-bg-red) l c h / 0.25);
+	--agent-blocked-bg: oklch(from var(--domain-bg-red) l c h / 0.28);
 	--agent-failed-fg: var(--red-600);
 	--agent-failed-bg: oklch(from var(--domain-bg-red) l c h / 0.3);
 }
 
-/* ── Light Mode Domain Adjustments ── */
-/* Light mode uses lighter backgrounds for domain colors */
+/* ── Light Mode Domain Adjustments (Graphite G Light: calibrated ≥4.6:1 on #EDEEEA and #FAFBF8) ── */
 [data-theme="light"] {
-	/* Domain fg 白底校准（#553 十值 + #555 全量收口）：palette fg 为 dark-first，
-	   light 下对比不足；覆写为同色相深色版（surface-app/panel-base 上 ≥4.5:1） */
-	--risk-low-fg: oklch(0.52 0.1203 156.74);
-	--risk-medium-fg: oklch(0.542 0.118 79.66);
-	--risk-high-fg: oklch(0.545 0.127 50.23);
-	--risk-critical-fg: oklch(0.55 0.148 21.89);
-	--risk-near-limit-fg: oklch(0.538 0.111 77.09);
-	--risk-breach-fg: oklch(0.552 0.1479 21.89);
-	--execution-pending-fg: oklch(0.537 0.1177 79.66);
-	--execution-partial-fg: oklch(0.52 0.1106 220);
-	--execution-filled-fg: oklch(0.532 0.054 156.74);
-	--execution-rejected-fg: oklch(0.552 0.1479 21.89);
-	--system-healthy-fg: oklch(0.532 0.054 156.74);
-	--system-degraded-fg: oklch(0.537 0.1177 79.66);
-	--system-stale-fg: oklch(0.545 0.127 50.23);
-	--system-down-fg: oklch(0.552 0.1479 21.89);
-	--data-quality-fresh-fg: oklch(0.52 0.1203 156.74);
-	--data-quality-delayed-fg: oklch(0.537 0.1177 79.66);
-	--data-quality-missing-fg: oklch(0.553 0.16 21.89);
-	--model-stable-fg: oklch(0.532 0.054 156.74);
-	--model-degrading-fg: oklch(0.542 0.118 79.66);
-	--model-drifting-fg: oklch(0.545 0.128 47.45);
-	--model-invalid-fg: oklch(0.552 0.1479 21.89);
-	--agent-failed-fg: oklch(0.552 0.1479 21.89);
-	--agent-running-fg: oklch(0.52 0.1 235);
+	--risk-low-fg: oklch(0.455 0.115 156.74);
+	--risk-medium-fg: oklch(0.47 0.112 76);
+	--risk-high-fg: oklch(0.48 0.125 48);
+	--risk-critical-fg: oklch(0.49 0.155 21.89);
+	--risk-near-limit-fg: oklch(0.47 0.108 75);
+	--risk-breach-fg: oklch(0.49 0.155 21.89);
+	--execution-pending-fg: oklch(0.47 0.112 76);
+	--execution-partial-fg: oklch(0.455 0.105 220);
+	--execution-filled-fg: oklch(0.455 0.1 156.74);
+	--execution-rejected-fg: oklch(0.49 0.155 21.89);
+	--system-healthy-fg: oklch(0.455 0.1 156.74);
+	--system-degraded-fg: oklch(0.47 0.112 76);
+	--system-stale-fg: oklch(0.48 0.125 48);
+	--system-down-fg: oklch(0.49 0.155 21.89);
+	--data-quality-fresh-fg: oklch(0.455 0.115 156.74);
+	--data-quality-delayed-fg: oklch(0.47 0.112 76);
+	--data-quality-missing-fg: oklch(0.49 0.16 21.89);
+	--model-stable-fg: oklch(0.455 0.1 156.74);
+	--model-degrading-fg: oklch(0.47 0.112 76);
+	--model-drifting-fg: oklch(0.48 0.125 48);
+	--model-invalid-fg: oklch(0.49 0.155 21.89);
+	--agent-failed-fg: oklch(0.49 0.155 21.89);
+	--agent-running-fg: oklch(0.455 0.082 248);
 
-	/* Market fg 白底校准（#555）：涨跌/强弱 fg 在 light 下 2.19–3.15:1，
-	   同法校准（双底 ≥4.6:1）。badge 同色淡底组合按 UI 组件级 3:1 裁决留档：
-	   状态徽章 border/bg/text 三重编码，不单靠文本色传达状态（WCAG 1.4.11），
-	   审计 audit:tokens 的 badge 段以 3:1 为 gate、4.5 为 warn。 */
-	--market-up-fg: oklch(0.555 0.17 20);
-	--market-down-fg: oklch(0.52 0.12 155);
-	--market-strong-fg: oklch(0.552 0.1479 21.89);
-	--market-weak-fg: oklch(0.519 0.1278 153.45);
+	/* Market fg calibrated for ≥4.8:1 on Graphite G light panel & 2% selected row */
+	--market-up-fg: oklch(0.485 0.165 22);
+	--market-down-fg: oklch(0.455 0.115 154);
+	--market-strong-fg: oklch(0.485 0.16 22);
+	--market-weak-fg: oklch(0.455 0.118 153.5);
 
 	--market-up-bg: oklch(0.67 0.17 20 / 0.08);
 	--market-up-subtle: oklch(0.67 0.17 20 / 0.06);
 	--market-down-bg: oklch(0.68 0.12 155 / 0.08);
 	--market-down-subtle: oklch(0.68 0.12 155 / 0.06);
 
-	--risk-low-bg: oklch(0.7 0.12 162 / 0.15);
-	--risk-medium-bg: oklch(0.734 0.118 76 / 0.15);
-	--risk-high-bg: oklch(0.719 0.127 48 / 0.15);
-	--risk-critical-bg: oklch(0.632 0.157 9 / 0.15);
+	--risk-low-bg: oklch(0.7 0.12 162 / 0.14);
+	--risk-medium-bg: oklch(0.734 0.118 76 / 0.14);
+	--risk-high-bg: oklch(0.719 0.127 48 / 0.14);
+	--risk-critical-bg: oklch(0.632 0.157 9 / 0.14);
 
-	--execution-pending-bg: oklch(0.734 0.118 76 / 0.15);
-	--execution-partial-bg: oklch(0.731 0.111 226 / 0.15);
-	--execution-filled-bg: oklch(0.7 0.12 162 / 0.15);
-	--execution-rejected-bg: oklch(0.632 0.157 9 / 0.15);
+	--execution-pending-bg: oklch(0.734 0.118 76 / 0.14);
+	--execution-partial-bg: oklch(0.731 0.111 226 / 0.14);
+	--execution-filled-bg: oklch(0.7 0.12 162 / 0.14);
+	--execution-rejected-bg: oklch(0.632 0.157 9 / 0.14);
 
-	--system-healthy-bg: oklch(0.7 0.12 162 / 0.15);
-	--system-degraded-bg: oklch(0.734 0.118 76 / 0.15);
-	--system-stale-bg: oklch(0.719 0.127 48 / 0.15);
-	--system-down-bg: oklch(0.632 0.157 9 / 0.15);
+	--system-healthy-bg: oklch(0.7 0.12 162 / 0.14);
+	--system-degraded-bg: oklch(0.734 0.118 76 / 0.14);
+	--system-stale-bg: oklch(0.719 0.127 48 / 0.14);
+	--system-down-bg: oklch(0.632 0.157 9 / 0.14);
 
-	--data-quality-delayed-bg: oklch(0.734 0.118 76 / 0.15);
-	--data-quality-missing-bg: oklch(0.632 0.157 9 / 0.15);
+	--data-quality-delayed-bg: oklch(0.734 0.118 76 / 0.14);
+	--data-quality-missing-bg: oklch(0.632 0.157 9 / 0.14);
 
-	--model-stable-bg: oklch(0.7 0.12 162 / 0.15);
-	--model-degrading-bg: oklch(0.734 0.118 76 / 0.15);
-	--model-drifting-bg: oklch(0.719 0.127 48 / 0.15);
-	--model-invalid-bg: oklch(0.632 0.157 9 / 0.15);
+	--model-stable-bg: oklch(0.7 0.12 162 / 0.14);
+	--model-degrading-bg: oklch(0.734 0.118 76 / 0.14);
+	--model-drifting-bg: oklch(0.719 0.127 48 / 0.14);
+	--model-invalid-bg: oklch(0.632 0.157 9 / 0.14);
 
-	--agent-running-bg: oklch(from var(--brand-500) l c h / 0.15);
-	--agent-waiting-approval-bg: oklch(0.734 0.118 76 / 0.15);
-	--agent-blocked-bg: oklch(0.632 0.157 9 / 0.15);
-	--agent-failed-bg: oklch(0.632 0.157 9 / 0.15);
+	--agent-running-bg: oklch(from var(--brand-500) l c h / 0.14);
+	--agent-waiting-approval-bg: oklch(0.734 0.118 76 / 0.14);
+	--agent-blocked-bg: oklch(0.632 0.157 9 / 0.14);
+	--agent-failed-bg: oklch(0.632 0.157 9 / 0.14);
 }
 
 /* ── International: 绿涨红跌 ── */
 [data-market-region="intl"] {
-	--market-up-fg: oklch(0.68 0.12 155); /* green */
-	--market-up-bg: oklch(0.68 0.12 155 / 0.1);
-	--market-up-subtle: oklch(0.68 0.12 155 / 0.08);
-	--market-down-fg: oklch(0.67 0.17 20); /* red */
-	--market-down-bg: oklch(0.67 0.17 20 / 0.1);
-	--market-down-subtle: oklch(0.67 0.17 20 / 0.08);
+	--market-up-fg: oklch(0.745 0.115 155);
+	--market-up-bg: oklch(0.745 0.115 155 / 0.1);
+	--market-up-subtle: oklch(0.745 0.115 155 / 0.06);
+	--market-down-fg: oklch(0.735 0.155 21);
+	--market-down-bg: oklch(0.735 0.155 21 / 0.1);
+	--market-down-subtle: oklch(0.735 0.155 21 / 0.06);
 }
 
-/* intl 区 light 校准（#555）：与主区 light fg 同值、涨跌色相互换 */
 [data-theme="light"][data-market-region="intl"] {
-	--market-up-fg: oklch(0.52 0.12 155);
-	--market-down-fg: oklch(0.555 0.17 20);
+	--market-up-fg: oklch(0.455 0.115 154);
+	--market-down-fg: oklch(0.485 0.165 22);
 }

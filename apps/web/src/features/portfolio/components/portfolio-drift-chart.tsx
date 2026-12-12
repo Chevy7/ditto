@@ -80,11 +80,11 @@ export function PortfolioDriftChart({ comparison }: { readonly comparison: Portf
 								data-pair={pair.id}
 								data-pair-visible={visible}
 								onClick={() => togglePair(pair.id)}
-								className="flex items-center gap-1.5 pb-2 text-left font-data text-[11px] tracking-[0.04em] text-(--color-foreground-tertiary) transition-opacity hover:text-(--color-foreground-secondary)"
+								className="flex items-center gap-1.5 pb-2 text-left font-data text-xs tracking-[0.04em] text-(--color-foreground-secondary) transition-colors hover:text-(--color-foreground)"
 							>
 								<span aria-hidden="true" className="drift-pair-dot" data-pair={pair.id} />
-								<span className={visible ? "" : "line-through opacity-60"}>{pair.label}</span>
-								<span className="tabular-nums opacity-70">
+								<span className={visible ? "" : "line-through text-(--color-foreground-tertiary)"}>{pair.label}</span>
+								<span className="tabular-nums text-(--color-foreground-tertiary)">
 									Σ {formatDriftBps(Number(comparison[pair.id].total_abs_drift_bps))}
 								</span>
 							</button>

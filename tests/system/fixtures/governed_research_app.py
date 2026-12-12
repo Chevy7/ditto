@@ -93,6 +93,8 @@ from ditto_strategy.storage.sqlite.strategy_spec_store import (
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from tests.system.fixtures.system_v2_health import register_fixture_system_data_health
+
 
 def _data_root() -> Path:
     if os.environ.get("DITTO_ENVIRONMENT") != "testing":
@@ -352,6 +354,9 @@ async def prepare_review() -> dict[str, object]:
 
 
 app.include_router(system_router)
+register_fixture_system_data_health(app)
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=list(resolve_cors_origins()),

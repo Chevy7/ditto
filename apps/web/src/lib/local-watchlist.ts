@@ -22,3 +22,14 @@ export function addToLocalWatchlist(instrumentId: number): void {
 	if (current.includes(instrumentId)) return;
 	localStorage.setItem(LOCAL_WATCHLIST_STORAGE_KEY, JSON.stringify([...current, instrumentId]));
 }
+
+/** Toggle membership in browser-local watchlist; returns `true` if added, `false` if removed. */
+export function toggleLocalWatchlist(instrumentId: number): boolean {
+	const current = readLocalWatchlist();
+	if (current.includes(instrumentId)) {
+		localStorage.setItem(LOCAL_WATCHLIST_STORAGE_KEY, JSON.stringify(current.filter((id) => id !== instrumentId)));
+		return false;
+	}
+	localStorage.setItem(LOCAL_WATCHLIST_STORAGE_KEY, JSON.stringify([...current, instrumentId]));
+	return true;
+}

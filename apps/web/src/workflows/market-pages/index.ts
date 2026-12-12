@@ -1,1 +1,1 @@
-export { ASharesPage, CalendarPage, MarketsPage, WatchlistPage } from "./market-pages";
+export { ASharesPage, MarketsPage, WatchlistPage } from "./market-pages";

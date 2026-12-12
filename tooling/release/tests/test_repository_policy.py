@@ -242,7 +242,7 @@ def test_merge_freeze_state_machine() -> None:
                 "platform-smoke": {"result": "success"},
                 "container-smoke": {"result": "failure"},
                 "system-e2e": {"result": "skipped"},
-                "web-prototype": {"result": "skipped"},
+                "security-full": {"result": "skipped"},
             },
             "failure",
             {"POST /variables": [201, {}]},
@@ -252,7 +252,7 @@ def test_merge_freeze_state_machine() -> None:
         # Skipped lanes must never be polluted into frozen lanes=.
         assert "lanes=container-smoke;" in output
         assert "system-e2e" not in output
-        assert "web-prototype" not in output
+        assert "security-full" not in output
 
         # Monotonic union: a later failing run that skips an already-frozen lane
         # must preserve that lane in PATCH rather than erasing it.
@@ -333,7 +333,6 @@ def test_merge_freeze_state_machine() -> None:
                 "container-smoke": {"result": "success"},
                 "system-e2e": {"result": "success"},
                 "backend-capacity": {"result": "success"},
-                "web-prototype": {"result": "success"},
                 "security-full": {"result": "success"},
             },
             "success",
@@ -527,14 +526,14 @@ def test_merge_freeze_concurrent_ordering_readback_and_malformed_guards() -> Non
         # 5. Concurrent PATCH clobber detected by read-back retries and preserves union.
         clobbered = {
             "value": (
-                "deep layer red on main; lanes=container-smoke,web-prototype; "
+                "deep layer red on main; lanes=container-smoke,system-e2e; "
                 "run=https://example.invalid/o/r/actions/runs/21; sha=mmmm2222"
             )
         }
         merged = {
             "value": (
                 "deep layer red on main; "
-                "lanes=backend-capacity,container-smoke,web-prototype; "
+                "lanes=backend-capacity,container-smoke,system-e2e; "
                 "run=https://example.invalid/o/r/actions/runs/21; sha=mmmm2222"
             )
         }
@@ -556,7 +555,7 @@ def test_merge_freeze_concurrent_ordering_readback_and_malformed_guards() -> Non
         )
         assert code == 0
         assert "clobbered" in output
-        assert "lanes=backend-capacity,container-smoke,web-prototype;" in output
+        assert "lanes=backend-capacity,container-smoke,system-e2e;" in output
 
         # 6. Manual/malformed freeze without lanes= is kept rather than deleted.
         for bad_value in ("manual freeze", "deep layer red on main; lanes=; run=u"):
@@ -1671,5 +1670,6 @@ def test_web_composite_validation_is_owned_only_by_task() -> None:
         "web-token-check",
     }
     assert static | {"web-test"} <= leaves("check-web")
-    assert static | {"web-coverage", "web-prototype", "web-build"} <= leaves("web-ci")
+    assert static | {"web-coverage", "web-build"} <= leaves("web-ci")
+    assert "web-prototype" not in tasks
     assert "web-test" not in leaves("web-ci")

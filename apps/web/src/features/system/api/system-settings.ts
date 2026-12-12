@@ -8,16 +8,6 @@ export type SystemRuntimeStatus = {
 	readonly version: string;
 };
 
-export type SystemAgentCapability = {
-	readonly availableProfiles: readonly string[];
-	readonly checkedAt: string;
-	readonly defaultProfile: string | null;
-	readonly degradationReason: string | null;
-	readonly enabled: boolean;
-	readonly provider: string | null;
-	readonly runtimeState: string;
-};
-
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null;
 }
@@ -50,18 +40,5 @@ export async function fetchSystemRuntimeStatus(): Promise<SystemRuntimeStatus> {
 		},
 		status: requiredString(response, "status"),
 		version: requiredString(response, "version"),
-	};
-}
-
-export async function fetchSystemAgentCapability(): Promise<SystemAgentCapability> {
-	const response = await apiClient.get("/api/v1/agent/capabilities");
-	return {
-		availableProfiles: response.available_profiles,
-		checkedAt: response.checked_at,
-		defaultProfile: response.default_profile,
-		degradationReason: response.degradation_reason,
-		enabled: response.enabled,
-		provider: response.provider,
-		runtimeState: response.runtime_state,
 	};
 }

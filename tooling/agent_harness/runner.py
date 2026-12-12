@@ -28,7 +28,6 @@ from tooling.agent_harness.policy import (
     git_root,
     is_package_manifest,
     is_test,
-    is_web_input,
     path_categories,
     path_classes,
     test_owner,
@@ -108,10 +107,6 @@ def sanitized_environment(root: Path | None = None) -> dict[str, str]:
         for name in result.stdout.splitlines():
             environment.pop(name, None)
     return environment
-
-
-def _prototype_commands(paths: Sequence[str]) -> list[list[str]]:
-    return [["task", "web-prototype"]] if any(map(is_web_input, paths)) else []
 
 
 def _backend_test_commands(
@@ -303,7 +298,6 @@ def verification_commands(
         commands.append(["task", "test-system"])
     if "high-risk" in active_classes:
         commands.append(["task", "pit"])
-    commands.extend(_prototype_commands(paths))
     if needs_full_check or active_classes != {"backend-tests"}:
         return commands
     return _backend_test_commands(paths, root=root)
@@ -686,8 +680,6 @@ def _scope_steps(
         or any(path.startswith("tests/") for path in paths)
     ):
         steps.append(AffectedStep("system end-to-end", ["task", "test-system"]))
-    for command in _prototype_commands(paths):
-        steps.append(AffectedStep("Web prototype", command))
     return steps
 
 

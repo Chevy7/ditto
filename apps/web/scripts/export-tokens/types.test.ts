@@ -10,15 +10,14 @@ describe("types", () => {
   // ── TOKEN_LAYERS ───────────────────────────
 
   describe("TOKEN_LAYERS", () => {
-    it("contains exactly 9 layers", () => {
-      expect(TOKEN_LAYERS).toHaveLength(9);
+    it("contains exactly 8 layers", () => {
+      expect(TOKEN_LAYERS).toHaveLength(8);
     });
 
     it("contains all expected layers in order", () => {
       const expected = [
         "base",
         "semantic",
-        "atmosphere",
         "shell",
         "data-viz",
         "component",
@@ -39,10 +38,6 @@ describe("types", () => {
 
     it("derives semantic from tokens-semantic.css", () => {
       expect(layerFromFilename("tokens-semantic.css")).toBe("semantic");
-    });
-
-    it("derives atmosphere from tokens-atmosphere.css", () => {
-      expect(layerFromFilename("tokens-atmosphere.css")).toBe("atmosphere");
     });
 
     it("derives shell from tokens-shell.css", () => {

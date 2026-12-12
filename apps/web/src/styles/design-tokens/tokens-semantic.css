@@ -1,84 +1,63 @@
 /* ─────────────────────────────────────────────
- * Ditto Design Tokens — Semantic Surface Layer
- * Layer 2: Surface elevation, text hierarchy, borders
- * These defaults get overridden per-style.
+ * Ditto Design Tokens — Semantic Surface Layer (Graphite G)
+ * Layer 2: Surface elevation, text hierarchy, borders, brand accent
+ * All audited base surfaces/text/buttons stay pure oklch(...)
  * ───────────────────────────────────────────── */
 
 :root {
-	/* ── Surface Elevation (6 levels) ── */
-	/* Level 0: App background — deepest, most recessed */
-	--surface-app: var(--surface-app-atmosphere, var(--neutral-0));
-	/* Level 1: Panel base — primary content containers */
-	--surface-panel-base: var(--neutral-25);
-	/* Level 2: Panel elevated — nested cards, secondary panels */
-	--surface-panel-elevated: var(--neutral-75);
-	/* Level 3: Strip / toolbar — horizontal bars */
-	--surface-strip: oklch(0.176 0.004 253);
-	/* Level 4: Overlay / popover — floating elements */
-	--surface-overlay: oklch(0.255 0.006 253);
-	/* Level 5: Modal — highest elevation */
-	--surface-modal: oklch(0.29 0.007 253);
+	/* ── Surface Elevation (Graphite G Dark default) ── */
+	--surface-app: oklch(0.22354 0.01233 248.378);
+	--surface-panel-base: oklch(0.26114 0.01044 242.105);
+	--surface-panel-elevated: oklch(0.27405 0.00801 240.149);
+	--surface-strip: oklch(0.24063 0.01211 248.33);
+	--surface-overlay: oklch(0.31686 0.01444 244.092);
+	--surface-modal: oklch(0.35111 0.01499 240.352);
 
 	/* ── Surface Semantic Aliases ── */
-	/* Muted: recessed / subdued — inputs, skeletons, quiet backgrounds */
-	--surface-muted: oklch(0.17 0.01 253);
-	/* Elevated: raised interactive — buttons, gallery headers, overlay cards */
-	--surface-elevated: var(--neutral-75);
-	/* Canvas: workspace backdrop — full-bleed area behind workbench panels */
+	--surface-muted: oklch(0.23166 0.01074 242.198);
+	--surface-elevated: var(--surface-panel-elevated);
 	--surface-canvas: var(--surface-app);
 	--surface-hover: oklch(1 0 0 / 0.05);
 
-	/* ── Text Hierarchy (5 levels) ──
-   * Usage rules:
-   *   primary   — headings, key data, interactive labels
-   *   secondary — body text, descriptions, secondary data
-   *   tertiary  — metadata, timestamps, helper text, table headers
-   *   quaternary — decorative only (section dividers, watermarks, placeholders)
-   *               NOT for business-critical or operational text
-   *   disabled  — non-interactive, low-contrast (WCAG exempt per 1.4.3)
-   *
-   * Surface restrictions:
-   *   tertiary/quaternary on surface-modal/overlay: use secondary instead
-   *   disabled: acceptable at any contrast level per WCAG */
-	--text-primary: oklch(0.94 0.004 253);
-	--text-secondary: oklch(0.66 0.007 253);
-	--text-tertiary: oklch(0.605 0.007 253);
-	--text-quaternary: oklch(0.58 0.006 253);
-	--text-disabled: oklch(0.415 0.005 253);
-	--text-inverse: var(--neutral-0);
-	--text-data-stale: oklch(0.66 0.02 55);
+	/* ── Text Hierarchy (Graphite G Dark) ── */
+	--text-primary: oklch(0.94664 0.00507 228.82);
+	--text-secondary: oklch(0.82434 0.00979 222.078);
+	--text-tertiary: oklch(0.72764 0.01442 226.637);
+	--text-quaternary: oklch(0.68 0.012 230);
+	--text-disabled: oklch(0.49 0.009 236);
+	--text-inverse: oklch(0.24907 0.03666 246.533);
+	--text-data-stale: oklch(0.78 0.04 68);
 
-	/* ── Text Semantic ── */
-	--text-link: var(--brand-400);
-	--text-link-hover: var(--brand-300);
-	--text-error: oklch(0.68 0.15 22);
-	--text-warning: var(--amber-500);
-	--text-success: var(--green-500);
+	/* ── Text Semantic (≥4.5:1 on all Graphite G dark surfaces including modal) ── */
+	--text-link: oklch(0.81 0.06 241);
+	--text-link-hover: oklch(0.88 0.046 238);
+	--text-error: oklch(0.77 0.145 22);
+	--text-warning: oklch(0.82 0.115 79);
+	--text-success: oklch(0.8 0.112 156);
 
-	/* ── Border Hierarchy (3 levels) ── */
-	--border-subtle: oklch(0.255 0.006 253);
-	--border-default: oklch(0.325 0.008 253);
-	--border-strong: oklch(0.425 0.01 253);
+	/* ── Border Hierarchy (Graphite G Dark) ── */
+	--border-subtle: oklch(0.37574 0.01874 235.937);
+	--border-default: oklch(0.48403 0.02252 236.155);
+	--border-strong: oklch(0.64913 0.02019 237.946);
 
-	/* ── Border Semantic ── */
-	--border-focus: var(--interaction-focus-ring);
+	/* ── Border Semantic (solid high-contrast keyboard focus ≥3:1) ── */
+	--border-focus: var(--brand-accent);
 	--border-error: var(--red-500);
 	--border-warning: var(--amber-500);
 
-	/* ── Brand Accent (semantic) ── */
-	--brand-accent: var(--brand-500);
-	/* Cross-runtime alias consumed by Tailwind and the canonical prototypes. */
+	/* ── Brand Accent (Graphite G Mineral Blue) ── */
+	--brand-accent: oklch(0.78081 0.06101 242.522);
 	--color-accent: var(--brand-accent);
-	--brand-accent-hover: var(--brand-400);
-	--brand-accent-subtle: oklch(from var(--brand-500) l c h / 0.1);
-	--brand-accent-fg: oklch(0.99 0.002 253);
+	--brand-accent-hover: oklch(0.86567 0.04744 238.522);
+	--brand-accent-subtle: oklch(0.78081 0.06101 242.522 / 0.1);
+	--brand-accent-fg: oklch(0.24907 0.03666 246.533);
 
-	/* ── Signature Brass - dark ── */
-	--brand-signature-fg: oklch(0.76 0.055 74);
-	--brand-signature-muted: oklch(0.66 0.04 74);
-	--brand-signature-line: oklch(0.62 0.04 74);
-	--brand-signature-subtle: oklch(0.76 0.055 74 / 0.08);
-	--brand-signature-highlight: oklch(84% 0.04 74);
+	/* ── Unified Mineral Blue Signature (replaces rainbow per-domain overrides) ── */
+	--brand-signature-fg: oklch(0.81 0.058 242);
+	--brand-signature-muted: oklch(0.72764 0.04 242);
+	--brand-signature-line: oklch(0.64913 0.042 242);
+	--brand-signature-subtle: oklch(0.78081 0.06101 242.522 / 0.08);
+	--brand-signature-highlight: oklch(0.86567 0.04744 238.522);
 
 	/* ── Icon ── */
 	--icon-primary: var(--text-secondary);
@@ -86,14 +65,14 @@
 	--icon-brand: var(--brand-accent);
 
 	/* ── Scrollbar ── */
-	--scrollbar-track: var(--neutral-0);
-	--scrollbar-thumb: var(--neutral-200);
-	--scrollbar-thumb-hover: var(--neutral-300);
+	--scrollbar-track: var(--surface-app);
+	--scrollbar-thumb: var(--border-subtle);
+	--scrollbar-thumb-hover: var(--border-default);
 
 	/* ── Code / Mono ── */
-	--code-bg: var(--neutral-0);
-	--code-text: var(--neutral-800);
-	--code-border: var(--neutral-100);
+	--code-bg: var(--surface-muted);
+	--code-text: var(--text-primary);
+	--code-border: var(--border-subtle);
 
 	/* ── Divider ── */
 	--divider-default: var(--border-subtle);
@@ -105,161 +84,91 @@
 	--overlay-4: oklch(1 0 0 / 0.04);
 	--overlay-6: oklch(1 0 0 / 0.06);
 	--overlay-8: oklch(1 0 0 / 0.08);
-	--danger-subtle-bg: oklch(from var(--red-500) l c h / 0.1);
+	--danger-subtle-bg: oklch(0.31 0.048 22);
 	--overlay-10: oklch(1 0 0 / 0.1);
 	--overlay-12: oklch(1 0 0 / 0.12);
 
-	/* ── Frosted Glass (surface at reduced opacity for header/bar effects) ── */
-	--surface-frosted: oklch(from var(--surface-app) l c h / 0.85);
-	--surface-frosted-subtle: oklch(from var(--surface-app) l c h / 0.8);
+	/* ── Flat Header Surfaces (no frosted glass blur decoration) ── */
+	--surface-frosted: var(--surface-app);
+	--surface-frosted-subtle: var(--surface-strip);
 
-	/* ── Shared elevation and motion effects ── */
-	--focus-ring-shadow: 0 0 0 1.5px var(--color-accent), 0 0 0 4px oklch(from var(--color-accent) l c h / 0.25);
+	/* ── Shared elevation and solid focus ring ── */
+	--focus-ring-shadow: 0 0 0 2px var(--border-focus);
 	--queue-hover-shadow: 0 1px 4px oklch(0 0 0 / 0.12);
 }
 
-/* --- Domain Signature Colors --- */
-/* Each domain gets a unique signature palette; brass is default for Today/Portfolio. */
-
-[data-domain="portfolio"] {
-	--brand-signature-fg: oklch(0.76 0.055 74); /* Brass — current default */
-	--brand-signature-muted: oklch(0.66 0.04 74);
-	--brand-signature-line: oklch(0.62 0.04 74);
-	--brand-signature-subtle: oklch(0.76 0.055 74 / 0.08);
-}
-[data-domain="markets"] {
-	--brand-signature-fg: oklch(0.731 0.095 220); /* Cyan — calm observation */
-	--brand-signature-muted: oklch(0.631 0.07 220);
-	--brand-signature-line: oklch(0.58 0.065 220);
-	--brand-signature-subtle: oklch(0.731 0.095 220 / 0.08);
-}
-[data-domain="research"] {
-	--brand-signature-fg: oklch(0.732 0.095 300); /* Purple — thinking & exploration */
-	--brand-signature-muted: oklch(0.632 0.07 300);
-	--brand-signature-line: oklch(0.582 0.065 300);
-	--brand-signature-subtle: oklch(0.732 0.095 300 / 0.08);
-}
-[data-domain="system"] {
-	--brand-signature-fg: oklch(0.64 0.1 235); /* Lapis — order & control */
-	--brand-signature-muted: oklch(0.54 0.08 235);
-	--brand-signature-line: oklch(0.47 0.07 235);
-	--brand-signature-subtle: oklch(0.64 0.1 235 / 0.08);
-}
-[data-domain="home"] {
-	--brand-signature-fg: oklch(0.76 0.055 74); /* Brass — warm home */
-	--brand-signature-muted: oklch(0.66 0.04 74);
-	--brand-signature-line: oklch(0.62 0.04 74);
-	--brand-signature-subtle: oklch(0.76 0.055 74 / 0.08);
-}
-[data-domain="ai"] {
-	--brand-signature-fg: oklch(0.68 0.11 310); /* Magenta — intelligent creation */
-	--brand-signature-muted: oklch(0.58 0.085 310);
-	--brand-signature-line: oklch(0.51 0.075 310);
-	--brand-signature-subtle: oklch(0.68 0.11 310 / 0.08);
-}
-
-/* ── Light Mode ──
- * Radix step-scale pattern: higher elevation → lower lightness (darker surface).
- * Mirrors dark mode where higher elevation → higher lightness.
- */
+/* ── Graphite G Light Mode (Neutral Warm Gray × Deep Mineral Blue) ── */
 [data-theme="light"] {
-	--surface-hover: oklch(0 0 0 / 0.05);
-	/* Surface Elevation — white → gray steps
-   * Hierarchy: app (brightest) → panel-base → strip (subtle separator) → panel-elevated → overlay → modal
-   * Strip sits between panel-base and panel-elevated as a subtle divider,
-   * matching dark mode's pattern where strip is distinct from panel-base. */
-	--surface-app: var(--surface-app-atmosphere, var(--neutral-0));
-	--surface-panel-base: var(--neutral-25);
-	--surface-panel-elevated: var(--neutral-75);
-	--surface-strip: var(--neutral-50);
-	--surface-overlay: oklch(0.995 0 0);
-	--surface-modal: oklch(0.998 0 0);
+	--surface-hover: oklch(0 0 0 / 0.04);
+
+	/* Surface Elevation */
+	--surface-app: oklch(0.94724 0.00542 117.926);
+	--surface-panel-base: oklch(0.98427 0.00395 106.472);
+	--surface-panel-elevated: oklch(0.9989 0.00525 106.494);
+	--surface-strip: oklch(0.95955 0.00411 121.562);
+	--surface-overlay: oklch(0.99945 0.00263 106.447);
+	--surface-modal: oklch(0.99945 0.00263 106.447);
 
 	/* Surface Semantic Aliases */
-	--surface-muted: var(--neutral-50);
-	--surface-elevated: var(--neutral-75);
+	--surface-muted: oklch(0.93391 0.00512 145.534);
+	--surface-elevated: var(--surface-panel-elevated);
 	--surface-canvas: var(--surface-app);
 
-	/* Text Hierarchy — dark on light (usage rules mirror dark mode) */
-	--text-primary: oklch(0.14 0.015 253);
-	--text-secondary: oklch(0.4 0.015 253);
-	--text-tertiary: oklch(0.465 0.01 253);
-	--text-quaternary: oklch(0.6 0.008 253);
-	--text-disabled: oklch(0.75 0.006 253);
-	--text-inverse: oklch(0.99 0.002 253);
-	--text-data-stale: oklch(0.5 0.018 55);
-	/* 语义 text 白底校准（#558）：error/warning/success/link 此前无 light 覆写
-	   （1.95–3.7:1），计算器法校准；binding 底=最暗 light 底 panel-elevated/elevated
-	   (neutral-75=0.932) 上 ≥4.7（留 buffer），hover 取更深更饱和（light 反馈方向） */
-	--text-link: oklch(0.505 0.1 235);
-	--text-link-hover: oklch(0.46 0.11 235);
-	--text-error: oklch(0.528 0.15 22);
-	--text-warning: oklch(0.513 0.1177 79.66);
-	--text-success: oklch(0.495 0.1203 156.74);
+	/* Text Hierarchy (Graphite G Light) */
+	--text-primary: oklch(0.28187 0.01993 236.341);
+	--text-secondary: oklch(0.43725 0.02304 236.266);
+	--text-tertiary: oklch(0.5185 0.02308 234.24);
+	--text-quaternary: oklch(0.555 0.018 234);
+	--text-disabled: oklch(0.72 0.01 220);
+	--text-inverse: oklch(0.98351 0.00408 121.559);
+	--text-data-stale: oklch(0.455 0.032 62);
 
-	/* Border — subtle gray steps */
-	--border-subtle: oklch(0.88 0.006 253);
-	--border-default: oklch(0.78 0.01 253);
-	--border-strong: oklch(0.65 0.008 253);
+	/* Text Semantic (calibrated ≥4.5:1 on Graphite G light surfaces including muted) */
+	--text-link: oklch(0.44 0.082 248);
+	--text-link-hover: oklch(0.37 0.072 246);
+	--text-error: oklch(0.475 0.15 22);
+	--text-warning: oklch(0.465 0.112 76);
+	--text-success: oklch(0.445 0.115 156);
 
-	/* Brand accent — light mode adjustments */
-	--brand-accent-subtle: oklch(from var(--brand-500) l c h / 0.08);
-	--brand-accent-fg: oklch(0.99 0.002 253);
+	/* Border Hierarchy (Graphite G Light) */
+	--border-subtle: oklch(0.88087 0.00606 170.426);
+	--border-default: oklch(0.76432 0.01371 208.757);
+	--border-strong: oklch(0.61053 0.02408 235.262);
 
-	/* Signature Brass - light */
-	--brand-signature-fg: oklch(0.52 0.06 72);
-	--brand-signature-muted: oklch(0.47 0.05 72);
-	--brand-signature-line: oklch(0.44 0.045 72);
-	--brand-signature-subtle: oklch(0.52 0.06 72 / 0.1);
+	/* Brand Accent (Graphite G Light Deep Mineral Blue) */
+	--brand-accent: oklch(0.4729 0.08099 248.293);
+	--color-accent: var(--brand-accent);
+	--brand-accent-hover: oklch(0.39296 0.06596 245.708);
+	--brand-accent-subtle: oklch(0.4729 0.08099 248.293 / 0.08);
+	--brand-accent-fg: oklch(0.98351 0.00408 121.559);
 
-	/* Overlay — black-at-opacity for light surfaces */
+	/* Unified Mineral Blue Signature — Light */
+	--brand-signature-fg: oklch(0.44 0.078 248);
+	--brand-signature-muted: oklch(0.5 0.062 246);
+	--brand-signature-line: oklch(0.56 0.052 245);
+	--brand-signature-subtle: oklch(0.4729 0.08099 248.293 / 0.08);
+
+	/* Overlay */
 	--overlay-2: oklch(0 0 0 / 0.02);
 	--overlay-3: oklch(0 0 0 / 0.03);
 	--overlay-4: oklch(0 0 0 / 0.04);
 	--overlay-6: oklch(0 0 0 / 0.06);
 	--overlay-8: oklch(0 0 0 / 0.08);
-	--danger-subtle-bg: oklch(from var(--red-500) l c h / 0.08);
+	--danger-subtle-bg: oklch(0.92 0.025 22);
 	--overlay-10: oklch(0 0 0 / 0.1);
 	--overlay-12: oklch(0 0 0 / 0.12);
 
-	/* Frosted Glass — slightly higher opacity for light backgrounds */
-	--surface-frosted: oklch(from var(--surface-app) l c h / 0.9);
-	--surface-frosted-subtle: oklch(from var(--surface-app) l c h / 0.85);
+	/* Flat Header Surfaces */
+	--surface-frosted: var(--surface-app);
+	--surface-frosted-subtle: var(--surface-strip);
 
 	/* Scrollbar */
-	--scrollbar-track: var(--neutral-100);
-	--scrollbar-thumb: var(--neutral-300);
-	--scrollbar-thumb-hover: var(--neutral-400);
+	--scrollbar-track: var(--surface-app);
+	--scrollbar-thumb: var(--border-default);
+	--scrollbar-thumb-hover: var(--border-strong);
 
 	/* Code / Mono */
-	--code-bg: var(--neutral-25);
-	--code-text: oklch(0.2 0.015 253);
-	--code-border: var(--neutral-100);
-}
-
-/* --- Domain Signature Colors (Light) --- */
-
-[data-theme="light"][data-domain="markets"] {
-	--brand-signature-fg: oklch(0.491 0.095 220);
-	--brand-signature-muted: oklch(0.441 0.07 220);
-	--brand-signature-line: oklch(0.39 0.065 220);
-	--brand-signature-subtle: oklch(0.491 0.095 220 / 0.1);
-}
-[data-theme="light"][data-domain="research"] {
-	--brand-signature-fg: oklch(0.492 0.095 300);
-	--brand-signature-muted: oklch(0.442 0.07 300);
-	--brand-signature-line: oklch(0.392 0.065 300);
-	--brand-signature-subtle: oklch(0.492 0.095 300 / 0.1);
-}
-[data-theme="light"][data-domain="system"] {
-	--brand-signature-fg: oklch(0.4 0.1 235);
-	--brand-signature-muted: oklch(0.35 0.08 235);
-	--brand-signature-line: oklch(0.3 0.07 235);
-	--brand-signature-subtle: oklch(0.4 0.1 235 / 0.1);
-}
-[data-theme="light"][data-domain="ai"] {
-	--brand-signature-fg: oklch(0.44 0.11 310);
-	--brand-signature-muted: oklch(0.39 0.085 310);
-	--brand-signature-line: oklch(0.34 0.075 310);
-	--brand-signature-subtle: oklch(0.44 0.11 310 / 0.1);
+	--code-bg: var(--surface-muted);
+	--code-text: var(--text-primary);
+	--code-border: var(--border-subtle);
 }

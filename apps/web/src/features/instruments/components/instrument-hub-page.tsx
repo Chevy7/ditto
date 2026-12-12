@@ -1,9 +1,10 @@
 import { useParams } from "@tanstack/react-router";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { PageActionBar } from "@/components/domain/page-action-overlay";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ObjectHubLayout, StatusBar } from "@/features/shell";
-import { addToLocalWatchlist } from "@/lib/local-watchlist";
+import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
+import { addToLocalWatchlist, toggleLocalWatchlist } from "@/lib/local-watchlist";
 import type { InstrumentDrillContext } from "../types";
 import { InstrumentCapitalView } from "./instrument-capital-view";
 import { InstrumentChartView } from "./instrument-chart-view";
@@ -48,6 +49,18 @@ export function InstrumentHubPage({
 		}
 		setActiveOverlay(null);
 	}
+
+	useEffect(() => {
+		const numericId = Number(instrumentId);
+		if (!Number.isInteger(numericId) || numericId <= 0) return;
+		return attachGlobalShortcuts({
+			onListKey: (key) => {
+				if (key !== "w") return;
+				const added = toggleLocalWatchlist(numericId);
+				setFeedback(added ? `Instrument ${instrumentId} 已加入本机自选` : `Instrument ${instrumentId} 已移出本机自选`);
+			},
+		});
+	}, [instrumentId]);
 
 	return (
 		<>

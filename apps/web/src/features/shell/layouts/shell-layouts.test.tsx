@@ -46,16 +46,18 @@ describe("CommandCenterLayout", () => {
 		expect(screen.queryByText("Sidebar")).not.toBeInTheDocument();
 	});
 
-	it("applies grid layout classes", () => {
+	it("applies responsive grid layout classes (single column narrow, 2-col desktop)", () => {
 		const { container } = render(<CommandCenterLayout main={<span>Main</span>} />);
-		const root = expectGridRoot(container);
-		expect(root.className).toContain("grid-cols-[1fr_var(--sidebar-width)]");
-		expect(root.className).toContain("grid-rows-[auto_1fr]");
+		const root = container.firstChild as HTMLElement;
+		expect(root.className).toContain("grid");
+		expect(root.className).toContain("grid-cols-1");
+		expect(root.className).toContain("lg:grid-cols-[minmax(0,1fr)_var(--sidebar-width)]");
+		expect(root.className).toContain("lg:grid-rows-[auto_1fr]");
 	});
 
 	it("adds grid-sidebar-transition class for smooth collapse animation", () => {
 		const { container } = render(<CommandCenterLayout main={<span>Main</span>} />);
-		const root = expectGridRoot(container);
+		const root = container.firstChild as HTMLElement;
 		expect(root.className).toContain("grid-sidebar-transition");
 	});
 
@@ -64,7 +66,7 @@ describe("CommandCenterLayout", () => {
 			<CommandCenterLayout main={<span>Main</span>} sidebar={<span>Sidebar</span>} sidebarCollapsed />,
 		);
 		const sidebar = container.querySelector("[data-slot='sidebar']");
-		expect(sidebar?.className).toContain("w-(--width-sidebar-collapsed)");
+		expect(sidebar?.className).toContain("lg:w-(--width-sidebar-collapsed)");
 	});
 
 	it("does not apply collapsed width class when sidebarCollapsed is false", () => {
@@ -271,11 +273,13 @@ describe("CatalogLayout", () => {
 		expect(screen.queryByText("Detail")).not.toBeInTheDocument();
 	});
 
-	it("applies grid layout classes", () => {
+	it("applies responsive grid layout classes", () => {
 		const { container } = render(<CatalogLayout main={<span>Main</span>} />);
-		const root = expectGridRoot(container);
-		expect(root.className).toContain("grid-cols-[1fr_var(--width-catalog-detail)]");
-		expect(root.className).toContain("grid-rows-[auto_1fr]");
+		const root = container.firstChild as HTMLElement;
+		expect(root.className).toContain("grid");
+		expect(root.className).toContain("grid-cols-1");
+		expect(root.className).toContain("lg:grid-cols-[minmax(0,1fr)_var(--width-catalog-detail)]");
+		expect(root.className).toContain("lg:grid-rows-[auto_1fr]");
 	});
 
 	it("assigns correct grid-area to each slot (main maps to table)", () => {
@@ -526,13 +530,14 @@ describe("RadarLayout", () => {
 		expect(root.className).toContain("overflow-y-auto");
 	});
 
-	it("applies workspace grid with activity width column", () => {
+	it("applies responsive workspace grid with right rail column on desktop", () => {
 		const { container } = render(<RadarLayout main={<span>Main</span>} rightRail={<span>Rail</span>} />);
 		const root = container.firstChild as HTMLElement;
 		const workspace = root.querySelector("[data-slot='main']")?.parentElement;
 		expect(workspace).toBeTruthy();
 		expect(workspace?.className).toContain("grid");
-		expect(workspace?.className).toContain("grid-cols-[1fr_var(--width-radar-right-rail)]");
+		expect(workspace?.className).toContain("grid-cols-1");
+		expect(workspace?.className).toContain("lg:grid-cols-[minmax(0,1fr)_var(--width-radar-right-rail)]");
 	});
 
 	it("applies sticky top-0 to context-bar", () => {

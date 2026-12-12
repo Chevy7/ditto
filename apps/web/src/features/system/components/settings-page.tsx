@@ -1,324 +1,256 @@
-import type { UseQueryResult } from "@tanstack/react-query";
-import { useState } from "react";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
-import { PageActionBar } from "@/components/domain/page-action-overlay";
 import { StatusBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
-import { OpsConsoleLayout, Panel, PanelBody, PanelHeader } from "@/features/shell";
-import type { SystemCatalogAsset } from "../api/system-overview";
-import type { SystemAgentCapability, SystemRuntimeStatus } from "../api/system-settings";
+import {
+	type Density,
+	type MarketRegion,
+	OpsConsoleLayout,
+	Panel,
+	PanelBody,
+	PanelHeader,
+	type Theme,
+	useUIPreferences,
+} from "@/features/shell";
+import { useSystemDataHealth } from "../hooks/use-system-data-health";
 import { useSystemSettings } from "../hooks/use-system-settings";
-import { type SystemSettingsOverlayId, SystemSettingsOverlays, systemSettingsActions } from "./system-overlays";
 
-function formatTimestamp(value: string | undefined): string {
-	if (!value) return "not reported";
-	const date = new Date(value);
-	return Number.isNaN(date.getTime())
-		? value
-		: new Intl.DateTimeFormat("zh-CN", {
-				month: "2-digit",
-				day: "2-digit",
-				hour: "2-digit",
-				minute: "2-digit",
-				hour12: false,
-			}).format(date);
-}
-
-function message(error: Error | null): string {
-	return error?.message ?? "unknown error";
-}
-
-function FactRow({
+function SegmentedChoice<T extends string>({
 	label,
-	mono = false,
+	options,
 	value,
+	onChange,
+	testIdPrefix,
 }: {
 	readonly label: string;
-	readonly mono?: boolean;
-	readonly value: string;
+	readonly options: ReadonlyArray<{ readonly value: T; readonly label: string }>;
+	readonly value: T;
+	readonly onChange: (next: T) => void;
+	readonly testIdPrefix: string;
 }) {
 	return (
-		<div className="grid grid-cols-[minmax(7rem,0.7fr)_minmax(0,1.3fr)] gap-4 border-t border-(--color-border-subtle) px-3 py-2.5 first:border-0">
-			<span className="text-xs text-(--color-foreground-tertiary)">{label}</span>
-			<span className={`${mono ? "font-data" : ""} truncate text-right text-xs text-(--color-foreground)`}>
-				{value}
-			</span>
+		<div className="flex flex-wrap items-center justify-between gap-2 border-t border-(--color-border-subtle) px-3 py-2.5 first:border-0">
+			<span className="text-xs text-(--color-foreground-secondary)">{label}</span>
+			<div className="inline-flex overflow-hidden rounded-md border border-(--color-border)">
+				{options.map((option) => (
+					<button
+						key={option.value}
+						type="button"
+						aria-pressed={value === option.value}
+						data-testid={`${testIdPrefix}-${option.value}`}
+						onClick={() => onChange(option.value)}
+						className={`px-2.5 py-1 text-xs transition-colors ${
+							value === option.value
+								? "bg-(--interaction-selected-bg) font-medium text-(--color-foreground)"
+								: "bg-(--color-surface-1) text-(--color-foreground-secondary) hover:bg-(--color-interaction-hover-subtle-bg)"
+						}`}
+					>
+						{option.label}
+					</button>
+				))}
+			</div>
 		</div>
 	);
 }
 
-function QueryBody<T>({
-	children,
-	query,
-}: {
-	readonly children: (data: T) => React.ReactNode;
-	readonly query: UseQueryResult<T, Error>;
-}) {
-	if (query.isLoading) {
-		return (
-			<PanelBody className="p-3" role="status" aria-label="正在读取服务器配置">
-				<LoadingSkeleton variant="panel" rows={4} />
-			</PanelBody>
-		);
-	}
-	if (query.isError) {
-		return (
-			<PanelBody className="p-4">
-				<p role="alert" className="text-xs text-(--color-risk-critical-fg)">
-					{message(query.error)}
-				</p>
-				<Button className="mt-3" type="button" variant="outline" size="xs" onClick={() => void query.refetch()}>
-					重试
-				</Button>
-			</PanelBody>
-		);
-	}
-	return <PanelBody>{query.data ? children(query.data) : null}</PanelBody>;
-}
+const THEME_OPTIONS: ReadonlyArray<{ readonly value: Theme; readonly label: string }> = [
+	{ value: "dark", label: "Graphite G 暗色" },
+	{ value: "light", label: "Graphite G 亮色" },
+];
 
-function RuntimePanel({ query }: { readonly query: UseQueryResult<SystemRuntimeStatus, Error> }) {
-	return (
-		<Panel data-info-level="l1" data-info-unit="runtime-identity">
-			<PanelHeader
-				title="Runtime identity"
-				subtitle="GET /api/v1/status"
-				actions={
-					<StatusBadge
-						label={query.data?.status ?? (query.isError ? "unavailable" : "loading")}
-						variant={query.data?.status === "running" ? "healthy" : query.isError ? "critical" : "idle"}
-						size="sm"
-					/>
-				}
-			/>
-			<QueryBody query={query}>
-				{(runtime) => (
-					<>
-						<FactRow label="Version" value={runtime.version} mono />
-						<FactRow label="Environment" value={runtime.environment} mono />
-						<FactRow label="Log level" value={runtime.observability.level} mono />
-						<FactRow label="Structured logs" value={runtime.observability.structured ? "enabled" : "disabled"} />
-						<div className="border-t border-(--color-border-subtle) px-3 py-3">
-							<p className="mb-2 text-xs text-(--color-foreground-tertiary)">Advertised runtime features</p>
-							<div className="flex flex-wrap gap-1.5">
-								{runtime.features.map((feature) => (
-									<StatusBadge
-										key={feature.name}
-										label={feature.name}
-										variant={feature.enabled ? "healthy" : "idle"}
-										size="sm"
-									/>
-								))}
-							</div>
-						</div>
-					</>
-				)}
-			</QueryBody>
-		</Panel>
-	);
-}
+const REGION_OPTIONS: ReadonlyArray<{ readonly value: MarketRegion; readonly label: string }> = [
+	{ value: "cn", label: "A 股（红涨绿跌）" },
+	{ value: "intl", label: "国际（绿涨红跌）" },
+];
 
-function CatalogPanel({ query }: { readonly query: UseQueryResult<readonly SystemCatalogAsset[], Error> }) {
-	return (
-		<Panel data-info-level="l1" data-info-unit="catalog-inventory">
-			<PanelHeader
-				title="Data catalog"
-				subtitle="GET /api/v1/ingestion/catalog/assets"
-				actions={<StatusBadge label={`${query.data?.length ?? 0} assets`} variant="idle" size="sm" />}
-			/>
-			<QueryBody query={query}>
-				{(assets) => {
-					if (assets.length === 0) {
-						return (
-							<p role="status" className="p-4 text-sm text-(--color-foreground-secondary)">
-								Catalog 未报告任何资产；页面保持空态，不推断数据源连接状态。
-							</p>
-						);
-					}
-					const namespaces = [...new Set(assets.map((asset) => asset.namespace))].sort();
-					const sources = [...new Set(assets.map((asset) => asset.source))].sort();
-					const freshest = assets
-						.map((asset) => asset.freshnessAt)
-						.sort()
-						.at(-1);
-					return (
-						<>
-							<FactRow label="Inventory" value={`${assets.length} catalog assets`} />
-							<FactRow label="Namespaces" value={namespaces.join(", ")} mono />
-							<FactRow label="Reported sources" value={sources.join(", ")} mono />
-							<FactRow label="Latest freshness" value={formatTimestamp(freshest)} mono />
-							<div className="border-t border-(--color-border-subtle) px-3 py-3">
-								<p className="mb-2 text-xs text-(--color-foreground-tertiary)">Dataset identities</p>
-								<div className="flex flex-wrap gap-1.5">
-									{assets.slice(0, 8).map((asset) => (
-										<code
-											key={`${asset.namespace}-${asset.datasetId}`}
-											className="rounded-(--radius-sm) bg-(--color-surface-strip) px-2 py-1 font-data text-xs"
-										>
-											{asset.datasetId}
-										</code>
-									))}
-								</div>
-							</div>
-						</>
-					);
-				}}
-			</QueryBody>
-		</Panel>
-	);
-}
+const DENSITY_OPTIONS: ReadonlyArray<{ readonly value: Density; readonly label: string }> = [
+	{ value: "dense", label: "紧凑 (34px)" },
+	{ value: "compact", label: "标准 (36px)" },
+	{ value: "comfortable", label: "宽松 (42px)" },
+];
 
-function AgentPanel({ query }: { readonly query: UseQueryResult<SystemAgentCapability, Error> }) {
-	return (
-		<Panel data-info-level="l1" data-info-unit="agent-capability">
-			<PanelHeader
-				title="Agent capability"
-				subtitle="GET /api/v1/agent/capabilities"
-				actions={
-					<StatusBadge
-						label={query.data?.runtimeState ?? (query.isError ? "unavailable" : "loading")}
-						variant={query.data?.runtimeState === "available" ? "healthy" : query.isError ? "critical" : "warning"}
-						size="sm"
-					/>
-				}
-			/>
-			<QueryBody query={query}>
-				{(agent) => (
-					<>
-						<FactRow label="Enabled" value={agent.enabled ? "enabled" : "disabled"} />
-						<FactRow label="Provider" value={agent.provider ?? "not reported"} mono />
-						<FactRow label="Default profile" value={agent.defaultProfile ?? "not reported"} mono />
-						<FactRow label="Available profiles" value={agent.availableProfiles.join(", ") || "none reported"} mono />
-						<FactRow label="Checked at" value={formatTimestamp(agent.checkedAt)} mono />
-						{agent.degradationReason && (
-							<p
-								role="alert"
-								className="border-t border-(--color-border-subtle) px-3 py-3 text-xs text-(--color-risk-warning-fg)"
-							>
-								{agent.degradationReason}
-							</p>
-						)}
-					</>
-				)}
-			</QueryBody>
-		</Panel>
-	);
-}
+const HOME_ACCOUNT_OPTIONS = [
+	{ value: "manual", label: "手工账户" },
+	{ value: "paper", label: "模拟账户" },
+	{ value: "model", label: "模型组合" },
+] as const;
 
 export function SystemSettingsPage() {
-	const settings = useSystemSettings();
-	const [activeOverlay, setActiveOverlay] = useState<SystemSettingsOverlayId | null>(null);
-	const queries = [settings.runtime, settings.assets, settings.agent];
-	const isLoading = queries.some((query) => query.isLoading);
-	const isRefreshing = queries.some((query) => query.isFetching && query.data !== undefined);
-	const unavailableCount = queries.filter((query) => query.isError).length;
+	const {
+		theme,
+		setTheme,
+		density,
+		setDensity,
+		marketRegion,
+		setMarketRegion,
+		defaultHomeAccount,
+		setDefaultHomeAccount,
+	} = useUIPreferences();
+	const healthQuery = useSystemDataHealth();
+	const { runtime } = useSystemSettings();
 
-	function refresh(): void {
-		for (const query of queries) void query.refetch();
-	}
+	const upstreamSources = healthQuery.data?.upstream_sources ?? [];
 
 	return (
-		<>
-			<OpsConsoleLayout
-				className="[&_[data-slot='detail']]:border-l [&_[data-slot='detail']]:border-(--color-border-subtle) [&_[data-slot='detail']]:bg-(--color-surface-1) [&_[data-slot='health']]:border-b [&_[data-slot='health']]:border-(--color-border-subtle) [&_[data-slot='health']]:bg-(--color-surface-strip)"
-				health={
-					<div
-						className="grid h-[35px] grid-cols-2 divide-x divide-(--color-border-subtle) px-2 sm:grid-cols-4"
-						role="status"
-						aria-label="平台运行配置摘要"
-					>
-						{[
-							["Runtime", settings.runtime.data?.status ?? (settings.runtime.isError ? "unavailable" : "loading")],
-							["Environment", settings.runtime.data?.environment ?? "not reported"],
-							["Catalog", settings.assets.data ? `${settings.assets.data.length} assets` : "loading"],
-							["Agent", settings.agent.data?.runtimeState ?? (settings.agent.isError ? "unavailable" : "loading")],
-						].map(([label, value]) => (
-							<div key={label} className="flex min-w-0 items-baseline justify-between gap-2 px-4">
-								<span className="text-xs text-(--color-foreground-tertiary)">{label}</span>
-								<strong className="truncate font-data text-sm text-(--color-foreground)">{value}</strong>
-							</div>
-						))}
-					</div>
-				}
-				main={
-					<main className="flex h-full min-h-0 flex-col" aria-label="平台设置运行视图">
-						<div className="flex min-h-12 flex-wrap items-center gap-3 border-b border-(--color-border-subtle) bg-(--color-surface-strip) px-4 py-2">
-							<div className="min-w-0 flex-1">
-								<p className="text-sm font-medium text-(--color-foreground)">Server-reported configuration</p>
-								<p className="truncate text-xs text-(--color-foreground-tertiary)">
-									只读能力清单 · 不展示 secrets · 不推断未公开连接
-								</p>
-							</div>
-							{isRefreshing && <StatusBadge label="refreshing" variant="idle" size="sm" />}
-							{unavailableCount > 0 && (
-								<StatusBadge label={`${unavailableCount} unavailable`} variant="critical" size="sm" />
-							)}
-							<Button type="button" variant="outline" size="xs" onClick={refresh}>
-								重新读取
-							</Button>
-							<PageActionBar ariaLabel="平台设置操作" actions={systemSettingsActions} onOpen={setActiveOverlay} />
-						</div>
-						<div className="min-h-0 flex-1 overflow-y-auto p-(--density-panel-padding)">
-							{isLoading && (
-								<p className="mb-3 text-xs text-(--color-foreground-tertiary)" role="status">
-									正在读取运行时配置证据…
-								</p>
-							)}
-							<div className="grid items-start gap-(--section-gap) xl:grid-cols-2">
-								<RuntimePanel query={settings.runtime} />
-								<CatalogPanel query={settings.assets} />
-								<div className="xl:col-span-2">
-									<AgentPanel query={settings.agent} />
-								</div>
-							</div>
-						</div>
-					</main>
-				}
-				detail={
-					<aside className="h-full overflow-y-auto" aria-label="设置边界">
-						<Panel className="m-3">
-							<PanelHeader title="Configuration boundary" subtitle="narrowed scope" />
-							<PanelBody className="p-3 text-xs text-(--color-foreground-secondary)">
-								<p>当前 API 只公开系统状态、Catalog 资产与 Agent capability。页面据此提供可审计只读视图。</p>
-								<div className="mt-3 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-3">
-									<p className="font-medium text-(--color-foreground)">未公开的设置面</p>
-									<ul className="mt-2 space-y-1.5">
-										<li>Manual / Paper runtime configuration</li>
-										<li>Notification policy configuration</li>
-										<li>Config save / rollback history</li>
-									</ul>
-								</div>
-								<p className="mt-3 text-(--color-foreground-tertiary)">
-									这些能力没有公共读写契约，因此不会显示虚假的连接状态、保存按钮或回滚点。
-								</p>
-							</PanelBody>
-						</Panel>
+		<OpsConsoleLayout
+			health={
+				<div className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
+					<span className="font-semibold text-(--color-foreground)">系统设置与工作台偏好</span>
+					<span className="text-(--color-foreground-tertiary)">
+						本地偏好实时生效 · 上游凭据仅由后端环境变量管理，前端只读状态
+					</span>
+				</div>
+			}
+			main={
+				<section
+					aria-label="系统设置"
+					className="grid h-full content-start grid-cols-1 gap-(--section-gap) overflow-y-auto p-(--density-panel-padding) lg:grid-cols-2"
+				>
+					{/* 1. 工作台偏好 */}
+					<Panel data-info-level="l1" data-info-unit="workbench-preferences">
+						<PanelHeader title="工作台外观与交互偏好" subtitle="持久化至本地浏览器，即时切换零闪烁" />
+						<PanelBody>
+							<SegmentedChoice
+								label="主题（Graphite G）"
+								options={THEME_OPTIONS}
+								value={theme}
+								onChange={setTheme}
+								testIdPrefix="settings-theme"
+							/>
+							<SegmentedChoice
+								label="行情涨跌色语义"
+								options={REGION_OPTIONS}
+								value={marketRegion}
+								onChange={setMarketRegion}
+								testIdPrefix="settings-region"
+							/>
+							<SegmentedChoice
+								label="表格与工作台密度"
+								options={DENSITY_OPTIONS}
+								value={density}
+								onChange={setDensity}
+								testIdPrefix="settings-density"
+							/>
+							<SegmentedChoice
+								label="今日驾驶舱默认账户"
+								options={HOME_ACCOUNT_OPTIONS}
+								value={defaultHomeAccount}
+								onChange={setDefaultHomeAccount}
+								testIdPrefix="settings-home-account"
+							/>
+						</PanelBody>
+					</Panel>
 
-						<Panel className="mx-3 mb-3" data-info-level="l2" data-info-unit="settings-endpoints">
-							<PanelHeader title="Evidence endpoints" count={3} />
-							<PanelBody>
-								{["GET /api/v1/status", "GET /api/v1/ingestion/catalog/assets", "GET /api/v1/agent/capabilities"].map(
-									(endpoint) => (
-										<code
-											key={endpoint}
-											className="block border-t border-(--color-border-subtle) px-3 py-2 text-xs first:border-0"
-										>
-											{endpoint}
-										</code>
-									),
-								)}
-							</PanelBody>
-						</Panel>
-					</aside>
-				}
-			/>
-			<SystemSettingsOverlays
-				active={activeOverlay}
-				agentState={settings.agent.data?.runtimeState ?? "not reported"}
-				assetCount={settings.assets.data?.length ?? 0}
-				onClose={() => setActiveOverlay(null)}
-				onRefresh={refresh}
-				runtimeState={settings.runtime.data?.status ?? "not reported"}
-			/>
-		</>
+					{/* 2. 上游数据源只读状态 */}
+					<Panel data-testid="settings-upstream-sources">
+						<PanelHeader
+							title="上游数据源状态（只读）"
+							subtitle="Tushare / FRED / 中债登 / fuyao（绝不回传或暴露密钥）"
+						/>
+						<PanelBody>
+							{healthQuery.isLoading ? (
+								<div className="p-3">
+									<LoadingSkeleton variant="panel" rows={4} />
+								</div>
+							) : healthQuery.isError ? (
+								<div className="p-3 text-xs text-(--color-risk-critical-fg)">
+									<p role="alert">
+										读取上游源状态失败：{healthQuery.error instanceof Error ? healthQuery.error.message : "未知错误"}
+									</p>
+									<Button
+										type="button"
+										size="xs"
+										variant="outline"
+										className="mt-2"
+										onClick={() => void healthQuery.refetch()}
+									>
+										重试
+									</Button>
+								</div>
+							) : (
+								<div className="divide-y divide-(--color-border-subtle)">
+									{upstreamSources.map((source) => (
+										<div key={source.provider} className="flex items-start justify-between gap-3 px-3 py-2.5 text-xs">
+											<div className="min-w-0">
+												<div className="flex items-center gap-2">
+													<span className="font-data font-semibold text-(--color-foreground)">{source.provider}</span>
+													<span className="rounded border border-(--color-border-subtle) bg-(--color-surface-1) px-1.5 py-0.5 font-data text-(--color-foreground-tertiary)">
+														{source.role}
+													</span>
+												</div>
+												<p className="mt-0.5 text-(--color-foreground-secondary)">{source.detail}</p>
+											</div>
+											<div className="flex shrink-0 items-center gap-1.5">
+												{source.active && <StatusBadge label="active" variant="healthy" size="sm" />}
+												<StatusBadge
+													label={source.status}
+													variant={
+														source.status === "ready" ? "healthy" : source.status === "degraded" ? "warning" : "idle"
+													}
+													size="sm"
+												/>
+											</div>
+										</div>
+									))}
+								</div>
+							)}
+						</PanelBody>
+					</Panel>
+
+					{/* 3. 运行时契约身份 */}
+					<Panel data-testid="settings-runtime-identity">
+						<PanelHeader title="运行时契约身份" subtitle="GET /api/v1/status" />
+						<PanelBody>
+							{runtime.isLoading ? (
+								<div className="p-3">
+									<LoadingSkeleton variant="panel" rows={3} />
+								</div>
+							) : runtime.isError ? (
+								<div className="p-3 text-xs text-(--color-risk-critical-fg)">
+									<p role="alert">{runtime.error instanceof Error ? runtime.error.message : "运行时状态不可用"}</p>
+								</div>
+							) : runtime.data ? (
+								<dl className="divide-y divide-(--color-border-subtle) text-xs">
+									<div className="flex justify-between px-3 py-2">
+										<dt className="text-(--color-foreground-tertiary)">Version</dt>
+										<dd className="font-data text-(--color-foreground)">{runtime.data.version}</dd>
+									</div>
+									<div className="flex justify-between px-3 py-2">
+										<dt className="text-(--color-foreground-tertiary)">Environment</dt>
+										<dd className="font-data text-(--color-foreground)">{runtime.data.environment}</dd>
+									</div>
+									<div className="flex justify-between px-3 py-2">
+										<dt className="text-(--color-foreground-tertiary)">Log level</dt>
+										<dd className="font-data text-(--color-foreground)">{runtime.data.observability.level}</dd>
+									</div>
+								</dl>
+							) : null}
+						</PanelBody>
+					</Panel>
+
+					{/* 4. 开源许可与第三方署名 */}
+					<Panel data-testid="settings-attributions">
+						<PanelHeader title="开源许可与第三方署名" subtitle="Apache 2.0 署名与仓库根 NOTICE 声明" />
+						<PanelBody className="space-y-2 p-3 text-xs text-(--color-foreground-secondary)">
+							<p>
+								金融 K 线与多副图渲染引擎基于{" "}
+								<a
+									href="https://www.tradingview.com/"
+									target="_blank"
+									rel="noreferrer noopener"
+									data-testid="settings-tradingview-link"
+									className="font-medium text-(--brand-accent) underline underline-offset-2"
+								>
+									TradingView Lightweight Charts™
+								</a>
+								（Apache License 2.0）。
+							</p>
+							<p className="font-data text-(--color-foreground-tertiary)">
+								完整版权声明与 NOTICE 文本见仓库根目录 <code>NOTICE</code> 文件。
+							</p>
+						</PanelBody>
+					</Panel>
+				</section>
+			}
+		/>
 	);
 }

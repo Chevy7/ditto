@@ -49,7 +49,7 @@ export default defineConfig({
 			{
 				extends: true,
 				test: {
-					name: "prototype",
+					name: "scripts",
 					globals: true,
 					environment: "node",
 					retry: 0,
@@ -80,7 +80,6 @@ export default defineConfig({
 				"src/features/*/api.{ts,tsx}": { branches: 90 },
 				"src/features/*/api/**/*.{ts,tsx}": { branches: 90 },
 				"src/features/agent/api/agent-api.ts": { branches: 90 },
-				"src/routes/system/approvals.tsx": { branches: 90 },
 				"src/features/portfolio/api/intents.ts": { branches: 90 },
 				"src/features/portfolio/api/paper-accounts.ts": { branches: 90 },
 				"src/features/portfolio/hooks/use-order-detail.ts": { branches: 90 },

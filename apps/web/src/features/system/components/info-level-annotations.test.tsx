@@ -6,16 +6,12 @@ import { systemHandlers } from "@/mocks/handlers/system";
 import { server } from "@/mocks/server";
 import { SystemPage } from "./system-page";
 
-function createQueryClient(): QueryClient {
-	return new QueryClient({
+function createWrapper() {
+	const queryClient = new QueryClient({
 		defaultOptions: {
 			queries: { retry: false, refetchOnWindowFocus: false },
 		},
 	});
-}
-
-function createWrapper() {
-	const queryClient = createQueryClient();
 	return function Wrapper({ children }: { children: ReactNode }) {
 		return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
 	};
@@ -26,27 +22,17 @@ beforeEach(() => {
 });
 
 describe("SystemPage info-level annotations", () => {
-	it("annotates the primary evidence unit", async () => {
+	it("annotates L1 watermark matrix and L2 dq_anomalies table", async () => {
 		render(<SystemPage />, { wrapper: createWrapper() });
 
-		await screen.findByRole("table", { name: "Catalog assets" });
+		await screen.findByTestId("system-watermarks-table");
 
 		const l1Units = document.querySelectorAll("[data-info-level='l1']");
 		const l1UnitNames = Array.from(l1Units).map((el) => el.getAttribute("data-info-unit"));
-
-		expect(l1UnitNames).toEqual(["catalog-assets"]);
-		expect(l1Units).toHaveLength(1);
-	});
-
-	it("annotates the L2 information unit", async () => {
-		render(<SystemPage />, { wrapper: createWrapper() });
-
-		await screen.findByText("Source health");
+		expect(l1UnitNames).toEqual(["lake-watermarks"]);
 
 		const l2Units = document.querySelectorAll("[data-info-level='l2']");
 		const l2UnitNames = Array.from(l2Units).map((el) => el.getAttribute("data-info-unit"));
-
-		expect(l2UnitNames).toContain("source-health");
-		expect(l2Units).toHaveLength(1);
+		expect(l2UnitNames).toEqual(["dq-anomalies"]);
 	});
 });

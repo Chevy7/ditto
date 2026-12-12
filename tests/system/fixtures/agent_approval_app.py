@@ -20,6 +20,8 @@ from ditto_platform.foundation import (
 )
 from fastapi.middleware.cors import CORSMiddleware
 
+from tests.system.fixtures.system_v2_health import register_fixture_system_data_health
+
 app.state.build_metadata = BuildMetadata.from_environment(
     generated_contract_sha256=canonical_contract_sha256()
 )
@@ -34,6 +36,9 @@ app.state.settings = Settings(
     ),
 )
 app.include_router(system_router)
+register_fixture_system_data_health(app)
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=list(resolve_cors_origins()),

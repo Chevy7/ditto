@@ -1,443 +1,653 @@
 import { useState } from "react";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
-import { PageActionBar } from "@/components/domain/page-action-overlay";
 import { StatusBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { IdentityText } from "@/components/ui/identity-text";
 import { OpsConsoleLayout, Panel, PanelBody, PanelHeader, StatusBar } from "@/features/shell";
-import type { SystemSourceHealthItem, SystemSourceHealthSummary } from "../api/system-overview";
-import { useSystemOverview } from "../hooks/use-system-overview";
-import { type SystemOverlayId, SystemOverlays, systemActions } from "./system-overlays";
+import type {
+	BackupSqliteReceipt,
+	DoctorActionReceipt,
+	FallbackSourceReceipt,
+	RefetchActionReceipt,
+} from "../api/system-v2";
+import {
+	useSystemBackupSqliteMutation,
+	useSystemDataHealth,
+	useSystemDoctorMutation,
+	useSystemFallbackSourceMutation,
+	useSystemRefetchMutation,
+} from "../hooks/use-system-data-health";
 
-const ASSET_VISIBLE_LIMIT = 8;
-const ATTENTION_VISIBLE_LIMIT = 3;
+type ActionReceipt =
+	| { readonly kind: "refetch"; readonly data: RefetchActionReceipt }
+	| { readonly kind: "doctor"; readonly data: DoctorActionReceipt }
+	| { readonly kind: "backup"; readonly data: BackupSqliteReceipt }
+	| { readonly kind: "fallback"; readonly data: FallbackSourceReceipt }
+	| { readonly kind: "error"; readonly message: string };
 
-type SourceHealthState =
-	| { kind: "loading" | "unmeasured" }
-	| { kind: "unavailable"; error: Error | null }
-	| { kind: "previous" | "measured"; data: SystemSourceHealthSummary };
-
-function sourceHealthLabel(state: SourceHealthState): string {
-	switch (state.kind) {
-		case "loading":
-			return "加载中";
-		case "unmeasured":
-			return "未测";
-		case "unavailable":
-			return "不可用";
-		case "previous":
-			return "切日查询中";
-		case "measured":
-			if (state.data.attentionRequiredCount > 0) return "有待办";
-			if (state.data.cutoffEvidenceMissing) return "待办待核验";
-			return state.data.sourceNotes.some(({ status }) => status === "missing" || status === "stale")
-				? "有来源待补"
-				: "无待办";
-	}
+function formatMiB(bytes: number): string {
+	return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 }
 
-function attentionCount(data: SystemSourceHealthSummary): number | string {
-	return data.attentionRequiredCount || (data.cutoffEvidenceMissing ? "待核验" : 0);
+function formatDurationMs(ms: number | null | undefined): string {
+	if (ms == null) return "—";
+	return ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${Math.round(ms)}ms`;
 }
 
-function formatTimestamp(value: string, timeZone?: string): string {
+function formatIsoShort(value: string | null | undefined): string {
+	if (!value) return "—";
 	const date = new Date(value);
-	return Number.isNaN(date.getTime())
-		? value
-		: new Intl.DateTimeFormat("zh-CN", {
-				...(timeZone ? { timeZone, second: "2-digit" as const } : {}),
-				month: "2-digit",
-				day: "2-digit",
-				hour: "2-digit",
-				minute: "2-digit",
-				hour12: false,
-			}).format(date);
+	if (Number.isNaN(date.getTime())) return value;
+	return new Intl.DateTimeFormat("zh-CN", {
+		month: "2-digit",
+		day: "2-digit",
+		hour: "2-digit",
+		minute: "2-digit",
+		hour12: false,
+	}).format(date);
 }
 
-function errorMessage(error: Error | null): string {
-	return error?.message ?? "unknown error";
-}
-
-function severityVariant(value: string): "critical" | "warning" | "idle" {
-	if (value === "critical" || value === "high") return "critical";
-	if (value === "warning" || value === "medium") return "warning";
+function statusBadgeVariant(status: string): "healthy" | "warning" | "critical" | "idle" {
+	if (status === "healthy" || status === "ready" || status === "success" || status === "pass") return "healthy";
+	if (status === "critical" || status === "failed" || status === "fail" || status === "L1_REJECT_WRITE") {
+		return "critical";
+	}
+	if (
+		status === "degraded" ||
+		status === "warn" ||
+		status === "L2_QUARANTINE_ROW" ||
+		status === "L3_DEGRADE_WITH_BADGE"
+	) {
+		return "warning";
+	}
 	return "idle";
 }
 
-function SystemHealthStrip({
-	assetCount,
-	state,
-}: {
-	readonly assetCount: number | undefined;
-	readonly state: SourceHealthState;
-}) {
-	const sourceHealth = state.kind === "measured" ? state.data : undefined;
-	const unavailable = sourceHealthLabel(state);
-
-	const metrics = [
-		{ label: "Catalog assets", value: assetCount ?? "—", tone: "text-(--color-accent)" },
-		{
-			label: "需要关注",
-			value: sourceHealth ? attentionCount(sourceHealth) : unavailable,
-			tone: sourceHealth
-				? sourceHealth.attentionRequiredCount > 0
-					? "text-(--color-risk-warning-fg)"
-					: sourceHealth.cutoffEvidenceMissing
-						? "text-(--color-foreground-secondary)"
-						: "text-(--color-system-healthy-fg)"
-				: "text-(--color-foreground-secondary)",
-		},
-		{
-			label: "自动切源",
-			value: sourceHealth?.failoverCount ?? unavailable,
-			tone: sourceHealth
-				? sourceHealth.failoverCount > 0
-					? "text-(--color-system-degraded-fg)"
-					: "text-(--color-system-healthy-fg)"
-				: "text-(--color-foreground-secondary)",
-		},
-	] as const;
-
+function ReceiptBanner({ receipt, onDismiss }: { readonly receipt: ActionReceipt; readonly onDismiss: () => void }) {
+	const isError = receipt.kind === "error" || !receipt.data.ok;
 	return (
 		<div
-			className="grid h-9 grid-cols-2 items-center divide-x divide-(--color-border-subtle) px-2 sm:grid-cols-3"
-			role="status"
+			role={isError ? "alert" : "status"}
+			data-testid="system-action-receipt"
+			className={`rounded-md border p-3 text-xs ${
+				isError
+					? "border-(--feedback-banner-critical-border) bg-(--feedback-banner-critical-bg) text-(--color-foreground)"
+					: "border-(--color-border-strong) bg-(--color-surface-2) text-(--color-foreground)"
+			}`}
 		>
-			{metrics.map((metric) => (
-				<div key={metric.label} className="flex min-w-0 items-baseline justify-between gap-2 px-3">
-					<span className="truncate text-xs text-(--color-foreground-tertiary)">{metric.label}</span>
-					<strong className={`font-data text-sm tabular-nums ${metric.tone}`}>{metric.value}</strong>
+			<div className="flex items-start justify-between gap-3">
+				<div className="min-w-0 space-y-1">
+					{receipt.kind === "error" && <p className="font-medium">运维动作执行失败：{receipt.message}</p>}
+					{receipt.kind === "refetch" && (
+						<>
+							<p className="font-medium">
+								定点重拉回执 · <span className="font-data">{receipt.data.dataset_key}</span> · {receipt.data.status}
+							</p>
+							<p className="font-data text-(--color-foreground-secondary)">
+								拉取 {receipt.data.rows_fetched} 行 · 写入 {receipt.data.rows_written} 行 · 代次{" "}
+								{receipt.data.generation_id ?? "—"} · 耗时 {formatDurationMs(receipt.data.duration_ms)}
+								{receipt.data.detail ? ` · ${receipt.data.detail}` : ""}
+							</p>
+						</>
+					)}
+					{receipt.kind === "doctor" && (
+						<>
+							<p className="font-medium">
+								ditto data doctor 体检回执 · SQLite {receipt.data.sqlite_integrity} · 检查{" "}
+								{receipt.data.parquet_files_checked} 个 Parquet 文件 · 耗时 {formatDurationMs(receipt.data.duration_ms)}
+							</p>
+							<div className="flex flex-wrap gap-2 font-data text-(--color-foreground-secondary)">
+								{receipt.data.checks.map((check) => (
+									<span
+										key={check.name}
+										className="rounded border border-(--color-border) bg-(--color-surface-1) px-1.5 py-0.5"
+									>
+										{check.name}: {check.status} ({check.detail})
+									</span>
+								))}
+							</div>
+						</>
+					)}
+					{receipt.kind === "backup" && (
+						<>
+							<p className="font-medium">
+								SQLite 热备完成 · {receipt.data.integrity_ok ? "完整性校验通过" : "完整性告警"} ·{" "}
+								{formatDurationMs(receipt.data.duration_ms)}
+							</p>
+							<p className="font-data text-(--color-foreground-secondary)">
+								路径 {receipt.data.backup_path} · {formatMiB(receipt.data.raw_bytes)} →{" "}
+								{formatMiB(receipt.data.compressed_bytes)} ({receipt.data.compression}) · sha256{" "}
+								<IdentityText value={receipt.data.sha256} />
+							</p>
+						</>
+					)}
+					{receipt.kind === "fallback" && (
+						<p className="font-medium">
+							fuyao 应急切源回执 · 当前活跃源 <span className="font-data">{receipt.data.active_source}</span>（
+							{receipt.data.enabled ? "已接管" : "已恢复主源"}）
+							{receipt.data.reason ? ` · 原因：${receipt.data.reason}` : ""}
+						</p>
+					)}
 				</div>
-			))}
+				<Button type="button" size="xs" variant="outline" onClick={onDismiss}>
+					关闭回执
+				</Button>
+			</div>
 		</div>
 	);
 }
 
-const COVERAGE_REASON: Readonly<Record<string, string>> = {
-	cycle_not_applicable: "周期不适用",
-	market_closed: "休市",
-	regime_not_applicable: "制度不适用",
-	no_events: "已证实无事件",
-	stored_pending_verification: "已存待验",
-	partial_market: "市场覆盖不全",
-	fetch_failed: "获取失败",
-	never_attempted: "从未尝试",
-	pending_publication: "正常待发布",
-	suspected_supply_stop: "疑似停供",
-	registered_not_live: "登记未投产",
-	unknown: "原因待查",
-};
-
-function SourceHealthItems({
-	label,
-	items,
-}: {
-	readonly label: string;
-	readonly items: readonly SystemSourceHealthItem[];
-}) {
-	return (
-		<ul className="mt-2 max-h-80 space-y-2 overflow-y-auto" aria-label={label}>
-			{items.map((item) => (
-				<li
-					key={`${item.datasetId}-${item.selectedSource}`}
-					className="rounded-(--radius-sm) border border-(--color-border-subtle) p-2"
-				>
-					<div className="flex items-center justify-between gap-2">
-						<code className="truncate font-data text-xs">{item.datasetId}</code>
-						<StatusBadge
-							label={item.nextStep ? item.severity : item.status}
-							variant={item.nextStep ? severityVariant(item.severity) : "idle"}
-							size="sm"
-						/>
-					</div>
-					<p className="mt-1 break-words font-data text-xs text-(--color-foreground-tertiary)">
-						{item.selectedSource} ·{" "}
-						{(item.coverageReason && COVERAGE_REASON[item.coverageReason]) || item.reasons.join(" · ") || item.status}
-						{item.rows != null && ` · 已存 ${item.rows.toLocaleString()} 行`}
-						{item.errorCode && ` · ${item.errorCode}`}
-					</p>
-					{item.purpose && (
-						<p className="mt-1 text-xs">
-							{item.purpose} · {item.nextStep ?? "待来源补齐或复核"}
-						</p>
-					)}
-					{!item.purpose && item.nextStep && <p className="mt-1 text-xs">{item.nextStep}</p>}
-				</li>
-			))}
-		</ul>
-	);
-}
-
-function FundShareGap({ gap }: { readonly gap: string }) {
-	if (gap.length <= 150) return <p className="break-words">{gap}</p>;
-	const groups = Array.from(
-		gap.matchAll(/, (missing|conflicts) ([\s\S]+?)(?=, (?:missing|conflicts) |$)/g),
-		(match) => {
-			const codes = match[2]?.split(", ") ?? [];
-			return `${match[1] === "missing" ? "缺失" : "冲突"} ${codes.length} 只 · ${codes.slice(0, 3).join("、")}`;
-		},
-	);
-	return (
-		<details>
-			<summary className="cursor-pointer break-words">
-				{groups.length > 0 ? `${groups.join("；")} · 查看完整名单` : "查看份额覆盖明细"}
-			</summary>
-			<p className="max-h-48 overflow-y-auto break-words">{gap}</p>
-		</details>
-	);
-}
-
-function SourceHealthCard({ state }: { readonly state: SourceHealthState }) {
-	const data = state.kind === "measured" || state.kind === "previous" ? state.data : undefined;
-	const variant =
-		state.kind === "unavailable"
-			? "critical"
-			: state.kind === "measured"
-				? state.data.attentionRequiredCount > 0
-					? "warning"
-					: "idle"
-				: "idle";
-	return (
-		<Panel data-info-level="l2" data-info-unit="source-health">
-			<PanelHeader
-				title="Source health"
-				count={data?.totalReports}
-				actions={<StatusBadge label={sourceHealthLabel(state)} variant={variant} size="sm" />}
-			/>
-			<PanelBody className="p-3">
-				{state.kind === "unavailable" && state.error && (
-					<p role="alert" className="text-xs text-(--color-risk-critical-fg)">
-						{errorMessage(state.error)}
-					</p>
-				)}
-				{state.kind === "loading" && (
-					<div role="status">
-						<p className="text-xs">来源健康加载中</p>
-						<LoadingSkeleton variant="metric" />
-					</div>
-				)}
-				{state.kind === "unmeasured" && <p className="text-xs">尚无来源健康查询范围</p>}
-				{data && (
-					<>
-						<p className="mb-2 text-xs text-(--color-foreground-secondary)">
-							{state.kind === "previous" ? "上次证据" : "证据日期"} ·{" "}
-							<time dateTime={data.tradeDate}>{data.tradeDate}</time>
-						</p>
-						<div className="grid grid-cols-2 gap-2 text-center">
-							{[
-								["待办", state.kind === "previous" ? "待核验" : attentionCount(data)],
-								["no fallback", data.noFallbackSourceCount],
-							].map(([label, value]) => (
-								<div key={label} className="rounded-(--radius-sm) bg-(--color-surface-strip) p-2">
-									<strong className="block font-data text-base">{value}</strong>
-									<span className="text-xs text-(--color-foreground-tertiary)">{label}</span>
-								</div>
-							))}
-						</div>
-						{data.fundShare && (
-							<section aria-label="ETF 市场份额" className="mt-3 space-y-1 text-xs">
-								<p>
-									ETF 市场份额 · {data.fundShare.freshness === "fresh" ? "已完成" : "待核验"}
-									{data.fundShare.rows != null && ` · 市场回执 ${data.fundShare.rows.toLocaleString()} 行`}
-								</p>
-								{data.fundShare.completedAt && (
-									<p>
-										完成于{" "}
-										<time dateTime={data.fundShare.completedAt}>
-											{formatTimestamp(data.fundShare.completedAt, "Asia/Shanghai")}
-										</time>
-									</p>
-								)}
-								{data.fundShare.gap && <FundShareGap gap={data.fundShare.gap} />}
-							</section>
-						)}
-						{data.attentionItems.length > 0 ? (
-							<SourceHealthItems label="来源待办" items={data.attentionItems.slice(0, ATTENTION_VISIBLE_LIMIT)} />
-						) : (
-							<p className="mt-3 text-xs">{data.cutoffEvidenceMissing ? "待办尚无法核验" : "当前无待办"}</p>
-						)}
-						{data.attentionItems.length > ATTENTION_VISIBLE_LIMIT && (
-							<details className="mt-2 text-xs">
-								<summary className="cursor-pointer">全部待办（{data.attentionItems.length}）</summary>
-								<SourceHealthItems label="全部待办" items={data.attentionItems} />
-							</details>
-						)}
-						{data.sourceNotes.length > 0 && (
-							<details className="mt-2 text-xs">
-								<summary className="cursor-pointer">来源说明与待补（{data.sourceNotes.length}）</summary>
-								<SourceHealthItems label="来源说明与待补" items={data.sourceNotes} />
-							</details>
-						)}
-					</>
-				)}
-			</PanelBody>
-		</Panel>
-	);
-}
-
 export function SystemPage() {
-	const [tradeDate, setTradeDate] = useState<string>();
-	const [activeOverlay, setActiveOverlay] = useState<SystemOverlayId | null>(null);
-	const overview = useSystemOverview(tradeDate);
-	const assets = overview.assets.data ?? [];
-	const { sourceHealth } = overview;
-	let health: SourceHealthState = { kind: "unmeasured" };
-	if (sourceHealth.isError || overview.assets.isError) {
-		health = { kind: "unavailable", error: sourceHealth.error };
-	} else if (sourceHealth.isLoading) {
-		health = { kind: "loading" };
-	} else if (sourceHealth.data) {
-		health = { kind: sourceHealth.isPlaceholderData ? "previous" : "measured", data: sourceHealth.data };
-	}
-	const isRefreshing = [overview.assets, sourceHealth].some((query) => query.isFetching && query.data !== undefined);
-	const focusedTask = health.kind === "measured" ? health.data.attentionItems[0] : undefined;
+	const healthQuery = useSystemDataHealth();
+	const refetchMutation = useSystemRefetchMutation();
+	const doctorMutation = useSystemDoctorMutation();
+	const backupMutation = useSystemBackupSqliteMutation();
+	const fallbackMutation = useSystemFallbackSourceMutation();
 
-	function refresh(): void {
-		void overview.assets.refetch();
-		void sourceHealth.refetch();
-	}
+	const [targetDate, setTargetDate] = useState("");
+	const [receipt, setReceipt] = useState<ActionReceipt | null>(null);
+	const [refetchingKey, setRefetchingKey] = useState<string | null>(null);
+	const [pendingFallbackConfirm, setPendingFallbackConfirm] = useState(false);
+
+	const health = healthQuery.data;
+	const fuyaoSource = health?.upstream_sources.find((source) => source.provider === "fuyao");
+	const fuyaoActive = Boolean(fuyaoSource?.active);
+	const canToggleFallback =
+		!healthQuery.isLoading &&
+		!healthQuery.isError &&
+		!healthQuery.isFetching &&
+		!fallbackMutation.isPending &&
+		Boolean(health);
+
+	const handleDoctor = () => {
+		doctorMutation.mutate(undefined, {
+			onSuccess: (data) => setReceipt({ kind: "doctor", data }),
+			onError: (err) => setReceipt({ kind: "error", message: err instanceof Error ? err.message : "体检失败" }),
+		});
+	};
+
+	const handleBackup = () => {
+		backupMutation.mutate(undefined, {
+			onSuccess: (data) => setReceipt({ kind: "backup", data }),
+			onError: (err) => setReceipt({ kind: "error", message: err instanceof Error ? err.message : "热备失败" }),
+		});
+	};
+
+	const handleConfirmFallbackToggle = () => {
+		if (!canToggleFallback) return;
+		const nextEnabled = !fuyaoActive;
+		setPendingFallbackConfirm(false);
+		fallbackMutation.mutate(
+			{ enabled: nextEnabled, reason: nextEnabled ? "operator manual emergency failover" : "restore primary source" },
+			{
+				onSuccess: (data) => setReceipt({ kind: "fallback", data }),
+				onError: (err) => setReceipt({ kind: "error", message: err instanceof Error ? err.message : "切源失败" }),
+			},
+		);
+	};
+
+	const handleDatasetRefetch = (datasetKey: string, wave: string) => {
+		if (refetchMutation.isPending) return;
+		setRefetchingKey(datasetKey);
+		const validWave =
+			wave === "wave4" ||
+			wave === "wave1" ||
+			wave === "wave2" ||
+			wave === "wave3" ||
+			wave === "weekly" ||
+			wave === "monthly"
+				? wave
+				: undefined;
+		refetchMutation.mutate(
+			{
+				dataset_key: datasetKey,
+				...(targetDate ? { target_date: targetDate } : {}),
+				...(validWave ? { wave: validWave } : {}),
+			},
+			{
+				onSuccess: (data) => setReceipt({ kind: "refetch", data }),
+				onError: (err) => setReceipt({ kind: "error", message: err instanceof Error ? err.message : "重拉失败" }),
+				onSettled: () => setRefetchingKey(null),
+			},
+		);
+	};
 
 	return (
 		<>
 			<OpsConsoleLayout
-				className="pb-(--height-status-bar) [&_[data-slot='detail']]:border-l [&_[data-slot='detail']]:border-(--color-border-subtle) [&_[data-slot='detail']]:bg-(--color-surface-1) [&_[data-slot='health']]:border-b [&_[data-slot='health']]:border-(--color-border-subtle) [&_[data-slot='health']]:bg-(--color-surface-strip)"
-				health={<SystemHealthStrip assetCount={overview.assets.data?.length} state={health} />}
-				main={
-					<main className="flex h-full min-h-0 flex-col" aria-label="平台治理总览">
-						<div className="flex min-h-11 flex-wrap items-center gap-3 border-b border-(--color-border-subtle) bg-(--color-surface-strip) px-4 py-2">
-							<div className="min-w-0 flex-1">
-								<p className="text-xs font-medium text-(--color-foreground)">Catalog-backed operations</p>
-								<p className="truncate text-xs text-(--color-foreground-tertiary)">
-									{sourceHealth.data?.totalReports ?? overview.datasetIds.length} datasets · exact trade date scope
-								</p>
-							</div>
-							<label className="flex items-center gap-2 text-xs text-(--color-foreground-secondary)">
-								<span>交易日</span>
-								<input
-									type="date"
-									value={tradeDate ?? sourceHealth.data?.tradeDate ?? ""}
-									onChange={(event) => setTradeDate(event.currentTarget.value || undefined)}
-									className="h-7 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2 font-data text-xs text-(--color-foreground)"
-								/>
-							</label>
-							{isRefreshing && <StatusBadge label="refreshing" variant="idle" size="sm" />}
-							<Button type="button" variant="outline" size="xs" onClick={refresh}>
-								刷新证据
-							</Button>
-							<PageActionBar ariaLabel="平台治理操作" actions={systemActions} onOpen={setActiveOverlay} />
+				className="pb-(--height-status-bar)"
+				health={
+					<div role="status" className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
+						<div className="flex flex-wrap items-center gap-3">
+							<span className="font-semibold text-(--color-foreground)">数据湖与 4 波次运维台</span>
+							{health && (
+								<>
+									<StatusBadge
+										label={health.overall_status}
+										variant={statusBadgeVariant(health.overall_status)}
+										size="sm"
+									/>
+									<span className="font-data text-(--color-foreground-secondary)">
+										QueryClock {health.current_clock.as_of_date} {health.current_clock.phase}
+									</span>
+									<span className="font-data text-(--color-foreground-secondary)">
+										SQLite {formatMiB(health.sqlite_size_bytes)} / {formatMiB(health.sqlite_budget_bytes)}
+									</span>
+								</>
+							)}
 						</div>
-
-						<div className="min-h-0 flex-1 overflow-y-auto p-(--density-panel-padding)">
-							{overview.assets.isLoading && (
-								<div role="status" aria-label="正在加载 Catalog assets">
-									<LoadingSkeleton variant="table" rows={6} />
+						<div className="flex flex-wrap items-center gap-1.5">
+							<Button
+								type="button"
+								size="xs"
+								variant="outline"
+								data-testid="system-action-doctor"
+								disabled={doctorMutation.isPending}
+								onClick={handleDoctor}
+							>
+								{doctorMutation.isPending ? "体检中…" : "运行 doctor 体检"}
+							</Button>
+							<Button
+								type="button"
+								size="xs"
+								variant="outline"
+								data-testid="system-action-backup"
+								disabled={backupMutation.isPending}
+								onClick={handleBackup}
+							>
+								{backupMutation.isPending ? "热备中…" : "SQLite 立即热备"}
+							</Button>
+							<Button
+								type="button"
+								size="xs"
+								variant="outline"
+								data-testid="system-action-fallback"
+								disabled={!canToggleFallback}
+								onClick={() => setPendingFallbackConfirm((open) => !open)}
+							>
+								{fuyaoActive ? "切回主源 (关闭 fuyao)" : "fuyao 应急切源"}
+							</Button>
+							<Button
+								type="button"
+								size="xs"
+								variant="outline"
+								data-testid="system-refresh"
+								onClick={() => void healthQuery.refetch()}
+							>
+								刷新状态
+							</Button>
+						</div>
+					</div>
+				}
+				main={
+					<section
+						aria-label="数据湖与 4 波次运维总览"
+						className="flex h-full flex-col gap-(--section-gap) overflow-y-auto p-(--density-panel-padding)"
+					>
+						{pendingFallbackConfirm && (
+							<div
+								role="alertdialog"
+								aria-label="确认切换应急数据源"
+								data-testid="system-fallback-confirm"
+								className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-(--feedback-banner-warning-border) bg-(--feedback-banner-warning-bg) p-3 text-xs text-(--color-foreground)"
+							>
+								<p className="font-medium">
+									{fuyaoActive
+										? "确认关闭 fuyao 应急源并恢复 Tushare 主源？"
+										: "高风险运维操作：确认切换至 fuyao 应急降级数据源？切换期间将标注 L3 降级来源。"}
+								</p>
+								<div className="flex shrink-0 items-center gap-2">
+									<Button
+										type="button"
+										size="xs"
+										variant="default"
+										data-testid="system-fallback-confirm-submit"
+										disabled={!canToggleFallback}
+										onClick={handleConfirmFallbackToggle}
+									>
+										确认执行
+									</Button>
+									<Button
+										type="button"
+										size="xs"
+										variant="outline"
+										data-testid="system-fallback-confirm-cancel"
+										onClick={() => setPendingFallbackConfirm(false)}
+									>
+										取消
+									</Button>
 								</div>
-							)}
-							{overview.assets.isError && (
-								<Panel>
-									<PanelHeader title="Catalog API 不可用" />
-									<PanelBody className="p-4">
-										<p role="alert" className="text-sm text-(--color-risk-critical-fg)">
-											{errorMessage(overview.assets.error)}
+							</div>
+						)}
+						{receipt && <ReceiptBanner receipt={receipt} onDismiss={() => setReceipt(null)} />}
+
+						{healthQuery.isLoading ? (
+							<Panel>
+								<PanelBody className="p-4" role="status" aria-label="正在加载数据健康状态">
+									<LoadingSkeleton variant="table" rows={6} />
+								</PanelBody>
+							</Panel>
+						) : healthQuery.isError ? (
+							<Panel>
+								<PanelBody className="p-4">
+									<p role="alert" className="text-sm text-(--color-risk-critical-fg)">
+										无法加载数据健康状态：{healthQuery.error instanceof Error ? healthQuery.error.message : "未知错误"}
+									</p>
+									<Button
+										type="button"
+										size="xs"
+										variant="outline"
+										className="mt-3"
+										onClick={() => void healthQuery.refetch()}
+									>
+										重试
+									</Button>
+								</PanelBody>
+							</Panel>
+						) : health ? (
+							<>
+								{/* 第 1 层：受影响用途优先横幅 */}
+								<section
+									aria-label="受影响用途摘要"
+									data-testid="system-affected-banner"
+									className={`rounded-md border p-3 ${
+										health.overall_status === "healthy"
+											? "border-(--color-border) bg-(--color-surface-1)"
+											: "border-(--feedback-banner-warning-border) bg-(--feedback-banner-warning-bg)"
+									}`}
+								>
+									<div className="flex flex-wrap items-center justify-between gap-2">
+										<div className="flex items-center gap-2">
+											<h1 className="text-sm font-semibold text-(--color-foreground)">
+												{health.overall_status === "healthy" ? "全链路数据就绪" : "当前存在降级或隔离项"}
+											</h1>
+											<StatusBadge
+												label={health.overall_status}
+												variant={statusBadgeVariant(health.overall_status)}
+												size="sm"
+											/>
+										</div>
+										<span className="font-data text-xs text-(--color-foreground-secondary)">
+											{health.datasets.length} 张数据湖表 · {health.anomalies.length} 条隔离记录 ·{" "}
+											{health.drift_logs.length} 条漂移日志
+										</span>
+									</div>
+									{health.affected_uses && health.affected_uses.length > 0 ? (
+										<ul className="mt-2 list-disc space-y-1 pl-4 text-xs text-(--color-foreground)">
+											{health.affected_uses.map((item) => (
+												<li key={item}>{item}</li>
+											))}
+										</ul>
+									) : (
+										<p className="mt-1.5 text-xs text-(--color-foreground-secondary)">
+											当前全链路可用，无受影响研究或行情用途。
 										</p>
-										<Button
-											className="mt-3"
-											type="button"
-											variant="outline"
-											size="sm"
-											onClick={() => void overview.assets.refetch()}
+									)}
+								</section>
+
+								{/* 第 2 层：4 波次调度时间轴 */}
+								<Panel data-testid="system-waves-timeline">
+									<PanelHeader
+										title="4 波次调度时间轴"
+										subtitle="按上海时区解耦调度（Wave 4 盘前 · Wave 1 盘后行情 · Wave 2 资金情绪 · Wave 3 财务宏观）"
+									/>
+									<PanelBody className="grid grid-cols-1 gap-(--density-gutter) p-3 md:grid-cols-2 xl:grid-cols-4">
+										{health.waves.map((wave) => (
+											<article
+												key={wave.wave}
+												data-testid={`system-wave-${wave.wave}`}
+												className="rounded-md border border-(--color-border-subtle) bg-(--color-surface-1) p-3"
+											>
+												<div className="flex items-center justify-between gap-2">
+													<span className="text-xs font-semibold text-(--color-foreground)">{wave.label}</span>
+													<StatusBadge
+														label={wave.latest_status}
+														variant={statusBadgeVariant(wave.latest_status)}
+														size="sm"
+													/>
+												</div>
+												<div className="mt-2 flex items-baseline justify-between font-data text-xs text-(--color-foreground-secondary)">
+													<span>计划 {wave.schedule_time_shanghai}</span>
+													<span className="text-(--color-foreground)">
+														{wave.ready_datasets}/{wave.total_datasets} 就绪
+													</span>
+												</div>
+												<div className="mt-1 flex items-center justify-between font-data text-xs text-(--color-foreground-tertiary)">
+													<span>最近 {formatIsoShort(wave.last_run_at)}</span>
+													<span>耗时 {formatDurationMs(wave.last_duration_ms)}</span>
+												</div>
+												{wave.failed_datasets && wave.failed_datasets.length > 0 && (
+													<p className="mt-1.5 truncate font-data text-xs text-(--color-risk-warning-fg)">
+														异常：{wave.failed_datasets.join(", ")}
+													</p>
+												)}
+											</article>
+										))}
+									</PanelBody>
+								</Panel>
+
+								{/* 第 3 层：黄金湖表水位矩阵 + 真·定点重拉 */}
+								<Panel data-info-level="l1" data-info-unit="lake-watermarks">
+									<PanelHeader
+										title="Tier 1 黄金湖表水位矩阵"
+										subtitle="每张物理 Parquet 表的最新业务日、行数、代次与真实定点重拉入口"
+										actions={
+											<label className="flex items-center gap-1.5 text-xs text-(--color-foreground-secondary)">
+												<span>重拉目标日</span>
+												<input
+													type="date"
+													data-testid="system-refetch-date"
+													value={targetDate}
+													onChange={(event) => setTargetDate(event.target.value)}
+													className="rounded border border-(--color-border) bg-(--color-surface-1) px-2 py-0.5 font-data text-xs text-(--color-foreground)"
+												/>
+											</label>
+										}
+									/>
+									<PanelBody className="overflow-x-auto">
+										<table
+											aria-label="Tier 1 黄金湖表水位矩阵"
+											data-testid="system-watermarks-table"
+											className="w-full border-collapse text-left text-xs"
 										>
-											重试
-										</Button>
-									</PanelBody>
-								</Panel>
-							)}
-							{overview.assets.isSuccess && assets.length === 0 && (
-								<Panel>
-									<PanelHeader title="Catalog assets" count={0} />
-									<PanelBody className="p-4">
-										<p role="status" className="text-sm text-(--color-foreground-secondary)">
-											尚无 catalog asset。总览不会用 prototype fixture 伪造 provider、任务或资源指标。
-										</p>
-									</PanelBody>
-								</Panel>
-							)}
-							{assets.length > 0 && (
-								<div className="space-y-(--section-gap)">
-									<Panel data-info-level="l1" data-info-unit="catalog-assets">
-										<PanelHeader
-											title="Catalog assets"
-											count={assets.length}
-											subtitle="freshness · schema · storage evidence"
-										/>
-										<PanelBody className="overflow-x-auto">
-											<table className="w-full min-w-[44rem] text-left text-xs" aria-label="Catalog assets">
-												<thead className="bg-(--color-surface-strip) text-(--color-foreground-tertiary)">
+											<thead>
+												<tr className="border-b border-(--color-border) bg-(--color-surface-1) text-(--color-foreground-tertiary)">
+													<th className="px-3 py-2 font-medium">数据集</th>
+													<th className="px-3 py-2 font-medium">数据域</th>
+													<th className="px-3 py-2 font-medium">波次</th>
+													<th className="px-3 py-2 font-medium">最新业务日</th>
+													<th className="px-3 py-2 text-right font-medium">行数</th>
+													<th className="px-3 py-2 text-right font-medium">代次</th>
+													<th className="px-3 py-2 font-medium">来源</th>
+													<th className="px-3 py-2 font-medium">状态</th>
+													<th className="px-3 py-2 text-right font-medium">操作</th>
+												</tr>
+											</thead>
+											<tbody className="divide-y divide-(--color-border-subtle)">
+												{health.datasets.length === 0 ? (
 													<tr>
-														{["Dataset", "Namespace", "Source", "Freshness", "Rows", "Schema"].map((label) => (
-															<th key={label} className="px-3 py-2 font-medium">
-																{label}
-															</th>
-														))}
+														<td colSpan={9} className="px-3 py-6 text-center text-(--color-foreground-tertiary)">
+															当前尚无已登记的数据湖表水位记录
+														</td>
 													</tr>
-												</thead>
-												<tbody className="divide-y divide-(--color-border-subtle)">
-													{assets.slice(0, ASSET_VISIBLE_LIMIT).map((asset) => (
-														<tr
-															key={`${asset.namespace}:${asset.datasetId}:${asset.source}`}
-															className="hover:bg-(--color-interaction-hover-subtle-bg)"
-														>
-															<td className="px-3 py-2 font-data text-(--color-foreground)">{asset.datasetId}</td>
-															<td className="px-3 py-2 text-(--color-foreground-secondary)">{asset.namespace}</td>
-															<td className="px-3 py-2">
-																<StatusBadge label={asset.source} variant="idle" size="sm" />
+												) : (
+													health.datasets.map((dataset) => (
+														<tr key={dataset.dataset_key} className="hover:bg-(--color-interaction-hover-subtle-bg)">
+															<td className="px-3 py-2 font-data font-medium text-(--color-foreground)">
+																{dataset.dataset_key}
+															</td>
+															<td className="px-3 py-2 text-(--color-foreground-secondary)">{dataset.family}</td>
+															<td className="px-3 py-2 font-data text-(--color-foreground-secondary)">
+																{dataset.wave}
+															</td>
+															<td className="px-3 py-2 font-data tabular-nums text-(--color-foreground)">
+																{dataset.latest_business_date ?? "—"}
+															</td>
+															<td className="px-3 py-2 text-right font-data tabular-nums text-(--color-foreground)">
+																{dataset.row_count.toLocaleString("en-US")}
+															</td>
+															<td className="px-3 py-2 text-right font-data tabular-nums text-(--color-foreground-secondary)">
+																g{dataset.lake_generation_id}
 															</td>
 															<td className="px-3 py-2 font-data text-(--color-foreground-secondary)">
-																{formatTimestamp(asset.freshnessAt)}
+																{dataset.source}
 															</td>
-															<td className="px-3 py-2 font-data tabular-nums text-(--color-foreground-secondary)">
-																{asset.rowCount?.toLocaleString() ?? "—"}
+															<td className="px-3 py-2">
+																<div className="flex flex-wrap items-center gap-1.5">
+																	<StatusBadge
+																		label={dataset.status}
+																		variant={statusBadgeVariant(dataset.status)}
+																		size="sm"
+																	/>
+																	{dataset.degraded_reason && (
+																		<span className="text-(--color-foreground-tertiary)">
+																			{dataset.degraded_reason}
+																		</span>
+																	)}
+																</div>
 															</td>
-															<td className="px-3 py-2 font-data text-(--color-foreground-tertiary)">
-																<IdentityText value={asset.schemaHash} />
+															<td className="px-3 py-2 text-right">
+																<Button
+																	type="button"
+																	size="xs"
+																	variant="outline"
+																	data-testid={`system-refetch-${dataset.dataset_key}`}
+																	disabled={refetchMutation.isPending}
+																	onClick={() => handleDatasetRefetch(dataset.dataset_key, dataset.wave)}
+																>
+																	{refetchingKey === dataset.dataset_key ? "重拉中…" : "定点重拉"}
+																</Button>
 															</td>
 														</tr>
-													))}
-												</tbody>
-											</table>
-										</PanelBody>
-									</Panel>
-								</div>
-							)}
-						</div>
-					</main>
-				}
-				detail={
-					<aside
-						className="flex h-full flex-col gap-(--section-gap) overflow-y-auto p-(--density-panel-padding)"
-						aria-label="治理证据"
-					>
-						<SourceHealthCard state={health} />
-					</aside>
+													))
+												)}
+											</tbody>
+										</table>
+									</PanelBody>
+								</Panel>
+
+								{/* 第 4 层：dq_anomalies 隔离表 */}
+								<Panel data-info-level="l2" data-info-unit="dq-anomalies">
+									<PanelHeader
+										title="dq_anomalies 质量隔离表"
+										subtitle="L1 拒写 / L2 行隔离 / L3 降级披露（绝不静默丢弃或用假数据填充）"
+									/>
+									<PanelBody className="overflow-x-auto">
+										<table
+											aria-label="dq_anomalies 质量隔离表"
+											data-testid="system-anomalies-table"
+											className="w-full border-collapse text-left text-xs"
+										>
+											<thead>
+												<tr className="border-b border-(--color-border) bg-(--color-surface-1) text-(--color-foreground-tertiary)">
+													<th className="px-3 py-2 font-medium">级别</th>
+													<th className="px-3 py-2 font-medium">数据集</th>
+													<th className="px-3 py-2 font-medium">标的</th>
+													<th className="px-3 py-2 font-medium">交易日</th>
+													<th className="px-3 py-2 font-medium">规则码</th>
+													<th className="px-3 py-2 font-medium">原因</th>
+													<th className="px-3 py-2 font-medium">处置状态</th>
+												</tr>
+											</thead>
+											<tbody className="divide-y divide-(--color-border-subtle)">
+												{health.anomalies.length === 0 ? (
+													<tr>
+														<td colSpan={7} className="px-3 py-5 text-center text-(--color-foreground-tertiary)">
+															当前无未处理的数据质量隔离记录
+														</td>
+													</tr>
+												) : (
+													health.anomalies.map((anomaly) => (
+														<tr key={anomaly.anomaly_id}>
+															<td className="px-3 py-2">
+																<StatusBadge
+																	label={anomaly.severity}
+																	variant={statusBadgeVariant(anomaly.severity)}
+																	size="sm"
+																/>
+															</td>
+															<td className="px-3 py-2 font-data text-(--color-foreground)">{anomaly.dataset_key}</td>
+															<td className="px-3 py-2 font-data text-(--color-foreground-secondary)">
+																{anomaly.ts_code ?? (anomaly.instrument_id ? `#${anomaly.instrument_id}` : "—")}
+															</td>
+															<td className="px-3 py-2 font-data tabular-nums text-(--color-foreground-secondary)">
+																{anomaly.trade_date ?? "—"}
+															</td>
+															<td className="px-3 py-2 font-data text-(--color-foreground-secondary)">
+																{anomaly.rule_code}
+															</td>
+															<td className="px-3 py-2 text-(--color-foreground)">{anomaly.reason}</td>
+															<td className="px-3 py-2 font-data text-(--color-foreground-secondary)">
+																{anomaly.disposition}
+															</td>
+														</tr>
+													))
+												)}
+											</tbody>
+										</table>
+									</PanelBody>
+								</Panel>
+
+								{/* 第 5 层：historical_drift_log 面板 */}
+								<Panel data-testid="system-drift-panel">
+									<PanelHeader
+										title="historical_drift_log 历史漂移审计"
+										subtitle="记录上游对历史分区静默改写或修订的精确行数差异"
+									/>
+									<PanelBody className="overflow-x-auto">
+										<table
+											aria-label="historical_drift_log 历史漂移审计"
+											className="w-full border-collapse text-left text-xs"
+										>
+											<thead>
+												<tr className="border-b border-(--color-border) bg-(--color-surface-1) text-(--color-foreground-tertiary)">
+													<th className="px-3 py-2 font-medium">数据集</th>
+													<th className="px-3 py-2 font-medium">分区</th>
+													<th className="px-3 py-2 font-medium">业务日范围</th>
+													<th className="px-3 py-2 text-right font-medium">新增 / 删除 / 改写</th>
+													<th className="px-3 py-2 font-medium">样例键</th>
+													<th className="px-3 py-2 font-medium">记录时间</th>
+												</tr>
+											</thead>
+											<tbody className="divide-y divide-(--color-border-subtle)">
+												{health.drift_logs.length === 0 ? (
+													<tr>
+														<td colSpan={6} className="px-3 py-5 text-center text-(--color-foreground-tertiary)">
+															近期未检测到上游历史分区静默漂移
+														</td>
+													</tr>
+												) : (
+													health.drift_logs.map((drift) => (
+														<tr key={drift.drift_id}>
+															<td className="px-3 py-2 font-data text-(--color-foreground)">{drift.dataset_key}</td>
+															<td className="px-3 py-2 font-data text-(--color-foreground-secondary)">
+																{drift.partition_key}
+															</td>
+															<td className="px-3 py-2 font-data tabular-nums text-(--color-foreground-secondary)">
+																{drift.business_date_min ?? "—"} → {drift.business_date_max ?? "—"}
+															</td>
+															<td className="px-3 py-2 text-right font-data tabular-nums text-(--color-foreground)">
+																+{drift.rows_added} / −{drift.rows_removed} / ~{drift.rows_modified}
+															</td>
+															<td className="px-3 py-2 font-data text-(--color-foreground-secondary)">
+																{drift.sample_keys?.join(", ") || "—"}
+															</td>
+															<td className="px-3 py-2 font-data text-(--color-foreground-tertiary)">
+																{formatIsoShort(drift.recorded_at)}
+															</td>
+														</tr>
+													))
+												)}
+											</tbody>
+										</table>
+									</PanelBody>
+								</Panel>
+							</>
+						) : null}
+					</section>
 				}
 			/>
-			<StatusBar spanRail />
-			<SystemOverlays
-				active={activeOverlay}
-				datasetId={focusedTask?.datasetId ?? ""}
-				emptyTaskLabel={
-					health.kind === "measured" && !health.data.cutoffEvidenceMissing ? "当前无待办" : "待办尚无法核验"
-				}
-				onClose={() => setActiveOverlay(null)}
-				onRefresh={refresh}
-				reasons={
-					focusedTask
-						? [focusedTask.purpose, focusedTask.nextStep, ...focusedTask.reasons].filter(Boolean).join(" · ")
-						: ""
-				}
-				status={focusedTask?.status ?? ""}
-				tradeDate={tradeDate ?? sourceHealth.data?.tradeDate ?? ""}
-			/>
+			<StatusBar />
 		</>
 	);
 }

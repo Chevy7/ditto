@@ -8,9 +8,5 @@ machine_inputs = [
   "apps/backend/tests/fixtures/contracts/r3-v1-api-surface.json",
   "apps/backend/tests/fixtures/contracts/r3-v1-api-surface.md",
   "contracts/openapi/v1.json",
-  "apps/web/contracts/pages/*.contract.json",
-  "apps/web/contracts/prototype-chart-interactions.md",
   "apps/web/design/specs/01_product_information_architecture.md",
-  "apps/web/prototype/.frozen-baseline.json",
-  "apps/web/prototype/baselines/frontend-recovery-m0-2026-09-04.json",
 ]

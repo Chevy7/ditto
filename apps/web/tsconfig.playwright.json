@@ -5,13 +5,5 @@
 		"lib": ["ES2023", "DOM"],
 		"types": ["node", "vitest/globals"]
 	},
-	"include": [
-		"../../tests/system/**/*.ts",
-		"scripts/types/**/*.d.ts",
-		"scripts/page-*.test.ts",
-		"scripts/prototype-*.test.ts",
-		"scripts/q*-live-ui-acceptance.ts",
-		"scripts/r*-*-acceptance.ts",
-		"scripts/r*-*-acceptance.test.ts"
-	]
+	"include": ["../../tests/system/**/*.ts", "scripts/types/**/*.d.ts"]
 }

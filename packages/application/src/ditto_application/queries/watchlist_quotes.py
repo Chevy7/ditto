@@ -4,12 +4,17 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 import polars as pl
+from ditto_data.models import InstrumentIdRange
+from ditto_data.services.canonical_data import CanonicalDataService, CanonicalRead
 from ditto_kernel.query_clock import QueryClock
 
+from ditto_application.canonical_market import CanonicalMarket
+from ditto_application.published_history import ETF_CHART_SCOPE
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_application.queries.metadata import MetadataQueryFacade
 
@@ -62,6 +67,69 @@ def _effective_daily_cutoff(clock: QueryClock | None) -> date | None:
 
 
 _MIN_HISTORY_FOR_CHANGE = 2
+_SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
+_EMPTY_BARS_SCHEMA = {
+    "instrument_id": pl.Int64,
+    "trade_date": pl.Date,
+    "close": pl.Float64,
+}
+
+
+def _canonical_cutoff(
+    clock: QueryClock | None,
+    now: datetime,
+) -> tuple[datetime, bool]:
+    """Resolve ``(cutoff, released)`` matching the chart endpoint's PIT semantics."""
+    if clock is None:
+        return now, True
+    now_shanghai = now.astimezone(_SHANGHAI_TZ)
+    if (
+        clock.phase == "POST_CLOSE"
+        and clock.as_of_date == now_shanghai.date()
+        and now_shanghai.time() >= time(15, 0)
+    ):
+        return now, True
+    if clock.phase == "POST_CLOSE":
+        return (
+            min(
+                datetime.combine(
+                    clock.as_of_date + timedelta(days=1),
+                    time(15, 0),
+                    tzinfo=_SHANGHAI_TZ,
+                ),
+                now,
+            ),
+            False,
+        )
+    return (
+        min(
+            datetime.combine(clock.as_of_date, time(9, 0), tzinfo=_SHANGHAI_TZ),
+            now,
+        ),
+        False,
+    )
+
+
+def _filter_legacy_range_ids(asset_class: str, ids: list[int]) -> list[int]:
+    """Keep only IDs valid for legacy ``InstrumentIdRange`` lookup."""
+    try:
+        id_range = InstrumentIdRange.get_range(asset_class)
+    except ValueError:
+        return ids
+    return [iid for iid in ids if id_range.min_id <= iid <= id_range.max_id]
+
+
+def _has_canonical_publication(
+    service: CanonicalDataService,
+    asset_class: Literal["stock", "etf"],
+) -> bool:
+    """Check whether a canonical publication exists for ``asset_class``."""
+    scope = ETF_CHART_SCOPE if asset_class == "etf" else "csi_a_share"
+    if asset_class == "stock":
+        baseline = service.workstation_baseline()
+        if baseline is not None and scope in baseline.version_ids:
+            return True
+    return service.current_version_id(scope) is not None
 
 
 class WatchlistQuotesQueryService:
@@ -72,9 +140,11 @@ class WatchlistQuotesQueryService:
         *,
         market_facade: MarketQueryFacade,
         metadata_facade: MetadataQueryFacade,
+        canonical: CanonicalDataService | None = None,
     ) -> None:
         self._market = market_facade
         self._metadata = metadata_facade
+        self._canonical = canonical
 
     def _resolve_metadata(
         self,
@@ -164,6 +234,7 @@ class WatchlistQuotesQueryService:
         bars = self._load_bars(
             ids_by_asset_class=ids_by_asset_class,
             end_date=effective_end,
+            clock=clock,
         )
         history_by_id = self._group_bar_history(bars)
 
@@ -228,17 +299,83 @@ class WatchlistQuotesQueryService:
             items=tuple(items),
         )
 
+    def _load_canonical_bars(
+        self,
+        *,
+        asset_class: Literal["stock", "etf"],
+        instrument_ids: list[int],
+        end_date: date | None,
+        clock: QueryClock | None,
+    ) -> pl.DataFrame | None:
+        """Read canonical bars; returns ``None`` only for stock legacy fallback."""
+        if self._canonical is None:
+            return None
+        if not _has_canonical_publication(self._canonical, asset_class):
+            # When CanonicalDataService is wired, MarketQueryFacade.find_bars also
+            # binds CanonicalMarket for ETFs and would raise AppQueryError; fail
+            # closed per asset class so missing ETF data never aborts stock rows.
+            if asset_class == "etf":
+                return pl.DataFrame(schema=_EMPTY_BARS_SCHEMA)
+            return None
+        cutoff, released = _canonical_cutoff(clock, datetime.now(UTC))
+        try:
+            market = CanonicalMarket.bind(
+                self._canonical,
+                cutoff,
+                asset_class=asset_class,
+                released=released,
+            )
+        except ValueError:
+            # Fail closed when a publication exists but is not visible at cutoff.
+            return pl.DataFrame(schema=_EMPTY_BARS_SCHEMA)
+        prices = market.prices(
+            CanonicalRead(
+                end=end_date,
+                instrument_ids=tuple(sorted(set(instrument_ids))),
+            )
+        )
+        if prices.is_empty():
+            return pl.DataFrame(schema=_EMPTY_BARS_SCHEMA)
+        return prices.select(["instrument_id", "trade_date", "close"])
+
     def _load_bars(
         self,
         *,
         ids_by_asset_class: dict[str, list[int]],
         end_date: date | None,
+        clock: QueryClock | None = None,
     ) -> pl.DataFrame:
         frames: list[pl.DataFrame] = []
         end_iso = end_date.isoformat() if end_date is not None else None
         for ac, ac_ids in ids_by_asset_class.items():
+            canonical_df: pl.DataFrame | None = None
+            if ac == "stock":
+                canonical_df = self._load_canonical_bars(
+                    asset_class="stock",
+                    instrument_ids=ac_ids,
+                    end_date=end_date,
+                    clock=clock,
+                )
+            elif ac == "etf":
+                canonical_df = self._load_canonical_bars(
+                    asset_class="etf",
+                    instrument_ids=ac_ids,
+                    end_date=end_date,
+                    clock=clock,
+                )
+            if canonical_df is not None:
+                if not canonical_df.is_empty():
+                    frames.append(canonical_df)
+                continue
+            legacy_ids = (
+                _filter_legacy_range_ids(ac, ac_ids)
+                if self._canonical is not None
+                else ac_ids
+            )
+            if not legacy_ids:
+                continue
             df = self._market.find_bars(
-                instrument_ids=ac_ids,
+                instrument_ids=legacy_ids,
                 end=end_iso,
                 adj="none",
                 asset_class=ac,
@@ -247,13 +384,7 @@ class WatchlistQuotesQueryService:
             if not df.is_empty():
                 frames.append(df.select(["instrument_id", "trade_date", "close"]))
         if not frames:
-            return pl.DataFrame(
-                schema={
-                    "instrument_id": pl.Int64,
-                    "trade_date": pl.Date,
-                    "close": pl.Float64,
-                }
-            )
+            return pl.DataFrame(schema=_EMPTY_BARS_SCHEMA)
         return pl.concat(frames, how="vertical_relaxed")
 
     @staticmethod

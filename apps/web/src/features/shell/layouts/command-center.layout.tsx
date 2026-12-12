@@ -4,41 +4,43 @@ interface CommandCenterLayoutProps {
 	pulse?: ReactNode;
 	main: ReactNode;
 	sidebar?: ReactNode;
-	/** Whether the sidebar is collapsed (v3 interaction framework) */
+	/** Whether the sidebar is collapsed */
 	sidebarCollapsed?: boolean;
 	className?: string;
 }
 
 /**
- * CommandCenterLayout — command-center pages.
- * Grid: pulse strip (full width) + main/sidebar.
- * StatusBar is no longer a grid slot — it uses position:fixed (see status-bar.tsx).
- * min-h-0 + overflow-hidden on grid-area divs ensures grid track constraints are respected.
+ * CommandCenterLayout — command-center pages (e.g. Today `/`).
+ * Desktop (≥1024px): two-column grid (`minmax(0,1fr)` + `--sidebar-width`).
+ * Narrow (<1024px / 390px): single-column flow so main content keeps 100% readable width.
  */
 export function CommandCenterLayout({ pulse, main, sidebar, sidebarCollapsed, className }: CommandCenterLayoutProps) {
 	return (
 		<div
 			className={[
-				"grid h-full w-full overflow-hidden grid-sidebar-transition",
-				"grid-cols-[1fr_var(--sidebar-width)]",
-				"grid-rows-[auto_1fr]",
-				'[grid-template-areas:"pulse_pulse""main_sidebar"]',
+				"grid w-full grid-sidebar-transition",
+				"min-h-full grid-cols-1 grid-rows-[auto_auto_auto]",
+				'[grid-template-areas:"pulse""main""sidebar"]',
+				"lg:h-full lg:overflow-hidden lg:grid-cols-[minmax(0,1fr)_var(--sidebar-width)] lg:grid-rows-[auto_1fr]",
+				'lg:[grid-template-areas:"pulse_pulse""main_sidebar"]',
 				className,
-			].join(" ")}
+			]
+				.filter(Boolean)
+				.join(" ")}
 		>
 			{pulse && (
-				<div className="[grid-area:pulse]" data-slot="pulse">
+				<div className="min-w-0 [grid-area:pulse]" data-slot="pulse">
 					{pulse}
 				</div>
 			)}
-			<div className="min-h-0 overflow-hidden [grid-area:main]" data-slot="main">
+			<div className="min-h-0 min-w-0 [grid-area:main] lg:overflow-y-auto" data-slot="main">
 				{main}
 			</div>
 			{sidebar && (
 				<div
 					className={[
-						"min-h-0 overflow-hidden [grid-area:sidebar]",
-						sidebarCollapsed && "w-(--width-sidebar-collapsed)",
+						"min-h-0 min-w-0 [grid-area:sidebar] lg:overflow-y-auto",
+						sidebarCollapsed && "lg:w-(--width-sidebar-collapsed)",
 					]
 						.filter(Boolean)
 						.join(" ")}

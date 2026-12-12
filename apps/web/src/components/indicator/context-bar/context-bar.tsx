@@ -32,9 +32,7 @@ function ContextBar({ frosted = false, children, className, ...props }: ContextB
 			data-slot="context-bar"
 			className={cn(
 				"flex items-center gap-3 h-[var(--height-context-bar)] px-[var(--spacing-4)]",
-				frosted
-					? "bg-(--color-surface-frosted) backdrop-blur-[var(--blur-frosted)]"
-					: "bg-(--color-surface-strip) border-b border-(--color-border-subtle)",
+				frosted ? "bg-(--color-surface-1)" : "bg-(--color-surface-strip) border-b border-(--color-border-subtle)",
 				className,
 			)}
 			{...props}

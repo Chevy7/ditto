@@ -38,9 +38,11 @@ import {
 	toVolumeSeriesData,
 	wrapFooterLine,
 } from "./chart-data";
+import type { CockpitLineStyle } from "./chart-legend";
 import { useChartTheme } from "./chart-theme";
 import { broadcastCrosshairTime, broadcastVisibleRange, joinRangeGroup } from "./cockpit-link";
 import { PaneBands } from "./pane-bands";
+import { PriceZones } from "./price-zones";
 
 /**
  * Chart Cockpit 核心 shell：lightweight-charts 5 多 pane 工作台。
@@ -63,6 +65,8 @@ export type CockpitSeriesSpec = {
 	/** CSS token 引用，如 "var(--chart-run-1)"（canvas 经 useChartTheme 解析）。 */
 	readonly color: string;
 	readonly lineWidth?: 1 | 2 | 3 | 4;
+	/** 线型（与 ChartLegend 同源，默认 solid）。 */
+	readonly lineStyle?: CockpitLineStyle;
 	/** 序列形态：线（默认，color 生效）或蜡烛（涨跌色走 Market 域 token）。 */
 	readonly kind?: "line" | "candle";
 	/** 图例读数格式化（与页面 KPI 同口径，如净值 4 位小数、百分比带符号）。 */
@@ -77,6 +81,8 @@ export type CockpitOverlay = {
 	readonly points: readonly CockpitBar[];
 	readonly color: string;
 	readonly lineWidth?: 1 | 2 | 3 | 4;
+	/** 线型（默认 solid）。 */
+	readonly lineStyle?: CockpitLineStyle;
 	/** 图例标签（缺省用 id）：叠加线身份在图例可读，不靠颜色猜。 */
 	readonly label?: string;
 	/** 图例读数格式化（如净值 4 位小数）。 */
@@ -90,6 +96,8 @@ export type CockpitSubPaneSeries = {
 	readonly color: string;
 	/** 柱状（如 MACD histogram、回撤水下柱，涨跌色）或线（默认）。 */
 	readonly kind?: "line" | "histogram";
+	/** 线型（仅 line 序列生效，默认 solid）。 */
+	readonly lineStyle?: CockpitLineStyle;
 	/** 图例读数标签（缺省用 id）。 */
 	readonly label?: string;
 	/** 图例读数格式化（与页面 KPI 同口径）。 */
@@ -111,6 +119,18 @@ export type CockpitBand = {
 	readonly to: number;
 	/** CSS token 引用（canvas 经 useChartTheme 解析并降透明度）。 */
 	readonly color: string;
+};
+
+/** 主图（pane 0）时间×价格矩形区（支撑/阻力/箱体等）。 */
+export type CockpitPriceZone = {
+	readonly id: string;
+	readonly from: number;
+	readonly to: number;
+	readonly lowPrice: number;
+	readonly highPrice: number;
+	/** CSS token 引用（canvas 经 useChartTheme 解析）。 */
+	readonly color: string;
+	readonly label?: string;
 };
 
 /** 主序列上的事件标记（如回测买卖点）；buy 在 bar 上方箭头、sell 在 bar 下方箭头。 */
@@ -144,6 +164,10 @@ export type ChartCockpitProps = {
 	readonly overlays?: readonly CockpitOverlay[];
 	readonly subPanes?: readonly CockpitSubPane[];
 	readonly bands?: readonly CockpitBand[];
+	/** 主图价格区间矩形（支撑/阻力/箱体）。 */
+	readonly priceZones?: readonly CockpitPriceZone[];
+	/** 钉住交易日变更回调（点击或 Enter 钉住，再次点击或 Esc 取消）。 */
+	readonly onPinTimeChange?: (time: number | null) => void;
 	/** 主序列事件标记（买卖点）；点击标记时回调 onMarkerClick。 */
 	readonly markers?: readonly CockpitMarker[];
 	readonly onMarkerClick?: (marker: CockpitMarker) => void;
@@ -176,7 +200,34 @@ const SUB_PANE_HEIGHT = 96;
 const EMPTY_OVERLAYS: readonly CockpitOverlay[] = [];
 const EMPTY_SUBPANES: readonly CockpitSubPane[] = [];
 const EMPTY_BANDS: readonly CockpitBand[] = [];
+const EMPTY_PRICE_ZONES: readonly CockpitPriceZone[] = [];
 const EMPTY_MARKERS: readonly CockpitMarker[] = [];
+
+function toLwcLineStyle(style?: CockpitLineStyle): LineStyle {
+	if (style === "dashed") return LineStyle.Dashed;
+	if (style === "dotted") return LineStyle.Dotted;
+	return LineStyle.Solid;
+}
+
+function formatCompactMoney(value: number): string {
+	const abs = Math.abs(value);
+	const sign = value < 0 ? "−" : "";
+	if (abs >= 1e8) return `${sign}${(abs / 1e8).toFixed(2)}亿`;
+	if (abs >= 1e4) return `${sign}${(abs / 1e4).toFixed(1)}万`;
+	return `${sign}${abs.toFixed(0)}`;
+}
+
+function formatSignedFlow(value: number): string {
+	const sign = value > 0 ? "+" : value < 0 ? "−" : "";
+	const abs = Math.abs(value);
+	if (abs >= 1e8) return `${sign}${(abs / 1e8).toFixed(2)}亿`;
+	if (abs >= 1e4) return `${sign}${(abs / 1e4).toFixed(1)}万`;
+	return `${sign}${abs.toFixed(0)}`;
+}
+
+function formatDayLabel(unixSeconds: number): string {
+	return new Date(unixSeconds * 1000).toISOString().slice(0, 10);
+}
 const AFFORDANCES = "crosshair tooltip zoom-pan linked-time-range";
 
 type Readout = {
@@ -296,6 +347,8 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		overlays = EMPTY_OVERLAYS,
 		subPanes = EMPTY_SUBPANES,
 		bands = EMPTY_BANDS,
+		priceZones = EMPTY_PRICE_ZONES,
+		onPinTimeChange,
 		markers = EMPTY_MARKERS,
 		initialFocusTime = null,
 		asOf = null,
@@ -312,7 +365,9 @@ export function ChartCockpit(props: ChartCockpitProps) {
 	const hostRef = useRef<HTMLDivElement | null>(null);
 	const chartRef = useRef<IChartApi | null>(null);
 	const watermarkRef = useRef<AsOfWatermark | null>(null);
+	const pinnedWatermarkRef = useRef<AsOfWatermark | null>(null);
 	const bandsRef = useRef<PaneBands | null>(null);
+	const priceZonesRef = useRef<PriceZones | null>(null);
 	const primarySeriesRef = useRef<ISeriesApi<SeriesType, Time> | null>(null);
 	const contentSeriesRef = useRef<ISeriesApi<SeriesType, Time>[]>([]);
 	const applyingLinkedRangeRef = useRef(false);
@@ -341,11 +396,41 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		() => readoutAtIndex(readoutIndex, lastReadoutTime(series, subPanes) ?? 0),
 		[readoutIndex, series, subPanes],
 	);
-	// 十字线只锚定时间：读数形状随当前索引派生，数据后到（如基准慢一拍）不会残留旧形状。
-	const [readoutTime, setReadoutTime] = useState<number | null>(null);
+	// 十字线分离“悬停预览”与“点击/Enter 钉住日”：移出悬停回到钉住日（无钉住则回最新有效点）。
+	const [hoverTime, setHoverTime] = useState<number | null>(null);
+	const [pinnedTime, setPinnedTime] = useState<number | null>(null);
 	const [selection, setSelection] = useState<{ readonly from: number; readonly to: number } | null>(null);
-	const activeReadout = readoutTime === null ? initialReadout : readoutAtIndex(readoutIndex, readoutTime);
-	const activePriceBar = activeReadout && series[0]?.bars.find((bar) => bar.time === activeReadout.time);
+	const updatePinnedTime = useCallback(
+		(next: number | null) => {
+			setPinnedTime(next);
+			onPinTimeChange?.(next);
+		},
+		[onPinTimeChange],
+	);
+	const pinnedTimeRef = useRef<number | null>(null);
+	pinnedTimeRef.current = pinnedTime;
+	const effectiveReadoutTime = hoverTime ?? pinnedTime;
+	const activeReadout =
+		effectiveReadoutTime === null ? initialReadout : readoutAtIndex(readoutIndex, effectiveReadoutTime);
+	const primaryBars = series[0]?.bars ?? [];
+	const activeBarIndex = activeReadout ? primaryBars.findIndex((bar) => bar.time === activeReadout.time) : -1;
+	const activePriceBar = activeBarIndex >= 0 ? primaryBars[activeBarIndex] : undefined;
+	const previousPriceBar = useMemo(() => {
+		if (activeBarIndex <= 0) return null;
+		for (let idx = activeBarIndex - 1; idx >= 0; idx -= 1) {
+			const candidate = primaryBars[idx];
+			if (candidate && candidate.close !== null) return candidate;
+		}
+		return null;
+	}, [activeBarIndex, primaryBars]);
+	const dataWindowChangePct =
+		activePriceBar && activePriceBar.close !== null && previousPriceBar?.close
+			? ((activePriceBar.close - previousPriceBar.close) / previousPriceBar.close) * 100
+			: null;
+	const showCandleDataWindow =
+		activePriceBar !== undefined &&
+		activePriceBar.close !== null &&
+		(series[0]?.kind === "candle" || activePriceBar.open !== undefined);
 	// 新鲜度时变的「当前时刻」：注入 nowMs（测试）固定，否则随 30s 心跳推进，
 	// 使 live→expired 分档在会话中随数据老化刷新。
 	const [effectiveNowMs, setEffectiveNowMs] = useState(() => nowMs ?? Date.now());
@@ -364,7 +449,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		if (!chart) return;
 		if (time === null) {
 			chart.clearCrosshairPosition();
-			setReadoutTime(null);
+			setHoverTime(null);
 			return;
 		}
 		const seconds = typeof time === "number" ? time : null;
@@ -379,7 +464,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 			window.setTimeout(() => {
 				applyingLinkedCrosshairRef.current = false;
 			}, 0);
-			if (readoutRow) setReadoutTime(readoutRow.time);
+			if (readoutRow) setHoverTime(readoutRow.time);
 		}
 	}, []);
 
@@ -426,6 +511,17 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		const paneBands = new PaneBands({ ranges: [] });
 		bandsRef.current = paneBands;
 		chart.panes()[0]?.attachPrimitive(paneBands);
+		const priceZonesPrimitive = new PriceZones({ zones: [], priceToCoordinate: () => null });
+		priceZonesRef.current = priceZonesPrimitive;
+		chart.panes()[0]?.attachPrimitive(priceZonesPrimitive);
+		const pinnedWatermark = new AsOfWatermark({
+			time: 0 as Time,
+			label: "",
+			lineColor: "transparent",
+			labelColor: "transparent",
+		});
+		pinnedWatermarkRef.current = pinnedWatermark;
+		chart.panes()[0]?.attachPrimitive(pinnedWatermark);
 
 		const timeScale = chart.timeScale();
 		timeScale.subscribeVisibleLogicalRangeChange((range) => {
@@ -441,19 +537,25 @@ export function ChartCockpit(props: ChartCockpitProps) {
 			const seconds = typeof param.time === "number" ? param.time : null;
 			if (applyingLinkedCrosshairRef.current) return;
 			if (seconds === null || !param.point) {
-				setReadoutTime(null);
+				setHoverTime(null);
 				broadcastCrosshairTime(rangeId, chartId, null);
 				return;
 			}
-			setReadoutTime(seconds);
+			setHoverTime(seconds);
 			broadcastCrosshairTime(rangeId, chartId, param.time ?? null);
 		});
-		// 点击时点命中事件标记（买卖点）→ 下钻回调；未命中不拦截（保留框选等交互）。
+		// 点击时点：优先命中事件标记（买卖点）；否则切换钉住交易日（点击同一日取消钉住）。
 		chart.subscribeClick((param: MouseEventParams<Time>) => {
 			const seconds = typeof param.time === "number" ? param.time : null;
 			if (seconds === null || !param.point) return;
 			const hit = propsRef.current.markers?.find((marker) => marker.time === seconds);
-			if (hit) propsRef.current.onMarkerClick?.(hit);
+			if (hit) {
+				propsRef.current.onMarkerClick?.(hit);
+				return;
+			}
+			const nextPin = pinnedTimeRef.current === seconds ? null : seconds;
+			setPinnedTime(nextPin);
+			propsRef.current.onPinTimeChange?.(nextPin);
 		});
 
 		const leave = joinRangeGroup(rangeId, {
@@ -479,7 +581,9 @@ export function ChartCockpit(props: ChartCockpitProps) {
 			primarySeriesRef.current = null;
 			contentSeriesRef.current = [];
 			watermarkRef.current = null;
+			pinnedWatermarkRef.current = null;
 			bandsRef.current = null;
+			priceZonesRef.current = null;
 		};
 	}, [theme, rangeId, chartId, applyLinkedCrosshair, publishPaneHeights, timeVisible]);
 
@@ -525,6 +629,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 					{
 						color: withAlpha(baseColor, theme.freshness[segment.bucket]),
 						lineWidth: spec.lineWidth ?? 2,
+						lineStyle: toLwcLineStyle(spec.lineStyle),
 						priceLineVisible: false,
 						lastValueVisible: false,
 						crosshairMarkerVisible: true,
@@ -551,6 +656,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 				{
 					color: theme.resolve(overlay.color),
 					lineWidth: overlay.lineWidth ?? 1,
+					lineStyle: toLwcLineStyle(overlay.lineStyle),
 					priceLineVisible: false,
 					lastValueVisible: false,
 					crosshairMarkerVisible: false,
@@ -601,6 +707,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 					{
 						color: theme.resolve(paneSeries.color),
 						lineWidth: 2,
+						lineStyle: toLwcLineStyle(paneSeries.lineStyle),
 						priceLineVisible: false,
 						lastValueVisible: false,
 						crosshairMarkerVisible: false,
@@ -621,6 +728,28 @@ export function ChartCockpit(props: ChartCockpitProps) {
 				to: band.to,
 				fill: withAlpha(theme.resolve(band.color), 0.12),
 			})),
+		});
+
+		// 主图价格区间矩形（支撑/阻力/箱体）：按主序列坐标映射低高价。
+		const activeSeriesForZones = primarySeriesRef.current;
+		priceZonesRef.current?.updateOptions({
+			zones: priceZones.map((zone) => {
+				const resolved = theme.resolve(zone.color);
+				return {
+					from: zone.from,
+					to: zone.to,
+					lowPrice: zone.lowPrice,
+					highPrice: zone.highPrice,
+					fill: withAlpha(resolved, 0.14),
+					borderColor: withAlpha(resolved, 0.55),
+					labelColor: resolved,
+					...(zone.label ? { label: zone.label } : {}),
+				};
+			}),
+			priceToCoordinate: (price) =>
+				typeof activeSeriesForZones?.priceToCoordinate === "function"
+					? activeSeriesForZones.priceToCoordinate(price)
+					: null,
 		});
 
 		// 主序列事件标记（买卖点）：buy 在 bar 上方箭头（涨色）、sell 在 bar 下方箭头（跌色）。
@@ -681,6 +810,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		overlays,
 		subPanes,
 		bands,
+		priceZones,
 		markers,
 		initialFocusTime,
 		asOf,
@@ -691,37 +821,92 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		publishPaneHeights,
 	]);
 
-	const handleKeyDown = useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
-		const chart = chartRef.current;
-		if (!chart) return;
-		const timeScale = chart.timeScale();
-		const range = timeScale.getVisibleLogicalRange();
-		if (!range) return;
-		const span = range.to - range.from;
-		const step = event.shiftKey ? span * 0.25 : span * 0.1;
-		if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
-			timeScale.setVisibleLogicalRange({ from: range.from - step, to: range.to - step });
-		} else if (event.key === "ArrowRight" || event.key === "ArrowDown") {
-			timeScale.setVisibleLogicalRange({ from: range.from + step, to: range.to + step });
-		} else if (event.key === "Home") {
-			timeScale.setVisibleLogicalRange({ from: -1, to: span - 1 });
-		} else if (event.key === "End") {
-			// 跳到数据右端：多序列并集时间轴的总长度只有引擎知道（最大序列长度 ≠ 并集长度），
-			// 用引擎的 real-time 滚动而非自行推算逻辑位置
-			timeScale.scrollToRealTime();
-		} else if (event.key === "+" || event.key === "=") {
-			const center = (range.from + range.to) / 2;
-			const zoomed = span * 0.8;
-			timeScale.setVisibleLogicalRange({ from: center - zoomed / 2, to: center + zoomed / 2 });
-		} else if (event.key === "-" || event.key === "_") {
-			const center = (range.from + range.to) / 2;
-			const zoomed = span * 1.25;
-			timeScale.setVisibleLogicalRange({ from: center - zoomed / 2, to: center + zoomed / 2 });
-		} else {
-			return;
+	// 当 chartId 切换或当前序列已截断（不含已钉住的交易日）时，清除陈旧钉住状态。
+	useEffect(() => {
+		if (pinnedTime === null) return;
+		const existsInSeries = series.some((spec) => spec.bars.some((bar) => bar.time === pinnedTime));
+		if (!existsInSeries) {
+			updatePinnedTime(null);
 		}
-		event.preventDefault();
-	}, []);
+	}, [pinnedTime, series, updatePinnedTime]);
+
+	const prevChartIdRef = useRef(chartId);
+	useEffect(() => {
+		if (prevChartIdRef.current !== chartId) {
+			prevChartIdRef.current = chartId;
+			if (pinnedTime !== null) {
+				updatePinnedTime(null);
+			}
+		}
+	}, [chartId, pinnedTime, updatePinnedTime]);
+
+	// 钉住交易日竖虚线同步（不重建序列，避免重置缩放区间）。
+	useEffect(() => {
+		if (pinnedTime !== null) {
+			const accent = theme.resolve("var(--brand-accent)");
+			pinnedWatermarkRef.current?.updateOptions({
+				time: pinnedTime as Time,
+				label: `钉住 ${formatDayLabel(pinnedTime)}`,
+				lineColor: accent,
+				labelColor: accent,
+			});
+		} else {
+			pinnedWatermarkRef.current?.updateOptions({
+				time: 0 as Time,
+				label: "",
+				lineColor: "transparent",
+				labelColor: "transparent",
+			});
+		}
+	}, [pinnedTime, theme]);
+
+	const handleKeyDown = useCallback(
+		(event: React.KeyboardEvent<HTMLDivElement>) => {
+			if (event.key === "Enter") {
+				const candidate = hoverTime ?? activeReadout?.time ?? null;
+				if (candidate !== null) {
+					updatePinnedTime(pinnedTime === candidate ? null : candidate);
+					event.preventDefault();
+				}
+				return;
+			}
+			if (event.key === "Escape" && pinnedTime !== null) {
+				updatePinnedTime(null);
+				event.preventDefault();
+				return;
+			}
+			const chart = chartRef.current;
+			if (!chart) return;
+			const timeScale = chart.timeScale();
+			const range = timeScale.getVisibleLogicalRange();
+			if (!range) return;
+			const span = range.to - range.from;
+			const step = event.shiftKey ? span * 0.25 : span * 0.1;
+			if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+				timeScale.setVisibleLogicalRange({ from: range.from - step, to: range.to - step });
+			} else if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+				timeScale.setVisibleLogicalRange({ from: range.from + step, to: range.to + step });
+			} else if (event.key === "Home") {
+				timeScale.setVisibleLogicalRange({ from: -1, to: span - 1 });
+			} else if (event.key === "End") {
+				// 跳到数据右端：多序列并集时间轴的总长度只有引擎知道（最大序列长度 ≠ 并集长度），
+				// 用引擎的 real-time 滚动而非自行推算逻辑位置
+				timeScale.scrollToRealTime();
+			} else if (event.key === "+" || event.key === "=") {
+				const center = (range.from + range.to) / 2;
+				const zoomed = span * 0.8;
+				timeScale.setVisibleLogicalRange({ from: center - zoomed / 2, to: center + zoomed / 2 });
+			} else if (event.key === "-" || event.key === "_") {
+				const center = (range.from + range.to) / 2;
+				const zoomed = span * 1.25;
+				timeScale.setVisibleLogicalRange({ from: center - zoomed / 2, to: center + zoomed / 2 });
+			} else {
+				return;
+			}
+			event.preventDefault();
+		},
+		[hoverTime, activeReadout, pinnedTime, updatePinnedTime],
+	);
 
 	const handleDoubleClick = useCallback(() => {
 		chartRef.current?.timeScale().fitContent();
@@ -818,7 +1003,68 @@ export function ChartCockpit(props: ChartCockpitProps) {
 
 	return (
 		<div className="rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface-1)] p-3">
+			{showCandleDataWindow && activePriceBar && activePriceBar.close !== null && (
+				<div
+					data-testid={`chart-data-window-${chartId}`}
+					data-pinned={pinnedTime !== null ? String(pinnedTime) : undefined}
+					className="mb-1.5 flex items-center gap-x-2.5 overflow-x-auto whitespace-nowrap border-b border-[var(--color-border-subtle)] pb-1.5 font-data text-[var(--text-xs)] text-[var(--color-foreground-secondary)] tabular-nums"
+				>
+					<span className="font-medium text-[var(--color-foreground)]">{formatDayLabel(activePriceBar.time)}</span>
+					<span>O {(activePriceBar.open ?? activePriceBar.close).toFixed(2)}</span>
+					<span>H {(activePriceBar.high ?? activePriceBar.close).toFixed(2)}</span>
+					<span>L {(activePriceBar.low ?? activePriceBar.close).toFixed(2)}</span>
+					<span className="font-medium text-[var(--color-foreground)]">C {activePriceBar.close.toFixed(2)}</span>
+					{dataWindowChangePct !== null && (
+						<span
+							className={
+								dataWindowChangePct > 0
+									? "text-[var(--color-market-up)]"
+									: dataWindowChangePct < 0
+										? "text-[var(--color-market-down)]"
+										: "text-[var(--color-market-flat)]"
+							}
+						>
+							{dataWindowChangePct > 0 ? "+" : dataWindowChangePct < 0 ? "−" : ""}
+							{Math.abs(dataWindowChangePct).toFixed(2)}%
+						</span>
+					)}
+					{activePriceBar.amount != null && <span>额 {formatCompactMoney(activePriceBar.amount)}</span>}
+					{activePriceBar.relativeVolume != null && <span>量比 {activePriceBar.relativeVolume.toFixed(2)}x</span>}
+					{activePriceBar.mainNetInflow != null && <span>主力 {formatSignedFlow(activePriceBar.mainNetInflow)}</span>}
+					{pinnedTime !== null && (
+						<span className="ml-auto inline-flex items-center gap-1.5">
+							<span className="rounded border border-[var(--brand-accent)] px-1.5 py-0.5 text-[var(--brand-accent)]">
+								已钉住 {formatDayLabel(pinnedTime)}
+							</span>
+							<button
+								type="button"
+								data-testid={`chart-unpin-${chartId}`}
+								onClick={() => updatePinnedTime(null)}
+								className="rounded border border-[var(--color-border)] bg-[var(--color-surface-2)] px-1.5 py-0.5 text-[var(--color-foreground-secondary)] hover:text-[var(--color-foreground)]"
+							>
+								取消钉住
+							</button>
+						</span>
+					)}
+				</div>
+			)}
 			<div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[var(--text-xs)] text-[var(--color-foreground-secondary)]">
+				{!showCandleDataWindow && pinnedTime !== null && (
+					<span
+						data-testid={`chart-pinned-badge-${chartId}`}
+						className="inline-flex items-center gap-1.5 font-data text-[var(--brand-accent)]"
+					>
+						<span>已钉住 {formatDayLabel(pinnedTime)}</span>
+						<button
+							type="button"
+							data-testid={`chart-unpin-${chartId}`}
+							onClick={() => updatePinnedTime(null)}
+							className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-[var(--color-foreground-secondary)] hover:text-[var(--color-foreground)]"
+						>
+							取消钉住
+						</button>
+					</span>
+				)}
 				{series.map((spec, index) => (
 					<span key={spec.id} className="inline-flex items-center gap-1.5">
 						<span
@@ -911,7 +1157,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 				// biome-ignore lint/a11y/noNoninteractiveTabindex: 图表宿主必须可聚焦以承载键盘平移/缩放/首尾跳转（图表交互合同）。
 				tabIndex={0}
 				aria-label={ariaLabel}
-				className="relative w-full touch-none rounded-[var(--radius-md)] outline-none focus-visible:ring-3 focus-visible:ring-(--color-focus-ring)"
+				className="relative w-full touch-none rounded-[var(--radius-md)] focus-visible:outline-2 focus-visible:outline-(--border-focus) focus-visible:outline-offset-2"
 				style={{ height }}
 				data-chart-interaction-contract={chartId}
 				data-chart-affordances={AFFORDANCES}
@@ -941,10 +1187,21 @@ export function ChartCockpit(props: ChartCockpitProps) {
 				)}
 			</div>
 			{/* 读数时间/缺口/键盘提示用条内已审计的 secondary 色：quaternary 在 surface-1 上 4.38:1 跌穿 AA */}
-			<p className="mt-1.5 text-[var(--text-xs)] text-[var(--color-foreground-secondary)]">
-				键盘：←/→ 平移 · ↑/↓ 粗平移 · +/− 缩放 · Home/End 首尾 · Shift+拖拽框选缩放 · 双击复位；断口 =
-				数据缺失（不插值）
-			</p>
+			<div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[var(--text-xs)] text-[var(--color-foreground-secondary)]">
+				<p>
+					键盘：←/→ 平移 · ↑/↓ 粗平移 · +/− 缩放 · Home/End 首尾 · 点击/Enter 钉住 · Esc 取消钉住 · Shift+拖拽框选缩放 ·
+					双击复位；断口 = 数据缺失（不插值）
+				</p>
+				<a
+					href="https://www.tradingview.com/"
+					target="_blank"
+					rel="noreferrer noopener"
+					data-testid={`chart-tv-attribution-${chartId}`}
+					className="shrink-0 underline decoration-[var(--color-border-strong)] underline-offset-2 hover:text-[var(--color-foreground)]"
+				>
+					Charts powered by TradingView Lightweight Charts™
+				</a>
+			</div>
 		</div>
 	);
 }

@@ -14,13 +14,12 @@ function wrapper() {
 	);
 }
 
-describe("MarketsPage public evidence boundary", () => {
-	it("does not claim an unsupported viewpoint was saved", async () => {
-		const user = userEvent.setup();
+describe("MarketsPage public evidence boundary & server-side catalog summary", () => {
+	it("removes fake unavailable market overview action overlays", async () => {
 		render(<MarketsPage />, { wrapper: wrapper() });
-		await user.click(await screen.findByRole("button", { name: "固定视角" }));
-		expect(screen.getByText("固定视角暂不可用")).toBeInTheDocument();
-		expect(screen.queryByText("视角已固定")).not.toBeInTheDocument();
+		await expect(screen.findByText("市场覆盖")).resolves.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "固定视角" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "市场深度" })).not.toBeInTheDocument();
 	});
 
 	it("separates failed context loading from connection state and can retry", async () => {
@@ -42,18 +41,24 @@ describe("MarketsPage public evidence boundary", () => {
 		expect(screen.queryByText("prototype only")).not.toBeInTheDocument();
 	});
 
-	it("展示真实 metadata 聚合，不伪造指数价格或资金流", async () => {
+	it("uses server-side exchange summary counts so exchange totals match total catalog denominator", async () => {
+		server.use(
+			http.get("/api/v1/metadata/instruments/summary", () =>
+				HttpResponse.json({
+					data: {
+						total: 5300,
+						exchange_counts: { BSE: 300, SSE: 2300, SZSE: 2700 },
+					},
+				}),
+			),
+		);
 		render(<MarketsPage />, { wrapper: wrapper() });
 
-		expect((await screen.findAllByText("SSE")).length).toBeGreaterThan(0);
-		expect((await screen.findAllByText("SZSE")).length).toBeGreaterThan(0);
-		await expect(screen.findByText("5 个标的")).resolves.toBeInTheDocument();
+		await expect(screen.findByText("5300 个标的")).resolves.toBeInTheDocument();
+		expect(await screen.findByText("2300")).toBeInTheDocument();
+		expect(screen.getByText("2700")).toBeInTheDocument();
+		expect(screen.getByText("300")).toBeInTheDocument();
 		expect(screen.queryByText(/北向资金/)).not.toBeInTheDocument();
-	});
-
-	it("明确行情快照证据边界", async () => {
-		render(<MarketsPage />, { wrapper: wrapper() });
-		await expect(screen.findByText(/未加载价格、涨跌、资金流或相关性/)).resolves.toBeInTheDocument();
 	});
 
 	it("展示 MarketContext regime、跨市场宏观事实与影响链", async () => {
@@ -66,28 +71,35 @@ describe("MarketsPage public evidence boundary", () => {
 		expect(screen.getAllByText(/market-regime\.v1/).length).toBeGreaterThan(0);
 	});
 
-	it("市场操作打开真实边界 overlay", async () => {
-		const user = userEvent.setup();
+	it("shows independent A-share and ETF latest publishable dates when they diverge (local-129)", async () => {
+		server.use(
+			http.get("/api/v1/ingestion/close-readiness", () =>
+				HttpResponse.json({
+					data: {
+						datasets: [],
+						deadlines: [],
+						workstation_baseline: {
+							scope_through: { csi_a_share: "2026-10-14", csi_etf_broad: "2026-10-13" },
+						},
+					},
+				}),
+			),
+		);
 		render(<MarketsPage />, { wrapper: wrapper() });
-		await user.click(await screen.findByRole("button", { name: "市场深度" }));
-		expect(screen.getByRole("dialog", { name: "市场深度" })).toHaveTextContent("价格快照");
-		expect(screen.getByRole("dialog", { name: "市场深度" })).toHaveTextContent("未查询");
-	});
-
-	it("最近完整交易日来自正式收盘基线", async () => {
-		render(<MarketsPage />, { wrapper: wrapper() });
-		const item = await screen.findByText("最近完整交易日");
+		const item = await screen.findByText("最新行情日");
 		await waitFor(() =>
-			expect(item.closest('[data-info-unit="market-observation-anchor"]')).toHaveTextContent("2026-09-30"),
+			expect(item.closest('[data-info-unit="market-observation-anchor"]')).toHaveTextContent(
+				"A股 2026-10-14 · ETF 2026-10-13",
+			),
 		);
 	});
 
-	it("收盘基线不可得时最近完整交易日如实显示未解析，页面其余事实不受阻断", async () => {
+	it("收盘基线不可得时最新行情日如实显示未解析，页面其余事实不受阻断", async () => {
 		server.use(
 			http.get("/api/v1/ingestion/close-readiness", () => HttpResponse.json({ detail: "boom" }, { status: 500 })),
 		);
 		render(<MarketsPage />, { wrapper: wrapper() });
-		const item = await screen.findByText("最近完整交易日");
+		const item = await screen.findByText("最新行情日");
 		await waitFor(() =>
 			expect(item.closest('[data-info-unit="market-observation-anchor"]')).toHaveTextContent("未解析"),
 		);

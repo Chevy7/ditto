@@ -1,2 +1,33 @@
+export type {
+	BackupSqliteReceipt,
+	DatasetHealthEntry,
+	DoctorActionReceipt,
+	DoctorCheckItem,
+	DQAnomaly,
+	FallbackSourceActionRequest,
+	FallbackSourceReceipt,
+	HistoricalDrift,
+	QueryClockBoundary,
+	RefetchActionReceipt,
+	RefetchActionRequest,
+	SystemDataHealth,
+	UpstreamSourceStatus,
+	WaveHealthSummary,
+} from "./api/system-v2";
+export {
+	backupSystemSqlite,
+	fetchSystemDataHealth,
+	runSystemDoctor,
+	toggleFallbackSource,
+	triggerSystemRefetch,
+} from "./api/system-v2";
 export { SystemSettingsPage } from "./components/settings-page";
 export { SystemPage } from "./components/system-page";
+export {
+	systemDataHealthKeys,
+	useSystemBackupSqliteMutation,
+	useSystemDataHealth,
+	useSystemDoctorMutation,
+	useSystemFallbackSourceMutation,
+	useSystemRefetchMutation,
+} from "./hooks/use-system-data-health";

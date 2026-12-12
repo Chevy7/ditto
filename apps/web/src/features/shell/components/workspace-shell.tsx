@@ -1,20 +1,32 @@
 import type { ReactNode } from "react";
 import { useEffect } from "react";
 import { useActiveDomain } from "../hooks/use-active-domain";
-import { useAtmosphere } from "../hooks/use-atmosphere";
+import { DomainSubNav } from "./domain-sub-nav";
 import { ShellHeader } from "./header";
-import { NoiseLayer } from "./noise-layer";
-import { Rail } from "./rail";
 
 interface WorkspaceShellProps {
 	readonly children: ReactNode;
-	readonly launcher?: (activeDomain: ReturnType<typeof useActiveDomain>) => ReactNode;
-	readonly onOpenLauncher?: (() => void) | undefined;
+	readonly onOpenCommand?: (() => void) | undefined;
+	readonly clockPill?: ReactNode;
+	readonly timeTravelBanner?: ReactNode;
+	readonly overlays?: ReactNode;
 }
 
-export function WorkspaceShell({ children, launcher, onOpenLauncher }: WorkspaceShellProps) {
+/**
+ * WorkspaceShell — Vertical flex skeleton:
+ * 1) 48px single-row five-domain ShellHeader
+ * 2) Conditional bright-amber QueryClock historical time-travel banner
+ * 3) 36px persistent DomainSubNav (non-Today domains)
+ * 4) Scrollable main content viewport (`min-h-0 flex-1 overflow-y-auto`)
+ */
+export function WorkspaceShell({
+	children,
+	onOpenCommand,
+	clockPill,
+	timeTravelBanner,
+	overlays,
+}: WorkspaceShellProps) {
 	const activeDomain = useActiveDomain();
-	useAtmosphere();
 
 	useEffect(() => {
 		document.documentElement.setAttribute("data-domain", activeDomain);
@@ -23,21 +35,13 @@ export function WorkspaceShell({ children, launcher, onOpenLauncher }: Workspace
 	return (
 		<div
 			data-slot="app-shell"
-			className={
-				"relative grid h-screen w-screen overflow-hidden " +
-				"grid-cols-[var(--width-rail)_minmax(0,1fr)] " +
-				"grid-rows-[var(--height-header)_1fr]"
-			}
+			className="relative flex h-screen w-screen flex-col overflow-hidden bg-(--color-surface-app)"
 		>
-			<div className="row-span-2">
-				<Rail />
-			</div>
-			<div className="col-start-2">
-				<ShellHeader activeDomain={activeDomain} onOpenAgent={onOpenLauncher} />
-			</div>
-			<div className="relative col-start-2 row-start-2 min-h-0 overflow-hidden">{children}</div>
-			{launcher?.(activeDomain)}
-			<NoiseLayer />
+			<ShellHeader activeDomain={activeDomain} onOpenCommand={onOpenCommand} clockPill={clockPill} />
+			{timeTravelBanner}
+			<DomainSubNav activeDomain={activeDomain} />
+			<main className="relative min-h-0 flex-1 overflow-y-auto">{children}</main>
+			{overlays}
 		</div>
 	);
 }

@@ -1,11 +1,19 @@
 import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
+import type { QueryClockPhase } from "@/features/shell";
 import { parseInstrumentId } from "./instrument-workspace";
 
 export type IndicatorSeriesResponse = components["schemas"]["IndicatorSeriesResponse"];
 export type EtfNavResponse = components["schemas"]["EtfNavResponse"];
 export type OverlayKind = "ma" | "donchian" | "macd" | "rsi" | "atr";
 export type BarAdjustment = components["schemas"]["Adjustment"];
+
+export type EtfNavRange = {
+	readonly startDate: string;
+	readonly endDate: string;
+	readonly asOfDate?: string;
+	readonly phase?: QueryClockPhase;
+};
 
 export type IndicatorSeriesRange = {
 	readonly startDate: string;
@@ -33,16 +41,17 @@ export async function fetchIndicatorSeries(
 	});
 }
 
-export async function fetchEtfNav(
-	value: string,
-	range: { readonly startDate: string; readonly endDate: string },
-): Promise<EtfNavResponse> {
+export async function fetchEtfNav(value: string, range: EtfNavRange): Promise<EtfNavResponse> {
 	const instrumentId = parseInstrumentId(value);
+	if ((range.asOfDate !== undefined) !== (range.phase !== undefined)) {
+		throw new Error("QueryClock asOfDate 与 phase 必须成对提供");
+	}
 	return apiClient.post("/api/v1/market/etf-nav", {
 		body: {
 			instrument_id: instrumentId,
 			start_date: range.startDate,
 			end_date: range.endDate,
+			...(range.asOfDate && range.phase ? { as_of_date: range.asOfDate, phase: range.phase } : {}),
 		},
 	});
 }

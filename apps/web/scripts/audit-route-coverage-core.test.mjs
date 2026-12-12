@@ -1,28 +1,25 @@
 import { describe, expect, it } from "vitest";
-import { auditRouteCoverage, deriveExpectedProductRoutes } from "./audit-route-coverage-core.mjs";
+import { auditRouteCoverage, normalizeRoute } from "./audit-route-coverage-core.mjs";
 
 describe("route coverage audit", () => {
-	it("derives product routes from page contracts and explicit React-only manifest entries", () => {
-		const routes = deriveExpectedProductRoutes(
-			[
-				{ id: "home", route: "/" },
-				{ id: "alpha-explorer", route: "/research/alpha" },
-			],
-			{
-				reactOnlyRoutes: [{ route: "/system/data-products", featureModule: "src/features/data-products" }],
-			},
-		);
-
-		expect(routes).toEqual(["/", "/research/alpha", "/system/data-products"]);
+	it("normalizes trailing slashes and preserves root", () => {
+		expect(normalizeRoute("/")).toBe("/");
+		expect(normalizeRoute("/markets/")).toBe("/markets");
+		expect(normalizeRoute("/system/settings///")).toBe("/system/settings");
 	});
 
-	it("reports alpha as missing instead of allowing a hard-coded IA list to hide it", () => {
+	it("reports missing, unexpected, and retired routes", () => {
 		const result = auditRouteCoverage({
-			expectedRoutes: ["/", "/research/alpha"],
-			actualRoutes: ["/", "/research/node-descriptors", "/showcase"],
-			allowedNonProductRoutes: ["/research/node-descriptors", "/showcase"],
+			expectedRoutes: ["/", "/markets", "/system", "/system/settings"],
+			actualRoutes: ["/", "/markets", "/system", "/showcase", "/research/node-descriptors"],
+			allowedNonProductRoutes: ["/research/node-descriptors"],
+			retiredRoutes: ["/showcase", "/system/jobs"],
 		});
 
-		expect(result).toEqual({ missingRoutes: ["/research/alpha"], unexpectedRoutes: [] });
+		expect(result).toEqual({
+			missingRoutes: ["/system/settings"],
+			unexpectedRoutes: ["/showcase"],
+			retiredRoutesPresent: ["/showcase"],
+		});
 	});
 });

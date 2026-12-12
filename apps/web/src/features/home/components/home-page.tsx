@@ -77,12 +77,7 @@ export function HomePage({ loadMarketContext }: { readonly loadMarketContext?: L
 								className="max-[1279px]:w-7 max-[1279px]:border-transparent max-[1279px]:bg-transparent max-[1279px]:px-0"
 								onClick={() => setDecisionEvidenceOpen(true)}
 							>
-								<svg
-									aria-hidden="true"
-									className="hidden opacity-10 max-[1279px]:block"
-									viewBox="0 0 20 20"
-									fill="none"
-								>
+								<svg aria-hidden="true" className="hidden max-[1279px]:block" viewBox="0 0 20 20" fill="none">
 									<path d="M5 3.5h10v13H5zM7.5 7h5M7.5 10h5M7.5 13h3" stroke="currentColor" strokeWidth="1.4" />
 								</svg>
 								<span className="max-[1279px]:sr-only">决策证据</span>
@@ -96,12 +91,7 @@ export function HomePage({ loadMarketContext }: { readonly loadMarketContext?: L
 								className="max-[1279px]:w-7 max-[1279px]:border-transparent max-[1279px]:bg-transparent max-[1279px]:px-0"
 								onClick={() => setWorkspaceSettingsOpen(true)}
 							>
-								<svg
-									aria-hidden="true"
-									className="hidden opacity-10 max-[1279px]:block"
-									viewBox="0 0 20 20"
-									fill="none"
-								>
+								<svg aria-hidden="true" className="hidden max-[1279px]:block" viewBox="0 0 20 20" fill="none">
 									<circle cx="10" cy="10" r="2.4" stroke="currentColor" strokeWidth="1.4" />
 									<path
 										d="M10 3v2M10 15v2M3 10h2M15 10h2M5.1 5.1l1.4 1.4M13.5 13.5l1.4 1.4M14.9 5.1l-1.4 1.4M6.5 13.5l-1.4 1.4"

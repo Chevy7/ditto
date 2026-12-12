@@ -109,11 +109,16 @@ export function monthlyIcRows(response: FactorEvaluationSeries): MonthlyIcRow[] 
 }
 
 /**
- * 热力图单元格热度桶：正负走涨跌色 token，幅度分 5 档（每 0.02 IC 一档，
- * 封顶 0.1）；缺失月为 "none"（无底色）。样式由 globals.css 的 .heat-cell 承载。
+ * 热力图单元格统计发散热度桶（物理隔离于市场涨跌色，切换 CN/Intl 不翻色）：
+ * - null → "none"（斜线纹理空缺）
+ * - 严格 0 → "zero"（中性灰）
+ * - 正值 → "pos-1".."pos-5"（暖橙琥珀）
+ * - 负值 → "neg-1".."neg-5"（深蓝）
+ * 幅度按每 0.02 IC 一档，封顶 0.1。
  */
 export function heatmapBucket(meanIc: number | null): string {
 	if (meanIc === null) return "none";
+	if (meanIc === 0) return "zero";
 	const level = Math.min(Math.trunc(Math.abs(meanIc) / 0.02) + 1, 5);
-	return `${meanIc >= 0 ? "up" : "down"}-${level}`;
+	return `${meanIc > 0 ? "pos" : "neg"}-${level}`;
 }

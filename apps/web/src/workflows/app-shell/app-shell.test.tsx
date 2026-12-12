@@ -1,0 +1,319 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { HttpResponse, http } from "msw";
+import type { ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useQueryClockStore } from "@/features/shell";
+import { server } from "@/mocks/server";
+import { LinkedQuickChartWorkflow } from "@/workflows/quick-chart";
+import { AppShell } from "./app-shell";
+
+const mockNavigate = vi.fn();
+const mockUseLocation = vi.fn().mockReturnValue({ pathname: "/" });
+
+vi.mock("@tanstack/react-router", async () => {
+	const actual = await vi.importActual<typeof import("@tanstack/react-router")>("@tanstack/react-router");
+	return {
+		...actual,
+		useNavigate: () => mockNavigate,
+		useLocation: () => mockUseLocation(),
+		useMatches: () => [],
+		useRouter: () => ({ routesById: {} }),
+		Link: ({ children, to, ...props }: { children: ReactNode; to: string; [key: string]: unknown }) => (
+			<a href={to} {...props}>
+				{children}
+			</a>
+		),
+	};
+});
+
+vi.mock("@/components/chart", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@/components/chart")>();
+	return {
+		...actual,
+		ChartCockpit: ({
+			chartId,
+			series,
+			asOf,
+		}: {
+			chartId: string;
+			series: readonly { bars: readonly { time: number }[] }[];
+			asOf?: { time: number; label?: string } | null;
+		}) => (
+			<div
+				data-testid="mock-quick-chart"
+				data-chart-id={chartId}
+				data-bar-count={series[0]?.bars.length ?? 0}
+				data-as-of-label={asOf?.label ?? ""}
+			/>
+		),
+	};
+});
+
+function renderWithQuery(ui: ReactNode) {
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+	});
+	return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
+
+describe("AppShell workflow", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		window.localStorage.clear();
+		useQueryClockStore.getState().reset();
+		mockUseLocation.mockReturnValue({ pathname: "/" });
+	});
+
+	it("mounts 4-wave QueryClock pill, switches to historical time-travel banner, and returns to live", async () => {
+		renderWithQuery(
+			<AppShell>
+				<div data-testid="page-body">Body</div>
+			</AppShell>,
+		);
+
+		// Syncs live boundary from GET /api/v1/system/data-health
+		await waitFor(() => {
+			expect(screen.getByTestId("query-clock-pill")).toHaveTextContent("2026-10-16");
+		});
+		expect(screen.queryByTestId("query-clock-time-travel-banner")).not.toBeInTheDocument();
+
+		// Open popover and verify 4 waves + system link
+		fireEvent.click(screen.getByTestId("query-clock-pill"));
+		expect(screen.getByTestId("query-clock-popover")).toBeInTheDocument();
+		expect(screen.getByText(/Wave 1/)).toBeInTheDocument();
+		expect(screen.getByTestId("query-clock-system-link")).toHaveAttribute("href", "/system");
+
+		// Step back 1 trading day into historical mode
+		fireEvent.click(screen.getByTestId("query-clock-step-prev"));
+		expect(screen.getByTestId("query-clock-time-travel-banner")).toHaveTextContent(
+			"历史时点视图 · 2026-10-15 盘后 POST_CLOSE · 严禁剧透未来",
+		);
+
+		// Switch phase to PRE_OPEN
+		fireEvent.click(screen.getByTestId("query-clock-phase-PRE_OPEN"));
+		expect(screen.getByTestId("query-clock-time-travel-banner")).toHaveTextContent("2026-10-15 盘前 PRE_OPEN");
+
+		// Return to live via banner button
+		fireEvent.click(screen.getByTestId("query-clock-banner-return-live"));
+		expect(screen.queryByTestId("query-clock-time-travel-banner")).not.toBeInTheDocument();
+		expect(useQueryClockStore.getState().mode).toBe("live");
+	});
+
+	it("opens executable Cmd+K command palette, runs Wave 1 refetch action, and supports ? cheatsheet & G+M navigation", async () => {
+		renderWithQuery(
+			<AppShell>
+				<div>Body</div>
+			</AppShell>,
+		);
+
+		// Cmd+K opens palette (lazy loaded)
+		fireEvent.keyDown(window, { key: "k", metaKey: true });
+		expect(await screen.findByTestId("command-palette-dialog")).toBeInTheDocument();
+
+		// Filter action mode with '>' and trigger Wave 1 refetch
+		const input = screen.getByTestId("command-palette-input");
+		fireEvent.change(input, { target: { value: ">Wave 1" } });
+		fireEvent.click(screen.getByTestId("command-item-action-wave1-refetch"));
+
+		await waitFor(() => {
+			expect(screen.getByTestId("app-shell-action-feedback")).toHaveTextContent("Wave 1 补数完成");
+		});
+
+		// '?' opens shortcut cheatsheet (lazy loaded), Esc closes
+		fireEvent.keyDown(window, { key: "?" });
+		expect(await screen.findByTestId("shortcut-cheatsheet-dialog")).toBeInTheDocument();
+		fireEvent.keyDown(window, { key: "Escape" });
+		expect(screen.queryByTestId("shortcut-cheatsheet-dialog")).not.toBeInTheDocument();
+
+		// G+M navigates to /markets
+		fireEvent.keyDown(window, { key: "g" });
+		fireEvent.keyDown(window, { key: "m" });
+		expect(mockNavigate).toHaveBeenCalledWith({ to: "/markets" });
+	});
+
+	it("executes all CommandPaletteWorkflow actions, instrument jumps, recent visits, and QueryClock date/step shortcuts", async () => {
+		renderWithQuery(
+			<AppShell>
+				<div>Body</div>
+			</AppShell>,
+		);
+
+		await waitFor(() => {
+			expect(screen.getByTestId("query-clock-pill")).toHaveTextContent("2026-10-16");
+		});
+
+		// Step clock via global '[' and ']' shortcuts
+		fireEvent.keyDown(window, { key: "[" });
+		expect(screen.getByTestId("query-clock-time-travel-banner")).toHaveTextContent("2026-10-15");
+		fireEvent.keyDown(window, { key: "]" });
+		expect(screen.queryByTestId("query-clock-time-travel-banner")).not.toBeInTheDocument();
+
+		// Open CommandPalette via topbar button and select an instrument (records recent visit)
+		fireEvent.click(screen.getByRole("button", { name: "打开全局命令" }));
+		await screen.findByTestId("command-palette-input");
+		await waitFor(() => {
+			expect(screen.getByTestId("command-item-instrument-1000001")).toBeInTheDocument();
+		});
+		fireEvent.click(screen.getByTestId("command-item-instrument-1000001"));
+		expect(mockNavigate).toHaveBeenCalledWith({
+			to: "/instruments/$id",
+			params: { id: "1000001" },
+			search: { tab: "chart" },
+		});
+
+		// Reopen CommandPalette: recent visit appears and action items execute cleanly
+		fireEvent.keyDown(window, { key: "k", metaKey: true });
+		await screen.findByTestId("command-palette-dialog");
+		expect(screen.getByTestId("command-item-recent-/instruments/1000001")).toBeInTheDocument();
+
+		// Toggle theme action
+		fireEvent.change(screen.getByTestId("command-palette-input"), { target: { value: ">主题" } });
+		fireEvent.click(screen.getByTestId("command-item-action-toggle-theme"));
+		expect(document.documentElement).toHaveAttribute("data-theme", "light");
+
+		// Toggle CN/Intl region action
+		fireEvent.keyDown(window, { key: "k", metaKey: true });
+		fireEvent.change(await screen.findByTestId("command-palette-input"), { target: { value: ">涨跌色" } });
+		fireEvent.click(screen.getByTestId("command-item-action-toggle-region"));
+		expect(document.documentElement).toHaveAttribute("data-market-region", "intl");
+
+		// Manual trade & new factor & doctor & historical clock actions
+		fireEvent.keyDown(window, { key: "k", metaKey: true });
+		fireEvent.change(await screen.findByTestId("command-palette-input"), { target: { value: ">手工成交" } });
+		fireEvent.click(screen.getByTestId("command-item-action-manual-trade"));
+		expect(mockNavigate).toHaveBeenCalledWith({ to: "/portfolio/manual" });
+
+		fireEvent.keyDown(window, { key: "k", metaKey: true });
+		fireEvent.change(await screen.findByTestId("command-palette-input"), { target: { value: ">因子" } });
+		fireEvent.click(screen.getByTestId("command-item-action-new-factor"));
+		expect(mockNavigate).toHaveBeenCalledWith({ to: "/research/factors" });
+
+		fireEvent.keyDown(window, { key: "k", metaKey: true });
+		fireEvent.change(await screen.findByTestId("command-palette-input"), { target: { value: ">doctor" } });
+		fireEvent.click(screen.getByTestId("command-item-action-doctor"));
+		await waitFor(() => {
+			expect(screen.getByTestId("app-shell-action-feedback")).toHaveTextContent("系统体检完成");
+		});
+		fireEvent.click(screen.getByRole("button", { name: "关闭通知" }));
+		expect(screen.queryByTestId("app-shell-action-feedback")).not.toBeInTheDocument();
+
+		// Historical clock action opens QueryClock popover and supports direct date input
+		fireEvent.keyDown(window, { key: "k", metaKey: true });
+		fireEvent.change(await screen.findByTestId("command-palette-input"), { target: { value: ">历史时点" } });
+		fireEvent.click(screen.getByTestId("command-item-action-historical-clock"));
+		expect(await screen.findByTestId("query-clock-popover")).toBeInTheDocument();
+		fireEvent.change(screen.getByTestId("query-clock-date-input"), { target: { value: "2026-10-14" } });
+		expect(screen.getByTestId("query-clock-time-travel-banner")).toHaveTextContent("2026-10-14");
+		fireEvent.click(screen.getByTestId("query-clock-return-live"));
+		expect(screen.queryByTestId("query-clock-popover")).not.toBeInTheDocument();
+	});
+
+	it("renders LinkedQuickChartWorkflow with QueryClock PIT truncation and expands to /instruments/$id", async () => {
+		useQueryClockStore.getState().setLiveBoundary("2026-03-10", "POST_CLOSE");
+		useQueryClockStore.getState().enterHistorical("2026-03-09", "POST_CLOSE");
+
+		renderWithQuery(
+			<LinkedQuickChartWorkflow
+				open
+				onClose={vi.fn()}
+				target={{
+					instrumentId: 1000001,
+					ticker: "600519",
+					name: "贵州茅台",
+					observeDate: "2026-03-09",
+				}}
+			>
+				<div data-testid="watchlist-content">Watchlist</div>
+			</LinkedQuickChartWorkflow>,
+		);
+
+		// Under historical 2026-03-09 POST_CLOSE, MSW truncates 2026-03-10 future bar -> only 1 bar returned!
+		await waitFor(() => {
+			expect(screen.getByTestId("mock-quick-chart")).toHaveAttribute("data-bar-count", "1");
+		});
+		expect(screen.getByTestId("mock-quick-chart")).toHaveAttribute("data-as-of-label", "QueryClock 2026-03-09");
+
+		fireEvent.click(screen.getByTestId("quick-chart-expand"));
+		expect(mockNavigate).toHaveBeenCalledWith({
+			to: "/instruments/$id",
+			params: { id: "1000001" },
+			search: { tab: "chart", observeDate: "2026-03-09" },
+		});
+	});
+
+	it("resets CommandPalette query on reopen, supports pinyin initials, surfaces ok:false receipts, snaps clamped future QueryClock dates, and layers Escape cleanly", async () => {
+		const onCloseSplit = vi.fn();
+		renderWithQuery(
+			<AppShell>
+				<LinkedQuickChartWorkflow
+					open
+					onClose={onCloseSplit}
+					target={{ instrumentId: 1000001, ticker: "600519", name: "贵州茅台", observeDate: "2026-10-16" }}
+				>
+					<div>Watchlist Body</div>
+				</LinkedQuickChartWorkflow>
+			</AppShell>,
+		);
+
+		await waitFor(() => {
+			expect(screen.getByTestId("query-clock-pill")).toHaveTextContent("2026-10-16");
+		});
+
+		// 1) Layered Escape: open '?' cheatsheet while quick chart is open; first Esc dismisses dialog only.
+		fireEvent.keyDown(window, { key: "?" });
+		expect(await screen.findByTestId("shortcut-cheatsheet-dialog")).toBeInTheDocument();
+		fireEvent.keyDown(window, { key: "Escape" });
+		expect(screen.queryByTestId("shortcut-cheatsheet-dialog")).not.toBeInTheDocument();
+		expect(onCloseSplit).not.toHaveBeenCalled();
+
+		// Second Escape closes the quick-chart split.
+		fireEvent.keyDown(window, { key: "Escape" });
+		expect(onCloseSplit).toHaveBeenCalledTimes(1);
+
+		// 2) Typing '> wave1' in Cmd+K, closing via Esc, and reopening resets queryText so instruments reappear & pinyin works.
+		fireEvent.keyDown(window, { key: "k", metaKey: true });
+		const input = await screen.findByTestId("command-palette-input");
+		fireEvent.change(input, { target: { value: "> wave1" } });
+		fireEvent.keyDown(input, { key: "Escape" });
+		expect(screen.queryByTestId("command-palette-dialog")).not.toBeInTheDocument();
+
+		fireEvent.keyDown(window, { key: "k", metaKey: true });
+		const reopenedInput = await screen.findByTestId("command-palette-input");
+		expect(reopenedInput).toHaveValue("");
+		fireEvent.change(reopenedInput, { target: { value: "gzmt" } });
+		await waitFor(() => {
+			expect(screen.getByTestId("command-item-instrument-1000001")).toBeInTheDocument();
+		});
+
+		// 3) ok: false operator receipt reports failure rather than completion.
+		server.use(
+			http.post("/api/v1/system/actions/refetch", () =>
+				HttpResponse.json({
+					data: {
+						ok: false,
+						dataset_key: "equity_daily",
+						status: "failed",
+						rows_fetched: 0,
+						rows_written: 0,
+						generation_id: null,
+						duration_ms: 42,
+						detail: "EMPTY_SUSPECT",
+					},
+				}),
+			),
+		);
+		fireEvent.change(reopenedInput, { target: { value: ">Wave 1" } });
+		fireEvent.click(screen.getByTestId("command-item-action-wave1-refetch"));
+		await waitFor(() => {
+			expect(screen.getByTestId("app-shell-action-feedback")).toHaveTextContent("Wave 1 补数失败");
+			expect(screen.getByTestId("app-shell-action-feedback")).toHaveTextContent("EMPTY_SUSPECT");
+		});
+
+		// 4) Entering a future date > liveDate into QueryClock popover snaps input back to clamped liveDate.
+		fireEvent.click(screen.getByTestId("query-clock-pill"));
+		const dateInput = screen.getByTestId("query-clock-date-input");
+		fireEvent.change(dateInput, { target: { value: "2026-12-31" } });
+		expect(dateInput).toHaveValue("2026-10-16");
+	});
+});

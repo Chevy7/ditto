@@ -1,4 +1,4 @@
-import type { MarketCalendarStatus, MarketContext } from "../api/market-evidence";
+import type { MarketContext } from "../api/market-evidence";
 
 /** Query state supplied by an app workflow to a Markets-owned view. */
 export interface MarketQueryResult<T> {
@@ -6,6 +6,30 @@ export interface MarketQueryResult<T> {
 	readonly isError: boolean;
 	readonly isLoading: boolean;
 	readonly refetch: () => unknown;
+}
+
+/** Independent latest publishable dates by asset class (local-129). */
+export interface MarketAssetLatestDates {
+	readonly stock: string | null;
+	readonly etf: string | null;
+	readonly commonDate: string | null;
+}
+
+/** Format independent A-share and ETF latest dates without blocking on mismatch. */
+export function observationDatesLabel(
+	dates: MarketAssetLatestDates | null | undefined,
+	isError: boolean,
+	isLoading: boolean,
+): string {
+	if (isLoading) return "解析中";
+	if (isError) return "未解析";
+	if (!dates) return "待核验";
+	if (dates.stock && dates.etf) {
+		return dates.stock === dates.etf ? dates.stock : `A股 ${dates.stock} · ETF ${dates.etf}`;
+	}
+	if (dates.stock) return `A股 ${dates.stock}`;
+	if (dates.etf) return `ETF ${dates.etf}`;
+	return "待核验";
 }
 
 /** 最近完整交易日来自 A 股与 ETF 的标准收盘基线。 */
@@ -29,29 +53,16 @@ export interface MarketCatalog {
 	readonly total: number;
 }
 
-/** Calendar dataset ingestion status projection rendered by the calendar page. */
-export type { MarketCalendarStatus } from "../api/market-evidence";
-
-/**
- * 最新可见行情快照（最近一根日 K 收盘与对前一根的涨跌），由 workflow 从
- * 既有行情合同装配；markets 能力只渲染，不重算金融口径。
- */
-export interface MarketQuoteSnapshot {
-	readonly change: number | null;
-	readonly changePercent: number | null;
-	readonly close: number;
-	readonly tradeDate: string;
+/** Server-side exact exchange counts across the entire filtered catalog. */
+export interface MarketCatalogSummary {
+	readonly total: number;
+	readonly exchangeCounts: Readonly<Record<string, number>>;
 }
 
-/** 自选行情解析由 workflow 注入（markets 能力不依赖 instruments 能力）。 */
-/** 名称/代码检索由 workflow 注入（按 offset 分页），markets 能力不依赖 instruments 能力。 */
 export type WatchlistSearchFn = (term: string, offset: number) => Promise<MarketCatalog>;
-/** 自选对象按精确身份解析（现有单对象解析），由 workflow 注入。 */
 export type WatchlistEntryFn = (instrumentId: number) => Promise<MarketCatalogInstrument>;
 
-export type WatchlistQuoteFn = (instrumentId: number, anchorDate: string) => Promise<MarketQuoteSnapshot | null>;
-
 export type MarketCatalogQuery = MarketQueryResult<MarketCatalog>;
-export type MarketCalendarStatusQuery = MarketQueryResult<MarketCalendarStatus>;
-export type MarketObservationQuery = MarketQueryResult<string | null>;
+export type MarketCatalogSummaryQuery = MarketQueryResult<MarketCatalogSummary>;
+export type MarketObservationDatesQuery = MarketQueryResult<MarketAssetLatestDates>;
 export type MarketContextQuery = MarketQueryResult<MarketContext>;

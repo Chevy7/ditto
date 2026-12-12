@@ -419,6 +419,7 @@ def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
     from ditto_application.queries.market import MarketQueryFacade
     from ditto_application.queries.metadata import MetadataQueryFacade
     from ditto_data.config import DataSourceSettings
+    from ditto_data.services.canonical_data import CanonicalDataService
     from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
 
     provider = LakeV2DataProvider()
@@ -443,6 +444,7 @@ def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
     _ = app_provider.watchlist_quotes_query(
         cast(MarketQueryFacade, object()),
         cast(MetadataQueryFacade, object()),
+        cast(CanonicalDataService, object()),
     )
 
     def _boom_callback(_day: date) -> None:

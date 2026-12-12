@@ -7,7 +7,7 @@ function requiredApiOrigin(): string {
 	return apiOrigin;
 }
 
-test("production Web approves, rejects, and forbids an inexact approval", async ({
+test("approval backend remains fail-closed while retired /system/approvals UI route returns Not Found", async ({
 	page,
 	request,
 }) => {
@@ -45,6 +45,13 @@ test("production Web approves, rejects, and forbids an inexact approval", async 
 		throw new Error("seeded approval subjects are unavailable");
 	}
 
+	// Retired /system/approvals route returns Not Found cleanly without browser errors.
+	await page.goto(
+		`/system/approvals?tab=approvals&selected=${encodeURIComponent(approvedSubject.approval_id)}`,
+	);
+	await expect(page.getByText("Not Found")).toBeVisible();
+
+	// Backend fail-closed approval contract remains enforced.
 	const drift = await request.post(
 		`${origin}/api/v1/agent/approvals/${approvedSubject.approval_id}/decision`,
 		{
@@ -63,105 +70,31 @@ test("production Web approves, rejects, and forbids an inexact approval", async 
 		error_code: "AGENT_APPROVAL_HASH_CONFLICT",
 	});
 
-	await page.goto(
-		`/system/approvals?tab=approvals&selected=${encodeURIComponent(approvedSubject.approval_id)}`,
+	const approve = await request.post(
+		`${origin}/api/v1/agent/approvals/${approvedSubject.approval_id}/decision`,
+		{
+			data: {
+				decision: "approve",
+				expected_action_hash: approvedSubject.action_hash,
+				operator_id: "system-e2e",
+				reason: "reviewed exact persisted action",
+			},
+		},
 	);
-	await expect(
-		page.getByRole("region", { name: "Agent Approval Inbox" }),
-	).toBeVisible();
-	await expect(
-		page.getByText(approvedSubject.approval_id, { exact: true }).first(),
-	).toBeVisible();
-	await page.getByRole("button", { name: "审查精确动作" }).click();
-	const approvalDialog = page.getByRole("dialog", { name: "审查精确动作" });
-	await expect(approvalDialog).toBeVisible();
-	await approvalDialog
-		.getByRole("textbox", { name: "Approval operator" })
-		.fill("system-e2e-ui");
-	await approvalDialog
-		.getByRole("textbox", { name: "Approval reason" })
-		.fill("reviewed exact persisted action");
-	const confirmation = approvalDialog.getByRole("textbox", {
-		name: "Exact approval confirmation",
-	});
-	await confirmation.fill(`approval:${"0".repeat(64)}`);
-	await expect(
-		approvalDialog.getByRole("button", { name: "批准当前 hash" }),
-	).toBeDisabled();
-	await expect(
-		approvalDialog.getByRole("button", { name: "拒绝" }),
-	).toBeDisabled();
-	const stillPending = await request.get(
-		`${origin}/api/v1/agent/approvals/${approvedSubject.approval_id}`,
-	);
-	expect(stillPending.status()).toBe(200);
-	await expect(stillPending.json()).resolves.toMatchObject({
-		data: { status: "pending" },
-	});
+	expect(approve.status()).toBe(200);
 
-	await confirmation.fill(`approval:${approvedSubject.action_hash}`);
-	const approveResponsePromise = page.waitForResponse(
-		(response) =>
-			response.request().method() === "POST" &&
-			response
-				.url()
-				.endsWith(
-					`/api/v1/agent/approvals/${approvedSubject.approval_id}/decision`,
-				),
+	const reject = await request.post(
+		`${origin}/api/v1/agent/approvals/${rejectedSubject.approval_id}/decision`,
+		{
+			data: {
+				decision: "reject",
+				expected_action_hash: rejectedSubject.action_hash,
+				operator_id: "system-e2e",
+				reason: "reject exact persisted action",
+			},
+		},
 	);
-	await approvalDialog.getByRole("button", { name: "批准当前 hash" }).click();
-	const approveResponse = await approveResponsePromise;
-	expect(approveResponse.status()).toBe(200);
-	await expect
-		.poll(async () => {
-			const response = await request.get(
-				`${origin}/api/v1/agent/approvals/${approvedSubject.approval_id}`,
-			);
-			const payload = (await response.json()) as { data: { status: string } };
-			return payload.data.status;
-		})
-		.toBe("approved");
-	await expect(approvalDialog).toBeHidden();
-
-	await page.goto(
-		`/system/approvals?tab=approvals&selected=${encodeURIComponent(rejectedSubject.approval_id)}`,
-	);
-	await expect(
-		page.getByText(rejectedSubject.approval_id, { exact: true }).first(),
-	).toBeVisible();
-	await page.getByRole("button", { name: "审查精确动作" }).click();
-	const rejectionDialog = page.getByRole("dialog", { name: "审查精确动作" });
-	await rejectionDialog
-		.getByRole("textbox", { name: "Approval operator" })
-		.fill("system-e2e-ui");
-	await rejectionDialog
-		.getByRole("textbox", { name: "Approval reason" })
-		.fill("reject exact persisted action");
-	await rejectionDialog
-		.getByRole("textbox", { name: "Exact approval confirmation" })
-		.fill(`approval:${rejectedSubject.action_hash}`);
-	const rejectResponsePromise = page.waitForResponse(
-		(response) =>
-			response.request().method() === "POST" &&
-			response
-				.url()
-				.endsWith(
-					`/api/v1/agent/approvals/${rejectedSubject.approval_id}/decision`,
-				),
-	);
-	await rejectionDialog.getByRole("button", { name: "拒绝" }).click();
-	const rejectResponse = await rejectResponsePromise;
-	expect(rejectResponse.status()).toBe(200);
-	await expect
-		.poll(async () => {
-			const response = await request.get(
-				`${origin}/api/v1/agent/approvals/${rejectedSubject.approval_id}`,
-			);
-			const payload = (await response.json()) as { data: { status: string } };
-			return payload.data.status;
-		})
-		.toBe("rejected");
-	await expect(rejectionDialog).toBeHidden();
+	expect(reject.status()).toBe(200);
 
 	const duplicate = await request.post(
 		`${origin}/api/v1/agent/approvals/${approvedSubject.approval_id}/decision`,

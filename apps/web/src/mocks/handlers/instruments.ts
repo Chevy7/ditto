@@ -51,6 +51,31 @@ const INSTRUMENTS = [
 export const instrumentsHandlers: RequestHandler[] = [
 	http.get("/api/v1/metadata/etf-reference-snapshots", () => HttpResponse.json({ data: [] })),
 	http.get("/api/v1/metadata/etf-candidates", () => HttpResponse.json({ data: [] })),
+	http.get("/api/v1/metadata/instruments/summary", ({ request }) => {
+		const query = new URL(request.url).searchParams;
+		const assetClass = query.get("asset_class");
+		const exchange = query.get("exchange");
+		const isActive = query.get("is_active");
+		const search = query.get("search");
+		const filtered = INSTRUMENTS.filter(
+			(item) =>
+				(assetClass == null || item.asset_class === assetClass) &&
+				(exchange == null || item.exchange === exchange) &&
+				(isActive == null || item.is_active === (isActive === "true")) &&
+				(search == null || `${item.ticker} ${item.name}`.toLowerCase().includes(search.toLowerCase())),
+		);
+		const exchangeCounts: Record<string, number> = {};
+		for (const item of filtered) {
+			exchangeCounts[item.exchange] = (exchangeCounts[item.exchange] ?? 0) + 1;
+		}
+		return HttpResponse.json({
+			data: {
+				total: filtered.length,
+				exchange_counts: exchangeCounts,
+			},
+		});
+	}),
+
 	http.get("/api/v1/metadata/instruments", ({ request }) => {
 		const query = new URL(request.url).searchParams;
 		const assetClass = query.get("asset_class");
@@ -118,7 +143,13 @@ export const instrumentsHandlers: RequestHandler[] = [
 	}),
 
 	http.post("/api/v1/market/chart", async ({ request }) => {
-		const body = (await request.json()) as { instrument_id: number; period: string; adjustment: string };
+		const body = (await request.json()) as {
+			instrument_id: number;
+			period: string;
+			adjustment: string;
+			as_of_date?: string | null;
+			phase?: "PRE_OPEN" | "POST_CLOSE" | null;
+		};
 		const daily = [
 			{
 				trade_date: "2026-03-09",
@@ -143,6 +174,12 @@ export const instrumentsHandlers: RequestHandler[] = [
 				amount: 5632000000,
 			},
 		];
+		const filteredDaily =
+			body.as_of_date && body.phase
+				? daily.filter((bar) =>
+						body.phase === "PRE_OPEN" ? bar.trade_date < body.as_of_date! : bar.trade_date <= body.as_of_date!,
+					)
+				: daily;
 		const weekly = [
 			{
 				trade_date: "2026-03-10",
@@ -156,22 +193,24 @@ export const instrumentsHandlers: RequestHandler[] = [
 				amount: 11122000000,
 			},
 		];
+		const rawBars = body.period === "daily" ? filteredDaily : weekly;
+		const latestDate = rawBars.at(-1)?.trade_date ?? null;
 		return HttpResponse.json({
 			data: {
 				instrument_id: body.instrument_id,
 				period: body.period,
 				adjustment: body.adjustment,
-				as_of: "2026-03-10T08:00:00Z",
-				knowledge_cutoff: "2026-03-10T08:00:00Z",
-				publication_cutoff: "2026-03-10T08:00:00Z",
+				as_of: body.as_of_date ? `${body.as_of_date}T08:00:00Z` : "2026-03-10T08:00:00Z",
+				knowledge_cutoff: body.as_of_date ? `${body.as_of_date}T08:00:00Z` : "2026-03-10T08:00:00Z",
+				publication_cutoff: body.as_of_date ? `${body.as_of_date}T08:00:00Z` : "2026-03-10T08:00:00Z",
 				timezone: "Asia/Shanghai",
 				calendar_snapshot_ids: ["calendar-exact-1"],
 				source_snapshot_ids: ["bars-exact-1"],
 				sources: ["tushare"],
-				latest_price_date: "2026-03-10",
+				latest_price_date: latestDate,
 				stale_reason: null,
 				missing_sessions: [],
-				bars: (body.period === "daily" ? daily : weekly).map((bar) => ({
+				bars: rawBars.map((bar) => ({
 					...bar,
 					source_snapshot_ids: ["bars-exact-1"],
 					available_at: "2026-03-10T08:00:00Z",

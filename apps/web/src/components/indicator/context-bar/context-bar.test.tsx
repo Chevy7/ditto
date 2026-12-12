@@ -52,15 +52,15 @@ describe("ContextBar", () => {
 
 	// ── Frosted variant ──
 
-	it("applies frosted variant classes when frosted is true", () => {
+	it("applies flat Graphite G elevated surface without backdrop-blur when frosted is true", () => {
 		const { container } = render(
 			<ContextBar frosted>
 				<ContextBarItem label="Price" value="100" />
 			</ContextBar>,
 		);
 		const root = container.firstElementChild as HTMLElement;
-		expect(root.className).toContain("bg-(--color-surface-frosted)");
-		expect(root.className).toContain("backdrop-blur-[var(--blur-frosted)]");
+		expect(root.className).toContain("bg-(--color-surface-1)");
+		expect(root.className).not.toContain("backdrop-blur");
 	});
 
 	it("does not apply default border classes when frosted", () => {

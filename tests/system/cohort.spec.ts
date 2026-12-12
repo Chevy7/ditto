@@ -141,17 +141,18 @@ test.describe
 			await expect(status).toContainText("API 最近检查通过");
 			await expect(page.locator('[data-info-unit="market-context-error"]')).toContainText("市场上下文加载失败");
 			await expect(status).not.toContainText(/LIVE|12ms|⌘K/);
-			await page.getByRole("button", { name: "固定视角", exact: true }).click();
-			await expect(page.getByRole("status", { name: "固定视角暂不可用" })).toBeVisible();
-			await page.getByRole("button", { name: "关闭固定视角暂不可用" }).click();
-			await expect(page.getByRole("button", { name: "固定视角", exact: true })).toBeFocused();
-			for (const name of ["通知", "帮助", "打开全局命令"]) {
-				const button = page.getByRole("button", { name, exact: true });
-				await button.focus();
-				await expect(button).toBeFocused();
-				await expect(button).toHaveAttribute("aria-disabled", "true");
-				await expect(button).toHaveAttribute("title", /暂不可用/);
-			}
+			// Batch 1A-2: fake disabled buttons & unavailable overlays are retired;
+			// Cmd+K command palette and ? cheatsheet are live executable shell capabilities.
+			await expect(page.getByRole("button", { name: "固定视角", exact: true })).toHaveCount(0);
+			await expect(page.getByRole("button", { name: "通知", exact: true })).toHaveCount(0);
+			await expect(page.getByRole("button", { name: "帮助", exact: true })).toHaveCount(0);
+			const commandBtn = page.getByRole("button", { name: "打开全局命令" });
+			await expect(commandBtn).toBeVisible();
+			await commandBtn.click();
+			await expect(page.getByTestId("command-palette-dialog")).toBeVisible();
+			await page.keyboard.press("Escape");
+			await expect(page.getByTestId("command-palette-dialog")).toHaveCount(0);
+			await expect(commandBtn).toBeFocused();
 			await context.setOffline(true);
 			const check = page.getByRole("button", { name: "检查 API 连接" });
 			await check.focus();

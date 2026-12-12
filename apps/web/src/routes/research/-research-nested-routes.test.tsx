@@ -45,32 +45,32 @@ describe("research nested routes", () => {
 		expect(screen.queryByText("Strategies")).not.toBeInTheDocument();
 	});
 
-	it("gives the factor catalog its frozen catalog workspace without a duplicate research bar", async () => {
+	it("gives the factor catalog its governed workspace alongside persistent shell research sub-nav", async () => {
 		renderRoute("/research/factors");
 
 		expect(await screen.findByRole("region", { name: "受控因子目录" })).toBeInTheDocument();
-		expect(screen.queryByRole("navigation", { name: "研究子导航" })).not.toBeInTheDocument();
+		expect(screen.getByRole("navigation", { name: "研究子导航" })).toBeInTheDocument();
 	});
 
-	it("gives the strategy catalog its immersive governed workspace", async () => {
+	it("gives the strategy catalog its governed workspace with persistent sub-nav", async () => {
 		renderRoute("/research/strategies");
 
 		expect(await screen.findByRole("table", { name: "策略目录" })).toBeInTheDocument();
-		expect(screen.queryByRole("navigation", { name: "研究子导航" })).not.toBeInTheDocument();
+		expect(screen.getByRole("navigation", { name: "研究子导航" })).toBeInTheDocument();
 	});
 
-	it("gives the universe catalog its immersive governed workspace", async () => {
+	it("gives the universe catalog its governed workspace with persistent sub-nav", async () => {
 		renderRoute("/research/universes");
 
 		expect(await screen.findByRole("region", { name: "受控股票池目录" })).toBeInTheDocument();
-		expect(screen.queryByRole("navigation", { name: "研究子导航" })).not.toBeInTheDocument();
+		expect(screen.getByRole("navigation", { name: "研究子导航" })).toBeInTheDocument();
 	});
 
-	it("gives experiment planning the full governed Studio workspace", async () => {
+	it("gives experiment planning its Studio workspace with persistent sub-nav", async () => {
 		renderRoute("/research/experiments/new");
 
 		expect(await screen.findByRole("region", { name: "实验规划工作区" })).toBeInTheDocument();
-		expect(screen.queryByRole("navigation", { name: "研究子导航" })).not.toBeInTheDocument();
+		expect(screen.getByRole("navigation", { name: "研究子导航" })).toBeInTheDocument();
 	});
 
 	it("renders the factor analysis child instead of leaving the factor catalog mounted", async () => {
@@ -87,7 +87,7 @@ describe("research nested routes", () => {
 		expect(await screen.findByRole("heading", { name: "Experiment exp-r3" })).toBeInTheDocument();
 		expect(screen.getByText(/completed · finalized · revision 9/)).toBeInTheDocument();
 		expect(screen.queryByText("Experiments")).not.toBeInTheDocument();
-		expect(screen.queryByRole("navigation", { name: "研究子导航" })).not.toBeInTheDocument();
+		expect(screen.getByRole("navigation", { name: "研究子导航" })).toBeInTheDocument();
 	});
 
 	it("renders the review detail instead of the review queue", async () => {
@@ -95,7 +95,7 @@ describe("research nested routes", () => {
 
 		expect((await screen.findAllByText("experiment exp-r3")).length).toBeGreaterThan(0);
 		expect(screen.queryByText("Reviews")).not.toBeInTheDocument();
-		expect(screen.queryByRole("navigation", { name: "研究子导航" })).not.toBeInTheDocument();
+		expect(screen.getByRole("navigation", { name: "研究子导航" })).toBeInTheDocument();
 	});
 
 	it("renders the backtest result instead of leaving the backtest catalog mounted", async () => {
@@ -103,7 +103,7 @@ describe("research nested routes", () => {
 
 		expect(await screen.findByRole("heading", { name: "Backtest bt-001" })).toBeInTheDocument();
 		expect(screen.queryByRole("region", { name: "受控回测目录" })).not.toBeInTheDocument();
-		expect(screen.queryByRole("navigation", { name: "研究子导航" })).not.toBeInTheDocument();
+		expect(screen.getByRole("navigation", { name: "研究子导航" })).toBeInTheDocument();
 	});
 
 	it("opens queued and running backtests directly from the strategy detail", async () => {

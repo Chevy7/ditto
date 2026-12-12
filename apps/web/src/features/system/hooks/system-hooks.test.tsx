@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { systemHandlers } from "@/mocks/handlers/system";
 import { server } from "@/mocks/server";
-import { useSystemOverview } from "./use-system-overview";
+import { useSystemDataHealth } from "./use-system-data-health";
 import { useSystemSettings } from "./use-system-settings";
 
 function createWrapper() {
@@ -20,27 +20,20 @@ beforeEach(() => {
 	server.use(...systemHandlers);
 });
 
-describe("useSystemOverview", () => {
-	it("loads catalog identity before the exact-date governance projections", async () => {
-		const { result } = renderHook(() => useSystemOverview("2026-08-30"), { wrapper: createWrapper() });
+describe("useSystemDataHealth", () => {
+	it("loads 4-wave health and syncs QueryClock live boundary", async () => {
+		const { result } = renderHook(() => useSystemDataHealth(), { wrapper: createWrapper() });
 
-		await waitFor(() => expect(result.current.sourceHealth.isSuccess).toBe(true));
-
-		expect(result.current.datasetIds).toEqual(["etf_daily", "stock_daily"]);
-		expect(result.current.sourceHealth.data?.failoverCount).toBe(1);
+		await waitFor(() => expect(result.current.isSuccess).toBe(true));
+		expect(result.current.data?.waves).toHaveLength(4);
 	});
 });
 
 describe("useSystemSettings", () => {
-	it("loads the three public read-only capability projections independently", async () => {
+	it("loads runtime identity from /api/v1/status", async () => {
 		const { result } = renderHook(() => useSystemSettings(), { wrapper: createWrapper() });
 
 		await waitFor(() => expect(result.current.runtime.isSuccess).toBe(true));
-		await waitFor(() => expect(result.current.assets.isSuccess).toBe(true));
-		await waitFor(() => expect(result.current.agent.isSuccess).toBe(true));
-
 		expect(result.current.runtime.data).toMatchObject({ environment: "mock-local", status: "running" });
-		expect(result.current.assets.data).toHaveLength(2);
-		expect(result.current.agent.data).toMatchObject({ provider: "fixture-provider", runtimeState: "available" });
 	});
 });

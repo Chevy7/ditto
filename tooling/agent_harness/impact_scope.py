@@ -302,7 +302,7 @@ def plan_backend_scope(
 def is_web_source_path(path: str) -> bool:
     """Whether a path is web material for CI's pure-web lane."""
     return path.startswith(
-        ("apps/web/src/", "apps/web/tests/", "apps/web/prototype/", "docs/")
+        ("apps/web/src/", "apps/web/tests/", "docs/")
     ) and path.endswith((".ts", ".tsx", ".css", ".md", ".rst"))
 
 

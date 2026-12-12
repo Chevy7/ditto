@@ -6,6 +6,7 @@ export {
 	type CockpitBand,
 	type CockpitMarker,
 	type CockpitOverlay,
+	type CockpitPriceZone,
 	type CockpitSeriesSpec,
 	type CockpitSubPane,
 	type CockpitSubPaneSeries,
@@ -37,7 +38,7 @@ export {
 	toVolumeSeriesData,
 	type VolumePoint,
 } from "./chart-data";
-export { ChartLegend, type ChartLegendItem } from "./chart-legend";
+export { ChartLegend, type ChartLegendItem, type CockpitLineStyle } from "./chart-legend";
 export { type ChartTheme, FALLBACK_CHART_THEME, resolveChartTheme, useChartTheme } from "./chart-theme";
 export {
 	broadcastCrosshairTime,
@@ -45,3 +46,4 @@ export {
 	joinRangeGroup,
 	type RangeGroupMember,
 } from "./cockpit-link";
+export { type PriceZoneRect, PriceZones, type PriceZonesOptions } from "./price-zones";

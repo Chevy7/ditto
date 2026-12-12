@@ -10,7 +10,6 @@
 export const TOKEN_LAYERS = [
   "base",
   "semantic",
-  "atmosphere",
   "shell",
   "data-viz",
   "component",

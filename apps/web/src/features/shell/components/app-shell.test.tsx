@@ -2,7 +2,6 @@ import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkspaceShell } from "./workspace-shell";
 
-// Mock TanStack Router hooks used by child components (Rail, ShellHeader)
 const mockUseLocation = vi.fn().mockReturnValue({ pathname: "/" });
 const mockUseMatches = vi.fn().mockReturnValue([]);
 
@@ -12,6 +11,7 @@ vi.mock("@tanstack/react-router", async () => {
 		...actual,
 		useLocation: () => mockUseLocation(),
 		useMatches: () => mockUseMatches(),
+		useRouter: () => ({ routesById: {} }),
 		Link: ({ children, to, ...props }: { children: React.ReactNode; to: string; [key: string]: unknown }) => (
 			<a href={to} data-testid={`link-${to}`} {...props}>
 				{children}
@@ -23,75 +23,52 @@ vi.mock("@tanstack/react-router", async () => {
 describe("WorkspaceShell", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		mockUseLocation.mockReturnValue({ pathname: "/" });
 	});
 
-	it("renders with h-screen w-screen", () => {
-		const { container } = render(<WorkspaceShell>content</WorkspaceShell>);
+	it("renders vertical flex layout with 48px top header, zero left Rail, and zero NoiseLayer", () => {
+		const { container } = render(<WorkspaceShell>Page Content</WorkspaceShell>);
 		const shell = container.firstChild as HTMLElement;
+		expect(shell.className).toContain("flex");
+		expect(shell.className).toContain("flex-col");
 		expect(shell.className).toContain("h-screen");
 		expect(shell.className).toContain("w-screen");
-	});
 
-	it("contains Rail component (nav with aria-label='主导航')", () => {
-		render(<WorkspaceShell>content</WorkspaceShell>);
-		expect(screen.getByRole("navigation", { name: "主导航" })).toBeInTheDocument();
-	});
-
-	it("contains header element", () => {
-		render(<WorkspaceShell>content</WorkspaceShell>);
 		expect(screen.getByRole("banner")).toBeInTheDocument();
-	});
-
-	it("contains NoiseLayer (aria-hidden overlay)", () => {
-		const { container } = render(<WorkspaceShell>content</WorkspaceShell>);
-		const noiseOverlay = container.querySelector('[aria-hidden="true"][class*="pointer-events-none"]');
-		expect(noiseOverlay).toBeInTheDocument();
-	});
-
-	it("renders children in the content area", () => {
-		render(<WorkspaceShell>Page Content</WorkspaceShell>);
+		expect(screen.getByRole("navigation", { name: "主导航" })).toBeInTheDocument();
+		expect(container.querySelector("[data-slot='rail']")).toBeNull();
+		expect(container.querySelector("[data-slot='noise-layer']")).toBeNull();
 		expect(screen.getByText("Page Content")).toBeInTheDocument();
 	});
 
-	it("has grid layout classes with correct template columns and rows", () => {
-		const { container } = render(<WorkspaceShell>content</WorkspaceShell>);
-		const shell = container.firstChild as HTMLElement;
-		expect(shell.className).toContain("grid");
-		expect(shell.className).toContain("grid-cols-[var(--width-rail)_minmax(0,1fr)]");
-		expect(shell.className).toContain("grid-rows-[var(--height-header)_1fr]");
+	it("provides a scrollable main viewport (min-h-0 flex-1 overflow-y-auto) to prevent Portfolio clipping", () => {
+		render(<WorkspaceShell>Long Portfolio Ledger</WorkspaceShell>);
+		const main = screen.getByRole("main");
+		expect(main.className).toContain("min-h-0");
+		expect(main.className).toContain("flex-1");
+		expect(main.className).toContain("overflow-y-auto");
 	});
 
-	it("has overflow-hidden to prevent scrolling on the shell", () => {
-		const { container } = render(<WorkspaceShell>content</WorkspaceShell>);
-		const shell = container.firstChild as HTMLElement;
-		expect(shell.className).toContain("overflow-hidden");
-	});
+	it("renders persistent 36px sub-navigation for non-Today domains and hides it on Today", () => {
+		const { rerender } = render(<WorkspaceShell>Today</WorkspaceShell>);
+		expect(screen.queryByRole("navigation", { name: /子导航/ })).not.toBeInTheDocument();
 
-	it("places children in a content area with min-h-0 and overflow-hidden", () => {
-		const { container } = render(<WorkspaceShell>content</WorkspaceShell>);
-		// The content wrapper should have min-h-0 and overflow-hidden
-		const contentArea = container.querySelector('[class*="min-h-0"]');
-		expect(contentArea).toBeInTheDocument();
-		expect(contentArea?.className).toContain("overflow-hidden");
-	});
-
-	it("has relative positioning for the shell container", () => {
-		const { container } = render(<WorkspaceShell>content</WorkspaceShell>);
-		const shell = container.firstChild as HTMLElement;
-		expect(shell.className).toContain("relative");
-	});
-
-	it("does not reserve a global status row by default", () => {
-		const { container } = render(<WorkspaceShell>content</WorkspaceShell>);
-		const shell = container.firstElementChild;
-		expect(shell?.className).toContain("grid-rows-[var(--height-header)_1fr]");
-		expect(screen.queryByText("LIVE")).not.toBeInTheDocument();
-	});
-
-	it("maps research strategy routes to the research domain", () => {
 		mockUseLocation.mockReturnValue({ pathname: "/research/strategies/strat-001" });
-		render(<WorkspaceShell>content</WorkspaceShell>);
-
+		rerender(<WorkspaceShell>Strategy</WorkspaceShell>);
 		expect(document.documentElement).toHaveAttribute("data-domain", "research");
+		expect(screen.getByRole("navigation", { name: "研究子导航" })).toBeInTheDocument();
+	});
+
+	it("renders optional timeTravelBanner and overlays slots", () => {
+		render(
+			<WorkspaceShell
+				timeTravelBanner={<div role="status">历史时点视图 · 2026-06-15 POST_CLOSE</div>}
+				overlays={<div data-testid="shell-overlays" />}
+			>
+				Content
+			</WorkspaceShell>,
+		);
+		expect(screen.getByRole("status")).toHaveTextContent("历史时点视图");
+		expect(screen.getByTestId("shell-overlays")).toBeInTheDocument();
 	});
 });

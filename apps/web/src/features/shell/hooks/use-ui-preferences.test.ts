@@ -1,125 +1,110 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { useUIPreferences } from "./use-ui-preferences";
+import { normalizeDensity, normalizeMarketRegion, useUIPreferences } from "./use-ui-preferences";
 
 describe("useUIPreferences store", () => {
 	beforeEach(() => {
-		// Reset store to defaults
 		useUIPreferences.setState({
 			theme: "dark",
-			density: "default",
+			density: "compact",
+			marketRegion: "cn",
+			defaultHomeAccount: "model",
 			sidebarCollapsed: false,
 		});
-		// Clean up document attributes
 		document.documentElement.removeAttribute("data-theme");
 		document.documentElement.removeAttribute("data-density");
+		document.documentElement.removeAttribute("data-market-region");
 		document.documentElement.removeAttribute("data-sidebar-collapsed");
 	});
 
 	afterEach(() => {
 		document.documentElement.removeAttribute("data-sidebar-collapsed");
+		document.documentElement.removeAttribute("data-market-region");
 	});
 
-	it("defaults to dark theme", () => {
+	it("defaults to dark theme, compact density, and cn market region", () => {
 		expect(useUIPreferences.getState().theme).toBe("dark");
+		expect(useUIPreferences.getState().density).toBe("compact");
+		expect(useUIPreferences.getState().marketRegion).toBe("cn");
 	});
 
-	it("defaults to default density", () => {
-		expect(useUIPreferences.getState().density).toBe("default");
+	it("migrates legacy 'default' density to 'compact'", () => {
+		expect(normalizeDensity("default")).toBe("compact");
+		expect(normalizeDensity("dense")).toBe("dense");
+		expect(normalizeDensity("comfortable")).toBe("comfortable");
+		expect(normalizeDensity("unknown")).toBe("compact");
+		expect(normalizeMarketRegion("intl")).toBe("intl");
+		expect(normalizeMarketRegion("cn")).toBe("cn");
+		expect(normalizeMarketRegion("other")).toBe("cn");
 	});
 
-	it("setTheme updates theme value", () => {
+	it("setTheme updates theme value and syncs DOM immediately", () => {
 		useUIPreferences.getState().setTheme("light");
 		expect(useUIPreferences.getState().theme).toBe("light");
-	});
-
-	it("setTheme syncs the DOM without a separate stale apply call", () => {
-		useUIPreferences.getState().setTheme("light");
 		expect(document.documentElement).toHaveAttribute("data-theme", "light");
 	});
 
-	it("setDensity updates density value", () => {
+	it("setDensity updates density value and syncs DOM immediately", () => {
 		useUIPreferences.getState().setDensity("dense");
 		expect(useUIPreferences.getState().density).toBe("dense");
-	});
-
-	it("setDensity syncs the DOM without a separate stale apply call", () => {
-		useUIPreferences.getState().setDensity("dense");
 		expect(document.documentElement).toHaveAttribute("data-density", "dense");
-	});
 
-	it("setDensity cycles through all values", () => {
-		useUIPreferences.getState().setDensity("dense");
-		expect(useUIPreferences.getState().density).toBe("dense");
 		useUIPreferences.getState().setDensity("comfortable");
-		expect(useUIPreferences.getState().density).toBe("comfortable");
-		useUIPreferences.getState().setDensity("default");
-		expect(useUIPreferences.getState().density).toBe("default");
+		expect(document.documentElement).toHaveAttribute("data-density", "comfortable");
+
+		useUIPreferences.getState().setDensity("compact");
+		expect(document.documentElement.getAttribute("data-density")).toBeNull();
 	});
 
-	describe("DOM sync via applyThemeToDom", () => {
-		it("sets data-theme attribute on documentElement", () => {
-			useUIPreferences.getState().setTheme("light");
-			// Manually trigger DOM sync (simulating what the hook does)
-			useUIPreferences.getState().applyThemeToDom();
-			expect(document.documentElement.getAttribute("data-theme")).toBe("light");
-		});
+	it("setMarketRegion toggles data-market-region attribute", () => {
+		useUIPreferences.getState().setMarketRegion("intl");
+		expect(useUIPreferences.getState().marketRegion).toBe("intl");
+		expect(document.documentElement).toHaveAttribute("data-market-region", "intl");
 
-		it("removes data-theme when theme is dark (default)", () => {
-			document.documentElement.setAttribute("data-theme", "light");
-			useUIPreferences.getState().setTheme("dark");
-			useUIPreferences.getState().applyThemeToDom();
-			expect(document.documentElement.getAttribute("data-theme")).toBeNull();
-		});
-
-		it("sets data-density attribute on documentElement", () => {
-			useUIPreferences.getState().setDensity("dense");
-			useUIPreferences.getState().applyThemeToDom();
-			expect(document.documentElement.getAttribute("data-density")).toBe("dense");
-		});
-
-		it("removes data-density when density is default", () => {
-			document.documentElement.setAttribute("data-density", "dense");
-			useUIPreferences.getState().setDensity("default");
-			useUIPreferences.getState().applyThemeToDom();
-			expect(document.documentElement.getAttribute("data-density")).toBeNull();
-		});
-
-		it("sets both attributes together", () => {
-			useUIPreferences.getState().setTheme("light");
-			useUIPreferences.getState().setDensity("comfortable");
-			useUIPreferences.getState().applyThemeToDom();
-			expect(document.documentElement.getAttribute("data-theme")).toBe("light");
-			expect(document.documentElement.getAttribute("data-density")).toBe("comfortable");
-		});
+		useUIPreferences.getState().setMarketRegion("cn");
+		expect(document.documentElement.getAttribute("data-market-region")).toBeNull();
 	});
 
-	describe("sidebarCollapsed", () => {
-		it("defaults to false", () => {
-			expect(useUIPreferences.getState().sidebarCollapsed).toBe(false);
-		});
+	it("setDefaultHomeAccount trims and stores home account id", () => {
+		useUIPreferences.getState().setDefaultHomeAccount("  manual-main  ");
+		expect(useUIPreferences.getState().defaultHomeAccount).toBe("manual-main");
+	});
 
-		it("toggleSidebarCollapsed toggles from false to true", () => {
-			useUIPreferences.getState().toggleSidebarCollapsed();
-			expect(useUIPreferences.getState().sidebarCollapsed).toBe(true);
+	it("applyThemeToDom syncs all attributes together", () => {
+		useUIPreferences.setState({
+			theme: "light",
+			density: "comfortable",
+			marketRegion: "intl",
+			sidebarCollapsed: true,
 		});
+		useUIPreferences.getState().applyThemeToDom();
+		expect(document.documentElement.getAttribute("data-theme")).toBe("light");
+		expect(document.documentElement.getAttribute("data-density")).toBe("comfortable");
+		expect(document.documentElement.getAttribute("data-market-region")).toBe("intl");
+		expect(document.documentElement.getAttribute("data-sidebar-collapsed")).toBe("");
 
-		it("toggleSidebarCollapsed toggles from true to false", () => {
-			useUIPreferences.setState({ sidebarCollapsed: true });
-			useUIPreferences.getState().toggleSidebarCollapsed();
-			expect(useUIPreferences.getState().sidebarCollapsed).toBe(false);
-		});
+		useUIPreferences.getState().toggleSidebarCollapsed();
+		expect(document.documentElement.getAttribute("data-sidebar-collapsed")).toBeNull();
+	});
 
-		it("sets data-sidebar-collapsed attribute when true", () => {
-			useUIPreferences.setState({ sidebarCollapsed: true });
-			useUIPreferences.getState().applyThemeToDom();
-			expect(document.documentElement.getAttribute("data-sidebar-collapsed")).toBe("");
-		});
+	it("syncs persisted theme, density, and marketRegion to documentElement upon rehydration", async () => {
+		window.localStorage.setItem(
+			"ditto-ui-prefs",
+			JSON.stringify({
+				state: {
+					theme: "light",
+					density: "dense",
+					marketRegion: "intl",
+					defaultHomeAccount: "manual",
+					sidebarCollapsed: false,
+				},
+				version: 2,
+			}),
+		);
 
-		it("removes data-sidebar-collapsed attribute when false", () => {
-			document.documentElement.setAttribute("data-sidebar-collapsed", "");
-			useUIPreferences.setState({ sidebarCollapsed: false });
-			useUIPreferences.getState().applyThemeToDom();
-			expect(document.documentElement.getAttribute("data-sidebar-collapsed")).toBeNull();
-		});
+		await useUIPreferences.persist.rehydrate();
+		expect(document.documentElement).toHaveAttribute("data-theme", "light");
+		expect(document.documentElement).toHaveAttribute("data-density", "dense");
+		expect(document.documentElement).toHaveAttribute("data-market-region", "intl");
+		expect(useUIPreferences.getState().defaultHomeAccount).toBe("manual");
 	});
 });

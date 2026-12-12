@@ -176,6 +176,9 @@ tasks:
   web-token-check:
     cmds:
     - bun run audit:tokens:dead-links --ci {{.CLI_ARGS}}
+    - bun run audit:tokens:contrast
+    - bun run build:tokens:check
+    - bun run test:scripts -- scripts/chart-fallback-sync.test.mjs
     dir: apps/web
   web-architecture:
     cmds:
@@ -184,10 +187,6 @@ tasks:
   web-coverage:
     cmds:
     - bun run test:coverage {{.CLI_ARGS}}
-    dir: apps/web
-  web-prototype:
-    cmds:
-    - bun run test:prototype-dom {{.CLI_ARGS}}
     dir: apps/web
   web-static:
     cmds:
@@ -208,7 +207,6 @@ tasks:
   web-ci:
     cmds:
     - task: web-quality
-    - task: web-prototype
     - task: web-build
   contract-static:
     preconditions:

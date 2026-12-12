@@ -1,26 +1,30 @@
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { ContextSection } from "@/components/domain/context-section";
 import { ErrorState } from "@/lib/error-boundary";
-import type { MarketCatalogQuery } from "./market-view-contracts";
+import type { MarketCatalogQuery, MarketCatalogSummaryQuery } from "./market-view-contracts";
 
-export function ASharesOverview({ query }: { readonly query: MarketCatalogQuery }) {
+export function ASharesOverview({
+	query,
+	summaryQuery,
+}: {
+	readonly query: MarketCatalogQuery;
+	readonly summaryQuery?: MarketCatalogSummaryQuery | undefined;
+}) {
 	const items = query.data?.items ?? [];
-	const exchangeCounts = items.reduce<Record<string, number>>((counts, item) => {
-		counts[item.exchange] = (counts[item.exchange] ?? 0) + 1;
-		return counts;
-	}, {});
+	const total = summaryQuery?.data?.total ?? query.data?.total;
+	const exchangeCounts: Readonly<Record<string, number>> =
+		summaryQuery?.data?.exchangeCounts ??
+		items.reduce<Record<string, number>>((counts, item) => {
+			counts[item.exchange] = (counts[item.exchange] ?? 0) + 1;
+			return counts;
+		}, {});
 
 	if (query.isLoading) return <LoadingSkeleton variant="table" rows={8} />;
 	if (query.isError) return <ErrorState onRetry={() => void query.refetch()} />;
 
 	return (
 		<div data-info-level="l2" data-info-unit="a-share-coverage" className="flex flex-col gap-4">
-			<ContextSection
-				title="A 股身份覆盖"
-				count={query.data?.total}
-				data-info-level="l1"
-				data-info-unit="identity-coverage"
-			>
+			<ContextSection title="A 股身份覆盖" count={total} data-info-level="l1" data-info-unit="identity-coverage">
 				<div className="grid gap-3 p-1 sm:grid-cols-2">
 					{Object.entries(exchangeCounts).map(([exchange, count]) => (
 						<div key={exchange} className="rounded-lg border border-(--color-border-subtle) bg-(--color-surface-1) p-4">

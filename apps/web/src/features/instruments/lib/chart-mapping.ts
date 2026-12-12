@@ -17,22 +17,35 @@ export function formatTradeDate(unixSeconds: number): string {
 }
 
 export function toCockpitBars(bars: readonly InstrumentBar[]): CockpitBar[] {
-	return [...bars]
-		.sort((left, right) => left.trade_date.localeCompare(right.trade_date))
-		.map((bar) => ({
+	const sorted = [...bars].sort((left, right) => left.trade_date.localeCompare(right.trade_date));
+	return sorted.map((bar, index) => {
+		const windowStart = Math.max(0, index - 20);
+		const priorVolumes = sorted
+			.slice(windowStart, index)
+			.map((item) => item.volume)
+			.filter((vol): vol is number => typeof vol === "number" && vol > 0);
+		const meanVolume =
+			priorVolumes.length >= 2 ? priorVolumes.reduce((sum, vol) => sum + vol, 0) / priorVolumes.length : null;
+		const relativeVolume =
+			meanVolume && typeof bar.volume === "number" && bar.volume >= 0 ? bar.volume / meanVolume : null;
+
+		return {
 			time: tradeDateToUnix(bar.trade_date),
 			open: bar.open,
 			high: bar.high,
 			low: bar.low,
 			close: bar.close,
 			volume: bar.volume,
+			amount: bar.amount ?? null,
+			relativeVolume,
 			sourceSnapshotIds: bar.source_snapshot_ids,
 			firstTradeDate: bar.first_trade_date,
 			lastTradeDate: bar.last_trade_date,
 			availableAt: bar.available_at,
 			publishedAt: bar.published_at,
 			partial: bar.partial,
-		}));
+		};
+	});
 }
 
 export type ChartPrimaryAnswer = {

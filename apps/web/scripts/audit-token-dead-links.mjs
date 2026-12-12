@@ -4,7 +4,7 @@
 // Scans var(--xxx) references and verifies :root definitions exist
 // ─────────────────────────────────────────────
 
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import { resolve, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -12,7 +12,6 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, "..");
 const TOKENS_DIR = resolve(ROOT, "src/styles/design-tokens");
 const STYLES_DIR = resolve(ROOT, "src/styles");
-const PROTOTYPES_DIR = resolve(ROOT, "prototype");
 
 // ── Collect all :root token declarations ──
 
@@ -117,56 +116,6 @@ function walkSourceFiles(dir, extensions, exclude, files = []) {
     }
   }
   return files;
-}
-
-function extractDeclarations(cssText) {
-  const declarations = new Set();
-  const re = /--([a-zA-Z0-9_-]+)\s*:/g;
-  let match;
-  while ((match = re.exec(cssText)) !== null) {
-    declarations.add(`--${match[1]}`);
-  }
-  return declarations;
-}
-
-function isInsideRoot(path) {
-  const pathFromRoot = relative(ROOT, path);
-  return pathFromRoot === "" || (!pathFromRoot.startsWith("..") && !pathFromRoot.startsWith("/"));
-}
-
-function localStylesheetPaths(html, htmlPath) {
-  const paths = [];
-  const linkTags = html.match(/<link\b[^>]*>/gi) || [];
-  for (const tag of linkTags) {
-    if (!/\brel\s*=\s*["']stylesheet["']/i.test(tag)) continue;
-    const href = tag.match(/\bhref\s*=\s*["']([^"']+)["']/i)?.[1];
-    if (!href || /^(?:[a-z]+:|\/\/|data:)/i.test(href)) continue;
-    const path = resolve(dirname(htmlPath), href.split(/[?#]/u, 1)[0]);
-    if (isInsideRoot(path) && existsSync(path)) paths.push(path);
-  }
-  return paths;
-}
-
-function readStylesheetGraph(entryPaths) {
-  const visited = new Set();
-  const chunks = [];
-
-  function visit(path) {
-    if (visited.has(path) || !isInsideRoot(path) || !existsSync(path)) return;
-    visited.add(path);
-    const css = readFileSync(path, "utf-8");
-    chunks.push(css);
-
-    const imports = css.matchAll(/@import\s+(?:url\(\s*)?["']([^"']+)["']/gi);
-    for (const match of imports) {
-      const href = match[1];
-      if (!href || /^(?:[a-z]+:|\/\/|data:)/i.test(href)) continue;
-      visit(resolve(dirname(path), href.split(/[?#]/u, 1)[0]));
-    }
-  }
-
-  for (const path of entryPaths) visit(path);
-  return chunks.join("\n");
 }
 
 // ── Known safe var() patterns (Tailwind internals) ──
@@ -306,50 +255,7 @@ function main() {
     // themes dir may not exist
   }
 
-  // 5. Check prototype HTML files for var() refs in <style> blocks
-  console.log("### prototype/\n");
-  let protoFilesChecked = 0;
-  let protoDeadLinks = 0;
-  try {
-    const protoFiles = readdirSync(PROTOTYPES_DIR)
-      .filter((f) => f.endsWith(".html"))
-      .sort();
-
-    for (const file of protoFiles) {
-      const htmlPath = join(PROTOTYPES_DIR, file);
-      const html = readFileSync(htmlPath, "utf-8");
-      const styleBlocks = html.match(/<style[^>]*>([\s\S]*?)<\/style>/gi) || [];
-      const inlineStyles = html.match(/style="[^"]*"/gi) || [];
-      const linkedCss = readStylesheetGraph(localStylesheetPaths(html, htmlPath));
-      const allCss = linkedCss + "\n" + styleBlocks.join("\n") + "\n" + inlineStyles.join("\n");
-
-      if (!allCss.trim()) continue;
-      protoFilesChecked++;
-
-      const refs = extractVarRefs(allCss);
-      const localDeclarations = extractDeclarations(allCss);
-      const fileDeadLinks = new Set();
-      for (const ref of refs) {
-        if (SAFE_REFS.has(ref)) continue;
-        if (localDeclarations.has(ref)) continue;
-        if (!declarations.has(ref)) {
-          fileDeadLinks.add(ref);
-        }
-      }
-      if (fileDeadLinks.size > 0) {
-        protoDeadLinks += fileDeadLinks.size;
-        for (const link of fileDeadLinks) {
-          console.log(`  - ${file}: ${link}`);
-        }
-      }
-    }
-  } catch {
-    // prototypes dir may not exist
-  }
-  totalDead += protoDeadLinks;
-  console.log(`Checked ${protoFilesChecked} prototype files, ${protoDeadLinks} dead link(s).\n`);
-
-  // 6. Check Tailwind variable shorthands in src TS/TSX (#237/#553: 全量门禁。
+  // 5. Check Tailwind variable shorthands in src TS/TSX (#237/#553: 全量门禁。
   //    测试/故事文件排除——注释/示例文本非真实引用；同文件 `[--x:]`
   //    本地声明的变量按组件作用域豁免)
   console.log("### src/ TS/TSX Tailwind variable shorthands\n");

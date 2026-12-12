@@ -65,6 +65,7 @@ _LANE_THREAD_CAPS = (
 
 PRIMARY_SPECS: tuple[str, ...] = (
     "cohort.spec.ts",
+    "workstation-v2.spec.ts",
     "chart-cockpit.spec.ts",
     "product-research-portfolio.spec.ts",
     "product-paper-trading.spec.ts",
