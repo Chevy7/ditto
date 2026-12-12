@@ -1,0 +1,423 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { HttpResponse, http } from "msw";
+import type { ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useQueryClockStore, useUIPreferences } from "@/features/shell";
+import { todaySummaryHandler } from "@/mocks/handlers/home";
+import { server } from "@/mocks/server";
+import { HomePage } from "./home-page";
+import { saveRecentResearchSnapshot } from "./today-continue-rail";
+
+const mockNavigate = vi.fn();
+
+vi.mock("@tanstack/react-router", () => ({
+	useNavigate: () => mockNavigate,
+	Link: ({
+		to,
+		params,
+		search,
+		children,
+		...rest
+	}: {
+		to: string;
+		params?: Record<string, string>;
+		search?: Record<string, string>;
+		children?: ReactNode;
+		[key: string]: unknown;
+	}) => {
+		let href = to;
+		if (params) {
+			for (const [k, v] of Object.entries(params)) {
+				href = href.replace(`$${k}`, v);
+			}
+		}
+		if (search && Object.keys(search).length > 0) {
+			const qs = new URLSearchParams(search).toString();
+			href = `${href}?${qs}`;
+		}
+		return (
+			<a href={href} {...rest}>
+				{children}
+			</a>
+		);
+	},
+}));
+
+function createWrapper() {
+	const qc = new QueryClient({
+		defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
+	});
+	return ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+}
+
+describe("Today v2 (HomePage)", () => {
+	beforeEach(() => {
+		mockNavigate.mockReset();
+		window.localStorage.clear();
+		useQueryClockStore.getState().reset();
+		useUIPreferences.setState({ defaultHomeAccount: "manual-main" });
+		server.use(todaySummaryHandler);
+	});
+
+	it("renders Today A continuous canvas with dual 24px readouts, macro pulse strip, and zero legacy clutter", async () => {
+		render(
+			<HomePage
+				availableAccounts={[
+					{ accountId: "manual-main", name: "主手工实盘", kind: "manual" },
+					{ accountId: "paper-main", name: "模拟趋势账户", kind: "paper" },
+				]}
+			/>,
+			{ wrapper: createWrapper() },
+		);
+
+		// Market breadth primary readout (60.0%) & core indices
+		expect(await screen.findByTestId("today-breadth-primary")).toHaveTextContent("60.0%");
+		expect(screen.getByTestId("today-canvas")).toHaveClass("day-sheet");
+		expect(screen.getByText("沪深300")).toBeInTheDocument();
+
+		// Global macro & sentiment pulse strip links to /markets?view=macro
+		const macroStrip = screen.getByTestId("today-macro-pulse-strip");
+		expect(macroStrip).toHaveTextContent("中债10Y");
+		expect(macroStrip).toHaveTextContent("美债10Y");
+		expect(macroStrip).toHaveTextContent("CSI300 ERP");
+		expect(macroStrip).toHaveTextContent("美联储净流动性");
+		expect(macroStrip).toHaveTextContent("A股成交额");
+		expect(macroStrip).toHaveTextContent("涨跌停比");
+		expect(macroStrip).toHaveAttribute("href", "/markets?view=macro");
+
+		// Home default account daily holding P&L primary readout (+390.00 元)
+		expect(screen.getByTestId("today-account-pnl-primary")).toHaveTextContent("+390.00");
+		expect(screen.getByTestId("today-account-pnl-primary")).toHaveTextContent("元");
+		expect(screen.getByTestId("today-account-section")).toHaveTextContent("主手工实盘");
+
+		// Directional contribution bars (positive right Market Up, negative left Market Down)
+		const bars = screen.getAllByTestId("contribution-bar-fill");
+		expect(bars.some((b) => b.getAttribute("data-direction") === "positive")).toBe(true);
+		expect(bars.some((b) => b.getAttribute("data-direction") === "negative")).toBe(true);
+
+		// Default account switching lives in /system/settings (no inline scope-creep dropdown)
+		expect(screen.queryByTestId("today-default-account-select")).toBeNull();
+		expect(screen.getByRole("link", { name: "偏好设置切换首页默认账户" })).toHaveAttribute("href", "/system/settings");
+
+		// Zero legacy Agent Brief, fake Northbound, or opacity-10 buttons
+		expect(screen.queryByText(/Agent 洞察/)).toBeNull();
+		expect(screen.queryByText(/北向资金/)).toBeNull();
+		expect(screen.queryByRole("button", { name: "决策证据" })).toBeNull();
+	});
+
+	it("expands inline reconciliation separating +390 holding P&L from +1,390 equity change", async () => {
+		render(<HomePage />, { wrapper: createWrapper() });
+
+		const toggleBtn = await screen.findByTestId("today-reconciliation-toggle");
+		expect(screen.queryByTestId("today-reconciliation-detail")).toBeNull();
+
+		fireEvent.click(toggleBtn);
+		const detail = screen.getByTestId("today-reconciliation-detail");
+		expect(detail).toHaveTextContent("+300.00");
+		expect(detail).toHaveTextContent("+100.00");
+		expect(detail).toHaveTextContent("−10.00");
+		expect(detail).toHaveTextContent("+390.00");
+		expect(detail).toHaveTextContent("+1,000.00");
+		expect(detail).toHaveTextContent("+1,390.00");
+		expect(detail).toHaveTextContent("恒等式核对一致");
+	});
+
+	it("renders watchlist alerts, active strategy signals, and supports J/K/Space quick-chart navigation", async () => {
+		const onSelectQuickChart = vi.fn();
+		render(
+			<HomePage
+				renderQuickChartSplit={({ children, open, target, onClose }) => {
+					if (open && target) onSelectQuickChart(target);
+					return (
+						<div>
+							{children}
+							{open && target && (
+								<div data-testid="mock-quick-chart">
+									<span>{target.name}</span>
+									<button type="button" onClick={onClose}>
+										关闭分屏
+									</button>
+								</div>
+							)}
+						</div>
+					);
+				}}
+			/>,
+			{ wrapper: createWrapper() },
+		);
+
+		expect(await screen.findByTestId("today-alerts-count")).toHaveTextContent("2");
+		expect(screen.getByText("ETF 斜率动量轮动")).toBeInTheDocument();
+
+		// Click contribution row & open via row Spacebar
+		const contribRow = screen.getByTestId("today-contribution-row-1000001");
+		fireEvent.click(contribRow);
+		fireEvent.keyDown(contribRow, { key: " " });
+		expect(screen.getByTestId("mock-quick-chart")).toHaveTextContent("贵州茅台");
+
+		// Global J advances to next navigable instrument and updates quick chart live
+		fireEvent.keyDown(window, { key: "j" });
+		expect(screen.getByTestId("mock-quick-chart")).toHaveTextContent("宁德时代");
+
+		// Global K steps back to previous instrument
+		fireEvent.keyDown(window, { key: "k" });
+		expect(screen.getByTestId("mock-quick-chart")).toHaveTextContent("贵州茅台");
+
+		// Global Space on same target toggles quick-chart split closed, then Space reopens
+		fireEvent.keyDown(window, { key: " " });
+		expect(screen.queryByTestId("mock-quick-chart")).toBeNull();
+		fireEvent.keyDown(window, { key: " " });
+		expect(screen.getByTestId("mock-quick-chart")).toHaveTextContent("贵州茅台");
+
+		// Press Enter on active contribution row navigates directly to Instrument Hub
+		fireEvent.keyDown(contribRow, { key: "Enter" });
+		expect(mockNavigate).toHaveBeenCalledWith(
+			expect.objectContaining({
+				to: "/instruments/$id",
+				params: { id: "1000001" },
+			}),
+		);
+
+		// Close via slot callback, then trigger alert row Spacebar
+		fireEvent.click(screen.getByRole("button", { name: "关闭分屏" }));
+		const alertRow = screen.getByTestId("today-alert-row-1000001");
+		fireEvent.click(alertRow);
+		fireEvent.keyDown(alertRow, { key: " " });
+		expect(onSelectQuickChart).toHaveBeenCalledWith(
+			expect.objectContaining({ instrumentId: 1000001, ticker: "600519.SH" }),
+		);
+	});
+
+	it("renders positive fee reversal, net_security_transfers, valuation_complete=false warning, accountsDegraded, and backend alert enums", async () => {
+		server.use(
+			http.get("*/api/v1/today/summary", () =>
+				HttpResponse.json({
+					success: true,
+					data: {
+						clock: { as_of_date: "2026-12-11", phase: "POST_CLOSE", is_historical: false },
+						data_available: true,
+						macro_pulse: {
+							cn_10y_yield: 0.018,
+							us_10y_yield: 0.042,
+							csi300_erp: 0.06,
+							fed_net_liquidity_bn_usd: 5800,
+							a_share_turnover_cny: 1.2e12,
+							limit_up_count: 10,
+							limit_down_count: 2,
+						},
+						market_breadth: {
+							trade_date: "2026-12-11",
+							up_count: 100,
+							down_count: 50,
+							flat_count: 10,
+							valid_count: 160,
+							suspended_count: 0,
+							limit_up_count: 10,
+							limit_down_count: 2,
+							broken_limit_count: 1,
+							up_ratio: 0.625,
+							core_indices: [],
+						},
+						account_pnl: {
+							account_id: "manual-main",
+							account_name: "主手工实盘",
+							account_kind: "manual",
+							as_of: "2026-12-11",
+							prev_as_of: "2026-12-10",
+							prev_equity: "100000.00",
+							curr_equity: "100660.00",
+							equity_change: "660.00",
+							daily_holding_pnl_after_fees: "410.00",
+							gross_holding_pnl: "400.00",
+							fees_and_taxes: "10.00",
+							net_external_flow: "0.00",
+							net_security_transfers: "250.00",
+							cash_income: "0.00",
+							valuation_complete: false,
+							missing_price_instruments: [1000099],
+							reconciles: true,
+							contributions: [],
+						},
+						watchlist_alerts: [
+							{
+								instrument_id: 1000005,
+								ts_code: "600005.SH",
+								name: "排雷枚举测试股",
+								close: 12.0,
+								pct_change: -0.02,
+								alert_flags: ["SHARE_UNLOCK", "INSIDER_REDUCTION", "NO_QUOTE"],
+								summary: "测试后端枚举标签",
+							},
+						],
+						active_strategy_signals: [],
+					},
+				}),
+			),
+		);
+
+		render(<HomePage accountsDegraded />, { wrapper: createWrapper() });
+
+		expect(await screen.findByTestId("today-accounts-degraded")).toBeInTheDocument();
+		expect(screen.getByTestId("today-valuation-incomplete")).toHaveTextContent("1000099");
+
+		// Expand reconciliation: fee reversal must stay positive "+10.00 元" and net_security_transfers must render
+		fireEvent.click(screen.getByTestId("today-reconciliation-toggle"));
+		const detail = screen.getByTestId("today-reconciliation-detail");
+		expect(detail).toHaveTextContent("+10.00 元");
+		expect(detail).toHaveTextContent("净证券转入/转出");
+		expect(detail).toHaveTextContent("+250.00 元");
+		expect(detail).toHaveTextContent("估值缺失");
+
+		// Backend enum keys map cleanly to Chinese alert labels
+		const alertRow = screen.getByTestId("today-alert-row-1000005");
+		expect(alertRow).toHaveTextContent("近30日解禁");
+		expect(alertRow).toHaveTextContent("大股东减持");
+		expect(alertRow).toHaveTextContent("行情缺值");
+	});
+
+	it("renders empty/degraded states, PRE_OPEN phase, cash income, unreconciled warning, and error retry cleanly", async () => {
+		server.use(
+			http.get("*/api/v1/today/summary", () =>
+				HttpResponse.json({
+					success: true,
+					data: {
+						clock: { as_of_date: "2026-12-10", phase: "PRE_OPEN", is_historical: false },
+						data_available: false,
+						macro_pulse: {
+							cn_10y_yield: null,
+							us_10y_yield: null,
+							csi300_erp: null,
+							fed_net_liquidity_bn_usd: null,
+							a_share_turnover_cny: null,
+							limit_up_count: 0,
+							limit_down_count: 0,
+						},
+						market_breadth: {
+							trade_date: null,
+							up_count: 0,
+							down_count: 0,
+							flat_count: 0,
+							valid_count: 0,
+							suspended_count: 0,
+							limit_up_count: 0,
+							limit_down_count: 0,
+							broken_limit_count: 0,
+							up_ratio: null,
+							core_indices: [{ index_code: "000300.SH", name: "沪深300", close: null, pct_change: 0 }],
+						},
+						account_pnl: {
+							account_id: "paper-main",
+							account_name: "模拟趋势账户",
+							account_kind: "paper",
+							as_of: "2026-12-10",
+							prev_as_of: null,
+							prev_equity: "100000.00",
+							curr_equity: "100050.00",
+							equity_change: "50.00",
+							daily_holding_pnl_after_fees: "0.00",
+							gross_holding_pnl: "0.00",
+							fees_and_taxes: "0.00",
+							net_external_flow: "0.00",
+							cash_income: "50.00",
+							reconciles: false,
+							contributions: [],
+						},
+						watchlist_alerts: [],
+						active_strategy_signals: [],
+					},
+				}),
+			),
+		);
+
+		render(<HomePage />, { wrapper: createWrapper() });
+
+		expect(await screen.findByTestId("today-data-unavailable")).toBeInTheDocument();
+		expect(screen.getByTestId("today-dateline")).toHaveTextContent("PRE_OPEN");
+		expect(screen.getByText("当日该账户无持仓或成交贡献记录。")).toBeInTheDocument();
+		expect(screen.getByText("当前自选标的在此时点无越线或排雷告警。")).toBeInTheDocument();
+		expect(screen.getByText("当前暂无活跃策略生成新信号。")).toBeInTheDocument();
+
+		fireEvent.click(screen.getByTestId("today-reconciliation-toggle"));
+		expect(screen.getByTestId("today-reconciliation-detail")).toHaveTextContent("存在估值缺口");
+		expect(screen.getByTestId("today-reconciliation-detail")).toHaveTextContent("股息与现金收益");
+	});
+
+	it("renders null account fallback and error retry state cleanly", async () => {
+		let failFirst = true;
+		server.use(
+			http.get("*/api/v1/today/summary", () => {
+				if (failFirst) {
+					failFirst = false;
+					return HttpResponse.json({ detail: "backend unavailable" }, { status: 500 });
+				}
+				return HttpResponse.json({
+					success: true,
+					data: {
+						clock: null,
+						data_available: true,
+						macro_pulse: {
+							cn_10y_yield: 0.018,
+							us_10y_yield: 0.042,
+							csi300_erp: 0.06,
+							fed_net_liquidity_bn_usd: 5800,
+							a_share_turnover_cny: 1.2e12,
+							limit_up_count: 10,
+							limit_down_count: 2,
+						},
+						market_breadth: {
+							trade_date: "2026-12-10",
+							up_count: 100,
+							down_count: 50,
+							flat_count: 10,
+							valid_count: 160,
+							suspended_count: 0,
+							limit_up_count: 10,
+							limit_down_count: 2,
+							broken_limit_count: 1,
+							up_ratio: 0.625,
+							core_indices: [],
+						},
+						account_pnl: null,
+						watchlist_alerts: [],
+						active_strategy_signals: [],
+					},
+				});
+			}),
+		);
+
+		render(<HomePage />, { wrapper: createWrapper() });
+
+		expect(await screen.findByText("今日驾驶舱数据加载失败")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: /重试/ }));
+		expect(await screen.findByText("尚未绑定有估值记录的手工或模拟账户。")).toBeInTheDocument();
+	});
+
+	it("shows continue-last-research rail with saved dual-curve preview or corrupt localStorage cold-start fallback", async () => {
+		saveRecentResearchSnapshot({
+			title: "ETF 动量 20D vs 60D 对比",
+			kind: "factor",
+			href: "/research/backtests/bt-001?compare=1",
+			dateRange: "2024-01-02 → 2026-12-10",
+			pinnedDate: "2026-10-15",
+			baselineLabel: "基准 沪深300",
+			variantLabel: "动量 20D",
+			dates: ["2026-09-01", "2026-10-15", "2026-12-10"],
+			baselineValues: [1.0, 1.04, 1.08],
+			variantValues: [1.0, 1.11, 1.22],
+		});
+
+		const { unmount } = render(<HomePage />, { wrapper: createWrapper() });
+		const rail = await screen.findByTestId("today-continue-rail");
+		expect(rail).toHaveTextContent("继续上次研究");
+		expect(rail).toHaveTextContent("因子");
+		expect(rail).toHaveTextContent("ETF 动量 20D vs 60D 对比");
+		expect(screen.getByRole("link", { name: /一键续研/ })).toHaveAttribute("href", "/research/backtests/bt-001");
+		unmount();
+
+		// Corrupt JSON in localStorage falls back cleanly to cold-start links
+		window.localStorage.setItem("ditto.recent-research.v1", "{bad-json");
+		render(<HomePage />, { wrapper: createWrapper() });
+		expect(await screen.findByText("因子实验室")).toBeInTheDocument();
+	});
+});

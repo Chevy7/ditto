@@ -1,10 +1,8 @@
 import type { ReactNode } from "react";
-import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
-import { ContextSection } from "@/components/domain/context-section";
+import { useCallback, useRef, useState } from "react";
 import { ContextBar, ContextBarItem, ContextBarSep } from "@/components/indicator/context-bar";
 import { Button } from "@/components/ui/button";
-import { Panel, PanelBody, PanelHeader, RadarLayout, StatusBar } from "@/features/shell";
-import { ErrorState } from "@/lib/error-boundary";
+import { Panel, PanelBody, PanelHeader, StatusBar } from "@/features/shell";
 import type { MarketContext } from "../api/market-evidence";
 import type {
 	MarketCatalogInstrument,
@@ -14,10 +12,27 @@ import type {
 	MarketObservationDatesQuery,
 } from "./market-view-contracts";
 import { observationDatesLabel } from "./market-view-contracts";
+import { MarketsETFView } from "./markets-etf-view";
+import { MarketsIndustryView, type MarketsQuickChartTarget } from "./markets-industry-view";
+import { MarketsMacroView } from "./markets-macro-view";
 
-const CONTEXT_CATEGORIES = new Set(["global", "rates", "fx", "commodity", "macro"]);
+export type MarketsViewMode = "macro" | "industry" | "etf";
 
-function countBy(items: readonly MarketCatalogInstrument[], field: "asset_class" | "exchange") {
+export interface MarketsQuickChartSlotProps {
+	readonly children: ReactNode;
+	readonly open: boolean;
+	readonly target: MarketsQuickChartTarget | null;
+	readonly onClose: () => void;
+	readonly returnFocusEl?: HTMLElement | null;
+}
+
+const VIEW_TABS: ReadonlyArray<{ readonly id: MarketsViewMode; readonly label: string; readonly subtitle: string }> = [
+	{ id: "macro", label: "宏观四象限", subtitle: "ERP · 中美利差 · 流动性 · 拥挤度" },
+	{ id: "industry", label: "申万行业热力图", subtitle: "成交额 / 流通市值双模 · 成分下钻" },
+	{ id: "etf", label: "ETF 轮动矩阵", subtitle: "六大类动量 · 斜率 R² · 净申赎 · QDII 滞后" },
+];
+
+function countBy(items: readonly MarketCatalogInstrument[], field: "exchange") {
 	const counts = new Map<string, number>();
 	for (const item of items) counts.set(item[field], (counts.get(item[field]) ?? 0) + 1);
 	return [...counts.entries()].sort(([left], [right]) => left.localeCompare(right));
@@ -37,11 +52,6 @@ function regimeLabel(label?: MarketContext["regime_label"]): string {
 	return "No conclusion";
 }
 
-function formatMetric(value: number, unit: string): string {
-	if (unit === "ratio") return `${(value * 100).toFixed(2)}%`;
-	return `${value.toFixed(3)} ${unit}`;
-}
-
 function contextSummary(context?: MarketContext): string {
 	if (!context) return "正在解析 exact source snapshots。";
 	if (context.status === "blocked") {
@@ -53,212 +63,60 @@ function contextSummary(context?: MarketContext): string {
 	return "结论由版本化公式计算，并保留 driver、影响链与 immutable evidence。";
 }
 
-function RegimePanel({ context }: { readonly context: MarketContext }) {
-	return (
-		<Panel data-info-level="l1" data-info-unit="market-regime">
-			<PanelHeader title="Regime" subtitle={context.feature_version} />
-			<PanelBody className="p-4">
-				<div className="flex items-end justify-between gap-4">
-					<div>
-						<p className="text-xs uppercase tracking-[0.14em] text-(--color-foreground-tertiary)">Conclusion</p>
-						<p className="mt-1 text-2xl font-semibold text-(--color-foreground)">{regimeLabel(context.regime_label)}</p>
-					</div>
-					<div className="text-right">
-						<p className="font-data text-2xl tabular-nums text-(--color-foreground)">
-							{context.regime_score === null ? "—" : context.regime_score.toFixed(3)}
-						</p>
-						<p className="text-xs text-(--color-foreground-tertiary)">normalized score</p>
-					</div>
-				</div>
-				<div className="mt-4 border-t border-(--color-border-subtle) pt-3">
-					<p className="text-xs text-(--color-foreground-tertiary)">{contextSummary(context)}</p>
-				</div>
-			</PanelBody>
-		</Panel>
-	);
-}
-
-function DriverPanel({ context }: { readonly context: MarketContext }) {
-	return (
-		<Panel data-info-level="l2" data-info-unit="regime-drivers">
-			<PanelHeader title="Driver attribution" count={context.drivers.length} />
-			<PanelBody className="p-3">
-				{context.drivers.length === 0 ? (
-					<p className="text-sm text-(--color-foreground-tertiary)">Blocked：没有可归因 driver。</p>
-				) : (
-					<div className="space-y-1.5">
-						{context.drivers.map((driver) => (
-							<div
-								key={driver.name}
-								className="grid grid-cols-[1fr_auto] items-center gap-3 rounded-(--radius-sm) bg-(--color-surface-muted) px-3 py-2"
-							>
-								<div>
-									<p className="font-code text-xs text-(--color-foreground)">{driver.name}</p>
-									<p className="text-xs text-(--color-foreground-tertiary)">{driver.category}</p>
-								</div>
-								<span
-									className={
-										driver.direction === "supportive"
-											? "font-data text-sm text-(--color-accent)"
-											: driver.direction === "pressuring"
-												? "font-data text-sm text-(--color-foreground-secondary)"
-												: "font-data text-sm text-(--color-foreground-secondary)"
-									}
-								>
-									{driver.contribution >= 0 ? "+" : ""}
-									{driver.contribution.toFixed(3)}
-								</span>
-							</div>
-						))}
-					</div>
-				)}
-			</PanelBody>
-		</Panel>
-	);
-}
-
-function FactsPanel({ context }: { readonly context: MarketContext }) {
-	const metrics = context.metrics.filter((metric) => CONTEXT_CATEGORIES.has(metric.category));
-	return (
-		<Panel data-info-level="l2" data-info-unit="macro-cross-market">
-			<PanelHeader title="Macro & Cross-Market" count={metrics.length} />
-			<PanelBody>
-				{metrics.length === 0 ? (
-					<p className="p-4 text-sm text-(--color-foreground-tertiary)">没有通过 PIT cutoff 的宏观或跨市场事实。</p>
-				) : (
-					<div className="divide-y divide-(--color-border-subtle)">
-						{metrics.map((metric) => (
-							<div key={`${metric.category}:${metric.name}`} className="grid grid-cols-[1fr_auto] gap-4 px-4 py-3">
-								<div className="min-w-0">
-									<p className="font-code text-xs text-(--color-foreground)">{metric.name}</p>
-									<p className="mt-0.5 truncate text-xs text-(--color-foreground-tertiary)">{metric.evidence_ref}</p>
-								</div>
-								<div className="text-right">
-									<p className="font-data text-sm tabular-nums text-(--color-foreground)">
-										{formatMetric(metric.value, metric.unit)}
-									</p>
-									<p className="text-xs text-(--color-foreground-tertiary)">
-										{metric.category} · {metric.trend} · {metric.freshness}
-									</p>
-								</div>
-							</div>
-						))}
-					</div>
-				)}
-			</PanelBody>
-		</Panel>
-	);
-}
-
-function ImpactPanel({ context }: { readonly context: MarketContext }) {
-	return (
-		<Panel data-info-level="l2" data-info-unit="market-impact-chain">
-			<PanelHeader title="Downstream impact chain" count={context.impacts.length} />
-			<PanelBody>
-				<div className="divide-y divide-(--color-border-subtle)">
-					{context.impacts.map((impact) => (
-						<div
-							key={`${impact.target_domain}:${impact.target}`}
-							className="grid grid-cols-[6rem_1fr_auto] gap-3 px-4 py-3 text-sm"
-						>
-							<span className="font-code text-xs uppercase text-(--color-foreground-tertiary)">
-								{impact.target_domain}
-							</span>
-							<span className="text-(--color-foreground)">{impact.target}</span>
-							<span className="text-xs text-(--color-foreground-secondary)">
-								{impact.direction} · {impact.rationale_driver}
-							</span>
-						</div>
-					))}
-					{context.impacts.length === 0 && (
-						<p className="p-4 text-sm text-(--color-foreground-tertiary)">Blocked 状态不生成下游影响。</p>
-					)}
-				</div>
-			</PanelBody>
-		</Panel>
-	);
-}
-
-function EvidenceRail({
-	context,
-	exchangeCounts,
-}: {
-	readonly context?: MarketContext | undefined;
-	readonly exchangeCounts: [string, number][];
-}) {
-	return (
-		<div className="space-y-3 p-3">
-			<Panel data-info-level="l1" data-info-unit="market-context-evidence">
-				<PanelHeader title="PIT evidence" subtitle={context?.feature_version} />
-				<PanelBody className="p-3">
-					{context ? (
-						<div className="space-y-3">
-							<div>
-								<p className="text-xs text-(--color-foreground-tertiary)">as_of / knowledge / publication</p>
-								<p className="mt-1 break-all font-code text-xs text-(--color-foreground-secondary)">{context.as_of}</p>
-								<p className="break-all font-code text-xs text-(--color-foreground-tertiary)">
-									{context.knowledge_cutoff}
-								</p>
-								<p className="break-all font-code text-xs text-(--color-foreground-tertiary)">
-									{context.publication_cutoff}
-								</p>
-							</div>
-							<div className="border-t border-(--color-border-subtle) pt-3">
-								<p className="text-xs text-(--color-foreground-tertiary)">Exact source snapshots</p>
-								<ul className="mt-1 space-y-1">
-									{context.source_snapshot_ids.map((snapshotId) => (
-										<li key={snapshotId} className="break-all font-code text-xs text-(--color-foreground-secondary)">
-											{snapshotId}
-										</li>
-									))}
-								</ul>
-							</div>
-							{context.uncertainties.length > 0 && (
-								<div className="border-t border-(--color-border-subtle) pt-3">
-									<p className="text-xs text-(--color-risk-warning)">{context.uncertainties.join(" · ")}</p>
-								</div>
-							)}
-						</div>
-					) : (
-						<p className="text-sm text-(--color-foreground-tertiary)">等待 source snapshot evidence。</p>
-					)}
-				</PanelBody>
-			</Panel>
-			<Panel data-info-level="l2" data-info-unit="exchange-coverage">
-				<PanelHeader title="交易所覆盖" subtitle="metadata identities" />
-				<PanelBody className="p-3">
-					<div className="space-y-2">
-						{exchangeCounts.map(([exchange, count]) => (
-							<div
-								key={exchange}
-								className="flex items-center justify-between rounded-md bg-(--color-surface-muted) px-3 py-2"
-							>
-								<span className="font-mono text-sm">{exchange}</span>
-								<span className="font-data text-sm text-(--color-foreground-tertiary)">{count}</span>
-							</div>
-						))}
-					</div>
-				</PanelBody>
-			</Panel>
-		</div>
-	);
-}
-
 export function MarketsPage({
 	catalogQuery,
 	summaryQuery,
 	contextQuery,
 	observationQuery,
 	etfCandidates,
-	h10Rates,
+	view = "macro",
+	onViewChange,
+	historicalClockLabel = null,
+	renderQuickChartSplit,
 }: {
 	readonly catalogQuery: MarketCatalogQuery;
 	readonly summaryQuery?: MarketCatalogSummaryQuery;
 	readonly contextQuery: MarketContextQuery;
 	readonly observationQuery: MarketObservationDatesQuery;
 	readonly etfCandidates?: ReactNode;
-	readonly h10Rates?: ReactNode;
+	readonly view?: MarketsViewMode;
+	readonly onViewChange?: (next: MarketsViewMode) => void;
+	readonly historicalClockLabel?: string | null;
+	readonly renderQuickChartSplit?: (props: MarketsQuickChartSlotProps) => ReactNode;
 }) {
+	const [localView, setLocalView] = useState<MarketsViewMode>(view);
+	const activeView = onViewChange ? view : localView;
+	const handleSelectView = (next: MarketsViewMode) => {
+		setLocalView(next);
+		onViewChange?.(next);
+	};
+
+	const [quickChartOpen, setQuickChartOpen] = useState(false);
+	const [quickChartTarget, setQuickChartTarget] = useState<MarketsQuickChartTarget | null>(null);
+	const returnFocusRef = useRef<HTMLElement | null>(null);
+
+	const handleToggleQuickChart = useCallback(
+		(target: MarketsQuickChartTarget, el: HTMLElement | null) => {
+			returnFocusRef.current = el;
+			if (quickChartOpen && quickChartTarget?.instrumentId === target.instrumentId) {
+				setQuickChartOpen(false);
+				return;
+			}
+			setQuickChartTarget(target);
+			setQuickChartOpen(true);
+		},
+		[quickChartOpen, quickChartTarget],
+	);
+
+	const handleActiveInstrumentChange = useCallback(
+		(target: MarketsQuickChartTarget) => {
+			if (quickChartOpen) {
+				setQuickChartTarget(target);
+			}
+		},
+		[quickChartOpen],
+	);
+
 	const items = catalogQuery.data?.items ?? [];
 	const exchangeCounts: Array<[string, number]> = summaryQuery?.data
 		? Object.entries(summaryQuery.data.exchangeCounts).sort(([left], [right]) => left.localeCompare(right))
@@ -266,140 +124,152 @@ export function MarketsPage({
 	const totalInstruments = summaryQuery?.data?.total ?? catalogQuery.data?.total;
 	const context = contextQuery.isError ? undefined : contextQuery.data;
 
-	return (
-		<>
-			<RadarLayout
-				className="pb-(--height-status-bar)"
-				contextBar={
-					<ContextBar>
-						<ContextBarItem
-							label="市场上下文"
-							value={contextQuery.isError ? "加载失败" : statusLabel(context?.status)}
-							color="muted"
+	const workspaceContent = (
+		<div className="flex min-h-full flex-col pb-(--height-status-bar)">
+			{/* Top Context Bar: Observation Anchor, Coverage, Regime, and Status */}
+			<ContextBar>
+				<ContextBarItem
+					label="市场上下文"
+					value={contextQuery.isError ? "加载失败" : statusLabel(context?.status)}
+					color="muted"
+					className={
+						context?.status === "ready"
+							? "[&>span:last-child]:text-(--color-system-healthy)"
+							: context?.status === "blocked"
+								? "[&>span:last-child]:text-(--color-system-down)"
+								: context?.status === "degraded"
+									? "[&>span:last-child]:text-(--color-risk-warning)"
+									: undefined
+					}
+				/>
+				<ContextBarSep />
+				<ContextBarItem
+					data-info-level="l1"
+					data-info-unit="market-observation-anchor"
+					label={historicalClockLabel ? "历史观测时点" : "最新行情日"}
+					value={
+						historicalClockLabel ??
+						observationDatesLabel(observationQuery.data, observationQuery.isError, observationQuery.isLoading)
+					}
+				/>
+				<ContextBarSep />
+				<ContextBarItem label="Regime" value={regimeLabel(context?.regime_label)} />
+				<ContextBarSep />
+				<ContextBarItem
+					label="标的覆盖"
+					value={
+						summaryQuery?.isError && catalogQuery.isError
+							? "加载失败"
+							: totalInstruments !== undefined
+								? `${totalInstruments} 个标的`
+								: "加载中"
+					}
+				/>
+				{exchangeCounts.length > 0 && (
+					<>
+						<ContextBarSep />
+						<ContextBarItem label="交易所" value={exchangeCounts.map(([ex, cnt]) => `${ex} ${cnt}`).join(" · ")} />
+					</>
+				)}
+			</ContextBar>
+
+			{/* Same-page 3-View Switcher Bar */}
+			<div
+				role="tablist"
+				aria-label="市场总览视角"
+				data-testid="markets-v2-view-tabs"
+				className="flex flex-wrap items-center gap-1 border-b border-(--color-border-subtle) bg-(--color-surface-strip) px-(--density-gutter) py-2"
+			>
+				{VIEW_TABS.map((tab) => {
+					const selected = activeView === tab.id;
+					return (
+						<button
+							key={tab.id}
+							type="button"
+							role="tab"
+							aria-selected={selected}
+							data-testid={`markets-view-tab-${tab.id}`}
+							onClick={() => handleSelectView(tab.id)}
 							className={
-								context?.status === "ready"
-									? "[&>span:last-child]:text-(--color-system-healthy)"
-									: context?.status === "blocked"
-										? "[&>span:last-child]:text-(--color-system-down)"
-										: context?.status === "degraded"
-											? "[&>span:last-child]:text-(--color-risk-warning)"
-											: undefined
+								selected
+									? "rounded-(--radius-sm) border border-(--brand-accent) bg-(--color-surface-1) px-3 py-1.5 text-left text-xs font-medium text-(--color-foreground)"
+									: "rounded-(--radius-sm) border border-transparent px-3 py-1.5 text-left text-xs text-(--color-foreground-secondary) hover:bg-(--color-interaction-hover-subtle-bg) hover:text-(--color-foreground)"
 							}
-						/>
-						<ContextBarSep />
-						<ContextBarItem
-							data-info-level="l1"
-							data-info-unit="market-observation-anchor"
-							label="最新行情日"
-							value={observationDatesLabel(observationQuery.data, observationQuery.isError, observationQuery.isLoading)}
-						/>
-						<ContextBarSep />
-						<ContextBarItem label="Regime" value={regimeLabel(context?.regime_label)} />
-						<ContextBarSep />
-						<ContextBarItem label="Snapshots" value={context?.source_snapshot_ids.length ?? 0} />
-						<ContextBarSep />
-						<ContextBarItem
-							label="标的覆盖"
-							value={
-								summaryQuery?.isError && catalogQuery.isError
-									? "加载失败"
-									: totalInstruments !== undefined
-										? `${totalInstruments} 个标的`
-										: "加载中"
-							}
-						/>
-					</ContextBar>
-				}
-				scopeStrip={
+						>
+							<span>{tab.label}</span>
+							<span className="ml-2 hidden text-(--color-foreground-tertiary) xl:inline">{tab.subtitle}</span>
+						</button>
+					);
+				})}
+			</div>
+
+			{/* Primary Markets v2 Active View */}
+			<div className="flex flex-col gap-(--section-gap) p-(--density-panel-padding)">
+				{activeView === "macro" && <MarketsMacroView />}
+				{activeView === "industry" && (
+					<MarketsIndustryView
+						onToggleQuickChart={handleToggleQuickChart}
+						onActiveInstrumentChange={handleActiveInstrumentChange}
+					/>
+				)}
+				{activeView === "etf" && (
+					<MarketsETFView
+						onToggleQuickChart={handleToggleQuickChart}
+						onActiveInstrumentChange={handleActiveInstrumentChange}
+					/>
+				)}
+
+				{/* Lower Band: Fail-Closed MarketContext PIT Boundary + ETF Research Allocation Workbench */}
+				<div className="space-y-(--section-gap) border-t border-(--color-border-subtle) pt-4">
 					<div
-						data-info-level="l1"
+						data-info-level="l2"
 						data-info-unit="market-boundary"
-						className="border-l-2 border-l-(--color-accent) bg-(--color-surface-1) px-4 py-2"
+						className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-4 py-2.5 text-xs"
 					>
-						<div className="flex flex-wrap items-center gap-3">
-							<div className="min-w-0 flex-1">
-								<p className="text-sm font-medium text-(--color-foreground)">市场覆盖</p>
-								<p className="mt-0.5 text-xs text-(--color-foreground-tertiary)">
-									{contextQuery.isError ? "市场上下文加载失败，当前用途不可用。" : contextSummary(context)}{" "}
-									市场上下文仍未加载价格、涨跌、资金流或相关性。
-								</p>
-							</div>
+						<div className="flex flex-wrap items-center justify-between gap-2">
+							<span className="font-medium text-(--color-foreground)">市场覆盖</span>
+							<span className="text-(--color-foreground-tertiary)">
+								{contextQuery.isError ? "市场上下文加载失败，当前用途不可用。" : contextSummary(context)}
+								{context ? ` · ${context.feature_version} · 快照 ${context.source_snapshot_ids.length}` : ""}
+							</span>
 						</div>
 					</div>
-				}
-				main={
-					<div className="flex min-h-[42rem] flex-col gap-(--section-gap) p-(--density-panel-padding)">
-						{contextQuery.isLoading && <LoadingSkeleton variant="table" rows={5} />}
-						{contextQuery.isError && (
-							<Panel data-info-level="l1" data-info-unit="market-context-error">
-								<PanelHeader title="市场上下文加载失败" />
-								<PanelBody className="p-4">
-									<p role="alert" className="text-sm text-(--color-system-down)">
-										无法解析 exact source snapshots；没有回退到 latest 数据。
-									</p>
-									<Button variant="outline" size="sm" onClick={() => void contextQuery.refetch()}>
-										重试市场上下文
-									</Button>
-								</PanelBody>
-							</Panel>
-						)}
-						{context && (
-							<>
-								<div className="grid gap-(--section-gap) xl:grid-cols-[minmax(0,1.1fr)_minmax(18rem,0.9fr)]">
-									<RegimePanel context={context} />
-									<DriverPanel context={context} />
-								</div>
-								<FactsPanel context={context} />
-								<ImpactPanel context={context} />
-							</>
-						)}
-						{h10Rates}
-						{catalogQuery.isLoading && <LoadingSkeleton variant="table" rows={5} />}
-						{catalogQuery.isError && <ErrorState onRetry={() => void catalogQuery.refetch()} />}
-						{catalogQuery.data && (
-							<ContextSection
-								title="标的身份目录"
-								count={catalogQuery.data.total}
-								data-info-level="l3"
-								data-info-unit="instrument-directory"
-							>
-								<div className="overflow-x-auto">
-									<table className="w-full text-sm">
-										<thead className="text-left text-xs text-(--color-foreground-tertiary)">
-											<tr>
-												{["名称", "代码", "资产类别", "交易所", "状态"].map((label) => (
-													<th key={label} className="px-3 py-2 font-medium">
-														{label}
-													</th>
-												))}
-											</tr>
-										</thead>
-										<tbody>
-											{items.map((item) => (
-												<tr
-													key={item.instrument_id}
-													data-info-level="l3"
-													data-info-unit="instrument-row"
-													className="border-t border-(--color-border-subtle)"
-												>
-													<td className="px-3 py-2 font-medium">{item.name}</td>
-													<td className="px-3 py-2 font-mono text-(--color-foreground-secondary)">{item.ticker}</td>
-													<td className="px-3 py-2">{item.asset_class}</td>
-													<td className="px-3 py-2">{item.exchange}</td>
-													<td className="px-3 py-2">{item.is_active ? "活跃" : "非活跃"}</td>
-												</tr>
-											))}
-										</tbody>
-									</table>
-								</div>
-							</ContextSection>
-						)}
-						{etfCandidates}
-					</div>
-				}
-				rightRail={<EvidenceRail context={context} exchangeCounts={exchangeCounts} />}
-			/>
+
+					{contextQuery.isError && (
+						<Panel data-info-level="l1" data-info-unit="market-context-error">
+							<PanelHeader title="市场上下文加载失败" />
+							<PanelBody className="flex flex-wrap items-center justify-between gap-3 p-3">
+								<p role="alert" className="text-xs text-(--color-system-down)">
+									无法解析 exact source snapshots；没有回退到 latest 数据。
+								</p>
+								<Button variant="outline" size="xs" onClick={() => void contextQuery.refetch()}>
+									重试市场上下文
+								</Button>
+							</PanelBody>
+						</Panel>
+					)}
+
+					{etfCandidates}
+				</div>
+			</div>
+
 			<StatusBar />
-		</>
+		</div>
 	);
+
+	if (renderQuickChartSplit) {
+		return (
+			<>
+				{renderQuickChartSplit({
+					children: workspaceContent,
+					open: quickChartOpen,
+					target: quickChartTarget,
+					onClose: () => setQuickChartOpen(false),
+					returnFocusEl: returnFocusRef.current,
+				})}
+			</>
+		);
+	}
+
+	return workspaceContent;
 }

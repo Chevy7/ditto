@@ -9,7 +9,6 @@ import { server } from "@/mocks/server";
 import { InstrumentChartView } from "./instrument-chart-view";
 import { InstrumentHubPage } from "./instrument-hub-page";
 import { InstrumentMetaStrip } from "./instrument-meta-strip";
-import { InstrumentOverview } from "./instrument-overview";
 import { InstrumentPageOverlays } from "./instrument-page-overlays";
 
 vi.mock("@tanstack/react-router", async () => {
@@ -62,19 +61,6 @@ describe("InstrumentMetaStrip", () => {
 		await expect(screen.findByText("交易中")).resolves.toBeInTheDocument();
 		await expect(screen.findByText("2001-08-27")).resolves.toBeInTheDocument();
 		expect(screen.queryByText("白酒")).not.toBeInTheDocument();
-	});
-});
-
-describe("InstrumentOverview", () => {
-	it("渲染可追溯的标的档案", async () => {
-		render(<InstrumentOverview id="1000001" />, { wrapper: createWrapper() });
-		await expect(screen.findByText("标的档案")).resolves.toBeInTheDocument();
-		await expect(screen.findByText("1000001")).resolves.toBeInTheDocument();
-	});
-
-	it("明确基本面未默认加载的原因", async () => {
-		render(<InstrumentOverview id="1000001" />, { wrapper: createWrapper() });
-		await expect(screen.findByText(/实验数据默认关闭/)).resolves.toBeInTheDocument();
 	});
 });
 

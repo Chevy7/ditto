@@ -1,162 +1,542 @@
-import { useState } from "react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FlowBar } from "@/components/data/flow-bar";
+import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
-import { CommandCenterLayout, SidebarToggle, useUIPreferences } from "@/features/shell";
-import type { PendingAction } from "@/types";
-import { type LoadMarketContext, usePendingActions } from "../hooks";
-import { AgentFindingsSection } from "./agent-findings-section";
-import { BannerSection } from "./banner-section";
-import { DataHealthSection } from "./data-health-section";
-import { GlobalAlertsSection } from "./global-alerts-section";
-import { HomeCollapsedSidebar } from "./home-collapsed-sidebar";
-import {
-	HomeDecisionEvidenceDrawer,
-	HomeOrderHandoffDialog,
-	HomeSignalEvidenceDrawer,
-	HomeWorkspaceSettingsSheet,
-} from "./home-overlays";
-import { MarketPulseSection } from "./market-pulse-section";
-import { PriorityQueueSection } from "./priority-queue-section";
-import { PulseSection } from "./pulse-section";
-import { ResearchProgressSection } from "./research-progress-section";
+import { StatusBar, useUIPreferences } from "@/features/shell";
+import { ErrorState } from "@/lib/error-boundary";
+import { formatSignedPct, pctDirectionClass } from "@/lib/format-market";
+import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
+import type { HomeAccountOption, WatchlistAlertResponse } from "../api/today-summary";
+import { useTodaySummary } from "../hooks";
+import { TodayAccountSection } from "./today-account-section";
+import { type RecentResearchSnapshot, TodayContinueRail } from "./today-continue-rail";
+import { TodayMacroStrip } from "./today-macro-strip";
 
-/**
- * HomePage — Command Center layout.
- * Matches prototype: pulse strip (full width) + main/sidebar.
- *
- * Layout measurements from prototype (page-home.html):
- *   shell-main: flex column, padding 16px, gap 24px
- *   main-primary: flex 0 0 auto, content-sized, gap var(--density-section-gap)
- *   shell-secondary: grid 1fr/1fr, flex 1
- */
-export function HomePage({ loadMarketContext }: { readonly loadMarketContext?: LoadMarketContext | undefined }) {
-	const { sidebarCollapsed, toggleSidebarCollapsed } = useUIPreferences();
-	const { data: pendingActions } = usePendingActions();
-	const [selectedAction, setSelectedAction] = useState<{ id: string; scopeQuery: PendingAction["scopeQuery"] } | null>(
-		null,
+export interface TodayQuickChartTarget {
+	readonly instrumentId: number;
+	readonly ticker: string;
+	readonly name: string;
+	readonly observeDate?: string | null;
+}
+
+export interface TodayQuickChartSlotProps {
+	readonly children: ReactNode;
+	readonly open: boolean;
+	readonly target: TodayQuickChartTarget | null;
+	readonly onClose: () => void;
+	readonly returnFocusEl?: HTMLElement | null;
+}
+
+export interface HomePageProps {
+	readonly availableAccounts?: readonly HomeAccountOption[];
+	readonly accountsDegraded?: boolean;
+	readonly recentResearch?: RecentResearchSnapshot | null;
+	readonly renderQuickChartSplit?: (props: TodayQuickChartSlotProps) => ReactNode;
+}
+
+const ALERT_FLAG_LABELS: Readonly<Record<string, string>> = {
+	LIMIT_UP: "涨停",
+	LIMIT_DOWN: "跌停",
+	LARGE_MOVE_UP: "涨幅 ≥5%",
+	LARGE_MOVE_DOWN: "跌幅 ≥5%",
+	SUSPENDED: "停牌",
+	ADJ_QUARANTINED: "复权隔离",
+	SHARE_UNLOCK: "近30日解禁",
+	UNLOCK_30D: "近30日解禁",
+	INSIDER_REDUCTION: "大股东减持",
+	INSIDER_SELL_30D: "大股东减持",
+	NO_QUOTE: "行情缺值",
+	DQ_ANOMALY: "DQ 异常",
+};
+
+export function HomePage({
+	availableAccounts = [],
+	accountsDegraded = false,
+	recentResearch,
+	renderQuickChartSplit,
+}: HomePageProps) {
+	const defaultHomeAccount = useUIPreferences((state) => state.defaultHomeAccount);
+	const summaryQuery = useTodaySummary(defaultHomeAccount, availableAccounts);
+	const navigate = useNavigate();
+
+	const [activeInstrumentId, setActiveInstrumentId] = useState<number | null>(null);
+	const [quickChartOpen, setQuickChartOpen] = useState(false);
+	const [quickChartTarget, setQuickChartTarget] = useState<TodayQuickChartTarget | null>(null);
+	const returnFocusRef = useRef<HTMLElement | null>(null);
+
+	const openInstrumentFullScreen = useCallback(
+		(instrumentId: number, observeDate?: string | null) => {
+			void navigate({
+				to: "/instruments/$id",
+				params: { id: String(instrumentId) },
+				search: {
+					tab: "chart",
+					...(observeDate ? { observeDate } : {}),
+				},
+			});
+		},
+		[navigate],
 	);
-	const [signalEvidenceOpen, setSignalEvidenceOpen] = useState(false);
-	const [orderHandoffOpen, setOrderHandoffOpen] = useState(false);
-	const [workspaceSettingsOpen, setWorkspaceSettingsOpen] = useState(false);
-	const [decisionEvidenceOpen, setDecisionEvidenceOpen] = useState(false);
-	const action = selectedAction
-		? (pendingActions?.actions.find(
-				(item) => item.id === selectedAction.id && item.scopeQuery === selectedAction.scopeQuery,
-			) ?? null)
-		: null;
 
-	const selectAction = (action: PendingAction) => {
-		setSelectedAction({ id: action.id, scopeQuery: action.scopeQuery });
-		setSignalEvidenceOpen(true);
+	const summary = summaryQuery.data;
+
+	const navigableTargets = useMemo<readonly TodayQuickChartTarget[]>(() => {
+		if (!summary) return [];
+		const seen = new Set<number>();
+		const list: TodayQuickChartTarget[] = [];
+		for (const item of summary.account_pnl?.contributions ?? []) {
+			if (seen.has(item.instrument_id)) continue;
+			seen.add(item.instrument_id);
+			list.push({
+				instrumentId: item.instrument_id,
+				ticker: item.ts_code ?? `#${item.instrument_id}`,
+				name: item.name ?? `#${item.instrument_id}`,
+				observeDate: summary.account_pnl?.as_of ?? summary.market_breadth.trade_date ?? null,
+			});
+		}
+		for (const alert of summary.watchlist_alerts ?? []) {
+			if (seen.has(alert.instrument_id)) continue;
+			seen.add(alert.instrument_id);
+			list.push({
+				instrumentId: alert.instrument_id,
+				ticker: alert.ts_code,
+				name: alert.name,
+				observeDate: alert.trade_date ?? summary.market_breadth.trade_date ?? null,
+			});
+		}
+		return list;
+	}, [summary]);
+
+	const openQuickChartFor = useCallback(
+		(target: TodayQuickChartTarget, el: HTMLElement | null) => {
+			returnFocusRef.current = el;
+			setActiveInstrumentId(target.instrumentId);
+			if (quickChartOpen && quickChartTarget?.instrumentId === target.instrumentId) {
+				setQuickChartOpen(false);
+				return;
+			}
+			setQuickChartTarget(target);
+			setQuickChartOpen(true);
+		},
+		[quickChartOpen, quickChartTarget],
+	);
+
+	useEffect(() => {
+		if (navigableTargets.length === 0) return;
+		return attachGlobalShortcuts({
+			onListKey: (key) => {
+				if (key !== "j" && key !== "k" && key !== "space" && key !== "enter") return;
+				const currentIdx = navigableTargets.findIndex((item) => item.instrumentId === activeInstrumentId);
+				if (key === "j") {
+					const nextIdx = currentIdx < 0 ? 0 : Math.min(navigableTargets.length - 1, currentIdx + 1);
+					const next = navigableTargets[nextIdx];
+					if (next) {
+						setActiveInstrumentId(next.instrumentId);
+						if (quickChartOpen) setQuickChartTarget(next);
+					}
+					return;
+				}
+				if (key === "k") {
+					const prevIdx = currentIdx <= 0 ? 0 : currentIdx - 1;
+					const prev = navigableTargets[prevIdx];
+					if (prev) {
+						setActiveInstrumentId(prev.instrumentId);
+						if (quickChartOpen) setQuickChartTarget(prev);
+					}
+					return;
+				}
+				if (key === "space") {
+					const current = navigableTargets[currentIdx >= 0 ? currentIdx : 0];
+					if (current) {
+						openQuickChartFor(current, document.activeElement as HTMLElement | null);
+					}
+					return;
+				}
+				if (key === "enter") {
+					const current = navigableTargets[currentIdx >= 0 ? currentIdx : 0];
+					if (current) {
+						openInstrumentFullScreen(current.instrumentId, current.observeDate ?? null);
+					}
+				}
+			},
+		});
+	}, [navigableTargets, activeInstrumentId, quickChartOpen, openQuickChartFor, openInstrumentFullScreen]);
+
+	const handleAlertKeyDown = (event: ReactKeyboardEvent<HTMLTableRowElement>, alert: WatchlistAlertResponse) => {
+		if (event.key === " " || event.key === "Spacebar") {
+			event.preventDefault();
+			openQuickChartFor(
+				{
+					instrumentId: alert.instrument_id,
+					ticker: alert.ts_code,
+					name: alert.name,
+					observeDate: alert.trade_date ?? summary?.market_breadth.trade_date ?? null,
+				},
+				event.currentTarget,
+			);
+			return;
+		}
+		if (event.key === "Enter") {
+			const tag = (event.target as HTMLElement | null)?.tagName?.toUpperCase();
+			if (tag !== "A" && tag !== "BUTTON") {
+				event.preventDefault();
+				openInstrumentFullScreen(alert.instrument_id, alert.trade_date ?? summary?.market_breadth.trade_date ?? null);
+			}
+		}
 	};
 
-	const prepareOrderHandoff = () => {
-		setSignalEvidenceOpen(false);
-		setOrderHandoffOpen(true);
-	};
+	const watchlistAlerts = summary?.watchlist_alerts ?? [];
+	const activeStrategySignals = summary?.active_strategy_signals ?? [];
+	const triggerCount = watchlistAlerts.length + activeStrategySignals.length;
+	const breadth = summary?.market_breadth;
+	const coreIndices = breadth?.core_indices ?? [];
+	const upPctText =
+		breadth?.up_ratio !== null && breadth?.up_ratio !== undefined ? `${(breadth.up_ratio * 100).toFixed(1)}%` : "—";
 
-	return (
-		<>
-			<CommandCenterLayout
-				pulse={<PulseSection />}
-				main={
-					<div
-						data-slot="home-main"
-						className="relative flex h-full min-h-0 flex-col gap-(--density-section-gap) overflow-hidden px-(--density-gutter) pt-[43px] pb-(--density-gutter)"
-					>
-						<div
-							aria-hidden="true"
-							className="absolute top-4 right-(--density-gutter) left-(--density-gutter) border-t border-(--color-border-subtle)"
-						/>
-						<div className="absolute top-2 right-(--density-gutter) flex items-center gap-2">
-							<Button
-								type="button"
-								variant="ghost"
-								size="sm"
-								aria-label="决策证据"
-								title="决策证据"
-								className="max-[1279px]:w-7 max-[1279px]:border-transparent max-[1279px]:bg-transparent max-[1279px]:px-0"
-								onClick={() => setDecisionEvidenceOpen(true)}
-							>
-								<svg aria-hidden="true" className="hidden max-[1279px]:block" viewBox="0 0 20 20" fill="none">
-									<path d="M5 3.5h10v13H5zM7.5 7h5M7.5 10h5M7.5 13h3" stroke="currentColor" strokeWidth="1.4" />
-								</svg>
-								<span className="max-[1279px]:sr-only">决策证据</span>
-							</Button>
-							<Button
-								type="button"
-								variant="outline"
-								size="sm"
-								aria-label="工作台设置"
-								title="工作台设置"
-								className="max-[1279px]:w-7 max-[1279px]:border-transparent max-[1279px]:bg-transparent max-[1279px]:px-0"
-								onClick={() => setWorkspaceSettingsOpen(true)}
-							>
-								<svg aria-hidden="true" className="hidden max-[1279px]:block" viewBox="0 0 20 20" fill="none">
-									<circle cx="10" cy="10" r="2.4" stroke="currentColor" strokeWidth="1.4" />
-									<path
-										d="M10 3v2M10 15v2M3 10h2M15 10h2M5.1 5.1l1.4 1.4M13.5 13.5l1.4 1.4M14.9 5.1l-1.4 1.4M6.5 13.5l-1.4 1.4"
-										stroke="currentColor"
-										strokeWidth="1.4"
-										strokeLinecap="round"
-									/>
-								</svg>
-								<span className="max-[1279px]:sr-only">工作台设置</span>
-							</Button>
-						</div>
-						{/* main-primary: Decision Banner + Priority Queue + Workspace Placeholder */}
-						<div
-							data-slot="home-primary"
-							className="flex min-h-0 flex-none flex-col gap-(--density-section-gap) overflow-hidden"
-						>
-							<BannerSection />
-							<PriorityQueueSection onSelectAction={selectAction} />
-						</div>
+	const mainCanvas = (
+		<div className="flex min-h-full flex-col pb-(--height-status-bar)">
+			<div className="grid min-h-0 flex-1 grid-cols-1 min-[900px]:grid-cols-[minmax(0,1fr)_clamp(244px,23vw,308px)]">
+				{/* Narrow (<900px): Continue-research collapses into top single-row strip */}
+				<div className="order-1 min-[900px]:order-2">
+					<TodayContinueRail snapshot={recentResearch ?? null} />
+				</div>
 
-						{/* shell-secondary: Research + Findings side by side */}
-						<div
-							data-slot="home-secondary"
-							className="grid h-[508px] min-h-0 flex-none grid-cols-2 gap-[var(--density-gutter)] overflow-hidden rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-panel-base)"
-						>
-							<ResearchProgressSection />
-							<AgentFindingsSection loadMarketContext={loadMarketContext} />
+				{/* Today A Continuous Canvas (.day-sheet) */}
+				<div
+					data-testid="today-canvas"
+					className="day-sheet order-2 flex min-w-0 flex-col bg-(--color-surface-1) min-[900px]:order-1"
+				>
+					{summaryQuery.isLoading ? (
+						<div className="space-y-4 p-(--density-panel-padding)">
+							<LoadingSkeleton variant="panel" rows={4} />
+							<LoadingSkeleton variant="table" rows={5} />
 						</div>
-					</div>
-				}
-				sidebar={
-					sidebarCollapsed ? (
-						<HomeCollapsedSidebar onExpand={toggleSidebarCollapsed} />
-					) : (
-						<div
-							data-slot="sidebar-rail"
-							className="flex h-full min-h-0 flex-col overflow-y-auto overflow-x-hidden border-l border-(--color-border-subtle)"
-						>
-							<MarketPulseSection loadMarketContext={loadMarketContext} />
-							<GlobalAlertsSection />
-							<DataHealthSection />
-							<SidebarToggle />
+					) : summaryQuery.isError ? (
+						<div className="p-(--density-panel-padding)">
+							<ErrorState
+								title="今日驾驶舱数据加载失败"
+								description={summaryQuery.error instanceof Error ? summaryQuery.error.message : "未知错误"}
+								onRetry={() => void summaryQuery.refetch()}
+							/>
 						</div>
-					)
-				}
-				sidebarCollapsed={sidebarCollapsed}
-			/>
-			<HomeSignalEvidenceDrawer
-				open={signalEvidenceOpen && action !== null}
-				onOpenChange={setSignalEvidenceOpen}
-				action={action}
-				onPrepareOrder={prepareOrderHandoff}
-			/>
-			<HomeOrderHandoffDialog
-				open={orderHandoffOpen && action !== null}
-				onOpenChange={setOrderHandoffOpen}
-				action={action}
-			/>
-			<HomeWorkspaceSettingsSheet
-				open={workspaceSettingsOpen}
-				onOpenChange={setWorkspaceSettingsOpen}
-				sidebarCollapsed={sidebarCollapsed}
-				onToggleSidebar={toggleSidebarCollapsed}
-			/>
-			<HomeDecisionEvidenceDrawer open={decisionEvidenceOpen} onOpenChange={setDecisionEvidenceOpen} />
-		</>
+					) : summary && breadth ? (
+						<>
+							<TodayMacroStrip
+								tradeDate={summary.clock?.as_of_date ?? breadth.trade_date ?? null}
+								phase={summary.clock?.phase === "PRE_OPEN" ? "PRE_OPEN" : "POST_CLOSE"}
+								pulse={summary.macro_pulse}
+							/>
+
+							{!summary.data_available && (
+								<div
+									role="status"
+									data-testid="today-data-unavailable"
+									className="flex flex-wrap items-center justify-between gap-2 border-b border-(--color-border-subtle) bg-(--feedback-banner-warning-bg) px-(--density-gutter) py-2 text-xs text-(--color-foreground)"
+								>
+									<span>当前业务时点黄金湖暂无完整日线快照，以下指标按实际可得范围如实展示。</span>
+									<Button asChild size="xs" variant="outline">
+										<Link to="/system">前往数据湖运维</Link>
+									</Button>
+								</div>
+							)}
+
+							{/* Section 1: Market Breadth + Core Indices */}
+							<section
+								data-info-level="l1"
+								data-info-unit="today-market-breadth"
+								className="grid grid-cols-1 gap-x-6 gap-y-4 px-(--density-gutter) py-4 sm:grid-cols-[clamp(156px,16vw,216px)_minmax(0,1fr)]"
+							>
+								<div className="flex flex-col gap-1.5">
+									<div className="flex items-center gap-1.5 text-sm font-medium text-(--color-foreground)">
+										<svg
+											width={16}
+											height={16}
+											viewBox="0 0 20 20"
+											fill="none"
+											stroke="currentColor"
+											strokeWidth={2}
+											aria-hidden="true"
+											className="shrink-0 text-(--icon-primary)"
+										>
+											<path d="M3 14.5L7.5 10l3.5 3 6-7" strokeLinecap="round" strokeLinejoin="round" />
+										</svg>
+										<h2>市场广度</h2>
+									</div>
+									<div
+										data-testid="today-breadth-primary"
+										className="font-data text-2xl font-medium text-(--color-foreground) max-[600px]:text-xl"
+									>
+										{upPctText}
+									</div>
+									<p className="font-data text-xs text-(--color-foreground-secondary)">
+										上涨 {breadth.up_count} / 有效 {breadth.valid_count}
+									</p>
+									<Link
+										to="/markets"
+										search={{ view: "industry" }}
+										className="pt-0.5 text-xs text-(--text-link) underline underline-offset-2 hover:text-(--text-link-hover)"
+									>
+										申万行业热力图 →
+									</Link>
+								</div>
+
+								<div className="min-w-0 space-y-3">
+									<div className="space-y-1.5">
+										<FlowBar
+											height={8}
+											segments={[
+												{
+													id: "up",
+													value: breadth.up_count,
+													label: `上涨 ${breadth.up_count} 家`,
+													color: "var(--chart-series-up)",
+												},
+												{
+													id: "flat",
+													value: breadth.flat_count,
+													label: `平盘 ${breadth.flat_count} 家`,
+													color: "var(--chart-series-neutral)",
+												},
+												{
+													id: "down",
+													value: breadth.down_count,
+													label: `下跌 ${breadth.down_count} 家`,
+													color: "var(--chart-series-down)",
+												},
+											]}
+										/>
+										<div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-data text-xs text-(--color-foreground-tertiary)">
+											<span className="text-(--color-market-up)">▲ 涨 {breadth.up_count}</span>
+											<span>— 平 {breadth.flat_count}</span>
+											<span className="text-(--color-market-down)">▼ 跌 {breadth.down_count}</span>
+											<span>停牌 {breadth.suspended_count}</span>
+											<span>炸板 {breadth.broken_limit_count}</span>
+										</div>
+									</div>
+
+									{coreIndices.length > 0 && (
+										<div className="grid grid-cols-2 gap-x-4 gap-y-2 border-t border-(--color-border-subtle) pt-2.5 lg:grid-cols-4">
+											{coreIndices.map((idx) => (
+												<div key={idx.index_code} className="min-w-0">
+													<p className="truncate text-xs text-(--color-foreground-tertiary)">{idx.name}</p>
+													<div className="mt-0.5 flex items-baseline gap-2 font-data">
+														<span className="text-sm font-medium text-(--color-foreground)">
+															{idx.close !== null && idx.close !== undefined ? idx.close.toFixed(2) : "—"}
+														</span>
+														<span className={`text-xs font-medium ${pctDirectionClass(idx.pct_change)}`}>
+															{formatSignedPct(idx.pct_change)}
+														</span>
+													</div>
+												</div>
+											))}
+										</div>
+									)}
+								</div>
+							</section>
+
+							{/* Section 2: Home Default Account Daily Holding P&L + Contribution Bars + Inline Reconciliation */}
+							<TodayAccountSection
+								accountPnl={summary.account_pnl ?? null}
+								accountsDegraded={accountsDegraded}
+								activeInstrumentId={activeInstrumentId}
+								onFocusInstrument={setActiveInstrumentId}
+								onOpenInstrument={openInstrumentFullScreen}
+								onToggleQuickChart={openQuickChartFor}
+							/>
+
+							{/* Section 3: Watchlist Alerts & Active Strategy New Signals */}
+							<section
+								data-info-level="l2"
+								data-info-unit="today-alerts-signals"
+								className="grid grid-cols-1 gap-x-6 gap-y-4 border-t border-(--color-border-subtle) px-(--density-gutter) py-4 sm:grid-cols-[clamp(156px,16vw,216px)_minmax(0,1fr)]"
+							>
+								<div className="flex flex-col gap-1.5">
+									<div className="flex items-center gap-1.5 text-sm font-medium text-(--color-foreground)">
+										<svg
+											width={16}
+											height={16}
+											viewBox="0 0 20 20"
+											fill="none"
+											stroke="currentColor"
+											strokeWidth={2}
+											aria-hidden="true"
+											className="shrink-0 text-(--icon-primary)"
+										>
+											<path d="M10 3L2.5 16.5h15L10 3Z" strokeLinejoin="round" />
+											<path d="M10 8v4M10 14.5h.01" strokeLinecap="round" />
+										</svg>
+										<h2>自选越线与信号</h2>
+									</div>
+									<div
+										data-testid="today-alerts-count"
+										className="font-data text-xl font-medium text-(--color-foreground)"
+									>
+										{triggerCount}
+									</div>
+									<p className="text-xs text-(--color-foreground-tertiary)">J/K 选行 · Space 联动 K 线分屏</p>
+									<div className="flex flex-wrap gap-3 pt-0.5 text-xs">
+										<Link to="/markets/watchlist" className="text-(--text-link) underline underline-offset-2">
+											自选清单 →
+										</Link>
+										<Link
+											to="/portfolio/review"
+											className="text-(--color-foreground-secondary) underline underline-offset-2"
+										>
+											信号执行 →
+										</Link>
+									</div>
+								</div>
+
+								<div className="min-w-0 space-y-4">
+									{/* Watchlist threshold crossings */}
+									<div>
+										<h3 className="mb-1.5 text-xs font-medium text-(--color-foreground-secondary)">
+											自选异动与排雷提示（{watchlistAlerts.length}）
+										</h3>
+										{watchlistAlerts.length === 0 ? (
+											<p className="text-xs text-(--color-foreground-tertiary)">
+												当前自选标的在此时点无越线或排雷告警。
+											</p>
+										) : (
+											<div className="overflow-x-auto">
+												<table className="w-full border-collapse text-xs">
+													<thead>
+														<tr className="h-(--density-header-height) border-b border-(--color-border) text-(--color-foreground-tertiary)">
+															<th scope="col" className="py-1.5 pr-3 text-left font-medium">
+																标的
+															</th>
+															<th scope="col" className="px-3 py-1.5 text-right font-medium">
+																前收 → 现价
+															</th>
+															<th scope="col" className="px-3 py-1.5 text-right font-medium">
+																涨跌幅
+															</th>
+															<th scope="col" className="py-1.5 pl-3 text-left font-medium">
+																触发标记
+															</th>
+														</tr>
+													</thead>
+													<tbody>
+														{watchlistAlerts.map((alert) => {
+															const isSelected = activeInstrumentId === alert.instrument_id;
+															return (
+																<tr
+																	key={alert.instrument_id}
+																	tabIndex={0}
+																	data-testid={`today-alert-row-${alert.instrument_id}`}
+																	data-selected={isSelected ? "true" : undefined}
+																	onClick={() => setActiveInstrumentId(alert.instrument_id)}
+																	onKeyDown={(event) => handleAlertKeyDown(event, alert)}
+																	className="h-(--density-row-height) cursor-pointer border-b border-(--color-border-subtle) transition-colors hover:bg-(--color-interaction-hover-subtle-bg)"
+																>
+																	<td className="py-1.5 pr-3">
+																		<Link
+																			to="/instruments/$id"
+																			params={{ id: String(alert.instrument_id) }}
+																			search={{
+																				tab: "chart",
+																				...(alert.trade_date ? { observeDate: alert.trade_date } : {}),
+																			}}
+																			className="font-medium text-(--color-foreground) hover:text-(--text-link)"
+																		>
+																			{alert.name}
+																		</Link>{" "}
+																		<span className="font-data text-(--color-foreground-tertiary)">
+																			{alert.ts_code}
+																		</span>
+																	</td>
+																	<td className="px-3 py-1.5 text-right font-data text-(--color-foreground-secondary)">
+																		{alert.pre_close !== null && alert.pre_close !== undefined
+																			? alert.pre_close.toFixed(2)
+																			: "—"}{" "}
+																		→{" "}
+																		<span className="text-(--color-foreground)">
+																			{alert.close !== null && alert.close !== undefined ? alert.close.toFixed(2) : "—"}
+																		</span>
+																	</td>
+																	<td
+																		className={`px-3 py-1.5 text-right font-data font-medium ${pctDirectionClass(alert.pct_change)}`}
+																	>
+																		{formatSignedPct(alert.pct_change)}
+																	</td>
+																	<td className="py-1.5 pl-3">
+																		<div className="flex flex-wrap gap-1">
+																			{(alert.alert_flags ?? []).map((flag) => (
+																				<span
+																					key={flag}
+																					className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-muted) px-1.5 py-0.5 text-xs text-(--color-foreground-secondary)"
+																				>
+																					{ALERT_FLAG_LABELS[flag] ?? flag}
+																				</span>
+																			))}
+																		</div>
+																	</td>
+																</tr>
+															);
+														})}
+													</tbody>
+												</table>
+											</div>
+										)}
+									</div>
+
+									{/* Active strategy signals */}
+									<div className="border-t border-(--color-border-subtle) pt-3">
+										<h3 className="mb-1.5 text-xs font-medium text-(--color-foreground-secondary)">
+											活跃策略新信号（{activeStrategySignals.length}）
+										</h3>
+										{activeStrategySignals.length === 0 ? (
+											<p className="text-xs text-(--color-foreground-tertiary)">当前暂无活跃策略生成新信号。</p>
+										) : (
+											<ul className="divide-y divide-(--color-border-subtle)">
+												{activeStrategySignals.map((sig) => (
+													<li
+														key={`${sig.strategy_id}-${sig.run_id}`}
+														className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs"
+													>
+														<div className="min-w-0">
+															<Link
+																to="/portfolio/review"
+																className="font-medium text-(--color-foreground) hover:text-(--text-link)"
+															>
+																{sig.strategy_name}
+															</Link>
+															<p className="mt-0.5 text-(--color-foreground-secondary)">{sig.summary}</p>
+														</div>
+														<div className="flex shrink-0 items-center gap-3 font-data text-(--color-foreground-tertiary)">
+															<span>{sig.target_count} 标的</span>
+															<span>{sig.signal_date}</span>
+														</div>
+													</li>
+												))}
+											</ul>
+										)}
+									</div>
+								</div>
+							</section>
+						</>
+					) : null}
+				</div>
+			</div>
+			<StatusBar />
+		</div>
 	);
+
+	if (renderQuickChartSplit) {
+		return (
+			<>
+				{renderQuickChartSplit({
+					children: mainCanvas,
+					open: quickChartOpen,
+					target: quickChartTarget,
+					onClose: () => setQuickChartOpen(false),
+					returnFocusEl: returnFocusRef.current,
+				})}
+			</>
+		);
+	}
+
+	return mainCanvas;
 }

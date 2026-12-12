@@ -1,8 +1,5 @@
 import { expect, test } from "@playwright/test";
-import {
-	expectEmptyMarketResponse,
-	isEmptyMarketDiagnostic,
-} from "./empty-market";
+import { isEmptyMarketDiagnostic } from "./empty-market";
 
 const apiOrigin = process.env["DITTO_SYSTEM_API_ORIGIN"];
 const contractHeaders = { "X-Ditto-API-Contract-Version": "v1" } as const;
@@ -65,11 +62,12 @@ test("a clean API restart recovers the isolated manual and paper state", async (
 		if (message.type() === "error" && !isEmptyMarketDiagnostic(message))
 			browserErrors.push(message.text());
 	});
-	const contextResponse = page.waitForResponse((response) =>
-		response.url().includes("/api/v1/market/context?"),
+	const todayResponse = page.waitForResponse((response) =>
+		response.url().includes("/api/v1/today/summary"),
 	);
 	await page.goto("/");
-	await expectEmptyMarketResponse(await contextResponse);
-	await expect(page.getByText("今日优先事项")).toBeVisible();
+	expect((await todayResponse).status()).toBe(200);
+	await expect(page.getByTestId("today-canvas")).toBeVisible();
+	await expect(page.getByText("今日工作台")).toBeVisible();
 	expect(browserErrors).toEqual([]);
 });

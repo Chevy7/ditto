@@ -1,0 +1,317 @@
+import { useId, useMemo } from "react";
+import { cn } from "@/lib/utils";
+
+export type MiniChartLineStyle = "solid" | "dashed" | "dotted";
+
+export interface MacroMiniChartSeries {
+	readonly id: string;
+	readonly label: string;
+	readonly values: readonly (number | null)[];
+	readonly color: string;
+	readonly lineStyle?: MiniChartLineStyle;
+	readonly axis?: "left" | "right";
+	readonly formatValue?: (value: number) => string;
+}
+
+export interface MacroMiniChartBand {
+	readonly low: number;
+	readonly mid?: number | null;
+	readonly high: number;
+	readonly label?: string;
+}
+
+export interface MacroMiniChartProps {
+	readonly title: string;
+	readonly ariaLabel: string;
+	readonly dates: readonly string[];
+	readonly series: readonly MacroMiniChartSeries[];
+	readonly band?: MacroMiniChartBand | null;
+	readonly zeroLine?: boolean;
+	readonly height?: number;
+	readonly emptyMessage?: string;
+	readonly className?: string;
+}
+
+const VIEW_WIDTH = 520;
+const PAD_LEFT = 46;
+const PAD_RIGHT = 96;
+const PAD_TOP = 14;
+const PAD_BOTTOM = 24;
+
+function strokeDashArray(style: MiniChartLineStyle | undefined): string | undefined {
+	if (style === "dashed") return "5 3";
+	if (style === "dotted") return "2 3";
+	return undefined;
+}
+
+function domainFor(
+	values: readonly number[],
+	includeZero: boolean,
+	band?: MacroMiniChartBand | null,
+): [number, number] {
+	let min = Number.POSITIVE_INFINITY;
+	let max = Number.NEGATIVE_INFINITY;
+	for (const v of values) {
+		if (v < min) min = v;
+		if (v > max) max = v;
+	}
+	if (band) {
+		min = Math.min(min, band.low);
+		max = Math.max(max, band.high);
+	}
+	if (includeZero) {
+		min = Math.min(min, 0);
+		max = Math.max(max, 0);
+	}
+	if (!Number.isFinite(min) || !Number.isFinite(max)) return [0, 1];
+	if (min === max) {
+		const pad = Math.abs(min) * 0.1 || 1;
+		return [min - pad, max + pad];
+	}
+	const margin = (max - min) * 0.08;
+	return [min - margin, max + margin];
+}
+
+function buildPath(
+	values: readonly (number | null)[],
+	count: number,
+	plotW: number,
+	plotH: number,
+	[min, max]: [number, number],
+): { readonly path: string; readonly lastX: number; readonly lastY: number; readonly lastValue: number } | null {
+	const span = max - min || 1;
+	const parts: string[] = [];
+	let drawing = false;
+	let lastX = PAD_LEFT;
+	let lastY = PAD_TOP + plotH / 2;
+	let lastValue = Number.NaN;
+
+	for (let i = 0; i < count; i++) {
+		const val = values[i];
+		if (val === null || val === undefined || !Number.isFinite(val)) {
+			drawing = false;
+			continue;
+		}
+		const x = PAD_LEFT + (count <= 1 ? plotW / 2 : (i / (count - 1)) * plotW);
+		const y = PAD_TOP + ((max - val) / span) * plotH;
+		parts.push(`${drawing ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`);
+		drawing = true;
+		lastX = x;
+		lastY = y;
+		lastValue = val;
+	}
+
+	if (parts.length === 0 || !Number.isFinite(lastValue)) return null;
+	return { path: parts.join(" "), lastX, lastY, lastValue };
+}
+
+export function MacroMiniChart({
+	title,
+	ariaLabel,
+	dates,
+	series,
+	band = null,
+	zeroLine = false,
+	height = 180,
+	emptyMessage = "当前时点暂无序列数据",
+	className,
+}: MacroMiniChartProps) {
+	const titleId = useId();
+	const plotW = VIEW_WIDTH - PAD_LEFT - PAD_RIGHT;
+	const plotH = Math.max(80, height - PAD_TOP - PAD_BOTTOM);
+
+	const computed = useMemo(() => {
+		const leftSeries = series.filter((s) => (s.axis ?? "left") === "left");
+		const rightSeries = series.filter((s) => s.axis === "right");
+		const leftValues = leftSeries.flatMap((s) => s.values.filter((v): v is number => v !== null && Number.isFinite(v)));
+		const rightValues = rightSeries.flatMap((s) =>
+			s.values.filter((v): v is number => v !== null && Number.isFinite(v)),
+		);
+		const totalFinite = leftValues.length + rightValues.length;
+		if (totalFinite === 0 || dates.length === 0) return null;
+
+		const leftDomain = domainFor(leftValues, zeroLine, band);
+		const rightDomain = rightValues.length > 0 ? domainFor(rightValues, false, null) : leftDomain;
+
+		const renderedSeries = series
+			.map((s) => {
+				const dom = s.axis === "right" ? rightDomain : leftDomain;
+				const built = buildPath(s.values, dates.length, plotW, plotH, dom);
+				if (!built) return null;
+				return { spec: s, ...built };
+			})
+			.filter((item): item is NonNullable<typeof item> => item !== null);
+
+		const mapLeftY = (v: number) => PAD_TOP + ((leftDomain[1] - v) / (leftDomain[1] - leftDomain[0] || 1)) * plotH;
+
+		const leftFormat = leftSeries[0]?.formatValue;
+		return {
+			leftDomain,
+			rightDomain,
+			hasRightAxis: rightValues.length > 0,
+			renderedSeries,
+			mapLeftY,
+			leftFormat,
+		};
+	}, [series, dates.length, zeroLine, band, plotW, plotH]);
+
+	if (!computed || computed.renderedSeries.length === 0) {
+		return (
+			<div
+				data-slot="macro-mini-chart"
+				className={cn(
+					"flex h-36 items-center justify-center rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-muted) px-3 text-xs text-(--color-foreground-tertiary)",
+					className,
+				)}
+			>
+				{emptyMessage}
+			</div>
+		);
+	}
+
+	const firstDate = dates[0] ?? "";
+	const lastDate = dates.at(-1) ?? "";
+	const bandYTop = band ? computed.mapLeftY(band.high) : null;
+	const bandYBottom = band ? computed.mapLeftY(band.low) : null;
+	const bandYMid = band && band.mid !== null && band.mid !== undefined ? computed.mapLeftY(band.mid) : null;
+	const zeroY = zeroLine && computed.leftDomain[0] <= 0 && computed.leftDomain[1] >= 0 ? computed.mapLeftY(0) : null;
+
+	return (
+		<div data-slot="macro-mini-chart" className={cn("w-full", className)}>
+			<svg
+				role="img"
+				aria-label={ariaLabel}
+				viewBox={`0 0 ${VIEW_WIDTH} ${height}`}
+				className="block h-auto w-full overflow-visible"
+			>
+				<title id={titleId}>{title}</title>
+
+				{/* Horizontal guide lines */}
+				<line
+					x1={PAD_LEFT}
+					y1={PAD_TOP}
+					x2={PAD_LEFT + plotW}
+					y2={PAD_TOP}
+					stroke="var(--chart-grid)"
+					strokeWidth={1}
+				/>
+				<line
+					x1={PAD_LEFT}
+					y1={PAD_TOP + plotH}
+					x2={PAD_LEFT + plotW}
+					y2={PAD_TOP + plotH}
+					stroke="var(--chart-axis-line)"
+					strokeWidth={1}
+				/>
+
+				{/* Optional 20%/50%/80% percentile band */}
+				{band && bandYTop !== null && bandYBottom !== null && (
+					<g data-testid="macro-mini-chart-band">
+						<rect
+							x={PAD_LEFT}
+							y={Math.min(bandYTop, bandYBottom)}
+							width={plotW}
+							height={Math.max(1, Math.abs(bandYBottom - bandYTop))}
+							fill="var(--brand-accent)"
+							fillOpacity={0.09}
+						/>
+						{bandYMid !== null && (
+							<line
+								x1={PAD_LEFT}
+								y1={bandYMid}
+								x2={PAD_LEFT + plotW}
+								y2={bandYMid}
+								stroke="var(--chart-axis-text)"
+								strokeDasharray="3 3"
+								strokeWidth={1}
+							/>
+						)}
+					</g>
+				)}
+
+				{/* Optional zero axis */}
+				{zeroY !== null && (
+					<line
+						x1={PAD_LEFT}
+						y1={zeroY}
+						x2={PAD_LEFT + plotW}
+						y2={zeroY}
+						stroke="var(--chart-zero-line)"
+						strokeWidth={1}
+					/>
+				)}
+
+				{/* Left axis min/max labels */}
+				<text
+					x={PAD_LEFT - 6}
+					y={PAD_TOP + 8}
+					textAnchor="end"
+					fill="var(--chart-axis-text)"
+					fontSize={10}
+					className="font-data"
+				>
+					{computed.leftFormat ? computed.leftFormat(computed.leftDomain[1]) : computed.leftDomain[1].toFixed(2)}
+				</text>
+				<text
+					x={PAD_LEFT - 6}
+					y={PAD_TOP + plotH}
+					textAnchor="end"
+					fill="var(--chart-axis-text)"
+					fontSize={10}
+					className="font-data"
+				>
+					{computed.leftFormat ? computed.leftFormat(computed.leftDomain[0]) : computed.leftDomain[0].toFixed(2)}
+				</text>
+
+				{/* Series polylines */}
+				{computed.renderedSeries.map((item) => (
+					<path
+						key={item.spec.id}
+						data-series-id={item.spec.id}
+						d={item.path}
+						fill="none"
+						stroke={item.spec.color}
+						strokeWidth={1.75}
+						strokeDasharray={strokeDashArray(item.spec.lineStyle)}
+						strokeLinejoin="round"
+						strokeLinecap="round"
+					/>
+				))}
+
+				{/* Right-end direct labels + terminal values (Scale 4 convention) */}
+				{computed.renderedSeries.map((item, idx) => {
+					const labelY = Math.min(PAD_TOP + plotH - 4, Math.max(PAD_TOP + 10, item.lastY + (idx % 2 === 0 ? -2 : 10)));
+					const formatted = item.spec.formatValue ? item.spec.formatValue(item.lastValue) : item.lastValue.toFixed(2);
+					return (
+						<text
+							key={`end-${item.spec.id}`}
+							data-testid={`macro-mini-chart-end-label-${item.spec.id}`}
+							x={PAD_LEFT + plotW + 6}
+							y={labelY}
+							fill={item.spec.color}
+							fontSize={10}
+							className="font-data"
+						>
+							{item.spec.label} {formatted}
+						</text>
+					);
+				})}
+
+				{/* Date axis endpoints */}
+				<text x={PAD_LEFT} y={height - 6} fill="var(--chart-axis-text)" fontSize={10} className="font-data">
+					{firstDate}
+				</text>
+				<text
+					x={PAD_LEFT + plotW}
+					y={height - 6}
+					textAnchor="end"
+					fill="var(--chart-axis-text)"
+					fontSize={10}
+					className="font-data"
+				>
+					{lastDate}
+				</text>
+			</svg>
+		</div>
+	);
+}

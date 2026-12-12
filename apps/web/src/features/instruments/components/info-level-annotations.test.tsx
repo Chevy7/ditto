@@ -6,14 +6,24 @@ import { instrumentsHandlers } from "@/mocks/handlers/instruments";
 import { server } from "@/mocks/server";
 import { InstrumentHubPage } from "./instrument-hub-page";
 
-// Mock TanStack Router's useParams (used by InstrumentHubPage)
+// Mock TanStack Router's useParams & Link (used by InstrumentHubPage & InstrumentMetaStrip)
 vi.mock("@tanstack/react-router", async () => {
 	const actual = await vi.importActual<typeof import("@tanstack/react-router")>("@tanstack/react-router");
 	return {
 		...actual,
+		Link: ({ to, children, ...rest }: { to: string; children?: ReactNode; [k: string]: unknown }) => (
+			<a href={to} {...rest}>
+				{children}
+			</a>
+		),
 		useParams: () => ({ id: "1000001" }),
 	};
 });
+
+// Stub heavy lightweight-charts canvas in happy-dom unit tests
+vi.mock("./instrument-chart-view", () => ({
+	InstrumentChartView: ({ id }: { id: string }) => <div data-testid="chart-stub">chart-{id}</div>,
+}));
 
 function createQueryClient(): QueryClient {
 	return new QueryClient({
@@ -35,7 +45,7 @@ function createWrapper() {
 describe("InstrumentHubPage info-level annotations", () => {
 	beforeEach(() => server.use(...instrumentsHandlers));
 
-	it("annotates 3 L1 information units", async () => {
+	it("annotates 3 L1 information units on default naked K-line chart tab", async () => {
 		render(<InstrumentHubPage />, { wrapper: createWrapper() });
 
 		// Wait for instrument name to load (meta strip)
@@ -45,32 +55,30 @@ describe("InstrumentHubPage info-level annotations", () => {
 		const l1UnitNames = Array.from(l1Units).map((el) => el.getAttribute("data-info-unit"));
 
 		expect(l1UnitNames).toContain("instrument-meta");
-		expect(l1UnitNames).toContain("instrument-overview");
+		expect(l1UnitNames).toContain("instrument-tabs");
+		expect(l1UnitNames).toContain("instrument-chart");
 		expect(l1Units).toHaveLength(3);
 	});
 
-	it("annotates the evidence sections", async () => {
-		render(<InstrumentHubPage />, { wrapper: createWrapper() });
+	it("annotates PIT fundamentals L1, structured events L2, and identity archive L3", async () => {
+		render(<InstrumentHubPage search={{ tab: "fundamentals" }} />, { wrapper: createWrapper() });
 
 		await screen.findAllByText("1000001");
 
-		const l2Units = document.querySelectorAll("[data-info-level='l2']");
-		const l2UnitNames = Array.from(l2Units).map((el) => el.getAttribute("data-info-unit"));
+		const l1UnitNames = Array.from(document.querySelectorAll("[data-info-level='l1']")).map((el) =>
+			el.getAttribute("data-info-unit"),
+		);
+		expect(l1UnitNames).toContain("instrument-fundamentals");
+		expect(l1UnitNames).toContain("instrument-fundamentals-ttm");
 
-		expect(l2UnitNames).toContain("instrument-profile");
-		expect(l2UnitNames).toContain("fundamental-boundary");
-		expect(l2Units).toHaveLength(2);
-	});
+		const l2UnitNames = Array.from(document.querySelectorAll("[data-info-level='l2']")).map((el) =>
+			el.getAttribute("data-info-unit"),
+		);
+		expect(l2UnitNames).toContain("instrument-structured-events");
 
-	it("annotates the six server-reported identity fields", async () => {
-		render(<InstrumentHubPage />, { wrapper: createWrapper() });
-
-		await screen.findAllByText("1000001");
-
-		const l3Units = document.querySelectorAll("[data-info-level='l3']");
-		const l3UnitNames = Array.from(l3Units).map((el) => el.getAttribute("data-info-unit"));
-
-		expect(l3UnitNames.filter((n) => n === "instrument-profile-item")).toHaveLength(6);
-		expect(l3Units).toHaveLength(6);
+		const l3UnitNames = Array.from(document.querySelectorAll("[data-info-level='l3']")).map((el) =>
+			el.getAttribute("data-info-unit"),
+		);
+		expect(l3UnitNames).toContain("instrument-profile");
 	});
 });

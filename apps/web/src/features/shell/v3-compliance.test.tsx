@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { aiHandlers } from "@/mocks/handlers/ai";
 import { backtestHandlers } from "@/mocks/handlers/backtest";
 import { homeHandlers } from "@/mocks/handlers/home";
@@ -14,6 +14,37 @@ import { researchHandlers } from "@/mocks/handlers/research";
 import { strategyHandlers } from "@/mocks/handlers/strategy";
 import { systemHandlers } from "@/mocks/handlers/system";
 import { server } from "@/mocks/server";
+
+vi.mock("@tanstack/react-router", async () => {
+	const actual = await vi.importActual<typeof import("@tanstack/react-router")>("@tanstack/react-router");
+	return {
+		...actual,
+		Link: ({
+			to,
+			params,
+			search,
+			children,
+			...rest
+		}: {
+			to: string;
+			params?: Record<string, string>;
+			search?: Record<string, string>;
+			children?: ReactNode;
+			[key: string]: unknown;
+		}) => {
+			let href = to;
+			if (params) {
+				for (const [k, v] of Object.entries(params)) href = href.replace(`$${k}`, v);
+			}
+			if (search && Object.keys(search).length > 0) href = `${href}?${new URLSearchParams(search).toString()}`;
+			return (
+				<a href={href} {...rest}>
+					{children}
+				</a>
+			);
+		},
+	};
+});
 
 const complianceTestTimeoutMs = 15_000;
 
@@ -83,16 +114,6 @@ describe("v3 Interaction Framework Compliance", () => {
 		it("MiniSparkline is exported from data-viz barrel", async () => {
 			const mod = await import("@/components/data-viz");
 			expect(mod.MiniSparkline).toBeDefined();
-		});
-	});
-
-	describe("Collapsed sidebar width consistency", () => {
-		it("HomeCollapsedSidebar uses --width-sidebar-collapsed", async () => {
-			const { HomeCollapsedSidebar } = await import("@/features/home/components/home-collapsed-sidebar");
-			render(<HomeCollapsedSidebar />);
-			const el = document.querySelector("[data-slot='sidebar-collapsed']") as HTMLElement;
-			expect(el).toBeTruthy();
-			expect(el.className).toContain("w-(--width-sidebar-collapsed)");
 		});
 	});
 

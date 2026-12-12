@@ -1,0 +1,58 @@
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { MacroMiniChart } from "./index";
+
+describe("MacroMiniChart", () => {
+	it("renders multi-series SVG lines with solid/dashed/dotted styles, percentile band, and right-end labels", () => {
+		render(
+			<MacroMiniChart
+				title="CSI300 ERP 10Y"
+				ariaLabel="沪深300 ERP 十年分位带图"
+				dates={["2025-01-02", "2025-06-02", "2026-01-05", "2026-06-01"]}
+				series={[
+					{
+						id: "erp",
+						label: "ERP",
+						values: [0.052, 0.058, 0.061, 0.064],
+						color: "var(--chart-run-1)",
+						lineStyle: "solid",
+						axis: "left",
+						formatValue: (v) => `${(v * 100).toFixed(2)}%`,
+					},
+					{
+						id: "benchmark",
+						label: "基准",
+						values: [0.045, 0.046, 0.048, 0.049],
+						color: "var(--chart-run-2)",
+						lineStyle: "dashed",
+						axis: "right",
+						formatValue: (v) => `${(v * 100).toFixed(2)}%`,
+					},
+				]}
+				band={{ low: 0.04, mid: 0.055, high: 0.07, label: "20%/50%/80%" }}
+			/>,
+		);
+
+		const svg = screen.getByRole("img", { name: "沪深300 ERP 十年分位带图" });
+		expect(svg).toBeInTheDocument();
+		expect(screen.getByTestId("macro-mini-chart-band")).toBeInTheDocument();
+		const paths = svg.querySelectorAll("path[data-series-id]");
+		expect(paths).toHaveLength(2);
+		expect(paths[1]).toHaveAttribute("stroke-dasharray");
+		expect(screen.getByTestId("macro-mini-chart-end-label-erp")).toHaveTextContent("6.40%");
+		expect(screen.getByTestId("macro-mini-chart-end-label-benchmark")).toHaveTextContent("4.90%");
+	});
+
+	it("renders explicit empty message when no finite data points exist", () => {
+		render(
+			<MacroMiniChart
+				title="空序列"
+				ariaLabel="空序列图表"
+				dates={[]}
+				series={[{ id: "s1", label: "S1", values: [], color: "var(--chart-run-1)" }]}
+				emptyMessage="当前时点无可用宏观序列"
+			/>,
+		);
+		expect(screen.getByText("当前时点无可用宏观序列")).toBeInTheDocument();
+	});
+});

@@ -20,8 +20,6 @@ const ROUTE_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
 	"/markets": ["markets", "sc", "shichang", "g m"],
 	"/markets/screener": ["screener", "xg", "xuangu"],
 	"/markets/watchlist": ["watchlist", "zx", "zixuan"],
-	"/markets/a-shares": ["ashares", "agu", "ag"],
-	"/markets/industries": ["industries", "hy", "hangye"],
 	"/research": ["research", "yj", "yanjiu"],
 	"/research/factors": ["factors", "yz", "yinzi", "g f"],
 	"/research/strategies": ["strategies", "cl", "celue", "g s"],

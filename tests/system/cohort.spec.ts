@@ -111,7 +111,8 @@ test.describe
 
 			await page.goto("/");
 			await expect(page.locator("#root")).not.toBeEmpty();
-			await expect(page.getByText("今日优先事项")).toBeVisible();
+			await expect(page.getByTestId("today-canvas")).toBeVisible();
+			await expect(page.getByText("今日工作台")).toBeVisible();
 			await expectNoSeriousAccessibilityViolations(page);
 			expect(browserErrors).toEqual([]);
 		});
@@ -165,19 +166,15 @@ test.describe
 			expect(pageErrors).toEqual([]);
 		});
 
-		test("opens the real risk work surface from the home action", async ({ page }) => {
+		test("Today v2 fails closed on empty lake and risk work surface persists scope across reload", async ({ page }) => {
 			const browserErrors = captureBrowserErrors(page);
 			await page.goto("/", { waitUntil: "networkidle" });
-			const riskLink = page.getByRole("link", { name: "查看风控", exact: true });
-			await expect(page.getByRole("alert").filter({ hasText: "当前决策不可用 · 当前交易日历缺证" })).toBeVisible();
-			await expect(riskLink).toHaveCount(0);
+			await expect(page.getByTestId("today-canvas")).toBeVisible();
+			await expect(page.getByTestId("today-data-unavailable")).toBeVisible();
+			await expect(page.getByTestId("today-macro-pulse-strip")).toHaveAttribute("href", "/markets?view=macro");
 
 			const scope = "strategy_id=seed_etf_industry_rotation&trade_date=2026-11-27";
-			await page.goto(`/?${scope}`, { waitUntil: "networkidle" });
-			await expect(page.getByText("主决策 · 信号日 2026-11-27", { exact: true })).toBeVisible();
-			await expect(riskLink).toHaveAttribute("href", `/portfolio/risk?${scope}`);
-			await riskLink.focus();
-			await page.keyboard.press("Enter");
+			await page.goto(`/portfolio/risk?${scope}`, { waitUntil: "networkidle" });
 			await expect(page).toHaveURL(`${webOrigin}/portfolio/risk?${scope}`);
 			await expect(page.getByRole("status", { name: "系统状态" })).toContainText("API 最近检查通过");
 			await expect(page.getByText("尚未对账", { exact: true })).toBeVisible();
