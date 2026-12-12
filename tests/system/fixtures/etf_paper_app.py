@@ -47,6 +47,71 @@ ETF_ID = 2_000_101
 BLOCKED_ID = 2_000_102
 ACCOUNT_ID = "etf-paper-browser"
 _SOURCE = "recorded"
+_SIGNAL_REFERENCE = "snapshot:recorded:etf-paper-signal"
+_EXECUTION_REFERENCE = "snapshot:recorded:etf-paper-execution"
+_RULES: dict[str, tuple[str, str]] = {
+    "asset_class": ("etf", "text"),
+    "trading_currency": ("CNY", "text"),
+    "lot_size": ("100", "count"),
+    "tick_size": ("0.001", "price"),
+    "settlement_cycle": ("1", "days"),
+    "price_limit_pct": ("0.1", "ratio"),
+    "commission_rate": ("0.0003", "ratio"),
+    "min_commission": ("5", "currency"),
+    "stamp_duty_rate": ("0", "ratio"),
+    "transfer_fee_rate": ("0", "ratio"),
+}
+
+
+def _reference_frame(
+    *,
+    snapshot_id: str,
+    day: date,
+    published_at: datetime,
+) -> pl.DataFrame:
+    rows: list[dict[str, object]] = []
+    pub_iso = published_at.strftime("%Y-%m-%dT%H:%M:%SZ")
+    day_iso = day.isoformat()
+    for instrument, restriction, tracking in (
+        (ETF_ID, "none", "000300.SH"),
+        (BLOCKED_ID, "suspended", "000300.SH"),
+    ):
+        field_values: dict[str, tuple[str, str]] = {
+            "tracking_index": (tracking, "index"),
+            "trading_restriction": (restriction, "text"),
+            "price_close": ("10" if day == SIGNAL else "10.1", "CNY"),
+            **_RULES,
+        }
+        for field, (value, unit) in field_values.items():
+            rows.append(
+                {
+                    "instrument_id": instrument,
+                    "field": field,
+                    "value": value,
+                    "unit": unit,
+                    "observed_on": day_iso,
+                    "published_at": pub_iso,
+                    "effective_from": day_iso,
+                    "effective_to": None,
+                    "source": _SOURCE,
+                    "source_snapshot_id": snapshot_id,
+                }
+            )
+    return pl.DataFrame(
+        rows,
+        schema={
+            "instrument_id": pl.Int64,
+            "field": pl.String,
+            "value": pl.String,
+            "unit": pl.String,
+            "observed_on": pl.String,
+            "published_at": pl.String,
+            "effective_from": pl.String,
+            "effective_to": pl.String,
+            "source": pl.String,
+            "source_snapshot_id": pl.String,
+        },
+    )
 
 
 def _seed() -> dict[str, str]:
@@ -89,10 +154,33 @@ def _seed() -> dict[str, str]:
         ),
     )
 
-    signal_bars = pl.DataFrame(
+    write_fixture_dataset(
+        _state,
+        "etf_reference",
+        _reference_frame(
+            snapshot_id=_SIGNAL_REFERENCE,
+            day=SIGNAL,
+            published_at=SIGNAL_VISIBLE,
+        ),
+    )
+    write_fixture_dataset(
+        _state,
+        "etf_reference",
+        _reference_frame(
+            snapshot_id=_EXECUTION_REFERENCE,
+            day=TRADE,
+            published_at=EXECUTION_VISIBLE,
+        ),
+    )
+
+    # Seed tradable Lake v2 bars for 510300.SH across signal, execution, and review
+    # dates in a single committed generation so pinned Lake v2 generation checks
+    # succeed while QueryClock strictly isolates each cutoff; 510301.SH is restricted
+    # and carries no tradable market bar on the signal date.
+    bars = pl.DataFrame(
         [
             {
-                "source_ticker": ticker,
+                "source_ticker": "510300.SH",
                 "trade_date": SIGNAL.isoformat(),
                 "open": 10.0,
                 "high": 10.2,
@@ -102,45 +190,35 @@ def _seed() -> dict[str, str]:
                 "volume": 1_000_000.0,
                 "amount": 10_000_000.0,
                 "source": _SOURCE,
-            }
-            for ticker in ("510300.SH", "510301.SH")
+            },
+            {
+                "source_ticker": "510300.SH",
+                "trade_date": TRADE.isoformat(),
+                "open": 10.0,
+                "high": 10.2,
+                "low": 9.9,
+                "close": 10.1,
+                "pre_close": 10.0,
+                "volume": 1_000_000.0,
+                "amount": 10_000_000.0,
+                "source": _SOURCE,
+            },
+            {
+                "source_ticker": "510300.SH",
+                "trade_date": review_day.isoformat(),
+                "open": 10.1,
+                "high": 10.1,
+                "low": 10.1,
+                "close": 10.1,
+                "pre_close": 10.1,
+                "volume": 1_000_000.0,
+                "amount": 10_100_000.0,
+                "source": _SOURCE,
+            },
         ]
     )
-    signal_version = write_fixture_dataset(_state, "etf_daily", signal_bars)
-    signal_reference = lake_version_id(_state, "etf_daily")
-
-    execution_bars = pl.DataFrame(
-        {
-            "source_ticker": ["510300.SH"],
-            "trade_date": [TRADE.isoformat()],
-            "open": [10.0],
-            "high": [10.2],
-            "low": [9.9],
-            "close": [10.1],
-            "pre_close": [10.0],
-            "volume": [1_000_000.0],
-            "amount": [10_000_000.0],
-            "source": [_SOURCE],
-        }
-    )
-    execution_version = write_fixture_dataset(_state, "etf_daily", execution_bars)
-    execution_reference = lake_version_id(_state, "etf_daily")
-
-    review_bars = pl.DataFrame(
-        {
-            "source_ticker": ["510300.SH"],
-            "trade_date": [review_day.isoformat()],
-            "open": [10.1],
-            "high": [10.1],
-            "low": [10.1],
-            "close": [10.1],
-            "pre_close": [10.1],
-            "volume": [1_000_000.0],
-            "amount": [10_100_000.0],
-            "source": [_SOURCE],
-        }
-    )
-    review_version = write_fixture_dataset(_state, "etf_daily", review_bars)
+    current_version = write_fixture_dataset(_state, "etf_daily", bars)
+    current_version = lake_version_id(_state, "etf_daily")
 
     with SqliteAccountEventJournal(str(_state / "trading/trading.sqlite")) as journal:
         CreatePaperAccountHandler(journal=journal, clock=lambda: SIGNAL_VISIBLE).handle(
@@ -165,13 +243,13 @@ def _seed() -> dict[str, str]:
             )
         )
     return {
-        "signal_version": signal_version,
-        "execution_version": execution_version,
-        "review_version": review_version,
+        "signal_version": current_version,
+        "execution_version": current_version,
+        "review_version": current_version,
         "review_date": review_day.isoformat(),
-        "signal_reference": signal_reference,
-        "execution_reference": execution_reference,
-        "market": execution_version,
+        "signal_reference": _SIGNAL_REFERENCE,
+        "execution_reference": _EXECUTION_REFERENCE,
+        "market": current_version,
         "account_id": ACCOUNT_ID,
     }
 

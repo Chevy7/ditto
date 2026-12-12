@@ -20,8 +20,10 @@ from ditto_kernel.query_clock import QueryClock
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries._lake_v2_helpers import (
     get_instrument_master,
+    list_visible_instrument_dq_anomalies,
     query_recent_with_fallback,
     resolve_default_clock,
+    resolve_lagged_etf_premium,
     safe_float,
 )
 
@@ -551,24 +553,12 @@ class InstrumentRiskProfileQueryService:
                     else None
                 )
                 lim_pct = safe_float(latest.get("limit_pct"))
-                latest_unit_nav: float | None = None
-                for row in reversed(rows):
-                    nd = row.get("nav_as_of_date")
-                    unav = safe_float(row.get("unit_nav"))
-                    if isinstance(nd, date) and unav is not None and unav > 0.0:
-                        nav_as_of = nd
-                        latest_unit_nav = unav
-                        break
-                if (
-                    lagged_prem is None
-                    and latest_close is not None
-                    and latest_unit_nav is not None
-                    and latest_unit_nav > 0.0
-                    and nav_as_of is not None
-                    and latest_td is not None
-                    and nav_as_of < latest_td
-                ):
-                    lagged_prem = (latest_close - latest_unit_nav) / latest_unit_nav
+                nav_as_of, lagged_prem = resolve_lagged_etf_premium(
+                    rows,
+                    latest_close=latest_close,
+                    latest_trade_date=latest_td,
+                    existing_lagged_premium=lagged_prem,
+                )
 
             return _BarRiskSnapshot(
                 latest_trade_date=latest_td,
@@ -748,15 +738,13 @@ class InstrumentRiskProfileQueryService:
         instrument_id: int,
         clock: QueryClock,
     ) -> tuple[InstrumentDQAnomalyView, ...]:
-        rows = self._store.list_dq_anomalies(limit=500)
-        matched = [
-            _to_dq_view(row)
-            for row in rows
-            if row.instrument_id == instrument_id
-            and row.disposition in _OPEN_DQ_DISPOSITIONS
-            and (row.trade_date is None or row.trade_date <= clock.as_of_date)
-        ]
-        return tuple(matched)
+        rows = list_visible_instrument_dq_anomalies(
+            self._store,
+            instrument_id,
+            clock=clock,
+            dispositions=_OPEN_DQ_DISPOSITIONS,
+        )
+        return tuple(_to_dq_view(row) for row in rows)
 
     @staticmethod
     def _collect_quarantine_reasons(

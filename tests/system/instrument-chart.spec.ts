@@ -125,7 +125,7 @@ test.describe
 			const csv = await readFile(await csvDownload.path(), "utf8");
 			expect(csv).toContain("calendar_snapshot_ids");
 			expect(csv).toContain("bar_source_snapshot_ids");
-			expect(csv).toContain("snapshot:tushare:etf_daily:");
+			expect(csv).toContain("lake-v2:etf_daily:gen-");
 			expect(csv).toContain("knowledge_cutoff");
 			expect(csv).toContain("weekly");
 			const [pngDownload] = await Promise.all([

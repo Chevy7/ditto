@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import polars as pl
 from ditto_kernel.tracing import traced
@@ -71,6 +71,7 @@ class _PreparedData:
     factor_df: pl.DataFrame
     return_df: pl.DataFrame
     n_dates: int
+    close_df: pl.DataFrame | None = None
 
 
 class FactorEvaluator:
@@ -250,6 +251,9 @@ class FactorEvaluator:
         if isinstance(prepared, FactorEvaluationReport):
             return prepared
 
+        close_df = self._resolve_close_df(config, effective_start, effective_end)
+        prepared = replace(prepared, close_df=close_df)
+
         # 分步计算各项指标
         ic_data = self._compute_ic_metrics(
             prepared,
@@ -270,7 +274,6 @@ class FactorEvaluator:
             config=config,
             effective_start=effective_start,
             effective_end=effective_end,
-            ppw=ppw,
         )
 
         return self._assemble_report(
@@ -339,7 +342,7 @@ class FactorEvaluator:
         pearson_ic_summary = ic_summary(pearson_ic(data.factor_df, data.return_df))
 
         # IC decay + half-life
-        close_df = self._resolve_close_df(config, effective_start, effective_end)
+        close_df = data.close_df
         if close_df is None:
             decay_results: list[tuple[int, float]] = []
             for lag in effective_lags:
@@ -441,14 +444,16 @@ class FactorEvaluator:
             periods_per_year=ppw,
             holding_period=config.holding_period,
         )
+        rebal = max(config.rebalance_freq, 1)
         avg_turnover = estimate_avg_turnover(
             data.factor_df,
             n_quantiles=config.n_quantiles,
+            rebalance_freq=rebal,
         )
         # ls_result.annual_return is already a decimal fraction (e.g. 0.15 = 15%);
         # never divide by 100.0.
         gross_return = ls_result.annual_return
-        annual_turnover = avg_turnover * (ppw / float(max(config.rebalance_freq, 1)))
+        annual_turnover = avg_turnover * (ppw / float(rebal))
         net_ret = net_returns(gross_return, annual_turnover, config.cost_bps)
 
         return QuantileMetricsData(
@@ -468,7 +473,6 @@ class FactorEvaluator:
         config: EvaluationConfig,
         effective_start: str,
         effective_end: str,
-        ppw: int,
     ) -> OptionalAnalysisData:
         """可选分析: Fama-MacBeth / 因子暴露 / 情景 IC / 绩效归因."""
         return compute_optional_analysis(
@@ -478,7 +482,7 @@ class FactorEvaluator:
             q_ret_df=q_ret_df,
             config=config,
             risk_dfs=self._resolve_risk_dfs(config, effective_start, effective_end),
-            ppw=ppw,
+            close_df=data.close_df,
         )
 
     def _assemble_report(

@@ -332,10 +332,11 @@ class ResearchDatasetBuildProcess:
         daily_frames: list[pl.DataFrame] = []
         daily_evidence: list[dict[str, object]] = []
         for day in trade_dates["trade_date"].to_list():
+            day_clock = QueryClock.pre_open(day)
             clock = (
-                params.explicit_clock
+                min(day_clock, params.explicit_clock)
                 if params.explicit_clock is not None
-                else QueryClock.pre_open(day)
+                else day_clock
             )
             projected = project_historical_universe_from_lake(
                 lake_query=self._lake_market.lake_query,

@@ -25,6 +25,7 @@ from ditto_apps.models.today_v2 import (
     MarketBreadthResponse,
     TodayAccountPnlResponse,
     TodayHoldingContributionResponse,
+    TodayStrategySignalItem,
     TodaySummaryQueryParams,
     TodaySummaryResponse,
     WatchlistAlertResponse,
@@ -37,6 +38,10 @@ router = APIRouter(prefix="/today", tags=["today"])
 
 def _iso_opt(value: date | None) -> str | None:
     return value.isoformat() if value is not None else None
+
+
+def _iso_str(value: date | str) -> str:
+    return value.isoformat() if isinstance(value, date) else value
 
 
 def _to_account_pnl_response(
@@ -155,6 +160,18 @@ def _to_summary_response(view: TodaySummaryView) -> TodaySummaryResponse:
                 alert_flags=list(a.alert_flags),
             )
             for a in view.watchlist_alerts
+        ],
+        active_strategy_signals=[
+            TodayStrategySignalItem(
+                strategy_id=s.strategy_id,
+                strategy_name=s.strategy_name,
+                run_id=s.run_id,
+                signal_date=_iso_str(s.signal_date),
+                summary=s.summary,
+                target_count=s.target_count,
+                status=s.status,
+            )
+            for s in view.active_strategy_signals
         ],
     )
 

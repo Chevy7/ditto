@@ -6,10 +6,16 @@ import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date
+from typing import Literal
 
 import polars as pl
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
-from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.lake.writer import (
+    LakePartitionWriter,
+    LakeWriteOptions,
+    LakeWriteReceipt,
+)
+from ditto_data.quality.lake_dq_gate import LakeDQGateService
 from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 
 from ditto_application.exceptions import AppProcessError
@@ -59,15 +65,89 @@ class DataLakeBootstrapV2:
         lake_writer: LakePartitionWriter,
         doctor: DataLakeDoctorV2,
         sources: BootstrapSources,
+        dq_gate: LakeDQGateService | None = None,
     ) -> None:
         self._store = control_store
         self._writer = lake_writer
         self._doctor = doctor
+        self._dq_gate = dq_gate
         self._calendar_fetcher = sources.calendar_fetcher
         self._instrument_fetcher = sources.instrument_fetcher
         self._yearly_fetcher = sources.yearly_dataset_fetcher
         self._dataset_keys = tuple(sources.dataset_keys)
         self._exchange = sources.exchange
+
+    def _commit_frame(
+        self,
+        dataset_key: str,
+        frame: pl.DataFrame,
+        *,
+        yearly: bool,
+    ) -> list[LakeWriteReceipt]:
+        target_frame = frame
+        options: LakeWriteOptions | None = None
+        if self._dq_gate is not None:
+            gate_outcome = self._dq_gate.evaluate(dataset_key, frame)
+            target_frame = gate_outcome.frame
+            wm_status: Literal["ready", "degraded"] = (
+                "degraded" if gate_outcome.status == "degraded" else "ready"
+            )
+            options = LakeWriteOptions(
+                status=wm_status,
+                degraded_reason=gate_outcome.degraded_reason,
+                merge_existing=True,
+            )
+        if yearly:
+            return self._writer.write_yearly_frame(
+                dataset_key,
+                target_frame,
+                merge_existing=True,
+                options=options,
+            )
+        return [
+            self._writer.write_partition(
+                dataset_key,
+                target_frame,
+                partition_key="all",
+                merge_existing=True,
+                options=options,
+            )
+        ]
+
+    def _backfill_dataset(
+        self,
+        dataset_key: str,
+        *,
+        start_year: int,
+        end_year: int,
+        completed: set[str],
+    ) -> int:
+        spec = LAKE_DATASET_SPECS[dataset_key]
+        if not spec.partitioned_by_year:
+            token = f"{dataset_key}:all"
+            if token in completed:
+                return 1
+            frame = self._yearly_fetcher(dataset_key, end_year)
+            if not frame.is_empty() and self._commit_frame(
+                dataset_key, frame, yearly=False
+            ):
+                completed.add(token)
+                self._store.save_bootstrap_checkpoint(completed)
+            return 0
+
+        skipped = 0
+        for year in range(start_year, end_year + 1):
+            token = f"{dataset_key}:{year}"
+            if token in completed:
+                skipped += 1
+                continue
+            frame = self._yearly_fetcher(dataset_key, year)
+            if not frame.is_empty() and self._commit_frame(
+                dataset_key, frame, yearly=True
+            ):
+                completed.add(token)
+                self._store.save_bootstrap_checkpoint(completed)
+        return skipped
 
     def run(
         self,
@@ -98,39 +178,12 @@ class DataLakeBootstrapV2:
         # Phase 3: Resumable yearly backfill (only checkpoint non-empty writes)
         skipped_count = 0
         for dataset_key in self._dataset_keys:
-            spec = LAKE_DATASET_SPECS[dataset_key]
-            if not spec.partitioned_by_year:
-                token = f"{dataset_key}:all"
-                if token in completed:
-                    skipped_count += 1
-                    continue
-                frame = self._yearly_fetcher(dataset_key, end_year)
-                if not frame.is_empty():
-                    self._writer.write_partition(
-                        dataset_key,
-                        frame,
-                        partition_key="all",
-                        merge_existing=True,
-                    )
-                    completed.add(token)
-                    self._store.save_bootstrap_checkpoint(completed)
-                continue
-
-            for year in range(start_year, end_year + 1):
-                token = f"{dataset_key}:{year}"
-                if token in completed:
-                    skipped_count += 1
-                    continue
-                frame = self._yearly_fetcher(dataset_key, year)
-                if not frame.is_empty():
-                    self._writer.write_partition(
-                        dataset_key,
-                        frame,
-                        partition_key=str(year),
-                        merge_existing=True,
-                    )
-                    completed.add(token)
-                    self._store.save_bootstrap_checkpoint(completed)
+            skipped_count += self._backfill_dataset(
+                dataset_key,
+                start_year=start_year,
+                end_year=end_year,
+                completed=completed,
+            )
 
         # Phase 4: Run doctor verification
         doctor_report = self._doctor.run()

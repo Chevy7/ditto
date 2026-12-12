@@ -194,3 +194,58 @@ def test_fails_closed_when_clock_cannot_be_resolved_from_empty_lake(
     )
     with pytest.raises(AppQueryError, match="QueryClock"):
         ForwardReturnService(lake_market=fx.lake_market, factor_frame=empty)
+
+
+@pytest.mark.pit
+def test_pre_open_treats_same_day_exit_as_immature_and_delist_is_half_open(
+    tmp_path: Path,
+) -> None:
+    fx = _seed_market(tmp_path, delist_id2_on_day2=True)
+    # _DAYS = [Jan 2, Jan 5, Jan 6, Jan 7, ...]
+    # For holding_period=1, decision Jan 5 has exit_date == Jan 6 (_DAYS[2]).
+    # At PRE_OPEN(Jan 6), Jan 6 close is NOT known yet -> immature!
+    pre_open_svc = ForwardReturnService(
+        lake_market=fx.lake_market,
+        factor_frame=_factor_frame(),
+        options=ForwardReturnOptions(
+            clock=QueryClock.pre_open(_DAYS[2]),
+            saved_diagnostics=True,
+        ),
+    )
+    pre_sessions = pre_open_svc.label_sessions(1)
+    assert _DAYS[1] not in pre_sessions["trade_date"].to_list()
+    assert _DAYS[0] in pre_sessions["trade_date"].to_list()
+    pre_sample, _, _ = pre_open_svc.sample("2026-01-05", "2026-01-05", 1)
+    assert pre_sample.immature_label_count == 2
+    assert pre_sample.labeled_count == 0
+
+    # At POST_CLOSE(Jan 6), Jan 6 close IS known -> mature!
+    post_close_svc = ForwardReturnService(
+        lake_market=fx.lake_market,
+        factor_frame=_factor_frame(),
+        options=ForwardReturnOptions(
+            clock=QueryClock.post_close(_DAYS[2]),
+            saved_diagnostics=True,
+        ),
+    )
+    post_sessions = post_close_svc.label_sessions(1)
+    assert _DAYS[1] in post_sessions["trade_date"].to_list()
+
+    # Half-open delist boundary: inst 2 has delist_date == _DAYS[2] (Jan 6),
+    # so eligible_count is 2 on Jan 5 (_DAYS[1]) and 1 on Jan 6 (_DAYS[2])!
+    full_svc = ForwardReturnService(
+        lake_market=fx.lake_market,
+        factor_frame=_factor_frame(),
+        options=ForwardReturnOptions(clock=QueryClock.post_close(_DAYS[-1])),
+    )
+    eligible = full_svc._eligible_counts(_DAYS[1], _DAYS[2])
+    assert eligible is not None
+    by_day = dict(
+        zip(
+            eligible["trade_date"].to_list(),
+            eligible["eligible_count"].to_list(),
+            strict=True,
+        )
+    )
+    assert by_day[_DAYS[1]] == 2
+    assert by_day[_DAYS[2]] == 1

@@ -12,6 +12,7 @@ from typing import Final, Literal
 import polars as pl
 from ditto_data.lake.etf_rules import classify_etf_record
 from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_kernel.query_clock import QueryClock
 
@@ -25,6 +26,7 @@ from ditto_application.queries._lake_v2_helpers import (
     normalize_yield_decimal,
     query_recent_with_fallback,
     resolve_default_clock,
+    resolve_lagged_etf_premium,
     resolve_latest_watermark_clock,
     safe_float,
     safe_int,
@@ -36,12 +38,12 @@ __all__ = [
     "AlfredVintageAnnotationView",
     "CnUsSpreadPointView",
     "CnUsSpreadQuadrantView",
+    "ETFAssetClassGroup",
+    "ETFRotationGroupView",
+    "ETFRotationItemView",
+    "ETFRotationView",
     "ErpBandPointView",
     "ErpBandQuadrantView",
-    "EtfAssetClassGroup",
-    "EtfRotationGroupView",
-    "EtfRotationItemView",
-    "EtfRotationView",
     "FedLiquidityPointView",
     "FedLiquidityQuadrantView",
     "FuturesBasisLatestView",
@@ -59,7 +61,7 @@ __all__ = [
 type HeatmapConstituentStatus = Literal[
     "active", "suspended", "unclassified", "missing_quote", "flat_zero"
 ]
-type EtfAssetClassGroup = Literal[
+type ETFAssetClassGroup = Literal[
     "broad_index",
     "sector_theme",
     "dividend",
@@ -68,7 +70,7 @@ type EtfAssetClassGroup = Literal[
     "cross_border_qdii",
 ]
 
-CANONICAL_ETF_ASSET_CLASSES: Final[tuple[EtfAssetClassGroup, ...]] = (
+CANONICAL_ETF_ASSET_CLASSES: Final[tuple[ETFAssetClassGroup, ...]] = (
     "broad_index",
     "sector_theme",
     "dividend",
@@ -77,7 +79,7 @@ CANONICAL_ETF_ASSET_CLASSES: Final[tuple[EtfAssetClassGroup, ...]] = (
     "cross_border_qdii",
 )
 
-_ETF_CATEGORY_CANONICAL_MAP: Final[dict[str, EtfAssetClassGroup]] = {
+_ETF_CATEGORY_CANONICAL_MAP: Final[dict[str, ETFAssetClassGroup]] = {
     "broad_index": "broad_index",
     "broad_equity": "broad_index",
     "sector_theme": "sector_theme",
@@ -359,13 +361,13 @@ class IndustryHeatmapView:
 
 
 @dataclass(frozen=True, slots=True)
-class EtfRotationItemView:
+class ETFRotationItemView:
     """Single ETF momentum, volatility, flow, premium, and trading-rule row."""
 
     instrument_id: int
     ts_code: str
     name: str
-    asset_class_group: EtfAssetClassGroup
+    asset_class_group: ETFAssetClassGroup
     raw_etf_category: str | None
     trade_date: date | None
     close: float | None
@@ -389,22 +391,22 @@ class EtfRotationItemView:
 
 
 @dataclass(frozen=True, slots=True)
-class EtfRotationGroupView:
+class ETFRotationGroupView:
     """Canonical asset-class bucket inside the ETF rotation board."""
 
-    asset_class_group: EtfAssetClassGroup
+    asset_class_group: ETFAssetClassGroup
     count: int
-    items: tuple[EtfRotationItemView, ...]
+    items: tuple[ETFRotationItemView, ...]
 
 
 @dataclass(frozen=True, slots=True)
-class EtfRotationView:
+class ETFRotationView:
     """Complete read model powering ``GET /api/v1/markets/etf-rotation``."""
 
     clock: QueryClock | None
     data_available: bool
     trade_date: date | None
-    groups: tuple[EtfRotationGroupView, ...]
+    groups: tuple[ETFRotationGroupView, ...]
 
 
 # ----------------------------------------------------------------------
@@ -677,7 +679,7 @@ def _normalize_etf_asset_group(
     *,
     ts_code: str,
     name: str,
-) -> EtfAssetClassGroup:
+) -> ETFAssetClassGroup:
     if raw_category:
         normalized = _ETF_CATEGORY_CANONICAL_MAP.get(raw_category.strip().lower())
         if normalized is not None:
@@ -720,10 +722,12 @@ class MarketsV2QueryService:
         *,
         lake_query: LakeQueryService,
         control_store: StateControlStore,
+        lake_reader: LakePartitionReader | None = None,
         exchange: str = "SSE",
     ) -> None:
         self._lake = lake_query
         self._store = control_store
+        self._lake_reader = lake_reader
         self._exchange = exchange
 
     # ------------------------------------------------------------------
@@ -1116,7 +1120,7 @@ class MarketsV2QueryService:
             limit_df, eq_df, small_cap_by_date
         )
 
-        alfred_vintages = self._extract_alfred_vintages(fred_df)
+        alfred_vintages = self._extract_alfred_vintages(fred_df, clock=clock)
 
         latest_sent = sentiment_series[-1] if sentiment_series else None
         candidate_dates = [
@@ -1316,80 +1320,118 @@ class MarketsV2QueryService:
             )
         return tuple(points)
 
-    def _load_prior_pit_map(
+    def _load_visible_pit_vintages(
         self,
-        rt_date: date,
-    ) -> dict[tuple[str, date], tuple[date, float]]:
-        prior_df = self._lake.query(
-            "macro_us_fred",
-            clock=QueryClock.post_close(rt_date),
+        fred_df: pl.DataFrame,
+        *,
+        clock: QueryClock,
+    ) -> pl.DataFrame:
+        raw_df: pl.DataFrame | None = None
+        if self._lake_reader is not None:
+            raw_df = self._lake_reader.read_dataset("macro_us_fred")
+        else:
+            cache = getattr(self._lake, "_cache", None)
+            if cache is not None and hasattr(cache, "get_dataset"):
+                raw_df = cache.get_dataset("macro_us_fred")
+        source_df = (
+            raw_df
+            if isinstance(raw_df, pl.DataFrame) and not raw_df.is_empty()
+            else fred_df
         )
-        if prior_df.is_empty():
-            return {}
-        prior_map: dict[tuple[str, date], tuple[date, float]] = {}
-        pit_prior = prior_df.filter(
-            pl.col("need_pit").fill_null(False) & pl.col("value").is_not_null()
-        ).select(["indicator_code", "obs_date", "realtime_start", "value"])
-        for code, obs, p_rt, p_val in pit_prior.iter_rows():
-            val = safe_float(p_val)
-            if isinstance(obs, date) and isinstance(p_rt, date) and val is not None:
-                prior_map[(str(code), obs)] = (p_rt, val)
-        return prior_map
+        if source_df.is_empty():
+            return source_df.head(0)
+        pit_df = source_df.filter(
+            pl.col("need_pit").fill_null(False)
+            & pl.col("obs_date").is_not_null()
+            & pl.col("realtime_start").is_not_null()
+        )
+        if pit_df.is_empty():
+            return pit_df
+        unique_rt = pit_df.get_column("realtime_start").unique().to_list()
+        visible_rt: list[date] = []
+        for rt in unique_rt:
+            if not isinstance(rt, date):
+                continue
+            try:
+                next_open = self._store.next_trading_day(rt, exchange=self._exchange)
+            except LookupError:
+                continue
+            if QueryClock.pre_open(next_open) <= clock:
+                visible_rt.append(rt)
+        if not visible_rt:
+            return pit_df.head(0)
+        return pit_df.filter(pl.col("realtime_start").is_in(visible_rt))
+
+    @staticmethod
+    def _pair_latest_alfred_revision(
+        rows: Sequence[dict[str, object]],
+    ) -> tuple[date, dict[str, object], tuple[date, float]] | None:
+        latest = rows[-1]
+        curr_v = safe_float(latest.get("value"))
+        curr_rt = latest.get("realtime_start")
+        if curr_v is None or not isinstance(curr_rt, date):
+            return None
+        for earlier in reversed(rows[:-1]):
+            prev_rt = earlier.get("realtime_start")
+            prev_v = safe_float(earlier.get("value"))
+            if isinstance(prev_rt, date) and prev_rt < curr_rt and prev_v is not None:
+                return curr_rt, latest, (prev_rt, prev_v)
+        return None
 
     def _extract_alfred_vintages(
         self,
         fred_df: pl.DataFrame,
+        *,
+        clock: QueryClock,
     ) -> tuple[AlfredVintageAnnotationView, ...]:
-        if fred_df.is_empty():
-            return ()
-        pit_df = fred_df.filter(
-            pl.col("need_pit").fill_null(False)
-            & pl.col("obs_date").is_not_null()
-            & pl.col("realtime_start").is_not_null()
-            & pl.col("value").is_not_null()
-        )
+        pit_df = self._load_visible_pit_vintages(fred_df, clock=clock)
         if pit_df.is_empty():
             return ()
 
-        distinct_rt = sorted(
-            (
-                d
-                for d in pit_df.get_column("realtime_start").unique().to_list()
-                if isinstance(d, date)
-            ),
-            reverse=True,
-        )[:_MAX_ALFRED_VINTAGE_DATES]
+        ordered = pit_df.sort(["indicator_code", "obs_date", "realtime_start"])
+        grouped: dict[tuple[str, date], list[dict[str, object]]] = defaultdict(list)
+        for row in ordered.to_dicts():
+            obs = row.get("obs_date")
+            rt = row.get("realtime_start")
+            if isinstance(obs, date) and isinstance(rt, date):
+                grouped[(str(row["indicator_code"]), obs)].append(row)
 
+        latest_candidates = [
+            paired
+            for rows in grouped.values()
+            if (paired := self._pair_latest_alfred_revision(rows)) is not None
+        ]
+        if not latest_candidates:
+            return ()
+
+        allowed_rt = set(
+            sorted({rt for rt, _, _ in latest_candidates}, reverse=True)[
+                :_MAX_ALFRED_VINTAGE_DATES
+            ]
+        )
         annotations: list[AlfredVintageAnnotationView] = []
-        for rt_date in distinct_rt:
-            prior_map = self._load_prior_pit_map(rt_date)
-            if not prior_map:
+        for curr_rt, latest, (prev_rt, prev_v) in latest_candidates:
+            if curr_rt not in allowed_rt:
                 continue
-            rt_rows = pit_df.filter(pl.col("realtime_start") == rt_date)
-            for row in rt_rows.to_dicts():
-                code = str(row["indicator_code"])
-                obs = row["obs_date"]
-                curr_v = safe_float(row["value"])
-                if not isinstance(obs, date) or curr_v is None:
-                    continue
-                prev = prior_map.get((code, obs))
-                if prev is None or prev[0] >= rt_date:
-                    continue
-                prev_rt, prev_v = prev
-                unit_raw = row.get("unit")
-                annotations.append(
-                    AlfredVintageAnnotationView(
-                        indicator_code=code,
-                        series_id=str(row.get("series_id") or code),
-                        obs_date=obs,
-                        realtime_start=rt_date,
-                        previous_realtime_start=prev_rt,
-                        previous_value=prev_v,
-                        revised_value=curr_v,
-                        revision_delta=curr_v - prev_v,
-                        unit=(str(unit_raw) if unit_raw is not None else None),
-                    )
+            code = str(latest["indicator_code"])
+            obs = latest["obs_date"]
+            curr_v = safe_float(latest.get("value"))
+            if not isinstance(obs, date) or curr_v is None:
+                continue
+            unit_raw = latest.get("unit")
+            annotations.append(
+                AlfredVintageAnnotationView(
+                    indicator_code=code,
+                    series_id=str(latest.get("series_id") or code),
+                    obs_date=obs,
+                    realtime_start=curr_rt,
+                    previous_realtime_start=prev_rt,
+                    previous_value=prev_v,
+                    revised_value=curr_v,
+                    revision_delta=curr_v - prev_v,
+                    unit=(str(unit_raw) if unit_raw is not None else None),
                 )
+            )
 
         annotations.sort(
             key=lambda a: (
@@ -1720,7 +1762,7 @@ class MarketsV2QueryService:
         self,
         *,
         clock: QueryClock | None = None,
-    ) -> EtfRotationView:
+    ) -> ETFRotationView:
         """Assemble 6-bucket ETF asset-class momentum, flow, and NAV rotation board."""
         resolved_clock = resolve_default_clock(
             self._store,
@@ -1728,12 +1770,12 @@ class MarketsV2QueryService:
             clock=clock,
         )
         if resolved_clock is None:
-            return EtfRotationView(
+            return ETFRotationView(
                 clock=None,
                 data_available=False,
                 trade_date=None,
                 groups=tuple(
-                    EtfRotationGroupView(asset_class_group=grp, count=0, items=())
+                    ETFRotationGroupView(asset_class_group=grp, count=0, items=())
                     for grp in CANONICAL_ETF_ASSET_CLASSES
                 ),
             )
@@ -1766,7 +1808,7 @@ class MarketsV2QueryService:
                 rows_by_id[int(row["instrument_id"])].append(row)
 
         all_etf_ids = sorted(set(meta_by_id) | set(rows_by_id))
-        bucketed: dict[EtfAssetClassGroup, list[EtfRotationItemView]] = {
+        bucketed: dict[ETFAssetClassGroup, list[ETFRotationItemView]] = {
             grp: [] for grp in CANONICAL_ETF_ASSET_CLASSES
         }
         for iid in all_etf_ids:
@@ -1777,7 +1819,7 @@ class MarketsV2QueryService:
             )
             bucketed[item.asset_class_group].append(item)
 
-        groups: list[EtfRotationGroupView] = []
+        groups: list[ETFRotationGroupView] = []
         for grp in CANONICAL_ETF_ASSET_CLASSES:
             ordered = tuple(
                 sorted(
@@ -1794,14 +1836,14 @@ class MarketsV2QueryService:
                 )
             )
             groups.append(
-                EtfRotationGroupView(
+                ETFRotationGroupView(
                     asset_class_group=grp,
                     count=len(ordered),
                     items=ordered,
                 )
             )
 
-        return EtfRotationView(
+        return ETFRotationView(
             clock=resolved_clock,
             data_available=bool(all_etf_ids and not etf_df.is_empty()),
             trade_date=latest_trade_date,
@@ -1809,12 +1851,39 @@ class MarketsV2QueryService:
         )
 
     @staticmethod
+    def _build_consistent_etf_price_series(
+        history: Sequence[dict[str, object]],
+    ) -> list[tuple[date, float]]:
+        valid_rows: list[tuple[date, float, float | None]] = []
+        for row in history:
+            td = row.get("trade_date")
+            c_v = safe_float(row.get("close"))
+            adj_v = safe_float(row.get("fund_adj"))
+            if not isinstance(td, date) or c_v is None or c_v <= 0.0:
+                continue
+            pos_adj = adj_v if (adj_v is not None and adj_v > 0.0) else None
+            valid_rows.append((td, c_v, pos_adj))
+        if not valid_rows:
+            return []
+        if all(adj is None for _, _, adj in valid_rows):
+            return [(td, c_v) for td, c_v, _ in valid_rows]
+        # Never mix raw close and adjusted close; keep only the trailing contiguous
+        # adjusted suffix ending at the latest observation.
+        suffix: list[tuple[date, float]] = []
+        for td, c_v, adj_v in reversed(valid_rows):
+            if adj_v is None:
+                break
+            suffix.append((td, c_v * adj_v))
+        suffix.reverse()
+        return suffix
+
+    @staticmethod
     def _build_etf_rotation_item(
         *,
         instrument_id: int,
         meta: InstrumentMasterRow | None,
         history: Sequence[dict[str, object]],
-    ) -> EtfRotationItemView:
+    ) -> ETFRotationItemView:
         latest = history[-1] if history else None
         ts_code = (
             meta.ts_code
@@ -1866,7 +1935,7 @@ class MarketsV2QueryService:
         )
 
         if latest is None:
-            return EtfRotationItemView(
+            return ETFRotationItemView(
                 instrument_id=instrument_id,
                 ts_code=ts_code,
                 name=name,
@@ -1910,47 +1979,33 @@ class MarketsV2QueryService:
             str(r.get("adj_status") or "") == _ADJ_QUARANTINED_STATUS for r in history
         )
 
-        dated_adj_prices: list[tuple[date, float]] = []
-        if not is_quarantined:
-            for row in history:
-                td = row.get("trade_date")
-                c_v = safe_float(row.get("close"))
-                adj_v = safe_float(row.get("fund_adj"))
-                if not isinstance(td, date) or c_v is None or c_v <= 0.0:
-                    continue
-                eff_p = (c_v * adj_v) if (adj_v is not None and adj_v > 0.0) else c_v
-                dated_adj_prices.append((td, eff_p))
+        dated_adj_prices = (
+            MarketsV2QueryService._build_consistent_etf_price_series(history)
+            if not is_quarantined
+            else []
+        )
 
         prices_only = [p for _, p in dated_adj_prices]
-        recent_5 = history[-_ETF_FLOW_WINDOW:]
         flow_vals = [
             v
-            for r in recent_5
+            for r in history
             if (v := safe_float(r.get("est_net_flow_cny"))) is not None
-        ]
+        ][-_ETF_FLOW_WINDOW:]
         share_vals = [
             v
-            for r in recent_5
+            for r in history
             if (v := safe_float(r.get("share_change_1d"))) is not None
-        ]
+        ][-_ETF_FLOW_WINDOW:]
 
-        nav_as_of_date, latest_visible_nav = MarketsV2QueryService._latest_visible_nav(
-            history
-        )
         nav_prem = safe_float(latest.get("nav_premium_rate"))
-        lagged_prem = safe_float(latest.get("lagged_premium_rate"))
-        if (
-            lagged_prem is None
-            and close_v is not None
-            and latest_visible_nav is not None
-            and latest_visible_nav > 0.0
-            and nav_as_of_date is not None
-            and trade_date is not None
-            and nav_as_of_date < trade_date
-        ):
-            lagged_prem = (close_v - latest_visible_nav) / latest_visible_nav
+        nav_as_of_date, lagged_prem = resolve_lagged_etf_premium(
+            history,
+            latest_close=close_v,
+            latest_trade_date=trade_date,
+            existing_lagged_premium=safe_float(latest.get("lagged_premium_rate")),
+        )
 
-        return EtfRotationItemView(
+        return ETFRotationItemView(
             instrument_id=instrument_id,
             ts_code=ts_code,
             name=name,
@@ -1976,14 +2031,3 @@ class MarketsV2QueryService:
             limit_pct=limit_pct,
             adj_status=_ADJ_QUARANTINED_STATUS if is_quarantined else adj_status,
         )
-
-    @staticmethod
-    def _latest_visible_nav(
-        history: Sequence[dict[str, object]],
-    ) -> tuple[date | None, float | None]:
-        for row in reversed(history):
-            nav_d = row.get("nav_as_of_date")
-            unit_nav = safe_float(row.get("unit_nav"))
-            if isinstance(nav_d, date) and unit_nav is not None and unit_nav > 0.0:
-                return nav_d, unit_nav
-        return None, None

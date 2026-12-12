@@ -24,6 +24,7 @@ from ditto_data.services._lake_v2_fetchers import (
     fetch_equity_daily_basic_dates,
     fetch_equity_daily_dates,
     fetch_equity_earnings_events_range,
+    fetch_equity_fina_indicator_year,
     fetch_equity_financial_raw_year,
     fetch_equity_financial_ttm_from_raw,
     fetch_equity_moneyflow_dates,
@@ -484,21 +485,78 @@ def _fetch_fred_bootstrap_range(
         )
 
 
+def _resolve_bootstrap_lake_reader(
+    control_store: StateControlStore,
+    lake_reader: LakePartitionReader | None,
+) -> LakePartitionReader | None:
+    if lake_reader is not None:
+        return lake_reader
+    state_parent = control_store.state_root.parent
+    for candidate in (state_parent / "lake", state_parent / "data" / "lake"):
+        if candidate.is_dir():
+            return LakePartitionReader(lake_root=candidate)
+    return None
+
+
+def _load_bootstrap_index_spot(
+    *,
+    client: TushareClient,
+    acc_index_by_year: Mapping[int, pl.DataFrame],
+    fetched_index_years: set[int],
+    expected_years: Sequence[int],
+    lake_reader: LakePartitionReader | None,
+) -> pl.DataFrame:
+    spot_frames: list[pl.DataFrame] = [
+        frame for frame in acc_index_by_year.values() if not frame.is_empty()
+    ]
+    missing_years = [y for y in expected_years if y not in fetched_index_years]
+    uncovered_years: list[int] = []
+    available_parts: set[str] = (
+        set(lake_reader.list_partitions("index_daily"))
+        if lake_reader is not None
+        else set()
+    )
+    for year in missing_years:
+        if lake_reader is not None and str(year) in available_parts:
+            part = lake_reader.read_partition("index_daily", str(year))
+            if not part.is_empty():
+                spot_frames.append(part)
+                continue
+        uncovered_years.append(year)
+    today = date.today()
+    for year in uncovered_years:
+        y_start = date(year, 1, 1)
+        y_end = min(date(year, 12, 31), today)
+        if y_start <= y_end:
+            fetched = fetch_index_daily_range(
+                client=client, start_date=y_start, end_date=y_end
+            )
+            if not fetched.is_empty():
+                spot_frames.append(fetched)
+    if not spot_frames:
+        return pl.DataFrame()
+    return pl.concat(spot_frames, how="diagonal_relaxed")
+
+
 def _fetch_basis_bootstrap(
+    *,
     source_settings: DataSourceSettings,
-    acc_index: list[pl.DataFrame],
+    acc_index_by_year: Mapping[int, pl.DataFrame],
+    fetched_index_years: set[int],
+    expected_years: Sequence[int],
+    lake_reader: LakePartitionReader | None,
     full_start: date,
     full_end: date,
 ) -> pl.DataFrame:
     with TushareClient(
         settings=source_settings, token=source_settings.tushare_token
     ) as client:
-        spot = (
-            pl.concat(acc_index, how="diagonal_relaxed")
-            if acc_index
-            else fetch_index_daily_range(
-                client=client, start_date=full_start, end_date=full_end
-            )
+        spot = _load_bootstrap_index_spot(
+            client=client,
+            acc_index_by_year=acc_index_by_year,
+            fetched_index_years=fetched_index_years,
+            expected_years=expected_years,
+            lake_reader=lake_reader,
         )
         return fetch_index_futures_basis_range(
             settings=source_settings,
@@ -509,6 +567,49 @@ def _fetch_basis_bootstrap(
         )
 
 
+def _fetch_ttm_bootstrap(
+    *,
+    control_store: StateControlStore,
+    source_settings: DataSourceSettings,
+    acc_fin_raw_by_year: Mapping[int, pl.DataFrame],
+    acc_fina_ind_by_year: Mapping[int, pl.DataFrame],
+    fetched_fin_years: set[int],
+    expected_years: Sequence[int],
+    lake_reader: LakePartitionReader | None,
+) -> pl.DataFrame:
+    raw_frames: list[pl.DataFrame] = [
+        frame for frame in acc_fin_raw_by_year.values() if not frame.is_empty()
+    ]
+    fina_frames: list[pl.DataFrame] = [
+        frame for frame in acc_fina_ind_by_year.values() if not frame.is_empty()
+    ]
+    missing_years = [y for y in expected_years if y not in fetched_fin_years]
+    reloaded_years: list[int] = []
+    if missing_years and lake_reader is not None:
+        available_parts = set(lake_reader.list_partitions("equity_financial_raw"))
+        for year in missing_years:
+            if str(year) in available_parts:
+                part = lake_reader.read_partition("equity_financial_raw", str(year))
+                if not part.is_empty():
+                    raw_frames.append(part)
+                    reloaded_years.append(year)
+    if reloaded_years:
+        with TushareClient(
+            settings=source_settings, token=source_settings.tushare_token
+        ) as client:
+            for year in reloaded_years:
+                fina_y = fetch_equity_fina_indicator_year(
+                    client=client, control_store=control_store, year=year
+                )
+                if not fina_y.is_empty():
+                    fina_frames.append(fina_y)
+    return fetch_equity_financial_ttm_from_raw(
+        raw_frames=raw_frames,
+        fina_frames=fina_frames,
+        control_store=control_store,
+    )
+
+
 def _build_bootstrap_dispatch(
     *,
     control_store: StateControlStore,
@@ -516,12 +617,19 @@ def _build_bootstrap_dispatch(
     source_settings: DataSourceSettings,
     start_year: int,
     end_year: int,
+    lake_reader: LakePartitionReader | None = None,
 ) -> dict[str, Callable[[int], pl.DataFrame]]:
     full_start = date(start_year, 1, 1)
     full_end = min(date(end_year, 12, 31), date.today())
-    acc_index: list[pl.DataFrame] = []
-    acc_fin_raw: list[pl.DataFrame] = []
-    acc_fina_ind: list[pl.DataFrame] = []
+    expected_years = tuple(range(start_year, end_year + 1))
+    acc_index_by_year: dict[int, pl.DataFrame] = {}
+    fetched_index_years: set[int] = set()
+    acc_fin_raw_by_year: dict[int, pl.DataFrame] = {}
+    acc_fina_ind_by_year: dict[int, pl.DataFrame] = {}
+    fetched_fin_years: set[int] = set()
+
+    def _reader() -> LakePartitionReader | None:
+        return _resolve_bootstrap_lake_reader(control_store, lake_reader)
 
     def _open_days(year: int) -> list[date]:
         y_start = date(year, 1, 1)
@@ -544,8 +652,9 @@ def _build_bootstrap_dispatch(
                 client=c, start_date=y_start, end_date=y_end
             )
         )
+        fetched_index_years.add(year)
         if not frame.is_empty():
-            acc_index.append(frame)
+            acc_index_by_year[year] = frame
         return frame
 
     def _fetch_fin_raw(year: int) -> pl.DataFrame:
@@ -555,10 +664,11 @@ def _build_bootstrap_dispatch(
             raw_y, fina_y = fetch_equity_financial_raw_year(
                 client=client, control_store=control_store, year=year
             )
+        fetched_fin_years.add(year)
         if not raw_y.is_empty():
-            acc_fin_raw.append(raw_y)
+            acc_fin_raw_by_year[year] = raw_y
         if not fina_y.is_empty():
-            acc_fina_ind.append(fina_y)
+            acc_fina_ind_by_year[year] = fina_y
         return raw_y
 
     return {
@@ -575,16 +685,26 @@ def _build_bootstrap_dispatch(
             )
         ),
         "index_futures_basis": lambda _y: _fetch_basis_bootstrap(
-            source_settings, acc_index, full_start, full_end
+            source_settings=source_settings,
+            acc_index_by_year=acc_index_by_year,
+            fetched_index_years=fetched_index_years,
+            expected_years=expected_years,
+            lake_reader=_reader(),
+            full_start=full_start,
+            full_end=full_end,
         ),
         "ref_industry_member": lambda _y: _ts(
             lambda c: fetch_ref_industry_member(client=c, control_store=control_store)
         ),
         "equity_financial_raw": _fetch_fin_raw,
-        "equity_financial_ttm": lambda _y: fetch_equity_financial_ttm_from_raw(
-            raw_frames=acc_fin_raw,
-            fina_frames=acc_fina_ind,
+        "equity_financial_ttm": lambda _y: _fetch_ttm_bootstrap(
             control_store=control_store,
+            source_settings=source_settings,
+            acc_fin_raw_by_year=acc_fin_raw_by_year,
+            acc_fina_ind_by_year=acc_fina_ind_by_year,
+            fetched_fin_years=fetched_fin_years,
+            expected_years=expected_years,
+            lake_reader=_reader(),
         ),
         "equity_earnings_events": lambda _y: _ts(
             lambda c: fetch_equity_earnings_events_range(
@@ -651,6 +771,7 @@ def build_lake_v2_bootstrap_fetchers(
     start_year: int,
     end_year: int,
     dataset_keys: Sequence[str] | None = None,
+    lake_reader: LakePartitionReader | None = None,
 ) -> LakeV2BootstrapFetchers:
     """Build live bootstrap fetchers for calendar, instruments, and core datasets."""
     if not source_settings.tushare_token:
@@ -666,7 +787,7 @@ def build_lake_v2_bootstrap_fetchers(
                 "cal_date,is_open",
                 exchange="SSE",
                 start_date=f"{start_year}0101",
-                end_date=f"{end_year}1231",
+                end_date=f"{end_year + 1}1231",
             )
         rows: list[tuple[date, bool]] = []
         for row in df.iter_rows(named=True):
@@ -689,6 +810,7 @@ def build_lake_v2_bootstrap_fetchers(
         source_settings=source_settings,
         start_year=start_year,
         end_year=end_year,
+        lake_reader=lake_reader,
     )
 
     def _fetch_dataset(dataset_key: str, year: int) -> pl.DataFrame:

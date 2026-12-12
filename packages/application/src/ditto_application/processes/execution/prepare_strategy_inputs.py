@@ -17,6 +17,7 @@ from ditto_backtest.data_feed import (
 from ditto_backtest.participation import apply_market_participation, daily_participation
 from ditto_backtest.steps.types import StepContext
 from ditto_data.provider import BarQuery
+from ditto_data.services.metadata_service import MetadataService
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.time_context import TimeContext
@@ -31,6 +32,7 @@ from ditto_application.contracts import BACKTEST_DATA_BASELINE
 from ditto_application.exceptions import AppBuilderError, AppError
 from ditto_application.lake_market import LakeMarketReader
 from ditto_application.processes.execution._lake_backtest_provider import (
+    FULL_MARKET_UNIVERSES,
     LakeBacktestDataProvider,
     assert_lake_version_usable,
     resolve_lake_benchmark,
@@ -86,10 +88,41 @@ class PrepareStrategyInputs:
         resolve_runtime: Callable[[str, int | None], PublishedStrategyRuntime],
         lake_market: LakeMarketReader,
         artifact_service: StrategyArtifactService | None = None,
+        metadata_service: MetadataService | None = None,
     ) -> None:
         self._resolve_runtime = resolve_runtime
         self._lake_market = lake_market
         self._artifacts = artifact_service
+        self._metadata = metadata_service
+
+    def _resolve_universe_ids(
+        self,
+        runtime: PublishedStrategyRuntime,
+        *,
+        as_of: date,
+    ) -> list[int] | None:
+        universe_id = runtime.spec.universe
+        if not universe_id or universe_id in FULL_MARKET_UNIVERSES:
+            return None
+        if self._metadata is None:
+            raise AppBuilderError(
+                f"custom universe {universe_id!r} requires MetadataService"
+            )
+        try:
+            member_ids = self._metadata.universe.get_constituent_instrument_ids(
+                universe_id, asof=as_of.isoformat()
+            )
+        except (RuntimeError, ValueError, LookupError) as exc:
+            raise AppBuilderError(
+                f"failed to resolve custom universe {universe_id!r} as of "
+                + f"{as_of.isoformat()}: {exc}"
+            ) from exc
+        if not member_ids:
+            raise AppBuilderError(
+                f"custom universe {universe_id!r} has no constituents as of "
+                + f"{as_of.isoformat()}"
+            )
+        return sorted({int(iid) for iid in member_ids})
 
     def prepare(
         self,
@@ -146,11 +179,13 @@ class PrepareStrategyInputs:
 
         day = date.fromisoformat(trade_date)
         clock = QueryClock.post_close(day)
+        scoped_ids = self._resolve_universe_ids(runtime, as_of=day)
         roster_rows = resolve_lake_roster(
             self._lake_market,
             asset_class=asset_class,
             start=day,
             end=day,
+            instrument_ids=scoped_ids,
         )
         id_map = {row.ts_code: InstrumentId(row.instrument_id) for row in roster_rows}
         members = {row.instrument_id for row in roster_rows}

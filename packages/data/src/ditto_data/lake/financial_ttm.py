@@ -28,6 +28,7 @@ import math
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date
+from decimal import Decimal
 from typing import Final
 
 import polars as pl
@@ -131,17 +132,21 @@ class FinancialTTMBuildResult:
     dropped_null_date_rows: int
 
 
-def _is_finite_number(val: object) -> bool:
-    if val is None or isinstance(val, bool):
-        return False
-    if isinstance(val, int | float):
-        return math.isfinite(float(val))
-    return False
-
-
 def _as_float(val: object) -> float | None:
-    if _is_finite_number(val):
-        return float(val)  # type: ignore[arg-type]
+    if val is None or isinstance(val, bool):
+        return None
+    if isinstance(val, int | float | Decimal):
+        num = float(val)
+        return num if math.isfinite(num) else None
+    if isinstance(val, str):
+        raw = val.strip()
+        if not raw:
+            return None
+        try:
+            num = float(raw)
+        except ValueError:
+            return None
+        return num if math.isfinite(num) else None
     return None
 
 
@@ -182,11 +187,26 @@ def _parse_date(val: object) -> date | None:
     return None
 
 
+_REPORT_TYPE_RANK: Final[dict[int, int]] = {
+    1: 3,  # Consolidated statement (highest priority)
+    4: 2,  # Adjusted consolidated statement
+    5: 2,  # Pre-adjusted consolidated statement
+    11: 1,  # Legacy adjusted consolidated statement
+}
+
+
+def _report_type_rank(report_type: int | None) -> int:
+    """Rank Tushare report_type: consolidated 1 > adjusted 4/5 > 11 > others."""
+    if report_type is None:
+        return 0
+    return _REPORT_TYPE_RANK.get(report_type, 0)
+
+
 def _priority_key(row: dict[str, object], seq: int) -> tuple[int, int, int]:
-    """Higher tuple wins: report_type == 1 > update_flag == 1 > latest receipt."""
+    """Higher tuple wins: report_type (1 > 4/5 > 11) > update_flag > receipt."""
     rt = _as_int(row.get("report_type"))
     uf = _as_int(row.get("update_flag"))
-    rt_rank = 1 if rt == 1 else 0
+    rt_rank = _report_type_rank(rt)
     uf_rank = 1 if uf == 1 else 0
     return (rt_rank, uf_rank, seq)
 
@@ -735,6 +755,45 @@ def _build_single_ttm_row(
     }
 
 
+def _is_period_affected_by_restatement(target_end: date, updated_end: date) -> bool:
+    """Return True if ``target_end`` Q/TTM/YoY/8Q metrics depend on ``updated_end``."""
+    if updated_end >= target_end:
+        return False
+    if updated_end in {
+        _prev_quarter_end(target_end),
+        _prior_fiscal_year_end(target_end),
+        _prior_year_same_quarter(target_end),
+        _prev_quarter_end(_prior_year_same_quarter(target_end)),
+    }:
+        return True
+    target_idx = _quarter_index(target_end)
+    updated_idx = _quarter_index(updated_end)
+    if target_idx is not None and updated_idx is not None:
+        # 8Q stability references [q-7..q], their YoY prior year [q-11..q-4],
+        # and prev-quarter flow diff [q-12].
+        return 0 < target_idx - updated_idx <= _MIN_STABILITY_QUARTERS + 4
+    return False
+
+
+def _select_emission_end_dates(
+    updated_ends: set[date],
+    active_end_dates: set[date],
+) -> list[date]:
+    """Return sorted periods to emit, refreshing affected and latest active periods."""
+    emit_ends: set[date] = set(updated_ends)
+    latest_active = max(active_end_dates)
+    for active_d in active_end_dates:
+        if active_d in emit_ends:
+            continue
+        if active_d == latest_active or any(
+            _is_period_affected_by_restatement(active_d, u)
+            for u in updated_ends
+            if u < active_d
+        ):
+            emit_ends.add(active_d)
+    return sorted(emit_ends)
+
+
 def _compute_instrument_ttm_rows(
     iid: int,
     disclosures: list[
@@ -752,28 +811,47 @@ def _compute_instrument_ttm_rows(
     for eff_ann, end_d, ts_code, f_ann, ann, vals in disclosures:
         by_ann[eff_ann].append((end_d, ts_code, f_ann, ann, vals))
 
+    fina_by_ann: dict[date, list[tuple[date, dict[str, float | None]]]] = defaultdict(
+        list
+    )
+    for f_eff_ann, f_end_d, f_vals in fina_entries:
+        fina_by_ann[f_eff_ann].append((f_end_d, f_vals))
+
     as_of_state: dict[date, dict[str, float | None]] = {}
-    fina_cursor = 0
+    active_end_dates: set[date] = set()
+    ts_code_by_end: dict[date, str] = {}
+    last_ts_code = disclosures[0][2] if disclosures else ""
     rows_out: list[dict[str, object]] = []
 
-    for eff_ann in sorted(by_ann):
-        while (
-            fina_cursor < len(fina_entries) and fina_entries[fina_cursor][0] <= eff_ann
-        ):
-            _, f_end_d, f_vals = fina_entries[fina_cursor]
+    for eff_ann in sorted(set(by_ann) | set(fina_by_ann)):
+        updated_ends: set[date] = set()
+        for f_end_d, f_vals in sorted(fina_by_ann.get(eff_ann, []), key=lambda x: x[0]):
             as_of_state[f_end_d] = _merge_disclosure_fields(
                 as_of_state.get(f_end_d, {}), f_vals
             )
-            fina_cursor += 1
+            updated_ends.add(f_end_d)
 
-        day_items = sorted(by_ann[eff_ann], key=lambda x: x[0])
-        for end_d, _ts_code, _f_ann, _ann, vals in day_items:
+        day_meta: dict[
+            date, tuple[date, str, date | None, date | None, dict[str, float | None]]
+        ] = {}
+        for item in sorted(by_ann.get(eff_ann, []), key=lambda x: x[0]):
+            end_d, ts_code, _f_ann, _ann, vals = item
             as_of_state[end_d] = _merge_disclosure_fields(
                 as_of_state.get(end_d, {}), vals
             )
+            updated_ends.add(end_d)
+            day_meta[end_d] = item
+            if ts_code:
+                ts_code_by_end[end_d] = ts_code
+                last_ts_code = ts_code
 
+        active_end_dates.update(updated_ends)
         avail_d = _resolve_available_date(eff_ann, control_store, exchange=exchange)
-        for item in day_items:
+        for end_d in _select_emission_end_dates(updated_ends, active_end_dates):
+            item = day_meta.get(
+                end_d,
+                (end_d, ts_code_by_end.get(end_d, last_ts_code), eff_ann, eff_ann, {}),
+            )
             rows_out.append(
                 _build_single_ttm_row(
                     iid=iid,

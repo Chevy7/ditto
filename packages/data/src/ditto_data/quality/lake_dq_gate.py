@@ -15,9 +15,11 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import date
-from typing import Any
+from pathlib import Path
+from typing import Any, Final, cast
 
 import polars as pl
+import yaml
 
 from ditto_data.lake.schemas import validate_and_align_frame
 from ditto_data.quality.adj_quarantine import (
@@ -29,10 +31,35 @@ from ditto_data.quality.quality_types import DQIssue
 from ditto_data.state.control_store import DQAnomalyInput, StateControlStore
 
 __all__ = [
+    "LAKE_DQ_RULE_FILES",
     "LakeDQGateError",
     "LakeDQGateOutcome",
     "LakeDQGateService",
 ]
+
+LAKE_DQ_RULE_FILES: Final[dict[str, str]] = {
+    "equity_daily": "stock_daily.yml",
+    "equity_daily_basic": "valuation_metrics.yml",
+    "equity_moneyflow": "moneyflow.yml",
+    "equity_cyq_perf": "cyq_perf.yml",
+    "etf_daily": "etf_daily.yml",
+    "index_daily": "index_daily.yml",
+    "index_weights": "index_weight.yml",
+    "macro_us_fred": "macro_indicators.yml",
+    "macro_cn_macro": "macro_indicators.yml",
+    "smart_limit_list": "limit_list.yml",
+    "smart_top_list_inst": "top_list.yml",
+    "smart_pledge_margin": "pledge_ratio.yml",
+    "ref_dividend": "dividend.yml",
+}
+
+
+def _find_default_dq_rules_dir() -> Path | None:
+    for parent in Path(__file__).resolve().parents:
+        candidate = parent / "config" / "default" / "dq_rules"
+        if candidate.is_dir():
+            return candidate
+    return None
 
 
 class LakeDQGateError(ValueError):
@@ -63,18 +90,49 @@ class LakeDQGateService:
         *,
         control_store: StateControlStore | None = None,
         business_checker: BusinessChecker | None = None,
+        rules_dir: Path | None = None,
+        refetch_instrument: Callable[[str], pl.DataFrame] | None = None,
     ) -> None:
         self._store = control_store
         self._business = business_checker or BusinessChecker()
+        self._rules_dir = rules_dir
+        self._refetch_instrument = refetch_instrument
+        self._default_rules_cache: dict[str, list[dict[str, Any]]] = {}
+
+    def _load_default_business_rules(self, dataset_key: str) -> list[dict[str, Any]]:
+        if dataset_key in self._default_rules_cache:
+            return self._default_rules_cache[dataset_key]
+        filename = LAKE_DQ_RULE_FILES.get(dataset_key)
+        rules_dir = (
+            self._rules_dir
+            if self._rules_dir is not None
+            else _find_default_dq_rules_dir()
+        )
+        rules: list[dict[str, Any]] = []
+        if filename is not None and rules_dir is not None:
+            path = rules_dir / filename
+            if path.is_file():
+                parsed: object = yaml.safe_load(path.read_text(encoding="utf-8"))
+                if isinstance(parsed, dict):
+                    parsed_map = cast(dict[str, Any], parsed)
+                    raw_biz = parsed_map.get("business")
+                    if isinstance(raw_biz, list):
+                        for item in cast(list[object], raw_biz):
+                            if isinstance(item, dict):
+                                rule_dict = cast(dict[str, Any], item)
+                                if rule_dict.get("enabled", True):
+                                    rules.append(rule_dict)
+        self._default_rules_cache[dataset_key] = rules
+        return rules
 
     def evaluate(
         self,
         dataset_key: str,
         frame: pl.DataFrame,
         *,
+        prior_frame: pl.DataFrame | None = None,
         business_rules: list[dict[str, Any]] | None = None,
         dividend_ex_dates: pl.DataFrame | Iterable[tuple[int, date]] | None = None,
-        refetch_instrument: Callable[[str], pl.DataFrame] | None = None,
         target_date: date | None = None,
         source_degraded_reason: str | None = None,
     ) -> LakeDQGateOutcome:
@@ -108,18 +166,24 @@ class LakeDQGateService:
             q_result = quarantine_adj_factor_jumps(
                 aligned,
                 dataset_key=dataset_key,
+                prior_frame=prior_frame,
                 dividend_ex_dates=dividend_ex_dates,
                 adj_col=adj_col,
-                refetch_instrument=refetch_instrument,
+                refetch_instrument=self._refetch_instrument,
                 control_store=self._store,
             )
             aligned = q_result.frame
             quarantined = q_result.anomalies
 
         # L2/L3: Business rules (activated expression & range_check rules)
+        effective_rules = (
+            self._load_default_business_rules(dataset_key)
+            if business_rules is None
+            else business_rules
+        )
         business_issues: list[DQIssue] = []
-        if business_rules and not aligned.is_empty():
-            business_issues = self._business.check(aligned, business_rules)
+        if effective_rules and not aligned.is_empty():
+            business_issues = self._business.check(aligned, effective_rules)
             if self._store is not None:
                 for issue in business_issues:
                     self._store.record_dq_anomaly(

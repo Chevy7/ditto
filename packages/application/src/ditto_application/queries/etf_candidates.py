@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from itertools import pairwise
+from math import isfinite
+from re import fullmatch
 from statistics import median
 from typing import NamedTuple
 
+import polars as pl
+from ditto_backtest.statistics_alpha import compute_total_return_tracking
 from ditto_data.services.market_types import AdjType
 from ditto_data.services.metadata_service import MetadataService
 from ditto_kernel.query_clock import QueryClock
@@ -47,7 +52,38 @@ _FIELDS: tuple[str, ...] = (
     "nav",
     "iopv",
 )
+_NUMERIC = frozenset(
+    {
+        "aum",
+        "management_fee",
+        "custody_fee",
+        "daily_amount",
+        "price_close",
+        "lot_size",
+        "tick_size",
+        "settlement_cycle",
+        "price_limit_pct",
+        "commission_rate",
+        "min_commission",
+        "stamp_duty_rate",
+        "transfer_fee_rate",
+        "nav",
+        "iopv",
+    }
+)
 _LIQUIDITY_DAYS = 20
+_TRACKING_RETURNS = 252
+_ISO_DATE_LENGTH = 10
+_OBSERVATION_REQUIRED_COLS = frozenset(
+    {
+        "instrument_id",
+        "field",
+        "value",
+        "observed_on",
+        "published_at",
+        "source_snapshot_id",
+    }
+)
 _VALID_SORT_FIELDS = frozenset(
     {
         "ticker",
@@ -140,6 +176,47 @@ def _validate_cutoff(value: str) -> datetime:
     return parsed
 
 
+def _parse_utc_timestamp(raw: object) -> datetime | None:
+    if raw is None:
+        return None
+    if isinstance(raw, datetime):
+        return raw.astimezone(UTC) if raw.tzinfo is not None else None
+    text = str(raw).strip()
+    if not text:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed.astimezone(UTC) if parsed.tzinfo is not None else None
+
+
+def _iso_date(raw: object) -> str | None:
+    if raw is None:
+        return None
+    if isinstance(raw, datetime):
+        return raw.date().isoformat()
+    if isinstance(raw, date):
+        return raw.isoformat()
+    text = str(raw).strip()
+    return text[:_ISO_DATE_LENGTH] if len(text) >= _ISO_DATE_LENGTH else None
+
+
+def _non_negative_number(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if isfinite(number) and number >= 0 else None
+
+
+def _positive_number(value: object) -> float | None:
+    number = _non_negative_number(value)
+    return number if number is not None and number > 0 else None
+
+
 def _missing_field(reason: str = "no_observation") -> ETFField:
     return ETFField(
         value=None,
@@ -183,6 +260,50 @@ def _display_field(
     )
 
 
+def _load_reference_observations(
+    lake_market: LakeMarketReader | None,
+) -> pl.DataFrame | None:
+    if lake_market is None:
+        return None
+    path = (
+        lake_market.control_store.state_root.parent
+        / "fixture_meta"
+        / "etf_reference.parquet"
+    )
+    if not path.is_file():
+        return None
+    try:
+        frame = pl.read_parquet(path)
+    except (OSError, pl.exceptions.PolarsError):
+        return None
+    if frame.is_empty() or not _OBSERVATION_REQUIRED_COLS.issubset(frame.columns):
+        return None
+    filtered = frame.filter(
+        pl.col("instrument_id").is_not_null()
+        & pl.col("field").is_not_null()
+        & pl.col("observed_on").is_not_null()
+        & pl.col("published_at").is_not_null()
+        & pl.col("source_snapshot_id").is_not_null()
+    )
+    return filtered if not filtered.is_empty() else None
+
+
+def _row_active_on(row: dict[str, object], asof_iso: str) -> bool:
+    list_date_raw = row.get("list_date")
+    delist_date_raw = row.get("delist_date")
+    if list_date_raw is not None and str(list_date_raw)[:10] > asof_iso:
+        return False
+    return not (delist_date_raw is not None and str(delist_date_raw)[:10] <= asof_iso)
+
+
+def _row_matches_search(row: dict[str, object], search: str | None) -> bool:
+    if not search:
+        return True
+    ticker = str(row["ticker"])
+    name = str(row.get("name") or "")
+    return search.casefold() in f"{ticker} {name}".casefold()
+
+
 def _row_matches_filters(
     row: dict[str, object],
     *,
@@ -191,20 +312,384 @@ def _row_matches_filters(
     asset_exposure: str | None,
     search: str | None,
 ) -> bool:
-    list_date_raw = row.get("list_date")
-    delist_date_raw = row.get("delist_date")
-    if list_date_raw is not None and str(list_date_raw)[:10] > asof_iso:
-        return False
-    if delist_date_raw is not None and str(delist_date_raw)[:10] <= asof_iso:
-        return False
-    ticker = str(row["ticker"])
-    name = str(row.get("name") or "")
-    if search and search.casefold() not in f"{ticker} {name}".casefold():
+    if not _row_active_on(row, asof_iso) or not _row_matches_search(row, search):
         return False
     category = str(row.get("etf_category") or "broad_equity")
     if asset_exposure and category != asset_exposure:
         return False
     return not (exposure and category != exposure)
+
+
+def _field_from_observations(
+    rows: list[dict[str, object]],
+    *,
+    numeric: bool,
+) -> ETFField:
+    if not rows:
+        return _missing_field("no_observation")
+    row = rows[0]
+    raw_value = row.get("value")
+    parsed_value: str | float | None = (
+        _non_negative_number(raw_value)
+        if numeric
+        else (str(raw_value) if raw_value is not None else None)
+    )
+    if parsed_value is None:
+        return _missing_field("invalid_numeric_observation")
+    source = str(row.get("source") or "recorded")
+    snapshot_id = str(row["source_snapshot_id"])
+    recorded = source == "recorded" and snapshot_id.startswith("snapshot:recorded:")
+    pub_dt = _parse_utc_timestamp(row.get("published_at"))
+    published_at = (
+        pub_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+        if pub_dt is not None
+        else str(row["published_at"])
+    )
+    eff_from = _iso_date(row.get("effective_from")) or _iso_date(row.get("observed_on"))
+    eff_to = _iso_date(row.get("effective_to"))
+    return ETFField(
+        value=parsed_value,
+        unit=str(row.get("unit") or "text"),
+        observed_on=_iso_date(row.get("observed_on")),
+        published_at=published_at,
+        source=source,
+        source_snapshot_id=snapshot_id,
+        eligibility="unverified" if recorded else "display_allowed",
+        missing_reason=None,
+        eligibility_reasons=("RECORDED_REFERENCE_ONLY",) if recorded else (),
+        effective_from=eff_from,
+        effective_to=eff_to,
+    )
+
+
+def _liquidity_from_observations(
+    rows: list[dict[str, object]],
+    sessions: list[str],
+) -> ETFField:
+    if not rows:
+        return _missing_field("no_observation")
+    by_date: dict[str, dict[str, object]] = {}
+    for row in rows:
+        day = _iso_date(row.get("observed_on"))
+        if day is not None:
+            by_date.setdefault(day, row)
+    sample = [by_date[day] for day in sessions if day in by_date]
+    if len(sessions) != _LIQUIDITY_DAYS or len(sample) != _LIQUIDITY_DAYS:
+        return ETFField(
+            value=None,
+            unit=None,
+            observed_on=None,
+            published_at=None,
+            source=None,
+            source_snapshot_id=None,
+            eligibility=None,
+            missing_reason="incomplete_20_session_window",
+            sample_count=len(sample),
+        )
+    values = [_non_negative_number(item.get("value")) for item in sample]
+    if any(val is None for val in values):
+        return ETFField(
+            value=None,
+            unit=None,
+            observed_on=None,
+            published_at=None,
+            source=None,
+            source_snapshot_id=None,
+            eligibility=None,
+            missing_reason="invalid_amount_observation",
+            sample_count=sum(val is not None for val in values),
+        )
+    latest = sample[-1]
+    source = str(latest.get("source") or "recorded")
+    snapshot_id = str(latest["source_snapshot_id"])
+    recorded = source == "recorded" and snapshot_id.startswith("snapshot:recorded:")
+    pub_dt = _parse_utc_timestamp(latest.get("published_at"))
+    published_at = (
+        pub_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+        if pub_dt is not None
+        else str(latest["published_at"])
+    )
+    return ETFField(
+        value=float(median(val for val in values if val is not None)),
+        unit=str(latest.get("unit") or "CNY"),
+        observed_on=_iso_date(latest.get("observed_on")),
+        published_at=published_at,
+        source=source,
+        source_snapshot_id=snapshot_id,
+        eligibility="unverified" if recorded else "display_allowed",
+        missing_reason=None,
+        eligibility_reasons=("RECORDED_REFERENCE_ONLY",) if recorded else (),
+        sample_count=_LIQUIDITY_DAYS,
+    )
+
+
+def _tracking_units(
+    fund_rows: list[dict[str, object]],
+    benchmark_rows: list[dict[str, object]],
+    benchmark_id: str,
+    *,
+    formal: bool,
+) -> tuple[str | None, str | None]:
+    currencies = {
+        str(row.get("unit") or "").split(":", 1)[0]
+        for row in (*fund_rows, *benchmark_rows)
+    }
+    if len(currencies) != 1 or not next(iter(currencies)):
+        return None, "currency_or_benchmark_mismatch"
+    currency = next(iter(currencies))
+    fund_prefix = f"{currency}:nav_total_return"
+    benchmark_prefix = f"{currency}:index_total_return:{benchmark_id}"
+    fund_units = {str(row.get("unit") or "") for row in fund_rows}
+    benchmark_units = {str(row.get("unit") or "") for row in benchmark_rows}
+    if any(not u.startswith(fund_prefix) for u in fund_units) or any(
+        not u.startswith(benchmark_prefix) for u in benchmark_units
+    ):
+        return None, "currency_or_benchmark_mismatch"
+    fund_vals = {u.removeprefix(fund_prefix) for u in fund_units}
+    bench_vals = {u.removeprefix(benchmark_prefix) for u in benchmark_units}
+    if len(fund_vals) != 1 or fund_vals != bench_vals:
+        return None, "valuation_time_not_aligned"
+    valuation = next(iter(fund_vals))
+    if (formal or valuation) and not fullmatch(
+        r":valuation=([01][0-9]|2[0-3]):[0-5][0-9]Z", valuation
+    ):
+        return None, "valuation_time_not_aligned"
+    return currency, None
+
+
+_CALENDAR_SNAPSHOT_IDS: tuple[str, ...] = ("lake-v2:trading_calendar:SSE",)
+
+
+def _unavailable_tracking(
+    reason: str,
+    *,
+    source_snapshot_id: str,
+    sample_count: int = 0,
+    start: str | None = None,
+    end: str | None = None,
+    currency: str | None = None,
+    benchmark_id: str | None = None,
+) -> ETFTracking:
+    return ETFTracking(
+        status="unavailable",
+        reason=reason,
+        sample_count=sample_count,
+        start=start,
+        end=end,
+        currency=currency,
+        benchmark_id=benchmark_id,
+        source_snapshot_id=source_snapshot_id,
+        calendar_snapshot_ids=_CALENDAR_SNAPSHOT_IDS,
+    )
+
+
+def _align_tracking_rows(
+    inst_rows: dict[str, list[dict[str, object]]],
+    sessions: list[str],
+) -> tuple[list[dict[str, object]], list[dict[str, object]]] | tuple[str, int]:
+    fund: dict[str, dict[str, object]] = {}
+    for row in inst_rows.get("nav_total_return", []):
+        day = _iso_date(row.get("observed_on"))
+        if day is not None:
+            fund.setdefault(day, row)
+    benchmark: dict[str, dict[str, object]] = {}
+    for row in inst_rows.get("benchmark_total_return", []):
+        day = _iso_date(row.get("observed_on"))
+        if day is not None:
+            benchmark.setdefault(day, row)
+    common = [day in fund and day in benchmark for day in sessions]
+    if all(common):
+        return [fund[day] for day in sessions], [benchmark[day] for day in sessions]
+    missing_fund = any(day not in fund for day in sessions)
+    missing_bench = any(day not in benchmark for day in sessions)
+    if missing_fund and missing_bench:
+        reason = "fund_and_benchmark_total_return_missing"
+    elif missing_fund:
+        reason = "fund_nav_total_return_missing"
+    else:
+        reason = "benchmark_total_return_missing"
+    return reason, sum(left and right for left, right in pairwise(common))
+
+
+def _evaluate_recorded_levels(
+    fund_rows: list[dict[str, object]],
+    bench_rows: list[dict[str, object]],
+    *,
+    benchmark_id: str,
+    sessions: list[str],
+    source_snapshot_id: str,
+) -> ETFTracking:
+    currency, unit_reason = _tracking_units(
+        fund_rows, bench_rows, benchmark_id, formal=False
+    )
+    if unit_reason is not None:
+        return _unavailable_tracking(
+            unit_reason,
+            source_snapshot_id=source_snapshot_id,
+            sample_count=_TRACKING_RETURNS,
+            start=sessions[1],
+            end=sessions[-1],
+            benchmark_id=benchmark_id,
+        )
+    fund_levels = [
+        val for row in fund_rows if (val := _positive_number(row.get("value")))
+    ]
+    bench_levels = [
+        val for row in bench_rows if (val := _positive_number(row.get("value")))
+    ]
+    if len(fund_levels) != len(fund_rows) or len(bench_levels) != len(bench_rows):
+        return _unavailable_tracking(
+            "invalid_total_return_level",
+            source_snapshot_id=source_snapshot_id,
+            sample_count=_TRACKING_RETURNS,
+            start=sessions[1],
+            end=sessions[-1],
+            currency=currency,
+            benchmark_id=benchmark_id,
+        )
+    try:
+        deviation, error = compute_total_return_tracking(fund_levels, bench_levels)
+    except ValueError:
+        return _unavailable_tracking(
+            "invalid_total_return_level",
+            source_snapshot_id=source_snapshot_id,
+            sample_count=_TRACKING_RETURNS,
+            start=sessions[1],
+            end=sessions[-1],
+            currency=currency,
+            benchmark_id=benchmark_id,
+        )
+    return ETFTracking(
+        status="reference_only",
+        reason="RECORDED_REFERENCE_ONLY",
+        tracking_deviation_pct=deviation,
+        tracking_error_pct=error,
+        sample_count=_TRACKING_RETURNS,
+        start=sessions[1],
+        end=sessions[-1],
+        currency=currency,
+        benchmark_id=benchmark_id,
+        source_snapshot_id=source_snapshot_id,
+        calendar_snapshot_ids=_CALENDAR_SNAPSHOT_IDS,
+    )
+
+
+def _compute_recorded_tracking(
+    inst_rows: dict[str, list[dict[str, object]]],
+    sessions: list[str],
+    relation: ETFField,
+    *,
+    source_snapshot_id: str,
+) -> ETFTracking:
+    if not isinstance(relation.value, str):
+        return _unavailable_tracking(
+            "tracking_index_unavailable", source_snapshot_id=source_snapshot_id
+        )
+    early_reason = (
+        "insufficient_trading_sessions"
+        if len(sessions) != _TRACKING_RETURNS + 1
+        else "tracking_relation_changed"
+        if relation.effective_from is None or relation.effective_from > sessions[0]
+        else None
+    )
+    if early_reason is not None:
+        return _unavailable_tracking(
+            early_reason, source_snapshot_id=source_snapshot_id
+        )
+    first, second = _align_tracking_rows(inst_rows, sessions)
+    if isinstance(first, str):
+        return _unavailable_tracking(
+            first,
+            source_snapshot_id=source_snapshot_id,
+            sample_count=second if isinstance(second, int) else 0,
+            start=sessions[1],
+            end=sessions[-1],
+            benchmark_id=relation.value,
+        )
+    if not isinstance(second, list):
+        return _unavailable_tracking(
+            "fund_and_benchmark_total_return_missing",
+            source_snapshot_id=source_snapshot_id,
+        )
+    fund_rows, bench_rows = first, second
+    series_sources = (
+        relation.source,
+        *(str(r.get("source") or "recorded") for r in (*fund_rows, *bench_rows)),
+    )
+    if not (
+        source_snapshot_id.startswith("snapshot:recorded:")
+        and all(src == "recorded" for src in series_sources)
+    ):
+        return _unavailable_tracking(
+            "formal_data_unready",
+            source_snapshot_id=source_snapshot_id,
+            sample_count=_TRACKING_RETURNS,
+            start=sessions[1],
+            end=sessions[-1],
+            benchmark_id=relation.value,
+        )
+    return _evaluate_recorded_levels(
+        fund_rows,
+        bench_rows,
+        benchmark_id=relation.value,
+        sessions=sessions,
+        source_snapshot_id=source_snapshot_id,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _ObservationQuery:
+    decision_day: date
+    parsed_cutoff: datetime
+    source_snapshot_id: str
+    exposure: str | None
+    asset_exposure: str | None
+    search: str | None
+    sort_field: str
+
+
+def _group_visible_observations(
+    snap_df: pl.DataFrame,
+    *,
+    asof_iso: str,
+    parsed_cutoff: datetime,
+) -> dict[int, dict[str, list[dict[str, object]]]]:
+    published_visible = [
+        row
+        for row in snap_df.to_dicts()
+        if (pub_dt := _parse_utc_timestamp(row.get("published_at"))) is not None
+        and pub_dt <= parsed_cutoff
+    ]
+    if not published_visible:
+        raise AppQueryError("source snapshot is future at cutoff")
+    by_instrument: dict[int, dict[str, list[dict[str, object]]]] = {}
+    allowed_fields = frozenset(_FIELDS) | {
+        "nav_total_return",
+        "benchmark_total_return",
+    }
+    for row in published_visible:
+        obs_day = _iso_date(row.get("observed_on"))
+        if obs_day is None or obs_day > asof_iso:
+            continue
+        eff_from = _iso_date(row.get("effective_from")) or obs_day
+        eff_to = _iso_date(row.get("effective_to"))
+        if eff_from > asof_iso or (eff_to is not None and asof_iso >= eff_to):
+            continue
+        field_name = str(row["field"])
+        if field_name in allowed_fields:
+            iid = int(str(row["instrument_id"]))
+            by_instrument.setdefault(iid, {}).setdefault(field_name, []).append(row)
+    for field_map in by_instrument.values():
+        for rows in field_map.values():
+            rows.sort(
+                key=lambda r: (
+                    _iso_date(r.get("observed_on")) or "",
+                    _iso_date(r.get("effective_from")) or "",
+                    str(r.get("published_at") or ""),
+                ),
+                reverse=True,
+            )
+    return by_instrument
 
 
 class ETFCandidateQuery:
@@ -220,14 +705,46 @@ class ETFCandidateQuery:
 
     def snapshots(self, *, cutoff: str) -> list[str]:
         """List ETF reference generation identities visible at ``cutoff``."""
-        _validate_cutoff(cutoff)
-        entries = self._metadata.instrument.list_etf_reference_snapshots()
-        ids = [str(item["snapshot_id"]) for item in entries if item.get("snapshot_id")]
-        if not ids and self._lake_market is not None:
+        parsed_cutoff = _validate_cutoff(cutoff)
+        recorded: list[tuple[datetime, str]] = []
+        obs_df = _load_reference_observations(self._lake_market)
+        if obs_df is not None:
+            latest_by_snap: dict[str, datetime] = {}
+            earliest_by_snap: dict[str, datetime] = {}
+            for row in obs_df.select("source_snapshot_id", "published_at").iter_rows(
+                named=True
+            ):
+                snap_id = str(row["source_snapshot_id"])
+                pub_dt = _parse_utc_timestamp(row["published_at"])
+                if pub_dt is None:
+                    continue
+                prev_min = earliest_by_snap.get(snap_id)
+                if prev_min is None or pub_dt < prev_min:
+                    earliest_by_snap[snap_id] = pub_dt
+                prev_max = latest_by_snap.get(snap_id)
+                if prev_max is None or pub_dt > prev_max:
+                    latest_by_snap[snap_id] = pub_dt
+            for snap_id, min_pub in earliest_by_snap.items():
+                if min_pub <= parsed_cutoff:
+                    recorded.append((latest_by_snap[snap_id], snap_id))
+            recorded.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        recorded_ids = [snap_id for _ts, snap_id in recorded]
+
+        if self._lake_market is not None:
             wm = self._lake_market.control_store.get_watermark("etf_daily")
-            if wm is not None:
-                ids.append(self._lake_market.version_id("etf_daily"))
-        return ids
+            lake_ids: list[str] = []
+            if wm is not None and wm.lake_generation_id > 0:
+                floor = max(0, wm.lake_generation_id - 20)
+                lake_ids = [
+                    f"lake-v2:etf_daily:gen-{gen}"
+                    for gen in range(wm.lake_generation_id, floor, -1)
+                ]
+            return list(dict.fromkeys([*recorded_ids, *lake_ids]))
+        entries = self._metadata.instrument.list_etf_reference_snapshots()
+        fallback_ids = [
+            str(item["snapshot_id"]) for item in entries if item.get("snapshot_id")
+        ]
+        return list(dict.fromkeys([*recorded_ids, *fallback_ids]))
 
     def list_candidates(
         self,
@@ -250,16 +767,36 @@ class ETFCandidateQuery:
         if sort_field not in _VALID_SORT_FIELDS:
             raise AppQueryError("unsupported ETF sort field")
 
+        ref_df = self._metadata.instrument.find_etf_reference()
+        if ref_df.is_empty():
+            return []
+
+        obs_df = _load_reference_observations(self._lake_market)
+        if obs_df is not None:
+            snap_df = obs_df.filter(
+                pl.col("source_snapshot_id").cast(pl.String) == source_snapshot_id
+            )
+            if not snap_df.is_empty():
+                return self._list_candidates_from_observations(
+                    ref_df=ref_df,
+                    snap_df=snap_df,
+                    query=_ObservationQuery(
+                        decision_day=decision_day,
+                        parsed_cutoff=parsed_cutoff,
+                        source_snapshot_id=source_snapshot_id,
+                        exposure=exposure,
+                        asset_exposure=asset_exposure,
+                        search=search,
+                        sort_field=sort_field,
+                    ),
+                )
+
         cutoff_clock = clock_from_cutoff(parsed_cutoff)
         effective_clock = (
             cutoff_clock
             if cutoff_clock.as_of_date <= decision_day
             else QueryClock.post_close(decision_day)
         )
-
-        ref_df = self._metadata.instrument.find_etf_reference()
-        if ref_df.is_empty():
-            return []
 
         bars_by_id = self._load_recent_etf_bars(decision_day, effective_clock)
         candidates: list[ETFCandidate] = []
@@ -299,6 +836,82 @@ class ETFCandidateQuery:
                 )
             )
         return _sort_candidates(candidates, sort_field)
+
+    def _list_candidates_from_observations(
+        self,
+        *,
+        ref_df: pl.DataFrame,
+        snap_df: pl.DataFrame,
+        query: _ObservationQuery,
+    ) -> list[ETFCandidate]:
+        asof_iso = query.decision_day.isoformat()
+        by_instrument = _group_visible_observations(
+            snap_df, asof_iso=asof_iso, parsed_cutoff=query.parsed_cutoff
+        )
+        open_days = (
+            [
+                d.isoformat()
+                for d in self._lake_market.open_trading_dates(
+                    query.decision_day - timedelta(days=550), query.decision_day
+                )
+            ]
+            if self._lake_market is not None
+            else []
+        )
+        tracking_sessions = open_days[-(_TRACKING_RETURNS + 1) :]
+        liquidity_start = (query.decision_day - timedelta(days=60)).isoformat()
+        liquidity_sessions = [d for d in open_days if d >= liquidity_start][
+            -_LIQUIDITY_DAYS:
+        ]
+
+        candidates: list[ETFCandidate] = []
+        for row in ref_df.to_dicts():
+            if not _row_active_on(row, asof_iso) or not _row_matches_search(
+                row, query.search
+            ):
+                continue
+            iid = int(row["instrument_id"])
+            inst_rows = by_instrument.get(iid, {})
+            fields: dict[str, ETFField] = {
+                name: _field_from_observations(
+                    inst_rows.get(name, []), numeric=name in _NUMERIC
+                )
+                for name in _FIELDS
+                if name != "daily_amount"
+            }
+            fields["daily_amount"] = _liquidity_from_observations(
+                inst_rows.get("daily_amount", []), liquidity_sessions
+            )
+            if query.exposure and fields["tracking_index"].value != query.exposure:
+                continue
+            if (
+                query.asset_exposure
+                and fields["asset_class"].value != query.asset_exposure
+            ):
+                continue
+            list_status_val = fields["list_status"].value
+            is_active = (
+                list_status_val == "L"
+                if list_status_val is not None
+                else bool(row.get("is_active", True))
+            )
+            candidates.append(
+                ETFCandidate(
+                    instrument_id=iid,
+                    ticker=str(row["ticker"]),
+                    name=str(row.get("name") or ""),
+                    exchange=str(row["exchange"]),
+                    is_active=is_active,
+                    fields=fields,
+                    tracking=_compute_recorded_tracking(
+                        inst_rows,
+                        tracking_sessions,
+                        fields["tracking_index"],
+                        source_snapshot_id=query.source_snapshot_id,
+                    ),
+                )
+            )
+        return _sort_candidates(candidates, query.sort_field)
 
     def _load_recent_etf_bars(
         self,

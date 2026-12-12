@@ -106,6 +106,59 @@ class TestBatch1B1All13MathFixes:
         assert out[17] == pytest.approx(50.0)
         assert out[23] == pytest.approx(80.0)
 
+    def test_02b_rsi_null_propagation_no_synthetic_50_on_missing_returns(self) -> None:
+        """#14: rsi_6 & rsi_14 propagate NULLs instead of coercing to 0.0 -> 50.0."""
+        for window in (6, 14):
+            spec = ALL_FACTOR_SPECS[f"rsi_{window}"]
+
+            # (a) All-None returns must emit None everywhere (never synthetic 50.0)
+            n_all_null = window + 4
+            all_null_df = pl.DataFrame(
+                {
+                    "instrument_id": [1] * n_all_null,
+                    "trade_date": [
+                        date(2025, 1, 1) + timedelta(days=i) for i in range(n_all_null)
+                    ],
+                    "returns_1": pl.Series([None] * n_all_null, dtype=pl.Float64),
+                }
+            )
+            all_null_out = _compile_and_eval(spec.expression, all_null_df)
+            assert all_null_out.null_count() == n_all_null
+
+            # (b) Leading None: bar (window - 1) has only (window - 1) valid
+            # returns -> None; bar (window) has window valid returns -> RSI.
+            valid_tail = [0.02] * (window - 2) + [-0.01, -0.01]
+            leading_null_rets: list[float | None] = [None, *valid_tail]
+            leading_df = pl.DataFrame(
+                {
+                    "instrument_id": [1] * len(leading_null_rets),
+                    "trade_date": [
+                        date(2025, 1, 1) + timedelta(days=i)
+                        for i in range(len(leading_null_rets))
+                    ],
+                    "returns_1": pl.Series(leading_null_rets, dtype=pl.Float64),
+                }
+            )
+            leading_out = _compile_and_eval(spec.expression, leading_df)
+            assert leading_out[window - 1] is None
+            expected_rsi = 100.0 * (0.02 * (window - 2)) / (0.02 * (window - 2) + 0.02)
+            assert leading_out[window] == pytest.approx(expected_rsi)
+
+            # (c) Valid constant 0.0 returns -> 50.0; valid all-positive -> exact 100.0
+            valid_df = pl.DataFrame(
+                {
+                    "instrument_id": [1] * window + [2] * window,
+                    "trade_date": [
+                        date(2025, 1, 1) + timedelta(days=i) for i in range(window)
+                    ]
+                    * 2,
+                    "returns_1": [0.0] * window + [0.09] * window,
+                }
+            )
+            valid_out = _compile_and_eval(spec.expression, valid_df)
+            assert valid_out[window - 1] == pytest.approx(50.0)
+            assert valid_out[2 * window - 1] == 100.0
+
     def test_03_overnight_vol_uses_prev_close_not_same_day_close(self) -> None:
         """#3: overnight_vol uses open / ts_delay(close, 1) - 1, not open / close."""
         spec = ALL_FACTOR_SPECS["overnight_vol"]
@@ -212,6 +265,78 @@ class TestBatch1B1All13MathFixes:
             }
         )
         assert estimate_avg_turnover(flip_factor, n_quantiles=2) == pytest.approx(1.0)
+
+    def test_06b_turnover_respects_rebalance_freq_cadence_on_slowly_drifting_factor(
+        self,
+    ) -> None:
+        """#15: rebalance_freq=20 measures 20-day rebalance turnover, not 1-day."""
+        n_dates = 60
+        n_inst = 80  # 40 per half for n_quantiles=2
+        dates = [date(2025, 1, 2) + timedelta(days=i) for i in range(n_dates)]
+        # Cyclic slow drift: 1 instrument shifts per day ->
+        # 1-day turnover = 1/40 = 0.025, 20-day turnover = 20/40 = 0.50.
+        factor_rows = [
+            (d, inst, float((inst + t) % n_inst))
+            for t, d in enumerate(dates)
+            for inst in range(n_inst)
+        ]
+        factor_df = pl.DataFrame(
+            factor_rows,
+            schema=["trade_date", "instrument_id", "value"],
+            orient="row",
+        )
+
+        tv_1d = estimate_avg_turnover(factor_df, n_quantiles=2, rebalance_freq=1)
+        tv_20d = estimate_avg_turnover(factor_df, n_quantiles=2, rebalance_freq=20)
+        assert tv_1d == pytest.approx(1.0 / 40.0)
+        assert tv_20d == pytest.approx(20.0 / 40.0)
+
+        with pytest.raises(ValueError, match="rebalance_freq"):
+            estimate_avg_turnover(factor_df, n_quantiles=2, rebalance_freq=0)
+
+        # End-to-end evaluator: annualized turnover & net return use 20-day cadence
+        class _ConstantFR:
+            def compute(
+                self,
+                asset_class: str,
+                start: str,
+                end: str,
+                holding_period: int = 5,
+                adj: str = "none",
+            ) -> pl.DataFrame:
+                _ = (asset_class, start, end, holding_period, adj)
+                rows = [
+                    (
+                        d,
+                        inst,
+                        0.02 if ((inst + t) % n_inst) >= n_inst // 2 else 0.0,
+                    )
+                    for t, d in enumerate(dates)
+                    for inst in range(n_inst)
+                ]
+                return pl.DataFrame(
+                    rows,
+                    schema=["trade_date", "instrument_id", "forward_return"],
+                    orient="row",
+                )
+
+        evaluator = FactorEvaluator(forward_return_provider=_ConstantFR())
+        report = evaluator.evaluate(
+            factor_df,
+            EvaluationConfig(
+                holding_period=5,
+                n_quantiles=2,
+                rebalance_freq=20,
+                cost_bps=20.0,
+                periods_per_year=244,
+            ),
+        )
+        assert report.avg_turnover == pytest.approx(0.50)
+        expected_annual_tv = 0.50 * (244.0 / 20.0)
+        expected_net = report.long_short.annual_return - (
+            expected_annual_tv * 20.0 / 10_000.0
+        )
+        assert report.net_return_after_cost == pytest.approx(expected_net)
 
     def test_07_and_08_net_return_and_holding_period_normalized(
         self,

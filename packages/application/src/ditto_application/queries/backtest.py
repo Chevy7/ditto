@@ -207,34 +207,25 @@ class BacktestHistoricalCoverageQuery:
         dataset_key = "equity_daily"
         wm = lake_market.control_store.get_watermark(dataset_key)
         min_cal, max_cal = lake_market.control_store.calendar_bounds()
-        end_date = (
-            request.end_date
-            or (wm.latest_business_date if wm is not None else None)
-            or max_cal
-        )
-        if end_date is None:
-            raise AppQueryError("no Lake v2 watermark or calendar coverage available")
+        if (
+            wm is None
+            or wm.latest_business_date is None
+            or wm.status == "failed"
+            or wm.row_count <= 0
+            or min_cal is None
+            or max_cal is None
+        ):
+            raise AppQueryError("no completed canonical data; prepare data first")
+        end_date = request.end_date or wm.latest_business_date
         missing: list[str] = []
         reason: str | None = None
-        if wm is None or wm.latest_business_date is None:
-            missing.append(dataset_key)
-            reason = "LAKE_WATERMARK_MISSING"
-        elif wm.status == "failed":
-            missing.append(dataset_key)
-            reason = "LAKE_WATERMARK_FAILED"
-        elif (
-            request.end_date is not None and request.end_date > wm.latest_business_date
-        ):
+        if request.end_date is not None and request.end_date > wm.latest_business_date:
             reason = "REQUEST_END_EXCEEDS_LAKE_WATERMARK"
         effective_start = request.start_date or min_cal
-        effective_end = (
-            min(end_date, wm.latest_business_date)
-            if wm is not None and wm.latest_business_date is not None
-            else end_date
-        )
+        effective_end = min(end_date, wm.latest_business_date)
         trading_days = (
             lake_market.open_trading_dates(effective_start, effective_end)
-            if effective_start is not None and effective_start <= effective_end
+            if effective_start <= effective_end
             else []
         )
         return BacktestPublicationCoverage(

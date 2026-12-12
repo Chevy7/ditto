@@ -120,6 +120,20 @@ class TestMarketQueryFacadeGetIndexWeights:
         assert observed["weight"].sum() == 100
         assert observed["instrument_id"].null_count() == 1
 
+    def test_null_ticker_is_not_exempted_as_sse_b_share(self) -> None:
+        day = date(2026, 11, 30)
+        basket = pl.DataFrame(
+            {
+                "instrument_id": [1, None],
+                "ts_code": ["600001.SH", None],
+                "obs_date": [day, day],
+                "weight": [99.0, 1.0],
+            }
+        )
+        clock = QueryClock.post_close(date(2026, 12, 3))
+        with pytest.raises(AppQueryError, match="unverified constituent"):
+            visible_index_weight_basket(basket, clock, allow_external_sse_members=True)
+
     @pytest.mark.pit
     def test_index_weight_selects_latest_pit_visible_basket(
         self, tmp_path: Path

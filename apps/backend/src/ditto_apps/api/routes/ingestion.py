@@ -7,6 +7,7 @@ maturity: infrastructure
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from collections.abc import Callable
 from datetime import UTC, date, datetime
 from typing import Annotated, Literal
@@ -37,6 +38,7 @@ from ditto_apps.models.close_session import (
     CloseDatasetEvidence,
     CloseMarginEvidence,
     CloseReadinessResponse,
+    WorkstationBaselineStatus,
 )
 from ditto_apps.models.common import APIResponse, PaginationRequest
 from ditto_apps.models.ingestion import (
@@ -62,6 +64,11 @@ _CLOSE_CORE_LAKE_DATASETS: tuple[str, ...] = (
     "index_valuation",
     "equity_moneyflow",
 )
+_WORKSTATION_BASELINE_SCOPES: tuple[tuple[str, str], ...] = (
+    ("csi_a_share", "equity_daily"),
+    ("csi_etf_broad", "etf_daily"),
+)
+_READY_WATERMARK_STATUSES: frozenset[str] = frozenset({"ready", "degraded"})
 
 
 async def run_blocking[**P, R](
@@ -117,7 +124,7 @@ def _build_lake_close_readiness(
             entry is not None
             and entry.latest_business_date is not None
             and entry.latest_business_date >= target
-            and entry.status in {"success", "degraded"}
+            and entry.status in {"ready", "degraded"}
         )
         updated = (
             datetime.fromisoformat(entry.updated_at).astimezone(UTC)
@@ -160,6 +167,39 @@ def _build_lake_close_readiness(
         if evidences and all(item.ready for item in evidences)
         else "incomplete"
     )
+    scope_through: dict[str, date] = {}
+    baseline_parts: list[str] = []
+    for scope_name, ds_key in _WORKSTATION_BASELINE_SCOPES:
+        entry = by_key.get(ds_key)
+        if (
+            entry is not None
+            and entry.latest_business_date is not None
+            and entry.status in _READY_WATERMARK_STATUSES
+        ):
+            scope_through[scope_name] = entry.latest_business_date
+            baseline_parts.append(
+                f"{scope_name}:{ds_key}:gen-{entry.lake_generation_id}:{entry.latest_business_date.isoformat()}"
+            )
+    workstation_baseline: WorkstationBaselineStatus | None = None
+    if scope_through:
+        basic_entry = by_key.get("equity_daily_basic")
+        listed_share_through = (
+            basic_entry.latest_business_date
+            if (
+                basic_entry is not None
+                and basic_entry.latest_business_date is not None
+                and basic_entry.status in _READY_WATERMARK_STATUSES
+            )
+            else scope_through.get("csi_a_share")
+        )
+        baseline_id = hashlib.sha256(
+            "|".join(baseline_parts).encode("utf-8")
+        ).hexdigest()
+        workstation_baseline = WorkstationBaselineStatus(
+            baseline_id=baseline_id,
+            scope_through=scope_through,
+            listed_share_through=listed_share_through,
+        )
     return CloseReadinessResponse(
         trade_date=target,
         checked_at=checked_at,
@@ -177,6 +217,7 @@ def _build_lake_close_readiness(
         ),
         mail=[],
         deadlines=[],
+        workstation_baseline=workstation_baseline,
     )
 
 

@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -266,5 +267,53 @@ def test_facade_fails_closed_for_duplicate_snapshot_ids() -> None:
                     "lake-v2:equity_daily:gen-1",
                     "lake-v2:equity_daily:gen-1",
                 ),
+            )
+        )
+
+
+@pytest.mark.pit
+def test_facade_fails_closed_when_lake_has_no_watermarks() -> None:
+    lake_market = MagicMock(spec=LakeMarketReader)
+    lake_market.control_store = MagicMock()
+    lake_market.control_store.get_watermark.return_value = None
+    facade = MarketContextFacade(lake_market=lake_market, query=MagicMock())
+
+    with pytest.raises(
+        AppQueryError,
+        match="market context requires unique explicit source snapshot IDs",
+    ):
+        facade.get_context(
+            MarketContextRequest(
+                as_of=datetime(2026, 8, 31, 9, tzinfo=UTC),
+                knowledge_cutoff=datetime(2026, 8, 31, 8, tzinfo=UTC),
+                publication_cutoff=datetime(2026, 8, 31, 7, 30, tzinfo=UTC),
+            )
+        )
+
+
+@pytest.mark.pit
+def test_facade_fails_closed_when_watermarks_do_not_overlap_context_window() -> None:
+    lake_market = MagicMock(spec=LakeMarketReader)
+    lake_market.control_store = MagicMock()
+    lake_market.control_store.get_watermark.side_effect = lambda key: (
+        SimpleNamespace(
+            status="ready",
+            lake_generation_id=1,
+            latest_business_date=date(2026, 11, 10),
+        )
+        if key == "equity_daily"
+        else None
+    )
+    facade = MarketContextFacade(lake_market=lake_market, query=MagicMock())
+
+    with pytest.raises(
+        AppQueryError,
+        match="market context requires unique explicit source snapshot IDs",
+    ):
+        facade.get_context(
+            MarketContextRequest(
+                as_of=datetime(2026, 12, 12, 9, tzinfo=UTC),
+                knowledge_cutoff=datetime(2026, 12, 12, 9, tzinfo=UTC),
+                publication_cutoff=datetime(2026, 12, 12, 9, tzinfo=UTC),
             )
         )

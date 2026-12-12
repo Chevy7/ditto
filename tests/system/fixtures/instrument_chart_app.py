@@ -290,6 +290,73 @@ def _seed(root: Path) -> None:
             day -= timedelta(days=1)
         tracking_days.reverse()
 
+        reference = "snapshot:recorded:etf-system"
+        reference_rows: list[dict[str, object]] = [
+            {
+                "instrument_id": iid,
+                "field": field,
+                "value": value,
+                "unit": unit,
+                "observed_on": observed_on,
+                "published_at": "2026-05-21T09:00:00Z",
+                "effective_from": observed_on,
+                "effective_to": None,
+                "source": "recorded",
+                "source_snapshot_id": reference,
+            }
+            for iid, field, value, unit, observed_on in (
+                (ETF_ID, "tracking_index", "000300.SH", "index", "2025-01-01"),
+                (ETF_NO_NAV_ID, "tracking_index", "000300.SH", "index", "2025-01-01"),
+                (ETF_CROSS_BORDER_ID, "tracking_index", "NDX", "index", "2025-01-01"),
+                (ETF_ID, "asset_class", "A股宽基", "text", "2026-01-01"),
+                (ETF_NO_NAV_ID, "asset_class", "A股宽基", "text", "2026-01-01"),
+                (ETF_CROSS_BORDER_ID, "asset_class", "跨境股票", "text", "2026-01-01"),
+                (ETF_ID, "management_fee", "0.5", "%/year", "2026-01-01"),
+                (ETF_NO_NAV_ID, "management_fee", "0.2", "%/year", "2026-01-01"),
+                (ETF_ID, "aum", "500000000", "CNY", "2026-05-20"),
+                (ETF_CROSS_BORDER_ID, "price_close", "1.2", "CNY", "2026-05-20"),
+                (ETF_CROSS_BORDER_ID, "nav", "1.1", "CNY", "2026-05-18"),
+            )
+        ]
+        reference_rows.extend(
+            {
+                "instrument_id": ETF_ID,
+                "field": field,
+                "value": str(100 * 1.01**index),
+                "unit": unit,
+                "observed_on": tracking_day.isoformat(),
+                "published_at": "2026-05-21T09:00:00Z",
+                "effective_from": tracking_day.isoformat(),
+                "effective_to": None,
+                "source": "recorded",
+                "source_snapshot_id": reference,
+            }
+            for index, tracking_day in enumerate(tracking_days)
+            for field, unit in (
+                ("nav_total_return", "CNY:nav_total_return"),
+                ("benchmark_total_return", "CNY:index_total_return:000300.SH"),
+            )
+        )
+        write_fixture_dataset(
+            state,
+            "etf_reference",
+            pl.DataFrame(
+                reference_rows,
+                schema={
+                    "instrument_id": pl.Int64,
+                    "field": pl.String,
+                    "value": pl.String,
+                    "unit": pl.String,
+                    "observed_on": pl.String,
+                    "published_at": pl.String,
+                    "effective_from": pl.String,
+                    "effective_to": pl.String,
+                    "source": pl.String,
+                    "source_snapshot_id": pl.String,
+                },
+            ),
+        )
+
         # ETF candidate comparison and chart use the same retained calendar.
         open_days = {day.isoformat() for day in tracking_days}
         # 页面默认研究日期/截至日期按交易所时区的"今天"（上海比 UTC 早 8 小时，

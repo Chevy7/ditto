@@ -196,3 +196,123 @@ def test_lake_dq_gate_enforces_three_levels_l1_l2_l3(tmp_path: Path) -> None:
     assert outcome.degraded_reason is not None
     assert len(outcome.quarantined_anomalies) == 2
     assert len(outcome.business_issues) == 1
+
+
+@pytest.mark.unit
+def test_prior_frame_detects_single_day_jump_alternating_and_infers_ex_dividend(
+    tmp_path: Path,
+) -> None:
+    """Correctness #9a: single-day batch compares vs prior_frame & infers ex-div."""
+    store = StateControlStore(tmp_path / "state")
+    d1, d2, d3 = date(2026, 6, 1), date(2026, 6, 2), date(2026, 6, 3)
+
+    prior = pl.DataFrame(
+        {
+            "instrument_id": [1, 2, 3, 3],
+            "trade_date": [d2, d2, d1, d2],
+            "ts_code": ["600261.SH", "920145.BJ", "920627.BJ", "920627.BJ"],
+            "board": ["MAIN", "BSE", "BSE", "BSE"],
+            "open": [16.5, 10.0, 10.0, 10.0],
+            "high": [16.8, 10.5, 10.5, 10.5],
+            "low": [16.1, 9.8, 9.8, 9.8],
+            "close": [16.22, 10.2, 10.2, 10.2],
+            "pre_close": [16.76, 10.0, 10.0, 10.0],
+            "volume": [1e6] * 4,
+            "amount": [1.622e7, 1.02e7, 1.02e7, 1.02e7],
+            "adj_factor": [7.107, 8.0882, 2.0, 0.864],
+            "up_limit": [18.0, 13.0, 13.0, 13.0],
+            "down_limit": [14.0, 7.0, 7.0, 7.0],
+            "limit_rule": ["main_10pct", "bse_30pct", "bse_30pct", "bse_30pct"],
+            "is_suspended": [False] * 4,
+            "is_st": [False] * 4,
+            "is_limit_up": [False] * 4,
+            "is_limit_down": [False] * 4,
+            "is_one_word_limit": [False] * 4,
+            "adj_status": [ADJ_STATUS_OK] * 4,
+            "source": ["tushare"] * 4,
+        }
+    )
+    # Single-day incoming batch on d3:
+    # - 600261.SH: genuine ex-dividend (16.22/10.71 == 10.7634/7.107) -> OK
+    # - 920145.BJ: anchor reset to 1.0 (pre_close==prev_close) -> SUSPECT_JUMP
+    # - 920627.BJ: alternating reverse jump back to 2.0 -> SUSPECT_JUMP
+    incoming = pl.DataFrame(
+        {
+            "instrument_id": [1, 2, 3],
+            "trade_date": [d3, d3, d3],
+            "ts_code": ["600261.SH", "920145.BJ", "920627.BJ"],
+            "board": ["MAIN", "BSE", "BSE"],
+            "open": [10.8, 10.2, 10.2],
+            "high": [10.9, 10.5, 10.5],
+            "low": [10.7, 9.8, 9.8],
+            "close": [10.84, 10.2, 10.2],
+            "pre_close": [10.71, 10.2, 10.2],
+            "volume": [1e6, 1e6, 1e6],
+            "amount": [1.084e7, 1.02e7, 1.02e7],
+            "adj_factor": [10.7634, 1.0, 2.0],
+            "up_limit": [11.78, 13.26, 13.26],
+            "down_limit": [9.64, 7.14, 7.14],
+            "limit_rule": ["main_10pct", "bse_30pct", "bse_30pct"],
+            "is_suspended": [False, False, False],
+            "is_st": [False, False, False],
+            "is_limit_up": [False, False, False],
+            "is_limit_down": [False, False, False],
+            "is_one_word_limit": [False, False, False],
+            "adj_status": [ADJ_STATUS_OK, ADJ_STATUS_OK, ADJ_STATUS_OK],
+            "source": ["tushare", "tushare", "tushare"],
+        }
+    )
+
+    gate = LakeDQGateService(control_store=store)
+    outcome = gate.evaluate(
+        "equity_daily",
+        incoming,
+        prior_frame=prior,
+        target_date=d3,
+    )
+    # Only incoming day rows are returned (never prior rows)
+    assert outcome.frame.height == 3
+    assert outcome.frame["trade_date"].to_list() == [d3, d3, d3]
+    status_by_code = {
+        row["ts_code"]: row["adj_status"] for row in outcome.frame.to_dicts()
+    }
+    assert status_by_code == {
+        "600261.SH": ADJ_STATUS_OK,
+        "920145.BJ": ADJ_STATUS_SUSPECT_JUMP,
+        "920627.BJ": ADJ_STATUS_SUSPECT_JUMP,
+    }
+    assert {a.ts_code for a in outcome.quarantined_anomalies} == {
+        "920145.BJ",
+        "920627.BJ",
+    }
+    # Valid OHLC/prices pass default stock_daily.yml business rules -> status ready
+    assert outcome.business_issues == ()
+    assert outcome.status == "ready"
+
+
+@pytest.mark.unit
+def test_lake_dq_gate_loads_default_yaml_l2_business_rules_when_none(
+    tmp_path: Path,
+) -> None:
+    """Correctness #9c / Spec c1: default YAML L2 rules run when business_rules=None."""
+    store = StateControlStore(tmp_path / "state")
+    gate = LakeDQGateService(control_store=store)
+    bad_ohlc = (
+        _make_equity_daily_frame()
+        .filter(pl.col("ts_code") == "000001.SZ")
+        .head(1)
+        .with_columns(
+            pl.lit(8.0).alias("high"),  # violates high >= low (9.8) in stock_daily.yml
+        )
+    )
+    outcome = gate.evaluate(
+        "equity_daily",
+        bad_ohlc,
+        target_date=date(2026, 6, 1),
+    )
+    assert outcome.status == "degraded"
+    assert any(
+        issue.rule_name == "ohlc_consistency" for issue in outcome.business_issues
+    )
+    anoms = store.list_dq_anomalies(dataset_key="equity_daily", disposition="open")
+    assert any(a.rule_code == "L2_BUSINESS_OHLC_CONSISTENCY" for a in anoms)

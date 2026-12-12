@@ -79,14 +79,7 @@ def _normalized_repurchase(value: pl.DataFrame) -> pl.DataFrame:
         knowledge_date.alias("knowledge_date"),
         knowledge_date.alias("effective_from"),
         pl.lit(None, dtype=pl.Date).alias("effective_to"),
-        pl.concat_str(
-            pl.lit("progress="),
-            pl.col("proc").cast(pl.String).fill_null("unknown"),
-            pl.lit(";volume="),
-            pl.col("vol").cast(pl.String).fill_null("unknown"),
-            pl.lit(";amount="),
-            pl.col("amount").cast(pl.String).fill_null("unknown"),
-        ).alias("description"),
+        pl.col("proc").cast(pl.String).fill_null("").alias("description"),
         *_source_row_identity(value),
     )
 
@@ -103,16 +96,7 @@ def _normalized_share_float(value: pl.DataFrame) -> pl.DataFrame:
         knowledge_date.alias("knowledge_date"),
         knowledge_date.alias("effective_from"),
         pl.lit(None, dtype=pl.Date).alias("effective_to"),
-        pl.concat_str(
-            pl.lit("share_type="),
-            pl.col("share_type").cast(pl.String).fill_null("unknown"),
-            pl.lit(";holder="),
-            pl.col("holder_name").cast(pl.String).fill_null("unknown"),
-            pl.lit(";shares="),
-            pl.col("float_share").cast(pl.String).fill_null("unknown"),
-            pl.lit(";ratio="),
-            pl.col("float_ratio").cast(pl.String).fill_null("unknown"),
-        ).alias("description"),
+        pl.col("share_type").cast(pl.String).fill_null("").alias("description"),
         *_source_row_identity(value),
     )
 

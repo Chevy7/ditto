@@ -822,29 +822,45 @@ def test_stock_membership_starts_after_complete_fundamentals_are_known() -> None
 
 
 @pytest.mark.unit
+@pytest.mark.pit
 def test_membership_respects_listing_and_delisting_boundaries() -> None:
+    """Lifecycle alignment enforces strict half-open ``[list_date, delist_date)``."""
     store = _ControlStoreStub(
         instruments=[
             _inst_row(
                 1,
                 "600001",
                 list_date=date(2015, 2, 3),
+                delist_date=date(2015, 2, 5),
+            ),
+            _inst_row(
+                2,
+                "600002",
+                list_date=date(2015, 2, 3),
                 delist_date=date(2015, 2, 4),
-            )
+            ),
+            _inst_row(
+                3,
+                "600003",
+                list_date=date(2015, 2, 3),
+                delist_date=None,
+            ),
         ]
+    )
+    dates = (
+        date(2015, 2, 2),
+        date(2015, 2, 3),
+        date(2015, 2, 4),
+        date(2015, 2, 5),
+        date(2015, 2, 6),
     )
     membership = pl.DataFrame(
         {
-            "trade_date": (
-                date(2015, 2, 2),
-                date(2015, 2, 3),
-                date(2015, 2, 4),
-                date(2015, 2, 5),
-            ),
-            "instrument_id": (1, 1, 1, 1),
-            "is_member": (True,) * 4,
-            "known_at": (date(2015, 1, 30),) * 4,
-            "source_snapshot_id": ("source-1",) * 4,
+            "trade_date": dates * 3,
+            "instrument_id": (1,) * 5 + (2,) * 5 + (3,) * 5,
+            "is_member": (True,) * 15,
+            "known_at": (date(2015, 1, 30),) * 15,
+            "source_snapshot_id": ("source-1",) * 15,
         }
     )
 
@@ -852,7 +868,21 @@ def test_membership_respects_listing_and_delisting_boundaries() -> None:
         cast(StateControlStore, store), membership
     )
 
-    assert frame["trade_date"].to_list() == [date(2015, 2, 3), date(2015, 2, 4)]
+    # Strict half-open [list_date, delist_date): delisting day itself is excluded.
+    assert frame.filter(pl.col("instrument_id") == 1)["trade_date"].to_list() == [
+        date(2015, 2, 3),
+        date(2015, 2, 4),
+    ]
+    assert frame.filter(pl.col("instrument_id") == 2)["trade_date"].to_list() == [
+        date(2015, 2, 3),
+    ]
+    # Null delist_date remains open-ended while still excluding pre-listing days.
+    assert frame.filter(pl.col("instrument_id") == 3)["trade_date"].to_list() == [
+        date(2015, 2, 3),
+        date(2015, 2, 4),
+        date(2015, 2, 5),
+        date(2015, 2, 6),
+    ]
 
 
 @pytest.mark.unit

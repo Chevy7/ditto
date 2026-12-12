@@ -259,6 +259,8 @@ def publish_benchmark_gap(version_id: str) -> dict[str, str]:
     """Publish a separate intact fixture version with one missing index close."""
     _ = version_id
     frame = LakePartitionReader(_state / "lake").read_dataset("index_daily")
+    if frame is None:
+        raise RuntimeError("missing index_daily dataset for benchmark-gap fixture")
     filtered = frame.filter(pl.col("trade_date") != date(2026, 10, 15))
     write_fixture_dataset(_state, "index_daily", filtered, merge=False)
-    return {"data_version_id": lake_version_id(_state, "equity_daily")}
+    return {"data_version_id": lake_version_id(_state, "index_daily")}

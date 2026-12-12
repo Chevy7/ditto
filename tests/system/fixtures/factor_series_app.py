@@ -191,8 +191,8 @@ def _seed() -> None:
         pl.col("trade_date").dt.weekday().le(5).cast(pl.Int64).alias("is_open")
     )
     write_fixture_dataset(_state, "calendar", calendar)
-    version_id = write_fixture_dataset(_state, "etf_daily", bars)
-    write_fixture_dataset(
+    write_fixture_dataset(_state, "etf_daily", bars)
+    version_id = write_fixture_dataset(
         _state,
         "fund_adj",
         bars.select("instrument_id", "trade_date", pl.lit(1.0).alias("adj_factor")),

@@ -377,10 +377,25 @@ class AssembleSelectionFacts:
                     request.universe_id,
                     asof=query_clock.as_of_date.isoformat(),
                 )
-            except (RuntimeError, ValueError):
-                member_ids = []
-            if member_ids:
-                frame = frame.filter(pl.col("instrument_id").is_in(member_ids))
+            except (RuntimeError, ValueError) as exc:
+                raise AppProcessError(
+                    "ASSEMBLY_UNIVERSE_EMPTY: failed to resolve custom universe "
+                    + f"{request.universe_id!r}",
+                    details={
+                        "reason": "ASSEMBLY_UNIVERSE_EMPTY",
+                        "universe_id": request.universe_id,
+                    },
+                ) from exc
+            if not member_ids:
+                raise AppProcessError(
+                    "ASSEMBLY_UNIVERSE_EMPTY: custom universe "
+                    + f"{request.universe_id!r} has no constituents",
+                    details={
+                        "reason": "ASSEMBLY_UNIVERSE_EMPTY",
+                        "universe_id": request.universe_id,
+                    },
+                )
+            frame = frame.filter(pl.col("instrument_id").is_in(member_ids))
         if frame.is_empty():
             raise AppProcessError(
                 "assembled selection found no resolvable instruments",

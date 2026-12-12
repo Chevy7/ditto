@@ -18,6 +18,7 @@ __all__ = [
     "OptionalQueryClockParams",
     "TodayAccountPnlResponse",
     "TodayHoldingContributionResponse",
+    "TodayStrategySignalItem",
     "TodaySummaryQueryParams",
     "TodaySummaryResponse",
     "WatchlistAlertResponse",
@@ -211,6 +212,20 @@ class WatchlistAlertResponse(BaseModel):
     alert_flags: list[str] = Field(default_factory=list)
 
 
+class TodayStrategySignalItem(BaseModel):
+    """Active strategy signal summary displayed on Today v2."""
+
+    model_config = _RESPONSE_CONFIG
+
+    strategy_id: str
+    strategy_name: str
+    run_id: str
+    signal_date: str
+    summary: str
+    target_count: int = 0
+    status: str = "completed"
+
+
 class TodaySummaryResponse(BaseModel):
     """Full response payload for ``GET /api/v1/today/summary``."""
 
@@ -222,3 +237,4 @@ class TodaySummaryResponse(BaseModel):
     account_pnl: TodayAccountPnlResponse | None = None
     macro_pulse: MacroSentimentPulseResponse
     watchlist_alerts: list[WatchlistAlertResponse] = Field(default_factory=list)
+    active_strategy_signals: list[TodayStrategySignalItem] = Field(default_factory=list)

@@ -110,6 +110,73 @@ def test_materialization_reads_lake_prices_and_rejects_failed_dataset(
         provider.load_input(context)
 
 
+def test_materialization_rejects_forward_and_backward_generation_drift(
+    tmp_path: Path,
+) -> None:
+    fx, days = _seed_materialization_lake(tmp_path)
+    gen1_version = fx.lake_market.version_id("equity_daily")
+    provider = RuntimeDerivedInputProvider(
+        lake_market=fx.lake_market,
+        catalog_service=MagicMock(spec=DerivedCatalogService),
+        artifact_root=tmp_path,
+    )
+    request = DerivedMaterializationRequest(
+        derived_id="factor",
+        version=1,
+        mode=DerivedRunMode.INCREMENTAL,
+        request_start="2026-01-06",
+        request_end="2026-01-07",
+        trigger=DerivedRunTrigger.MANUAL,
+        source_snapshot_id=gen1_version,
+    )
+    context = InputContext(
+        spec=DerivedSpec(
+            id="factor",
+            version=1,
+            role=DerivedRole.FACTOR,
+            materialization_profile=MaterializationProfile.SERIES,
+            expression="market.close",
+            universe_id="equities",
+        ),
+        request=request,
+        plan=DerivedExecutionPlan(
+            derived_id="factor",
+            version=1,
+            profile=MaterializationProfile.SERIES,
+            mode=request.mode,
+            request_start=request.request_start,
+            request_end=request.request_end,
+            compute_start="2026-01-04",
+            compute_end=request.request_end,
+            partitions=("2026",),
+            lookback=2,
+            requires_full_day=False,
+        ),
+        dependencies=("market.close",),
+    )
+    loaded_gen1 = provider.load_input(context)
+    provider.assert_usable(loaded_gen1)
+
+    # Mutate in-place Lake partition -> generation advances from gen-1 to gen-2.
+    write_equity_bars(
+        fx.writer,
+        pl.DataFrame(
+            {
+                "instrument_id": [1] * 4,
+                "trade_date": days,
+                "close": [10.0, 11.0, 12.0, 99.0],
+            }
+        ),
+    )
+    assert fx.lake_market.version_id("equity_daily") != gen1_version
+    with pytest.raises(AppProcessError, match="drifted"):
+        provider.assert_usable(loaded_gen1)
+
+    # Pinning a non-existent future generation must also fail closed.
+    with pytest.raises(AppProcessError, match="drifted"):
+        provider._assert_version_usable("lake-v2:equity_daily:gen-99")
+
+
 @pytest.mark.pit
 def test_free_float_uses_previous_open_session() -> None:
     friday, monday = date(2026, 11, 20), date(2026, 11, 23)

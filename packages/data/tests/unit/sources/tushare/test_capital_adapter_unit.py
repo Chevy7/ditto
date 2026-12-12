@@ -511,6 +511,11 @@ class TestCapitalTushareAdapterFetchCorporateActions:
             date(2024, 1, 2),
         ]
         assert result["effective_to"].to_list() == [None, None]
+        # Spec (a)3: no legacy semicolon-concatenated key=value packing in description
+        assert result["description"].to_list() == ["完成", "首发原股东限售股份"]
+        assert all(
+            ";" not in d and "=" not in d for d in result["description"].to_list()
+        )
         assert result.columns == [
             "source_ticker",
             "action_type",
@@ -579,6 +584,7 @@ class TestCapitalTushareAdapterFetchCorporateActions:
             date(2024, 1, 20),
         ]
         assert result["effective_to"].to_list() == [None, None]
+        assert result["description"].to_list() == ["预案", "股权分置限售股份"]
 
     def test_fetch_corporate_actions_exact_announcement_date_uses_documented_filter(
         self,

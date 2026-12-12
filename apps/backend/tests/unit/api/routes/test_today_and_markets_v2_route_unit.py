@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from typing import cast
 
+import ditto_apps.models.markets_v2 as markets_v2_models
 import polars as pl
 import pytest
 from dishka import Provider, Scope, make_async_container, provide
@@ -15,9 +18,19 @@ from ditto_application.queries.instrument_risk_profile import (
     InstrumentRiskProfileQueryService,
 )
 from ditto_application.queries.markets_v2 import MarketsV2QueryService
-from ditto_application.queries.today_summary import TodaySummaryQueryService
+from ditto_application.queries.today_summary import (
+    MacroSentimentPulseView,
+    MarketBreadthView,
+    TodaySummaryQueryService,
+)
 from ditto_apps.api.routes import instrument_risk, markets_v2, today
 from ditto_apps.middleware import configure_exception_handlers
+from ditto_apps.models.markets_v2 import (
+    ETFRotationGroupResponse,
+    ETFRotationItemResponse,
+    ETFRotationResponse,
+)
+from ditto_apps.models.today_v2 import TodayStrategySignalItem, TodaySummaryResponse
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
@@ -28,6 +41,7 @@ from ditto_data.state.control_store import (
     StateControlStore,
 )
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.query_clock import QueryClock
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
     AccountEvent,
@@ -530,12 +544,147 @@ def test_today_route_390_reconciliation_and_operation_ids(
         }
         assert "LARGE_MOVE_UP" in alert_flags[100001]
         assert "ADJ_QUARANTINED" in alert_flags[100003]
+        assert data["active_strategy_signals"] == []
 
         r_no_acct = client.get(
             "/api/v1/today/summary",
             params={"account_id": "missing-acct"},
         )
         assert r_no_acct.status_code == 404
+
+
+@dataclass(frozen=True)
+class _StrategySignalStub:
+    strategy_id: str
+    strategy_name: str
+    run_id: str
+    signal_date: str | date
+    summary: str
+    target_count: int = 0
+    status: str = "completed"
+
+
+@dataclass(frozen=True)
+class _TodaySummaryViewStub:
+    clock: QueryClock | None
+    data_available: bool
+    market_breadth: MarketBreadthView
+    account_pnl: None
+    macro_pulse: MacroSentimentPulseView
+    watchlist_alerts: tuple[object, ...]
+    active_strategy_signals: tuple[_StrategySignalStub, ...]
+
+
+@pytest.mark.unit
+def test_today_route_maps_active_strategy_signals() -> None:
+    """GET /api/v1/today/summary maps active_strategy_signals cleanly."""
+    view = _TodaySummaryViewStub(
+        clock=QueryClock(as_of_date=date(2026, 6, 2), phase="POST_CLOSE"),
+        data_available=True,
+        market_breadth=MarketBreadthView(
+            trade_date=date(2026, 6, 2),
+            up_count=1,
+            down_count=0,
+            flat_count=0,
+            valid_count=1,
+            suspended_count=0,
+            up_ratio=1.0,
+            total_turnover_cny=1e9,
+            limit_up_count=0,
+            limit_down_count=0,
+            broken_limit_count=0,
+            core_indices=(),
+        ),
+        account_pnl=None,
+        macro_pulse=MacroSentimentPulseView(
+            cn_10y_yield=None,
+            cn_10y_date=None,
+            us_10y_yield=None,
+            us_10y_date=None,
+            cn_us_10y_spread=None,
+            fed_net_liquidity_bn_usd=None,
+            fed_liquidity_date=None,
+            csi300_pe_ttm=None,
+            csi300_erp=None,
+            csi300_valuation_date=None,
+            a_share_turnover_cny=None,
+            limit_up_count=0,
+            limit_down_count=0,
+        ),
+        watchlist_alerts=(),
+        active_strategy_signals=(
+            _StrategySignalStub(
+                strategy_id="strat-etf-rot",
+                strategy_name="ETF轮动主力",
+                run_id="run-20260602-01",
+                signal_date="2026-06-02",
+                summary="买入 510300.SH 等 3 只标的",
+                target_count=3,
+                status="completed",
+            ),
+            _StrategySignalStub(
+                strategy_id="strat-csi300",
+                strategy_name="沪深300质量精选",
+                run_id="run-20260602-02",
+                signal_date=date(2026, 6, 2),
+                summary="持有 10 只标的",
+                target_count=10,
+                status="pending",
+            ),
+        ),
+    )
+
+    class _StubService:
+        def get_summary(
+            self,
+            *,
+            clock: QueryClock | None = None,
+            account_id: str | None = None,
+            watchlist_ids: list[int] | None = None,
+        ) -> _TodaySummaryViewStub:
+            del clock, account_id, watchlist_ids
+            return view
+
+    class _StubProvider(Provider):
+        scope = Scope.APP
+
+        @provide
+        def provide_today(self) -> TodaySummaryQueryService:
+            return cast(TodaySummaryQueryService, _StubService())
+
+    app = FastAPI()
+    configure_exception_handlers(app)
+    app.include_router(today.router, prefix="/api/v1")
+    setup_dishka(make_async_container(_StubProvider()), app)
+
+    with TestClient(app) as client:
+        resp = client.get(
+            "/api/v1/today/summary",
+            params={"as_of_date": "2026-06-02", "phase": "POST_CLOSE"},
+        )
+        assert resp.status_code == 200
+        data = resp.json()["data"]
+        validated = TodaySummaryResponse.model_validate(data)
+        assert validated.active_strategy_signals == [
+            TodayStrategySignalItem(
+                strategy_id="strat-etf-rot",
+                strategy_name="ETF轮动主力",
+                run_id="run-20260602-01",
+                signal_date="2026-06-02",
+                summary="买入 510300.SH 等 3 只标的",
+                target_count=3,
+                status="completed",
+            ),
+            TodayStrategySignalItem(
+                strategy_id="strat-csi300",
+                strategy_name="沪深300质量精选",
+                run_id="run-20260602-02",
+                signal_date="2026-06-02",
+                summary="持有 10 只标的",
+                target_count=10,
+                status="pending",
+            ),
+        ]
 
 
 @pytest.mark.unit
@@ -579,12 +728,26 @@ def test_markets_v2_and_risk_profile_routes(tmp_path: Path) -> None:
         )
         assert r_etf.status_code == 200
         etf_data = r_etf.json()["data"]
+        validated_etf = ETFRotationResponse.model_validate(etf_data)
+        assert isinstance(validated_etf.groups[0], ETFRotationGroupResponse)
         assert len(etf_data["groups"]) == 6
         broad = next(
             g for g in etf_data["groups"] if g["asset_class_group"] == "broad_index"
         )
         assert broad["count"] == 1
         assert broad["items"][0]["ts_code"] == "510300.SH"
+        assert isinstance(
+            next(
+                g for g in validated_etf.groups if g.asset_class_group == "broad_index"
+            ).items[0],
+            ETFRotationItemResponse,
+        )
+        assert {
+            "ETFRotationGroupResponse",
+            "ETFRotationItemResponse",
+            "ETFRotationResponse",
+        }.issubset(markets_v2_models.__all__)
+        assert not hasattr(markets_v2_models, "EtfRotationResponse")
 
         r_risk = client.get(
             "/api/v1/metadata/instruments/100003/risk-profile",

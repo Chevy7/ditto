@@ -617,9 +617,10 @@ def _verify_manifest_source_identity(
     if canonical_ids:
         if not isinstance(identity, str) or canonical_ids != {f"canonical:{identity}"}:
             raise ValueError("derived run canonical identity mismatch")
-    elif identity is not None and (
-        not isinstance(identity, str) or identity not in lake_ids
-    ):
+    elif lake_ids:
+        if not isinstance(identity, str) or identity not in lake_ids:
+            raise ValueError("derived run canonical identity mismatch")
+    elif identity is not None:
         raise ValueError("derived run canonical identity mismatch")
 
 

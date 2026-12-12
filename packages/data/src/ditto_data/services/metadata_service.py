@@ -45,6 +45,45 @@ __all__ = [
 
 _MIN_INSTRUMENT_ID_DIGITS = 7
 
+_CALENDAR_RANGE_SCHEMA: dict[str, type[pl.DataType]] = {
+    "exchange": pl.String,
+    "trade_date": pl.String,
+    "is_open": pl.Boolean,
+    "session_ordinal": pl.Int64,
+    "prev_open_date": pl.String,
+    "next_open_date": pl.String,
+}
+
+_INSTRUMENT_FRAME_SCHEMA: dict[str, type[pl.DataType]] = {
+    "instrument_id": pl.Int64,
+    "ts_code": pl.String,
+    "source_ticker": pl.String,
+    "ticker": pl.String,
+    "name": pl.String,
+    "display_name": pl.String,
+    "asset_class": pl.String,
+    "exchange": pl.String,
+    "board": pl.String,
+    "list_date": pl.String,
+    "delist_date": pl.String,
+    "is_active": pl.Boolean,
+    "is_st": pl.Boolean,
+    "etf_category": pl.String,
+    "settlement_cycle": pl.Int64,
+    "limit_pct": pl.Float64,
+    "nav_lag_days": pl.Int64,
+}
+
+
+def _instruments_to_frame(rows: Sequence[InstrumentMasterRow]) -> pl.DataFrame:
+    """Convert instrument rows with explicit schema (avoids 100-row inference crash)."""
+    if not rows:
+        return pl.DataFrame()
+    return pl.DataFrame(
+        [_instrument_row_to_dict(r) for r in rows],
+        schema=_INSTRUMENT_FRAME_SCHEMA,
+    )
+
 
 def _parse_date_opt(value: date | str | None) -> date | None:
     if value is None:
@@ -144,7 +183,11 @@ class CalendarFacade:
     ) -> pl.DataFrame:
         """Return full calendar rows (open & closed) in ``[start, end]``."""
         rows = self._store.list_calendar_range(start, end, exchange=exchange)
-        return pl.DataFrame(rows) if rows else pl.DataFrame()
+        return (
+            pl.DataFrame(rows, schema=_CALENDAR_RANGE_SCHEMA)
+            if rows
+            else pl.DataFrame()
+        )
 
     def is_trading_day(self, day: str | date, exchange: str = "SSE") -> bool:
         """Return whether ``day`` is an open trading session."""
@@ -226,9 +269,7 @@ class InstrumentFacade:
                 if (r.list_date is None or r.list_date <= asof_d)
                 and (r.delist_date is None or r.delist_date > asof_d)
             ]
-        if not rows:
-            return pl.DataFrame()
-        return pl.DataFrame([_instrument_row_to_dict(r) for r in rows])
+        return _instruments_to_frame(rows)
 
     def list_instrument_ids(
         self,
@@ -574,15 +615,17 @@ class InstrumentFacade:
         df = self._lake_query.query("ref_industry_member", clock=effective_clock)
         if df.is_empty():
             return df
-        cols = ["industry_l1_code", "industry_l1_name"]
+        code_col, name_col = "industry_code", "industry_name"
         if level == "L2" and "industry_l2_code" in df.columns:
-            cols = ["industry_l2_code", "industry_l2_name"]
+            code_col, name_col = "industry_l2_code", "industry_l2_name"
         elif level == "L3" and "industry_l3_code" in df.columns:
-            cols = ["industry_l3_code", "industry_l3_name"]
+            code_col, name_col = "industry_l3_code", "industry_l3_name"
+        elif "industry_code" not in df.columns and "industry_l1_code" in df.columns:
+            code_col, name_col = "industry_l1_code", "industry_l1_name"
         return (
             df.select(
-                pl.col(cols[0]).alias("industry_id"),
-                pl.col(cols[1]).alias("industry_name"),
+                pl.col(code_col).alias("industry_id"),
+                pl.col(name_col).alias("industry_name"),
             )
             .drop_nulls()
             .unique()
@@ -602,9 +645,7 @@ class InstrumentFacade:
         )
         if category is not None:
             rows = [r for r in rows if r.etf_category == category]
-        if not rows:
-            return pl.DataFrame()
-        return pl.DataFrame([_instrument_row_to_dict(r) for r in rows])
+        return _instruments_to_frame(rows)
 
     def list_etf_reference_snapshots(self) -> list[dict[str, Any]]:
         """Expose current Lake v2 ETF rules generation as snapshot summary."""
@@ -614,7 +655,9 @@ class InstrumentFacade:
             return []
         return [
             {
-                "snapshot_id": f"lake-v2-etf-gen-{wm.lake_generation_id if wm else 0}",
+                "snapshot_id": (
+                    f"lake-v2:etf_daily:gen-{wm.lake_generation_id if wm else 0}"
+                ),
                 "as_of_date": (
                     wm.latest_business_date.isoformat()
                     if wm and wm.latest_business_date

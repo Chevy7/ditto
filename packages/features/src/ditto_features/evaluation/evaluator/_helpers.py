@@ -173,22 +173,27 @@ def estimate_avg_turnover(
     factor_df: pl.DataFrame,
     *,
     n_quantiles: int = 5,
+    rebalance_freq: int = 1,
     factor_col: str = "value",
     date_col: str = "trade_date",
     entity_col: str = "instrument_id",
 ) -> float:
-    """Compute average quantile portfolio weight turnover (two-way)."""
+    """Compute average per-rebalance quantile portfolio weight turnover (two-way)."""
+    if rebalance_freq < 1:
+        msg = f"rebalance_freq must be >= 1, got {rebalance_freq}"
+        raise ValueError(msg)
     required = {date_col, entity_col, factor_col}
     if factor_df.is_empty() or not required.issubset(factor_df.columns):
         return 0.0
 
     dates = factor_df.select(pl.col(date_col)).unique().sort(date_col)
-    if dates.height < _MIN_DATES_FOR_TURNOVER:
+    if dates.height < max(_MIN_DATES_FOR_TURNOVER, rebalance_freq + 1):
         return 0.0
 
-    # Map each trade_date to the next date so consecutive periods align on date_col.
+    # Map each trade_date t to t + rebalance_freq so holdings are compared at
+    # the rebalance cadence (rebalances_per_year = periods_per_year / freq).
     next_date_map = dates.with_columns(
-        pl.col(date_col).shift(-1).alias("_next_date")
+        pl.col(date_col).shift(-rebalance_freq).alias("_next_date")
     ).drop_nulls("_next_date")
 
     try:

@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: df1352047306132c788e70856e2590cba98ba0e25418c1cfe38056d418ff5120
+ * Schema SHA-256: 250404349c3e90f029da4a7ffd1e6d593c2f67f010b52e1a5a20705c1d50e776
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -5258,10 +5258,10 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
-        /** APIResponse[EtfNavResponse] */
-        APIResponse_EtfNavResponse_: {
+        /** APIResponse[ETFRotationResponse] */
+        APIResponse_ETFRotationResponse_: {
             /** @description 响应数据 */
-            data: components["schemas"]["EtfNavResponse"];
+            data: components["schemas"]["ETFRotationResponse"];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -5270,10 +5270,10 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
-        /** APIResponse[EtfRotationResponse] */
-        APIResponse_EtfRotationResponse_: {
+        /** APIResponse[EtfNavResponse] */
+        APIResponse_EtfNavResponse_: {
             /** @description 响应数据 */
-            data: components["schemas"]["EtfRotationResponse"];
+            data: components["schemas"]["EtfNavResponse"];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -12660,6 +12660,91 @@ export interface components {
             signal_date: string;
         };
         /**
+         * ETFRotationGroupResponse
+         * @description Canonical asset-class bucket inside the ETF rotation board.
+         */
+        ETFRotationGroupResponse: {
+            /**
+             * Asset Class Group
+             * @enum {string}
+             */
+            asset_class_group: "broad_index" | "sector_theme" | "dividend" | "bond" | "gold_commodity" | "cross_border_qdii";
+            /** Count */
+            count: number;
+            /** Items */
+            items?: components["schemas"]["ETFRotationItemResponse"][];
+        };
+        /**
+         * ETFRotationItemResponse
+         * @description Single ETF momentum, volatility, flow, premium, and trading-rule row.
+         */
+        ETFRotationItemResponse: {
+            /** Adj Status */
+            adj_status?: string | null;
+            /** Amount */
+            amount?: number | null;
+            /**
+             * Asset Class Group
+             * @enum {string}
+             */
+            asset_class_group: "broad_index" | "sector_theme" | "dividend" | "bond" | "gold_commodity" | "cross_border_qdii";
+            /** Close */
+            close?: number | null;
+            /** Instrument Id */
+            instrument_id: number;
+            /** Lagged Premium Rate */
+            lagged_premium_rate?: number | null;
+            /** Limit Pct */
+            limit_pct?: number | null;
+            /** Name */
+            name: string;
+            /** Nav As Of Date */
+            nav_as_of_date?: string | null;
+            /** Nav Lag Days */
+            nav_lag_days: number;
+            /** Nav Premium Rate */
+            nav_premium_rate?: number | null;
+            /** Net Flow 5D Cny */
+            net_flow_5d_cny?: number | null;
+            /** Pct Change */
+            pct_change?: number | null;
+            /** Raw Etf Category */
+            raw_etf_category?: string | null;
+            /** Return 20D */
+            return_20d?: number | null;
+            /** Return 5D */
+            return_5d?: number | null;
+            /** Return 60D */
+            return_60d?: number | null;
+            /** Return Ytd */
+            return_ytd?: number | null;
+            /** Settlement Cycle */
+            settlement_cycle?: number | null;
+            /** Share Change 5D */
+            share_change_5d?: number | null;
+            /** Slope R2 20D */
+            slope_r2_20d?: number | null;
+            /** Trade Date */
+            trade_date?: string | null;
+            /** Ts Code */
+            ts_code: string;
+            /** Vol 20D */
+            vol_20d?: number | null;
+        };
+        /**
+         * ETFRotationResponse
+         * @description Full response payload for ``GET /api/v1/markets/etf-rotation``.
+         */
+        ETFRotationResponse: {
+            clock?: components["schemas"]["QueryClockBoundaryResponse"] | null;
+            /** Data Available */
+            data_available: boolean;
+            /** Groups */
+            groups?: components["schemas"]["ETFRotationGroupResponse"][];
+            /** Trade Date */
+            trade_date?: string | null;
+        };
+        /**
          * ETFTrackingResponse
          * @description PIT-bound NAV versus benchmark total-return evaluation.
          */
@@ -12858,91 +12943,6 @@ export interface components {
              * @enum {string}
              */
             read_semantics: "latest_available" | "pit_asof" | "frozen_snapshot";
-        };
-        /**
-         * EtfRotationGroupResponse
-         * @description Canonical asset-class bucket inside the ETF rotation board.
-         */
-        EtfRotationGroupResponse: {
-            /**
-             * Asset Class Group
-             * @enum {string}
-             */
-            asset_class_group: "broad_index" | "sector_theme" | "dividend" | "bond" | "gold_commodity" | "cross_border_qdii";
-            /** Count */
-            count: number;
-            /** Items */
-            items?: components["schemas"]["EtfRotationItemResponse"][];
-        };
-        /**
-         * EtfRotationItemResponse
-         * @description Single ETF momentum, volatility, flow, premium, and trading-rule row.
-         */
-        EtfRotationItemResponse: {
-            /** Adj Status */
-            adj_status?: string | null;
-            /** Amount */
-            amount?: number | null;
-            /**
-             * Asset Class Group
-             * @enum {string}
-             */
-            asset_class_group: "broad_index" | "sector_theme" | "dividend" | "bond" | "gold_commodity" | "cross_border_qdii";
-            /** Close */
-            close?: number | null;
-            /** Instrument Id */
-            instrument_id: number;
-            /** Lagged Premium Rate */
-            lagged_premium_rate?: number | null;
-            /** Limit Pct */
-            limit_pct?: number | null;
-            /** Name */
-            name: string;
-            /** Nav As Of Date */
-            nav_as_of_date?: string | null;
-            /** Nav Lag Days */
-            nav_lag_days: number;
-            /** Nav Premium Rate */
-            nav_premium_rate?: number | null;
-            /** Net Flow 5D Cny */
-            net_flow_5d_cny?: number | null;
-            /** Pct Change */
-            pct_change?: number | null;
-            /** Raw Etf Category */
-            raw_etf_category?: string | null;
-            /** Return 20D */
-            return_20d?: number | null;
-            /** Return 5D */
-            return_5d?: number | null;
-            /** Return 60D */
-            return_60d?: number | null;
-            /** Return Ytd */
-            return_ytd?: number | null;
-            /** Settlement Cycle */
-            settlement_cycle?: number | null;
-            /** Share Change 5D */
-            share_change_5d?: number | null;
-            /** Slope R2 20D */
-            slope_r2_20d?: number | null;
-            /** Trade Date */
-            trade_date?: string | null;
-            /** Ts Code */
-            ts_code: string;
-            /** Vol 20D */
-            vol_20d?: number | null;
-        };
-        /**
-         * EtfRotationResponse
-         * @description Full response payload for ``GET /api/v1/markets/etf-rotation``.
-         */
-        EtfRotationResponse: {
-            clock?: components["schemas"]["QueryClockBoundaryResponse"] | null;
-            /** Data Available */
-            data_available: boolean;
-            /** Groups */
-            groups?: components["schemas"]["EtfRotationGroupResponse"][];
-            /** Trade Date */
-            trade_date?: string | null;
         };
         /**
          * EtfSelectionSpecRequest
@@ -20283,11 +20283,39 @@ export interface components {
             ts_code?: string | null;
         };
         /**
+         * TodayStrategySignalItem
+         * @description Active strategy signal summary displayed on Today v2.
+         */
+        TodayStrategySignalItem: {
+            /** Run Id */
+            run_id: string;
+            /** Signal Date */
+            signal_date: string;
+            /**
+             * Status
+             * @default completed
+             */
+            status: string;
+            /** Strategy Id */
+            strategy_id: string;
+            /** Strategy Name */
+            strategy_name: string;
+            /** Summary */
+            summary: string;
+            /**
+             * Target Count
+             * @default 0
+             */
+            target_count: number;
+        };
+        /**
          * TodaySummaryResponse
          * @description Full response payload for ``GET /api/v1/today/summary``.
          */
         TodaySummaryResponse: {
             account_pnl?: components["schemas"]["TodayAccountPnlResponse"] | null;
+            /** Active Strategy Signals */
+            active_strategy_signals?: components["schemas"]["TodayStrategySignalItem"][];
             clock?: components["schemas"]["QueryClockBoundaryResponse"] | null;
             /** Data Available */
             data_available: boolean;
@@ -30391,7 +30419,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["APIResponse_EtfRotationResponse_"];
+                    "application/json": components["schemas"]["APIResponse_ETFRotationResponse_"];
                 };
             };
             /** @description Bad request */

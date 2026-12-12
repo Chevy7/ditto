@@ -13,12 +13,12 @@ __all__ = [
     "AlfredVintageAnnotationResponse",
     "CnUsSpreadPointResponse",
     "CnUsSpreadQuadrantResponse",
+    "ETFRotationGroupResponse",
+    "ETFRotationItemResponse",
+    "ETFRotationResponse",
     "EarningsEventResponse",
     "ErpBandPointResponse",
     "ErpBandQuadrantResponse",
-    "EtfRotationGroupResponse",
-    "EtfRotationItemResponse",
-    "EtfRotationResponse",
     "FedLiquidityPointResponse",
     "FedLiquidityQuadrantResponse",
     "FuturesBasisLatestResponse",
@@ -317,7 +317,7 @@ class IndustryHeatmapResponse(BaseModel):
 # ----------------------------------------------------------------------
 
 
-class EtfRotationItemResponse(BaseModel):
+class ETFRotationItemResponse(BaseModel):
     """Single ETF momentum, volatility, flow, premium, and trading-rule row."""
 
     model_config = _RESPONSE_CONFIG
@@ -355,7 +355,7 @@ class EtfRotationItemResponse(BaseModel):
     adj_status: str | None = None
 
 
-class EtfRotationGroupResponse(BaseModel):
+class ETFRotationGroupResponse(BaseModel):
     """Canonical asset-class bucket inside the ETF rotation board."""
 
     model_config = _RESPONSE_CONFIG
@@ -369,10 +369,10 @@ class EtfRotationGroupResponse(BaseModel):
         "cross_border_qdii",
     ]
     count: int
-    items: list[EtfRotationItemResponse] = Field(default_factory=list)
+    items: list[ETFRotationItemResponse] = Field(default_factory=list)
 
 
-class EtfRotationResponse(BaseModel):
+class ETFRotationResponse(BaseModel):
     """Full response payload for ``GET /api/v1/markets/etf-rotation``."""
 
     model_config = _RESPONSE_CONFIG
@@ -380,7 +380,7 @@ class EtfRotationResponse(BaseModel):
     clock: QueryClockBoundaryResponse | None = None
     data_available: bool
     trade_date: str | None = None
-    groups: list[EtfRotationGroupResponse] = Field(default_factory=list)
+    groups: list[ETFRotationGroupResponse] = Field(default_factory=list)
 
 
 # ----------------------------------------------------------------------

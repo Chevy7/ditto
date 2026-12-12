@@ -28,6 +28,7 @@ _DEFAULT_ETF_TICK_SIZE = 0.001
 _DEFAULT_ETF_LOT_SIZE = 100
 _DEFAULT_ETF_LIMIT_PCT = 0.10
 _DEFAULT_ETF_SETTLEMENT_CYCLE = 1
+_LAKE_VERSION_PARTS = 3
 _EXCHANGE_MIC_MAP: dict[str, str] = {
     "SSE": "XSHG",
     "SZSE": "XSHE",
@@ -111,10 +112,40 @@ class PublishedPaperInputs:
         return self._clock
 
     def assert_usable(self) -> None:
-        """Verify Lake v2 etf_daily dataset is not failed/revoked before writing."""
+        """Verify pinned Lake v2 dataset is usable and not drifted before writing."""
         wm = self._lake_market.control_store.get_watermark("etf_daily")
         if wm is not None and wm.status == "failed":
             raise AppProcessError("Paper input dataset etf_daily is failed or revoked")
+        if self._version_id.startswith("lake-v2:"):
+            parts = self._version_id.split(":")
+            if len(parts) != _LAKE_VERSION_PARTS or not parts[2].startswith("gen-"):
+                raise AppProcessError(
+                    f"Malformed Lake v2 data_version_id: {self._version_id!r}"
+                )
+            ds_key = parts[1]
+            try:
+                pinned_gen = int(parts[2].removeprefix("gen-"))
+            except ValueError as exc:
+                raise AppProcessError(
+                    f"Malformed Lake v2 data_version_id: {self._version_id!r}"
+                ) from exc
+            pinned_wm = self._lake_market.control_store.get_watermark(ds_key)
+            if pinned_wm is None:
+                msg = (
+                    f"Lake v2 dataset {ds_key!r} has no watermark for "
+                    + f"{self._version_id!r}"
+                )
+                raise AppProcessError(msg)
+            if pinned_wm.status == "failed":
+                raise AppProcessError(
+                    f"Lake v2 dataset {ds_key!r} is failed or revoked"
+                )
+            if pinned_wm.lake_generation_id != pinned_gen:
+                msg = (
+                    f"Lake v2 dataset {ds_key!r} generation drifted "
+                    + f"(pinned={pinned_gen}, current={pinned_wm.lake_generation_id})"
+                )
+                raise AppProcessError(msg)
 
     def prices(self) -> dict[InstrumentId, Decimal]:
         """Return PIT-visible ETF close prices for valuation."""

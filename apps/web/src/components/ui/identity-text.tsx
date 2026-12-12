@@ -11,7 +11,9 @@ export function IdentityText({
 	const [openValue, setOpenValue] = useState<string>();
 	const [copyStatus, setCopyStatus] = useState("");
 	const revealed = openValue === value;
-	if (label === value) return <>{value}</>;
+	if (label === value) {
+		return value.startsWith("lake-v2:") ? <span title={value}>{value}</span> : value;
+	}
 
 	return (
 		<span className="whitespace-normal break-all">

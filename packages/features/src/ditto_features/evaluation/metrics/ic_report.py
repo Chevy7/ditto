@@ -101,6 +101,63 @@ class RegimeICOptions:
     date_col: str = "trade_date"
     regime_col: str = "regime"
     vol_window: int = 20
+    return_horizon: int = 1
+
+    def __post_init__(self) -> None:
+        """Validate causal horizon options."""
+        if self.return_horizon < 1:
+            raise EvaluationError(
+                f"return_horizon must be >= 1, got {self.return_horizon}",
+                field="return_horizon",
+                value=self.return_horizon,
+            )
+
+
+def _resolve_labeled_regimes(
+    clean: pl.DataFrame,
+    *,
+    regime_df: pl.DataFrame | None,
+    market_returns: pl.DataFrame | None,
+    market_return_col: str,
+    has_inline_regime: bool,
+    options: RegimeICOptions,
+) -> pl.DataFrame:
+    date_col = options.date_col
+    regime_col = options.regime_col
+    if regime_df is not None:
+        if regime_col not in regime_df.columns or date_col not in regime_df.columns:
+            raise EvaluationError(
+                f"regime_df must contain columns {date_col!r} and {regime_col!r}",
+                field="regime_df",
+            )
+        return (
+            clean.drop(regime_col, strict=False)
+            .join(
+                regime_df.select(pl.col(date_col), pl.col(regime_col).cast(pl.String)),
+                on=date_col,
+                how="inner",
+            )
+            .drop_nulls(subset=[regime_col])
+            .sort(date_col)
+        )
+    if has_inline_regime:
+        return (
+            clean.with_columns(pl.col(regime_col).cast(pl.String))
+            .drop_nulls(subset=[regime_col])
+            .sort(date_col)
+        )
+    if market_returns is not None:
+        return _label_by_causal_market_volatility(
+            clean,
+            market_returns,
+            market_return_col=market_return_col,
+            options=options,
+        )
+    msg = (
+        "regime_adjusted_ic requires an external regime source "
+        + "(regime_df, market_returns, or a regime column on ic_df)"
+    )
+    raise EvaluationError(msg, field="regime_df")
 
 
 def regime_adjusted_ic(
@@ -122,6 +179,9 @@ def regime_adjusted_ic(
     2. Exogenous ``market_returns`` (``[date_col, market_return_col]``) using
        causal trailing realized market volatility (``low_vol`` vs ``high_vol``
        against causal expanding median — never splitting on ``|IC|`` itself).
+       When ``market_return_col`` resolves to ``"forward_return"``, returns
+       are shifted by ``options.return_horizon`` sessions so only returns whose
+       exit date is ``<= t`` enter date ``t``'s volatility window.
 
     Fails closed with :class:`EvaluationError` when non-empty ``ic_df`` is
     supplied without an external regime source.
@@ -130,7 +190,6 @@ def regime_adjusted_ic(
     opts = options or RegimeICOptions()
     date_col = opts.date_col
     regime_col = opts.regime_col
-    vol_window = opts.vol_window
     select_cols = [pl.col(date_col), pl.col(ic_col)]
     has_inline_regime = regime_col in ic_df.columns
     if has_inline_regime:
@@ -152,43 +211,14 @@ def regime_adjusted_ic(
             ic_trend_p_value=1.0,
         )
 
-    if regime_df is not None:
-        if regime_col not in regime_df.columns or date_col not in regime_df.columns:
-            raise EvaluationError(
-                f"regime_df must contain columns {date_col!r} and {regime_col!r}",
-                field="regime_df",
-            )
-        labeled = (
-            clean.drop(regime_col, strict=False)
-            .join(
-                regime_df.select(pl.col(date_col), pl.col(regime_col).cast(pl.String)),
-                on=date_col,
-                how="inner",
-            )
-            .drop_nulls(subset=[regime_col])
-            .sort(date_col)
-        )
-    elif has_inline_regime:
-        labeled = (
-            clean.with_columns(pl.col(regime_col).cast(pl.String))
-            .drop_nulls(subset=[regime_col])
-            .sort(date_col)
-        )
-    elif market_returns is not None:
-        labeled = _label_by_causal_market_volatility(
-            clean,
-            market_returns,
-            date_col=date_col,
-            market_return_col=market_return_col,
-            vol_window=vol_window,
-            regime_col=regime_col,
-        )
-    else:
-        msg = (
-            "regime_adjusted_ic requires an external regime source "
-            + "(regime_df, market_returns, or a regime column on ic_df)"
-        )
-        raise EvaluationError(msg, field="regime_df")
+    labeled = _resolve_labeled_regimes(
+        clean,
+        regime_df=regime_df,
+        market_returns=market_returns,
+        market_return_col=market_return_col,
+        has_inline_regime=has_inline_regime,
+        options=opts,
+    )
 
     if labeled.height == 0:
         return RegimeICResult(
@@ -227,12 +257,14 @@ def _label_by_causal_market_volatility(
     clean: pl.DataFrame,
     market_returns: pl.DataFrame,
     *,
-    date_col: str,
     market_return_col: str,
-    vol_window: int,
-    regime_col: str,
+    options: RegimeICOptions,
 ) -> pl.DataFrame:
     """Assign causal trailing realized market volatility regimes (no look-ahead)."""
+    date_col = options.date_col
+    regime_col = options.regime_col
+    vol_window = options.vol_window
+    return_horizon = options.return_horizon
     ret_col = market_return_col
     if ret_col not in market_returns.columns:
         if "forward_return" in market_returns.columns:
@@ -253,10 +285,33 @@ def _label_by_causal_market_volatility(
         .agg(pl.col(ret_col).mean().alias("_mkt_ret"))
         .sort(date_col)
     )
+    if ret_col == "forward_return":
+        # Forward returns indexed at date s realize on s + return_horizon.
+        # Shift along the sorted date spine so date t only consumes returns
+        # whose exit date is <= t (zero look-ahead into prices > t).
+        date_spine = (
+            pl.concat(
+                [
+                    clean.select(pl.col(date_col)),
+                    market_returns.select(pl.col(date_col)),
+                ]
+            )
+            .drop_nulls()
+            .unique()
+            .sort(date_col)
+        )
+        mkt = (
+            date_spine.join(mkt, on=date_col, how="left")
+            .sort(date_col)
+            .with_columns(pl.col("_mkt_ret").shift(return_horizon))
+            .drop_nulls("_mkt_ret")
+        )
     if mkt.is_empty():
         return clean.head(0).with_columns(pl.lit("", dtype=pl.String).alias(regime_col))
 
-    window = max(2, min(vol_window, mkt.height))
+    # Do not cap window_size by mkt.height: doing so would couple earlier rows
+    # to the total length of future observations.
+    window = max(2, vol_window)
     vols = (
         mkt.with_columns(
             pl.col("_mkt_ret")

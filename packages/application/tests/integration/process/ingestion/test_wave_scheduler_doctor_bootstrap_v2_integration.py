@@ -441,7 +441,7 @@ def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
     assert isinstance(lake_market, LakeMarketReader)
     doc = app_provider.data_lake_doctor(reader, store, backup)
     sched = app_provider.data_lake_wave_scheduler(
-        store, writer, backup, bond, DataSourceSettings()
+        store, writer, reader, backup, bond, DataSourceSettings()
     )
     _ = app_provider.system_v2_operator_actions(sched, doc, backup, fallback)
     _ = app_provider.system_data_health_query(store, fallback, DataSourceSettings())
@@ -514,3 +514,165 @@ def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
     assert r1.completed_partitions == 1
     r2 = bootstrap.run(start_year=2026, end_year=2026)
     assert r2.skipped_from_checkpoint == 1
+
+
+@pytest.mark.integration
+@pytest.mark.pit
+def test_bootstrap_v2_partitions_financial_raw_by_f_ann_date_year(
+    tmp_path: Path,
+) -> None:
+    """FY2023 annual reports announced in 2024-04 land in 2024.parquet."""
+    from ditto_data.lake.cache import LakeHotCache
+    from ditto_data.lake.query_service import LakeQueryService
+    from ditto_data.quality.lake_dq_gate import LakeDQGateService
+    from ditto_kernel.query_clock import QueryClock
+
+    store = StateControlStore(tmp_path / "state")
+    lake_root = tmp_path / "data" / "lake"
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    reader = LakePartitionReader(lake_root=lake_root)
+    cache = LakeHotCache(reader=reader, control_store=store)
+    lake_query = LakeQueryService(cache=cache, control_store=store)
+    backup = SQLiteBackupService(
+        db_path=store.db_path, backup_dir=tmp_path / "state" / "backups"
+    )
+    doctor = DataLakeDoctorV2(
+        lake_reader=reader, control_store=store, backup_service=backup
+    )
+
+    def _fetch_fin(dataset_key: str, year: int) -> pl.DataFrame:
+        assert dataset_key == "equity_financial_raw"
+        if year != 2023:
+            return pl.DataFrame()
+        return pl.DataFrame(
+            {
+                "instrument_id": [1],
+                "ts_code": ["000001.SZ"],
+                "end_date": [date(2023, 12, 31)],
+                "f_ann_date": [date(2024, 4, 20)],
+                "ann_date": [date(2024, 4, 20)],
+                "statement_type": ["income"],
+                "report_type": [1],
+                "update_flag": [0],
+                "total_revenue": [1.5e11],
+                "operate_profit": [4.0e10],
+                "n_income": [3.5e10],
+                "basic_eps": [1.85],
+                "total_assets": [5.0e12],
+                "total_liab": [4.5e12],
+                "total_hldr_eqy_exc_min_int": [5.0e11],
+                "n_cashflow_act": [6.0e10],
+            }
+        )
+
+    bootstrap = DataLakeBootstrapV2(
+        control_store=store,
+        lake_writer=writer,
+        doctor=doctor,
+        dq_gate=LakeDQGateService(control_store=store),
+        sources=BootstrapSources(
+            calendar_fetcher=lambda: [
+                (date(2024, 4, 19), True),
+                (date(2024, 4, 20), False),
+                (date(2024, 4, 21), False),
+                (date(2024, 4, 22), True),
+                (date(2024, 5, 1), False),
+                (date(2024, 5, 6), True),
+            ],
+            instrument_fetcher=lambda: [
+                InstrumentMasterRow(
+                    instrument_id=1,
+                    ts_code="000001.SZ",
+                    ticker="000001",
+                    name="平安银行",
+                    asset_class="stock",
+                    exchange="SZSE",
+                    board="MAIN",
+                )
+            ],
+            yearly_dataset_fetcher=_fetch_fin,
+            dataset_keys=("equity_financial_raw",),
+        ),
+    )
+
+    report = bootstrap.run(start_year=2023, end_year=2023)
+    assert report.completed_partitions == 1
+    assert reader.list_partitions("equity_financial_raw") == ("2024",)
+
+    queried = lake_query.query(
+        "equity_financial_raw",
+        clock=QueryClock.post_close(date(2024, 5, 1)),
+        start_date=date(2024, 1, 1),
+        end_date=date(2024, 5, 1),
+    )
+    assert queried.height == 1
+    assert queried["end_date"].to_list() == [date(2023, 12, 31)]
+    assert queried["f_ann_date"].to_list() == [date(2024, 4, 20)]
+
+
+@pytest.mark.integration
+def test_wave_scheduler_passes_prior_day_frame_to_dq_gate_for_cross_day_adj_scan(
+    tmp_path: Path,
+) -> None:
+    """Wave1 single-day ingestion catches adj_factor reset via prior_frame."""
+    store = StateControlStore(tmp_path / "state")
+    d1, d2 = date(2026, 6, 4), date(2026, 6, 5)
+    store.upsert_trading_calendar("SSE", [(d1, True), (d2, True)])
+    lake_root = tmp_path / "data" / "lake"
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    reader = LakePartitionReader(lake_root=lake_root)
+
+    def _day_bars(day: date) -> WaveTaskPayload:
+        if day == d1:
+            df = _sample_equity_daily(d1).with_columns(
+                pl.Series("adj_factor", [2.5, 1.5]),
+                pl.Series("open", [10.0, 20.0]),
+                pl.Series("high", [10.2, 20.4]),
+                pl.Series("low", [9.9, 19.8]),
+                pl.Series("close", [10.0, 20.0]),
+                pl.Series("pre_close", [10.0, 20.0]),
+                pl.Series("up_limit", [11.0, 22.0]),
+                pl.Series("down_limit", [9.0, 18.0]),
+            )
+            return WaveTaskPayload(frame=df, partition_key="2026")
+        # Day 2: inst 1 has unexplained adj_factor anchor reset 2.5 -> 1.0
+        # (pre_close == prev close == 10.0, no ex-dividend);
+        # inst 2 has legitimate ex-dividend (adj 1.5 -> 1.65, +10%, and
+        # prev_close / pre_close = 20.0 / 18.1818 = 1.10)!
+        df = _sample_equity_daily(d2).with_columns(
+            pl.Series("adj_factor", [1.0, 1.65]),
+            pl.Series("open", [10.0, 18.2]),
+            pl.Series("high", [10.2, 18.5]),
+            pl.Series("low", [9.9, 18.0]),
+            pl.Series("close", [10.1, 18.2]),
+            pl.Series("pre_close", [10.0, 18.1818]),
+            pl.Series("up_limit", [11.0, 20.0]),
+            pl.Series("down_limit", [9.0, 16.36]),
+        )
+        return WaveTaskPayload(frame=df, partition_key="2026")
+
+    scheduler = DataLakeWaveScheduler(
+        control_store=store,
+        lake_writer=writer,
+        lake_reader=reader,
+        task_handlers={"equity_daily": _day_bars},
+    )
+    out1 = scheduler.run_single_dataset("equity_daily", target_date=d1)
+    assert out1.status == "success"
+    out2 = scheduler.run_single_dataset("equity_daily", target_date=d2)
+    assert out2.status in {"success", "degraded"}
+
+    persisted = reader.read_partition("equity_daily", "2026").filter(
+        pl.col("trade_date") == d2
+    )
+    status_by_id = dict(
+        zip(
+            persisted["instrument_id"].to_list(),
+            persisted["adj_status"].to_list(),
+            strict=True,
+        )
+    )
+    assert status_by_id[1] == "SUSPECT_JUMP"
+    assert status_by_id[2] == "OK"
+    anomalies = store.list_instrument_dq_anomalies(1, disposition="quarantined")
+    assert any(row["rule_code"] == "ADJ_SUSPECT_JUMP" for row in anomalies)

@@ -131,7 +131,14 @@ class CapitalStore:
         )
         if df.is_empty():
             return df
-        return df.filter(pl.col("record_type") == "margin")
+        filtered = df.filter(pl.col("record_type") == "margin")
+        if filtered.is_empty():
+            return filtered
+        return filtered.sort(
+            ["trade_date", "instrument_id"],
+            descending=[True, False],
+            nulls_last=True,
+        )
 
     def get_pledge_ratio(
         self,
@@ -152,7 +159,14 @@ class CapitalStore:
         )
         if df.is_empty():
             return df
-        return df.filter(pl.col("record_type") != "margin")
+        filtered = df.filter(pl.col("record_type") != "margin")
+        if filtered.is_empty():
+            return filtered
+        return filtered.sort(
+            ["trade_date", "instrument_id"],
+            descending=[True, False],
+            nulls_last=True,
+        )
 
     def get_top_list_inst(
         self,

@@ -7,11 +7,13 @@ import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Literal
 
 import polars as pl
 from ditto_data.ingestion.guards import EmptySuspectError
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
+from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter, LakeWriteOptions
 from ditto_data.quality.lake_dq_gate import LakeDQGateError, LakeDQGateService
 from ditto_data.state.backup import SQLiteBackupService
@@ -86,16 +88,120 @@ class DataLakeWaveScheduler:
         control_store: StateControlStore,
         lake_writer: LakePartitionWriter,
         task_handlers: Mapping[str, Callable[[date], WaveTaskPayload]],
+        lake_reader: LakePartitionReader | None = None,
         backup_service: SQLiteBackupService | None = None,
         on_eod_signal_ready: Callable[[date], None] | None = None,
         dq_gate: LakeDQGateService | None = None,
     ) -> None:
         self._store = control_store
         self._writer = lake_writer
+        self._reader = lake_reader
         self._handlers = dict(task_handlers)
         self._backup = backup_service
         self._on_eod_signal_ready = on_eod_signal_ready
         self._dq_gate = dq_gate or LakeDQGateService(control_store=control_store)
+
+    def _resolve_lake_reader(self) -> LakePartitionReader | None:
+        if self._reader is not None:
+            return self._reader
+        raw_root = getattr(self._writer, "lake_root", None) or getattr(
+            self._writer, "_lake_root", None
+        )
+        if isinstance(raw_root, Path):
+            return LakePartitionReader(raw_root)
+        return None
+
+    @staticmethod
+    def _min_incoming_trade_date(incoming: pl.DataFrame) -> date | None:
+        if incoming.is_empty() or "trade_date" not in incoming.columns:
+            return None
+        dates_series = incoming.get_column("trade_date")
+        if dates_series.dtype == pl.String:
+            dates_series = dates_series.str.to_date(strict=False)
+        non_null = dates_series.drop_nulls()
+        if non_null.len() == 0:
+            return None
+        min_raw = non_null.min()
+        return min_raw if isinstance(min_raw, date) else None
+
+    @staticmethod
+    def _incoming_instrument_ids(incoming: pl.DataFrame) -> set[int] | None:
+        if "instrument_id" not in incoming.columns:
+            return None
+        return {
+            int(iid)
+            for iid in incoming.get_column("instrument_id")
+            .drop_nulls()
+            .unique()
+            .to_list()
+        }
+
+    @staticmethod
+    def _latest_prior_in_partition(
+        part_df: pl.DataFrame,
+        *,
+        cutoff_date: date,
+        target_ids: set[int] | None,
+    ) -> pl.DataFrame | None:
+        if part_df.is_empty() or "trade_date" not in part_df.columns:
+            return None
+        filtered = part_df.filter(pl.col("trade_date") < cutoff_date)
+        if target_ids is not None and "instrument_id" in filtered.columns:
+            filtered = filtered.filter(pl.col("instrument_id").is_in(list(target_ids)))
+        if filtered.is_empty():
+            return None
+        return (
+            filtered.sort(["instrument_id", "trade_date"])
+            .group_by("instrument_id", maintain_order=True)
+            .tail(1)
+        )
+
+    def _load_prior_bar_frame(
+        self,
+        dataset_key: str,
+        incoming: pl.DataFrame,
+    ) -> pl.DataFrame | None:
+        if dataset_key not in {"equity_daily", "etf_daily"}:
+            return None
+        min_date = self._min_incoming_trade_date(incoming)
+        reader = self._resolve_lake_reader()
+        if min_date is None or reader is None:
+            return None
+
+        candidate_parts = [
+            part
+            for part in reversed(reader.list_partitions(dataset_key))
+            if part.isdigit() and int(part) <= min_date.year
+        ]
+        remaining_ids = self._incoming_instrument_ids(incoming)
+        prior_frames: list[pl.DataFrame] = []
+        for part_key in candidate_parts[:2]:
+            latest_part = self._latest_prior_in_partition(
+                reader.read_partition(dataset_key, part_key),
+                cutoff_date=min_date,
+                target_ids=remaining_ids,
+            )
+            if latest_part is None:
+                continue
+            prior_frames.append(latest_part)
+            if remaining_ids is None:
+                break
+            remaining_ids -= {
+                int(iid) for iid in latest_part.get_column("instrument_id").to_list()
+            }
+            if not remaining_ids:
+                break
+
+        if not prior_frames:
+            return None
+        combined = (
+            prior_frames[0] if len(prior_frames) == 1 else pl.concat(prior_frames)
+        )
+        return (
+            combined.sort(["instrument_id", "trade_date"])
+            .group_by("instrument_id", maintain_order=True)
+            .tail(1)
+        )
 
     def _resolve_wave_datasets(
         self,
@@ -254,9 +360,11 @@ class DataLakeWaveScheduler:
                     error_message=payload.degraded_reason or "optional_skip",
                 )
             else:
+                prior_frame = self._load_prior_bar_frame(dataset_key, payload.frame)
                 gate_outcome = self._dq_gate.evaluate(
                     dataset_key,
                     payload.frame,
+                    prior_frame=prior_frame,
                     target_date=target_date,
                     source_degraded_reason=payload.degraded_reason,
                 )

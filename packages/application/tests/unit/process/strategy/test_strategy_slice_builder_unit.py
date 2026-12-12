@@ -66,6 +66,7 @@ def _published(
     builder = PrepareStrategyInputs(
         resolve_runtime=runtime.build_published_runtime,
         lake_market=fx.lake_market,
+        metadata_service=metadata,
     )
     return builder, fx, runtime
 
@@ -112,6 +113,7 @@ def test_single_day_rejects_unavailable_lake_state(tmp_path, scenario):
         builder = PrepareStrategyInputs(
             resolve_runtime=runtime.build_published_runtime,
             lake_market=empty_fx.lake_market,
+            metadata_service=make_metadata("etf"),
         )
     with pytest.raises((AppBuilderError, ValueError)):
         builder.prepare(
@@ -223,3 +225,46 @@ def test_daily_strategy_prepares_the_compiled_factor_columns(tmp_path):
     signals = prepared.factor_inputs.signal_values
     assert signals is not None
     assert signals[factor_value_column(0)].to_list() == [10.0, 10.0]
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_prepare_run_scopes_custom_universe_and_fails_closed_when_empty(tmp_path):
+    """PrepareStrategyInputs resolves custom universe at as_of and fails closed."""
+    spec = _make_strategy_spec(asset_class="etf", universe="custom_focus_etf")
+    runtime = MagicMock(spec=StrategyRuntimeBuilder)
+    runtime.build_published_runtime.return_value = _make_published_strategy_runtime(
+        spec, version=2
+    )
+    metadata = make_metadata("etf")
+    fx = _seed_lake_from_provider(
+        tmp_path,
+        metadata_service=metadata,
+        data_provider=CatalogProvider(),
+        asset_class="etf",
+        universe=spec.universe,
+    )
+
+    # Custom universe restricts to ONLY 2_000_001 on 2026-01-13 (2_000_002 excluded!)
+    metadata.universe.get_constituent_instrument_ids.side_effect = (
+        lambda uid, asof=None: [2_000_001] if asof == "2026-01-13" else []
+    )
+    builder = PrepareStrategyInputs(
+        resolve_runtime=runtime.build_published_runtime,
+        lake_market=fx.lake_market,
+        metadata_service=metadata,
+    )
+    prepared = builder.prepare_run("strategy", trade_date="2026-01-13", version=2)
+    assert set(prepared.slice_.bars) == {InstrumentId(2_000_001)}
+
+    # Empty custom universe on 2026-01-14 MUST fail closed!
+    with pytest.raises(AppBuilderError, match="custom universe"):
+        builder.prepare_run("strategy", trade_date="2026-01-14", version=2)
+
+    # Missing MetadataService on custom universe MUST also fail closed!
+    unwired = PrepareStrategyInputs(
+        resolve_runtime=runtime.build_published_runtime,
+        lake_market=fx.lake_market,
+    )
+    with pytest.raises(AppBuilderError, match="MetadataService"):
+        unwired.prepare_run("strategy", trade_date="2026-01-13", version=2)

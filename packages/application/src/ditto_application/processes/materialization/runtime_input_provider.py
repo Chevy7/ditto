@@ -299,10 +299,10 @@ class RuntimeDerivedInputProvider:
             self._lake_market.control_store.latest_generation_id(dataset_key),
             wm.lake_generation_id,
         )
-        if pinned_gen > 0 and current_gen < pinned_gen:
+        if current_gen != pinned_gen:
             msg = (
-                f"Lake v2 dataset {dataset_key!r} generation "
-                f"{pinned_gen} is unavailable"
+                f"Lake v2 dataset {dataset_key!r} generation drifted "
+                f"(pinned={pinned_gen}, current={current_gen})"
             )
             raise AppProcessError(msg)
         return dataset_key

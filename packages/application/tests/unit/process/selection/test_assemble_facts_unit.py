@@ -94,7 +94,12 @@ def _seed_selection_lake(tmp_path: Path, *, include_future: bool = True):
     return fx
 
 
-def _assembler(fx) -> AssembleSelectionFacts:
+def _assembler(
+    fx,
+    *,
+    universe_constituents: list[int] | None = None,
+    universe_error: Exception | None = None,
+) -> AssembleSelectionFacts:
     metadata = MagicMock(spec=MetadataService)
     metadata.get_universe.return_value = [1_000_001, 1_000_002, 1_000_003]
     metadata.instrument = MagicMock()
@@ -104,6 +109,16 @@ def _assembler(fx) -> AssembleSelectionFacts:
         1_000_003: "Gamma",
     }
     metadata.instrument.get_industry_map.return_value = {}
+    if universe_constituents is not None or universe_error is not None:
+        metadata.universe = MagicMock()
+        if universe_error is not None:
+            metadata.universe.get_constituent_instrument_ids.side_effect = (
+                universe_error
+            )
+        else:
+            metadata.universe.get_constituent_instrument_ids.return_value = (
+                universe_constituents
+            )
     return AssembleSelectionFacts(
         lake_market=fx.lake_market,
         metadata=metadata,
@@ -200,3 +215,33 @@ def test_assemble_facts_rejects_empty_lake_and_unsupported_lane(tmp_path: Path) 
 
     with pytest.raises(AppProcessError, match="timezone"):
         assembler.assemble(_request(as_of=datetime(2026, 9, 29, 10, 0)))
+
+
+@pytest.mark.pit
+def test_assemble_facts_fails_closed_on_empty_or_errored_custom_universe(
+    tmp_path: Path,
+) -> None:
+    from dataclasses import replace
+
+    fx = _seed_selection_lake(tmp_path, include_future=False)
+
+    # Empty custom universe MUST raise ASSEMBLY_UNIVERSE_EMPTY, never widen!
+    assembler_empty = _assembler(fx, universe_constituents=[])
+    with pytest.raises(AppProcessError, match="ASSEMBLY_UNIVERSE_EMPTY") as empty_exc:
+        assembler_empty.assemble(replace(_request(), universe_id="custom_empty_pool"))
+    assert empty_exc.value.details.get("reason") == "ASSEMBLY_UNIVERSE_EMPTY"
+
+    # Lookup error on custom universe MUST also fail closed!
+    assembler_err = _assembler(
+        fx, universe_error=RuntimeError("universe store offline")
+    )
+    with pytest.raises(AppProcessError, match="ASSEMBLY_UNIVERSE_EMPTY") as err_exc:
+        assembler_err.assemble(replace(_request(), universe_id="custom_broken_pool"))
+    assert err_exc.value.details.get("reason") == "ASSEMBLY_UNIVERSE_EMPTY"
+
+    # Valid non-empty custom universe restricts assembled instruments strictly.
+    assembler_ok = _assembler(fx, universe_constituents=[1_000_002])
+    assembled = assembler_ok.assemble(
+        replace(_request(), universe_id="custom_focus_pool")
+    )
+    assert [int(item.instrument_id) for item in assembled.instruments] == [1_000_002]

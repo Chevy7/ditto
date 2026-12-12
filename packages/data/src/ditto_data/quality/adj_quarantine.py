@@ -40,6 +40,7 @@ __all__ = [
     "AdjJumpAnomaly",
     "AdjQuarantineResult",
     "detect_unexplained_adj_jumps",
+    "infer_exchange_ex_dividend_dates",
     "quarantine_adj_factor_jumps",
 ]
 
@@ -47,6 +48,7 @@ ADJ_JUMP_TOLERANCE: Final[float] = 0.005
 ADJ_STATUS_OK: Final[str] = "OK"
 ADJ_STATUS_SUSPECT_JUMP: Final[str] = "SUSPECT_JUMP"
 ADJ_STATUS_MISSING: Final[str] = "MISSING"
+_EX_PRICE_MATCH_TOLERANCE: Final[float] = 0.015
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,16 +109,137 @@ def _extract_ex_dividend_pairs(
 _ADJ_STATUS_COL: Final[str] = "adj_status"
 
 
+def infer_exchange_ex_dividend_dates(
+    frame: pl.DataFrame,
+    *,
+    adj_col: str = "adj_factor",
+    tolerance: float = ADJ_JUMP_TOLERANCE,
+) -> set[tuple[int, date]]:
+    """
+    Infer exchange-verified ex-dividend dates from ``prev_close / pre_close``.
+
+    On a genuine corporate-action ex-date, the exchange adjusts ``pre_close`` so
+    ``prev_close / pre_close ≈ curr_adj / prev_adj``. On a corrupt non-dividend
+    ``adj_factor`` jump or anchor reset to ``1.0``, ``pre_close == prev_close``
+    (ratio ~ 1.0) so it is NOT suppressed and remains quarantined.
+    """
+    required = {"instrument_id", "trade_date", "close", "pre_close", adj_col}
+    if frame.is_empty() or not required.issubset(frame.columns):
+        return set()
+    matched = (
+        frame.select("instrument_id", "trade_date", "close", "pre_close", adj_col)
+        .sort(["instrument_id", "trade_date"])
+        .with_columns(
+            pl.col("close").shift(1).over("instrument_id").alias("_prev_close"),
+            pl.col(adj_col).shift(1).over("instrument_id").alias("_prev_adj"),
+        )
+        .filter(
+            pl.col("_prev_close").is_not_null()
+            & (pl.col("_prev_close") > 0.0)
+            & pl.col("pre_close").is_not_null()
+            & (pl.col("pre_close") > 0.0)
+            & pl.col("_prev_adj").is_not_null()
+            & (pl.col("_prev_adj") > 0.0)
+            & pl.col(adj_col).is_not_null()
+            & (pl.col(adj_col) > 0.0)
+        )
+        .with_columns(
+            (pl.col(adj_col) / pl.col("_prev_adj")).alias("_adj_ratio"),
+            (pl.col("_prev_close") / pl.col("pre_close")).alias("_price_ratio"),
+        )
+        .filter(
+            ((pl.col("_adj_ratio") - 1.0).abs() > tolerance)
+            & ((pl.col("_price_ratio") - 1.0).abs() > tolerance)
+            & (
+                (pl.col("_adj_ratio") - pl.col("_price_ratio")).abs()
+                / pl.col("_adj_ratio")
+                <= _EX_PRICE_MATCH_TOLERANCE
+            )
+        )
+        .select("instrument_id", "trade_date")
+    )
+    return {(int(iid), td) for iid, td in matched.iter_rows()}
+
+
+def _build_scan_frame(
+    frame: pl.DataFrame,
+    prior_frame: pl.DataFrame | None,
+    *,
+    adj_col: str,
+) -> tuple[pl.DataFrame, set[tuple[int, date]]]:
+    """Combine optional prior history with incoming batch for cross-day ratio scan."""
+    incoming_keys = {
+        (int(row[0]), row[1])
+        for row in frame.select("instrument_id", "trade_date").iter_rows()
+        if row[0] is not None and isinstance(row[1], date)
+    }
+    if (
+        prior_frame is None
+        or prior_frame.is_empty()
+        or not incoming_keys
+        or "instrument_id" not in prior_frame.columns
+        or "trade_date" not in prior_frame.columns
+        or adj_col not in prior_frame.columns
+    ):
+        return frame, incoming_keys
+
+    incoming_ids = sorted({k[0] for k in incoming_keys})
+    scan_cols = [
+        col
+        for col in (
+            "instrument_id",
+            "trade_date",
+            adj_col,
+            "ts_code",
+            "close",
+            "pre_close",
+            "is_suspended",
+        )
+        if col in frame.columns
+    ]
+    incoming_key_df = frame.select(
+        pl.col("instrument_id").cast(pl.Int64),
+        pl.col("trade_date").cast(pl.Date),
+    ).unique()
+    prior_subset = (
+        prior_frame.with_columns(
+            pl.col("instrument_id").cast(pl.Int64),
+            pl.col("trade_date").cast(pl.Date),
+        )
+        .filter(pl.col("instrument_id").is_in(incoming_ids))
+        .join(incoming_key_df, on=["instrument_id", "trade_date"], how="anti")
+    )
+    if prior_subset.is_empty():
+        return frame, incoming_keys
+
+    prior_projected = prior_subset.select(
+        [
+            pl.col(col).cast(frame.schema[col], strict=False).alias(col)
+            if col in prior_subset.columns
+            else pl.lit(None, dtype=frame.schema[col]).alias(col)
+            for col in scan_cols
+        ]
+    )
+    combined = pl.concat([prior_projected, frame.select(scan_cols)])
+    return combined, incoming_keys
+
+
 def _group_adj_series_by_instrument(
     frame: pl.DataFrame, *, adj_col: str
-) -> dict[int, list[tuple[date, str, float | None]]]:
+) -> dict[int, list[tuple[date, str, float | None, bool]]]:
     ordered = frame.sort(["instrument_id", "trade_date"])
     has_ts_code = "ts_code" in ordered.columns
+    has_suspended = "is_suspended" in ordered.columns
+    has_close = "close" in ordered.columns
     cols = ["instrument_id", "trade_date", adj_col]
     if has_ts_code:
         cols.append("ts_code")
+    if has_suspended:
+        cols.append("is_suspended")
+    if has_close:
+        cols.append("close")
 
-    by_inst: dict[int, list[tuple[date, str, float | None]]] = defaultdict(list)
+    by_inst: dict[int, list[tuple[date, str, float | None, bool]]] = defaultdict(list)
     for row in ordered.select(cols).iter_rows():
         td = row[1]
         if not isinstance(td, date):
@@ -128,14 +251,30 @@ def _group_adj_series_by_instrument(
             if raw_adj is not None and math.isfinite(float(raw_adj))
             else None
         )
-        code = str(row[3]) if has_ts_code and row[3] is not None else str(iid)
-        by_inst[iid].append((td, code, adj_val))
+        idx = 3
+        code = str(row[idx]) if has_ts_code and row[idx] is not None else str(iid)
+        if has_ts_code:
+            idx += 1
+        is_suspended = (
+            bool(row[idx]) if has_suspended and row[idx] is not None else False
+        )
+        if has_suspended:
+            idx += 1
+        close_val = (
+            float(row[idx])
+            if has_close and row[idx] is not None and math.isfinite(float(row[idx]))
+            else None
+        )
+        is_priced_active = not is_suspended and (
+            not has_close or (close_val is not None and close_val > 0.0)
+        )
+        by_inst[iid].append((td, code, adj_val, is_priced_active))
     return by_inst
 
 
 def _scan_instrument_ratios(
     iid: int,
-    series: list[tuple[date, str, float | None]],
+    series: list[tuple[date, str, float | None, bool]],
     *,
     ex_pairs: set[tuple[int, date]],
     adj_col: str,
@@ -148,8 +287,22 @@ def _scan_instrument_ratios(
     ratios: list[tuple[date, str, float | None, float | None, float | None]] = []
     prev_adj: float | None = None
 
-    for td, code, adj_val in series:
-        if adj_val is None or adj_val <= 0.0:
+    for td, code, adj_val, is_priced_active in series:
+        if adj_val is None:
+            ratios.append((td, code, prev_adj, adj_val, None))
+            if is_priced_active:
+                flagged_by_date[td] = AdjJumpAnomaly(
+                    instrument_id=iid,
+                    ts_code=code,
+                    trade_date=td,
+                    prev_adj=prev_adj,
+                    curr_adj=adj_val,
+                    ratio=None,
+                    reason=f"Missing {adj_col} on priced non-suspended bar",
+                )
+            continue
+
+        if adj_val <= 0.0:
             ratios.append((td, code, prev_adj, adj_val, None))
             flagged_by_date[td] = AdjJumpAnomaly(
                 instrument_id=iid,
@@ -158,7 +311,7 @@ def _scan_instrument_ratios(
                 prev_adj=prev_adj,
                 curr_adj=adj_val,
                 ratio=None,
-                reason=f"Invalid non-positive/missing {adj_col}={adj_val}",
+                reason=f"Invalid non-positive {adj_col}={adj_val}",
             )
             continue
 
@@ -245,6 +398,7 @@ def _flag_alternating_jumps(
 def detect_unexplained_adj_jumps(
     frame: pl.DataFrame,
     *,
+    prior_frame: pl.DataFrame | None = None,
     dividend_ex_dates: pl.DataFrame | Iterable[tuple[int, date]] | None = None,
     adj_col: str = "adj_factor",
     tolerance: float = ADJ_JUMP_TOLERANCE,
@@ -253,8 +407,15 @@ def detect_unexplained_adj_jumps(
     if frame.is_empty() or adj_col not in frame.columns:
         return []
 
-    ex_pairs = _extract_ex_dividend_pairs(dividend_ex_dates)
-    by_inst = _group_adj_series_by_instrument(frame, adj_col=adj_col)
+    scan_frame, incoming_keys = _build_scan_frame(frame, prior_frame, adj_col=adj_col)
+    ex_pairs = (
+        infer_exchange_ex_dividend_dates(
+            scan_frame, adj_col=adj_col, tolerance=tolerance
+        )
+        if dividend_ex_dates is None
+        else _extract_ex_dividend_pairs(dividend_ex_dates)
+    )
+    by_inst = _group_adj_series_by_instrument(scan_frame, adj_col=adj_col)
 
     anomalies: list[AdjJumpAnomaly] = []
     for iid in sorted(by_inst):
@@ -268,7 +429,11 @@ def detect_unexplained_adj_jumps(
         _flag_alternating_jumps(
             iid, ratios, flagged_by_date, adj_col=adj_col, tolerance=tolerance
         )
-        anomalies.extend(flagged_by_date[d] for d in sorted(flagged_by_date))
+        anomalies.extend(
+            flagged_by_date[d]
+            for d in sorted(flagged_by_date)
+            if (iid, d) in incoming_keys
+        )
     return anomalies
 
 
@@ -306,12 +471,14 @@ def _attempt_refetch_healing(
     frame: pl.DataFrame,
     initial: list[AdjJumpAnomaly],
     *,
+    prior_frame: pl.DataFrame | None,
     refetch_instrument: Callable[[str], pl.DataFrame],
     dividend_ex_dates: pl.DataFrame | Iterable[tuple[int, date]] | None,
     adj_col: str,
     tolerance: float,
 ) -> tuple[pl.DataFrame, list[AdjJumpAnomaly], list[str], list[str]]:
     working = frame
+    prior_working = prior_frame
     suspect_by_inst: dict[int, str] = {}
     for item in initial:
         suspect_by_inst.setdefault(item.instrument_id, item.ts_code)
@@ -330,9 +497,18 @@ def _attempt_refetch_healing(
             continue
         if not refetched.is_empty():
             working = _merge_refetched_adj(working, iid, refetched, adj_col=adj_col)
+            if (
+                prior_working is not None
+                and not prior_working.is_empty()
+                and adj_col in prior_working.columns
+            ):
+                prior_working = _merge_refetched_adj(
+                    prior_working, iid, refetched, adj_col=adj_col
+                )
 
     final_anomalies = detect_unexplained_adj_jumps(
         working,
+        prior_frame=prior_working,
         dividend_ex_dates=dividend_ex_dates,
         adj_col=adj_col,
         tolerance=tolerance,
@@ -350,18 +526,21 @@ def quarantine_adj_factor_jumps(
     frame: pl.DataFrame,
     *,
     dataset_key: str = "equity_daily",
+    prior_frame: pl.DataFrame | None = None,
     dividend_ex_dates: pl.DataFrame | Iterable[tuple[int, date]] | None = None,
     adj_col: str = "adj_factor",
     refetch_instrument: Callable[[str], pl.DataFrame] | None = None,
     control_store: StateControlStore | None = None,
-    tolerance: float = ADJ_JUMP_TOLERANCE,
 ) -> AdjQuarantineResult:
     """
     Detect unexplained ``adj_factor`` jumps and quarantine persistent anomalies.
 
     Attempts one per-instrument full-history refetch when ``refetch_instrument``
     is supplied, then stamps persistent anomalies ``adj_status = 'SUSPECT_JUMP'``.
+    When ``prior_frame`` is provided, incoming day ``D`` is compared against
+    prior sessions while returning only the incoming ``frame`` rows.
     """
+    tolerance = ADJ_JUMP_TOLERANCE
     status_col = _ADJ_STATUS_COL
     if frame.is_empty():
         out = (
@@ -382,6 +561,7 @@ def quarantine_adj_factor_jumps(
     working = frame
     initial = detect_unexplained_adj_jumps(
         working,
+        prior_frame=prior_frame,
         dividend_ex_dates=dividend_ex_dates,
         adj_col=adj_col,
         tolerance=tolerance,
@@ -392,6 +572,7 @@ def quarantine_adj_factor_jumps(
             _attempt_refetch_healing(
                 working,
                 initial,
+                prior_frame=prior_frame,
                 refetch_instrument=refetch_instrument,
                 dividend_ex_dates=dividend_ex_dates,
                 adj_col=adj_col,
@@ -406,6 +587,19 @@ def quarantine_adj_factor_jumps(
     quarantined_keys = {(a.instrument_id, a.trade_date) for a in final_anomalies}
     quarantined_codes = sorted({a.ts_code for a in final_anomalies})
 
+    base_status = (
+        pl.col(status_col).fill_null(ADJ_STATUS_OK)
+        if status_col in working.columns
+        else pl.lit(ADJ_STATUS_OK)
+    )
+    resolved_non_suspect = (
+        pl.when(pl.col(adj_col).is_null())
+        .then(pl.lit(ADJ_STATUS_MISSING))
+        .when(base_status == ADJ_STATUS_SUSPECT_JUMP)
+        .then(pl.lit(ADJ_STATUS_OK))
+        .otherwise(base_status)
+    )
+
     if quarantined_keys:
         flag_df = pl.DataFrame(
             {
@@ -419,43 +613,18 @@ def quarantine_adj_factor_jumps(
                 "_is_suspect": pl.Boolean,
             },
         )
-        base_status = (
-            pl.col(status_col).fill_null(ADJ_STATUS_OK)
-            if status_col in working.columns
-            else pl.lit(ADJ_STATUS_OK)
-        )
         working = (
             working.join(flag_df, on=["instrument_id", "trade_date"], how="left")
             .with_columns(
                 pl.when(pl.col("_is_suspect").fill_null(False))
                 .then(pl.lit(ADJ_STATUS_SUSPECT_JUMP))
-                .when(pl.col(adj_col).is_null())
-                .then(pl.lit(ADJ_STATUS_MISSING))
-                .otherwise(
-                    pl.when(base_status == ADJ_STATUS_SUSPECT_JUMP)
-                    .then(pl.lit(ADJ_STATUS_OK))
-                    .otherwise(base_status)
-                )
+                .otherwise(resolved_non_suspect)
                 .alias(status_col)
             )
             .drop("_is_suspect")
         )
     else:
-        base_status = (
-            pl.col(status_col).fill_null(ADJ_STATUS_OK)
-            if status_col in working.columns
-            else pl.lit(ADJ_STATUS_OK)
-        )
-        working = working.with_columns(
-            pl.when(pl.col(adj_col).is_null())
-            .then(pl.lit(ADJ_STATUS_MISSING))
-            .otherwise(
-                pl.when(base_status == ADJ_STATUS_SUSPECT_JUMP)
-                .then(pl.lit(ADJ_STATUS_OK))
-                .otherwise(base_status)
-            )
-            .alias(status_col)
-        )
+        working = working.with_columns(resolved_non_suspect.alias(status_col))
 
     if control_store is not None:
         for anomaly in final_anomalies:

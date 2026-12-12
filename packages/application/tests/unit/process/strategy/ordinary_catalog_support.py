@@ -69,6 +69,14 @@ def make_metadata(asset_class: str = "etf") -> MagicMock:
     metadata.universe.get_constituent_instrument_ids.side_effect = (
         lambda universe_id, asof=None: metadata.get_universe(universe_id, asof=asof)
     )
+    metadata.universe.get_constituent_history.side_effect = lambda universe_id: [
+        {
+            "instrument_id": iid,
+            "effective_from": "2010-01-01",
+            "effective_to": None,
+        }
+        for iid in metadata.get_universe(universe_id, asof=None)
+    ]
     metadata.instrument.get_instrument.side_effect = LISTINGS.get
     metadata.instrument.get_source_ticker.side_effect = lambda iid, *_: TICKERS.get(iid)
     metadata.universe.get_universe_detail.return_value = {

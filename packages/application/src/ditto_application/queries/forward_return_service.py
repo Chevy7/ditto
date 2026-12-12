@@ -19,7 +19,7 @@ from ditto_features.evaluation.sample import (
     FactorLabelExclusion,
 )
 from ditto_features.materialization.time_evidence import section_membership_refused
-from ditto_kernel.query_clock import QueryClock
+from ditto_kernel.query_clock import POST_CLOSE, QueryClock
 from ditto_platform.foundation import get_environment
 
 from ditto_application.exceptions import AppQueryError
@@ -238,7 +238,7 @@ class ForwardReturnService:
                 1
                 for inst in instruments
                 if (inst.list_date is None or inst.list_date <= day)
-                and (inst.delist_date is None or day <= inst.delist_date)
+                and (inst.delist_date is None or day < inst.delist_date)
             )
             for day in days
         ]
@@ -262,15 +262,17 @@ class ForwardReturnService:
 
     def label_sessions(self, holding_period: int) -> pl.DataFrame:
         """Map each session D to its exit session D+H within the QueryClock cutoff."""
+        exit_visible = (
+            pl.col("exit_date") <= self._clock.as_of_date
+            if self._clock.phase == POST_CLOSE
+            else pl.col("exit_date") < self._clock.as_of_date
+        )
         return (
             self._schedule.with_row_index("session_ordinal")
             .with_columns(
                 pl.col("trade_date").shift(-holding_period).alias("exit_date")
             )
-            .filter(
-                pl.col("exit_date").is_not_null()
-                & (pl.col("exit_date") <= self._clock.as_of_date)
-            )
+            .filter(pl.col("exit_date").is_not_null() & exit_visible)
             .select("trade_date", "exit_date", "session_ordinal")
         )
 

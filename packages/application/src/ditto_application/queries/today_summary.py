@@ -6,8 +6,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
-from typing import Final
+from typing import Final, Protocol, cast
 
+import orjson
 import polars as pl
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
@@ -19,12 +20,19 @@ from ditto_portfolio.account_ledger import (
     AccountKind,
 )
 from ditto_portfolio.daily_pnl import compute_daily_pnl_reconciliation
+from ditto_strategy.contracts import StrategyCatalogReader
+from ditto_strategy.models import ArtifactKind
+from ditto_strategy.runs.models import StrategyRunRecord
+from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+    StrategyArtifactService,
+)
 
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries._lake_v2_helpers import (
     count_limit_list_on_date,
     extract_fred_series,
     latest_visible_date,
+    list_visible_instrument_dq_anomalies,
     load_instrument_master,
     normalize_usd_billions,
     normalize_yield_decimal,
@@ -40,6 +48,7 @@ __all__ = [
     "MarketBreadthView",
     "TodayAccountPnlView",
     "TodayHoldingContributionView",
+    "TodayStrategySignalView",
     "TodaySummaryQueryService",
     "TodaySummaryView",
     "WatchlistAlertView",
@@ -61,9 +70,29 @@ _CSI300_CODE: Final[str] = "000300.SH"
 _LARGE_MOVE_THRESHOLD: Final[float] = 0.05
 _LIMIT_PRICE_EPS: Final[float] = 1e-6
 _WATCHLIST_MINEFIELD_DAYS: Final[int] = 30
+_PRICE_CARRY_FORWARD_LOOKBACK_DAYS: Final[int] = 90
+_ACTIVE_SIGNAL_MODES: Final[frozenset[str]] = frozenset(
+    {"recommendation", "live", "paper", "signal"}
+)
+_ACTIVE_SIGNAL_STATUSES: Final[frozenset[str]] = frozenset({"completed", "running"})
+_MAX_ACTIVE_SIGNALS: Final[int] = 10
+_STRATEGY_RUN_SCAN_LIMIT: Final[int] = 50
 _ADJ_QUARANTINED_STATUS: Final[str] = "SUSPECT_JUMP"
 _INSIDER_REDUCTION_TOKENS: Final[frozenset[str]] = frozenset({"DE", "减持", "SELL"})
 _OPEN_DQ_DISPOSITIONS: Final[frozenset[str]] = frozenset({"open", "quarantined"})
+
+
+class _StrategyRunListPort(Protocol):
+    def list_runs(
+        self,
+        *,
+        strategy_id: str | None = None,
+        status: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[StrategyRunRecord]: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,6 +208,19 @@ class WatchlistAlertView:
 
 
 @dataclass(frozen=True, slots=True)
+class TodayStrategySignalView:
+    """PIT-visible active strategy run/signal summary for Today v2."""
+
+    strategy_id: str
+    strategy_name: str
+    run_id: str
+    signal_date: str
+    summary: str
+    target_count: int = 0
+    status: str = "completed"
+
+
+@dataclass(frozen=True, slots=True)
 class TodaySummaryView:
     """Complete read model powering ``GET /api/v1/today/summary``."""
 
@@ -188,6 +230,7 @@ class TodaySummaryView:
     account_pnl: TodayAccountPnlView | None
     macro_pulse: MacroSentimentPulseView
     watchlist_alerts: tuple[WatchlistAlertView, ...]
+    active_strategy_signals: tuple[TodayStrategySignalView, ...] = ()
 
 
 def _empty_breadth() -> MarketBreadthView:
@@ -298,11 +341,17 @@ class TodaySummaryQueryService:
         lake_query: LakeQueryService,
         control_store: StateControlStore,
         account_journal: AccountEventJournalPort | None = None,
+        strategy_run_store: _StrategyRunListPort | None = None,
+        strategy_artifacts: StrategyArtifactService | None = None,
+        strategy_catalog: StrategyCatalogReader | None = None,
         exchange: str = "SSE",
     ) -> None:
         self._lake = lake_query
         self._store = control_store
         self._journal = account_journal
+        self._strategy_runs = strategy_run_store
+        self._strategy_artifacts = strategy_artifacts
+        self._strategy_catalog = strategy_catalog
         self._exchange = exchange
 
     def get_summary(
@@ -312,7 +361,7 @@ class TodaySummaryQueryService:
         account_id: str | None = None,
         watchlist_ids: Sequence[int] = (),
     ) -> TodaySummaryView:
-        """Assemble Market Breadth, Account P&L, Macro Pulse, and Watchlist Alerts."""
+        """Assemble Market Breadth, Account P&L, Macro Pulse, Alerts, and Signals."""
         resolved_clock = resolve_default_clock(
             self._store,
             _DEFAULT_CLOCK_DATASETS,
@@ -326,6 +375,7 @@ class TodaySummaryQueryService:
                 account_pnl=None,
                 macro_pulse=_empty_macro_pulse(),
                 watchlist_alerts=(),
+                active_strategy_signals=(),
             )
 
         breadth = self._build_market_breadth(resolved_clock)
@@ -339,6 +389,7 @@ class TodaySummaryQueryService:
             resolved_clock,
             watchlist_ids=watchlist_ids,
         )
+        active_strategy_signals = self._build_active_strategy_signals(resolved_clock)
 
         has_macro = any(
             v is not None
@@ -355,6 +406,7 @@ class TodaySummaryQueryService:
             or account_pnl is not None
             or has_macro
             or bool(watchlist_alerts)
+            or bool(active_strategy_signals)
         )
         return TodaySummaryView(
             clock=resolved_clock,
@@ -363,6 +415,7 @@ class TodaySummaryQueryService:
             account_pnl=account_pnl,
             macro_pulse=macro_pulse,
             watchlist_alerts=watchlist_alerts,
+            active_strategy_signals=active_strategy_signals,
         )
 
     def _build_market_breadth(self, clock: QueryClock) -> MarketBreadthView:
@@ -516,6 +569,35 @@ class TodaySummaryQueryService:
         except LookupError:
             return None
 
+    @staticmethod
+    def _ingest_close_frame(
+        df: pl.DataFrame,
+        closes_by_id: dict[int, dict[date, float]],
+    ) -> None:
+        if df.is_empty():
+            return
+        for iid_raw, td_raw, close_raw in df.select(
+            ["instrument_id", "trade_date", "close"]
+        ).iter_rows():
+            if not isinstance(td_raw, date):
+                continue
+            close_v = safe_float(close_raw)
+            if close_v is not None and close_v > 0.0:
+                closes_by_id.setdefault(int(iid_raw), {})[td_raw] = close_v
+
+    @staticmethod
+    def _carry_forward_close(
+        ordered_points: Sequence[tuple[date, float]],
+        target_d: date,
+    ) -> float | None:
+        latest_close: float | None = None
+        for td, close_v in ordered_points:
+            if td <= target_d:
+                latest_close = close_v
+            else:
+                break
+        return latest_close
+
     def _load_close_prices_on_dates(
         self,
         *,
@@ -530,27 +612,47 @@ class TodaySummaryQueryService:
             return prices_by_date
         min_d = min(target_dates)
         max_d = max(target_dates)
-        date_set = set(target_dates)
+        recent_start = min_d - timedelta(days=_PRICE_CARRY_FORWARD_LOOKBACK_DAYS)
+        closes_by_id: dict[int, dict[date, float]] = {}
+
         for dataset_key in ("equity_daily", "etf_daily"):
-            df = self._lake.query(
-                dataset_key,
-                clock=clock,
-                start_date=min_d,
-                end_date=max_d,
-                instrument_ids=instrument_ids,
+            self._ingest_close_frame(
+                self._lake.query(
+                    dataset_key,
+                    clock=clock,
+                    start_date=recent_start,
+                    end_date=max_d,
+                    instrument_ids=instrument_ids,
+                    include_quarantined=True,
+                ),
+                closes_by_id,
             )
-            if df.is_empty():
-                continue
-            for row in df.select(["instrument_id", "trade_date", "close"]).iter_rows():
-                iid_raw, td_raw, close_raw = row
-                if not isinstance(td_raw, date) or td_raw not in date_set:
-                    continue
-                close_v = safe_float(close_raw)
-                if close_v is None or close_v <= 0.0:
-                    continue
-                prices_by_date[td_raw][InstrumentId(int(iid_raw))] = _to_decimal_price(
-                    close_v
+
+        missing_for_min = [
+            iid
+            for iid in instrument_ids
+            if not any(td <= min_d for td in closes_by_id.get(iid, ()))
+        ]
+        if missing_for_min:
+            for dataset_key in ("equity_daily", "etf_daily"):
+                self._ingest_close_frame(
+                    self._lake.query(
+                        dataset_key,
+                        clock=clock,
+                        end_date=max_d,
+                        instrument_ids=missing_for_min,
+                        include_quarantined=True,
+                    ),
+                    closes_by_id,
                 )
+
+        for iid, day_map in closes_by_id.items():
+            ordered = sorted(day_map.items())
+            inst_id = InstrumentId(iid)
+            for target_d in target_dates:
+                latest_close = self._carry_forward_close(ordered, target_d)
+                if latest_close is not None:
+                    prices_by_date[target_d][inst_id] = _to_decimal_price(latest_close)
         return prices_by_date
 
     def _build_account_pnl(
@@ -789,18 +891,132 @@ class TodaySummaryQueryService:
                 if token in _INSIDER_REDUCTION_TOKENS:
                     flags_by_id.setdefault(int(row[0]), set()).add("INSIDER_REDUCTION")
 
-        anomalies = self._store.list_dq_anomalies(limit=500)
-        id_set = set(ordered_ids)
-        for item in anomalies:
-            if item.instrument_id not in id_set:
-                continue
-            if item.disposition not in _OPEN_DQ_DISPOSITIONS:
-                continue
-            if item.trade_date is not None and item.trade_date > clock.as_of_date:
-                continue
-            flags_by_id[item.instrument_id].add("DQ_ANOMALY")
+        for iid in ordered_ids:
+            if list_visible_instrument_dq_anomalies(
+                self._store,
+                iid,
+                clock=clock,
+                dispositions=_OPEN_DQ_DISPOSITIONS,
+            ):
+                flags_by_id[iid].add("DQ_ANOMALY")
 
         return flags_by_id
+
+    @staticmethod
+    def _parse_iso_day(raw: object) -> date | None:
+        if not isinstance(raw, str) or not raw.strip():
+            return None
+        try:
+            return date.fromisoformat(raw.strip()[:10])
+        except ValueError:
+            return None
+
+    def _extract_run_signal_meta(
+        self,
+        run: StrategyRunRecord,
+        signal_metadata: Mapping[str, object] | None,
+    ) -> tuple[date | None, int]:
+        raw_date: object = (
+            signal_metadata.get("trade_date") if signal_metadata is not None else None
+        )
+        target_count = 0
+        if signal_metadata is not None:
+            raw_positions = signal_metadata.get("positions")
+            if isinstance(raw_positions, Mapping):
+                typed_positions = cast("Mapping[object, object]", raw_positions)
+                target_count = sum(
+                    1
+                    for w in typed_positions.values()
+                    if (val := safe_float(w)) is not None and val > 0.0
+                )
+        if raw_date is None and run.config_json:
+            try:
+                cfg: object = orjson.loads(run.config_json)
+            except ValueError:
+                cfg = None
+            if isinstance(cfg, Mapping):
+                typed_cfg = cast("Mapping[str, object]", cfg)
+                raw_date = typed_cfg.get("trade_date") or typed_cfg.get("signal_date")
+        if raw_date is None:
+            raw_date = run.completed_at or run.started_at
+        return self._parse_iso_day(raw_date), target_count
+
+    def _resolve_strategy_name(self, strategy_id: str) -> str:
+        if self._strategy_catalog is None:
+            return strategy_id
+        spec = self._strategy_catalog.get_spec(strategy_id)
+        return spec.name if spec is not None and spec.name else strategy_id
+
+    @staticmethod
+    def _is_signal_date_visible(sig_day: date, clock: QueryClock) -> bool:
+        if clock.phase == POST_CLOSE:
+            return sig_day <= clock.as_of_date
+        return sig_day < clock.as_of_date
+
+    def _load_signal_artifacts_by_run(
+        self,
+        eligible_runs: Sequence[StrategyRunRecord],
+    ) -> dict[str, Mapping[str, object]]:
+        if self._strategy_artifacts is None:
+            return {}
+        run_ids = tuple(run.run_id for run in eligible_runs)
+        artifacts = self._strategy_artifacts.list_for_runs(
+            run_ids, ArtifactKind.SIGNAL_SNAPSHOT
+        )
+        return {art.run_id: art.metadata for art in artifacts}
+
+    def _build_active_strategy_signals(
+        self,
+        clock: QueryClock,
+    ) -> tuple[TodayStrategySignalView, ...]:
+        if self._strategy_runs is None:
+            return ()
+        runs = self._strategy_runs.list_runs(limit=_STRATEGY_RUN_SCAN_LIMIT)
+        eligible_runs = [
+            run
+            for run in runs
+            if str(run.mode).lower() in _ACTIVE_SIGNAL_MODES
+            and str(run.status).lower() in _ACTIVE_SIGNAL_STATUSES
+        ]
+        if not eligible_runs:
+            return ()
+
+        artifact_by_run = self._load_signal_artifacts_by_run(eligible_runs)
+        latest_by_strategy: dict[str, tuple[date, TodayStrategySignalView]] = {}
+        for run in eligible_runs:
+            sig_day, target_count = self._extract_run_signal_meta(
+                run, artifact_by_run.get(run.run_id)
+            )
+            if sig_day is None or not self._is_signal_date_visible(sig_day, clock):
+                continue
+            existing = latest_by_strategy.get(run.strategy_id)
+            if existing is not None and existing[0] >= sig_day:
+                continue
+
+            sig_iso = sig_day.isoformat()
+            summary = (
+                f"{sig_iso} 目标持仓 {target_count} 只"
+                if target_count > 0
+                else f"{sig_iso} 空仓/无新增目标"
+            )
+            latest_by_strategy[run.strategy_id] = (
+                sig_day,
+                TodayStrategySignalView(
+                    strategy_id=run.strategy_id,
+                    strategy_name=self._resolve_strategy_name(run.strategy_id),
+                    run_id=run.run_id,
+                    signal_date=sig_iso,
+                    summary=summary,
+                    target_count=target_count,
+                    status=str(run.status),
+                ),
+            )
+
+        ordered = sorted(
+            latest_by_strategy.values(),
+            key=lambda item: (-item[0].toordinal(), item[1].strategy_id),
+        )
+        return tuple(view for _, view in ordered[:_MAX_ACTIVE_SIGNALS])
 
     def _build_watchlist_alerts(
         self,

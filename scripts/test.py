@@ -27,7 +27,7 @@ from pathlib import Path
 # scripts/ 不在 sys.path 上；引导仓库根后共享同一 fast 选择表达式。
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from tooling.quality.pytest_layering import _SERIAL_OPT_OUT_TREES
+from tooling.quality.pytest_layering import layer_markers_for
 from tooling.quality.test_selection import FAST_LANE_EXPR
 
 _UNIT_LANE_EXPR = (
@@ -383,17 +383,6 @@ def _load_pit_test_roots(repo_root: Path) -> list[Path] | None:
     return test_roots or None
 
 
-def _is_layer_implied_serial(rel_posix: str) -> bool:
-    """Mirror ``pytest_layering``: integration trees are serial unless opted out."""
-    parts = Path(rel_posix).parts
-    if "integration" not in parts:
-        return False
-    return not any(
-        rel_posix == tree or rel_posix.startswith(f"{tree}/")
-        for tree in _SERIAL_OPT_OUT_TREES
-    )
-
-
 def _discover_pit_file_groups(
     repo_root: Path,
 ) -> tuple[list[str], list[str]] | None:
@@ -428,7 +417,7 @@ def _discover_pit_file_groups(
             if not in_pit:
                 continue
             rel = test_file.relative_to(repo_root).as_posix()
-            layer_serial = _is_layer_implied_serial(rel)
+            layer_serial = "serial" in layer_markers_for(test_file, repo_root)
             if not layer_serial:
                 pit_files.append(rel)
             is_serial = (

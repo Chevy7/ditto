@@ -401,3 +401,523 @@ def test_fetch_equity_daily_infers_exchange_ex_dividend_and_catches_corrupt_jump
     assert by_pair[("600261.SH", date(2014, 6, 20))] == "OK"
     assert by_pair[("000670.SZ", date(2014, 6, 20))] == "SUSPECT_JUMP"
     assert refetched_codes == ["000670.SZ"]
+
+
+@pytest.mark.unit
+def test_fetch_equity_financial_raw_preserves_report_type_priority_and_coalesces_nulls(
+    tmp_path: Path,
+) -> None:
+    """Correctness #5: field-level coalescing + report_type priority + update_flag."""
+    from ditto_data.services._lake_v2_fetchers import fetch_equity_financial_raw_year
+    from ditto_data.sources.tushare.client import TushareClient
+
+    store = StateControlStore(tmp_path / "state")
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=101,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="平安银行",
+                asset_class="stock",
+                exchange="SZSE",
+                board="main",
+            ),
+            InstrumentMasterRow(
+                instrument_id=102,
+                ts_code="600519.SH",
+                ticker="600519",
+                name="贵州茅台",
+                asset_class="stock",
+                exchange="SSE",
+                board="main",
+            ),
+        ]
+    )
+    fina_fields_seen: list[str] = []
+
+    class _FinClient:
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            period = str(params.get("period", ""))
+            if api_name == "fina_indicator_vip":
+                fina_fields_seen.append(fields)
+                if period == "20240331":
+                    return pl.DataFrame(
+                        {
+                            "ts_code": ["000001.SZ"],
+                            "ann_date": ["20240425"],
+                            "end_date": ["20240331"],
+                            "update_flag": [1],
+                            "profit_dedt": [24.0],
+                        }
+                    )
+                return pl.DataFrame()
+            if api_name == "income_vip" and period == "20240331":
+                return pl.DataFrame(
+                    {
+                        "ts_code": [
+                            "000001.SZ",
+                            "000001.SZ",
+                            "600519.SH",
+                            "600519.SH",
+                        ],
+                        "ann_date": ["20240425"] * 4,
+                        "f_ann_date": ["20240425"] * 4,
+                        "end_date": ["20240331"] * 4,
+                        # 000001.SZ: uf=0 (rev=100) + uf=1 (rev=None, np=25)
+                        # 600519.SH: rt=4/uf=1 vs rt=1/uf=0
+                        "report_type": [1, 1, 4, 1],
+                        "update_flag": [0, 1, 1, 0],
+                        "total_revenue": [100.0, None, 80.0, 200.0],
+                        "operate_profit": [30.0, 32.0, 20.0, 90.0],
+                        "n_income_attr_p": [20.0, 25.0, 15.0, 70.0],
+                        "basic_eps": [0.2, 0.25, 0.15, 0.70],
+                    }
+                )
+            return pl.DataFrame()
+
+    raw_df, fina_df = fetch_equity_financial_raw_year(
+        client=cast(TushareClient, _FinClient()),
+        control_store=store,
+        year=2024,
+    )
+    assert fina_fields_seen
+    assert all("update_flag" in f.split(",") for f in fina_fields_seen)
+    assert "update_flag" in fina_df.columns
+
+    by_code = {row["ts_code"]: row for row in raw_df.to_dicts()}
+    # 000001.SZ keeps updated n_income=25.0 AND backfills total_revenue=100.0!
+    assert by_code["000001.SZ"]["total_revenue"] == pytest.approx(100.0)
+    assert by_code["000001.SZ"]["n_income"] == pytest.approx(25.0)
+    # 600519.SH keeps report_type=1 priority over report_type=4 with update_flag=1!
+    assert by_code["600519.SH"]["report_type"] == 1
+    assert by_code["600519.SH"]["total_revenue"] == pytest.approx(200.0)
+    assert by_code["600519.SH"]["n_income"] == pytest.approx(70.0)
+
+
+@pytest.mark.unit
+def test_bootstrap_calendar_extends_end_year_plus_one_and_resumes_from_disk(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Correctness #6 & #7: trade_cal fetches end_year+1; resume reads Lake disks."""
+    from datetime import timedelta
+
+    bundle = build_lake_v2_runtime(
+        data_root=tmp_path / "data",
+        state_root=tmp_path / "state",
+    )
+    store = bundle.control_store
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=101,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="平安银行",
+                asset_class="stock",
+                exchange="SZSE",
+                board="main",
+            )
+        ]
+    )
+    cal_days: list[tuple[date, bool]] = []
+    cur = date(2023, 1, 1)
+    while cur <= date(2026, 12, 31):
+        cal_days.append((cur, cur.weekday() < 5))
+        cur += timedelta(days=1)
+    store.upsert_trading_calendar("SSE", cal_days)
+
+    # Pre-persist 2024 & 2025 equity_financial_raw and index_daily partitions on disk
+    # (simulating a prior bootstrap run that checkpointed them before crashing).
+    bundle.partition_writer.write_partition(
+        "equity_financial_raw",
+        pl.DataFrame(
+            {
+                "instrument_id": [101],
+                "ts_code": ["000001.SZ"],
+                "end_date": [date(2024, 12, 31)],
+                "f_ann_date": [date(2025, 4, 15)],
+                "ann_date": [date(2025, 4, 15)],
+                "statement_type": ["income"],
+                "report_type": [1],
+                "update_flag": [0],
+                "total_revenue": [500.0],
+                "operate_profit": [100.0],
+                "n_income": [60.0],
+                "basic_eps": [0.60],
+                "total_assets": [1000.0],
+                "total_liab": [400.0],
+                "total_hldr_eqy_exc_min_int": [600.0],
+                "n_cashflow_act": [70.0],
+            }
+        ),
+        partition_key="2024",
+    )
+    bundle.partition_writer.write_partition(
+        "index_daily",
+        pl.DataFrame(
+            {
+                "index_code": ["000300.SH"],
+                "trade_date": [date(2024, 6, 5)],
+                "market": ["CN"],
+                "open": [3500.0],
+                "high": [3520.0],
+                "low": [3490.0],
+                "close": [3510.0],
+                "pre_close": [3500.0],
+                "volume": [1e8],
+                "amount": [2e11],
+                "pct_change": [0.0028],
+            }
+        ),
+        partition_key="2024",
+    )
+
+    recorded_calls: list[tuple[str, dict[str, Any]]] = []
+    basis_spot_rows: list[int] = []
+
+    class _ResumeClient:
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        def __enter__(self) -> _ResumeClient:
+            return self
+
+        def __exit__(self, *_args: Any) -> None:
+            return None
+
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            del fields
+            recorded_calls.append((api_name, dict(params)))
+            if api_name == "trade_cal":
+                return pl.DataFrame({"cal_date": ["20260415"], "is_open": [1]})
+            if api_name == "fina_indicator_vip" and params.get("period") == "20241231":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["000001.SZ"],
+                        "ann_date": ["20250415"],
+                        "end_date": ["20241231"],
+                        "update_flag": [0],
+                        "profit_dedt": [55.0],
+                    }
+                )
+            return pl.DataFrame()
+
+    def _stub_basis(
+        *,
+        settings: DataSourceSettings,
+        client: Any,
+        start_date: date,
+        end_date: date,
+        spot_index_daily: pl.DataFrame,
+    ) -> pl.DataFrame:
+        del settings, client, start_date, end_date
+        basis_spot_rows.append(spot_index_daily.height)
+        return pl.DataFrame()
+
+    monkeypatch.setattr(
+        "ditto_data.services.lake_v2_runtime.TushareClient", _ResumeClient
+    )
+    monkeypatch.setattr(
+        "ditto_data.services.lake_v2_runtime.fetch_index_futures_basis_range",
+        _stub_basis,
+    )
+
+    settings = DataSourceSettings(tushare_token="tok-resume")
+    bond_stub = cast(CnBondYieldProvider, _StubCnBondProvider())
+    fetchers = build_lake_v2_bootstrap_fetchers(
+        control_store=store,
+        cn_bond_provider=bond_stub,
+        source_settings=settings,
+        start_year=2024,
+        end_year=2024,
+        lake_reader=bundle.partition_reader,
+    )
+
+    # #7: trade_cal must fetch through end_year + 1 (20251231)
+    list(fetchers.calendar_fetcher())
+    cal_call = next(p for api, p in recorded_calls if api == "trade_cal")
+    assert cal_call["start_date"] == "20240101"
+    assert cal_call["end_date"] == "20251231"
+
+    # #6a: equity_financial_ttm resumes without in-memory acc_fin_raw
+    ttm = fetchers.yearly_dataset_fetcher("equity_financial_ttm", 2024)
+    assert ttm.height == 1
+    row = ttm.to_dicts()[0]
+    assert row["revenue_ttm"] == pytest.approx(500.0)
+    assert row["profit_dedt_ttm"] == pytest.approx(55.0)
+
+    # #6b: index_futures_basis reads persisted index_daily without re-fetching Tushare
+    fetchers.yearly_dataset_fetcher("index_futures_basis", 2024)
+    assert basis_spot_rows == [1]
+    assert not any(api == "index_daily" for api, _ in recorded_calls)
+
+
+@pytest.mark.unit
+def test_fetch_equity_daily_pit_namechange_st_and_missing_adj_quarantine(
+    tmp_path: Path,
+) -> None:
+    """Correctness #9b & #12: PIT is_st/limit_rule from namechange; no adj=1.0 fill."""
+    from ditto_data.services._lake_v2_fetchers import fetch_equity_daily_dates
+    from ditto_data.sources.tushare.client import TushareClient
+
+    store = StateControlStore(tmp_path / "state")
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=101,
+                ts_code="000001.SZ",
+                ticker="000001",
+                # Current master name is *ST, but not ST before May 1!
+                name="*ST样例",
+                asset_class="stock",
+                exchange="SZSE",
+                board="main",
+            ),
+            InstrumentMasterRow(
+                instrument_id=102,
+                ts_code="000002.SZ",
+                ticker="000002",
+                name="万科A",
+                asset_class="stock",
+                exchange="SZSE",
+                board="main",
+            ),
+        ]
+    )
+
+    class _PitClient:
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            del fields
+            if api_name == "namechange":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["000001.SZ", "000001.SZ"],
+                        "name": ["样例股份", "*ST样例"],
+                        "start_date": ["20200101", "20240501"],
+                        "end_date": ["20240430", None],
+                    }
+                )
+            if api_name == "daily":
+                td = str(params["trade_date"])
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["000001.SZ", "000002.SZ"],
+                        "trade_date": [td, td],
+                        "open": [10.0, 20.0],
+                        "high": [10.5, 20.5],
+                        "low": [9.8, 19.8],
+                        "close": [10.2, 20.1],
+                        "pre_close": [10.0, 20.0],
+                        "vol": [1000.0, 0.0],  # 000002.SZ is suspended
+                        "amount": [10200.0, 0.0],
+                    }
+                )
+            if api_name == "adj_factor":
+                # Missing adj_factor for both stocks on both days!
+                return pl.DataFrame()
+            return pl.DataFrame()
+
+    frame = fetch_equity_daily_dates(
+        client=cast(TushareClient, _PitClient()),
+        control_store=store,
+        trade_dates=(date(2024, 4, 29), date(2024, 5, 6)),
+    )
+    by_key = {(row["ts_code"], row["trade_date"]): row for row in frame.to_dicts()}
+    # PIT ST & limit_rule from namechange: NOT ST on Apr 29, ST on May 6
+    apr29 = by_key[("000001.SZ", date(2024, 4, 29))]
+    may06 = by_key[("000001.SZ", date(2024, 5, 6))]
+    assert apr29["is_st"] is False
+    assert apr29["limit_rule"] == "main_10pct"
+    assert may06["is_st"] is True
+    assert may06["limit_rule"] == "st_5pct"
+    # Missing adj_factor on priced non-suspended bar MUST stay None & SUSPECT_JUMP!
+    assert apr29["adj_factor"] is None
+    assert apr29["adj_status"] == "SUSPECT_JUMP"
+    # Missing adj_factor on suspended bar stays None & MISSING (not fabricated 1.0/OK)
+    susp = by_key[("000002.SZ", date(2024, 4, 29))]
+    assert susp["adj_factor"] is None
+    assert susp["adj_status"] == "MISSING"
+
+
+@pytest.mark.unit
+def test_fetch_etf_daily_computes_share_change_flow_and_quarantines_missing_adj(
+    tmp_path: Path,
+) -> None:
+    """Correctness #9b & #19: ETF share_change_1d, est_net_flow_cny, adj null."""
+    from ditto_data.services._lake_v2_fetchers import fetch_etf_daily_dates
+    from ditto_data.sources.tushare.client import TushareClient
+
+    store = StateControlStore(tmp_path / "state")
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=2001,
+                ts_code="510300.SH",
+                ticker="510300",
+                name="沪深300ETF",
+                asset_class="etf",
+                exchange="SSE",
+                etf_category="broad_index",
+                settlement_cycle=1,
+                limit_pct=0.10,
+                nav_lag_days=0,
+            ),
+            InstrumentMasterRow(
+                instrument_id=2002,
+                ts_code="510500.SH",
+                ticker="510500",
+                name="中证500ETF",
+                asset_class="etf",
+                exchange="SSE",
+                etf_category="broad_index",
+                settlement_cycle=1,
+                limit_pct=0.10,
+                nav_lag_days=0,
+            ),
+        ]
+    )
+
+    class _EtfClient:
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            del fields
+            if api_name == "fund_daily":
+                td = str(params["trade_date"])
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["510300.SH", "510500.SH"],
+                        "trade_date": [td, td],
+                        "open": [4.0, 5.0],
+                        "high": [4.1, 5.1],
+                        "low": [3.9, 4.9],
+                        "close": [4.05, 5.05],
+                        "pre_close": [4.0, 5.0],
+                        "vol": [10000.0, 10000.0],
+                        "amount": [40500.0, 50500.0],
+                    }
+                )
+            if api_name == "fund_adj":
+                td = str(params["trade_date"])
+                # Only 510300.SH has fund_adj; 510500.SH is missing fund_adj!
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["510300.SH"],
+                        "trade_date": [td],
+                        "adj_factor": [1.5],
+                    }
+                )
+            if api_name == "fund_nav":
+                nd = str(params["nav_date"])
+                nav = 2.0 if nd == "20260604" else 2.1
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["510300.SH"],
+                        "nav_date": [nd],
+                        "ann_date": [nd],
+                        "unit_nav": [nav],
+                        "accum_nav": [nav + 0.5],
+                    }
+                )
+            if api_name == "fund_share":
+                td = str(params["trade_date"])
+                fd = 1000.0 if td == "20260604" else 1100.0  # 万份 -> +1_000_000 shares
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["510300.SH"],
+                        "trade_date": [td],
+                        "fd_share": [fd],
+                    }
+                )
+            return pl.DataFrame()
+
+    frame = fetch_etf_daily_dates(
+        client=cast(TushareClient, _EtfClient()),
+        control_store=store,
+        trade_dates=(date(2026, 6, 4), date(2026, 6, 5)),
+    )
+    by_key = {(r["ts_code"], r["trade_date"]): r for r in frame.to_dicts()}
+    d1_row = by_key[("510300.SH", date(2026, 6, 4))]
+    d2_row = by_key[("510300.SH", date(2026, 6, 5))]
+    assert d1_row["share_change_1d"] is None
+    assert d1_row["est_net_flow_cny"] is None
+    assert d2_row["share_change_1d"] == pytest.approx(1_000_000.0)
+    assert d2_row["est_net_flow_cny"] == pytest.approx(2_100_000.0)
+    assert d2_row["adj_status"] == "OK"
+
+    missing_adj = by_key[("510500.SH", date(2026, 6, 4))]
+    assert missing_adj["fund_adj"] is None
+    assert missing_adj["adj_status"] == "SUSPECT_JUMP"
+
+
+@pytest.mark.unit
+def test_smart_share_float_units_and_empty_smart_holder_schema(
+    tmp_path: Path,
+) -> None:
+    """Correctness #10 & #11: share_float in shares; empty holder has lake schema."""
+    from ditto_data.lake.schemas import get_lake_schema, validate_and_align_frame
+    from ditto_data.services._lake_v2_fetchers import (
+        fetch_smart_holder_window,
+        fetch_smart_share_float_range,
+    )
+    from ditto_data.sources.tushare.client import TushareClient
+
+    store = StateControlStore(tmp_path / "state")
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=101,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="平安银行",
+                asset_class="stock",
+                exchange="SZSE",
+                board="main",
+            )
+        ]
+    )
+
+    class _SmartClient:
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            del fields, params
+            if api_name == "share_float":
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["000001.SZ"],
+                        "ann_date": ["20260601"],
+                        "float_date": ["20260615"],
+                        "float_share": [500_000.0],  # already in shares!
+                        "float_ratio": [2.5],  # percent -> 0.025
+                        "holder_name": ["股东甲"],
+                        "share_type": ["首发原股东限售股份"],
+                    }
+                )
+            return pl.DataFrame()
+
+    sf = fetch_smart_share_float_range(
+        client=cast(TushareClient, _SmartClient()),
+        control_store=store,
+        start_date=date(2026, 6, 1),
+        end_date=date(2026, 6, 15),
+    )
+    assert sf.height == 1
+    assert sf.to_dicts()[0]["float_share"] == pytest.approx(500_000.0)
+    assert sf.to_dicts()[0]["float_ratio"] == pytest.approx(0.025)
+
+    settings = DataSourceSettings(tushare_token="tok-empty")
+    for kind, ds_key in (
+        ("number", "smart_holder_number"),
+        ("trade", "smart_holder_trade"),
+    ):
+        empty = fetch_smart_holder_window(
+            settings=settings,
+            client=cast(TushareClient, _SmartClient()),
+            control_store=store,
+            target_date=date(2026, 6, 5),
+            kind=kind,
+        )
+        assert empty.is_empty()
+        assert list(empty.columns) == list(get_lake_schema(ds_key))
+        # Must pass L1 validation without missing instrument_id error!
+        aligned = validate_and_align_frame(ds_key, empty)
+        assert aligned.is_empty()

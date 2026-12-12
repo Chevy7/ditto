@@ -14,8 +14,10 @@ import os
 import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
 
+from ditto_data.state.control_store import StateControlStore
 from fastapi import FastAPI
 from fastapi.encoders import jsonable_encoder
 
@@ -41,7 +43,23 @@ _seed_module = importlib.import_module(
 )
 del _backtest_nav
 
-_identity = _seed_module.seed(_state, include_manual=True)
+
+def _seed_comparison_without_tscode_collision() -> dict[str, object]:
+    """Avoid ``ts_code`` collision between nav fixture ``2001001`` and ``510300``."""
+    store = StateControlStore(_state / "state")
+    nav_row = store.get_instrument(2_001_001)
+    if nav_row is not None and nav_row.ts_code == "510300.SH":
+        store.upsert_instruments([replace(nav_row, ts_code="510300.SH#nav")])
+    identity: dict[str, object] = _seed_module.seed(_state, include_manual=True)
+    cmp_row = store.get_instrument(510_300)
+    if cmp_row is not None and cmp_row.ts_code == "510300.SH":
+        store.upsert_instruments([replace(cmp_row, ts_code="510300.SH#cmp")])
+    if nav_row is not None and nav_row.ts_code == "510300.SH":
+        store.upsert_instruments([nav_row])
+    return identity
+
+
+_identity = _seed_comparison_without_tscode_collision()
 
 app = importlib.import_module("ditto_apps.main").app
 _lifespan = app.router.lifespan_context

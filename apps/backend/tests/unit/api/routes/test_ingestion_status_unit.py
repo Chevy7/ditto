@@ -4,28 +4,41 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import cast
 from unittest.mock import MagicMock
 
 import ditto_application.queries.ingestion_status as ingestion_status_module
+import httpx
 import pytest
+from dishka import Provider, Scope, make_async_container, provide
+from dishka.integrations.fastapi import setup_dishka
 from ditto_application.queries.ingestion_status import (
     DatasetStatus,
     HistoryItem,
     IngestionStatusQueryFacade,
 )
+from ditto_application.queries.metadata import MetadataQueryFacade
+from ditto_application.queries.system_data_health import (
+    DatasetHealthEntry,
+    SystemDataHealthQueryService,
+    SystemDataHealthView,
+)
 from ditto_apps.api.routes.ingestion import (
+    _CLOSE_CORE_LAKE_DATASETS,
     get_dq_summary,
     get_ingestion_history,
     get_ingestion_status,
 )
+from ditto_apps.api.routes.ingestion import router as ingestion_router
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.ingestion import (
     DQSummaryResponse,
     IngestionHistoryItem,
     IngestionStatusResponse,
 )
+from ditto_kernel.query_clock import QueryClock
+from fastapi import FastAPI
 from fastapi.params import Query
 
 _StatusRoute = Callable[..., Awaitable[APIResponse[IngestionStatusResponse]]]
@@ -294,3 +307,188 @@ class TestGetDQSummary:
         response = await _call_dq_summary()
 
         assert response.data.datasets == []
+
+
+def _make_close_readiness_app(
+    entries: tuple[DatasetHealthEntry, ...],
+    *,
+    as_of: date = date(2026, 6, 2),
+    calendar_status: str = "open",
+) -> FastAPI:
+    health_view = SystemDataHealthView(
+        overall_status="healthy",
+        affected_uses=(),
+        current_clock=QueryClock(as_of_date=as_of, phase="POST_CLOSE"),
+        waves=(),
+        datasets=entries,
+        anomalies=(),
+        drift_logs=(),
+        sqlite_size_bytes=1024,
+        sqlite_budget_bytes=50 * 1024 * 1024,
+        sqlite_within_budget=True,
+        upstream_sources=(),
+    )
+    health_service = MagicMock(spec=SystemDataHealthQueryService)
+    health_service.get_data_health.return_value = health_view
+    metadata_facade = MagicMock(spec=MetadataQueryFacade)
+    metadata_facade.calendar_status.return_value = calendar_status
+
+    class _Provider(Provider):
+        scope = Scope.APP
+
+        @provide
+        def provide_health(self) -> SystemDataHealthQueryService:
+            return health_service
+
+        @provide
+        def provide_metadata(self) -> MetadataQueryFacade:
+            return metadata_facade
+
+    app = FastAPI()
+    app.include_router(ingestion_router, prefix="/api/v1")
+    setup_dishka(make_async_container(_Provider()), app)
+    return app
+
+
+def _lake_entry(
+    dataset_key: str,
+    *,
+    latest_business_date: date | None = date(2026, 6, 2),
+    status: str = "ready",
+    degraded_reason: str | None = None,
+) -> DatasetHealthEntry:
+    return DatasetHealthEntry(
+        dataset_key=dataset_key,
+        family="equity",
+        wave="wave1",
+        latest_business_date=latest_business_date,
+        row_count=5000,
+        lake_generation_id=7,
+        status=status,
+        source="tushare",
+        degraded_reason=degraded_reason,
+        optional_skip=False,
+        updated_at="2026-06-02T17:30:00+08:00",
+    )
+
+
+@pytest.mark.unit
+class TestGetCloseReadiness:
+    """GET /api/v1/ingestion/close-readiness — Lake v2 watermark readiness."""
+
+    async def test_returns_ready_when_all_core_lake_datasets_have_ready_status(
+        self,
+    ) -> None:
+        """All 6 core datasets with status='ready' yield overall status='ready'."""
+        target = date(2026, 6, 2)
+        entries = tuple(
+            _lake_entry(ds_key, latest_business_date=target, status="ready")
+            for ds_key in _CLOSE_CORE_LAKE_DATASETS
+        )
+        app = _make_close_readiness_app(entries, as_of=target)
+
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://testserver",
+            ) as client,
+        ):
+            resp = await client.get(
+                "/api/v1/ingestion/close-readiness",
+                params={"trade_date": target.isoformat()},
+            )
+
+        assert resp.status_code == 200
+        data = resp.json()["data"]
+        assert data["status"] == "ready"
+        assert data["calendar_status"] == "open"
+        assert len(data["datasets"]) == len(_CLOSE_CORE_LAKE_DATASETS)
+        assert all(item["ready"] is True for item in data["datasets"])
+        assert all(item["reason"] is None for item in data["datasets"])
+        baseline = data["workstation_baseline"]
+        assert baseline is not None
+        assert len(baseline["baseline_id"]) == 64
+        assert baseline["scope_through"] == {
+            "csi_a_share": target.isoformat(),
+            "csi_etf_broad": target.isoformat(),
+        }
+        assert baseline["listed_share_through"] == target.isoformat()
+
+    async def test_workstation_baseline_is_none_when_no_ready_market_watermarks(
+        self,
+    ) -> None:
+        """Empty or failed market watermarks leave workstation_baseline as None."""
+        target = date(2026, 6, 2)
+        entries = (
+            _lake_entry("equity_daily", latest_business_date=target, status="failed"),
+            _lake_entry("etf_daily", latest_business_date=None, status="pending"),
+        )
+        app = _make_close_readiness_app(entries, as_of=target)
+
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://testserver",
+            ) as client,
+        ):
+            resp = await client.get(
+                "/api/v1/ingestion/close-readiness",
+                params={"trade_date": target.isoformat(), "view": "receipt"},
+            )
+
+        assert resp.status_code == 200
+        data = resp.json()["data"]
+        assert data["workstation_baseline"] is None
+
+    async def test_accepts_degraded_and_marks_failed_or_non_watermark_status_incomplete(
+        self,
+    ) -> None:
+        """Status='degraded' stays ready; 'failed' or 'success' marks incomplete."""
+        target = date(2026, 6, 2)
+        entries = (
+            _lake_entry("equity_daily", latest_business_date=target, status="ready"),
+            _lake_entry(
+                "equity_daily_basic",
+                latest_business_date=target,
+                status="degraded",
+                degraded_reason="PARTIAL_COVERAGE",
+            ),
+            _lake_entry("etf_daily", latest_business_date=target, status="ready"),
+            _lake_entry("index_daily", latest_business_date=target, status="ready"),
+            _lake_entry(
+                "index_valuation",
+                latest_business_date=target,
+                status="failed",
+                degraded_reason="UPSTREAM_TIMEOUT",
+            ),
+            _lake_entry(
+                "equity_moneyflow",
+                latest_business_date=target,
+                status="success",
+            ),
+        )
+        app = _make_close_readiness_app(entries, as_of=target)
+
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://testserver",
+            ) as client,
+        ):
+            resp = await client.get(
+                "/api/v1/ingestion/close-readiness",
+                params={"trade_date": target.isoformat()},
+            )
+
+        assert resp.status_code == 200
+        data = resp.json()["data"]
+        assert data["status"] == "incomplete"
+        by_ds = {item["dataset"]: item for item in data["datasets"]}
+        assert by_ds["equity_daily"]["ready"] is True
+        assert by_ds["equity_daily_basic"]["ready"] is True
+        assert by_ds["index_valuation"]["ready"] is False
+        assert by_ds["index_valuation"]["reason"] == "UPSTREAM_TIMEOUT"
+        assert by_ds["equity_moneyflow"]["ready"] is False

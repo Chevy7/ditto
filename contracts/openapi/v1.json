@@ -1805,6 +1805,47 @@
         "title": "APIResponse[ETFPaperExecutionResponse]",
         "type": "object"
       },
+      "APIResponse_ETFRotationResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ETFRotationResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[ETFRotationResponse]",
+        "type": "object"
+      },
       "APIResponse_EtfNavResponse_": {
         "properties": {
           "data": {
@@ -1844,47 +1885,6 @@
           "data"
         ],
         "title": "APIResponse[EtfNavResponse]",
-        "type": "object"
-      },
-      "APIResponse_EtfRotationResponse_": {
-        "properties": {
-          "data": {
-            "$ref": "#/components/schemas/EtfRotationResponse",
-            "description": "响应数据"
-          },
-          "pagination": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/PaginationResponse"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "分页信息(可选)"
-          },
-          "read_semantics": {
-            "anyOf": [
-              {
-                "enum": [
-                  "latest_available",
-                  "pit_asof",
-                  "frozen_snapshot"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
-            "title": "Read Semantics"
-          }
-        },
-        "required": [
-          "data"
-        ],
-        "title": "APIResponse[EtfRotationResponse]",
         "type": "object"
       },
       "APIResponse_ExperimentComparisonResponse_": {
@@ -20363,6 +20363,333 @@
         "title": "ETFPaperHandoffBody",
         "type": "object"
       },
+      "ETFRotationGroupResponse": {
+        "description": "Canonical asset-class bucket inside the ETF rotation board.",
+        "properties": {
+          "asset_class_group": {
+            "enum": [
+              "broad_index",
+              "sector_theme",
+              "dividend",
+              "bond",
+              "gold_commodity",
+              "cross_border_qdii"
+            ],
+            "title": "Asset Class Group",
+            "type": "string"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ETFRotationItemResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "asset_class_group",
+          "count"
+        ],
+        "title": "ETFRotationGroupResponse",
+        "type": "object"
+      },
+      "ETFRotationItemResponse": {
+        "description": "Single ETF momentum, volatility, flow, premium, and trading-rule row.",
+        "properties": {
+          "adj_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adj Status"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount"
+          },
+          "asset_class_group": {
+            "enum": [
+              "broad_index",
+              "sector_theme",
+              "dividend",
+              "bond",
+              "gold_commodity",
+              "cross_border_qdii"
+            ],
+            "title": "Asset Class Group",
+            "type": "string"
+          },
+          "close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close"
+          },
+          "instrument_id": {
+            "title": "Instrument Id",
+            "type": "integer"
+          },
+          "lagged_premium_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lagged Premium Rate"
+          },
+          "limit_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit Pct"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "nav_as_of_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nav As Of Date"
+          },
+          "nav_lag_days": {
+            "title": "Nav Lag Days",
+            "type": "integer"
+          },
+          "nav_premium_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nav Premium Rate"
+          },
+          "net_flow_5d_cny": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Flow 5D Cny"
+          },
+          "pct_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pct Change"
+          },
+          "raw_etf_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Etf Category"
+          },
+          "return_20d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return 20D"
+          },
+          "return_5d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return 5D"
+          },
+          "return_60d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return 60D"
+          },
+          "return_ytd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Ytd"
+          },
+          "settlement_cycle": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settlement Cycle"
+          },
+          "share_change_5d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Change 5D"
+          },
+          "slope_r2_20d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slope R2 20D"
+          },
+          "trade_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trade Date"
+          },
+          "ts_code": {
+            "title": "Ts Code",
+            "type": "string"
+          },
+          "vol_20d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vol 20D"
+          }
+        },
+        "required": [
+          "instrument_id",
+          "ts_code",
+          "name",
+          "asset_class_group",
+          "nav_lag_days"
+        ],
+        "title": "ETFRotationItemResponse",
+        "type": "object"
+      },
+      "ETFRotationResponse": {
+        "description": "Full response payload for ``GET /api/v1/markets/etf-rotation``.",
+        "properties": {
+          "clock": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QueryClockBoundaryResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "data_available": {
+            "title": "Data Available",
+            "type": "boolean"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/ETFRotationGroupResponse"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "trade_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trade Date"
+          }
+        },
+        "required": [
+          "data_available"
+        ],
+        "title": "ETFRotationResponse",
+        "type": "object"
+      },
       "ETFTrackingResponse": {
         "description": "PIT-bound NAV versus benchmark total-return evaluation.",
         "properties": {
@@ -20956,333 +21283,6 @@
           "points"
         ],
         "title": "EtfNavResponse",
-        "type": "object"
-      },
-      "EtfRotationGroupResponse": {
-        "description": "Canonical asset-class bucket inside the ETF rotation board.",
-        "properties": {
-          "asset_class_group": {
-            "enum": [
-              "broad_index",
-              "sector_theme",
-              "dividend",
-              "bond",
-              "gold_commodity",
-              "cross_border_qdii"
-            ],
-            "title": "Asset Class Group",
-            "type": "string"
-          },
-          "count": {
-            "title": "Count",
-            "type": "integer"
-          },
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/EtfRotationItemResponse"
-            },
-            "title": "Items",
-            "type": "array"
-          }
-        },
-        "required": [
-          "asset_class_group",
-          "count"
-        ],
-        "title": "EtfRotationGroupResponse",
-        "type": "object"
-      },
-      "EtfRotationItemResponse": {
-        "description": "Single ETF momentum, volatility, flow, premium, and trading-rule row.",
-        "properties": {
-          "adj_status": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Adj Status"
-          },
-          "amount": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Amount"
-          },
-          "asset_class_group": {
-            "enum": [
-              "broad_index",
-              "sector_theme",
-              "dividend",
-              "bond",
-              "gold_commodity",
-              "cross_border_qdii"
-            ],
-            "title": "Asset Class Group",
-            "type": "string"
-          },
-          "close": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Close"
-          },
-          "instrument_id": {
-            "title": "Instrument Id",
-            "type": "integer"
-          },
-          "lagged_premium_rate": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Lagged Premium Rate"
-          },
-          "limit_pct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Limit Pct"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "nav_as_of_date": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Nav As Of Date"
-          },
-          "nav_lag_days": {
-            "title": "Nav Lag Days",
-            "type": "integer"
-          },
-          "nav_premium_rate": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Nav Premium Rate"
-          },
-          "net_flow_5d_cny": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Net Flow 5D Cny"
-          },
-          "pct_change": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Pct Change"
-          },
-          "raw_etf_category": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Raw Etf Category"
-          },
-          "return_20d": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Return 20D"
-          },
-          "return_5d": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Return 5D"
-          },
-          "return_60d": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Return 60D"
-          },
-          "return_ytd": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Return Ytd"
-          },
-          "settlement_cycle": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Settlement Cycle"
-          },
-          "share_change_5d": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Share Change 5D"
-          },
-          "slope_r2_20d": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Slope R2 20D"
-          },
-          "trade_date": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Trade Date"
-          },
-          "ts_code": {
-            "title": "Ts Code",
-            "type": "string"
-          },
-          "vol_20d": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Vol 20D"
-          }
-        },
-        "required": [
-          "instrument_id",
-          "ts_code",
-          "name",
-          "asset_class_group",
-          "nav_lag_days"
-        ],
-        "title": "EtfRotationItemResponse",
-        "type": "object"
-      },
-      "EtfRotationResponse": {
-        "description": "Full response payload for ``GET /api/v1/markets/etf-rotation``.",
-        "properties": {
-          "clock": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/QueryClockBoundaryResponse"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "data_available": {
-            "title": "Data Available",
-            "type": "boolean"
-          },
-          "groups": {
-            "items": {
-              "$ref": "#/components/schemas/EtfRotationGroupResponse"
-            },
-            "title": "Groups",
-            "type": "array"
-          },
-          "trade_date": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Trade Date"
-          }
-        },
-        "required": [
-          "data_available"
-        ],
-        "title": "EtfRotationResponse",
         "type": "object"
       },
       "EtfSelectionSpecRequest": {
@@ -38201,6 +38201,50 @@
         "title": "TodayHoldingContributionResponse",
         "type": "object"
       },
+      "TodayStrategySignalItem": {
+        "description": "Active strategy signal summary displayed on Today v2.",
+        "properties": {
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "signal_date": {
+            "title": "Signal Date",
+            "type": "string"
+          },
+          "status": {
+            "default": "completed",
+            "title": "Status",
+            "type": "string"
+          },
+          "strategy_id": {
+            "title": "Strategy Id",
+            "type": "string"
+          },
+          "strategy_name": {
+            "title": "Strategy Name",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "target_count": {
+            "default": 0,
+            "title": "Target Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "strategy_id",
+          "strategy_name",
+          "run_id",
+          "signal_date",
+          "summary"
+        ],
+        "title": "TodayStrategySignalItem",
+        "type": "object"
+      },
       "TodaySummaryResponse": {
         "description": "Full response payload for ``GET /api/v1/today/summary``.",
         "properties": {
@@ -38213,6 +38257,13 @@
                 "type": "null"
               }
             ]
+          },
+          "active_strategy_signals": {
+            "items": {
+              "$ref": "#/components/schemas/TodayStrategySignalItem"
+            },
+            "title": "Active Strategy Signals",
+            "type": "array"
           },
           "clock": {
             "anyOf": [
@@ -54272,7 +54323,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/APIResponse_EtfRotationResponse_"
+                  "$ref": "#/components/schemas/APIResponse_ETFRotationResponse_"
                 }
               }
             },

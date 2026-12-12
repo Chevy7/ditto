@@ -66,6 +66,7 @@ type DQSeverity = Literal[
 ]
 type DQDisposition = Literal["open", "quarantined", "resolved", "ignored"]
 _BOOTSTRAP_CHECKPOINT_FILENAME: Final[str] = "bootstrap_v2_checkpoint.json"
+_CN_SHARED_CALENDAR_EXCHANGES: Final[frozenset[str]] = frozenset({"SZSE", "BSE"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -403,27 +404,47 @@ class StateControlStore:
                 )
         return len(incoming)
 
+    @staticmethod
+    def _resolve_calendar_exchange(conn: sqlite3.Connection, exchange: str) -> str:
+        """
+        Resolve effective calendar exchange key.
+
+        A-share exchanges (SSE/SZSE/BSE) share identical trading sessions and
+        ``bootstrap_v2`` seeds ``SSE``. When ``exchange in {"SZSE", "BSE"}``
+        has zero rows in ``trading_calendar``, transparently fall back to
+        ``"SSE"`` while preserving explicit per-exchange rows if seeded.
+        """
+        if exchange not in _CN_SHARED_CALENDAR_EXCHANGES:
+            return exchange
+        row = conn.execute(
+            "SELECT 1 FROM trading_calendar WHERE exchange = ? LIMIT 1",
+            (exchange,),
+        ).fetchone()
+        return exchange if row is not None else "SSE"
+
     def _load_open_days(self, exchange: str = "SSE") -> list[date]:
         with self._connect(readonly=True) as conn:
+            effective_exchange = self._resolve_calendar_exchange(conn, exchange)
             rows = conn.execute(
                 """
                 SELECT trade_date FROM trading_calendar
                 WHERE exchange = ? AND is_open = 1
                 ORDER BY trade_date ASC
                 """,
-                (exchange,),
+                (effective_exchange,),
             ).fetchall()
         return [date.fromisoformat(str(row["trade_date"])) for row in rows]
 
     def is_trading_day(self, day: date, *, exchange: str = "SSE") -> bool:
         """Return whether ``day`` is open (fail-closed if unrecorded)."""
         with self._connect(readonly=True) as conn:
+            effective_exchange = self._resolve_calendar_exchange(conn, exchange)
             row = conn.execute(
                 """
                 SELECT is_open FROM trading_calendar
                 WHERE exchange = ? AND trade_date = ?
                 """,
-                (exchange, day.isoformat()),
+                (effective_exchange, day.isoformat()),
             ).fetchone()
         if row is None:
             msg = (
@@ -436,13 +457,14 @@ class StateControlStore:
     def next_trading_day(self, day: date, *, exchange: str = "SSE") -> date:
         """Return the first open trading day strictly after ``day``."""
         with self._connect(readonly=True) as conn:
+            effective_exchange = self._resolve_calendar_exchange(conn, exchange)
             row = conn.execute(
                 """
                 SELECT trade_date FROM trading_calendar
                 WHERE exchange = ? AND is_open = 1 AND trade_date > ?
                 ORDER BY trade_date ASC LIMIT 1
                 """,
-                (exchange, day.isoformat()),
+                (effective_exchange, day.isoformat()),
             ).fetchone()
         if row is None:
             msg = (
@@ -455,13 +477,14 @@ class StateControlStore:
     def on_or_next_trading_day(self, day: date, *, exchange: str = "SSE") -> date:
         """Return ``day`` if open, else the first open trading day after ``day``."""
         with self._connect(readonly=True) as conn:
+            effective_exchange = self._resolve_calendar_exchange(conn, exchange)
             row = conn.execute(
                 """
                 SELECT trade_date FROM trading_calendar
                 WHERE exchange = ? AND is_open = 1 AND trade_date >= ?
                 ORDER BY trade_date ASC LIMIT 1
                 """,
-                (exchange, day.isoformat()),
+                (effective_exchange, day.isoformat()),
             ).fetchone()
         if row is None:
             msg = (
@@ -474,13 +497,14 @@ class StateControlStore:
     def prev_trading_day(self, day: date, *, exchange: str = "SSE") -> date:
         """Return the latest open trading day strictly before ``day``."""
         with self._connect(readonly=True) as conn:
+            effective_exchange = self._resolve_calendar_exchange(conn, exchange)
             row = conn.execute(
                 """
                 SELECT trade_date FROM trading_calendar
                 WHERE exchange = ? AND is_open = 1 AND trade_date < ?
                 ORDER BY trade_date DESC LIMIT 1
                 """,
-                (exchange, day.isoformat()),
+                (effective_exchange, day.isoformat()),
             ).fetchone()
         if row is None:
             msg = (
@@ -528,13 +552,14 @@ class StateControlStore:
     ) -> tuple[date | None, date | None]:
         """Return ``(min_open_date, max_open_date)`` recorded in the calendar."""
         with self._connect(readonly=True) as conn:
+            effective_exchange = self._resolve_calendar_exchange(conn, exchange)
             row = conn.execute(
                 """
                 SELECT MIN(trade_date) AS min_d, MAX(trade_date) AS max_d
                 FROM trading_calendar
                 WHERE exchange = ? AND is_open = 1
                 """,
-                (exchange,),
+                (effective_exchange,),
             ).fetchone()
         if row is None:
             return None, None
@@ -551,6 +576,7 @@ class StateControlStore:
         start_s = start.isoformat() if isinstance(start, date) else str(start)
         end_s = end.isoformat() if isinstance(end, date) else str(end)
         with self._connect(readonly=True) as conn:
+            effective_exchange = self._resolve_calendar_exchange(conn, exchange)
             rows = conn.execute(
                 """
                 SELECT trade_date FROM trading_calendar
@@ -558,7 +584,7 @@ class StateControlStore:
                   AND trade_date >= ? AND trade_date <= ?
                 ORDER BY trade_date ASC
                 """,
-                (exchange, start_s, end_s),
+                (effective_exchange, start_s, end_s),
             ).fetchall()
         return [date.fromisoformat(str(row["trade_date"])) for row in rows]
 
@@ -573,6 +599,7 @@ class StateControlStore:
         start_s = start.isoformat() if isinstance(start, date) else str(start)
         end_s = end.isoformat() if isinstance(end, date) else str(end)
         with self._connect(readonly=True) as conn:
+            effective_exchange = self._resolve_calendar_exchange(conn, exchange)
             rows = conn.execute(
                 """
                 SELECT exchange, trade_date, is_open, session_ordinal,
@@ -581,7 +608,7 @@ class StateControlStore:
                 WHERE exchange = ? AND trade_date >= ? AND trade_date <= ?
                 ORDER BY trade_date ASC
                 """,
-                (exchange, start_s, end_s),
+                (effective_exchange, start_s, end_s),
             ).fetchall()
         return [
             {

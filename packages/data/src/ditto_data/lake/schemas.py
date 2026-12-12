@@ -378,6 +378,9 @@ LAKE_SCHEMAS: Final[dict[str, SchemaMap]] = {
         "pay_date": pl.Date,
         "cash_div_tax": pl.Float64,
         "stk_div": pl.Float64,
+        "stk_bo_rate": pl.Float64,
+        "stk_co_rate": pl.Float64,
+        "share_listing_date": pl.Date,
         "div_proc": pl.String,
     },
     "ref_industry_member": {
@@ -409,6 +412,7 @@ def empty_lake_frame(dataset_key: str) -> pl.DataFrame:
 # callers and are filled with typed nulls during L1 schema alignment.
 _OPTIONAL_LAKE_COLUMNS: Final[dict[str, frozenset[str]]] = {
     "equity_financial_raw": frozenset({"operate_profit", "basic_eps"}),
+    "ref_dividend": frozenset({"stk_bo_rate", "stk_co_rate", "share_listing_date"}),
     "equity_financial_ttm": frozenset(
         {
             "op_profit_q",

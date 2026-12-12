@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import date, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 import polars as pl
 import pytest
 from ditto_data.lake.cache import LakeHotCache
 from ditto_data.lake.financial_ttm import (
+    _as_float,
     build_financial_ttm,
     deduplicate_financial_disclosures,
 )
@@ -316,3 +318,173 @@ def test_financial_ttm_causal_decomposition_and_future_restatement_sentinel(
     assert date(2025, 6, 30) in mon_pre["end_date"].to_list()
     # And 2025-10-20 sentinel restatement MUST NOT be visible at 2025-08-25!
     assert date(2025, 10, 20) not in mon_pre["f_ann_date"].to_list()
+
+
+@pytest.mark.unit
+def test_as_float_narrows_supported_types_cleanly() -> None:
+    """Standards #3: _as_float narrows bool, int, float, Decimal, str, non-finite."""
+    assert _as_float(None) is None
+    assert _as_float(True) is None
+    assert _as_float(False) is None
+    assert _as_float(42) == 42.0
+    assert _as_float(3.14) == pytest.approx(3.14)
+    assert _as_float(Decimal("12.50")) == pytest.approx(12.5)
+    assert _as_float(" 99.25 ") == pytest.approx(99.25)
+    assert _as_float("") is None
+    assert _as_float("not-a-number") is None
+    assert _as_float(float("nan")) is None
+    assert _as_float(float("inf")) is None
+    assert _as_float(Decimal("NaN")) is None
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_prior_period_restatement_refreshes_latest_active_ttm_without_reverting(
+    tmp_path: Path,
+) -> None:
+    """Correctness #8a: restating FY2023 after Q1 2024 refreshes Q1 2024 TTM."""
+    store = StateControlStore(tmp_path / "state")
+    _seed_calendar(store, date(2023, 1, 1), date(2025, 12, 31))
+
+    raw = pl.DataFrame(
+        {
+            "instrument_id": [1, 1, 1, 1],
+            "ts_code": ["000001.SZ"] * 4,
+            "end_date": [
+                date(2023, 3, 31),
+                date(2023, 12, 31),
+                date(2024, 3, 31),
+                # Prior-period restatement of FY2023 announced AFTER Q1 2024!
+                date(2023, 12, 31),
+            ],
+            "f_ann_date": [
+                date(2023, 4, 20),
+                date(2024, 3, 20),
+                date(2024, 4, 25),
+                date(2024, 5, 15),
+            ],
+            "ann_date": [
+                date(2023, 4, 20),
+                date(2024, 3, 20),
+                date(2024, 4, 25),
+                date(2024, 5, 15),
+            ],
+            "statement_type": ["merged"] * 4,
+            "report_type": [1, 1, 1, 1],
+            "update_flag": [0, 0, 0, 1],
+            "total_revenue": [100.0, 400.0, 120.0, 450.0],
+            "operate_profit": [20.0, 80.0, 25.0, 95.0],
+            "n_income": [10.0, 40.0, 15.0, 50.0],
+            "total_hldr_eqy_exc_min_int": [500.0, 520.0, 530.0, 525.0],
+            "total_assets": [1000.0, 1020.0, 1030.0, 1025.0],
+            "total_liab": [500.0, 500.0, 500.0, 500.0],
+            "n_cashflow_act": [12.0, 48.0, 16.0, 55.0],
+            "basic_eps": [0.10, 0.40, 0.15, 0.50],
+        }
+    )
+
+    ttm = build_financial_ttm(raw, control_store=store).frame
+    lake_root = tmp_path / "lake"
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    reader = LakePartitionReader(lake_root=lake_root)
+    qsvc = LakeQueryService(
+        cache=LakeHotCache(reader=reader, control_store=store),
+        control_store=store,
+    )
+    writer.write_partition("equity_financial_ttm", ttm, partition_key="all")
+
+    # Future sentinel: before 2024-05-15 POST_CLOSE, Q1 2024 TTM stays 420.0
+    before = qsvc.query(
+        "equity_financial_ttm", clock=QueryClock.pre_open(date(2024, 5, 15))
+    ).sort(["available_date", "end_date"])
+    last_before = before.tail(1).to_dicts()[0]
+    assert last_before["end_date"] == date(2024, 3, 31)
+    assert last_before["revenue_ttm"] == pytest.approx(420.0)
+    assert last_before["net_profit_ttm"] == pytest.approx(45.0)
+
+    # At 2024-05-15 POST_CLOSE: sorting by (available_date, end_date) must NOT revert
+    # backward to FY2023; latest row must be refreshed Q1 2024 (120+450-100 = 470)!
+    after = qsvc.query(
+        "equity_financial_ttm", clock=QueryClock.post_close(date(2024, 5, 15))
+    ).sort(["available_date", "end_date"])
+    last_after = after.tail(1).to_dicts()[0]
+    assert last_after["available_date"] == date(2024, 5, 15)
+    assert last_after["end_date"] == date(2024, 3, 31)
+    assert last_after["revenue_ttm"] == pytest.approx(470.0)
+    assert last_after["net_profit_ttm"] == pytest.approx(55.0)
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_standalone_late_fina_indicator_is_drained_and_emitted_causally(
+    tmp_path: Path,
+) -> None:
+    """Correctness #8b: fina_indicator announced after last raw statement is emitted."""
+    store = StateControlStore(tmp_path / "state")
+    _seed_calendar(store, date(2024, 1, 1), date(2025, 12, 31))
+
+    raw = pl.DataFrame(
+        {
+            "instrument_id": [1],
+            "ts_code": ["000001.SZ"],
+            "end_date": [date(2024, 3, 31)],
+            "f_ann_date": [date(2024, 4, 25)],
+            "ann_date": [date(2024, 4, 25)],
+            "statement_type": ["merged"],
+            "report_type": [1],
+            "update_flag": [0],
+            "total_revenue": [120.0],
+            "operate_profit": [25.0],
+            "n_income": [15.0],
+            "total_hldr_eqy_exc_min_int": [500.0],
+            "total_assets": [1000.0],
+            "total_liab": [500.0],
+            "n_cashflow_act": [16.0],
+            "basic_eps": [0.15],
+        }
+    )
+    # Arrives strictly later than last raw disclosure (Mon 2024-05-06)
+    fina = pl.DataFrame(
+        {
+            "instrument_id": [1],
+            "ts_code": ["000001.SZ"],
+            "end_date": [date(2024, 3, 31)],
+            "ann_date": [date(2024, 5, 6)],
+            "update_flag": [0],
+            "profit_dedt": [14.0],
+            "fcff": [11.0],
+            "q_roe": [4.5],
+            "bps": [6.25],
+        }
+    )
+
+    ttm = build_financial_ttm(raw, fina_indicator=fina, control_store=store).frame
+    lake_root = tmp_path / "lake"
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    reader = LakePartitionReader(lake_root=lake_root)
+    qsvc = LakeQueryService(
+        cache=LakeHotCache(reader=reader, control_store=store),
+        control_store=store,
+    )
+    writer.write_partition("equity_financial_ttm", ttm, partition_key="all")
+
+    # Before 2024-05-06 POST_CLOSE: late fina_indicator MUST NOT leak!
+    pre = qsvc.query(
+        "equity_financial_ttm", clock=QueryClock.pre_open(date(2024, 5, 6))
+    ).sort(["available_date", "end_date"])
+    assert pre.height == 1
+    assert pre.to_dicts()[0]["profit_dedt_q"] is None
+    assert pre.to_dicts()[0]["bps"] is None
+
+    # At 2024-05-06 POST_CLOSE: drained fina_indicator row merges with raw fields
+    post = qsvc.query(
+        "equity_financial_ttm", clock=QueryClock.post_close(date(2024, 5, 6))
+    ).sort(["available_date", "end_date"])
+    assert post.height == 2
+    latest = post.tail(1).to_dicts()[0]
+    assert latest["available_date"] == date(2024, 5, 6)
+    assert latest["end_date"] == date(2024, 3, 31)
+    assert latest["revenue_q"] == pytest.approx(120.0)
+    assert latest["profit_dedt_q"] == pytest.approx(14.0)
+    assert latest["roe_q"] == pytest.approx(0.045)
+    assert latest["bps"] == pytest.approx(6.25)

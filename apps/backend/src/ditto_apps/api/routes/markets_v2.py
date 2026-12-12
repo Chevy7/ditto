@@ -10,7 +10,7 @@ from dishka import FromComponent
 from dishka.integrations.fastapi import inject
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.markets_v2 import (
-    EtfRotationView,
+    ETFRotationView,
     IndustryHeatmapView,
     MacroQuadrantsView,
     MarketsV2QueryService,
@@ -25,9 +25,9 @@ from ditto_apps.models.markets_v2 import (
     CnUsSpreadQuadrantResponse,
     ErpBandPointResponse,
     ErpBandQuadrantResponse,
-    EtfRotationGroupResponse,
-    EtfRotationItemResponse,
-    EtfRotationResponse,
+    ETFRotationGroupResponse,
+    ETFRotationItemResponse,
+    ETFRotationResponse,
     FedLiquidityPointResponse,
     FedLiquidityQuadrantResponse,
     FuturesBasisLatestResponse,
@@ -248,8 +248,8 @@ def _to_industry_heatmap_response(
     )
 
 
-def _to_etf_rotation_response(view: EtfRotationView) -> EtfRotationResponse:
-    return EtfRotationResponse(
+def _to_etf_rotation_response(view: ETFRotationView) -> ETFRotationResponse:
+    return ETFRotationResponse(
         clock=(
             QueryClockBoundaryResponse(
                 as_of_date=view.clock.as_of_date.isoformat(),
@@ -261,11 +261,11 @@ def _to_etf_rotation_response(view: EtfRotationView) -> EtfRotationResponse:
         data_available=view.data_available,
         trade_date=_iso_opt(view.trade_date),
         groups=[
-            EtfRotationGroupResponse(
+            ETFRotationGroupResponse(
                 asset_class_group=grp.asset_class_group,
                 count=grp.count,
                 items=[
-                    EtfRotationItemResponse(
+                    ETFRotationItemResponse(
                         instrument_id=it.instrument_id,
                         ts_code=it.ts_code,
                         name=it.name,
@@ -348,14 +348,14 @@ async def get_markets_industry_heatmap(
 
 @router.get(
     "/etf-rotation",
-    response_model=APIResponse[EtfRotationResponse],
+    response_model=APIResponse[ETFRotationResponse],
     operation_id="get_markets_etf_rotation",
 )
 @inject
 async def get_markets_etf_rotation(
     service: Annotated[MarketsV2QueryService, FromComponent()],
     query: Annotated[MarketsClockQueryParams, Query()],
-) -> APIResponse[EtfRotationResponse]:
+) -> APIResponse[ETFRotationResponse]:
     """Read PIT-truncated 6-bucket ETF asset-class momentum and flow rotation board."""
     view = await asyncio.to_thread(
         service.get_etf_rotation,

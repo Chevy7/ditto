@@ -5,11 +5,17 @@ from __future__ import annotations
 from datetime import date
 from pathlib import Path
 
+import polars as pl
 import pytest
 from ditto_data.errors import IdentifierNotFoundError
+from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.services.metadata_service import MetadataService
 from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_kernel import AmbiguousTickerError
+from ditto_kernel.query_clock import QueryClock
 
 
 @pytest.fixture
@@ -148,3 +154,82 @@ class TestResolveSourceTicker:
 
         err_msg = str(exc_info.value).lower()
         assert "未找到" in str(exc_info.value) or "not found" in err_msg
+
+
+@pytest.mark.unit
+def test_find_industries_reads_canonical_ref_industry_member_columns(
+    tmp_path: Path,
+) -> None:
+    """Correctness #24: find_industries selects industry_code and industry_name."""
+    store = StateControlStore(tmp_path / "state")
+    lake_root = tmp_path / "lake"
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    reader = LakePartitionReader(lake_root=lake_root)
+    query_svc = LakeQueryService(
+        cache=LakeHotCache(reader=reader, control_store=store),
+        control_store=store,
+    )
+    writer.write_partition(
+        "ref_industry_member",
+        pl.DataFrame(
+            {
+                "instrument_id": [1, 2, 3],
+                "ts_code": ["000001.SZ", "600036.SH", "600519.SH"],
+                "industry_code": ["801780.SI", "801780.SI", "801120.SI"],
+                "industry_name": ["银行", "银行", "食品饮料"],
+                "effective_from": [date(2020, 1, 1)] * 3,
+                "effective_to": [None, None, None],
+            },
+            schema_overrides={"effective_to": pl.Date},
+        ),
+        partition_key="all",
+    )
+    svc = MetadataService(control_store=store, lake_query=query_svc)
+    industries = svc.instrument.find_industries(
+        clock=QueryClock.post_close(date(2026, 6, 1))
+    )
+    assert industries.columns == ["industry_id", "industry_name"]
+    assert industries.to_dicts() == [
+        {"industry_id": "801120.SI", "industry_name": "食品饮料"},
+        {"industry_id": "801780.SI", "industry_name": "银行"},
+    ]
+
+
+@pytest.mark.unit
+def test_find_securities_handles_sparse_nullable_columns_beyond_100_rows(
+    tmp_path: Path,
+) -> None:
+    """Regression: >100 rows with delist_date=None before row 105 must not crash."""
+    store = StateControlStore(tmp_path / "state")
+    rows: list[InstrumentMasterRow] = []
+    for idx in range(1, 111):
+        is_delisted = idx == 105
+        is_etf = idx == 106
+        rows.append(
+            InstrumentMasterRow(
+                instrument_id=1_000_000 + idx,
+                ts_code=f"{idx:06d}.{'SH' if is_etf else 'SZ'}",
+                ticker=f"{idx:06d}",
+                name=f"标的{idx}",
+                asset_class="etf" if is_etf else "stock",
+                exchange="SSE" if is_etf else "SZSE",
+                board=None if idx <= 104 else "MAIN",
+                list_date=date(2020, 1, 2),
+                delist_date=date(2026, 6, 30) if is_delisted else None,
+                is_active=not is_delisted,
+                etf_category="broad_index" if is_etf else None,
+                settlement_cycle=1 if is_etf else None,
+                limit_pct=0.10 if is_etf else None,
+                nav_lag_days=0 if is_etf else None,
+            )
+        )
+    store.upsert_instruments(rows)
+    svc = MetadataService(control_store=store)
+
+    all_sec = svc.find_securities()
+    assert all_sec.height == 110
+    delisted = all_sec.filter(pl.col("instrument_id") == 1_000_105).to_dicts()[0]
+    assert delisted["delist_date"] == "2026-06-30"
+    etf_df = svc.instrument.find_etf_reference()
+    assert etf_df.height == 1
+    assert etf_df.to_dicts()[0]["etf_category"] == "broad_index"

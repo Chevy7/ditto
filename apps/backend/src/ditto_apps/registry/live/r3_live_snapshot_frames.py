@@ -369,7 +369,7 @@ def align_instrument_lifecycle(
             )
             & (
                 pl.col("_delist_date").is_null()
-                | (pl.col("trade_date") <= pl.col("_delist_date"))
+                | (pl.col("trade_date") < pl.col("_delist_date"))
             )
         )
         .drop("_list_date", "_delist_date")

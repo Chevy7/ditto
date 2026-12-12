@@ -149,12 +149,14 @@ class AppBuilderFactory(Provider):
         runtime_builder: StrategyRuntimeBuilder,
         lake_market: LakeMarketReader,
         artifacts: StrategyArtifactService,
+        metadata_service: MetadataService,
     ) -> PrepareStrategyInputs:
         """策略切片构建器."""
         return PrepareStrategyInputs(
             resolve_runtime=runtime_builder.build_published_runtime,
             lake_market=lake_market,
             artifact_service=artifacts,
+            metadata_service=metadata_service,
         )
 
     @provide

@@ -148,15 +148,18 @@ def _record_trade_flow(
     event: AccountEvent,
     gross_map: dict[InstrumentId, Decimal],
     qty_map: dict[InstrumentId, Decimal],
+    direction: Decimal = Decimal(1),
 ) -> None:
     iid = event.instrument_id
     if iid is None:
         return
-    gross_map[iid] = _money(gross_map.get(iid, _ZERO) + event.gross_amount)
-    qty_map[iid] = _quantity(qty_map.get(iid, _ZERO) + event.quantity)
+    gross_map[iid] = _money(gross_map.get(iid, _ZERO) + direction * event.gross_amount)
+    qty_map[iid] = _quantity(qty_map.get(iid, _ZERO) + direction * event.quantity)
     trade_fee = _money(event.fees + event.tax)
-    flows.fees_and_taxes = _money(flows.fees_and_taxes - trade_fee)
-    flows.inst_fees[iid] = _money(flows.inst_fees.get(iid, _ZERO) - trade_fee)
+    flows.fees_and_taxes = _money(flows.fees_and_taxes - direction * trade_fee)
+    flows.inst_fees[iid] = _money(
+        flows.inst_fees.get(iid, _ZERO) - direction * trade_fee
+    )
 
 
 def _record_transfer_flow(
@@ -168,12 +171,59 @@ def _record_transfer_flow(
     iid = event.instrument_id
     if iid is None:
         return
-    delta = _money(sign * event.gross_amount)
+    transfer_value = (
+        event.gross_amount
+        if event.gross_amount != _ZERO
+        else _money(event.quantity * event.price)
+    )
+    delta = _money(sign * transfer_value)
     flows.transfers_net[iid] = _money(flows.transfers_net.get(iid, _ZERO) + delta)
     flows.net_security_transfers = _money(flows.net_security_transfers + delta)
 
 
-def _aggregate_period_events(period_events: tuple[AccountEvent, ...]) -> _PeriodFlows:
+def _apply_event_flow(
+    flows: _PeriodFlows,
+    *,
+    event: AccountEvent,
+    direction: Decimal,
+) -> None:
+    etype = event.replacement_event_type or event.event_type
+    if etype in _EXTERNAL_FLOW_TYPES:
+        flows.net_external_flow = _money(
+            flows.net_external_flow + direction * event.net_cash
+        )
+    elif etype in _CASH_INCOME_TYPES:
+        flows.cash_income = _money(flows.cash_income + direction * event.net_cash)
+    elif etype in _FEE_TAX_TYPES:
+        charge = _money(event.gross_amount + event.fees + event.tax)
+        flows.fees_and_taxes = _money(flows.fees_and_taxes - direction * charge)
+    elif etype is AccountEventType.BUY:
+        _record_trade_flow(
+            flows,
+            event=event,
+            gross_map=flows.buys_gross,
+            qty_map=flows.buys_qty,
+            direction=direction,
+        )
+    elif etype is AccountEventType.SELL:
+        _record_trade_flow(
+            flows,
+            event=event,
+            gross_map=flows.sells_gross,
+            qty_map=flows.sells_qty,
+            direction=direction,
+        )
+    elif etype in _TRANSFER_IN_TYPES:
+        _record_transfer_flow(flows, event=event, sign=direction)
+    elif etype is AccountEventType.TRANSFER_OUT:
+        _record_transfer_flow(flows, event=event, sign=-direction)
+
+
+def _aggregate_period_flows(
+    *,
+    effective_up_to_prev: tuple[AccountEvent, ...],
+    effective_up_to_curr: tuple[AccountEvent, ...],
+) -> _PeriodFlows:
     flows = _PeriodFlows(
         buys_gross={},
         buys_qty={},
@@ -182,33 +232,14 @@ def _aggregate_period_events(period_events: tuple[AccountEvent, ...]) -> _Period
         transfers_net={},
         inst_fees={},
     )
-    for event in period_events:
-        etype = event.replacement_event_type or event.event_type
-        if etype in _EXTERNAL_FLOW_TYPES:
-            flows.net_external_flow = _money(flows.net_external_flow + event.net_cash)
-        elif etype in _CASH_INCOME_TYPES:
-            flows.cash_income = _money(flows.cash_income + event.net_cash)
-        elif etype in _FEE_TAX_TYPES:
-            charge = _money(event.gross_amount + event.fees + event.tax)
-            flows.fees_and_taxes = _money(flows.fees_and_taxes - charge)
-        elif etype is AccountEventType.BUY:
-            _record_trade_flow(
-                flows,
-                event=event,
-                gross_map=flows.buys_gross,
-                qty_map=flows.buys_qty,
-            )
-        elif etype is AccountEventType.SELL:
-            _record_trade_flow(
-                flows,
-                event=event,
-                gross_map=flows.sells_gross,
-                qty_map=flows.sells_qty,
-            )
-        elif etype in _TRANSFER_IN_TYPES:
-            _record_transfer_flow(flows, event=event, sign=Decimal(1))
-        elif etype is AccountEventType.TRANSFER_OUT:
-            _record_transfer_flow(flows, event=event, sign=Decimal(-1))
+    prev_ids = {event.event_id for event in effective_up_to_prev}
+    curr_ids = {event.event_id for event in effective_up_to_curr}
+    for event in effective_up_to_curr:
+        if event.event_id not in prev_ids:
+            _apply_event_flow(flows, event=event, direction=Decimal(1))
+    for event in effective_up_to_prev:
+        if event.event_id not in curr_ids:
+            _apply_event_flow(flows, event=event, direction=Decimal(-1))
     return flows
 
 
@@ -224,6 +255,45 @@ def _resolve_unit_price(
     return None
 
 
+def _compute_sold_contribution(
+    *,
+    prev_qty: Decimal,
+    prev_px: Decimal | None,
+    buy_amt: Decimal,
+    buy_q: Decimal,
+    sell_amt: Decimal,
+    sell_q: Decimal,
+) -> Decimal:
+    """Split realized sold contribution across prior holdings and intraday buys."""
+    if sell_q <= _ZERO:
+        return _ZERO
+    sold_from_prev = (
+        min(sell_q, prev_qty) if prev_px is not None and prev_qty > _ZERO else _ZERO
+    )
+    remaining_sell_q = sell_q - sold_from_prev
+    sold_from_buy = (
+        min(remaining_sell_q, buy_q)
+        if buy_q > _ZERO and remaining_sell_q > _ZERO
+        else _ZERO
+    )
+    covered_q = sold_from_prev + sold_from_buy
+    if covered_q <= _ZERO:
+        return _ZERO
+    proceeds = sell_amt if covered_q == sell_q else (sell_amt * covered_q / sell_q)
+    prev_cost = (
+        prev_px * sold_from_prev
+        if sold_from_prev > _ZERO and prev_px is not None
+        else _ZERO
+    )
+    if sold_from_buy <= _ZERO:
+        buy_cost = _ZERO
+    elif sold_from_buy == buy_q:
+        buy_cost = buy_amt
+    else:
+        buy_cost = buy_amt * sold_from_buy / buy_q
+    return _money(proceeds - prev_cost - buy_cost)
+
+
 def _compute_holding_contributions(
     *,
     prev_pos_map: Mapping[InstrumentId, PortfolioPositionSnapshot],
@@ -237,7 +307,8 @@ def _compute_holding_contributions(
         | set(curr_pos_map)
         | set(flows.buys_gross)
         | set(flows.sells_gross)
-        | set(flows.transfers_net),
+        | set(flows.transfers_net)
+        | set(flows.inst_fees),
         key=int,
     )
     contributions: list[DailyHoldingContribution] = []
@@ -254,6 +325,7 @@ def _compute_holding_contributions(
         curr_px = _resolve_unit_price(curr_p, curr_prices, iid)
 
         buy_amt = flows.buys_gross.get(iid, _ZERO)
+        buy_q = flows.buys_qty.get(iid, _ZERO)
         sell_amt = flows.sells_gross.get(iid, _ZERO)
         sell_q = flows.sells_qty.get(iid, _ZERO)
         xfer_amt = flows.transfers_net.get(iid, _ZERO)
@@ -264,10 +336,13 @@ def _compute_holding_contributions(
 
         # Split pre_fee into sold_contribution + held_contribution so the two
         # parts always sum identically to pre_fee.
-        sold_part = (
-            _money(sell_amt - prev_px * sell_q)
-            if sell_q > _ZERO and prev_px is not None
-            else _ZERO
+        sold_part = _compute_sold_contribution(
+            prev_qty=prev_qty,
+            prev_px=prev_px,
+            buy_amt=buy_amt,
+            buy_q=buy_q,
+            sell_amt=sell_amt,
+            sell_q=sell_q,
         )
         held_part = _money(pre_fee - sold_part)
 
@@ -357,16 +432,22 @@ def compute_daily_pnl_reconciliation(
         valuation_prices=curr_prices,
     )
 
-    # Effective events strictly inside (prev_as_of, as_of] after reversal/correction.
+    # Net effective event delta between prev_as_of and as_of so cross-day
+    # reversals and corrections targeting prior-day events reconcile exactly.
+    effective_up_to_prev = (
+        resolve_effective_events(
+            tuple(e for e in event_tuple if e.trade_date <= prev_as_of)
+        )
+        if prev_as_of is not None
+        else ()
+    )
     effective_up_to_curr = resolve_effective_events(
         tuple(e for e in event_tuple if e.trade_date <= as_of)
     )
-    period_events = tuple(
-        e
-        for e in effective_up_to_curr
-        if prev_as_of is None or e.trade_date > prev_as_of
+    flows = _aggregate_period_flows(
+        effective_up_to_prev=effective_up_to_prev,
+        effective_up_to_curr=effective_up_to_curr,
     )
-    flows = _aggregate_period_events(period_events)
 
     prev_pos_map = (
         {p.instrument_id: p for p in prev_snap.positions}

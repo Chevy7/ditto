@@ -353,14 +353,16 @@ def build_factor_bundle[CompiledT: _CompiledExpressionSet](
         trade_date=ctx.time_context.trade_date,
     )
 
-    required_valuation = {
+    required_fundamentals = {
         dependency.removeprefix("fundamentals.")
         for expression in compiled.expressions
         for dependency in expression.analysis.dependencies
-    } & {"earnings_per_share", "eps_valuation_close"}
+        if dependency.startswith("fundamentals.")
+        or dependency in {"earnings_per_share", "eps_valuation_close"}
+    }
     scoring_market = scoring_market.with_columns(
         pl.lit(None, dtype=pl.Float64).alias(column)
-        for column in sorted(required_valuation.difference(scoring_market.columns))
+        for column in sorted(required_fundamentals.difference(scoring_market.columns))
     )
 
     incomplete = (

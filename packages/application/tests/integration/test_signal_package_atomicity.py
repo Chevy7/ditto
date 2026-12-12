@@ -456,11 +456,6 @@ def test_failed_lake_replacement_restores_original_pending_intents(
     )
     write_equity_bars(fx.writer, bars)
     first_version = fx.lake_market.version_id("equity_daily")
-    write_equity_bars(
-        fx.writer, bars.with_columns((pl.col("close") + 1.0).alias("close"))
-    )
-    next_version = fx.lake_market.version_id("equity_daily")
-    assert next_version != first_version
 
     pool, trade, artifacts = _stores(tmp_path)
     try:
@@ -468,6 +463,11 @@ def test_failed_lake_replacement_restores_original_pending_intents(
         first = _publish(publisher, data_version_id=first_version)
         if phase != "initial":
             publisher.finalize(first)
+            write_equity_bars(
+                fx.writer, bars.with_columns((pl.col("close") + 1.0).alias("close"))
+            )
+            next_version = fx.lake_market.version_id("equity_daily")
+            assert next_version != first_version
             pending = _publish(publisher, data_version_id=next_version)
         else:
             pending = first

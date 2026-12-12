@@ -3,37 +3,41 @@
 from __future__ import annotations
 
 import math
-import sqlite3
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import date, timedelta
-from typing import Final, Literal, cast
+from typing import Final
 
 import polars as pl
 from ditto_data.lake.query_service import LakeQueryService
-from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
-from ditto_kernel.query_clock import QueryClock
+from ditto_data.state.control_store import (
+    DQAnomalyRow,
+    DQDisposition,
+    DQSeverity,
+    InstrumentMasterRow,
+    StateControlStore,
+)
+from ditto_kernel.query_clock import POST_CLOSE, QueryClock
 
 __all__ = [
     "count_limit_list_on_date",
     "extract_fred_series",
     "get_instrument_master",
     "latest_visible_date",
+    "latest_visible_etf_nav",
+    "list_visible_instrument_dq_anomalies",
     "load_instrument_master",
     "normalize_usd_billions",
     "normalize_yield_decimal",
     "query_recent_with_fallback",
     "resolve_default_clock",
+    "resolve_lagged_etf_premium",
     "resolve_latest_watermark_clock",
     "safe_float",
     "safe_int",
     "subtract_years",
 ]
 
-type _AssetClassLiteral = Literal["stock", "etf", "index", "futures"]
-
-_VALID_ASSET_CLASSES: Final[frozenset[str]] = frozenset(
-    {"stock", "etf", "index", "futures"}
-)
+_OPEN_DQ_DISPOSITIONS: Final[frozenset[str]] = frozenset({"open", "quarantined"})
 _LIMIT_UP_TOKENS: Final[frozenset[str]] = frozenset({"U", "UP", "LIMIT_UP"})
 _LIMIT_DOWN_TOKENS: Final[frozenset[str]] = frozenset({"D", "DOWN", "LIMIT_DOWN"})
 _LIMIT_BROKEN_TOKENS: Final[frozenset[str]] = frozenset({"Z", "BROKEN", "ZHA"})
@@ -113,70 +117,43 @@ def resolve_latest_watermark_clock(
     return QueryClock.post_close(max(latest_dates))
 
 
-def _parse_optional_date(raw: object) -> date | None:
+def _coerce_optional_date(raw: object) -> date | None:
     if raw is None or raw == "":
         return None
-    return date.fromisoformat(str(raw))
+    if isinstance(raw, date):
+        return raw
+    try:
+        return date.fromisoformat(str(raw)[:10])
+    except ValueError:
+        return None
 
 
-def _row_to_instrument_master(row: sqlite3.Row) -> InstrumentMasterRow:
-    raw_asset_class = str(row["asset_class"])
-    asset_class: _AssetClassLiteral = (
-        cast(_AssetClassLiteral, raw_asset_class)
-        if raw_asset_class in _VALID_ASSET_CLASSES
-        else "stock"
-    )
-    return InstrumentMasterRow(
-        instrument_id=int(row["instrument_id"]),
-        ts_code=str(row["ts_code"]),
-        ticker=str(row["ticker"]),
-        name=str(row["name"]),
-        asset_class=asset_class,
-        exchange=str(row["exchange"]),
-        board=str(row["board"]) if row["board"] is not None else None,
-        list_date=_parse_optional_date(row["list_date"]),
-        delist_date=_parse_optional_date(row["delist_date"]),
-        is_active=bool(row["is_active"]),
-        etf_category=(
-            str(row["etf_category"]) if row["etf_category"] is not None else None
-        ),
-        settlement_cycle=(
-            int(row["settlement_cycle"])
-            if row["settlement_cycle"] is not None
-            else None
-        ),
-        limit_pct=(float(row["limit_pct"]) if row["limit_pct"] is not None else None),
-        nav_lag_days=(
-            int(row["nav_lag_days"]) if row["nav_lag_days"] is not None else None
-        ),
-    )
+def _coerce_dq_severity(raw: object) -> DQSeverity:
+    value = str(raw)
+    if value == "L1_REJECT_WRITE":
+        return "L1_REJECT_WRITE"
+    if value == "L2_QUARANTINE_ROW":
+        return "L2_QUARANTINE_ROW"
+    return "L3_DEGRADE_WITH_BADGE"
+
+
+def _coerce_dq_disposition(raw: object) -> DQDisposition:
+    value = str(raw)
+    if value == "quarantined":
+        return "quarantined"
+    if value == "resolved":
+        return "resolved"
+    if value == "ignored":
+        return "ignored"
+    return "open"
 
 
 def get_instrument_master(
     control_store: StateControlStore,
     instrument_id: int,
 ) -> InstrumentMasterRow | None:
-    """Read one ``instrument_master`` row from Tier 2 SQLite in read-only mode."""
-    uri = f"file:{control_store.db_path.as_posix()}?mode=ro"
-    conn = sqlite3.connect(uri, uri=True, timeout=30.0)
-    conn.row_factory = sqlite3.Row
-    try:
-        row = conn.execute(
-            """
-            SELECT
-                instrument_id, ts_code, ticker, name, asset_class, exchange, board,
-                list_date, delist_date, is_active, etf_category, settlement_cycle,
-                limit_pct, nav_lag_days
-            FROM instrument_master
-            WHERE instrument_id = ?
-            """,
-            (instrument_id,),
-        ).fetchone()
-    finally:
-        conn.close()
-    if row is None:
-        return None
-    return _row_to_instrument_master(row)
+    """Read one ``instrument_master`` row via ``StateControlStore``."""
+    return control_store.get_instrument(instrument_id)
 
 
 def load_instrument_master(
@@ -186,32 +163,102 @@ def load_instrument_master(
     asset_class: str | None = None,
     is_active: bool | None = None,
 ) -> list[InstrumentMasterRow]:
-    """Load ``instrument_master`` rows from Tier 2 SQLite in read-only mode."""
-    active_flag = None if is_active is None else (1 if is_active else 0)
-    uri = f"file:{control_store.db_path.as_posix()}?mode=ro"
-    conn = sqlite3.connect(uri, uri=True, timeout=30.0)
-    conn.row_factory = sqlite3.Row
-    try:
-        rows = conn.execute(
-            """
-            SELECT
-                instrument_id, ts_code, ticker, name, asset_class, exchange, board,
-                list_date, delist_date, is_active, etf_category, settlement_cycle,
-                limit_pct, nav_lag_days
-            FROM instrument_master
-            WHERE (? IS NULL OR asset_class = ?)
-              AND (? IS NULL OR is_active = ?)
-            ORDER BY instrument_id ASC
-            """,
-            (asset_class, asset_class, active_flag, active_flag),
-        ).fetchall()
-    finally:
-        conn.close()
-    parsed = [_row_to_instrument_master(row) for row in rows]
-    if instrument_ids is None:
-        return parsed
-    allowed = {int(iid) for iid in instrument_ids}
-    return [row for row in parsed if row.instrument_id in allowed]
+    """Load ``instrument_master`` rows via ``StateControlStore``."""
+    return control_store.list_instruments(
+        asset_class=asset_class,
+        is_active=is_active,
+        instrument_ids=instrument_ids,
+    )
+
+
+def list_visible_instrument_dq_anomalies(
+    control_store: StateControlStore,
+    instrument_id: int,
+    *,
+    clock: QueryClock,
+    dispositions: frozenset[str] = _OPEN_DQ_DISPOSITIONS,
+    limit: int = 200,
+) -> list[DQAnomalyRow]:
+    """List PIT-visible DQ anomalies for one instrument under ``QueryClock``."""
+    collected: dict[int, DQAnomalyRow] = {}
+    for disp in sorted(dispositions):
+        raw_rows = control_store.list_instrument_dq_anomalies(
+            instrument_id,
+            disposition=disp,
+            limit=limit,
+        )
+        for raw in raw_rows:
+            td = _coerce_optional_date(raw.get("trade_date"))
+            if td is None:
+                continue
+            if clock.phase == POST_CLOSE:
+                if td > clock.as_of_date:
+                    continue
+            elif td >= clock.as_of_date:
+                continue
+            raw_anomaly_id = safe_int(raw.get("anomaly_id"))
+            if raw_anomaly_id is None:
+                continue
+            raw_iid = safe_int(raw.get("instrument_id"))
+            collected[raw_anomaly_id] = DQAnomalyRow(
+                anomaly_id=raw_anomaly_id,
+                dataset_key=str(raw.get("dataset_key") or ""),
+                trade_date=td,
+                instrument_id=raw_iid,
+                ts_code=(
+                    str(raw["ts_code"]) if raw.get("ts_code") is not None else None
+                ),
+                severity=_coerce_dq_severity(raw.get("severity")),
+                rule_code=str(raw.get("rule_code") or ""),
+                reason=str(raw.get("reason") or ""),
+                disposition=_coerce_dq_disposition(raw.get("disposition")),
+                detected_at=str(raw.get("detected_at") or ""),
+                resolved_at=(
+                    str(raw["resolved_at"])
+                    if raw.get("resolved_at") is not None
+                    else None
+                ),
+            )
+    return sorted(
+        collected.values(),
+        key=lambda row: (row.detected_at, row.anomaly_id),
+        reverse=True,
+    )
+
+
+def latest_visible_etf_nav(
+    history: Sequence[Mapping[str, object]],
+) -> tuple[date | None, float | None]:
+    """Reverse-scan ascending ETF bars for latest visible ``(nav_as_of_date, nav)``."""
+    for row in reversed(history):
+        nav_d = row.get("nav_as_of_date")
+        unit_nav = safe_float(row.get("unit_nav"))
+        if isinstance(nav_d, date) and unit_nav is not None and unit_nav > 0.0:
+            return nav_d, unit_nav
+    return None, None
+
+
+def resolve_lagged_etf_premium(
+    history: Sequence[Mapping[str, object]],
+    *,
+    latest_close: float | None,
+    latest_trade_date: date | None,
+    existing_lagged_premium: float | None,
+) -> tuple[date | None, float | None]:
+    """Resolve ``(nav_as_of_date, lagged_premium_rate)`` from PIT-visible ETF bars."""
+    nav_as_of, latest_unit_nav = latest_visible_etf_nav(history)
+    lagged_prem = existing_lagged_premium
+    if (
+        lagged_prem is None
+        and latest_close is not None
+        and latest_unit_nav is not None
+        and latest_unit_nav > 0.0
+        and nav_as_of is not None
+        and latest_trade_date is not None
+        and nav_as_of < latest_trade_date
+    ):
+        lagged_prem = (latest_close - latest_unit_nav) / latest_unit_nav
+    return nav_as_of, lagged_prem
 
 
 def normalize_yield_decimal(value: float, unit: str | None = None) -> float:

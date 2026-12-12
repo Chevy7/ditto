@@ -216,8 +216,7 @@ def test_etf_candidate_snapshot_and_20_session_comparison(tmp_path: Path) -> Non
             )
             assert snap_resp.status_code == 200, snap_resp.text
             snaps = snap_resp.json()["data"]
-            assert len(snaps) == 1
-            assert snaps[0].startswith("lake-v2")
+            assert snaps == [version_id]
 
             # Naive cutoff is rejected.
             naive = client.get(

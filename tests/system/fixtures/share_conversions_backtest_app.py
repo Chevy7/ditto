@@ -109,8 +109,8 @@ def _etf_price(ticker: str, days: list[date]) -> list[dict[str, object]]:
                 "pre_close": 0.596
                 if ticker == "159941.SZ" and day == _SPLIT
                 else previous,
-                "volume": 0.0 if halted else 1_000_000.0,
-                "amount": 0.0 if halted else price * 100_000.0,
+                "volume": 0.0 if halted else 100_000_000.0,
+                "amount": 0.0 if halted else price * 100_000_000.0,
             }
         )
         previous = price

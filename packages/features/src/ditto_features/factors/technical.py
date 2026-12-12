@@ -45,12 +45,10 @@ _rsi_specs: dict[str, FactorSpec] = {
         id=f"rsi_{n}",
         expression=(
             "if_else("
-            + f"ts_mean(max2(returns_1, 0), {n}) "
-            + f"+ ts_mean(max2(-returns_1, 0), {n}) == 0, "
+            + f"ts_mean(abs(returns_1), {n}) == 0, "
             + "50, "
-            + f"100 * ts_mean(max2(returns_1, 0), {n}) "
-            + f"/ (ts_mean(max2(returns_1, 0), {n}) "
-            + f"+ ts_mean(max2(-returns_1, 0), {n}))"
+            + f"50 * (ts_mean(returns_1 + abs(returns_1), {n}) "
+            + f"/ ts_mean(abs(returns_1), {n}))"
             + ")"
         ),
         dependencies=("returns_1",),

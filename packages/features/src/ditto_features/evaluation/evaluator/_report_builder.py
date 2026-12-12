@@ -13,6 +13,7 @@ from ditto_features.evaluation.metrics import (
     performance_attribution,
     regime_adjusted_ic,
 )
+from ditto_features.evaluation.metrics.ic_report import RegimeICOptions
 from ditto_features.evaluation.report import (
     FactorEvaluationReport,
     FactorExposureResult,
@@ -89,6 +90,42 @@ class OptionalAnalysisData:
     performance_attribution: PerformanceAttributionResult | None
 
 
+def _realized_market_returns_from_close(
+    close_df: pl.DataFrame | None,
+    *,
+    date_dtype: pl.DataType,
+) -> pl.DataFrame | None:
+    """Compute strictly causal 1-day realized returns from prices <= t."""
+    if close_df is None or close_df.is_empty():
+        return None
+    if not {"trade_date", "instrument_id", "close"}.issubset(close_df.columns):
+        return None
+
+    frame = close_df.select("trade_date", "instrument_id", "close")
+    src_dtype = frame.schema["trade_date"]
+    if src_dtype != date_dtype:
+        if src_dtype == pl.String and date_dtype == pl.Date:
+            frame = frame.with_columns(pl.col("trade_date").str.to_date())
+        elif src_dtype == pl.Date and date_dtype == pl.String:
+            frame = frame.with_columns(pl.col("trade_date").dt.to_string("%Y-%m-%d"))
+
+    close_f = pl.col("close").cast(pl.Float64)
+    prev_close = close_f.shift(1).over("instrument_id")
+    realized = (
+        frame.sort(["instrument_id", "trade_date"])
+        .with_columns(
+            pl.when(prev_close.is_finite() & (prev_close > 0.0) & close_f.is_finite())
+            .then(close_f / prev_close - 1.0)
+            .otherwise(None)
+            .alias("realized_return")
+        )
+        .select("trade_date", "realized_return")
+        .drop_nulls()
+        .filter(pl.col("realized_return").is_finite())
+    )
+    return None if realized.is_empty() else realized
+
+
 def compute_optional_analysis(
     *,
     factor_df: pl.DataFrame,
@@ -97,7 +134,7 @@ def compute_optional_analysis(
     q_ret_df: pl.DataFrame,
     config: EvaluationConfig,
     risk_dfs: dict[str, pl.DataFrame],
-    ppw: int,
+    close_df: pl.DataFrame | None = None,
 ) -> OptionalAnalysisData:
     """计算可选分析: Fama-MacBeth / 因子暴露 / 情景 IC / 绩效归因."""
     # Fama-MacBeth 回归和因子暴露分析
@@ -117,21 +154,40 @@ def compute_optional_analysis(
                 return_df=return_df,
             )
 
-    # 情景调整 IC（使用外部市场收益率驱动的因果波动率 Regime，绝不按 |IC| 切分）
+    # 情景调整 IC（使用严格因果的已实现市场收益率波动率 Regime，绝不按 |IC| 切分）
     regime_ic_result: RegimeICResult | None = None
     if config.run_regime_ic:
-        regime_ic_result = regime_adjusted_ic(
-            rank_ic_df,
-            market_returns=return_df,
-            market_return_col="forward_return",
+        date_dtype = (
+            rank_ic_df.schema["trade_date"]
+            if "trade_date" in rank_ic_df.columns
+            else pl.Date()
         )
+        realized_mkt = _realized_market_returns_from_close(
+            close_df,
+            date_dtype=date_dtype,
+        )
+        if realized_mkt is not None:
+            regime_ic_result = regime_adjusted_ic(
+                rank_ic_df,
+                market_returns=realized_mkt,
+                market_return_col="realized_return",
+            )
+        else:
+            regime_ic_result = regime_adjusted_ic(
+                rank_ic_df,
+                market_returns=return_df,
+                market_return_col="forward_return",
+                options=RegimeICOptions(
+                    return_horizon=max(config.holding_period, 1),
+                ),
+            )
 
     # 绩效归因
     pa_result: PerformanceAttributionResult | None = None
     if config.run_performance_attribution:
         pa_result = performance_attribution(
             q_ret_df,
-            periods_per_year=ppw,
+            periods_per_year=config.periods_per_year,
         )
 
     return OptionalAnalysisData(

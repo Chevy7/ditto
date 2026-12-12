@@ -40,7 +40,11 @@ from ditto_strategy.storage.sqlite.services.strategy_run_service import (
 from ditto_application.artifact_evidence import workbench_rerun_pin
 from ditto_application.config import DEFAULT_INITIAL_CASH
 from ditto_application.contracts import CostConfig
-from ditto_application.exceptions import AppBuilderError, AppCommandError
+from ditto_application.exceptions import (
+    AppBuilderError,
+    AppCommandError,
+    AppQueryError,
+)
 from ditto_application.mutation_idempotency import (
     MutationIdempotency,
     canonical_request_hash,
@@ -335,7 +339,7 @@ class BacktestRunHandler:
                     confirmed_window=command.confirmed_window,
                 )
             )
-        except (AppBuilderError, ValueError) as exc:
+        except (AppBuilderError, AppQueryError, ValueError) as exc:
             raise AppCommandError(
                 str(exc), details={"code": "BACKTEST_INPUT_REFUSED"}
             ) from exc

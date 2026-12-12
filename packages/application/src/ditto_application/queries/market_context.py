@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Literal, Protocol, runtime_checkable
+from zoneinfo import ZoneInfo
 
 from ditto_data.query.contracts import DatasetSnapshot, PITQueryContext
 from ditto_features.market_context.contracts import (
@@ -41,6 +42,14 @@ _LAKE_CONTEXT_DATASETS: tuple[str, ...] = (
     "macro_cn_macro",
     "macro_us_fred",
 )
+_LAKE_CONTEXT_WINDOW_DAYS: dict[str, int] = {
+    "equity_daily": 14,
+    "index_daily": 60,
+}
+_UNUSABLE_WATERMARK_STATUSES: frozenset[str] = frozenset(
+    {"failed", "pending", "optional_skip", "empty_suspect"}
+)
+_SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,6 +184,29 @@ class UnavailableMarketContextSource:
         )
 
 
+def _watermark_usable_for_window(
+    wm: object,
+    *,
+    dataset_key: str,
+    through: date,
+) -> bool:
+    if wm is None:
+        return False
+    wm_status = getattr(wm, "status", None)
+    if isinstance(wm_status, str) and wm_status in _UNUSABLE_WATERMARK_STATUSES:
+        return False
+    wm_gen = getattr(wm, "lake_generation_id", None)
+    if isinstance(wm_gen, int) and wm_gen <= 0:
+        return False
+    window_days = _LAKE_CONTEXT_WINDOW_DAYS.get(dataset_key)
+    latest_date = getattr(wm, "latest_business_date", None)
+    return not (
+        window_days is not None
+        and isinstance(latest_date, date)
+        and latest_date < through - timedelta(days=window_days)
+    )
+
+
 def _lake_dataset_snapshots(
     lake_market: LakeMarketReader,
     request: MarketContextRequest,
@@ -198,28 +230,25 @@ def _lake_dataset_snapshots(
             for dataset_key, tokens in grouped.items()
         )
 
-    snapshots: list[DatasetSnapshot] = []
-    for dataset_key in _LAKE_CONTEXT_DATASETS:
-        wm = lake_market.control_store.get_watermark(dataset_key)
-        if wm is None:
-            continue
-        snapshots.append(
-            DatasetSnapshot(
-                dataset_id=dataset_key,
-                dataset_version="lake-v2",
-                source_snapshot_ids=(lake_market.version_id(dataset_key),),
-                created_at=request.publication_cutoff,
-            )
+    if request.as_of.utcoffset() is None:
+        raise ValueError("market context requires timezone-aware cutoffs")
+    through = request.as_of.astimezone(_SHANGHAI_TZ).date()
+    snapshots = [
+        DatasetSnapshot(
+            dataset_id=dataset_key,
+            dataset_version="lake-v2",
+            source_snapshot_ids=(lake_market.version_id(dataset_key),),
+            created_at=request.publication_cutoff,
         )
+        for dataset_key in _LAKE_CONTEXT_DATASETS
+        if _watermark_usable_for_window(
+            lake_market.control_store.get_watermark(dataset_key),
+            dataset_key=dataset_key,
+            through=through,
+        )
+    ]
     if not snapshots:
-        snapshots.append(
-            DatasetSnapshot(
-                dataset_id="equity_daily",
-                dataset_version="lake-v2",
-                source_snapshot_ids=(lake_market.version_id("equity_daily"),),
-                created_at=request.publication_cutoff,
-            )
-        )
+        raise ValueError("market context requires unique explicit source snapshot IDs")
     return tuple(snapshots)
 
 

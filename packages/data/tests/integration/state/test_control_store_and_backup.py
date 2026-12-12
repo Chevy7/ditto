@@ -337,3 +337,65 @@ def test_sqlite_restore_cleans_stale_wal_sidecars_on_live_db(tmp_path: Path) -> 
     with pytest.raises(FileNotFoundError):
         service.restore_backup(missing_archive, tmp_path / "nope" / "ditto.sqlite")
     assert service.prune_old_backups(retention_days=30) == []
+
+
+@pytest.mark.integration
+def test_control_store_szse_bse_calendar_fallback_to_sse_still_fails_closed(
+    tmp_path: Path,
+) -> None:
+    """Correctness #26: SZSE/BSE fall back to SSE when unseeded, still fail closed."""
+    store = StateControlStore(tmp_path / "state")
+    store.upsert_trading_calendar(
+        exchange="SSE",
+        days=[
+            (date(2026, 6, 4), True),
+            (date(2026, 6, 5), True),
+            (date(2026, 6, 6), False),
+            (date(2026, 6, 7), False),
+            (date(2026, 6, 8), True),
+        ],
+    )
+
+    for exchange in ("SZSE", "BSE"):
+        assert store.is_trading_day(date(2026, 6, 5), exchange=exchange) is True
+        assert store.is_trading_day(date(2026, 6, 6), exchange=exchange) is False
+        assert store.next_trading_day(date(2026, 6, 5), exchange=exchange) == date(
+            2026, 6, 8
+        )
+        assert store.on_or_next_trading_day(
+            date(2026, 6, 6), exchange=exchange
+        ) == date(2026, 6, 8)
+        assert store.prev_trading_day(date(2026, 6, 8), exchange=exchange) == date(
+            2026, 6, 5
+        )
+        assert store.offset_trading_days(
+            date(2026, 6, 4), 2, exchange=exchange
+        ) == date(2026, 6, 8)
+        assert store.calendar_bounds(exchange=exchange) == (
+            date(2026, 6, 4),
+            date(2026, 6, 8),
+        )
+        assert store.list_trading_days(
+            date(2026, 6, 4), date(2026, 6, 8), exchange=exchange
+        ) == [date(2026, 6, 4), date(2026, 6, 5), date(2026, 6, 8)]
+        assert (
+            len(
+                store.list_calendar_range(
+                    date(2026, 6, 4), date(2026, 6, 8), exchange=exchange
+                )
+            )
+            == 5
+        )
+        # Absent from SSE too -> MUST still fail closed with LookupError
+        with pytest.raises(LookupError):
+            store.is_trading_day(date(2026, 6, 9), exchange=exchange)
+
+    # Non-A-share exchange MUST NOT fall back to SSE
+    with pytest.raises(LookupError):
+        store.is_trading_day(date(2026, 6, 5), exchange="HKEX")
+
+    # Once SZSE is explicitly seeded, it uses its own rows (does not fall back)
+    store.upsert_trading_calendar("SZSE", [(date(2026, 6, 5), True)])
+    assert store.is_trading_day(date(2026, 6, 5), exchange="SZSE") is True
+    with pytest.raises(LookupError):
+        store.is_trading_day(date(2026, 6, 4), exchange="SZSE")

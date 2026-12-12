@@ -71,8 +71,10 @@ def visible_index_weight_basket(
             ticker_col = "ts_code" if "ts_code" in unbound.columns else "source_ticker"
             if ticker_col in unbound.columns:
                 unbound = unbound.filter(
-                    ~(pl.col(ticker_col).str.contains(r"^900\d{3}\.SH$")).fill_null(
-                        True
+                    ~(
+                        pl.col(ticker_col)
+                        .str.contains(r"^900\d{3}\.SH$")
+                        .fill_null(False)
                     )
                 )
         if unbound.height:

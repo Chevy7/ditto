@@ -19,6 +19,13 @@ from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
 from ditto_data.state.backup import SQLiteBackupService
 from ditto_data.state.control_store import StateControlStore
 from ditto_portfolio.account_ledger import AccountEventJournalPort
+from ditto_strategy.contracts import StrategyCatalogReader
+from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+    StrategyArtifactService,
+)
+from ditto_strategy.storage.sqlite.services.strategy_run_service import (
+    StrategyRunLifecycleStore,
+)
 
 from ditto_application.lake_market import LakeMarketReader
 from ditto_application.processes.ingestion.doctor_v2 import DataLakeDoctorV2
@@ -90,6 +97,7 @@ class AppLakeV2Provider(Provider):
         self,
         store: StateControlStore,
         writer: LakePartitionWriter,
+        lake_reader: LakePartitionReader,
         backup: SQLiteBackupService,
         cn_bond_provider: CnBondYieldProvider,
         source_settings: DataSourceSettings,
@@ -103,6 +111,7 @@ class AppLakeV2Provider(Provider):
         return DataLakeWaveScheduler(
             control_store=store,
             lake_writer=writer,
+            lake_reader=lake_reader,
             backup_service=backup,
             task_handlers={
                 key: _adapt_wave_handler(fn) for key, fn in raw_handlers.items()
@@ -158,12 +167,18 @@ class AppLakeV2Provider(Provider):
         lake_query: LakeQueryService,
         store: StateControlStore,
         account_journal: AccountEventJournalPort,
+        strategy_run_store: StrategyRunLifecycleStore,
+        strategy_artifacts: StrategyArtifactService,
+        strategy_catalog: StrategyCatalogReader,
     ) -> TodaySummaryQueryService:
         """Provide Today Workspace v2 summary query service."""
         return TodaySummaryQueryService(
             lake_query=lake_query,
             control_store=store,
             account_journal=account_journal,
+            strategy_run_store=strategy_run_store,
+            strategy_artifacts=strategy_artifacts,
+            strategy_catalog=strategy_catalog,
         )
 
     @provide
@@ -171,11 +186,13 @@ class AppLakeV2Provider(Provider):
         self,
         lake_query: LakeQueryService,
         store: StateControlStore,
+        lake_reader: LakePartitionReader,
     ) -> MarketsV2QueryService:
         """Provide Markets v2 macro quadrants, industry heatmap, and ETF rotation."""
         return MarketsV2QueryService(
             lake_query=lake_query,
             control_store=store,
+            lake_reader=lake_reader,
         )
 
     @provide
