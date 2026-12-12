@@ -91,6 +91,7 @@ def build_report(
         build_tearsheet_analytics(
             nav_series,
             benchmark_series=benchmark_series,
+            initial_cash=initial_cash,
         )
         if nav_series
         else None

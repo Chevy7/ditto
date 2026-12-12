@@ -391,6 +391,46 @@ def test_factor_lab_endpoints_end_to_end(tmp_path: Path) -> None:
             comb_data = r_comb.json()["data"]
             assert len(comb_data["drop_one"]) == 2
             assert comb_data["block2_draft"]["combine_method"] == "equal_weight"
+
+            # Regression #17: duplicate/reserved names -> 422 FACTOR_VALIDATION_ERROR
+            r_dup = client.post(
+                "/api/v1/research/factors/combine",
+                json={
+                    "factors": [
+                        {"name": "dup", "expression": "eq.close"},
+                        {"name": "dup", "expression": "eq.volume"},
+                    ],
+                    "start_date": "2024-02-01",
+                    "end_date": "2024-04-20",
+                },
+            )
+            assert r_dup.status_code == 422
+            assert r_dup.json()["error_code"] == "FACTOR_VALIDATION_ERROR"
+
+            # Regression #11: let-binding presets compile cleanly in combine draft
+            r_let = client.post(
+                "/api/v1/research/factors/combine",
+                json={
+                    "factors": [
+                        {
+                            "name": "slope1",
+                            "expression": "lp = log(eq.close); ts_slope(lp, 5)",
+                        },
+                        {
+                            "name": "slope2",
+                            "expression": "lp = log(eq.close); ts_slope(lp, 10)",
+                        },
+                    ],
+                    "start_date": "2024-02-01",
+                    "end_date": "2024-04-20",
+                    "mask": {"min_listing_days": 0, "min_adv_20d": 0},
+                },
+            )
+            assert r_let.status_code == 200, r_let.text
+            assert (
+                "f0_lp ="
+                in r_let.json()["data"]["block2_draft"]["composite_expression"]
+            )
     finally:
         pool.close_all()
 
@@ -511,5 +551,60 @@ def test_dual_speed_backtest_and_judgment_endpoints_end_to_end(tmp_path: Path) -
             r_get_j1 = client.get(f"/api/v1/research/judgments/{j1['judgment_id']}")
             assert r_get_j1.status_code == 200
             assert r_get_j1.json()["data"]["pinned_date"] == "2024-02-19"
+    finally:
+        pool.close_all()
+
+
+def test_dual_speed_wf_overlap_and_config_sweep_axes(tmp_path: Path) -> None:
+    """Regressions #20 & #21: overlapping WF OOS dedup & config sweep axes."""
+    app, pool, store = _build_test_app(tmp_path)
+    try:
+        with TestClient(app) as client:
+            r_wf_overlap = client.post(
+                "/api/v1/backtests/walk-forward",
+                json={
+                    "expression_template": "ts_pct_change(eq.close, 5)",
+                    "start_date": "2024-01-15",
+                    "end_date": "2024-04-25",
+                    "strategy_family": "wf_overlap_family",
+                    "param_name": "top_k",
+                    "param_values": [2, 4],
+                    "train_days": 20,
+                    "test_days": 15,
+                    "step_days": 5,
+                    "purge_days": 0,
+                    "embargo_days": 0,
+                    "mask": {"min_listing_days": 0, "min_adv_20d": 0},
+                },
+            )
+            assert r_wf_overlap.status_code == 200, r_wf_overlap.text
+            wf_data = r_wf_overlap.json()["data"]
+            assert len(wf_data["folds"]) >= 3
+            # Deduplicated OOS observations cannot exceed unique window sessions
+            assert wf_data["dsr"]["n_observations"] <= 60
+            counter = store.get_strategy_trial_counter("wf_overlap_family")
+            assert counter is not None
+            assert counter.trial_count >= len(wf_data["folds"]) * 2
+
+            # Parameter sweep applies rebalance_days and max_adv_participation
+            r_sweep_cfg = client.post(
+                "/api/v1/backtests/parameter-sweep",
+                json={
+                    "expression_template": "ts_pct_change(eq.close, 5)",
+                    "start_date": "2024-02-01",
+                    "end_date": "2024-04-20",
+                    "strategy_family": "cfg_axis_family",
+                    "param_x_name": "rebalance_days",
+                    "param_x_values": [1, 15],
+                    "param_y_name": "max_adv_participation",
+                    "param_y_values": [0.001, 0.5],
+                    "rebalance_freq": "daily",
+                    "mask": {"min_listing_days": 0, "min_adv_20d": 0},
+                },
+            )
+            assert r_sweep_cfg.status_code == 200, r_sweep_cfg.text
+            cfg_cells = r_sweep_cfg.json()["data"]["cells"]
+            assert len(cfg_cells) == 4
+            assert len({round(c["total_turnover"], 6) for c in cfg_cells}) > 1
     finally:
         pool.close_all()

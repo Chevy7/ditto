@@ -36,7 +36,7 @@ __all__ = [
     "ProviderBackedDataFeed",
     "Slice",
     "SnapshotProviders",
-    "_row_to_snapshot",
+    "row_to_snapshot",
     "validate_quote_prices",
 ]
 
@@ -331,7 +331,7 @@ def _extract_day_snapshots(
     return bars, benchmark_close
 
 
-def _row_to_snapshot(
+def row_to_snapshot(
     date: str,
     iid: InstrumentId,
     row: Mapping[str, object],
@@ -369,6 +369,9 @@ def _row_to_snapshot(
         is_one_word_limit=bool(row.get("is_one_word_limit", False)),
         sizing_reference=_sizing_reference(row.get("pre_close"), date),
     )
+
+
+_row_to_snapshot = row_to_snapshot
 
 
 def _sizing_reference(pre_close: object, known_on: str) -> SizingReference | None:

@@ -12002,15 +12002,13 @@
           "tearsheet_analytics": {
             "anyOf": [
               {
-                "additionalProperties": true,
-                "type": "object"
+                "$ref": "#/components/schemas/TearsheetAnalyticsResponse"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "扩展 Tearsheet 分析 (回撤/月度热图/滚动指标/市场状态/容量曲线)",
-            "title": "Tearsheet Analytics"
+            "description": "扩展 Tearsheet 分析 (回撤/月度热图/滚动指标/市场状态/容量曲线)"
           },
           "trial_count": {
             "anyOf": [
@@ -16512,22 +16510,6 @@
             "minLength": 1,
             "title": "End Date",
             "type": "string"
-          },
-          "execution_track": {
-            "anyOf": [
-              {
-                "enum": [
-                  "fast_screen",
-                  "realistic_event"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "执行轨道: fast_screen / realistic_event (省略默认 realistic_event)",
-            "title": "Execution Track"
           },
           "historical_reconstruction": {
             "default": false,
@@ -39696,8 +39678,7 @@
           },
           "factors": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/StrategyBlock2FactorResponse"
             },
             "title": "Factors",
             "type": "array"
@@ -39715,6 +39696,31 @@
           "composite_expression"
         ],
         "title": "StrategyBlock2DraftResponse",
+        "type": "object"
+      },
+      "StrategyBlock2FactorResponse": {
+        "additionalProperties": false,
+        "description": "Single weighted factor entry inside a Strategy Studio Block 2 handoff draft.",
+        "properties": {
+          "expression": {
+            "title": "Expression",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "weight": {
+            "title": "Weight",
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "expression",
+          "weight"
+        ],
+        "title": "StrategyBlock2FactorResponse",
         "type": "object"
       },
       "StrategyGovernanceEventResponse": {
@@ -40601,7 +40607,6 @@
         "description": "Extended 5-dimension tearsheet analytics.",
         "properties": {
           "capacity_curve": {
-            "default": [],
             "items": {
               "$ref": "#/components/schemas/CapacityCurvePointResponse"
             },

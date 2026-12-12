@@ -224,3 +224,110 @@ class TestParameterSweep2D:
         assert sweep.best_cell is not None
         assert sweep.best_cell.sharpe == max(sweep.trial_sharpes)
         assert sweep.elapsed_ms < 5_000.0
+
+    def test_next_open_uses_adjusted_open_matching_adj_close_scale(self) -> None:
+        """Regression #1: never mix adj_close with raw unadjusted open."""
+        rows = [
+            {
+                "trade_date": date(2025, 1, 2) + timedelta(days=t),
+                "instrument_id": 1,
+                "open": 10.0,
+                "close": 10.0,
+                "adj_close": 50.0,
+                "eq.open": 50.0,
+                "eq.vwap": 50.0,
+                "adv_20d": 1e8,
+                "sig": 1.0 if t % 2 == 0 else -1.0,
+            }
+            for t in range(10)
+        ]
+        panel, sig = build_panel_from_dataframe(pl.DataFrame(rows), signal_col="sig")
+        res = VectorizedBacktestEngine().run(
+            panel,
+            signals=sig,
+            config=VectorizedBacktestConfig(
+                initial_cash=1_000_000.0,
+                rebalance_freq="daily",
+                price_mode="next_open",
+                top_k=1,
+                commission_rate=0.0,
+                stamp_duty_rate=0.0,
+                transfer_fee_rate=0.0,
+                base_slippage_bps=0.0,
+                impact_y=0.0,
+                is_etf=True,
+            ),
+        )
+        assert all(abs(nav - 1_000_000.0) < 1e-6 for nav in res.nav)
+
+    def test_extreme_low_adv_sell_slippage_capped_and_inf_weight_sanitized(
+        self,
+    ) -> None:
+        """Regression #9: sell slippage capped non-negative; inf weights finite."""
+        panel, _ = _make_panel(t_len=6, n_len=2)
+        low_adv_panel = VectorizedMarketPanel(
+            dates=panel.dates,
+            instrument_ids=panel.instrument_ids,
+            open=panel.open,
+            close=panel.close,
+            vwap=panel.vwap,
+            is_suspended=panel.is_suspended,
+            is_one_word_limit=panel.is_one_word_limit,
+            is_limit_up=panel.is_limit_up,
+            is_limit_down=panel.is_limit_down,
+            adv_20d=np.full_like(panel.adv_20d, 20.0),
+            volatility_20d=np.full_like(panel.volatility_20d, 0.05),
+        )
+        weights = np.array(
+            [[1.0, 0.0], [0.0, 0.0], [1.0, 0.0], [0.0, 0.0], [np.inf, 0.0], [0.0, 0.0]]
+        )
+        res = VectorizedBacktestEngine().run(
+            low_adv_panel,
+            target_weights=weights,
+            config=VectorizedBacktestConfig(
+                initial_cash=1_000_000.0,
+                rebalance_freq="daily",
+                price_mode="close",
+                max_adv_participation=0.0,
+                impact_y=0.5,
+                is_etf=True,
+            ),
+        )
+        assert all(np.isfinite(nav) and nav >= 0.0 for nav in res.nav)
+        assert np.isfinite(res.total_slippage)
+
+    def test_next_open_is_not_blocked_by_eod_close_limit_flags(self) -> None:
+        """Regression #19: next_open ignores EOD close limit flags if not one-word."""
+        panel, _ = _make_panel(t_len=5, n_len=2)
+        eod_limit_panel = VectorizedMarketPanel(
+            dates=panel.dates,
+            instrument_ids=panel.instrument_ids,
+            open=panel.open,
+            close=panel.close,
+            vwap=panel.vwap,
+            is_suspended=panel.is_suspended,
+            is_one_word_limit=np.zeros_like(panel.is_one_word_limit),
+            is_limit_up=np.ones_like(panel.is_limit_up),
+            is_limit_down=np.ones_like(panel.is_limit_down),
+            adv_20d=panel.adv_20d,
+            volatility_20d=panel.volatility_20d,
+        )
+        weights = np.array([[1.0, 0.0], [1.0, 0.0], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]])
+        res = VectorizedBacktestEngine().run(
+            eod_limit_panel,
+            target_weights=weights,
+            config=VectorizedBacktestConfig(
+                initial_cash=100_000.0,
+                rebalance_freq="daily",
+                price_mode="next_open",
+                commission_rate=0.0,
+                stamp_duty_rate=0.0,
+                transfer_fee_rate=0.0,
+                base_slippage_bps=0.0,
+                impact_y=0.0,
+                is_etf=True,
+            ),
+        )
+        assert res.blocked_buys == 0
+        assert res.blocked_sells == 0
+        assert res.total_turnover > 0.0

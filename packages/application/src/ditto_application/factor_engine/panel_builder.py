@@ -53,6 +53,7 @@ _MARGIN_DEPS = frozenset(
     }
 )
 _EARNINGS_SEVERE_DROP_PCT = -50.0
+_PRICE_EQ_TOL = 1e-6
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,9 +120,29 @@ class FactorPanelBuilder:
         start_date: date,
         end_date: date,
         holding_period: int = 5,
+        horizons: Sequence[int] = (),
     ) -> pl.DataFrame:
-        """Load PIT-safe forward benchmark return series (index or ETF)."""
+        """Load PIT-safe forward benchmark return series across all horizons."""
         effective_end = min(end_date, clock.as_of_date)
+        all_horizons = sorted({holding_period, *(h for h in horizons if h >= 1)})
+
+        def _build_ret_frame(df: pl.DataFrame, price_col: str) -> pl.DataFrame:
+            p = pl.col(price_col).cast(pl.Float64, strict=False)
+            exprs: list[pl.Expr] = [
+                pl.when(p > 0)
+                .then(p.shift(-holding_period) / p - 1.0)
+                .otherwise(None)
+                .alias("benchmark_return"),
+                *[
+                    pl.when(p > 0)
+                    .then(p.shift(-h) / p - 1.0)
+                    .otherwise(None)
+                    .alias(f"bench_{h}")
+                    for h in all_horizons
+                ],
+            ]
+            return df.select("trade_date", *exprs)
+
         idx_df = self._lake.query(
             "index_daily",
             clock=clock,
@@ -133,12 +154,7 @@ class FactorPanelBuilder:
                 "trade_date"
             )
             if not sub.is_empty():
-                return sub.select(
-                    "trade_date",
-                    (
-                        pl.col("close").shift(-holding_period) / pl.col("close") - 1.0
-                    ).alias("benchmark_return"),
-                )
+                return _build_ret_frame(sub, "close")
         etf_df = self._lake.query(
             "etf_daily",
             clock=clock,
@@ -149,14 +165,13 @@ class FactorPanelBuilder:
             sub = etf_df.filter(pl.col("ts_code") == benchmark_code).sort("trade_date")
             if not sub.is_empty():
                 adj = pl.col("close") * pl.col("fund_adj").fill_null(1.0)
-                return sub.with_columns(adj.alias("_adj")).select(
-                    "trade_date",
-                    (
-                        pl.col("_adj").shift(-holding_period) / pl.col("_adj") - 1.0
-                    ).alias("benchmark_return"),
-                )
+                return _build_ret_frame(sub.with_columns(adj.alias("_adj")), "_adj")
         return pl.DataFrame(
-            schema={"trade_date": pl.Date, "benchmark_return": pl.Float64}
+            schema={
+                "trade_date": pl.Date,
+                "benchmark_return": pl.Float64,
+                **{f"bench_{h}": pl.Float64 for h in all_horizons},
+            }
         )
 
     def _build_etf_base(
@@ -186,8 +201,48 @@ class FactorPanelBuilder:
             .then((pl.col("amount") / pl.col("volume")) * adj)
             .otherwise(adj_close)
         )
+        # QDII ETFs have nav_available_date = trade_date + lag; mask historical rows
+        # whenever nav_available_date > trade_date to prevent look-ahead.
+        nav_visible_today = (
+            pl.col("nav_available_date").is_not_null()
+            & (pl.col("nav_available_date") <= pl.col("trade_date"))
+            if "nav_available_date" in etf.columns
+            else pl.lit(True)
+        )
+        lim_pct = (
+            pl.col("limit_pct").cast(pl.Float64, strict=False).fill_null(0.10)
+            if "limit_pct" in etf.columns
+            else pl.lit(0.10)
+        )
+        pre_c = (
+            pl.col("pre_close").cast(pl.Float64, strict=False)
+            if "pre_close" in etf.columns
+            else pl.lit(None, dtype=pl.Float64)
+        )
+        etf_lim_up = (pre_c * (1.0 + lim_pct)).round(3)
+        etf_lim_dn = (pre_c * (1.0 - lim_pct)).round(3)
+        etf_at_up = (
+            pre_c.is_not_null()
+            & (pre_c > 0)
+            & (lim_pct > 0)
+            & (pl.col("close") >= etf_lim_up - 1e-4)
+        ).fill_null(False)
+        etf_at_dn = (
+            pre_c.is_not_null()
+            & (pre_c > 0)
+            & (lim_pct > 0)
+            & (pl.col("close") <= etf_lim_dn + 1e-4)
+        ).fill_null(False)
+        etf_one_word = (
+            (pl.col("high") > 0)
+            & ((pl.col("high") - pl.col("low")).abs() <= _PRICE_EQ_TOL)
+            & (etf_at_up | etf_at_dn)
+        ).fill_null(False)
+        adj_ret = adj_close / adj_close.shift(1).over("instrument_id") - 1.0
         panel = etf.with_columns(
+            adj_open.alias("adj_open"),
             adj_close.alias("adj_close"),
+            vwap.alias("adj_vwap"),
             adj_open.alias("etf.open"),
             adj_high.alias("etf.high"),
             adj_low.alias("etf.low"),
@@ -195,7 +250,10 @@ class FactorPanelBuilder:
             vwap.alias("etf.vwap"),
             pl.col("volume").alias("etf.volume"),
             pl.col("amount").alias("etf.amount"),
-            pl.col("nav_premium_rate").alias("etf.nav_premium_rate"),
+            pl.when(nav_visible_today)
+            .then(pl.col("nav_premium_rate"))
+            .otherwise(None)
+            .alias("etf.nav_premium_rate"),
             pl.col("lagged_premium_rate").alias("etf.lagged_premium_rate"),
             # ETF shares for session D are published at PRE_OPEN(D+1); mask same-day
             # share observations to the prior visible session's share values.
@@ -220,27 +278,35 @@ class FactorPanelBuilder:
             .then(pl.col("est_net_flow_cny"))
             .otherwise(pl.col("est_net_flow_cny").shift(1).over("instrument_id"))
             .alias("etf.est_net_flow_cny"),
-            pl.col("unit_nav").alias("etf.unit_nav"),
+            pl.when(nav_visible_today)
+            .then(pl.col("unit_nav"))
+            .otherwise(None)
+            .alias("etf.unit_nav"),
             adj_open.alias("market.open"),
             adj_high.alias("market.high"),
             adj_low.alias("market.low"),
             adj_close.alias("market.close"),
             pl.col("volume").alias("market.volume"),
             pl.col("amount").alias("market.amount"),
+            # Lag execution-time microstructure by 1 session so next_open never
+            # peeks at day t's full-day amount or close.
             pl.col("amount")
             .rolling_mean(window_size=20, min_samples=1)
+            .shift(1)
             .over("instrument_id")
             .alias("adv_20d"),
-            (adj_close / adj_close.shift(1).over("instrument_id") - 1.0).alias(
-                "pct_change"
-            ),
+            adj_ret.rolling_std(window_size=20, min_samples=2)
+            .shift(1)
+            .over("instrument_id")
+            .alias("volatility_20d"),
+            adj_ret.alias("pct_change"),
             pl.col("etf_category").fill_null("ETF").alias("industry"),
             pl.col("etf_category").fill_null("ETF").alias("etf.category"),
             pl.lit(False).alias("is_st"),
             (pl.col("volume") <= 0).fill_null(False).alias("is_suspended"),
-            ((pl.col("high") == pl.col("low")) & (pl.col("volume") <= 0))
-            .fill_null(False)
-            .alias("is_one_word_limit"),
+            etf_at_up.alias("is_limit_up"),
+            etf_at_dn.alias("is_limit_down"),
+            etf_one_word.alias("is_one_word_limit"),
         ).with_columns(pl.col("adv_20d").alias("etf.adv_20d"))
         return self._attach_instrument_metadata(panel)
 
@@ -272,8 +338,11 @@ class FactorPanelBuilder:
             .then((pl.col("amount") / pl.col("volume")) * adj)
             .otherwise(adj_close)
         )
+        adj_ret = adj_close / adj_close.shift(1).over("instrument_id") - 1.0
         panel = eq.with_columns(
+            adj_open.alias("adj_open"),
             adj_close.alias("adj_close"),
+            vwap.alias("adj_vwap"),
             adj_open.alias("eq.open"),
             adj_high.alias("eq.high"),
             adj_low.alias("eq.low"),
@@ -287,13 +356,18 @@ class FactorPanelBuilder:
             adj_close.alias("market.close"),
             pl.col("volume").alias("market.volume"),
             pl.col("amount").alias("market.amount"),
+            # Lag execution-time microstructure by 1 session so next_open never
+            # peeks at day t's full-day amount or close.
             pl.col("amount")
             .rolling_mean(window_size=20, min_samples=1)
+            .shift(1)
             .over("instrument_id")
             .alias("adv_20d"),
-            (adj_close / adj_close.shift(1).over("instrument_id") - 1.0).alias(
-                "pct_change"
-            ),
+            adj_ret.rolling_std(window_size=20, min_samples=2)
+            .shift(1)
+            .over("instrument_id")
+            .alias("volatility_20d"),
+            adj_ret.alias("pct_change"),
         ).with_columns(pl.col("adv_20d").alias("eq.adv_20d"))
 
         panel = self._attach_instrument_metadata(panel)
@@ -438,8 +512,7 @@ class FactorPanelBuilder:
         clock: QueryClock,
         instrument_ids: Sequence[int] | None,
     ) -> pl.DataFrame:
-        ind = self._lake.query(
-            "ref_industry_member",
+        ind = self._lake.query_industry_history(
             clock=clock,
             instrument_ids=instrument_ids,
         )
@@ -494,7 +567,13 @@ class FactorPanelBuilder:
             instrument_ids=instrument_ids,
         )
         if mf.is_empty():
-            return panel
+            return panel.with_columns(
+                *(
+                    pl.lit(None, dtype=pl.Float64).alias(dep)
+                    for dep in sorted(_MONEYFLOW_DEPS)
+                    if dep not in panel.columns
+                )
+            )
         # Deduplicate across calibers preferring last deterministic entry
         mf_dedup = mf.sort(["instrument_id", "trade_date", "source_caliber"]).unique(
             subset=["instrument_id", "trade_date"], keep="last"
@@ -528,7 +607,13 @@ class FactorPanelBuilder:
             instrument_ids=instrument_ids,
         )
         if cyq.is_empty():
-            return panel
+            return panel.with_columns(
+                *(
+                    pl.lit(None, dtype=pl.Float64).alias(dep)
+                    for dep in sorted(_CYQ_DEPS)
+                    if dep not in panel.columns
+                )
+            )
         cols = [
             c
             for c in cyq.columns
@@ -558,7 +643,13 @@ class FactorPanelBuilder:
             instrument_ids=instrument_ids,
         )
         if pm.is_empty():
-            return panel
+            return panel.with_columns(
+                *(
+                    pl.lit(None, dtype=pl.Float64).alias(dep)
+                    for dep in sorted(_MARGIN_DEPS)
+                    if dep not in panel.columns
+                )
+            )
         # Margin data for session D is published at PRE_OPEN(next_trading_day(D)):
         # join strictly backward (trade_date > margin_trade_date) so historical
         # row D never sees D's unpublished margin balance.
@@ -611,6 +702,11 @@ class FactorPanelBuilder:
                 by="instrument_id",
                 strategy="backward",
             ).drop("_pledge_date")
+        missing_margin = [dep for dep in sorted(_MARGIN_DEPS) if dep not in out.columns]
+        if missing_margin:
+            out = out.with_columns(
+                *(pl.lit(None, dtype=pl.Float64).alias(dep) for dep in missing_margin)
+            )
         return out
 
     def _attach_industry_flow(
@@ -811,18 +907,23 @@ class FactorPanelBuilder:
         cn = self._lake.query(
             "macro_cn_macro", clock=clock, start_date=start_date, end_date=end_date
         )
+        cn_sort_cols = [
+            c for c in ("_m_date", "obs_date", "period_end") if c in cn.columns
+        ]
         cn_10y = (
             cn.filter(
                 pl.col("indicator_code")
                 .str.to_lowercase()
                 .is_in(["cn_10y", "cn_bond_10y", "cgb_10y"])
             )
+            .with_columns(pl.col("available_date").alias("_m_date"))
+            .drop_nulls("_m_date")
+            .sort(["_m_date", *(c for c in cn_sort_cols if c != "_m_date")])
+            .unique(subset=["_m_date"], keep="last")
             .select(
-                pl.col("available_date").alias("_m_date"),
+                "_m_date",
                 pl.col("value").cast(pl.Float64, strict=False).alias("macro.cn_10y"),
             )
-            .drop_nulls("_m_date")
-            .unique(subset=["_m_date"], keep="last")
             .sort("_m_date")
         )
         if cn_10y.is_empty():
@@ -843,6 +944,7 @@ class FactorPanelBuilder:
         fred = self._lake.query(
             "macro_us_fred", clock=clock, start_date=start_date, end_date=end_date
         )
+        us_sort_cols = [c for c in ("obs_date", "realtime_start") if c in fred.columns]
         us_10y = (
             fred.filter(
                 pl.col("series_id").is_in(["DGS10", "GS10"])
@@ -857,12 +959,13 @@ class FactorPanelBuilder:
                 .otherwise(pl.col("obs_date"))
                 .alias("_m_date")
             )
+            .drop_nulls("_m_date")
+            .sort(["_m_date", *us_sort_cols])
+            .unique(subset=["_m_date"], keep="last")
             .select(
                 "_m_date",
                 pl.col("value").cast(pl.Float64, strict=False).alias("macro.us_10y"),
             )
-            .drop_nulls("_m_date")
-            .unique(subset=["_m_date"], keep="last")
             .sort("_m_date")
         )
         if us_10y.is_empty():
@@ -909,9 +1012,7 @@ class FactorPanelBuilder:
                 csi300, left_on="trade_date", right_on="_m_date", strategy="backward"
             )
             .with_columns(
-                (pl.col("_ey") - pl.col("macro.cn_10y").fill_null(0.0)).alias(
-                    "macro.csi300_erp"
-                )
+                (pl.col("_ey") - pl.col("macro.cn_10y")).alias("macro.csi300_erp")
             )
             .drop(["_m_date", "_ey"])
         )

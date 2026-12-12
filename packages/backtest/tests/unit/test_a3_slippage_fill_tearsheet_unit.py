@@ -495,3 +495,128 @@ class TestTearsheetAnalytics:
         assert curve[0].annual_return_pct >= curve[1].annual_return_pct
         assert curve[1].annual_return_pct >= curve[2].annual_return_pct
         assert curve[2].cost_drag_pct >= curve[0].cost_drag_pct
+
+    def test_adv_cap_partial_sell_respects_main_and_star_board_lots(self) -> None:
+        """Regression #10: partial sell below lot returns NoFill, odd-lot fills."""
+        fill_model = AShareFillModel(max_adv_participation=0.05)
+        snap = _make_snapshot(close=10.0, volume=100_000.0, adv_20d=10_000.0)
+        # raw_cap = int(10_000 * 0.05 / 10) = 50 shares
+        main_def = _make_definition(iid=1, board="main", lot_size=100)
+        star_def = _make_definition(iid=2, board="star", lot_size=1)
+        for defn in (main_def, star_def):
+            rule = _make_rule(iid=int(defn.instrument_id))
+            partial_sell = Order(
+                client_id=ClientOrderId(f"s-partial-{defn.board_segment}"),
+                instrument_id=defn.instrument_id,
+                order_type=OrderType.MARKET,
+                direction=OrderSide.SELL,
+                quantity=500,
+            )
+            outcome = fill_model.try_fill(partial_sell, snap, defn, rule)
+            assert isinstance(outcome, NoFill)
+            assert outcome.reason == "adv_participation_cap"
+            assert outcome.can_retry is True
+
+            full_odd_sell = Order(
+                client_id=ClientOrderId(f"s-odd-{defn.board_segment}"),
+                instrument_id=defn.instrument_id,
+                order_type=OrderType.MARKET,
+                direction=OrderSide.SELL,
+                quantity=50,
+            )
+            odd_outcome = fill_model.try_fill(full_odd_sell, snap, defn, rule)
+            assert isinstance(odd_outcome, Filled)
+            assert odd_outcome.fill_event.filled_quantity == 50
+
+    def test_brokerage_scales_sqrt_slippage_to_actual_adv_capped_quantity(self) -> None:
+        """Regression #18: slippage is re-estimated at filled_quantity after ADV cap."""
+        from ditto_backtest.brokerage import BacktestBrokerage
+        from ditto_backtest.simulation import BrokerageModel
+        from ditto_execution.brokerage import ProcessInput
+        from ditto_execution.orders.book import OrderBook
+        from ditto_execution.orders.journal import InMemoryOrderEventJournal
+        from ditto_kernel.trading import FeeSchedule
+        from ditto_portfolio.accounting.account import Account
+
+        slippage_model = SquareRootImpactSlippage(
+            base_bps=2.0, impact_y=0.25, price_mode="close"
+        )
+        fill_model = AShareFillModel(max_adv_participation=0.05)
+        defn = _make_definition(iid=1, board="main", lot_size=100)
+        rule = _make_rule(iid=1)
+        fee_sched = FeeSchedule(
+            instrument_id=InstrumentId(1),
+            as_of_date="2025-01-01",
+            commission_rate=0.0003,
+            min_commission=5.0,
+            stamp_duty_rate=0.0005,
+            transfer_fee_rate=0.00001,
+        )
+        rules = (defn, rule, fee_sched)
+        brokerage = BacktestBrokerage(
+            account=Account(
+                cash=CashBook(available=10_000_000.0, settled=10_000_000.0, frozen=0.0)
+            ),
+            order_book=OrderBook(journal=InMemoryOrderEventJournal()),
+            model=BrokerageModel(
+                fill_model=fill_model,
+                slippage_model=slippage_model,
+            ),
+            rules_getter=lambda _iid, _dt: rules,
+        )
+        snap = _make_snapshot(
+            close=10.0,
+            volume=10_000_000.0,
+            adv_20d=1_000_000.0,
+            volatility_20d=0.02,
+            limit_up=11.0,
+            limit_down=9.0,
+        )
+        order = Order(
+            client_id=ClientOrderId("buy-big"),
+            instrument_id=InstrumentId(1),
+            order_type=OrderType.MARKET,
+            direction=OrderSide.BUY,
+            quantity=100_000,
+        )
+        brokerage.place_order(order)
+        fills = brokerage.process_pending(
+            ProcessInput(
+                step_time=datetime(2025, 1, 2, 15, 0),
+                trade_date="2025-01-02",
+                bars={InstrumentId(1): snap},
+            )
+        )
+        assert len(fills) == 1
+        assert fills[0].filled_quantity == 5_000
+        expected_slip = slippage_model.estimate(order.with_quantity(5_000), snap, defn)
+        uncapped_slip = slippage_model.estimate(order, snap, defn)
+        assert abs(fills[0].slippage - expected_slip) < 0.01
+        assert abs(fills[0].slippage) < abs(uncapped_slip) * 0.5
+
+    def test_tearsheet_monthly_includes_day0_loss_and_regime_lags_without_benchmark(
+        self,
+    ) -> None:
+        """Regression #24: monthly captures Day 0 PnL; fallback regime lags 1d."""
+        rows = compute_monthly_return_matrix(
+            [("2025-01-02", 95.0), ("2025-01-31", 95.0)],
+            initial_cash=100.0,
+        )
+        assert len(rows) == 1
+        assert rows[0].months[1] == pytest.approx(-5.0, abs=1e-9)
+        assert rows[0].ytd_pct == pytest.approx(-5.0, abs=1e-9)
+
+        # Alternating +10% / -10% sequence: without 1d lag, every +10% day self-labels
+        # as "bull" (positive Sharpe) and every -10% day self-labels as "bear".
+        # With strict 1d lag, prior +10% labels the NEXT (-10%) day as "bull"!
+        nav = 100.0
+        series = [("2025-01-01", nav)]
+        for i in range(1, 31):
+            r = 0.06 if i % 2 == 1 else -0.06
+            nav *= 1.0 + r
+            series.append((f"2025-01-{i + 1:02d}", nav))
+        regimes = compute_regime_performance(series)
+        by_reg = {row.regime: row for row in regimes}
+        assert "bull" in by_reg
+        # Day i=+6% sets trailing cum >= +5% -> labels day i+1 (-6%) as "bull"
+        assert by_reg["bull"].annual_return_pct < 0.0

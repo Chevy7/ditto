@@ -22,12 +22,31 @@ __all__ = [
     "SlippageModel",
     "SquareRootImpactSlippage",
     "VolumeShareSlippage",
+    "resolve_adv_20d",
     "resolve_execution_price",
 ]
 
 type ExecutionPriceMode = Literal["close", "next_open", "next_vwap"]
 
 _BPS_DIVISOR = 10_000.0
+
+
+def resolve_adv_20d(market: _MarketSnapshot, ref_price: float) -> float:
+    """Resolve 20-day average daily turnover (CNY) from market snapshot."""
+    if (
+        market.adv_20d is not None
+        and math.isfinite(market.adv_20d)
+        and market.adv_20d > 0
+    ):
+        return market.adv_20d
+    if (
+        market.avg_volume_20d is not None
+        and math.isfinite(market.avg_volume_20d)
+        and market.avg_volume_20d > 0
+        and ref_price > 0
+    ):
+        return market.avg_volume_20d * ref_price
+    return 0.0
 
 
 def resolve_execution_price(
@@ -117,15 +136,7 @@ class VolumeShareSlippage:
         exec_price = resolve_execution_price(market, self.price_mode)
         trade_amount = abs(exec_price * order.quantity)
 
-        avg_daily_amount = 0.0
-        if (
-            market.adv_20d is not None
-            and math.isfinite(market.adv_20d)
-            and market.adv_20d > 0
-        ):
-            avg_daily_amount = market.adv_20d
-        elif market.avg_volume_20d is not None and market.avg_volume_20d > 0:
-            avg_daily_amount = market.avg_volume_20d * exec_price
+        avg_daily_amount = resolve_adv_20d(market, exec_price)
 
         if avg_daily_amount > 0:
             share = trade_amount / avg_daily_amount
@@ -166,15 +177,7 @@ class SquareRootImpactSlippage:
             return 0.0
 
         order_amount = abs(exec_price * order.quantity)
-        adv = 0.0
-        if (
-            market.adv_20d is not None
-            and math.isfinite(market.adv_20d)
-            and market.adv_20d > 0
-        ):
-            adv = market.adv_20d
-        elif market.avg_volume_20d is not None and market.avg_volume_20d > 0:
-            adv = market.avg_volume_20d * exec_price
+        adv = resolve_adv_20d(market, exec_price)
 
         vol_20d = (
             market.volatility_20d

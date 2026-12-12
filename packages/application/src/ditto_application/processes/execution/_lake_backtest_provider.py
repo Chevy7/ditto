@@ -1350,6 +1350,7 @@ def _enrich_bar_frame(
     *,
     asset_class: Literal["stock", "etf"],
     version_id: str,
+    already_adjusted: bool = False,
 ) -> pl.DataFrame:
     cols = set(frame.columns)
     extras: list[pl.Expr] = [
@@ -1385,13 +1386,28 @@ def _enrich_bar_frame(
             pl.col("amount")
             .cast(pl.Float64)
             .rolling_mean(window_size=20, min_samples=1)
+            .shift(1)
             .over("instrument_id")
             .alias("adv_20d")
         )
     if "volatility_20d" not in ecols and "close" in ecols:
-        ret_expr = pl.col("close").cast(pl.Float64).pct_change().over("instrument_id")
+        # Use split-adjusted close when raw bars carry adj_factor/fund_adj so
+        # corporate splits do not spike 20d volatility; lag by 1 session for PIT.
+        factor_col = (
+            "adj_factor"
+            if "adj_factor" in ecols
+            else ("fund_adj" if "fund_adj" in ecols else None)
+        )
+        vol_price = (
+            pl.col("close").cast(pl.Float64)
+            * pl.col(factor_col).cast(pl.Float64, strict=False).fill_null(1.0)
+            if (not already_adjusted and factor_col is not None)
+            else pl.col("close").cast(pl.Float64)
+        )
+        ret_expr = vol_price.pct_change().over("instrument_id")
         micro.append(
             ret_expr.rolling_std(window_size=20, min_samples=2)
+            .shift(1)
             .over("instrument_id")
             .alias("volatility_20d")
         )
@@ -1463,6 +1479,7 @@ class LakeBacktestDataProvider:
         id_map: Mapping[str, InstrumentId],
         benchmark_ticker: str | None = None,
         benchmark_id: InstrumentId | None = None,
+        default_adj: AdjType = AdjType.NONE,
     ) -> None:
         self._lake_market = lake_market
         self._asset_class: Literal["stock", "etf"] = asset_class
@@ -1470,6 +1487,7 @@ class LakeBacktestDataProvider:
         self._id_map = dict(id_map)
         self._benchmark_ticker = benchmark_ticker
         self._benchmark_id = benchmark_id
+        self._default_adj = default_adj
         self._stock_status: pl.DataFrame | None = None
         self._roster_bounds: dict[int, tuple[date | None, date | None]] = {}
         self._dataset_key = "etf_daily" if asset_class == "etf" else "equity_daily"
@@ -1531,7 +1549,7 @@ class LakeBacktestDataProvider:
                 }
             )
 
-        adj = AdjType(query.adj) if query.adj else AdjType.NONE
+        adj = AdjType(query.adj) if query.adj else self._default_adj
         frame = self._load_asset_bars(
             start=start,
             end=end,
@@ -1541,7 +1559,10 @@ class LakeBacktestDataProvider:
         )
         enriched = (
             _enrich_bar_frame(
-                frame, asset_class=self._asset_class, version_id=self.version_id
+                frame,
+                asset_class=self._asset_class,
+                version_id=self.version_id,
+                already_adjusted=(adj != AdjType.NONE),
             )
             if not frame.is_empty()
             else frame

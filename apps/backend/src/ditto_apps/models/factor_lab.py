@@ -364,6 +364,16 @@ class DropOneContributionResponse(BaseModel):
     delta_long_only_excess: float
 
 
+class StrategyBlock2FactorResponse(BaseModel):
+    """Single weighted factor entry inside a Strategy Studio Block 2 handoff draft."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    expression: str
+    weight: float
+
+
 class StrategyBlock2DraftResponse(BaseModel):
     """Handoff draft payload for Strategy Studio Block 2."""
 
@@ -371,7 +381,7 @@ class StrategyBlock2DraftResponse(BaseModel):
 
     combine_method: CombineMethodParam
     asset_class: AssetClassParam
-    factors: list[dict[str, object]]
+    factors: list[StrategyBlock2FactorResponse]
     holding_period: int
     composite_expression: str
 

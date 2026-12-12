@@ -60,9 +60,11 @@
   - **A3 Track 2 写实事件加速、市场冲击与 Tearsheet**：`checkpoint_interval_days=0`（保留协作取消末日恢复点）、列式快照、O(1) `OrderBook._pending` 索引与阶段进度回调；`ImpactModel.SQUARE_ROOT`、`next_open`/`next_vwap`、一字涨跌停拦截、单日 ADV 上限、可选简化除权除息（不触碰 `Manual` 真实账本）；5 项统计口径修正（`TRADING_DAYS_PER_YEAR=244`、算术超额 Sharpe、`net_pnl`、含滑点 `cost_drag` + `total_slippage`、`turnover_ratio_x`）及 5 项 Tearsheet 分析。
   - **A4 防过拟合工具链、研究判断区间契约与 10 条 API 路由**：`ditto_analysis.validation.{walk_forward,deflated_sharpe,cscv_pbo}`、Tier 2 SQLite `strategy_trial_counter`、`ResearchJudgment` 区间/固定日持久化、`ValidationToolsPort` + `AnalysisValidationAdapter` 六边形解耦、10 条 Factor Lab / Dual-Speed Backtest 路由 + `trades?trade_date=...`，100% 向后兼容 `contracts/openapi/v1.json` 与 Web 类型重生、R3 API Surface 盘点同步。
   - **A5 Hypothesis 双速数值等价 Oracle、6 大回测不变量与性能基线**：`test_dual_speed_oracle_hypothesis.py`（`close`/`next_open`/`next_vwap` × `daily`/`weekly`/`monthly` 零摩擦逐日 NAV 与收益偏差 `<= 1e-8`）、`test_backtest_invariants_hypothesis.py`（资金守恒、T+1/T+0、成本单调性、ADV/手数硬上限、停牌/一字板拒单、除权无跳变）。
-- **已验证质量门（全绿）**：
-  - `task check`（含 `toolchain-check`、`lint`、`fmt-check`、`type-all`、`arch-check`、`check-web` 261 文件 2,123 用例、`check-contract`、`harness-check` 356+2 用例、`test-fast` 16,081 passed）
-  - `task pit`（含新增跨表 `eq.*`/`fin.*`/`etf.*`/`macro.*` 未来哨兵防前视测试）
+- **已验证质量门（全绿，含三轴审查修复与全部回归单测）**：
+  - `task check`（含 `toolchain-check`、`lint`、`fmt-check` 2,984 文件、`type-all` `src`/`tests` 0 错误、`arch-check` 40/40 契约 + smell check、`check-web` 261 文件 2,123 用例、`check-contract` OpenAPI v1 零破坏、`harness-check` 356+2 用例、`test-fast` **16,096 passed**）
+  - `task pit`（**688 parallel + 22 serial = 710 passed**，含跨表 `eq.*`/`fin.*`/`etf.*`/`macro.*`、QDII ETF NAV、历史行业区间与因果 Regime 未来哨兵测试）
+- **三轴代码与对抗正确性审查闭环**：
+  - 完成 Standards + Spec + Adversarial Correctness 三轴独立评审，修复全部 14 项 `error` 与 10 项 `warning`（涵盖 Track 1 `adj_open`/`adj_vwap` 复权口径一致、QDII ETF `nav_available_date` 历史掩码、历史行业区间保留、诊断因果 Regime 与分期基准超额、Rank IC 有效交集对齐、CSCV PBO 严格互斥分桶、Track 2 简化除权 `AdjType.HFQ`、部分卖出整手/科创 200 股规则、实际成交量滑点重算、一字板/开盘微观结构无当日泄漏、Walk-Forward 重叠 OOS 去重、2D 参数扫描配置轴全覆盖、Tearsheet JSON 序列化与分项滑点落盘、单调进度条及 `LetBlockNode` 组合草稿提升）并补齐全部回归测试。
 - **10 年合成全量性能实测**：
   - 因子评估（10y × 1,000 股，244 万行）：**0.463s**；10y × 3,800 股（927 万行）：**1.885s**（目标 `< 2.0s`）
   - Track 1 向量化（10y × 100 ETF）：**0.046s**（目标 `< 0.5s`）；全市场 10y × 5,000 股：**0.198s**（目标 `< 3.0s`）

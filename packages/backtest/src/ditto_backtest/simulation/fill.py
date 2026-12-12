@@ -24,6 +24,7 @@ from ditto_portfolio.accounting import FillEvent as _FillEvent
 
 from ditto_backtest.simulation.slippage import (
     ExecutionPriceMode,
+    resolve_adv_20d,
     resolve_execution_price,
 )
 
@@ -294,18 +295,18 @@ def _round_down_to_board_lot(
     definition: _InstrumentDefinition | None,
     *,
     is_buy: bool,
+    order_quantity: int,
 ) -> int:
     if qty <= 0 or definition is None:
         return max(0, qty)
+    # Full odd-lot liquidation is allowed on sells when the cap covers the entire order.
+    if not is_buy and qty >= order_quantity:
+        return order_quantity
     if definition.board_segment == "star":
         min_star_lot = 200
-        if is_buy and qty < min_star_lot:
-            return 0
-        return qty
+        return 0 if qty < min_star_lot else qty
     lot = max(1, definition.lot_size)
-    if is_buy or qty >= lot:
-        return (qty // lot) * lot
-    return qty
+    return (qty // lot) * lot
 
 
 def _make_volume_checked_filled(
@@ -323,21 +324,14 @@ def _make_volume_checked_filled(
         participation_rate,
     )
     if max_adv_participation > 0.0 and fill_price > 0.0:
-        adv = 0.0
-        if (
-            market.adv_20d is not None
-            and math.isfinite(market.adv_20d)
-            and market.adv_20d > 0
-        ):
-            adv = market.adv_20d
-        elif market.avg_volume_20d is not None and market.avg_volume_20d > 0:
-            adv = market.avg_volume_20d * fill_price
+        adv = resolve_adv_20d(market, fill_price)
         if adv > 0.0:
             raw_cap = int((adv * max_adv_participation) / fill_price)
             lot_cap = _round_down_to_board_lot(
                 raw_cap,
                 definition,
                 is_buy=order.direction == _OrderSide.BUY,
+                order_quantity=order.quantity,
             )
             if lot_cap < filled_qty:
                 filled_qty = lot_cap

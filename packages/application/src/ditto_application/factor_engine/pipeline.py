@@ -43,6 +43,7 @@ from ditto_application.factor_engine.tradable_mask import (
     TradableMaskConfig,
     TradableMaskSummary,
     apply_tradable_mask,
+    summarize_tradable_mask,
 )
 
 __all__ = [
@@ -51,10 +52,69 @@ __all__ = [
     "FactorLabService",
     "PreprocessConfig",
     "apply_factor_preprocessing",
+    "validate_factor_names",
+    "wrap_compile_error",
 ]
 
 _MAD_SCALE = 1.4826
 _ZERO_TOL = 1e-12
+_RESERVED_FACTOR_NAMES = frozenset(
+    {
+        "trade_date",
+        "instrument_id",
+        "composite",
+        "factor_value",
+        "forward_return",
+        "adj_close",
+        "adj_open",
+        "adj_vwap",
+        "industry",
+        "circ_mv",
+        TRADABLE_MASK_COL,
+    }
+)
+
+
+def wrap_compile_error(exc: ExpressionCompileError) -> AppValidationError:
+    """Wrap ``ExpressionCompileError`` with structured line/column Span metadata."""
+    diag = exc.diagnostic
+    return AppValidationError(
+        str(exc),
+        error_code="FACTOR_EXPRESSION_COMPILE_ERROR",
+        details={
+            "code": diag.error_code,
+            "message": diag.message,
+            "line": diag.span.start.line,
+            "column": diag.span.start.column,
+            "end_line": diag.span.end.line,
+            "end_column": diag.span.end.column,
+            "source_line": diag.source_line,
+            "suggestions": list(diag.suggestions),
+        },
+    )
+
+
+def validate_factor_names(names: Sequence[str]) -> None:
+    """Reject empty, duplicate, or reserved factor column names with 422."""
+    seen: set[str] = set()
+    for raw in names:
+        name = raw.strip()
+        if not name:
+            raise AppValidationError(
+                "factor name must be non-empty",
+                error_code="FACTOR_VALIDATION_ERROR",
+            )
+        if name in _RESERVED_FACTOR_NAMES or name.startswith("__"):
+            raise AppValidationError(
+                f"factor name '{name}' is reserved",
+                error_code="FACTOR_VALIDATION_ERROR",
+            )
+        if name in seen:
+            raise AppValidationError(
+                f"duplicate factor name '{name}'",
+                error_code="FACTOR_VALIDATION_ERROR",
+            )
+        seen.add(name)
 
 
 @dataclass(frozen=True, slots=True)
@@ -236,9 +296,12 @@ class FactorLabService:
             expression=request.expression,
         )
         try:
-            compiled = self._compiler.get_or_compile(spec)
+            compiled = self._compiler.get_or_compile(
+                spec,
+                membership_column=TRADABLE_MASK_COL,
+            )
         except ExpressionCompileError as exc:
-            raise AppValidationError(str(exc)) from exc
+            raise wrap_compile_error(exc) from exc
         panel = self._panel_builder.build_panel(
             PanelBuildRequest(
                 clock=request.clock,
@@ -263,10 +326,12 @@ class FactorLabService:
                 diagnostics=diag,
             )
 
-        evaluated = compiled.evaluate(panel, output="factor_value")
-        masked, mask_summary = apply_tradable_mask(evaluated, request.mask)
+        # Attach tradable mask BEFORE DSL evaluation so cross-sectional operators
+        # (cs_zscore/cs_rank/cs_neutralize) exclude ST/suspended outliers.
+        masked, _ = apply_tradable_mask(panel, request.mask)
+        evaluated = compiled.evaluate(masked, output="factor_value")
         preprocessed = apply_factor_preprocessing(
-            masked,
+            evaluated,
             factor_col="factor_value",
             config=request.preprocess,
         )
@@ -274,7 +339,15 @@ class FactorLabService:
             (pl.col("trade_date") >= request.start_date)
             & (pl.col("trade_date") <= min(request.end_date, request.clock.as_of_date))
         )
+        mask_summary = summarize_tradable_mask(in_window, request.mask)
 
+        diag_cfg = PracticalDiagnosticsConfig(
+            holding_period=request.holding_period,
+            n_quantiles=request.n_quantiles,
+            rolling_ir_window=request.rolling_ir_window,
+            cost_bps_one_way=request.cost_bps_one_way,
+            top_k=request.top_k,
+        )
         benchmark_df: pl.DataFrame | None = None
         if request.benchmark_code:
             benchmark_df = self._panel_builder.load_benchmark_returns(
@@ -283,19 +356,14 @@ class FactorLabService:
                 start_date=request.start_date,
                 end_date=request.end_date,
                 holding_period=request.holding_period,
+                horizons=diag_cfg.decay_horizons,
             )
 
         diagnostics = compute_practical_factor_diagnostics(
             in_window,
             factor_col="factor_value",
             price_col="adj_close",
-            config=PracticalDiagnosticsConfig(
-                holding_period=request.holding_period,
-                n_quantiles=request.n_quantiles,
-                rolling_ir_window=request.rolling_ir_window,
-                cost_bps_one_way=request.cost_bps_one_way,
-                top_k=request.top_k,
-            ),
+            config=diag_cfg,
             benchmark_returns=benchmark_df,
         )
         return FactorEvaluationOutput(
@@ -318,6 +386,7 @@ class FactorLabService:
         options: FactorCorrelationOptions | None = None,
     ) -> FactorCorrelationMatrix:
         """Evaluate multiple factors on one panel and compute Spearman correlations."""
+        validate_factor_names([name for name, _ in named_expressions])
         opts = options if options is not None else FactorCorrelationOptions()
         instrument_ids = opts.instrument_ids
         mask = opts.mask
@@ -333,13 +402,14 @@ class FactorLabService:
                             role=DerivedRole.FACTOR,
                             materialization_profile=MaterializationProfile.SERIES,
                             expression=expr,
-                        )
+                        ),
+                        membership_column=TRADABLE_MASK_COL,
                     ),
                 )
                 for idx, (name, expr) in enumerate(named_expressions)
             ]
         except ExpressionCompileError as exc:
-            raise AppValidationError(str(exc)) from exc
+            raise wrap_compile_error(exc) from exc
         all_deps = tuple(
             dict.fromkeys(
                 dep for _, comp in compiled_list for dep in comp.analysis.dependencies

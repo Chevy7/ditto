@@ -8,8 +8,6 @@ from typing import Annotated
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
 from ditto_application.exceptions import AppError, AppValidationError
-from ditto_application.factor_engine.pipeline import PreprocessConfig
-from ditto_application.factor_engine.tradable_mask import TradableMaskConfig
 from ditto_application.processes.execution.dual_speed_backtest import (
     CapacityCurveRequest,
     DualSpeedBacktestService,
@@ -19,10 +17,15 @@ from ditto_application.processes.execution.dual_speed_backtest import (
     TearsheetAnalyticsView,
     WalkForwardRequest,
 )
-from ditto_kernel.query_clock import QueryClock
 from fastapi import APIRouter
 
-from ditto_apps.api.errors import UnprocessableEntityError, raise_business_error
+from ditto_apps.api.errors import raise_business_error
+from ditto_apps.api.routes._factor_common import (
+    raise_factor_validation_error,
+    resolve_window_clock,
+    to_mask_config,
+    to_preprocess_config,
+)
 from ditto_apps.models.backtest_dual_speed import (
     CapacityCurvePointResponse,
     CapacityCurveRequestBody,
@@ -45,63 +48,35 @@ from ditto_apps.models.backtest_dual_speed import (
     WalkForwardResponse,
 )
 from ditto_apps.models.common import APIResponse
-from ditto_apps.models.factor_lab import (
-    FactorMaskConfigRequest,
-    FactorPreprocessConfigRequest,
-)
 
 router = APIRouter(prefix="/backtests", tags=["backtests"])
-
-
-def _to_mask(req: FactorMaskConfigRequest) -> TradableMaskConfig:
-    return TradableMaskConfig(
-        exclude_st=req.exclude_st,
-        exclude_suspended=req.exclude_suspended,
-        min_listing_days=req.min_listing_days,
-        exclude_one_word_limit=req.exclude_one_word_limit,
-        allowed_boards=req.allowed_boards,
-        min_adv_20d=req.min_adv_20d,
-        exclude_recent_unlock_30d=req.exclude_recent_unlock_30d,
-        exclude_recent_holder_reduce_30d=req.exclude_recent_holder_reduce_30d,
-        exclude_recent_earnings_loss_30d=req.exclude_recent_earnings_loss_30d,
-    )
-
-
-def _to_preprocess(req: FactorPreprocessConfigRequest) -> PreprocessConfig:
-    return PreprocessConfig(
-        winsorize_mad=req.winsorize_mad,
-        mad_multiplier=req.mad_multiplier,
-        fill_industry_median=req.fill_industry_median,
-        neutralize_industry_size=req.neutralize_industry_size,
-        standardize=req.standardize,
-    )
 
 
 def _to_tearsheet_response(
     ts: TearsheetAnalyticsView,
 ) -> TearsheetAnalyticsResponse:
     return TearsheetAnalyticsResponse(
-        top_drawdowns=tuple(
+        top_drawdowns=[
             DrawdownAnatomyResponse.model_validate(d) for d in ts.top_drawdowns
-        ),
-        monthly_returns=tuple(
+        ],
+        monthly_returns=[
             MonthlyReturnRowResponse(
                 year=m.year,
                 months={str(k): v for k, v in m.months.items()},
                 ytd_pct=m.ytd_pct,
             )
             for m in ts.monthly_returns
-        ),
-        rolling_metrics=tuple(
+        ],
+        rolling_metrics=[
             RollingMetricPointResponse.model_validate(r) for r in ts.rolling_metrics
-        ),
-        regime_performance=tuple(
+        ],
+        regime_performance=[
             RegimePerformanceRowResponse.model_validate(g)
             for g in ts.regime_performance
-        ),
-        capacity_curve=tuple(
+        ],
+        capacity_curve=[
             CapacityCurvePointResponse.model_validate(c) for c in ts.capacity_curve
-        ),
+        ],
     )
 
 
@@ -132,12 +107,7 @@ async def run_fast_screen(
     service: Annotated[DualSpeedBacktestService, FromComponent()],
 ) -> APIResponse[FastScreenResponse]:
     """Run Track 1 vectorized fast-screen (<3s 10y full market) with DSR & tearsheet."""
-    if body.start_date > body.end_date:
-        raise UnprocessableEntityError(
-            "start_date must be on or before end_date",
-            error_code="INVALID_DATE_RANGE",
-        )
-    clock = QueryClock.post_close(body.as_of_date or body.end_date)
+    clock = resolve_window_clock(body.start_date, body.end_date, body.as_of_date)
     cfg = DualSpeedScreenConfig(
         initial_cash=body.initial_cash,
         rebalance_freq=body.rebalance_freq,
@@ -162,17 +132,15 @@ async def run_fast_screen(
         instrument_ids=(
             tuple(body.instrument_ids) if body.instrument_ids is not None else None
         ),
-        mask=_to_mask(body.mask),
-        preprocess=_to_preprocess(body.preprocess),
+        mask=to_mask_config(body.mask),
+        preprocess=to_preprocess_config(body.preprocess),
         config=cfg,
         record_trial=body.record_trial,
     )
     try:
         out = await asyncio.to_thread(service.run_fast_screen, req)
     except AppValidationError as exc:
-        raise UnprocessableEntityError(
-            str(exc), error_code="FACTOR_EXPRESSION_COMPILE_ERROR"
-        ) from exc
+        raise_factor_validation_error(exc)
     except (AppError, ValueError) as exc:
         raise_business_error(exc)
 
@@ -212,12 +180,7 @@ async def run_parameter_sweep(
     service: Annotated[DualSpeedBacktestService, FromComponent()],
 ) -> APIResponse[ParameterSweepResponse]:
     """Run Track 1 2D parameter plateau heatmap with cumulative DSR & CSCV PBO."""
-    if body.start_date > body.end_date:
-        raise UnprocessableEntityError(
-            "start_date must be on or before end_date",
-            error_code="INVALID_DATE_RANGE",
-        )
-    clock = QueryClock.post_close(body.as_of_date or body.end_date)
+    clock = resolve_window_clock(body.start_date, body.end_date, body.as_of_date)
     cfg = DualSpeedScreenConfig(
         initial_cash=body.initial_cash,
         rebalance_freq=body.rebalance_freq,
@@ -241,17 +204,15 @@ async def run_parameter_sweep(
         instrument_ids=(
             tuple(body.instrument_ids) if body.instrument_ids is not None else None
         ),
-        mask=_to_mask(body.mask),
-        preprocess=_to_preprocess(body.preprocess),
+        mask=to_mask_config(body.mask),
+        preprocess=to_preprocess_config(body.preprocess),
         base_config=cfg,
         record_trials=body.record_trials,
     )
     try:
         out = await asyncio.to_thread(service.run_parameter_sweep, req)
     except AppValidationError as exc:
-        raise UnprocessableEntityError(
-            str(exc), error_code="FACTOR_EXPRESSION_COMPILE_ERROR"
-        ) from exc
+        raise_factor_validation_error(exc)
     except (AppError, ValueError) as exc:
         raise_business_error(exc)
 
@@ -312,12 +273,7 @@ async def run_walk_forward(
     service: Annotated[DualSpeedBacktestService, FromComponent()],
 ) -> APIResponse[WalkForwardResponse]:
     """Run flexible Walk-Forward validation with Purge & Embargo."""
-    if body.start_date > body.end_date:
-        raise UnprocessableEntityError(
-            "start_date must be on or before end_date",
-            error_code="INVALID_DATE_RANGE",
-        )
-    clock = QueryClock.post_close(body.as_of_date or body.end_date)
+    clock = resolve_window_clock(body.start_date, body.end_date, body.as_of_date)
     cfg = DualSpeedScreenConfig(
         initial_cash=body.initial_cash,
         rebalance_freq=body.rebalance_freq,
@@ -345,16 +301,14 @@ async def run_walk_forward(
         purge_days=body.purge_days,
         embargo_days=body.embargo_days,
         expanding=body.expanding,
-        mask=_to_mask(body.mask),
-        preprocess=_to_preprocess(body.preprocess),
+        mask=to_mask_config(body.mask),
+        preprocess=to_preprocess_config(body.preprocess),
         base_config=cfg,
     )
     try:
         out = await asyncio.to_thread(service.run_walk_forward, req)
     except AppValidationError as exc:
-        raise UnprocessableEntityError(
-            str(exc), error_code="FACTOR_EXPRESSION_COMPILE_ERROR"
-        ) from exc
+        raise_factor_validation_error(exc)
     except (AppError, ValueError) as exc:
         raise_business_error(exc)
 
@@ -399,12 +353,7 @@ async def compute_capacity_curve_route(
     service: Annotated[DualSpeedBacktestService, FromComponent()],
 ) -> APIResponse[CapacityCurveResponse]:
     """Compute strategy capacity curve across capital tiers (e.g. 500k/5M/20M CNY)."""
-    if body.start_date > body.end_date:
-        raise UnprocessableEntityError(
-            "start_date must be on or before end_date",
-            error_code="INVALID_DATE_RANGE",
-        )
-    clock = QueryClock.post_close(body.as_of_date or body.end_date)
+    clock = resolve_window_clock(body.start_date, body.end_date, body.as_of_date)
     cfg = DualSpeedScreenConfig(
         rebalance_freq=body.rebalance_freq,
         price_mode=body.price_mode,
@@ -423,16 +372,14 @@ async def compute_capacity_curve_route(
             tuple(body.instrument_ids) if body.instrument_ids is not None else None
         ),
         capital_levels=tuple(float(x) for x in body.capital_levels),
-        mask=_to_mask(body.mask),
-        preprocess=_to_preprocess(body.preprocess),
+        mask=to_mask_config(body.mask),
+        preprocess=to_preprocess_config(body.preprocess),
         base_config=cfg,
     )
     try:
         out = await asyncio.to_thread(service.run_capacity_curve, req)
     except AppValidationError as exc:
-        raise UnprocessableEntityError(
-            str(exc), error_code="FACTOR_EXPRESSION_COMPILE_ERROR"
-        ) from exc
+        raise_factor_validation_error(exc)
     except (AppError, ValueError) as exc:
         raise_business_error(exc)
 

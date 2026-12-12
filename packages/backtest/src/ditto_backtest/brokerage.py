@@ -563,10 +563,21 @@ class BacktestBrokerage:
 
         if isinstance(outcome, Filled):
             model_qty = _model_quantity(ticket, outcome)
+            # Re-estimate market-impact slippage at the actual capped quantity so
+            # ADV/volume-capped fills are not overcharged at uncapped order size.
+            effective_slippage = (
+                self._model.slippage_model.estimate(
+                    remaining_order.with_quantity(model_qty),
+                    market,
+                    definition,
+                )
+                if model_qty < remaining_order.quantity
+                else slippage
+            )
             fill_price, paid_slippage = self._fill_price(
                 ticket.order,
                 outcome.fill_event.fill_price,
-                slippage,
+                effective_slippage,
                 definition,
                 market,
             )
@@ -580,6 +591,19 @@ class BacktestBrokerage:
                     trading_rule,
                     fee_schedule,
                 )
+                if 0 < fill_qty < model_qty:
+                    trimmed_slippage = self._model.slippage_model.estimate(
+                        remaining_order.with_quantity(fill_qty),
+                        market,
+                        definition,
+                    )
+                    fill_price, paid_slippage = self._fill_price(
+                        ticket.order,
+                        outcome.fill_event.fill_price,
+                        trimmed_slippage,
+                        definition,
+                        market,
+                    )
             if fill_qty > 0:
                 fill_event = self._build_fill_event(
                     ticket, fill_qty, fill_price, paid_slippage, step_time, fee_schedule

@@ -434,6 +434,7 @@ class VectorizedBacktestEngine:
         if equity <= _ZERO_TOL:
             return
 
+        target_w = np.where(np.isfinite(target_w), target_w, 0.0)
         if cfg.lot_size > 0:
             lot = float(cfg.lot_size)
             target_shares = np.where(
@@ -444,18 +445,28 @@ class VectorizedBacktestEngine:
             delta_val = (target_shares - state.shares) * mtm_exec
         else:
             delta_val = np.maximum(target_w, 0.0) * equity - current_val
-        blocked_buy = (
-            (~valid_exec)
-            | panel.is_suspended[t]
-            | panel.is_one_word_limit[t]
-            | panel.is_limit_up[t]
-        )
-        blocked_sell = (
-            (~valid_exec)
-            | panel.is_suspended[t]
-            | panel.is_one_word_limit[t]
-            | panel.is_limit_down[t]
-        )
+        # For next_open execution, closing-price limit flags are not yet known at
+        # market open; only suspension and one-word limit-locks block the open.
+        if cfg.price_mode == "next_open":
+            blocked_buy = (
+                (~valid_exec) | panel.is_suspended[t] | panel.is_one_word_limit[t]
+            )
+            blocked_sell = (
+                (~valid_exec) | panel.is_suspended[t] | panel.is_one_word_limit[t]
+            )
+        else:
+            blocked_buy = (
+                (~valid_exec)
+                | panel.is_suspended[t]
+                | panel.is_one_word_limit[t]
+                | panel.is_limit_up[t]
+            )
+            blocked_sell = (
+                (~valid_exec)
+                | panel.is_suspended[t]
+                | panel.is_one_word_limit[t]
+                | panel.is_limit_down[t]
+            )
         want_buy = delta_val > _ZERO_TOL
         want_sell = delta_val < -_ZERO_TOL
         state.blocked_buys += int(np.count_nonzero(want_buy & blocked_buy))
@@ -506,8 +517,11 @@ class VectorizedBacktestEngine:
         sell_shares = np.minimum(sell_shares, state.shares)
         actual_val = sell_shares * day.exec_p
         fee_rate = state.comm_rate + state.stamp_rate + state.transfer_rate
+        # Sell execution price cannot fall below zero: cap sell slippage so net
+        # sell proceeds (actual_val - fees - slip_cost) are strictly non-negative.
+        capped_sell_slip = np.minimum(sell_slip, max(0.0, 1.0 - fee_rate))
         fees = float(np.sum(actual_val * fee_rate))
-        slip_cost = float(np.sum(actual_val * sell_slip))
+        slip_cost = float(np.sum(actual_val * capped_sell_slip))
         state.shares -= sell_shares
         state.cash += float(np.sum(actual_val)) - fees - slip_cost
         state.total_notional += float(np.sum(actual_val))
@@ -654,12 +668,28 @@ def build_panel_from_dataframe(
         return out
 
     close_col = "adj_close" if "adj_close" in ordered.columns else "close"
-    open_col = "adj_open" if "adj_open" in ordered.columns else "open"
-    vwap_col = (
-        "eq.vwap"
-        if "eq.vwap" in ordered.columns
-        else ("etf.vwap" if "etf.vwap" in ordered.columns else "vwap")
-    )
+    if close_col == "adj_close":
+        open_col = (
+            "adj_open"
+            if "adj_open" in ordered.columns
+            else (
+                "eq.open"
+                if "eq.open" in ordered.columns
+                else ("etf.open" if "etf.open" in ordered.columns else "open")
+            )
+        )
+        vwap_col = (
+            "adj_vwap"
+            if "adj_vwap" in ordered.columns
+            else (
+                "eq.vwap"
+                if "eq.vwap" in ordered.columns
+                else ("etf.vwap" if "etf.vwap" in ordered.columns else "vwap")
+            )
+        )
+    else:
+        open_col = "open"
+        vwap_col = "vwap"
     adv_col = "adv_20d" if "adv_20d" in ordered.columns else "eq.adv_20d"
 
     if "volatility_20d" not in ordered.columns and close_col in ordered.columns:
@@ -670,6 +700,7 @@ def build_panel_from_dataframe(
                 .cast(pl.Float64, strict=False)
                 .pct_change()
                 .rolling_std(window_size=20, min_samples=2)
+                .shift(1)
                 .over("instrument_id")
                 .fill_null(0.02)
                 .alias("volatility_20d")

@@ -35,6 +35,7 @@ from ditto_backtest.simulation.fill import AShareFillModel
 from ditto_backtest.simulation.settlement import AShareSettlementModel
 from ditto_backtest.simulation.slippage import SlippageModel
 from ditto_data.provider import BarQuery, DataProvider
+from ditto_data.services.market_types import AdjType
 from ditto_data.services.metadata_service import MetadataService
 from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_execution.brokerage import Brokerage
@@ -2104,6 +2105,7 @@ class BacktestRuntimeBuilder:
             CostConfig(
                 slippage_bps=runtime.spec.execution.cost_model.slippage_bps,
                 impact_model=runtime.spec.execution.cost_model.impact_model,
+                price_mode=config.price_mode,
             )
         )
         account_state = _load_account_state(config)
@@ -2172,6 +2174,9 @@ class BacktestRuntimeBuilder:
             id_map=resolution.id_map,
             benchmark_ticker=benchmark_ticker,
             benchmark_id=benchmark_id,
+            default_adj=(
+                AdjType.HFQ if config.simplified_corporate_actions else AdjType.NONE
+            ),
         )
         if stock_status is not None:
             provider.bind_stock_status(

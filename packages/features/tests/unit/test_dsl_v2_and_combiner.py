@@ -435,3 +435,291 @@ class TestPracticalDiagnosticsAndCombiner:
         if method == "icir_weighted":
             # Strongest signal f1 receives largest absolute weight
             assert abs(res.weights["f1"]) > abs(res.weights["f3"])
+
+    @pytest.mark.pit
+    def test_default_regime_is_strictly_causal_under_future_perturbation(self) -> None:
+        """Regression #4: perturbing prices strictly after T cannot alter T's regime."""
+        from datetime import date, timedelta
+
+        from ditto_features.evaluation.practical_diagnostics import (
+            PracticalDiagnosticsConfig,
+            compute_practical_factor_diagnostics,
+        )
+
+        n_days = 40
+        n_inst = 10
+        cutoff_idx = 25
+        base_rows: list[dict[str, object]] = []
+        perturbed_rows: list[dict[str, object]] = []
+        for t in range(n_days):
+            d = date(2024, 1, 2) + timedelta(days=t)
+            for i in range(n_inst):
+                # Flat prices up to cutoff_idx, slight drift afterwards in base,
+                # huge +20% jump after cutoff_idx in perturbed.
+                p_base = (
+                    100.0 if t <= cutoff_idx else 100.0 * (1.001 ** (t - cutoff_idx))
+                )
+                p_pert = (
+                    100.0 if t <= cutoff_idx else 120.0 * (1.02 ** (t - cutoff_idx))
+                )
+                f_val = float(i)
+                base_rows.append(
+                    {
+                        "trade_date": d,
+                        "instrument_id": i + 1,
+                        "factor_value": f_val,
+                        "adj_close": p_base,
+                    }
+                )
+                perturbed_rows.append(
+                    {
+                        "trade_date": d,
+                        "instrument_id": i + 1,
+                        "factor_value": f_val,
+                        "adj_close": p_pert,
+                    }
+                )
+        # Verify _derive_default_regimes on built daily_all: cutoff stays "sideways".
+        from ditto_features.evaluation.practical_diagnostics import (
+            _aggregate_fused_daily,
+            _build_fused_enriched,
+            _derive_default_regimes,
+        )
+
+        cfg = PracticalDiagnosticsConfig(holding_period=5, n_quantiles=5)
+        regimes_by_run: list[dict[object, str]] = []
+        for rows in (base_rows, perturbed_rows):
+            df = pl.DataFrame(rows)
+            enriched = _build_fused_enriched(
+                df,
+                factor_col="factor_value",
+                price_col="adj_close",
+                all_horizons=[1, 5, 10, 20],
+                lags=cfg.autocorr_lags,
+                n_quantiles=5,
+            )
+            daily_all, _ = _aggregate_fused_daily(
+                enriched,
+                main_h=cfg.holding_period,
+                decay_horizons=cfg.decay_horizons,
+                lags=cfg.autocorr_lags,
+                n_quantiles=cfg.n_quantiles,
+                min_cross_section=cfg.min_cross_section,
+                benchmark_returns=None,
+            )
+            reg_df = _derive_default_regimes(daily_all)
+            regimes_by_run.append(
+                dict(
+                    zip(
+                        reg_df["trade_date"].to_list(),
+                        reg_df["regime"].to_list(),
+                        strict=True,
+                    )
+                )
+            )
+        cutoff_date = date(2024, 1, 2) + timedelta(days=cutoff_idx)
+        assert regimes_by_run[0][cutoff_date] == "sideways"
+        assert regimes_by_run[1][cutoff_date] == "sideways"
+        assert (
+            compute_practical_factor_diagnostics(
+                pl.DataFrame(base_rows), config=cfg
+            ).n_dates
+            > 0
+        )
+
+    def test_horizon_decay_subtracts_matching_horizon_benchmark(self) -> None:
+        """Regression #5: horizon h excess must subtract h-day benchmark return."""
+        from datetime import date, timedelta
+
+        from ditto_features.evaluation.practical_diagnostics import (
+            PracticalDiagnosticsConfig,
+            compute_practical_factor_diagnostics,
+        )
+
+        n_days = 45
+        n_inst = 10
+        daily_rate = 0.001
+        rows: list[dict[str, object]] = []
+        bench_rows: list[dict[str, object]] = []
+        for t in range(n_days):
+            d = date(2024, 1, 2) + timedelta(days=t)
+            p_t = 100.0 * ((1.0 + daily_rate) ** t)
+            for i in range(n_inst):
+                rows.append(
+                    {
+                        "trade_date": d,
+                        "instrument_id": i + 1,
+                        "factor_value": float(i + 1),
+                        "adj_close": p_t,
+                    }
+                )
+            bench_rows.append({"trade_date": d, "_p": p_t})
+        bdf = pl.DataFrame(bench_rows)
+        bench_df = bdf.select(
+            "trade_date",
+            (pl.col("_p").shift(-5) / pl.col("_p") - 1.0).alias("benchmark_return"),
+            *[
+                (pl.col("_p").shift(-h) / pl.col("_p") - 1.0).alias(f"bench_{h}")
+                for h in (1, 5, 10, 20)
+            ],
+        )
+        diag = compute_practical_factor_diagnostics(
+            pl.DataFrame(rows),
+            config=PracticalDiagnosticsConfig(
+                holding_period=5,
+                n_quantiles=5,
+                decay_horizons=(1, 5, 10, 20),
+                min_cross_section=5,
+            ),
+            benchmark_returns=bench_df,
+        )
+        assert len(diag.horizon_decay) == 4
+        for pt in diag.horizon_decay:
+            assert pt.long_only_excess_annual == pytest.approx(0.0, abs=1e-9)
+
+    def test_rank_ic_computed_on_exact_valid_finite_intersection(self) -> None:
+        """Regression #6: missing-return, masked, and zero-price rows do not skew IC."""
+        from datetime import date
+
+        from ditto_features.evaluation.practical_diagnostics import (
+            PracticalDiagnosticsConfig,
+            compute_practical_factor_diagnostics,
+        )
+
+        # Day 0 -> Day 1: 4 valid stocks with factor=[1..4], fwd=[1%,4%,2%,3%]
+        # True Spearman rank corr of [1,2,3,4] vs [1,4,2,3] is exactly 0.4.
+        # Add 1 missing-return stock (factor=2.5, missing Day 1), 4 masked null-factor
+        # ST stocks, and 1 zero-price stock (would produce inf without guard).
+        d0, d1 = date(2024, 1, 2), date(2024, 1, 3)
+        rows = [
+            {
+                "trade_date": d0,
+                "instrument_id": 1,
+                "factor_value": 1.0,
+                "adj_close": 100.0,
+            },
+            {
+                "trade_date": d1,
+                "instrument_id": 1,
+                "factor_value": 1.0,
+                "adj_close": 101.0,
+            },
+            {
+                "trade_date": d0,
+                "instrument_id": 2,
+                "factor_value": 2.0,
+                "adj_close": 100.0,
+            },
+            {
+                "trade_date": d1,
+                "instrument_id": 2,
+                "factor_value": 2.0,
+                "adj_close": 104.0,
+            },
+            {
+                "trade_date": d0,
+                "instrument_id": 3,
+                "factor_value": 3.0,
+                "adj_close": 100.0,
+            },
+            {
+                "trade_date": d1,
+                "instrument_id": 3,
+                "factor_value": 3.0,
+                "adj_close": 102.0,
+            },
+            {
+                "trade_date": d0,
+                "instrument_id": 4,
+                "factor_value": 4.0,
+                "adj_close": 100.0,
+            },
+            {
+                "trade_date": d1,
+                "instrument_id": 4,
+                "factor_value": 4.0,
+                "adj_close": 103.0,
+            },
+            # Missing-return stock (no d1 bar)
+            {
+                "trade_date": d0,
+                "instrument_id": 5,
+                "factor_value": 2.5,
+                "adj_close": 100.0,
+            },
+            # 4 masked null-factor rows with valid returns
+            {
+                "trade_date": d0,
+                "instrument_id": 6,
+                "factor_value": None,
+                "adj_close": 100.0,
+            },
+            {
+                "trade_date": d1,
+                "instrument_id": 6,
+                "factor_value": None,
+                "adj_close": 102.1,
+            },
+            {
+                "trade_date": d0,
+                "instrument_id": 7,
+                "factor_value": None,
+                "adj_close": 100.0,
+            },
+            {
+                "trade_date": d1,
+                "instrument_id": 7,
+                "factor_value": None,
+                "adj_close": 102.2,
+            },
+            {
+                "trade_date": d0,
+                "instrument_id": 8,
+                "factor_value": None,
+                "adj_close": 100.0,
+            },
+            {
+                "trade_date": d1,
+                "instrument_id": 8,
+                "factor_value": None,
+                "adj_close": 102.3,
+            },
+            {
+                "trade_date": d0,
+                "instrument_id": 9,
+                "factor_value": None,
+                "adj_close": 100.0,
+            },
+            {
+                "trade_date": d1,
+                "instrument_id": 9,
+                "factor_value": None,
+                "adj_close": 102.4,
+            },
+            # Zero-price row that previously generated inf
+            {
+                "trade_date": d0,
+                "instrument_id": 10,
+                "factor_value": 5.0,
+                "adj_close": 0.0,
+            },
+            {
+                "trade_date": d1,
+                "instrument_id": 10,
+                "factor_value": 5.0,
+                "adj_close": 10.0,
+            },
+        ]
+        diag = compute_practical_factor_diagnostics(
+            pl.DataFrame(rows),
+            config=PracticalDiagnosticsConfig(
+                holding_period=1,
+                n_quantiles=2,
+                min_cross_section=4,
+                decay_horizons=(1,),
+                autocorr_lags=(1,),
+            ),
+        )
+        assert diag.n_dates == 1
+        assert diag.mean_rank_ic == pytest.approx(0.4, abs=1e-9)
+        assert all(math.isfinite(q.mean_period_return) for q in diag.quantiles)

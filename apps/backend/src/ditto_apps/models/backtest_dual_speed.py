@@ -164,11 +164,11 @@ class TearsheetAnalyticsResponse(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    top_drawdowns: tuple[DrawdownAnatomyResponse, ...]
-    monthly_returns: tuple[MonthlyReturnRowResponse, ...]
-    rolling_metrics: tuple[RollingMetricPointResponse, ...]
-    regime_performance: tuple[RegimePerformanceRowResponse, ...]
-    capacity_curve: tuple[CapacityCurvePointResponse, ...] = ()
+    top_drawdowns: list[DrawdownAnatomyResponse]
+    monthly_returns: list[MonthlyReturnRowResponse]
+    rolling_metrics: list[RollingMetricPointResponse]
+    regime_performance: list[RegimePerformanceRowResponse]
+    capacity_curve: list[CapacityCurvePointResponse] = Field(default_factory=list)
 
 
 class FastScreenRequestBody(BaseModel):

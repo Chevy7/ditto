@@ -169,13 +169,19 @@ def compute_top_drawdowns(
 
 def compute_monthly_return_matrix(
     nav_series: Sequence[tuple[str, float]],
+    *,
+    initial_cash: float | None = None,
 ) -> tuple[MonthlyReturnRow, ...]:
     """Build calendar year x month compounded return (%) matrix with YTD."""
     if not nav_series:
         return ()
 
     by_ym: dict[tuple[int, int], tuple[float, float]] = {}
-    prev_nav = nav_series[0][1]
+    prev_nav = (
+        initial_cash
+        if initial_cash is not None and initial_cash > _ZERO_TOL
+        else nav_series[0][1]
+    )
     for dt, nav in nav_series:
         year = int(dt[:4])
         month = int(dt[5:7])
@@ -331,14 +337,21 @@ def compute_regime_performance(
         labels = [regime_by_date.get(dt, "unknown") for dt in ret_dates]
     else:
         ref_navs = navs
-        if benchmark_series and len(benchmark_series) == len(nav_series):
+        use_benchmark = bool(benchmark_series) and len(benchmark_series) == len(
+            nav_series
+        )
+        if use_benchmark:
             ref_navs = np.array([val for _, val in benchmark_series], dtype=np.float64)
         ref_rets = np.where(
             ref_navs[:-1] > _ZERO_TOL, ref_navs[1:] / ref_navs[:-1] - 1.0, 0.0
         )
         for i in range(ref_rets.size):
-            start = max(0, i - _REGIME_WINDOW + 1)
-            cum = float(np.prod(1.0 + ref_rets[start : i + 1]) - 1.0)
+            # When classifying without an external benchmark, lag by 1 session
+            # ([i - window, i)) so day i's own strategy return never labels day i.
+            end_excl = i + 1 if use_benchmark else i
+            start = max(0, end_excl - _REGIME_WINDOW)
+            window = ref_rets[start:end_excl]
+            cum = float(np.prod(1.0 + window) - 1.0) if window.size > 0 else 0.0
             if cum >= _BULL_CUTOFF:
                 labels.append("bull")
             elif cum <= _BEAR_CUTOFF:
@@ -389,11 +402,15 @@ def build_tearsheet_analytics(
     benchmark_series: Sequence[tuple[str, float]] = (),
     regime_by_date: Mapping[str, str] | None = None,
     top_n_drawdowns: int = 5,
+    initial_cash: float | None = None,
 ) -> TearsheetAnalytics:
     """Build complete TearsheetAnalytics from NAV and optional benchmark/regimes."""
     return TearsheetAnalytics(
         top_drawdowns=compute_top_drawdowns(nav_series, top_n=top_n_drawdowns),
-        monthly_returns=compute_monthly_return_matrix(nav_series),
+        monthly_returns=compute_monthly_return_matrix(
+            nav_series,
+            initial_cash=initial_cash,
+        ),
         rolling_metrics=compute_rolling_metrics(nav_series, benchmark_series),
         regime_performance=compute_regime_performance(
             nav_series,

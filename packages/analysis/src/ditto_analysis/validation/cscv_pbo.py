@@ -151,8 +151,10 @@ def compute_cscv_pbo(
         chosen_is_sharpes.append(float(is_sharpes[best_idx]))
         chosen_oos_sharpes.append(chosen_oos)
 
-        less = int(np.sum(oos_sharpes < chosen_oos))
-        equal = int(np.sum(np.isclose(oos_sharpes, chosen_oos, atol=_ZERO_TOL)))
+        # Strictly disjoint partition so trials within tol of chosen_oos are
+        # never double-counted in both `less` and `equal` (no relative rtol).
+        less = int(np.sum(oos_sharpes < chosen_oos - _ZERO_TOL))
+        equal = int(np.sum(np.abs(oos_sharpes - chosen_oos) <= _ZERO_TOL))
         avg_rank = less + 0.5 * (equal + 1)
         omega = max(1e-6, min(1.0 - 1e-6, avg_rank / (m_trials + 1.0)))
         logit = math.log(omega / (1.0 - omega))

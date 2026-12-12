@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -16,11 +17,13 @@ from ditto_features.evaluation.practical_diagnostics import (
     DropOneContribution,
     combine_factors_with_drop_one,
 )
+from ditto_features.expression.ast import LetBlockNode
 from ditto_features.expression.compiler import ExpressionCompiler
 from ditto_features.expression.diagnostics import ExpressionCompileError
+from ditto_features.expression.lexer import tokenize
+from ditto_features.expression.parser import ExpressionParser
 from ditto_kernel.query_clock import QueryClock
 
-from ditto_application.exceptions import AppValidationError
 from ditto_application.factor_engine.panel_builder import (
     AssetClass,
     FactorPanelBuilder,
@@ -29,8 +32,11 @@ from ditto_application.factor_engine.panel_builder import (
 from ditto_application.factor_engine.pipeline import (
     PreprocessConfig,
     apply_factor_preprocessing,
+    validate_factor_names,
+    wrap_compile_error,
 )
 from ditto_application.factor_engine.tradable_mask import (
+    TRADABLE_MASK_COL,
     TradableMaskConfig,
     apply_tradable_mask,
 )
@@ -108,6 +114,7 @@ class FactorCombinerService:
 
     def combine(self, request: FactorCombineRequest) -> FactorCombineOutput:
         """Combine factors, compute Drop-One contributions, and emit Block 2 draft."""
+        validate_factor_names([item.name for item in request.factors])
         try:
             compiled = [
                 (
@@ -119,13 +126,14 @@ class FactorCombinerService:
                             role=DerivedRole.FACTOR,
                             materialization_profile=MaterializationProfile.SERIES,
                             expression=item.expression,
-                        )
+                        ),
+                        membership_column=TRADABLE_MASK_COL,
                     ),
                 )
                 for idx, item in enumerate(request.factors)
             ]
         except ExpressionCompileError as exc:
-            raise AppValidationError(str(exc)) from exc
+            raise wrap_compile_error(exc) from exc
         all_deps = tuple(
             dict.fromkeys(
                 dep for _, comp in compiled for dep in comp.analysis.dependencies
@@ -209,11 +217,18 @@ class FactorCombinerService:
         request: FactorCombineRequest,
         weights: dict[str, float],
     ) -> StrategyBlock2Draft:
-        terms = [
-            f"({weights.get(item.name, 0.0):.4f}) * cs_zscore(({item.expression}))"
-            for item in request.factors
-        ]
-        composite_expr = " + ".join(terms) if terms else "0"
+        lifted_bindings: list[str] = []
+        terms: list[str] = []
+        for idx, item in enumerate(request.factors):
+            bindings, body_expr = _lift_factor_expression(idx, item.expression)
+            lifted_bindings.extend(bindings)
+            terms.append(
+                f"({weights.get(item.name, 0.0):.4f}) * cs_zscore(({body_expr}))"
+            )
+        sum_expr = " + ".join(terms) if terms else "0"
+        composite_expr = (
+            f"{' '.join(lifted_bindings)} {sum_expr}" if lifted_bindings else sum_expr
+        )
         return StrategyBlock2Draft(
             combine_method=request.method,
             asset_class=request.asset_class,
@@ -228,3 +243,73 @@ class FactorCombinerService:
             holding_period=request.holding_period,
             composite_expression=composite_expr,
         )
+
+
+def _rewrite_span(
+    source: str,
+    tokens: Sequence[object],
+    start_offset: int,
+    end_offset: int,
+    rename_map: dict[str, str],
+) -> str:
+    """Substitute local-binding names strictly within ``[start_offset, end_offset)``."""
+    out: list[str] = []
+    cursor = start_offset
+    for i, tok in enumerate(tokens):
+        kind = getattr(tok, "kind", "")
+        if kind != "IDENT":
+            continue
+        span = getattr(tok, "span", None)
+        if span is None:
+            continue
+        t_start = int(span.start.offset)
+        t_end = int(span.end.offset)
+        if t_start < start_offset or t_end > end_offset:
+            continue
+        val = str(getattr(tok, "value", ""))
+        if val not in rename_map:
+            continue
+        prev_tok = tokens[i - 1] if i > 0 else None
+        next_tok = tokens[i + 1] if i + 1 < len(tokens) else None
+        if prev_tok is not None and getattr(prev_tok, "value", "") == ".":
+            continue
+        if (
+            next_tok is not None
+            and getattr(next_tok, "kind", "") == "LPAREN"
+            and getattr(next_tok, "value", "") == "("
+        ):
+            continue
+        out.append(source[cursor:t_start])
+        out.append(rename_map[val])
+        cursor = t_end
+    out.append(source[cursor:end_offset])
+    return "".join(out).strip()
+
+
+def _lift_factor_expression(idx: int, expression: str) -> tuple[list[str], str]:
+    """Lift top-level ``LetBlockNode`` local bindings with unique prefixes."""
+    tokens = tokenize(expression)
+    ast = ExpressionParser(tokens, expression).parse()
+    if not isinstance(ast, LetBlockNode):
+        return [], expression.strip()
+
+    rename_map = {binding.name: f"f{idx}_{binding.name}" for binding in ast.bindings}
+    bindings_out: list[str] = []
+    for binding in ast.bindings:
+        rhs = _rewrite_span(
+            expression,
+            tokens,
+            binding.value.span.start.offset,
+            binding.value.span.end.offset,
+            rename_map,
+        )
+        bindings_out.append(f"{rename_map[binding.name]} = {rhs};")
+
+    body = _rewrite_span(
+        expression,
+        tokens,
+        ast.body.span.start.offset,
+        ast.body.span.end.offset,
+        rename_map,
+    )
+    return bindings_out, body

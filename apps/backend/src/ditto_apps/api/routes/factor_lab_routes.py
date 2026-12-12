@@ -17,13 +17,16 @@ from ditto_application.factor_engine.pipeline import (
     FactorCorrelationOptions,
     FactorEvaluationRequest,
     FactorLabService,
-    PreprocessConfig,
 )
-from ditto_application.factor_engine.tradable_mask import TradableMaskConfig
-from ditto_kernel.query_clock import QueryClock
 from fastapi import APIRouter
 
-from ditto_apps.api.errors import UnprocessableEntityError, raise_business_error
+from ditto_apps.api.errors import raise_business_error
+from ditto_apps.api.routes._factor_common import (
+    raise_factor_validation_error,
+    resolve_window_clock,
+    to_mask_config,
+    to_preprocess_config,
+)
 from ditto_apps.models.common import APIResponse
 from ditto_apps.models.factor_lab import (
     CrossSectionEntryResponse,
@@ -36,8 +39,6 @@ from ditto_apps.models.factor_lab import (
     FactorEvaluateRequestBody,
     FactorEvaluateResponse,
     FactorLabPresetResponse,
-    FactorMaskConfigRequest,
-    FactorPreprocessConfigRequest,
     FactorSchemaDictionaryResponse,
     HorizonDecayPointResponse,
     MonthlyIcPointResponse,
@@ -48,34 +49,11 @@ from ditto_apps.models.factor_lab import (
     RollingIrPointResponse,
     SchemaFieldDocResponse,
     StrategyBlock2DraftResponse,
+    StrategyBlock2FactorResponse,
     TradableMaskSummaryResponse,
 )
 
 router = APIRouter(prefix="/research/factors", tags=["research"])
-
-
-def _to_mask(req: FactorMaskConfigRequest) -> TradableMaskConfig:
-    return TradableMaskConfig(
-        exclude_st=req.exclude_st,
-        exclude_suspended=req.exclude_suspended,
-        min_listing_days=req.min_listing_days,
-        exclude_one_word_limit=req.exclude_one_word_limit,
-        allowed_boards=req.allowed_boards,
-        min_adv_20d=req.min_adv_20d,
-        exclude_recent_unlock_30d=req.exclude_recent_unlock_30d,
-        exclude_recent_holder_reduce_30d=req.exclude_recent_holder_reduce_30d,
-        exclude_recent_earnings_loss_30d=req.exclude_recent_earnings_loss_30d,
-    )
-
-
-def _to_preprocess(req: FactorPreprocessConfigRequest) -> PreprocessConfig:
-    return PreprocessConfig(
-        winsorize_mad=req.winsorize_mad,
-        mad_multiplier=req.mad_multiplier,
-        fill_industry_median=req.fill_industry_median,
-        neutralize_industry_size=req.neutralize_industry_size,
-        standardize=req.standardize,
-    )
 
 
 @router.get(
@@ -124,12 +102,7 @@ async def evaluate_factor_expression(
     service: Annotated[FactorLabService, FromComponent()],
 ) -> APIResponse[FactorEvaluateResponse]:
     """Compile and evaluate a factor DSL expression in memory."""
-    if body.start_date > body.end_date:
-        raise UnprocessableEntityError(
-            "start_date must be on or before end_date",
-            error_code="INVALID_DATE_RANGE",
-        )
-    clock = QueryClock.post_close(body.as_of_date or body.end_date)
+    clock = resolve_window_clock(body.start_date, body.end_date, body.as_of_date)
     req = FactorEvaluationRequest(
         expression=body.expression,
         clock=clock,
@@ -140,8 +113,8 @@ async def evaluate_factor_expression(
             tuple(body.instrument_ids) if body.instrument_ids is not None else None
         ),
         benchmark_code=body.benchmark_code,
-        mask=_to_mask(body.mask),
-        preprocess=_to_preprocess(body.preprocess),
+        mask=to_mask_config(body.mask),
+        preprocess=to_preprocess_config(body.preprocess),
         holding_period=body.holding_period,
         n_quantiles=body.n_quantiles,
         rolling_ir_window=body.rolling_ir_window,
@@ -151,9 +124,7 @@ async def evaluate_factor_expression(
     try:
         out = await asyncio.to_thread(service.evaluate, req)
     except AppValidationError as exc:
-        raise UnprocessableEntityError(
-            str(exc), error_code="FACTOR_EXPRESSION_COMPILE_ERROR"
-        ) from exc
+        raise_factor_validation_error(exc)
     except (AppError, ValueError) as exc:
         raise_business_error(exc)
 
@@ -231,18 +202,13 @@ async def compute_factor_correlation_matrix(
     service: Annotated[FactorLabService, FromComponent()],
 ) -> APIResponse[FactorCorrelationMatrixResponse]:
     """Compute cross-sectional Spearman rank correlation matrix across factors."""
-    if body.start_date > body.end_date:
-        raise UnprocessableEntityError(
-            "start_date must be on or before end_date",
-            error_code="INVALID_DATE_RANGE",
-        )
-    clock = QueryClock.post_close(body.as_of_date or body.end_date)
+    clock = resolve_window_clock(body.start_date, body.end_date, body.as_of_date)
     opts = FactorCorrelationOptions(
         instrument_ids=(
             tuple(body.instrument_ids) if body.instrument_ids is not None else None
         ),
-        mask=_to_mask(body.mask),
-        preprocess=_to_preprocess(body.preprocess),
+        mask=to_mask_config(body.mask),
+        preprocess=to_preprocess_config(body.preprocess),
     )
     try:
         mat = await asyncio.to_thread(
@@ -255,9 +221,7 @@ async def compute_factor_correlation_matrix(
             options=opts,
         )
     except AppValidationError as exc:
-        raise UnprocessableEntityError(
-            str(exc), error_code="FACTOR_EXPRESSION_COMPILE_ERROR"
-        ) from exc
+        raise_factor_validation_error(exc)
     except (AppError, ValueError) as exc:
         raise_business_error(exc)
 
@@ -281,12 +245,7 @@ async def combine_factors(
     service: Annotated[FactorCombinerService, FromComponent()],
 ) -> APIResponse[FactorCombineResponse]:
     """Combine 2-6 factors with Drop-One marginal attribution and Block 2 draft."""
-    if body.start_date > body.end_date:
-        raise UnprocessableEntityError(
-            "start_date must be on or before end_date",
-            error_code="INVALID_DATE_RANGE",
-        )
-    clock = QueryClock.post_close(body.as_of_date or body.end_date)
+    clock = resolve_window_clock(body.start_date, body.end_date, body.as_of_date)
     req = FactorCombineRequest(
         factors=tuple(
             FactorCombineItem(name=item.name, expression=item.expression)
@@ -300,17 +259,15 @@ async def combine_factors(
         instrument_ids=(
             tuple(body.instrument_ids) if body.instrument_ids is not None else None
         ),
-        mask=_to_mask(body.mask),
-        preprocess=_to_preprocess(body.preprocess),
+        mask=to_mask_config(body.mask),
+        preprocess=to_preprocess_config(body.preprocess),
         holding_period=body.holding_period,
         n_quantiles=body.n_quantiles,
     )
     try:
         out = await asyncio.to_thread(service.combine, req)
     except AppValidationError as exc:
-        raise UnprocessableEntityError(
-            str(exc), error_code="FACTOR_EXPRESSION_COMPILE_ERROR"
-        ) from exc
+        raise_factor_validation_error(exc)
     except (AppError, ValueError) as exc:
         raise_business_error(exc)
 
@@ -329,7 +286,10 @@ async def combine_factors(
             block2_draft=StrategyBlock2DraftResponse(
                 combine_method=out.block2_draft.combine_method,
                 asset_class=out.block2_draft.asset_class,
-                factors=list(out.block2_draft.factors),
+                factors=[
+                    StrategyBlock2FactorResponse.model_validate(f)
+                    for f in out.block2_draft.factors
+                ],
                 holding_period=out.block2_draft.holding_period,
                 composite_expression=out.block2_draft.composite_expression,
             ),

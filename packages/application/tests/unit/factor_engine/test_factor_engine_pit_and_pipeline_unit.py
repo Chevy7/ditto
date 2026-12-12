@@ -14,6 +14,7 @@ from ditto_application.factor_engine.combiner import (
 )
 from ditto_application.factor_engine.panel_builder import (
     FactorPanelBuilder,
+    PanelBuildRequest,
 )
 from ditto_application.factor_engine.pipeline import (
     FactorEvaluationRequest,
@@ -410,3 +411,393 @@ def test_factor_lab_schema_dictionary_and_presets(tmp_path: Path) -> None:
         assert required in op_names
     presets = svc.get_presets()
     assert len(presets) == 3
+
+
+@pytest.mark.pit
+def test_qdii_etf_nav_lookahead_and_etf_one_word_limit_mask(tmp_path: Path) -> None:
+    """Regressions #2 & #16: QDII future NAV masked; limit-up ETF flagged."""
+    lake, store = _seed_mini_lake(tmp_path / "qdii")
+    d0 = date(2025, 1, 2)
+    d1 = date(2025, 1, 3)
+    d2 = date(2025, 1, 6)
+    etf_df = pl.DataFrame(
+        {
+            "instrument_id": [9901, 9901, 9901],
+            "trade_date": [d0, d1, d2],
+            "ts_code": ["513100.SH", "513100.SH", "513100.SH"],
+            "etf_category": ["QDII", "QDII", "QDII"],
+            # On d1: trading (volume=50_000) one-word limit-up at 1.10
+            "open": [1.0, 1.10, 1.10],
+            "high": [1.0, 1.10, 1.12],
+            "low": [1.0, 1.10, 1.09],
+            "close": [1.0, 1.10, 1.11],
+            "pre_close": [1.0, 1.0, 1.10],
+            "volume": [10_000.0, 50_000.0, 50_000.0],
+            "amount": [10_000.0, 55_000.0, 55_000.0],
+            "fund_adj": [1.0, 1.0, 1.0],
+            "adj_status": ["verified", "verified", "verified"],
+            "unit_nav": [1.05, 1.15, 1.16],
+            "accum_nav": [1.05, 1.15, 1.16],
+            "nav_as_of_date": [d0, d1, d2],
+            # QDII 2-day lag: d0's NAV only available on d2 (> d0)
+            "nav_available_date": [d2, date(2025, 1, 7), date(2025, 1, 8)],
+            "nav_premium_rate": [9.99, 8.88, 7.77],
+            "lagged_premium_rate": [0.01, 0.02, 0.03],
+            "fund_share": [1e6, 1e6, 1e6],
+            "share_as_of_date": [d0, d0, d1],
+            "share_change_1d": [0.0, 0.0, 0.0],
+            "est_net_flow_cny": [0.0, 0.0, 0.0],
+            "settlement_cycle": [0, 0, 0],
+            "limit_pct": [0.10, 0.10, 0.10],
+            "source": ["tushare", "tushare", "tushare"],
+        }
+    )
+    writer = LakePartitionWriter(
+        lake_root=tmp_path / "qdii" / "lake", control_store=store
+    )
+    writer.write_partition("etf_daily", etf_df, partition_key="2025")
+    lake._cache.invalidate()
+
+    builder = FactorPanelBuilder(lake_query=lake, control_store=store)
+    panel = builder.build_panel(
+        PanelBuildRequest(
+            clock=QueryClock.post_close(date(2025, 1, 15)),
+            start_date=d0,
+            end_date=d2,
+            asset_class="etf",
+            instrument_ids=(9901,),
+        )
+    )
+    row_d0 = panel.filter(pl.col("trade_date") == d0).row(0, named=True)
+    row_d1 = panel.filter(pl.col("trade_date") == d1).row(0, named=True)
+    # Historical QDII NAV with nav_available_date > trade_date must be masked null
+    assert row_d0["etf.nav_premium_rate"] is None
+    assert row_d0["etf.unit_nav"] is None
+    assert row_d0["etf.lagged_premium_rate"] == pytest.approx(0.01)
+    # Trading one-word limit-up ETF (volume > 0) must be flagged True
+    assert row_d1["is_one_word_limit"] is True
+
+
+@pytest.mark.pit
+def test_historical_industry_switch_preserved_and_future_switch_excluded(
+    tmp_path: Path,
+) -> None:
+    """Regression #3: pre-switch industry intervals survive at later clock."""
+    lake, store = _seed_mini_lake(tmp_path / "ind_hist")
+    ind_df = pl.DataFrame(
+        {
+            "instrument_id": [1, 1, 1],
+            "ts_code": ["000001.SZ", "000001.SZ", "000001.SZ"],
+            "industry_code": ["801780.SI", "801790.SI", "801150.SI"],
+            "industry_name": ["银行", "非银金融", "医药生物"],
+            "level": [1, 1, 1],
+            "effective_from": [
+                date(2024, 1, 1),
+                date(2025, 1, 13),
+                date(2025, 1, 22),  # future relative to clock=2025-01-20
+            ],
+            "effective_to": [
+                date(2025, 1, 13),
+                date(2025, 1, 22),
+                None,
+            ],
+            "is_new": [False, True, True],
+            "source": ["tushare", "tushare", "tushare"],
+        }
+    )
+    writer = LakePartitionWriter(
+        lake_root=tmp_path / "ind_hist" / "lake", control_store=store
+    )
+    writer.write_partition("ref_industry_member", ind_df)
+    lake._cache.invalidate()
+
+    builder = FactorPanelBuilder(lake_query=lake, control_store=store)
+    panel = builder.build_panel(
+        PanelBuildRequest(
+            clock=QueryClock.post_close(date(2025, 1, 20)),
+            start_date=date(2025, 1, 6),
+            end_date=date(2025, 1, 20),
+            asset_class="stock",
+            instrument_ids=(1,),
+        )
+    )
+    pre_switch = panel.filter(pl.col("trade_date") < date(2025, 1, 13))[
+        "industry"
+    ].to_list()
+    post_switch = panel.filter(pl.col("trade_date") >= date(2025, 1, 13))[
+        "industry"
+    ].to_list()
+    assert pre_switch
+    assert all(v == "银行" for v in pre_switch)
+    assert post_switch
+    assert all(v == "非银金融" for v in post_switch)
+
+
+def test_combiner_let_binding_presets_compile_and_reject_invalid_names(
+    tmp_path: Path,
+) -> None:
+    """Regressions #11 & #17: let-binding presets compile; bad names fail."""
+    from ditto_application.exceptions import AppValidationError
+    from ditto_features.derived_types import (
+        DerivedRole,
+        DerivedSpec,
+        MaterializationProfile,
+    )
+    from ditto_features.expression.compiler import ExpressionCompiler
+
+    lake, store = _seed_mini_lake(tmp_path / "comb_let")
+    builder = FactorPanelBuilder(lake_query=lake, control_store=store)
+    combiner = FactorCombinerService(panel_builder=builder)
+    clock = QueryClock.post_close(date(2025, 1, 20))
+
+    # Built-in let-binding expressions sharing the same local binding name `lp`
+    out = combiner.combine(
+        FactorCombineRequest(
+            factors=(
+                FactorCombineItem(
+                    name="slope_a",
+                    expression="lp = log(etf.close); ts_slope(lp, 5) * ts_r2(lp, 5)",
+                ),
+                FactorCombineItem(
+                    name="slope_b",
+                    expression="lp = log(etf.close); ts_slope(lp, 3)",
+                ),
+            ),
+            clock=clock,
+            start_date=date(2025, 1, 8),
+            end_date=date(2025, 1, 20),
+            asset_class="etf",
+            holding_period=2,
+            n_quantiles=3,
+        )
+    )
+    compiled = ExpressionCompiler().get_or_compile(
+        DerivedSpec(
+            id="factor.combined.test",
+            version=1,
+            role=DerivedRole.FACTOR,
+            materialization_profile=MaterializationProfile.SERIES,
+            expression=out.block2_draft.composite_expression,
+        )
+    )
+    assert compiled.analysis.lookback >= 5
+
+    # Duplicate and reserved names must raise AppValidationError (HTTP 422)
+    with pytest.raises(AppValidationError, match="duplicate factor name"):
+        combiner.combine(
+            FactorCombineRequest(
+                factors=(
+                    FactorCombineItem(name="dup", expression="etf.close"),
+                    FactorCombineItem(name="dup", expression="etf.volume"),
+                ),
+                clock=clock,
+                start_date=date(2025, 1, 8),
+                end_date=date(2025, 1, 20),
+                asset_class="etf",
+            )
+        )
+    with pytest.raises(AppValidationError, match="reserved"):
+        combiner.combine(
+            FactorCombineRequest(
+                factors=(
+                    FactorCombineItem(name="composite", expression="etf.close"),
+                    FactorCombineItem(name="other", expression="etf.volume"),
+                ),
+                clock=clock,
+                start_date=date(2025, 1, 8),
+                end_date=date(2025, 1, 20),
+                asset_class="etf",
+            )
+        )
+
+
+def test_empty_optional_datasets_and_empty_allowed_boards_and_mask_before_eval(
+    tmp_path: Path,
+) -> None:
+    """Regressions #12, #15, #16, #23: empty tables/boards, mask, ERP."""
+    from ditto_application.factor_engine.tradable_mask import (
+        TradableMaskConfig,
+        apply_tradable_mask,
+    )
+
+    lake, store = _seed_mini_lake(tmp_path / "edges")
+    builder = FactorPanelBuilder(lake_query=lake, control_store=store)
+    svc = FactorLabService(panel_builder=builder)
+    clock = QueryClock.post_close(date(2025, 1, 20))
+
+    # Empty optional datasets never raise ColumnNotFoundError
+    for expr in (
+        "eq.net_amount",
+        "eq.winner_rate",
+        "eq.margin_buy_balance",
+        "eq.pledge_ratio",
+    ):
+        res = svc.evaluate(
+            FactorEvaluationRequest(
+                expression=expr,
+                clock=clock,
+                start_date=date(2025, 1, 8),
+                end_date=date(2025, 1, 20),
+                asset_class="stock",
+                holding_period=2,
+                n_quantiles=2,
+            )
+        )
+        assert res.expression == expr
+
+    # Explicit allowed_boards=() excludes all board-tagged rows
+    sample = pl.DataFrame({"board": ["MAIN", "CHINEXT"], "is_st": [False, False]})
+    _, summary = apply_tradable_mask(sample, TradableMaskConfig(allowed_boards=()))
+    assert summary.eligible_rows == 0
+    assert summary.excluded_board == 2
+
+    # Mask summary counts strictly cover [start_date, end_date], excluding warmup rows
+    out_win = svc.evaluate(
+        FactorEvaluationRequest(
+            expression="cs_zscore(eq.close)",
+            clock=clock,
+            start_date=date(2025, 1, 15),
+            end_date=date(2025, 1, 20),
+            asset_class="stock",
+            holding_period=1,
+            n_quantiles=2,
+        )
+    )
+    # 6 calendar trading days (Jan 15..20) x 10 stocks = 60 rows (no warmup)
+    assert out_win.mask_summary.total_rows == 60
+
+    # Regression #23: missing macro.cn_10y leaves macro.csi300_erp as None
+    cn_path = tmp_path / "edges" / "lake" / "macro_cn_macro" / "data.parquet"
+    if cn_path.exists():
+        cn_path.unlink()
+    lake._cache.invalidate()
+    erp_panel = builder.build_panel(
+        PanelBuildRequest(
+            clock=clock,
+            start_date=date(2025, 1, 10),
+            end_date=date(2025, 1, 20),
+            asset_class="stock",
+            dependencies=("macro.csi300_erp",),
+        )
+    )
+    assert erp_panel["macro.csi300_erp"].null_count() == erp_panel.height
+
+
+def test_track2_serialization_tearsheet_fee_slippage_and_monotonic_progress(
+    tmp_path: Path,
+) -> None:
+    """Regressions #13, #14, #19: tearsheet JSON, fill slippage, split-safe vol."""
+    from datetime import datetime
+    from types import MappingProxyType
+
+    import orjson
+    from ditto_application.processes.execution._lake_backtest_provider import (
+        _enrich_bar_frame,
+    )
+    from ditto_application.processes.execution.backtest_serialization import (
+        serialize_report,
+    )
+    from ditto_application.processes.execution.fee_statement import build_fee_statement
+    from ditto_backtest.audit import ExecutionAuditCollector
+    from ditto_backtest.statistics import BacktestReport, build_report
+    from ditto_execution.reality import AShareFeeModel
+    from ditto_execution.rules import InMemoryRuleProvider
+    from ditto_kernel.identity import InstrumentId
+    from ditto_kernel.order import OrderSide
+    from ditto_kernel.trading import FeeSchedule
+    from ditto_portfolio.accounting import AccountView, CashBook, FillEvent
+
+    collector = ExecutionAuditCollector()
+    for dt, nav in (
+        ("2025-01-02", 100_000.0),
+        ("2025-01-03", 102_000.0),
+        ("2025-01-06", 99_000.0),
+        ("2025-01-07", 103_000.0),
+    ):
+        collector.record_account_view(
+            dt,
+            AccountView(
+                positions=MappingProxyType({}),
+                cash=CashBook(available=nav, settled=nav, frozen=0.0),
+                total_value=nav,
+                nav=nav,
+                exposure=0.0,
+            ),
+        )
+    fee_model = AShareFeeModel()
+    sched = FeeSchedule(
+        instrument_id=InstrumentId(1),
+        as_of_date="2025-01-01",
+        commission_rate=0.0003,
+        min_commission=5.0,
+        stamp_duty_rate=0.0005,
+        transfer_fee_rate=0.00001,
+    )
+    c, s, t = fee_model.components(10.0, 1_000, OrderSide.BUY, sched)
+    collector.record_fill(
+        FillEvent(
+            fill_id="f-1",
+            order_id="o-1",
+            instrument_id=InstrumentId(1),
+            direction=OrderSide.BUY,
+            filled_quantity=1_000,
+            fill_price=10.0,
+            fee=c + s + t,
+            slippage=0.025,
+            event_time=datetime(2025, 1, 2, 15, 0),
+            cumulative_quantity=1_000,
+            leaves_quantity=0,
+        )
+    )
+    report: BacktestReport = build_report(
+        collector,
+        run_id="r-ser",
+        initial_cash=100_000.0,
+    )
+    raw_json, _ = serialize_report(report)
+    parsed = orjson.loads(raw_json)
+    assert "tearsheet_analytics" in parsed
+    assert len(parsed["tearsheet_analytics"]["monthly_returns"]) == 1
+    assert "1" in parsed["tearsheet_analytics"]["monthly_returns"][0]["months"]
+
+    provider = InMemoryRuleProvider(
+        fee_schedules={InstrumentId(1): [sched]},
+    )
+    statement = build_fee_statement(
+        report,
+        provider,
+        fee_model,
+        {InstrumentId(1): "000001.SZ"},
+    )
+    assert statement is not None
+    fills = statement["fills"]
+    assert isinstance(fills, list)
+    assert len(fills) == 1
+    assert fills[0]["slippage"] == pytest.approx(25.0, abs=1e-9)
+
+    # Regression #19: _enrich_bar_frame computes split-adjusted lagged volatility_20d
+    split_df = pl.DataFrame(
+        {
+            "instrument_id": [1] * 6,
+            "trade_date": [
+                date(2025, 1, 2),
+                date(2025, 1, 3),
+                date(2025, 1, 6),
+                date(2025, 1, 7),
+                date(2025, 1, 8),
+                date(2025, 1, 9),
+            ],
+            "open": [20.0, 20.0, 20.0, 10.0, 10.0, 10.0],
+            "high": [20.0, 20.0, 20.0, 10.0, 10.0, 10.0],
+            "low": [20.0, 20.0, 20.0, 10.0, 10.0, 10.0],
+            "close": [20.0, 20.0, 20.0, 10.0, 10.0, 10.0],
+            "pre_close": [20.0, 20.0, 20.0, 10.0, 10.0, 10.0],
+            "adj_factor": [1.0, 1.0, 1.0, 2.0, 2.0, 2.0],
+            "volume": [1e5] * 6,
+            "amount": [2e6] * 6,
+        }
+    )
+    enriched = _enrich_bar_frame(split_df, asset_class="stock", version_id="v1")
+    # Lagged day 0 adv_20d is null; post-split volatility_20d stays 0.0
+    assert enriched["adv_20d"][0] is None
+    assert enriched["volatility_20d"][-1] == pytest.approx(0.0, abs=1e-12)

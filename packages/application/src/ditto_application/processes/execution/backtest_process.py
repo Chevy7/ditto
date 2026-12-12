@@ -558,7 +558,15 @@ class BacktestService:
             return None
         return feed.report_only_benchmark
 
-    def _emit_stage(self, run_id: str, stage: str, pct: float) -> None:
+    def _emit_stage(
+        self,
+        run_id: str,
+        stage: str,
+        pct: float,
+        *,
+        completed_days: int = 0,
+        total_days: int = 0,
+    ) -> None:
         """Emit staged progress callback and best-effort lifecycle update."""
         if self._options.on_stage is not None:
             self._options.on_stage(stage, pct)
@@ -568,17 +576,18 @@ class BacktestService:
                 run_id,
                 progress_pct=round(pct, 1),
                 current_step=stage,
-                completed_days=0,
-                total_days=0,
+                completed_days=completed_days,
+                total_days=total_days,
             )
 
     def _execute_backtest(self, run_id: str) -> BacktestReport:
         """执行回测核心逻辑。"""
         collector = ExecutionAuditCollector()
+        progress_days = [0, 0]
         self._emit_stage(run_id, "loading_data", 0.0)
         report_index = self._report_only_benchmark()
         engine_config = self._build_engine_config(run_id)
-        options = self._build_engine_options(run_id, collector)
+        options = self._build_engine_options(run_id, collector, progress_days)
         self._emit_stage(run_id, "computing_signals", 10.0)
 
         # 构造 Synchronizer + EngineLoop
@@ -629,7 +638,13 @@ class BacktestService:
             pass  # 指标记录不阻断主流程
 
         # 构建 BacktestReport
-        self._emit_stage(run_id, "computing_tearsheet", 95.0)
+        self._emit_stage(
+            run_id,
+            "computing_tearsheet",
+            96.0,
+            completed_days=progress_days[0],
+            total_days=progress_days[1],
+        )
         benchmark = None
         benchmark_gap = None
         if self._config.benchmark_id is not None:
@@ -721,10 +736,44 @@ class BacktestService:
             knowledge_lag_days=self._config.knowledge_lag_days,
         )
 
+    @staticmethod
+    def _build_progress_callback(
+        run_id: str,
+        run_svc: RunLifecycleService | None,
+        progress_days: list[int] | None,
+    ) -> Callable[[int, int], None] | None:
+        if run_svc is None:
+            return None
+
+        def _report_progress(completed: int, total: int) -> None:
+            if progress_days is not None:
+                progress_days[0] = completed
+                progress_days[1] = total
+            step = (
+                max(1, total // _MAX_PROGRESS_UPDATES)
+                if total > _MAX_PROGRESS_UPDATES
+                else 1
+            )
+            if completed not in (1, total) and completed % step != 0:
+                return
+            # Map simulating_days into [10.0, 95.0] so stage progress stays
+            # strictly monotonic through computing_tearsheet (96.0) -> 100.0.
+            pct = round(10.0 + (completed / total) * 85.0, 1) if total > 0 else 10.0
+            run_svc.update_progress(
+                run_id,
+                progress_pct=pct,
+                current_step="simulating_days",
+                completed_days=completed,
+                total_days=total,
+            )
+
+        return _report_progress
+
     def _build_engine_options(
         self,
         run_id: str,
         collector: ExecutionAuditCollector,
+        progress_days: list[int] | None = None,
     ) -> EngineOptions:
         """构建 EngineOptions — 含 event_bus/cancel/progress 回调。"""
         input_bundle_builder = build_backtest_input_bundle_builder(
@@ -747,27 +796,7 @@ class BacktestService:
                 return run_svc is not None and run_svc.is_cancelled(run_id)
 
             should_stop = _check_cancelled
-        on_progress: Callable[[int, int], None] | None = None
-        if run_svc is not None:
-
-            def _report_progress(completed: int, total: int) -> None:
-                step = (
-                    max(1, total // _MAX_PROGRESS_UPDATES)
-                    if total > _MAX_PROGRESS_UPDATES
-                    else 1
-                )
-                if completed not in (1, total) and completed % step != 0:
-                    return
-                pct = round(completed / total * 100, 1) if total > 0 else 0.0
-                run_svc.update_progress(
-                    run_id,
-                    progress_pct=pct,
-                    current_step="simulating_days",
-                    completed_days=completed,
-                    total_days=total,
-                )
-
-            on_progress = _report_progress
+        on_progress = self._build_progress_callback(run_id, run_svc, progress_days)
 
         checkpoint_writer = self._options.checkpoint_writer
         on_checkpoint: Callable[[BacktestCheckpoint], None] | None = None

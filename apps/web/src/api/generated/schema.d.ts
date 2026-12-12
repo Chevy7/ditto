@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: ca232cdc31b3188d9ca1c0ca992ee6361e0542fd04351ed81bf8a30715d6d14c
+ * Schema SHA-256: 9d3a6723e6b6ccc93d783164e30f3b026bff88c2a7ff3afa2900b06af5a9d7dc
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -9080,13 +9080,8 @@ export interface components {
             strategy_promotion?: {
                 [key: string]: unknown;
             } | null;
-            /**
-             * Tearsheet Analytics
-             * @description 扩展 Tearsheet 分析 (回撤/月度热图/滚动指标/市场状态/容量曲线)
-             */
-            tearsheet_analytics?: {
-                [key: string]: unknown;
-            } | null;
+            /** @description 扩展 Tearsheet 分析 (回撤/月度热图/滚动指标/市场状态/容量曲线) */
+            tearsheet_analytics?: components["schemas"]["TearsheetAnalyticsResponse"] | null;
             /**
              * Trial Count
              * @description 策略族累计尝试次数 (供 DSR 参考)
@@ -11107,11 +11102,6 @@ export interface components {
              * @description 结束日期 (YYYY-MM-DD)
              */
             end_date: string;
-            /**
-             * Execution Track
-             * @description 执行轨道: fast_screen / realistic_event (省略默认 realistic_event)
-             */
-            execution_track?: ("fast_screen" | "realistic_event") | null;
             /**
              * Historical Reconstruction
              * @description 普通历史重建:冻结实际留存来源;不认证本地历史持有或严格快照重放
@@ -21018,11 +21008,21 @@ export interface components {
             /** Composite Expression */
             composite_expression: string;
             /** Factors */
-            factors: {
-                [key: string]: unknown;
-            }[];
+            factors: components["schemas"]["StrategyBlock2FactorResponse"][];
             /** Holding Period */
             holding_period: number;
+        };
+        /**
+         * StrategyBlock2FactorResponse
+         * @description Single weighted factor entry inside a Strategy Studio Block 2 handoff draft.
+         */
+        StrategyBlock2FactorResponse: {
+            /** Expression */
+            expression: string;
+            /** Name */
+            name: string;
+            /** Weight */
+            weight: number;
         };
         /**
          * StrategyGovernanceEventResponse
@@ -21417,11 +21417,8 @@ export interface components {
          * @description Extended 5-dimension tearsheet analytics.
          */
         TearsheetAnalyticsResponse: {
-            /**
-             * Capacity Curve
-             * @default []
-             */
-            capacity_curve: components["schemas"]["CapacityCurvePointResponse"][];
+            /** Capacity Curve */
+            capacity_curve?: components["schemas"]["CapacityCurvePointResponse"][];
             /** Monthly Returns */
             monthly_returns: components["schemas"]["MonthlyReturnRowResponse"][];
             /** Regime Performance */

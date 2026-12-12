@@ -12,6 +12,7 @@ from ditto_kernel.strategy import ImpactModel
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
 from ditto_apps.models._date_helpers import DateField
+from ditto_apps.models.backtest_dual_speed import TearsheetAnalyticsResponse
 
 # Local defaults avoid repeated literal magic numbers.
 # Commission defaults mirror ditto_kernel.trading constants.
@@ -300,12 +301,6 @@ class CreateBacktestRunRequest(BaseModel):
     allow_experimental_data: bool = Field(
         default=False,
         description="显式允许 experimental 数据集进入研究态回测运行",
-    )
-    execution_track: Literal["fast_screen", "realistic_event"] | None = Field(
-        default=None,
-        description=(
-            "执行轨道: fast_screen / realistic_event (省略默认 realistic_event)"
-        ),
     )
 
     model_config = ConfigDict(strict=True, extra="ignore", allow_inf_nan=False)
@@ -716,7 +711,7 @@ class BacktestReportResponse(BaseModel):
     pit_policy: dict[str, Any] | None = Field(
         default=None, description="原报告时间守卫配置。不代表来源历史可得性认证"
     )
-    tearsheet_analytics: dict[str, Any] | None = Field(
+    tearsheet_analytics: TearsheetAnalyticsResponse | None = Field(
         default=None,
         description="扩展 Tearsheet 分析 (回撤/月度热图/滚动指标/市场状态/容量曲线)",
     )

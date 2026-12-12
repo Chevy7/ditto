@@ -38,6 +38,16 @@ class AppBuilderError(AppError):
 class AppValidationError(AppError):
     """应用输入与 DSL 表达式校验异常."""
 
+    def __init__(
+        self,
+        message: str,
+        *,
+        error_code: str = "VALIDATION_ERROR",
+        details: dict[str, object] | None = None,
+    ) -> None:
+        super().__init__(message, details=details)
+        self.error_code = error_code
+
 
 __all__ = [
     "AppBuilderError",

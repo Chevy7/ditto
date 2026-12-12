@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import date
 from typing import Protocol
 
@@ -32,7 +32,11 @@ from ditto_backtest.vectorized.models import (
     VectorizedBacktestResult,
     VectorizedMarketPanel,
 )
-from ditto_backtest.vectorized.parameter_sweep import run_parameter_sweep_2d
+from ditto_backtest.vectorized.parameter_sweep import (
+    CONFIG_SWEEP_KEYS,
+    apply_named_param,
+    run_parameter_sweep_2d,
+)
 from ditto_data.state.control_store import StateControlStore
 from ditto_features.derived_types import (
     DerivedRole,
@@ -44,7 +48,6 @@ from ditto_features.expression.contracts import CompiledDerivedExpression
 from ditto_features.expression.diagnostics import ExpressionCompileError
 from ditto_kernel.query_clock import QueryClock
 
-from ditto_application.exceptions import AppValidationError
 from ditto_application.factor_engine.panel_builder import (
     AssetClass,
     FactorPanelBuilder,
@@ -53,8 +56,10 @@ from ditto_application.factor_engine.panel_builder import (
 from ditto_application.factor_engine.pipeline import (
     PreprocessConfig,
     apply_factor_preprocessing,
+    wrap_compile_error,
 )
 from ditto_application.factor_engine.tradable_mask import (
+    TRADABLE_MASK_COL,
     TradableMaskConfig,
     apply_tradable_mask,
 )
@@ -167,9 +172,7 @@ class DualSpeedScreenConfig:
         )
 
 
-_CONFIG_SWEEP_KEYS = frozenset(
-    {"top_k", "rebalance_interval_days", "impact_y", "base_slippage_bps"}
-)
+_CONFIG_SWEEP_KEYS = CONFIG_SWEEP_KEYS
 _MIN_CSCV_TRIALS = 2
 _MIN_CSCV_DATES = 16
 
@@ -407,15 +410,9 @@ def _apply_config_param(
     name: str,
     value: float | int | str,
 ) -> VectorizedBacktestConfig:
-    if name == "top_k":
-        return replace(cfg, top_k=max(1, int(value)))
-    if name == "rebalance_interval_days":
-        return replace(cfg, rebalance_interval_days=max(1, int(value)))
-    if name == "impact_y":
-        return replace(cfg, impact_y=max(0.0, float(value)))
-    if name == "base_slippage_bps":
-        return replace(cfg, base_slippage_bps=max(0.0, float(value)))
-    return cfg
+    if isinstance(value, str):
+        return cfg
+    return apply_named_param(cfg, name, value)
 
 
 def _extract_signal_matrix(
@@ -508,9 +505,12 @@ class DualSpeedBacktestService:
             expression=expression,
         )
         try:
-            return self._compiler.get_or_compile(spec)
+            return self._compiler.get_or_compile(
+                spec,
+                membership_column=TRADABLE_MASK_COL,
+            )
         except ExpressionCompileError as exc:
-            raise AppValidationError(str(exc)) from exc
+            raise wrap_compile_error(exc) from exc
 
     def _load_evaluated_panel(
         self,
@@ -604,19 +604,12 @@ class DualSpeedBacktestService:
         cfg = request.config.to_vectorized(is_etf=(request.asset_class == "etf"))
         res = self._engine.run(vec_panel, signals=signals, config=cfg)
 
-        if request.record_trial:
-            counter = self._control_store.record_strategy_trials(
-                request.strategy_family,
-                [res.sharpe],
-            )
-            trial_count = max(1, counter.trial_count)
-            trial_samples = counter.sharpe_samples
-        else:
-            existing = self._control_store.get_strategy_trial_counter(
-                request.strategy_family
-            )
-            trial_count = max(1, existing.trial_count if existing is not None else 1)
-            trial_samples = existing.sharpe_samples if existing is not None else ()
+        trial_count, trial_samples = self._record_or_read_trials(
+            request.strategy_family,
+            [res.sharpe],
+            record=request.record_trial,
+            min_count=1,
+        )
 
         dsr = self._validation.compute_deflated_sharpe(
             res.daily_returns,
@@ -624,7 +617,10 @@ class DualSpeedBacktestService:
             trial_sharpes=trial_samples,
         )
         nav_series = tuple(zip(res.dates, res.nav, strict=True))
-        tearsheet = build_tearsheet_analytics(nav_series)
+        tearsheet = build_tearsheet_analytics(
+            nav_series,
+            initial_cash=cfg.initial_cash,
+        )
         return FastScreenOutput(
             result=res,
             tearsheet=tearsheet,
@@ -816,7 +812,8 @@ class DualSpeedBacktestService:
         )
 
         fold_metrics: list[WalkForwardFoldSpec] = []
-        stitched_oos_rets: list[float] = []
+        stitched_oos_by_date: dict[str, float] = {}
+        is_trial_sharpes: list[float] = []
         for split in splits:
             train_panel = _slice_panel(vec_panel, split.train_indices)
             test_panel = _slice_panel(vec_panel, split.test_indices)
@@ -842,6 +839,7 @@ class DualSpeedBacktestService:
                     signals=expr_signals[expr][train_idx],
                     config=cfg,
                 )
+                is_trial_sharpes.append(is_res.sharpe)
                 if is_res.sharpe > best_is_sharpe:
                     best_is_sharpe = is_res.sharpe
                     best_val = val
@@ -853,7 +851,12 @@ class DualSpeedBacktestService:
                 signals=expr_signals[best_expr][test_idx],
                 config=best_cfg,
             )
-            stitched_oos_rets.extend(oos_res.daily_returns)
+            # Deduplicate overlapping OOS dates so step_days + embargo_days < test_days
+            # never double-compounds sessions or inflates DSR observation count.
+            for oos_dt, oos_ret in zip(
+                oos_res.dates, oos_res.daily_returns, strict=True
+            ):
+                stitched_oos_by_date.setdefault(oos_dt, oos_ret)
             fold_metrics.append(
                 WalkForwardFoldSpec(
                     fold_index=split.fold_index,
@@ -871,13 +874,23 @@ class DualSpeedBacktestService:
                 )
             )
 
+        stitched_oos_rets = [
+            stitched_oos_by_date[dt] for dt in sorted(stitched_oos_by_date)
+        ]
         summary = self._validation.summarize_walk_forward(
             fold_metrics,
             combined_oos_daily_returns=stitched_oos_rets,
         )
+        trial_count, trial_samples = self._record_or_read_trials(
+            request.strategy_family,
+            is_trial_sharpes,
+            record=bool(is_trial_sharpes),
+            min_count=max(1, len(request.param_values)),
+        )
         dsr = self._validation.compute_deflated_sharpe(
             stitched_oos_rets,
-            n_trials=max(1, len(request.param_values)),
+            n_trials=trial_count,
+            trial_sharpes=trial_samples,
         )
         return WalkForwardOutput(
             summary=summary,

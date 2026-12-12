@@ -378,6 +378,40 @@ class LakeQueryService:
             )
         )
 
+    def query_industry_history(
+        self,
+        *,
+        clock: QueryClock,
+        instrument_ids: Sequence[int] | None = None,
+    ) -> pl.DataFrame:
+        """
+        Read all PIT-visible industry membership intervals known up to ``clock``.
+
+        Preserves historical intervals with ``effective_to <= clock.as_of_date`` so
+        multi-date panels can perform exact historical ``join_asof`` attribution,
+        while excluding future switches (``effective_from > clock.as_of_date``) and
+        masking future terminations (``effective_to > clock.as_of_date``) to null.
+        """
+        validated_clock = _require_clock(clock)
+        frame = self._cache.get_dataset("ref_industry_member")
+        if frame.is_empty():
+            return frame
+        if instrument_ids is not None and "instrument_id" in frame.columns:
+            frame = frame.filter(pl.col("instrument_id").is_in(list(instrument_ids)))
+            if frame.is_empty():
+                return frame
+        as_of = validated_clock.as_of_date
+        return frame.filter(
+            pl.col("effective_from").is_not_null() & (pl.col("effective_from") <= as_of)
+        ).with_columns(
+            pl.when(
+                pl.col("effective_to").is_not_null() & (pl.col("effective_to") > as_of)
+            )
+            .then(None)
+            .otherwise(pl.col("effective_to"))
+            .alias("effective_to")
+        )
+
     def _apply_us_fred_alfred_visibility(
         self,
         frame: pl.DataFrame,

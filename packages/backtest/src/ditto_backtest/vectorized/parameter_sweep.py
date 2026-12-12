@@ -20,8 +20,21 @@ from ditto_backtest.vectorized.models import (
 )
 
 __all__ = [
+    "CONFIG_SWEEP_KEYS",
+    "apply_named_param",
     "run_parameter_sweep_2d",
 ]
+
+CONFIG_SWEEP_KEYS = frozenset(
+    {
+        "top_k",
+        "rebalance_interval_days",
+        "rebalance_days",
+        "max_adv_participation",
+        "base_slippage_bps",
+        "impact_y",
+    }
+)
 
 type FloatArray2D = npt.NDArray[np.float64]
 type CellSpecFactory = Callable[
@@ -72,11 +85,12 @@ def _compute_plateau_smoothness(
     return float(max(0.0, min(1.0, 1.0 - mean_grad / spread)))
 
 
-def _apply_named_param(
+def apply_named_param(
     config: VectorizedBacktestConfig,
     name: str,
     value: float | int,
 ) -> VectorizedBacktestConfig:
+    """Apply a supported scalar sweep axis override to ``VectorizedBacktestConfig``."""
     if name == "top_k":
         return replace(config, top_k=max(1, int(value)))
     if name in {"rebalance_interval_days", "rebalance_days"}:
@@ -88,6 +102,9 @@ def _apply_named_param(
     if name == "impact_y":
         return replace(config, impact_y=max(0.0, float(value)))
     return config
+
+
+_apply_named_param = apply_named_param
 
 
 def run_parameter_sweep_2d(

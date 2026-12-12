@@ -11,6 +11,7 @@ __all__ = [
     "TradableMaskConfig",
     "TradableMaskSummary",
     "apply_tradable_mask",
+    "summarize_tradable_mask",
 ]
 
 TRADABLE_MASK_COL = "__tradable_mask__"
@@ -26,7 +27,7 @@ class TradableMaskConfig:
     exclude_suspended: bool = True
     min_listing_days: int = 60
     exclude_one_word_limit: bool = True
-    allowed_boards: tuple[str, ...] = DEFAULT_ALLOWED_BOARDS
+    allowed_boards: tuple[str, ...] | None = DEFAULT_ALLOWED_BOARDS
     min_adv_20d: float = 0.0
     exclude_recent_unlock_30d: bool = False
     exclude_recent_holder_reduce_30d: bool = False
@@ -56,18 +57,20 @@ def _bool_col_is_true(panel: pl.DataFrame, col: str) -> pl.Expr:
     return pl.col(col).cast(pl.Boolean, strict=False).fill_null(False)
 
 
-def apply_tradable_mask(
+def _build_exclusion_exprs(
     panel: pl.DataFrame,
-    config: TradableMaskConfig | None = None,
-) -> tuple[pl.DataFrame, TradableMaskSummary]:
-    """Attach boolean ``__tradable_mask__`` column and return exclusion counts."""
-    cfg = config if config is not None else TradableMaskConfig()
-    if panel.is_empty():
-        empty = panel.with_columns(
-            pl.lit(True, dtype=pl.Boolean).alias(TRADABLE_MASK_COL)
-        )
-        return empty, TradableMaskSummary(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
-
+    cfg: TradableMaskConfig,
+) -> tuple[
+    pl.Expr,
+    pl.Expr,
+    pl.Expr,
+    pl.Expr,
+    pl.Expr,
+    pl.Expr,
+    pl.Expr,
+    pl.Expr,
+    pl.Expr,
+]:
     ex_st = _bool_col_is_true(panel, "is_st") if cfg.exclude_st else pl.lit(False)
     ex_susp = (
         _bool_col_is_true(panel, "is_suspended")
@@ -90,11 +93,15 @@ def apply_tradable_mask(
         if cfg.exclude_one_word_limit
         else pl.lit(False)
     )
-    if cfg.allowed_boards and "board" in panel.columns:
+    if cfg.allowed_boards is not None and "board" in panel.columns:
         normalized_boards = [b.upper() for b in cfg.allowed_boards]
-        ex_board = pl.col("board").is_not_null() & ~pl.col("board").cast(
-            pl.String
-        ).str.to_uppercase().is_in(normalized_boards)
+        if normalized_boards:
+            ex_board = pl.col("board").is_not_null() & ~pl.col("board").cast(
+                pl.String
+            ).str.to_uppercase().is_in(normalized_boards)
+        else:
+            # Explicit empty allowed_boards=() fails closed (excludes every row).
+            ex_board = pl.repeat(True, pl.len())
     else:
         ex_board = pl.lit(False)
 
@@ -122,6 +129,103 @@ def apply_tradable_mask(
         if cfg.exclude_recent_earnings_loss_30d
         else pl.lit(False)
     )
+    return (
+        ex_st,
+        ex_susp,
+        ex_new,
+        ex_ow,
+        ex_board,
+        ex_adv,
+        ex_unlock,
+        ex_reduce,
+        ex_loss,
+    )
+
+
+def summarize_tradable_mask(
+    panel: pl.DataFrame,
+    config: TradableMaskConfig | None = None,
+) -> TradableMaskSummary:
+    """Compute tradable mask exclusion counts over ``panel`` (e.g. window-trimmed)."""
+    cfg = config if config is not None else TradableMaskConfig()
+    if panel.is_empty():
+        return TradableMaskSummary(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    (
+        ex_st,
+        ex_susp,
+        ex_new,
+        ex_ow,
+        ex_board,
+        ex_adv,
+        ex_unlock,
+        ex_reduce,
+        ex_loss,
+    ) = _build_exclusion_exprs(panel, cfg)
+    mask_expr = (
+        pl.col(TRADABLE_MASK_COL)
+        if TRADABLE_MASK_COL in panel.columns
+        else ~(
+            ex_st
+            | ex_susp
+            | ex_new
+            | ex_ow
+            | ex_board
+            | ex_adv
+            | ex_unlock
+            | ex_reduce
+            | ex_loss
+        )
+    )
+    counts = panel.select(
+        mask_expr.cast(pl.Int64).sum().alias("eligible"),
+        ex_st.cast(pl.Int64).sum().alias("st"),
+        ex_susp.cast(pl.Int64).sum().alias("susp"),
+        ex_new.cast(pl.Int64).sum().alias("new"),
+        ex_ow.cast(pl.Int64).sum().alias("ow"),
+        ex_board.cast(pl.Int64).sum().alias("board"),
+        ex_adv.cast(pl.Int64).sum().alias("adv"),
+        ex_unlock.cast(pl.Int64).sum().alias("unlock"),
+        ex_reduce.cast(pl.Int64).sum().alias("reduce"),
+        ex_loss.cast(pl.Int64).sum().alias("loss"),
+    ).row(0, named=True)
+    return TradableMaskSummary(
+        total_rows=panel.height,
+        eligible_rows=int(counts["eligible"] or 0),
+        excluded_st=int(counts["st"] or 0),
+        excluded_suspended=int(counts["susp"] or 0),
+        excluded_new_listing=int(counts["new"] or 0),
+        excluded_one_word_limit=int(counts["ow"] or 0),
+        excluded_board=int(counts["board"] or 0),
+        excluded_low_adv=int(counts["adv"] or 0),
+        excluded_unlock=int(counts["unlock"] or 0),
+        excluded_holder_reduce=int(counts["reduce"] or 0),
+        excluded_earnings_loss=int(counts["loss"] or 0),
+    )
+
+
+def apply_tradable_mask(
+    panel: pl.DataFrame,
+    config: TradableMaskConfig | None = None,
+) -> tuple[pl.DataFrame, TradableMaskSummary]:
+    """Attach boolean ``__tradable_mask__`` column and return exclusion counts."""
+    cfg = config if config is not None else TradableMaskConfig()
+    if panel.is_empty():
+        empty = panel.with_columns(
+            pl.lit(True, dtype=pl.Boolean).alias(TRADABLE_MASK_COL)
+        )
+        return empty, TradableMaskSummary(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+
+    (
+        ex_st,
+        ex_susp,
+        ex_new,
+        ex_ow,
+        ex_board,
+        ex_adv,
+        ex_unlock,
+        ex_reduce,
+        ex_loss,
+    ) = _build_exclusion_exprs(panel, cfg)
 
     mask_expr = ~(
         ex_st
@@ -135,29 +239,4 @@ def apply_tradable_mask(
         | ex_loss
     )
     masked = panel.with_columns(mask_expr.alias(TRADABLE_MASK_COL))
-    counts = masked.select(
-        pl.col(TRADABLE_MASK_COL).cast(pl.Int64).sum().alias("eligible"),
-        ex_st.cast(pl.Int64).sum().alias("st"),
-        ex_susp.cast(pl.Int64).sum().alias("susp"),
-        ex_new.cast(pl.Int64).sum().alias("new"),
-        ex_ow.cast(pl.Int64).sum().alias("ow"),
-        ex_board.cast(pl.Int64).sum().alias("board"),
-        ex_adv.cast(pl.Int64).sum().alias("adv"),
-        ex_unlock.cast(pl.Int64).sum().alias("unlock"),
-        ex_reduce.cast(pl.Int64).sum().alias("reduce"),
-        ex_loss.cast(pl.Int64).sum().alias("loss"),
-    ).row(0, named=True)
-    summary = TradableMaskSummary(
-        total_rows=masked.height,
-        eligible_rows=int(counts["eligible"] or 0),
-        excluded_st=int(counts["st"] or 0),
-        excluded_suspended=int(counts["susp"] or 0),
-        excluded_new_listing=int(counts["new"] or 0),
-        excluded_one_word_limit=int(counts["ow"] or 0),
-        excluded_board=int(counts["board"] or 0),
-        excluded_low_adv=int(counts["adv"] or 0),
-        excluded_unlock=int(counts["unlock"] or 0),
-        excluded_holder_reduce=int(counts["reduce"] or 0),
-        excluded_earnings_loss=int(counts["loss"] or 0),
-    )
-    return masked, summary
+    return masked, summarize_tradable_mask(masked, cfg)

@@ -387,7 +387,7 @@ def _compute_top_quantile_turnover(
 
 
 def _derive_default_regimes(daily: pl.DataFrame) -> pl.DataFrame:
-    """Derive causal market trend regimes (bull/sideways/bear) from universe returns."""
+    """Derive causal market regimes (bull/sideways/bear) from backward 1d returns."""
     if daily.is_empty():
         return pl.DataFrame(
             schema={
@@ -395,15 +395,19 @@ def _derive_default_regimes(daily: pl.DataFrame) -> pl.DataFrame:
                 "regime": pl.String,
             }
         )
-    # Use trailing 60-day cumulative market return (strictly causal: [T-59, T]).
+    ret_col = "mkt_ret_1d" if "mkt_ret_1d" in daily.columns else "univ_ret"
+    # Strictly causal trailing 20-day compounded backward market return ([T-19, T]).
     return (
-        daily.select("trade_date", "univ_ret")
+        daily.select("trade_date", ret_col)
         .sort("trade_date")
         .with_columns(
-            pl.col("univ_ret")
-            .fill_null(0.0)
-            .rolling_sum(window_size=20, min_samples=1)
-            .alias("_mkt_trend")
+            (
+                (1.0 + pl.col(ret_col).fill_null(0.0).clip(-0.99, 10.0))
+                .log()
+                .rolling_sum(window_size=20, min_samples=1)
+                .exp()
+                - 1.0
+            ).alias("_mkt_trend")
         )
         .with_columns(
             pl.when(pl.col("_mkt_trend") >= _BULL_THRESHOLD)
@@ -698,12 +702,21 @@ def _build_fused_enriched(
     work_dtype = (
         pl.Float32 if panel.height >= _LARGE_PANEL_ROW_THRESHOLD else pl.Float64
     )
-    narrow = panel.select(
+    select_cols: list[pl.Expr | str] = [
         "trade_date",
         "instrument_id",
         pl.col(factor_col).cast(pl.Float64, strict=False).alias("_f_raw"),
         pl.col(price_col).cast(pl.Float64, strict=False).alias("_p"),
-    )
+    ]
+    has_tradable_mask = "__tradable_mask__" in panel.columns
+    if has_tradable_mask:
+        select_cols.append(
+            pl.col("__tradable_mask__")
+            .cast(pl.Boolean, strict=False)
+            .fill_null(False)
+            .alias("_tradable")
+        )
+    narrow = panel.select(select_cols)
     iid = pl.col("instrument_id")
     td = pl.col("trade_date")
     is_sorted = bool(
@@ -717,19 +730,38 @@ def _build_fused_enriched(
         narrow = narrow.sort(["instrument_id", "trade_date"])
 
     pos_lags = sorted({lag for lag in lags if lag >= 1})
+    factor_ok = (
+        pl.col("_f_raw").is_finite() & pl.col("_tradable")
+        if has_tradable_mask
+        else pl.col("_f_raw").is_finite()
+    )
     with_fwd = narrow.with_columns(
-        pl.when(pl.col("_f_raw").is_finite())
+        pl.when(factor_ok)
         .then(pl.col("_f_raw").cast(work_dtype))
         .otherwise(None)
         .alias("_f"),
+        pl.when(
+            (iid == iid.shift(1))
+            & pl.col("_p").is_finite()
+            & pl.col("_p").shift(1).is_finite()
+            & (pl.col("_p").shift(1) > 0)
+        )
+        .then((pl.col("_p") / pl.col("_p").shift(1) - 1.0).cast(work_dtype))
+        .otherwise(None)
+        .alias("_bwd_1d"),
         *[
-            pl.when(iid == iid.shift(-h))
+            pl.when(
+                (iid == iid.shift(-h))
+                & pl.col("_p").is_finite()
+                & pl.col("_p").shift(-h).is_finite()
+                & (pl.col("_p") > 0)
+            )
             .then((pl.col("_p").shift(-h) / pl.col("_p") - 1.0).cast(work_dtype))
             .otherwise(None)
             .alias(f"_fwd_{h}")
             for h in all_horizons
         ],
-    ).drop("_f_raw", "_p")
+    ).drop([c for c in ("_f_raw", "_p", "_tradable") if c in narrow.columns])
 
     with_rank = with_fwd.with_columns(
         pl.col("_f")
@@ -775,15 +807,39 @@ def _aggregate_fused_daily(
 
     valid_main_pair = pl.col("_f").is_not_null() & pl.col(main_col).is_finite()
     aggs: list[pl.Expr] = [
-        pl.corr("_rf", pl.col(main_col).rank(method="average")).alias("rank_ic"),
-        pl.corr("_f", main_col).alias("pearson_ic"),
+        # Rank factor and forward returns strictly over the exact valid intersection
+        # so missing-return or masked null-factor rows never skew Spearman Rank IC.
+        pl.corr(
+            pl.when(valid_main_pair)
+            .then(pl.col("_f"))
+            .otherwise(None)
+            .rank(method="average"),
+            pl.when(valid_main_pair)
+            .then(pl.col(main_col))
+            .otherwise(None)
+            .rank(method="average"),
+        ).alias("rank_ic"),
+        pl.corr(
+            pl.when(valid_main_pair).then(pl.col("_f")).otherwise(None),
+            pl.when(valid_main_pair).then(pl.col(main_col)).otherwise(None),
+        ).alias("pearson_ic"),
         valid_main_pair.sum().alias("n_obs"),
+        pl.col("_bwd_1d").mean().alias("mkt_ret_1d"),
     ]
     for h in extra_horizons:
         h_col = f"_fwd_{h}"
         h_valid = pl.col("_f").is_not_null() & pl.col(h_col).is_finite()
         aggs.append(
-            pl.corr("_rf", pl.col(h_col).rank(method="average")).alias(f"ic_{h}")
+            pl.corr(
+                pl.when(h_valid)
+                .then(pl.col("_f"))
+                .otherwise(None)
+                .rank(method="average"),
+                pl.when(h_valid)
+                .then(pl.col(h_col))
+                .otherwise(None)
+                .rank(method="average"),
+            ).alias(f"ic_{h}")
         )
         aggs.append(h_valid.sum().alias(f"n_{h}"))
     for lag in pos_lags:
@@ -833,10 +889,17 @@ def _aggregate_fused_daily(
     )
 
     if benchmark_returns is not None and not benchmark_returns.is_empty():
-        bench = benchmark_returns.select(
+        bench_select: list[pl.Expr | str] = [
             "trade_date",
             pl.col("benchmark_return").cast(pl.Float64, strict=False).alias("_bench"),
-        )
+        ]
+        for h in extra_horizons:
+            h_bench = f"bench_{h}"
+            if h_bench in benchmark_returns.columns:
+                bench_select.append(
+                    pl.col(h_bench).cast(pl.Float64, strict=False).alias(f"_bench_{h}")
+                )
+        bench = benchmark_returns.select(bench_select)
         daily_all = daily_all.join(bench, on="trade_date", how="left").with_columns(
             pl.coalesce(pl.col("_bench"), pl.col("univ_ret")).alias("_base_ret")
         )
@@ -876,7 +939,12 @@ def _extract_decay_and_autocorr(
         h_std = _safe_float(ic_vals.std(ddof=1)) if len(ic_vals) > 1 else 0.0
         h_eff = float(TRADING_DAYS_PER_YEAR) / float(max(1, h))
         h_ir = (h_ic / h_std) * math.sqrt(h_eff) if h_std > _ZERO_TOL else 0.0
-        base_col = "_bench" if has_bench else f"univ_{h}"
+        h_bench_col = f"_bench_{h}"
+        base_col = (
+            h_bench_col
+            if has_bench and h_bench_col in daily_all.columns
+            else f"univ_{h}"
+        )
         ex_s = sub.select(
             (
                 pl.col(f"top_{h}") - pl.coalesce(pl.col(base_col), pl.col(f"univ_{h}"))

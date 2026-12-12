@@ -140,3 +140,28 @@ class TestCscvPbo:
             compute_cscv_pbo(np.zeros((100, 4)), n_partitions=5)
         with pytest.raises(ValueError, match="at least 2"):
             compute_cscv_pbo(np.zeros((100, 1)), n_partitions=4)
+
+    def test_nearly_tied_high_sharpe_trials_never_double_count_rank(self) -> None:
+        """Regression #7: disjoint less/equal avoids rtol=1e-5 rank inflation."""
+        # Construct 4 partitions (6 combos); force trial 0 to win IS marginally
+        # while ranking strictly 2nd-worst OOS by ~1e-5 Sharpe differences.
+        n_per_block = 40
+        rng = np.random.default_rng(99)
+        base = rng.normal(0.01, 0.001, size=n_per_block)
+        # Repeat identical base in all 4 blocks, then perturb slightly so
+        # trial 0 is best on half the blocks and 2nd-worst on the other half.
+        blocks = [np.tile(base[:, None], (1, 5)) for _ in range(4)]
+        # Trial 3 wins IS (high on blocks 0,1) but loses OOS (low on blocks 2,3)
+        # with gaps ~1e-5 in Sharpe.
+        offsets_is = np.array([0.0, 1e-6, 2e-6, 5e-6, 3e-6])
+        offsets_oos = np.array([4e-6, 3e-6, 2e-6, 1e-6, 0.0])
+        for b in (0, 1):
+            blocks[b] = blocks[b] + offsets_is[None, :]
+        for b in (2, 3):
+            blocks[b] = blocks[b] + offsets_oos[None, :]
+        mat = np.vstack(blocks)
+        res = compute_cscv_pbo(mat, n_partitions=4)
+        # On IS=(0,1), OOS=(2,3), trial 3 is 2nd worst -> omega = 2/6 < 0.5;
+        # relative rank stays in (0, 1) and PBO is strictly positive.
+        assert 0.0 < res.oos_rank_mean < 1.0
+        assert res.pbo > 0.0
