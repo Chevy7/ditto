@@ -8,9 +8,9 @@ from datetime import date
 from dishka import Provider, Scope, provide
 from ditto_data.config import DataSourceSettings
 from ditto_data.ingestion.guards import FuyaoEmergencyFallbackGuard
+from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lake.writer import LakePartitionWriter
-from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_data.services.lake_v2_runtime import (
     WaveFetchBatch,
     build_lake_v2_wave_handlers,
@@ -18,7 +18,9 @@ from ditto_data.services.lake_v2_runtime import (
 from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
 from ditto_data.state.backup import SQLiteBackupService
 from ditto_data.state.control_store import StateControlStore
+from ditto_portfolio.account_ledger import AccountEventJournalPort
 
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.processes.ingestion.doctor_v2 import DataLakeDoctorV2
 from ditto_application.processes.ingestion.system_v2_actions import (
     SystemV2OperatorActions,
@@ -27,9 +29,13 @@ from ditto_application.processes.ingestion.wave_scheduler import (
     DataLakeWaveScheduler,
     WaveTaskPayload,
 )
-from ditto_application.queries.market import MarketQueryFacade
+from ditto_application.queries.instrument_risk_profile import (
+    InstrumentRiskProfileQueryService,
+)
+from ditto_application.queries.markets_v2 import MarketsV2QueryService
 from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_application.queries.system_data_health import SystemDataHealthQueryService
+from ditto_application.queries.today_summary import TodaySummaryQueryService
 from ditto_application.queries.watchlist_quotes import WatchlistQuotesQueryService
 
 __all__ = ["AppLakeV2Provider"]
@@ -55,6 +61,15 @@ class AppLakeV2Provider(Provider):
     """Register Data Layer v2 application processes, actions, and queries."""
 
     scope = Scope.APP
+
+    @provide
+    def lake_market_reader(
+        self,
+        lake_query: LakeQueryService,
+        store: StateControlStore,
+    ) -> LakeMarketReader:
+        """Provide the unified QueryClock-enforced Lake v2 market reader."""
+        return LakeMarketReader(lake_query=lake_query, control_store=store)
 
     @provide
     def data_lake_doctor(
@@ -128,13 +143,49 @@ class AppLakeV2Provider(Provider):
     @provide
     def watchlist_quotes_query(
         self,
-        market_facade: MarketQueryFacade,
+        lake_market: LakeMarketReader,
         metadata_facade: MetadataQueryFacade,
-        canonical: CanonicalDataService,
     ) -> WatchlistQuotesQueryService:
         """Provide mixed-date / common-date Watchlist quotes service."""
         return WatchlistQuotesQueryService(
-            market_facade=market_facade,
+            lake_market=lake_market,
             metadata_facade=metadata_facade,
-            canonical=canonical,
+        )
+
+    @provide
+    def today_summary_query(
+        self,
+        lake_query: LakeQueryService,
+        store: StateControlStore,
+        account_journal: AccountEventJournalPort,
+    ) -> TodaySummaryQueryService:
+        """Provide Today Workspace v2 summary query service."""
+        return TodaySummaryQueryService(
+            lake_query=lake_query,
+            control_store=store,
+            account_journal=account_journal,
+        )
+
+    @provide
+    def markets_v2_query(
+        self,
+        lake_query: LakeQueryService,
+        store: StateControlStore,
+    ) -> MarketsV2QueryService:
+        """Provide Markets v2 macro quadrants, industry heatmap, and ETF rotation."""
+        return MarketsV2QueryService(
+            lake_query=lake_query,
+            control_store=store,
+        )
+
+    @provide
+    def instrument_risk_profile_query(
+        self,
+        lake_query: LakeQueryService,
+        store: StateControlStore,
+    ) -> InstrumentRiskProfileQueryService:
+        """Provide per-instrument risk profile and event calendar query service."""
+        return InstrumentRiskProfileQueryService(
+            lake_query=lake_query,
+            control_store=store,
         )

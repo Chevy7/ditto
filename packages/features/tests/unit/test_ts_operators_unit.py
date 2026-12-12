@@ -1,7 +1,7 @@
 """Unit tests for expression/codegen/_ts_operators.py.
 
 Tests each time-series special operator with known inputs/outputs to verify
-correct shift(1) PIT-safety semantics and rolling window behavior.
+symmetric causal rolling window semantics over ``[T - window + 1, T]``.
 """
 
 from __future__ import annotations
@@ -56,7 +56,7 @@ def _make_df(values: list[float], entity: int = 1) -> pl.DataFrame:
     n = len(values)
     return pl.DataFrame(
         {
-            "close": values,
+            "market.close": values,
             "instrument_id": [entity] * n,
             "trade_date": list(range(1, n + 1)),
         }
@@ -69,7 +69,9 @@ def _make_multi_entity_df(
     rows: list[dict[str, object]] = []
     for entity, values in data.items():
         for i, v in enumerate(values):
-            rows.append({"close": v, "instrument_id": entity, "trade_date": i + 1})
+            rows.append(
+                {"market.close": v, "instrument_id": entity, "trade_date": i + 1}
+            )
     return pl.DataFrame(rows)
 
 
@@ -221,8 +223,8 @@ class TestTsPctChange:
         assert result[1] == pytest.approx(0.1)
         assert result[2] == pytest.approx(0.1)
 
-    def test_zero_base_returns_zero(self) -> None:
-        """When shifted value is 0, ts_pct_change returns 0.0."""
+    def test_zero_base_returns_none(self) -> None:
+        """When shifted value is 0, ts_pct_change returns None (not a fake 0.0)."""
         node = CallNode(
             name="ts_pct_change",
             arguments=(_col("close"), _num(1)),
@@ -231,8 +233,7 @@ class TestTsPctChange:
         expr = _compile(node)
         df = _make_df([0.0, 10.0])
         result = df.select(expr.alias("pct")).to_series().to_list()
-        assert result[0] is None
-        assert result[1] == 0.0
+        assert result == [None, None]
 
     def test_negative_pct_change(self) -> None:
         """ts_pct_change returns negative when values decrease."""
@@ -257,11 +258,10 @@ class TestTsRank:
     """Tests for ts_rank operator."""
 
     def test_ts_rank_returns_fractional_rank(self) -> None:
-        """ts_rank(close, 3) returns rolling rank / window_size.
+        """ts_rank(close, 3) returns rolling rank / window_size over [T-2, T].
 
-        shift(1) produces: [None, 1, 3, 2]
-        rolling_rank(3, min_samples=3) needs 3 shifted values -> index 2
-        At index 2: window = [None, 1, 3] -> rolling_rank uses 2 valid -> rank(3)=2 / 3
+        At index 2: window = [1, 3, 2] -> rank(2)=2 -> 2/3.
+        At index 3: window = [3, 2, 4] -> rank(4)=3 -> 3/3 = 1.0.
         """
         node = CallNode(
             name="ts_rank",
@@ -271,16 +271,8 @@ class TestTsRank:
         expr = _compile(node)
         df = _make_df([1.0, 3.0, 2.0, 4.0])
         result = df.select(expr.alias("rank")).to_series().to_list()
-        # shift(1) then rolling_rank(window=3, min_samples=3)
-        # shifted: [None, 1, 3, 2]; needs 3 shifted values for min_samples
-        # So first non-null should be at index 2 or later
-        assert result[0] is None
-        assert result[1] is None
-        # Find the first non-null value
-        non_null_indices = [i for i, v in enumerate(result) if v is not None]
-        assert len(non_null_indices) > 0
-        for idx in non_null_indices:
-            assert 0 < result[idx] <= 1.0
+        assert result[:2] == [None, None]
+        assert result[2:] == pytest.approx([2.0 / 3.0, 1.0])
 
     def test_ts_rank_requires_window_data(self) -> None:
         """ts_rank returns None for initial rows where insufficient data exists."""
@@ -292,15 +284,9 @@ class TestTsRank:
         expr = _compile(node)
         df = _make_df([1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
         result = df.select(expr.alias("rank")).to_series().to_list()
-        # shift(1) produces: [None, 1, 2, 3, 4, 5]
-        # rolling_rank(5, min_samples=5) needs 5 valid shifted values
-        # Shifted valid values start at index 1, so 5 values exist at index 5
-        assert result[0] is None
-        non_null_indices = [i for i, v in enumerate(result) if v is not None]
-        assert len(non_null_indices) > 0
-        # All non-null values should be in [0, 1]
-        for idx in non_null_indices:
-            assert 0 < result[idx] <= 1.0
+        # Symmetric rolling_rank(5, min_samples=5): first 4 are None, then [1, 1]
+        assert result[:4] == [None, None, None, None]
+        assert result[4:] == pytest.approx([1.0, 1.0])
 
 
 # ---------------------------------------------------------------------------
@@ -312,7 +298,7 @@ class TestTsCorr:
     """Tests for ts_corr operator."""
 
     def test_perfect_correlation(self) -> None:
-        """Two perfectly correlated series should yield corr near 1.0."""
+        """Two perfectly correlated series should yield corr == 1.0."""
         # Use compile_expression directly for ts_corr requires two column refs
         from ditto_features.expression.ast import IdentifierNode
 
@@ -326,17 +312,15 @@ class TestTsCorr:
         # Create perfectly correlated series
         df = pl.DataFrame(
             {
-                "close": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0],
+                "market.close": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0],
                 "open": [2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0],
                 "instrument_id": [1] * 7,
                 "trade_date": list(range(1, 8)),
             }
         )
         result = df.select(expr.alias("corr")).to_series().to_list()
-        # First several are None due to shift(1) + rolling(5)
-        non_null = [v for v in result if v is not None]
-        if non_null:
-            assert non_null[0] == pytest.approx(1.0, abs=0.01)
+        assert result[:4] == [None, None, None, None]
+        assert result[4:] == pytest.approx([1.0, 1.0, 1.0], abs=1e-10)
 
 
 # ---------------------------------------------------------------------------
@@ -348,7 +332,7 @@ class TestTsEma:
     """Tests for ts_ema operator."""
 
     def test_ema_smooths_data(self) -> None:
-        """EMA should produce smoothed values."""
+        """EMA produces exact smoothed values starting from row 0 (min_samples=1)."""
         node = CallNode(
             name="ts_ema",
             arguments=(_col("close"), _num(3)),
@@ -357,13 +341,9 @@ class TestTsEma:
         expr = _compile(node)
         df = _make_df([10.0, 20.0, 30.0, 40.0, 50.0])
         result = df.select(expr.alias("ema")).to_series().to_list()
-        # First value is None (shift(1)), rest should be non-None
-        assert result[0] is None
-        non_null = [v for v in result[1:] if v is not None]
-        assert len(non_null) > 0
-        # EMA values should be monotonically increasing for increasing input
-        for i in range(1, len(non_null)):
-            assert non_null[i] >= non_null[i - 1]
+        # alpha = 2 / (3 + 1) = 0.5, adjust=True
+        expected = [10.0, 50.0 / 3.0, 170.0 / 7.0, 98.0 / 3.0, 1290.0 / 31.0]
+        assert result == pytest.approx(expected, rel=1e-12)
 
     def test_ema_span_parameter(self) -> None:
         """Larger span produces smoother (less responsive) output."""
@@ -382,11 +362,11 @@ class TestTsEma:
             df.select(_compile(node_short).alias("ema")).to_series().to_list()
         )
         long_result = df.select(_compile(node_long).alias("ema")).to_series().to_list()
-        # Both should produce non-null values after initial shift
-        short_valid = [v for v in short_result if v is not None]
-        long_valid = [v for v in long_result if v is not None]
-        assert len(short_valid) > 0
-        assert len(long_valid) > 0
+        assert len(short_result) == 29
+        assert len(long_result) == 29
+        assert all(v is not None for v in short_result)
+        assert all(v is not None for v in long_result)
+        assert short_result[-1] > long_result[-1]
 
 
 # ---------------------------------------------------------------------------
@@ -398,7 +378,7 @@ class TestTsDecayLinear:
     """Tests for ts_decay_linear operator."""
 
     def test_weighted_average_output(self) -> None:
-        """Linear decay should produce weighted average with increasing weights."""
+        """Linear decay produces weighted average over [T-window+1, T]."""
         node = CallNode(
             name="ts_decay_linear",
             arguments=(_col("close"), _num(3)),
@@ -407,17 +387,14 @@ class TestTsDecayLinear:
         expr = _compile(node)
         df = _make_df([1.0, 2.0, 3.0, 4.0])
         result = df.select(expr.alias("wma")).to_series().to_list()
-        # shift(1) + rolling(3, min_samples=3) -> first non-null at index 3
-        assert result[0] is None
-        assert result[1] is None
-        assert result[2] is None
-        # At index 3: shifted values [1, 2, 3], weights [1, 2, 3]
-        # WMA = (1*1 + 2*2 + 3*3) / (1+2+3) = 14/6 = 2.3333
-        assert result[3] is not None
-        assert result[3] == pytest.approx(14.0 / 6.0, abs=1e-6)
+        # Symmetric rolling(3, min_samples=3):
+        # idx 2: [1, 2, 3] -> (1*1 + 2*2 + 3*3) / 6 = 14/6
+        # idx 3: [2, 3, 4] -> (1*2 + 2*3 + 3*4) / 6 = 20/6
+        assert result[:2] == [None, None]
+        assert result[2:] == pytest.approx([14.0 / 6.0, 20.0 / 6.0], abs=1e-12)
 
     def test_window_2_wma(self) -> None:
-        """Window=2: WMA = (1*a + 2*b) / 3."""
+        """Window=2: WMA = (1*a + 2*b) / 3 over [T-1, T]."""
         node = CallNode(
             name="ts_decay_linear",
             arguments=(_col("close"), _num(2)),
@@ -426,12 +403,9 @@ class TestTsDecayLinear:
         expr = _compile(node)
         df = _make_df([10.0, 20.0, 30.0])
         result = df.select(expr.alias("wma")).to_series().to_list()
+        # idx 1: [10, 20] -> 50/3; idx 2: [20, 30] -> 80/3
         assert result[0] is None
-        assert result[1] is None
-        # At index 2: shifted values [10, 20], weights [1, 2]
-        # WMA = (1*10 + 2*20) / 3 = 50/3 = 16.6667
-        assert result[2] is not None
-        assert result[2] == pytest.approx(50.0 / 3.0, abs=1e-6)
+        assert result[1:] == pytest.approx([50.0 / 3.0, 80.0 / 3.0], abs=1e-12)
 
 
 # ---------------------------------------------------------------------------
@@ -443,30 +417,24 @@ class TestTsArgmax:
     """Tests for ts_argmax operator."""
 
     def test_argmax_returns_index(self) -> None:
-        """ts_argmax should return the index of the maximum value in window."""
+        """ts_argmax returns the 0-based index of the maximum in [T-window+1, T]."""
         node = CallNode(
             name="ts_argmax",
             arguments=(_col("close"), _num(3)),
             span=_ZERO_SPAN,
         )
         expr = _compile(node)
-        # values: 1, 5, 3 -> shift(1): None, 1, 5, 3
         df = _make_df([1.0, 5.0, 3.0, 2.0])
         result = df.select(expr.alias("argmax")).to_series().to_list()
-        # First 3 None (shift + min_samples=3), result at index 3
-        assert result[0] is None
-        assert result[1] is None
-        assert result[2] is None
-        assert result[3] is not None
-        # At index 3: shifted values [1, 5, 3], argmax=1 (index of 5)
-        assert result[3] == 1
+        # idx 2: [1, 5, 3] -> argmax=1; idx 3: [5, 3, 2] -> argmax=0
+        assert result == [None, None, 1, 0]
 
 
 class TestTsArgmin:
     """Tests for ts_argmin operator."""
 
     def test_argmin_returns_index(self) -> None:
-        """ts_argmin should return the index of the minimum value in window."""
+        """ts_argmin returns the 0-based index of the minimum in [T-window+1, T]."""
         node = CallNode(
             name="ts_argmin",
             arguments=(_col("close"), _num(3)),
@@ -475,12 +443,8 @@ class TestTsArgmin:
         expr = _compile(node)
         df = _make_df([5.0, 1.0, 3.0, 4.0])
         result = df.select(expr.alias("argmin")).to_series().to_list()
-        assert result[0] is None
-        assert result[1] is None
-        assert result[2] is None
-        assert result[3] is not None
-        # At index 3: shifted values [5, 1, 3], argmin=1 (index of 1)
-        assert result[3] == 1
+        # idx 2: [5, 1, 3] -> argmin=1; idx 3: [1, 3, 4] -> argmin=0
+        assert result == [None, None, 1, 0]
 
 
 # ---------------------------------------------------------------------------
@@ -492,7 +456,7 @@ class TestTsCov:
     """Tests for ts_cov operator."""
 
     def test_covariance_computed(self) -> None:
-        """ts_cov should compute rolling covariance."""
+        """ts_cov computes exact rolling sample covariance over [T-window+1, T]."""
         from ditto_features.expression.ast import IdentifierNode
 
         open_col = IdentifierNode(name="open", span=_ZERO_SPAN)
@@ -504,17 +468,16 @@ class TestTsCov:
         expr = _compile(node)
         df = pl.DataFrame(
             {
-                "close": [1.0, 2.0, 3.0, 4.0, 5.0],
+                "market.close": [1.0, 2.0, 3.0, 4.0, 5.0],
                 "open": [1.0, 2.0, 3.0, 4.0, 5.0],
                 "instrument_id": [1] * 5,
                 "trade_date": list(range(1, 6)),
             }
         )
         result = df.select(expr.alias("cov")).to_series().to_list()
-        # Perfect positive correlation -> covariance = variance
-        non_null = [v for v in result if v is not None]
-        if non_null:
-            assert non_null[0] > 0
+        # cov([k, k+1, k+2], [k, k+1, k+2], ddof=1) == 1.0
+        assert result[:2] == [None, None]
+        assert result[2:] == pytest.approx([1.0, 1.0, 1.0], abs=1e-12)
 
 
 # ---------------------------------------------------------------------------

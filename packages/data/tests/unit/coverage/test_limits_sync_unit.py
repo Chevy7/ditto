@@ -12,8 +12,10 @@ import pytest
 from ditto_data.coverage.limits import (
     COVERAGE_MEASURED_AT,
     DatasetCoverageLimit,
+    get_dataset_coverage,
     list_dataset_coverage,
 )
+from ditto_data.models.common import Dataset
 
 _REPO_ROOT = Path(__file__).resolve().parents[5]
 _YAML_PATH = _REPO_ROOT / "docs" / "data" / "coverage-contract.yaml"
@@ -24,8 +26,11 @@ yaml = pytest.importorskip("yaml")
 def _distill_from_yaml() -> dict[str, DatasetCoverageLimit]:
     with _YAML_PATH.open(encoding="utf-8") as handle:
         doc = yaml.safe_load(handle)
+    active_datasets = {dataset.value for dataset in Dataset}
     distilled: dict[str, DatasetCoverageLimit] = {}
     for dataset, entry in doc["datasets"].items():
+        if dataset not in active_datasets:
+            continue
         measured = entry.get("measured") or {}
         distilled[dataset] = DatasetCoverageLimit(
             dataset=dataset,
@@ -87,21 +92,30 @@ def test_knowledge_axis_vocabulary_and_key_datasets() -> None:
     assert set(classified.values()) <= KNOWLEDGE_AXIS_VOCABULARY
     assert classified["balance_sheet"] == "provider_anchor"
     assert classified["fina_indicator"] == "provider_anchor"
-    assert classified["top10_holders"] == "provider_anchor"
     assert classified["stock_daily"] == "derived_t1"
-    assert classified["etf_limit"] == "derived_t1"
+    assert classified["stock_limit"] == "derived_t1"
     assert classified["adj_factor"] == "same_day"
     # #452：观察锚数据集不宣称公告可知性
     assert classified["index_weight"] == "observation"
     for dataset in (
         "global_index_daily",
         "index_valuation",
-        "futures_basic",
-        "futures_daily",
         "earnings_forecast",
         "earnings_express",
     ):
         assert classified[dataset] == "observation"
+    for retired in (
+        "etf_limit",
+        "fund_portfolio",
+        "futures_basic",
+        "futures_daily",
+        "hk_hold",
+        "hsgt_top10",
+        "top10_floatholders",
+        "top10_holders",
+    ):
+        assert get_dataset_coverage(retired) is None
+        assert get_knowledge_axis(retired) is None
     # 纯元数据集未分类（None），不伪造知识轴
     assert get_knowledge_axis("calendar") is None
     assert get_knowledge_axis("stock_basic") is None

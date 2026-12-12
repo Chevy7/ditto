@@ -349,7 +349,7 @@ def _stock_context(
 
 def test_dataset_pit_evidence_requires_sufficient_strength() -> None:
     known_at = {
-        "income_statement": PitRequirement.KNOWN_AT,
+        "equity_financial_ttm": PitRequirement.KNOWN_AT,
         "industry_mapping": PitRequirement.KNOWN_AT,
         "valuation_metrics": PitRequirement.KNOWN_AT,
     }
@@ -359,10 +359,10 @@ def test_dataset_pit_evidence_requires_sufficient_strength() -> None:
     )
     assert insufficient.certified_inputs_available is False
     assert insufficient.reason is AvailabilityReason.PIT_ALIGNMENT_MISSING
-    assert insufficient.dataset_ids == ("income_statement",)
+    assert insufficient.dataset_ids == ("equity_financial_ttm",)
 
     sufficient = dict(known_at)
-    sufficient["income_statement"] = PitRequirement.ANNOUNCEMENT_KNOWN_AT
+    sufficient["equity_financial_ttm"] = PitRequirement.ANNOUNCEMENT_KNOWN_AT
     assert assess_core_factor_input_availability(
         _descriptor("revenue_growth"),
         _stock_context("revenue_growth", pit_by_dataset=sufficient),
@@ -409,9 +409,9 @@ def test_effective_lookback_governs_market_history_requirements() -> None:
         "momentum_1m": 20,
         "momentum_3m": 60,
         "reversal_1w": 5,
-        "liquidity": 21,
-        "volatility_factor": 21,
-        "vol_ratio": 61,
+        "liquidity": 20,
+        "volatility_factor": 20,
+        "vol_ratio": 60,
         "relative_strength_60d": 60,
     }
     for factor_id, history in expected.items():
@@ -423,7 +423,7 @@ def test_effective_lookback_governs_market_history_requirements() -> None:
                 for requirement in descriptor.input_requirements_for(lane)
             )
     assert _descriptor("liquidity").materialized_intermediates[0].lookback == (
-        Lookback(21, LookbackUnit.TRADING_DAYS)
+        Lookback(20, LookbackUnit.TRADING_DAYS)
     )
 
 
@@ -432,7 +432,7 @@ def test_guard_rejects_dataset_history_below_effective_lookback() -> None:
     stock_lane = descriptor.dataset_requirements[0]
     undersized_market = replace(
         stock_lane.requirements[0],
-        lookback=Lookback(20, LookbackUnit.TRADING_DAYS),
+        lookback=Lookback(19, LookbackUnit.TRADING_DAYS),
     )
     undersized_lane = replace(
         stock_lane,

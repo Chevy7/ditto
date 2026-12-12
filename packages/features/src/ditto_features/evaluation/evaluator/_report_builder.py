@@ -117,10 +117,14 @@ def compute_optional_analysis(
                 return_df=return_df,
             )
 
-    # 情景调整 IC
+    # 情景调整 IC（使用外部市场收益率驱动的因果波动率 Regime，绝不按 |IC| 切分）
     regime_ic_result: RegimeICResult | None = None
     if config.run_regime_ic:
-        regime_ic_result = regime_adjusted_ic(rank_ic_df)
+        regime_ic_result = regime_adjusted_ic(
+            rank_ic_df,
+            market_returns=return_df,
+            market_return_col="forward_return",
+        )
 
     # 绩效归因
     pa_result: PerformanceAttributionResult | None = None

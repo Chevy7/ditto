@@ -42,7 +42,7 @@ def test_future_target_sentinel_and_visible_control() -> None:
         artifacts=artifacts,
         accounts=accounts,
         metadata=MagicMock(),
-        canonical=MagicMock(),
+        lake_market=MagicMock(),
     )
 
     def request(cutoff: datetime) -> ETFAllocationReviewRequest:
@@ -88,7 +88,7 @@ def test_cutoff_before_saved_evidence_cutoff_fails_closed() -> None:
         artifacts=artifacts,
         accounts=accounts,
         metadata=MagicMock(),
-        canonical=MagicMock(),
+        lake_market=MagicMock(),
     )
 
     def request(cutoff: datetime) -> ETFAllocationReviewRequest:
@@ -125,7 +125,7 @@ def test_unreadable_saved_cutoff_fails_closed() -> None:
         artifacts=artifacts,
         accounts=MagicMock(),
         metadata=MagicMock(),
-        canonical=MagicMock(),
+        lake_market=MagicMock(),
     )
     request = ETFAllocationReviewRequest(
         allocation_id="demo",
@@ -243,7 +243,7 @@ def test_zero_weight_target_without_price_or_holding_does_not_fail_review() -> N
         artifacts=artifacts,
         accounts=accounts,
         metadata=metadata,
-        canonical=valuation_service(
+        lake_market=valuation_service(
             {
                 2000001: valuation.load(
                     MagicMock(),

@@ -127,7 +127,6 @@ P0_OPERATOR_SPECS: dict[str, OperatorSpec] = {
         "cs_winsorize",
         min_args=1,
         max_args=4,
-        int_literal_positions=(1, 2, 3),
     ),
     "group_rank": _operator("group_rank", version="2.0.0", min_args=2, max_args=2),
     "group_zscore": _operator("group_zscore", min_args=2, max_args=2),

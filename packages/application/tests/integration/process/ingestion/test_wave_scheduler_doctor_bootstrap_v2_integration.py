@@ -32,8 +32,11 @@ from ditto_data.ingestion.guards import (
     FuyaoEmergencyFallbackGuard,
     run_with_empty_suspect_retries,
 )
-from ditto_data.lake import LAKE_DATASET_SPECS, LakePartitionReader, LakePartitionWriter
-from ditto_data.state import InstrumentMasterRow, SQLiteBackupService, StateControlStore
+from ditto_data.lake.layout import LAKE_DATASET_SPECS
+from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.state.backup import SQLiteBackupService
+from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 
 
 def _sample_equity_daily(day: date) -> pl.DataFrame:
@@ -415,11 +418,10 @@ def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
     """Cover unknown dataset, optional_skip, callback failure, and AppLakeV2Provider."""
     from typing import cast
 
+    from ditto_application.lake_market import LakeMarketReader
     from ditto_application.providers_lake_v2 import AppLakeV2Provider
-    from ditto_application.queries.market import MarketQueryFacade
     from ditto_application.queries.metadata import MetadataQueryFacade
     from ditto_data.config import DataSourceSettings
-    from ditto_data.services.canonical_data import CanonicalDataService
     from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
 
     provider = LakeV2DataProvider()
@@ -429,12 +431,14 @@ def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
     reader = provider.lake_partition_reader(data_root)
     cache = provider.lake_hot_cache(reader, store)
     writer = provider.lake_partition_writer(data_root, store)
-    _ = provider.lake_query_service(cache, store)
+    lake_query = provider.lake_query_service(cache, store)
     fallback = provider.fallback_guard(data_root)
     bond = provider.cn_bond_yield_provider()
     assert isinstance(bond, CnBondYieldProvider)
 
     app_provider = AppLakeV2Provider()
+    lake_market = app_provider.lake_market_reader(lake_query, store)
+    assert isinstance(lake_market, LakeMarketReader)
     doc = app_provider.data_lake_doctor(reader, store, backup)
     sched = app_provider.data_lake_wave_scheduler(
         store, writer, backup, bond, DataSourceSettings()
@@ -442,9 +446,8 @@ def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
     _ = app_provider.system_v2_operator_actions(sched, doc, backup, fallback)
     _ = app_provider.system_data_health_query(store, fallback, DataSourceSettings())
     _ = app_provider.watchlist_quotes_query(
-        cast(MarketQueryFacade, object()),
+        lake_market,
         cast(MetadataQueryFacade, object()),
-        cast(CanonicalDataService, object()),
     )
 
     def _boom_callback(_day: date) -> None:

@@ -262,7 +262,7 @@ class CreateBacktestRunRequest(BaseModel):
     )
     data_version_id: str | None = Field(
         default=None,
-        pattern=r"^[a-f0-9]{64}$",
+        pattern=r"^(?:[a-f0-9]{64}|lake-v2:[a-z0-9_]+:gen-[0-9]+)$",
         description="固定已准备的规范数据版本。省略时使用策略样本池的当前版本。",
     )
     historical_reconstruction: bool = Field(

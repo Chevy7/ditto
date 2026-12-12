@@ -53,11 +53,6 @@ from ditto_application.queries.portfolio_scenario import (
     PreviewPortfolioScenarioQuery,
 )
 from ditto_application.signal_package_contract import compute_signal_package_checksum
-from ditto_data.catalog import DataAssetRef
-from ditto_data.catalog.provider_payload import FilesystemProviderPayloadStore
-from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotDraft
-from ditto_data.catalog.source_snapshot_store import SQLiteProviderSnapshotStore
-from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_kernel.identity import InstrumentId
@@ -70,7 +65,10 @@ from ditto_strategy.storage.sqlite.strategy_artifact_store import (
     SQLiteStrategyArtifactReader,
     SQLiteStrategyArtifactWriter,
 )
-from scripts.evidence.published_valuation_fixture import publish_fixture_prices
+from scripts.evidence.published_valuation_fixture import (
+    open_fixture_lake_market,
+    publish_fixture_prices,
+)
 
 AS_OF = "2026-08-31"
 NOW = datetime(2026, 8, 31, 7, 0, tzinfo=UTC)
@@ -95,10 +93,7 @@ def _fresh_temporary_root(raw: str) -> Path:
     return root
 
 
-def _payload_and_snapshot(
-    root: Path,
-    snapshot_store: SQLiteProviderSnapshotStore,
-) -> tuple[ProviderSnapshot, str]:
+def _publish_prices(root: Path) -> tuple[str, str]:
     payload = pl.DataFrame(
         {
             "instrument_id": [STOCK_ID, ETF_ID],
@@ -113,34 +108,8 @@ def _payload_and_snapshot(
             "available_at": [NOW, NOW],
         }
     )
-    artifact = FilesystemProviderPayloadStore(root).retain_payload(
-        dataset_id="stock_daily",
-        source="cmp_fixture",
-        payload=payload,
-    )
-    snapshot = ProviderSnapshot.create(
-        ProviderSnapshotDraft(
-            dataset_id="stock_daily",
-            source="cmp_fixture",
-            request_start=AS_OF,
-            request_end=AS_OF,
-            schema_version="market.stock_daily.v1",
-            checksum=artifact.checksum,
-            canonical_asset=DataAssetRef(
-                dataset_id="stock_daily",
-                namespace="market",
-                partition_keys=(f"trade_date={AS_OF}",),
-            ),
-            request_parameters_hash="sha256:cmp-live-request-v1",
-            response_metadata=(("fixture", "cmp-07-live"),),
-            row_count=artifact.row_count,
-            payload_uri=artifact.uri,
-            payload_retained=True,
-            created_at=NOW,
-        )
-    )
-    snapshot_store.append_snapshot(snapshot)
-    return snapshot, publish_fixture_prices(root, payload, snapshot.snapshot_id, NOW)
+    data_version = publish_fixture_prices(root, payload, "cmp-live-snapshot", NOW)
+    return data_version, data_version
 
 
 def _signal_package(
@@ -351,17 +320,15 @@ def seed(root: Path) -> dict[str, object]:
     trading_database = root / "trading" / "trading.sqlite"
     trading_database.parent.mkdir(parents=True, exist_ok=True)
     trading_pool = SQLitePool(str(trading_database))
-    client = SQLiteClient(pool)
     try:
-        snapshot_store = SQLiteProviderSnapshotStore(client)
-        snapshot, data_version = _payload_and_snapshot(root, snapshot_store)
+        snapshot_id, data_version = _publish_prices(root)
         artifact_writer = SQLiteStrategyArtifactWriter(pool)
         artifact_writer.init_schema()
         artifacts = StrategyArtifactService(
             reader=SQLiteStrategyArtifactReader(pool),
             writer=artifact_writer,
         )
-        artifact = _signal_package(artifacts, snapshot.snapshot_id, data_version)
+        artifact = _signal_package(artifacts, snapshot_id, data_version)
         trading_client = SQLiteClient(trading_pool)
         journal = SqliteAccountEventJournal(trading_client)
         sessions = SqlitePaperSessionStore(trading_client)
@@ -382,7 +349,7 @@ def seed(root: Path) -> dict[str, object]:
                 artifact_reader=artifacts,
                 account_query=AccountLedgerQuery(journal=journal),
                 paper_store=sessions,
-                canonical=CanonicalDataService(root / "canonical"),
+                lake_market=open_fixture_lake_market(root),
             )
         )
         comparison = query.get(request)
@@ -414,7 +381,7 @@ def seed(root: Path) -> dict[str, object]:
             "database": str(database),
             "artifact_id": artifact.artifact_id,
             "artifact_checksum": artifact.metadata["checksum"],
-            "source_snapshot_id": snapshot.snapshot_id,
+            "source_snapshot_id": snapshot_id,
             "data_version_id": data_version,
             "valuation_snapshot_id": comparison.valuation_snapshot_id,
             "paper_unfilled_bps": str(

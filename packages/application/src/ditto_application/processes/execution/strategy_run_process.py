@@ -18,7 +18,6 @@ from typing import Protocol
 import orjson
 from ditto_backtest.data_feed import Slice
 from ditto_backtest.statistics import BacktestReport
-from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_strategy.alpha.context import StrategyContext
 from ditto_strategy.alpha.models import TargetPortfolio
 from ditto_strategy.alpha.pipeline import StrategyInputBundle, StrategyPipeline
@@ -30,6 +29,10 @@ from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
 )
 
 from ditto_application.exceptions import AppProcessError
+from ditto_application.lake_market import LakeMarketReader
+from ditto_application.processes.execution._lake_backtest_provider import (
+    assert_lake_version_usable,
+)
 from ditto_application.processes.execution.backtest_process import (
     BacktestCatalogRequestConfig,
     BacktestService,
@@ -195,14 +198,14 @@ class StrategyRunService:
         *,
         artifact_service: StrategyArtifactService | None = None,
         run_service: RunLifecycleService | None = None,
-        canonical_data: CanonicalDataService | None = None,
+        lake_market: LakeMarketReader | None = None,
     ) -> None:
         self._config = config
         self._pipeline = pipeline
         self._assembler = assembler
         self._artifact_service = artifact_service
         self._run_service = run_service
-        self._canonical_data = canonical_data
+        self._lake_market = lake_market
 
     @property
     def mode(self) -> StrategyRunMode:
@@ -321,9 +324,9 @@ class StrategyRunService:
             raise AppProcessError("strategy slice differs from its fixed publication")
         if slice_.data_version_id is None:
             return
-        if self._canonical_data is None:
-            raise AppProcessError("canonical publication validation is not configured")
-        self._canonical_data.assert_usable(slice_.data_version_id)
+        if self._lake_market is None:
+            raise AppProcessError("Lake v2 version validation is not configured")
+        assert_lake_version_usable(self._lake_market, slice_.data_version_id)
 
     def _resolve_run_id(self) -> str:
         """在运行前固化真实 run_id。"""

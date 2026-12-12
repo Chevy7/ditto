@@ -8,12 +8,9 @@ import httpx
 import polars as pl
 import pytest
 import pytest_mock
-from ditto_data.catalog.source_observation import SourceObservationArchive
 from ditto_data.config import DataSourceSettings
 from ditto_data.sources.base import PaginationCorruptionError
-from ditto_data.sources.tushare._announcement_range import fetch_corporate_actions_range
 from ditto_data.sources.tushare.adapters.capital import CapitalTushareAdapter
-from ditto_data.sources.tushare.adapters.fundamental import FundamentalTushareAdapter
 from ditto_data.sources.tushare.client import TushareClient, retain_tushare_row_identity
 from ditto_data.sources.tushare.processors.mappings.capital import (
     normalize_valuation_metrics_for_lake,
@@ -745,76 +742,6 @@ def test_index_weight_rejects_market_or_multi_index_request(code, mocker):
     with pytest.raises(ValueError, match="single index_code"):
         adapter.fetch_index_weight(code, trade_date="20261105")
     client.query.assert_not_called()
-
-
-def test_corporate_actions_range_preserves_actual_page_and_row(
-    tmp_path, respx_mock, monkeypatch
-):
-    archive = SourceObservationArchive(tmp_path / "raw")
-    monkeypatch.setattr(
-        "ditto_data.sources.tushare.client.resolve_page_size", lambda _: 2
-    )
-    quote = ["600000.SH", "20261119", "20261123", 100.0, 1.0, "甲", "股权激励"]
-    releases = [quote, quote, [*quote[:5], "乙", quote[-1]]]
-    responses = {
-        "repurchase": [["600000.SH", "20261119", "20261118", "完成", None, 3.0, 7.0]],
-        "share_float": releases,
-    }
-
-    def respond(request: httpx.Request) -> httpx.Response:
-        submitted = json.loads(request.content)
-        if submitted["api_name"] not in responses:
-            return httpx.Response(502, text="Bad Gateway")
-        offset, limit = (submitted["params"][value] for value in ("offset", "limit"))
-        return httpx.Response(
-            200,
-            json={
-                "code": 0,
-                "data": {
-                    "fields": submitted["fields"].split(","),
-                    "items": responses[submitted["api_name"]][offset : offset + limit],
-                },
-            },
-        )
-
-    route = respx_mock.post("https://tushare.test/").mock(side_effect=respond)
-    client = TushareClient(
-        DataSourceSettings(http_base_url="https://tushare.test"),
-        token="fixture-not-a-token",
-        observation_archive=archive,
-    )
-    try:
-        adapter = FundamentalTushareAdapter(_client=client)
-        # Both equal rows from the first page and the next page must survive.
-        frame = fetch_corporate_actions_range(adapter, "2026-11-19", "2026-11-19")
-    finally:
-        client.close()
-
-    seen = set()
-    for row in frame.iter_rows(named=True):
-        page, raw = archive.read(row["source_observation_id"])
-        position = row["observation_ordinal"]
-        field_names, items = raw["fields"], raw["items"]
-        assert isinstance(field_names, list)
-        assert isinstance(items, list)
-        fields = dict(zip(field_names, items[position - 1], strict=True))
-        if row["action_type"] == "share_repurchase":
-            assert page["api_name"] == "repurchase"
-        else:
-            assert page["api_name"] == "share_float"
-            assert f"holder={fields['holder_name']}" in row["description"]
-        params = page["request_parameters"]
-        assert isinstance(params, dict)
-        seen.add((page["api_name"], params["offset"], position))
-    assert seen == {
-        ("repurchase", 0, 1),
-        ("share_float", 0, 1),
-        ("share_float", 0, 2),
-        ("share_float", 2, 1),
-    }
-    assert {
-        json.loads(call.request.content)["api_name"] for call in route.calls
-    } == responses.keys()
 
 
 @pytest.mark.parametrize("provider_cap", [500, 501])

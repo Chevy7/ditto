@@ -1,117 +1,151 @@
-"""Read ETF disclosure versions from one bound standard publication."""
+"""Read PIT-visible ETF NAV disclosures from Tier 1 Lake under QueryClock."""
 
+from __future__ import annotations
+
+from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
-from zoneinfo import ZoneInfo
+from datetime import date
 
 import polars as pl
-from ditto_data.services.canonical_data import (
-    BoundPublication,
-    CanonicalDataService,
-    CanonicalRead,
-)
+from ditto_data.coverage import COVERAGE_MEASURED_AT
+from ditto_kernel.query_clock import QueryClock
 
-from ditto_application.exceptions import AppQueryError
-from ditto_application.published_history import ETF_NAV_DATASET
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.dataset_coverage import DatasetCoverageView
 
-_SHANGHAI = ZoneInfo("Asia/Shanghai")
+__all__ = [
+    "EtfNavDisplay",
+    "read_etf_nav",
+    "read_etf_nav_display",
+]
+
+_NAV_COLUMNS: tuple[str, ...] = (
+    "instrument_id",
+    "trade_date",
+    "ts_code",
+    "etf_category",
+    "unit_nav",
+    "accum_nav",
+    "nav_as_of_date",
+    "nav_available_date",
+    "nav_premium_rate",
+    "lagged_premium_rate",
+)
 
 
 @dataclass(frozen=True, slots=True)
 class EtfNavDisplay:
-    """A display query and coverage measured from the same publication."""
+    """ETF NAV query result and Lake v2 coverage measured at the same QueryClock."""
 
     rows: pl.DataFrame
     coverage: DatasetCoverageView
     data_version_id: str | None
 
 
-def read_etf_nav_display(
-    canonical: CanonicalDataService | None,
-    window: CanonicalRead,
+def read_etf_nav(
+    lake_market: LakeMarketReader,
     *,
-    cutoff: datetime | None = None,
+    clock: QueryClock,
+    instrument_ids: Sequence[int] | None = None,
+    start: date | None = None,
+    end: date | None = None,
+) -> pl.DataFrame:
+    """
+    Read PIT-visible ETF NAV rows from ``etf_daily`` at ``clock``.
+
+    ``LakeQueryService`` already enforces domestic D+0 vs QDII D+lag NAV masking.
+    """
+    frame = lake_market.query_dataset(
+        "etf_daily",
+        clock=clock,
+        start=start,
+        end=end,
+        instrument_ids=instrument_ids,
+    )
+    if frame.is_empty():
+        return frame
+    cols = [c for c in _NAV_COLUMNS if c in frame.columns]
+    return (
+        frame.select(cols)
+        .filter(pl.col("unit_nav").is_not_null())
+        .sort(["trade_date", "instrument_id"])
+    )
+
+
+def read_etf_nav_display(
+    lake_market: LakeMarketReader | None,
+    *,
+    clock: QueryClock | None = None,
+    instrument_ids: Sequence[int] | None = None,
+    start: date | None = None,
+    end: date | None = None,
 ) -> EtfNavDisplay:
-    """Select the current standard version once for display or PIT-cutoff reads."""
-    now = datetime.now(UTC)
-    effective_cutoff = cutoff if cutoff is not None else now
-    is_latest_display = cutoff is None
-    version = canonical.current_version_id(ETF_NAV_DATASET) if canonical else None
-    if canonical is None or version is None:
-        return EtfNavDisplay(
-            pl.DataFrame(),
-            DatasetCoverageView(
-                ETF_NAV_DATASET,
-                "market",
-                "empty",
-                None,
-                None,
-                ("暂无已完成的 ETF 净值标准发布。",),
-                None,
-                effective_cutoff.astimezone(_SHANGHAI).date(),
-                "observation",
-            ),
-            None,
-        )
-    publication = canonical.bind(version, scope_key=ETF_NAV_DATASET)
-    inputs = publication.manifest.inputs
-    start = inputs.context.get("measured_start")
-    end = inputs.context.get("measured_end")
-    missing_acc = inputs.context.get("missing_acc_nav")
-    unknown = inputs.context.get("unknown_disclosures")
+    """Read ETF NAV rows and coverage bounded by explicit clock or latest watermark."""
+    if lake_market is None:
+        return _empty_etf_nav_display(COVERAGE_MEASURED_AT)
+    effective_clock = lake_market.resolve_clock(
+        "etf_daily",
+        clock=clock,
+        as_of_date=end,
+    )
+    if effective_clock is None:
+        return _empty_etf_nav_display(COVERAGE_MEASURED_AT)
+
+    rows = read_etf_nav(
+        lake_market,
+        clock=effective_clock,
+        instrument_ids=instrument_ids,
+        start=start,
+        end=end,
+    )
+    version_id = lake_market.version_id("etf_daily")
+    measured_start: str | None = None
+    measured_end: str | None = None
+    missing_acc = 0
+    if not rows.is_empty():
+        min_d = rows["trade_date"].min()
+        max_d = rows["trade_date"].max()
+        measured_start = min_d.isoformat() if isinstance(min_d, date) else None
+        measured_end = max_d.isoformat() if isinstance(max_d, date) else None
+        if "accum_nav" in rows.columns:
+            missing_acc = int(rows["accum_nav"].null_count())
+    else:
+        wm_day = lake_market.latest_business_date("etf_daily")
+        measured_end = wm_day.isoformat() if wm_day is not None else None
+
+    gaps: tuple[str, ...] = (
+        "覆盖期为当前 QueryClock 可见的单位净值范围。QDII 跨境 ETF 保持滞后遮罩。",
+    ) + ((f"累计净值缺失 {missing_acc} 条。",) if missing_acc > 0 else ())
     return EtfNavDisplay(
-        read_etf_nav(
-            canonical,
-            publication,
-            window,
-            cutoff=effective_cutoff,
-            latest_display=is_latest_display,
-        ),
-        DatasetCoverageView(
-            dataset=ETF_NAV_DATASET,
+        rows=rows,
+        coverage=DatasetCoverageView(
+            dataset="etf_daily",
             domain="market",
-            status="partial",
-            measured_start=start if isinstance(start, str) else None,
-            measured_end=end if isinstance(end, str) else None,
-            gaps=(
-                "覆盖期为标准发布中已观察到的单位净值范围。各标的披露时间与缺口以查询结果为准。",
-                f"累计净值缺失 {missing_acc} 条。",
-                f"披露日期未知 {unknown} 条在实际到件后供展示。",
-            ),
-            notes="图表展示最新可见单位净值。历史研究另按请求截止和披露证据核验。",
-            measured_at=inputs.source_cutoff.astimezone(_SHANGHAI).date(),
+            status="ready" if not rows.is_empty() else "empty",
+            measured_start=measured_start,
+            measured_end=measured_end,
+            gaps=gaps,
+            notes="图表展示按 QueryClock 可见的 ETF 单位净值。含跨境 QDII 延迟遮罩。",
+            measured_at=effective_clock.as_of_date,
             knowledge_axis="observation",
         ),
-        version,
+        data_version_id=version_id,
     )
 
 
-def read_etf_nav(
-    canonical: CanonicalDataService,
-    publication: BoundPublication,
-    window: CanonicalRead,
-    *,
-    cutoff: datetime,
-    latest_display: bool = False,
-) -> pl.DataFrame:
-    """Resolve the latest visible disclosure for each instrument and NAV date."""
-    if cutoff.utcoffset() is None:
-        raise AppQueryError("ETF NAV requires an aware visibility cutoff")
-    dataset = publication.manifest.datasets[ETF_NAV_DATASET]
-    if not dataset.files_for_window(window.start, window.end):
-        canonical.assert_usable(publication.version_id)
-        return pl.DataFrame()
-    local_day = cutoff.astimezone(_SHANGHAI).date()
-    visible = (pl.col("available_at") <= cutoff.astimezone(UTC)) & (
-        pl.col("trade_date") <= local_day
-    )
-    if not latest_display:
-        visible &= pl.col("disclosed_on") >= pl.col("trade_date")
-    return (
-        canonical.read(publication, ETF_NAV_DATASET, window)
-        .filter(visible)
-        .sort("disclosed_on", "available_at")
-        .unique(("instrument_id", "trade_date"), keep="last")
-        .sort("trade_date", "instrument_id")
+def _empty_etf_nav_display(measured_at: date) -> EtfNavDisplay:
+    return EtfNavDisplay(
+        rows=pl.DataFrame(),
+        coverage=DatasetCoverageView(
+            dataset="etf_daily",
+            domain="market",
+            status="empty",
+            measured_start=None,
+            measured_end=None,
+            gaps=("暂无已提交的 ETF 净值 Lake v2 数据。",),
+            notes=None,
+            measured_at=measured_at,
+            knowledge_axis="observation",
+        ),
+        data_version_id=None,
     )

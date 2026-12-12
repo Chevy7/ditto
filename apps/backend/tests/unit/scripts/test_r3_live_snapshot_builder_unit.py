@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import sqlite3
 from datetime import UTC, date, datetime
-from types import SimpleNamespace
-from typing import cast
+from typing import Literal, cast
 
 import polars as pl
 import pytest
@@ -36,8 +34,13 @@ from ditto_apps.registry.live.r3_live_snapshot_builder import (
 from ditto_apps.registry.live.r3_live_snapshot_frames import (
     build_etf_membership_frame,
 )
-from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
-from ditto_data.ingestion.partition_state import PartitionLifecycleReader
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.state.control_store import (
+    DatasetWatermarkRow,
+    InstrumentMasterRow,
+    StateControlStore,
+)
+from ditto_kernel.query_clock import QueryClock
 
 
 def _raw_bars(rows: tuple[tuple[date, int, float], ...]) -> pl.DataFrame:
@@ -515,25 +518,105 @@ def test_normalized_bars_collapse_identical_price_limit_overlap() -> None:
     assert frame["limit_up"].to_list() == pytest.approx([9.45])
 
 
+def _inst_row(
+    instrument_id: int,
+    ticker: str,
+    *,
+    asset_class: Literal["stock", "etf", "index", "futures"] = "stock",
+    exchange: str = "SSE",
+    list_date: date | None = date(2010, 1, 1),
+    delist_date: date | None = None,
+    board: str | None = "main",
+) -> InstrumentMasterRow:
+    suffix = "SH" if exchange == "SSE" else "SZ"
+    return InstrumentMasterRow(
+        instrument_id=instrument_id,
+        ts_code=f"{ticker}.{suffix}",
+        ticker=ticker,
+        name=f"Inst {ticker}",
+        asset_class=asset_class,
+        exchange=exchange,
+        list_date=list_date,
+        delist_date=delist_date,
+        board=board,
+        is_active=delist_date is None,
+    )
+
+
+class _ControlStoreStub:
+    def __init__(
+        self,
+        *,
+        instruments: list[InstrumentMasterRow] | None = None,
+        watermarks: dict[str, DatasetWatermarkRow] | None = None,
+    ) -> None:
+        self._instruments = instruments or []
+        self._watermarks = watermarks or {}
+
+    def list_instruments(
+        self,
+        *,
+        asset_class: str | None = None,
+        instrument_ids: tuple[int, ...] | None = None,
+        **_kwargs: object,
+    ) -> list[InstrumentMasterRow]:
+        rows = list(self._instruments)
+        if asset_class is not None:
+            rows = [r for r in rows if r.asset_class == asset_class]
+        if instrument_ids is not None:
+            want = set(instrument_ids)
+            rows = [r for r in rows if r.instrument_id in want]
+        return rows
+
+    def get_watermark(self, dataset_key: str) -> DatasetWatermarkRow | None:
+        return self._watermarks.get(dataset_key)
+
+
+class _LakeQueryStub:
+    def __init__(self, frames: dict[str, pl.DataFrame]) -> None:
+        self._frames = frames
+
+    def query(
+        self,
+        dataset_key: str,
+        *,
+        clock: QueryClock,
+        instrument_ids: list[int] | None = None,
+        **_kwargs: object,
+    ) -> pl.DataFrame:
+        df = self._frames.get(dataset_key, pl.DataFrame())
+        if df.is_empty():
+            return df
+        if instrument_ids is not None and "instrument_id" in df.columns:
+            df = df.filter(pl.col("instrument_id").is_in(instrument_ids))
+        if dataset_key == "index_weights" and "obs_date" in df.columns:
+            # PRE_OPEN(session) sees strictly prior obs_date (< as_of_date)
+            if clock.phase == "PRE_OPEN":
+                df = df.filter(pl.col("obs_date") < clock.as_of_date)
+            else:
+                df = df.filter(pl.col("obs_date") <= clock.as_of_date)
+        elif "available_date" in df.columns:
+            df = df.filter(pl.col("available_date") <= clock.as_of_date)
+        elif "trade_date" in df.columns:
+            df = df.filter(pl.col("trade_date") <= clock.as_of_date)
+        return df
+
+
 @pytest.mark.unit
 def test_stock_membership_uses_only_strictly_prior_index_composition() -> None:
-    timestamps = [
-        datetime(2015, 1, 30, 15, tzinfo=UTC),
-        datetime(2015, 2, 3, 16, tzinfo=UTC),
-    ]
     observations = pl.DataFrame(
         {
+            "index_code": ["000300.SH", "000300.SH"],
             "instrument_id": [1, 2],
-            "trade_date": [date(2015, 1, 30), date(2015, 2, 3)],
-            "available_at": timestamps,
-            "observed_at": timestamps,
-            "source_snapshot_id": ["first", "late"],
+            "obs_date": [date(2015, 1, 30), date(2015, 2, 4)],
+            "weight": [10.0, 20.0],
         }
     )
+    lake_query = cast(LakeQueryService, _LakeQueryStub({"index_weights": observations}))
     frame = _stock_membership(
-        observations,
+        lake_query,
         (date(2015, 2, 2), date(2015, 2, 4), date(2015, 2, 5)),
-        observed_cutoff=datetime(2015, 2, 5, tzinfo=UTC),
+        authority_snapshot_id="source-1",
     )
     assert frame.select("trade_date", "instrument_id", "known_at").rows() == [
         (date(2015, 2, 2), 1, date(2015, 1, 30)),
@@ -545,52 +628,39 @@ def test_stock_membership_uses_only_strictly_prior_index_composition() -> None:
 @pytest.mark.unit
 def test_etf_membership_resolves_portable_tickers_from_current_metadata() -> None:
     """The real proving lane must not depend on one database's surrogate ids."""
-    connection = sqlite3.connect(":memory:")
-    connection.row_factory = sqlite3.Row
-    connection.execute(
-        "CREATE TABLE instrument (instrument_id INTEGER, ticker TEXT, asset_class TEXT)"
-    )
-    connection.executemany(
-        "INSERT INTO instrument VALUES (?, ?, ?)",
-        (
-            (91, "510050", "etf"),
-            (37, "510300", "etf"),
-            (52, "510500", "etf"),
-            (99, "510050", "stock"),
-        ),
+    store = _ControlStoreStub(
+        instruments=[
+            _inst_row(91, "510050", asset_class="etf"),
+            _inst_row(37, "510300", asset_class="etf"),
+            _inst_row(52, "510500", asset_class="etf"),
+            _inst_row(99, "510050", asset_class="stock"),
+        ]
     )
 
     frame = build_etf_membership_frame(
-        connection,
+        cast(StateControlStore, store),
         (date(2015, 2, 2),),
         authority_snapshot_id="source-1",
     )
 
     assert frame.select("instrument_id").to_series().to_list() == [37, 52, 91]
     assert frame["known_at"].to_list() == [date(2015, 2, 1)] * 3
-    connection.close()
 
 
 @pytest.mark.unit
 def test_etf_membership_can_bind_exact_selection_tickers() -> None:
     """A SelectionRun target must narrow the research universe exactly."""
-    connection = sqlite3.connect(":memory:")
-    connection.row_factory = sqlite3.Row
-    connection.execute(
-        "CREATE TABLE instrument (instrument_id INTEGER, ticker TEXT, asset_class TEXT)"
-    )
-    connection.executemany(
-        "INSERT INTO instrument VALUES (?, ?, ?)",
-        (
-            (91, "510050", "etf"),
-            (37, "510300", "etf"),
-            (52, "510500", "etf"),
-            (24, "518880", "etf"),
-        ),
+    store = _ControlStoreStub(
+        instruments=[
+            _inst_row(91, "510050", asset_class="etf"),
+            _inst_row(37, "510300", asset_class="etf"),
+            _inst_row(52, "510500", asset_class="etf"),
+            _inst_row(24, "518880", asset_class="etf"),
+        ]
     )
 
     frame = build_etf_membership_frame(
-        connection,
+        cast(StateControlStore, store),
         (date(2015, 2, 2), date(2015, 2, 3)),
         authority_snapshot_id="source-1",
         tickers=("518880",),
@@ -600,85 +670,57 @@ def test_etf_membership_can_bind_exact_selection_tickers() -> None:
         (date(2015, 2, 2), 24),
         (date(2015, 2, 3), 24),
     ]
-    connection.close()
 
 
 @pytest.mark.unit
 def test_etf_membership_fails_closed_when_portable_ticker_is_missing() -> None:
-    connection = sqlite3.connect(":memory:")
-    connection.row_factory = sqlite3.Row
-    connection.execute(
-        "CREATE TABLE instrument (instrument_id INTEGER, ticker TEXT, asset_class TEXT)"
-    )
-    connection.executemany(
-        "INSERT INTO instrument VALUES (?, ?, ?)",
-        ((91, "510050", "etf"), (37, "510300", "etf")),
+    store = _ControlStoreStub(
+        instruments=[
+            _inst_row(91, "510050", asset_class="etf"),
+            _inst_row(37, "510300", asset_class="etf"),
+        ]
     )
 
     with pytest.raises(ValueError, match="live ETF metadata is incomplete: 510500"):
         build_etf_membership_frame(
-            connection,
+            cast(StateControlStore, store),
             (date(2015, 2, 2),),
             authority_snapshot_id="source-1",
         )
-    connection.close()
 
 
 @pytest.mark.unit
 def test_stock_fundamental_projection_keeps_only_complete_pit_rows() -> None:
-    connection = sqlite3.connect(":memory:")
-    connection.row_factory = sqlite3.Row
-    connection.execute(
-        "CREATE TABLE income_statement "
-        "(instrument_id INTEGER, report_date TEXT, knowledge_date TEXT, "
-        "effective_from TEXT, observed_at TEXT, "
-        "net_profit REAL, revenue REAL, eps REAL)"
+    ttm = pl.DataFrame(
+        {
+            "instrument_id": [1, 1, 1],
+            "end_date": [date(2014, 12, 31), date(2015, 3, 31), date(2014, 12, 31)],
+            "available_date": [
+                date(2015, 1, 31),
+                date(2015, 5, 1),
+                date(2026, 11, 21),
+            ],
+            "net_profit_ttm": [10.0, 20.0, 99.0],
+            "revenue_ttm": [100.0, 200.0, 100.0],
+            "total_equity": [50.0, None, 50.0],
+            "eps_ttm": [0.5, 0.7, 9.0],
+            "roe_ttm": [0.2, None, 1.98],
+        }
     )
-    connection.execute(
-        "CREATE TABLE balance_sheet "
-        "(instrument_id INTEGER, report_date TEXT, knowledge_date TEXT, "
-        "net_assets REAL)"
+    valuation = pl.DataFrame(
+        {
+            "instrument_id": [1, 1, 1],
+            "trade_date": [date(2015, 1, 30), date(2015, 2, 2), date(2015, 5, 4)],
+            "total_mv": [70.0, 80.0, 90.0],
+        }
     )
-    connection.execute(
-        "CREATE TABLE valuation_metrics "
-        "(instrument_id INTEGER, trade_date TEXT, knowledge_date TEXT, "
-        "market_cap REAL)"
-    )
-    connection.executemany(
-        "INSERT INTO income_statement VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        (
-            (1, "2014-12-31", "2015-01-30", "2015-01-30", "", 10.0, 100.0, 0.5),
-            (1, "2015-03-31", "2015-04-30", "2015-04-30", "", 20.0, 200.0, 0.7),
-            (
-                1,
-                "2014-12-31",
-                "2015-01-30",
-                "2026-11-21",
-                "2026-11-20",
-                99.0,
-                100.0,
-                9.0,
-            ),
-        ),
-    )
-    connection.executemany(
-        "INSERT INTO balance_sheet VALUES (?, ?, ?, ?)",
-        (
-            (1, "2014-12-31", "2015-01-31", 50.0),
-            (1, "2015-03-31", "2015-05-01", None),
-        ),
-    )
-    connection.executemany(
-        "INSERT INTO valuation_metrics VALUES (?, ?, ?, ?)",
-        (
-            (1, "2015-01-30", "2015-01-30", 70.0),
-            (1, "2015-02-02", "2015-02-02", 80.0),
-            (1, "2015-05-04", "2015-05-04", 90.0),
-        ),
+    lake_query = cast(
+        LakeQueryService,
+        _LakeQueryStub({"equity_financial_ttm": ttm, "equity_daily_basic": valuation}),
     )
 
     frame = _fundamental(
-        connection,
+        lake_query,
         "stock",
         (1,),
         authority_snapshot_id="source-1",
@@ -716,15 +758,14 @@ def test_stock_fundamental_projection_keeps_only_complete_pit_rows() -> None:
     signals = FactorBridge().compute_signals(factor_input, compiled)
     assert signals["factor_0"].null_count() == 0
     assert signals["factor_1"].null_count() == 0
-    connection.close()
 
 
 @pytest.mark.unit
 def test_etf_fundamental_projection_uses_explicit_non_applicable_values() -> None:
-    connection = sqlite3.connect(":memory:")
+    lake_query = cast(LakeQueryService, _LakeQueryStub({}))
 
     frame = _fundamental(
-        connection,
+        lake_query,
         "etf",
         (11, 12),
         authority_snapshot_id="source-1",
@@ -744,7 +785,6 @@ def test_etf_fundamental_projection_uses_explicit_non_applicable_values() -> Non
         (12, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
     ]
     assert frame.null_count().row(0) == (0,) * len(frame.columns)
-    connection.close()
 
 
 @pytest.mark.unit
@@ -783,15 +823,15 @@ def test_stock_membership_starts_after_complete_fundamentals_are_known() -> None
 
 @pytest.mark.unit
 def test_membership_respects_listing_and_delisting_boundaries() -> None:
-    connection = sqlite3.connect(":memory:")
-    connection.row_factory = sqlite3.Row
-    connection.execute(
-        "CREATE TABLE instrument "
-        "(instrument_id INTEGER, list_date TEXT, delist_date TEXT)"
-    )
-    connection.execute(
-        "INSERT INTO instrument VALUES (?, ?, ?)",
-        (1, "2015-02-03", "2015-02-04"),
+    store = _ControlStoreStub(
+        instruments=[
+            _inst_row(
+                1,
+                "600001",
+                list_date=date(2015, 2, 3),
+                delist_date=date(2015, 2, 4),
+            )
+        ]
     )
     membership = pl.DataFrame(
         {
@@ -808,10 +848,11 @@ def test_membership_respects_listing_and_delisting_boundaries() -> None:
         }
     )
 
-    frame = _membership_with_instrument_lifecycle(connection, membership)
+    frame = _membership_with_instrument_lifecycle(
+        cast(StateControlStore, store), membership
+    )
 
     assert frame["trade_date"].to_list() == [date(2015, 2, 3), date(2015, 2, 4)]
-    connection.close()
 
 
 @pytest.mark.unit
@@ -927,32 +968,21 @@ def test_live_mutable_inputs_use_content_addressed_artifact_ids() -> None:
 
 @pytest.mark.unit
 def test_instrument_rules_are_not_backdated_before_listing() -> None:
-    connection = sqlite3.connect(":memory:")
-    connection.row_factory = sqlite3.Row
-    connection.execute(
-        """
-        CREATE TABLE instrument (
-            instrument_id INTEGER,
-            ticker TEXT,
-            exchange TEXT,
-            asset_class TEXT,
-            list_date TEXT,
-            delist_date TEXT,
-            board TEXT
-        )
-        """
-    )
-    connection.execute(
-        "INSERT INTO instrument VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (1, "600001", "SSE", "stock", "2016-01-04", None, "main"),
-    )
-    connection.execute(
-        "INSERT INTO instrument VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (3_000_149, "000300", "SSE", "index", "2005-04-08", None, None),
+    store = _ControlStoreStub(
+        instruments=[
+            _inst_row(1, "600001", asset_class="stock", list_date=date(2016, 1, 4)),
+            _inst_row(
+                3_000_149,
+                "000300",
+                asset_class="index",
+                list_date=date(2005, 4, 8),
+                board=None,
+            ),
+        ]
     )
 
     frame = _instrument_rules(
-        connection,
+        cast(StateControlStore, store),
         (1,),
         authority_snapshot_id="source-1",
     )
@@ -960,91 +990,48 @@ def test_instrument_rules_are_not_backdated_before_listing() -> None:
     target = frame.filter(pl.col("instrument_id") == 1)
     assert target["known_at"].to_list() == [date(2016, 1, 4)]
     assert target["as_of_date"].to_list() == [date(2016, 1, 4)]
-    connection.close()
 
 
 @pytest.mark.unit
 def test_observed_source_snapshots_use_only_completed_history() -> None:
-    completed_ids = {
-        "calendar": ("calendar-current",),
-        "etf_basic": ("etf-basic-current",),
-        "etf_daily": ("etf-daily-current",),
-        "index_daily": ("index-daily-current",),
-    }
-
-    current = {
-        snapshot_id: SimpleNamespace(
-            snapshot_id=snapshot_id,
-            dataset_id=dataset_id,
-            source="tushare",
-            request_start="2015-01-01",
-            request_end="2026-07-31",
-            checksum=f"checksum-{snapshot_id}",
-            payload_retained=True,
-            row_count=1,
-            payload_uri=f"artifact://{snapshot_id}",
-            created_at=datetime(2026, 8, 1, tzinfo=UTC),
-            observations=(datetime(2026, 8, 1, tzinfo=UTC),),
-        )
-        for dataset_id, values in completed_ids.items()
-        for snapshot_id in values
-    }
-    incomplete = SimpleNamespace(
-        snapshot_id="etf-daily-old",
-        dataset_id="etf_daily",
-        source="tushare",
-        request_start="2015-01-01",
-        request_end="2025-12-31",
-        checksum="checksum-etf-daily-old",
-        payload_retained=True,
-        payload_uri="artifact://etf-daily-old",
-        created_at=datetime(2026, 8, 1, tzinfo=UTC),
-        observations=(datetime(2026, 8, 1, tzinfo=UTC),),
+    store = _ControlStoreStub(
+        watermarks={
+            "etf_daily": DatasetWatermarkRow(
+                dataset_key="etf_daily",
+                wave="daily",
+                latest_business_date=date(2026, 7, 31),
+                row_count=100,
+                lake_generation_id=3,
+                status="ready",
+                source="tushare",
+                degraded_reason=None,
+                optional_skip=False,
+                updated_at="2026-08-01T00:00:00+00:00",
+            ),
+            "index_daily": DatasetWatermarkRow(
+                dataset_key="index_daily",
+                wave="daily",
+                latest_business_date=date(2026, 7, 31),
+                row_count=100,
+                lake_generation_id=1,
+                status="ready",
+                source="tushare",
+                degraded_reason=None,
+                optional_skip=False,
+                updated_at="2026-08-01T00:00:00+00:00",
+            ),
+        }
     )
-    snapshots = (*current.values(), incomplete)
-
-    class _Snapshots:
-        def list_snapshots(self, *, dataset_id: str) -> tuple[SimpleNamespace, ...]:
-            return tuple(item for item in snapshots if item.dataset_id == dataset_id)
-
-        def get_snapshot(self, snapshot_id: str) -> SimpleNamespace | None:
-            return next(
-                (item for item in snapshots if item.snapshot_id == snapshot_id),
-                None,
-            )
-
-    class _Lifecycle:
-        """Only the addressed current snapshots have completion evidence."""
-
-        def list_complete(self, *, dataset_id: str) -> tuple[object, ...]:
-            from ditto_data.ingestion.partition_state import PartitionLifecycleStatus
-
-            return tuple(
-                SimpleNamespace(
-                    dataset_id=item.dataset_id,
-                    source=item.source,
-                    request_start=item.request_start,
-                    request_end=item.request_end,
-                    status=PartitionLifecycleStatus.COMPLETE,
-                    chunk_id=f"chunk-{item.snapshot_id}",
-                    payload_id=f"payload:{item.checksum}:synthetic:{item.snapshot_id}",
-                    complete_evidence_id=item.snapshot_id,
-                    updated_at=item.created_at,
-                )
-                for item in current.values()
-                if item.dataset_id == dataset_id
-            )
 
     sources, authority, by_dataset, bindings = _observed_source_snapshots(
-        snapshot_reader=cast("ProviderSnapshotReader", _Snapshots()),
-        lifecycle_reader=cast("PartitionLifecycleReader", _Lifecycle()),
+        control_store=cast(StateControlStore, store),
         lane="etf",
         observed_cutoff=datetime(2026, 8, 2, tzinfo=UTC),
     )
 
-    assert "etf-daily-old" not in sources
-    assert authority == "etf-daily-current"
-    assert by_dataset["etf_daily"] == ("etf-daily-current",)
+    assert authority == "lake-v2:etf_daily:gen-3:2026-07-31"
+    assert by_dataset["etf_daily"] == ("lake-v2:etf_daily:gen-3:2026-07-31",)
+    assert authority in sources
     assert tuple(binding.dataset_id for binding in bindings) == (
         "calendar",
         "etf_basic",

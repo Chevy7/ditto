@@ -8,11 +8,6 @@ import polars as pl
 from dishka import Provider, Scope, provide
 from ditto_analysis.research.artifact_service import ResearchArtifactService
 from ditto_analysis.research.catalog_service import ResearchCatalogService
-from ditto_data.catalog.snapshot_reader import SnapshotReadService
-from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
-from ditto_data.ingestion.quality_record_store import (
-    QualityRecordStore,
-)
 from ditto_data.quality import QualityEngine
 from ditto_data.quality.golden import GoldenDatasetSpec
 from ditto_data.quality.protocols import (
@@ -27,15 +22,16 @@ from ditto_data.quality.protocols import (
     SecondaryIdentityResolverProtocol,
     SecondaryIndexBarsSourceProtocol,
 )
-from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_data.services.market_service import MarketService
 from ditto_data.services.metadata_service import MetadataService
+from ditto_data.state.control_store import StateControlStore
 from ditto_execution.contracts import (
     AccountDataPort,
     FillDataPort,
     IntentDataPort,
     PositionDataPort,
 )
+from ditto_kernel.query_clock import QueryClock
 from ditto_strategy.governance.service import GovernanceService
 from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
     StrategyArtifactService,
@@ -98,6 +94,7 @@ from ditto_application.commands.universe import (
     DeleteCustomUniverseHandler,
     UpdateCustomUniverseHandler,
 )
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.opening_baseline import OpeningBaselinePort
 from ditto_application.processes.execution.factor_bridge import FactorBridge
 from ditto_application.processes.execution.manual_tracker import ManualTracker
@@ -108,18 +105,17 @@ from ditto_application.processes.experiments.coordinator import (
 from ditto_application.processes.experiments.planning_process import (
     ExperimentPlanningProcess,
 )
-from ditto_application.processes.quality.adjustment_reconciliation import (
-    AdjustmentReconciler,
-)
 from ditto_application.processes.strategy.promotion import (
     StrategyPromotionProcess,
 )
 from ditto_application.queries.account import AccountBaselineQuery
 from ditto_application.queries.opening_baseline import OpeningBaselineResolver
 
+__all__ = ["AppCommandProvider"]
+
 
 class _MetadataSecondaryIdentityResolver:
-    """辅源身份只读反解：fuyao 映射优先，裸码前缀规则唯一匹配兜底."""
+    """辅源身份只读反解：通过 Tier 2 证券主表批量解析 source_ticker -> instrument_id."""
 
     def __init__(self, metadata: MetadataService) -> None:
         self._metadata = metadata
@@ -127,27 +123,18 @@ class _MetadataSecondaryIdentityResolver:
     def resolve_secondary_ids(
         self, source_tickers: list[str], source: str, *, asof: str
     ) -> dict[str, int]:
-        """
-        裸码/thscode → instrument_id（只读，不写映射；键与输入一致）.
-
-        不传 evidence_dates：对账是「今日执行、按 trade_date 键控数值」的
-        比较——身份取今日注册表（开放映射优先、裸码兜底、已闭合身份
-        fail-closed），与主源 instrument_id 键控同视角；asof 只键控数值比较
-        不键控身份。若按 asof 过滤映射可见性（correctness F1），迟执行
-        nightly/补跑场景下 dump 注册证据日（D+1）晚于计划日（D）会让全部
-        身份「已映射但未生效」被拒，零交集误报——摄取路径的 PIT 证据严格性
-        （#395 evidence_dates 语义）不适用于此只读反解。
-        """
-        if source != "fuyao" or not source_tickers:
+        """裸码/thscode -> instrument_id（只读，不写映射；键与输入一致）."""
+        if not source_tickers:
             return {}
-        return self._metadata.instrument.resolve_fuyao_instrument_ids(
+        return self._metadata.instrument.resolve_instrument_ids_batch(
             [str(ticker) for ticker in source_tickers],
-            register_missing=False,
+            source=source,
+            asof=asof,
         )
 
 
 class _AdjFactorExDividendSource:
-    """除权日（adj_factor 事件日）标的：当日因子 ≠ 此前最近因子。"""
+    """除权日（adj_factor 事件日）标的：当日因子 != 此前最近因子。"""
 
     _LOOKBACK_DAYS = 40
     _FACTOR_EPSILON = 1e-12
@@ -157,11 +144,13 @@ class _AdjFactorExDividendSource:
 
     def ex_dividend_instruments(self, trade_date: str) -> frozenset[int]:
         """返回该交易日 adj_factor 发生变化的 instrument_id 集合。"""
-        from datetime import date, timedelta  # noqa: PLC0415 - 局部工具导入
-
         target = date.fromisoformat(trade_date)
-        start = (target - timedelta(days=self._LOOKBACK_DAYS)).isoformat()
-        frame = self._market.get_adj_factors(start, trade_date)
+        start = target - timedelta(days=self._LOOKBACK_DAYS)
+        frame = self._market.get_stock_bars(
+            clock=QueryClock.post_close(target),
+            start=start,
+            end=target,
+        )
         required = {"instrument_id", "trade_date", "adj_factor"}
         if frame.is_empty() or not required.issubset(frame.columns):
             return frozenset()
@@ -198,18 +187,37 @@ class _MarketServiceAdjFactorReconcileContext:
 
     def factor_window(self, trade_date: str) -> pl.DataFrame:
         """主源累积因子回看窗 [instrument_id, trade_date, adj_factor]."""
-        return self._market.get_adj_factors(self._window_start(trade_date), trade_date)
+        target = date.fromisoformat(trade_date)
+        frame = self._market.get_stock_bars(
+            clock=QueryClock.post_close(target),
+            start=self._window_start(trade_date),
+            end=target,
+        )
+        required = ("instrument_id", "trade_date", "adj_factor")
+        if frame.is_empty() or not set(required).issubset(frame.columns):
+            return pl.DataFrame(
+                schema={
+                    "instrument_id": pl.Int64,
+                    "trade_date": pl.Date,
+                    "adj_factor": pl.Float64,
+                }
+            )
+        return frame.select(list(required))
 
     def previous_closes(self, trade_date: str) -> pl.DataFrame:
         """主源同基准前收 [instrument_id, prev_close]（目标日前最后一根收盘）."""
-        frame = self._market.get_stock_bars(self._window_start(trade_date), trade_date)
+        target = date.fromisoformat(trade_date)
+        frame = self._market.get_stock_bars(
+            clock=QueryClock.post_close(target),
+            start=self._window_start(trade_date),
+            end=target,
+        )
         schema = {"instrument_id": pl.Int64, "prev_close": pl.Float64}
         required = {"instrument_id", "trade_date", "close"}
         if frame.is_empty() or not required.issubset(frame.columns):
             return pl.DataFrame(schema=schema)
         if frame["trade_date"].dtype == pl.String:
             frame = frame.with_columns(pl.col("trade_date").str.to_date())
-        target = date.fromisoformat(trade_date)
         return (
             frame.filter(pl.col("trade_date") < target)
             .sort("trade_date")
@@ -217,9 +225,9 @@ class _MarketServiceAdjFactorReconcileContext:
             .agg(pl.col("close").last().alias("prev_close"))
         )
 
-    def _window_start(self, trade_date: str) -> str:
+    def _window_start(self, trade_date: str) -> date:
         target = date.fromisoformat(trade_date)
-        return (target - timedelta(days=self._LOOKBACK_DAYS)).isoformat()
+        return target - timedelta(days=self._LOOKBACK_DAYS)
 
 
 class AppCommandProvider(Provider):
@@ -230,17 +238,15 @@ class AppCommandProvider(Provider):
     @provide
     def research_dataset_export(
         self,
-        canonical: CanonicalDataService,
+        lake_market: LakeMarketReader,
         research_artifact_service: ResearchArtifactService,
         research_catalog_service: ResearchCatalogService,
-        snapshots: ProviderSnapshotReader,
     ) -> ResearchDatasetExport:
         """Wire saved snapshot export with minimal usage constraints."""
         return ResearchDatasetExport(
-            canonical=canonical,
+            lake_market=lake_market,
             research_artifact_service=research_artifact_service,
             research_catalog_service=research_catalog_service,
-            snapshots=snapshots,
         )
 
     @provide
@@ -332,12 +338,12 @@ class AppCommandProvider(Provider):
     def check_data_quality_handler(
         self,
         dq_engine: QualityEngine,
-        quality_record_store: QualityRecordStore,
+        store: StateControlStore,
     ) -> CheckDataQualityHandler:
         """数据质量检查 Handler."""
         return CheckDataQualityHandler(
             engine=dq_engine,
-            quarantine_writer=quality_record_store,
+            control_store=store,
         )
 
     @provide
@@ -345,7 +351,7 @@ class AppCommandProvider(Provider):
         self,
         metadata: MetadataService,
     ) -> SecondaryIdentityResolverProtocol:
-        """辅源身份只读反解（#395 来源映射 → instrument_id）。"""
+        """辅源身份只读反解（#395 来源映射 -> instrument_id）。"""
         return _MetadataSecondaryIdentityResolver(metadata)
 
     @provide
@@ -363,16 +369,6 @@ class AppCommandProvider(Provider):
     ) -> AdjFactorReconcileContextProtocol:
         """adj_factor 对账主源上下文（因子窗口 + 同基准前收，#438）。"""
         return _MarketServiceAdjFactorReconcileContext(market)
-
-    @provide
-    def adjustment_reconciler(
-        self,
-        reader: SnapshotReadService,
-        dq_engine: QualityEngine,
-        metadata: MetadataService,
-    ) -> AdjustmentReconciler:
-        """Build the close diagnostic from pinned data and configured rules."""
-        return AdjustmentReconciler(reader, dq_engine, metadata)
 
     @provide
     def reconcile_sources_handler(  # noqa: PLR0913 — dishka 依赖注入聚合端口

@@ -478,7 +478,10 @@ def workbench_rerun_pin(
     if (
         version <= 0
         or not isinstance(data_version, str)
-        or re.fullmatch(r"[a-f0-9]{64}", data_version) is None
+        or (
+            re.fullmatch(r"[a-f0-9]{64}", data_version) is None
+            and re.fullmatch(r"lake-v2:[a-z0-9_]+:gen-[0-9]+", data_version) is None
+        )
         or config.get("data_version_id") not in (None, data_version)
     ):
         return None

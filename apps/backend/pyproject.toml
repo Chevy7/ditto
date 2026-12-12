@@ -18,7 +18,6 @@ dependencies = [
     "dishka",
     "fastapi",
     "granian",
-    "httpx",
     "loguru",
     "orjson",
     "polars",

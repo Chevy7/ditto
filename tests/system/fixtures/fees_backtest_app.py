@@ -13,19 +13,21 @@ from ditto_application.commands.strategy import (
 )
 from ditto_apps.registry.container import make_app_container
 from ditto_data.models.metadata import InstrumentRegistration
-from ditto_data.storage.metadata.instrument.instrument_writer import InstrumentWriter
-from ditto_data.storage.metadata.universe.universe_writer import UniverseWriter
+from ditto_data.state.universe_store import UniverseWriter
 from ditto_platform.foundation import DataCache, SQLiteClient, SQLitePool
 from ditto_strategy.governance.service import GovernanceService
 from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
     StrategyCatalogService,
 )
 
+from tests.system.fixtures._lake_v2_seed import register_fixture_instrument
 from tests.system.fixtures.historical_backtest_app import (
     app,
     retain_empty_dividends,
     retain_history_payload,
 )
+
+_state = Path(os.environ["DITTO_STATE_ROOT"])
 
 __all__ = ["app"]
 
@@ -130,23 +132,22 @@ def _retain_period(period: tuple[str, str]) -> None:
 
 
 def _seed() -> None:
-    pool = SQLitePool(
-        str(Path(os.environ["DITTO_STATE_ROOT"]) / "metadata/metadata.sqlite")
-    )
+    for iid, ticker, exchange in _STOCKS:
+        register_fixture_instrument(
+            _state,
+            iid,
+            InstrumentRegistration(
+                source_ticker=ticker,
+                ticker=ticker[:6],
+                name="历史费用固定样例",
+                exchange=exchange,
+                asset_class="stock",
+                list_date="2000-01-04",
+            ),
+        )
+    pool = SQLitePool(str(_state / "metadata/metadata.sqlite"))
     client = SQLiteClient(pool)
     try:
-        for iid, ticker, exchange in _STOCKS:
-            InstrumentWriter(client=client, cache=None).register(
-                iid,
-                InstrumentRegistration(
-                    source_ticker=ticker,
-                    ticker=ticker[:6],
-                    name="历史费用固定样例",
-                    exchange=exchange,
-                    asset_class="stock",
-                    list_date="2000-01-04",
-                ),
-            )
         universe = UniverseWriter(client, DataCache())
         universe.create_universe("historical_fees_fixture", "历史费用固定样例")
         universe.add_constituents(

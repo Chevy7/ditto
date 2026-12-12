@@ -513,14 +513,14 @@ class TestBacktestRuntimeBuilderUniverseGuard:
         metadata.universe.get_universe_detail.return_value = {}
         builder = catalog_runtime_builder(
             tmp_path,
-            asset_class=spec.asset_class,
+            asset_class="stock",
             universe=spec.universe,
             strategy_runtime_builder=inner,
             metadata_service=metadata,
             data_provider=CatalogProvider(),
         )
 
-        with pytest.raises(AppBuilderError, match="no members"):
+        with pytest.raises(AppBuilderError, match="no stock instruments available"):
             builder.build_published_runtime(
                 config=BacktestCatalogRequestConfig(
                     strategy_id="stock-alpha",

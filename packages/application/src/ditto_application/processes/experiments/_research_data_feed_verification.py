@@ -7,6 +7,7 @@ from importlib import import_module
 from typing import cast
 
 import polars as pl
+from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.processes.experiments.execution_bundle import (
     ExactBenchmarkBinding,
@@ -19,6 +20,8 @@ from ditto_application.processes.experiments.research_data_artifacts import (
     research_data_error,
 )
 
+__all__ = ["ResearchDataFeedVerificationMixin"]
+
 _EXPECTED_STATE_KEYS = frozenset(
     {
         "_snapshot",
@@ -29,6 +32,7 @@ _EXPECTED_STATE_KEYS = frozenset(
         "_benchmark",
         "_benchmark_id",
         "_expected_manifest_hash",
+        "_query_clock",
         "_evidence_manifest",
     },
 )
@@ -91,11 +95,17 @@ def _require_verified_state(
     )
     benchmark = _require_bound_benchmark(state, expected_benchmark)
     manifest = _require_bound_manifest(state, expected_manifest_hash)
+    query_clock = state["_query_clock"]
+    if (
+        not isinstance(query_clock, QueryClock)
+        or query_clock.as_of_date.isoformat() != expected_end_date
+    ):
+        _drift("query_clock")
     fresh = feed_type(
         snapshot=replace(snapshot),
         frames=frames,
         start_date=expected_start_date,
-        end_date=expected_end_date,
+        end_date=query_clock,
         knowledge_lag_days=expected_knowledge_lag_days,
         benchmark=None if benchmark is None else replace(benchmark),
         expected_manifest_hash=expected_manifest_hash,

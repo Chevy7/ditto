@@ -1,15 +1,12 @@
-"""CLI 集成测试配置.
+"""CLI 集成测试配置."""
 
-覆盖父级 conftest.py 中的 reset_observability fixture，
-避免与 CliRunner 的 I/O 捕获机制冲突。
-"""
+from __future__ import annotations
 
 import logging
 from collections.abc import Generator
 from io import StringIO
 
 import pytest
-from loguru import logger
 
 
 @pytest.fixture(autouse=True)
@@ -17,14 +14,10 @@ def isolate_stdlib_logging_for_cli() -> Generator[None]:
     """Prevent pytest live logging from replacing CliRunner's captured streams."""
     previous_level = logging.root.manager.disable
     logging.disable(logging.CRITICAL)
-    yield
-    logging.disable(previous_level)
-
-
-@pytest.fixture(autouse=True)
-def reset_observability() -> None:
-    """CLI 测试不重置 observability，避免 I/O 冲突."""
-    # 空操作：覆盖父级 fixture，不做任何事
+    try:
+        yield
+    finally:
+        logging.disable(previous_level)
 
 
 @pytest.fixture(autouse=True)
@@ -36,6 +29,8 @@ def isolate_loguru_for_cli() -> Generator[None]:
 
     策略：测试期间将日志输出到内存 buffer，测试结束后丢弃。
     """
+    from loguru import logger
+
     # 移除所有现有 handlers（公共 API）
     logger.remove()
 
@@ -46,7 +41,8 @@ def isolate_loguru_for_cli() -> Generator[None]:
         format="{message}",
     )
 
-    yield
-
-    # 移除测试 handler
-    logger.remove(handler_id)
+    try:
+        yield
+    finally:
+        # 移除测试 handler
+        logger.remove(handler_id)

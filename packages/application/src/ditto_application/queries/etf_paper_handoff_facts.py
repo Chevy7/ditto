@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_portfolio.account_ledger import ledger_hash
 
 from ditto_application.etf_paper_contracts import (
@@ -10,23 +9,29 @@ from ditto_application.etf_paper_contracts import (
     ETFPaperHandoffRequest,
 )
 from ditto_application.exceptions import AppProcessError
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.account_ledger import AccountLedgerQuery
 from ditto_application.queries.published_paper_inputs import PublishedPaperInputs
 
+__all__ = ["PublishedETFPaperHandoffFacts"]
+
 
 class PublishedETFPaperHandoffFacts:
-    """Value the PAPER ledger using the same fixed execution marks as backtests."""
+    """Value the PAPER ledger using Lake v2 PIT ETF marks and rules."""
 
     def __init__(
-        self, *, canonical: CanonicalDataService, ledger: AccountLedgerQuery
+        self,
+        *,
+        lake_market: LakeMarketReader,
+        ledger: AccountLedgerQuery,
     ) -> None:
-        self._canonical = canonical
+        self._lake_market = lake_market
         self._ledger = ledger
 
     def resolve(self, request: ETFPaperHandoffRequest) -> ETFPaperHandoffFacts:
-        """Check forward freshness and the separately fixed ledger cutoff."""
+        """Resolve PIT ETF investability and PAPER ledger balances."""
         inputs = PublishedPaperInputs(
-            self._canonical,
+            self._lake_market,
             request.data_version_id,
             day=request.signal_date,
             cutoff=request.knowledge_cutoff,

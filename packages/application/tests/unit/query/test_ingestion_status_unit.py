@@ -16,7 +16,6 @@ from ditto_data.catalog import (
     DataSchemaFingerprint,
     InMemoryDataCatalog,
 )
-from ditto_data.models.ingestion import IngestionStatus
 
 
 def _catalog_entry(
@@ -50,12 +49,11 @@ def _catalog_entry(
     )
 
 
-def _log_store() -> MagicMock:
-    store = MagicMock()
-    store.get_stats.return_value = {"success_count": 1}
-    store.get_last_success_date.return_value = "2026-06-01"
-    store.list_ingested_dates.return_value = []
-    return store
+def _lake_market() -> MagicMock:
+    market = MagicMock()
+    market.control_store.get_watermark.return_value = None
+    market.control_store.list_ingestion_runs.return_value = []
+    return market
 
 
 def _facade(
@@ -64,7 +62,7 @@ def _facade(
     now=lambda: datetime(2026, 6, 2, 9, 0, tzinfo=UTC),
 ) -> IngestionStatusQueryFacade:
     return IngestionStatusQueryFacade(
-        ingestion_log_store=_log_store(),
+        lake_market=_lake_market(),
         data_catalog_reader=catalog if catalog is not None else InMemoryDataCatalog(),
         now=now,
     )
@@ -142,9 +140,9 @@ class TestIngestionStatusCatalogOverlay:
     def test_status_catalog_fields_are_none_when_dataset_has_no_catalog_asset(
         self,
     ) -> None:
-        store = _log_store()
+        lake_market = _lake_market()
         facade = IngestionStatusQueryFacade(
-            ingestion_log_store=store,
+            lake_market=lake_market,
             data_catalog_reader=InMemoryDataCatalog(),
         )
 
@@ -156,9 +154,10 @@ class TestIngestionStatusCatalogOverlay:
         assert status.catalog_row_count is None
         assert status.catalog_freshness_sla_hours == 36
         assert status.catalog_freshness_status == "missing"
-        store.list_ingested_dates.assert_called_once_with(
-            "stock_daily",
-            status=IngestionStatus.FAIL,
+        lake_market.control_store.get_watermark.assert_called_once_with("equity_daily")
+        lake_market.control_store.list_ingestion_runs.assert_called_once_with(
+            dataset_key="equity_daily",
+            limit=1,
         )
 
     def test_status_marks_newly_supported_dataset_missing_until_ingested(self) -> None:

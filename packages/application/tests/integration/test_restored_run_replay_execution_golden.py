@@ -508,6 +508,15 @@ class _InstrumentLookup:
 
 
 class _UniverseLookup:
+    def get_constituent_instrument_ids(
+        self,
+        universe_id: str,
+        *,
+        asof: str | None = None,
+    ) -> list[int]:
+        _ = (universe_id, asof)
+        return [2_000_001, 2_000_002]
+
     def get_universe_detail(self, universe_id: str) -> dict[str, object]:
         return {
             "universe_id": universe_id,

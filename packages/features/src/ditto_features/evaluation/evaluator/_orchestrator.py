@@ -197,10 +197,15 @@ class FactorEvaluator:
             priced = q_ret_df.filter(pl.col("count") > 0)
             quantile_frame = None
             quantile_nav = quantile_nav_series(
-                priced, n_quantiles=effective_config.n_quantiles
+                priced,
+                n_quantiles=effective_config.n_quantiles,
+                holding_period=effective_config.holding_period,
             )
             ls_nav = ls_nav_series(
-                priced, top_quantile=effective_config.n_quantiles, bottom_quantile=1
+                priced,
+                top_quantile=effective_config.n_quantiles,
+                bottom_quantile=1,
+                holding_period=effective_config.holding_period,
             )
         rolling = rolling_ir_series(ic_df, window=rolling_ir_window)
         if gross_only:
@@ -371,13 +376,15 @@ class FactorEvaluator:
             ic_autocorr_lag1=ic_autocorr_lag1,
             rebalance_freq=config.rebalance_freq,
         )
-        breadth = data.n_dates * (config.n_quantiles - 1) / config.n_quantiles
+        # Annualized independent decision breadth (invariant to sample length).
+        rebal = max(config.rebalance_freq, 1)
+        breadth = (ppw / float(rebal)) * (config.n_quantiles - 1) / config.n_quantiles
         gk_ir = grinold_kahn_ir(
             mean_ic=rank_ic_summary.mean,
             ic_std=rank_ic_summary.std,
             ic_autocorr_lag1=ic_autocorr_lag1,
             breadth=breadth,
-            rebalance_freq=config.rebalance_freq,
+            rebalance_freq=rebal,
             periods_per_year=ppw,
         )
 
@@ -426,15 +433,23 @@ class FactorEvaluator:
             q_ret_df,
             risk_free_rate=config.risk_free_rate,
             periods_per_year=ppw,
+            holding_period=config.holding_period,
         )
 
         quantile_annual = compute_quantile_annual_returns(
             q_ret_df,
             periods_per_year=ppw,
+            holding_period=config.holding_period,
         )
-        avg_turnover = estimate_avg_turnover(q_ret_df)
-        gross_return = ls_result.annual_return / 100.0
-        net_ret = net_returns(gross_return, avg_turnover, config.cost_bps)
+        avg_turnover = estimate_avg_turnover(
+            data.factor_df,
+            n_quantiles=config.n_quantiles,
+        )
+        # ls_result.annual_return is already a decimal fraction (e.g. 0.15 = 15%);
+        # never divide by 100.0.
+        gross_return = ls_result.annual_return
+        annual_turnover = avg_turnover * (ppw / float(max(config.rebalance_freq, 1)))
+        net_ret = net_returns(gross_return, annual_turnover, config.cost_bps)
 
         return QuantileMetricsData(
             q_ret_df=q_ret_df,

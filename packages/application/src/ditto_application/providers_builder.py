@@ -3,17 +3,9 @@
 from __future__ import annotations
 
 from dishka import Provider, Scope, provide
-from ditto_data.catalog.provider_payload import ProviderPayloadReader
-from ditto_data.catalog.snapshot_reader import SnapshotReadService
-from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
-from ditto_data.config import DataSourceSettings
-from ditto_data.ingestion.partition_state import PartitionLifecycleReader
 from ditto_data.lineage import DataLineageRecorder
-from ditto_data.services.canonical_data import CanonicalDataService
-from ditto_data.services.market_service import MarketService
 from ditto_data.services.metadata_service import MetadataService
 from ditto_execution.audit import ExecutionAuditService
-from ditto_features.services import DerivedQueryService
 from ditto_strategy.alpha.node_registry import (
     NodeRegistry,
     default_node_registry,
@@ -39,6 +31,7 @@ from ditto_application.builders import (
     StrategyServiceFactory,
 )
 from ditto_application.builders.node_pipeline_builder import NodePipelineBuilder
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.processes.execution.backtest_process import (
     BacktestServiceOptions,
 )
@@ -46,41 +39,12 @@ from ditto_application.processes.execution.prepare_strategy_inputs import (
     PrepareStrategyInputs,
 )
 from ditto_application.processes.execution.strategy_run_process import StrategyFacade
-from ditto_application.processes.ingestion.advance_history import (
-    AdvanceAShareHistory,
-    PublishCloseHistory,
-)
-from ditto_application.processes.ingestion.data_provider import (
-    ServiceBackedDataProvider,
-)
-from ditto_application.processes.ingestion.frozen_history import FreezeScratchLayout
-from ditto_application.processes.ingestion.prepare_context_observations import (
-    PrepareContextObservations,
-)
-from ditto_application.processes.ingestion.prepare_etf_listings import (
-    PrepareETFListings,
-)
-from ditto_application.processes.ingestion.prepare_etf_nav import PrepareEtfNav
-from ditto_application.processes.ingestion.prepare_financial_indicators import (
-    PrepareFinancialIndicators,
-)
-from ditto_application.processes.ingestion.prepare_financial_statements import (
-    PrepareFinancialStatements,
-)
-from ditto_application.processes.ingestion.prepare_historical_universe import (
-    PrepareHistoricalUniverse,
-)
-from ditto_application.processes.ingestion.prepare_history import (
-    PaidRightsSnapshotReader,
-    PrepareCanonicalHistory,
-)
-from ditto_application.processes.ingestion.prepare_index_weights import (
-    PrepareIndexWeights,
-)
-from ditto_application.processes.ingestion.prepare_pledge_history import (
-    PreparePledgeHistory,
-)
-from ditto_application.settings import ResearchExecutionSettings, TradingSettings
+from ditto_application.settings import TradingSettings
+
+__all__ = [
+    "AppBuilderFactory",
+    "get_trading_calendar_range",
+]
 
 
 def get_trading_calendar_range(
@@ -162,103 +126,35 @@ class AppBuilderFactory(Provider):
         )
 
     @provide
-    def data_provider(
-        self,
-        market_service: MarketService,
-        metadata_service: MetadataService,
-        derived_query_service: DerivedQueryService,
-        snapshots: ProviderSnapshotReader,
-        lifecycle: PartitionLifecycleReader,
-    ) -> ServiceBackedDataProvider:
-        """服务层数据提供器(行级 lineage 来自 provider snapshots)."""
-        return ServiceBackedDataProvider(
-            market_service=market_service,
-            metadata_service=metadata_service,
-            derived_service=derived_query_service,
-            snapshot_reader=snapshots,
-            lifecycle_reader=lifecycle,
-        )
-
-    @provide
-    def snapshot_read_service(
-        self,
-        snapshots: ProviderSnapshotReader,
-        payloads: ProviderPayloadReader,
-        lifecycle: PartitionLifecycleReader,
-    ) -> SnapshotReadService:
-        """Verify retained content through the existing source/completion ports."""
-        return SnapshotReadService(snapshots, payloads, lifecycle)
-
-    @provide
     def backtest_runtime_builder(
         self,
         runtime_builder: StrategyRuntimeBuilder,
         metadata_service: MetadataService,
         artifacts: StrategyArtifactService,
-        canonical_data: CanonicalDataService,
+        lake_market: LakeMarketReader,
         evidence_layout: ArtifactFileLayout,
     ) -> BacktestRuntimeBuilder:
         """回测运行时构建器."""
         return BacktestRuntimeBuilder(
             strategy_runtime_builder=runtime_builder,
             metadata_service=metadata_service,
+            lake_market=lake_market,
             artifact_service=artifacts,
-            canonical_data=canonical_data,
             evidence_layout=evidence_layout,
         )
-
-    @provide
-    def default_paid_rights_snapshot_reader(self) -> PaidRightsSnapshotReader:
-        """Keep native preparation available in containers without a Fuyao reader."""
-        return lambda _cutoff: None
-
-    @provide
-    def prepare_canonical_history(
-        self,
-        metadata: MetadataService,
-        snapshots: SnapshotReadService,
-        canonical: CanonicalDataService,
-        settings: DataSourceSettings,
-        scratch: FreezeScratchLayout,
-        implementation: ResearchExecutionSettings,
-        paid_rights_reader: PaidRightsSnapshotReader,
-    ) -> PrepareCanonicalHistory:
-        """Explicit local publication; ordinary runs receive only the read catalog."""
-        return PrepareCanonicalHistory(
-            metadata,
-            snapshots,
-            canonical,
-            settings,
-            scratch,
-            implementation,
-            paid_rights_reader=paid_rights_reader,
-        )
-
-    advance_a_share_history = provide(AdvanceAShareHistory)
-    publish_close_history = provide(PublishCloseHistory)
-    prepare_index_weights = provide(PrepareIndexWeights)
-    prepare_pledge_history = provide(PreparePledgeHistory)
-    prepare_etf_listings = provide(PrepareETFListings)
-    prepare_etf_nav = provide(PrepareEtfNav)
-    prepare_financial_indicators = provide(PrepareFinancialIndicators)
-    prepare_financial_statements = provide(PrepareFinancialStatements)
-    prepare_historical_universe = provide(PrepareHistoricalUniverse)
-    prepare_context_observations = provide(PrepareContextObservations)
 
     @provide
     def prepare_strategy_inputs(
         self,
         runtime_builder: StrategyRuntimeBuilder,
-        canonical_data: CanonicalDataService,
+        lake_market: LakeMarketReader,
         artifacts: StrategyArtifactService,
-        snapshots: ProviderSnapshotReader,
     ) -> PrepareStrategyInputs:
         """策略切片构建器."""
         return PrepareStrategyInputs(
             resolve_runtime=runtime_builder.build_published_runtime,
-            canonical_data=canonical_data,
+            lake_market=lake_market,
             artifact_service=artifacts,
-            snapshots=snapshots,
         )
 
     @provide
@@ -287,14 +183,14 @@ class AppBuilderFactory(Provider):
         services: BacktestServiceOptions,
         runtime_builder: StrategyRuntimeBuilder,
         backtest_runtime_builder: BacktestRuntimeBuilder,
-        canonical_data: CanonicalDataService,
+        lake_market: LakeMarketReader,
     ) -> StrategyServiceFactory:
         """策略服务工厂."""
         return StrategyServiceFactory(
             services=services,
             runtime_builder=runtime_builder,
             backtest_runtime_builder=backtest_runtime_builder,
-            canonical_data=canonical_data,
+            lake_market=lake_market,
         )
 
     @provide

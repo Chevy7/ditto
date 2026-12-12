@@ -1,14 +1,25 @@
-"""数据质量检查 Command — 写入时 DQ 校验的原子写操作."""
+"""数据质量检查 Command — 写入时 DQ 校验的原子写操作 (Data Layer v2)."""
 
 from __future__ import annotations
 
+from datetime import date
+
 import polars as pl
-import polars.exceptions as pl_exceptions
-from ditto_data.ingestion.quality_record_store import (
-    QualityRecordStore,
-)
 from ditto_data.quality import QualityEngine
-from ditto_data.quality.quality_types import DQIssue, DQResult
+from ditto_data.quality.quality_types import (
+    DQIssue,
+    DQResult,
+)
+from ditto_data.quality.quality_types import (
+    DQSeverity as QualitySeverity,
+)
+from ditto_data.state.control_store import (
+    DQAnomalyInput,
+    DQAnomalyRow,
+    DQDisposition,
+    DQSeverity,
+    StateControlStore,
+)
 from ditto_platform.foundation import logger
 
 from ditto_application.contracts import CheckDataQualityCommand
@@ -18,25 +29,54 @@ __all__ = [
     "CheckDataQualityHandler",
 ]
 
+_ISO_DATE_LENGTH = 10
+_SEVERITY_MAP: dict[QualitySeverity, DQSeverity] = {
+    QualitySeverity.ERROR: "L1_REJECT_WRITE",
+    QualitySeverity.WARNING: "L2_QUARANTINE_ROW",
+    QualitySeverity.ALERT: "L3_DEGRADE_WITH_BADGE",
+}
+
+
+def _extract_sample_fields(
+    issue: DQIssue,
+) -> tuple[date | None, int | None, str | None]:
+    if not issue.sample_data:
+        return None, None, None
+    first = issue.sample_data[0]
+    raw_date = first.get("trade_date")
+    parsed_date: date | None = None
+    if isinstance(raw_date, str) and len(raw_date) >= _ISO_DATE_LENGTH:
+        try:
+            parsed_date = date.fromisoformat(raw_date[:_ISO_DATE_LENGTH])
+        except ValueError:
+            parsed_date = None
+    raw_iid = first.get("instrument_id")
+    instrument_id = (
+        raw_iid if isinstance(raw_iid, int) and not isinstance(raw_iid, bool) else None
+    )
+    raw_code = first.get("ts_code") or first.get("source_ticker")
+    ts_code = str(raw_code) if isinstance(raw_code, str) and raw_code else None
+    return parsed_date, instrument_id, ts_code
+
 
 class CheckDataQualityHandler:
     """
-    数据质量检查 Command Handler — L1/L2 检查 + 隔离写入.
+    数据质量检查 Command Handler — L1/L2 检查 + Tier 2 异常记录写入.
 
-    直接依赖 ditto_data 层服务（QualityEngine + QualityRecordStore），
-    编排 check -> quarantine 写入的完整流程。
+    直接依赖 ditto_data 层服务（QualityEngine + StateControlStore），
+    编排 check -> dq_anomalies 写入与查询流程。
     """
 
     def __init__(
         self,
         engine: QualityEngine,
-        quarantine_writer: QualityRecordStore | None = None,
+        control_store: StateControlStore | None = None,
     ) -> None:
         self._engine = engine
-        self._quarantine_writer = quarantine_writer
+        self._control_store = control_store
 
     def handle(self, cmd: CheckDataQualityCommand) -> tuple[pl.DataFrame, DQResult]:
-        """执行 L1/L2 质量检查，必要时隔离不良数据."""
+        """执行 L1/L2 质量检查，必要时向 Tier 2 ``dq_anomalies`` 记录异常."""
         try:
             result = self._engine.check(
                 df=cmd.df,
@@ -54,11 +94,25 @@ class CheckDataQualityHandler:
         self._log_check_result(result, cmd.dataset)
 
         if result.issues:
-            self._quarantine_data(cmd.df, result, cmd.dataset)
+            self._record_anomalies(result, cmd.dataset)
 
         return cmd.df, result
 
-    # -- Private helpers (absorbed from QualityService)
+    def list_anomalies(
+        self,
+        *,
+        dataset_key: str | None = None,
+        disposition: DQDisposition | None = None,
+        limit: int = 200,
+    ) -> list[DQAnomalyRow]:
+        """从 Tier 2 ``StateControlStore`` 查询已记录的 DQ 异常."""
+        if self._control_store is None:
+            return []
+        return self._control_store.list_dq_anomalies(
+            dataset_key=dataset_key,
+            disposition=disposition,
+            limit=limit,
+        )
 
     def _log_check_result(self, result: DQResult, dataset: str) -> None:
         """记录 DQ 检查结果."""
@@ -84,16 +138,11 @@ class CheckDataQualityHandler:
                 dataset=dataset,
             )
 
-    def _quarantine_data(
-        self,
-        _df: pl.DataFrame,
-        result: DQResult,
-        dataset: str,
-    ) -> None:
-        """隔离存在质量问题的数据."""
-        if self._quarantine_writer is None:
+    def _record_anomalies(self, result: DQResult, dataset: str) -> None:
+        """将存在质量问题的 findings 写入 Tier 2 ``dq_anomalies``."""
+        if self._control_store is None:
             logger.info(
-                "Quarantine store not configured, skipping quarantine",
+                "StateControlStore not configured, skipping DQ anomaly recording",
                 event="dq_quarantine_skipped",
                 dataset=dataset,
                 issue_count=len(result.issues),
@@ -101,42 +150,43 @@ class CheckDataQualityHandler:
             return
 
         for issue in result.issues:
-            if issue.affected_rows == 0 or not issue.sample_data:
+            if issue.affected_rows == 0 and not issue.sample_data:
                 continue
-            self._save_quarantine_issue(dataset, issue)
+            self._save_anomaly(dataset, issue)
 
-    def _save_quarantine_issue(self, dataset: str, issue: DQIssue) -> None:
-        """保存单个 issue 的隔离数据."""
-        if self._quarantine_writer is None:
-            raise AppCommandError("quarantine_writer 未初始化")
+    def _save_anomaly(self, dataset: str, issue: DQIssue) -> None:
+        """保存单个 issue 到 ``dq_anomalies``."""
+        if self._control_store is None:
+            raise AppCommandError("control_store 未初始化")
+        trade_date, instrument_id, ts_code = _extract_sample_fields(issue)
+        severity = _SEVERITY_MAP.get(issue.severity, "L2_QUARANTINE_ROW")
+        disposition: DQDisposition = (
+            "open" if severity == "L3_DEGRADE_WITH_BADGE" else "quarantined"
+        )
         try:
-            failed_df = pl.DataFrame(issue.sample_data)
-            self._quarantine_writer.save_failed_data(
-                dataset=dataset,
-                rule_id=issue.rule_name,
-                severity=issue.severity.value,
-                failed_data=failed_df,
-                trade_date=None,
+            self._control_store.record_dq_anomaly(
+                DQAnomalyInput(
+                    dataset_key=dataset,
+                    severity=severity,
+                    rule_code=issue.rule_name,
+                    reason=issue.message,
+                    trade_date=trade_date,
+                    instrument_id=instrument_id,
+                    ts_code=ts_code,
+                    disposition=disposition,
+                )
             )
             logger.info(
-                "Quarantined bad data",
+                "Recorded DQ anomaly",
                 event="dq_quarantine",
                 dataset=dataset,
                 rule_id=issue.rule_name,
-                severity=issue.severity.value,
+                severity=severity,
                 affected_rows=issue.affected_rows,
-            )
-        except (pl_exceptions.ComputeError, pl_exceptions.SchemaError, TypeError) as e:
-            logger.error(
-                "Failed to quarantine data",
-                event="dq_quarantine_failed",
-                dataset=dataset,
-                rule_id=issue.rule_name,
-                error=str(e),
             )
         except Exception:
             logger.exception(
-                "Unexpected error during quarantine",
+                "Unexpected error during DQ anomaly recording",
                 event="dq_quarantine_unexpected_error",
                 dataset=dataset,
                 rule_id=issue.rule_name,

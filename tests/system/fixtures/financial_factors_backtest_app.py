@@ -19,19 +19,21 @@ from ditto_application.commands.strategy import (
 )
 from ditto_apps.registry.container import make_app_container
 from ditto_data.models.metadata import InstrumentRegistration
-from ditto_data.storage.metadata.instrument.instrument_writer import InstrumentWriter
-from ditto_data.storage.metadata.universe.universe_writer import UniverseWriter
+from ditto_data.state.universe_store import UniverseWriter
 from ditto_platform.foundation import DataCache, SQLiteClient, SQLitePool
 from ditto_strategy.governance.service import GovernanceService
 from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
     StrategyCatalogService,
 )
 
+from tests.system.fixtures._lake_v2_seed import register_fixture_instrument
 from tests.system.fixtures.historical_backtest_app import (
     app,
     retain_empty_dividends,
     retain_history_payload,
 )
+
+_state = Path(os.environ["DITTO_STATE_ROOT"])
 
 _PERIOD = ("2026-09-01", "2026-11-30")
 retain_empty_dividends(_PERIOD)
@@ -147,25 +149,24 @@ def _prices(ticker: str, days: list[date]) -> pl.DataFrame:
 
 
 def _seed() -> None:
-    pool = SQLitePool(
-        str(Path(os.environ["DITTO_STATE_ROOT"]) / "metadata/metadata.sqlite")
-    )
+    for iid, ticker, listed in zip(
+        _IIDS, _TICKERS, ("1991-04-03", "1990-12-19"), strict=True
+    ):
+        register_fixture_instrument(
+            _state,
+            iid,
+            InstrumentRegistration(
+                source_ticker=ticker,
+                ticker=ticker[:6],
+                name="财务因子固定样例",
+                exchange="SZSE" if ticker.endswith(".SZ") else "SSE",
+                asset_class="stock",
+                list_date=listed,
+            ),
+        )
+    pool = SQLitePool(str(_state / "metadata/metadata.sqlite"))
     client = SQLiteClient(pool)
     try:
-        for iid, ticker, listed in zip(
-            _IIDS, _TICKERS, ("1991-04-03", "1990-12-19"), strict=True
-        ):
-            InstrumentWriter(client=client, cache=None).register(
-                iid,
-                InstrumentRegistration(
-                    source_ticker=ticker,
-                    ticker=ticker[:6],
-                    name="财务因子固定样例",
-                    exchange="SZSE" if ticker.endswith(".SZ") else "SSE",
-                    asset_class="stock",
-                    list_date=listed,
-                ),
-            )
         universe = UniverseWriter(client, DataCache())
         universe.create_universe("financial_factors_fixture", "财务因子固定样例")
         universe.add_constituents(

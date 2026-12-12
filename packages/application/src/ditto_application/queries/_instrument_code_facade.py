@@ -51,14 +51,34 @@ class InstrumentCodeQueryFacade:
         end: str | None = None,
         limit: int | None = None,
     ) -> pl.DataFrame:
-        """查询 K 线数据。"""
-        return self._service.list_bars(
-            instrument_ids=instrument_ids,
+        """查询 K 线数据（经 Tier 1 ``macro_fx_commodity``）."""
+        symbols = [
+            code
+            for iid in instrument_ids
+            if (code := self.instrument_id_to_code(iid)) is not None
+        ]
+        if instrument_ids and not symbols:
+            return pl.DataFrame()
+        frame = self._service.get_fx_commodity_bars(
+            symbols=symbols or None,
             start=start,
             end=end,
-            asset_class=self._asset_class,
-            limit=limit,
         )
+        if not frame.is_empty():
+            if "instrument_id" not in frame.columns and "symbol" in frame.columns:
+                mapping = self._code_to_instrument_id
+                frame = frame.with_columns(
+                    pl.col("symbol")
+                    .replace_strict(mapping, default=None, return_dtype=pl.Int64)
+                    .alias("instrument_id")
+                )
+            if "trade_date_utc" not in frame.columns and "trade_date" in frame.columns:
+                frame = frame.with_columns(
+                    pl.col("trade_date").cast(pl.String).alias("trade_date_utc")
+                )
+            if limit is not None:
+                frame = frame.head(limit)
+        return frame
 
     @property
     def _code_to_instrument_id(self) -> dict[str, int]:

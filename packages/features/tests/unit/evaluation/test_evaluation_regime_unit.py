@@ -54,6 +54,19 @@ def _make_trending_ic_df(
     return pl.DataFrame({"trade_date": dates, "ic": ic_vals})
 
 
+def _make_market_returns_df(
+    n_dates: int = 100,
+    *,
+    seed: int = 99,
+) -> pl.DataFrame:
+    """Create exogenous market returns: low vol first half, high vol second half."""
+    rng = np.random.default_rng(seed)
+    dates = [date(2024, 1, 2) + timedelta(days=i) for i in range(n_dates)]
+    half = n_dates // 2
+    rets = [float(rng.normal(0.0, 0.005 if i < half else 0.05)) for i in range(n_dates)]
+    return pl.DataFrame({"trade_date": dates, "market_return": rets})
+
+
 # ---------------------------------------------------------------------------
 # regime_adjusted_ic
 # ---------------------------------------------------------------------------
@@ -63,9 +76,10 @@ class TestRegimeAdjustedIC:
     """Tests for regime_adjusted_ic."""
 
     def test_two_regimes_synthetic_ic(self) -> None:
-        """Synthetic IC with high/low volatility periods yields two regimes."""
+        """Synthetic IC with exogenous low/high market volatility yields two regimes."""
         df = _make_regime_ic_df(n_dates=100, seed=42)
-        result = regime_adjusted_ic(df, n_regimes=2)
+        mkt = _make_market_returns_df(n_dates=100, seed=99)
+        result = regime_adjusted_ic(df, market_returns=mkt, n_regimes=2)
 
         assert isinstance(result, RegimeICResult)
         assert len(result.regimes) == 2
@@ -80,7 +94,8 @@ class TestRegimeAdjustedIC:
     def test_regime_labels_match_dates(self) -> None:
         """Regime labels should have one entry per date."""
         df = _make_regime_ic_df(n_dates=100)
-        result = regime_adjusted_ic(df, n_regimes=2)
+        mkt = _make_market_returns_df(n_dates=100)
+        result = regime_adjusted_ic(df, market_returns=mkt, n_regimes=2)
 
         assert len(result.regime_labels) == df.height
         # Each entry should be (date_str, regime_label)
@@ -91,9 +106,11 @@ class TestRegimeAdjustedIC:
     def test_transition_matrix_structure(self) -> None:
         """Transition matrix should be {from: {to: probability}}."""
         df = _make_regime_ic_df(n_dates=100)
-        result = regime_adjusted_ic(df, n_regimes=2)
+        mkt = _make_market_returns_df(n_dates=100)
+        result = regime_adjusted_ic(df, market_returns=mkt, n_regimes=2)
 
         assert isinstance(result.transition_matrix, dict)
+        assert result.transition_matrix
         for from_regime, to_dict in result.transition_matrix.items():
             assert from_regime in ("low_vol", "high_vol")
             assert isinstance(to_dict, dict)
@@ -104,7 +121,8 @@ class TestRegimeAdjustedIC:
     def test_ic_trend_from_regime(self) -> None:
         """ic_trend and ic_trend_p_value should be floats."""
         df = _make_regime_ic_df(n_dates=100)
-        result = regime_adjusted_ic(df, n_regimes=2)
+        mkt = _make_market_returns_df(n_dates=100)
+        result = regime_adjusted_ic(df, market_returns=mkt, n_regimes=2)
 
         assert isinstance(result.ic_trend, float)
         assert isinstance(result.ic_trend_p_value, float)
@@ -123,14 +141,14 @@ class TestRegimeAdjustedIC:
         assert result.ic_trend_p_value == 1.0
 
     def test_regime_single_date(self) -> None:
-        """Single date IC should still produce a result (one regime)."""
+        """Single date IC with external market return produces one regime."""
         df = pl.DataFrame({"trade_date": [date(2024, 1, 2)], "ic": [0.05]})
-        result = regime_adjusted_ic(df, n_regimes=2)
+        mkt = pl.DataFrame({"trade_date": [date(2024, 1, 2)], "market_return": [0.01]})
+        result = regime_adjusted_ic(df, market_returns=mkt, n_regimes=2)
 
         assert isinstance(result, RegimeICResult)
-        # With single date, all goes to one regime based on median threshold
-        assert len(result.regimes) >= 1
-        assert len(result.regime_labels) == 1
+        assert len(result.regimes) == 1
+        assert result.regime_labels == [("2024-01-02", "low_vol")]
 
 
 # ---------------------------------------------------------------------------

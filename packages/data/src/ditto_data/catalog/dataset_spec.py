@@ -10,9 +10,7 @@ __all__ = [
     "ETF_DAILY_MARKET_CLASSIFIED_DATES",
     "ETF_DAILY_MARKET_RAW_ROWS",
     "ETF_TRADE_IDENTITY_REQUIRED_DATASETS",
-    "FUND_PORTFOLIO_ROSTER_SCOPE",
     "HK_HOLD_QUARTERLY_REGIME_START",
-    "HK_HOLD_ROWS_BEFORE_COLLAPSE",
     "REQUIRED_REFERENCE_MARKET_DATASETS",
     "TOP_INST_DISCLOSURE_COLUMNS",
     "TUSHARE_CONSOLIDATED_REPORT_TYPES",
@@ -35,16 +33,13 @@ MARKET_ONLY_INGESTION_LOG_DATASETS = frozenset(
         "etf_daily",
         "fund_adj",
         "etf_nav",
-        "fund_portfolio",
         "fund_share",
         "margin_trading",
     }
 )
 ETF_DAILY_MARKET_CLASSIFIED_DATES = "etf_market_classified_dates"
 ETF_DAILY_MARKET_RAW_ROWS = "etf_market_raw_rows"
-HK_HOLD_ROWS_BEFORE_COLLAPSE = "hk_hold_rows_before_collapse"
 TOP_INST_DISCLOSURE_COLUMNS = ("trade_date", "exalter", "side", "reason")
-FUND_PORTFOLIO_ROSTER_SCOPE = "fund_portfolio_roster_scope"
 ETF_TRADE_IDENTITY_REQUIRED_DATASETS = frozenset({"etf_daily", "fund_adj"})
 # Consolidated cumulative statements use latest (1), original (5) and
 # subsequently disclosed comparatives (4). Parent-only and single-quarter
@@ -59,7 +54,6 @@ REQUIRED_REFERENCE_MARKET_DATASETS = frozenset(
     {
         "calendar",
         "etf_basic",
-        "futures_basic",
         "index_basic",
         "industry_classification",
         "stock_basic",
@@ -81,9 +75,6 @@ _MARKET_ROWS_REQUIRED = frozenset(
 
 
 _MARKET_ROWS_REQUIRED_FROM = {
-    # Tushare moved the current ETF universe from stk_limit to etf_limit on this date.
-    # Earlier market days can have legitimate historical coverage gaps.
-    "etf_limit": "2026-09-07",
     "fund_share": "2014-01-01",
     "valuation_metrics": "2014-01-02",
     # Date-mode pledge_stat resolves each request to its preceding Friday.
@@ -215,13 +206,9 @@ _PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "etf_nav": ("instrument_id", "trade_date", "knowledge_date"),
     # #517 涨跌停价格：日频确定性参考，kd=T+1 对齐日行情口径
     "stock_limit": ("instrument_id", "trade_date", "knowledge_date"),
-    "etf_limit": ("instrument_id", "trade_date", "knowledge_date"),
     # #518/#523 日频资金面/筹码：全市场单日帧，kd=T+1
     "moneyflow": ("instrument_id", "trade_date", "knowledge_date"),
     "cyq_perf": ("instrument_id", "trade_date", "knowledge_date"),
-    # #520 北向：hk_hold 改制后北向仅季度末披露（申报节奏）；top10 每日 20 行
-    "hk_hold": ("instrument_id", "trade_date", "knowledge_date"),
-    "hsgt_top10": ("instrument_id", "trade_date", "market_type", "knowledge_date"),
     # #519 事件型：reason/exalter+side 进主键（同标的同日多上榜原因/多席位）
     "limit_list": ("instrument_id", "trade_date", "limit_type", "knowledge_date"),
     "top_list": ("instrument_id", "trade_date", "reason", "knowledge_date"),
@@ -231,30 +218,10 @@ _PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
         "knowledge_date",
         "seat_ordinal",
     ),
-    # #627 前十股东两榜：披露键（标的, 报告期, 持有人名, 公告日）；
-    # 修订=新公告日版本行，holder_name 是唯一持有人维度（无持有人 ID）
-    "top10_holders": (
-        "instrument_id",
-        "report_date",
-        "holder_name",
-        "knowledge_date",
-    ),
-    "top10_floatholders": (
-        "instrument_id",
-        "report_date",
-        "holder_name",
-        "knowledge_date",
-    ),
     # #521 官方口径财务指标：披露键三元组（修订=新 ann_date 版本）
     "fina_indicator": ("instrument_id", "report_date", "knowledge_date"),
-    # #522 ETF 份额逐日申报 / 持仓季度披露（holding_symbol 原码进主键）
+    # #522 ETF 份额逐日申报
     "fund_share": ("instrument_id", "trade_date", "knowledge_date"),
-    "fund_portfolio": (
-        "source_ticker",
-        "report_date",
-        "holding_symbol",
-        "knowledge_date",
-    ),
     "etf_reference": ("instrument_id", "field", "observed_on"),
     "balance_sheet": (
         "instrument_id",
@@ -328,9 +295,6 @@ _PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
         "source",
         "observed_at",
     ),
-    # #434 四组增补：期货合约身份/修订身份进主键
-    "futures_daily": ("source_ticker", "trade_date", "knowledge_date"),
-    "futures_basic": ("source", "source_ticker", "knowledge_date"),
     "earnings_forecast": (
         "source_ticker",
         "ann_date",
@@ -366,19 +330,13 @@ _PROVIDER_DATASETS: dict[str, tuple[str, ...]] = {
     "fund_adj": ("tushare:fund_adj",),
     "etf_nav": ("tushare:fund_nav",),
     "stock_limit": ("tushare:stk_limit",),
-    "etf_limit": ("tushare:etf_limit",),
     "moneyflow": ("tushare:moneyflow",),
     "cyq_perf": ("tushare:cyq_perf",),
-    "hk_hold": ("tushare:hk_hold",),
-    "hsgt_top10": ("tushare:hsgt_top10",),
     "limit_list": ("tushare:limit_list_d",),
     "top_list": ("tushare:top_list",),
     "top_inst": ("tushare:top_inst",),
-    "top10_holders": ("tushare:top10_holders",),
-    "top10_floatholders": ("tushare:top10_floatholders",),
     "fina_indicator": ("tushare:fina_indicator",),
     "fund_share": ("tushare:etf_share_size",),
-    "fund_portfolio": ("tushare:fund_portfolio",),
     "etf_reference": ("config:etf_reference",),
     "balance_sheet": ("tushare:balancesheet",),
     "income_statement": ("tushare:income",),
@@ -404,8 +362,6 @@ _PROVIDER_DATASETS: dict[str, tuple[str, ...]] = {
     "industry_mapping": ("tushare:index_member_all",),
     "namechange": ("tushare:namechange",),
     "st_history": ("tushare:namechange",),
-    "futures_daily": ("tushare:fut_daily",),
-    "futures_basic": ("tushare:fut_basic",),
     "earnings_forecast": ("tushare:forecast", "tushare:forecast_vip"),
     "earnings_express": ("tushare:express", "tushare:express_vip"),
     "index_valuation": ("tushare:index_dailybasic",),
@@ -425,19 +381,13 @@ _BOOTSTRAP_CHUNKS: dict[str, BootstrapChunk] = {
     "fund_adj": "month",
     "etf_nav": "month",
     "stock_limit": "month",
-    "etf_limit": "month",
     "moneyflow": "month",
     "cyq_perf": "month",
-    "hk_hold": "month",
-    "hsgt_top10": "month",
     "limit_list": "month",
     "top_list": "month",
     "top_inst": "month",
-    "top10_holders": "quarter",
-    "top10_floatholders": "quarter",
     "fina_indicator": "quarter",
     "fund_share": "month",
-    "fund_portfolio": "quarter",
     "etf_reference": "source_defined",
     "balance_sheet": "quarter",
     "income_statement": "quarter",
@@ -456,8 +406,6 @@ _BOOTSTRAP_CHUNKS: dict[str, BootstrapChunk] = {
     "industry_mapping": "month",
     "namechange": "year",
     "st_history": "year",
-    "futures_daily": "month",
-    "futures_basic": "year",
     "earnings_forecast": "quarter",
     "earnings_express": "quarter",
     "index_valuation": "month",
@@ -489,19 +437,13 @@ _DATASET_DOMAINS: dict[str, str] = {
     "fund_adj": "market",
     "etf_nav": "market",
     "stock_limit": "market",
-    "etf_limit": "market",
     "limit_list": "market",
     "fund_share": "market",
     "moneyflow": "capital",
     "cyq_perf": "capital",
-    "hk_hold": "capital",
-    "hsgt_top10": "capital",
     "top_list": "capital",
     "top_inst": "capital",
-    "top10_holders": "capital",
-    "top10_floatholders": "capital",
     "fina_indicator": "fundamental",
-    "fund_portfolio": "fundamental",
     "etf_reference": "metadata",
     "balance_sheet": "fundamental",
     "income_statement": "fundamental",
@@ -520,16 +462,12 @@ _DATASET_DOMAINS: dict[str, str] = {
     "industry_mapping": "metadata",
     "namechange": "metadata",
     "st_history": "market",
-    "futures_daily": "market",
-    "futures_basic": "market",
     "earnings_forecast": "fundamental",
     "earnings_express": "fundamental",
     "index_valuation": "capital",
 }
 
-_STATIC_DATASETS = frozenset(
-    {"stock_basic", "etf_basic", "index_basic", "futures_basic"}
-)
+_STATIC_DATASETS = frozenset({"stock_basic", "etf_basic", "index_basic"})
 _QUARTERLY_DATASETS = frozenset(
     {
         "balance_sheet",
@@ -537,13 +475,9 @@ _QUARTERLY_DATASETS = frozenset(
         "cash_flow",
         "pledge_ratio",
         "fina_indicator",
-        "fund_portfolio",
-        # #627 前十股东两榜：随定期报告季度披露（修订以新公告日行呈现）
-        "top10_holders",
-        "top10_floatholders",
     }
 )
-# 事件型：有事件才有行，勿套用日历期望（龙虎榜/涨跌停名单/北向披露节奏）
+# 事件型：有事件才有行，勿套用日历期望（龙虎榜/涨跌停名单）
 _EVENT_DATASETS = frozenset(
     {
         "dividend",
@@ -554,8 +488,6 @@ _EVENT_DATASETS = frozenset(
         "limit_list",
         "top_list",
         "top_inst",
-        "hk_hold",
-        "hsgt_top10",
     }
 )
 _MONTHLY_DATASETS = frozenset({"index_weight"})
@@ -587,18 +519,12 @@ _CNY_DATASETS = frozenset(
         "pledge_ratio",
         "corporate_actions",
         "stock_limit",
-        "etf_limit",
         "moneyflow",
         "cyq_perf",
-        "hsgt_top10",
         "limit_list",
         "top_list",
         "top_inst",
         "fina_indicator",
-        "fund_portfolio",
-        "top10_holders",
-        "top10_floatholders",
-        "futures_daily",
         "earnings_forecast",
         "earnings_express",
         "index_valuation",
@@ -614,20 +540,14 @@ _APPEND_ONLY_DATASETS = frozenset(
         "fund_adj",
         # #517 涨跌停价格：追加观察行（价格由规则推导，源修订以新 kd 行呈现）
         "stock_limit",
-        "etf_limit",
         # #518-#523 增补：日频观察行 + 披露锚版本行，均追加不改写
         "moneyflow",
         "cyq_perf",
-        "hk_hold",
-        "hsgt_top10",
         "limit_list",
         "top_list",
         "top_inst",
         "fina_indicator",
         "fund_share",
-        "fund_portfolio",
-        "top10_holders",
-        "top10_floatholders",
         "balance_sheet",
         "income_statement",
         "cash_flow",
@@ -646,8 +566,6 @@ _APPEND_ONLY_DATASETS = frozenset(
         "st_history",
         # 月度权重观察行：追加观察，不改写历史（#452）
         "index_weight",
-        # #434 四组增补：追加观察行，修订以新 knowledge_date 版本呈现
-        "futures_daily",
         "earnings_forecast",
         "earnings_express",
         "index_valuation",
@@ -664,7 +582,6 @@ _EFFECTIVE_DATED_DATASETS = frozenset(
         "corporate_actions",
         "industry_classification",
         "industry_mapping",
-        "futures_basic",
     }
 )
 _KNOWLEDGE_DATE_DATASETS = _APPEND_ONLY_DATASETS | frozenset(
@@ -721,12 +638,8 @@ def _partition_keys(dataset_id: str) -> tuple[str, ...]:
         # #434: 公告事件按公告日分区
         "earnings_forecast": ("ann_date",),
         "earnings_express": ("ann_date",),
-        # #521/#522: 披露锚数据集按知识日分区
+        # #521: 披露锚数据集按知识日分区
         "fina_indicator": ("knowledge_date",),
-        "fund_portfolio": ("knowledge_date",),
-        # #627: 前十股东两榜同为披露锚，按知识日分区
-        "top10_holders": ("knowledge_date",),
-        "top10_floatholders": ("knowledge_date",),
     }
     if dataset_id in overrides:
         return overrides[dataset_id]
@@ -740,11 +653,8 @@ def _partition_keys(dataset_id: str) -> tuple[str, ...]:
         "adj_factor",
         "fund_adj",
         "stock_limit",
-        "etf_limit",
         "moneyflow",
         "cyq_perf",
-        "hk_hold",
-        "hsgt_top10",
         "limit_list",
         "top_list",
         "top_inst",
@@ -753,7 +663,6 @@ def _partition_keys(dataset_id: str) -> tuple[str, ...]:
         "margin_trading",
         "fx_daily",
         "commodity_daily",
-        "futures_daily",
         "index_valuation",
     }:
         return ("trade_date",)

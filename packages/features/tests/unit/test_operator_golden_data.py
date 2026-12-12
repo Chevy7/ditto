@@ -1,18 +1,18 @@
 """Golden data tests for all expression engine operators.
 
 Every test case contains hand-computed expected values derived from the
-operator semantics (shift-then-roll for ts_*, per-key aggregation for cs_*,
-element-wise for scalar ops).  The parametrized structure makes it
-straightforward to audit correctness by reading the input data alongside
-the expected output.
+operator semantics (symmetric rolling over ``[T - window + 1, T]`` for ts_*,
+per-key aggregation for cs_*, element-wise for scalar ops).  The parametrized
+structure makes it straightforward to audit correctness by reading the input
+data alongside the expected output.
 
 Design notes
 ------------
-* Time-series operators (ts_*) apply ``shift(1)`` internally for PIT
-  protection (except ``ts_delay`` / ``ts_delta`` / ``ts_pct_change`` /
-  ``ts_pct_change`` which shift by the user-specified period directly).
+* Rolling time-series operators (ts_*) operate directly on ``[T - window + 1, T]``
+  (input PIT truncation is governed upstream by ``QueryClock``); ``ts_delay`` /
+  ``ts_delta`` / ``ts_pct_change`` shift by the user-specified period directly.
 * Rolling aggregations use ``min_samples=window``, so the first
-  ``(window - 1)`` output slots after the shift are always null.
+  ``(window - 1)`` output slots are always null.
 * Cross-section operators (cs_*) operate within the configured time keys.
 """
 
@@ -165,172 +165,158 @@ def _assert_values(
 
 
 # ===================================================================
-# 1. Time-series rolling operators (shift(1) + rolling aggregation)
+# 1. Time-series rolling operators (symmetric [T - window + 1, T])
 # ===================================================================
 
 
 class TestTsRollingMean:
-    """ts_mean(x, window): shift(1) then rolling mean with min_samples=window."""
+    """ts_mean(x, window): rolling mean over [T - window + 1, T]."""
 
     def test_ts_mean_window3_simple(self) -> None:
-        """Data x=[1,2,3,4,5], after shift: [null,1,2,3,4], rolling_mean(3):
-        null, null, null, mean(1,2,3)=2.0, mean(2,3,4)=3.0.
+        """Data x=[1,2,3,4,5], rolling_mean(3):
+        null, null, mean(1,2,3)=2.0, mean(2,3,4)=3.0, mean(3,4,5)=4.0.
         """
         df = _single_entity_frame("x", [1.0, 2.0, 3.0, 4.0, 5.0])
         result = _eval_expr(df, "ts_mean(x, 3)")
-        _assert_values(result, "value", [None, None, None, 2.0, 3.0])
+        _assert_values(result, "value", [None, None, 2.0, 3.0, 4.0])
 
     def test_ts_mean_window3_sample_close_inst1(self) -> None:
-        """Instrument 1 close: [10,11,10,12,15,8], after shift: [null,10,11,10,12,15].
-        rolling_mean(3): null, null, null, mean(10,11,10)=31/3, mean(11,10,12)=11.0,
-        mean(10,12,15)=37/3.
+        """Instrument 1 close: [10,11,10,12,15,8].
+        rolling_mean(3): null, null, 31/3, 11.0, 37/3, 35/3.
         """
         df = _single_entity_frame("close", [10.0, 11.0, 10.0, 12.0, 15.0, 8.0])
         result = _eval_expr(df, "ts_mean(close, 3)")
         _assert_values(
             result,
             "value",
-            [None, None, None, 31.0 / 3.0, 11.0, 37.0 / 3.0],
+            [None, None, 31.0 / 3.0, 11.0, 37.0 / 3.0, 35.0 / 3.0],
         )
 
 
 class TestTsRollingSum:
-    """ts_sum(x, window): shift(1) then rolling sum with min_samples=window."""
+    """ts_sum(x, window): rolling sum over [T - window + 1, T]."""
 
     def test_ts_sum_window3_simple(self) -> None:
-        """Data x=[1,2,3,4,5], after shift: [null,1,2,3,4], rolling_sum(3):
-        null, null, null, sum(1,2,3)=6, sum(2,3,4)=9.
+        """Data x=[1,2,3,4,5], rolling_sum(3):
+        null, null, 6, 9, 12.
         """
         df = _single_entity_frame("x", [1.0, 2.0, 3.0, 4.0, 5.0])
         result = _eval_expr(df, "ts_sum(x, 3)")
-        _assert_values(result, "value", [None, None, None, 6.0, 9.0])
+        _assert_values(result, "value", [None, None, 6.0, 9.0, 12.0])
 
     def test_ts_sum_window3_sample_close_inst1(self) -> None:
-        """Instrument 1 close after shift: [null,10,11,10,12,15].
-        rolling_sum(3): null, null, null, 31, 33, 37.
+        """Instrument 1 close: [10,11,10,12,15,8].
+        rolling_sum(3): null, null, 31, 33, 37, 35.
         """
         df = _single_entity_frame("close", [10.0, 11.0, 10.0, 12.0, 15.0, 8.0])
         result = _eval_expr(df, "ts_sum(close, 3)")
-        _assert_values(result, "value", [None, None, None, 31.0, 33.0, 37.0])
+        _assert_values(result, "value", [None, None, 31.0, 33.0, 37.0, 35.0])
 
 
 class TestTsRollingStd:
-    """ts_std(x, window): shift(1) then rolling std (ddof=1) with min_samples=window."""
+    """ts_std(x, window): rolling std (ddof=1) over [T - window + 1, T]."""
 
     def test_ts_std_window3_simple(self) -> None:
-        """Data x=[1,2,3,4,5], after shift: [null,1,2,3,4], rolling_std(3):
-        null, null, null, std(1,2,3)=1.0, std(2,3,4)=1.0.
+        """Data x=[1,2,3,4,5], rolling_std(3):
+        null, null, std(1,2,3)=1.0, std(2,3,4)=1.0, std(3,4,5)=1.0.
         """
         df = _single_entity_frame("x", [1.0, 2.0, 3.0, 4.0, 5.0])
         result = _eval_expr(df, "ts_std(x, 3)")
-        _assert_values(result, "value", [None, None, None, 1.0, 1.0])
+        _assert_values(result, "value", [None, None, 1.0, 1.0, 1.0])
 
     def test_ts_std_window3_variable(self) -> None:
-        """Data x=[10,11,10,12,15,8], after shift: [null,10,11,10,12,15].
-        rolling_std(3, min=3):
-          row 0-2: null (need 3 window positions)
-          row 3: [10,11,10] -> std=sqrt(1/3)=0.577
-          row 4: [11,10,12] -> mean=11, var=(0+1+1)/2=1, std=1.0
-          row 5: [10,12,15] -> mean=37/3,
-            var=((49+1+64)/9)/2=114/18=19/3, std=sqrt(19/3)
+        """Data x=[10,11,10,12,15,8], rolling_std(3, min=3):
+        row 0-1: null
+        row 2: [10,11,10] -> std=sqrt(1/3)
+        row 3: [11,10,12] -> std=1.0
+        row 4: [10,12,15] -> std=sqrt(19/3)
+        row 5: [12,15,8]  -> mean=35/3, var=(1+100+121)/18=37/3, std=sqrt(37/3)
         """
         df = _single_entity_frame("close", [10.0, 11.0, 10.0, 12.0, 15.0, 8.0])
         result = _eval_expr(df, "ts_std(close, 3)")
         import math
 
-        expected_3 = math.sqrt(1.0 / 3.0)
-        expected_5 = math.sqrt(19.0 / 3.0)
+        expected_2 = math.sqrt(1.0 / 3.0)
+        expected_4 = math.sqrt(19.0 / 3.0)
+        expected_5 = math.sqrt(37.0 / 3.0)
         _assert_values(
             result,
             "value",
-            [None, None, None, expected_3, 1.0, expected_5],
+            [None, None, expected_2, 1.0, expected_4, expected_5],
         )
 
 
 class TestTsRollingVar:
-    """ts_var(x, window): shift(1) then rolling variance (ddof=1)."""
+    """ts_var(x, window): rolling variance (ddof=1) over [T - window + 1, T]."""
 
     def test_ts_var_window3_simple(self) -> None:
-        """Data x=[1,2,3,4,5], after shift: [null,1,2,3,4].
-        var([1,2,3])=1.0, var([2,3,4])=1.0.
-        """
+        """Data x=[1,2,3,4,5]: var([1,2,3])=1.0, var([2,3,4])=1.0, var([3,4,5])=1.0."""
         df = _single_entity_frame("x", [1.0, 2.0, 3.0, 4.0, 5.0])
         result = _eval_expr(df, "ts_var(x, 3)")
-        _assert_values(result, "value", [None, None, None, 1.0, 1.0])
+        _assert_values(result, "value", [None, None, 1.0, 1.0, 1.0])
 
 
 class TestTsRollingMax:
-    """ts_max(x, window): shift(1) then rolling max."""
+    """ts_max(x, window): rolling max over [T - window + 1, T]."""
 
     def test_ts_max_window3_simple(self) -> None:
-        """Data x=[1,2,3,4,5], after shift: [null,1,2,3,4].
-        rolling_max(3): null, null, null, max(1,2,3)=3, max(2,3,4)=4.
-        """
+        """Data x=[1,2,3,4,5], rolling_max(3): null, null, 3, 4, 5."""
         df = _single_entity_frame("x", [1.0, 2.0, 3.0, 4.0, 5.0])
         result = _eval_expr(df, "ts_max(x, 3)")
-        _assert_values(result, "value", [None, None, None, 3.0, 4.0])
+        _assert_values(result, "value", [None, None, 3.0, 4.0, 5.0])
 
     def test_ts_max_window3_sample_close_inst1(self) -> None:
-        """Instrument 1 close after shift: [null,10,11,10,12,15].
-        rolling_max(3): null, null, null, 11, 12, 15.
-        """
+        """Inst 1 close [10,11,10,12,15,8], rolling_max(3): null,null,11,12,15,15."""
         df = _single_entity_frame("close", [10.0, 11.0, 10.0, 12.0, 15.0, 8.0])
         result = _eval_expr(df, "ts_max(close, 3)")
-        _assert_values(result, "value", [None, None, None, 11.0, 12.0, 15.0])
+        _assert_values(result, "value", [None, None, 11.0, 12.0, 15.0, 15.0])
 
 
 class TestTsRollingMin:
-    """ts_min(x, window): shift(1) then rolling min."""
+    """ts_min(x, window): rolling min over [T - window + 1, T]."""
 
     def test_ts_min_window3_simple(self) -> None:
-        """Data x=[1,2,3,4,5], after shift: [null,1,2,3,4].
-        rolling_min(3): null, null, null, min(1,2,3)=1, min(2,3,4)=2.
-        """
+        """Data x=[1,2,3,4,5], rolling_min(3): null, null, 1, 2, 3."""
         df = _single_entity_frame("x", [1.0, 2.0, 3.0, 4.0, 5.0])
         result = _eval_expr(df, "ts_min(x, 3)")
-        _assert_values(result, "value", [None, None, None, 1.0, 2.0])
+        _assert_values(result, "value", [None, None, 1.0, 2.0, 3.0])
 
     def test_ts_min_window3_sample_close_inst1(self) -> None:
-        """Instrument 1 close after shift: [null,10,11,10,12,15].
-        rolling_min(3): null, null, null, 10, 10, 10.
-        """
+        """Inst 1 close [10,11,10,12,15,8], rolling_min(3): null,null,10,10,10,8."""
         df = _single_entity_frame("close", [10.0, 11.0, 10.0, 12.0, 15.0, 8.0])
         result = _eval_expr(df, "ts_min(close, 3)")
-        _assert_values(result, "value", [None, None, None, 10.0, 10.0, 10.0])
+        _assert_values(result, "value", [None, None, 10.0, 10.0, 10.0, 8.0])
 
 
 class TestTsCount:
-    """ts_count(x, window): shift(1) then count non-null in rolling window."""
+    """ts_count(x, window): count non-null in rolling window [T - window + 1, T]."""
 
     def test_ts_count_window3_no_nulls(self) -> None:
-        """Data x=[1,2,3,4,5], after shift: [null,1,2,3,4].
-        is_not_null: [0,1,1,1,1], rolling_sum(3, min=3):
-        null, null, sum(0,1,1)=2, sum(1,1,1)=3, sum(1,1,1)=3.
+        """Data x=[1,2,3,4,5], is_not_null=[1,1,1,1,1], rolling_sum(3, min=3):
+        null, null, 3, 3, 3.
         """
         df = _single_entity_frame("x", [1.0, 2.0, 3.0, 4.0, 5.0])
         result = _eval_expr(df, "ts_count(x, 3)")
-        _assert_values(result, "value", [None, None, 2.0, 3.0, 3.0])
+        _assert_values(result, "value", [None, None, 3.0, 3.0, 3.0])
 
 
 class TestTsMedian:
-    """ts_median(x, window): shift(1) then rolling median."""
+    """ts_median(x, window): rolling median over [T - window + 1, T]."""
 
     def test_ts_median_window3_simple(self) -> None:
-        """Data x=[1,2,3,4,5], after shift: [null,1,2,3,4].
-        rolling_median(3): null, null, null, median(1,2,3)=2, median(2,3,4)=3.
-        """
+        """Data x=[1,2,3,4,5], rolling_median(3): null, null, 2, 3, 4."""
         df = _single_entity_frame("x", [1.0, 2.0, 3.0, 4.0, 5.0])
         result = _eval_expr(df, "ts_median(x, 3)")
-        _assert_values(result, "value", [None, None, None, 2.0, 3.0])
+        _assert_values(result, "value", [None, None, 2.0, 3.0, 4.0])
 
     def test_ts_median_window3_sample_close_inst1(self) -> None:
-        """Instrument 1 close after shift: [null,10,11,10,12,15].
-        rolling_median(3): null, null, null, median(10,11,10)=10, median(11,10,12)=11,
-        median(10,12,15)=12.
+        """Instrument 1 close: [10,11,10,12,15,8], rolling_median(3):
+        null, null, median(10,11,10)=10, median(11,10,12)=11,
+        median(10,12,15)=12, median(12,15,8)=12.
         """
         df = _single_entity_frame("close", [10.0, 11.0, 10.0, 12.0, 15.0, 8.0])
         result = _eval_expr(df, "ts_median(close, 3)")
-        _assert_values(result, "value", [None, None, None, 10.0, 11.0, 12.0])
+        _assert_values(result, "value", [None, None, 10.0, 11.0, 12.0, 12.0])
 
 
 # ===================================================================
@@ -395,15 +381,15 @@ class TestTsPctChange:
         )
 
     def test_ts_pct_change_zero_denominator(self) -> None:
-        """When the shifted value is 0, ts_pct_change returns 0.0."""
+        """When the shifted value is 0, ts_pct_change returns None."""
         df = _single_entity_frame("x", [5.0, 0.0, 0.0, 3.0], start=10)
         result = _eval_expr(df, "ts_pct_change(x, 1)")
         # shifted: [null, 5, 0, 0]
-        # pct: [null, (0/5)-1=-1.0, 0.0 (zero denom), 0.0 (zero denom)]
+        # pct: [null, (0/5)-1=-1.0, None (zero denom), None (zero denom)]
         _assert_values(
             result,
             "value",
-            [None, -1.0, 0.0, 0.0],
+            [None, -1.0, None, None],
         )
 
 
@@ -413,67 +399,69 @@ class TestTsPctChange:
 
 
 class TestTsRank:
-    """ts_rank(x, window): shift(1) then rolling rank / window."""
+    """ts_rank(x, window): rolling rank / window over [T - window + 1, T]."""
 
     def test_ts_rank_window3_simple(self) -> None:
-        """Data x=[1,2,3,4,5], after shift: [null,1,2,3,4].
-        rolling_rank(3, min=3)/3:
-          row 2: window [null,1,2], null excluded, rank(2)=2, 2/3=0.667.
-          row 3: window [1,2,3], rank(3)=3, 3/3=1.0.
-          row 4: window [2,3,4], rank(4)=3, 3/3=1.0.
+        """Data x=[1,2,3,4,5], rolling_rank(3, min=3)/3:
+        row 0-1: null
+        row 2: [1,2,3], rank(3)=3 -> 1.0
+        row 3: [2,3,4], rank(4)=3 -> 1.0
+        row 4: [3,4,5], rank(5)=3 -> 1.0
         """
         df = _single_entity_frame("x", [1.0, 2.0, 3.0, 4.0, 5.0])
         result = _eval_expr(df, "ts_rank(x, 3)")
-        _assert_values(result, "value", [None, None, 2.0 / 3.0, 1.0, 1.0])
+        _assert_values(result, "value", [None, None, 1.0, 1.0, 1.0])
 
     def test_ts_rank_window3_variable(self) -> None:
-        """Data x=[5,1,3,4,2], after shift: [null,5,1,3,4].
-        rolling_rank(3, min=3)/3:
-          row 2: window [null,5,1], null excluded, sorted=[1,5], rank(1)=1, 1/3=0.333.
-          row 3: window [5,1,3], sorted=[1,3,5], rank(3)=2, 2/3=0.667.
-          row 4: window [1,3,4], sorted=[1,3,4], rank(4)=3, 3/3=1.0.
+        """Data x=[5,1,3,4,2], rolling_rank(3, min=3)/3:
+        row 0-1: null
+        row 2: [5,1,3], sorted=[1,3,5], rank(3)=2 -> 2/3
+        row 3: [1,3,4], sorted=[1,3,4], rank(4)=3 -> 1.0
+        row 4: [3,4,2], sorted=[2,3,4], rank(2)=1 -> 1/3
         """
         df = _single_entity_frame("x", [5.0, 1.0, 3.0, 4.0, 2.0], start=10)
         result = _eval_expr(df, "ts_rank(x, 3)")
-        _assert_values(result, "value", [None, None, 1.0 / 3.0, 2.0 / 3.0, 1.0])
+        _assert_values(result, "value", [None, None, 2.0 / 3.0, 1.0, 1.0 / 3.0])
 
     @pytest.mark.pit
-    def test_ts_rank_excludes_current_row_future_sentinel(self) -> None:
-        """Changing the final row cannot affect its own left-closed rank."""
+    def test_ts_rank_excludes_future_row_sentinel(self) -> None:
+        """Changing a future row cannot affect earlier rows' causal rank."""
         baseline = _single_entity_frame("x", [1.0, 2.0, 3.0, 4.0, 5.0])
         future_sentinel = _single_entity_frame(
-            "x", [1.0, 2.0, 3.0, 4.0, 1_000_000_000.0]
+            "x", [1.0, 2.0, 3.0, 4.0, -1_000_000_000.0]
         )
 
         baseline_result = _eval_expr(baseline, "ts_rank(x, 3)")
         sentinel_result = _eval_expr(future_sentinel, "ts_rank(x, 3)")
 
-        assert baseline_result["value"].to_list() == sentinel_result["value"].to_list()
+        assert (
+            baseline_result["value"][:4].to_list()
+            == sentinel_result["value"][:4].to_list()
+        )
+        assert sentinel_result["value"][4] == pytest.approx(1.0 / 3.0)
 
 
 class TestTsEma:
-    """ts_ema(x, span): shift(1) then ewm_mean(span, min_samples=1)."""
+    """ts_ema(x, span): ewm_mean(span, min_samples=1) over [0..T]."""
 
     def test_ts_ema_span3(self) -> None:
-        """Data x=[1,2,3,4,5,6], after shift: [null,1,2,3,4,5].
-        ewm_mean(span=3, min_samples=1) starts from the first non-null.
-        """
+        """Data x=[1,2,3,4,5,6], ewm_mean(span=3, adjust=True) (alpha=0.5)."""
         df = _single_entity_frame("x", [1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
         result = _eval_expr(df, "ts_ema(x, 3)")
-        values = result["value"].to_list()
-        # First value should be null (shifted), rest should be finite
-        assert values[0] is None
-        for v in values[1:]:
-            assert v is not None
-            assert abs(v) < 1e10, f"unexpected value: {v}"
+        _assert_values(
+            result,
+            "value",
+            [1.0, 5.0 / 3.0, 17.0 / 7.0, 49.0 / 15.0, 129.0 / 31.0, 107.0 / 21.0],
+        )
 
     def test_ts_ema_produces_increasing_values(self) -> None:
         """For monotonically increasing input, EMA should also be monotonically
-        increasing after the first non-null value.
+        increasing.
         """
         df = _single_entity_frame("x", [1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
         result = _eval_expr(df, "ts_ema(x, 3)")
         non_null = [v for v in result["value"].to_list() if v is not None]
+        assert len(non_null) == 6
         for i in range(1, len(non_null)):
             assert non_null[i] > non_null[i - 1], (
                 f"EMA not increasing at index {i}: {non_null[i - 1]} -> {non_null[i]}"
@@ -481,30 +469,29 @@ class TestTsEma:
 
 
 class TestTsDecayLinear:
-    """ts_decay_linear(x, window): shift(1) then WMA (linearly weighted)."""
+    """ts_decay_linear(x, window): WMA (linearly weighted) over [T - window + 1, T]."""
 
     def test_ts_decay_linear_window3_simple(self) -> None:
-        """Data x=[1,2,3,4,5], after shift: [null,1,2,3,4].
-        rolling_map with WMA, window=3, min_samples=3:
-          window [1,2,3]: WMA = (1*1+2*2+3*3)/(1+2+3) = 14/6
-          window [2,3,4]: WMA = (1*2+2*3+3*4)/(1+2+3) = 20/6
+        """Data x=[1,2,3,4,5], WMA window=3, min_samples=3:
+        [1,2,3]: (1*1+2*2+3*3)/6 = 14/6
+        [2,3,4]: (1*2+2*3+3*4)/6 = 20/6
+        [3,4,5]: (1*3+2*4+3*5)/6 = 26/6
         """
         df = _single_entity_frame("x", [1.0, 2.0, 3.0, 4.0, 5.0])
         result = _eval_expr(df, "ts_decay_linear(x, 3)")
         _assert_values(
             result,
             "value",
-            [None, None, None, 14.0 / 6.0, 20.0 / 6.0],
+            [None, None, 14.0 / 6.0, 20.0 / 6.0, 26.0 / 6.0],
         )
 
 
 class TestTsCorr:
-    """ts_corr(a, b, window): shift(1) then rolling correlation."""
+    """ts_corr(a, b, window): rolling correlation over [T - window + 1, T]."""
 
     def test_ts_corr_window3_perfectly_correlated(self) -> None:
         """Data a=[1,2,3,4,5,6], b=[2,4,6,8,10,12] (b=2a).
-        After shift: a=[null,1,2,3,4,5], b=[null,2,4,6,8,10].
-        rolling_corr(3): null, null, null, ~1.0, ~1.0, ~1.0.
+        rolling_corr(3): null, null, 1.0, 1.0, 1.0, 1.0.
         """
         df = pl.DataFrame(
             {
@@ -515,26 +502,20 @@ class TestTsCorr:
             }
         )
         result = _eval_expr(df, "ts_corr(a, b, 3)")
-        values = result["value"].to_list()
-        # First 3 are null (shift + min_samples)
-        assert values[0] is None
-        assert values[1] is None
-        assert values[2] is None
-        # Perfect correlation should yield ~1.0
-        for v in values[3:]:
-            assert v is not None
-            assert abs(v - 1.0) < 0.01, f"expected ~1.0, got {v}"
+        _assert_values(
+            result,
+            "value",
+            [None, None, 1.0, 1.0, 1.0, 1.0],
+            tol=1e-10,
+        )
 
 
 class TestTsCov:
-    """ts_cov(a, b, window): shift(1) then rolling covariance."""
+    """ts_cov(a, b, window): rolling covariance over [T - window + 1, T]."""
 
     def test_ts_cov_window3_perfectly_correlated(self) -> None:
         """Data a=[1,2,3,4,5,6], b=[2,4,6,8,10,12] (b=2a).
-        After shift: a=[null,1,2,3,4,5], b=[null,2,4,6,8,10].
-        cov([1,2,3],[2,4,6]) = 2.0 (ddof=1).
-        cov([2,3,4],[4,6,8]) = 2.0.
-        cov([3,4,5],[6,8,10]) = 2.0.
+        cov([k,k+1,k+2],[2k,2k+2,2k+4], ddof=1) = 2.0 for all full windows.
         """
         df = pl.DataFrame(
             {
@@ -548,44 +529,43 @@ class TestTsCov:
         _assert_values(
             result,
             "value",
-            [None, None, None, 2.0, 2.0, 2.0],
+            [None, None, 2.0, 2.0, 2.0, 2.0],
             tol=1e-10,
         )
 
 
 class TestTsArgmax:
-    """ts_argmax(x, window): shift(1) then position of maximum in window."""
+    """ts_argmax(x, window): position of maximum in [T - window + 1, T]."""
 
     def test_ts_argmax_window3_ascending(self) -> None:
-        """Data x=[1,2,3,4,5], after shift: [null,1,2,3,4].
-        window [1,2,3]: arg_max=2 (value 3 at index 2)
-        window [2,3,4]: arg_max=2 (value 4 at index 2)
-        """
+        """Data x=[1,2,3,4,5]: all windows ascending -> arg_max=2."""
         df = _single_entity_frame("x", [1.0, 2.0, 3.0, 4.0, 5.0])
         result = _eval_expr(df, "ts_argmax(x, 3)")
-        _assert_values(result, "value", [None, None, None, 2.0, 2.0])
+        _assert_values(result, "value", [None, None, 2.0, 2.0, 2.0])
 
     def test_ts_argmax_window3_variable(self) -> None:
-        """Data x=[5,1,3,4,2], after shift: [null,5,1,3,4].
-        window [5,1,3]: arg_max=0 (value 5 at index 0)
-        window [1,3,4]: arg_max=2 (value 4 at index 2)
+        """Data x=[5,1,3,4,2]:
+        window [5,1,3]: arg_max=0 (5)
+        window [1,3,4]: arg_max=2 (4)
+        window [3,4,2]: arg_max=1 (4)
         """
         df = _single_entity_frame("x", [5.0, 1.0, 3.0, 4.0, 2.0], start=10)
         result = _eval_expr(df, "ts_argmax(x, 3)")
-        _assert_values(result, "value", [None, None, None, 0.0, 2.0])
+        _assert_values(result, "value", [None, None, 0.0, 2.0, 1.0])
 
 
 class TestTsArgmin:
-    """ts_argmin(x, window): shift(1) then position of minimum in window."""
+    """ts_argmin(x, window): position of minimum in [T - window + 1, T]."""
 
     def test_ts_argmin_window3_variable(self) -> None:
-        """Data x=[5,1,3,4,2], after shift: [null,5,1,3,4].
-        window [5,1,3]: arg_min=1 (value 1 at index 1)
-        window [1,3,4]: arg_min=0 (value 1 at index 0)
+        """Data x=[5,1,3,4,2]:
+        window [5,1,3]: arg_min=1 (1)
+        window [1,3,4]: arg_min=0 (1)
+        window [3,4,2]: arg_min=2 (2)
         """
         df = _single_entity_frame("x", [5.0, 1.0, 3.0, 4.0, 2.0], start=10)
         result = _eval_expr(df, "ts_argmin(x, 3)")
-        _assert_values(result, "value", [None, None, None, 1.0, 0.0])
+        _assert_values(result, "value", [None, None, 1.0, 0.0, 2.0])
 
 
 # ===================================================================
@@ -810,19 +790,16 @@ class TestGroupZscore:
             }
         )
         result = _eval_expr(df, "group_zscore(x, sector)")
-        values = result["value"].to_list()
-        # One B member per date has undefined sample standard deviation.
-        assert values[2] is None
-        assert values[3] is None
-        # Sector A has non-zero std
-        assert values[0] is not None
-        # All values finite
         import math as _math
 
-        for v in values:
-            if v is not None:
-                assert not _math.isnan(v)
-                assert not _math.isinf(v)
+        inv_sqrt2 = 1.0 / _math.sqrt(2.0)
+        # Singleton B member per date has null sample std -> 0.0 fallback;
+        # Sector A has two members per date -> +/- 1/sqrt(2).
+        _assert_values(
+            result,
+            "value",
+            [-inv_sqrt2, -inv_sqrt2, 0.0, 0.0, inv_sqrt2, inv_sqrt2],
+        )
 
 
 # ===================================================================
@@ -1095,23 +1072,21 @@ class TestTsRollingTwoEntities:
     """Verify that rolling operators produce independent results per entity."""
 
     def test_ts_mean_close_two_entities(self) -> None:
-        """ts_mean(close, 3) on the two-entity frame.
-        Instrument 1 close after shift: [null,10,11,10,12,15].
-        Instrument 2 close after shift: [null,8,7.5,8,9,11].
+        """ts_mean(close, 3) on the two-entity frame (symmetric [T-2, T]).
+        Instrument 1 close: [10,11,10,12,15,8].
+        Instrument 2 close: [8,7.5,8,9,11,20].
         Each entity computes independently.
         """
         df = _sample_frame()
         result = _eval_expr(df, "ts_mean(close, 3)")
-        # Inst 1: null, null, null, 31/3, 11.0, 37/3
-        # Inst 2: null, null, null, (8+7.5+8)/3, (7.5+8+9)/3, (8+9+11)/3
-        inst1_expected = [None, None, None, 31.0 / 3.0, 11.0, 37.0 / 3.0]
+        inst1_expected = [None, None, 31.0 / 3.0, 11.0, 37.0 / 3.0, 35.0 / 3.0]
         inst2_expected = [
-            None,
             None,
             None,
             (8.0 + 7.5 + 8.0) / 3.0,
             (7.5 + 8.0 + 9.0) / 3.0,
             (8.0 + 9.0 + 11.0) / 3.0,
+            (9.0 + 11.0 + 20.0) / 3.0,
         ]
         _assert_values(result, "value", inst1_expected + inst2_expected)
 

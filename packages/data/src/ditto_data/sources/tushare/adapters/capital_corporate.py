@@ -139,8 +139,153 @@ def _normalized_corporate_actions(
     ).select(_CORPORATE_ACTION_COLUMNS)
 
 
+__all__ = [
+    "REPURCHASE_LAKE_SCHEMA",
+    "SHARE_FLOAT_LAKE_SCHEMA",
+    "CapitalCorporateTushareAdapter",
+    "normalize_repurchase_frame",
+    "normalize_share_float_frame",
+]
+
+SHARE_FLOAT_LAKE_SCHEMA: dict[str, type[pl.DataType]] = {
+    "ts_code": pl.String,
+    "ann_date": pl.Date,
+    "float_date": pl.Date,
+    "float_share": pl.Float64,
+    "float_ratio": pl.Float64,
+    "holder_name": pl.String,
+    "share_type": pl.String,
+}
+
+REPURCHASE_LAKE_SCHEMA: dict[str, type[pl.DataType]] = {
+    "ts_code": pl.String,
+    "ann_date": pl.Date,
+    "end_date": pl.Date,
+    "exp_date": pl.Date,
+    "proc": pl.String,
+    "vol": pl.Float64,
+    "amount": pl.Float64,
+}
+
+
+def normalize_share_float_frame(raw: pl.DataFrame) -> pl.DataFrame:
+    """
+    Normalize Tushare ``share_float`` to structured numeric Lake v2 columns.
+
+    Tushare ``share_float`` returns ``float_share`` in shares and ``float_ratio``
+    in percent (converted to decimal ``/ 100.0``).
+    """
+    if raw.is_empty():
+        return pl.DataFrame(schema=SHARE_FLOAT_LAKE_SCHEMA)
+    return (
+        raw.select(
+            pl.col("ts_code").cast(pl.String).alias("ts_code"),
+            pl.coalesce(_date("ann_date"), _date("float_date")).alias("ann_date"),
+            _date("float_date").alias("float_date"),
+            pl.col("float_share").cast(pl.Float64, strict=False).alias("float_share"),
+            (pl.col("float_ratio").cast(pl.Float64, strict=False) / 100.0).alias(
+                "float_ratio"
+            ),
+            pl.col("holder_name").cast(pl.String).fill_null("").alias("holder_name"),
+            pl.col("share_type").cast(pl.String).fill_null("").alias("share_type"),
+        )
+        .filter(pl.col("ann_date").is_not_null() & pl.col("float_date").is_not_null())
+        .sort(["ann_date", "ts_code", "float_date", "holder_name"])
+    )
+
+
+def normalize_repurchase_frame(raw: pl.DataFrame) -> pl.DataFrame:
+    """
+    Normalize Tushare ``repurchase`` to structured numeric Lake v2 columns.
+
+    Tushare ``repurchase`` returns ``vol`` in shares and ``amount`` in RMB yuan.
+    """
+    if raw.is_empty():
+        return pl.DataFrame(schema=REPURCHASE_LAKE_SCHEMA)
+    return (
+        raw.select(
+            pl.col("ts_code").cast(pl.String).alias("ts_code"),
+            pl.coalesce(_date("ann_date"), _date("end_date"), _date("exp_date")).alias(
+                "ann_date"
+            ),
+            _date("end_date").alias("end_date"),
+            _date("exp_date").alias("exp_date"),
+            pl.col("proc").cast(pl.String).fill_null("unknown").alias("proc"),
+            pl.col("vol").cast(pl.Float64, strict=False).alias("vol"),
+            pl.col("amount").cast(pl.Float64, strict=False).alias("amount"),
+        )
+        .filter(pl.col("ann_date").is_not_null())
+        .sort(["ann_date", "ts_code", "proc"])
+    )
+
+
 class CapitalCorporateTushareAdapter(BaseTushareAdapter):
-    """Read Tushare repurchase and restricted-share release announcements."""
+    """Read structured Tushare repurchase and restricted-share release tables."""
+
+    @traced("source.tushare.fetch_share_float")
+    def fetch_share_float(
+        self,
+        *,
+        ts_code: str | None = None,
+        ann_date: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+    ) -> pl.DataFrame:
+        """Fetch structured numeric restricted-share release (``share_float``) rows."""
+        with tushare_fetch_error_handler("share_float", "share_float"):
+            params: dict[str, str] = {
+                "api_name": "share_float",
+                "fields": (
+                    "ts_code,ann_date,float_date,float_share,float_ratio,"
+                    "holder_name,share_type"
+                ),
+            }
+            for key, value in (
+                ("ts_code", ts_code),
+                ("ann_date", ann_date),
+                ("start_date", start_date),
+                ("end_date", end_date),
+            ):
+                if value:
+                    params[key] = value.replace("-", "")
+            raw = self._client.query(**params)
+            result = normalize_share_float_frame(raw)
+            Metrics.data_records.add(
+                result.height,
+                {"source": "tushare", "dataset": "share_float", "status": "success"},
+            )
+            return result
+
+    @traced("source.tushare.fetch_repurchase")
+    def fetch_repurchase(
+        self,
+        *,
+        ts_code: str | None = None,
+        ann_date: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+    ) -> pl.DataFrame:
+        """Fetch structured numeric share repurchase (``repurchase``) rows."""
+        with tushare_fetch_error_handler("repurchase", "repurchase"):
+            params: dict[str, str] = {
+                "api_name": "repurchase",
+                "fields": "ts_code,ann_date,end_date,proc,exp_date,vol,amount",
+            }
+            for key, value in (
+                ("ts_code", ts_code),
+                ("ann_date", ann_date),
+                ("start_date", start_date),
+                ("end_date", end_date),
+            ):
+                if value:
+                    params[key] = value.replace("-", "")
+            raw = self._client.query(**params)
+            result = normalize_repurchase_frame(raw)
+            Metrics.data_records.add(
+                result.height,
+                {"source": "tushare", "dataset": "repurchase", "status": "success"},
+            )
+            return result
 
     @traced("source.tushare.fetch_corporate_actions")
     def fetch_corporate_actions(

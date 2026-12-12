@@ -3,24 +3,19 @@
 from __future__ import annotations
 
 from datetime import date
-from hashlib import sha256
-from itertools import batched
 
 import polars as pl
 from ditto_platform.foundation import Metrics, logger, traced
 from ditto_platform.foundation.storage import CORRECTION_FLAG_COLUMN
 
 from ditto_data.catalog.dataset_spec import (
-    FUND_PORTFOLIO_ROSTER_SCOPE,
     TUSHARE_DATED_CONSOLIDATED_REPORT_TYPES,
 )
 from ditto_data.sources.base import SourceFetchError
-from ditto_data.sources.stock_distribution_terms import bind_stock_distribution_terms
 from ditto_data.sources.tushare.adapters.base import BaseTushareAdapter
 from ditto_data.sources.tushare.adapters.capital_corporate import (
     CapitalCorporateTushareAdapter,
 )
-from ditto_data.sources.tushare.client import TusharePortfolioOffsetLimit
 from ditto_data.sources.tushare.processors.error_handler import (
     tushare_fetch_error_handler,
 )
@@ -29,7 +24,6 @@ from ditto_data.sources.tushare.processors.mappings import (
     CASH_FLOW_MAPPING,
     DIVIDEND_MAPPING,
     FINA_INDICATOR_MAPPING,
-    FUND_PORTFOLIO_MAPPING,
     INCOME_STATEMENT_MAPPING,
 )
 from ditto_data.sources.tushare.processors.transformer import (
@@ -106,8 +100,73 @@ EARNINGS_EXPRESS_SCHEMA: dict[str, pl.DataType | type[pl.DataType]] = {
 }
 
 
-def _today() -> date:
-    return date.today()
+def normalize_earnings_events_for_lake(
+    *,
+    forecast_df: pl.DataFrame | None = None,
+    express_df: pl.DataFrame | None = None,
+) -> pl.DataFrame:
+    """Convert forecast (万元/%) and express (元) frames to Lake v2 earnings events."""
+    schema: dict[str, pl.DataType | type[pl.DataType]] = {
+        "ts_code": pl.String,
+        "event_type": pl.String,
+        "end_date": pl.Date,
+        "ann_date": pl.Date,
+        "p_change_min": pl.Float64,
+        "p_change_max": pl.Float64,
+        "net_profit_min": pl.Float64,
+        "net_profit_max": pl.Float64,
+        "revenue": pl.Float64,
+        "n_income": pl.Float64,
+        "summary": pl.String,
+    }
+    frames: list[pl.DataFrame] = []
+    if forecast_df is not None and not forecast_df.is_empty():
+        frames.append(
+            forecast_df.select(
+                pl.col("source_ticker").cast(pl.String).alias("ts_code"),
+                pl.lit("forecast").alias("event_type"),
+                pl.col("report_date").cast(pl.Date).alias("end_date"),
+                pl.col("ann_date").cast(pl.Date).alias("ann_date"),
+                (pl.col("p_change_min").cast(pl.Float64, strict=False) / 100.0).alias(
+                    "p_change_min"
+                ),
+                (pl.col("p_change_max").cast(pl.Float64, strict=False) / 100.0).alias(
+                    "p_change_max"
+                ),
+                (pl.col("net_profit_min").cast(pl.Float64, strict=False) * 1e4).alias(
+                    "net_profit_min"
+                ),
+                (pl.col("net_profit_max").cast(pl.Float64, strict=False) * 1e4).alias(
+                    "net_profit_max"
+                ),
+                pl.lit(None, dtype=pl.Float64).alias("revenue"),
+                pl.lit(None, dtype=pl.Float64).alias("n_income"),
+                pl.col("forecast_type").cast(pl.String).alias("summary"),
+            ).unique(
+                subset=["ts_code", "event_type", "end_date", "ann_date"], keep="last"
+            )
+        )
+    if express_df is not None and not express_df.is_empty():
+        frames.append(
+            express_df.select(
+                pl.col("source_ticker").cast(pl.String).alias("ts_code"),
+                pl.lit("express").alias("event_type"),
+                pl.col("report_date").cast(pl.Date).alias("end_date"),
+                pl.col("ann_date").cast(pl.Date).alias("ann_date"),
+                pl.lit(None, dtype=pl.Float64).alias("p_change_min"),
+                pl.lit(None, dtype=pl.Float64).alias("p_change_max"),
+                pl.lit(None, dtype=pl.Float64).alias("net_profit_min"),
+                pl.lit(None, dtype=pl.Float64).alias("net_profit_max"),
+                pl.col("revenue").cast(pl.Float64, strict=False).alias("revenue"),
+                pl.col("n_income").cast(pl.Float64, strict=False).alias("n_income"),
+                pl.col("audit_status").cast(pl.String).alias("summary"),
+            ).unique(
+                subset=["ts_code", "event_type", "end_date", "ann_date"], keep="last"
+            )
+        )
+    if not frames:
+        return pl.DataFrame(schema=schema)
+    return pl.concat(frames).sort(["ann_date", "ts_code", "event_type", "end_date"])
 
 
 def _empty_with_schema(
@@ -474,8 +533,8 @@ class FundamentalTushareAdapter(BaseTushareAdapter):
                         "net_profit_max",
                     )
                 ),
-                pl.lit(_today()).alias("knowledge_date"),
             )
+            .with_columns(pl.col("ann_date").alias("knowledge_date"))
             .filter(
                 pl.col("ann_date").is_not_null() & pl.col("report_date").is_not_null()
             )
@@ -550,8 +609,8 @@ class FundamentalTushareAdapter(BaseTushareAdapter):
                         "total_assets",
                     )
                 ),
-                pl.lit(_today()).alias("knowledge_date"),
             )
+            .with_columns(pl.col("ann_date").alias("knowledge_date"))
             .filter(
                 pl.col("ann_date").is_not_null() & pl.col("report_date").is_not_null()
             )
@@ -607,9 +666,6 @@ class FundamentalTushareAdapter(BaseTushareAdapter):
 
             result = TushareDataTransformer.transform(
                 response, "dividend", DIVIDEND_MAPPING
-            )
-            result = bind_stock_distribution_terms(
-                result, self._stock_distribution_terms
             )
 
             # dividend 忽略 start/end；按实际公告日过滤，不能改用除权日。
@@ -844,157 +900,6 @@ class FundamentalTushareAdapter(BaseTushareAdapter):
         if source_ticker is not None and result["ts_code"].to_list() != [source_ticker]:
             raise ValueError("fund_basic returned an unexpected fund")
         return result.rename({"ts_code": "source_ticker"}).sort("source_ticker")
-
-    @traced("source.tushare.fetch_fund_portfolio")
-    def fetch_fund_portfolio(
-        self,
-        ts_code: str | None = None,
-        ann_date: str | None = None,
-        period: str | None = None,
-        *,
-        start_date: str | None = None,
-        end_date: str | None = None,
-        known_holders: tuple[str, ...] | None = None,
-    ) -> pl.DataFrame:
-        """
-        获取基金持仓 (#522，公告日驱动).
-
-        market_value 元、holding_shares 股、比率 %。来源不提供报告类型或
-        修订关系；不同公告日保留独立观察，不能据 Q2/Q4 推定完整持仓。
-
-        Args:
-            ts_code: 基金代码 (e.g., "510300.SH")
-            ann_date: 公告日期 (YYYYMMDD)，未指定基金时读取全市场
-            period: 报告期 (YYYYMMDD)
-            start_date: 报告期窗口起点 (YYYYMMDD)
-            end_date: 报告期窗口末端 (YYYYMMDD)
-            known_holders: Enable a roster-scoped retry with retained holder identities.
-
-        """
-        if not (ts_code or ann_date or period):
-            raise ValueError("fund_portfolio requires ts_code, ann_date or period")
-        if ts_code and "," in ts_code:
-            raise ValueError("fund_portfolio requires a single ts_code")
-        logger.info(
-            "Fetching Tushare fund portfolio",
-            event="tushare_fund_portfolio_fetch_start",
-            ts_code=ts_code,
-            ann_date=ann_date,
-            period=period,
-        )
-        with tushare_fetch_error_handler("fund_portfolio", "fund_portfolio"):
-            params: dict[str, str] = {
-                "api_name": "fund_portfolio",
-                "fields": (
-                    "ts_code,ann_date,end_date,symbol,mkv,amount,"
-                    "stk_mkv_ratio,stk_float_ratio"
-                ),
-            }
-            params.update(
-                {
-                    key: value
-                    for key, value in {
-                        "ts_code": ts_code,
-                        "ann_date": ann_date,
-                        "period": period,
-                        "start_date": start_date,
-                        "end_date": end_date,
-                    }.items()
-                    if value
-                }
-            )
-            roster_scope = None
-            try:
-                response = self._client.query(**params)
-            except TusharePortfolioOffsetLimit as error:
-                if known_holders is None:
-                    raise
-                logger.info(
-                    "Tushare fund portfolio offset rejected; querying holder groups",
-                    event="tushare_fund_portfolio_roster_retry",
-                    ann_date=ann_date,
-                    rejected_offset=error.offset,
-                )
-                response, roster_scope = self._fund_portfolio_by_holders(
-                    params, error, known_holders
-                )
-            result = TushareDataTransformer.transform(
-                response, "fund_portfolio", FUND_PORTFOLIO_MAPPING
-            )
-            if (
-                ts_code
-                and not result.is_empty()
-                and result["source_ticker"].unique().to_list() != [ts_code]
-            ):
-                raise ValueError("fund_portfolio returned holdings for another fund")
-            for value, column in [
-                (ann_date, "knowledge_date"),
-                (period, "report_date"),
-            ]:
-                if (
-                    value
-                    and not result.is_empty()
-                    and (
-                        result[column].null_count()
-                        or not (result[column] == date.fromisoformat(value)).all()
-                    )
-                ):
-                    raise ValueError(f"fund_portfolio returned a different {column}")
-            Metrics.data_records.add(
-                len(result),
-                {
-                    "source": "tushare",
-                    "dataset": "fund_portfolio",
-                    "status": "success",
-                },
-            )
-            if roster_scope is not None:
-                result = result.with_columns(
-                    pl.lit(roster_scope).alias(FUND_PORTFOLIO_ROSTER_SCOPE)
-                )
-            return result
-
-    def _fund_portfolio_by_holders(
-        self,
-        params: dict[str, str],
-        rejection: TusharePortfolioOffsetLimit,
-        known_holders: tuple[str, ...],
-    ) -> tuple[pl.DataFrame, str]:
-        """Re-query holder groups and account for the observed market prefix."""
-        holders = sorted(
-            set(self.fetch_fund_holders()["source_ticker"].to_list())
-            | set(known_holders)
-        )
-        prefix = rejection.prefix
-        if not set(prefix["ts_code"].to_list()) <= set(holders):
-            raise ValueError("fund_portfolio prefix includes unregistered holders")
-        frames: list[pl.DataFrame] = []
-        for group in batched(holders, _PORTFOLIO_HOLDERS_PER_REQUEST, strict=False):
-            frame = self._client.query(**(params | {"ts_code": ",".join(group)}))
-            if frame.is_empty():
-                continue
-            if not set(frame["ts_code"].to_list()) <= set(group):
-                raise ValueError("fund_portfolio returned holdings outside its group")
-            frames.append(frame)
-        if not frames:
-            raise ValueError("fund_portfolio holder queries lost the market prefix")
-        combined = pl.concat(frames, how="vertical_relaxed")
-        comparison = pl.concat(
-            [prefix.clear(), combined.clear()], how="vertical_relaxed"
-        ).schema
-        if (
-            not prefix.cast(comparison)
-            .join(
-                combined.cast(comparison),
-                on=combined.columns,
-                how="anti",
-                nulls_equal=True,
-            )
-            .is_empty()
-        ):
-            raise ValueError("fund_portfolio holder queries lost the market prefix")
-        roster_hash = sha256(",".join(holders).encode()).hexdigest()
-        return combined, f"{len(holders)}-{roster_hash}"
 
     # ========== VIP API 方法（需要 5000+ 积分）==========
     # VIP API 可以按 period 或 ann_date 批量获取全部股票数据，无需 ts_code

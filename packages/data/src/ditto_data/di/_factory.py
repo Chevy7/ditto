@@ -1,16 +1,10 @@
-"""Data 层 DI Provider 工厂."""
+"""Data 层 DI Provider 工厂 (Data Layer v2)."""
 
 from __future__ import annotations
 
 from dishka import Provider
 
-from .capital import CapitalProvider
-from .fundamental import FundamentalProvider
-from .golden import GoldenDatasetProvider
 from .lake_v2 import LakeV2DataProvider
-from .macro import MacroProvider
-from .market import MarketProvider
-from .metadata import MetadataProvider
 from .quality import QualityProvider
 from .runtime import RuntimeProvider
 from .sources import SourcesProvider
@@ -19,22 +13,10 @@ __all__ = ["get_data_providers"]
 
 
 def get_data_providers(*, read_only_metadata: bool = False) -> list[Provider]:
-    """
-    返回 Data 层的所有 Provider.
-
-    包含 Data 层的 9 个 Provider。
-    非 Data 能力包的存储 DI
-    由各自包的 di/ 模块提供。
-    """
+    """返回 Data Layer v2 精简后的 4 个 Dishka Provider."""
     return [
         SourcesProvider(),
         RuntimeProvider(read_only_metadata=read_only_metadata),
-        MetadataProvider(),
-        MarketProvider(read_only_metadata=read_only_metadata),
-        FundamentalProvider(),
-        CapitalProvider(),
-        MacroProvider(),
-        GoldenDatasetProvider(),
         LakeV2DataProvider(),
         QualityProvider(),
     ]

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC, date, datetime
+from datetime import date
 from hashlib import sha256
 from pathlib import Path
 from unittest.mock import Mock
@@ -16,6 +16,7 @@ import pytest
 from dishka import Provider, Scope, make_async_container, provide
 from dishka.integrations.fastapi import setup_dishka
 from ditto_application.artifact_evidence import save_participation_file
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.backtest import (
     BacktestQueryEvidence,
     BacktestQueryFacade,
@@ -25,11 +26,6 @@ from ditto_application.queries.market import MarketQueryFacade
 from ditto_application.queries.run import RunReadModel
 from ditto_apps.api.routes.backtest_query_routes import router
 from ditto_apps.middleware import configure_exception_handlers
-from ditto_data.services.canonical_data import (
-    CanonicalDataService,
-    CanonicalDataset,
-    PublicationInputs,
-)
 from ditto_execution.audit.execution_audit_service import ExecutionAuditService
 from ditto_platform.foundation import SQLitePool
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
@@ -52,6 +48,13 @@ from ditto_strategy.storage.sqlite.strategy_run_store import (
 )
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from packages.application.tests.lake_v2_test_support import (
+    build_lake_fixture,
+    fail_lake_dataset,
+    seed_instruments,
+    seed_weekday_calendar,
+    write_equity_bars,
+)
 
 _PROVIDER_RECEIPT = {
     "dataset": "stock_daily",
@@ -100,14 +103,14 @@ _ISSUER_NOTICE = {
 }
 
 
-def _assert_revocation_visible(client, canonical, version_id, artifacts, saved):
+def _assert_revocation_visible(client, fx, version_id, artifacts, saved):
     assert saved["data_version_id"] == version_id
     assert saved["input_status"] == "ready"
-    canonical.revoke(version_id, "incorrect source")
+    fail_lake_dataset(fx, "equity_daily")
     restricted = client.get("/api/v1/backtests/runs/bounded/request").json()["data"]
     assert restricted["input_status"] == "restricted"
-    assert "incorrect source" in restricted["reason"]
-    assert "incorrect source" in restricted["limitations"][-1]
+    assert "watermark unavailable" in restricted["reason"]
+    assert "watermark unavailable" in restricted["limitations"][-1]
     original = artifacts.get_artifact("bounded:historical_inputs")
     assert original is not None
     assert original.metadata["input_status"] == "ready"
@@ -201,31 +204,20 @@ def test_saved_request_summary_and_verified_pages(tmp_path, backtest_catalog):
             metadata={"evidence_files": {"participation": entry}},
         )
     )
-    canonical = CanonicalDataService(tmp_path / "canonical")
-    version_id = canonical.publish(
-        {
-            "calendar": CanonicalDataset(
-                pl.DataFrame(
-                    {
-                        "trade_date": [date(2026, 11, 16)],
-                        "source_snapshot_id": ["source:calendar"],
-                    }
-                ),
-                "trade_date",
-                ("trade_date",),
-                "calendar",
-            )
-        },
-        PublicationInputs(
-            source_observations=("source:calendar",),
-            source_cutoff=datetime(2026, 11, 17, tzinfo=UTC),
-            mapping_hash="a" * 64,
-            rules_hash="b" * 64,
-            code_hash="c" * 64,
-            environment_hash="d" * 64,
-            limitations=("synthetic",),
+    fx = build_lake_fixture(tmp_path, name="backtest_lake")
+    seed_weekday_calendar(fx.store, date(2026, 11, 1), date(2026, 11, 30))
+    seed_instruments(fx.store, [1], asset_class="stock")
+    write_equity_bars(
+        fx.writer,
+        pl.DataFrame(
+            {
+                "instrument_id": [1],
+                "trade_date": [date(2026, 11, 16)],
+                "close": [10.0],
+            }
         ),
     )
+    version_id = fx.lake_market.version_id("equity_daily")
     artifacts.save_artifact(
         StrategyArtifactRecord(
             artifact_id="bounded:historical_inputs",
@@ -262,7 +254,7 @@ def test_saved_request_summary_and_verified_pages(tmp_path, backtest_catalog):
             },
         )
     )
-    with _readback_client(pool, runs, artifacts, canonical=canonical) as client:
+    with _readback_client(pool, runs, artifacts, lake_market=fx.lake_market) as client:
         _assert_completed_missing_report(client, runs)
         _assert_corrupt_report_and_misindexed_participation_are_rejected(
             client, runs, artifacts, tmp_path
@@ -274,7 +266,7 @@ def test_saved_request_summary_and_verified_pages(tmp_path, backtest_catalog):
         assert len(summary_response.content) < 3000
         _assert_source_evidence(saved)
         identity = saved["participation_summary"]["identity"]
-        _assert_revocation_visible(client, canonical, version_id, artifacts, saved)
+        _assert_revocation_visible(client, fx, version_id, artifacts, saved)
         rows = []
         for offset in (0, 100, 200):
             response = client.get(
@@ -318,7 +310,7 @@ def _readback_client(
     runs: StrategyRunLifecycleStore,
     artifacts: StrategyArtifactService,
     *,
-    canonical: CanonicalDataService | None = None,
+    lake_market: LakeMarketReader | None = None,
     market: MarketQueryFacade | None = None,
 ) -> Iterator[TestClient]:
     facade = BacktestQueryFacade(
@@ -328,7 +320,7 @@ def _readback_client(
         artifacts,
         BacktestArtifactReader(),
         market=market,
-        evidence=BacktestQueryEvidence(canonical=canonical),
+        evidence=BacktestQueryEvidence(lake_market=lake_market),
     )
 
     class QueryProvider(Provider):
@@ -437,7 +429,7 @@ def _assert_request_readable_without_participation(
         assert original["start_date"] == "2026-11-16"
         assert original["data_version_id"] == version_id
         assert original["participation_summary"] is None
-        assert "incorrect source" in original["reason"]
+        assert "watermark unavailable" in original["reason"]
         assert any(expected in message for message in original["limitations"])
         rejected = client.get(
             "/api/v1/backtests/runs/bounded/participation",

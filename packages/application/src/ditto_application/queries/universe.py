@@ -29,4 +29,6 @@ class UniverseQueryFacade:
 
     def get_members(self, universe_id: str, asof: str | None = None) -> list[int]:
         """获取 universe 成分股 instrument_id 列表（PIT 安全）."""
-        return self._service.get_universe(universe_id, asof)
+        return self._service.universe.get_constituent_instrument_ids(
+            universe_id, asof=asof
+        )

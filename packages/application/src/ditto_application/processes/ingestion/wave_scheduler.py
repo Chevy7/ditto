@@ -13,6 +13,7 @@ import polars as pl
 from ditto_data.ingestion.guards import EmptySuspectError
 from ditto_data.lake.layout import LAKE_DATASET_SPECS
 from ditto_data.lake.writer import LakePartitionWriter, LakeWriteOptions
+from ditto_data.quality.lake_dq_gate import LakeDQGateError, LakeDQGateService
 from ditto_data.state.backup import SQLiteBackupService
 from ditto_data.state.control_store import (
     DQAnomalyInput,
@@ -87,12 +88,14 @@ class DataLakeWaveScheduler:
         task_handlers: Mapping[str, Callable[[date], WaveTaskPayload]],
         backup_service: SQLiteBackupService | None = None,
         on_eod_signal_ready: Callable[[date], None] | None = None,
+        dq_gate: LakeDQGateService | None = None,
     ) -> None:
         self._store = control_store
         self._writer = lake_writer
         self._handlers = dict(task_handlers)
         self._backup = backup_service
         self._on_eod_signal_ready = on_eod_signal_ready
+        self._dq_gate = dq_gate or LakeDQGateService(control_store=control_store)
 
     def _resolve_wave_datasets(
         self,
@@ -222,6 +225,7 @@ class DataLakeWaveScheduler:
             )
 
         started = time.monotonic()
+        outcome: WaveTaskOutcome
         try:
             payload = handler(target_date)
             elapsed_ms = (time.monotonic() - started) * 1000.0
@@ -241,7 +245,7 @@ class DataLakeWaveScheduler:
                         optional_skip=True,
                     )
                 )
-                return WaveTaskOutcome(
+                outcome = WaveTaskOutcome(
                     dataset_key=dataset_key,
                     status="skipped",
                     rows_fetched=0,
@@ -249,32 +253,62 @@ class DataLakeWaveScheduler:
                     duration_ms=elapsed_ms,
                     error_message=payload.degraded_reason or "optional_skip",
                 )
-
-            wm_status: Literal["ready", "degraded"] = (
-                "degraded" if payload.degraded_reason else "ready"
-            )
-            commit = self._writer.write_partition(
-                dataset_key,
-                payload.frame,
-                partition_key=payload.partition_key,
-                options=LakeWriteOptions(
-                    source=payload.source,
-                    status=wm_status,
-                    degraded_reason=payload.degraded_reason,
-                    merge_existing=True,
-                    run_id=uuid.uuid4().hex,
+            else:
+                gate_outcome = self._dq_gate.evaluate(
+                    dataset_key,
+                    payload.frame,
                     target_date=target_date,
+                    source_degraded_reason=payload.degraded_reason,
+                )
+                wm_status: Literal["ready", "degraded"] = (
+                    "degraded" if gate_outcome.status == "degraded" else "ready"
+                )
+                commit = self._writer.write_partition(
+                    dataset_key,
+                    gate_outcome.frame,
+                    partition_key=payload.partition_key,
+                    options=LakeWriteOptions(
+                        source=payload.source,
+                        status=wm_status,
+                        degraded_reason=gate_outcome.degraded_reason,
+                        merge_existing=True,
+                        run_id=uuid.uuid4().hex,
+                        target_date=target_date,
+                        duration_ms=(time.monotonic() - started) * 1000.0,
+                    ),
+                )
+                outcome = WaveTaskOutcome(
+                    dataset_key=dataset_key,
+                    status="degraded" if gate_outcome.degraded_reason else "success",
+                    rows_fetched=payload.frame.height,
+                    rows_written=gate_outcome.frame.height,
                     duration_ms=(time.monotonic() - started) * 1000.0,
-                ),
+                    generation_id=commit.lake_generation_id,
+                    error_message=gate_outcome.degraded_reason,
+                )
+        except LakeDQGateError as exc:
+            elapsed_ms = (time.monotonic() - started) * 1000.0
+            detail = str(exc)
+            self._store.record_ingestion_run(
+                IngestionRunInput(
+                    wave=effective_wave,
+                    dataset_key=dataset_key,
+                    target_date=target_date,
+                    status="failed",
+                    rows_fetched=0,
+                    rows_written=0,
+                    duration_ms=elapsed_ms,
+                    error_message=detail,
+                    update_watermark_status="failed",
+                )
             )
-            return WaveTaskOutcome(
+            outcome = WaveTaskOutcome(
                 dataset_key=dataset_key,
-                status="degraded" if payload.degraded_reason else "success",
-                rows_fetched=payload.frame.height,
-                rows_written=payload.frame.height,
-                duration_ms=(time.monotonic() - started) * 1000.0,
-                generation_id=commit.lake_generation_id,
-                error_message=payload.degraded_reason,
+                status="failed",
+                rows_fetched=0,
+                rows_written=0,
+                duration_ms=elapsed_ms,
+                error_message=detail,
             )
         except EmptySuspectError as exc:
             elapsed_ms = (time.monotonic() - started) * 1000.0
@@ -303,7 +337,7 @@ class DataLakeWaveScheduler:
                         disposition="open",
                     )
                 )
-            return WaveTaskOutcome(
+            outcome = WaveTaskOutcome(
                 dataset_key=dataset_key,
                 status="empty_suspect",
                 rows_fetched=exc.row_count,
@@ -334,7 +368,7 @@ class DataLakeWaveScheduler:
                 dataset_key=dataset_key,
                 error=detail,
             )
-            return WaveTaskOutcome(
+            outcome = WaveTaskOutcome(
                 dataset_key=dataset_key,
                 status="failed",
                 rows_fetched=0,
@@ -342,6 +376,7 @@ class DataLakeWaveScheduler:
                 duration_ms=elapsed_ms,
                 error_message=detail,
             )
+        return outcome
 
     def run_date_range(
         self,

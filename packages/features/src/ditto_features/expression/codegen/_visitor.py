@@ -133,8 +133,8 @@ def _compile_literal_or_reference(
     match node:
         case IdentifierNode(name=name):
             col_name = name
-        case ColumnRefNode(column=column):
-            col_name = column
+        case ColumnRefNode(dataset=dataset, column=column):
+            col_name = f"{dataset}.{column}"
         case FeatureRefNode(name=name):
             col_name = name
         case NumberNode(value=value):
@@ -259,10 +259,10 @@ def _window_availability(
         position = row_clock.shift(1).rolling_max(period, min_samples=1).over(entity)
         lagged = pl.max_horizontal(anchor.shift(period).over(entity), position)
         return lagged if node.name == "ts_delay" else pl.max_horizontal(anchor, lagged)
-    shifted = pl.max_horizontal(anchor, row_clock).shift(1)
+    combined = pl.max_horizontal(anchor, row_clock)
     if node.name == "ts_ema" and period > 1:
-        return shifted.cum_max().forward_fill().over(entity)
-    return shifted.rolling_max(period, min_samples=1).over(entity)
+        return combined.cum_max().forward_fill().over(entity)
+    return combined.rolling_max(period, min_samples=1).over(entity)
 
 
 def _section_availability(

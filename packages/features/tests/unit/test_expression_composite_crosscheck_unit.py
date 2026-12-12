@@ -8,17 +8,14 @@ reference because Polars cannot directly nest windows with different keys.
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import polars as pl
+from packages.features.tests.unit._expression_helpers import cx
 
 _ENTITY = "instrument_id"
 _TIME = "trade_date"
 
 
-def test_abs_of_ts_delta_matches_reference(
-    sample_frame: pl.DataFrame, cx: SimpleNamespace
-) -> None:
+def test_abs_of_ts_delta_matches_reference(sample_frame: pl.DataFrame) -> None:
     """abs(ts_delta(close, 1)) — scalar wrapping a ts operator."""
     node = cx.call_node("abs", cx.call_node("ts_delta", cx.col("close"), cx.num(1)))
     engine = cx.compile(node)
@@ -27,9 +24,7 @@ def test_abs_of_ts_delta_matches_reference(
     cx.assert_expr_matches_reference(sample_frame, engine=engine, reference=reference)
 
 
-def test_cs_zscore_of_abs_matches_reference(
-    sample_frame: pl.DataFrame, cx: SimpleNamespace
-) -> None:
+def test_cs_zscore_of_abs_matches_reference(sample_frame: pl.DataFrame) -> None:
     """cs_zscore(abs(close)) — cs wrapping a scalar (no ts, so no nested over)."""
     node = cx.call_node("cs_zscore", cx.call_node("abs", cx.col("close")))
     engine = cx.compile(node)
@@ -40,9 +35,7 @@ def test_cs_zscore_of_abs_matches_reference(
     cx.assert_expr_matches_reference(sample_frame, engine=engine, reference=reference)
 
 
-def test_if_else_on_ts_delta_matches_reference(
-    sample_frame: pl.DataFrame, cx: SimpleNamespace
-) -> None:
+def test_if_else_on_ts_delta_matches_reference(sample_frame: pl.DataFrame) -> None:
     """if_else(ts_delta(close,1) > 0, volume, close) — binary + ts + if_else."""
     cond = cx.binary(
         ">", cx.call_node("ts_delta", cx.col("close"), cx.num(1)), cx.num(0)
@@ -54,9 +47,7 @@ def test_if_else_on_ts_delta_matches_reference(
     cx.assert_expr_matches_reference(sample_frame, engine=engine, reference=reference)
 
 
-def test_coalesce_of_ts_delays_matches_reference(
-    sample_frame: pl.DataFrame, cx: SimpleNamespace
-) -> None:
+def test_coalesce_of_ts_delays_matches_reference(sample_frame: pl.DataFrame) -> None:
     """coalesce(ts_delay(close,2), ts_delay(close,1), close) — multi-arg coalesce."""
     node = cx.call_node(
         "coalesce",
@@ -73,27 +64,18 @@ def test_coalesce_of_ts_delays_matches_reference(
     cx.assert_expr_matches_reference(sample_frame, engine=engine, reference=reference)
 
 
-def test_round_of_ts_mean_matches_reference(
-    sample_frame: pl.DataFrame, cx: SimpleNamespace
-) -> None:
+def test_round_of_ts_mean_matches_reference(sample_frame: pl.DataFrame) -> None:
     """round(ts_mean(close, 3), 2) — scalar wrapping a rolling-window ts op."""
     node = cx.call_node(
         "round", cx.call_node("ts_mean", cx.col("close"), cx.num(3)), cx.num(2)
     )
     engine = cx.compile(node)
-    mean = (
-        pl.col("close")
-        .shift(1)
-        .rolling_mean(window_size=3, min_samples=3)
-        .over(_ENTITY)
-    )
+    mean = pl.col("close").rolling_mean(window_size=3, min_samples=3).over(_ENTITY)
     reference = mean.round(2)
     cx.assert_expr_matches_reference(sample_frame, engine=engine, reference=reference)
 
 
-def test_clip_of_ts_corr_matches_reference(
-    sample_frame: pl.DataFrame, cx: SimpleNamespace
-) -> None:
+def test_clip_of_ts_corr_matches_reference(sample_frame: pl.DataFrame) -> None:
     """clip(ts_corr(close, volume, 3), -1, 1) — scalar wrapping ts_corr."""
     node = cx.call_node(
         "clip",
@@ -103,8 +85,8 @@ def test_clip_of_ts_corr_matches_reference(
     )
     engine = cx.compile(node)
     corr = pl.rolling_corr(
-        pl.col("close").shift(1),
-        pl.col("volume").shift(1),
+        pl.col("close"),
+        pl.col("volume"),
         window_size=3,
         min_samples=3,
     ).over(_ENTITY)
@@ -113,7 +95,7 @@ def test_clip_of_ts_corr_matches_reference(
 
 
 def test_abs_of_cs_zscore_minus_cs_demean_matches_reference(
-    sample_frame: pl.DataFrame, cx: SimpleNamespace
+    sample_frame: pl.DataFrame,
 ) -> None:
     """abs(cs_zscore(close)) - cs_demean(volume) — composed cs + scalar ops."""
     node = cx.binary(

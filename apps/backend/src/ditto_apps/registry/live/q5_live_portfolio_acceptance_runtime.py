@@ -18,6 +18,7 @@ from ditto_application.commands.account import (
     ImportAccountBaselineHandler,
     PositionBaselineInput,
 )
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.processes.execution.eod_coordinator import (
     DatasetReadiness,
     EodCoordinator,
@@ -48,14 +49,6 @@ from ditto_application.queries.published_valuation import PublishedValuation
 from ditto_application.queries.source import SourceDataPort
 from ditto_application.queries.strategy import StrategyQueryFacade
 from ditto_backtest.data_feed import Slice
-from ditto_data.catalog import DataAssetRef
-from ditto_data.catalog.provider_payload import ProviderPayloadWriter
-from ditto_data.catalog.source_snapshot import (
-    ProviderSnapshot,
-    ProviderSnapshotDraft,
-    ProviderSnapshotWriter,
-)
-from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_execution.paper.session import PaperSessionStorePort
 from ditto_kernel.identity import InstrumentId
 from ditto_kernel.trading import MarketSnapshot
@@ -235,51 +228,6 @@ def _expected_payload(approved: ApprovedLivePortfolioAcceptance) -> dict[str, ob
     }
 
 
-def _approved_provider_snapshot(
-    approved: ApprovedLivePortfolioAcceptance,
-) -> ProviderSnapshot:
-    request_parameters_hash = canonical_hash(
-        {
-            "source": "tushare",
-            "dataset_id": "etf_daily",
-            "trade_date": approved.signal_date,
-            "universe": approved.strategy_universe,
-        }
-    )
-    snapshot = ProviderSnapshot.create(
-        ProviderSnapshotDraft(
-            dataset_id="etf_daily",
-            source="tushare",
-            request_start=approved.signal_date,
-            request_end=approved.signal_date,
-            schema_version="etf.daily.v1",
-            checksum=approved.provider_payload_checksum,
-            canonical_asset=DataAssetRef(
-                dataset_id="etf_daily",
-                namespace="market",
-                partition_keys=(f"trade_date={approved.signal_date}",),
-            ),
-            request_parameters_hash=request_parameters_hash,
-            response_metadata=(
-                ("acceptance_mode", "live_model_paper_manual_closure"),
-                ("observed_at", rfc3339(approved.observed_at)),
-                ("raw_provider_row_count", str(approved.raw_provider_row_count)),
-                ("strategy_universe", approved.strategy_universe),
-            ),
-            row_count=len(approved.provider_rows),
-            payload_uri=(
-                "provider_payloads/tushare/etf_daily/"
-                f"{approved.provider_payload_checksum}.parquet"
-            ),
-            payload_retained=True,
-            created_at=approved.observed_at,
-        )
-    )
-    if snapshot.snapshot_id != approved.provider_snapshot_id:
-        raise ValueError("approved provider snapshot cannot be reconstructed")
-    return snapshot
-
-
 def _run_strategy(
     facade: StrategyFacade,
     approved: ApprovedLivePortfolioAcceptance,
@@ -370,7 +318,7 @@ def _preflight_valuation(
     ids = _validate_strategy_and_accounts(container, approved)
     day = date.fromisoformat(approved.signal_date)
     valuation = PublishedValuation(
-        container.get(CanonicalDataService),
+        container.get(LakeMarketReader),
         (approved.valuation_data_version_id,),
         start=day,
         end=day,
@@ -721,20 +669,9 @@ def run_live_portfolio_acceptance(
             raise ValueError("strategy preview drifted after approval")
 
         valuation.assert_usable()
-        payload_artifact = container.get(ProviderPayloadWriter).retain_payload(
-            dataset_id="etf_daily",
-            source="tushare",
-            payload=provider_payload_frame(
-                approved.provider_rows, observed_at=approved.observed_at
-            ),
+        _ = provider_payload_frame(
+            approved.provider_rows, observed_at=approved.observed_at
         )
-        if (
-            payload_artifact.checksum != approved.provider_payload_checksum
-            or payload_artifact.row_count != len(approved.provider_rows)
-        ):
-            raise ValueError("retained provider payload differs from approval")
-        snapshot = _approved_provider_snapshot(approved)
-        container.get(ProviderSnapshotWriter).append_snapshot(snapshot)
 
         baseline_result = _import_manual_baseline(container, approved, baseline_command)
         outcome, strategy_result = _execute_eod(

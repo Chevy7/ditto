@@ -26,10 +26,6 @@ from ditto_application.queries.portfolio_history import (
     PaperHistoryRequest,
 )
 from ditto_apps.registry.container import make_app_container
-from ditto_data.catalog import DataAssetRef
-from ditto_data.catalog.provider_payload import FilesystemProviderPayloadStore
-from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotDraft
-from ditto_data.catalog.source_snapshot_store import SQLiteProviderSnapshotStore
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_kernel.identity import InstrumentId
@@ -86,34 +82,9 @@ def _seed(root: Path) -> str:
                 ],
             }
         )
-        artifact = FilesystemProviderPayloadStore(root).retain_payload(
-            dataset_id="stock_daily",
-            source="paper_history_fixture",
-            payload=payload,
+        data_version = publish_fixture_prices(
+            root, payload, "paper-history-fixture", NOW
         )
-        snapshot = ProviderSnapshot.create(
-            ProviderSnapshotDraft(
-                dataset_id="stock_daily",
-                source="paper_history_fixture",
-                request_start="2026-03-02",
-                request_end="2026-03-04",
-                schema_version="market.stock_daily.v1",
-                checksum=artifact.checksum,
-                canonical_asset=DataAssetRef(
-                    dataset_id="stock_daily",
-                    namespace="market",
-                    partition_keys=("trade_date=2026-03-02",),
-                ),
-                request_parameters_hash="sha256:paper-history-request-v1",
-                response_metadata=(("fixture", "paper-history-live"),),
-                row_count=artifact.row_count,
-                payload_uri=artifact.uri,
-                payload_retained=True,
-                created_at=NOW,
-            )
-        )
-        SQLiteProviderSnapshotStore(client).append_snapshot(snapshot)
-        data_version = publish_fixture_prices(root, payload, snapshot.snapshot_id, NOW)
 
         journal = SqliteAccountEventJournal(trading_client)
         store = SqlitePaperSessionStore(trading_client)

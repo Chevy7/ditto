@@ -1,4 +1,6 @@
-"""Explicit saved snapshot export for personal local research."""
+"""Explicit saved snapshot export for personal local research (Data Layer v2)."""
+
+from __future__ import annotations
 
 from dataclasses import asdict
 from pathlib import Path
@@ -7,11 +9,13 @@ from ditto_analysis.errors import ExperimentIntegrityError
 from ditto_analysis.research.artifact_service import ResearchArtifactService
 from ditto_analysis.research.catalog_service import ResearchCatalogService
 from ditto_analysis.research.specs import DatasetSnapshot
-from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
-from ditto_data.services.canonical_data import CanonicalDataService
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.research_dataset_inputs import validate_research_input_versions
+from ditto_application.lake_market import LakeMarketReader
+from ditto_application.research_dataset_inputs import (
+    parse_lake_version_id,
+    validate_research_input_versions,
+)
 
 __all__ = ["ResearchDatasetExport"]
 
@@ -23,6 +27,7 @@ _SOURCE_USAGE_CONSTRAINTS: dict[str, str] = {
     "tushare": "personal_local_research_only",
     "fuyao": "personal_local_research_only",
     "fred": "personal_local_research_only",
+    "chinabond": "personal_local_research_only",
 }
 
 
@@ -34,13 +39,11 @@ class ResearchDatasetExport:
         *,
         research_artifact_service: ResearchArtifactService,
         research_catalog_service: ResearchCatalogService,
-        snapshots: ProviderSnapshotReader,
-        canonical: CanonicalDataService,
+        lake_market: LakeMarketReader,
     ) -> None:
         self._artifacts = research_artifact_service
         self._catalog = research_catalog_service
-        self._snapshots = snapshots
-        self._canonical = canonical
+        self._lake_market = lake_market
 
     def export(
         self, snapshot: DatasetSnapshot, fmt: str, path: Path
@@ -56,7 +59,7 @@ class ResearchDatasetExport:
             raise ExperimentIntegrityError(
                 "research export requires the exact saved snapshot"
             )
-        validate_research_input_versions(snapshot.resolved_inputs, self._canonical)
+        validate_research_input_versions(snapshot.resolved_inputs, self._lake_market)
         usage_constraints = self._check_inputs(snapshot)
         root = self._artifacts.artifact_root
         target = path if path.is_absolute() else root / path
@@ -65,14 +68,14 @@ class ResearchDatasetExport:
         except ValueError as error:
             raise AppQueryError("导出目标必须位于研究工件目录内") from error
         frame = self._artifacts.read_verified_snapshot(snapshot)
-        validate_research_input_versions(snapshot.resolved_inputs, self._canonical)
+        validate_research_input_versions(snapshot.resolved_inputs, self._lake_market)
         return self._artifacts.export_dataset(
             relative,
             frame,
             fmt=fmt,
             table_name=snapshot.dataset_id.replace("-", "_"),
             validate=lambda: validate_research_input_versions(
-                snapshot.resolved_inputs, self._canonical
+                snapshot.resolved_inputs, self._lake_market
             ),
             provenance={
                 **asdict(snapshot),
@@ -80,6 +83,19 @@ class ResearchDatasetExport:
                 "source_usage": usage_constraints,
             },
         )
+
+    def _resolve_source_name(self, snapshot_id: str) -> str | None:
+        parsed = parse_lake_version_id(snapshot_id)
+        if parsed is not None:
+            dataset_key, _gen = parsed
+            wm = self._lake_market.control_store.get_watermark(dataset_key)
+            return wm.source if wm is not None else None
+        if snapshot_id.startswith("snapshot:"):
+            _prefix, _sep, rest = snapshot_id.partition(":")
+            source_part = rest.partition(":")[0]
+            if source_part:
+                return source_part
+        return None
 
     def _check_inputs(self, snapshot: DatasetSnapshot) -> dict[str, str]:
         """Verify input versions, universe bindings and the source closure."""
@@ -124,16 +140,16 @@ class ResearchDatasetExport:
             raise AppQueryError("研究输入与来源快照汇总身份不一致")
         usage_constraints: dict[str, str] = {}
         for snapshot_id in snapshot.source_snapshot_ids:
-            source = self._snapshots.get_snapshot(snapshot_id)
-            if source is None or source.snapshot_id != source.expected_snapshot_id():
+            source_name = self._resolve_source_name(snapshot_id)
+            if source_name is None:
                 raise AppQueryError("导出来源快照不存在或身份不完整")
-            constraint = _SOURCE_USAGE_CONSTRAINTS.get(source.source)
+            constraint = _SOURCE_USAGE_CONSTRAINTS.get(source_name)
             if constraint is None:
                 raise AppQueryError(
                     "来源使用约束未声明, 拒绝导出",
                     details={
                         "source_snapshot_id": snapshot_id,
-                        "source": source.source,
+                        "source": source_name,
                     },
                 )
             usage_constraints[snapshot_id] = constraint

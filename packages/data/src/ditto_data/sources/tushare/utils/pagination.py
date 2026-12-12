@@ -35,7 +35,6 @@ _DOCUMENTED_PAGE_SIZES: dict[str, int] = {
     "top_list": 10000,  # doc_id=106，必须指定 trade_date
     "top_inst": 10000,  # doc_id=107，必须指定 trade_date
     "etf_basic": 5000,  # doc_id=385
-    "etf_limit": 3000,  # doc_id=491
     "etf_share_size": 5000,  # doc_id=408
     "daily": 6000,  # doc_id=27，停牌不出行
     "fund_daily": 5000,  # doc_id=127，5000 积分起
@@ -82,8 +81,6 @@ _DOCUMENTED_PAGE_SIZES: dict[str, int] = {
     # 单页。两者接入晚于 #431 定档故此前落默认 2000。
     "margin_detail": 6000,  # doc_id=59
     "fund_share": 2000,  # doc_id=207
-    # 2026-11-30 实测网关：公募持仓的市场和单组名册均可按 6000 行翻页。
-    "fund_portfolio": 6000,
 }
 
 _DEFAULT_PAGE_SIZE = 2000

@@ -1,146 +1,90 @@
-"""Tests for MetadataService.resolve_instrument_identifier unified entry."""
+"""Tests for MetadataService.instrument.resolve_instrument_identifier unified entry."""
 
-from unittest.mock import MagicMock
+from __future__ import annotations
 
-import polars as pl
+from datetime import date
+from pathlib import Path
+
 import pytest
 from ditto_data.services.metadata_service import MetadataService
-from ditto_data.sources.exchange_transformers import ExchangeTransformers
-from ditto_data.sources.tushare.transformer import TushareExchangeTransformer
-from ditto_kernel import NoIdentifierProvidedError
+from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_kernel import AmbiguousTickerError, NoIdentifierProvidedError
 
 
 @pytest.fixture
-def mock_dependencies() -> dict[str, MagicMock]:
-    """创建 MetadataService 的 mock 依赖."""
-    return {
-        "instrument_reader": MagicMock(),
-        "instrument_writer": MagicMock(),
-        "name_history_reader": MagicMock(),
-        "name_history_writer": MagicMock(),
-        "calendar_reader": MagicMock(),
-        "calendar_writer": MagicMock(),
-        "industry_reader": MagicMock(),
-        "industry_writer": MagicMock(),
-        "industry_mapping_reader": MagicMock(),
-        "industry_mapping_writer": MagicMock(),
-        "universe_reader": MagicMock(),
-        "universe_writer": MagicMock(),
-        "rebalance_reader": MagicMock(),
-        "rebalance_writer": MagicMock(),
-        "instrument_id_allocator": MagicMock(),
-        "index_composition_reader": MagicMock(),
-    }
-
-
-@pytest.fixture
-def exchange_transformers() -> ExchangeTransformers:
-    """创建 ExchangeTransformers 实例."""
-    return ExchangeTransformers(tushare=TushareExchangeTransformer())
-
-
-def _make_service(
-    mock_dependencies: dict[str, MagicMock],
-    exchange_transformers: ExchangeTransformers,
-) -> MetadataService:
-    """构建 MetadataService 实例的辅助函数."""
-    return MetadataService(
-        **mock_dependencies,
-        exchange_transformers=exchange_transformers,
+def control_store(tmp_path: Path) -> StateControlStore:
+    """Create a real tmp StateControlStore seeded with test instruments."""
+    store = StateControlStore(tmp_path / "state")
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=1_000_001,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="平安银行",
+                asset_class="stock",
+                exchange="SZSE",
+                list_date=date(1991, 4, 3),
+                is_active=True,
+            ),
+            InstrumentMasterRow(
+                instrument_id=1_000_002,
+                ts_code="600519.SH",
+                ticker="600519",
+                name="贵州茅台",
+                asset_class="stock",
+                exchange="SSE",
+                list_date=date(2001, 8, 27),
+                is_active=True,
+            ),
+        ]
     )
+    return store
+
+
+@pytest.fixture
+def service(control_store: StateControlStore) -> MetadataService:
+    """Build MetadataService backed by real StateControlStore."""
+    return MetadataService(control_store=control_store)
 
 
 @pytest.mark.unit
 class TestResolveInstrumentIdentifier:
     """测试 resolve_instrument_identifier 统一入口."""
 
-    def test_instrument_id_queries_existence(
-        self,
-        mock_dependencies: dict[str, MagicMock],
-        exchange_transformers: ExchangeTransformers,
-    ) -> None:
-        """传入 instrument_id 时应查询 metadata，存在则返回 InstrumentId."""
-        mock_dependencies["instrument_reader"].get_by_instrument_id.return_value = {
-            "instrument_id": 1000001
-        }
-
-        service = _make_service(mock_dependencies, exchange_transformers)
-
+    def test_instrument_id_queries_existence(self, service: MetadataService) -> None:
+        """传入 instrument_id 时应查询 StateControlStore，存在则返回 int."""
         result = service.instrument.resolve_instrument_identifier(
-            instrument_id=1000001,
+            instrument_id=1_000_001,
             source="tushare",
         )
 
         assert isinstance(result, int)
-        assert result == 1000001
-        # 必须调用 reader 查询存在性
-        mock_dependencies[
-            "instrument_reader"
-        ].get_by_instrument_id.assert_called_once_with(1000001)
+        assert result == 1_000_001
 
     def test_instrument_id_not_found_returns_none(
-        self,
-        mock_dependencies: dict[str, MagicMock],
-        exchange_transformers: ExchangeTransformers,
+        self, service: MetadataService
     ) -> None:
         """传入不存在的 instrument_id 时应返回 None，不抛异常."""
-        mock_dependencies["instrument_reader"].get_by_instrument_id.return_value = None
-
-        service = _make_service(mock_dependencies, exchange_transformers)
-
         result = service.instrument.resolve_instrument_identifier(
-            instrument_id=9999999,
+            instrument_id=9_999_999,
             source="tushare",
         )
 
         assert result is None
 
-    def test_standard_ticker_to_instrument_id(
-        self,
-        mock_dependencies: dict[str, MagicMock],
-        exchange_transformers: ExchangeTransformers,
-    ) -> None:
-        """standard_ticker 应解析为 InstrumentId."""
-        mock_dependencies[
-            "instrument_reader"
-        ].resolve_instrument_id.return_value = 1000001
-
-        service = _make_service(mock_dependencies, exchange_transformers)
-
+    def test_standard_ticker_to_instrument_id(self, service: MetadataService) -> None:
+        """standard_ticker 应转换为 Tushare 代码并解析为 instrument_id."""
         result = service.instrument.resolve_instrument_identifier(
             standard_ticker="000001.XSHE",
             source="tushare",
         )
 
         assert isinstance(result, int)
-        assert result == 1000001
-        # standard_ticker "000001.XSHE" -> tushare source_ticker "000001.SZ"
-        mock_dependencies[
-            "instrument_reader"
-        ].resolve_instrument_id.assert_called_once_with("000001.SZ", "tushare", None)
+        assert result == 1_000_001
 
-    def test_ticker_to_instrument_id(
-        self,
-        mock_dependencies: dict[str, MagicMock],
-        exchange_transformers: ExchangeTransformers,
-    ) -> None:
-        """ticker 应解析为 InstrumentId."""
-        mock_dependencies[
-            "instrument_reader"
-        ].find_securities.return_value = pl.DataFrame(
-            {
-                "instrument_id": [1000001],
-                "source_ticker": ["600519.SH"],
-                "name": ["贵州茅台"],
-                "ticker": ["600519"],
-            }
-        )
-        mock_dependencies[
-            "instrument_reader"
-        ].resolve_instrument_id.return_value = 1000001
-
-        service = _make_service(mock_dependencies, exchange_transformers)
-
+    def test_ticker_to_instrument_id(self, service: MetadataService) -> None:
+        """唯一裸 ticker 应解析为 instrument_id."""
         result = service.instrument.resolve_instrument_identifier(
             ticker="600519",
             source="tushare",
@@ -148,59 +92,30 @@ class TestResolveInstrumentIdentifier:
         )
 
         assert isinstance(result, int)
-        assert result == 1000001
-        mock_dependencies[
-            "instrument_reader"
-        ].resolve_instrument_id.assert_called_once_with("600519.SH", "tushare", None)
+        assert result == 1_000_002
 
-    def test_priority_instrument_id_over_ticker(
-        self,
-        mock_dependencies: dict[str, MagicMock],
-        exchange_transformers: ExchangeTransformers,
-    ) -> None:
+    def test_priority_instrument_id_over_ticker(self, service: MetadataService) -> None:
         """同时传入 instrument_id 和 ticker 时，instrument_id 优先."""
-        mock_dependencies["instrument_reader"].get_by_instrument_id.return_value = {
-            "instrument_id": 1000001
-        }
-
-        service = _make_service(mock_dependencies, exchange_transformers)
-
         result = service.instrument.resolve_instrument_identifier(
-            instrument_id=1000001,
+            instrument_id=1_000_001,
             ticker="600519",
             source="tushare",
         )
 
         assert isinstance(result, int)
-        assert result == 1000001
-        # ticker 不应触发 find_securities 查询
-        mock_dependencies["instrument_reader"].find_securities.assert_not_called()
+        assert result == 1_000_001
 
     def test_no_identifier_raises_no_identifier_provided_error(
-        self,
-        mock_dependencies: dict[str, MagicMock],
-        exchange_transformers: ExchangeTransformers,
+        self, service: MetadataService
     ) -> None:
         """未提供任何标识符时应抛出 NoIdentifierProvidedError."""
-        service = _make_service(mock_dependencies, exchange_transformers)
-
         with pytest.raises(NoIdentifierProvidedError):
             service.instrument.resolve_instrument_identifier(
                 source="tushare",
             )
 
-    def test_ticker_not_found_returns_none(
-        self,
-        mock_dependencies: dict[str, MagicMock],
-        exchange_transformers: ExchangeTransformers,
-    ) -> None:
-        """ticker 解析后找不到映射时应返回 None，不抛异常."""
-        mock_dependencies[
-            "instrument_reader"
-        ].find_securities.return_value = pl.DataFrame()
-
-        service = _make_service(mock_dependencies, exchange_transformers)
-
+    def test_ticker_not_found_returns_none(self, service: MetadataService) -> None:
+        """ticker 找不到对应标的时应返回 None，不抛异常."""
         result = service.instrument.resolve_instrument_identifier(
             ticker="999999",
             source="tushare",
@@ -210,17 +125,11 @@ class TestResolveInstrumentIdentifier:
         assert result is None
 
     def test_standard_ticker_not_found_returns_none(
-        self,
-        mock_dependencies: dict[str, MagicMock],
-        exchange_transformers: ExchangeTransformers,
+        self, service: MetadataService
     ) -> None:
-        """standard_ticker 解析后找不到映射时应返回 None，不抛异常."""
-        mock_dependencies["instrument_reader"].resolve_instrument_id.return_value = None
-
-        service = _make_service(mock_dependencies, exchange_transformers)
-
+        """standard_ticker 找不到对应标的时应返回 None，不抛异常."""
         result = service.instrument.resolve_instrument_identifier(
-            standard_ticker="000001.XSHE",
+            standard_ticker="999999.XSHE",
             source="tushare",
         )
 
@@ -228,25 +137,90 @@ class TestResolveInstrumentIdentifier:
 
     def test_asof_passed_to_resolve_instrument_id(
         self,
-        mock_dependencies: dict[str, MagicMock],
-        exchange_transformers: ExchangeTransformers,
+        control_store: StateControlStore,
+        service: MetadataService,
     ) -> None:
-        """asof 参数应正确传递给 resolve_instrument_id."""
-        mock_dependencies[
-            "instrument_reader"
-        ].resolve_instrument_id.return_value = 1000001
+        """asof 参数应按半开区间在 StateControlStore.instrument_alias 上解析."""
+        control_store.upsert_instruments(
+            [
+                InstrumentMasterRow(
+                    instrument_id=1_000_003,
+                    ts_code="000001_NEW.SZ",
+                    ticker="000001_NEW",
+                    name="更名标的",
+                    asset_class="stock",
+                    exchange="SZSE",
+                    list_date=date(2025, 1, 1),
+                    is_active=True,
+                )
+            ]
+        )
+        control_store.upsert_alias(
+            instrument_id=1_000_001,
+            source="tushare",
+            alias_code="000001.SZ",
+            effective_from=date(2020, 1, 1),
+            effective_to=date(2025, 1, 1),
+        )
+        control_store.upsert_alias(
+            instrument_id=1_000_003,
+            source="tushare",
+            alias_code="000001.SZ",
+            effective_from=date(2025, 1, 1),
+            effective_to=None,
+        )
 
-        service = _make_service(mock_dependencies, exchange_transformers)
-
-        result = service.instrument.resolve_instrument_identifier(
+        early = service.instrument.resolve_instrument_identifier(
             standard_ticker="000001.XSHE",
             source="tushare",
             asof="2024-01-01",
         )
-
-        assert result == 1000001
-        mock_dependencies[
-            "instrument_reader"
-        ].resolve_instrument_id.assert_called_once_with(
-            "000001.SZ", "tushare", "2024-01-01"
+        later = service.instrument.resolve_instrument_identifier(
+            standard_ticker="000001.XSHE",
+            source="tushare",
+            asof="2025-06-01",
         )
+
+        assert early == 1_000_001
+        assert later == 1_000_003
+
+    def test_ambiguous_ticker_raises_error(
+        self,
+        control_store: StateControlStore,
+        service: MetadataService,
+    ) -> None:
+        """多只标的共享同一裸 ticker 时应抛出 AmbiguousTickerError."""
+        control_store.upsert_instruments(
+            [
+                InstrumentMasterRow(
+                    instrument_id=3_000_001,
+                    ts_code="000001.SH",
+                    ticker="000001",
+                    name="上证指数",
+                    asset_class="index",
+                    exchange="SSE",
+                    list_date=date(1990, 12, 19),
+                    is_active=True,
+                )
+            ]
+        )
+
+        with pytest.raises(AmbiguousTickerError):
+            service.instrument.resolve_instrument_identifier(
+                ticker="000001",
+                source="tushare",
+            )
+
+    def test_positional_shorthand_resolves_id_ts_code_and_ticker(
+        self, service: MetadataService
+    ) -> None:
+        """单参数位置调用继续兼容 int ID / ts_code / standard_ticker / 裸 ticker."""
+        assert service.instrument.resolve_instrument_identifier(1_000_001) == 1_000_001
+        assert (
+            service.instrument.resolve_instrument_identifier("600519.SH") == 1_000_002
+        )
+        assert (
+            service.instrument.resolve_instrument_identifier("000001.XSHE") == 1_000_001
+        )
+        assert service.instrument.resolve_instrument_identifier("600519") == 1_000_002
+        assert service.instrument.resolve_instrument_identifier(9_999_999) is None

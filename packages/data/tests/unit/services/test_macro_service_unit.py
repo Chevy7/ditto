@@ -1,342 +1,212 @@
-"""Unit tests for MacroService."""
+"""Unit tests for MacroService backed by LakePartitionWriter + LakeQueryService."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import date
-from typing import Any
+from pathlib import Path
 
 import polars as pl
 import pytest
-from ditto_data.models.macro import IndicatorMetadataSpec
-from ditto_data.services.macro_service import MacroQuery, MacroService
-from ditto_kernel.market import MacroCategory, MacroFrequency
+from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.services.macro_service import MacroService
+from ditto_data.state.control_store import StateControlStore
+from ditto_kernel.query_clock import QueryClock
 
 
-@dataclass
-class _IndicatorReadCall:
-    indicator_ids: list[int]
-    start_date: str | None
-    end_date: str | None
-    as_of_date: str | None
+def _seed_calendar(store: StateControlStore) -> None:
+    days: list[tuple[date, bool]] = []
+    for month, num_days in ((5, 31), (6, 30), (7, 31)):
+        for day_num in range(1, num_days + 1):
+            d = date(2026, month, day_num)
+            days.append((d, d.weekday() < 5))
+    store.upsert_trading_calendar("SSE", days)
 
 
-class _IndicatorReader:
-    def __init__(self, frame: pl.DataFrame | None = None) -> None:
-        self.frame = frame if frame is not None else pl.DataFrame()
-        self.calls: list[_IndicatorReadCall] = []
-
-    def get(
-        self,
-        *,
-        indicator_ids: list[int],
-        start_date: str | None = None,
-        end_date: str | None = None,
-        as_of_date: str | None = None,
-    ) -> pl.DataFrame:
-        self.calls.append(
-            _IndicatorReadCall(
-                indicator_ids=indicator_ids,
-                start_date=start_date,
-                end_date=end_date,
-                as_of_date=as_of_date,
-            )
-        )
-        return self.frame.filter(pl.col("indicator_id").is_in(indicator_ids))
+def _build_env(
+    tmp_path: Path,
+) -> tuple[StateControlStore, LakePartitionWriter, MacroService]:
+    store = StateControlStore(tmp_path / "state")
+    _seed_calendar(store)
+    lake_root = tmp_path / "data" / "lake"
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    reader = LakePartitionReader(lake_root=lake_root)
+    cache = LakeHotCache(reader=reader, control_store=store)
+    lake_query = LakeQueryService(cache=cache, control_store=store)
+    service = MacroService(lake_query=lake_query, control_store=store)
+    return store, writer, service
 
 
-class _IndicatorWriter:
-    def __init__(self) -> None:
-        self.frames: list[pl.DataFrame] = []
-
-    def write(self, df: pl.DataFrame) -> int:
-        self.frames.append(df)
-        return df.height
-
-
-class _MetadataReader:
-    def __init__(self, frame: pl.DataFrame) -> None:
-        self.frame = frame
-        self.list_category_calls: list[str | None] = []
-        self.code_calls: list[str] = []
-        self.id_calls: list[int] = []
-
-    def list_by_category(self, category: str | None = None) -> pl.DataFrame:
-        self.list_category_calls.append(category)
-        if category is None:
-            return self.frame
-        return self.frame.filter(pl.col("category") == category)
-
-    def get_by_code(self, code: str) -> pl.DataFrame:
-        self.code_calls.append(code)
-        return self.frame.filter(pl.col("code") == code)
-
-    def get_by_id(self, indicator_id: int) -> pl.DataFrame:
-        self.id_calls.append(indicator_id)
-        return self.frame.filter(pl.col("indicator_id") == indicator_id)
-
-
-class _MetadataWriter:
-    def __init__(self) -> None:
-        self.specs: list[IndicatorMetadataSpec] = []
-        self._ids: dict[str, int] = {}
-
-    def upsert(self, spec: IndicatorMetadataSpec) -> int:
-        self.specs.append(spec)
-        if spec.code not in self._ids:
-            self._ids[spec.code] = len(self._ids) + 100
-        return self._ids[spec.code]
-
-
-def _metadata_frame() -> pl.DataFrame:
-    return pl.DataFrame(
-        {
-            "indicator_id": [1, 2, 3],
-            "code": ["CPI", "M2", "GDP"],
-            "name": ["Consumer Price Index", "Money Supply", "Gross Domestic"],
-            "category": ["prices", "money_supply", "economic"],
-            "frequency": ["monthly", "monthly", "quarterly"],
-            "unit": ["pct", "cny", "cny"],
-        }
-    )
-
-
-def _service(
-    *,
-    indicator_frame: pl.DataFrame | None = None,
-    metadata_frame: pl.DataFrame | None = None,
-) -> tuple[
-    MacroService,
-    _IndicatorReader,
-    _IndicatorWriter,
-    _MetadataReader,
-    _MetadataWriter,
-]:
-    indicator_reader = _IndicatorReader(indicator_frame)
-    indicator_writer = _IndicatorWriter()
-    metadata_reader = _MetadataReader(
-        metadata_frame if metadata_frame is not None else _metadata_frame()
-    )
-    metadata_writer = _MetadataWriter()
-    return (
-        MacroService(
-            indicator_reader=indicator_reader,  # type: ignore[arg-type]
-            indicator_writer=indicator_writer,  # type: ignore[arg-type]
-            metadata_reader=metadata_reader,  # type: ignore[arg-type]
-            metadata_writer=metadata_writer,  # type: ignore[arg-type]
-        ),
-        indicator_reader,
-        indicator_writer,
-        metadata_reader,
-        metadata_writer,
-    )
-
-
-def _macro_write_frame(**extra: Any) -> pl.DataFrame:
-    base: dict[str, list[Any]] = {
-        "indicator_code": ["CPI", "CPI", "GDP"],
-        "indicator_name": ["Consumer Price Index", "Consumer Price Index", "GDP"],
-        "category": ["prices", "prices", "economic"],
-        "frequency": ["monthly", "monthly", "quarterly"],
-        "need_pit": [True, True, False],
-        "date": [date(2026, 1, 31), date(2026, 2, 28), date(2026, 3, 31)],
-        "value": [1.2, 1.4, 5.0],
-    }
-    base.update(extra)
-    return pl.DataFrame(base, strict=False)
-
-
-class TestMacroServiceSaveIndicators:
-    def test_rejects_missing_required_columns(self) -> None:
-        service, _, _, _, _ = _service()
-
-        with pytest.raises(ValueError, match="写入缺少必要列"):
-            service.save_indicators(pl.DataFrame({"indicator_code": ["CPI"]}))
-
-    def test_empty_frame_returns_zero_without_writing(self) -> None:
-        service, _, writer, _, metadata_writer = _service()
-        empty = pl.DataFrame(
-            schema={
-                "indicator_code": pl.String,
-                "indicator_name": pl.String,
-                "category": pl.String,
-                "frequency": pl.String,
-                "need_pit": pl.Boolean,
-                "date": pl.Date,
-                "value": pl.Float64,
-            }
-        )
-
-        result = service.save_indicators(empty)
-
-        assert result.records_written == 0
-        assert writer.frames == []
-        assert metadata_writer.specs == []
-
-    def test_upserts_unique_metadata_and_writes_indicator_rows(self) -> None:
-        service, _, writer, _, metadata_writer = _service()
-
-        result = service.save_indicators(
-            _macro_write_frame(
-                source=[None, None, "stats"],
-                unit=[date(2026, 1, 1), date(2026, 1, 1), date(2026, 1, 1)],
-                description=[42, 42, 42],
-                knowledge_date=[
-                    date(2026, 2, 1),
-                    date(2026, 3, 1),
-                    date(2026, 4, 1),
+def _seed_macro_partitions(writer: LakePartitionWriter) -> None:
+    writer.write_partition(
+        "macro_cn_macro",
+        pl.DataFrame(
+            {
+                "indicator_code": ["CN_BOND_YIELD_10Y", "CN_CPI", "CN_GDP"],
+                "obs_date": [date(2026, 6, 5), date(2026, 5, 31), date(2026, 6, 30)],
+                "period_end": [date(2026, 6, 5), date(2026, 5, 31), date(2026, 6, 30)],
+                "available_date": [
+                    date(2026, 6, 5),
+                    date(2026, 6, 12),
+                    date(2026, 7, 20),
                 ],
-            )
-        )
+                "value": [0.0215, 0.004, 0.051],
+                "frequency": ["daily", "monthly", "quarterly"],
+                "source": ["cn_bond", "tushare", "tushare"],
+            }
+        ),
+        partition_key="all",
+    )
+    writer.write_partition(
+        "macro_us_fred",
+        pl.DataFrame(
+            {
+                "indicator_code": [
+                    "US_BOND_YIELD_10Y",
+                    "US_CPI_INDEX",
+                    "US_CPI_INDEX",
+                ],
+                "series_id": ["DGS10", "CPIAUCSL", "CPIAUCSL"],
+                "obs_date": [date(2026, 6, 5), date(2026, 5, 1), date(2026, 5, 1)],
+                "realtime_start": [
+                    date(2026, 6, 5),
+                    date(2026, 6, 5),
+                    date(2026, 6, 8),
+                ],
+                "realtime_end": [
+                    date(2026, 6, 5),
+                    date(2026, 6, 7),
+                    date(2026, 6, 8),
+                ],
+                "value": [0.0425, 315.1, 315.9],
+                "need_pit": [False, True, True],
+                "frequency": ["daily", "monthly", "monthly"],
+                "unit": ["%", "index", "index"],
+            }
+        ),
+        partition_key="all",
+    )
 
-        assert result.records_written == 3
-        assert [spec.code for spec in metadata_writer.specs] == ["CPI", "GDP"]
-        assert metadata_writer.specs[0].source is None
-        assert metadata_writer.specs[0].description == "42"
-        assert metadata_writer.specs[1].unit == "2026-01-01"
-        assert metadata_writer.specs[1].description == "42"
-        written = writer.frames[0]
-        assert written["indicator_id"].to_list() == [100, 100, 101]
-        assert written["knowledge_date"].dtype == pl.Date
 
-    def test_write_adds_missing_knowledge_date_column(self) -> None:
-        service, _, writer, _, _ = _service()
-
-        result = service.save_indicators(_macro_write_frame())
-
-        assert result.records_written == 3
-        written = writer.frames[0]
-        assert "knowledge_date" in written.columns
-        assert written["knowledge_date"].null_count() == 3
-
-
+@pytest.mark.unit
 class TestMacroServiceFindIndicators:
-    def test_returns_empty_when_metadata_filter_resolves_no_indicators(self) -> None:
-        service, reader, _, metadata_reader, _ = _service()
+    def test_combines_cn_and_us_series_with_strict_pit_visibility(
+        self, tmp_path: Path
+    ) -> None:
+        _, writer, service = _build_env(tmp_path)
+        _seed_macro_partitions(writer)
 
-        result = service.find_indicators(MacroQuery(category=MacroCategory.EMPLOYMENT))
-
-        assert result.is_empty()
-        assert reader.calls == []
-        assert metadata_reader.list_category_calls == [MacroCategory.EMPLOYMENT]
-
-    def test_resolves_codes_deduplicates_and_ignores_unknown_codes(self) -> None:
-        indicator_frame = pl.DataFrame(
+        # Friday 2026-06-05 POST_CLOSE: only CN 10Y bond visible;
+        # US Fri close arrives Monday PRE_OPEN; CN CPI arrives Jun 12.
+        fri_df = service.find_indicators(clock=QueryClock.post_close(date(2026, 6, 5)))
+        assert fri_df.columns == ["code", "date", "value", "region"]
+        assert fri_df.to_dicts() == [
             {
-                "indicator_id": [1],
-                "date": [date(2026, 1, 31)],
-                "value": [1.2],
-                "knowledge_date": [date(2026, 2, 1)],
+                "code": "CN_BOND_YIELD_10Y",
+                "date": date(2026, 6, 5),
+                "value": pytest.approx(0.0215),
+                "region": "cn",
             }
-        )
-        service, reader, _, metadata_reader, _ = _service(
-            indicator_frame=indicator_frame
-        )
-
-        result = service.find_indicators(
-            MacroQuery(
-                indicators=["CPI", "CPI", "UNKNOWN"],
-                start="2026-01-01",
-                end="2026-01-31",
-                asof="2026-02-01",
-            )
-        )
-
-        assert result.height == 1
-        assert result["code"].to_list() == ["CPI"]
-        assert reader.calls == [
-            _IndicatorReadCall(
-                indicator_ids=[1],
-                start_date="2026-01-01",
-                end_date="2026-01-31",
-                as_of_date="2026-02-01",
-            )
         ]
-        assert set(metadata_reader.code_calls) == {"CPI", "UNKNOWN"}
-        assert metadata_reader.id_calls == [1]
 
-    def test_filters_numeric_ids_by_category_and_frequency(self) -> None:
-        indicator_frame = pl.DataFrame(
-            {
-                "indicator_id": [2],
-                "date": [date(2026, 1, 31)],
-                "value": [100.0],
-            }
+        # Monday 2026-06-08 PRE_OPEN: US Fri series (initial CPI=315.1) visible;
+        # Monday ALFRED revision (315.9) not yet visible until Tue PRE_OPEN.
+        mon_df = service.find_indicators(clock=QueryClock.pre_open(date(2026, 6, 8)))
+        mon_values = {r["code"]: (r["value"], r["region"]) for r in mon_df.to_dicts()}
+        assert mon_values == {
+            "CN_BOND_YIELD_10Y": (pytest.approx(0.0215), "cn"),
+            "US_BOND_YIELD_10Y": (pytest.approx(0.0425), "us"),
+            "US_CPI_INDEX": (pytest.approx(315.1), "us"),
+        }
+
+        # Tuesday 2026-06-09 PRE_OPEN: revised US CPI (315.9) replaces 315.1.
+        tue_df = service.find_indicators(clock=QueryClock.pre_open(date(2026, 6, 9)))
+        cpi_rows = tue_df.filter(pl.col("code") == "US_CPI_INDEX")
+        assert cpi_rows.height == 1
+        assert cpi_rows["value"].item() == pytest.approx(315.9)
+
+        # June 12 POST_CLOSE: CN CPI visible, CN GDP (Jul 20) still hidden.
+        jun12_df = service.find_indicators(
+            clock=QueryClock.post_close(date(2026, 6, 12))
         )
-        service, reader, _, _, _ = _service(indicator_frame=indicator_frame)
+        codes_jun12 = set(jun12_df["code"].to_list())
+        assert "CN_CPI" in codes_jun12
+        assert "CN_GDP" not in codes_jun12
 
-        result = service.find_indicators(
-            MacroQuery(
-                indicators=[1, 2, 3, 2],
-                category=MacroCategory.MONEY_SUPPLY,
-                frequency=MacroFrequency.MONTHLY,
-            )
+    def test_filters_by_codes_and_date_range(self, tmp_path: Path) -> None:
+        _, writer, service = _build_env(tmp_path)
+        _seed_macro_partitions(writer)
+
+        filtered = service.find_indicators(
+            codes=["CN_CPI", "US_CPI_INDEX", "UNKNOWN_CODE"],
+            start=date(2026, 5, 1),
+            end=date(2026, 5, 31),
+            clock=QueryClock.post_close(date(2026, 6, 15)),
         )
+        assert filtered["code"].to_list() == ["CN_CPI", "US_CPI_INDEX"]
+        assert filtered["region"].to_list() == ["cn", "us"]
 
-        assert result.height == 1
-        assert result["indicator_id"].to_list() == [2]
-        assert reader.calls[0].indicator_ids == [2]
+        empty = service.find_indicators(
+            codes=["NON_EXISTENT"],
+            clock=QueryClock.post_close(date(2026, 6, 15)),
+        )
+        assert empty.is_empty()
+        assert empty.columns == ["code", "date", "value", "region"]
 
-    def test_returns_data_without_metadata_when_enrichment_metadata_is_missing(
-        self,
+    def test_resolves_clock_from_asof_or_watermark_and_fails_closed_when_empty(
+        self, tmp_path: Path
     ) -> None:
-        indicator_frame = pl.DataFrame(
-            {
-                "indicator_id": [99],
-                "date": [date(2026, 1, 31)],
-                "value": [1.0],
-            }
-        )
-        service, _, _, _, _ = _service(
-            indicator_frame=indicator_frame,
-            metadata_frame=pl.DataFrame(
-                {
-                    "indicator_id": [99],
-                    "code": ["UNLISTED"],
-                    "name": ["Unlisted"],
-                    "category": ["prices"],
-                    "frequency": ["monthly"],
-                    "unit": ["pct"],
-                }
-            ),
-        )
-        service._metadata_reader.frame = pl.DataFrame(  # type: ignore[attr-defined]
-            schema={
-                "indicator_id": pl.Int64,
-                "code": pl.String,
-                "name": pl.String,
-                "category": pl.String,
-                "frequency": pl.String,
-                "unit": pl.String,
-            }
-        )
+        _, writer, service = _build_env(tmp_path)
 
-        result = service.find_indicators(MacroQuery(indicators=[99]))
+        # Empty lake + no watermark + no clock -> fail closed
+        with pytest.raises(ValueError, match="QueryClock"):
+            service.find_indicators()
 
-        assert result.columns == ["indicator_id", "date", "value"]
-        assert result.height == 1
+        # Explicit clock on empty lake returns typed empty DataFrame
+        empty_df = service.find_indicators(asof="2026-06-10")
+        assert empty_df.is_empty()
+        assert empty_df.schema == {
+            "code": pl.String,
+            "date": pl.Date,
+            "value": pl.Float64,
+            "region": pl.String,
+        }
 
-    def test_list_indicators_delegates_to_find_with_date_range_and_category(
-        self,
+        # Once partitions are committed, watermark resolves default clock automatically
+        _seed_macro_partitions(writer)
+        auto_df = service.find_indicators()
+        assert not auto_df.is_empty()
+        assert "CN_BOND_YIELD_10Y" in auto_df["code"].to_list()
+
+
+@pytest.mark.unit
+class TestMacroServiceCatalog:
+    def test_list_indicators_returns_cn_and_us_catalog_with_category_filter(
+        self, tmp_path: Path
     ) -> None:
-        indicator_frame = pl.DataFrame(
-            {
-                "indicator_id": [1],
-                "date": [date(2026, 1, 31)],
-                "value": [1.2],
-            }
-        )
-        service, reader, _, metadata_reader, _ = _service(
-            indicator_frame=indicator_frame
-        )
+        _, _, service = _build_env(tmp_path)
 
-        result = service.list_indicators(
-            start="2026-01-01",
-            end="2026-01-31",
-            category=MacroCategory.PRICES,
-        )
+        catalog = service.list_indicators()
+        assert not catalog.is_empty()
+        assert set(catalog.columns) == {
+            "code",
+            "name",
+            "category",
+            "frequency",
+            "need_pit",
+            "source",
+        }
+        codes = set(catalog["code"].to_list())
+        assert "CN_BOND_YIELD_10Y" in codes
+        assert "CN_CPI" in codes
+        assert "US_CPI_INDEX" in codes
+        assert "US_GDP_QOQ" in codes
 
-        assert result["code"].to_list() == ["CPI"]
-        assert metadata_reader.list_category_calls == [MacroCategory.PRICES]
-        assert reader.calls[0].start_date == "2026-01-01"
-        assert reader.calls[0].end_date == "2026-01-31"
+        rates = service.list_indicators(category="rates")
+        assert not rates.is_empty()
+        assert set(rates["category"].to_list()) == {"rates"}
+        assert "CN_BOND_YIELD_10Y" in rates["code"].to_list()
+
+        service.close()

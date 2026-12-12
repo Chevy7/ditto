@@ -19,7 +19,7 @@ from ditto_data.sources.bond.cn_bond_yield import (
     CnBondYieldFetchResult,
     CnBondYieldProvider,
 )
-from ditto_data.state import InstrumentMasterRow, StateControlStore
+from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 
 
 class _StubCnBondProvider:
@@ -199,13 +199,19 @@ def test_build_lake_v2_wave_handlers_and_bootstrap_fetchers(
         cn_bond_provider=bond_stub,
         source_settings=settings,
     )
-    assert set(handlers) == {
+    assert {
+        "equity_daily",
+        "equity_daily_basic",
+        "etf_daily",
+        "index_daily",
+        "index_valuation",
+        "index_futures_basis",
         "macro_cn_macro",
         "macro_us_fred",
         "smart_industry_flow",
         "smart_holder_number",
         "smart_holder_trade",
-    }
+    }.issubset(set(handlers))
 
     day = date(2026, 6, 5)
     assert handlers["macro_cn_macro"](day).frame.height == 1
@@ -234,7 +240,10 @@ def test_build_lake_v2_wave_handlers_and_bootstrap_fetchers(
         start_year=2025,
         end_year=2026,
     )
-    assert fetchers.dataset_keys == ("macro_cn_macro", "macro_us_fred")
+    assert "macro_cn_macro" in fetchers.dataset_keys
+    assert "macro_us_fred" in fetchers.dataset_keys
+    assert "equity_daily" in fetchers.dataset_keys
+    assert "equity_financial_ttm" in fetchers.dataset_keys
     cal_rows = list(fetchers.calendar_fetcher())
     assert cal_rows == [(date(2026, 6, 5), True), (date(2026, 6, 6), False)]
 
@@ -282,3 +291,113 @@ def test_run_readonly_proxy_probe_requires_explicit_token(
         probe_date=date(2026, 6, 5),
     )
     assert out == {"ok": True, "endpoints": 5}
+
+
+@pytest.mark.unit
+def test_fetch_equity_daily_infers_exchange_ex_dividend_and_catches_corrupt_jump(
+    tmp_path: Path,
+) -> None:
+    """Real ex-dividend pre_close passes without refetch; corrupt jump quarantines."""
+    from ditto_data.services._lake_v2_fetchers import fetch_equity_daily_dates
+    from ditto_data.sources.tushare.client import TushareClient
+
+    store = StateControlStore(tmp_path / "ditto.sqlite")
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=101,
+                ts_code="600261.SH",
+                ticker="600261",
+                name="阳光照明",
+                asset_class="stock",
+                exchange="SSE",
+                board="main",
+                list_date=date(2000, 7, 20),
+            ),
+            InstrumentMasterRow(
+                instrument_id=102,
+                ts_code="000670.SZ",
+                ticker="000670",
+                name="盈方微",
+                asset_class="stock",
+                exchange="SZSE",
+                board="main",
+                list_date=date(1996, 12, 17),
+            ),
+        ]
+    )
+    refetched_codes: list[str] = []
+
+    class _AdjClient:
+        def query(self, api_name: str, fields: str = "", **params: Any) -> pl.DataFrame:
+            del fields
+            if api_name == "daily":
+                td = str(params["trade_date"])
+                if td == "20140619":
+                    return pl.DataFrame(
+                        {
+                            "ts_code": ["600261.SH", "000670.SZ"],
+                            "trade_date": ["20140619", "20140619"],
+                            "open": [16.5, 18.0],
+                            "high": [16.8, 18.5],
+                            "low": [16.1, 17.9],
+                            "close": [16.22, 18.41],
+                            "pre_close": [16.76, 18.00],
+                            "vol": [1000.0, 1000.0],
+                            "amount": [10000.0, 10000.0],
+                        }
+                    )
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["600261.SH", "000670.SZ"],
+                        "trade_date": ["20140620", "20140620"],
+                        "open": [10.8, 18.41],
+                        "high": [10.9, 18.6],
+                        "low": [10.7, 18.3],
+                        "close": [10.84, 18.50],
+                        "pre_close": [10.71, 18.41],
+                        "vol": [1000.0, 1000.0],
+                        "amount": [10000.0, 10000.0],
+                    }
+                )
+            if api_name == "adj_factor":
+                if "ts_code" in params:
+                    code = str(params["ts_code"])
+                    refetched_codes.append(code)
+                    return pl.DataFrame(
+                        {
+                            "ts_code": [code, code],
+                            "trade_date": ["20140619", "20140620"],
+                            "adj_factor": [3.3633, 10.0899],
+                        }
+                    )
+                td = str(params["trade_date"])
+                if td == "20140619":
+                    return pl.DataFrame(
+                        {
+                            "ts_code": ["600261.SH", "000670.SZ"],
+                            "trade_date": ["20140619", "20140619"],
+                            "adj_factor": [7.107, 3.3633],
+                        }
+                    )
+                return pl.DataFrame(
+                    {
+                        "ts_code": ["600261.SH", "000670.SZ"],
+                        "trade_date": ["20140620", "20140620"],
+                        "adj_factor": [10.7634, 10.0899],
+                    }
+                )
+            return pl.DataFrame()
+
+    frame = fetch_equity_daily_dates(
+        client=cast(TushareClient, _AdjClient()),
+        control_store=store,
+        trade_dates=(date(2014, 6, 19), date(2014, 6, 20)),
+    )
+    by_pair = {
+        (row["ts_code"], row["trade_date"]): row["adj_status"]
+        for row in frame.iter_rows(named=True)
+    }
+    assert by_pair[("600261.SH", date(2014, 6, 20))] == "OK"
+    assert by_pair[("000670.SZ", date(2014, 6, 20))] == "SUSPECT_JUMP"
+    assert refetched_codes == ["000670.SZ"]

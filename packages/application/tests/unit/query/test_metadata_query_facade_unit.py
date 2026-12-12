@@ -10,16 +10,17 @@ from ditto_application.queries.metadata import MetadataQueryFacade
 
 def test_list_industries_passes_through_optional_source() -> None:
     service = MagicMock()
+    service.instrument.find_industries.return_value = pl.DataFrame()
     facade = MetadataQueryFacade(metadata_service=service)
 
     facade.list_industries(industry_level="L3", source="sw")
 
     service.instrument.find_industries.assert_called_once_with(
-        is_active=True, industry_level="L3", source="sw"
+        clock=None, source="sw", level="L3"
     )
     facade.list_industries()
     service.instrument.find_industries.assert_called_with(
-        is_active=True, industry_level=None, source=None
+        clock=None, source="sw", level=None
     )
 
 
@@ -71,6 +72,7 @@ class TestMetadataQueryFacadeFindSecurities:
             exchange="SSE",
             is_active=True,
             search=None,
+            asof=None,
         )
 
     def test_default_is_active_true(self) -> None:
@@ -86,6 +88,7 @@ class TestMetadataQueryFacadeFindSecurities:
             exchange=None,
             is_active=True,
             search=None,
+            asof=None,
         )
 
 
@@ -124,6 +127,9 @@ class TestMetadataQueryFacadeResolveSourceTicker:
 
     def test_delegates_to_service(self) -> None:
         service = MagicMock()
+        service.find_securities.return_value = pl.DataFrame(
+            {"instrument_id": [1001], "ticker": ["000001"], "ts_code": ["000001.SZ"]}
+        )
         service.instrument.resolve_source_ticker.return_value = "000001.SZ"
         facade = MetadataQueryFacade(metadata_service=service)
 
@@ -135,12 +141,8 @@ class TestMetadataQueryFacadeResolveSourceTicker:
 
         assert result == "000001.SZ"
         service.instrument.resolve_source_ticker.assert_called_once_with(
-            ticker="000001",
-            standard_ticker=None,
-            instrument_id=None,
-            asset_class="stock",
+            1001,
             source="tushare",
-            asof=None,
         )
 
 
@@ -162,9 +164,13 @@ class TestMetadataQueryFacadeCalendar:
         service.get_last_trading_day.return_value = "2024-01-02"
         facade = MetadataQueryFacade(metadata_service=service)
 
-        result = facade.get_last_trading_day()
+        # Fail-closed without explicit asof or lake_market (never wall-clock today)
+        assert facade.get_last_trading_day() is None
+
+        result = facade.get_last_trading_day(asof="2024-01-02")
 
         assert result == "2024-01-02"
+        service.get_last_trading_day.assert_called_once_with("2024-01-02")
 
     def test_get_last_trading_day_returns_none(self) -> None:
         service = MagicMock(spec=["get_last_trading_day"])

@@ -13,8 +13,8 @@ from pathlib import Path
 
 from ditto_apps.registry.fresh_runtime import create_fresh_runtime
 from ditto_data.models.metadata import InstrumentRegistration
-from ditto_data.storage.metadata.instrument.instrument_writer import InstrumentWriter
-from ditto_platform.foundation import SQLiteClient, SQLitePool
+
+from tests.system.fixtures._lake_v2_seed import register_fixture_instrument
 
 if os.environ.get("DITTO_ENVIRONMENT") != "testing":
     raise RuntimeError("watchlist journey fixture requires testing mode")
@@ -43,13 +43,12 @@ DELISTED_NAME = "已退市样本"
 
 
 def _seed(root: Path) -> None:
-    create_fresh_runtime(root / "state")
-    pool = SQLitePool(str(root / "state/metadata/metadata.sqlite"))
-    client = SQLiteClient(pool)
-    writer = InstrumentWriter(client=client, cache=None)
+    state_root = root / "state"
+    create_fresh_runtime(state_root)
     for index in range(1, 121):
         ticker = 600_000 + index
-        writer.register(
+        register_fixture_instrument(
+            state_root,
             STOCK_BASE_ID + index,
             InstrumentRegistration(
                 source_ticker=f"{ticker}.SH",
@@ -60,7 +59,8 @@ def _seed(root: Path) -> None:
                 list_date="2001-08-27",
             ),
         )
-    writer.register(
+    register_fixture_instrument(
+        state_root,
         ETF_ID,
         InstrumentRegistration(
             source_ticker="510777.SH",
@@ -72,7 +72,8 @@ def _seed(root: Path) -> None:
         ),
     )
     # 退市样本：注册即带退市日期，is_active=False，行保留在目录中。
-    writer.register(
+    register_fixture_instrument(
+        state_root,
         DELISTED_ID,
         InstrumentRegistration(
             source_ticker="600121.SH",
@@ -84,7 +85,6 @@ def _seed(root: Path) -> None:
             delist_date="2026-06-30",
         ),
     )
-    pool.close_all()
 
 
 _seed(_root)

@@ -312,3 +312,155 @@ class TestBusinessChecker:
 
         # Should skip check when columns are missing
         assert len(issues) == 0
+
+    def test_all_five_formerly_silent_expression_rules_fire(self) -> None:
+        """Verify all 5 YAML expression rules in config/default/dq_rules fire."""
+        # 1. balance_sheet.yml: asset_liability_relation
+        bs_issues = self.checker.check(
+            pl.DataFrame(
+                {"total_assets": [100.0, 50.0], "total_liabilities": [60.0, 80.0]}
+            ),
+            [
+                {
+                    "rule": "expression",
+                    "name": "asset_liability_relation",
+                    "expr": "total_assets >= total_liabilities",
+                    "message": "资不抵债",
+                }
+            ],
+        )
+        assert len(bs_issues) == 1
+        assert bs_issues[0].rule_name == "asset_liability_relation"
+        assert bs_issues[0].affected_rows == 1
+
+        # 2. corporate_actions.yml: valid_action_type
+        ca_issues = self.checker.check(
+            pl.DataFrame({"action_type": ["dividend", "unknown_type"]}),
+            [
+                {
+                    "rule": "expression",
+                    "name": "valid_action_type",
+                    "expr": (
+                        "action_type IN ('split', 'dividend', 'rights_issue', "
+                        "'bonus_share', 'spinoff', 'merger', 'delisting')"
+                    ),
+                    "message": "未知类型",
+                }
+            ],
+        )
+        assert len(ca_issues) == 1
+        assert ca_issues[0].rule_name == "valid_action_type"
+        assert ca_issues[0].affected_rows == 1
+
+        # 3. macro_indicators.yml: valid_frequency
+        macro_issues = self.checker.check(
+            pl.DataFrame({"frequency": ["daily", "hourly"]}),
+            [
+                {
+                    "rule": "expression",
+                    "name": "valid_frequency",
+                    "expr": (
+                        "frequency IN ('daily', 'weekly', 'monthly', "
+                        "'quarterly', 'annual')"
+                    ),
+                    "message": "未知频率",
+                }
+            ],
+        )
+        assert len(macro_issues) == 1
+        assert macro_issues[0].rule_name == "valid_frequency"
+        assert macro_issues[0].affected_rows == 1
+
+        # 4. pledge_ratio.yml: pledge_ratio_range
+        pledge_issues = self.checker.check(
+            pl.DataFrame({"pledge_ratio": [0.2, 1.5, -0.05]}),
+            [
+                {
+                    "rule": "expression",
+                    "name": "pledge_ratio_range",
+                    "expr": "pledge_ratio >= 0 AND pledge_ratio <= 1",
+                    "message": "质押越界",
+                }
+            ],
+        )
+        assert len(pledge_issues) == 1
+        assert pledge_issues[0].rule_name == "pledge_ratio_range"
+        assert pledge_issues[0].affected_rows == 2
+
+        # 5. stock_daily.yml: amount_volume_consistency
+        amt_issues = self.checker.check(
+            pl.DataFrame(
+                {
+                    "close": [10.0, 10.0, 10.0],
+                    "volume": [100.0, 100.0, 100.0],
+                    "amount": [1050.0, 500.0, 0.0],
+                }
+            ),
+            [
+                {
+                    "rule": "expression",
+                    "name": "amount_volume_consistency",
+                    "expr": "amount >= close * volume OR amount == 0",
+                    "message": "量价额异常",
+                }
+            ],
+        )
+        assert len(amt_issues) == 1
+        assert amt_issues[0].rule_name == "amount_volume_consistency"
+        assert amt_issues[0].affected_rows == 1
+
+    def test_all_five_formerly_silent_ratio_range_check_rules_fire(self) -> None:
+        """Verify min_ratio/max_ratio range_check rules fire with pre_close or lag."""
+        # With pre_close (stock_daily / etf_daily / index_daily)
+        stock_df = pl.DataFrame(
+            {
+                "instrument_id": [1, 2, 3],
+                "pre_close": [10.0, 10.0, 10.0],
+                "close": [10.5, 12.5, 0.05],  # 1.05 ok, 1.25 > 1.11, 0.005 < 0.01
+            }
+        )
+        stock_issues = self.checker.check(
+            stock_df,
+            [
+                {
+                    "rule": "range_check",
+                    "column": "close",
+                    "min_ratio": 0.01,
+                    "max_ratio": 1.11,
+                    "message": "收盘价涨跌幅超出正常范围",
+                }
+            ],
+        )
+        assert len(stock_issues) == 1
+        assert stock_issues[0].rule_name == "range_check"
+        assert stock_issues[0].affected_rows == 2
+
+        # Without pre_close (commodity/fx), use per-symbol lag sorted by trade_date
+        fx_df = pl.DataFrame(
+            {
+                "symbol": ["USDCNY", "USDCNY", "USDCNY", "EURCNY", "EURCNY"],
+                "trade_date": [1, 2, 3, 1, 2],
+                "close": [
+                    7.0,
+                    7.1,
+                    8.0,
+                    7.8,
+                    7.2,
+                ],  # USDCNY day3 +12.7%, EURCNY day2 -7.7%
+            }
+        )
+        fx_issues = self.checker.check(
+            fx_df,
+            [
+                {
+                    "rule": "range_check",
+                    "column": "close",
+                    "min_ratio": 0.95,
+                    "max_ratio": 1.05,
+                    "message": "外汇涨跌幅越界",
+                }
+            ],
+        )
+        assert len(fx_issues) == 1
+        assert fx_issues[0].rule_name == "range_check"
+        assert fx_issues[0].affected_rows == 2

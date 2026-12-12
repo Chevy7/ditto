@@ -1,4 +1,4 @@
-"""Exact PIT market-context aggregation and consumer-facing read models."""
+"""Exact PIT market-context aggregation and consumer-facing read models (Lake v2)."""
 
 from __future__ import annotations
 
@@ -6,20 +6,19 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal, Protocol, runtime_checkable
 
-from ditto_data.catalog.source_snapshot import (
-    ProviderSnapshot,
-    ProviderSnapshotReader,
-)
 from ditto_data.query.contracts import DatasetSnapshot, PITQueryContext
 from ditto_features.market_context.contracts import (
     MarketRegimeFeatureSet,
     MarketRegimeInput,
 )
+from ditto_kernel.query_clock import QueryClock
 
-from ditto_application.catalog_freshness import aggregate_source_snapshot_ids
 from ditto_application.exceptions import AppQueryError
+from ditto_application.lake_market import LakeMarketReader
+from ditto_application.queries.evidence_contracts import aggregate_source_snapshot_ids
 
 __all__ = [
+    "MarketContextDriverView",
     "MarketContextFacade",
     "MarketContextFacts",
     "MarketContextImpact",
@@ -36,15 +35,23 @@ __all__ = [
 type ContextStatus = Literal["ready", "degraded", "blocked"]
 type ImpactDirection = Literal["supportive", "pressuring", "neutral"]
 
+_LAKE_CONTEXT_DATASETS: tuple[str, ...] = (
+    "equity_daily",
+    "index_daily",
+    "macro_cn_macro",
+    "macro_us_fred",
+)
+
 
 @dataclass(frozen=True, slots=True)
 class MarketContextRequest:
-    """API-facing exact PIT identity before dataset snapshots are resolved."""
+    """API-facing exact PIT identity before Lake v2 datasets are queried."""
 
     as_of: datetime
     knowledge_cutoff: datetime
     publication_cutoff: datetime
-    source_snapshot_ids: tuple[str, ...]
+    source_snapshot_ids: tuple[str, ...] = ()
+    clock: QueryClock | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,7 +69,7 @@ class MarketContextMetric:
 
 @dataclass(frozen=True, slots=True)
 class MarketContextFacts:
-    """PIT-bound facts loaded by a data-backed application adapter."""
+    """PIT-bound facts loaded by a Lake v2 data-backed adapter."""
 
     regime_input: MarketRegimeInput
     metrics: tuple[MarketContextMetric, ...]
@@ -141,7 +148,7 @@ class MarketContextQueryPort(Protocol):
 
 
 class UnavailableMarketContextSource:
-    """Safe default until an exact immutable-payload adapter is configured."""
+    """Safe default until a Lake v2 adapter is configured."""
 
     def load(self, context: PITQueryContext) -> MarketContextFacts:
         """Preserve PIT identity while refusing to synthesize unavailable facts."""
@@ -168,70 +175,86 @@ class UnavailableMarketContextSource:
         )
 
 
-def _dataset_snapshots(
-    snapshots: tuple[ProviderSnapshot, ...],
+def _lake_dataset_snapshots(
+    lake_market: LakeMarketReader,
+    request: MarketContextRequest,
 ) -> tuple[DatasetSnapshot, ...]:
-    grouped: dict[str, list[ProviderSnapshot]] = {}
-    for snapshot in snapshots:
-        grouped.setdefault(snapshot.dataset_id, []).append(snapshot)
-
-    resolved: list[DatasetSnapshot] = []
-    for dataset_id, values in grouped.items():
-        schema_versions = {value.schema_version for value in values}
-        if len(schema_versions) != 1:
+    if request.source_snapshot_ids:
+        if len(set(request.source_snapshot_ids)) != len(request.source_snapshot_ids):
             raise AppQueryError(
-                f"market context dataset {dataset_id!r} has mixed schema versions"
+                "market context requires unique explicit source snapshot IDs"
             )
-        resolved.append(
+        grouped: dict[str, list[str]] = {}
+        for token in request.source_snapshot_ids:
+            dataset_key = _dataset_from_token(token)
+            grouped.setdefault(dataset_key, []).append(token)
+        return tuple(
             DatasetSnapshot(
-                dataset_id=dataset_id,
-                dataset_version=next(iter(schema_versions)),
-                source_snapshot_ids=tuple(value.snapshot_id for value in values),
-                created_at=max(value.created_at for value in values),
+                dataset_id=dataset_key,
+                dataset_version="lake-v2",
+                source_snapshot_ids=tuple(tokens),
+                created_at=request.publication_cutoff,
+            )
+            for dataset_key, tokens in grouped.items()
+        )
+
+    snapshots: list[DatasetSnapshot] = []
+    for dataset_key in _LAKE_CONTEXT_DATASETS:
+        wm = lake_market.control_store.get_watermark(dataset_key)
+        if wm is None:
+            continue
+        snapshots.append(
+            DatasetSnapshot(
+                dataset_id=dataset_key,
+                dataset_version="lake-v2",
+                source_snapshot_ids=(lake_market.version_id(dataset_key),),
+                created_at=request.publication_cutoff,
             )
         )
-    return tuple(resolved)
+    if not snapshots:
+        snapshots.append(
+            DatasetSnapshot(
+                dataset_id="equity_daily",
+                dataset_version="lake-v2",
+                source_snapshot_ids=(lake_market.version_id("equity_daily"),),
+                created_at=request.publication_cutoff,
+            )
+        )
+    return tuple(snapshots)
+
+
+_LAKE_TOKEN_MIN_PARTS = 2
+
+
+def _dataset_from_token(token: str) -> str:
+    if token.startswith("lake-v2:"):
+        parts = token.split(":")
+        if len(parts) >= _LAKE_TOKEN_MIN_PARTS and parts[1]:
+            return parts[1]
+    return "equity_daily"
 
 
 class MarketContextFacade:
-    """Resolve immutable provider evidence and delegate the aggregate query."""
+    """Resolve Lake v2 generation identities and delegate market-context evaluation."""
 
     def __init__(
         self,
         *,
-        snapshot_reader: ProviderSnapshotReader,
+        lake_market: LakeMarketReader,
         query: MarketContextQueryPort,
     ) -> None:
-        self._snapshot_reader = snapshot_reader
+        self._lake_market = lake_market
         self._query = query
 
     def get_context(self, request: MarketContextRequest) -> MarketContextView:
-        """Read only the requested snapshots; never substitute a latest snapshot."""
-        if not request.source_snapshot_ids or len(
-            set(request.source_snapshot_ids)
-        ) != len(request.source_snapshot_ids):
-            raise AppQueryError(
-                "market context requires unique explicit source snapshot IDs"
-            )
-        snapshots: list[ProviderSnapshot] = []
-        for snapshot_id in request.source_snapshot_ids:
-            snapshot = self._snapshot_reader.get_snapshot(snapshot_id)
-            if snapshot is None or snapshot.snapshot_id != snapshot_id:
-                raise AppQueryError(
-                    f"market context source snapshot {snapshot_id!r} was not found"
-                )
-            if snapshot.created_at > request.knowledge_cutoff:
-                message = f"market context source snapshot {snapshot_id!r}"
-                message += " is not visible at knowledge_cutoff="
-                message += request.knowledge_cutoff.isoformat()
-                raise AppQueryError(message)
-            snapshots.append(snapshot)
+        """Evaluate market context strictly bounded by PIT cutoffs / QueryClock."""
         try:
+            snapshots = _lake_dataset_snapshots(self._lake_market, request)
             context = PITQueryContext(
                 as_of=request.as_of,
                 knowledge_cutoff=request.knowledge_cutoff,
                 publication_cutoff=request.publication_cutoff,
-                source_snapshots=_dataset_snapshots(tuple(snapshots)),
+                source_snapshots=snapshots,
             )
         except ValueError as error:
             raise AppQueryError(str(error)) from error
@@ -269,7 +292,7 @@ def _impacts(result: MarketRegimeFeatureSet) -> tuple[MarketContextImpact, ...]:
 
 
 class MarketContextQueryService:
-    """Aggregate data-backed facts and feature-owned conclusions."""
+    """Aggregate Lake v2 facts and feature-owned regime conclusions."""
 
     def __init__(
         self,

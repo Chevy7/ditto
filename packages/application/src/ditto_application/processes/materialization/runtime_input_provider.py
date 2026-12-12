@@ -1,19 +1,15 @@
-"""Materialization inputs bound to one immutable canonical publication."""
+"""Materialization inputs bound to Data Layer v2 Parquet Lake + QueryClock."""
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from collections.abc import Mapping
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import polars as pl
-from ditto_data.services.canonical_data import (
-    BoundPublication,
-    CanonicalDataService,
-    CanonicalRead,
-)
-from ditto_data.services.market_adjustment import adjust_retained_bars
+from ditto_data.services.market_adjustment import apply_lake_adjustment
 from ditto_data.services.market_types import AdjType
-from ditto_features.expression.compiler import compile_historical_section_clock
 from ditto_features.materialization.dependency_registry import dependency_contracts
 from ditto_features.materialization.provenance import (
     SourceSnapshotProvenance,
@@ -21,13 +17,14 @@ from ditto_features.materialization.provenance import (
 from ditto_features.materialization.time_evidence import (
     MEMBERSHIP_EXPIRES_AT,
     REFUSED_MEMBERSHIP_INPUT,
-    section_availability,
-    section_membership_refused,
+    requires_membership_evidence,
 )
 from ditto_features.services.derived.artifact_reader import DerivedArtifactReader
 from ditto_features.services.derived_catalog_service import DerivedCatalogService
+from ditto_kernel.query_clock import QueryClock
 
-from ditto_application.exceptions import AppProcessError, AppQueryError
+from ditto_application.exceptions import AppProcessError
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.processes.materialization.dependencies import (
     classify_dependencies,
     join_frames,
@@ -36,34 +33,45 @@ from ditto_application.processes.materialization.dependencies import (
     resolve_adj_type,
 )
 from ditto_application.processes.materialization.types import DerivedInput, InputContext
-from ditto_application.published_history import (
-    PublishedHistoryScope,
-    open_trading_schedule,
-    visible_daily_facts,
-)
-from ditto_application.published_membership import (
-    active_member_keys,
-    decision_close,
-    membership_changes,
-    membership_expiry,
-    membership_timeline,
-    uses_decision_membership,
-)
+from ditto_application.published_history import open_trading_schedule
+from ditto_application.research_dataset_inputs import parse_lake_version_id
+
+__all__ = [
+    "LAST_SECTION_DECISION",
+    "RuntimeDerivedInputProvider",
+]
 
 LAST_SECTION_DECISION = "__ditto_last_section_decision"
+_SHANGHAI = ZoneInfo("Asia/Shanghai")
+
+
+def _decision_close_expr(column: str = "trade_date") -> pl.Expr:
+    return (
+        pl.col(column).cast(pl.Datetime).dt.replace_time_zone("Asia/Shanghai")
+        + pl.duration(hours=15)
+    ).dt.convert_time_zone("UTC")
+
+
+def _uses_decision_membership(manifest: Mapping[str, object]) -> bool:
+    try:
+        return requires_membership_evidence(manifest)
+    except ValueError as exc:
+        raise AppProcessError(
+            str(exc), details={"reason": "MEMBERSHIP_EVIDENCE_MISSING"}
+        ) from exc
 
 
 class RuntimeDerivedInputProvider:
-    """Return verified facts together with the identities actually read."""
+    """Return QueryClock-bounded Tier 1 lake facts and derived inputs."""
 
     def __init__(
         self,
         *,
-        canonical: CanonicalDataService,
+        lake_market: LakeMarketReader,
         catalog_service: DerivedCatalogService,
         artifact_root: Path,
     ) -> None:
-        self._canonical = canonical
+        self._lake_market = lake_market
         self._catalog = catalog_service
         self._artifact_reader = DerivedArtifactReader(
             catalog_service=catalog_service,
@@ -76,76 +84,166 @@ class RuntimeDerivedInputProvider:
         scope_key: str,
         trade_date: str,
     ) -> tuple[pl.DataFrame, datetime]:
-        """Return the fixed, decision-time denominator for the exact close."""
-        bound = self._canonical.bind(data_version_id, scope_key=scope_key)
-        scope = PublishedHistoryScope.model_validate(bound.manifest.inputs.context)
+        """Return active listed members at ``POST_CLOSE(trade_date)``."""
+        _ = scope_key
+        dataset_key = self._assert_version_usable(data_version_id)
         day = date.fromisoformat(trade_date)
-        if not scope.start <= day <= scope.end:
-            raise AppProcessError("close factor date is outside canonical coverage")
-        cutoff = bound.manifest.inputs.source_cutoff
-        calendar = self._canonical.read(
-            bound, "calendar", CanonicalRead(start=day, end=day)
+        calendar = self._lake_market.calendar(trade_date, trade_date)
+        sessions = open_trading_schedule(calendar, trade_date, trade_date)
+        if sessions.is_empty():
+            msg = f"close factor date is not an open session: {trade_date}"
+            raise AppProcessError(msg)
+        asset_class = "etf" if dataset_key == "etf_daily" else "stock"
+        active_ids = sorted(
+            row.instrument_id
+            for row in self._lake_market.control_store.list_instruments(
+                asset_class=asset_class
+            )
+            if (row.list_date is None or row.list_date <= day)
+            and (row.delist_date is None or row.delist_date > day)
         )
-        sessions = (
-            open_trading_schedule(calendar, trade_date, trade_date)
-            .with_columns(pl.col("trade_date").str.to_date())
-            .filter(decision_close() <= cutoff)
+        keys = pl.DataFrame(
+            {
+                "instrument_id": active_ids,
+                "trade_date": [day] * len(active_ids),
+            },
+            schema={"instrument_id": pl.Int64, "trade_date": pl.Date},
         )
-        keys = active_member_keys(membership_timeline(scope), sessions=sessions)
-        self._canonical.assert_usable(data_version_id)
+        cutoff = datetime.combine(
+            day + timedelta(days=1), time(0, 0), tzinfo=_SHANGHAI
+        ).astimezone(UTC)
         return keys, cutoff
 
     def load_input(self, context: InputContext) -> DerivedInput:
-        """Bind once; never fall back to raw replay or mutable market partitions."""
-        bound, scope = self._bind(context)
-        end = date.fromisoformat(context.plan.compute_end)
-        market, etf, derived = classify_dependencies(context.dependencies)
-        if (market and scope.asset_class != "stock") or (
-            etf and scope.asset_class != "etf"
-        ):
-            raise AppProcessError("dependency asset class differs from canonical scope")
-        # ponytail: replay the complete published prefix for exact recursive state;
-        # trim only after a measured checkpoint implementation proves equivalence.
-        query = CanonicalRead(
-            start=scope.start,
-            end=end,
-            instrument_ids=tuple(sorted(set(scope.ticker_ids.values()))),
-        )
-        keys = [*context.spec.entity_keys, *context.spec.effective_time_keys]
-        frames: list[pl.DataFrame] = []
-        identities = [f"canonical:{bound.version_id}"]
-        for contract in dependency_contracts(context.dependencies):
-            raw = visible_daily_facts(
-                self._canonical.read(bound, contract.catalog_dataset_id, query),
-                bound.manifest.inputs.source_cutoff,
+        """Load QueryClock-enforced Tier 1 lake frames and upstream artifacts."""
+        if context.spec.entity_keys != (
+            "instrument_id",
+        ) or context.spec.effective_time_keys != ("trade_date",):
+            raise AppProcessError(
+                "lake materialization requires daily instrument inputs"
             )
-            if contract.catalog_dataset_id == "valuation_metrics":
-                calendar = self._canonical.read(
-                    bound,
-                    "calendar",
-                    CanonicalRead(start=scope.start, end=end),
-                )
-                raw = _previous_session_free_float(raw, calendar)
-            adj = AdjType(resolve_adj_type(context.spec))
-            if (
-                contract.catalog_dataset_id in {"stock_daily", "etf_daily"}
-                and adj != AdjType.NONE
-            ):
-                factors = visible_daily_facts(
-                    self._canonical.read(
-                        bound,
-                        "adj_factor" if scope.asset_class == "stock" else "fund_adj",
-                        query,
-                    ),
-                    bound.manifest.inputs.source_cutoff,
-                )
-                raw = adjust_retained_bars(raw, factors, adj=adj, asof=None)
-                anchors = ["availability_time", "adjustment_availability_time"]
-                if adj == AdjType.QFQ:
-                    anchors.append("adjustment_baseline_availability_time")
-                raw = raw.with_columns(
-                    pl.max_horizontal(anchors).alias("availability_time")
-                )
+        req_start = date.fromisoformat(context.request.request_start)
+        end = date.fromisoformat(context.plan.compute_end)
+        if req_start > end:
+            raise AppProcessError("materialization window start precedes end")
+
+        market, etf, derived = classify_dependencies(context.dependencies)
+        if market and etf:
+            raise AppProcessError("cannot mix stock and ETF base dependencies")
+        primary_asset: str = "etf" if etf else "stock"
+        primary_dataset = "etf_daily" if primary_asset == "etf" else "equity_daily"
+        clock = QueryClock.post_close(end)
+
+        data_version_id, dataset_key = self._resolve_input_version(
+            context, primary_dataset
+        )
+        min_open, _max_open = self._lake_market.control_store.calendar_bounds()
+        warmup_start = self._resolve_warmup_start(
+            req_start, lookback=context.plan.lookback
+        )
+        scan_start = (
+            min(min_open, warmup_start) if min_open is not None else warmup_start
+        )
+        instrument_ids = self._active_instrument_ids(primary_asset, end)
+        keys = [*context.spec.entity_keys, *context.spec.effective_time_keys]
+        frames, identities = self._load_contract_frames(
+            context=context,
+            clock=clock,
+            scan_start=scan_start,
+            end=end,
+            instrument_ids=instrument_ids,
+            keys=keys,
+            initial_version_id=data_version_id,
+        )
+        derived_start = self._resolve_prefix_start(
+            dataset_key=dataset_key,
+            clock=clock,
+            scan_start=scan_start,
+            end=end,
+            fallback=warmup_start,
+            loaded_frames=frames,
+        )
+        cross_section = False
+        for derived_id in derived:
+            upstream, used, ranked = self._load_derived(
+                derived_id,
+                data_version_id=data_version_id,
+                start=derived_start,
+                end=end,
+            )
+            cross_section |= ranked
+            identities.extend(used)
+            frames.append(
+                prepare_derived_frame(upstream, join_keys=keys, column_name=derived_id)
+            )
+
+        if not frames:
+            raise AppProcessError("materialization has no input dependencies")
+        frame = join_frames(frames, join_keys=keys)
+        if context.plan.requires_full_day or cross_section:
+            frame = self._attach_listing_membership(frame, asset_class=primary_asset)
+        provenance = SourceSnapshotProvenance.from_ids(identities)
+        loaded = DerivedInput(
+            frame=frame,
+            source_snapshot_id=provenance.source_snapshot_id,
+            source_snapshot_ids=provenance.source_snapshot_ids,
+            data_version_id=data_version_id,
+            data_limitations=(),
+            knowledge_cutoff=self._resolve_knowledge_cutoff_iso(dataset_key, end),
+            history_start=_resolve_actual_history_start(frame, derived_start),
+            history_end=end.isoformat(),
+            cross_section=cross_section,
+            membership_clock_steps=(),
+        )
+        self.assert_usable(loaded)
+        return loaded
+
+    def _resolve_input_version(
+        self, context: InputContext, primary_dataset: str
+    ) -> tuple[str, str]:
+        requested_identity = context.request.source_snapshot_id
+        data_version_id = (
+            requested_identity.removeprefix("canonical:")
+            if requested_identity is not None
+            else self._lake_market.version_id(primary_dataset)
+        )
+        dataset_key = self._assert_version_usable(data_version_id)
+        return data_version_id, dataset_key
+
+    def _active_instrument_ids(self, asset_class: str, end: date) -> list[int]:
+        return sorted(
+            row.instrument_id
+            for row in self._lake_market.control_store.list_instruments(
+                asset_class=asset_class
+            )
+            if row.list_date is None or row.list_date <= end
+        )
+
+    def _load_contract_frames(
+        self,
+        *,
+        context: InputContext,
+        clock: QueryClock,
+        scan_start: date,
+        end: date,
+        instrument_ids: list[int],
+        keys: list[str],
+        initial_version_id: str,
+    ) -> tuple[list[pl.DataFrame], list[str]]:
+        frames: list[pl.DataFrame] = []
+        identities: list[str] = [initial_version_id]
+        adj = AdjType(resolve_adj_type(context.spec))
+        for contract in dependency_contracts(context.dependencies):
+            raw, dataset_version = self._load_lake_contract(
+                catalog_dataset_id=contract.catalog_dataset_id,
+                clock=clock,
+                start=scan_start,
+                end=end,
+                instrument_ids=instrument_ids,
+                adj=adj,
+            )
+            if dataset_version not in identities:
+                identities.append(dataset_version)
             frames.append(
                 prepare_market_frame(
                     raw,
@@ -155,82 +253,252 @@ class RuntimeDerivedInputProvider:
                     contract=contract,
                 )
             )
-        cross_section = False
-        for derived_id in derived:
-            upstream, used, ranked = self._load_derived(derived_id, bound, scope, end)
-            cross_section |= ranked
-            identities.extend(used)
-            frames.append(
-                prepare_derived_frame(upstream, join_keys=keys, column_name=derived_id)
-            )
-        if not frames:
-            raise AppProcessError("materialization has no published input dependencies")
-        frame = join_frames(frames, join_keys=keys)
-        clock_steps: tuple[pl.Expr, ...] = ()
-        if context.plan.requires_full_day or cross_section:
-            frame, clock_steps = self._attach_membership_evidence(
-                frame, bound, scope, context
-            )
-        provenance = SourceSnapshotProvenance.from_ids(identities)
-        loaded = DerivedInput(
-            frame=frame,
-            source_snapshot_id=provenance.source_snapshot_id,
-            source_snapshot_ids=provenance.source_snapshot_ids,
-            data_version_id=bound.version_id,
-            data_limitations=bound.manifest.inputs.limitations,
-            knowledge_cutoff=bound.manifest.inputs.source_cutoff.isoformat(),
-            history_start=scope.start.isoformat(),
-            history_end=scope.end.isoformat(),
-            cross_section=cross_section,
-            membership_clock_steps=clock_steps,
-        )
-        self.assert_usable(loaded)
-        return loaded
+        return frames, identities
 
-    def _bind(
-        self, context: InputContext
-    ) -> tuple[BoundPublication, PublishedHistoryScope]:
-        """Validate the requested identity and its semantic scope before any read."""
-        identity = context.request.source_snapshot_id
-        if identity is not None and not identity.startswith("canonical:"):
-            raise AppProcessError("materialization requires a canonical data version")
-        if identity is None and context.spec.universe_id is None:
-            raise AppProcessError(
-                "select a canonical data version before materialization"
-            )
-        bound = self._canonical.bind(
-            identity.removeprefix("canonical:") if identity is not None else None,
-            scope_key=context.spec.universe_id,
+    def _resolve_knowledge_cutoff_iso(self, dataset_key: str, end: date) -> str:
+        wm = self._lake_market.control_store.get_watermark(dataset_key)
+        cutoff_day = (
+            wm.latest_business_date
+            if wm is not None and wm.latest_business_date is not None
+            else end
         )
-        scope = PublishedHistoryScope.model_validate(bound.manifest.inputs.context)
-        start, end = (
-            date.fromisoformat(context.request.request_start),
-            date.fromisoformat(context.plan.compute_end),
-        )
-        if start < scope.start or end > scope.end or start > end:
-            raise AppProcessError("materialization window exceeds canonical history")
-        if context.spec.entity_keys != (
-            "instrument_id",
-        ) or context.spec.effective_time_keys != ("trade_date",):
-            raise AppProcessError(
-                "canonical materialization requires daily instrument inputs"
+        return (
+            datetime.combine(
+                cutoff_day + timedelta(days=1), time(0, 0), tzinfo=_SHANGHAI
             )
-        return bound, scope
+            .astimezone(UTC)
+            .isoformat()
+        )
 
     def assert_usable(self, loaded: DerivedInput) -> None:
-        """Refuse revoked inputs even when computation already completed."""
+        """Refuse failed or revoked Lake v2 datasets before publishing."""
         if loaded.data_version_id is None:
-            raise AppProcessError("materialization input lacks canonical identity")
-        self._canonical.bind(loaded.data_version_id)
+            msg = "materialization input lacks Lake v2 version identity"
+            raise AppProcessError(msg)
+        self._assert_version_usable(loaded.data_version_id)
+
+    def _assert_version_usable(self, data_version_id: str) -> str:
+        parsed = parse_lake_version_id(data_version_id)
+        if parsed is None:
+            msg = (
+                "materialization requires a Lake v2 version id, "
+                f"got {data_version_id!r}"
+            )
+            raise AppProcessError(msg)
+        dataset_key, pinned_gen = parsed
+        wm = self._lake_market.control_store.get_watermark(dataset_key)
+        if wm is None:
+            raise AppProcessError(
+                f"Lake v2 dataset watermark not found for {dataset_key!r}"
+            )
+        if wm.status == "failed":
+            raise AppProcessError(
+                f"Lake v2 dataset {dataset_key!r} is in failed status"
+            )
+        current_gen = max(
+            self._lake_market.control_store.latest_generation_id(dataset_key),
+            wm.lake_generation_id,
+        )
+        if pinned_gen > 0 and current_gen < pinned_gen:
+            msg = (
+                f"Lake v2 dataset {dataset_key!r} generation "
+                f"{pinned_gen} is unavailable"
+            )
+            raise AppProcessError(msg)
+        return dataset_key
+
+    def _resolve_prefix_start(
+        self,
+        *,
+        dataset_key: str,
+        clock: QueryClock,
+        scan_start: date,
+        end: date,
+        fallback: date,
+        loaded_frames: list[pl.DataFrame],
+    ) -> date:
+        for item in loaded_frames:
+            if not item.is_empty() and "trade_date" in item.columns:
+                earliest = item["trade_date"].min()
+                if isinstance(earliest, date):
+                    return earliest
+        probe = self._lake_market.query_dataset(
+            dataset_key,
+            clock=clock,
+            start=scan_start,
+            end=end,
+        )
+        if not probe.is_empty() and "trade_date" in probe.columns:
+            earliest = probe["trade_date"].min()
+            if isinstance(earliest, date):
+                return earliest
+        return fallback
+
+    def _resolve_warmup_start(self, start: date, *, lookback: int) -> date:
+        if lookback <= 0:
+            return start
+        try:
+            return self._lake_market.control_store.offset_trading_days(start, -lookback)
+        except LookupError:
+            min_open, _max_open = self._lake_market.control_store.calendar_bounds()
+            fallback = start - timedelta(days=lookback * 2 + 31)
+            return max(min_open, fallback) if min_open is not None else fallback
+
+    def _load_lake_contract(
+        self,
+        *,
+        catalog_dataset_id: str,
+        clock: QueryClock,
+        start: date,
+        end: date,
+        instrument_ids: list[int],
+        adj: AdjType,
+    ) -> tuple[pl.DataFrame, str]:
+        if catalog_dataset_id == "stock_daily":
+            frame = self._lake_market.bars(
+                asset_class="stock",
+                clock=clock,
+                start=start,
+                end=end,
+                instrument_ids=instrument_ids or None,
+                adj=adj,
+            )
+            return self._with_availability(frame), self._lake_market.version_id(
+                "equity_daily"
+            )
+        if catalog_dataset_id == "etf_daily":
+            return self._load_etf_daily_contract(
+                clock=clock,
+                start=start,
+                end=end,
+                instrument_ids=instrument_ids,
+                adj=adj,
+            )
+        if catalog_dataset_id in {"adj_factor", "stock_status"}:
+            return self._load_stock_status_contract(
+                catalog_dataset_id=catalog_dataset_id,
+                clock=clock,
+                start=start,
+                end=end,
+                instrument_ids=instrument_ids,
+            )
+        if catalog_dataset_id == "valuation_metrics":
+            raw = self._lake_market.query_dataset(
+                "equity_daily_basic",
+                clock=clock,
+                start=start,
+                end=end,
+                instrument_ids=instrument_ids or None,
+            )
+            if not raw.is_empty() and "free_share" in raw.columns:
+                raw = raw.with_columns(pl.col("free_share").alias("free_float_shares"))
+            calendar = self._lake_market.calendar(start, end)
+            shifted = _previous_session_free_float(raw, calendar)
+            return self._with_availability(shifted), self._lake_market.version_id(
+                "equity_daily_basic"
+            )
+        frame = self._lake_market.query_dataset(
+            catalog_dataset_id,
+            clock=clock,
+            start=start,
+            end=end,
+            instrument_ids=instrument_ids or None,
+        )
+        return self._with_availability(frame), self._lake_market.version_id(
+            catalog_dataset_id
+        )
+
+    def _load_etf_daily_contract(
+        self,
+        *,
+        clock: QueryClock,
+        start: date,
+        end: date,
+        instrument_ids: list[int],
+        adj: AdjType,
+    ) -> tuple[pl.DataFrame, str]:
+        frame = self._lake_market.query_dataset(
+            "etf_daily",
+            clock=clock,
+            start=start,
+            end=end,
+            instrument_ids=instrument_ids or None,
+        )
+        if not frame.is_empty() and adj != AdjType.NONE:
+            if "fund_adj" in frame.columns and "adj_factor" not in frame.columns:
+                frame = frame.with_columns(pl.col("fund_adj").alias("adj_factor"))
+            frame = apply_lake_adjustment(frame, adj=adj, asof=clock.as_of_date)
+        if not frame.is_empty() and "pct_change" not in frame.columns:
+            valid_pre_close = pl.col("pre_close").is_not_null() & (
+                pl.col("pre_close") > 0
+            )
+            frame = frame.with_columns(
+                pl.when(valid_pre_close)
+                .then(pl.col("close") / pl.col("pre_close") - 1.0)
+                .otherwise(None)
+                .alias("pct_change")
+            )
+        return self._with_availability(frame), self._lake_market.version_id("etf_daily")
+
+    def _load_stock_status_contract(
+        self,
+        *,
+        catalog_dataset_id: str,
+        clock: QueryClock,
+        start: date,
+        end: date,
+        instrument_ids: list[int],
+    ) -> tuple[pl.DataFrame, str]:
+        frame = self._lake_market.query_dataset(
+            "equity_daily",
+            clock=clock,
+            start=start,
+            end=end,
+            instrument_ids=instrument_ids or None,
+        )
+        if catalog_dataset_id == "stock_status" and not frame.is_empty():
+            extras: list[pl.Expr] = []
+            if "suspend_timing" not in frame.columns:
+                extras.append(pl.lit(None, dtype=pl.String).alias("suspend_timing"))
+            if "st_type" not in frame.columns:
+                extras.append(
+                    pl.when(pl.col("is_st"))
+                    .then(pl.lit("ST"))
+                    .otherwise(pl.lit(None, dtype=pl.String))
+                    .alias("st_type")
+                )
+            if "list_status" not in frame.columns:
+                extras.append(pl.lit("L").alias("list_status"))
+            if extras:
+                frame = frame.with_columns(extras)
+        return self._with_availability(frame), self._lake_market.version_id(
+            "equity_daily"
+        )
+
+    @staticmethod
+    def _with_availability(frame: pl.DataFrame) -> pl.DataFrame:
+        if "availability_time" in frame.columns:
+            return frame
+        if "trade_date" in frame.columns:
+            return frame.with_columns(
+                _decision_close_expr("trade_date").alias("availability_time")
+            )
+        if "available_date" in frame.columns:
+            return frame.with_columns(
+                _decision_close_expr("available_date").alias("availability_time")
+            )
+        return frame.with_columns(
+            pl.lit(None, dtype=pl.Datetime(time_zone="UTC")).alias("availability_time")
+        )
 
     def _load_derived(
         self,
         derived_id: str,
-        bound: BoundPublication,
-        scope: PublishedHistoryScope,
+        *,
+        data_version_id: str,
+        start: date,
         end: date,
     ) -> tuple[pl.DataFrame, list[str], bool]:
-        start = scope.start
         version = self._artifact_reader.resolve_offline_version(derived_id)
         remaining = {str(year) for year in range(start.year, end.year + 1)}
         frames: list[pl.DataFrame] = []
@@ -240,7 +508,7 @@ class RuntimeDerivedInputProvider:
             manifest = self._artifact_reader.read_run_manifest(
                 derived_id, version, run.run_id
             )
-            if manifest is None or manifest.get("data_version_id") != bound.version_id:
+            if manifest is None or manifest.get("data_version_id") != data_version_id:
                 continue
             years = {
                 item.partition_key
@@ -264,14 +532,12 @@ class RuntimeDerivedInputProvider:
                 pl.col("trade_date").cast(pl.String).str.slice(0, 4).is_in(years)
                 & pl.col("trade_date").is_between(start, end)
             )
-            try:
-                if uses_decision_membership(manifest):
-                    cross_section = True
-                    frame = self._qualify_upstream_sections(
-                        frame, bound, scope, end=end, years=years
+            if _uses_decision_membership(manifest):
+                cross_section = True
+                if REFUSED_MEMBERSHIP_INPUT not in frame.columns:
+                    frame = frame.with_columns(
+                        pl.lit(False).alias(REFUSED_MEMBERSHIP_INPUT)
                     )
-            except AppQueryError as exc:
-                raise AppProcessError(str(exc), details=exc.details) from exc
             frames.append(frame)
             identities.append(
                 f"derived:{derived_id}:v{version}:{run.run_id}:{manifest['manifest_hash']}"
@@ -281,172 +547,79 @@ class RuntimeDerivedInputProvider:
                 break
         if remaining:
             raise AppProcessError(
-                f"upstream {derived_id} lacks this canonical version's history"
+                f"upstream {derived_id} lacks this Lake v2 version's history"
             )
         return pl.concat(frames, how="diagonal_relaxed"), identities, cross_section
 
-    def _qualify_upstream_sections(
-        self,
-        frame: pl.DataFrame,
-        bound: BoundPublication,
-        scope: PublishedHistoryScope,
-        *,
-        end: date,
-        years: set[str],
+    def _attach_listing_membership(
+        self, frame: pl.DataFrame, *, asset_class: str
     ) -> pl.DataFrame:
-        """Carry failed and missing origin sessions into dependent windows."""
-        sessions = self._decision_sessions(bound, scope)
-        expected = sessions.select(
-            pl.col("decision_time")
-            .dt.convert_time_zone("Asia/Shanghai")
-            .dt.date()
-            .alias("trade_date")
-        ).filter(
-            (pl.col("trade_date") <= end)
-            & pl.col("trade_date").cast(pl.String).str.slice(0, 4).is_in(years)
+        instruments = self._lake_market.control_store.list_instruments(
+            asset_class=asset_class
         )
-        timeline = membership_timeline(scope)
-        missing = expected.join(frame.select("trade_date"), on="trade_date", how="anti")
-        if not missing.is_empty():
-            # A gap must occupy each active member's window. A date-only
-            # placeholder would be skipped by per-instrument lag and rolling.
-            members = active_member_keys(timeline, sessions=missing)
-            placeholders = missing.join(members, on="trade_date", how="left")
-            frame = pl.concat([frame, placeholders], how="diagonal")
-        mapping = (
-            frame.group_by("trade_date")
-            .agg(section_availability(pl.col("availability_time")).alias("ready"))
-            .sort("ready")
-            .join_asof(
-                sessions,
-                left_on="ready",
-                right_on="decision_time",
-                strategy="forward",
-                allow_exact_matches=False,
-            )
-            .with_columns(
-                pl.max_horizontal("decision_time", "ready").alias("decision_time")
-            )
+        bounds = pl.DataFrame(
+            {
+                "instrument_id": [row.instrument_id for row in instruments],
+                "_list_date": [row.list_date for row in instruments],
+                "_delist_date": [row.delist_date for row in instruments],
+            },
+            schema={
+                "instrument_id": pl.Int64,
+                "_list_date": pl.Date,
+                "_delist_date": pl.Date,
+            },
         )
-        refused = pl.concat(
-            [
-                membership_changes(timeline, mapping),
-                mapping.filter(pl.col("ready").is_null()).select("trade_date"),
-            ]
-        )
-        return frame.with_columns(
-            (
-                section_membership_refused(frame.columns).over("trade_date")
-                | pl.col("trade_date").is_in(refused["trade_date"].implode())
-            ).alias(REFUSED_MEMBERSHIP_INPUT)
-        )
-
-    def _decision_sessions(
-        self, bound: BoundPublication, scope: PublishedHistoryScope
-    ) -> pl.DataFrame:
-        calendar = self._canonical.read(bound, "calendar")
         return (
-            open_trading_schedule(
-                calendar, scope.start.isoformat(), scope.end.isoformat()
+            frame.join(bounds, on="instrument_id", how="left")
+            .with_columns(
+                (
+                    (
+                        pl.col("_list_date").is_null()
+                        | (pl.col("_list_date") <= pl.col("trade_date"))
+                    )
+                    & (
+                        pl.col("_delist_date").is_null()
+                        | (pl.col("_delist_date") > pl.col("trade_date"))
+                    )
+                )
+                .fill_null(False)
+                .alias("__ditto_member"),
+                pl.lit(None, dtype=pl.Datetime(time_zone="UTC")).alias(
+                    MEMBERSHIP_EXPIRES_AT
+                ),
             )
-            .with_columns(pl.col("trade_date").str.to_date())
-            .select(decision_close().alias("decision_time"))
-            .filter(pl.col("decision_time") <= bound.manifest.inputs.source_cutoff)
-            .sort("decision_time")
+            .drop("_list_date", "_delist_date")
         )
 
-    def _attach_membership_evidence(
-        self,
-        frame: pl.DataFrame,
-        bound: BoundPublication,
-        scope: PublishedHistoryScope,
-        context: InputContext,
-    ) -> tuple[pl.DataFrame, tuple[pl.Expr, ...]]:
-        """Keep the actual cohort and mark nested sections unavailable before expiry."""
-        try:
-            timeline = membership_timeline(scope)
-        except AppQueryError as exc:
-            raise AppProcessError(str(exc), details=exc.details) from exc
-        expiry = membership_expiry(timeline, frame)
-        # Warm-up rows may precede an entry, but only origin-session members
-        # can appear in a published cross-section, including downstream wrappers.
-        frame = _dated_members(frame, timeline)
-        if not context.plan.requires_full_day:
-            return frame.join(expiry, on="trade_date", how="left"), ()
-        steps = compile_historical_section_clock(
-            context.spec,
-            membership_column="__ditto_member",
-            availability_column="availability_time",
-            section_deadline_column=LAST_SECTION_DECISION,
-        )
-        if steps:
-            expiry = (
-                expiry.sort(MEMBERSHIP_EXPIRES_AT)
-                .join_asof(
-                    self._decision_sessions(bound, scope),
-                    left_on=MEMBERSHIP_EXPIRES_AT,
-                    right_on="decision_time",
-                    allow_exact_matches=False,
-                )
-                .rename({"decision_time": LAST_SECTION_DECISION})
-                .with_columns(
-                    pl.when(
-                        pl.col(MEMBERSHIP_EXPIRES_AT).is_not_null()
-                        & (
-                            pl.col(LAST_SECTION_DECISION).is_null()
-                            | (pl.col(LAST_SECTION_DECISION) <= decision_close())
-                        )
-                    )
-                    .then(pl.lit(datetime.min.replace(tzinfo=UTC)))
-                    .otherwise(pl.col(LAST_SECTION_DECISION))
-                    .alias(LAST_SECTION_DECISION)
-                )
-            )
-        return frame.join(expiry, on="trade_date", how="left"), steps
+
+def _resolve_actual_history_start(frame: pl.DataFrame, fallback: date) -> str:
+    observed_start = (
+        frame["trade_date"].min()
+        if not frame.is_empty() and "trade_date" in frame.columns
+        else None
+    )
+    return (
+        observed_start.isoformat()
+        if isinstance(observed_start, date)
+        else fallback.isoformat()
+    )
 
 
 def _previous_session_free_float(
     valuation: pl.DataFrame, calendar: pl.DataFrame
 ) -> pl.DataFrame:
     """Use only the previous open session's shares visible at each signal close."""
+    if valuation.is_empty() or calendar.is_empty():
+        return valuation
     sessions = (
         calendar.filter(pl.col("is_open") == 1)
         .select("trade_date")
         .sort("trade_date")
         .with_columns(pl.col("trade_date").shift(1).alias("valuation_date"))
+        .filter(pl.col("valuation_date").is_not_null())
     )
-    decision_close = (
-        (pl.col("trade_date").cast(pl.Datetime) + pl.duration(hours=15))
-        .dt.replace_time_zone("Asia/Shanghai")
-        .dt.convert_time_zone("UTC")
-    )
-    keys = ["instrument_id", "trade_date"]
-    eligible = (
+    return (
         valuation.rename({"trade_date": "valuation_date"})
-        .join(sessions, on="valuation_date")
-        .filter(
-            (pl.col("availability_time") <= decision_close)
-            & (pl.col("effective_from") <= pl.col("trade_date"))
-            & (
-                pl.col("effective_to").is_null()
-                | (pl.col("effective_to") > pl.col("trade_date"))
-            )
-        )
-        .filter(
-            pl.col("availability_time") == pl.col("availability_time").max().over(keys)
-        )
-        .unique(subset=[*keys, "free_float_shares"], maintain_order=True)
+        .join(sessions, on="valuation_date", how="inner")
+        .drop("valuation_date")
     )
-    if eligible.select(keys).is_duplicated().any():
-        raise AppProcessError("ambiguous free-float valuation at the decision cutoff")
-    return eligible
-
-
-def _dated_members(frame: pl.DataFrame, timeline: pl.DataFrame) -> pl.DataFrame:
-    """Select the frozen membership on each date before cross-section operators."""
-    active = active_member_keys(timeline, frame).with_columns(
-        pl.lit(True).alias("__ditto_member")
-    )
-    return frame.join(
-        active, on=["instrument_id", "trade_date"], how="left"
-    ).with_columns(pl.col("__ditto_member").fill_null(False))

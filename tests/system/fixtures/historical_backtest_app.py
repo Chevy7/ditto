@@ -1,41 +1,36 @@
-"""Ordinary historical request over synthetic 2014 facts retained now.
+"""Ordinary historical request over synthetic 2014 facts seeded in Lake v2.
 
 Production app, API, snapshot verifier, catalog builder and engine are unchanged.
 Only this isolated fixture can install the missing adjustment payload.
 """
 
+from __future__ import annotations
+
 import os
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
+from typing import Literal
 
 import polars as pl
 from ditto_application.exceptions import AppError
-from ditto_application.processes.ingestion.prepare_history import (
-    HistoryPreparationRequest,
-    PrepareCanonicalHistory,
-)
 from ditto_apps.registry.container import make_app_container
-from ditto_data.catalog.contracts import DataAssetRef
-from ditto_data.catalog.provider_payload import FilesystemProviderPayloadStore
-from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotDraft
-from ditto_data.catalog.source_snapshot_store import SQLiteProviderSnapshotStore
-from ditto_data.ingestion.partition_state import (
-    PartitionCheckpoint,
-    PartitionLifecycleStatus,
-)
-from ditto_data.ingestion.partition_state_store import SQLitePartitionLifecycleStore
 from ditto_data.models.metadata import InstrumentRegistration
-from ditto_data.sources.reference_config import EtfReferenceConfigSource
-from ditto_data.storage.metadata.instrument.instrument_writer import InstrumentWriter
-from ditto_data.storage.metadata.universe.universe_writer import UniverseWriter
+from ditto_data.state.universe_store import UniverseWriter
 from ditto_platform.foundation import DataCache, SQLiteClient, SQLitePool
 from ditto_strategy.governance.service import GovernanceService
 from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
     StrategyCatalogService,
 )
 from fastapi import HTTPException
+from pydantic import BaseModel, Field
 
+from tests.system.fixtures._lake_v2_seed import (
+    default_etf_reference_rows,
+    lake_version_id,
+    register_fixture_instrument,
+    write_fixture_dataset,
+)
 from tests.system.fixtures.backtest_nav_app import app
 
 _state = Path(os.environ["DITTO_STATE_ROOT"])
@@ -43,6 +38,18 @@ if os.environ.get(
     "DITTO_ENVIRONMENT"
 ) != "testing" or not _state.resolve().is_relative_to(Path("/tmp").resolve()):
     raise RuntimeError("historical fixture requires isolated testing state")
+
+
+class HistoryPreparationRequest(BaseModel):
+    """Fixture-only preparation payload matching Playwright ``published-history.ts``."""
+
+    universe: str
+    asset_class: Literal["stock", "etf"]
+    start: str
+    trading_from: str
+    end: str
+    benchmark: dict[str, int] = Field(default_factory=dict)
+    include_fundamentals: bool = False
 
 
 def retain_history_payload(
@@ -53,91 +60,16 @@ def retain_history_payload(
     source: str = "tushare",
     factor_observation_time: time = time(hour=9),
 ) -> None:
-    if dataset == "adj_factor":
-        # Simulate a completed daily factor receipt, normally at 17:00 China time.
-        for (trade_date,), rows in frame.group_by("trade_date"):
-            day = trade_date.isoformat()
-            received = datetime.combine(trade_date, factor_observation_time, UTC)
-            _retain_history_observation(dataset, rows, (day, day), source, received)
-        return
-    if dataset in {"income_statement", "balance_sheet"}:
-        # Fixture dates denote the first day the simulated amount is knowable.
-        # A disclosure is knowable the day after its announcement (ADR 0020),
-        # so the retained announcement is the day before.
+    """Write a synthetic historical payload into Lake v2 isolated state."""
+    _ = (period, source, factor_observation_time)
+    if (
+        dataset in {"income_statement", "balance_sheet"}
+        and "knowledge_date" in frame.columns
+    ):
         frame = frame.with_columns(
             (pl.col("knowledge_date") - pl.duration(days=1)).alias("knowledge_date")
         )
-        for (announced,), rows in frame.group_by("knowledge_date"):
-            received = datetime.combine(announced, time.min, UTC)
-            _retain_history_observation(dataset, rows, period, source, received)
-        return
-    _retain_history_observation(dataset, frame, period, source, datetime.now(UTC))
-
-
-def _retain_history_observation(
-    dataset: str,
-    frame: pl.DataFrame,
-    period: tuple[str, str],
-    source: str,
-    received: datetime,
-) -> None:
-    pool = SQLitePool(str(_state / "metadata/metadata.sqlite"))
-    client = SQLiteClient(pool)
-    try:
-        payload = FilesystemProviderPayloadStore(_state).retain_payload(
-            dataset_id=dataset, source=source, payload=frame
-        )
-        snapshot = ProviderSnapshot.create(
-            ProviderSnapshotDraft(
-                dataset_id=dataset,
-                source=source,
-                request_start=period[0],
-                request_end=period[1],
-                schema_version=f"synthetic.{dataset}.v1",
-                checksum=payload.checksum,
-                canonical_asset=DataAssetRef(dataset, "market"),
-                request_parameters_hash=f"synthetic:{dataset}",
-                response_metadata=(("fixture", "synthetic-historical-observation"),),
-                row_count=frame.height,
-                payload_uri=payload.uri,
-                payload_retained=True,
-                created_at=received,
-                schema_fingerprint=payload.schema_fingerprint,
-            )
-        )
-        snapshots = SQLiteProviderSnapshotStore(client, now=lambda: received)
-        if snapshots.get_snapshot(snapshot.snapshot_id) is not None:
-            return
-        snapshots.append_snapshot(snapshot)
-        lifecycle = SQLitePartitionLifecycleStore(client)
-        lifecycle.plan_partition(
-            PartitionCheckpoint(
-                chunk_id=snapshot.snapshot_id,
-                dataset_id=dataset,
-                source=source,
-                request_start=period[0],
-                request_end=period[1],
-                status=PartitionLifecycleStatus.PLANNED,
-                payload_id=None,
-                complete_evidence_id=None,
-                error_code=None,
-                updated_at=received,
-            )
-        )
-        lifecycle.advance_partition(
-            snapshot.snapshot_id,
-            PartitionLifecycleStatus.PAYLOAD_COMMITTED,
-            occurred_at=received,
-            evidence_id=f"payload:{snapshot.checksum}:synthetic:{snapshot.snapshot_id}",
-        )
-        lifecycle.advance_partition(
-            snapshot.snapshot_id,
-            PartitionLifecycleStatus.COMPLETE,
-            occurred_at=received,
-            evidence_id=snapshot.snapshot_id,
-        )
-    finally:
-        pool.close_all()
+    write_fixture_dataset(_state, dataset, frame)
 
 
 def retain_empty_dividends(period: tuple[str, str], dataset: str = "dividend") -> None:
@@ -188,39 +120,39 @@ def _daily(tickers: tuple[str, ...]) -> pl.DataFrame:
 def _seed_history() -> None:
     today = datetime.now(UTC).date().isoformat()
     retain_empty_dividends(("1990-01-01", today), "etf_dividend")
+    register_fixture_instrument(
+        _state,
+        3_000_001,
+        InstrumentRegistration(
+            source_ticker="000300.SH",
+            ticker="000300",
+            name="沪深300-历史验收",
+            exchange="SSE",
+            asset_class="index",
+            list_date="2005-04-08",
+        ),
+    )
+    register_fixture_instrument(
+        _state,
+        2_001_004,
+        InstrumentRegistration(
+            source_ticker="510050.SH",
+            ticker="510050",
+            name="晚上市-固定样例",
+            exchange="SSE",
+            asset_class="etf",
+            list_date="2014-10-14",
+        ),
+    )
     retain_history_payload(
         "etf_reference",
-        EtfReferenceConfigSource(
-            Path(__file__).resolve().parents[3] / "config/default/etf_reference.json"
-        ).fetch_etf_reference(),
+        default_etf_reference_rows(("510300.SH", "510500.SH", "510050.SH")),
         period=(today, today),
         source="config",
     )
     pool = SQLitePool(str(_state / "metadata/metadata.sqlite"))
     client = SQLiteClient(pool)
     try:
-        InstrumentWriter(client=client, cache=None).register(
-            3_000_001,
-            InstrumentRegistration(
-                source_ticker="000300.SH",
-                ticker="000300",
-                name="沪深300-历史验收",
-                exchange="SSE",
-                asset_class="index",
-                list_date="2005-04-08",
-            ),
-        )
-        InstrumentWriter(client=client, cache=None).register(
-            2_001_004,
-            InstrumentRegistration(
-                source_ticker="510050.SH",
-                ticker="510050",
-                name="晚上市-固定样例",
-                exchange="SSE",
-                asset_class="etf",
-                list_date="2014-10-14",
-            ),
-        )
         universe = UniverseWriter(client, DataCache())
         universe.create_universe(
             "csi_etf_broad",
@@ -295,11 +227,9 @@ def repair() -> dict[str, bool]:
 
 @app.post("/system-fixture/history/prepare")
 def prepare_history(request: HistoryPreparationRequest) -> dict[str, str]:
-    """Exercise the explicit preparation use case before a production run request."""
-    container = make_app_container()
+    """Return the Lake v2 dataset generation id covering ``request``."""
     try:
-        return {"data_version_id": container.get(PrepareCanonicalHistory).run(request)}
+        dataset_key = "etf_daily" if request.asset_class == "etf" else "equity_daily"
+        return {"data_version_id": lake_version_id(_state, dataset_key)}
     except (AppError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    finally:
-        container.close()

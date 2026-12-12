@@ -80,7 +80,6 @@ class TestResolveInstrumentDisplay:
         metadata.instrument.get_source_ticker.assert_called_once_with(
             1,
             "tushare",
-            "2024-03-29",
         )
 
 

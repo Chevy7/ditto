@@ -95,6 +95,7 @@ forbidden_modules =
     ditto_features.**
     ditto_analysis.**
     ditto_strategy.**
+    ditto_portfolio.**
     ditto_risk.**
     ditto_execution.**
     ditto_backtest.**
@@ -102,7 +103,7 @@ forbidden_modules =
 # PlatformError 继承 DittoError（全局异常根），这是跨层共享的合法依赖
 ignore_imports =
     ditto_platform.exceptions -> ditto_kernel.exceptions
-unmatched_ignore_imports_alerting = warn
+unmatched_ignore_imports_alerting = error
 
 # ═══════════════════════════════════════════════════════════════════
 # Platform storage 纯技术基础设施：禁止包含业务逻辑
@@ -142,7 +143,7 @@ forbidden_modules =
     ditto_risk.**
     ditto_execution.**
     ditto_backtest.**
-unmatched_ignore_imports_alerting = warn
+unmatched_ignore_imports_alerting = error
 
 # ═══════════════════════════════════════════════════════════════════
 # Features 层隔离：禁止依赖 Data/Strategy 等
@@ -162,7 +163,7 @@ forbidden_modules =
     ditto_risk.**
     ditto_execution.**
     ditto_backtest.**
-unmatched_ignore_imports_alerting = warn
+unmatched_ignore_imports_alerting = error
 
 # Features 内部方向：expression 禁止依赖 materialization
 [importlinter:contract:features-expression-no-materialization]
@@ -191,7 +192,7 @@ forbidden_modules =
     ditto_backtest.**
     ditto_analysis.**
     ditto_execution.**
-unmatched_ignore_imports_alerting = warn
+unmatched_ignore_imports_alerting = error
 
 [importlinter:contract:strategy-storage-no-execution]
 name = Strategy storage must not depend on execution
@@ -200,7 +201,7 @@ source_modules =
     ditto_strategy.storage.**
 forbidden_modules =
     ditto_execution.**
-unmatched_ignore_imports_alerting = warn
+unmatched_ignore_imports_alerting = error
 
 # ═══════════════════════════════════════════════════════════════════
 # Portfolio 层隔离：禁止依赖下游能力包
@@ -220,7 +221,7 @@ forbidden_modules =
     ditto_risk.**
     ditto_execution.**
     ditto_backtest.**
-unmatched_ignore_imports_alerting = warn
+unmatched_ignore_imports_alerting = error
 
 # ═══════════════════════════════════════════════════════════════════
 # Risk 层隔离：禁止依赖 data/features/strategy/execution/backtest/analysis/application/apps
@@ -239,7 +240,7 @@ forbidden_modules =
     ditto_backtest.**
     ditto_analysis.**
     ditto_execution.**
-unmatched_ignore_imports_alerting = warn
+unmatched_ignore_imports_alerting = error
 
 # ═══════════════════════════════════════════════════════════════════
 # Execution 层隔离：禁止依赖 backtest/analysis/application/apps
@@ -258,7 +259,7 @@ forbidden_modules =
     ditto_features.**
     ditto_risk.**
     ditto_data.**
-unmatched_ignore_imports_alerting = warn
+unmatched_ignore_imports_alerting = error
 
 # ═══════════════════════════════════════════════════════════════════
 # Backtest 层隔离：禁止依赖 broker gateways / analysis / apps / application
@@ -275,7 +276,7 @@ forbidden_modules =
     ditto_execution.broker.gateways.**
     ditto_features.**
     ditto_platform.**
-unmatched_ignore_imports_alerting = warn
+unmatched_ignore_imports_alerting = error
 
 # ═══════════════════════════════════════════════════════════════════
 # 生产包禁止导入 Analysis 层（反向约束）
@@ -293,7 +294,7 @@ source_modules =
     ditto_backtest.**
 forbidden_modules =
     ditto_analysis.**
-unmatched_ignore_imports_alerting = warn
+unmatched_ignore_imports_alerting = error
 
 # ═══════════════════════════════════════════════════════════════════
 # 生产包禁止依赖 Analysis 层
@@ -313,24 +314,26 @@ forbidden_modules =
     ditto_risk.**
     ditto_execution.**
     ditto_backtest.**
-unmatched_ignore_imports_alerting = warn
+unmatched_ignore_imports_alerting = error
 
 # ═══════════════════════════════════════════════════════════════════
 # Apps 层边界：禁止直接依赖 Data 存储/运行时实现
 # ═══════════════════════════════════════════════════════════════════
 [importlinter:contract:apps-boundary]
-name = Apps must not directly depend on Data storage/runtime
+name = Apps outside registry must not directly depend on Data lake/state internals
 type = forbidden
 source_modules =
     ditto_apps.**
 forbidden_modules =
-    ditto_data.storage.**
-    ditto_data.runtime.**
-# 只检查直接导入，允许通过 hub 的间接使用
+    ditto_data.lake.**
+    ditto_data.state.**
+# 只检查直接导入，允许通过 application 的间接使用
 allow_indirect_imports = true
-# Registry Protocol Adapters 豁免：桥接 concrete → Protocol 的 DI 适配器
+# Registry 组合根豁免：允许 registry 组装 Lake/State 端口
 ignore_imports =
-    ditto_apps.registry.infra.protocol_adapters -> ditto_data.storage.**
+    ditto_apps.registry.** -> ditto_data.lake.**
+    ditto_apps.registry.** -> ditto_data.state.**
+unmatched_ignore_imports_alerting = error
 
 # ═══════════════════════════════════════════════════════════════════
 # Apps 层边界：禁止直接依赖 Data 服务/模型（逐步收紧）
@@ -448,7 +451,7 @@ ignore_imports =
     ditto_apps.registry.** -> ditto_agent.models.openai_adapter
     ditto_apps.registry.** -> ditto_agent.storage.sqlite.**
 allow_indirect_imports = true
-unmatched_ignore_imports_alerting = warn
+unmatched_ignore_imports_alerting = error
 
 # ═══════════════════════════════════════════════════════════════════
 # Application → Platform 范围约束：允许 foundation + services，禁止 config
@@ -523,135 +526,82 @@ forbidden_modules =
     ditto_application.builders.**
 
 # ═══════════════════════════════════════════════════════════════════
-# Data 内部边界：storage 与 sources/models 的隔离
+# Data 内部边界：lake / state 与 sources 的隔离
 # ═══════════════════════════════════════════════════════════════════
-[importlinter:contract:data-storage-no-model-import]
-name = Data storage must not import data models directly
+[importlinter:contract:data-lake-no-sources-import]
+name = Data lake must not import upstream sources
 type = forbidden
 source_modules =
-    ditto_data.storage.**
+    ditto_data.lake.**
 forbidden_modules =
-    ditto_data.models.**
-    ditto_data.models
-# CQRS Writer/Reader 需要模型类型定义（Record 等）
-ignore_imports =
-    ditto_data.storage.** -> ditto_data.models.metadata
-    ditto_data.storage.** -> ditto_data.models.macro
-    ditto_data.storage.** -> ditto_data.models.ingestion
-unmatched_ignore_imports_alerting = warn
+    ditto_data.sources.**
+unmatched_ignore_imports_alerting = error
 
-[importlinter:contract:data-sources-no-storage-import]
-name = Data sources must not import data storage
+[importlinter:contract:data-state-no-sources-import]
+name = Data state store must not import upstream sources
+type = forbidden
+source_modules =
+    ditto_data.state.**
+forbidden_modules =
+    ditto_data.sources.**
+unmatched_ignore_imports_alerting = error
+
+[importlinter:contract:data-sources-no-lake-state-import]
+name = Data sources must not import lake or state storage
 type = forbidden
 source_modules =
     ditto_data.sources.**
 forbidden_modules =
-    ditto_data.storage.**
-unmatched_ignore_imports_alerting = warn
+    ditto_data.lake.**
+    ditto_data.state.**
+unmatched_ignore_imports_alerting = error
 
 # ═══════════════════════════════════════════════════════════════════
 # Data sources 子域交叉隔离：各数据源互相禁止导入
 # ═══════════════════════════════════════════════════════════════════
 [importlinter:contract:data-sources-tushare-isolation]
-name = Data source tushare must not import fred/fuyao
+name = Data source tushare must not import fred/fuyao/bond
 type = forbidden
 source_modules =
     ditto_data.sources.tushare.**
 forbidden_modules =
     ditto_data.sources.fred.**
     ditto_data.sources.fuyao.**
-unmatched_ignore_imports_alerting = warn
+    ditto_data.sources.bond.**
+unmatched_ignore_imports_alerting = error
 
 [importlinter:contract:data-sources-fred-isolation]
-name = Data source fred must not import tushare/fuyao
+name = Data source fred must not import tushare/fuyao/bond
 type = forbidden
 source_modules =
     ditto_data.sources.fred.**
 forbidden_modules =
     ditto_data.sources.tushare.**
     ditto_data.sources.fuyao.**
-unmatched_ignore_imports_alerting = warn
+    ditto_data.sources.bond.**
+unmatched_ignore_imports_alerting = error
 
 [importlinter:contract:data-sources-fuyao-isolation]
-name = Data source fuyao must not import tushare/fred
+name = Data source fuyao must not import tushare/fred/bond
 type = forbidden
 source_modules =
     ditto_data.sources.fuyao.**
 forbidden_modules =
     ditto_data.sources.tushare.**
     ditto_data.sources.fred.**
-unmatched_ignore_imports_alerting = warn
+    ditto_data.sources.bond.**
+unmatched_ignore_imports_alerting = error
 
-# ═══════════════════════════════════════════════════════════════════
-# Data storage 子域交叉隔离：各子域互相禁止导入
-# storage/base 和 storage/schemas 是共享基类，不在隔离范围
-# importlinter forbidden 类型不支持 source/forbidden 集重叠，
-# 因此按子域拆分为独立规则
-# ═══════════════════════════════════════════════════════════════════
-[importlinter:contract:data-storage-market-isolation]
-name = Data storage market must not import other storage subdomains
+[importlinter:contract:data-sources-bond-isolation]
+name = Data source bond must not import tushare/fred/fuyao
 type = forbidden
 source_modules =
-    ditto_data.storage.market.**
+    ditto_data.sources.bond.**
 forbidden_modules =
-    ditto_data.storage.fundamental.**
-    ditto_data.storage.capital.**
-    ditto_data.storage.metadata.**
-    ditto_data.storage.runtime.**
-    ditto_data.storage.macro.**
-unmatched_ignore_imports_alerting = warn
-
-[importlinter:contract:data-storage-fundamental-isolation]
-name = Data storage fundamental must not import other storage subdomains
-type = forbidden
-source_modules =
-    ditto_data.storage.fundamental.**
-forbidden_modules =
-    ditto_data.storage.market.**
-    ditto_data.storage.capital.**
-    ditto_data.storage.metadata.**
-    ditto_data.storage.runtime.**
-    ditto_data.storage.macro.**
-unmatched_ignore_imports_alerting = warn
-
-[importlinter:contract:data-storage-capital-isolation]
-name = Data storage capital must not import other storage subdomains
-type = forbidden
-source_modules =
-    ditto_data.storage.capital.**
-forbidden_modules =
-    ditto_data.storage.market.**
-    ditto_data.storage.fundamental.**
-    ditto_data.storage.metadata.**
-    ditto_data.storage.runtime.**
-    ditto_data.storage.macro.**
-unmatched_ignore_imports_alerting = warn
-
-[importlinter:contract:data-storage-metadata-isolation]
-name = Data storage metadata must not import other storage subdomains
-type = forbidden
-source_modules =
-    ditto_data.storage.metadata.**
-forbidden_modules =
-    ditto_data.storage.market.**
-    ditto_data.storage.fundamental.**
-    ditto_data.storage.capital.**
-    ditto_data.storage.runtime.**
-    ditto_data.storage.macro.**
-unmatched_ignore_imports_alerting = warn
-
-[importlinter:contract:data-storage-runtime-isolation]
-name = Data storage runtime must not import other storage subdomains
-type = forbidden
-source_modules =
-    ditto_data.storage.runtime.**
-forbidden_modules =
-    ditto_data.storage.market.**
-    ditto_data.storage.fundamental.**
-    ditto_data.storage.capital.**
-    ditto_data.storage.metadata.**
-    ditto_data.storage.macro.**
-unmatched_ignore_imports_alerting = warn
+    ditto_data.sources.tushare.**
+    ditto_data.sources.fred.**
+    ditto_data.sources.fuyao.**
+unmatched_ignore_imports_alerting = error
 
 # ═══════════════════════════════════════════════════════════════════
 # 循环依赖检测
@@ -674,22 +624,22 @@ ancestors =
     ditto_agent
     ditto_apps
 depth = 10
-unmatched_ignore_imports_alerting = warn
+unmatched_ignore_imports_alerting = error
 
 # ═══════════════════════════════════════════════════════════════════
 # Application Composition Boundary Smell Guard
 # ═══════════════════════════════════════════════════════════════════
-# application 层禁止直接导入 concrete storage、source adapter、SQLiteClient。
-# 这些具体实现应通过 Protocol 由 apps/registry 注入。
+# application 层禁止直接导入 concrete source adapter。
+# 这些具体实现应通过 Protocol 或 runtime service 由 apps/registry 注入。
 [importlinter:contract:application-no-concrete-infra]
-name = Application must not import concrete storage/source/infra
+name = Application must not import concrete source adapters
 type = forbidden
 source_modules =
     ditto_application
 forbidden_modules =
-    ditto_data.storage
     ditto_data.sources.tushare
     ditto_data.sources.fred
+    ditto_data.sources.fuyao
 # 只检查直接导入；间接通过 service 的导入不违规
 allow_indirect_imports = true
-unmatched_ignore_imports_alerting = warn
+unmatched_ignore_imports_alerting = error

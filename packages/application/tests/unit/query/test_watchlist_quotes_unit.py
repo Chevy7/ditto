@@ -1,49 +1,98 @@
-"""Unit & PIT tests for WatchlistQuotesQueryService (local-129)."""
+"""Unit & PIT tests for WatchlistQuotesQueryService (Lake v2 + QueryClock)."""
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import date, timedelta
+from pathlib import Path
 from typing import Any, cast
 
 import polars as pl
 import pytest
-from ditto_application.canonical_market import CanonicalMarket
-from ditto_application.exceptions import AppQueryError
-from ditto_application.published_history import ETF_CHART_SCOPE
-from ditto_application.queries.market import MarketQueryFacade
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_application.queries.watchlist_quotes import WatchlistQuotesQueryService
-from ditto_data.services.canonical_data import CanonicalDataService, CanonicalRead
+from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_kernel.query_clock import QueryClock
 
 
-class _StubMarketFacade:
-    def __init__(self, bars: pl.DataFrame) -> None:
-        self._bars = bars
-        self.requested_ids: list[list[int]] = []
+def _build_lake_reader(
+    tmp_path: Path,
+) -> tuple[StateControlStore, LakePartitionWriter, LakeMarketReader]:
+    store = StateControlStore(tmp_path / "state")
+    days: list[tuple[date, bool]] = []
+    curr = date(2026, 6, 1)
+    while curr <= date(2026, 11, 20):
+        days.append((curr, curr.weekday() < 5))
+        curr += timedelta(days=1)
+    store.upsert_trading_calendar("SSE", days)
+    lake_root = tmp_path / "data" / "lake"
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    reader = LakePartitionReader(lake_root=lake_root)
+    cache = LakeHotCache(reader=reader, control_store=store)
+    query_svc = LakeQueryService(cache=cache, control_store=store)
+    return store, writer, LakeMarketReader(lake_query=query_svc, control_store=store)
 
-    def find_bars(
-        self,
-        *,
-        instrument_ids: list[int] | None = None,
-        start: str | None = None,
-        end: str | None = None,
-        adj: str = "none",
-        market_wide: bool = False,
-        asset_class: str | None = None,
-        allow_experimental_data: bool = False,
-        limit: int | None = None,
-        released: bool = False,
-    ) -> pl.DataFrame:
-        self.requested_ids.append(list(instrument_ids or []))
-        df = self._bars
-        if instrument_ids:
-            df = df.filter(pl.col("instrument_id").is_in(instrument_ids))
-        if start:
-            df = df.filter(pl.col("trade_date") >= date.fromisoformat(start))
-        if end:
-            df = df.filter(pl.col("trade_date") <= date.fromisoformat(end))
-        return df
+
+def _eq_row(iid: int, ts_code: str, td: date, close: float) -> dict[str, object]:
+    return {
+        "instrument_id": iid,
+        "trade_date": td,
+        "ts_code": ts_code,
+        "board": "MAIN",
+        "open": close,
+        "high": close,
+        "low": close,
+        "close": close,
+        "pre_close": close,
+        "volume": 100_000.0,
+        "amount": 1_000_000.0,
+        "adj_factor": 1.0,
+        "up_limit": close * 1.1,
+        "down_limit": close * 0.9,
+        "limit_rule": "10pct",
+        "is_suspended": False,
+        "is_st": False,
+        "is_limit_up": False,
+        "is_limit_down": False,
+        "is_one_word_limit": False,
+        "adj_status": "OK",
+        "source": "tushare",
+    }
+
+
+def _etf_row(iid: int, ts_code: str, td: date, close: float) -> dict[str, object]:
+    return {
+        "instrument_id": iid,
+        "trade_date": td,
+        "ts_code": ts_code,
+        "etf_category": "broad_equity",
+        "open": close,
+        "high": close,
+        "low": close,
+        "close": close,
+        "pre_close": close,
+        "volume": 100_000.0,
+        "amount": 1_000_000.0,
+        "fund_adj": 1.0,
+        "adj_status": "OK",
+        "unit_nav": close,
+        "accum_nav": close,
+        "nav_as_of_date": td,
+        "nav_available_date": td,
+        "nav_premium_rate": 0.0,
+        "lagged_premium_rate": 0.0,
+        "fund_share": 1e8,
+        "share_as_of_date": td,
+        "share_change_1d": 0.0,
+        "est_net_flow_cny": 0.0,
+        "settlement_cycle": 1,
+        "limit_pct": 0.10,
+        "source": "tushare",
+    }
 
 
 class _StubMetadataFacade:
@@ -56,49 +105,69 @@ class _StubMetadataFacade:
 
 @pytest.mark.unit
 @pytest.mark.pit
-def test_watchlist_quotes_mixed_date_and_common_date_modes_no_zero_fill() -> None:
+def test_watchlist_quotes_mixed_date_and_common_date_modes_no_zero_fill(
+    tmp_path: Path,
+) -> None:
     """local-129 3-instrument scenario: Wed Stock, Tue ETF, Mon-only ETF."""
     wed = date(2026, 6, 10)
     tue = date(2026, 6, 9)
     mon = date(2026, 6, 8)
     fri = date(2026, 6, 5)
 
-    bars = pl.DataFrame(
-        {
-            "instrument_id": [1, 1, 1, 2_000_001, 2_000_001, 2_000_002, 2_000_002],
-            "trade_date": [mon, tue, wed, mon, tue, fri, mon],
-            "close": [10.0, 10.5, 11.0, 4.0, 4.2, 1.0, 1.05],
-        }
+    store, writer, lake_market = _build_lake_reader(tmp_path)
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=1,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="平安银行",
+                asset_class="stock",
+                exchange="SZSE",
+            ),
+            InstrumentMasterRow(
+                instrument_id=2_000_001,
+                ts_code="510300.SH",
+                ticker="510300",
+                name="沪深300ETF",
+                asset_class="etf",
+                exchange="SSE",
+            ),
+            InstrumentMasterRow(
+                instrument_id=2_000_002,
+                ts_code="513100.SH",
+                ticker="513100",
+                name="纳指ETF",
+                asset_class="etf",
+                exchange="SSE",
+            ),
+        ]
     )
-    instruments = {
-        1: {
-            "instrument_id": 1,
-            "ticker": "000001",
-            "name": "平安银行",
-            "asset_class": "stock",
-            "exchange": "SZSE",
-        },
-        2_000_001: {
-            "instrument_id": 2_000_001,
-            "ticker": "510300",
-            "name": "沪深300ETF",
-            "asset_class": "etf",
-            "exchange": "SSE",
-        },
-        2_000_002: {
-            "instrument_id": 2_000_002,
-            "ticker": "513100",
-            "name": "纳指ETF",
-            "asset_class": "etf",
-            "exchange": "SSE",
-        },
-    }
+    writer.write_partition(
+        "equity_daily",
+        pl.DataFrame(
+            [
+                _eq_row(1, "000001.SZ", mon, 10.0),
+                _eq_row(1, "000001.SZ", tue, 10.5),
+                _eq_row(1, "000001.SZ", wed, 11.0),
+            ]
+        ),
+        partition_key="2026",
+    )
+    writer.write_partition(
+        "etf_daily",
+        pl.DataFrame(
+            [
+                _etf_row(2_000_001, "510300.SH", mon, 4.0),
+                _etf_row(2_000_001, "510300.SH", tue, 4.2),
+                _etf_row(2_000_002, "513100.SH", fri, 1.0),
+                _etf_row(2_000_002, "513100.SH", mon, 1.05),
+            ]
+        ),
+        partition_key="2026",
+    )
 
-    market_stub = _StubMarketFacade(bars)
-    svc = WatchlistQuotesQueryService(
-        market_facade=cast(MarketQueryFacade, market_stub),
-        metadata_facade=cast(MetadataQueryFacade, _StubMetadataFacade(instruments)),
-    )
+    svc = WatchlistQuotesQueryService(lake_market=lake_market)
 
     # 1) Latest-per-instrument mode: independent stock vs etf dates + waiting_update
     latest = svc.get_quotes(
@@ -152,34 +221,36 @@ def test_watchlist_quotes_mixed_date_and_common_date_modes_no_zero_fill() -> Non
 
 
 @pytest.mark.unit
-def test_watchlist_quotes_skips_unknown_instruments_without_calling_find_bars() -> None:
-    """Unknown instrument IDs must not be bucketed as 'stock' or passed to find_bars."""
+def test_watchlist_quotes_skips_unknown_instruments_and_handles_empty_lake(
+    tmp_path: Path,
+) -> None:
+    """Unknown instrument IDs fail closed without fabricating stock history."""
     wed = date(2026, 6, 10)
-    bars = pl.DataFrame(
-        {
-            "instrument_id": [1],
-            "trade_date": [wed],
-            "close": [11.0],
-        }
+    store, writer, lake_market = _build_lake_reader(tmp_path / "populated")
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=1,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="平安银行",
+                asset_class="stock",
+                exchange="SZSE",
+            )
+        ]
     )
-    instruments = {
-        1: {
-            "instrument_id": 1,
-            "ticker": "000001",
-            "name": "平安银行",
-            "asset_class": "stock",
-            "exchange": "SZSE",
-        },
-    }
-    market_stub = _StubMarketFacade(bars)
+    writer.write_partition(
+        "equity_daily",
+        pl.DataFrame([_eq_row(1, "000001.SZ", wed, 11.0)]),
+        partition_key="2026",
+    )
+
     svc = WatchlistQuotesQueryService(
-        market_facade=cast(MarketQueryFacade, market_stub),
-        metadata_facade=cast(MetadataQueryFacade, _StubMetadataFacade(instruments)),
+        lake_market=lake_market,
+        metadata_facade=cast(MetadataQueryFacade, _StubMetadataFacade({})),
     )
 
     view = svc.get_quotes(instrument_ids=[1, 9_999_999], mode="latest")
-    # 9_999_999 MUST NOT have been passed to find_bars!
-    assert all(9_999_999 not in batch for batch in market_stub.requested_ids)
     by_id = {item.instrument_id: item for item in view.items}
     assert by_id[9_999_999].asset_class == "unknown"
     assert by_id[9_999_999].close is None
@@ -197,232 +268,113 @@ def test_watchlist_quotes_skips_unknown_instruments_without_calling_find_bars() 
     assert explicit_common.common_trade_date == date(2026, 6, 9)
     assert explicit_common.items[0].missing_reason == "NO_QUOTE_ON_DATE"
 
-    no_bars_svc = WatchlistQuotesQueryService(
-        market_facade=cast(MarketQueryFacade, _StubMarketFacade(bars.head(0))),
-        metadata_facade=cast(MetadataQueryFacade, _StubMetadataFacade(instruments)),
+    empty_store, _empty_writer, empty_lake = _build_lake_reader(tmp_path / "empty")
+    empty_store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=1,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="平安银行",
+                asset_class="stock",
+                exchange="SZSE",
+            )
+        ]
     )
+    no_bars_svc = WatchlistQuotesQueryService(lake_market=empty_lake)
     no_bars_view = no_bars_svc.get_quotes(instrument_ids=[1], mode="latest")
     assert no_bars_view.items[0].missing_reason == "NO_HISTORY"
 
 
-class _FakeCanonicalMarket:
-    """In-memory canonical market stand-in for PIT & cutoff tests."""
-
-    def __init__(self, frame: pl.DataFrame, *, released: bool) -> None:
-        self._frame = frame
-        self.released = released
-
-    def prices(self, query: CanonicalRead) -> pl.DataFrame:
-        df = self._frame
-        if query.instrument_ids:
-            df = df.filter(pl.col("instrument_id").is_in(list(query.instrument_ids)))
-        if query.end is not None:
-            df = df.filter(pl.col("trade_date") <= query.end)
-        return df
-
-
-class _StubCanonicalService:
-    """Minimal CanonicalDataService stand-in exposing scope publication status."""
-
-    def __init__(
-        self,
-        *,
-        current_scopes: set[str] | None = None,
-        baseline_scopes: set[str] | None = None,
-    ) -> None:
-        self.current_scopes = set(current_scopes or set())
-        self.baseline_scopes = set(baseline_scopes or set())
-
-    def workstation_baseline(self) -> Any:
-        if not self.baseline_scopes:
-            return None
-
-        class _Baseline:
-            def __init__(self, scopes: set[str]) -> None:
-                self.version_ids = dict.fromkeys(scopes, "a" * 64)
-
-        return _Baseline(self.baseline_scopes)
-
-    def current_version_id(self, scope_key: str) -> str | None:
-        return "a" * 64 if scope_key in self.current_scopes else None
-
-
 @pytest.mark.unit
 @pytest.mark.pit
-def test_watchlist_quotes_canonical_pit_future_sentinel_and_fail_closed(
-    monkeypatch: pytest.MonkeyPatch,
+def test_watchlist_quotes_lake_v2_pit_future_sentinel_and_missing_etf_isolation(
+    tmp_path: Path,
 ) -> None:
-    """Canonical stock/ETF path handles non-legacy IDs, PIT cutoffs, and fail-closed."""
-    tue = date(2026, 11, 9)
-    wed = date(2026, 11, 10)
-    thu_future = date(2026, 11, 11)
-    # Non-legacy IDs (e.g. 4_000_001 / 4_100_001) plus a future sentinel row.
-    stock_frame = pl.DataFrame(
-        {
-            "instrument_id": [4_000_001, 4_000_001, 4_000_001],
-            "trade_date": [tue, wed, thu_future],
-            "close": [100.0, 105.0, 999999.0],
-        }
-    )
-    etf_frame = pl.DataFrame(
-        {
-            "instrument_id": [4_100_001, 4_100_001],
-            "trade_date": [tue, wed],
-            "close": [4.0, 4.2],
-        }
-    )
-    instruments = {
-        4_000_001: {
-            "instrument_id": 4_000_001,
-            "ticker": "600779",
-            "name": "样本股",
-            "asset_class": "stock",
-        },
-        4_100_001: {
-            "instrument_id": 4_100_001,
-            "ticker": "510888",
-            "name": "样本ETF",
-            "asset_class": "etf",
-        },
-    }
-    bound_calls: list[tuple[str, datetime, bool]] = []
-    release_built_at = datetime(2026, 11, 10, 15, 30, tzinfo=UTC)
+    """Lake v2 path handles non-legacy IDs, future sentinels, and missing ETF table."""
+    mon = date(2026, 11, 9)
+    tue = date(2026, 11, 10)
+    wed_future = date(2026, 11, 11)
 
-    def _fake_bind(
-        cls: type[CanonicalMarket],
-        service: CanonicalDataService,
-        cutoff: datetime,
-        *,
-        asset_class: str = "stock",
-        anchor: object = None,
-        released: bool = False,
-    ) -> _FakeCanonicalMarket:
-        _ = (cls, service, anchor)
-        bound_calls.append((asset_class, cutoff, released))
-        if cutoff < release_built_at:
-            raise ValueError(
-                "market publication is not visible at the requested cutoff"
-            )
-        frame = etf_frame if asset_class == "etf" else stock_frame
-        return _FakeCanonicalMarket(frame, released=released)
-
-    monkeypatch.setattr(CanonicalMarket, "bind", classmethod(_fake_bind))
-    legacy_sentinel = pl.DataFrame(
-        {
-            "instrument_id": [4_000_001],
-            "trade_date": [tue],
-            "close": [777777.0],
-        }
+    store, writer, lake_market = _build_lake_reader(tmp_path)
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=4_000_001,
+                ts_code="600779.SH",
+                ticker="600779",
+                name="样本股",
+                asset_class="stock",
+                exchange="SSE",
+            ),
+            InstrumentMasterRow(
+                instrument_id=4_100_001,
+                ts_code="510888.SH",
+                ticker="510888",
+                name="样本ETF",
+                asset_class="etf",
+                exchange="SSE",
+            ),
+        ]
     )
-    market_stub = _StubMarketFacade(legacy_sentinel)
-    canonical_stub = _StubCanonicalService(
-        current_scopes={ETF_CHART_SCOPE},
-        baseline_scopes={"csi_a_share"},
-    )
-    svc = WatchlistQuotesQueryService(
-        market_facade=cast(MarketQueryFacade, market_stub),
-        metadata_facade=cast(MetadataQueryFacade, _StubMetadataFacade(instruments)),
-        canonical=cast(CanonicalDataService, canonical_stub),
+    writer.write_partition(
+        "equity_daily",
+        pl.DataFrame(
+            [
+                _eq_row(4_000_001, "600779.SH", mon, 100.0),
+                _eq_row(4_000_001, "600779.SH", tue, 105.0),
+                _eq_row(4_000_001, "600779.SH", wed_future, 999_999.0),
+            ]
+        ),
+        partition_key="2026",
     )
 
-    # 1) Historical POST_CLOSE(Wed): exclude Thu sentinel (999999.0), include Wed.
-    wed_post = svc.get_quotes(
+    svc = WatchlistQuotesQueryService(lake_market=lake_market)
+
+    # 1) Missing etf_daily table does not abort stock batch
+    # (fails closed per asset class).
+    stock_only = svc.get_quotes(
         instrument_ids=[4_000_001, 4_100_001],
         mode="latest",
-        clock=QueryClock(as_of_date=wed, phase="POST_CLOSE"),
+        clock=QueryClock.post_close(tue),
     )
-    wed_by_id = {item.instrument_id: item for item in wed_post.items}
-    assert wed_by_id[4_000_001].quote_date == wed
-    assert wed_by_id[4_000_001].close == pytest.approx(105.0)
-    assert wed_by_id[4_000_001].change_pct == pytest.approx(0.05)
-    assert wed_by_id[4_100_001].quote_date == wed
-    assert wed_by_id[4_100_001].close == pytest.approx(4.2)
-    assert market_stub.requested_ids == []
+    so_map = {item.instrument_id: item for item in stock_only.items}
+    assert so_map[4_000_001].quote_date == tue
+    assert so_map[4_000_001].close == pytest.approx(105.0)
+    assert so_map[4_000_001].change_pct == pytest.approx(0.05)
+    assert so_map[4_100_001].close is None
+    assert so_map[4_100_001].missing_reason == "NO_HISTORY"
 
-    # 2) Cutoff predating canonical release fails closed (no legacy 777777.0 leak).
-    early_pre = svc.get_quotes(
+    # 2) Write ETF partition + verify POST_CLOSE(Tue) excludes Wed sentinel (999_999.0)
+    writer.write_partition(
+        "etf_daily",
+        pl.DataFrame(
+            [
+                _etf_row(4_100_001, "510888.SH", mon, 4.0),
+                _etf_row(4_100_001, "510888.SH", tue, 4.2),
+            ]
+        ),
+        partition_key="2026",
+    )
+    tue_post = svc.get_quotes(
+        instrument_ids=[4_000_001, 4_100_001],
+        mode="latest",
+        clock=QueryClock.post_close(tue),
+    )
+    tue_map = {item.instrument_id: item for item in tue_post.items}
+    assert tue_map[4_000_001].close == pytest.approx(105.0)
+    assert tue_map[4_100_001].close == pytest.approx(4.2)
+
+    # 3) PRE_OPEN(Tue) sees Mon only (excludes Tue and Wed)
+    tue_pre = svc.get_quotes(
         instrument_ids=[4_000_001],
         mode="latest",
-        clock=QueryClock(as_of_date=wed, phase="PRE_OPEN"),
+        clock=QueryClock.pre_open(tue),
     )
-    assert early_pre.items[0].close is None
-    assert early_pre.items[0].missing_reason == "NO_HISTORY"
-    assert market_stub.requested_ids == []
+    assert tue_pre.items[0].quote_date == mon
+    assert tue_pre.items[0].close == pytest.approx(100.0)
 
-    # 3) Live display mode (clock=None) binds with released=True.
-    bound_calls.clear()
+    # 4) Default display mode (clock=None) resolves from committed watermark (Wed)
     live_view = svc.get_quotes(instrument_ids=[4_000_001], mode="latest")
-    assert bound_calls[0][2] is True
-    assert live_view.items[0].close == pytest.approx(999999.0)
-
-    # 4) Without a canonical publication, fall back only to legacy range-valid IDs.
-    canonical_stub.baseline_scopes.clear()
-    canonical_stub.current_scopes.clear()
-    fallback_view = svc.get_quotes(instrument_ids=[4_000_001], mode="latest")
-    assert fallback_view.items[0].missing_reason == "NO_HISTORY"
-    assert market_stub.requested_ids == []
-
-
-@pytest.mark.unit
-def test_watchlist_quotes_missing_etf_canonical_does_not_abort_stock_batch(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Missing etf_market_chart fails closed without calling find_bars."""
-    tue = date(2026, 11, 9)
-    wed = date(2026, 11, 10)
-    stock_frame = pl.DataFrame(
-        {
-            "instrument_id": [1_000_001, 1_000_001],
-            "trade_date": [tue, wed],
-            "close": [10.0, 10.5],
-        }
-    )
-    instruments = {
-        1_000_001: {
-            "instrument_id": 1_000_001,
-            "ticker": "000001",
-            "name": "平安银行",
-            "asset_class": "stock",
-        },
-        2_000_001: {
-            "instrument_id": 2_000_001,
-            "ticker": "510300",
-            "name": "沪深300ETF",
-            "asset_class": "etf",
-        },
-    }
-
-    class _StrictEtfMarketFacade(_StubMarketFacade):
-        def find_bars(self, **kwargs: Any) -> pl.DataFrame:
-            if kwargs.get("asset_class") == "etf":
-                msg = "no completed canonical data; prepare data first"
-                raise AppQueryError(msg)
-            return super().find_bars(**kwargs)
-
-    def _stock_only_bind(
-        cls: type[CanonicalMarket],
-        service: CanonicalDataService,
-        cutoff: datetime,
-        *,
-        asset_class: str = "stock",
-        anchor: object = None,
-        released: bool = False,
-    ) -> _FakeCanonicalMarket:
-        _ = (cls, service, cutoff, anchor)
-        assert asset_class == "stock"
-        return _FakeCanonicalMarket(stock_frame, released=released)
-
-    monkeypatch.setattr(CanonicalMarket, "bind", classmethod(_stock_only_bind))
-    canonical_stub = _StubCanonicalService(baseline_scopes={"csi_a_share"})
-    svc = WatchlistQuotesQueryService(
-        market_facade=cast(MarketQueryFacade, _StrictEtfMarketFacade(stock_frame)),
-        metadata_facade=cast(MetadataQueryFacade, _StubMetadataFacade(instruments)),
-        canonical=cast(CanonicalDataService, canonical_stub),
-    )
-
-    view = svc.get_quotes(instrument_ids=[1_000_001, 2_000_001], mode="latest")
-    by_id = {item.instrument_id: item for item in view.items}
-    assert by_id[1_000_001].close == pytest.approx(10.5)
-    assert by_id[1_000_001].quote_date == wed
-    assert by_id[2_000_001].close is None
-    assert by_id[2_000_001].missing_reason == "NO_HISTORY"
+    assert live_view.items[0].quote_date == wed_future
+    assert live_view.items[0].close == pytest.approx(999_999.0)

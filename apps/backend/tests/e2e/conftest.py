@@ -3,39 +3,26 @@
 提供端到端验证测试所需的核心 fixtures，包括：
 - 黄金数据集配置
 - 真实数据源（Tushare；fuyao 冗余源经 #395 对账接管，TDX 已删除）
-- 预期快照加载
 - 报告生成器
 
 参考文档：docs/plans/2026-02-17-e2e-validation-design.md
 """
 
+from __future__ import annotations
+
+import os
 import sys
 from collections.abc import Generator
+from datetime import date, timedelta
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 # 确保 tests 目录在 sys.path 中（支持 xdist 并行测试）
-# 必须在所有其他导入之前执行
 _tests_root = Path(__file__).parent.parent
 if str(_tests_root) not in sys.path:
     sys.path.insert(0, str(_tests_root))
-
-import os  # noqa: E402
-from datetime import date  # noqa: E402
-
-import polars as pl  # noqa: E402
-import pytest  # noqa: E402
-from ditto_data.config import DataSourceSettings  # noqa: E402
-from ditto_data.observability import register_metrics  # noqa: E402
-from ditto_data.quality import GoldenDatasetSpec  # noqa: E402
-from ditto_data.sources.tushare.tushare_source import TushareSource  # noqa: E402
-from ditto_data.storage.market.stock.bars import (  # noqa: E402
-    StockBarsReader,
-    StockBarsWriter,
-)
-from ditto_platform.foundation import reset_for_testing  # noqa: E402
-
-from tests.e2e.parquet_helpers import market_parquet_store  # noqa: E402
-from tests.e2e.reporter import E2EReporter  # noqa: E402
 
 # ==============================================================================
 # 数据完整性验证
@@ -43,15 +30,22 @@ from tests.e2e.reporter import E2EReporter  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
-def register_e2e_metrics() -> None:
-    """Restore data metrics before each E2E test.
+def register_e2e_metrics() -> Generator[None]:
+    """Restore data metrics before each E2E test and reset on teardown.
 
     The full suite mixes package tests on each xdist worker.  Some observability
     tests intentionally reset the process-global metric registry, so a
     session-scoped registration can disappear before a later E2E source call.
     """
+    from ditto_data.observability import register_metrics
+    from ditto_platform.foundation import reset_for_testing
+
     reset_for_testing()
-    register_metrics()
+    try:
+        register_metrics()
+        yield
+    finally:
+        reset_for_testing()
 
 
 @pytest.fixture(scope="session")
@@ -96,7 +90,7 @@ def e2e_data_validation() -> dict[str, bool]:
 
 
 @pytest.fixture(scope="session")
-def golden_spec(e2e_data_validation: dict[str, bool]) -> GoldenDatasetSpec:
+def golden_spec(e2e_data_validation: dict[str, bool]) -> Any:
     """加载黄金数据集配置。
 
     Session 级别 fixture，整个测试会话只加载一次。
@@ -111,6 +105,7 @@ def golden_spec(e2e_data_validation: dict[str, bool]) -> GoldenDatasetSpec:
     """
     _ = e2e_data_validation  # 依赖此 fixture 进行数据验证
     import yaml
+    from ditto_data.quality import GoldenDatasetSpec
 
     yaml_path = Path("config/default/golden_dataset.yml")
     with yaml_path.open(encoding="utf-8") as f:
@@ -124,7 +119,7 @@ def golden_spec(e2e_data_validation: dict[str, bool]) -> GoldenDatasetSpec:
 
 
 @pytest.fixture(scope="session")
-def tushare_source() -> TushareSource:
+def tushare_source() -> Any:
     """连接真实 Tushare API。
 
     Session 级别 fixture，整个测试会话只初始化一次。
@@ -138,6 +133,8 @@ def tushare_source() -> TushareSource:
 
     """
     import keyring
+    from ditto_data.config import DataSourceSettings
+    from ditto_data.sources.tushare.tushare_source import TushareSource
     from keyring.errors import KeyringError
 
     # 优先从 keyring 读取
@@ -158,86 +155,20 @@ def tushare_source() -> TushareSource:
 
 
 # ==============================================================================
-# 预期结果
+# Lake v2 Store Fixtures（数据存储验证）
 # ==============================================================================
 
 
 @pytest.fixture
-def expected_snapshots(golden_spec: GoldenDatasetSpec) -> dict[str, pl.DataFrame]:
-    """加载黄金数据集的预期快照。
+def e2e_lake(tmp_path: Path) -> Any:
+    """创建隔离的 Lake v2 存储与查询环境."""
+    from tests.e2e.parquet_helpers import build_e2e_lake
 
-    从 tests/fixtures/golden_expected/daily_snapshots/ 目录加载 parquet 格式的预期快照。
-
-    Args:
-        golden_spec: 黄金数据集配置（预留用于过滤）。
-
-    Returns:
-        dict[str, pl.DataFrame]: 以 ticker 为键的预期数据帧字典。
-
-    """
-    _ = golden_spec  # 预留参数，未来可用于过滤快照
-    return load_expected_snapshots("tests/fixtures/golden_expected/daily_snapshots/")
-
-
-def load_expected_snapshots(path: str) -> dict[str, pl.DataFrame]:
-    """加载预期快照文件。
-
-    Args:
-        path: 快照目录路径。
-
-    Returns:
-        dict[str, pl.DataFrame]: 以 ticker 为键的预期数据帧字典。
-
-    """
-    snapshots: dict[str, pl.DataFrame] = {}
-    snapshot_dir = Path(path)
-    if not snapshot_dir.exists():
-        return snapshots
-    for file in snapshot_dir.glob("*.parquet"):
-        ticker = file.stem
-        snapshots[ticker] = pl.read_parquet(file)
-    return snapshots
-
-
-# ==============================================================================
-# Store 层 Fixtures（数据存储验证）
-# ==============================================================================
+    return build_e2e_lake(tmp_path)
 
 
 @pytest.fixture
-def stock_bars_reader(tmp_path: Path) -> StockBarsReader:
-    """创建 Stock 日线数据 Reader.
-
-    使用 tmp_path 进行隔离测试，每次测试使用独立的临时目录。
-
-    Args:
-        tmp_path: pytest 提供的临时目录 fixture.
-
-    Returns:
-        StockBarsReader: Stock 日线数据 Reader 实例.
-
-    """
-    return StockBarsReader(market_parquet_store(tmp_path))
-
-
-@pytest.fixture
-def stock_bars_writer(tmp_path: Path) -> StockBarsWriter:
-    """创建 Stock 日线数据 Writer.
-
-    使用 tmp_path 进行隔离测试，每次测试使用独立的临时目录。
-
-    Args:
-        tmp_path: pytest 提供的临时目录 fixture.
-
-    Returns:
-        StockBarsWriter: Stock 日线数据 Writer 实例.
-
-    """
-    return StockBarsWriter(market_parquet_store(tmp_path))
-
-
-@pytest.fixture
-def sample_bars_df() -> pl.DataFrame:
+def sample_bars_df() -> Any:
     """创建样本日线数据 DataFrame.
 
     用于测试 Writer/Reader 的基本功能。
@@ -246,6 +177,8 @@ def sample_bars_df() -> pl.DataFrame:
         pl.DataFrame: 样本日线数据，包含 3 条记录.
 
     """
+    import polars as pl
+
     return pl.DataFrame(
         {
             "instrument_id": [1000001, 1000001, 1000001],
@@ -266,7 +199,7 @@ def sample_bars_df() -> pl.DataFrame:
 
 
 @pytest.fixture
-def multi_ticker_bars_df() -> pl.DataFrame:
+def multi_ticker_bars_df() -> Any:
     """创建多标的日线数据 DataFrame.
 
     用于测试多标的并发写入功能。
@@ -275,10 +208,12 @@ def multi_ticker_bars_df() -> pl.DataFrame:
         pl.DataFrame: 多标的日线数据，包含 5 个标的各 10 条记录.
 
     """
+    import polars as pl
+
     tickers = [1000001, 1000002, 1000003, 1000004, 1000005]
     records_per_ticker = 10
 
-    data = {
+    data: dict[str, list[Any]] = {
         "instrument_id": [],
         "trade_date": [],
         "open": [],
@@ -292,7 +227,7 @@ def multi_ticker_bars_df() -> pl.DataFrame:
     for ticker in tickers:
         for i in range(records_per_ticker):
             data["instrument_id"].append(ticker)
-            trade_date = date(2024, 1, 2) + __import__("datetime").timedelta(days=i)
+            trade_date = date(2024, 1, 2) + timedelta(days=i)
             data["trade_date"].append(trade_date)
             base_price = 10.0 + ticker % 10
             data["open"].append(base_price)
@@ -311,7 +246,7 @@ def multi_ticker_bars_df() -> pl.DataFrame:
 
 
 @pytest.fixture(scope="session")
-def reporter(golden_spec: GoldenDatasetSpec) -> Generator[E2EReporter]:
+def reporter(golden_spec: Any) -> Generator[Any]:
     """创建按需 E2E 验收报告生成器。
 
     Session 级别 fixture，在测试会话期间记录各阶段结果，并在
@@ -325,10 +260,12 @@ def reporter(golden_spec: GoldenDatasetSpec) -> Generator[E2EReporter]:
         E2EReporter: 报告生成器实例。
 
     """
-    reporter = E2EReporter(golden_spec)
-    yield reporter
+    from tests.e2e.reporter import E2EReporter
+
+    e2e_reporter = E2EReporter(golden_spec)
+    yield e2e_reporter
 
     output_path = Path(
         f"apps/backend/tests/reports/e2e_validation_{date.today():%Y%m%d}.md"
     )
-    reporter.generate_markdown(output_path)
+    e2e_reporter.generate_markdown(output_path)

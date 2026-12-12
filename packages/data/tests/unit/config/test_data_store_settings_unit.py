@@ -96,10 +96,10 @@ class TestDataStoreSettingsAllDirectories:
             assert directory not in dirs
 
     def test_count_includes_provider_payload_archive(self) -> None:
-        """目录清单应包含全球指数和不可变 provider payload 归档（31 个）."""
+        """目录清单应包含全球指数和不可变 provider payload 归档（26 个）."""
         settings = DataStoreSettings()
         dirs = settings.all_directories()
-        assert len(dirs) == 31, f"Expected 31 directories, got {len(dirs)}"
+        assert len(dirs) == 26, f"Expected 26 directories, got {len(dirs)}"
         assert "market/index/global_bars" in dirs
         assert "provider_payloads" in dirs
 
@@ -133,8 +133,8 @@ class TestPathGroupsStructure:
         assert capital.cyq_perf == root / "capital" / "cyq_perf"
         assert capital.top_list == root / "capital" / "top_list"
         assert capital.top_inst == root / "capital" / "top_inst"
-        assert capital.hk_hold == root / "capital" / "hk_hold"
-        assert capital.hsgt_top10 == root / "capital" / "hsgt_top10"
+        for retired in ("hk_hold", "hsgt_top10", "top10_holders", "top10_floatholders"):
+            assert not hasattr(capital, retired)
 
     def test_fundamental_paths_group(self) -> None:
         """paths.fundamental 应包含全部基本面路径."""
@@ -144,7 +144,7 @@ class TestPathGroupsStructure:
 
         assert fundamental.financial == root / "fundamental" / "financial"
         assert fundamental.fina_indicator == root / "fundamental" / "fina_indicator"
-        assert fundamental.fund_portfolio == root / "fundamental" / "fund_portfolio"
+        assert not hasattr(fundamental, "fund_portfolio")
 
     def test_macro_paths_group(self) -> None:
         """paths.macro 应包含宏观指标路径."""
@@ -178,15 +178,21 @@ class TestPathGroupsStructure:
         """PathGroups.all_directories() 应返回完整的目录清单."""
         pg = PathGroups(Path("/data"))
         dirs = pg.all_directories()
-        assert len(dirs) == 31
+        assert len(dirs) == 26
         assert "market/stock/bars/daily" in dirs
         assert "capital/moneyflow" in dirs
-        assert "capital/top10_holders" in dirs
-        assert "capital/top10_floatholders" in dirs
         assert "fundamental/financial" in dirs
         assert "macro/indicators" in dirs
         assert "metadata" in dirs
         assert "locks" in dirs
+        for retired in (
+            "capital/hk_hold",
+            "capital/hsgt_top10",
+            "capital/top10_holders",
+            "capital/top10_floatholders",
+            "fundamental/fund_portfolio",
+        ):
+            assert retired not in dirs
 
 
 class TestBackwardCompatibility:
@@ -256,17 +262,17 @@ class TestPathGroupsSubdomainDirectories:
         assert all(d.startswith("market/") for d in dirs)
 
     def test_capital_directories(self) -> None:
-        """capital.directories() 应返回 9 个资金目录."""
+        """capital.directories() 应返回 5 个资金目录."""
         pg = PathGroups(Path("/data"))
         dirs = pg.capital.directories()
-        assert len(dirs) == 9
+        assert len(dirs) == 5
         assert all(d.startswith("capital/") for d in dirs)
 
     def test_fundamental_directories(self) -> None:
-        """fundamental.directories() 应返回 3 个基本面目录."""
+        """fundamental.directories() 应返回 2 个基本面目录."""
         pg = PathGroups(Path("/data"))
         dirs = pg.fundamental.directories()
-        assert len(dirs) == 3
+        assert len(dirs) == 2
         assert all(d.startswith("fundamental/") for d in dirs)
 
     def test_macro_directories(self) -> None:

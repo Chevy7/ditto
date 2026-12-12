@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
@@ -17,21 +16,9 @@ from ditto_analysis.experiments.campaign_persistence import (
 )
 from ditto_analysis.research.artifact_service import ResearchArtifactService
 from ditto_analysis.research.catalog_service import ResearchCatalogService
-from ditto_data.catalog import DataCatalogWriter
-from ditto_data.catalog.source_snapshot import (
-    ProviderSnapshotReader,
-    ProviderSnapshotWriter,
-)
-from ditto_data.config.data_source import DataSourceSettings
 from ditto_data.config.data_store import DataStoreSettings
-from ditto_data.ingestion.ingestion_log_store import IngestionLogStore
-from ditto_data.ingestion.partition_state import (
-    PartitionLifecycleReader,
-    PartitionLifecycleWriter,
-)
 from ditto_data.lineage import DataLineageRecorder
 from ditto_data.quality import QualityEngine
-from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_data.services.capital_store import CapitalStore
 from ditto_data.services.market_service import MarketService
 from ditto_data.services.metadata_service import MetadataService
@@ -71,9 +58,9 @@ from ditto_application.builders.research_validation_authority import (
 from ditto_application.builders.research_validation_authority_source import (
     IndexedSnapshotValidationAuthoritySource,
 )
-from ditto_application.catalog_freshness import PersistedIngestionEvidenceVerifier
 from ditto_application.commands.experiments import ExperimentControlNotifier
 from ditto_application.commands.strategy_governance import ReviewPacketReader
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.processes.execution.backtest_audit import (
     BacktestReportRecovery,
     recover_backtest_report,
@@ -129,20 +116,6 @@ from ditto_application.processes.experiments.scheduler_store import (
 from ditto_application.processes.experiments.selection_evidence_reader import (
     ExperimentSelectionEvidenceReader,
 )
-from ditto_application.processes.ingestion.bootstrap_planner import BootstrapPlanner
-from ditto_application.processes.ingestion.evidence_commit import (
-    EvidenceCommitPorts,
-    IngestionEvidenceCommitter,
-)
-from ditto_application.processes.ingestion.prepare_etf_chart_history import (
-    PrepareEtfChartHistory,
-)
-from ditto_application.processes.ingestion.prepare_historical_universe import (
-    PrepareHistoricalUniverse,
-)
-from ditto_application.processes.ingestion.r2_preflight import (
-    R2AcceptanceRuntimeEvidence,
-)
 from ditto_application.processes.materialization.orchestrator import (
     DerivedMaterializationOrchestrator,
     MaterializationRuntimePorts,
@@ -159,23 +132,15 @@ from ditto_application.processes.strategy.promotion import StrategyPromotionProc
 from ditto_application.providers_builder import get_trading_calendar_range
 from ditto_application.queries.account import AccountBaselineQuery
 from ditto_application.queries.capital import CapitalQueryFacade
-from ditto_application.queries.historical_universe import HistoricalUniverseQuery
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_application.queries.research_certification import (
     DataReadinessCertificationProbe as _DataReadinessCertificationProbe,
 )
 from ditto_application.queries.run import RunReadModel
-from ditto_application.queries.snapshot_readiness import SnapshotReadinessQuery
 from ditto_application.settings import ResearchExecutionSettings, TradingSettings
 
-
-@dataclass(frozen=True)
-class _IngestionEvidenceReaders:
-    """Read durable effects before retrying evidence writes."""
-
-    partitions: PartitionLifecycleReader
-    snapshots: ProviderSnapshotReader
+__all__ = ["AppProcessProvider"]
 
 
 class AppProcessProvider(Provider):
@@ -183,26 +148,20 @@ class AppProcessProvider(Provider):
 
     scope = Scope.APP
 
-    prepare_etf_chart_history = provide(PrepareEtfChartHistory)
-
     @provide
     def research_dataset_build(
         self,
-        canonical: CanonicalDataService,
+        lake_market: LakeMarketReader,
         research_catalog_service: ResearchCatalogService,
         artifact_reader: DerivedArtifactReader,
         research_artifact_service: ResearchArtifactService,
-        historical_universe: HistoricalUniverseQuery,
-        prepare_historical_universe: PrepareHistoricalUniverse,
     ) -> ResearchDatasetBuildProcess:
         """研究数据集快照构建 facade."""
         return ResearchDatasetBuildProcess(
-            canonical=canonical,
+            lake_market=lake_market,
             research_catalog_service=research_catalog_service,
             artifact_reader=artifact_reader,
             research_artifact_service=research_artifact_service,
-            historical_universe=historical_universe,
-            prepare_universe=prepare_historical_universe,
         )
 
     @provide
@@ -211,74 +170,13 @@ class AppProcessProvider(Provider):
         return NullR2LiveGateEvidenceReader()
 
     @provide
-    def bootstrap_planner(
-        self,
-        metadata_service: MetadataService,
-        partition_lifecycle_reader: PartitionLifecycleReader,
-        snapshots: ProviderSnapshotReader,
-    ) -> BootstrapPlanner:
-        """Build resumable R2 chunks behind the application composition boundary."""
-        return BootstrapPlanner(
-            metadata_service=metadata_service,
-            partition_lifecycle_reader=partition_lifecycle_reader,
-            snapshot_reader=snapshots,
-        )
-
-    @provide
-    def ingestion_evidence_readers(
-        self,
-        partitions: PartitionLifecycleReader,
-        snapshots: ProviderSnapshotReader,
-    ) -> _IngestionEvidenceReaders:
-        """Group the recovery reads used by the evidence saga."""
-        return _IngestionEvidenceReaders(partitions, snapshots)
-
-    @provide
-    def ingestion_evidence_committer(
-        self,
-        partition_lifecycle_writer: PartitionLifecycleWriter,
-        provider_snapshot_writer: ProviderSnapshotWriter,
-        readers: _IngestionEvidenceReaders,
-        data_catalog_writer: DataCatalogWriter,
-        ingestion_log_store: IngestionLogStore,
-    ) -> IngestionEvidenceCommitter:
-        """Assemble the fail-closed R2 evidence saga from application ports."""
-        return IngestionEvidenceCommitter(
-            ports=EvidenceCommitPorts(
-                lifecycle_reader=readers.partitions,
-                lifecycle_writer=partition_lifecycle_writer,
-                snapshot_writer=provider_snapshot_writer,
-                snapshot_reader=readers.snapshots,
-                catalog_writer=data_catalog_writer,
-                ingestion_log_store=ingestion_log_store,
-            )
-        )
-
-    @provide
-    def r2_acceptance_runtime_evidence(
-        self,
-        settings: DataSourceSettings,
-    ) -> R2AcceptanceRuntimeEvidence:
-        """Resolve non-secret live acceptance inputs at the composition boundary."""
-        credential_sources: set[str] = set()
-        if settings.tushare_token.strip():
-            credential_sources.add("tushare")
-        if settings.fred_api_key.strip():
-            credential_sources.update({"fred", "alfred"})
-        if settings.fuyao_api_key.strip():
-            credential_sources.add("fuyao")
-        return R2AcceptanceRuntimeEvidence(
-            credential_sources=frozenset(credential_sources),
-        )
-
-    @provide
     def research_certification_probe(
         self,
-        readiness: SnapshotReadinessQuery,
+        lake_market: LakeMarketReader,
         research_catalog: ResearchCatalogService,
     ) -> _DataReadinessCertificationProbe:
-        """Bind R3 preflight to completed observed snapshot evidence."""
-        return _DataReadinessCertificationProbe(readiness, research_catalog)
+        """Bind R3 preflight to Lake v2 Tier 2 watermarks and research catalog."""
+        return _DataReadinessCertificationProbe(lake_market, research_catalog)
 
     @provide
     def research_executor_probe(
@@ -439,20 +337,6 @@ class AppProcessProvider(Provider):
         )
 
     @provide
-    def persisted_ingestion_evidence_verifier(
-        self,
-        snapshots: ProviderSnapshotReader,
-        partitions: PartitionLifecycleReader,
-        ingestion_log_store: IngestionLogStore,
-    ) -> PersistedIngestionEvidenceVerifier:
-        """Bind DQ outcomes to durable snapshot and ingestion-log facts."""
-        return PersistedIngestionEvidenceVerifier(
-            snapshots=snapshots,
-            lifecycle=partitions,
-            ingestion_logs=ingestion_log_store,
-        )
-
-    @provide
     def compile_cache_service(
         self,
         sqlite_client: SQLiteCompileCacheBackend,
@@ -464,12 +348,12 @@ class AppProcessProvider(Provider):
     def derived_input_provider(
         self,
         derived_catalog_service: DerivedCatalogService,
-        canonical: CanonicalDataService,
+        lake_market: LakeMarketReader,
         settings: DataStoreSettings,
     ) -> RuntimeDerivedInputProvider:
-        """Bind derived inputs to the exact completed canonical publication."""
+        """Bind derived inputs to Lake v2 QueryClock reads."""
         return RuntimeDerivedInputProvider(
-            canonical=canonical,
+            lake_market=lake_market,
             catalog_service=derived_catalog_service,
             artifact_root=Path(settings.data_root),
         )
@@ -549,14 +433,14 @@ class AppProcessProvider(Provider):
         self,
         quality_patrol_service: QualityPatrolService,
         metadata_facade: MetadataQueryFacade,
-        evidence_verifier: PersistedIngestionEvidenceVerifier,
+        lake_market: LakeMarketReader,
         alert_manager: AlertManager,
     ) -> QualityBatchCoordinator:
         """Quality batch application coordinator."""
         return QualityBatchCoordinator(
             patrol=quality_patrol_service,
             metadata=metadata_facade,
-            evidence_verifier=evidence_verifier,
+            lake_market=lake_market,
             alert_manager=alert_manager,
         )
 
@@ -609,13 +493,13 @@ class AppProcessProvider(Provider):
         self,
         account_query: AccountBaselineQuery,
         market_query: MarketQueryFacade,
-        canonical_data: CanonicalDataService,
+        lake_market: LakeMarketReader,
     ) -> ManualSizingContextBuilder:
         """显式账户基线与 D 日收盘价的 sizing context builder。"""
         return ManualSizingContextBuilder(
             account_query=account_query,
             market_query=market_query,
-            canonical_data=canonical_data,
+            lake_market=lake_market,
         )
 
     @provide
@@ -623,7 +507,7 @@ class AppProcessProvider(Provider):
         self,
         metadata_service: MetadataService,
         trading_settings: TradingSettings,
-        canonical_data: CanonicalDataService,
+        lake_market: LakeMarketReader,
     ) -> AShareTradeDateResolver:
         """基于正式 A 股交易日历解析建议交易日。"""
         start_date, end_date = get_trading_calendar_range(trading_settings)
@@ -631,7 +515,7 @@ class AppProcessProvider(Provider):
             trading_days=tuple(
                 metadata_service.list_trading_days(start_date, end_date)
             ),
-            canonical_data=canonical_data,
+            lake_market=lake_market,
         )
 
     @provide
@@ -642,7 +526,7 @@ class AppProcessProvider(Provider):
         fill_port: FillDataPort,
         date_resolver: AShareTradeDateResolver,
         artifact_service: StrategyArtifactService,
-        canonical_data: CanonicalDataService,
+        lake_market: LakeMarketReader,
     ) -> SignalPackagePublisher:
         """Signal package publisher backed by execution intent storage."""
         return SignalPackagePublisher(
@@ -651,7 +535,7 @@ class AppProcessProvider(Provider):
             fill_port=fill_port,
             date_resolver=date_resolver,
             artifact_service=artifact_service,
-            canonical_data=canonical_data,
+            lake_market=lake_market,
         )
 
     @provide

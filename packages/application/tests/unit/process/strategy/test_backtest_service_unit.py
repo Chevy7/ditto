@@ -1847,11 +1847,12 @@ class TestBuildFactorAwareBundleBuilder:
         ctx = self._make_step_context()
         builder(ctx)
 
-        # 验证 get_history 被调用时 lookback_days 是 61（最大值），而非 20
+        # 验证 get_history 被调用时 lookback_days 是 62
+        # （max lookback 61 + 1 边界），而非 20
         mock_data_feed.get_history.assert_called_once()
         call_args = mock_data_feed.get_history.call_args
         # get_history(instrument_ids, date, lookback_days)
-        assert call_args[0][2] == 61
+        assert call_args[0][2] == 62
 
 
 # ---------------------------------------------------------------------------

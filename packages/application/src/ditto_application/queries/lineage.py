@@ -1,35 +1,33 @@
-"""运行血统查询 — 提供 lineage chain 查询能力."""
+"""运行血统查询 — 提供 lineage chain 与 Lake v2 数据血缘查询能力."""
 
 from __future__ import annotations
 
 from collections import deque
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Literal
 
 from ditto_data.catalog import DataAssetRef
 from ditto_data.catalog.contracts import DataCatalogEntry, DataCatalogReader
-from ditto_data.catalog.source_snapshot import (
-    ProviderSnapshot,
-    ProviderSnapshotReader,
-)
 from ditto_data.lineage import (
     DataLineageReader,
     LineageEvent,
     LineageInputRef,
     LineageOutputRef,
 )
+from ditto_data.state.control_store import IngestionRunRow
 from ditto_strategy.storage.sqlite.services.strategy_run_service import (
     StrategyRunLifecycleStore,
 )
 
-from ditto_application.catalog_freshness import (
+from ditto_application.exceptions import AppQueryError
+from ditto_application.lake_market import LakeMarketReader
+from ditto_application.queries.backtest import RunSummary, to_run_summary
+from ditto_application.queries.catalog_source_health import (
     CatalogFreshnessStatus,
     assess_catalog_freshness,
 )
-from ditto_application.exceptions import AppQueryError
-from ditto_application.queries.backtest import RunSummary, to_run_summary
 
 __all__ = [
     "DataLineageAsset",
@@ -53,6 +51,7 @@ __all__ = [
 ]
 
 _ALLOWED_GRAPH_DIRECTIONS = frozenset({"upstream", "downstream", "both"})
+_INGEST_OPERATION = "ingest"
 
 type DataLineageCatalogStatus = Literal["found", "missing", "not_configured"]
 type DataLineageCatalogSide = Literal["input", "output"]
@@ -66,14 +65,7 @@ type DataLineageCatalogAttentionSeverity = Literal["critical", "warning", "info"
 
 @dataclass(frozen=True)
 class LineageChain:
-    """
-    运行血统链.
-
-    Attributes:
-        runs: 血统链（原始运行 → ... → 当前运行，按时间正序）
-        depth: 当前运行的重放深度（0 = 原始运行）
-
-    """
+    """运行血统链（原始运行 → ... → 当前运行，按时间正序）."""
 
     runs: tuple[RunSummary, ...]
     depth: int
@@ -212,26 +204,21 @@ class DataLineageGraph:
 
 
 class LineageQueryFacade:
-    """
-    运行血统查询 facade — 提供血统链查询.
-
-    摄取 ingest 事件不再写入 lineage store:读取侧从 provider snapshots
-    (按 asset 关联)合成,事件时间取观察事件;物化血缘仍读 lineage store。
-    """
+    """运行与数据血统查询 facade（DataLineageReader + DataCatalogReader + Lake v2）。"""
 
     def __init__(
         self,
         run_service: StrategyRunLifecycleStore,
         data_lineage_reader: DataLineageReader | None = None,
         data_catalog_reader: DataCatalogReader | None = None,
-        provider_snapshots: ProviderSnapshotReader | None = None,
+        lake_market: LakeMarketReader | None = None,
         *,
         now: Callable[[], datetime] | None = None,
     ) -> None:
         self._service = run_service
         self._data_lineage_reader = data_lineage_reader
         self._data_catalog_reader = data_catalog_reader
-        self._provider_snapshots = provider_snapshots
+        self._lake_market = lake_market
         self._now = now
 
     def get_lineage(self, run_id: str) -> LineageChain | None:
@@ -351,35 +338,17 @@ class LineageQueryFacade:
         )
 
     def _events_for_asset(self, asset: DataAssetRef) -> tuple[LineageEvent, ...]:
-        """Combine synthesized ingest events with stored non-ingest lineage."""
         recorded: tuple[LineageEvent, ...] = ()
-        reader = self._data_lineage_reader
-        if reader is not None:
-            # 摄取写侧已删除;遗留 ingest 行让位给合成事件,避免双源重复。
-            recorded = tuple(
-                event
-                for event in reader.list_events_for_asset(asset)
-                if event.operation != _INGEST_OPERATION
-            )
-        return _sorted_lineage_events(
-            (*recorded, *_synthetic_ingest_events(asset, self._provider_snapshots))
-        )
+        if self._data_lineage_reader is not None:
+            recorded = self._data_lineage_reader.list_events_for_asset(asset)
+        synthesized = _lake_ingest_events_for_asset(asset, self._lake_market)
+        return _sorted_lineage_events((*recorded, *synthesized))
 
     def _events_for_run(self, run_id: str) -> tuple[LineageEvent, ...]:
-        """Combine synthesized ingest events with stored non-ingest lineage."""
         recorded: tuple[LineageEvent, ...] = ()
-        reader = self._data_lineage_reader
-        if reader is not None:
-            recorded = tuple(
-                event
-                for event in reader.list_events_for_run(run_id)
-                if event.operation != _INGEST_OPERATION
-            )
-        synthesized = (
-            event
-            for event in _all_synthetic_ingest_events(self._provider_snapshots)
-            if event.run_id == run_id
-        )
+        if self._data_lineage_reader is not None:
+            recorded = self._data_lineage_reader.list_events_for_run(run_id)
+        synthesized = _lake_ingest_events_for_run(run_id, self._lake_market)
         return _sorted_lineage_events((*recorded, *synthesized))
 
     def _to_catalog_asset_report(
@@ -413,83 +382,72 @@ class LineageQueryFacade:
         )
 
 
+def _run_to_lineage_event(run: IngestionRunRow) -> LineageEvent:
+    ts_str = run.finished_at or run.started_at
+    try:
+        ts = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=UTC)
+    except ValueError:
+        ts = datetime(1970, 1, 1, tzinfo=UTC)
+    part_keys = (
+        (f"target_date={run.target_date.isoformat()}",)
+        if run.target_date is not None
+        else ()
+    )
+    src = DataAssetRef(
+        dataset_id=run.dataset_key,
+        namespace="source",
+        partition_keys=(f"source={run.source}", *part_keys),
+    )
+    dst = DataAssetRef(
+        dataset_id=run.dataset_key,
+        namespace="lake_v2",
+        partition_keys=part_keys,
+    )
+    return LineageEvent(
+        run_id=run.run_id,
+        operation=_INGEST_OPERATION,
+        inputs=(LineageInputRef(asset=src, role="source"),),
+        outputs=(LineageOutputRef(asset=dst, role="dataset"),),
+        timestamp=ts,
+    )
+
+
+def _lake_ingest_events_for_asset(
+    asset: DataAssetRef,
+    lake_market: LakeMarketReader | None,
+) -> tuple[LineageEvent, ...]:
+    if lake_market is None:
+        return ()
+    runs = lake_market.control_store.list_ingestion_runs(
+        dataset_key=asset.dataset_id,
+        limit=100,
+    )
+    events = [_run_to_lineage_event(run) for run in runs]
+    return tuple(
+        event
+        for event in events
+        if any(ref.asset.dataset_id == asset.dataset_id for ref in event.inputs)
+        or any(ref.asset.dataset_id == asset.dataset_id for ref in event.outputs)
+    )
+
+
+def _lake_ingest_events_for_run(
+    run_id: str,
+    lake_market: LakeMarketReader | None,
+) -> tuple[LineageEvent, ...]:
+    if lake_market is None:
+        return ()
+    runs = lake_market.control_store.list_ingestion_runs(limit=200)
+    return tuple(_run_to_lineage_event(run) for run in runs if run.run_id == run_id)
+
+
 def _to_data_lineage_asset(asset: DataAssetRef) -> DataLineageAsset:
     return DataLineageAsset(
         dataset_id=asset.dataset_id,
         namespace=asset.namespace,
         partition_keys=asset.partition_keys,
-    )
-
-
-_INGEST_OPERATION = "ingest"
-
-
-def _ingest_source_asset(snapshot: ProviderSnapshot) -> DataAssetRef:
-    """Rebuild the provider-side input asset recorded by the old ingest writes."""
-    keys: list[str] = [f"source={snapshot.source}"]
-    keys.extend(
-        f"source_ticker={ticker}" for ticker in sorted(snapshot.source_ticker_scope)
-    )
-    keys.append(f"start_date={snapshot.request_start}")
-    keys.append(f"end_date={snapshot.request_end}")
-    return DataAssetRef(
-        dataset_id=snapshot.dataset_id,
-        namespace="source",
-        partition_keys=tuple(keys),
-    )
-
-
-def _ingest_run_id(snapshot: ProviderSnapshot) -> str:
-    ticker = ",".join(sorted(snapshot.source_ticker_scope))
-    if not ticker and snapshot.request_start == snapshot.request_end:
-        return (
-            f"ingest:{snapshot.source}:{snapshot.dataset_id}:"
-            f"{snapshot.request_start}:{snapshot.checksum}"
-        )
-    return (
-        f"ingest:{snapshot.source}:{snapshot.dataset_id}:{ticker or 'all'}:"
-        f"{snapshot.request_start}:{snapshot.request_end}:{snapshot.checksum}"
-    )
-
-
-def _synthetic_ingest_event(snapshot: ProviderSnapshot) -> LineageEvent:
-    """One ingest lineage event rebuilt from immutable snapshot evidence."""
-    observed = min(snapshot.observations, default=snapshot.created_at)
-    return LineageEvent(
-        run_id=_ingest_run_id(snapshot),
-        operation=_INGEST_OPERATION,
-        inputs=(LineageInputRef(asset=_ingest_source_asset(snapshot), role="source"),),
-        outputs=(LineageOutputRef(asset=snapshot.canonical_asset, role="dataset"),),
-        timestamp=observed,
-    )
-
-
-def _synthetic_ingest_events(
-    asset: DataAssetRef,
-    snapshots: ProviderSnapshotReader | None,
-) -> tuple[LineageEvent, ...]:
-    """Synthesize ingest events for snapshots bound to one asset either side."""
-    if snapshots is None:
-        return ()
-    if asset.namespace == "source":
-        return tuple(
-            _synthetic_ingest_event(snapshot)
-            for snapshot in snapshots.list_snapshots(dataset_id=asset.dataset_id)
-            if _ingest_source_asset(snapshot) == asset
-        )
-    return tuple(
-        _synthetic_ingest_event(snapshot)
-        for snapshot in snapshots.list_snapshots(canonical_asset=asset)
-    )
-
-
-def _all_synthetic_ingest_events(
-    snapshots: ProviderSnapshotReader | None,
-) -> tuple[LineageEvent, ...]:
-    if snapshots is None:
-        return ()
-    return tuple(
-        _synthetic_ingest_event(snapshot) for snapshot in snapshots.list_snapshots()
     )
 
 

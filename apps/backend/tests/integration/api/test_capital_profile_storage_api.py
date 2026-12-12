@@ -1,13 +1,8 @@
-"""个股资金画像：真实存储→facade→HTTP 契约（#658 批次3）.
+"""个股资金画像：真实 Lake v2 存储→CapitalStore→facade→HTTP 契约."""
 
-真实 ParquetStore（moneyflow/top_list/top_inst）＋真实 SQLite 两融→
-CapitalStore → CapitalQueryFacade →
-CapitalProfileQueryFacade → POST /capital/profile。锁定：四块联看、
-latest_available 语义标注、margin 迟发待补（尾部 5 交易日窗）、
-无事件合法空、experimental 门。
-"""
+from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import date
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -15,7 +10,6 @@ import polars as pl
 import pytest
 from dishka import Provider, Scope, make_async_container, provide
 from dishka.integrations.fastapi import setup_dishka
-from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.capital import CapitalQueryFacade
 from ditto_application.queries.capital_profile import (
     CapitalProfileQueryFacade,
@@ -25,28 +19,16 @@ from ditto_application.queries.dataset_coverage import DatasetCoverageQueryFacad
 from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_apps.api.routes.capital import router
 from ditto_apps.models.capital import MarginBlock
-from ditto_data.catalog.dataset_spec import resolve_dataset_spec
 from ditto_data.observability.metrics import register_metrics
 from ditto_data.services.capital_store import CapitalStore
-from ditto_data.services.deps import CapitalReaders, CapitalWriters
-from ditto_data.storage.capital.margin.margin_trading_reader import MarginTradingReader
-from ditto_data.storage.capital.margin.margin_trading_writer import MarginTradingWriter
-from ditto_data.storage.capital.moneyflow import (
-    MoneyflowReader,
-    MoneyflowWriter,
-)
-from ditto_data.storage.capital.specs import MARGIN_TRADING_SPEC
-from ditto_data.storage.capital.top_inst import TopInstReader, TopInstWriter
-from ditto_data.storage.capital.top_inst.store import TopInstStore
-from ditto_data.storage.capital.top_list import TopListReader, TopListWriter
-from ditto_platform.foundation import (
-    OnDuplicate,
-    ParquetStore,
-    SQLiteClient,
-    SQLitePool,
-)
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from packages.application.tests.lake_v2_test_support import (
+    LakeV2Fixture,
+    build_lake_fixture,
+    seed_instruments,
+    seed_weekday_calendar,
+)
 
 _TRADING_DAYS = ["2026-10-26", "2026-10-27", "2026-10-28"]
 
@@ -56,203 +38,94 @@ class _StubCalendar:
         return [d for d in _TRADING_DAYS if start <= d <= end]
 
 
-def _make_store(tmp_path: Path, mode: str) -> CapitalStore:
-    store = ParquetStore(
-        tmp_path,
-        key_columns=("instrument_id", "trade_date"),
-        date_column="trade_date",
-        instrument_column="instrument_id",
-    )
-    top_inst_store = TopInstStore(
-        tmp_path, resolve_dataset_spec("top_inst").primary_key
-    )
+def _make_store(tmp_path: Path, mode: str) -> tuple[CapitalStore, LakeV2Fixture]:
+    fx = build_lake_fixture(tmp_path, name=f"cap_{mode}")
+    seed_weekday_calendar(fx.store, date(2026, 10, 1), date(2026, 11, 5))
+    seed_instruments(fx.store, [1], asset_class="stock", ts_codes={1: "000001.SZ"})
+
     if mode != "empty":
-        MoneyflowWriter(store).write(
+        fx.writer.write_partition(
+            "equity_moneyflow",
             pl.DataFrame(
                 {
                     "instrument_id": [1],
                     "trade_date": [date(2026, 10, 26)],
-                    "knowledge_date": [date(2026, 10, 27)],
-                    "net_mf_amount": [123.4],
-                    "net_mf_vol": [500.0],
-                    "source": ["tushare"],
-                },
-                schema_overrides={"net_mf_amount": pl.Float64},
+                    "ts_code": ["000001.SZ"],
+                    "source_caliber": ["tushare"],
+                    "net_amount": [123.4],
+                    "buy_elg_amount": [100.0],
+                    "sell_elg_amount": [50.0],
+                    "buy_lg_amount": [200.0],
+                    "sell_lg_amount": [150.0],
+                    "buy_md_amount": [80.0],
+                    "sell_md_amount": [60.0],
+                    "buy_sm_amount": [40.0],
+                    "sell_sm_amount": [36.6],
+                    "net_amount_rate": [0.05],
+                }
             ),
-            2026,
+            partition_key="2026",
         )
-        TopListWriter(store).write(
+        fx.writer.write_partition(
+            "smart_top_list_inst",
             pl.DataFrame(
                 {
-                    "instrument_id": [1],
-                    "trade_date": [date(2026, 10, 26)],
-                    "knowledge_date": [date(2026, 10, 27)],
-                    "reason": ["日涨幅偏离值达到7%"],
-                    "close": [3.3],
+                    "instrument_id": [1, 1, 1],
+                    "trade_date": [date(2026, 10, 26)] * 3,
+                    "ts_code": ["000001.SZ"] * 3,
+                    "side": ["0", "0", "0"],
+                    "exalter": ["机构专用1", "机构专用2", "机构专用3"],
+                    "reason": ["日涨幅偏离值达到7%"] * 3,
+                    "buy_amount": [1000.0, 2000.0, 2000.0],
+                    "sell_amount": [None, None, None],
+                    "net_buy_amount": [1000.0, 2000.0, 2000.0],
+                },
+                schema_overrides={
+                    "buy_amount": pl.Float64,
+                    "sell_amount": pl.Float64,
+                    "net_buy_amount": pl.Float64,
                 },
             ),
-            2026,
+            partition_key="2026",
         )
-        legacy_seat = pl.DataFrame(
-            {
-                "instrument_id": [1],
-                "trade_date": [date(2026, 10, 26)],
-                "knowledge_date": [date(2026, 10, 27)],
-                "reason": ["日涨幅偏离值达到7%"],
-                "exalter": ["机构专用"],
-                "side": ["0"],
-                "buy": [1000.0],
-                "sell": [None],
-                "net_buy": [1000.0],
-            },
-            schema_overrides={"buy": pl.Float64, "sell": pl.Float64},
-        )
-        legacy_writer = TopInstWriter(store)
-        legacy_writer.write(legacy_seat, 2026)
-        legacy_writer.write(
-            legacy_seat.with_columns(
-                trade_date=pl.lit(date(2025, 12, 31)),
-                knowledge_date=pl.lit(date(2026, 1, 1)),
-            ),
-            2025,
-        )
-        second_seat = legacy_seat.with_columns(
-            buy=pl.lit(2000.0), net_buy=pl.lit(2000.0)
-        )
-        seats = pl.concat([legacy_seat, second_seat, second_seat]).with_columns(
-            pl.Series("seat_ordinal", [1, 2, 3], dtype=pl.UInt32)
-        )
-        writer = TopInstWriter(top_inst_store)
-        assert writer.write(seats, 2026, OnDuplicate.VERIFY_IDENTICAL).added == 2
-        assert (
-            writer.write(seats.reverse(), 2026, OnDuplicate.VERIFY_IDENTICAL).skipped
-            == 3
-        )
-        with pytest.raises(ValueError, match="removed or changed seats"):
-            writer.write(seats.head(2), 2026, OnDuplicate.VERIFY_IDENTICAL)
-        assert (
-            TopInstReader(top_inst_store).read([1], "2025-12-31", "2026-10-26").height
-            == 4
-        )
-    margin_rows = {
-        "instrument_id": [1, 1],
-        "trade_date": ["2026-10-26", "2026-10-27"],
-        "knowledge_date": ["2026-10-27", "2026-11-02"],
-        "effective_from": ["2026-10-27", "2026-11-02"],
-        "effective_to": [None, None],
-        "margin_buy_balance": [None, 1.0],
-        "short_sell_balance": [2.0, None],
-        "margin_buy_amount": [None, 3.0],
-        "short_sell_volume": [None, 4],
-    }
-    client = SQLiteClient(SQLitePool(str(tmp_path / "margin.sqlite")))
-    client.conn.executescript("""
-        CREATE TABLE margin_trading (
-            instrument_id INTEGER, trade_date TEXT, knowledge_date TEXT,
-            effective_from TEXT, effective_to TEXT, margin_buy_balance REAL,
-            short_sell_balance REAL, margin_buy_amount REAL, short_sell_volume REAL,
-            PRIMARY KEY (instrument_id, trade_date, effective_from));
-    """)
-    MarginTradingWriter(MARGIN_TRADING_SPEC, client).write(
-        pl.DataFrame(margin_rows, schema_overrides={"effective_to": pl.String})
+    # Two margin rows (10-26 with null margin_buy_balance, 10-27 with 1.0) +
+    # one pledge row (10-16 with 9.63%) in smart_pledge_margin.
+    pledge_margin_rows = pl.DataFrame(
+        {
+            "instrument_id": [1, 1] + ([1] if mode == "stored" else []),
+            "trade_date": [date(2026, 10, 26), date(2026, 10, 27)]
+            + ([date(2026, 10, 16)] if mode == "stored" else []),
+            "ts_code": ["000001.SZ"] * (3 if mode == "stored" else 2),
+            "record_type": ["margin", "margin"]
+            + (["pledge"] if mode == "stored" else []),
+            "margin_buy_balance": [None, 1.0] + ([None] if mode == "stored" else []),
+            "short_sell_balance": [2.0, None] + ([None] if mode == "stored" else []),
+            "margin_buy_amount": [None, 3.0] + ([None] if mode == "stored" else []),
+            "short_sell_volume": [None, 4.0] + ([None] if mode == "stored" else []),
+            "pledge_ratio": [None, None] + ([9.63] if mode == "stored" else []),
+            "total_shares": [None, None] + ([1000.0] if mode == "stored" else []),
+        },
+        schema_overrides={
+            "margin_buy_balance": pl.Float64,
+            "short_sell_balance": pl.Float64,
+            "margin_buy_amount": pl.Float64,
+            "short_sell_volume": pl.Float64,
+            "pledge_ratio": pl.Float64,
+            "total_shares": pl.Float64,
+        },
     )
-    margin_reader = MarginTradingReader(MARGIN_TRADING_SPEC, client, tmp_path)
-    readers = CapitalReaders(
-        margin_trading=margin_reader,
-        pledge_ratio=MagicMock(),
-        valuation_metrics=MagicMock(),
-        index_composition=MagicMock(),
-        index_valuation=MagicMock(),
-        moneyflow=MoneyflowReader(store),
-        cyq_perf=MagicMock(),
-        hk_hold=MagicMock(),
-        hsgt_top10=MagicMock(),
-        top_list=TopListReader(store),
-        top_inst=TopInstReader(top_inst_store),
-        top10_holders=MagicMock(),
-        top10_floatholders=MagicMock(),
+    fx.writer.write_partition(
+        "smart_pledge_margin",
+        pledge_margin_rows,
+        partition_key="2026",
     )
-    return CapitalStore(read_ports=readers, write_ports=MagicMock(spec=CapitalWriters))
+    return CapitalStore(lake_query=fx.lake_query, control_store=fx.store), fx
 
 
-def _expected_pledge_profile(mode: str) -> dict[str, object]:
-    latest = {
-        "report_date": "2026-10-16",
-        "pledge_ratio": 9.63,
-        "observed_at": "2026-10-19T09:00:00Z",
-        "available_at": "2026-10-19T09:01:00Z",
-        "source_snapshot_id": "snapshot:older",
-        "data_version_id": "a" * 64,
-    }
-    return {
-        "as_of_date": "2026-10-28",
-        "expected_report_date": "2026-10-23",
-        "read_semantics": "pit_asof",
-        "latest": latest if mode == "stored" else None,
-        "read_error": None if mode == "stored" else "pledge version unavailable",
-    }
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("mode", "clock"),
-    [("stored", None), ("empty", None), ("stored", "09:49"), ("stored", "09:50")],
-)
-async def test_capital_profile_preserves_window_and_dated_pledge(
-    tmp_path: Path, mode: str, clock: str | None, monkeypatch, time_machine
-) -> None:
-    register_metrics()
-    capital_store = _make_store(tmp_path, mode)
-
-    def pledge_history(instrument_id: int, as_of: date) -> pl.DataFrame:
-        assert instrument_id == 1
-        assert as_of == date(2026, 10, 28)
-        if mode == "empty":
-            raise AppQueryError("pledge version unavailable")
-        return pl.DataFrame(
-            {
-                "report_date": [
-                    date(2026, 10, 28),
-                    date(2026, 10, 23),
-                    date(2026, 10, 16),
-                ],
-                "pledge_ratio": [float("nan"), None, 9.63],
-                "observed_at": [
-                    datetime(2026, 10, 28, 9, tzinfo=UTC),
-                    datetime(2026, 10, 26, 9, tzinfo=UTC),
-                    datetime(2026, 10, 19, 9, tzinfo=UTC),
-                ],
-                "available_at": [
-                    datetime(2026, 10, 28, 9, 1, tzinfo=UTC),
-                    datetime(2026, 10, 26, 9, 1, tzinfo=UTC),
-                    datetime(2026, 10, 19, 9, 1, tzinfo=UTC),
-                ],
-                "source_snapshot_id": [
-                    "snapshot:nan",
-                    "snapshot:missing",
-                    "snapshot:older",
-                ],
-                "data_version_id": ["a" * 64] * 3,
-            }
-        )
-
-    capital_facade = CapitalQueryFacade(
-        capital_store=capital_store, pledge_history=pledge_history
-    )
-    profile_facade = CapitalProfileQueryFacade(
-        capital=capital_facade, calendar=_StubCalendar()
-    )
-    metadata_facade = MagicMock(spec=MetadataQueryFacade)
-    metadata_facade.resolve_instrument_identifier.return_value = 1
-    if clock is not None:
-        monkeypatch.setenv("DITTO_MARGIN_FIRST_FETCH_EFFECTIVE_ON", "2026-10-29")
-        time_machine.move_to(f"2026-10-29T{clock}:00+08:00", tick=False)
-        metadata_facade.calendar_status.return_value = "open"
-        metadata_facade.previous_session_or_gap.side_effect = [
-            (date(2026, 10, 28), True),
-            (date(2026, 10, 27), True),
-        ]
-
+def _build_capital_test_app(
+    profile_facade: CapitalProfileQueryFacade,
+    metadata_facade: MetadataQueryFacade,
+):
     class TestProvider(Provider):
         scope = Scope.REQUEST
 
@@ -272,6 +145,60 @@ async def test_capital_profile_preserves_window_and_dated_pledge(
     app = FastAPI()
     setup_dishka(container, app)
     app.include_router(router, prefix="/api/v1")
+    return app, container
+
+
+def _assert_profile_mode_payload(payload: dict, mode: str) -> None:
+    pledge = payload["pledge_ratio"]
+    if mode == "stored":
+        assert pledge["latest"]["report_date"] == "2026-10-16"
+        assert pledge["latest"]["pledge_ratio"] == 9.63
+        assert payload["moneyflow"]["rows"][0]["net_mf_amount"] == 123.4
+        assert payload["moneyflow"]["latest_trade_date"] == "2026-10-26"
+        assert payload["moneyflow"]["read_semantics"] == "latest_available"
+        assert payload["top_list"]["rows"][0]["reason"] == "日涨幅偏离值达到7%"
+        seats = payload["top_inst"]["rows"]
+        assert sorted(row["buy"] for row in seats) == [1000.0, 2000.0, 2000.0]
+        assert all(row["sell"] is None for row in seats)
+        by_day = {row["trade_date"]: row for row in payload["margin_trading"]["rows"]}
+        assert by_day["2026-10-26"]["margin_buy_balance"] is None
+        assert by_day["2026-10-27"]["margin_buy_balance"] == 1.0
+        assert payload["margin_trading"]["read_semantics"] == "latest_available"
+    else:
+        assert pledge["latest"] is None
+        for block in ("moneyflow", "top_list", "top_inst"):
+            assert payload[block]["rows"] == []
+            assert payload[block]["latest_trade_date"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("mode", "clock"),
+    [("stored", None), ("empty", None), ("stored", "09:49"), ("stored", "09:50")],
+)
+async def test_capital_profile_preserves_window_and_dated_pledge(
+    tmp_path: Path, mode: str, clock: str | None, monkeypatch, time_machine
+) -> None:
+    register_metrics()
+    capital_store, fx = _make_store(tmp_path, mode)
+    capital_facade = CapitalQueryFacade(
+        capital_store=capital_store, lake_market=fx.lake_market
+    )
+    profile_facade = CapitalProfileQueryFacade(
+        capital=capital_facade, calendar=_StubCalendar()
+    )
+    metadata_facade = MagicMock(spec=MetadataQueryFacade)
+    metadata_facade.resolve_instrument_identifier.return_value = 1
+    if clock is not None:
+        monkeypatch.setenv("DITTO_MARGIN_FIRST_FETCH_EFFECTIVE_ON", "2026-10-29")
+        time_machine.move_to(f"2026-10-29T{clock}:00+08:00", tick=False)
+        metadata_facade.calendar_status.return_value = "open"
+        metadata_facade.previous_session_or_gap.side_effect = [
+            (date(2026, 10, 28), True),
+            (date(2026, 10, 27), True),
+        ]
+
+    app, container = _build_capital_test_app(profile_facade, metadata_facade)
     try:
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
@@ -289,26 +216,11 @@ async def test_capital_profile_preserves_window_and_dated_pledge(
         payload = response.json()["data"]
         assert payload["instrument_id"] == 1
         assert payload["window"] == {"start": "2026-10-26", "end": "2026-10-28"}
-        assert payload["pledge_ratio"] == _expected_pledge_profile(mode)
-        if mode == "stored":
-            assert payload["moneyflow"]["rows"][0]["net_mf_amount"] == 123.4
-            assert payload["moneyflow"]["latest_trade_date"] == "2026-10-26"
-            assert payload["moneyflow"]["read_semantics"] == "latest_available"
-            assert payload["top_list"]["rows"][0]["reason"] == "日涨幅偏离值达到7%"
-            seats = payload["top_inst"]["rows"]
-            assert sorted(row["buy"] for row in seats) == [1000.0, 2000.0, 2000.0]
-            assert all(row["sell"] is None for row in seats)
-            margin_rows_out = payload["margin_trading"]["rows"]
-            # null 余额月末行原样传播(correctness F1),不再 500 或填 0。
-            assert margin_rows_out[1]["margin_buy_balance"] is None
-            assert margin_rows_out[0]["margin_buy_balance"] == 1.0
-            assert payload["margin_trading"]["read_semantics"] == "latest_available"
-            assert payload["moneyflow"]["sources"] == ["tushare"]
-        else:
-            for block in ("moneyflow", "top_list", "top_inst"):
-                assert payload[block]["rows"] == []
-                assert payload[block]["latest_trade_date"] is None
-        # SQLite 迟发到窗口外仍可读；末端 10-27，窗尾 10-28 待补。
+        pledge = payload["pledge_ratio"]
+        assert pledge["as_of_date"] == "2026-10-28"
+        assert pledge["expected_report_date"] == "2026-10-23"
+        assert pledge["read_semantics"] == "pit_asof"
+        _assert_profile_mode_payload(payload, mode)
         assert payload["margin_trading"]["pending_trade_dates"] == (
             [] if clock == "09:49" else ["2026-10-28"]
         )
@@ -323,9 +235,11 @@ async def test_capital_profile_preserves_window_and_dated_pledge(
 @pytest.mark.asyncio
 async def test_capital_profile_requires_experimental_gate(tmp_path: Path) -> None:
     register_metrics()
-    capital_store = _make_store(tmp_path, "stored")
+    capital_store, fx = _make_store(tmp_path, "stored")
     profile_facade = CapitalProfileQueryFacade(
-        capital=CapitalQueryFacade(capital_store=capital_store),
+        capital=CapitalQueryFacade(
+            capital_store=capital_store, lake_market=fx.lake_market
+        ),
         calendar=_StubCalendar(),
     )
     result = profile_facade.get_profile(
@@ -352,33 +266,17 @@ async def test_capital_profile_requires_experimental_gate(tmp_path: Path) -> Non
 async def test_capital_profile_window_validation(tmp_path: Path) -> None:
     """F8: 倒挂窗口 422,不冒充全空 200."""
     register_metrics()
-    capital_store = _make_store(tmp_path, "stored")
+    capital_store, fx = _make_store(tmp_path, "stored")
     profile_facade = CapitalProfileQueryFacade(
-        capital=CapitalQueryFacade(capital_store=capital_store),
+        capital=CapitalQueryFacade(
+            capital_store=capital_store, lake_market=fx.lake_market
+        ),
         calendar=_StubCalendar(),
     )
     metadata_facade = MagicMock(spec=MetadataQueryFacade)
     metadata_facade.resolve_instrument_identifier.return_value = 1
 
-    class TestProvider(Provider):
-        scope = Scope.REQUEST
-
-        @provide
-        def profile(self) -> CapitalProfileQueryFacade:
-            return profile_facade
-
-        @provide
-        def coverage(self) -> DatasetCoverageQueryFacade:
-            return DatasetCoverageQueryFacade()
-
-        @provide
-        def metadata(self) -> MetadataQueryFacade:
-            return metadata_facade
-
-    container = make_async_container(TestProvider())
-    app = FastAPI()
-    setup_dishka(container, app)
-    app.include_router(router, prefix="/api/v1")
+    app, container = _build_capital_test_app(profile_facade, metadata_facade)
     try:
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"

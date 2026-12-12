@@ -172,36 +172,6 @@ class CapitalTushareAdapter(BaseTushareAdapter):
             end_date=end_date,
         )
 
-    def fetch_hk_hold(
-        self,
-        ts_code: str | None = None,
-        trade_date: str | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
-    ) -> pl.DataFrame:
-        """获取沪深港通持股（#520）."""
-        return self._flows.fetch_hk_hold(
-            ts_code=ts_code,
-            trade_date=trade_date,
-            start_date=start_date,
-            end_date=end_date,
-        )
-
-    def fetch_hsgt_top10(
-        self,
-        ts_code: str | None = None,
-        trade_date: str | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
-    ) -> pl.DataFrame:
-        """获取沪深港通十大成交股（#520）."""
-        return self._flows.fetch_hsgt_top10(
-            ts_code=ts_code,
-            trade_date=trade_date,
-            start_date=start_date,
-            end_date=end_date,
-        )
-
     def fetch_top_list(
         self,
         ts_code: str | None = None,
@@ -228,40 +198,6 @@ class CapitalTushareAdapter(BaseTushareAdapter):
         return self._flows.fetch_top_inst(
             ts_code=ts_code,
             trade_date=trade_date,
-            start_date=start_date,
-            end_date=end_date,
-        )
-
-    def fetch_top10_holders(
-        self,
-        ts_code: str | None = None,
-        ann_date: str | None = None,
-        period: str | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
-    ) -> pl.DataFrame:
-        """获取前十大股东（#627 公告日驱动）."""
-        return self._flows.fetch_top10_holders(
-            ts_code=ts_code,
-            ann_date=ann_date,
-            period=period,
-            start_date=start_date,
-            end_date=end_date,
-        )
-
-    def fetch_top10_floatholders(
-        self,
-        ts_code: str | None = None,
-        ann_date: str | None = None,
-        period: str | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
-    ) -> pl.DataFrame:
-        """获取前十大流通股东（#627 公告日驱动）."""
-        return self._flows.fetch_top10_floatholders(
-            ts_code=ts_code,
-            ann_date=ann_date,
-            period=period,
             start_date=start_date,
             end_date=end_date,
         )

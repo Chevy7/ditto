@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
-from ditto_application.queries.snapshot_readiness import SnapshotReadinessQuery
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.technical_analysis import (
     TechnicalAnalysisFacade,
     TechnicalAnalysisQueryService,
@@ -20,9 +20,6 @@ from ditto_apps.models.technical_analysis import (
     TechnicalAnalysisSnapshotResponse,
     TechnicalAnalysisSpecRequest,
 )
-from ditto_data.catalog.contracts import DataAssetRef
-from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotReader
-from ditto_data.ingestion.partition_state import PartitionLifecycleReader
 from ditto_features.technical_analysis.contracts import TechnicalBar
 from ditto_features.technical_analysis.service import TechnicalAnalysisService
 from ditto_kernel.identity import InstrumentId
@@ -54,25 +51,6 @@ class _Source:
         )
 
 
-def _snapshot() -> ProviderSnapshot:
-    return ProviderSnapshot(
-        snapshot_id="snapshot-stock",
-        dataset_id="stock_daily",
-        source="tushare",
-        request_start="2026-01-01",
-        request_end="2026-08-30",
-        schema_version="v1",
-        checksum="abc",
-        canonical_asset=DataAssetRef(dataset_id="stock_daily", namespace="market"),
-        request_parameters_hash="request",
-        response_metadata=(),
-        row_count=6,
-        payload_uri="artifact://snapshot-stock",
-        payload_retained=True,
-        created_at=_AS_OF - timedelta(days=1),
-    )
-
-
 def _body() -> TechnicalAnalysisQueryBody:
     return TechnicalAnalysisQueryBody(
         instrument_id=InstrumentId(600519),
@@ -81,7 +59,7 @@ def _body() -> TechnicalAnalysisQueryBody:
         as_of=_AS_OF,
         knowledge_cutoff=_AS_OF,
         publication_cutoff=_AS_OF,
-        source_snapshot_ids=("snapshot-stock",),
+        source_snapshot_ids=("lake-v2:equity_daily:gen-1",),
         spec=TechnicalAnalysisSpecRequest(
             spec_id="technical-core",
             spec_version="1",
@@ -108,7 +86,7 @@ def test_request_contract_accepts_json_arrays_emitted_by_openapi_clients() -> No
 
     decoded = TechnicalAnalysisQueryBody.model_validate(payload)
 
-    assert decoded.source_snapshot_ids == ("snapshot-stock",)
+    assert decoded.source_snapshot_ids == ("lake-v2:equity_daily:gen-1",)
     assert decoded.spec.timeframes == ("daily",)
 
 
@@ -117,10 +95,10 @@ async def _inline(function: Callable[..., object], /, *args, **kwargs):
 
 
 def test_route_returns_exact_snapshot_with_indicator_and_level_evidence() -> None:
-    reader = MagicMock(spec=ProviderSnapshotReader)
-    reader.get_snapshot.return_value = _snapshot()
+    lake_market = MagicMock(spec=LakeMarketReader)
+    lake_market.version_id.return_value = "lake-v2:equity_daily:gen-1"
     facade = TechnicalAnalysisFacade(
-        snapshot_reader=reader,
+        lake_market=lake_market,
         query=TechnicalAnalysisQueryService(_Source(), TechnicalAnalysisService()),
     )
     handler = cast(
@@ -131,10 +109,6 @@ def test_route_returns_exact_snapshot_with_indicator_and_level_evidence() -> Non
         query_technical_analysis.__dict__["__dishka_orig_func__"],
     )
 
-    snapshots = MagicMock(spec=ProviderSnapshotReader)
-    snapshots.list_snapshots.return_value = ()
-    lifecycle = MagicMock(spec=PartitionLifecycleReader)
-
     with patch(
         "ditto_apps.api.routes.technical_analysis.asyncio.to_thread",
         side_effect=_inline,
@@ -143,12 +117,11 @@ def test_route_returns_exact_snapshot_with_indicator_and_level_evidence() -> Non
             handler(
                 body=_body(),
                 facade=facade,
-                readiness=SnapshotReadinessQuery(snapshots, lifecycle),
             )
         )
 
     assert response.data.instrument_id == InstrumentId(600519)
     assert response.data.selection_run_id == "selection-run:sha256:a"
-    assert response.data.source_snapshot_ids == ("snapshot-stock",)
+    assert response.data.source_snapshot_ids == ("lake-v2:equity_daily:gen-1",)
     assert {item.name for item in response.data.readings} >= {"rsi", "macd", "atr"}
     assert response.data.levels

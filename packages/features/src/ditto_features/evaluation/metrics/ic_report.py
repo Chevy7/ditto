@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 
 import numpy as np
 import polars as pl
@@ -16,12 +17,12 @@ from ditto_features.evaluation.report import (
 from ._math import (
     MIN_OBS_FOR_OLS,
     MIN_TRANSITIONS_FOR_MATRIX,
-    scalar_to_float,
     two_sided_p_value,
 )
 from .ic_computation import ic_summary
 
 __all__ = [
+    "RegimeICOptions",
     "ic_momentum",
     "regime_adjusted_ic",
     "sub_period_ic",
@@ -93,31 +94,50 @@ def sub_period_ic(
 # ---------------------------------------------------------------------------
 
 
+@dataclass(frozen=True, slots=True)
+class RegimeICOptions:
+    """Optional column names and trailing window for ``regime_adjusted_ic``."""
+
+    date_col: str = "trade_date"
+    regime_col: str = "regime"
+    vol_window: int = 20
+
+
 def regime_adjusted_ic(
     ic_df: pl.DataFrame,
     *,
-    n_regimes: int = 2,
+    regime_df: pl.DataFrame | None = None,
+    market_returns: pl.DataFrame | None = None,
+    market_return_col: str = "market_return",
     ic_col: str = "ic",
-    date_col: str = "trade_date",
+    n_regimes: int = 2,
+    options: RegimeICOptions | None = None,
 ) -> RegimeICResult:
     """
-    Compute regime-switching IC analysis.
+    Compute regime-switching IC analysis using exogenous market/macro regimes.
 
-    Splits the IC series into regimes based on median of |IC|.  "low_vol"
-    captures periods with |IC| <= median(|IC|), "high_vol" the rest.
+    Splits IC observations strictly by an external regime classification:
+    1. Explicit ``regime_df`` (``[date_col, regime_col]``) or an existing
+       ``regime_col`` column on ``ic_df``; OR
+    2. Exogenous ``market_returns`` (``[date_col, market_return_col]``) using
+       causal trailing realized market volatility (``low_vol`` vs ``high_vol``
+       against causal expanding median — never splitting on ``|IC|`` itself).
 
-    Args:
-        ic_df: ``pl.DataFrame[date, ic]``.
-        n_regimes: Number of regimes (only 2 is supported).
-        ic_col: Name of the IC column.
-        date_col: Name of the date column.
-
-    Returns:
-        A :class:`~ditto_features.evaluation.report.RegimeICResult`.
-
+    Fails closed with :class:`EvaluationError` when non-empty ``ic_df`` is
+    supplied without an external regime source.
     """
+    _ = n_regimes
+    opts = options or RegimeICOptions()
+    date_col = opts.date_col
+    regime_col = opts.regime_col
+    vol_window = opts.vol_window
+    select_cols = [pl.col(date_col), pl.col(ic_col)]
+    has_inline_regime = regime_col in ic_df.columns
+    if has_inline_regime:
+        select_cols.append(pl.col(regime_col))
+
     clean = (
-        ic_df.select(pl.col(date_col), pl.col(ic_col))
+        ic_df.select(select_cols)
         .drop_nulls(subset=[ic_col])
         .filter(pl.col(ic_col).is_not_nan())
         .sort(date_col)
@@ -132,31 +152,66 @@ def regime_adjusted_ic(
             ic_trend_p_value=1.0,
         )
 
-    ic_abs = clean.select(pl.col(ic_col).abs().alias("ic_abs"))
-    median_abs = scalar_to_float(ic_abs.select(pl.col("ic_abs").median()).item())
+    if regime_df is not None:
+        if regime_col not in regime_df.columns or date_col not in regime_df.columns:
+            raise EvaluationError(
+                f"regime_df must contain columns {date_col!r} and {regime_col!r}",
+                field="regime_df",
+            )
+        labeled = (
+            clean.drop(regime_col, strict=False)
+            .join(
+                regime_df.select(pl.col(date_col), pl.col(regime_col).cast(pl.String)),
+                on=date_col,
+                how="inner",
+            )
+            .drop_nulls(subset=[regime_col])
+            .sort(date_col)
+        )
+    elif has_inline_regime:
+        labeled = (
+            clean.with_columns(pl.col(regime_col).cast(pl.String))
+            .drop_nulls(subset=[regime_col])
+            .sort(date_col)
+        )
+    elif market_returns is not None:
+        labeled = _label_by_causal_market_volatility(
+            clean,
+            market_returns,
+            date_col=date_col,
+            market_return_col=market_return_col,
+            vol_window=vol_window,
+            regime_col=regime_col,
+        )
+    else:
+        msg = (
+            "regime_adjusted_ic requires an external regime source "
+            + "(regime_df, market_returns, or a regime column on ic_df)"
+        )
+        raise EvaluationError(msg, field="regime_df")
 
-    # Assign regime labels
-    labeled = clean.with_columns(
-        regime=pl.when(pl.col(ic_col).abs() <= median_abs)
-        .then(pl.lit("low_vol"))
-        .otherwise(pl.lit("high_vol"))
-    )
+    if labeled.height == 0:
+        return RegimeICResult(
+            regimes={},
+            regime_labels=[],
+            transition_matrix={},
+            ic_trend=0.0,
+            ic_trend_p_value=1.0,
+        )
 
     regime_labels: list[tuple[str, str]] = [
-        (str(row[date_col]), row["regime"]) for row in labeled.iter_rows(named=True)
+        (str(row[date_col]), str(row[regime_col]))
+        for row in labeled.iter_rows(named=True)
     ]
 
-    # Compute IC summary per regime
     regimes: dict[str, ICSummary] = {}
-    for regime_name in ("low_vol", "high_vol"):
-        subset = labeled.filter(pl.col("regime") == regime_name)
+    unique_regimes = sorted({label for _, label in regime_labels})
+    for regime_name in unique_regimes:
+        subset = labeled.filter(pl.col(regime_col) == regime_name)
         if subset.height > 0:
             regimes[regime_name] = ic_summary(subset, ic_col=ic_col, date_col=date_col)
 
-    # Transition matrix
     transition_matrix = _build_transition_matrix(regime_labels)
-
-    # IC trend
     ic_trend, ic_trend_p_value = ic_momentum(clean, ic_col=ic_col, date_col=date_col)
 
     return RegimeICResult(
@@ -165,6 +220,75 @@ def regime_adjusted_ic(
         transition_matrix=transition_matrix,
         ic_trend=ic_trend,
         ic_trend_p_value=ic_trend_p_value,
+    )
+
+
+def _label_by_causal_market_volatility(
+    clean: pl.DataFrame,
+    market_returns: pl.DataFrame,
+    *,
+    date_col: str,
+    market_return_col: str,
+    vol_window: int,
+    regime_col: str,
+) -> pl.DataFrame:
+    """Assign causal trailing realized market volatility regimes (no look-ahead)."""
+    ret_col = market_return_col
+    if ret_col not in market_returns.columns:
+        if "forward_return" in market_returns.columns:
+            ret_col = "forward_return"
+        elif "return" in market_returns.columns:
+            ret_col = "return"
+        else:
+            raise EvaluationError(
+                f"market_returns missing column {market_return_col!r}",
+                field="market_returns",
+            )
+
+    mkt = (
+        market_returns.select(pl.col(date_col), pl.col(ret_col).cast(pl.Float64))
+        .drop_nulls()
+        .filter(pl.col(ret_col).is_finite())
+        .group_by(date_col)
+        .agg(pl.col(ret_col).mean().alias("_mkt_ret"))
+        .sort(date_col)
+    )
+    if mkt.is_empty():
+        return clean.head(0).with_columns(pl.lit("", dtype=pl.String).alias(regime_col))
+
+    window = max(2, min(vol_window, mkt.height))
+    vols = (
+        mkt.with_columns(
+            pl.col("_mkt_ret")
+            .rolling_std(window_size=window, min_samples=2)
+            .fill_null(pl.col("_mkt_ret").abs())
+            .alias("_mkt_vol")
+        )
+        .select(date_col, "_mkt_vol")
+        .to_dicts()
+    )
+
+    # Strictly causal expanding median threshold so future volatility never leaks.
+    seen_vols: list[float] = []
+    regime_rows: list[tuple[object, str]] = []
+    for row in vols:
+        v = float(row["_mkt_vol"]) if row["_mkt_vol"] is not None else 0.0
+        seen_vols.append(v)
+        median_so_far = float(np.median(seen_vols))
+        label = "low_vol" if v <= median_so_far else "high_vol"
+        regime_rows.append((row[date_col], label))
+
+    reg_df = pl.DataFrame(
+        {
+            date_col: [r[0] for r in regime_rows],
+            regime_col: [r[1] for r in regime_rows],
+        },
+        schema={date_col: mkt.schema[date_col], regime_col: pl.String},
+    )
+    return (
+        clean.drop(regime_col, strict=False)
+        .join(reg_df, on=date_col, how="inner")
+        .sort(date_col)
     )
 
 
@@ -273,7 +397,7 @@ def ic_momentum(
     se_beta = math.sqrt(residual_var / (n * var_t)) if residual_var > 0 else 0.0
 
     if se_beta == 0.0:
-        return float(beta), 1.0
+        return float(beta), 0.0 if beta != 0.0 else 1.0
 
     t_stat = beta / se_beta
     p_value = two_sided_p_value(t_stat, n - 2)

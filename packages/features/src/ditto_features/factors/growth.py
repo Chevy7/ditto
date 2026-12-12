@@ -9,27 +9,37 @@ __all__ = ["GROWTHS"]
 GROWTHS: dict[str, FactorSpec] = {
     "revenue_growth": FactorSpec(
         id="revenue_growth",
-        expression="ts_pct_change(fundamentals.revenue, 4)",
-        dependencies=("fundamentals.revenue",),
-        description="Year-over-year revenue growth (4-quarter change)",
+        expression="fundamentals.revenue_yoy_q",
+        dependencies=("fundamentals.revenue_yoy_q",),
+        description=(
+            "Year-over-year single-quarter revenue growth (from PIT financial_ttm)"
+        ),
     ),
     "net_profit_growth": FactorSpec(
         id="net_profit_growth",
-        expression="ts_pct_change(fundamentals.net_income, 4)",
-        dependencies=("fundamentals.net_income",),
-        description="Year-over-year net profit growth (4-quarter change)",
+        expression="fundamentals.net_profit_yoy_q",
+        dependencies=("fundamentals.net_profit_yoy_q",),
+        description=(
+            "Year-over-year single-quarter net profit growth (from PIT financial_ttm)"
+        ),
     ),
     "op_profit_growth": FactorSpec(
         id="op_profit_growth",
-        expression="ts_pct_change(fundamentals.op_income, 4)",
-        dependencies=("fundamentals.op_income",),
-        description="Year-over-year operating profit growth (4-quarter change)",
+        expression="fundamentals.op_profit_yoy_q",
+        dependencies=("fundamentals.op_profit_yoy_q",),
+        description=(
+            "Year-over-year single-quarter operating profit growth "
+            + "(from PIT financial_ttm)"
+        ),
     ),
     "growth_stability": FactorSpec(
         id="growth_stability",
-        expression="ts_corr(revenue_growth, net_profit_growth, 8)",
-        dependencies=("revenue_growth", "net_profit_growth"),
-        description="Revenue-profit growth correlation over 8 quarters",
+        expression="fundamentals.growth_stability_8q",
+        dependencies=("fundamentals.growth_stability_8q",),
+        description=(
+            "8-quarter correlation of single-quarter revenue and profit growth "
+            + "(from PIT financial_ttm)"
+        ),
     ),
     "sustainable_growth": FactorSpec(
         id="sustainable_growth",

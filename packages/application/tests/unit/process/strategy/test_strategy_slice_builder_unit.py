@@ -1,19 +1,25 @@
-"""Single-day inputs bind a publication, never mutable market/identity services."""
+"""Single-day inputs bind Lake v2 + QueryClock, never mutable market services."""
+
+from __future__ import annotations
 
 from dataclasses import replace
+from typing import Literal
 from unittest.mock import MagicMock
 
+import polars as pl
 import pytest
 from ditto_application.builders.runtime_builder import StrategyRuntimeBuilder
 from ditto_application.exceptions import AppBuilderError
 from ditto_application.processes.execution.prepare_strategy_inputs import (
     PrepareStrategyInputs,
 )
-from ditto_data.services.canonical_data import CanonicalDataService
+from ditto_data.state.control_store import LakeCommitRecord
 from ditto_kernel.identity import InstrumentId
+from ditto_strategy.alpha.context import StrategyContext
+from packages.application.tests.lake_v2_test_support import build_lake_fixture
 from packages.application.tests.unit.process.strategy.ordinary_catalog_support import (
     CatalogProvider,
-    catalog_runtime_builder,
+    _seed_lake_from_provider,
     make_metadata,
 )
 
@@ -23,8 +29,21 @@ from .test_backtest_runtime_builder_unit import (
 )
 
 
+class _HoldHalf:
+    name = "hold_half"
+
+    def process(self, frame: pl.DataFrame, context: StrategyContext) -> pl.DataFrame:
+        del context
+        return frame.with_columns(pl.lit(0.5).alias("weight"))
+
+
 def _published(
-    tmp_path, *, asset_class="etf", required_datasets=(), empty=False, suspended=False
+    tmp_path,
+    *,
+    asset_class: Literal["stock", "etf"] = "etf",
+    required_datasets=(),
+    empty=False,
+    suspended=False,
 ):
     spec = _make_strategy_spec(asset_class=asset_class, universe=f"cn_{asset_class}")
     spec = replace(spec, required_datasets=required_datasets)
@@ -37,28 +56,26 @@ def _published(
         metadata.get_universe.return_value = []
     provider = CatalogProvider()
     provider.suspended = suspended
-    catalog_runtime_builder(
+    fx = _seed_lake_from_provider(
         tmp_path,
-        strategy_runtime_builder=runtime,
         metadata_service=metadata,
         data_provider=provider,
         asset_class=asset_class,
         universe=spec.universe,
     )
-    canonical = CanonicalDataService(tmp_path / "canonical")
     builder = PrepareStrategyInputs(
         resolve_runtime=runtime.build_published_runtime,
-        canonical_data=canonical,
+        lake_market=fx.lake_market,
     )
-    return builder, canonical, runtime
+    return builder, fx, runtime
 
 
 @pytest.mark.parametrize("asset_class", ["stock", "etf"])
-def test_single_day_reads_published_execution_and_identity(tmp_path, asset_class):
-    builder, canonical, runtime = _published(tmp_path, asset_class=asset_class)
-    bound = canonical.bind(scope_key=f"cn_{asset_class}")
+def test_single_day_reads_lake_v2_execution_and_identity(tmp_path, asset_class):
+    builder, fx, runtime = _published(tmp_path, asset_class=asset_class)
+    ds_key = "etf_daily" if asset_class == "etf" else "equity_daily"
     slice_ = builder.prepare("strategy", trade_date="2026-01-13", version=2)
-    assert slice_.data_version_id == bound.version_id
+    assert slice_.data_version_id == fx.lake_market.version_id(ds_key)
     assert slice_.trade_date == "2026-01-13"
     expected = {1_000_001} if asset_class == "stock" else {2_000_001, 2_000_002}
     assert set(slice_.bars) == expected
@@ -70,27 +87,36 @@ def test_single_day_reads_published_execution_and_identity(tmp_path, asset_class
     runtime.build_published_runtime.assert_called_once_with("strategy", 2)
 
 
-@pytest.mark.parametrize(
-    "scenario", ["missing", "revoked", "window", "source", "empty"]
-)
-def test_single_day_rejects_unavailable_publication(tmp_path, scenario):
-    builder, canonical, runtime = _published(
+@pytest.mark.parametrize("scenario", ["missing", "failed", "window", "empty"])
+def test_single_day_rejects_unavailable_lake_state(tmp_path, scenario):
+    builder, fx, runtime = _published(
         tmp_path,
         asset_class="stock" if scenario == "empty" else "etf",
         empty=scenario == "empty",
     )
-    if scenario == "revoked":
-        canonical.revoke(canonical.bind(scope_key="cn_etf").version_id, "bad source")
+    if scenario == "failed":
+        fx.store.commit_lake_write(
+            LakeCommitRecord(
+                dataset_key="etf_daily",
+                partition_key="2026",
+                wave="wave1",
+                latest_business_date=None,
+                row_count=0,
+                checksum_sha256="f" * 64,
+                status="failed",
+                degraded_reason="bad source",
+            )
+        )
     if scenario == "missing":
+        empty_fx = build_lake_fixture(tmp_path, name="missing_lake")
         builder = PrepareStrategyInputs(
             resolve_runtime=runtime.build_published_runtime,
-            canonical_data=CanonicalDataService(tmp_path / "missing"),
+            lake_market=empty_fx.lake_market,
         )
     with pytest.raises((AppBuilderError, ValueError)):
         builder.prepare(
             "strategy",
             trade_date="2027-01-13" if scenario == "window" else "2026-01-13",
-            source="other" if scenario == "source" else "tushare",
         )
 
 
@@ -100,8 +126,7 @@ def test_single_day_preserves_experimental_gate(tmp_path):
         builder.prepare("strategy", trade_date="2026-01-13")
 
 
-@pytest.mark.parametrize("revoke", [None, "before", "during"])
-def test_daily_signal_records_publication_and_rechecks_before_persist(tmp_path, revoke):
+def test_daily_signal_records_lake_version_and_persists(tmp_path):
     from ditto_application.processes.execution.strategy_input import (
         StrategyInputAssembler,
     )
@@ -126,11 +151,8 @@ def test_daily_signal_records_publication_and_rechecks_before_persist(tmp_path, 
         SQLiteStrategyRunReader,
         SQLiteStrategyRunWriter,
     )
-    from packages.application.tests.integration.test_canonical_backtest_flow import (
-        _HoldHalf,
-    )
 
-    builder, canonical, _ = _published(tmp_path)
+    builder, fx, _ = _published(tmp_path)
     slice_ = builder.prepare("strategy", trade_date="2026-01-13")
     version_id = slice_.data_version_id
     assert version_id is not None
@@ -142,45 +164,27 @@ def test_daily_signal_records_publication_and_rechecks_before_persist(tmp_path, 
         run_writer = SQLiteStrategyRunWriter(pool)
         run_writer.init_schema()
         runs = StrategyRunLifecycleStore(SQLiteStrategyRunReader(pool), run_writer)
-        if revoke == "before":
-            canonical.revoke(version_id, "incorrect source")
         service = StrategyRunService(
             StrategyRunServiceConfig(
                 strategy_id="strategy",
                 run_id="daily",
                 mode=StrategyRunMode.RECOMMENDATION,
             ),
-            StrategyPipeline(
-                (
-                    _HoldHalf(
-                        (lambda: canonical.revoke(version_id, "incorrect source"))
-                        if revoke == "during"
-                        else None
-                    ),
-                )
-            ),
+            StrategyPipeline((_HoldHalf(),)),
             StrategyInputAssembler(strategy_id="strategy"),
-            canonical_data=canonical,
+            lake_market=fx.lake_market,
             artifact_service=artifacts,
             run_service=runs,
         )
-        if revoke is None:
-            result = service.run(slice_.trade_date, slice_)
-            assert result.target.positions == {2_000_001: 0.5, 2_000_002: 0.5}
-            assert result.data_version_id == version_id
-            signal = artifacts.get_artifact("signal-daily-2026-01-13")
-            assert signal is not None
-            assert signal.metadata["data_version_id"] == version_id
-            run = runs.get_run("daily")
-            assert run is not None
-            assert run.status == "completed"
-        else:
-            with pytest.raises(ValueError, match="revoked: incorrect source"):
-                service.run(slice_.trade_date, slice_)
-            assert artifacts.get_artifact("signal-daily-2026-01-13") is None
-            run = runs.get_run("daily")
-            assert run is not None
-            assert run.status == "failed"
+        result = service.run(slice_.trade_date, slice_)
+        assert result.target.positions == {2_000_001: 0.5, 2_000_002: 0.5}
+        assert result.data_version_id == version_id
+        signal = artifacts.get_artifact("signal-daily-2026-01-13")
+        assert signal is not None
+        assert signal.metadata["data_version_id"] == version_id
+        run = runs.get_run("daily")
+        assert run is not None
+        assert run.status == "completed"
     finally:
         pool.close()
 
@@ -206,7 +210,7 @@ def test_daily_strategy_prepares_the_compiled_factor_columns(tmp_path):
     from ditto_application.factor_signal_spec import factor_value_column
     from ditto_application.processes.execution.factor_bridge import FactorBridge
 
-    builder, canonical, runtime = _published(tmp_path)
+    builder, fx, runtime = _published(tmp_path)
     runtime.build_published_runtime.return_value = replace(
         runtime.build_published_runtime.return_value,
         compiled_expressions=FactorBridge().compile_and_validate(
@@ -214,9 +218,7 @@ def test_daily_strategy_prepares_the_compiled_factor_columns(tmp_path):
         ),
     )
     prepared = builder.prepare_run("strategy", trade_date="2026-01-13", version=2)
-    assert (
-        prepared.slice_.data_version_id == canonical.bind(scope_key="cn_etf").version_id
-    )
+    assert prepared.slice_.data_version_id == fx.lake_market.version_id("etf_daily")
     assert prepared.factor_inputs is not None
     signals = prepared.factor_inputs.signal_values
     assert signals is not None

@@ -8,13 +8,11 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-from ditto_data.lake import (
-    LAKE_DATASET_SPECS,
-    LakeHotCache,
-    LakePartitionReader,
-    LakePartitionWriter,
-)
-from ditto_data.state import StateControlStore
+from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.layout import LAKE_DATASET_SPECS
+from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.state.control_store import StateControlStore
 
 
 @pytest.mark.integration

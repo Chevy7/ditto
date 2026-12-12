@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable, Coroutine
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Literal, cast
 from unittest.mock import patch
 
@@ -55,11 +56,6 @@ from ditto_apps.models.paper import (
     RecoverPaperSessionBody,
 )
 from ditto_apps.openapi_contract import create_openapi_app
-from ditto_data.catalog import DataAssetRef
-from ditto_data.catalog.source_snapshot import (
-    ProviderSnapshot,
-    ProviderSnapshotDraft,
-)
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_portfolio.account_ledger import (
@@ -414,24 +410,8 @@ def test_paper_openapi_surface_has_stable_operation_ids() -> None:
         }
 
 
-def _history_snapshot() -> ProviderSnapshot:
-    return ProviderSnapshot.create(
-        ProviderSnapshotDraft(
-            dataset_id="stock_daily",
-            source="paper-route-fixture",
-            request_start="2026-08-31",
-            request_end="2026-09-01",
-            schema_version="market.stock_daily.v1",
-            checksum="sha256:paper-route-bars",
-            canonical_asset=DataAssetRef("stock_daily", "market"),
-            request_parameters_hash="sha256:params",
-            response_metadata=(("rows", "0"),),
-            row_count=0,
-            payload_uri="file:///tmp/paper-route-bars.parquet",
-            payload_retained=True,
-            created_at=NOW,
-        )
-    )
+def _history_snapshot() -> SimpleNamespace:
+    return SimpleNamespace(snapshot_id="lake-v2:equity_daily:gen-1")
 
 
 def _deposit(journal: SqliteAccountEventJournal, account_id: str) -> None:
@@ -472,7 +452,7 @@ def test_paper_history_route_replays_session_bound_series(tmp_path: Path) -> Non
     history_query = GetPaperHistoryQuery(
         journal=journal,
         session_store=store,
-        canonical=valuation_service(
+        lake_market=valuation_service(
             {}, _history_snapshot().snapshot_id, start="2026-08-31", end="2026-09-30"
         ),
     )
@@ -551,7 +531,7 @@ def test_paper_history_route_rejects_session_account_conflict(tmp_path: Path) ->
     history_query = GetPaperHistoryQuery(
         journal=journal,
         session_store=store,
-        canonical=valuation_service(
+        lake_market=valuation_service(
             {}, _history_snapshot().snapshot_id, start="2026-08-31", end="2026-09-30"
         ),
     )
@@ -620,7 +600,7 @@ def test_paper_history_route_maps_missing_session_to_not_found(tmp_path: Path) -
     history_query = GetPaperHistoryQuery(
         journal=journal,
         session_store=store,
-        canonical=valuation_service(
+        lake_market=valuation_service(
             {}, _history_snapshot().snapshot_id, start="2026-08-31", end="2026-09-30"
         ),
     )

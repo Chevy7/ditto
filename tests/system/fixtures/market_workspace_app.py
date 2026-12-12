@@ -15,17 +15,15 @@ from pathlib import Path
 
 import polars as pl
 from ditto_apps.registry.fresh_runtime import create_fresh_runtime
-from ditto_data.catalog.source_snapshot import ProviderSnapshot
-from ditto_data.ingestion.ingestion_log_store import IngestionLogStore
-from ditto_data.models.ingestion import IngestionLog, IngestionStatus
 from ditto_data.models.metadata import InstrumentRegistration
-from ditto_data.services.canonical_data import CanonicalDataService
-from ditto_data.storage.metadata.instrument.instrument_writer import InstrumentWriter
-from ditto_data.storage.runtime.ingestion.ingestion_log_reader import IngestionLogReader
-from ditto_data.storage.runtime.ingestion.ingestion_log_writer import IngestionLogWriter
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 
+from tests.system.fixtures._lake_v2_seed import (
+    record_fixture_watermark,
+    register_fixture_instrument,
+)
 from tests.system.fixtures.retained_payload import (
+    FixtureSnapshot,
     publish_fixture_etf_nav,
     publish_fixture_market,
     retain_fixture_payload,
@@ -100,185 +98,169 @@ def _bars_frame(instrument_id: int, base: float) -> pl.DataFrame:
 
 
 def _seed(root: Path) -> None:
-    create_fresh_runtime(root / "state")
-    pool = SQLitePool(str(root / "state/metadata/metadata.sqlite"))
+    state = root / "state"
+    create_fresh_runtime(state)
+    pool = SQLitePool(str(state / "metadata/metadata.sqlite"))
     client = SQLiteClient(pool)
-    writer = InstrumentWriter(client=client, cache=None)
-    writer.register(
-        STOCK_ID,
-        InstrumentRegistration(
-            source_ticker="600779.SH",
-            ticker="600779",
-            name=STOCK_NAME,
-            exchange="SSE",
-            asset_class="stock",
-            list_date="2001-02-26",
-        ),
-    )
-    writer.register(
-        ETF_ID,
-        InstrumentRegistration(
-            source_ticker="510888.SH",
-            ticker="510888",
-            name=ETF_NAME,
-            exchange="SSE",
-            asset_class="etf",
-            list_date="2013-03-25",
-        ),
-    )
-    # 退市样本：保留在目录中且本地行情库无可见日 K（行情不可得的诚实路径）。
-    writer.register(
-        DELISTED_ID,
-        InstrumentRegistration(
-            source_ticker="600780.SH",
-            ticker="600780",
-            name=DELISTED_NAME,
-            exchange="SSE",
-            asset_class="stock",
-            list_date="2001-03-12",
-            delist_date="2026-06-30",
-        ),
-    )
-    writer.register(
-        SUSPENDED_ID,
-        InstrumentRegistration(
-            source_ticker="600781.SH",
-            ticker="600781",
-            name=SUSPENDED_NAME,
-            exchange="SSE",
-            asset_class="stock",
-            list_date="2001-04-16",
-        ),
-    )
+    try:
+        register_fixture_instrument(
+            state,
+            STOCK_ID,
+            InstrumentRegistration(
+                source_ticker="600779.SH",
+                ticker="600779",
+                name=STOCK_NAME,
+                exchange="SSE",
+                asset_class="stock",
+                list_date="2001-02-26",
+            ),
+        )
+        register_fixture_instrument(
+            state,
+            ETF_ID,
+            InstrumentRegistration(
+                source_ticker="510888.SH",
+                ticker="510888",
+                name=ETF_NAME,
+                exchange="SSE",
+                asset_class="etf",
+                list_date="2013-03-25",
+            ),
+        )
+        # 退市样本：保留在目录中且本地行情库无可见日 K（行情不可得的诚实路径）。
+        register_fixture_instrument(
+            state,
+            DELISTED_ID,
+            InstrumentRegistration(
+                source_ticker="600780.SH",
+                ticker="600780",
+                name=DELISTED_NAME,
+                exchange="SSE",
+                asset_class="stock",
+                list_date="2001-03-12",
+                delist_date="2026-06-30",
+            ),
+        )
+        register_fixture_instrument(
+            state,
+            SUSPENDED_ID,
+            InstrumentRegistration(
+                source_ticker="600781.SH",
+                ticker="600781",
+                name=SUSPENDED_NAME,
+                exchange="SSE",
+                asset_class="stock",
+                list_date="2001-04-16",
+            ),
+        )
 
-    # 保留行情和日历回执，供两组标准图表发布。
-    retained: dict[str, tuple[ProviderSnapshot, pl.DataFrame]] = {}
-    observed = datetime(2026, 11, 10, 15, 30, tzinfo=UTC)
-    stock_ticker = "600779.SH"
-    suspended_ticker = "600781.SH"
-    etf_ticker = "510888.SH"
-    suspended_frame = _bars_frame(SUSPENDED_ID, 20.0).filter(
-        pl.col("trade_date").is_in(
-            [SUSPENDED_RESUMPTION_GAP_FROM.isoformat(), ANCHOR_DATE.isoformat()]
+        # 保留行情和日历回执，供两组标准图表发布。
+        retained: dict[str, tuple[FixtureSnapshot, pl.DataFrame]] = {}
+        observed = datetime(2026, 11, 10, 15, 30, tzinfo=UTC)
+        stock_ticker = "600779.SH"
+        suspended_ticker = "600781.SH"
+        etf_ticker = "510888.SH"
+        suspended_frame = _bars_frame(SUSPENDED_ID, 20.0).filter(
+            pl.col("trade_date").is_in(
+                [SUSPENDED_RESUMPTION_GAP_FROM.isoformat(), ANCHOR_DATE.isoformat()]
+            )
         )
-    )
-    for dataset, frame in (
-        ("stock_daily", pl.concat([_bars_frame(STOCK_ID, 60.0), suspended_frame])),
-        ("etf_daily", _bars_frame(ETF_ID, 3.5)),
-    ):
-        payload = frame.with_columns(
-            pl.when(pl.col("instrument_id") == STOCK_ID)
-            .then(pl.lit(stock_ticker))
-            .when(pl.col("instrument_id") == SUSPENDED_ID)
-            .then(pl.lit(suspended_ticker))
-            .otherwise(pl.lit(etf_ticker))
-            .alias("source_ticker"),
-            pl.col("trade_date").alias("event_time"),
-        )
-        receipt = retain_fixture_payload(
+        for dataset, frame in (
+            ("stock_daily", pl.concat([_bars_frame(STOCK_ID, 60.0), suspended_frame])),
+            ("etf_daily", _bars_frame(ETF_ID, 3.5)),
+        ):
+            payload = frame.with_columns(
+                pl.when(pl.col("instrument_id") == STOCK_ID)
+                .then(pl.lit(stock_ticker))
+                .when(pl.col("instrument_id") == SUSPENDED_ID)
+                .then(pl.lit(suspended_ticker))
+                .otherwise(pl.lit(etf_ticker))
+                .alias("source_ticker"),
+                pl.col("trade_date").alias("event_time"),
+            )
+            receipt = retain_fixture_payload(
+                client,
+                state,
+                dataset_id=dataset,
+                source="tushare",
+                payload=payload,
+                created_at=observed,
+            )
+            retained[dataset] = receipt, payload
+
+        # 日历：自然日全覆盖（周末闭市）至锚点日，与生产 trade_cal 形状一致；
+        # 起点前移两周，为图表窗口的日历权威留出边界余量。
+        calendar_days: list[str] = []
+        calendar_open: list[bool] = []
+        open_days = {day.isoformat() for day in _TRADING_DAYS}
+        day_cursor = _TRADING_DAYS[0] - timedelta(days=14)
+        while day_cursor <= ANCHOR_DATE:
+            calendar_days.append(day_cursor.isoformat())
+            calendar_open.append(day_cursor.isoformat() in open_days)
+            day_cursor += timedelta(days=1)
+        calendar = pl.DataFrame({"trade_date": calendar_days, "is_open": calendar_open})
+        calendar_receipt = retain_fixture_payload(
             client,
-            root / "state",
-            dataset_id=dataset,
-            source="tushare",
-            payload=payload,
+            state,
+            dataset_id="calendar",
+            source="recorded",
+            payload=calendar,
             created_at=observed,
         )
-        retained[dataset] = receipt, payload
-
-    # 单位净值与行情分别发布。净值图通过标准版本读取实际披露。
-    nav_rows = [
-        {
-            "instrument_id": ETF_ID,
-            "trade_date": day,
-            "unit_nav": round(3.4 + ((index * 13) % 17) * 0.015, 4),
-        }
-        for index, day in enumerate(_TRADING_DAYS)
-    ]
-    publish_fixture_etf_nav(
-        client, root / "state", pl.DataFrame(nav_rows), observed=observed
-    )
-    canonical = CanonicalDataService(root / "state/canonical")
-
-    # 日历：自然日全覆盖（周末闭市）至锚点日，与生产 trade_cal 形状一致；
-    # 起点前移两周，为图表窗口的日历权威留出边界余量。
-    calendar_days: list[str] = []
-    calendar_open: list[bool] = []
-    open_days = {day.isoformat() for day in _TRADING_DAYS}
-    day_cursor = _TRADING_DAYS[0] - timedelta(days=14)
-    while day_cursor <= ANCHOR_DATE:
-        calendar_days.append(day_cursor.isoformat())
-        calendar_open.append(day_cursor.isoformat() in open_days)
-        day_cursor += timedelta(days=1)
-    calendar = pl.DataFrame({"trade_date": calendar_days, "is_open": calendar_open})
-    calendar_receipt = retain_fixture_payload(
-        client,
-        root / "state",
-        dataset_id="calendar",
-        source="recorded",
-        payload=calendar,
-        created_at=observed,
-    )
-    retained["calendar"] = calendar_receipt, calendar
-    # 有报价的日期有可交易观察，空格按缺失状态留存。
-    status = (
-        retained["stock_daily"][1]
-        .select("instrument_id", "source_ticker", "trade_date")
-        .with_columns(
-            pl.lit(False).alias("is_suspended"),
-            pl.lit(None, dtype=pl.String).alias("suspend_timing"),
+        retained["calendar"] = calendar_receipt, calendar
+        # 有报价的日期有可交易观察，空格按缺失状态留存。
+        status = (
+            retained["stock_daily"][1]
+            .select("instrument_id", "source_ticker", "trade_date")
+            .with_columns(
+                pl.lit(False).alias("is_suspended"),
+                pl.lit(None, dtype=pl.String).alias("suspend_timing"),
+            )
         )
-    )
-    status_receipt = retain_fixture_payload(
-        client,
-        root / "state",
-        dataset_id="stock_status",
-        source="tushare",
-        payload=status,
-        created_at=observed,
-    )
-    retained["stock_status"] = status_receipt, status
-    stock_release = publish_fixture_market(
-        root / "state",
-        {name: retained[name] for name in ("calendar", "stock_daily", "stock_status")},
-        asset_class="stock",
-    )
-    publish_fixture_market(
-        root / "state",
-        {name: retained[name] for name in ("calendar", "etf_daily")},
-        asset_class="etf",
-    )
-    etf_release = publish_fixture_market(
-        root / "state",
-        {name: retained[name] for name in ("calendar", "etf_daily")},
-        asset_class="etf",
-        scope_key="csi_etf_broad",
-    )
-    baseline = canonical.stage_workstation_baseline(
-        {"csi_a_share": stock_release, "csi_etf_broad": etf_release}
-    )
-    canonical.activate_workstation_baseline(baseline.baseline_id, previous=None)
-    client.executemany(
-        "INSERT OR IGNORE INTO trading_calendar (trade_date, is_open) VALUES (?, 1)",
-        [[day] for day in sorted(open_days)],
-    )
-    # 日历摄取终点可能远晚于实际收盘日。
-    log_store = IngestionLogStore(
-        IngestionLogReader(client), IngestionLogWriter(client)
-    )
-    log_store.save_log(
-        IngestionLog(
-            dataset="calendar",
+        status_receipt = retain_fixture_payload(
+            client,
+            state,
+            dataset_id="stock_status",
             source="tushare",
-            trade_date="2027-12-31",
-            status=IngestionStatus.SUCCESS,
-            checksum=f"fixture:calendar:{ANCHOR_DATE.isoformat()}",
-            rows=len(calendar_days),
-            first_attempt_at="2026-11-10T15:30:00Z",
-            last_attempt_at="2026-11-10T15:30:00Z",
+            payload=status,
+            created_at=observed,
         )
-    )
-    client.commit()
-    pool.close_all()
+        retained["stock_status"] = status_receipt, status
+        publish_fixture_market(
+            state,
+            {
+                name: retained[name]
+                for name in ("calendar", "stock_daily", "stock_status")
+            },
+            asset_class="stock",
+        )
+        publish_fixture_market(
+            state,
+            {name: retained[name] for name in ("calendar", "etf_daily")},
+            asset_class="etf",
+            scope_key="csi_etf_broad",
+        )
+        # 单位净值在 etf_daily 发布后叠加，避免被基线行情覆盖。
+        nav_rows = [
+            {
+                "instrument_id": ETF_ID,
+                "trade_date": day,
+                "unit_nav": round(3.4 + ((index * 13) % 17) * 0.015, 4),
+            }
+            for index, day in enumerate(_TRADING_DAYS)
+        ]
+        publish_fixture_etf_nav(
+            client, state, pl.DataFrame(nav_rows), observed=observed
+        )
+        # 日历摄取终点可能远晚于实际收盘日。
+        record_fixture_watermark(
+            state,
+            "calendar",
+            date(2027, 12, 31),
+            row_count=len(calendar_days),
+        )
+    finally:
+        pool.close_all()
 
 
 _seed(_root)

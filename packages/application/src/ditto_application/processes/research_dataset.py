@@ -1,12 +1,12 @@
-"""Explicit research dataset build orchestration."""
+"""Explicit research dataset build orchestration (Data Layer v2 + QueryClock)."""
 
 from __future__ import annotations
 
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
-from datetime import date, datetime, time
+from dataclasses import dataclass
+from datetime import date
 from typing import NamedTuple
-from zoneinfo import ZoneInfo
 
 import polars as pl
 from ditto_analysis.research.artifact_service import ResearchArtifactService
@@ -23,24 +23,22 @@ from ditto_analysis.research.specs import (
     SpineSnapshot,
     SpineSpec,
 )
-from ditto_data.services.canonical_data import (
-    BoundPublication,
-    CanonicalDataService,
-    CanonicalRead,
+from ditto_data.services.historical_universe import (
+    project_historical_universe_from_lake,
 )
 from ditto_features.errors import DerivedNotFoundError
+from ditto_features.materialization.time_evidence import requires_membership_evidence
 from ditto_features.services import (
     DerivedArtifactReader,
     VersionResolutionStrategy,
 )
 from ditto_features.services.derived.artifact_reader import PublishedDerivedInput
 from ditto_kernel.exceptions import DittoError
+from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.config import now_iso
 from ditto_application.exceptions import AppProcessError, AppQueryError
-from ditto_application.processes.ingestion.prepare_historical_universe import (
-    PrepareHistoricalUniverse,
-)
+from ditto_application.lake_market import LakeMarketReader, clock_from_cutoff
 from ditto_application.processes.research_dataset_helpers import (
     _attach_known_at,
     _build_dataset_report,
@@ -51,21 +49,21 @@ from ditto_application.processes.research_dataset_helpers import (
     _parse_cutoff,
     _pit_join,
 )
-from ditto_application.published_history import (
-    PublishedHistoryScope,
-    open_trading_schedule,
-)
-from ditto_application.published_membership import uses_decision_membership
-from ditto_application.queries.historical_universe import (
-    HistoricalUniverseQuery,
-    HistoricalUniverseSources,
-    PinnedHistoricalUniverse,
-)
+from ditto_application.published_history import open_trading_schedule
 from ditto_application.research_dataset_inputs import validate_research_input_versions
 
 __all__ = ["ResearchDatasetBuildProcess"]
 
 _BUILD_REPORT_FILENAME = "build_report.json"
+
+
+def _uses_decision_membership(manifest: Mapping[str, object]) -> bool:
+    try:
+        return requires_membership_evidence(manifest)
+    except ValueError as exc:
+        raise AppQueryError(
+            str(exc), details={"reason": "MEMBERSHIP_EVIDENCE_MISSING"}
+        ) from exc
 
 
 class _ResolvedDerivedInputs(NamedTuple):
@@ -94,25 +92,31 @@ def _build_stage(stage: str, identity: str) -> Generator[None]:
         ) from error
 
 
+@dataclass(frozen=True)
+class _SpineBuildParams:
+    start: str
+    end: str
+    asset_kind: str
+    index_id: str | None
+    explicit_clock: QueryClock | None
+    universe_version_id: str
+
+
 class ResearchDatasetBuildProcess:
-    """Build immutable research spine and dataset snapshots."""
+    """Build immutable research spine and dataset snapshots over Data Layer v2."""
 
     def __init__(
         self,
         *,
-        canonical: CanonicalDataService,
+        lake_market: LakeMarketReader,
         research_catalog_service: ResearchCatalogService,
         artifact_reader: DerivedArtifactReader,
         research_artifact_service: ResearchArtifactService,
-        historical_universe: HistoricalUniverseQuery,
-        prepare_universe: PrepareHistoricalUniverse | None = None,
     ) -> None:
-        self._canonical = canonical
+        self._lake_market = lake_market
         self._research_catalog_service = research_catalog_service
         self._artifact_reader = artifact_reader
         self._artifact_service = research_artifact_service
-        self._historical_universe = historical_universe
-        self._prepare_universe = prepare_universe
 
     def build(
         self,
@@ -122,9 +126,9 @@ class ResearchDatasetBuildProcess:
         end: str,
         version_overrides: dict[str, int] | None = None,
         explicit_cutoff: str | None = None,
-        universe_sources: HistoricalUniverseSources | None = None,
+        universe_sources: object | None = None,
     ) -> DatasetSnapshot:
-        """Build one immutable research dataset snapshot."""
+        """Build one immutable research dataset snapshot using ``QueryClock``."""
         dataset_spec = _hydrate_dataset_spec(
             self._require_dataset_spec_record(dataset_id),
         )
@@ -140,37 +144,50 @@ class ResearchDatasetBuildProcess:
         )
         if date.fromisoformat(start) > date.fromisoformat(end):
             raise AppProcessError("research dataset start must not be after end")
+        parsed_cutoff: QueryClock | None = None
         if known_at_policy == KnownAtPolicy.EXPLICIT_CUTOFF:
             if explicit_cutoff is None:
                 raise AppProcessError("explicit_cutoff is required")
             try:
-                _parse_cutoff(explicit_cutoff)
+                parsed_cutoff = clock_from_cutoff(_parse_cutoff(explicit_cutoff))
             except AppQueryError as error:
                 raise AppProcessError(str(error)) from error
-        if universe_sources is None:
-            raise AppProcessError(
-                "HISTORY_SNAPSHOT_MISSING: research requires pinned universe sources"
-            )
-        if universe_sources.universe_id != spine_spec.universe_id:
-            raise AppProcessError("HISTORY_SCOPE_CONFLICT")
+
+        universe_id = spine_spec.universe_id
+        asset_kind = "stock"
+        index_id: str | None = None
+        if universe_sources is not None:
+            src_universe = getattr(universe_sources, "universe_id", None)
+            if isinstance(src_universe, str) and src_universe != universe_id:
+                raise AppProcessError("HISTORY_SCOPE_CONFLICT")
+            raw_asset = getattr(universe_sources, "asset_kind", "stock")
+            if raw_asset in {"stock", "etf"}:
+                asset_kind = str(raw_asset)
+            raw_index = getattr(universe_sources, "index_id", None)
+            if isinstance(raw_index, str) and raw_index.strip():
+                index_id = raw_index.strip()
+
         publications = self._bind_derived_inputs(
             dataset_spec.derived_ids, version_overrides or {}
         )
-        calendar_frame = self._read_calendar(publications, start, end)
-        universe_version = None
-        if self._prepare_universe is not None:
-            with _build_stage("universe_publication", universe_sources.universe_id):
-                universe_version = self._prepare_universe.run(universe_sources)
-        pinned_universe = self._historical_universe.pin(
-            universe_sources, data_version_id=universe_version
-        )
+        calendar_frame = self._read_calendar(start, end)
+        universe_dataset_key = "etf_daily" if asset_kind == "etf" else "equity_daily"
+        universe_version_id = self._lake_market.version_id(universe_dataset_key)
+        universe_source_ids = [universe_version_id]
+        if index_id is not None:
+            universe_source_ids.append(self._lake_market.version_id("index_weights"))
+
         spine_snapshot = self._build_spine_snapshot(
             spine_spec=spine_spec,
             calendar_frame=calendar_frame,
-            start=start,
-            end=end,
-            pinned_sources=pinned_universe,
-            explicit_cutoff=explicit_cutoff,
+            params=_SpineBuildParams(
+                start=start,
+                end=end,
+                asset_kind=asset_kind,
+                index_id=index_id,
+                explicit_clock=parsed_cutoff,
+                universe_version_id=universe_version_id,
+            ),
         )
         spine_frame = self._artifact_service.read_parquet(spine_snapshot.data_path)
         dataset_frame = _attach_known_at(
@@ -198,17 +215,13 @@ class ResearchDatasetBuildProcess:
                 *resolved.inputs,
                 {
                     "input_kind": "universe",
-                    "universe_id": universe_sources.universe_id,
-                    "source_snapshot_ids": list(universe_sources.snapshot_ids),
-                    **(
-                        {"data_version_id": pinned_universe.publication_version_id}
-                        if pinned_universe.publication_version_id is not None
-                        else {}
-                    ),
+                    "universe_id": universe_id,
+                    "source_snapshot_ids": sorted(set(universe_source_ids)),
+                    "data_version_id": universe_version_id,
                 },
             ),
             source_snapshot_ids=tuple(
-                sorted(set(resolved.source_ids) | set(universe_sources.snapshot_ids))
+                sorted(set(resolved.source_ids) | set(universe_source_ids))
             ),
         )
         build_report = _build_dataset_report(
@@ -229,8 +242,8 @@ class ResearchDatasetBuildProcess:
 
     def _bind_derived_inputs(
         self, derived_ids: tuple[str, ...], overrides: dict[str, int]
-    ) -> tuple[tuple[PublishedDerivedInput, BoundPublication], ...]:
-        inputs: list[tuple[PublishedDerivedInput, BoundPublication]] = []
+    ) -> tuple[tuple[PublishedDerivedInput, str], ...]:
+        inputs: list[tuple[PublishedDerivedInput, str]] = []
         for derived_id in derived_ids:
             version = overrides.get(derived_id)
             if version is None:
@@ -238,50 +251,24 @@ class ResearchDatasetBuildProcess:
                     derived_id, strategy=VersionResolutionStrategy.FALLBACK_TO_ACTIVE
                 )
             published = self._artifact_reader.read_publication(derived_id, version)
-            uses_decision_membership(published.manifest)
+            _uses_decision_membership(published.manifest)
             identity = published.manifest.get("data_version_id")
-            if not isinstance(identity, str):
-                raise AppProcessError("research requires canonical input identity")
-            inputs.append((published, self._canonical.bind(identity)))
+            if not isinstance(identity, str) or not identity:
+                raise AppProcessError("research requires Lake v2 input identity")
+            inputs.append((published, identity))
         return tuple(inputs)
 
-    def _read_calendar(
-        self,
-        publications: tuple[tuple[PublishedDerivedInput, BoundPublication], ...],
-        start: str,
-        end: str,
-    ) -> pl.DataFrame:
-        selected: pl.DataFrame | None = None
-        for _published, bound in publications:
-            scope = PublishedHistoryScope.model_validate(bound.manifest.inputs.context)
-            if (
-                date.fromisoformat(start) < scope.start
-                or date.fromisoformat(end) > scope.end
-            ):
-                raise AppProcessError(
-                    "research window exceeds published history coverage"
-                )
-            frame = self._canonical.read(
-                bound,
-                "calendar",
-                CanonicalRead(
-                    start=date.fromisoformat(start), end=date.fromisoformat(end)
-                ),
-            )
-            days = _normalize_trade_dates(open_trading_schedule(frame, start, end))
-            if selected is not None and not selected.equals(days):
-                raise AppProcessError(
-                    "research inputs have incompatible published calendars"
-                )
-            selected = days
-        if selected is None or selected.is_empty():
+    def _read_calendar(self, start: str, end: str) -> pl.DataFrame:
+        frame = self._lake_market.calendar(start, end)
+        days = _normalize_trade_dates(open_trading_schedule(frame, start, end))
+        if days.is_empty():
             raise AppProcessError("HISTORY_CALENDAR_EMPTY")
-        return selected
+        return days
 
     def _resolve_derived_inputs(
         self,
         *,
-        publications: tuple[tuple[PublishedDerivedInput, BoundPublication], ...],
+        publications: tuple[tuple[PublishedDerivedInput, str], ...],
         universe_ids: tuple[int, ...],
         end: str,
         dataset_frame: pl.DataFrame,
@@ -289,9 +276,20 @@ class ResearchDatasetBuildProcess:
         resolved_versions: dict[str, int] = {}
         resolved_inputs: list[dict[str, str | int | list[str]]] = []
         source_snapshot_ids: set[str] = set()
-        for published, bound in publications:
+        for published, version_id in publications:
             derived_id = published.derived_id
-            sources = bound.manifest.inputs.source_observations
+            raw_sources = published.manifest.get("source_snapshot_ids")
+            sources = (
+                [str(item) for item in raw_sources if isinstance(item, str) and item]
+                if isinstance(raw_sources, list) and raw_sources
+                else [version_id]
+            )
+            raw_limitations = published.manifest.get("data_limitations")
+            limitations = (
+                [str(item) for item in raw_limitations]
+                if isinstance(raw_limitations, list)
+                else []
+            )
             resolved_versions[derived_id] = published.version
             resolved_inputs.append(
                 {
@@ -299,16 +297,16 @@ class ResearchDatasetBuildProcess:
                     "version": published.version,
                     "run_id": published.run_id,
                     "manifest_hash": str(published.manifest["manifest_hash"]),
-                    "data_version_id": bound.version_id,
-                    "data_limitations": list(bound.manifest.inputs.limitations),
-                    "source_snapshot_ids": list(sources),
+                    "data_version_id": version_id,
+                    "data_limitations": limitations,
+                    "source_snapshot_ids": sources,
                 }
             )
             source_snapshot_ids.update(sources)
             source_frame = published.frame.filter(
                 pl.col("trade_date") <= date.fromisoformat(end)
             )
-            if not uses_decision_membership(published.manifest):
+            if not _uses_decision_membership(published.manifest):
                 source_frame = source_frame.filter(
                     pl.col("instrument_id").is_in(universe_ids)
                 )
@@ -318,7 +316,7 @@ class ResearchDatasetBuildProcess:
                 derived_id=derived_id,
             )
         inputs = tuple(resolved_inputs)
-        validate_research_input_versions(inputs, self._canonical)
+        validate_research_input_versions(inputs, self._lake_market)
         return _ResolvedDerivedInputs(
             dataset_frame, resolved_versions, inputs, tuple(sorted(source_snapshot_ids))
         )
@@ -328,27 +326,28 @@ class ResearchDatasetBuildProcess:
         *,
         spine_spec: SpineSpec,
         calendar_frame: pl.DataFrame,
-        start: str,
-        end: str,
-        pinned_sources: PinnedHistoricalUniverse,
-        explicit_cutoff: str | None,
+        params: _SpineBuildParams,
     ) -> SpineSnapshot:
         trade_dates = _normalize_trade_dates(calendar_frame)
         daily_frames: list[pl.DataFrame] = []
         daily_evidence: list[dict[str, object]] = []
         for day in trade_dates["trade_date"].to_list():
-            cutoff = (
-                _parse_cutoff(explicit_cutoff)
-                if explicit_cutoff is not None
-                else datetime.combine(day, time.min, ZoneInfo("Asia/Shanghai"))
+            clock = (
+                params.explicit_clock
+                if params.explicit_clock is not None
+                else QueryClock.pre_open(day)
             )
-            result = pinned_sources.resolve(
-                as_of=day,
-                knowledge_cutoff=cutoff,
-                publication_cutoff=cutoff,
+            projected = project_historical_universe_from_lake(
+                lake_query=self._lake_market.lake_query,
+                control_store=self._lake_market.control_store,
+                clock=clock,
+                asset_class=params.asset_kind,
+                index_id=params.index_id,
             )
+            if projected.is_empty():
+                raise AppProcessError("HISTORY_SCOPE_EMPTY")
             daily_frames.append(
-                result.frame.with_columns(
+                projected.with_columns(
                     pl.lit(day).alias("trade_date"),
                     pl.col("exclusion_reasons")
                     .list.join("|")
@@ -360,7 +359,17 @@ class ResearchDatasetBuildProcess:
                     "universe_exclusion_reasons",
                 )
             )
-            daily_evidence.append(result.evidence)
+            daily_evidence.append(
+                {
+                    "data_version_id": params.universe_version_id,
+                    "universe_id": spine_spec.universe_id,
+                    "as_of": day.isoformat(),
+                    "query_clock": clock.to_cache_key(),
+                    "rule_version": "lake-v2-query-clock",
+                    "observation_count": projected.height,
+                    "investable_count": projected.filter(pl.col("investable")).height,
+                }
+            )
         if not daily_frames:
             raise AppProcessError("HISTORY_CALENDAR_EMPTY")
         spine_frame = pl.concat(daily_frames).sort(["instrument_id", "trade_date"])
@@ -373,8 +382,8 @@ class ResearchDatasetBuildProcess:
             "grain": spine_spec.grain,
             "entity_key": spine_spec.entity_key,
             "version": spine_spec.version,
-            "start": start,
-            "end": end,
+            "start": params.start,
+            "end": params.end,
             "row_count": spine_frame.height,
         }
         with _build_stage("spine_publication", spine_spec.spine_id):
@@ -390,8 +399,8 @@ class ResearchDatasetBuildProcess:
         record = ResearchSpineSnapshotRecord(
             spine_snapshot_id=snapshot_id,
             spine_id=spine_spec.spine_id,
-            snapshot_start=start,
-            snapshot_end=end,
+            snapshot_start=params.start,
+            snapshot_end=params.end,
             row_count=spine_frame.height,
             data_path=relative_path,
             manifest_hash=manifest_hash,
@@ -403,8 +412,8 @@ class ResearchDatasetBuildProcess:
         return SpineSnapshot(
             spine_snapshot_id=snapshot_id,
             spine_id=spine_spec.spine_id,
-            start=start,
-            end=end,
+            start=params.start,
+            end=params.end,
             row_count=spine_frame.height,
             data_path=relative_path,
             manifest_hash=manifest_hash,
@@ -439,7 +448,7 @@ class ResearchDatasetBuildProcess:
             "builder_version": snapshot_contract.builder_version,
         }
         validate_research_input_versions(
-            snapshot_contract.resolved_inputs, self._canonical
+            snapshot_contract.resolved_inputs, self._lake_market
         )
         with _build_stage("dataset_publication", dataset_id):
             published = self._artifact_service.publish_research_snapshot(
@@ -472,13 +481,13 @@ class ResearchDatasetBuildProcess:
             created_at=created_at,
         )
         validate_research_input_versions(
-            snapshot_contract.resolved_inputs, self._canonical
+            snapshot_contract.resolved_inputs, self._lake_market
         )
         with _build_stage("dataset_catalog_commit", snapshot_id):
             self._research_catalog_service.save_dataset_snapshot(
                 record,
                 validate=lambda: validate_research_input_versions(
-                    snapshot_contract.resolved_inputs, self._canonical
+                    snapshot_contract.resolved_inputs, self._lake_market
                 ),
             )
         return DatasetSnapshot(

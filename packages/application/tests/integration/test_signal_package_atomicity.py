@@ -8,6 +8,7 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.processes.execution.eod_coordinator import (
     EodCoordinator,
     EodStrategyRequest,
@@ -23,7 +24,6 @@ from ditto_application.processes.execution.signal_package import (
 )
 from ditto_application.processes.execution.signal_snapshot import SignalSnapshotProcess
 from ditto_application.signal_package_contract import verify_signal_package_metadata
-from ditto_data.services.canonical_data import CanonicalDataService, CanonicalDataset
 from ditto_execution.models import FillRecord
 from ditto_execution.storage.deps import ExecutionReaders, ExecutionWriters
 from ditto_execution.storage.sqlite.trade import (
@@ -64,6 +64,14 @@ from ditto_strategy.storage.sqlite.strategy_artifact_store import (
 from ditto_strategy.storage.sqlite.strategy_run_store import (
     SQLiteStrategyRunReader,
     SQLiteStrategyRunWriter,
+)
+from packages.application.tests.lake_v2_test_support import (
+    build_lake_fixture,
+    fail_lake_dataset,
+    restore_lake_dataset,
+    seed_instruments,
+    seed_weekday_calendar,
+    write_equity_bars,
 )
 
 STRATEGY_ID = "atomic-signal"
@@ -141,7 +149,7 @@ def _stores(
 def _publisher(
     trade: TradeService,
     artifacts: StrategyArtifactService,
-    canonical: CanonicalDataService | None = None,
+    lake_market: LakeMarketReader | None = None,
 ) -> SignalPackagePublisher:
     return SignalPackagePublisher(
         snapshot_process=SignalSnapshotProcess(
@@ -151,9 +159,9 @@ def _publisher(
         intent_port=trade,
         fill_port=trade,
         date_resolver=AShareTradeDateResolver(
-            trading_days=(SIGNAL_DATE, "2026-02-02"), canonical_data=canonical
+            trading_days=(SIGNAL_DATE, "2026-02-02"), lake_market=lake_market
         ),
-        canonical_data=canonical,
+        lake_market=lake_market,
         artifact_service=artifacts,
     )
 
@@ -429,71 +437,73 @@ def test_concurrent_changed_inputs_publish_one_active_and_fail_closed(
 
 @pytest.mark.integration
 @pytest.mark.parametrize("phase", ["staged", "during", "restart", "initial"])
-def test_revoked_replacement_restores_original_pending_intents(
+def test_failed_lake_replacement_restores_original_pending_intents(
     tmp_path, monkeypatch, phase
 ):
-    from packages.data.tests.integration.test_canonical_publication import _inputs
+    from ditto_application.exceptions import AppProcessError
 
-    canonical = CanonicalDataService(tmp_path / "canonical")
-    calendar = CanonicalDataset(
-        pl.DataFrame(
-            {
-                "trade_date": [date(2026, 1, 30), date(2026, 2, 2)],
-                "is_open": [True, True],
-                "source_snapshot_id": ["snapshot:original"] * 2,
-            }
-        ),
-        "trade_date",
-        ("trade_date",),
-        "calendar",
+    fx = build_lake_fixture(tmp_path)
+    seed_weekday_calendar(fx.store, date(2026, 1, 25), date(2026, 2, 10))
+    seed_instruments(
+        fx.store, [1, 2], list_dates={1: date(2020, 1, 1), 2: date(2020, 1, 1)}
     )
-    inputs = _inputs().model_copy(update={"context": {"sources": []}})
-    first_version = canonical.publish({"calendar": calendar}, inputs)
-    next_version = canonical.publish(
-        {"calendar": calendar}, inputs.model_copy(update={"code_hash": "a" * 64})
+    bars = pl.DataFrame(
+        {
+            "instrument_id": [1, 2],
+            "trade_date": [date(2026, 1, 30), date(2026, 1, 30)],
+            "close": [10.0, 20.0],
+        }
     )
+    write_equity_bars(fx.writer, bars)
+    first_version = fx.lake_market.version_id("equity_daily")
+    write_equity_bars(
+        fx.writer, bars.with_columns((pl.col("close") + 1.0).alias("close"))
+    )
+    next_version = fx.lake_market.version_id("equity_daily")
+    assert next_version != first_version
+
     pool, trade, artifacts = _stores(tmp_path)
     try:
-        publisher = _publisher(trade, artifacts, canonical)
+        publisher = _publisher(trade, artifacts, fx.lake_market)
         first = _publish(publisher, data_version_id=first_version)
         if phase != "initial":
             publisher.finalize(first)
             pending = _publish(publisher, data_version_id=next_version)
         else:
             pending = first
-            next_version = first_version
         if phase in {"staged", "initial"}:
-            canonical.revoke(next_version, "incorrect execution facts")
+            fail_lake_dataset(fx, "equity_daily")
         original_update = trade.update_intent_status
 
-        def revoke_during_transition(intent_id, status, **kwargs):
+        def fail_during_transition(intent_id, status, **kwargs):
             result = original_update(intent_id, status, **kwargs)
             if (
                 phase in {"during", "restart"}
                 and status == "superseded"
                 and intent_id == first.intents[0].intent_id
             ):
-                canonical.revoke(next_version, "incorrect execution facts")
+                fail_lake_dataset(fx, "equity_daily")
                 if phase == "restart":
                     raise RuntimeError("interrupted before rollback")
             return result
 
         with monkeypatch.context() as patch:
-            patch.setattr(trade, "update_intent_status", revoke_during_transition)
+            patch.setattr(trade, "update_intent_status", fail_during_transition)
             with pytest.raises(
-                (ValueError, RuntimeError), match=r"revoked|interrupted"
+                (AppProcessError, ValueError, RuntimeError),
+                match=r"failed|失败|interrupted",
             ):
                 publisher.finalize(pending)
         if phase == "restart":
-            publisher = _publisher(trade, artifacts, canonical)
-            with pytest.raises(ValueError, match="revoked"):
+            publisher = _publisher(trade, artifacts, fx.lake_market)
+            with pytest.raises((AppProcessError, ValueError), match=r"failed|失败"):
                 publisher.finalize(pending)
-        if phase != "initial":
-            canonical.bind(first_version)
         _assert_retired_replacement(artifacts, trade, first, pending, phase)
-        corrected = canonical.publish(
-            {"calendar": calendar}, inputs.model_copy(update={"code_hash": "b" * 64})
+        restore_lake_dataset(fx, "equity_daily")
+        write_equity_bars(
+            fx.writer, bars.with_columns((pl.col("close") + 2.0).alias("close"))
         )
+        corrected = fx.lake_market.version_id("equity_daily")
         replacement = _publish(publisher, data_version_id=corrected)
         assert replacement.outcome == "completed"
         publisher.finalize(replacement)

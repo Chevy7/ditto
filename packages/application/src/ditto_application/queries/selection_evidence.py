@@ -10,7 +10,6 @@ from ditto_strategy.industry_rotation.store import IndustryRotationReader
 from ditto_strategy.selection.contracts import SelectionRun
 from ditto_strategy.selection.store import SelectionRunReader
 
-from ditto_application.catalog_freshness import aggregate_source_snapshot_ids
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.evidence_contracts import (
     EvidenceArtifactReference,
@@ -18,6 +17,7 @@ from ditto_application.queries.evidence_contracts import (
     EvidenceTemporalContext,
     IndustryRotationEvidenceReadModel,
     SelectionRunEvidenceReadModel,
+    aggregate_source_snapshot_ids,
 )
 from ditto_application.queries.selection_views import (
     to_industry_rotation_view,

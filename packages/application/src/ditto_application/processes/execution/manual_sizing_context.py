@@ -4,21 +4,15 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from math import isfinite
-from typing import Literal, Protocol, cast
+from typing import Literal, Protocol
 from zoneinfo import ZoneInfo
 
 import polars as pl
-from ditto_data.services.canonical_data import (
-    BoundPublication,
-    CanonicalDataService,
-    CanonicalRead,
-)
-from ditto_execution.reality.ordinary_equity import RULES_OBSERVED_AT, CashEquityListing
-from ditto_execution.reality.ordinary_etf import forward_etf_rules
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.trading import (
     DEFAULT_COMMISSION_RATE,
     DEFAULT_MIN_COMMISSION,
@@ -26,16 +20,19 @@ from ditto_kernel.trading import (
 )
 
 from ditto_application.exceptions import AppProcessError
-from ditto_application.processes.ingestion.ordinary_market import (
-    HistoricalRuleInputs,
-    build_ordinary_rules,
+from ditto_application.lake_market import LakeMarketReader
+from ditto_application.processes.execution._lake_backtest_provider import (
+    assert_lake_version_usable,
+    build_lake_instrument_rules,
 )
-from ditto_application.published_history import released_daily_facts
 from ditto_application.queries.account import AccountBaselineReadModel
-from ditto_application.queries.published_paper_inputs import (
-    has_native_etf_price_limits,
-    read_published_etf_price_limits,
-)
+
+__all__ = [
+    "ManualSizingContext",
+    "ManualSizingContextBuilder",
+    "ManualSizingContexts",
+    "ManualSizingQuery",
+]
 
 
 class _AccountBaselineReader(Protocol):
@@ -120,6 +117,47 @@ class ManualSizingQuery:
     knowledge_cutoff: datetime | None = None
 
 
+def _enrich_lake_sizing_frame(
+    frame: pl.DataFrame,
+    *,
+    asset: Literal["stock", "etf"],
+) -> pl.DataFrame:
+    if frame.is_empty():
+        return frame
+    extras: list[pl.Expr] = []
+    if asset == "etf":
+        if "is_suspended" not in frame.columns:
+            extras.append(
+                (pl.col("volume").fill_null(0.0) <= 0.0).alias("is_suspended")
+            )
+        if "limit_pct" in frame.columns:
+            limit = pl.col("limit_pct").fill_null(0.10)
+            if "up_limit" not in frame.columns:
+                extras.append(
+                    (pl.col("pre_close") * (1.0 + limit)).round(3).alias("up_limit")
+                )
+            if "down_limit" not in frame.columns:
+                extras.append(
+                    (pl.col("pre_close") * (1.0 - limit)).round(3).alias("down_limit")
+                )
+    if extras:
+        frame = frame.with_columns(extras)
+    flags: list[pl.Expr] = []
+    if "up_limit" in frame.columns and "is_limit_up" not in frame.columns:
+        flags.append(
+            (pl.col("close") == pl.col("up_limit"))
+            .fill_null(False)
+            .alias("is_limit_up")
+        )
+    if "down_limit" in frame.columns and "is_limit_down" not in frame.columns:
+        flags.append(
+            (pl.col("close") == pl.col("down_limit"))
+            .fill_null(False)
+            .alias("is_limit_down")
+        )
+    return frame.with_columns(flags) if flags else frame
+
+
 class ManualSizingContextBuilder:
     """从账户基线、D 日收盘价与权威可交易性事实构建 sizing 上下文。"""
 
@@ -128,11 +166,11 @@ class ManualSizingContextBuilder:
         *,
         account_query: _AccountBaselineReader,
         market_query: _MarketCloseReader,
-        canonical_data: CanonicalDataService | None = None,
+        lake_market: LakeMarketReader | None = None,
     ) -> None:
         self._account_query = account_query
         self._market_query = market_query
-        self._canonical_data = canonical_data
+        self._lake_market = lake_market
 
     def build(self, request: ManualSizingQuery) -> ManualSizingContexts:
         """
@@ -251,168 +289,137 @@ class ManualSizingContextBuilder:
         signal_date = request.signal_date
         data_version_id = request.data_version_id
         if data_version_id is not None:
-            if self._canonical_data is None:
-                raise AppProcessError("canonical sizing inputs are not configured")
-            bound = self._canonical_data.bind(data_version_id)
-            released_at = bound.manifest.inputs.source_cutoff
-            cutoff = _decision_cutoff(request)
-            if released_at > cutoff:
-                raise AppProcessError("sizing publication is future at decision cutoff")
-            scope = bound.manifest.inputs.context
-            asset = scope.get("asset_class")
-            trade_date = request.intended_trade_date or signal_date
-            if asset == "stock" and trade_date > RULES_OBSERVED_AT[:10]:
-                raise AppProcessError(
-                    f"manual sizing rule coverage ends {RULES_OBSERVED_AT[:10]}"
-                )
-            if asset not in {"stock", "etf"} or not (
-                str(scope.get("execution_start"))
-                <= signal_date
-                <= str(scope.get("end"))
-            ):
-                raise AppProcessError("published execution does not cover sizing date")
+            if self._lake_market is None:
+                raise AppProcessError("Lake v2 sizing inputs are not configured")
+            dataset_key, _gen = assert_lake_version_usable(
+                self._lake_market, data_version_id
+            )
+            _decision_cutoff(request)
+            asset: Literal["stock", "etf"] = (
+                "etf" if dataset_key == "etf_daily" else "stock"
+            )
             day = date.fromisoformat(signal_date)
-            # The evening sizing reads the session the release closed with, so a
-            # signal day's bar stamped for the next day is still priced tonight.
-            rows = self._canonical_data.read(
-                bound,
-                f"{asset}_execution",
-                CanonicalRead(start=day, end=day, instrument_ids=instrument_ids),
+            post_close_clock = QueryClock.post_close(day)
+            frame = self._lake_market.bars(
+                asset_class=asset,
+                clock=post_close_clock,
+                start=day,
+                end=day,
+                instrument_ids=instrument_ids,
+                adj="none",
             )
-            frame = released_daily_facts(rows, released_at, cutoff=cutoff).select(
-                rows.columns
+            frame = _enrich_lake_sizing_frame(frame, asset=asset)
+            rules = self._lake_rules(
+                asset=asset,
+                request=request,
+                instrument_ids=instrument_ids,
+                signal_frame=frame,
             )
-            if asset == "etf":
-                native_limits = read_published_etf_price_limits(
-                    self._canonical_data,
-                    bound,
-                    day,
-                    cutoff.date(),
-                    released_at=released_at,
-                )
-                verified = pl.Series(
-                    [
-                        has_native_etf_price_limits(
-                            bound, row, native_limits.get(int(row["instrument_id"]))
-                        )
-                        for row in frame.iter_rows(named=True)
-                    ],
-                    dtype=pl.Boolean,
-                )
-                # Keep D valuation while price-limit eligibility fails closed.
-                frame = frame.with_columns(
-                    pl.when(verified).then(name).alias(name)
-                    for name in ("limit_up", "limit_down", "pre_close")
-                    if name in frame.columns
-                )
-            frame = frame.with_columns(
-                (pl.col("close") == pl.col("limit_up")).alias("is_limit_up"),
-                (pl.col("close") == pl.col("limit_down")).alias("is_limit_down"),
-                pl.col("limit_up").alias("up_limit"),
-                pl.col("limit_down").alias("down_limit"),
-            )
-            if asset == "stock":
-                frame = frame.with_columns(
-                    pl.col("is_limit_up", "is_limit_down").fill_null(False)
-                )
-            rules = self._published_rules(bound, request, instrument_ids, frame)
             return frame, rules
-        else:
-            return self._market_query.find_bars(
-                instrument_ids=list(instrument_ids),
-                start=signal_date,
-                end=signal_date,
-                allow_experimental_data=request.allow_experimental_data,
-            ), {}
+        return self._market_query.find_bars(
+            instrument_ids=list(instrument_ids),
+            start=signal_date,
+            end=signal_date,
+            allow_experimental_data=request.allow_experimental_data,
+        ), {}
 
-    def _published_rules(
+    def _lake_rules(
         self,
-        bound: BoundPublication,
+        *,
+        asset: Literal["stock", "etf"],
         request: ManualSizingQuery,
         instrument_ids: tuple[int, ...],
         signal_frame: pl.DataFrame,
     ) -> dict[InstrumentId, InstrumentRules]:
-        service = self._canonical_data
-        if service is None:
-            raise AppProcessError("canonical sizing inputs are not configured")
-        scope = bound.manifest.inputs.context
-        roster = scope.get("roster")
-        if not isinstance(roster, list) or not all(
-            isinstance(row, dict) for row in roster
-        ):
-            raise AppProcessError("published sizing lacks instrument identities")
-        roster = cast("list[dict[str, object]]", roster)
-        day = request.intended_trade_date or request.signal_date
-        calendar = service.read(bound, "calendar")
-        trading_days = (
-            calendar.filter(pl.col("is_open"))["trade_date"].cast(pl.String).to_list()
-        )
-        if request.intended_trade_date is not None and (
-            request.signal_date not in trading_days
-            or trading_days[trading_days.index(request.signal_date) + 1 :][:1] != [day]
-        ):
-            raise AppProcessError(
-                "sizing trade date must be the next published session"
-            )
-        if scope.get("asset_class") == "etf":
-            reference = service.read(bound, "etf_reference").partition_by(
-                "instrument_id", as_dict=True
-            )
-            definitions = {int(str(row["instrument_id"])): row for row in roster}
-            result: dict[InstrumentId, InstrumentRules] = {}
-            for iid in instrument_ids:
-                record = definitions.get(iid)
-                if record is None:
-                    raise AppProcessError("published sizing lacks instrument identity")
-                result[InstrumentId(iid)] = forward_etf_rules(
-                    CashEquityListing(
-                        instrument_id=InstrumentId(iid),
-                        ticker=str(record["ticker"]),
-                        asset_class="etf",
-                        exchange=str(record["exchange"]),
-                        list_date=str(record["list_date"]),
-                        delist_date=str(record["delist_date"])
-                        if record.get("delist_date")
-                        else None,
-                    ),
-                    facts=reference.get((iid,), pl.DataFrame()).to_dicts(),
-                    day=day,
+        if self._lake_market is None:
+            raise AppProcessError("Lake v2 sizing inputs are not configured")
+        store = self._lake_market.control_store
+        signal_day = date.fromisoformat(request.signal_date)
+        trade_day_str = request.intended_trade_date or request.signal_date
+        trade_day = date.fromisoformat(trade_day_str)
+        if request.intended_trade_date is not None:
+            try:
+                expected_next = store.next_trading_day(signal_day)
+            except LookupError as exc:
+                raise AppProcessError(
+                    "sizing trade date calendar is unavailable"
+                ) from exc
+            if expected_next != trade_day:
+                raise AppProcessError(
+                    "sizing trade date must be the next open trading session"
                 )
-            return result
-        status = signal_frame
-        if day != request.signal_date:
-            # The next session's risk-warning status must be declared by the
-            # signal day; that session has no bar the release could vouch for.
-            status = service.read(
-                bound,
-                "stock_status",
-                CanonicalRead(
-                    start=date.fromisoformat(day),
-                    end=date.fromisoformat(day),
-                    instrument_ids=instrument_ids,
-                ),
-            ).filter(pl.col("knowledge_date") <= _decision_cutoff(request).date())
-        status = status.filter(pl.col("is_st").is_not_null())
-        if sorted(status["instrument_id"].to_list()) != sorted(instrument_ids):
-            raise AppProcessError(
-                "published sizing lacks known trade-day risk-warning status"
+        instruments = store.list_instruments(instrument_ids=instrument_ids)
+        if len(instruments) < len(set(instrument_ids)):
+            raise AppProcessError("Lake v2 sizing lacks instrument identities")
+
+        trading_days = [
+            d.isoformat()
+            for d in self._lake_market.open_trading_dates(
+                signal_day - timedelta(days=30), trade_day
             )
-        rules = build_ordinary_rules(
-            None,
-            list(instrument_ids),
-            asset_class="stock",
+        ]
+        risk_warning_map = self._load_risk_warning_map(
+            asset=asset,
+            signal_day=signal_day,
+            trade_day=trade_day,
+            trade_day_str=trade_day_str,
+            instrument_ids=instrument_ids,
+            signal_frame=signal_frame,
+        )
+        provider = build_lake_instrument_rules(
+            instruments,
+            asset_class=asset,
+            start=trade_day_str,
+            end=trade_day_str,
+            trading_days=trading_days or [trade_day_str],
             commission_rate=DEFAULT_COMMISSION_RATE,
-            period=(day, day),
-            historical_inputs=HistoricalRuleInputs(
-                roster,
-                trading_days,
-                status,
-                source_cutoff=bound.manifest.inputs.source_cutoff,
-            ),
-        ).get_rules(day, [InstrumentId(iid) for iid in instrument_ids])
+            risk_warning_by_instrument=risk_warning_map,
+        )
+        rules = provider.get_rules(
+            trade_day_str, [InstrumentId(iid) for iid in instrument_ids]
+        )
         if not set(signal_frame["instrument_id"].to_list()).issubset(rules):
-            raise AppProcessError("published sizing lacks dated instrument rules")
+            raise AppProcessError("Lake v2 sizing lacks dated instrument rules")
         return rules
+
+    def _load_risk_warning_map(
+        self,
+        *,
+        asset: Literal["stock", "etf"],
+        signal_day: date,
+        trade_day: date,
+        trade_day_str: str,
+        instrument_ids: tuple[int, ...],
+        signal_frame: pl.DataFrame,
+    ) -> dict[int, dict[str, bool]]:
+        if asset != "stock" or self._lake_market is None:
+            return {}
+        # For next-session rules, inspect ST status at PRE_OPEN(next_session).
+        status_clock = (
+            QueryClock.pre_open(trade_day)
+            if trade_day != signal_day
+            else QueryClock.post_close(signal_day)
+        )
+        status_frame = (
+            self._lake_market.bars(
+                asset_class="stock",
+                clock=status_clock,
+                start=signal_day,
+                end=trade_day,
+                instrument_ids=instrument_ids,
+                adj="none",
+            )
+            if trade_day != signal_day
+            else signal_frame
+        )
+        if status_frame.is_empty() or "is_st" not in status_frame.columns:
+            return {}
+        latest_st = status_frame.sort("trade_date").group_by("instrument_id").tail(1)
+        return {
+            int(row["instrument_id"]): {trade_day_str: bool(row["is_st"])}
+            for row in latest_st.iter_rows(named=True)
+            if row.get("is_st") is not None
+        }
 
     def _load_market_facts(
         self, request: ManualSizingQuery, instrument_ids: tuple[int, ...]

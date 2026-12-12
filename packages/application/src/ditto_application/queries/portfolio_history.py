@@ -23,7 +23,6 @@ from decimal import Decimal
 from hashlib import sha256
 
 import orjson
-from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_execution.paper.session import PaperSessionStorePort
 from ditto_kernel.identity import InstrumentId
 from ditto_portfolio.account_ledger import (
@@ -51,6 +50,7 @@ from ditto_portfolio.account_returns import (
 from ditto_portfolio.errors import PortfolioError
 
 from ditto_application.exceptions import AppQueryError
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.account_ledger import LedgerRevision
 from ditto_application.queries.account_risk import (
     RISK_POLICY_VERSION,
@@ -360,12 +360,12 @@ class _AccountHistoryEngine:
         self,
         *,
         journal: AccountEventJournalPort,
-        canonical: CanonicalDataService,
+        lake_market: LakeMarketReader,
         rebuilder: AccountLedgerRebuilder,
         flavor: _HistoryFlavor,
     ) -> None:
         self._journal = journal
-        self._canonical = canonical
+        self._lake_market = lake_market
         self._rebuilder = rebuilder
         self._flavor = flavor
 
@@ -456,7 +456,7 @@ class _AccountHistoryEngine:
                 if position.quantity > _ZERO
             )
         valuation = PublishedValuation(
-            self._canonical,
+            self._lake_market,
             request.data_version_ids,
             start=start,
             end=end,
@@ -634,12 +634,12 @@ class GetManualHistoryQuery:
         self,
         *,
         journal: AccountEventJournalPort,
-        canonical: CanonicalDataService,
+        lake_market: LakeMarketReader,
         rebuilder: AccountLedgerRebuilder | None = None,
     ) -> None:
         self._engine = _AccountHistoryEngine(
             journal=journal,
-            canonical=canonical,
+            lake_market=lake_market,
             rebuilder=rebuilder or AccountLedgerRebuilder(),
             flavor=_MANUAL_FLAVOR,
         )
@@ -657,13 +657,13 @@ class GetPaperHistoryQuery:
         *,
         journal: AccountEventJournalPort,
         session_store: PaperSessionStorePort,
-        canonical: CanonicalDataService,
+        lake_market: LakeMarketReader,
         rebuilder: AccountLedgerRebuilder | None = None,
     ) -> None:
         self._session_store = session_store
         self._engine = _AccountHistoryEngine(
             journal=journal,
-            canonical=canonical,
+            lake_market=lake_market,
             rebuilder=rebuilder or AccountLedgerRebuilder(),
             flavor=_PAPER_FLAVOR,
         )

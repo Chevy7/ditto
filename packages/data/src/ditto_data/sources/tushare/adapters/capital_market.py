@@ -8,7 +8,6 @@ from zoneinfo import ZoneInfo
 import polars as pl
 from ditto_platform.foundation import Metrics, logger, traced
 
-from ditto_data.sources.stock_distribution_terms import bind_stock_distribution_terms
 from ditto_data.sources.tushare.adapters._guards import assert_single_trade_date
 from ditto_data.sources.tushare.adapters.base import BaseTushareAdapter
 from ditto_data.sources.tushare.processors.error_handler import (
@@ -208,9 +207,6 @@ class CapitalMarketTushareAdapter(BaseTushareAdapter):
 
             result = TushareDataTransformer.transform(
                 response, "dividend", DIVIDEND_MAPPING
-            )
-            result = bind_stock_distribution_terms(
-                result, self._stock_distribution_terms
             )
 
             # dividend 忽略 start/end；按实际公告日过滤，不能改用除权日。

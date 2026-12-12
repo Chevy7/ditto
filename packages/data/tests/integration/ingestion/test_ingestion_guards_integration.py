@@ -14,8 +14,8 @@ from ditto_data.ingestion.guards import (
     FuyaoEmergencyFallbackGuard,
     run_with_empty_suspect_retries,
 )
-from ditto_data.lake import LakePartitionWriter
-from ditto_data.state import StateControlStore
+from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.state.control_store import StateControlStore
 
 
 @pytest.mark.integration

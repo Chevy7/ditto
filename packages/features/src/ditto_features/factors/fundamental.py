@@ -51,8 +51,8 @@ FUNDAMENTALS: dict[str, FactorSpec] = {
     ),
     "earnings_growth": FactorSpec(
         id="earnings_growth",
-        expression="ts_pct_change(fundamentals.earnings_per_share, 4)",
-        dependencies=("fundamentals.earnings_per_share",),
-        description="4-quarter earnings growth rate",
+        expression="fundamentals.eps_yoy_q",
+        dependencies=("fundamentals.eps_yoy_q",),
+        description="4-quarter single-quarter EPS YoY growth (from PIT financial_ttm)",
     ),
 }

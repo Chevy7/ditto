@@ -13,11 +13,9 @@ from __future__ import annotations
 
 import hashlib
 import shutil
-import sqlite3
 from datetime import UTC, date, datetime
 from io import BytesIO
 from pathlib import Path
-from types import SimpleNamespace
 from typing import cast
 
 import orjson
@@ -46,11 +44,7 @@ from ditto_apps.registry.model.model_fold_input_materializer import (
     freeze_model_feature_frame,
     materialize_model_fold_inputs,
 )
-from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
-from ditto_data.ingestion.partition_state import (
-    PartitionLifecycleReader,
-    PartitionLifecycleStatus,
-)
+from ditto_data.state.control_store import DatasetWatermarkRow, StateControlStore
 from ditto_features.evaluation.research_labels import (
     LABEL_STATUS_MATURE,
     LABEL_STATUS_UNFILLABLE_ENTRY,
@@ -77,31 +71,35 @@ def _golden_data_root(tmp_path: Path) -> Path:
     return root
 
 
-def _calendar_connection() -> sqlite3.Connection:
-    connection = sqlite3.connect(":memory:")
-    connection.row_factory = sqlite3.Row
+class _CalendarControlStore:
+    def __init__(self, rows: list[tuple[str, int]]) -> None:
+        self._rows = sorted(rows, key=lambda item: item[0])
+
+    def list_calendar_range(
+        self, start: date, end: date, *, exchange: str = "SSE"
+    ) -> list[dict[str, object]]:
+        _ = exchange
+        start_s = start.isoformat()
+        end_s = end.isoformat()
+        return [
+            {"trade_date": trade_date, "is_open": bool(is_open)}
+            for trade_date, is_open in self._rows
+            if start_s <= trade_date <= end_s
+        ]
+
+
+def _calendar_store() -> _CalendarControlStore:
     frame = pl.read_parquet(_FIXTURES / "calendar_2024.parquet")
-    connection.execute(
-        "CREATE TABLE trading_calendar (trade_date TEXT, is_open INTEGER)"
-    )
-    connection.executemany(
-        "INSERT INTO trading_calendar VALUES (?, ?)",
-        cast("list[tuple[object, ...]]", frame.rows()),
-    )
-    return connection
+    return _CalendarControlStore([(str(d), int(o)) for d, o in frame.rows()])
 
 
 def _golden_sessions() -> tuple[date, ...]:
-    connection = _calendar_connection()
-    try:
-        _, sessions = build_model_fold_calendar_frame(
-            connection,
-            window_start=_WINDOW_START,
-            window_end=_WINDOW_END,
-            authority_snapshot_id="snapshot-authority",
-        )
-    finally:
-        connection.close()
+    _, sessions = build_model_fold_calendar_frame(
+        cast(StateControlStore, _calendar_store()),
+        window_start=_WINDOW_START,
+        window_end=_WINDOW_END,
+        authority_snapshot_id="snapshot-authority",
+    )
     return sessions
 
 
@@ -120,16 +118,12 @@ def _golden_label_frame(tmp_path: Path) -> pl.DataFrame:
 
 @pytest.mark.unit
 def test_calendar_frame_covers_every_natural_day_of_the_window() -> None:
-    connection = _calendar_connection()
-    try:
-        frame, sessions = build_model_fold_calendar_frame(
-            connection,
-            window_start=_WINDOW_START,
-            window_end=_WINDOW_END,
-            authority_snapshot_id="snapshot-authority",
-        )
-    finally:
-        connection.close()
+    frame, sessions = build_model_fold_calendar_frame(
+        cast(StateControlStore, _calendar_store()),
+        window_start=_WINDOW_START,
+        window_end=_WINDOW_END,
+        authority_snapshot_id="snapshot-authority",
+    )
 
     assert frame.height == (_WINDOW_END - _WINDOW_START).days + 1
     assert frame.schema == {
@@ -144,19 +138,11 @@ def test_calendar_frame_covers_every_natural_day_of_the_window() -> None:
 
 @pytest.mark.unit
 def test_calendar_frame_rejects_a_window_with_missing_natural_days() -> None:
-    connection = sqlite3.connect(":memory:")
-    connection.row_factory = sqlite3.Row
-    connection.execute(
-        "CREATE TABLE trading_calendar (trade_date TEXT, is_open INTEGER)"
-    )
-    connection.executemany(
-        "INSERT INTO trading_calendar VALUES (?, ?)",
-        [("2024-06-03", 1), ("2024-06-05", 1)],
-    )
+    store = _CalendarControlStore([("2024-06-03", 1), ("2024-06-05", 1)])
 
     with pytest.raises(ValueError, match="every natural day"):
         build_model_fold_calendar_frame(
-            connection,
+            cast(StateControlStore, store),
             window_start=date(2024, 6, 3),
             window_end=date(2024, 6, 5),
             authority_snapshot_id="snapshot-authority",
@@ -540,18 +526,16 @@ def test_golden_fixtures_pin_provider_price_limits_on_real_rows(tmp_path) -> Non
 
 @pytest.mark.unit
 def test_materialize_requires_observed_stock_limit_snapshots(tmp_path) -> None:
-    """#571: the fillability truth is a gated input like bars and factors —
-    a fold build with no completed stock_limit snapshot must refuse."""
+    """#571: a fold build with no completed Lake v2 watermark must refuse."""
     root = _golden_data_root(tmp_path)
-    book = _SnapshotBook(omit="stock_limit")
+    book = _ControlStoreBook(omit_watermark=True)
 
     with pytest.raises(ValueError) as exc_info:
         materialize_model_fold_inputs(
             data_root=root,
             artifact_service=_artifact_service(tmp_path),
             sources=ModelInputSnapshotSources(
-                snapshot_reader=cast("ProviderSnapshotReader", book),
-                lifecycle_reader=cast("PartitionLifecycleReader", book),
+                control_store=cast(StateControlStore, book),
             ),
             instrument_ids=_INSTRUMENTS,
             window_start=_WINDOW_START,
@@ -560,23 +544,22 @@ def test_materialize_requires_observed_stock_limit_snapshots(tmp_path) -> None:
         )
     details = orjson.loads(str(exc_info.value))
     assert details["reason"] == (
-        "no completed observed snapshots cover the model fold window"
+        "no completed lake watermark covers the model fold window"
     )
-    assert details["dataset_id"] == "stock_limit"
+    assert details["lake_key"] == "equity_daily"
 
 
 @pytest.mark.unit
 def test_materialize_rejects_a_naive_observed_cutoff(tmp_path) -> None:
     root = _golden_data_root(tmp_path)
-    book = _SnapshotBook()
+    book = _ControlStoreBook()
 
     with pytest.raises(ValueError, match="must be tz-aware"):
         materialize_model_fold_inputs(
             data_root=root,
             artifact_service=_artifact_service(tmp_path),
             sources=ModelInputSnapshotSources(
-                snapshot_reader=cast("ProviderSnapshotReader", book),
-                lifecycle_reader=cast("PartitionLifecycleReader", book),
+                control_store=cast(StateControlStore, book),
             ),
             instrument_ids=_INSTRUMENTS,
             window_start=_WINDOW_START,
@@ -585,59 +568,34 @@ def test_materialize_rejects_a_naive_observed_cutoff(tmp_path) -> None:
         )
 
 
-class _SnapshotBook:
-    """Reader/lifecycle fakes exposing one completed snapshot per dataset."""
+class _ControlStoreBook(_CalendarControlStore):
+    """Tier 2 control store fake exposing calendar rows and equity_daily watermark."""
 
-    def __init__(self, *, covered_end: str = "2024-12-31", omit: str = "") -> None:
-        self._snapshots = {
-            dataset_id: SimpleNamespace(
-                snapshot_id=f"{dataset_id}-current",
-                dataset_id=dataset_id,
+    def __init__(
+        self,
+        *,
+        covered_end: date = date(2024, 12, 31),
+        omit_watermark: bool = False,
+    ) -> None:
+        frame = pl.read_parquet(_FIXTURES / "calendar_2024.parquet")
+        super().__init__([(str(d), int(o)) for d, o in frame.rows()])
+        self._watermarks: dict[str, DatasetWatermarkRow] = {}
+        if not omit_watermark:
+            self._watermarks["equity_daily"] = DatasetWatermarkRow(
+                dataset_key="equity_daily",
+                wave="daily",
+                latest_business_date=covered_end,
+                row_count=100,
+                lake_generation_id=1,
+                status="ready",
                 source="tushare",
-                request_start="2014-01-01",
-                request_end=covered_end,
-                checksum=f"checksum-{dataset_id}",
-                payload_retained=True,
-                row_count=1,
-                payload_uri=f"artifact://{dataset_id}",
-                created_at=datetime(2026, 10, 1, tzinfo=UTC),
-                observations=(datetime(2026, 10, 1, tzinfo=UTC),),
+                degraded_reason=None,
+                optional_skip=False,
+                updated_at="2026-10-01T00:00:00+00:00",
             )
-            for dataset_id in ("adj_factor", "calendar", "stock_daily", "stock_limit")
-            if dataset_id != omit
-        }
 
-    def list_snapshots(self, *, dataset_id: str) -> tuple[SimpleNamespace, ...]:
-        item = self._snapshots.get(dataset_id)
-        return () if item is None else (item,)
-
-    def get_snapshot(self, snapshot_id: str) -> SimpleNamespace | None:
-        return next(
-            (
-                item
-                for item in self._snapshots.values()
-                if item.snapshot_id == snapshot_id
-            ),
-            None,
-        )
-
-    def list_complete(self, *, dataset_id: str) -> tuple[SimpleNamespace, ...]:
-        item = self._snapshots.get(dataset_id)
-        return () if item is None else (self._completion(item),)
-
-    @staticmethod
-    def _completion(item: SimpleNamespace) -> SimpleNamespace:
-        return SimpleNamespace(
-            dataset_id=item.dataset_id,
-            source=item.source,
-            request_start=item.request_start,
-            request_end=item.request_end,
-            status=PartitionLifecycleStatus.COMPLETE,
-            chunk_id=f"chunk-{item.snapshot_id}",
-            payload_id=f"payload:{item.checksum}:synthetic:{item.snapshot_id}",
-            complete_evidence_id=item.snapshot_id,
-            updated_at=item.created_at,
-        )
+    def get_watermark(self, dataset_key: str) -> DatasetWatermarkRow | None:
+        return self._watermarks.get(dataset_key)
 
 
 def _artifact_service(tmp_path: Path) -> ResearchArtifactService:
@@ -647,25 +605,14 @@ def _artifact_service(tmp_path: Path) -> ResearchArtifactService:
 @pytest.mark.unit
 def test_materialize_publishes_inputs_the_fold_port_reads_back(tmp_path) -> None:
     root = _golden_data_root(tmp_path)
-    (root / "metadata").mkdir()
-    calendar = pl.read_parquet(_FIXTURES / "calendar_2024.parquet")
-    disk = sqlite3.connect(root / "metadata" / "metadata.sqlite")
-    disk.execute("CREATE TABLE trading_calendar (trade_date TEXT, is_open INTEGER)")
-    disk.executemany(
-        "INSERT INTO trading_calendar VALUES (?, ?)",
-        cast("list[tuple[object, ...]]", calendar.rows()),
-    )
-    disk.commit()
-    disk.close()
-    book = _SnapshotBook()
+    book = _ControlStoreBook()
     service = _artifact_service(tmp_path)
 
     result = materialize_model_fold_inputs(
         data_root=root,
         artifact_service=service,
         sources=ModelInputSnapshotSources(
-            snapshot_reader=cast("ProviderSnapshotReader", book),
-            lifecycle_reader=cast("PartitionLifecycleReader", book),
+            control_store=cast(StateControlStore, book),
         ),
         instrument_ids=_INSTRUMENTS,
         window_start=_WINDOW_START,
@@ -673,22 +620,18 @@ def test_materialize_publishes_inputs_the_fold_port_reads_back(tmp_path) -> None
         observed_cutoff=datetime(2026, 10, 2, tzinfo=UTC),
     )
 
-    assert result.authority_snapshot_id == "stock_daily-current"
+    expected_equity_snap = "lake-v2:equity_daily:gen-1:2024-12-31"
+    expected_cal_snap = f"lake-v2:control:calendar:{_WINDOW_END.isoformat()}"
+    assert result.authority_snapshot_id == expected_equity_snap
     assert result.sessions == _golden_sessions()
     assert result.source_snapshot_ids == (
-        "adj_factor-current",
-        "calendar-current",
-        "stock_daily-current",
-        "stock_limit-current",
+        expected_cal_snap,
+        expected_equity_snap,
     )
     assert result.label_prices.input_kind == "label_prices"
     assert result.calendar.input_kind == "calendar"
-    assert result.label_prices.source_snapshot_ids == (
-        "adj_factor-current",
-        "stock_daily-current",
-        "stock_limit-current",
-    )
-    assert result.calendar.source_snapshot_ids == ("calendar-current",)
+    assert result.label_prices.source_snapshot_ids == (expected_equity_snap,)
+    assert result.calendar.source_snapshot_ids == (expected_cal_snap,)
     for evidence in (result.label_prices, result.calendar):
         assert evidence.input_id == (
             f"model-input-stock-{evidence.input_kind}@sha256:{evidence.content_hash}"
@@ -713,7 +656,7 @@ def test_materialize_publishes_inputs_the_fold_port_reads_back(tmp_path) -> None
     )
     feature_evidence = freeze_model_feature_frame(
         feature_frame,
-        source_snapshot_ids=("stock_daily-current",),
+        source_snapshot_ids=(expected_equity_snap,),
         artifact_service=service,
     )
     port = IndexedModelFoldDataPort(artifact_service=service)
@@ -731,8 +674,7 @@ def test_materialize_publishes_inputs_the_fold_port_reads_back(tmp_path) -> None
         data_root=root,
         artifact_service=service,
         sources=ModelInputSnapshotSources(
-            snapshot_reader=cast("ProviderSnapshotReader", book),
-            lifecycle_reader=cast("PartitionLifecycleReader", book),
+            control_store=cast(StateControlStore, book),
         ),
         instrument_ids=_INSTRUMENTS,
         window_start=_WINDOW_START,
@@ -755,15 +697,14 @@ def _binding(evidence: ModelFoldInputEvidence) -> ModelFoldInputBinding:
 @pytest.mark.unit
 def test_materialize_rejects_snapshots_that_do_not_span_the_window(tmp_path) -> None:
     root = _golden_data_root(tmp_path)
-    book = _SnapshotBook(covered_end="2024-06-30")
+    book = _ControlStoreBook(covered_end=date(2024, 6, 30))
 
     with pytest.raises(ValueError) as exc_info:
         materialize_model_fold_inputs(
             data_root=root,
             artifact_service=_artifact_service(tmp_path),
             sources=ModelInputSnapshotSources(
-                snapshot_reader=cast("ProviderSnapshotReader", book),
-                lifecycle_reader=cast("PartitionLifecycleReader", book),
+                control_store=cast(StateControlStore, book),
             ),
             instrument_ids=_INSTRUMENTS,
             window_start=_WINDOW_START,
@@ -772,8 +713,7 @@ def test_materialize_rejects_snapshots_that_do_not_span_the_window(tmp_path) -> 
         )
     details = orjson.loads(str(exc_info.value))
     assert (
-        details["reason"]
-        == "observed model input snapshots do not span the fold window"
+        details["reason"] == "observed lake watermark does not span the fold window end"
     )
     assert details["covered_through"] == "2024-06-30"
 

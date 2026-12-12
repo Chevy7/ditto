@@ -41,7 +41,7 @@ def resolve_instrument_display(
         else:
             display_key = str(iid)
         source_ticker = (
-            metadata_service.instrument.get_source_ticker(iid, source, as_of)
+            metadata_service.instrument.get_source_ticker(iid, source)
             if source is not None
             else None
         )
@@ -69,7 +69,9 @@ def resolve_benchmark(
         return config_benchmark
     if spec_benchmark is None:
         return None
-    iid = metadata_service.resolve_instrument_id(spec_benchmark, source, as_of)
+    iid = metadata_service.resolve_instrument_id(
+        spec_benchmark, source=source, asof=as_of
+    )
     if iid is None:
         raise AppBuilderError(
             f"declared benchmark cannot be resolved: {spec_benchmark} at {as_of}"

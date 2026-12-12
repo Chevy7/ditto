@@ -20,7 +20,7 @@ from ditto_apps.cli.utils.output import (
 )
 from ditto_apps.cli.utils.validation import validate_date_range
 from ditto_apps.models.market import to_bar_list
-from ditto_apps.registry.contexts import create_query_context
+from ditto_apps.registry.contexts.query import create_query_context
 
 app = typer.Typer(help="行情数据查询")
 console = Console()
@@ -54,13 +54,11 @@ def query_bars(
     validate_date_range(start_date, end_date)
 
     with _get_market_facade() as facade:
-        # 展示读取：ETF 与实时 K 线一样读版本已收盘的场次。
         df = facade.find_bars(
             instrument_ids=[instrument_id],
             start=start_date,
             end=end_date,
             adj=adjustment,
-            released=True,
         )
 
         if df.is_empty():

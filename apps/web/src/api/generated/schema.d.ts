@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 3a9ca6c3f5f535f239b00c5c43ebeee81bd8a924bf4fdacab0f414fec14035cd
+ * Schema SHA-256: df1352047306132c788e70856e2590cba98ba0e25418c1cfe38056d418ff5120
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -892,55 +892,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/capital/hk-hold": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Hk Hold
-         * @description 逐标的北向持股窗口读(latest_available;2024-08-19 知识日分段).
-         *
-         *     2024-08-19 起季度披露制:非季末交易日无行=制度性缺席不是缺口
-         *     (docs/data/event-disclosure-verification.md 分段详证)。
-         *
-         *     Capability maturity: `experimental`. Implemented or partly implemented; not production scope.
-         */
-        get: operations["capital_get_hk_hold"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/capital/hsgt-top10": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Hsgt Top10
-         * @description 市场级沪深港通十大成交窗口读(latest_available;每日 20 行事件型).
-         *
-         *     2024-08-19 改制后 buy/sell/net_amount 官方停披——null 保留不填零。
-         *
-         *     Capability maturity: `experimental`. Implemented or partly implemented; not production scope.
-         */
-        get: operations["capital_get_hsgt_top10"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/capital/index-valuation": {
         parameters: {
             query?: never;
@@ -1047,53 +998,6 @@ export interface paths {
          *     Capability maturity: `experimental`. Implemented or partly implemented; not production scope.
          */
         post: operations["capital_post_profile"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/capital/top10-floatholders": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Top10 Floatholders
-         * @description 逐标的前十大流通股东窗口读(独立流通股榜口径).
-         *
-         *     Capability maturity: `experimental`. Implemented or partly implemented; not production scope.
-         */
-        get: operations["capital_get_top10_floatholders"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/capital/top10-holders": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Top10 Holders
-         * @description 逐标的前十大股东窗口读(latest_available;report_date 报告期粒度).
-         *
-         *     修订=新公告日(knowledge_date)版本行并存;名单跌出≠清仓;
-         *     hold_change 0=不变 null=新进;两榜与流通榜语义独立不互推。
-         *
-         *     Capability maturity: `experimental`. Implemented or partly implemented; not production scope.
-         */
-        get: operations["capital_get_top10_holders"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1370,77 +1274,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/futures/bars": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Post Bars
-         * @description 查询期货合约日线（latest_available：同日多版本收敛至最新摄取日）.
-         *
-         *     合约以 source_ticker（ts_code 形态，如 "RB2410.SHF"）为键，不映射
-         *     instrument_id；六所（SHFE/CZCE/DCE/INE/CFFEX/GFEX）实际合约，含到期
-         *     前完整日线。amount 万元；首日 pre_settle 与无成交日 OHLC 以 null 透出。
-         *     limit 取窗口内最新 N 行（按交易日）；空 source_tickers 列表拒绝。
-         *
-         *     Raises:
-         *         AppQueryError: 400 未显式 allow_experimental_data 时拒绝
-         *
-         *     Args:
-         *         query: 查询参数
-         *             - source_tickers: 合约代码列表 (可选, 缺省=全部合约, 空列表拒绝)
-         *             - start_date: 开始日期 (可选)
-         *             - end_date: 结束日期 (可选)
-         *             - limit: 窗口内最新 N 行 (默认 1000, 范围 1-10000)
-         *             - allow_experimental_data: 显式允许 experimental 数据集
-         *         facade: FuturesQueryFacade 依赖注入
-         *         coverage_facade: 覆盖限制查询 facade
-         *
-         *     Returns:
-         *         APIResponse 包含期货日线数据（bars+语义+知界）
-         *
-         *     Capability maturity: `experimental`. Implemented or partly implemented; not production scope.
-         */
-        post: operations["futures_post_bars"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/futures/contracts": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Contracts
-         * @description 查询期货合约身份（与日线同范围，含已到期合约）.
-         *
-         *     list_date/delist_date 为源端声明窗口（非本地观察）；delist_date null=
-         *     未提供而非在市推断；source/knowledge_date 随行（来源与快照摄取日传播）。
-         *
-         *     Raises:
-         *         AppQueryError: 400 未显式 allow_experimental_data 时拒绝
-         *
-         *     Capability maturity: `experimental`. Implemented or partly implemented; not production scope.
-         */
-        get: operations["futures_get_contracts"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/fx/bars": {
         parameters: {
             query?: never;
@@ -1574,7 +1407,7 @@ export interface paths {
         };
         /**
          * Get Close Readiness
-         * @description Show retained close evidence for the selected trading session.
+         * @description Show Lake v2 close readiness for the selected trading session.
          *
          *     Capability maturity: `infrastructure`. Foundation surface supporting product workflows.
          */
@@ -1647,28 +1480,6 @@ export interface paths {
          *     Capability maturity: `infrastructure`. Foundation surface supporting product workflows.
          */
         get: operations["ingestion_get_ingestion_status"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/ingestion/workstation-inputs/{dataset}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Workstation Input
-         * @description Read a canonical session or retained source input from one baseline.
-         *
-         *     Capability maturity: `infrastructure`. Foundation surface supporting product workflows.
-         */
-        get: operations["ingestion_get_workstation_input"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2340,7 +2151,7 @@ export interface paths {
         };
         /**
          * Get Market Context
-         * @description Read one market context from explicit or server-resolved snapshots.
+         * @description Read one market context from explicit or Lake v2 server-resolved snapshots.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
@@ -2494,6 +2305,72 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/markets/etf-rotation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Markets Etf Rotation
+         * @description Read PIT-truncated 6-bucket ETF asset-class momentum and flow rotation board.
+         *
+         *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
+         */
+        get: operations["get_markets_etf_rotation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/markets/industry-heatmap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Markets Industry Heatmap
+         * @description Read PIT-truncated SW L1 industry heatmap with explicit status classification.
+         *
+         *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
+         */
+        get: operations["get_markets_industry_heatmap"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/markets/macro-quadrants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Markets Macro Quadrants
+         * @description Read PIT-truncated global macro four-quadrant view + ALFRED vintages.
+         *
+         *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
+         */
+        get: operations["get_markets_macro_quadrants"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/metadata/etf-candidates": {
         parameters: {
             query?: never;
@@ -2639,6 +2516,28 @@ export interface paths {
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
         get: operations["metadata_get_instrument"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/metadata/instruments/{instrument_id}/risk-profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Instrument Risk Profile
+         * @description Read PIT-safe instrument minefield events, adj quarantine, and QDII NAV lag.
+         *
+         *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
+         */
+        get: operations["get_instrument_risk_profile"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4644,11 +4543,33 @@ export interface paths {
         put?: never;
         /**
          * Query Technical Analysis
-         * @description Compute one exact snapshot from retained, server-resolved data.
+         * @description Compute one exact snapshot from retained, Lake v2 server-resolved data.
          *
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
         post: operations["technical_analysis_query"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/today/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Today Summary
+         * @description Read PIT-safe Today v2 summary: breadth, holding P&L, macro, alerts.
+         *
+         *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
+         */
+        get: operations["get_today_summary"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5349,6 +5270,18 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
+        /** APIResponse[EtfRotationResponse] */
+        APIResponse_EtfRotationResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["EtfRotationResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
         /** APIResponse[ExperimentComparisonResponse] */
         APIResponse_ExperimentComparisonResponse_: {
             /** @description 响应数据 */
@@ -5517,30 +5450,6 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
-        /** APIResponse[FuturesBarsResponse] */
-        APIResponse_FuturesBarsResponse_: {
-            /** @description 响应数据 */
-            data: components["schemas"]["FuturesBarsResponse"];
-            /** @description 分页信息(可选) */
-            pagination?: components["schemas"]["PaginationResponse"] | null;
-            /**
-             * Read Semantics
-             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
-             */
-            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
-        };
-        /** APIResponse[FuturesContractsResponse] */
-        APIResponse_FuturesContractsResponse_: {
-            /** @description 响应数据 */
-            data: components["schemas"]["FuturesContractsResponse"];
-            /** @description 分页信息(可选) */
-            pagination?: components["schemas"]["PaginationResponse"] | null;
-            /**
-             * Read Semantics
-             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
-             */
-            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
-        };
         /** APIResponse[HistoricalUniverseResponse] */
         APIResponse_HistoricalUniverseResponse_: {
             /** @description 响应数据 */
@@ -5589,6 +5498,18 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
+        /** APIResponse[IndustryHeatmapResponse] */
+        APIResponse_IndustryHeatmapResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["IndustryHeatmapResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
         /** APIResponse[IndustryRotationResponse] */
         APIResponse_IndustryRotationResponse_: {
             /** @description 响应数据 */
@@ -5625,6 +5546,18 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
+        /** APIResponse[InstrumentRiskProfileResponse] */
+        APIResponse_InstrumentRiskProfileResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["InstrumentRiskProfileResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
         /** APIResponse[Instrument] */
         APIResponse_Instrument_: {
             /** @description 响应数据 */
@@ -5641,6 +5574,18 @@ export interface components {
         APIResponse_LineageResponse_: {
             /** @description 响应数据 */
             data: components["schemas"]["LineageResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
+        /** APIResponse[MacroQuadrantsResponse] */
+        APIResponse_MacroQuadrantsResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["MacroQuadrantsResponse"];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -6201,6 +6146,18 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
+        /** APIResponse[TodaySummaryResponse] */
+        APIResponse_TodaySummaryResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["TodaySummaryResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
         /** APIResponse[Union[AccountBaselineResponse, NoneType]] */
         APIResponse_Union_AccountBaselineResponse__NoneType__: {
             /** @description 响应数据 */
@@ -6229,18 +6186,6 @@ export interface components {
         APIResponse_WatchlistQuotesResponse_: {
             /** @description 响应数据 */
             data: components["schemas"]["WatchlistQuotesResponse"];
-            /** @description 分页信息(可选) */
-            pagination?: components["schemas"]["PaginationResponse"] | null;
-            /**
-             * Read Semantics
-             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
-             */
-            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
-        };
-        /** APIResponse[WorkstationInputResponse] */
-        APIResponse_WorkstationInputResponse_: {
-            /** @description 响应数据 */
-            data: components["schemas"]["WorkstationInputResponse"];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -8304,6 +8249,30 @@ export interface components {
             worst_trade: number;
         };
         /**
+         * AlfredVintageAnnotationResponse
+         * @description PIT-visible ALFRED revision annotation for a revised US FRED series.
+         */
+        AlfredVintageAnnotationResponse: {
+            /** Indicator Code */
+            indicator_code: string;
+            /** Obs Date */
+            obs_date: string;
+            /** Previous Realtime Start */
+            previous_realtime_start: string;
+            /** Previous Value */
+            previous_value: number;
+            /** Realtime Start */
+            realtime_start: string;
+            /** Revised Value */
+            revised_value: number;
+            /** Revision Delta */
+            revision_delta: number;
+            /** Series Id */
+            series_id: string;
+            /** Unit */
+            unit?: string | null;
+        };
+        /**
          * AlphaStatsResponse
          * @description 绩效分析统计.
          */
@@ -10285,6 +10254,42 @@ export interface components {
             status: string;
         };
         /**
+         * CnUsSpreadPointResponse
+         * @description Single aligned observation of CN-US 10Y yield spread vs USDCNY.
+         */
+        CnUsSpreadPointResponse: {
+            /** Cn 10Y Yield */
+            cn_10y_yield?: number | null;
+            /** Cn Us 10Y Spread */
+            cn_us_10y_spread?: number | null;
+            /** Obs Date */
+            obs_date: string;
+            /** Us 10Y Yield */
+            us_10y_yield?: number | null;
+            /** Usdcny */
+            usdcny?: number | null;
+        };
+        /**
+         * CnUsSpreadQuadrantResponse
+         * @description Q2: CN-US 10Y spread vs USDCNY.
+         */
+        CnUsSpreadQuadrantResponse: {
+            /** Fx Symbol */
+            fx_symbol?: string | null;
+            /** Latest Cn 10Y */
+            latest_cn_10y?: number | null;
+            /** Latest Date */
+            latest_date?: string | null;
+            /** Latest Spread */
+            latest_spread?: number | null;
+            /** Latest Us 10Y */
+            latest_us_10y?: number | null;
+            /** Latest Usdcny */
+            latest_usdcny?: number | null;
+            /** Points */
+            points?: components["schemas"]["CnUsSpreadPointResponse"][];
+        };
+        /**
          * CommodityBar
          * @description 商品 K 线响应模型.
          *
@@ -10432,6 +10437,26 @@ export interface components {
              * @description 收益率差值 (bps)
              */
             return_diff_bps?: number | null;
+        };
+        /**
+         * CoreIndexQuoteResponse
+         * @description Latest PIT-visible quote for one core China benchmark index.
+         */
+        CoreIndexQuoteResponse: {
+            /** Amount */
+            amount?: number | null;
+            /** Close */
+            close?: number | null;
+            /** Index Code */
+            index_code: string;
+            /** Name */
+            name: string;
+            /** Pct Change */
+            pct_change?: number | null;
+            /** Pre Close */
+            pre_close?: number | null;
+            /** Trade Date */
+            trade_date?: string | null;
         };
         /**
          * CorporateAction
@@ -12665,6 +12690,76 @@ export interface components {
             tracking_error_pct?: number | null;
         };
         /**
+         * EarningsEventResponse
+         * @description PIT-visible earnings forecast / express disclosure.
+         */
+        EarningsEventResponse: {
+            /** Ann Date */
+            ann_date: string;
+            /** End Date */
+            end_date?: string | null;
+            /** Event Type */
+            event_type: string;
+            /** N Income */
+            n_income?: number | null;
+            /** Net Profit Max */
+            net_profit_max?: number | null;
+            /** Net Profit Min */
+            net_profit_min?: number | null;
+            /** P Change Max */
+            p_change_max?: number | null;
+            /** P Change Min */
+            p_change_min?: number | null;
+            /** Revenue */
+            revenue?: number | null;
+            /** Summary */
+            summary?: string | null;
+        };
+        /**
+         * ErpBandPointResponse
+         * @description Single historical point of CSI300 earnings yield vs CN 10Y yield.
+         */
+        ErpBandPointResponse: {
+            /** Cn 10Y Yield */
+            cn_10y_yield: number;
+            /** Earnings Yield */
+            earnings_yield: number;
+            /** Erp */
+            erp: number;
+            /** Pe Ttm */
+            pe_ttm: number;
+            /** Trade Date */
+            trade_date: string;
+        };
+        /**
+         * ErpBandQuadrantResponse
+         * @description Q1: CSI300 ERP 10Y percentile bands and current percentile rank.
+         */
+        ErpBandQuadrantResponse: {
+            /** Current Percentile Rank */
+            current_percentile_rank?: number | null;
+            /** Index Code */
+            index_code: string;
+            /** Latest Cn 10Y Yield */
+            latest_cn_10y_yield?: number | null;
+            /** Latest Date */
+            latest_date?: string | null;
+            /** Latest Earnings Yield */
+            latest_earnings_yield?: number | null;
+            /** Latest Erp */
+            latest_erp?: number | null;
+            /** Latest Pe Ttm */
+            latest_pe_ttm?: number | null;
+            /** P20 */
+            p20?: number | null;
+            /** P50 */
+            p50?: number | null;
+            /** P80 */
+            p80?: number | null;
+            /** Points */
+            points?: components["schemas"]["ErpBandPointResponse"][];
+        };
+        /**
          * ErrorResponse
          * @description Standard error response model for API errors.
          *
@@ -12763,6 +12858,91 @@ export interface components {
              * @enum {string}
              */
             read_semantics: "latest_available" | "pit_asof" | "frozen_snapshot";
+        };
+        /**
+         * EtfRotationGroupResponse
+         * @description Canonical asset-class bucket inside the ETF rotation board.
+         */
+        EtfRotationGroupResponse: {
+            /**
+             * Asset Class Group
+             * @enum {string}
+             */
+            asset_class_group: "broad_index" | "sector_theme" | "dividend" | "bond" | "gold_commodity" | "cross_border_qdii";
+            /** Count */
+            count: number;
+            /** Items */
+            items?: components["schemas"]["EtfRotationItemResponse"][];
+        };
+        /**
+         * EtfRotationItemResponse
+         * @description Single ETF momentum, volatility, flow, premium, and trading-rule row.
+         */
+        EtfRotationItemResponse: {
+            /** Adj Status */
+            adj_status?: string | null;
+            /** Amount */
+            amount?: number | null;
+            /**
+             * Asset Class Group
+             * @enum {string}
+             */
+            asset_class_group: "broad_index" | "sector_theme" | "dividend" | "bond" | "gold_commodity" | "cross_border_qdii";
+            /** Close */
+            close?: number | null;
+            /** Instrument Id */
+            instrument_id: number;
+            /** Lagged Premium Rate */
+            lagged_premium_rate?: number | null;
+            /** Limit Pct */
+            limit_pct?: number | null;
+            /** Name */
+            name: string;
+            /** Nav As Of Date */
+            nav_as_of_date?: string | null;
+            /** Nav Lag Days */
+            nav_lag_days: number;
+            /** Nav Premium Rate */
+            nav_premium_rate?: number | null;
+            /** Net Flow 5D Cny */
+            net_flow_5d_cny?: number | null;
+            /** Pct Change */
+            pct_change?: number | null;
+            /** Raw Etf Category */
+            raw_etf_category?: string | null;
+            /** Return 20D */
+            return_20d?: number | null;
+            /** Return 5D */
+            return_5d?: number | null;
+            /** Return 60D */
+            return_60d?: number | null;
+            /** Return Ytd */
+            return_ytd?: number | null;
+            /** Settlement Cycle */
+            settlement_cycle?: number | null;
+            /** Share Change 5D */
+            share_change_5d?: number | null;
+            /** Slope R2 20D */
+            slope_r2_20d?: number | null;
+            /** Trade Date */
+            trade_date?: string | null;
+            /** Ts Code */
+            ts_code: string;
+            /** Vol 20D */
+            vol_20d?: number | null;
+        };
+        /**
+         * EtfRotationResponse
+         * @description Full response payload for ``GET /api/v1/markets/etf-rotation``.
+         */
+        EtfRotationResponse: {
+            clock?: components["schemas"]["QueryClockBoundaryResponse"] | null;
+            /** Data Available */
+            data_available: boolean;
+            /** Groups */
+            groups?: components["schemas"]["EtfRotationGroupResponse"][];
+            /** Trade Date */
+            trade_date?: string | null;
         };
         /**
          * EtfSelectionSpecRequest
@@ -13836,6 +14016,56 @@ export interface components {
             updated_at: string;
         };
         /**
+         * FedLiquidityPointResponse
+         * @description Single aligned observation of Fed net liquidity, real yield, gold, Nasdaq.
+         */
+        FedLiquidityPointResponse: {
+            /** Fed Net Liquidity Bn Usd */
+            fed_net_liquidity_bn_usd?: number | null;
+            /** Gold Close */
+            gold_close?: number | null;
+            /** Nasdaq Close */
+            nasdaq_close?: number | null;
+            /** Obs Date */
+            obs_date: string;
+            /** Real Yield 10Y */
+            real_yield_10y?: number | null;
+            /** Rrp Bn Usd */
+            rrp_bn_usd?: number | null;
+            /** Walcl Bn Usd */
+            walcl_bn_usd?: number | null;
+            /** Wtregen Bn Usd */
+            wtregen_bn_usd?: number | null;
+        };
+        /**
+         * FedLiquidityQuadrantResponse
+         * @description Q3: Fed net liquidity + 10Y real yield vs Gold & Nasdaq.
+         */
+        FedLiquidityQuadrantResponse: {
+            /** Gold Symbol */
+            gold_symbol?: string | null;
+            /** Latest Date */
+            latest_date?: string | null;
+            /** Latest Fed Net Liquidity Bn Usd */
+            latest_fed_net_liquidity_bn_usd?: number | null;
+            /** Latest Gold Close */
+            latest_gold_close?: number | null;
+            /** Latest Nasdaq Close */
+            latest_nasdaq_close?: number | null;
+            /** Latest Real Yield 10Y */
+            latest_real_yield_10y?: number | null;
+            /** Latest Rrp Bn Usd */
+            latest_rrp_bn_usd?: number | null;
+            /** Latest Walcl Bn Usd */
+            latest_walcl_bn_usd?: number | null;
+            /** Latest Wtregen Bn Usd */
+            latest_wtregen_bn_usd?: number | null;
+            /** Nasdaq Symbol */
+            nasdaq_symbol?: string | null;
+            /** Points */
+            points?: components["schemas"]["FedLiquidityPointResponse"][];
+        };
+        /**
          * FeeBillResponse
          * @description One actual fill, including entries that remain open at the end of the run.
          */
@@ -14091,229 +14321,68 @@ export interface components {
          */
         FinancialType: "balance_sheet" | "income_statement" | "cash_flow";
         /**
-         * FuturesBar
-         * @description 期货合约日线响应模型（amount 万元）.
-         *
-         *     Attributes:
-         *         source_ticker: 合约代码 (ts_code 形态, 如 RB2410.SHF)
-         *         trade_date: 交易日期 (YYYY-MM-DD, 中国交易日历)
-         *         open: 开盘价 (可选; 停牌/无成交日 null)
-         *         high: 最高价 (可选)
-         *         low: 最低价 (可选)
-         *         close: 收盘价 (可选)
-         *         settle: 结算价 (可选)
-         *         pre_settle: 昨结算价 (可选; 上市首日 null)
-         *         volume: 成交量 (手)
-         *         amount: 成交额 (万元)
-         *         open_interest: 持仓量 (手)
+         * FuturesBasisLatestResponse
+         * @description Latest PIT-visible basis snapshot for one China index futures product.
          */
-        FuturesBar: {
-            /**
-             * Amount
-             * @description 成交额 (万元)
-             */
-            amount?: number | null;
-            /**
-             * Close
-             * @description 收盘价
-             */
-            close?: number | null;
-            /**
-             * High
-             * @description 最高价
-             */
-            high?: number | null;
-            /**
-             * Low
-             * @description 最低价
-             */
-            low?: number | null;
-            /**
-             * Open
-             * @description 开盘价
-             */
-            open?: number | null;
-            /**
-             * Open Interest
-             * @description 持仓量 (手)
-             */
-            open_interest?: number | null;
-            /**
-             * Pre Settle
-             * @description 昨结算价
-             */
-            pre_settle?: number | null;
-            /**
-             * Settle
-             * @description 结算价
-             */
-            settle?: number | null;
-            /**
-             * Source Ticker
-             * @description 合约代码 (ts_code 形态)
-             */
-            source_ticker: string;
-            /**
-             * Trade Date
-             * @description 交易日期
-             */
+        FuturesBasisLatestResponse: {
+            /** Annualized Basis Rate */
+            annualized_basis_rate?: number | null;
+            /** Basis */
+            basis?: number | null;
+            /** Basis Rate */
+            basis_rate?: number | null;
+            /** Futures Close */
+            futures_close?: number | null;
+            /** Product */
+            product: string;
+            /** Spot Close */
+            spot_close?: number | null;
+            /** Spot Index Code */
+            spot_index_code: string;
+            /** Trade Date */
             trade_date: string;
-            /**
-             * Volume
-             * @description 成交量 (手)
-             */
-            volume?: number | null;
+            /** Ts Code */
+            ts_code: string;
         };
         /**
-         * FuturesBarsQuery
-         * @description 期货日线查询参数模型.
-         *
-         *     Attributes:
-         *         source_tickers: 合约代码列表 (可选, ts_code 形态如 ["RB2410.SHF"];
-         *             缺省=全部合约; 空列表拒绝——非缺省选择不得静默全量)
-         *         start_date: 开始日期
-         *         end_date: 结束日期
-         *         limit: 窗口内最新 N 行, 默认 1000, 范围 1-10000
-         *         allow_experimental_data: 显式允许 experimental 数据集
+         * FuturesBasisPointResponse
+         * @description Single daily cross-product annualized futures basis observation.
          */
-        FuturesBarsQuery: {
-            /**
-             * Allow Experimental Data
-             * @description 显式允许 experimental 数据集进入研究态查询
-             * @default false
-             */
-            allow_experimental_data: boolean;
-            /**
-             * End Date
-             * @description 结束日期
-             */
-            end_date?: string | null;
-            /**
-             * Limit
-             * @description 窗口内最新 N 行(按交易日截断)
-             * @default 1000
-             */
-            limit: number;
-            /**
-             * Source Tickers
-             * @description 合约代码列表 (ts_code 形态, 如 RB2410.SHF)
-             */
-            source_tickers?: string[] | null;
-            /**
-             * Start Date
-             * @description 开始日期
-             */
-            start_date?: string | null;
+        FuturesBasisPointResponse: {
+            /** Ic Annualized Basis */
+            ic_annualized_basis?: number | null;
+            /** If Annualized Basis */
+            if_annualized_basis?: number | null;
+            /** Ih Annualized Basis */
+            ih_annualized_basis?: number | null;
+            /** Im Annualized Basis */
+            im_annualized_basis?: number | null;
+            /** Trade Date */
+            trade_date: string;
         };
         /**
-         * FuturesBarsResponse
-         * @description 期货日线响应模型（语义+知界随行，DisclosureRowsResponse 同构）.
-         *
-         *     Attributes:
-         *         bars: 期货日线列表（同日多版本已收敛至最新 knowledge_date）
-         *         read_semantics: 读取时间语义
-         *         data_coverage: 数据集覆盖限制 (可选)
+         * FuturesSentimentQuadrantResponse
+         * @description Q4: A-share futures basis, small-cap share, limit mood, ALFRED vintages.
          */
-        FuturesBarsResponse: {
-            /**
-             * Bars
-             * @description 期货日线列表
-             */
-            bars: components["schemas"]["FuturesBar"][];
-            /** @description 数据集覆盖限制 */
-            data_coverage?: components["schemas"]["DataCoverageInfo"] | null;
-            /**
-             * Read Semantics
-             * @description 读取时间语义
-             * @enum {string}
-             */
-            read_semantics: "latest_available" | "pit_asof" | "frozen_snapshot";
-        };
-        /**
-         * FuturesContract
-         * @description 期货合约身份响应模型（与日线同范围，含已到期合约）.
-         *
-         *     Attributes:
-         *         source_ticker: 合约代码 (ts_code 形态)
-         *         symbol: 合约简称 (如 RB2410)
-         *         exchange: 交易所 (SHFE/CZCE/DCE/INE/CFFEX/GFEX)
-         *         fut_code: 品种代码 (如 RB)
-         *         multiplier: 合约乘数
-         *         list_date: 上市日期 (源端声明)
-         *         delist_date: 到期日期 (源端声明; 可选)
-         *         source: 来源 (如 tushare)
-         *         knowledge_date: 快照摄取日
-         */
-        FuturesContract: {
-            /**
-             * Delist Date
-             * @description 到期日期
-             */
-            delist_date?: string | null;
-            /**
-             * Exchange
-             * @description 交易所
-             */
-            exchange: string;
-            /**
-             * Fut Code
-             * @description 品种代码
-             */
-            fut_code: string;
-            /**
-             * Knowledge Date
-             * @description 快照摄取日
-             */
-            knowledge_date: string;
-            /**
-             * List Date
-             * @description 上市日期
-             */
-            list_date: string;
-            /**
-             * Multiplier
-             * @description 合约乘数
-             */
-            multiplier?: number | null;
-            /**
-             * Source
-             * @description 来源
-             */
-            source: string;
-            /**
-             * Source Ticker
-             * @description 合约代码 (ts_code 形态)
-             */
-            source_ticker: string;
-            /**
-             * Symbol
-             * @description 合约简称
-             */
-            symbol: string;
-        };
-        /**
-         * FuturesContractsResponse
-         * @description 期货合约身份响应模型（语义+知界随行）.
-         *
-         *     Attributes:
-         *         contracts: 合约身份列表（与日线同范围，含已到期合约）
-         *         read_semantics: 读取时间语义
-         *         data_coverage: 数据集覆盖限制 (可选)
-         */
-        FuturesContractsResponse: {
-            /**
-             * Contracts
-             * @description 合约身份列表
-             */
-            contracts: components["schemas"]["FuturesContract"][];
-            /** @description 数据集覆盖限制 */
-            data_coverage?: components["schemas"]["DataCoverageInfo"] | null;
-            /**
-             * Read Semantics
-             * @description 读取时间语义
-             * @enum {string}
-             */
-            read_semantics: "latest_available" | "pit_asof" | "frozen_snapshot";
+        FuturesSentimentQuadrantResponse: {
+            /** Alfred Vintages */
+            alfred_vintages?: components["schemas"]["AlfredVintageAnnotationResponse"][];
+            /** Basis Series */
+            basis_series?: components["schemas"]["FuturesBasisPointResponse"][];
+            /** Latest Basis */
+            latest_basis?: components["schemas"]["FuturesBasisLatestResponse"][];
+            /** Latest Broken Limit Count */
+            latest_broken_limit_count: number;
+            /** Latest Date */
+            latest_date?: string | null;
+            /** Latest Limit Down Count */
+            latest_limit_down_count: number;
+            /** Latest Limit Up Count */
+            latest_limit_up_count: number;
+            /** Latest Small Cap Turnover Share */
+            latest_small_cap_turnover_share?: number | null;
+            /** Sentiment Series */
+            sentiment_series?: components["schemas"]["LimitSentimentPointResponse"][];
         };
         /**
          * FxBar
@@ -14869,6 +14938,30 @@ export interface components {
             start_value: string;
         };
         /**
+         * HolderTradeEventResponse
+         * @description PIT-visible insider / major-shareholder trade event.
+         */
+        HolderTradeEventResponse: {
+            /** After Ratio */
+            after_ratio?: number | null;
+            /** After Share */
+            after_share?: number | null;
+            /** Ann Date */
+            ann_date: string;
+            /** Avg Price */
+            avg_price?: number | null;
+            /** Change Ratio */
+            change_ratio?: number | null;
+            /** Change Vol */
+            change_vol?: number | null;
+            /** Holder Name */
+            holder_name: string;
+            /** Holder Type */
+            holder_type?: string | null;
+            /** In De */
+            in_de: string;
+        };
+        /**
          * HoldoutEvaluationReceiptResponse
          * @description API projection of one committed or exactly replayed holdout claim.
          */
@@ -15230,6 +15323,90 @@ export interface components {
             source: string | null;
         };
         /**
+         * IndustryHeatmapConstituentResponse
+         * @description Single constituent cell inside an SW L1 industry heatmap block.
+         */
+        IndustryHeatmapConstituentResponse: {
+            /** Adj Status */
+            adj_status?: string | null;
+            /** Amount */
+            amount?: number | null;
+            /** Circ Mv */
+            circ_mv?: number | null;
+            /** Close */
+            close?: number | null;
+            /** Industry Code */
+            industry_code: string;
+            /** Industry Name */
+            industry_name: string;
+            /** Industry Net Flow */
+            industry_net_flow?: number | null;
+            /** Instrument Id */
+            instrument_id: number;
+            /** Name */
+            name: string;
+            /** Pct Change */
+            pct_change?: number | null;
+            /** Pre Close */
+            pre_close?: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "suspended" | "unclassified" | "missing_quote" | "flat_zero";
+            /** Ts Code */
+            ts_code: string;
+        };
+        /**
+         * IndustryHeatmapGroupResponse
+         * @description SW L1 industry aggregate with constituent breakdown and concentration.
+         */
+        IndustryHeatmapGroupResponse: {
+            /** Constituents */
+            constituents?: components["schemas"]["IndustryHeatmapConstituentResponse"][];
+            /** Down Count */
+            down_count: number;
+            /** Flat Count */
+            flat_count: number;
+            /** Industry Code */
+            industry_code: string;
+            /** Industry Name */
+            industry_name: string;
+            /** Industry Net Flow */
+            industry_net_flow?: number | null;
+            /** Leader Concentration */
+            leader_concentration?: number | null;
+            /** Missing Quote Count */
+            missing_quote_count: number;
+            /** Suspended Count */
+            suspended_count: number;
+            /** Total Amount */
+            total_amount: number;
+            /** Total Circ Mv */
+            total_circ_mv: number;
+            /** Up Count */
+            up_count: number;
+            /** Weighted Pct Change */
+            weighted_pct_change?: number | null;
+        };
+        /**
+         * IndustryHeatmapResponse
+         * @description Full response payload for ``GET /api/v1/markets/industry-heatmap``.
+         */
+        IndustryHeatmapResponse: {
+            clock?: components["schemas"]["QueryClockBoundaryResponse"] | null;
+            /** Data Available */
+            data_available: boolean;
+            /** Industries */
+            industries?: components["schemas"]["IndustryHeatmapGroupResponse"][];
+            /** Total Amount */
+            total_amount: number;
+            /** Total Circ Mv */
+            total_circ_mv: number;
+            /** Trade Date */
+            trade_date?: string | null;
+        };
+        /**
          * IndustryRotationContributionResponse
          * @description One additive industry score contribution.
          */
@@ -15454,6 +15631,104 @@ export interface components {
              */
             total: number;
         };
+        /**
+         * InstrumentDQAnomalyResponse
+         * @description Open or quarantined data-quality anomaly for this instrument.
+         */
+        InstrumentDQAnomalyResponse: {
+            /** Anomaly Id */
+            anomaly_id: number;
+            /** Dataset Key */
+            dataset_key: string;
+            /** Detected At */
+            detected_at: string;
+            /**
+             * Disposition
+             * @enum {string}
+             */
+            disposition: "open" | "quarantined" | "resolved" | "ignored";
+            /** Reason */
+            reason: string;
+            /** Rule Code */
+            rule_code: string;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "L1_REJECT_WRITE" | "L2_QUARANTINE_ROW" | "L3_DEGRADE_WITH_BADGE";
+            /** Trade Date */
+            trade_date?: string | null;
+        };
+        /**
+         * InstrumentRiskProfileResponse
+         * @description Full response payload for instrument risk-minefield profile.
+         */
+        InstrumentRiskProfileResponse: {
+            /** Adj Status */
+            adj_status?: string | null;
+            /** Asset Class */
+            asset_class: string;
+            /** Board */
+            board?: string | null;
+            clock?: components["schemas"]["QueryClockBoundaryResponse"] | null;
+            /** Data Available */
+            data_available: boolean;
+            /** Earnings Events */
+            earnings_events?: components["schemas"]["EarningsEventResponse"][];
+            /** Etf Category */
+            etf_category?: string | null;
+            /** Exchange */
+            exchange: string;
+            /** Holder Trade Events */
+            holder_trade_events?: components["schemas"]["HolderTradeEventResponse"][];
+            /** Instrument Id */
+            instrument_id: number;
+            /** Is Quarantined */
+            is_quarantined: boolean;
+            /** Is St */
+            is_st: boolean;
+            /** Is Suspended */
+            is_suspended: boolean;
+            /** Lagged Premium Rate */
+            lagged_premium_rate?: number | null;
+            /** Latest Close */
+            latest_close?: number | null;
+            /** Latest Trade Date */
+            latest_trade_date?: string | null;
+            /** Limit Pct */
+            limit_pct?: number | null;
+            /** Name */
+            name: string;
+            /** Nav As Of Date */
+            nav_as_of_date?: string | null;
+            /** Nav Lag Days */
+            nav_lag_days?: number | null;
+            /** Nav Premium Rate */
+            nav_premium_rate?: number | null;
+            /** Open Dq Anomalies */
+            open_dq_anomalies?: components["schemas"]["InstrumentDQAnomalyResponse"][];
+            /** Quarantine Reasons */
+            quarantine_reasons?: string[];
+            /** Repurchase Events */
+            repurchase_events?: components["schemas"]["RepurchaseEventResponse"][];
+            /** Risk Flags */
+            risk_flags?: string[];
+            /**
+             * Risk Level
+             * @enum {string}
+             */
+            risk_level: "normal" | "elevated" | "high";
+            /** Settlement Cycle */
+            settlement_cycle?: number | null;
+            /** Share Float Events */
+            share_float_events?: components["schemas"]["ShareFloatEventResponse"][];
+            /** Ticker */
+            ticker: string;
+            /** Ts Code */
+            ts_code: string;
+            /** Window Days */
+            window_days: number;
+        };
         IsoCalendarDateStr: string;
         /**
          * IssuerNoticeResponse
@@ -15525,6 +15800,24 @@ export interface components {
             /** Ledger Hash */
             ledger_hash: string;
         };
+        /**
+         * LimitSentimentPointResponse
+         * @description Daily small-cap turnover share and limit-up/limit-down temperature.
+         */
+        LimitSentimentPointResponse: {
+            /** Broken Limit Count */
+            broken_limit_count: number;
+            /** Limit Down Count */
+            limit_down_count: number;
+            /** Limit Up Count */
+            limit_up_count: number;
+            /** Limit Up Ratio */
+            limit_up_ratio?: number | null;
+            /** Small Cap Turnover Share */
+            small_cap_turnover_share?: number | null;
+            /** Trade Date */
+            trade_date: string;
+        };
         /** @enum {string} */
         LimitStateRequest: "normal" | "limit_up" | "limit_down";
         /**
@@ -15555,6 +15848,53 @@ export interface components {
          * @enum {string}
          */
         MacroFrequency: "daily" | "weekly" | "monthly" | "quarterly";
+        /**
+         * MacroQuadrantsResponse
+         * @description Full response payload for ``GET /api/v1/markets/macro-quadrants``.
+         */
+        MacroQuadrantsResponse: {
+            clock?: components["schemas"]["QueryClockBoundaryResponse"] | null;
+            /** Data Available */
+            data_available: boolean;
+            /** Lookback Years */
+            lookback_years: number;
+            q1_erp_bands: components["schemas"]["ErpBandQuadrantResponse"];
+            q2_cn_us_spread: components["schemas"]["CnUsSpreadQuadrantResponse"];
+            q3_fed_liquidity: components["schemas"]["FedLiquidityQuadrantResponse"];
+            q4_futures_sentiment: components["schemas"]["FuturesSentimentQuadrantResponse"];
+        };
+        /**
+         * MacroSentimentPulseResponse
+         * @description Latest PIT-visible global macro & China equity sentiment pulse.
+         */
+        MacroSentimentPulseResponse: {
+            /** A Share Turnover Cny */
+            a_share_turnover_cny?: number | null;
+            /** Cn 10Y Date */
+            cn_10y_date?: string | null;
+            /** Cn 10Y Yield */
+            cn_10y_yield?: number | null;
+            /** Cn Us 10Y Spread */
+            cn_us_10y_spread?: number | null;
+            /** Csi300 Erp */
+            csi300_erp?: number | null;
+            /** Csi300 Pe Ttm */
+            csi300_pe_ttm?: number | null;
+            /** Csi300 Valuation Date */
+            csi300_valuation_date?: string | null;
+            /** Fed Liquidity Date */
+            fed_liquidity_date?: string | null;
+            /** Fed Net Liquidity Bn Usd */
+            fed_net_liquidity_bn_usd?: number | null;
+            /** Limit Down Count */
+            limit_down_count: number;
+            /** Limit Up Count */
+            limit_up_count: number;
+            /** Us 10Y Date */
+            us_10y_date?: string | null;
+            /** Us 10Y Yield */
+            us_10y_yield?: number | null;
+        };
         /**
          * ManifestDiffResponse
          * @description Manifest 差异报告.
@@ -15871,6 +16211,36 @@ export interface components {
             rows: number;
             /** Snapshot Id */
             snapshot_id: string;
+        };
+        /**
+         * MarketBreadthResponse
+         * @description Market-wide A-share breadth, turnover, limit sentiment, and core indices.
+         */
+        MarketBreadthResponse: {
+            /** Broken Limit Count */
+            broken_limit_count: number;
+            /** Core Indices */
+            core_indices?: components["schemas"]["CoreIndexQuoteResponse"][];
+            /** Down Count */
+            down_count: number;
+            /** Flat Count */
+            flat_count: number;
+            /** Limit Down Count */
+            limit_down_count: number;
+            /** Limit Up Count */
+            limit_up_count: number;
+            /** Suspended Count */
+            suspended_count: number;
+            /** Total Turnover Cny */
+            total_turnover_cny?: number | null;
+            /** Trade Date */
+            trade_date?: string | null;
+            /** Up Count */
+            up_count: number;
+            /** Up Ratio */
+            up_ratio?: number | null;
+            /** Valid Count */
+            valid_count: number;
         };
         /** MarketChartBarResponse */
         MarketChartBarResponse: {
@@ -18253,6 +18623,24 @@ export interface components {
             new_run_id: string;
         };
         /**
+         * RepurchaseEventResponse
+         * @description PIT-visible share buyback disclosure.
+         */
+        RepurchaseEventResponse: {
+            /** Amount */
+            amount?: number | null;
+            /** Ann Date */
+            ann_date: string;
+            /** End Date */
+            end_date?: string | null;
+            /** Exp Date */
+            exp_date?: string | null;
+            /** Proc */
+            proc: string;
+            /** Vol */
+            vol?: number | null;
+        };
+        /**
          * ResearchCaseResponse
          * @description Content-addressed SelectionRun-to-research lineage response.
          */
@@ -18914,6 +19302,24 @@ export interface components {
         SelectionWorkspaceReceiptResponse: {
             industry_rotation: components["schemas"]["IndustryRotationResponse"];
             selection_run: components["schemas"]["SelectionRunResponse"];
+        };
+        /**
+         * ShareFloatEventResponse
+         * @description PIT-visible restricted-share unlock event.
+         */
+        ShareFloatEventResponse: {
+            /** Ann Date */
+            ann_date: string;
+            /** Float Date */
+            float_date: string;
+            /** Float Ratio */
+            float_ratio?: number | null;
+            /** Float Share */
+            float_share?: number | null;
+            /** Holder Name */
+            holder_name: string;
+            /** Share Type */
+            share_type: string;
         };
         /**
          * SignalDeviationItem
@@ -19805,6 +20211,92 @@ export interface components {
         /** @enum {string} */
         Timeframe: "daily" | "weekly";
         /**
+         * TodayAccountPnlResponse
+         * @description Reconciled daily holding P&L vs equity change breakdown.
+         */
+        TodayAccountPnlResponse: {
+            /** Account Id */
+            account_id: string;
+            /** Account Kind */
+            account_kind: string;
+            /** Account Name */
+            account_name: string;
+            /** As Of */
+            as_of: string;
+            /** Cash Income */
+            cash_income: string;
+            /** Contributions */
+            contributions?: components["schemas"]["TodayHoldingContributionResponse"][];
+            /** Curr Equity */
+            curr_equity: string;
+            /** Currency */
+            currency: string;
+            /** Daily Holding Pnl After Fees */
+            daily_holding_pnl_after_fees: string;
+            /** Equity Change */
+            equity_change: string;
+            /** Fees And Taxes */
+            fees_and_taxes: string;
+            /** Gross Holding Pnl */
+            gross_holding_pnl: string;
+            /** Missing Price Instruments */
+            missing_price_instruments?: number[];
+            /** Net External Flow */
+            net_external_flow: string;
+            /** Net Security Transfers */
+            net_security_transfers: string;
+            /** Prev As Of */
+            prev_as_of?: string | null;
+            /** Prev Equity */
+            prev_equity: string;
+            /** Reconciles */
+            reconciles: boolean;
+            /** Valuation Complete */
+            valuation_complete: boolean;
+        };
+        /**
+         * TodayHoldingContributionResponse
+         * @description Per-holding reconciled pre-fee daily contribution.
+         */
+        TodayHoldingContributionResponse: {
+            /** Curr Price */
+            curr_price?: string | null;
+            /** Curr Quantity */
+            curr_quantity: string;
+            /** Fees And Taxes For Instrument */
+            fees_and_taxes_for_instrument: string;
+            /** Held Contribution */
+            held_contribution: string;
+            /** Instrument Id */
+            instrument_id: number;
+            /** Name */
+            name?: string | null;
+            /** Pre Fee Pnl */
+            pre_fee_pnl: string;
+            /** Prev Price */
+            prev_price?: string | null;
+            /** Prev Quantity */
+            prev_quantity: string;
+            /** Sold Contribution */
+            sold_contribution: string;
+            /** Ts Code */
+            ts_code?: string | null;
+        };
+        /**
+         * TodaySummaryResponse
+         * @description Full response payload for ``GET /api/v1/today/summary``.
+         */
+        TodaySummaryResponse: {
+            account_pnl?: components["schemas"]["TodayAccountPnlResponse"] | null;
+            clock?: components["schemas"]["QueryClockBoundaryResponse"] | null;
+            /** Data Available */
+            data_available: boolean;
+            macro_pulse: components["schemas"]["MacroSentimentPulseResponse"];
+            market_breadth: components["schemas"]["MarketBreadthResponse"];
+            /** Watchlist Alerts */
+            watchlist_alerts?: components["schemas"]["WatchlistAlertResponse"][];
+        };
+        /**
          * TopInstBlock
          * @description 画像块:龙虎榜席位(与 top_list 同事件范围).
          */
@@ -20248,6 +20740,40 @@ export interface components {
             reason: components["schemas"]["NonBlankStr"];
         };
         /**
+         * WatchlistAlertResponse
+         * @description Latest PIT-visible quote and move/risk flags for one watchlist instrument.
+         */
+        WatchlistAlertResponse: {
+            /** Adj Status */
+            adj_status?: string | null;
+            /** Alert Flags */
+            alert_flags?: string[];
+            /** Amount */
+            amount?: number | null;
+            /** Asset Class */
+            asset_class: string;
+            /** Close */
+            close?: number | null;
+            /** Instrument Id */
+            instrument_id: number;
+            /** Is Limit Down */
+            is_limit_down: boolean;
+            /** Is Limit Up */
+            is_limit_up: boolean;
+            /** Is Suspended */
+            is_suspended: boolean;
+            /** Name */
+            name: string;
+            /** Pct Change */
+            pct_change?: number | null;
+            /** Pre Close */
+            pre_close?: number | null;
+            /** Trade Date */
+            trade_date?: string | null;
+            /** Ts Code */
+            ts_code: string;
+        };
+        /**
          * WatchlistQuoteItemResponse
          * @description Single Watchlist quote item with explicit quote_date and missing_reason.
          */
@@ -20366,30 +20892,6 @@ export interface components {
             scope_through: {
                 [key: string]: string;
             };
-        };
-        /**
-         * WorkstationInputResponse
-         * @description Rows and provenance from one fixed workstation combination.
-         */
-        WorkstationInputResponse: {
-            /** Baseline Id */
-            baseline_id: string;
-            /** Input Identity */
-            input_identity?: string | null;
-            /** Joint Versions */
-            joint_versions?: {
-                [key: string]: string;
-            } | null;
-            /** Reason */
-            reason?: string | null;
-            /** Rows */
-            rows: {
-                [key: string]: unknown;
-            }[];
-            /** Source Cutoff */
-            source_cutoff?: string | null;
-            /** Through */
-            through?: string | null;
         };
         /**
          * YearlyPerformanceResponse
@@ -24341,194 +24843,6 @@ export interface operations {
             };
         };
     };
-    capital_get_hk_hold: {
-        parameters: {
-            query: {
-                instrument_id?: number | null;
-                ticker?: string | null;
-                standard_ticker?: string | null;
-                start_date: string;
-                end_date: string;
-                as_of_date?: string | null;
-                allow_experimental_data?: boolean;
-            };
-            header?: {
-                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
-                "X-Ditto-API-Contract-Version"?: "v1";
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIResponse_DisclosureRowsResponse_"];
-                };
-            };
-            /** @description Bad request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Request conflicts with current state */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Request or domain validation failed */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Internal server error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Structured Ditto API error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    capital_get_hsgt_top10: {
-        parameters: {
-            query: {
-                /** @description 窗口起点 */
-                start_date: string;
-                /** @description 窗口终点 */
-                end_date: string;
-                /** @description 1=沪股通 3=深股通(本地库仅北向);缺省全通道 */
-                market_type?: string | null;
-                allow_experimental_data?: boolean;
-            };
-            header?: {
-                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
-                "X-Ditto-API-Contract-Version"?: "v1";
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIResponse_DisclosureRowsResponse_"];
-                };
-            };
-            /** @description Bad request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Request conflicts with current state */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Request or domain validation failed */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Internal server error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Structured Ditto API error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
     capital_get_index_valuation: {
         parameters: {
             query: {
@@ -24835,194 +25149,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIResponse_CapitalProfileResponse_"];
-                };
-            };
-            /** @description Bad request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Request conflicts with current state */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Request or domain validation failed */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Internal server error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Structured Ditto API error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    capital_get_top10_floatholders: {
-        parameters: {
-            query: {
-                instrument_id?: number | null;
-                ticker?: string | null;
-                standard_ticker?: string | null;
-                start_date: string;
-                end_date: string;
-                as_of_date?: string | null;
-                allow_experimental_data?: boolean;
-            };
-            header?: {
-                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
-                "X-Ditto-API-Contract-Version"?: "v1";
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIResponse_DisclosureRowsResponse_"];
-                };
-            };
-            /** @description Bad request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Request conflicts with current state */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Request or domain validation failed */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Internal server error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Structured Ditto API error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    capital_get_top10_holders: {
-        parameters: {
-            query: {
-                instrument_id?: number | null;
-                ticker?: string | null;
-                standard_ticker?: string | null;
-                start_date: string;
-                end_date: string;
-                as_of_date?: string | null;
-                allow_experimental_data?: boolean;
-            };
-            header?: {
-                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
-                "X-Ditto-API-Contract-Version"?: "v1";
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIResponse_DisclosureRowsResponse_"];
                 };
             };
             /** @description Bad request */
@@ -25925,189 +26051,6 @@ export interface operations {
             };
         };
     };
-    futures_post_bars: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
-                "X-Ditto-API-Contract-Version"?: "v1";
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["FuturesBarsQuery"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIResponse_FuturesBarsResponse_"];
-                };
-            };
-            /** @description Bad request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Request conflicts with current state */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Request or domain validation failed */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Internal server error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Structured Ditto API error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    futures_get_contracts: {
-        parameters: {
-            query?: {
-                /** @description 交易所过滤 (SHFE/CZCE/DCE/INE/CFFEX/GFEX) */
-                exchange?: string | null;
-                /** @description 品种代码过滤 (如 RB) */
-                fut_code?: string | null;
-                /** @description 显式允许 experimental 数据集进入研究态查询 */
-                allow_experimental_data?: boolean;
-            };
-            header?: {
-                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
-                "X-Ditto-API-Contract-Version"?: "v1";
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIResponse_FuturesContractsResponse_"];
-                };
-            };
-            /** @description Bad request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Request conflicts with current state */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Request or domain validation failed */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Internal server error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Structured Ditto API error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
     fx_post_bars: {
         parameters: {
             query?: never;
@@ -26859,102 +26802,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIResponse_IngestionStatusResponse_"];
-                };
-            };
-            /** @description Bad request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Resource not found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Request conflicts with current state */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Request or domain validation failed */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Internal server error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description Structured Ditto API error */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    ingestion_get_workstation_input: {
-        parameters: {
-            query?: {
-                baseline_id?: string | null;
-                scope?: ("csi_a_share" | "csi_etf_broad") | null;
-                trade_date?: string | null;
-                instrument_id?: number | null;
-                source_ticker?: string | null;
-                /** @description Require the same business date in both markets */
-                joint?: boolean;
-            };
-            header?: {
-                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
-                "X-Ditto-API-Contract-Version"?: "v1";
-            };
-            path: {
-                dataset: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIResponse_WorkstationInputResponse_"];
                 };
             };
             /** @description Bad request */
@@ -30521,6 +30368,281 @@ export interface operations {
             };
         };
     };
+    get_markets_etf_rotation: {
+        parameters: {
+            query?: {
+                /** @description Optional QueryClock business date (YYYY-MM-DD, paired with phase) */
+                as_of_date?: string | null;
+                /** @description Optional QueryClock phase (PRE_OPEN or POST_CLOSE, paired with as_of_date) */
+                phase?: components["schemas"]["QueryPhase"] | null;
+            };
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_EtfRotationResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_markets_industry_heatmap: {
+        parameters: {
+            query?: {
+                /** @description Optional QueryClock business date (YYYY-MM-DD, paired with phase) */
+                as_of_date?: string | null;
+                /** @description Optional QueryClock phase (PRE_OPEN or POST_CLOSE, paired with as_of_date) */
+                phase?: components["schemas"]["QueryPhase"] | null;
+            };
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_IndustryHeatmapResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_markets_macro_quadrants: {
+        parameters: {
+            query?: {
+                /** @description Optional QueryClock business date (YYYY-MM-DD, paired with phase) */
+                as_of_date?: string | null;
+                /** @description Optional QueryClock phase (PRE_OPEN or POST_CLOSE, paired with as_of_date) */
+                phase?: components["schemas"]["QueryPhase"] | null;
+                /** @description Historical lookback window in years (1-30, default 10) */
+                lookback_years?: number;
+            };
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_MacroQuadrantsResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     metadata_list_etf_candidates: {
         parameters: {
             query: {
@@ -31000,6 +31122,101 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIResponse_Instrument_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_instrument_risk_profile: {
+        parameters: {
+            query?: {
+                /** @description Optional QueryClock business date (YYYY-MM-DD, paired with phase) */
+                as_of_date?: string | null;
+                /** @description Optional QueryClock phase (PRE_OPEN or POST_CLOSE, paired with as_of_date) */
+                phase?: components["schemas"]["QueryPhase"] | null;
+                /** @description Event lookback/unlock window in calendar days (1-365, default 30) */
+                window_days?: number;
+            };
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path: {
+                instrument_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_InstrumentRiskProfileResponse_"];
                 };
             };
             /** @description Bad request */
@@ -39807,6 +40024,101 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIResponse_TechnicalAnalysisSnapshotResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_today_summary: {
+        parameters: {
+            query?: {
+                /** @description Optional QueryClock business date (YYYY-MM-DD, paired with phase) */
+                as_of_date?: string | null;
+                /** @description Optional QueryClock phase (PRE_OPEN or POST_CLOSE, paired with as_of_date) */
+                phase?: components["schemas"]["QueryPhase"] | null;
+                /** @description Optional account_id (defaults to first manual/paper account) */
+                account_id?: string | null;
+                /** @description Optional watchlist instrument IDs (repeatable or comma-separated) */
+                watchlist_ids?: number[];
+            };
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_TodaySummaryResponse_"];
                 };
             };
             /** @description Bad request */

@@ -10,7 +10,11 @@ from pydantic import ValidationError
 from ditto_data.models.common import Dataset
 from ditto_data.quality import QualityEngine
 from ditto_data.quality.config import DQSettings
-from ditto_data.quality.config_paths import get_default_dq_rules_dir
+from ditto_data.quality.config_paths import (
+    get_default_dq_rules_dir,
+    get_default_golden_dataset_path,
+)
+from ditto_data.quality.golden import GoldenDatasetSpec
 from ditto_data.quality.spec import DatasetRules, DQSpec
 
 __all__ = ["QualityProvider"]
@@ -132,3 +136,24 @@ class QualityProvider(Provider):
         """
         engine = QualityEngine(config=dq_spec)
         yield engine
+
+    @provide
+    def golden_dataset_spec(
+        self,
+        dq_settings: DQSettings,
+        data_root: Path,
+    ) -> GoldenDatasetSpec | None:
+        """Load optional golden dataset spec (user override -> default -> empty)."""
+        for candidate in (
+            Path(data_root) / "config" / "golden_dataset.yml",
+            get_default_golden_dataset_path(dq_settings.config_root),
+        ):
+            if not candidate.exists():
+                continue
+            try:
+                data = yaml.safe_load(candidate.read_text(encoding="utf-8"))
+                if isinstance(data, dict) and data:
+                    return GoldenDatasetSpec.model_validate(data)
+            except (OSError, ValidationError, TypeError, yaml.YAMLError):
+                continue
+        return GoldenDatasetSpec()

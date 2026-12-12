@@ -60,7 +60,7 @@ class TestCompileExpressionAPI:
         node = _col("market", "close")
         expr = _compile(node)
         df = pl.DataFrame(
-            {"close": [1.0, 2.0], "instrument_id": [1, 1], "trade_date": [1, 2]}
+            {"market.close": [1.0, 2.0], "instrument_id": [1, 1], "trade_date": [1, 2]}
         )
         result = df.select(expr).to_series().to_list()
         assert result == [1.0, 2.0]
@@ -74,7 +74,7 @@ class TestCompileExpressionAPI:
         )
         expr = _compile(node)
         df = pl.DataFrame(
-            {"close": [1.0, 2.0], "instrument_id": [1, 1], "trade_date": [1, 2]}
+            {"market.close": [1.0, 2.0], "instrument_id": [1, 1], "trade_date": [1, 2]}
         )
         result = df.select(expr).to_series().to_list()
         assert result == [2.0, 3.0]
@@ -89,8 +89,8 @@ class TestCompileExpressionAPI:
         expr = _compile(node)
         df = pl.DataFrame(
             {
-                "close": [5.0, 3.0],
-                "open": [2.0, 1.0],
+                "market.close": [5.0, 3.0],
+                "market.open": [2.0, 1.0],
                 "instrument_id": [1, 1],
                 "trade_date": [1, 2],
             }
@@ -104,7 +104,7 @@ class TestCompileExpressionAPI:
         )
         expr = _compile(node)
         df = pl.DataFrame(
-            {"close": [1.0, -2.0], "instrument_id": [1, 1], "trade_date": [1, 2]}
+            {"market.close": [1.0, -2.0], "instrument_id": [1, 1], "trade_date": [1, 2]}
         )
         result = df.select(expr).to_series().to_list()
         assert result == [-1.0, 2.0]
@@ -115,7 +115,7 @@ class TestCompileExpressionAPI:
         )
         expr = _compile(node)
         df = pl.DataFrame(
-            {"close": [-1.0, 2.0], "instrument_id": [1, 1], "trade_date": [1, 2]}
+            {"market.close": [-1.0, 2.0], "instrument_id": [1, 1], "trade_date": [1, 2]}
         )
         result = df.select(expr).to_series().to_list()
         assert result == [1.0, 2.0]
@@ -136,17 +136,17 @@ class TestCompileExpressionAPI:
         expr = _compile(node)
         df = pl.DataFrame(
             {
-                "close": [1.0, 2.0, 3.0, 4.0],
+                "market.close": [1.0, 2.0, 3.0, 4.0],
                 "instrument_id": [1, 1, 1, 1],
                 "trade_date": [1, 2, 3, 4],
             }
         )
         result = df.select(expr).to_series().to_list()
-        # shift(1) + rolling_mean(3, min_samples=3): first non-null at index 3
+        # Symmetric rolling_mean(3, min_samples=3) over [T-2, T]: non-null at idx 2
         assert result[0] is None
         assert result[1] is None
-        assert result[2] is None
-        assert abs(result[3] - 2.0) < 1e-6
+        assert result[2] == pytest.approx(2.0)
+        assert result[3] == pytest.approx(3.0)
 
     def test_call_cs_rank(self) -> None:
         node = CallNode(
@@ -157,7 +157,7 @@ class TestCompileExpressionAPI:
         expr = _compile(node)
         df = pl.DataFrame(
             {
-                "close": [3.0, 1.0, 2.0],
+                "market.close": [3.0, 1.0, 2.0],
                 "instrument_id": [1, 2, 3],
                 "trade_date": [1, 1, 1],
             }
@@ -179,8 +179,8 @@ class TestCompileExpressionAPI:
         expr = _compile(node)
         df = pl.DataFrame(
             {
-                "close": [11.0, 6.0],
-                "open": [10.0, 2.0],
+                "market.close": [11.0, 6.0],
+                "market.open": [10.0, 2.0],
                 "instrument_id": [1, 1],
                 "trade_date": [1, 2],
             }
@@ -237,7 +237,7 @@ class TestExpressionCompilerIntegration:
         )
         compiled = compiler.compile(spec)
         df = pl.DataFrame(
-            {"close": [1.0, 2.0], "instrument_id": [1, 1], "trade_date": [1, 2]}
+            {"market.close": [1.0, 2.0], "instrument_id": [1, 1], "trade_date": [1, 2]}
         )
         result = df.select(compiled.steps[-1]).to_series().to_list()
         assert result == [2.0, 3.0]
@@ -256,14 +256,14 @@ class TestExpressionCompilerIntegration:
         compiled = compiler.compile(spec)
         df = pl.DataFrame(
             {
-                "close": [1.0, 2.0, 3.0, 4.0],
+                "market.close": [1.0, 2.0, 3.0, 4.0],
                 "instrument_id": [1, 1, 1, 1],
                 "trade_date": [1, 2, 3, 4],
             }
         )
         result = df.select(compiled.steps[-1]).to_series().to_list()
-        # shift(1) + rolling_mean(3, min_samples=3): first non-null at index 3
+        # Symmetric rolling_mean(3, min_samples=3) over [T-2, T]: non-null at idx 2
         assert result[0] is None
         assert result[1] is None
-        assert result[2] is None
-        assert abs(result[3] - 2.0) < 1e-6
+        assert result[2] == pytest.approx(2.0)
+        assert result[3] == pytest.approx(3.0)

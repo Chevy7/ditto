@@ -1,4 +1,4 @@
-"""#518/#519/#520/#523 资金面六接口 adapter 单测——映射输出与请求形状."""
+"""#518/#519/#523 资金面接口 adapter 单测——映射输出与请求形状."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ def _adapter_with_response(
 
 @pytest.mark.unit
 class TestCapitalFlowsAdapters:
-    """六接口共用 _fetch_daily_frame：映射列契约 + kd=T+1 + 参数归一."""
+    """共用 _fetch_daily_frame：映射列契约 + kd=T+1 + 参数归一."""
 
     def test_moneyflow_mapping_output(self) -> None:
         adapter, client = _adapter_with_response(
@@ -87,58 +87,6 @@ class TestCapitalFlowsAdapters:
         assert row["winner_rate"] == pytest.approx(21.21)
         assert row["knowledge_date"] == date(2026, 10, 1)
 
-    def test_hk_hold_drops_redundant_columns_keeps_exchange(self) -> None:
-        adapter, _ = _adapter_with_response(
-            pl.DataFrame(
-                {
-                    "code": ["90519"],
-                    "trade_date": ["20260930"],
-                    "ts_code": ["600519.SH"],
-                    "name": ["貴州茅台"],
-                    "vol": [86831284.0],
-                    "ratio": [6.91],
-                    "exchange": ["SH"],
-                }
-            )
-        )
-        frame = adapter.fetch_hk_hold(trade_date="2026-09-30")
-        assert frame.columns == [
-            "source_ticker",
-            "trade_date",
-            "knowledge_date",
-            "vol",
-            "ratio",
-            "exchange",
-            "hk_hold_rows_before_collapse",
-        ]
-
-    def test_hsgt_top10_preserves_stopped_disclosure_nulls(self) -> None:
-        """2024-08 改制后 buy/sell/net_amount 停披为 null——原样保留不填零."""
-        adapter, _ = _adapter_with_response(
-            pl.DataFrame(
-                {
-                    "trade_date": ["20260930"],
-                    "ts_code": ["000333.SZ"],
-                    "name": ["美的集团"],
-                    "close": [80.1],
-                    "change": [-1.56],
-                    "rank": [4],
-                    "market_type": ["3"],
-                    "amount": [1388236346.0],
-                    "net_amount": [None],
-                    "buy": [None],
-                    "sell": [None],
-                }
-            )
-        )
-        frame = adapter.fetch_hsgt_top10(trade_date="2026-09-30")
-        row = frame.row(0, named=True)
-        assert row["buy"] is None
-        assert row["net_amount"] is None
-        assert row["pct_change"] == pytest.approx(-1.56)
-        assert row["rank"] == 4
-        assert row["market_type"] == "3"
-
     def test_top_list_reason_kept_in_output(self) -> None:
         adapter, _ = _adapter_with_response(
             pl.DataFrame(
@@ -192,21 +140,7 @@ class TestCapitalFlowsAdapters:
 
 @pytest.mark.unit
 class TestEventKeyCollapse:
-    """#626 事件接口同披露键确定性收敛（源端两类同键多行形态）."""
-
-    def _hk_hold_rows(self) -> pl.DataFrame:
-        # 2026-06-30 实证形态：同标的两个北向持有者代码，vol/ratio 各异
-        return pl.DataFrame(
-            {
-                "code": ["30271", "78678"],
-                "trade_date": ["20260630", "20260630"],
-                "ts_code": ["603062.SH", "603062.SH"],
-                "name": ["信捷电气", "信捷电气"],
-                "vol": [5980314.0, 245360.0],
-                "ratio": [0.17, 0.66],
-                "exchange": ["SH", "SH"],
-            }
-        )
+    """#626 事件接口同披露键确定性收敛."""
 
     def _top_list_rows(self) -> pl.DataFrame:
         # 2020-02-03 实证形态：同 (标的, 日, 原因) 冗余行，float_values
@@ -231,15 +165,11 @@ class TestEventKeyCollapse:
         }
         return pl.DataFrame(base)
 
-    def test_hk_hold_collapses_multi_holder_rows_order_independent(self) -> None:
-        forward, reversed_ = (
-            self._frame_rows_order("hk_hold", self._hk_hold_rows(), rev)
-            for rev in (False, True)
+    def _conflicting_top_list_rows(self) -> pl.DataFrame:
+        return self._top_list_rows().with_columns(
+            pl.Series("float_values", [4952800000.0, 5100000000.0]),
+            pl.Series("net_amount", [188780096.7, 199000000.0]),
         )
-        assert forward.height == 1
-        assert reversed_.height == 1
-        # 同一行集合无论源端返回顺序如何都选出同一行（重试幂等）
-        assert forward.equals(reversed_)
 
     def test_top_list_keeps_most_complete_row(self) -> None:
         adapter, _ = _adapter_with_response(self._top_list_rows())
@@ -277,27 +207,6 @@ class TestEventKeyCollapse:
         assert forward["buy"].to_list() == [19999999.99, 27461627.53, 27461627.53]
         assert forward.equals(reversed_)
 
-    def test_hsgt_top10_exact_duplicate_rows_collapse(self) -> None:
-        row = {
-            "trade_date": ["20261016", "20261016"],
-            "ts_code": ["000333.SZ", "000333.SZ"],
-            "name": ["美的集团", "美的集团"],
-            "close": [80.1, 80.1],
-            "change": [-1.56, -1.56],
-            "rank": [4, 4],
-            "market_type": ["3", "3"],
-            "amount": [1388236346.0, 1388236346.0],
-            "net_amount": [None, None],
-            "buy": [None, None],
-            "sell": [None, None],
-        }
-        forward, reversed_ = (
-            self._frame_rows_order("hsgt_top10", pl.DataFrame(row), rev)
-            for rev in (False, True)
-        )
-        assert forward.height == 1
-        assert forward.equals(reversed_)
-
     def test_moneyflow_same_key_rows_pass_through_uncollapsed(self) -> None:
         # moneyflow 逐标的单行契约：不收敛，真重复交 DQ unique 响亮失败
         rows = pl.DataFrame(
@@ -332,10 +241,8 @@ class TestEventKeyCollapse:
     ) -> pl.DataFrame:
         adapter, _ = _adapter_with_response(rows.reverse() if reverse else rows)
         fetch = {
-            "hk_hold": lambda: adapter.fetch_hk_hold(trade_date="2026-06-30"),
             "top_list": lambda: adapter.fetch_top_list(trade_date="2020-02-03"),
             "top_inst": lambda: adapter.fetch_top_inst(trade_date="2026-09-22"),
-            "hsgt_top10": lambda: adapter.fetch_hsgt_top10(trade_date="2026-10-16"),
         }[dataset]
         return fetch().sort("source_ticker")
 
@@ -351,13 +258,12 @@ class TestEventKeyCollapse:
             warnings.append((message, kwargs))
 
         monkeypatch.setattr(capital_flows.logger, "warning", fake_warning)
-        adapter, _ = _adapter_with_response(self._hk_hold_rows())
-        frame = adapter.fetch_hk_hold(trade_date="2026-06-30")
-        assert frame["hk_hold_rows_before_collapse"].unique().to_list() == [2]
+        adapter, _ = _adapter_with_response(self._conflicting_top_list_rows())
+        frame = adapter.fetch_top_list(trade_date="2020-02-03")
         assert frame.height == 1
         conflicting = [w for w in warnings if "conflicting" in str(w[0])]
         assert conflicting, "真冲突形态必须留下 warning 痕迹"
-        assert conflicting[0][1]["differing_columns"] == ["ratio", "vol"]
+        assert conflicting[0][1]["differing_columns"] == ["float_values", "net_amount"]
 
     def test_benign_null_redundancy_does_not_warn(
         self, monkeypatch: pytest.MonkeyPatch
@@ -376,128 +282,29 @@ class TestEventKeyCollapse:
         assert not [w for w in warnings if "conflicting" in w]
 
     def test_equal_null_count_group_matches_legacy_hash_rule(self) -> None:
-        """F1a 兼容钉：空值数持平的组，胜者=旧 #519 纯哈希 keep-last 规则.
-
-        存量 top_inst（2026-09-22+）按旧规则写入；重拉按新规则时仅
-        组内空值数有差的组可能换行，空值持平组必须逐位一致，否则
-        VERIFY_IDENTICAL 重拉整批陪葬。旧规则在同一 transform 后帧上
-        复算（哈希覆盖列集必须一致）。
-        """
+        """F1a 兼容钉：空值数持平的组，胜者=旧 #519 纯哈希 keep-last 规则."""
         from ditto_data.sources.tushare.adapters.capital_flows import (
             _collapse_same_key_rows,
         )
         from ditto_data.sources.tushare.processors.mappings import (
-            HK_HOLD_MAPPING,
+            TOP_LIST_MAPPING,
         )
         from ditto_data.sources.tushare.processors.transformer import (
             TushareDataTransformer,
         )
 
         transformed = TushareDataTransformer.transform(
-            self._hk_hold_rows(), "hk_hold", HK_HOLD_MAPPING
+            self._conflicting_top_list_rows(), "top_list", TOP_LIST_MAPPING
         )
         legacy_pick = (
             transformed.with_columns(_dedupe_hash=pl.struct(pl.all()).hash())
             .sort("_dedupe_hash")
-            .unique(subset=["source_ticker", "trade_date"], keep="last")
+            .unique(subset=["source_ticker", "trade_date", "reason"], keep="last")
             .drop("_dedupe_hash")
         )
         current = _collapse_same_key_rows(
-            "hk_hold", transformed, ("source_ticker", "trade_date")
+            "top_list", transformed, ("source_ticker", "trade_date", "reason")
         )
-        assert current.select(["vol", "ratio"]).equals(
-            legacy_pick.select(["vol", "ratio"])
+        assert current.select(["float_values", "net_amount"]).equals(
+            legacy_pick.select(["float_values", "net_amount"])
         )
-
-
-def _top10_holders_rows() -> pl.DataFrame:
-    """top10 两接口共用响应形状（2026-11-01 代理实测字段）."""
-    return pl.DataFrame(
-        {
-            "ts_code": ["600000.SH", "600000.SH"],
-            "ann_date": ["20260320", "20260320"],
-            "end_date": ["20251231", "20251231"],
-            "holder_name": ["上海国际集团有限公司", "香港中央结算有限公司"],
-            "hold_amount": [3.1575e9, 1.2e9],
-            "hold_ratio": [16.9272, 6.4],
-            "hold_float_ratio": [21.159, 7.9],
-            "hold_change": [0.0, None],
-            "holder_type": ["一般企业", "一般企业"],
-        }
-    )
-
-
-@pytest.mark.unit
-class TestTop10HoldersAdapters:
-    """#627 前十股东两榜：公告日锚（kd=ann_date 非 T+1）+ 同披露键收敛."""
-
-    def test_top10_holders_mapping_output(self) -> None:
-        adapter, client = _adapter_with_response(_top10_holders_rows())
-
-        frame = adapter.fetch_top10_holders(ann_date="2026-03-20")
-
-        kwargs = client.query.call_args.kwargs
-        assert kwargs["api_name"] == "top10_holders"
-        assert kwargs["ann_date"] == "20260320"
-        assert frame.columns == [
-            "source_ticker",
-            "report_date",
-            "knowledge_date",
-            "holder_name",
-            "hold_amount",
-            "hold_ratio",
-            "hold_float_ratio",
-            "hold_change",
-            "holder_type",
-        ]
-        row = frame.filter(pl.col("holder_name") == "上海国际集团有限公司").row(
-            0, named=True
-        )
-        # 披露锚数据集：知识日=公告日（对照日频事件的 T+1）
-        assert row["knowledge_date"] == date(2026, 3, 20)
-        assert row["report_date"] == date(2025, 12, 31)
-        assert row["hold_amount"] == pytest.approx(3.1575e9)
-        # hold_change 0=不变、null=新进——原值保留不填零
-        hkscc = frame.filter(pl.col("holder_name") == "香港中央结算有限公司")
-        assert hkscc.row(0, named=True)["hold_change"] is None
-
-    def test_top10_holders_period_and_range_params_forwarded(self) -> None:
-        adapter, client = _adapter_with_response(_top10_holders_rows())
-
-        adapter.fetch_top10_holders(
-            ts_code="600000.SH", start_date="2014-01-01", end_date="2014-12-31"
-        )
-        kwargs = client.query.call_args.kwargs
-        assert kwargs["ts_code"] == "600000.SH"
-        assert kwargs["start_date"] == "20140101"
-        assert kwargs["end_date"] == "20141231"
-
-        adapter.fetch_top10_holders(period="20231231")
-        assert client.query.call_args.kwargs["period"] == "20231231"
-
-    def test_top10_holders_same_key_collapses_most_complete_row(self) -> None:
-        rows = _top10_holders_rows()
-        # 同披露键冗余行：hold_float_ratio null/有值差异（top_list 同形态）
-        redundant = rows.with_columns(
-            pl.lit(None, dtype=pl.Float64).alias("hold_float_ratio")
-        )
-        adapter, _ = _adapter_with_response(pl.concat([rows, redundant]))
-
-        frame = adapter.fetch_top10_holders(ann_date="2026-03-20")
-
-        assert frame.height == 2
-        # 最完整行（hold_float_ratio 非空）胜出——两键冗余对全部收敛到有值行
-        assert frame["hold_float_ratio"].null_count() == 0
-        assert set(frame["hold_float_ratio"].to_list()) == {21.159, 7.9}
-
-    def test_top10_floatholders_mapping_output(self) -> None:
-        adapter, client = _adapter_with_response(_top10_holders_rows())
-
-        frame = adapter.fetch_top10_floatholders(ann_date="2026-03-20")
-
-        kwargs = client.query.call_args.kwargs
-        assert kwargs["api_name"] == "top10_floatholders"
-        assert set(frame["holder_name"].to_list()) == {
-            "上海国际集团有限公司",
-            "香港中央结算有限公司",
-        }

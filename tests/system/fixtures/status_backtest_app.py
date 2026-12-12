@@ -13,19 +13,21 @@ from ditto_application.commands.strategy import (
 )
 from ditto_apps.registry.container import make_app_container
 from ditto_data.models.metadata import InstrumentRegistration
-from ditto_data.storage.metadata.instrument.instrument_writer import InstrumentWriter
-from ditto_data.storage.metadata.universe.universe_writer import UniverseWriter
+from ditto_data.state.universe_store import UniverseWriter
 from ditto_platform.foundation import DataCache, SQLiteClient, SQLitePool
 from ditto_strategy.governance.service import GovernanceService
 from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
     StrategyCatalogService,
 )
 
+from tests.system.fixtures._lake_v2_seed import register_fixture_instrument
 from tests.system.fixtures.historical_backtest_app import (
     app,
     retain_empty_dividends,
     retain_history_payload,
 )
+
+_state = Path(os.environ["DITTO_STATE_ROOT"])
 
 _PERIOD = ("2014-10-01", "2014-11-28")
 retain_empty_dividends(_PERIOD)
@@ -37,23 +39,22 @@ def _retain(dataset: str, frame: pl.DataFrame) -> None:
 
 
 def _seed() -> tuple[pl.DataFrame, pl.DataFrame]:
-    pool = SQLitePool(
-        str(Path(os.environ["DITTO_STATE_ROOT"]) / "metadata/metadata.sqlite")
-    )
+    for iid, ticker in _STOCKS:
+        register_fixture_instrument(
+            _state,
+            iid,
+            InstrumentRegistration(
+                source_ticker=ticker,
+                ticker=ticker[:6],
+                name="历史状态固定样例",
+                exchange="SZSE",
+                asset_class="stock",
+                list_date="2000-01-01",
+            ),
+        )
+    pool = SQLitePool(str(_state / "metadata/metadata.sqlite"))
     client = SQLiteClient(pool)
     try:
-        for iid, ticker in _STOCKS:
-            InstrumentWriter(client=client, cache=None).register(
-                iid,
-                InstrumentRegistration(
-                    source_ticker=ticker,
-                    ticker=ticker[:6],
-                    name="历史状态固定样例",
-                    exchange="SZSE",
-                    asset_class="stock",
-                    list_date="2000-01-01",
-                ),
-            )
         universe = UniverseWriter(client, DataCache())
         universe.create_universe("status_fixture", "历史状态固定样例")
         universe.add_constituents(
@@ -110,6 +111,19 @@ def _seed() -> tuple[pl.DataFrame, pl.DataFrame]:
         ).alias("is_st"),
         pl.lit("L").alias("list_status"),
     )
+    adj_factor = stocks.select(
+        "source_ticker", "trade_date", "knowledge_date"
+    ).with_columns(pl.lit(1.0).alias("adj_factor"))
+    stocks = stocks.filter(~halted)
+    _retain(
+        "stock_daily",
+        stocks.filter(
+            ~(
+                (pl.col("source_ticker") == "000001.SZ")
+                & (pl.col("trade_date") == date(2014, 10, 24))
+            )
+        ),
+    )
     _retain(
         "stock_status",
         status.filter(
@@ -128,22 +142,7 @@ def _seed() -> tuple[pl.DataFrame, pl.DataFrame]:
             pl.when(pl.col("is_st")).then(9.5).otherwise(9.0).alias("down_limit"),
         ),
     )
-    _retain(
-        "adj_factor",
-        stocks.select("source_ticker", "trade_date", "knowledge_date").with_columns(
-            pl.lit(1.0).alias("adj_factor")
-        ),
-    )
-    stocks = stocks.filter(~halted)
-    _retain(
-        "stock_daily",
-        stocks.filter(
-            ~(
-                (pl.col("source_ticker") == "000001.SZ")
-                & (pl.col("trade_date") == date(2014, 10, 24))
-            )
-        ),
-    )
+    _retain("adj_factor", adj_factor)
     income = pl.DataFrame(
         [
             {

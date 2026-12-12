@@ -69,11 +69,13 @@ class TestFXQueryFacadeMappings:
 
 
 class TestFXQueryFacadeListBars:
-    """FXQueryFacade.list_bars — 委托到 MarketService 并传入 asset_class='fx'."""
+    """FXQueryFacade.list_bars — 委托到 MarketService.get_fx_commodity_bars."""
 
     def test_delegates_with_fx_asset_class(self) -> None:
-        service = MagicMock(spec=["list_bars"])
-        service.list_bars.return_value = pl.DataFrame({"close": [7.2]})
+        service = MagicMock(spec=["get_fx_commodity_bars"])
+        service.get_fx_commodity_bars.return_value = pl.DataFrame(
+            {"symbol": ["USDCNH.FXCM"], "trade_date": ["2024-01-02"], "close": [7.2]}
+        )
         facade = FXQueryFacade(market_service=service)
 
         result = facade.list_bars(
@@ -84,25 +86,21 @@ class TestFXQueryFacadeListBars:
         )
 
         assert len(result) == 1
-        service.list_bars.assert_called_once_with(
-            instrument_ids=[4_000_001],
+        service.get_fx_commodity_bars.assert_called_once_with(
+            symbols=["USDCNH.FXCM"],
             start="2024-01-01",
             end="2024-01-31",
-            asset_class="fx",
-            limit=100,
         )
 
     def test_delegates_with_none_optional_params(self) -> None:
-        service = MagicMock(spec=["list_bars"])
-        service.list_bars.return_value = pl.DataFrame()
+        service = MagicMock(spec=["get_fx_commodity_bars"])
+        service.get_fx_commodity_bars.return_value = pl.DataFrame()
         facade = FXQueryFacade(market_service=service)
 
         facade.list_bars(instrument_ids=[4_000_001])
 
-        service.list_bars.assert_called_once_with(
-            instrument_ids=[4_000_001],
+        service.get_fx_commodity_bars.assert_called_once_with(
+            symbols=["USDCNH.FXCM"],
             start=None,
             end=None,
-            asset_class="fx",
-            limit=None,
         )

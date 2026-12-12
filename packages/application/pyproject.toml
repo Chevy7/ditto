@@ -14,14 +14,12 @@ dependencies = [
     "ditto-backtest",
     "ditto-platform",
     "dishka",
-    "httpx",
     "loguru",
     "numpy",
     "orjson",
     "polars",
     "pydantic",
     "lightgbm>=4.7.0",
-    "tenacity",
 ]
 
 [build-system]

@@ -14,12 +14,24 @@ from ditto_data.catalog.contracts import (
     DataSchemaFingerprint,
 )
 from ditto_data.catalog.storage_policy import validate_catalog_storage_location
-from ditto_data.storage.base.sqlite_helpers import (
-    partition_keys_from_json,
-    partition_keys_json,
-)
 
 __all__ = ["SQLiteDataCatalog"]
+
+
+def partition_keys_json(partition_keys: tuple[str, ...]) -> str:
+    """Serialize partition keys to canonical JSON text."""
+    return orjson.dumps(list(partition_keys)).decode()
+
+
+def partition_keys_from_json(value: object) -> tuple[str, ...]:
+    """Deserialize canonical partition keys from JSON text."""
+    if value is None:
+        return ()
+    parsed: object = orjson.loads(str(value))
+    if not isinstance(parsed, list):
+        raise ValueError("partition keys payload must be a JSON list")
+    values = cast(list[object], parsed)
+    return tuple(str(item) for item in values)
 
 
 def _schema_columns_json(columns: tuple[str, ...]) -> str:

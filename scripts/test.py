@@ -14,11 +14,12 @@ task test 命令包装脚本
 - uv run --no-sync pytest -m sandbox_live  # 物理容器安全验收（显式运行）
 """
 
-import json
+import ast
 import os
+import re
 import subprocess
 import sys
-import tempfile
+import tomllib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,6 +27,7 @@ from pathlib import Path
 # scripts/ 不在 sys.path 上；引导仓库根后共享同一 fast 选择表达式。
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from tooling.quality.pytest_layering import _SERIAL_OPT_OUT_TREES
 from tooling.quality.test_selection import FAST_LANE_EXPR
 
 _UNIT_LANE_EXPR = (
@@ -51,6 +53,7 @@ _SHORT_VALUE_FLAGS = frozenset({"k", "m", "n", "c", "o", "p", "r", "W"})
 _LONG_VALUE_FLAGS = frozenset(
     {
         "--numprocesses",
+        "--maxprocesses",
         "--junitxml",
         "--junit-xml",
         "--rootdir",
@@ -96,6 +99,7 @@ _LAST_FAILED_FLAGS = frozenset({"--lf", "--last-failed", "--ff", "--failed-first
 @dataclass
 class _PitArgState:
     has_workers: bool = False
+    has_maxprocesses: bool = False
     has_marker: bool = False
     has_junit: bool = False
     has_info_only: bool = False
@@ -180,6 +184,8 @@ def _apply_long_option(
             state.parallel_workers = _worker_value_is_parallel(
                 value if sep else (next_arg or "")
             )
+        elif name == "--maxprocesses":
+            state.has_maxprocesses = True
         elif name in {"--junitxml", "--junit-xml"}:
             state.has_junit = True
         elif name == "--cov":
@@ -244,6 +250,7 @@ def build_pit_commands(
         return [cmd]
 
     commands: list[list[str]] = []
+    maxprocesses = [] if info.has_maxprocesses else ["--maxprocesses=4"]
     if parallel_targets is None or len(parallel_targets) > 0:
         commands.append(
             [
@@ -253,6 +260,7 @@ def build_pit_commands(
                 _PIT_PARALLEL_EXPR,
                 "-n",
                 "auto",
+                *maxprocesses,
                 *quiet,
                 "--no-cov",
                 *extra,
@@ -277,55 +285,160 @@ def build_pit_commands(
     return commands
 
 
-def _collect_pit_file_groups(
-    forwarded: Sequence[str],
-    environment: dict[str, str],
-) -> tuple[int, list[str], list[str]]:
-    """Collect PIT tests once via pytest_inventory and split into parallel/serial."""
-    with tempfile.TemporaryDirectory(prefix="ditto-pit-inventory-") as tmp_dir:
-        inventory_path = Path(tmp_dir) / "pit-inventory.json"
-        cmd = [
-            "pytest",
-            "-o",
-            "addopts=",
-            "--import-mode=importlib",
-            "-p",
-            "tooling.quality.pytest_inventory",
-            "--inventory-output",
-            str(inventory_path),
-            "--collect-only",
-            "-q",
-            "-m",
-            "pit",
-            *forwarded,
-        ]
-        completed = subprocess.run(
-            cmd, env=environment, capture_output=True, text=True, check=False
+_PIT_TOKEN_RE = re.compile(r"\bpit\b")
+_PIT_MARK_RE = re.compile(r"\bmark\.pit\b")
+_PYTESTMARK_RE = re.compile(r"\bpytestmark\b")
+_SERIAL_TOKEN_RE = re.compile(r"\bserial\b")
+
+
+def _file_matches_token(path: Path, pattern: re.Pattern[str]) -> bool:
+    """Return True if ``path`` matches ``pattern`` or cannot be read (fail-closed)."""
+    try:
+        return pattern.search(path.read_text(encoding="utf-8")) is not None
+    except OSError:
+        return True
+
+
+def _is_non_pit_marker_expr(node: ast.AST) -> bool:
+    """Return True iff AST node is provably composed solely of non-``pit`` marks."""
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        return all(_is_non_pit_marker_expr(elt) for elt in node.elts)
+    if isinstance(node, ast.Call):
+        return _is_non_pit_marker_expr(node.func)
+    if isinstance(node, ast.Attribute):
+        if node.attr == "pit":
+            return False
+        if isinstance(node.value, ast.Attribute) and node.value.attr == "mark":
+            return True
+        if isinstance(node.value, ast.Name) and node.value.id == "mark":
+            return True
+    return False
+
+
+def _node_may_add_pit_pytestmark(node: ast.AST) -> bool:
+    """Return True if an AST node mutates or dynamically assigns ``pytestmark``."""
+    if isinstance(node, ast.Assign):
+        return any(
+            isinstance(t, ast.Name) and t.id == "pytestmark" for t in node.targets
+        ) and not _is_non_pit_marker_expr(node.value)
+    if isinstance(node, ast.AnnAssign):
+        return (
+            isinstance(node.target, ast.Name)
+            and node.target.id == "pytestmark"
+            and (node.value is None or not _is_non_pit_marker_expr(node.value))
         )
-        if completed.returncode != 0:
-            if completed.stdout:
-                sys.stdout.write(completed.stdout)
-            if completed.stderr:
-                sys.stderr.write(completed.stderr)
-            return completed.returncode, [], []
-        if not inventory_path.is_file():
-            return _PYTEST_NO_TESTS_COLLECTED, [], []
-        raw: list[list[object]] = json.loads(inventory_path.read_text(encoding="utf-8"))
-        parallel_files = sorted(
-            {
-                str(nodeid).split("::", maxsplit=1)[0]
-                for nodeid, is_serial in raw
-                if not is_serial
-            }
-        )
-        serial_files = sorted(
-            {
-                str(nodeid).split("::", maxsplit=1)[0]
-                for nodeid, is_serial in raw
-                if is_serial
-            }
-        )
-        return 0, parallel_files, serial_files
+    if isinstance(node, ast.AugAssign):
+        return isinstance(node.target, ast.Name) and node.target.id == "pytestmark"
+    if isinstance(node, ast.Attribute):
+        return isinstance(node.value, ast.Name) and node.value.id == "pytestmark"
+    return False
+
+
+def _has_dynamic_or_pit_pytestmark(source: str) -> bool:
+    """Fail-closed check whether any ``pytestmark`` statement could add ``pit``."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return True
+    return any(_node_may_add_pit_pytestmark(node) for node in ast.walk(tree))
+
+
+def _file_may_have_pit_mark(path: Path) -> bool:
+    """Fail-closed check whether a test file can contain any ``pit``-marked item."""
+    try:
+        source = path.read_text(encoding="utf-8")
+    except OSError:
+        return True
+    if _PIT_MARK_RE.search(source) is not None:
+        return True
+    if _PIT_TOKEN_RE.search(source) is not None and "mark" in source:
+        return True
+    if _PYTESTMARK_RE.search(source) is not None:
+        return _has_dynamic_or_pit_pytestmark(source)
+    return False
+
+
+def _load_pit_test_roots(repo_root: Path) -> list[Path] | None:
+    """Resolve pytest testpath directories from ``pyproject.toml`` (fail-closed)."""
+    pyproject_path = repo_root / "pyproject.toml"
+    if not pyproject_path.is_file():
+        return None
+    try:
+        config = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+    raw_testpaths = (
+        config.get("tool", {}).get("pytest", {}).get("ini_options", {}).get("testpaths")
+    )
+    if not isinstance(raw_testpaths, list) or not raw_testpaths:
+        return None
+    if not all(isinstance(pattern, str) for pattern in raw_testpaths):
+        return None
+    test_roots = [
+        p
+        for pattern in raw_testpaths
+        for p in sorted(repo_root.glob(pattern))
+        if p.is_dir()
+    ]
+    return test_roots or None
+
+
+def _is_layer_implied_serial(rel_posix: str) -> bool:
+    """Mirror ``pytest_layering``: integration trees are serial unless opted out."""
+    parts = Path(rel_posix).parts
+    if "integration" not in parts:
+        return False
+    return not any(
+        rel_posix == tree or rel_posix.startswith(f"{tree}/")
+        for tree in _SERIAL_OPT_OUT_TREES
+    )
+
+
+def _discover_pit_file_groups(
+    repo_root: Path,
+) -> tuple[list[str], list[str]] | None:
+    """Split candidate PIT test files into (parallel, serial) without importing."""
+    root_conftest = repo_root / "conftest.py"
+    if root_conftest.is_file() and _file_matches_token(root_conftest, _PIT_TOKEN_RE):
+        return None
+    test_roots = _load_pit_test_roots(repo_root)
+    if test_roots is None:
+        return None
+
+    pit_trees = {
+        conftest.parent
+        for root in test_roots
+        for conftest in root.rglob("conftest.py")
+        if _file_matches_token(conftest, _PIT_TOKEN_RE)
+    }
+    serial_trees = {
+        conftest.parent
+        for root in test_roots
+        for conftest in root.rglob("conftest.py")
+        if _file_matches_token(conftest, _SERIAL_TOKEN_RE)
+    }
+
+    pit_files: list[str] = []
+    serial_files: list[str] = []
+    for root in test_roots:
+        for test_file in sorted(root.rglob("test_*.py")):
+            in_pit = any(
+                test_file.is_relative_to(tree) for tree in pit_trees
+            ) or _file_may_have_pit_mark(test_file)
+            if not in_pit:
+                continue
+            rel = test_file.relative_to(repo_root).as_posix()
+            layer_serial = _is_layer_implied_serial(rel)
+            if not layer_serial:
+                pit_files.append(rel)
+            is_serial = (
+                layer_serial
+                or any(test_file.is_relative_to(tree) for tree in serial_trees)
+                or _file_matches_token(test_file, _SERIAL_TOKEN_RE)
+            )
+            if is_serial:
+                serial_files.append(rel)
+    return sorted(set(pit_files)), sorted(set(serial_files))
 
 
 def _parallel_env(environment: dict[str, str]) -> dict[str, str]:
@@ -459,11 +572,11 @@ def main() -> int:
             or analysis.has_pyargs_or_argfile
         ):
             return run_pit_commands(build_pit_commands(forwarded), environment)
-        rc, parallel_files, serial_files = _collect_pit_file_groups(
-            forwarded, environment
-        )
-        if rc != 0:
-            return rc
+        repo_root = Path(__file__).resolve().parent.parent
+        groups = _discover_pit_file_groups(repo_root)
+        if groups is None:
+            return run_pit_commands(build_pit_commands(forwarded), environment)
+        parallel_files, serial_files = groups
         return run_pit_commands(
             build_pit_commands(
                 forwarded,

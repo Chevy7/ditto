@@ -96,3 +96,22 @@ def test_platform_scan_includes_filelock_runtime_dependency() -> None:
     result = _scan_external_pkg_imports(Path.cwd() / "packages" / "platform" / "src")
 
     assert "filelock" in result
+
+
+def test_bidirectional_external_check_covers_apps_backend_and_unused_deps(
+    tmp_path: Path,
+) -> None:
+    backend = tmp_path / "apps" / "backend"
+    src_dir = backend / "src" / "ditto_apps"
+    src_dir.mkdir(parents=True)
+    (src_dir / "__init__.py").write_text("__all__ = []\n", encoding="utf-8")
+    (src_dir / "app.py").write_text("import fastapi\n", encoding="utf-8")
+    (backend / "pyproject.toml").write_text(
+        '[project]\nname = "ditto-apps"\ndependencies = ["httpx"]\n',
+        encoding="utf-8",
+    )
+
+    errors = check_external_package_metadata(tmp_path)
+
+    assert any("missing external runtime dependencies ['fastapi']" in e for e in errors)
+    assert any("unused external runtime dependencies ['httpx']" in e for e in errors)

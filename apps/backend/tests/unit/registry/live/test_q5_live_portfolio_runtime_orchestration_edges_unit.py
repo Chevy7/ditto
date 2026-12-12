@@ -18,6 +18,7 @@ from ditto_application.commands.account import (
     ImportAccountBaselineCommand,
     ImportAccountBaselineHandler,
 )
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.processes.execution.eod_coordinator import (
     DatasetReadiness,
     EodStrategyOutcome,
@@ -47,15 +48,16 @@ from ditto_apps.operations.q5_live_portfolio_acceptance import (
 )
 from ditto_apps.registry.live import q5_live_portfolio_acceptance_runtime as runtime
 from ditto_backtest.data_feed import Slice
-from ditto_data.catalog.provider_payload import ProviderPayloadWriter
-from ditto_data.catalog.source_snapshot import ProviderSnapshotWriter
-from ditto_data.services.canonical_data import CanonicalDataService, CanonicalDataset
+from ditto_data.state.control_store import IngestionRunInput
 from ditto_kernel.identity import InstrumentId
 from ditto_strategy.alpha.models import TargetPortfolio
 from ditto_strategy.storage.sqlite.services.strategy_run_service import (
     StrategyRunLifecycleStore,
 )
-from scripts.evidence.published_valuation_fixture import publish_fixture_prices
+from scripts.evidence.published_valuation_fixture import (
+    open_fixture_lake_market,
+    publish_fixture_prices,
+)
 
 _T = TypeVar("_T")
 _OBSERVED_AT = datetime(2026, 9, 2, 8, tzinfo=UTC)
@@ -625,25 +627,6 @@ class _DecisionEvidence:
     readiness: dict[str, str]
 
 
-class _PayloadWriter:
-    def __init__(self, *, checksum: str, row_count: int) -> None:
-        self.checksum = checksum
-        self.row_count = row_count
-        self.calls = 0
-
-    def retain_payload(self, **_kwargs: object) -> object:
-        self.calls += 1
-        return SimpleNamespace(checksum=self.checksum, row_count=self.row_count)
-
-
-class _SnapshotWriter:
-    def __init__(self) -> None:
-        self.snapshots: list[object] = []
-
-    def append_snapshot(self, snapshot: object) -> None:
-        self.snapshots.append(snapshot)
-
-
 def _install_runtime_helpers(
     monkeypatch: pytest.MonkeyPatch,
     approved: ApprovedLivePortfolioAcceptance,
@@ -668,9 +651,6 @@ def _install_runtime_helpers(
         runtime,
         "_run_strategy",
         lambda *_args, **_kwargs: strategy_result,
-    )
-    monkeypatch.setattr(
-        runtime, "_approved_provider_snapshot", lambda _approved: "provider-snapshot"
     )
     monkeypatch.setattr(
         runtime,
@@ -699,8 +679,6 @@ def _install_runtime_helpers(
     ("stage", "expected_message"),
     [
         ("preview", "strategy preview drifted"),
-        ("payload-checksum", "retained provider payload differs"),
-        ("payload-count", "retained provider payload differs"),
         ("decision", "Daily Decision is not reviewable"),
     ],
 )
@@ -717,26 +695,13 @@ def test_runtime_closes_persistence_and_withholds_receipt_on_drift(
         approved,
         preview_weight=0.5 if stage == "preview" else 0.6,
     )
-    payload_writer = _PayloadWriter(
-        checksum=(
-            "wrong"
-            if stage == "payload-checksum"
-            else approved.provider_payload_checksum
-        ),
-        row_count=0 if stage == "payload-count" else 1,
-    )
-    snapshot_writer = _SnapshotWriter()
     decision = _DecisionEvidence(
         readiness={"status": "blocked" if stage == "decision" else "ready"}
     )
     container = _Container(
         {
             StrategyFacade: object(),
-            CanonicalDataService: CanonicalDataService(
-                approved.data_root / "canonical"
-            ),
-            ProviderPayloadWriter: payload_writer,
-            ProviderSnapshotWriter: snapshot_writer,
+            LakeMarketReader: open_fixture_lake_market(approved.data_root),
             GetPortfolioComparisonQuery: SimpleNamespace(get=lambda _request: {}),
             DailyDecisionQueryFacade: SimpleNamespace(
                 get_report_v2=lambda **_kwargs: decision
@@ -771,11 +736,6 @@ def test_runtime_success_closes_both_containers_and_authenticates_evidence(
     )
     source = _Source()
     source_container = _Container({SourceDataPort: source})
-    payload_writer = _PayloadWriter(
-        checksum=approved.provider_payload_checksum,
-        row_count=len(approved.provider_rows),
-    )
-    snapshot_writer = _SnapshotWriter()
     decision = _DecisionEvidence(readiness={"status": "review"})
     comparison_requests: list[PortfolioComparisonRequest] = []
 
@@ -786,11 +746,7 @@ def test_runtime_success_closes_both_containers_and_authenticates_evidence(
     main_container = _Container(
         {
             StrategyFacade: object(),
-            CanonicalDataService: CanonicalDataService(
-                approved.data_root / "canonical"
-            ),
-            ProviderPayloadWriter: payload_writer,
-            ProviderSnapshotWriter: snapshot_writer,
+            LakeMarketReader: open_fixture_lake_market(approved.data_root),
             GetPortfolioComparisonQuery: SimpleNamespace(get=comparison),
             DailyDecisionQueryFacade: SimpleNamespace(
                 get_report_v2=lambda **_kwargs: decision
@@ -819,8 +775,6 @@ def test_runtime_success_closes_both_containers_and_authenticates_evidence(
     assert source_container.closed
     assert main_container.closed
     assert source.calls == [{"trade_date": approved.signal_date}]
-    assert payload_writer.calls == 1
-    assert snapshot_writer.snapshots == ["provider-snapshot"]
     assert len(comparison_requests) == 1
     request = comparison_requests[0]
     assert request.data_version_ids == (approved.valuation_data_version_id,)
@@ -843,26 +797,14 @@ def test_valuation_preflight_refuses_before_any_acceptance_writes(
     from ditto_application.exceptions import AppQueryError
 
     approved = _approved(tmp_path)
-    service = CanonicalDataService(approved.data_root / "canonical")
     if invalid == "future-price":
-        bound = service.bind(approved.valuation_data_version_id)
-        datasets = {}
-        for name, definition in bound.manifest.datasets.items():
-            frame = service.read(bound, name)
-            if name == "stock_execution":
-                frame = frame.with_columns(
-                    pl.lit(datetime(2026, 9, 3, tzinfo=UTC)).alias("available_at")
-                )
-            datasets[name] = CanonicalDataset(
-                frame,
-                definition.date_column,
-                definition.key_columns,
-                definition.time_semantics,
-            )
+        # Cutoff at 14:00 CST (06:00 UTC) precedes the 15:00 CST close bar
+        # on 2026-09-02.
         approved = replace(
             approved,
-            valuation_data_version_id=service.publish(datasets, bound.manifest.inputs),
+            observed_at=datetime(2026, 9, 2, 6, tzinfo=UTC),
         )
+    lake_market = open_fixture_lake_market(approved.data_root)
     _install_approval(monkeypatch, approved)
     strategy_result, _, _ = _install_runtime_helpers(monkeypatch, approved)
     if invalid == "outside-holding":
@@ -872,18 +814,24 @@ def test_valuation_preflight_refuses_before_any_acceptance_writes(
     if invalid == "revoked-before-write":
 
         def revoke_during_preview(*_args, **_kwargs):
-            service.revoke(approved.valuation_data_version_id, "corrected input")
+            lake_market.control_store.record_ingestion_run(
+                IngestionRunInput(
+                    run_id="revoke-run",
+                    wave="daily",
+                    dataset_key="equity_daily",
+                    status="failed",
+                    source="fixture",
+                    error_message="corrected input",
+                    update_watermark_status="failed",
+                )
+            )
             return strategy_result
 
         monkeypatch.setattr(runtime, "_run_strategy", revoke_during_preview)
-    payload = _PayloadWriter(checksum=approved.provider_payload_checksum, row_count=1)
-    snapshots = _SnapshotWriter()
     container = _Container(
         {
-            CanonicalDataService: service,
+            LakeMarketReader: lake_market,
             StrategyFacade: object(),
-            ProviderPayloadWriter: payload,
-            ProviderSnapshotWriter: snapshots,
         }
     )
     monkeypatch.setattr(
@@ -896,7 +844,9 @@ def test_valuation_preflight_refuses_before_any_acceptance_writes(
         "_execute_eod",
         lambda *_args, **_kwargs: pytest.fail("unexpected EOD write"),
     )
-    with pytest.raises((AppQueryError, ValueError), match=r"price|absent|revoked"):
+    with pytest.raises(
+        (AppQueryError, ValueError), match=r"price|absent|revoked|failed"
+    ):
         runtime.run_live_portfolio_acceptance(
             {},
             approved_request_hash=approved.request_hash,
@@ -905,8 +855,6 @@ def test_valuation_preflight_refuses_before_any_acceptance_writes(
             source=_Source(),
             container_factory=lambda: container,
         )
-    assert payload.calls == 0
-    assert snapshots.snapshots == []
 
 
 def test_canonical_marks_value_existing_holdings_and_size_new_targets(
@@ -973,9 +921,7 @@ def test_canonical_marks_value_existing_holdings_and_size_new_targets(
         {
             **container.services,
             AccountLedgerQuery: AccountLedgerQuery(journal=journal),
-            CanonicalDataService: CanonicalDataService(
-                approved.data_root / "canonical"
-            ),
+            LakeMarketReader: open_fixture_lake_market(approved.data_root),
         }
     )
     monkeypatch.setattr(

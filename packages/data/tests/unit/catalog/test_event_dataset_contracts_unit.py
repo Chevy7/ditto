@@ -15,15 +15,13 @@ _EVENT_DATASETS = (
     "limit_list",
     "top_list",
     "top_inst",
-    "hk_hold",
-    "hsgt_top10",
 )
 
 _DQ_RULES_DIR = Path(__file__).parents[5] / "config" / "default" / "dq_rules"
 
 
 def test_event_datasets_resolve_to_event_frequency() -> None:
-    """五个事件型数据集的 spec frequency 必须保持 event."""
+    """事件型数据集的 spec frequency 必须保持 event."""
     for dataset_id in _EVENT_DATASETS:
         spec = resolve_dataset_spec(dataset_id)
         assert spec.frequency == "event", (
@@ -52,13 +50,11 @@ def test_event_dataset_dq_rules_have_no_calendar_completeness() -> None:
 
 
 def test_event_dataset_primary_keys_carry_event_dimensions() -> None:
-    """事件维度（reason/exalter+side/limit_type/market_type）必须进主键."""
+    """事件维度（reason/exalter+side/limit_type）必须进主键."""
     expected_dimensions = {
         "limit_list": "limit_type",
         "top_list": "reason",
         "top_inst": "exalter",
-        "hk_hold": "knowledge_date",
-        "hsgt_top10": "market_type",
     }
     for dataset_id, dimension in expected_dimensions.items():
         spec = resolve_dataset_spec(dataset_id)

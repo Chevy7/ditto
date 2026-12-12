@@ -11,13 +11,14 @@ from unittest.mock import MagicMock
 import polars as pl
 import pytest
 from ditto_application.exceptions import AppCommandError, AppQueryError
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.mutation_idempotency import build_mutation_idempotency
 from ditto_application.processes.research.create_factor_evaluation_run import (
     CreateFactorEvaluationRun,
     CreateFactorEvaluationRunRequest,
 )
 from ditto_application.queries.evaluation import FactorEvaluationFacade
-from ditto_data.services.canonical_data import CanonicalDataService
+from ditto_data.state.control_store import DatasetWatermarkRow, StateControlStore
 from ditto_features.evaluation.input_identity import FactorEvaluationInput
 from ditto_features.evaluation.sample import (
     FactorEvaluationSample,
@@ -33,16 +34,34 @@ from ditto_platform.foundation import SQLiteClient, SQLitePool
 _OPERATION = "research_create_factor_evaluation_run"
 
 
-def _canonical():
-    canonical = MagicMock(spec=CanonicalDataService)
-    canonical.bind.return_value.manifest.inputs.limitations = ()
-    return canonical
+_VERSION_ID = "lake-v2:equity_daily:gen-1"
+
+
+def _lake_market() -> MagicMock:
+    store = MagicMock(spec=StateControlStore)
+    store.get_watermark.return_value = DatasetWatermarkRow(
+        dataset_key="equity_daily",
+        wave="wave1",
+        source="tushare",
+        latest_business_date=date(2026, 1, 31),
+        lake_generation_id=1,
+        status="ready",
+        row_count=100,
+        degraded_reason=None,
+        optional_skip=False,
+        updated_at="2026-01-31T08:00:00Z",
+    )
+    store.latest_generation_id.return_value = 1
+    lake = MagicMock(spec=LakeMarketReader)
+    lake.control_store = store
+    lake.version_id.return_value = _VERSION_ID
+    return lake
 
 
 def _series(n_dates: int = 3) -> FactorEvaluationSeries:
     dates = [f"2026-01-0{index + 1}" for index in range(n_dates)]
     return FactorEvaluationSeries(
-        input_identity=FactorEvaluationInput("1" * 64, "factor-run", "2" * 64, ()),
+        input_identity=FactorEvaluationInput(_VERSION_ID, "factor-run", "2" * 64, ()),
         sample=FactorEvaluationSample(
             asset_class="etf",
             scope_key="equities",
@@ -169,7 +188,7 @@ def process(
     clock: Iterator[datetime],
 ) -> CreateFactorEvaluationRun:
     return CreateFactorEvaluationRun(
-        canonical=_canonical(),
+        lake_market=_lake_market(),
         facade=facade,
         store=store,
         clock=lambda: next(clock),
@@ -203,7 +222,7 @@ def test_create_failure_leaves_no_fake_artifacts(
         details={"reason": "MATERIALIZED_INPUT_MISSING"},
     )
     process = CreateFactorEvaluationRun(
-        canonical=_canonical(),
+        lake_market=_lake_market(),
         facade=facade,
         store=store,
         clock=lambda: datetime(2026, 11, 12, tzinfo=UTC),
@@ -219,7 +238,7 @@ def test_empty_evaluation_window_fails_closed(
     facade = MagicMock(spec=FactorEvaluationFacade)
     facade.evaluate_series.return_value = _series(n_dates=0)
     process = CreateFactorEvaluationRun(
-        canonical=_canonical(),
+        lake_market=_lake_market(),
         facade=facade,
         store=store,
         clock=lambda: datetime(2026, 11, 12, tzinfo=UTC),
@@ -241,7 +260,7 @@ def test_empty_ic_axis_fails_as_window_empty(
         ic=pl.DataFrame(schema={"trade_date": pl.String, "ic": pl.Float64}),
     )
     process = CreateFactorEvaluationRun(
-        canonical=_canonical(),
+        lake_market=_lake_market(),
         facade=facade,
         store=store,
         clock=lambda: datetime(2026, 11, 12, tzinfo=UTC),
@@ -265,7 +284,7 @@ def test_short_ls_nav_axis_fails_as_window_empty(
         ),
     )
     process = CreateFactorEvaluationRun(
-        canonical=_canonical(),
+        lake_market=_lake_market(),
         facade=facade,
         store=store,
         clock=lambda: datetime(2026, 11, 12, tzinfo=UTC),

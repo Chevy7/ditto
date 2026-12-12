@@ -44,10 +44,17 @@ _rsi_specs: dict[str, FactorSpec] = {
     f"rsi_{n}": FactorSpec(
         id=f"rsi_{n}",
         expression=(
-            f"100 - 100 / (1 + ts_mean(returns_1, {n}) / ts_mean(abs(returns_1), {n}))"
+            "if_else("
+            + f"ts_mean(max2(returns_1, 0), {n}) "
+            + f"+ ts_mean(max2(-returns_1, 0), {n}) == 0, "
+            + "50, "
+            + f"100 * ts_mean(max2(returns_1, 0), {n}) "
+            + f"/ (ts_mean(max2(returns_1, 0), {n}) "
+            + f"+ ts_mean(max2(-returns_1, 0), {n}))"
+            + ")"
         ),
         dependencies=("returns_1",),
-        description=f"Relative Strength Index (window={n})",
+        description=f"Relative Strength Index (window={n}, bounded [0, 100])",
     )
     for n in (14, 6)
 }

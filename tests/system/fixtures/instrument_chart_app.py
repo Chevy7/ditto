@@ -10,26 +10,18 @@ from zoneinfo import ZoneInfo
 
 import polars as pl
 from ditto_apps.registry.fresh_runtime import create_fresh_runtime
-from ditto_apps.scripts.data_kd_stock_correction import apply_dataset, scan_dataset
-from ditto_data.catalog.source_snapshot import ProviderSnapshot
-from ditto_data.config.data_store import DataStoreSettings
-from ditto_data.di.capital import CapitalProvider
-from ditto_data.ingestion.ingestion_log_store import IngestionLogStore
 from ditto_data.models.metadata import InstrumentRegistration
-from ditto_data.observability.metrics import register_metrics
-from ditto_data.services.capital_store import CapitalStore
-from ditto_data.storage.metadata.instrument.instrument_writer import InstrumentWriter
-from ditto_data.storage.runtime.ingestion.ingestion_log_reader import IngestionLogReader
-from ditto_data.storage.runtime.ingestion.ingestion_log_writer import IngestionLogWriter
 from ditto_platform.foundation import (
-    FileLockManager,
-    OnDuplicate,
-    ParquetStore,
     SQLiteClient,
     SQLitePool,
 )
 
+from tests.system.fixtures._lake_v2_seed import (
+    register_fixture_instrument,
+    write_fixture_dataset,
+)
 from tests.system.fixtures.retained_payload import (
+    FixtureSnapshot,
     publish_fixture_etf_nav,
     publish_fixture_market,
     retain_fixture_payload,
@@ -114,7 +106,7 @@ def _adj_frame(instrument_id: int) -> pl.DataFrame:
 def _seed_retained_charts(
     client: SQLiteClient, state_root: Path, calendar: pl.DataFrame
 ) -> None:
-    retained: dict[str, tuple[ProviderSnapshot, pl.DataFrame]] = {}
+    retained: dict[str, tuple[FixtureSnapshot, pl.DataFrame]] = {}
     for dataset, frames in (
         ("calendar", [calendar]),
         ("etf_daily", [_bars_frame(ETF_ID, 4.0), _bars_frame(ETF_NO_NAV_ID, 3.0)]),
@@ -199,8 +191,8 @@ def _seed_retained_charts(
     )
 
 
-def _seed_corrected_capital(client: SQLiteClient, state: Path) -> None:
-    """Real writers and correction feed the browser profile; twelve descending facts."""
+def _seed_corrected_capital(state: Path) -> None:
+    """Seed Lake v2 margin-trading facts for the browser profile; twelve days."""
     days = [
         date.fromisoformat("2026-" + day)
         for day in (
@@ -218,222 +210,129 @@ def _seed_corrected_capital(client: SQLiteClient, state: Path) -> None:
             "11-03",
         )
     ]
-    register_metrics()
-    provider = CapitalProvider()
-    settings = DataStoreSettings(data_root=state)
-    store = CapitalStore(
-        provider.capital_readers(client, settings),
-        provider.capital_writers(client, settings, FileLockManager(state / "locks")),
-    )
-    known = [day + timedelta(days=1) for day in days]
-    store.save_margin_trading(
+    write_fixture_dataset(
+        state,
+        "margin_trading",
         pl.DataFrame(
             {
                 "instrument_id": [STOCK_ID] * len(days),
                 "trade_date": days,
-                "knowledge_date": known,
-                "effective_from": known,
-                "effective_to": [None] * len(days),
                 "margin_buy_balance": [100_000_000.0 + i for i in range(len(days))],
             }
-        )
-    )
-    apply_dataset(
-        "margin_trading",
-        scan_dataset("margin_trading", conn=client.conn, data_root=state),
-        conn=client.conn,
-        data_root=state,
-        capital_store=store,
-        log_store=IngestionLogStore(
-            IngestionLogReader(client), IngestionLogWriter(client)
         ),
-        run_at=datetime(2026, 11, 7, tzinfo=UTC),
     )
 
 
 def _seed(root: Path) -> None:
-    create_fresh_runtime(root / "state")
-    pool = SQLitePool(str(root / "state/metadata/metadata.sqlite"))
+    state = root / "state"
+    create_fresh_runtime(state)
+    pool = SQLitePool(str(state / "metadata/metadata.sqlite"))
     client = SQLiteClient(pool)
-    writer = InstrumentWriter(client=client, cache=None)
-    writer.register(
-        ETF_ID,
-        InstrumentRegistration(
-            source_ticker="510300.SH",
-            ticker="510300",
-            name="沪深300ETF-图表验收",
-            exchange="SSE",
-            asset_class="etf",
-            list_date="2012-05-28",
-        ),
-    )
-    writer.register(
-        STOCK_ID,
-        InstrumentRegistration(
-            source_ticker="600519.SH",
-            ticker="600519",
-            name="贵州茅台-图表验收",
-            exchange="SSE",
-            asset_class="stock",
-            list_date="2001-08-27",
-        ),
-    )
-    writer.register(
-        ETF_NO_NAV_ID,
-        InstrumentRegistration(
-            source_ticker="159915.SZ",
-            ticker="159915",
-            name="创业板ETF-无净值验收",
-            exchange="SZSE",
-            asset_class="etf",
-            list_date="2011-12-09",
-        ),
-    )
-    writer.register(
-        ETF_CROSS_BORDER_ID,
-        InstrumentRegistration(
-            source_ticker="513100.SH",
-            ticker="513100",
-            name="跨境ETF-比较验收",
-            exchange="SSE",
-            asset_class="etf",
-            list_date="2020-01-01",
-        ),
-    )
-    reference = "snapshot:recorded:etf-system"
-    rows = [
-        (ETF_ID, "tracking_index", "000300.SH", "index", "2025-01-01"),
-        (ETF_NO_NAV_ID, "tracking_index", "000300.SH", "index", "2025-01-01"),
-        (ETF_CROSS_BORDER_ID, "tracking_index", "NDX", "index", "2025-01-01"),
-        (ETF_ID, "asset_class", "A股宽基", "text", "2026-01-01"),
-        (ETF_NO_NAV_ID, "asset_class", "A股宽基", "text", "2026-01-01"),
-        (ETF_CROSS_BORDER_ID, "asset_class", "跨境股票", "text", "2026-01-01"),
-        (ETF_ID, "management_fee", "0.5", "%/year", "2026-01-01"),
-        (ETF_NO_NAV_ID, "management_fee", "0.2", "%/year", "2026-01-01"),
-        (ETF_ID, "aum", "500000000", "CNY", "2026-05-20"),
-        (ETF_CROSS_BORDER_ID, "price_close", "1.2", "CNY", "2026-05-20"),
-        (ETF_CROSS_BORDER_ID, "nav", "1.1", "CNY", "2026-05-18"),
-    ]
-    client.executemany(
-        """INSERT INTO etf_reference_observation
-           (instrument_id, field, value, unit, observed_on, published_at,
-            effective_from, source, source_snapshot_id)
-           VALUES (?, ?, ?, ?, ?, '2026-05-21T09:00:00Z', ?,
-                   'recorded', ?)""",
-        [
-            [instrument_id, field, value, unit, observed_on, observed_on, reference]
-            for instrument_id, field, value, unit, observed_on in rows
-        ],
-    )
-    tracking_days: list[date] = []
-    day = date(2026, 5, 20)
-    while len(tracking_days) < 253:
-        if day.weekday() < 5:
-            tracking_days.append(day)
-        day -= timedelta(days=1)
-    tracking_days.reverse()
-    client.executemany(
-        "INSERT OR IGNORE INTO trading_calendar (trade_date, is_open) VALUES (?, 1)",
-        [[day.isoformat()] for day in tracking_days],
-    )
-    client.executemany(
-        """INSERT INTO etf_reference_observation
-           (instrument_id, field, value, unit, observed_on, published_at,
-            effective_from, source, source_snapshot_id)
-           VALUES (?, ?, ?, ?, ?, '2026-05-21T09:00:00Z', ?, 'recorded', ?)""",
-        [
-            [
-                ETF_ID,
-                field,
-                str(100 * 1.01**index),
-                unit,
-                day.isoformat(),
-                day.isoformat(),
-                reference,
-            ]
-            for index, day in enumerate(tracking_days)
-            for field, unit in (
-                ("nav_total_return", "CNY:nav_total_return"),
-                ("benchmark_total_return", "CNY:index_total_return:000300.SH"),
-            )
-        ],
-    )
-    client.commit()
-    store = ParquetStore(
-        root / "state",
-        key_columns=("instrument_id", "trade_date"),
-        date_column="trade_date",
-        instrument_column="instrument_id",
-    )
-    store.write(
-        "market/etf/bars",
-        pl.concat(
-            [_bars_frame(ETF_ID, base=4.0), _bars_frame(ETF_NO_NAV_ID, base=3.0)]
-        ),
-        OnDuplicate.ERROR.value,
-        year=2026,
-    )
-    store.write(
-        "market/stock/bars",
-        _bars_frame(STOCK_ID, base=1500.0),
-        OnDuplicate.ERROR.value,
-        year=2026,
-    )
-    disclosed_store = ParquetStore(
-        root / "state",
-        key_columns=("instrument_id", "trade_date", "knowledge_date"),
-        date_column="trade_date",
-        instrument_column="instrument_id",
-    )
-    disclosed_store.write(
-        "market/stock/adj", _adj_frame(STOCK_ID), OnDuplicate.ERROR.value, year=2026
-    )
-    # 第一只 ETF 有净值(可得路径), 第二只不播净值(不可得降级路径)
-    nav_rows = [
-        {
-            "instrument_id": ETF_ID,
-            "trade_date": day.isoformat(),
-            "unit_nav": round(3.8 + ((index * 11) % 19) * 0.02, 4),
-        }
-        for index, day in enumerate(_TRADING_DAYS)
-    ]
-    publish_fixture_etf_nav(
-        client,
-        root / "state",
-        pl.DataFrame(nav_rows),
-        observed=datetime(2026, 5, 21, 9, tzinfo=UTC),
-    )
-    # ETF candidate comparison and chart use the same retained calendar.
-    open_days = {day.isoformat() for day in tracking_days}
-    # 页面默认研究日期/截至日期按交易所时区的"今天"（上海比 UTC 早 8 小时，
-    # UTC 傍晚运行时上海已滚到次日）；日历必须覆盖服务端按上海日期钳制后的
-    # end_date 才有完整权威，否则图表 fail closed。
-    today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
-    cursor = tracking_days[-1] + timedelta(days=1)
-    while cursor <= today:
-        if cursor.weekday() < 5:
-            open_days.add(cursor.isoformat())
-        cursor += timedelta(days=1)
-    # 与生产 trade_cal 一致，payload 覆盖区间内每个自然日（周末为闭市行）。
-    calendar_days: list[str] = []
-    calendar_open: list[bool] = []
-    day_cursor = tracking_days[0]
-    while day_cursor <= today:
-        calendar_days.append(day_cursor.isoformat())
-        calendar_open.append(day_cursor.isoformat() in open_days)
-        day_cursor += timedelta(days=1)
-    _seed_retained_charts(
-        client,
-        root / "state",
-        pl.DataFrame({"trade_date": calendar_days, "is_open": calendar_open}),
-    )
-    client.executemany(
-        "INSERT OR IGNORE INTO trading_calendar (trade_date, is_open) VALUES (?, 1)",
-        [[day] for day in sorted(open_days)],
-    )
-    client.commit()
-    _seed_corrected_capital(client, root / "state")
-    pool.close_all()
+    try:
+        register_fixture_instrument(
+            state,
+            ETF_ID,
+            InstrumentRegistration(
+                source_ticker="510300.SH",
+                ticker="510300",
+                name="沪深300ETF-图表验收",
+                exchange="SSE",
+                asset_class="etf",
+                list_date="2012-05-28",
+            ),
+            etf_category="A股宽基",
+        )
+        register_fixture_instrument(
+            state,
+            STOCK_ID,
+            InstrumentRegistration(
+                source_ticker="600519.SH",
+                ticker="600519",
+                name="贵州茅台-图表验收",
+                exchange="SSE",
+                asset_class="stock",
+                list_date="2001-08-27",
+            ),
+        )
+        register_fixture_instrument(
+            state,
+            ETF_NO_NAV_ID,
+            InstrumentRegistration(
+                source_ticker="159915.SZ",
+                ticker="159915",
+                name="创业板ETF-无净值验收",
+                exchange="SZSE",
+                asset_class="etf",
+                list_date="2011-12-09",
+            ),
+            etf_category="A股宽基",
+        )
+        register_fixture_instrument(
+            state,
+            ETF_CROSS_BORDER_ID,
+            InstrumentRegistration(
+                source_ticker="513100.SH",
+                ticker="513100",
+                name="跨境ETF-比较验收",
+                exchange="SSE",
+                asset_class="etf",
+                list_date="2020-01-01",
+            ),
+            etf_category="跨境股票",
+            settlement_cycle=0,
+            nav_lag_days=1,
+        )
+        tracking_days: list[date] = []
+        day = date(2026, 5, 20)
+        while len(tracking_days) < 253:
+            if day.weekday() < 5:
+                tracking_days.append(day)
+            day -= timedelta(days=1)
+        tracking_days.reverse()
+
+        # ETF candidate comparison and chart use the same retained calendar.
+        open_days = {day.isoformat() for day in tracking_days}
+        # 页面默认研究日期/截至日期按交易所时区的"今天"（上海比 UTC 早 8 小时，
+        # UTC 傍晚运行时上海已滚到次日）；日历必须覆盖服务端按上海日期钳制后的
+        # end_date 才有完整权威，否则图表 fail closed。
+        today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
+        cursor = tracking_days[-1] + timedelta(days=1)
+        while cursor <= today:
+            if cursor.weekday() < 5:
+                open_days.add(cursor.isoformat())
+            cursor += timedelta(days=1)
+        # 与生产 trade_cal 一致，payload 覆盖区间内每个自然日（周末为闭市行）。
+        calendar_days: list[str] = []
+        calendar_open: list[bool] = []
+        day_cursor = tracking_days[0]
+        while day_cursor <= today:
+            calendar_days.append(day_cursor.isoformat())
+            calendar_open.append(day_cursor.isoformat() in open_days)
+            day_cursor += timedelta(days=1)
+        _seed_retained_charts(
+            client,
+            state,
+            pl.DataFrame({"trade_date": calendar_days, "is_open": calendar_open}),
+        )
+        # 第一只 ETF 有净值(可得路径), 第二只不播净值(不可得降级路径)；
+        # 净值作为 etf_daily 列叠加，必须在 etf_daily 发布后写入。
+        nav_rows = [
+            {
+                "instrument_id": ETF_ID,
+                "trade_date": day.isoformat(),
+                "unit_nav": round(3.8 + ((index * 11) % 19) * 0.02, 4),
+            }
+            for index, day in enumerate(_TRADING_DAYS)
+        ]
+        publish_fixture_etf_nav(
+            client,
+            state,
+            pl.DataFrame(nav_rows),
+            observed=datetime(2026, 5, 21, 9, tzinfo=UTC),
+        )
+        _seed_corrected_capital(state)
+    finally:
+        pool.close_all()
 
 
 _seed(_root)

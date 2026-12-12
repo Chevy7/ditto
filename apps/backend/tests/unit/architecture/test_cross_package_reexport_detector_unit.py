@@ -117,6 +117,26 @@ def test_detector_ignores_private_cross_import_in_strict_leaf_scope(
     assert find_cross_package_exports(tmp_path) == []
 
 
+def test_detector_covers_apps_backend_cross_package_exports(tmp_path: Path) -> None:
+    src = tmp_path / "apps" / "backend" / "src" / "ditto_apps" / "shim.py"
+    src.parent.mkdir(parents=True)
+    src.write_text(
+        "from ditto_data.state.control_store import StateControlStore\n"
+        "__all__ = ['StateControlStore']\n",
+        encoding="utf-8",
+    )
+
+    assert find_cross_package_exports(tmp_path) == [
+        CrossPackageExport(
+            path=src.relative_to(tmp_path).as_posix(),
+            exported_name="StateControlStore",
+            imported_from="ditto_data.state.control_store",
+            owner_package="apps",
+            source_package="data",
+        )
+    ]
+
+
 def test_detector_ignores_function_local_imports(tmp_path: Path) -> None:
     src = tmp_path / "packages" / "execution" / "src" / "ditto_execution" / "model.py"
     src.parent.mkdir(parents=True)

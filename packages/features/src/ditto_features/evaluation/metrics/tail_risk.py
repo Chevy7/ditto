@@ -55,9 +55,10 @@ def tail_risk_metrics(ls_daily: pl.Series) -> TailRiskMetrics:
     worst_99 = sorted_vals.slice(0, cutoff_99)
     cvar_99 = scalar_to_float(worst_99.mean())
 
-    # Skewness and excess kurtosis.
+    # Skewness and excess kurtosis (Polars kurtosis defaults to fisher=True,
+    # which already returns excess kurtosis relative to normal = 0.0).
     skewness = scalar_to_float(ls_daily.skew())
-    kurtosis = scalar_to_float(ls_daily.kurtosis()) - 3.0
+    kurtosis = scalar_to_float(ls_daily.kurtosis(fisher=True))
 
     # Max single day loss.
     max_single_day_loss = scalar_to_float(ls_daily.min())
@@ -85,42 +86,28 @@ def grinold_kahn_ir(
     periods_per_year: int = 244,
 ) -> float:
     """
-    Compute the Grinold-Kahn Information Ratio using the Fundamental Law.
+    Compute annualized Grinold-Kahn Information Ratio using the Fundamental Law.
 
-    ``IR = IC * sqrt(BR_effective)``
+    ``IR = mean_ic * sqrt(BR_effective)``
 
-    where ``IC = mean_ic / ic_std`` and ``BR_effective`` is computed using
-    the Gordon Ritter autocorrelation correction:
+    where ``breadth`` is the annualized number of independent decision bets per
+    year and ``BR_effective`` applies AR(1) serial-correlation adjustment across
+    the ``rebalance_freq`` holding interval:
 
-    ``BR_effective = BR * (1 - rho^2) / (1 - 2*rho*cos(pi/T) + rho^2)``
+    ``rho_eff = rho ** rebalance_freq``
+    ``BR_effective = breadth * (1 - rho_eff) / (1 + rho_eff)``
 
-    with ``rho = ic_autocorr_lag1`` and ``T = periods_per_year``.
-
-    Args:
-        mean_ic: Mean IC value.
-        ic_std: IC standard deviation.
-        ic_autocorr_lag1: IC autocorrelation at lag 1.
-        breadth: Strategy breadth (e.g. n_dates * (n_quantiles - 1) / n_quantiles).
-        rebalance_freq: Rebalancing frequency in days.
-        periods_per_year: Number of periods per year.
-
-    Returns:
-        Grinold-Kahn IR. Returns 0.0 if ic_std is 0 or breadth is <= 0.
-
+    Positive IC autocorrelation strictly shrinks effective breadth; ``mean_ic``
+    (not ``mean_ic / ic_std``) enters the Fundamental Law.
     """
-    if ic_std == 0.0 or breadth <= 0:
+    _ = (ic_std, periods_per_year)
+    if breadth <= 0 or rebalance_freq <= 0:
         return 0.0
 
-    ic_ratio = mean_ic / ic_std
-    rho = ic_autocorr_lag1
-    t_periods = periods_per_year
-
-    denominator = 1 - 2 * rho * math.cos(math.pi / t_periods) + rho * rho
-    if denominator <= 0:
-        return 0.0
-
-    br_effective = breadth * (1 - rho * rho) / denominator
+    rho = max(-0.999, min(0.999, float(ic_autocorr_lag1)))
+    rho_eff = rho**rebalance_freq
+    br_effective = breadth * (1.0 - rho_eff) / (1.0 + rho_eff)
     if br_effective <= 0:
         return 0.0
 
-    return ic_ratio * math.sqrt(br_effective)
+    return mean_ic * math.sqrt(br_effective)

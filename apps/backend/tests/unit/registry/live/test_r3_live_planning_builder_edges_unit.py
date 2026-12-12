@@ -245,8 +245,8 @@ def test_snapshot_builder_signature_covers_planning_builder_call_kwargs() -> Non
         "data_root",
         "artifact_service",
         "catalog_service",
-        "snapshot_reader",
-        "lifecycle_reader",
+        "control_store",
+        "lake_query",
         "options",
     }
 

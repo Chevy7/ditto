@@ -21,19 +21,21 @@ from ditto_application.commands.strategy import (
 )
 from ditto_apps.registry.container import make_app_container
 from ditto_data.models.metadata import InstrumentRegistration
-from ditto_data.storage.metadata.instrument.instrument_writer import InstrumentWriter
-from ditto_data.storage.metadata.universe.universe_writer import UniverseWriter
+from ditto_data.state.universe_store import UniverseWriter
 from ditto_platform.foundation import DataCache, SQLiteClient, SQLitePool
 from ditto_strategy.governance.service import GovernanceService
 from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
     StrategyCatalogService,
 )
 
+from tests.system.fixtures._lake_v2_seed import register_fixture_instrument
 from tests.system.fixtures.historical_backtest_app import (
     app,
     retain_empty_dividends,
     retain_history_payload,
 )
+
+_state = Path(os.environ["DITTO_STATE_ROOT"])
 
 _PERIOD_A = ("2017-06-01", "2017-07-10")
 _PERIOD_B = ("2016-04-01", "2016-05-16")
@@ -156,24 +158,23 @@ def _fundamentals(
 
 def _seed() -> None:
     retain_empty_dividends(_PERIOD_A)
-    pool = SQLitePool(
-        str(Path(os.environ["DITTO_STATE_ROOT"]) / "metadata/metadata.sqlite")
-    )
+    for iid, ticker, listed, delisted in (*_STOCKS_A, _STOCK_B):
+        register_fixture_instrument(
+            _state,
+            iid,
+            InstrumentRegistration(
+                source_ticker=ticker,
+                ticker=ticker[:6],
+                name="退市固定样例",
+                exchange="SSE" if ticker.endswith(".SH") else "SZSE",
+                asset_class="stock",
+                list_date=listed,
+                delist_date=delisted,
+            ),
+        )
+    pool = SQLitePool(str(_state / "metadata/metadata.sqlite"))
     client = SQLiteClient(pool)
     try:
-        for iid, ticker, listed, delisted in (*_STOCKS_A, _STOCK_B):
-            InstrumentWriter(client=client, cache=None).register(
-                iid,
-                InstrumentRegistration(
-                    source_ticker=ticker,
-                    ticker=ticker[:6],
-                    name="退市固定样例",
-                    exchange="SSE" if ticker.endswith(".SH") else "SZSE",
-                    asset_class="stock",
-                    list_date=listed,
-                    delist_date=delisted,
-                ),
-            )
         universe = UniverseWriter(client, DataCache())
         universe.create_universe("delisting_fixture", "退市固定样例")
         universe.add_constituents(
@@ -334,13 +335,18 @@ def repair_status() -> dict[str, bool]:
 @app.post("/system-fixture/delisting/repair-exit-fact")
 def repair_exit_fact() -> dict[str, bool]:
     """Record the withheld delisting in the master the way ingestion would."""
-    pool = SQLitePool(
-        str(Path(os.environ["DITTO_STATE_ROOT"]) / "metadata/metadata.sqlite")
+    iid, ticker, listed, _ = _STOCK_B
+    register_fixture_instrument(
+        _state,
+        iid,
+        InstrumentRegistration(
+            source_ticker=ticker,
+            ticker=ticker[:6],
+            name="退市固定样例",
+            exchange="SSE" if ticker.endswith(".SH") else "SZSE",
+            asset_class="stock",
+            list_date=listed,
+            delist_date=_EXIT_FACT_B,
+        ),
     )
-    try:
-        InstrumentWriter(client=SQLiteClient(pool), cache=None).apply_delisting(
-            _STOCK_B[0], _EXIT_FACT_B
-        )
-    finally:
-        pool.close_all()
     return {"recorded": True}

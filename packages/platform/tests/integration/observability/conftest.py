@@ -108,11 +108,13 @@ def reset_observability_state() -> Iterator[None]:
     from ditto_platform.foundation import reset_for_testing
 
     snapshot = _snapshot_otel_api_globals()
-    _detach_otel_api_globals()
-    reset_for_testing()
-    yield
-    reset_for_testing()
-    _restore_otel_api_globals(snapshot)
+    try:
+        _detach_otel_api_globals()
+        reset_for_testing()
+        yield
+    finally:
+        reset_for_testing()
+        _restore_otel_api_globals(snapshot)
 
 
 class MetricReaderWrapper:
@@ -211,10 +213,11 @@ def meter_provider(metric_reader: InMemoryMetricReader) -> Iterator[MeterProvide
         views=duration_histogram_views,
     )
 
-    yield provider
-
-    # 清理
-    provider.shutdown()
+    try:
+        yield provider
+    finally:
+        # 清理
+        provider.shutdown()
 
 
 @pytest.fixture

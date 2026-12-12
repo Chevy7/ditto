@@ -136,15 +136,20 @@ def quantile_nav_series(
     q_ret_df: pl.DataFrame,
     *,
     n_quantiles: int,
+    holding_period: int = 1,
 ) -> pl.DataFrame:
-    """Cumulative NAV (base 1.0) per quantile from per-date mean returns."""
+    """Cumulative NAV (base 1.0) per quantile with holding-period normalization."""
+    if holding_period < 1:
+        msg = f"holding_period must be >= 1, got {holding_period}"
+        raise ValueError(msg)
     wide = _wide_quantile_column(q_ret_df, "mean_return", "q_")
     columns = [f"q_{q}" for q in range(1, n_quantiles + 1)]
+    divisor = float(holding_period)
     exprs: list[pl.Expr] = []
     for q in range(1, n_quantiles + 1):
         name = f"q_{q}"
         if name in wide.columns:
-            exprs.append((1.0 + pl.col(name)).cum_prod().alias(name))
+            exprs.append((1.0 + pl.col(name) / divisor).cum_prod().alias(name))
         else:
             exprs.append(pl.lit(None, dtype=pl.Float64).alias(name))
     return (
@@ -162,8 +167,12 @@ def ls_nav_series(
     *,
     top_quantile: int,
     bottom_quantile: int,
+    holding_period: int = 1,
 ) -> pl.DataFrame:
-    """Cumulative long-short NAV (base 1.0) from daily top-minus-bottom spread."""
+    """Cumulative long-short NAV (base 1.0) from overlapping cohort daily spread."""
+    if holding_period < 1:
+        msg = f"holding_period must be >= 1, got {holding_period}"
+        raise ValueError(msg)
     spread = (
         q_ret_df.filter(pl.col("quantile") == top_quantile)
         .select("trade_date", pl.col("mean_return").alias("top"))
@@ -176,7 +185,7 @@ def ls_nav_series(
             how="inner",
         )
         .sort("trade_date")
-        .with_columns(spread=pl.col("top") - pl.col("bottom"))
+        .with_columns(spread=(pl.col("top") - pl.col("bottom")) / float(holding_period))
     )
     return spread.select(
         "trade_date",

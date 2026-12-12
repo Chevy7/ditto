@@ -1,23 +1,18 @@
-"""Completed exact-snapshot adapter for Agent technical evidence."""
+"""Lake v2 generation-bound adapter for Agent technical analysis evidence."""
 
 from __future__ import annotations
 
 from dataclasses import asdict
 
-from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
-from ditto_data.ingestion.partition_state import PartitionLifecycleReader
-
-from ditto_application.catalog_freshness import (
-    aggregate_source_snapshot_ids,
-    observed_snapshot_ids,
-)
 from ditto_application.exceptions import AppQueryError
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.evidence_contracts import (
     EvidenceArtifactReference,
     EvidencePayloadReadModel,
     EvidenceTemporalContext,
     InstrumentTechnicalEvidenceQuery,
     InstrumentTechnicalEvidenceReadModel,
+    aggregate_source_snapshot_ids,
 )
 from ditto_application.queries.technical_analysis import (
     TechnicalAnalysisFacade,
@@ -54,17 +49,15 @@ def _snapshot_hash(snapshot_id: str) -> str:
 
 
 class InstrumentTechnicalEvidenceQueryFacade:
-    """Resolve completed stock history before computing Agent-visible evidence."""
+    """Resolve Lake v2 generation provenance before computing Agent-visible evidence."""
 
     def __init__(
         self,
         *,
-        snapshots: ProviderSnapshotReader,
-        lifecycle: PartitionLifecycleReader,
+        lake_market: LakeMarketReader,
         technical_analysis: TechnicalAnalysisFacade,
     ) -> None:
-        self._snapshots = snapshots
-        self._lifecycle = lifecycle
+        self._lake_market = lake_market
         self._technical_analysis = technical_analysis
 
     def get_evidence(
@@ -73,23 +66,32 @@ class InstrumentTechnicalEvidenceQueryFacade:
         query: InstrumentTechnicalEvidenceQuery,
         context: EvidenceTemporalContext,
     ) -> InstrumentTechnicalEvidenceReadModel:
-        """Compute a fixed-v1 analysis only under the exact observed host set."""
-        source_snapshot_ids = observed_snapshot_ids(
-            self._snapshots,
-            self._lifecycle,
-            dataset_ids=("stock_daily",),
-            knowledge_cutoff=context.knowledge_cutoff,
+        """Compute technical analysis evidence under Lake v2 generation provenance."""
+        master = self._lake_market.control_store.get_instrument(
+            int(query.instrument_id)
         )
+        dataset_key = (
+            "etf_daily"
+            if master is not None and master.asset_class == "etf"
+            else "equity_daily"
+        )
+        wm = self._lake_market.control_store.get_watermark(dataset_key)
+        if wm is None:
+            raise _error(
+                "TECHNICAL_EVIDENCE_SNAPSHOT_REQUIRED",
+                f"lake_watermark_missing_for_{dataset_key}",
+            )
+        source_snapshot_ids = (self._lake_market.version_id(dataset_key),)
         snapshot_set_id = aggregate_source_snapshot_ids(source_snapshot_ids)
         if snapshot_set_id is None:
             raise _error(
                 "TECHNICAL_EVIDENCE_SNAPSHOT_REQUIRED",
-                "completed_stock_daily_snapshot_set_missing",
+                "completed_lake_snapshot_set_missing",
             )
         if snapshot_set_id != context.source_snapshot_id:
             raise _error(
                 "TECHNICAL_EVIDENCE_SNAPSHOT_MISMATCH",
-                "host_snapshot_set_does_not_match_observed_history",
+                "host_snapshot_set_does_not_match_lake_generation",
                 expected_snapshot_set_id=snapshot_set_id,
                 actual_snapshot_set_id=context.source_snapshot_id,
             )

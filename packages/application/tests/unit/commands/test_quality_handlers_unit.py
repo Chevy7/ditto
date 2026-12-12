@@ -15,7 +15,10 @@ class TestCheckDataQualityHandler:
     """CheckDataQualityHandler — 数据质量检查 Command Handler."""
 
     def _make_handler(
-        self, *, engine: MagicMock | None = None, writer: MagicMock | None = None
+        self,
+        *,
+        engine: MagicMock | None = None,
+        control_store: MagicMock | None = None,
     ) -> tuple:
         """构建 CheckDataQualityHandler 及其 mock 依赖."""
         from ditto_application.commands.quality_check import (
@@ -28,12 +31,11 @@ class TestCheckDataQualityHandler:
             mock_engine.check.return_value = DQResult(
                 dataset="test", passed=True, issues=[]
             )
-        mock_writer = writer
 
         handler = CheckDataQualityHandler(
-            engine=mock_engine, quarantine_writer=mock_writer
+            engine=mock_engine, control_store=control_store
         )
-        return handler, mock_engine, mock_writer
+        return handler, mock_engine, control_store
 
     def test_handle_delegates_to_engine(self) -> None:
         """Handler 将 command 参数委托给 QualityEngine.check."""
@@ -124,7 +126,7 @@ class TestCheckDataQualityHandler:
         }
 
     def test_quarantine_writer_called_on_issues(self) -> None:
-        """有 issue 时 quarantine_writer.save_failed_data 被调用."""
+        """有 issue 时 control_store.record_dq_anomaly 被调用."""
         from ditto_data.quality.quality_types import DQIssue, DQLevel, DQSeverity
 
         mock_engine = MagicMock()
@@ -145,9 +147,9 @@ class TestCheckDataQualityHandler:
                 ),
             ],
         )
-        mock_writer = MagicMock()
+        mock_store = MagicMock()
 
-        handler, _, _ = self._make_handler(engine=mock_engine, writer=mock_writer)
+        handler, _, _ = self._make_handler(engine=mock_engine, control_store=mock_store)
         df = pl.DataFrame({"a": [1]})
 
         from ditto_application.contracts import CheckDataQualityCommand
@@ -155,10 +157,10 @@ class TestCheckDataQualityHandler:
         cmd = CheckDataQualityCommand(df=df, dataset="stock_daily")
         handler.handle(cmd)
 
-        mock_writer.save_failed_data.assert_called_once()
+        mock_store.record_dq_anomaly.assert_called_once()
 
     def test_no_quarantine_writer_skips_gracefully(self) -> None:
-        """无 quarantine_writer 时不报错."""
+        """无 control_store 时不报错."""
         from ditto_data.quality.quality_types import DQIssue, DQLevel, DQSeverity
 
         mock_engine = MagicMock()
@@ -177,7 +179,7 @@ class TestCheckDataQualityHandler:
             ],
         )
 
-        handler, _, _ = self._make_handler(engine=mock_engine, writer=None)
+        handler, _, _ = self._make_handler(engine=mock_engine, control_store=None)
         df = pl.DataFrame({"a": [1]})
 
         from ditto_application.contracts import CheckDataQualityCommand

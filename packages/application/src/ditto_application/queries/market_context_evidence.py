@@ -1,22 +1,16 @@
-"""Completed historical snapshot-set adapter for Agent MarketContext evidence."""
+"""Lake v2 generation-bound adapter for Agent MarketContext evidence."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 
-from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
-from ditto_data.ingestion.partition_state import PartitionLifecycleReader
-
-from ditto_application.catalog_freshness import (
-    aggregate_source_snapshot_ids,
-    market_context_snapshot_ids,
-    observed_snapshot_ids,
-)
 from ditto_application.exceptions import AppQueryError
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.evidence_contracts import (
     EvidencePayloadReadModel,
     EvidenceTemporalContext,
     MarketContextEvidenceReadModel,
+    aggregate_source_snapshot_ids,
 )
 from ditto_application.queries.market_context import (
     MarketContextFacade,
@@ -26,16 +20,13 @@ from ditto_application.queries.market_context import (
 
 __all__ = ["MARKET_CONTEXT_DATASETS", "MarketContextEvidenceQueryFacade"]
 
-MARKET_CONTEXT_DATASETS = (
-    "commodity_daily",
-    "fx_daily",
-    "global_index_daily",
+MARKET_CONTEXT_DATASETS: tuple[str, ...] = (
+    "equity_daily",
     "index_daily",
-    "index_weight",
-    "macro_indicators",
-    "stock_daily",
+    "macro_cn_macro",
+    "macro_us_fred",
 )
-_REQUIRED_DATASETS = frozenset({"index_daily", "stock_daily"})
+_REQUIRED_DATASETS = frozenset({"equity_daily", "index_daily"})
 
 
 def _error(code: str, reason: str, **details: object) -> AppQueryError:
@@ -68,17 +59,15 @@ def _payload(view: MarketContextView) -> Mapping[str, object]:
 
 
 class MarketContextEvidenceQueryFacade:
-    """Resolve the observed PIT snapshot set before reading MarketContext."""
+    """Resolve Lake v2 dataset generations before reading MarketContext evidence."""
 
     def __init__(
         self,
         *,
-        snapshots: ProviderSnapshotReader,
-        lifecycle: PartitionLifecycleReader,
+        lake_market: LakeMarketReader,
         market_context: MarketContextFacade,
     ) -> None:
-        self._snapshots = snapshots
-        self._lifecycle = lifecycle
+        self._lake_market = lake_market
         self._market_context = market_context
 
     def get_evidence(
@@ -86,35 +75,23 @@ class MarketContextEvidenceQueryFacade:
         *,
         context: EvidenceTemporalContext,
     ) -> MarketContextEvidenceReadModel:
-        """Read a context only when the host identity matches observed history."""
-        snapshot_ids = market_context_snapshot_ids(
-            self._snapshots,
-            self._lifecycle,
-            as_of=context.decision_time,
-            knowledge_cutoff=context.knowledge_cutoff,
-        )
-        if aggregate_source_snapshot_ids(snapshot_ids) != context.source_snapshot_id:
-            # Saved briefs may still pin the original full observed set.
-            legacy = observed_snapshot_ids(
-                self._snapshots,
-                self._lifecycle,
-                dataset_ids=MARKET_CONTEXT_DATASETS,
-                knowledge_cutoff=context.knowledge_cutoff,
-            )
-            if aggregate_source_snapshot_ids(legacy) == context.source_snapshot_id:
-                snapshot_ids = legacy
-        dataset_with_snapshot = {
-            snapshot.dataset_id
-            for snapshot_id in snapshot_ids
-            if (snapshot := self._snapshots.get_snapshot(snapshot_id)) is not None
-        }
-        missing_core = tuple(sorted(_REQUIRED_DATASETS - dataset_with_snapshot))
+        """Read a context only when Lake v2 generations match the host context."""
+        present_datasets: list[str] = []
+        for dataset_key in MARKET_CONTEXT_DATASETS:
+            if self._lake_market.control_store.get_watermark(dataset_key) is not None:
+                present_datasets.append(dataset_key)
+
+        missing_core = tuple(sorted(_REQUIRED_DATASETS - set(present_datasets)))
         if missing_core:
             raise _error(
                 "MARKET_CONTEXT_SNAPSHOT_REQUIRED",
-                "core_dataset_snapshot_missing",
+                "core_dataset_watermark_missing",
                 missing_datasets=missing_core,
             )
+
+        snapshot_ids = tuple(
+            self._lake_market.version_id(key) for key in present_datasets
+        )
         snapshot_set_id = aggregate_source_snapshot_ids(snapshot_ids)
         if snapshot_set_id is None:
             raise _error(
@@ -124,10 +101,11 @@ class MarketContextEvidenceQueryFacade:
         if snapshot_set_id != context.source_snapshot_id:
             raise _error(
                 "MARKET_CONTEXT_SNAPSHOT_MISMATCH",
-                "host_snapshot_set_does_not_match_observed_history",
+                "host_snapshot_set_does_not_match_lake_generations",
                 expected_snapshot_set_id=snapshot_set_id,
                 actual_snapshot_set_id=context.source_snapshot_id,
             )
+
         view = self._market_context.get_context(
             MarketContextRequest(
                 as_of=context.decision_time,

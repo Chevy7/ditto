@@ -5,9 +5,7 @@
 
 from __future__ import annotations
 
-import importlib.util
 from datetime import UTC, datetime
-from pathlib import Path
 from types import MappingProxyType
 
 import pytest
@@ -55,15 +53,14 @@ from ditto_risk.pre_trade import (
 )
 from ditto_strategy.alpha.context import StrategyContext
 from ditto_strategy.alpha.pipeline import StrategyPipeline
-
-_conftest_path = Path(__file__).parent / "conftest.py"
-_spec = importlib.util.spec_from_file_location("_conftest", _conftest_path)
-assert _spec is not None
-assert _spec.loader is not None
-_mod = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_mod)
-
-INITIAL_CASH = _mod.INITIAL_CASH
+from packages.backtest.tests.integration._helpers import (
+    INITIAL_CASH,
+    INSTRUMENT_IDS,
+    TRADE_DATES_3,
+    build_test_data_feed,
+    generate_3day_data,
+    write_parquet_data,
+)
 
 
 def _ob() -> OrderBook:
@@ -1231,12 +1228,6 @@ class TestSuspendedE2E:
             build_etf_rotation_pipeline,
         )
 
-        INSTRUMENT_IDS = _mod.INSTRUMENT_IDS
-        TRADE_DATES_3 = _mod.TRADE_DATES_3
-        build_test_data_feed = _mod.build_test_data_feed
-        generate_3day_data = _mod.generate_3day_data
-        write_parquet_data = _mod.write_parquet_data
-
         suspended_data: dict[int, pl.DataFrame] = {}
         for raw_iid in INSTRUMENT_IDS:
             iid = InstrumentId(raw_iid)
@@ -1365,12 +1356,6 @@ class TestExitOrderRules:
             ETFRotationConfig,
             build_etf_rotation_pipeline,
         )
-
-        INSTRUMENT_IDS = _mod.INSTRUMENT_IDS
-        TRADE_DATES_3 = _mod.TRADE_DATES_3
-        build_test_data_feed = _mod.build_test_data_feed
-        generate_3day_data = _mod.generate_3day_data
-        write_parquet_data = _mod.write_parquet_data
 
         data = generate_3day_data()
         # 确保 ETF-003 跌幅最大 → 会被 top_k=2 排除
@@ -1525,11 +1510,6 @@ class TestRuleRefsPreserved:
             ETFRotationConfig,
             build_etf_rotation_pipeline,
         )
-
-        INSTRUMENT_IDS = _mod.INSTRUMENT_IDS
-        build_test_data_feed = _mod.build_test_data_feed
-        generate_3day_data = _mod.generate_3day_data
-        write_parquet_data = _mod.write_parquet_data
 
         data = generate_3day_data()
         data_dir = write_parquet_data(tmp_path, data)

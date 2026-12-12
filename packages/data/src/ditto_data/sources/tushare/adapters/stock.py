@@ -394,10 +394,10 @@ class StockTushareAdapter(BaseTushareAdapter):
         return self.fetch_price_limits(trade_date, dataset="stock_limit")
 
     def fetch_price_limits(
-        self, trade_date: str, *, dataset: Literal["stock_limit", "etf_limit"]
+        self, trade_date: str, *, dataset: Literal["stock_limit"] = "stock_limit"
     ) -> pl.DataFrame:
-        """Read native per-session bounds using the same provider schema."""
-        endpoint = "stk_limit" if dataset == "stock_limit" else "etf_limit"
+        """Read native per-session stock price limits."""
+        endpoint = "stk_limit"
         with tushare_fetch_error_handler(dataset, endpoint):
             ts_date = trade_date.replace("-", "")
             response = self._client.query(

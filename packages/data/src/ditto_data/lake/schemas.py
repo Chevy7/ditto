@@ -107,7 +107,9 @@ LAKE_SCHEMAS: Final[dict[str, SchemaMap]] = {
         "report_type": pl.Int64,
         "update_flag": pl.Int64,
         "total_revenue": pl.Float64,
+        "operate_profit": pl.Float64,
         "n_income": pl.Float64,
+        "basic_eps": pl.Float64,
         "total_assets": pl.Float64,
         "total_liab": pl.Float64,
         "total_hldr_eqy_exc_min_int": pl.Float64,
@@ -127,6 +129,35 @@ LAKE_SCHEMAS: Final[dict[str, SchemaMap]] = {
         "profit_dedt_ttm": pl.Float64,
         "roe_q": pl.Float64,
         "fcff_ttm": pl.Float64,
+        "op_profit_q": pl.Float64,
+        "op_profit_ttm": pl.Float64,
+        "ocf_q": pl.Float64,
+        "ocf_ttm": pl.Float64,
+        "profit_dedt_q": pl.Float64,
+        "fcff_q": pl.Float64,
+        "eps_q": pl.Float64,
+        "eps_ttm": pl.Float64,
+        "total_assets": pl.Float64,
+        "total_liab": pl.Float64,
+        "total_equity": pl.Float64,
+        "roe_ttm": pl.Float64,
+        "roa_ttm": pl.Float64,
+        "gross_margin": pl.Float64,
+        "net_margin": pl.Float64,
+        "debt_to_assets": pl.Float64,
+        "current_ratio": pl.Float64,
+        "bps": pl.Float64,
+        "ocfps": pl.Float64,
+        "revenue_yoy_q": pl.Float64,
+        "net_profit_yoy_q": pl.Float64,
+        "op_profit_yoy_q": pl.Float64,
+        "profit_dedt_yoy_q": pl.Float64,
+        "eps_yoy_q": pl.Float64,
+        "roe_delta_yoy": pl.Float64,
+        "roe_stability_8q": pl.Float64,
+        "operating_leverage_yoy": pl.Float64,
+        "earnings_smoothness_8q": pl.Float64,
+        "growth_stability_8q": pl.Float64,
     },
     "equity_earnings_events": {
         "instrument_id": pl.Int64,
@@ -374,6 +405,46 @@ def empty_lake_frame(dataset_key: str) -> pl.DataFrame:
     return pl.DataFrame(schema=get_lake_schema(dataset_key))
 
 
+# Enriched optional columns added in Phase 1B that may be absent from minimal
+# callers and are filled with typed nulls during L1 schema alignment.
+_OPTIONAL_LAKE_COLUMNS: Final[dict[str, frozenset[str]]] = {
+    "equity_financial_raw": frozenset({"operate_profit", "basic_eps"}),
+    "equity_financial_ttm": frozenset(
+        {
+            "op_profit_q",
+            "op_profit_ttm",
+            "ocf_q",
+            "ocf_ttm",
+            "profit_dedt_q",
+            "fcff_q",
+            "eps_q",
+            "eps_ttm",
+            "total_assets",
+            "total_liab",
+            "total_equity",
+            "roe_ttm",
+            "roa_ttm",
+            "gross_margin",
+            "net_margin",
+            "debt_to_assets",
+            "current_ratio",
+            "bps",
+            "ocfps",
+            "revenue_yoy_q",
+            "net_profit_yoy_q",
+            "op_profit_yoy_q",
+            "profit_dedt_yoy_q",
+            "eps_yoy_q",
+            "roe_delta_yoy",
+            "roe_stability_8q",
+            "operating_leverage_yoy",
+            "earnings_smoothness_8q",
+            "growth_stability_8q",
+        }
+    ),
+}
+
+
 def validate_and_align_frame(
     dataset_key: str,
     frame: pl.DataFrame,
@@ -383,15 +454,22 @@ def validate_and_align_frame(
     """Validate L1 schema + primary-key uniqueness, cast dtypes, and sort."""
     spec = get_lake_dataset_spec(dataset_key)
     schema = get_lake_schema(dataset_key)
+    optional = _OPTIONAL_LAKE_COLUMNS.get(dataset_key, frozenset())
 
-    missing = [col for col in schema if col not in frame.columns]
+    missing = [
+        col for col in schema if col not in frame.columns and col not in optional
+    ]
     if missing:
         msg = f"L1 DQ reject for {dataset_key!r}: missing required columns {missing}"
         raise ValueError(msg)
 
     aligned = frame.select(
         [
-            pl.col(name).cast(dtype, strict=False).alias(name)
+            (
+                pl.col(name).cast(dtype, strict=False).alias(name)
+                if name in frame.columns
+                else pl.lit(None, dtype=dtype).alias(name)
+            )
             for name, dtype in schema.items()
         ]
     )

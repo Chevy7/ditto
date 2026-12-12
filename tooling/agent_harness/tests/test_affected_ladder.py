@@ -1027,8 +1027,8 @@ class TestRealRepository:
 
     def test_the_graph_covers_the_workspace(self, graph: ModuleGraph) -> None:
         assert graph.incomplete is False
-        assert len(graph.facts) > 3_000
-        assert len(graph.test_files) > 1_300
+        assert len(graph.facts) > 2_000
+        assert len(graph.test_files) > 900
         # A test that runs the exporter by path follows it, not an always-run.
         exporter = "tooling/contracts/export_openapi.py"
         assert exporter not in graph.always_selected

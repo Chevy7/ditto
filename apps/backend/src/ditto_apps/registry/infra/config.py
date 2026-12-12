@@ -11,16 +11,11 @@ from typing import Any
 
 from dishka import Provider, Scope, provide
 from ditto_application.artifact_evidence import ArtifactFileLayout
-from ditto_application.processes.ingestion.frozen_history import FreezeScratchLayout
 from ditto_application.settings import ResearchExecutionSettings, TradingSettings
 from ditto_data.config import DataSourceSettings, FileStorageSettings
 from ditto_data.config.data_source_validation import DataSourceValidationProvider
 from ditto_data.config.data_store import DataStoreSettings as _DataStoreSettings
 from ditto_data.quality.config import DQSettings
-from ditto_data.sources.reference_config import (
-    EtfReferenceConfigSource,
-    get_default_etf_reference_config_path,
-)
 from ditto_features.config import FeatureArtifactStoreSettings
 from ditto_platform.foundation import (
     ConfigInitCoordinator,
@@ -250,23 +245,9 @@ class ConfigProvider(Provider):
         return ConfigLoader(environment, config_root=runtime_paths.config_root)
 
     @provide
-    def etf_reference_config_source(
-        self, config_loader: ConfigLoader
-    ) -> EtfReferenceConfigSource:
-        """维护者确认的 ETF 参考事实声明源（#408）——按配置根解析默认声明文件。"""
-        return EtfReferenceConfigSource(
-            get_default_etf_reference_config_path(config_loader.config_root)
-        )
-
-    @provide
     def runtime_paths(self, environment: Environment) -> RuntimePaths:
         """提供部署层显式运行时路径。"""
         return load_runtime_paths(environment)
-
-    @provide
-    def freeze_scratch_layout(self, runtime_paths: RuntimePaths) -> FreezeScratchLayout:
-        """大池冻结中间产物物化布局：cache root 下 per-run 子目录（票 local-002）。"""
-        return FreezeScratchLayout(runtime_paths.cache_root / "freeze-scratch")
 
     @provide
     def artifact_file_layout(self, runtime_paths: RuntimePaths) -> ArtifactFileLayout:

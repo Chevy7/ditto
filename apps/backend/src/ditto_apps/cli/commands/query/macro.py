@@ -16,7 +16,7 @@ from ditto_apps.cli.utils.output import (
 )
 from ditto_apps.cli.utils.validation import validate_date_range
 from ditto_apps.models.macro import to_indicator_list
-from ditto_apps.registry.contexts import create_query_context
+from ditto_apps.registry.contexts.query import create_query_context
 
 # 支持的枚举值（字符串）
 _VALID_CATEGORIES = ("economic", "interest_rate", "exchange_rate", "money_supply")

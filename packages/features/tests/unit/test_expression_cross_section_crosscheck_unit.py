@@ -7,11 +7,10 @@ the engine ranked across the entire frame.
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import polars as pl
 import pytest
 from ditto_features.expression.contracts import evaluate_expression_steps
+from packages.features.tests.unit._expression_helpers import cx
 
 _ENTITY = "instrument_id"
 _TIME = "trade_date"
@@ -50,7 +49,7 @@ def _cs_winsorize_quantile(x: pl.Expr, lo: float, hi: float) -> pl.Expr:
     return x.clip(q_lo, q_hi)
 
 
-def test_cs_rank_single_date_matches_reference(cx: SimpleNamespace) -> None:
+def test_cs_rank_single_date_matches_reference() -> None:
     """cs_rank divides ranks by the finite count within one date group.
 
     A single date isolates the rank/len mapping from partition-boundary behavior.
@@ -67,9 +66,7 @@ def test_cs_rank_single_date_matches_reference(cx: SimpleNamespace) -> None:
 
 
 @pytest.mark.pit
-def test_cs_rank_multi_date_matches_reference(
-    sample_frame: pl.DataFrame, cx: SimpleNamespace
-) -> None:
+def test_cs_rank_multi_date_matches_reference(sample_frame: pl.DataFrame) -> None:
     """Later trade dates must not participate in an earlier date's rank."""
     (engine,) = cx.compile_call("cs_rank", cx.col("close"))
     assert sample_frame.select(engine.alias("rank"))["rank"].to_list() == pytest.approx(
@@ -78,9 +75,7 @@ def test_cs_rank_multi_date_matches_reference(
 
 
 @pytest.mark.pit
-def test_cs_rank_excludes_future_date_and_includes_same_date_peer(
-    cx: SimpleNamespace,
-) -> None:
+def test_cs_rank_excludes_future_date_and_includes_same_date_peer() -> None:
     """A future sentinel is inert, while a same-date peer changes the rank."""
     decision_rows = pl.DataFrame(
         {
@@ -117,9 +112,7 @@ def test_cs_rank_excludes_future_date_and_includes_same_date_peer(
     assert with_same_date_peer[: decision_rows.height] != baseline
 
 
-def test_cs_rank_with_nulls_matches_reference(
-    sample_frame: pl.DataFrame, cx: SimpleNamespace
-) -> None:
+def test_cs_rank_with_nulls_matches_reference(sample_frame: pl.DataFrame) -> None:
     """Null inputs receive no rank and leave the finite denominator."""
     (engine,) = cx.compile_call("cs_rank", cx.col("nullable"))
     assert sample_frame.select(engine.alias("rank"))["rank"].to_list() == pytest.approx(
@@ -147,9 +140,7 @@ def test_cs_rank_with_nulls_matches_reference(
 
 
 @pytest.mark.parametrize("name", ["cs_rank", "group_rank"])
-def test_rank_averages_finite_ties_in_either_input_order(
-    cx: SimpleNamespace, name: str
-) -> None:
+def test_rank_averages_finite_ties_in_either_input_order(name: str) -> None:
     """Two 10s share ranks 1 and 2 out of three finite observations."""
     df = pl.DataFrame(
         {
@@ -176,25 +167,18 @@ def test_rank_averages_finite_ties_in_either_input_order(
 
 @pytest.mark.pit
 def test_cs_rank_of_ts_mean_matches_materialized_reference(
-    sample_frame: pl.DataFrame, cx: SimpleNamespace
+    sample_frame: pl.DataFrame,
 ) -> None:
     """A PIT-safe history expression remains rankable within each trade date."""
     node = cx.call_node("cs_rank", cx.call_node("ts_mean", cx.col("close"), cx.num(2)))
     engine = cx.compile(node)
-    history = (
-        pl.col("close")
-        .shift(1)
-        .rolling_mean(window_size=2, min_samples=2)
-        .over(_ENTITY)
-    )
+    history = pl.col("close").rolling_mean(window_size=2, min_samples=2).over(_ENTITY)
     materialized = sample_frame.with_columns(history.alias("_history"))
     reference = _cs_rank(pl.col("_history"))
     cx.assert_expr_matches_reference(materialized, engine=engine, reference=reference)
 
 
-def test_cs_scale_matches_reference(
-    sample_frame: pl.DataFrame, cx: SimpleNamespace
-) -> None:
+def test_cs_scale_matches_reference(sample_frame: pl.DataFrame) -> None:
     engine = cx.compile_call("cs_scale", cx.col("close"))
     reference = _cs_scale(pl.col("close"))
     cx.assert_expr_matches_reference(sample_frame, engine=engine, reference=reference)
@@ -203,7 +187,7 @@ def test_cs_scale_matches_reference(
 @pytest.mark.pit
 @pytest.mark.parametrize("inner", ["cs_rank", "ts_mean"])
 def test_outer_history_materializes_inner_window_and_ignores_future(
-    sample_frame: pl.DataFrame, cx: SimpleNamespace, inner: str
+    sample_frame: pl.DataFrame, inner: str
 ) -> None:
     arguments = (
         (cx.col("close"),) if inner == "cs_rank" else (cx.col("close"), cx.num(2))
@@ -214,10 +198,12 @@ def test_outer_history_materializes_inner_window_and_ignores_future(
     inner_value = (
         _cs_rank(pl.col("close"))
         if inner == "cs_rank"
-        else pl.col("close").shift(1).rolling_mean(2).over(_ENTITY)
+        else pl.col("close").rolling_mean(window_size=2, min_samples=2).over(_ENTITY)
     )
     materialized = sample_frame.with_columns(inner_value.alias("_inner"))
-    reference = pl.col("_inner").shift(1).rolling_mean(2).over(_ENTITY)
+    reference = (
+        pl.col("_inner").rolling_mean(window_size=2, min_samples=2).over(_ENTITY)
+    )
     cx.assert_expr_matches_reference(materialized, engine=engine, reference=reference)
     cutoff = sample_frame[_TIME].max()
     past = sample_frame.filter(pl.col(_TIME) < cutoff)
@@ -232,33 +218,25 @@ def test_outer_history_materializes_inner_window_and_ignores_future(
     assert actual["value"].to_list() == baseline["value"].to_list()
 
 
-def test_cs_zscore_matches_reference(
-    sample_frame: pl.DataFrame, cx: SimpleNamespace
-) -> None:
+def test_cs_zscore_matches_reference(sample_frame: pl.DataFrame) -> None:
     engine = cx.compile_call("cs_zscore", cx.col("close"))
     reference = _cs_zscore(pl.col("close"))
     cx.assert_expr_matches_reference(sample_frame, engine=engine, reference=reference)
 
 
-def test_cs_demean_matches_reference(
-    sample_frame: pl.DataFrame, cx: SimpleNamespace
-) -> None:
+def test_cs_demean_matches_reference(sample_frame: pl.DataFrame) -> None:
     engine = cx.compile_call("cs_demean", cx.col("close"))
     reference = _cs_demean(pl.col("close"))
     cx.assert_expr_matches_reference(sample_frame, engine=engine, reference=reference)
 
 
-def test_cs_winsorize_sigma_matches_reference(
-    sample_frame: pl.DataFrame, cx: SimpleNamespace
-) -> None:
+def test_cs_winsorize_sigma_matches_reference(sample_frame: pl.DataFrame) -> None:
     engine = cx.compile_call("cs_winsorize", cx.col("close"), cx.num(1))
     reference = _cs_winsorize_sigma(pl.col("close"), n_sigma=1)
     cx.assert_expr_matches_reference(sample_frame, engine=engine, reference=reference)
 
 
-def test_cs_winsorize_quantile_matches_reference(
-    sample_frame: pl.DataFrame, cx: SimpleNamespace
-) -> None:
+def test_cs_winsorize_quantile_matches_reference(sample_frame: pl.DataFrame) -> None:
     engine = cx.compile_call(
         "cs_winsorize",
         cx.col("close"),
@@ -283,16 +261,12 @@ def group_frame() -> pl.DataFrame:
     )
 
 
-def test_group_rank_matches_reference(
-    group_frame: pl.DataFrame, cx: SimpleNamespace
-) -> None:
+def test_group_rank_matches_reference(group_frame: pl.DataFrame) -> None:
     (engine,) = cx.compile_call("group_rank", cx.col("close"), cx.col("sector"))
     assert group_frame.select(engine.alias("rank"))["rank"].to_list() == [0.5, 1.0] * 4
 
 
-def test_group_zscore_matches_reference(
-    group_frame: pl.DataFrame, cx: SimpleNamespace
-) -> None:
+def test_group_zscore_matches_reference(group_frame: pl.DataFrame) -> None:
     engine = cx.compile_call("group_zscore", cx.col("close"), cx.col("sector"))
     sector = [pl.col("trade_date"), pl.col("sector")]
     mean = pl.col("close").mean().over(sector)

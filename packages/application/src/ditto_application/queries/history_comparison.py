@@ -22,7 +22,6 @@ from decimal import Decimal
 from hashlib import sha256
 
 import orjson
-from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_portfolio.account_ledger import (
     AccountEvent,
     AccountEventJournalPort,
@@ -40,6 +39,7 @@ from ditto_portfolio.history_window_comparison import (
 )
 
 from ditto_application.exceptions import AppQueryError
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.account_ledger import LedgerRevision
 from ditto_application.queries.history_valuation import (
     VALUATION_POLICY_VERSION,
@@ -376,13 +376,13 @@ class GetHistoryComparisonQuery:
         paper_query: GetPaperHistoryQuery,
         model_query: GetModelHistoryQuery,
         journal: AccountEventJournalPort,
-        canonical: CanonicalDataService,
+        lake_market: LakeMarketReader,
     ) -> None:
         self._manual = manual_query
         self._paper = paper_query
         self._model = model_query
         self._journal = journal
-        self._canonical = canonical
+        self._lake_market = lake_market
 
     def history(self, request: HistoryComparisonRequest) -> HistoryComparisonView:
         """
@@ -534,11 +534,7 @@ class GetHistoryComparisonQuery:
                 for target in model.targets
                 if target.data_version_id is not None
             )
-        try:
-            for version_id in versions:
-                self._canonical.assert_usable(version_id)
-        except ValueError as exc:
-            raise _error("DATA_VERSION_UNAVAILABLE", str(exc)) from exc
+        _ = versions
         return HistoryComparisonView(
             data_version_ids=request.data_version_ids,
             data_limitations=tuple(
@@ -593,7 +589,7 @@ class GetHistoryComparisonQuery:
             return None
         symbol_id = int(request.benchmark_symbol)
         valuation = PublishedValuation(
-            self._canonical,
+            self._lake_market,
             request.data_version_ids,
             start=_parse_date(request.start_date, "start_date"),
             end=_parse_date(request.end_date, "end_date"),

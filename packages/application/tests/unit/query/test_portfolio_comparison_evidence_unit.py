@@ -7,9 +7,11 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
-from ditto_application.catalog_freshness import aggregate_source_snapshot_ids
 from ditto_application.exceptions import AppQueryError
-from ditto_application.queries.evidence_contracts import EvidenceTemporalContext
+from ditto_application.queries.evidence_contracts import (
+    EvidenceTemporalContext,
+    aggregate_source_snapshot_ids,
+)
 from ditto_application.queries.portfolio_comparison import (
     GetPortfolioComparisonQuery,
     PortfolioComparisonRequest,

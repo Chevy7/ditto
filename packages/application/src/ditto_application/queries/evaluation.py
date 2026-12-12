@@ -1,4 +1,4 @@
-"""App-layer factor evaluation facade."""
+"""App-layer factor evaluation facade (Data Layer v2 + QueryClock)."""
 
 from __future__ import annotations
 
@@ -6,10 +6,10 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import date
+from typing import Literal
 
 import polars as pl
 from ditto_data.errors.integrity import AdjustmentFactorMissingError
-from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_features.errors import DerivedError, DerivedNotFoundError
 from ditto_features.evaluation.evaluator import (
     EvaluationConfig,
@@ -22,35 +22,27 @@ from ditto_features.evaluation.series import (
     DEFAULT_ROLLING_IR_WINDOW,
     FactorEvaluationSeries,
 )
+from ditto_features.materialization.time_evidence import requires_membership_evidence
 from ditto_features.services import DerivedArtifactReader
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.published_membership import uses_decision_membership
-from ditto_application.queries.forward_return_service import ForwardReturnService
+from ditto_application.lake_market import LakeMarketReader
+from ditto_application.queries.forward_return_service import (
+    ForwardReturnOptions,
+    ForwardReturnService,
+)
+from ditto_application.research_dataset_inputs import parse_lake_version_id
 
-__all__ = ["EvaluationOptions", "FactorEvaluationFacade"]
+__all__ = [
+    "EvaluationOptions",
+    "FactorEvaluationFacade",
+    "validate_evaluation_input",
+]
 
 
 @dataclass(frozen=True)
 class EvaluationOptions:
-    """
-    评估配置参数.
-
-    Attributes:
-        start: 评估起始日期（``YYYY-MM-DD``）。``None`` 时取 artifact 中最早日期。
-        end: 评估结束日期（``YYYY-MM-DD``）。``None`` 时取 artifact 中最新日期。
-        holding_period: 前向收益持有期（交易日）。
-        n_quantiles: 分位组数。
-        asset_class: ``"stock"`` 或 ``"etf"``。
-        adj: 复权类型（``"none"``、``"qfq"``、``"hfq"``）。
-        run_regime_ic: 是否计算情景调整 IC（默认关闭）。
-        run_performance_attribution: 是否计算绩效归因（默认关闭）。
-        dataset_id: 评估使用的数据集标识。
-        catalog_snapshot_id: 评估绑定的目录快照或证据标识。
-        universe: 评估使用的 universe 标识。
-        cost_bps: 成本后收益指标使用的换手成本（bps）。
-
-    """
+    """评估配置参数."""
 
     start: str | None = None
     end: str | None = None
@@ -71,7 +63,7 @@ _DEFAULT_OPTIONS = EvaluationOptions()
 
 class FactorEvaluationFacade:
     """
-    App-layer entry point for factor evaluation.
+    App-layer entry point for factor evaluation over Lake v2.
 
     Coordinates artifact loading via :class:`DerivedArtifactReader`,
     forward-return computation via :class:`ForwardReturnService`, and
@@ -82,10 +74,10 @@ class FactorEvaluationFacade:
         self,
         *,
         artifact_reader: DerivedArtifactReader,
-        canonical: CanonicalDataService,
+        lake_market: LakeMarketReader,
     ) -> None:
         self._artifact_reader = artifact_reader
-        self._canonical = canonical
+        self._lake_market = lake_market
 
     def evaluate(
         self,
@@ -94,27 +86,7 @@ class FactorEvaluationFacade:
         *,
         options: EvaluationOptions = _DEFAULT_OPTIONS,
     ) -> FactorEvaluationReport:
-        """
-        评估单个因子并返回完整报告.
-
-        Args:
-            factor_id: 衍生 artifact 标识符。
-            version: artifact 版本。``None`` 时通过
-                :meth:`DerivedArtifactReader.resolve_offline_version` 解析当前
-                离线版本。解析失败（``DerivedError``）会被包装为
-                :class:`AppQueryError`，并在 details 中保留 ``factor_id``。
-            options: 评估配置。省略时使用合理默认值。
-
-        Returns:
-            :class:`FactorEvaluationReport`，``factor_id`` 与
-            ``factor_version`` 来自请求参数（version 为解析后的值）。
-
-        Raises:
-            AppQueryError: version 解析失败时抛出，保留原始 ``DerivedError``
-                为 ``__cause__``；无物化输入（空 artifact）时以
-                ``MATERIALIZED_INPUT_MISSING`` 明确缺失，不回退即时计算。
-
-        """
+        """评估单个因子并返回完整报告."""
         resolved_version = self._resolve_version(factor_id, version)
 
         factor_df, forward_returns, identity = self._read_factor_frame(
@@ -142,10 +114,7 @@ class FactorEvaluationFacade:
                 start=options.start,
                 end=options.end,
             )
-
-            self._canonical.assert_usable(identity.data_version_id)
-        # The evaluator defaults to factor_id="unknown". Stamp request-level
-        # identity and launch contract context so the report is auditable.
+            validate_evaluation_input(self._lake_market, identity)
         return replace(
             report,
             factor_id=factor_id,
@@ -166,12 +135,7 @@ class FactorEvaluationFacade:
         rolling_ir_window: int = DEFAULT_ROLLING_IR_WINDOW,
         saved_diagnostics: bool = False,
     ) -> FactorEvaluationSeries:
-        """
-        Compute per-date research diagnostics from pinned materialized inputs.
-
-        Saved diagnostics use separate gross H-session observations. The legacy
-        read-time path retains its historical series and offline access guard.
-        """
+        """Compute per-date research diagnostics from pinned materialized inputs."""
         resolved_version = self._resolve_version(factor_id, version)
 
         factor_df, forward_returns, identity = self._read_factor_frame(
@@ -247,7 +211,7 @@ class FactorEvaluationFacade:
                         label_exclusions=exclusions,
                     ),
                 )
-            self._canonical.assert_usable(identity.data_version_id)
+            validate_evaluation_input(self._lake_market, identity)
         return replace(
             series,
             factor_id=factor_id,
@@ -260,14 +224,6 @@ class FactorEvaluationFacade:
         factor_id: str,
         version: int | None,
     ) -> int:
-        """
-        解析 artifact 版本；version 为 None 时查询当前离线版本.
-
-        ``DerivedError`` 是 features 域异常（非 ``AppError`` 子类），必须包装为
-        :class:`AppQueryError` 以保持 application 边界异常语义，同时保留
-        ``__cause__`` 链与 ``factor_id`` 上下文。
-
-        """
         if version is not None:
             return version
         try:
@@ -291,43 +247,59 @@ class FactorEvaluationFacade:
         options: EvaluationOptions,
         saved_diagnostics: bool = False,
     ) -> tuple[pl.DataFrame, ForwardReturnService, FactorEvaluationInput]:
-        """Pin the actual run, align availability, and bind its label publication."""
+        """Pin the materialized run and bind its Lake v2 forward-return service."""
         try:
             published = self._artifact_reader.read_publication(
                 factor_id, resolved_version
             )
-            data_version_id = published.manifest.get("data_version_id")
+            raw_asset = options.asset_class or published.manifest.get("asset_class")
+            asset_class: Literal["stock", "etf"] = (
+                "etf" if str(raw_asset or "stock").lower() == "etf" else "stock"
+            )
+            dataset_key = "etf_daily" if asset_class == "etf" else "equity_daily"
+            data_version_id = published.manifest.get(
+                "data_version_id"
+            ) or self._lake_market.version_id(dataset_key)
             manifest_hash = published.manifest.get("manifest_hash")
             if not isinstance(data_version_id, str) or not isinstance(
                 manifest_hash, str
             ):
                 raise AppQueryError("factor input manifest identity missing")
-            bound = self._canonical.bind(data_version_id)
-            if published.manifest.get("data_limitations") != list(
-                bound.manifest.inputs.limitations
-            ):
-                raise AppQueryError(
-                    "factor input limitations differ from canonical publication"
-                )
+            raw_limits = published.manifest.get("data_limitations")
+            limitations = (
+                tuple(str(item) for item in raw_limits)
+                if isinstance(raw_limits, (list, tuple))
+                else ()
+            )
             identity = FactorEvaluationInput(
                 data_version_id,
                 published.run_id,
                 manifest_hash,
-                bound.manifest.inputs.limitations,
+                limitations,
             )
+            try:
+                cross_section = requires_membership_evidence(published.manifest)
+            except ValueError as exc:
+                raise AppQueryError(
+                    str(exc), details={"reason": "MEMBERSHIP_EVIDENCE_MISSING"}
+                ) from exc
+
             forward_returns = ForwardReturnService(
-                canonical=self._canonical,
-                publication=bound,
+                lake_market=self._lake_market,
                 factor_frame=published.frame,
-                saved_diagnostics=saved_diagnostics,
-                cross_section=uses_decision_membership(published.manifest),
-                decision_window=(
-                    date.fromisoformat(options.start)
-                    if options.start is not None
-                    else None,
-                    date.fromisoformat(options.end)
-                    if options.end is not None
-                    else None,
+                options=ForwardReturnOptions(
+                    asset_class=asset_class,
+                    data_version_id=data_version_id,
+                    saved_diagnostics=saved_diagnostics,
+                    cross_section=cross_section,
+                    decision_window=(
+                        date.fromisoformat(options.start)
+                        if options.start is not None
+                        else None,
+                        date.fromisoformat(options.end)
+                        if options.end is not None
+                        else None,
+                    ),
                 ),
             )
             factor_df = (
@@ -374,7 +346,7 @@ class FactorEvaluationFacade:
 
 @contextmanager
 def _qualified_input() -> Generator[None]:
-    """Surface refused canonical labels and withdrawals at the application boundary."""
+    """Surface refused labels and invalid Lake versions at the application boundary."""
     try:
         yield
     except (AppQueryError, ValueError, AdjustmentFactorMissingError) as exc:
@@ -389,12 +361,25 @@ def _qualified_input() -> Generator[None]:
 
 
 def validate_evaluation_input(
-    canonical: CanonicalDataService, identity: FactorEvaluationInput
+    lake_market: LakeMarketReader, identity: FactorEvaluationInput
 ) -> None:
-    """Reject withdrawn inputs and altered limitation claims on saved results."""
+    """Validate that a saved evaluation's Lake v2 data version remains usable."""
     with _qualified_input():
-        bound = canonical.bind(identity.data_version_id)
-        if identity.data_limitations != bound.manifest.inputs.limitations:
+        parsed = parse_lake_version_id(identity.data_version_id)
+        if parsed is None:
+            return
+        dataset_key, pinned_gen = parsed
+        wm = lake_market.control_store.get_watermark(dataset_key)
+        if wm is None:
             raise AppQueryError(
-                "factor evaluation limitations differ from canonical publication"
+                f"Lake v2 dataset watermark missing for {dataset_key!r}"
+            )
+        if wm.status == "failed":
+            raise AppQueryError(
+                f"Lake v2 dataset watermark is failed for {dataset_key!r}"
+            )
+        current_gen = lake_market.control_store.latest_generation_id(dataset_key)
+        if pinned_gen > 0 and max(current_gen, wm.lake_generation_id) < pinned_gen:
+            raise AppQueryError(
+                f"Lake v2 generation {pinned_gen} missing for {dataset_key!r}"
             )

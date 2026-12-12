@@ -12,21 +12,27 @@ from ditto_application.commands.strategy import (
     PublishStrategyHandler,
 )
 from ditto_apps.registry.container import make_app_container
+from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.models.metadata import InstrumentRegistration
-from ditto_data.services.canonical_data import CanonicalDataService, CanonicalDataset
-from ditto_data.storage.metadata.instrument.instrument_writer import InstrumentWriter
-from ditto_data.storage.metadata.universe.universe_writer import UniverseWriter
+from ditto_data.state.universe_store import UniverseWriter
 from ditto_platform.foundation import DataCache, SQLiteClient, SQLitePool
 from ditto_strategy.governance.service import GovernanceService
 from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
     StrategyCatalogService,
 )
 
+from tests.system.fixtures._lake_v2_seed import (
+    lake_version_id,
+    register_fixture_instrument,
+    write_fixture_dataset,
+)
 from tests.system.fixtures.historical_backtest_app import (
     app,
     retain_empty_dividends,
     retain_history_payload,
 )
+
+_state = Path(os.environ["DITTO_STATE_ROOT"])
 
 _PERIOD = ("2026-09-01", "2026-11-30")
 retain_empty_dividends(_PERIOD)
@@ -70,25 +76,24 @@ def _prices(ticker: str, days: list[date]) -> pl.DataFrame:
 
 
 def _seed() -> pl.DataFrame:
-    pool = SQLitePool(
-        str(Path(os.environ["DITTO_STATE_ROOT"]) / "metadata/metadata.sqlite")
-    )
+    for iid, ticker, listed in zip(
+        _IIDS, _TICKERS, ("1991-04-03", "2026-09-30"), strict=True
+    ):
+        register_fixture_instrument(
+            _state,
+            iid,
+            InstrumentRegistration(
+                source_ticker=ticker,
+                ticker=ticker[:6],
+                name="主板制度固定样例",
+                exchange="SZSE",
+                asset_class="stock",
+                list_date=listed,
+            ),
+        )
+    pool = SQLitePool(str(_state / "metadata/metadata.sqlite"))
     client = SQLiteClient(pool)
     try:
-        for iid, ticker, listed in zip(
-            _IIDS, _TICKERS, ("1991-04-03", "2026-09-30"), strict=True
-        ):
-            InstrumentWriter(client=client, cache=None).register(
-                iid,
-                InstrumentRegistration(
-                    source_ticker=ticker,
-                    ticker=ticker[:6],
-                    name="主板制度固定样例",
-                    exchange="SZSE",
-                    asset_class="stock",
-                    list_date=listed,
-                ),
-            )
         universe = UniverseWriter(client, DataCache())
         universe.create_universe("mainboard_ipo_fixture", "主板规则固定样例")
         universe.add_constituents(
@@ -252,21 +257,8 @@ def repair_mainboard() -> dict[str, bool]:
 @app.post("/system-fixture/mainboard/benchmark-gap")
 def publish_benchmark_gap(version_id: str) -> dict[str, str]:
     """Publish a separate intact fixture version with one missing index close."""
-    container = make_app_container()
-    try:
-        canonical = container.get(CanonicalDataService)
-        bound = canonical.bind(version_id, scope_key="mainboard_ipo_fixture")
-        datasets = {}
-        for name, definition in bound.manifest.datasets.items():
-            frame = canonical.read(bound, name)
-            if name == "index_daily":
-                frame = frame.filter(pl.col("trade_date") != date(2026, 10, 15))
-            datasets[name] = CanonicalDataset(
-                frame,
-                definition.date_column,
-                definition.key_columns,
-                definition.time_semantics,
-            )
-        return {"data_version_id": canonical.publish(datasets, bound.manifest.inputs)}
-    finally:
-        container.close()
+    _ = version_id
+    frame = LakePartitionReader(_state / "lake").read_dataset("index_daily")
+    filtered = frame.filter(pl.col("trade_date") != date(2026, 10, 15))
+    write_fixture_dataset(_state, "index_daily", filtered, merge=False)
+    return {"data_version_id": lake_version_id(_state, "equity_daily")}

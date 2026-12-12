@@ -69,16 +69,20 @@ class TestGetMembers:
     def test_returns_instrument_ids(self) -> None:
         """返回 instrument_id 列表."""
         service = MagicMock()
-        service.get_universe.return_value = [100, 200, 300]
+        service.universe.get_constituent_instrument_ids.return_value = [100, 200, 300]
         facade = UniverseQueryFacade(metadata_service=service)
         result = facade.get_members("csi300", asof="2025-01-01")
         assert result == [100, 200, 300]
-        service.get_universe.assert_called_once_with("csi300", "2025-01-01")
+        service.universe.get_constituent_instrument_ids.assert_called_once_with(
+            "csi300", asof="2025-01-01"
+        )
 
     def test_no_asof(self) -> None:
-        """不传 asof 调用 get_universe(universe_id, None)."""
+        """不传 asof 时以 asof=None 查询指数成分股."""
         service = MagicMock()
-        service.get_universe.return_value = [100]
+        service.universe.get_constituent_instrument_ids.return_value = [100]
         facade = UniverseQueryFacade(metadata_service=service)
         facade.get_members("csi300")
-        service.get_universe.assert_called_once_with("csi300", None)
+        service.universe.get_constituent_instrument_ids.assert_called_once_with(
+            "csi300", asof=None
+        )

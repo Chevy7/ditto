@@ -1,61 +1,80 @@
-"""Point-in-time index weights from a fixed canonical publication."""
+"""Point-in-time index weights from Tier 1 Parquet Lake under QueryClock."""
 
-from datetime import UTC, date, datetime
+from __future__ import annotations
+
+from datetime import date
 
 import polars as pl
-from ditto_data.services.canonical_data import CanonicalDataService, CanonicalRead
+from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.published_history import INDEX_WEIGHT_DATASET
+from ditto_application.lake_market import LakeMarketReader
+
+__all__ = [
+    "read_index_weight_observations",
+    "visible_index_weight_basket",
+]
 
 
 def read_index_weight_observations(
-    canonical: CanonicalDataService, index_id: str, through: date
+    lake_market: LakeMarketReader,
+    index_id: str,
+    clock: QueryClock,
+    *,
+    start: date | None = None,
 ) -> pl.DataFrame:
-    """Read normalized observations for one index without mutable weights."""
-    publication = canonical.bind(scope_key=INDEX_WEIGHT_DATASET)
-    return (
-        canonical.scan_verified(
-            publication, INDEX_WEIGHT_DATASET, CanonicalRead(end=through)
+    """
+    Read PIT-visible index weight observations for one index.
+
+    ``LakeQueryService`` enforces ``PRE_OPEN(next_trading_day(obs_date))``
+    visibility for ``index_weights``.
+    """
+    frame = lake_market.query_dataset(
+        "index_weights",
+        clock=clock,
+        start=start,
+        end=clock.as_of_date,
+    )
+    if frame.is_empty():
+        return frame.with_columns(
+            pl.lit(lake_market.version_id("index_weights")).alias("data_version_id")
         )
-        .filter(pl.col("index_id") == index_id)
-        .with_columns(pl.lit(publication.version_id).alias("data_version_id"))
-        .collect()
+    filtered = frame.filter(pl.col("index_code") == index_id)
+    version_id = lake_market.version_id("index_weights")
+    return filtered.with_columns(
+        pl.col("index_code").alias("index_id"),
+        pl.col("obs_date").alias("trade_date"),
+        pl.col("ts_code").alias("source_ticker"),
+        pl.lit(version_id).alias("data_version_id"),
     )
 
 
 def visible_index_weight_basket(
     observations: pl.DataFrame,
-    as_of: date,
+    clock: QueryClock | date,
     *,
-    before: datetime,
     allow_external_sse_members: bool = False,
 ) -> pl.DataFrame:
-    """Choose a single complete monthly basket at an exclusive cutoff."""
-    if before.utcoffset() is None:
-        raise AppQueryError("index weight cutoff requires a timezone")
-    eligible = observations.filter(
-        pl.col("trade_date") <= as_of, pl.col("available_at") < before.astimezone(UTC)
-    )
+    """Select the single latest complete visible basket at ``clock``."""
+    as_of = clock.as_of_date if isinstance(clock, QueryClock) else clock
+    if observations.is_empty():
+        return observations
+    date_col = "obs_date" if "obs_date" in observations.columns else "trade_date"
+    eligible = observations.filter(pl.col(date_col) <= as_of)
     if eligible.is_empty():
         return eligible
-    latest = eligible.filter(pl.col("trade_date") == pl.col("trade_date").max())
-    latest = latest.filter(pl.col("available_at") == pl.col("available_at").max())
-    latest = latest.filter(pl.col("observed_at") == pl.col("observed_at").max())
-    if latest["source_snapshot_id"].n_unique() != 1:
-        raise AppQueryError(
-            "index weight observations have ambiguous receipt precedence"
-        )
+    latest = eligible.filter(pl.col(date_col) == pl.col(date_col).max())
     if latest["instrument_id"].null_count():
         unbound = latest.filter(pl.col("instrument_id").is_null())
-        # The cash A-share registry deliberately excludes Shanghai B shares.
-        # They remain in the exchange index's source weights and denominator.
+        # Cash A-share registry excludes Shanghai B shares, which remain in SSE weights.
         if allow_external_sse_members:
-            unbound = unbound.filter(
-                ~(pl.col("source_ticker").str.contains(r"^900\d{3}\.SH$")).fill_null(
-                    True
+            ticker_col = "ts_code" if "ts_code" in unbound.columns else "source_ticker"
+            if ticker_col in unbound.columns:
+                unbound = unbound.filter(
+                    ~(pl.col(ticker_col).str.contains(r"^900\d{3}\.SH$")).fill_null(
+                        True
+                    )
                 )
-            )
         if unbound.height:
             raise AppQueryError(
                 "index weight basket has unverified constituent identities"

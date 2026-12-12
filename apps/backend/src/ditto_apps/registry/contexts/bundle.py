@@ -1,6 +1,7 @@
 """上下文组合包定义."""
 
-from collections.abc import Callable, Mapping
+from __future__ import annotations
+
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -35,55 +36,26 @@ from ditto_application.processes.experiments.planning_process import (
     ExperimentPlanningProcess,
 )
 from ditto_application.processes.experiments.worker import ResearchExperimentWorker
-from ditto_application.processes.ingestion.backfill_manager import BackfillManager
-from ditto_application.processes.ingestion.published_refresh import (
-    PublishedRefreshProcess,
-)
-from ditto_application.processes.ingestion.retry_manager import RetryManager
-from ditto_application.processes.ingestion.source_selection import (
-    IngestionCoordinatorLike,
-)
-from ditto_application.processes.ingestion.sparse_recovery import (
-    SparsePITReattestationProcess,
-)
 from ditto_application.processes.materialization.orchestrator import (
     DerivedMaterializationOrchestrator,
 )
 from ditto_application.processes.research_dataset import ResearchDatasetBuildProcess
 from ditto_application.processes.strategy.seed_bootstrap import SeedStrategyBootstrap
 from ditto_application.queries.experiments import ExperimentQueryFacade
-from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_application.queries.research import ResearchDatasetQuery
-from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
-from ditto_data.ingestion.partition_state import PartitionLifecycleReader
-from ditto_data.sources.exchange_transformers import ExchangeTransformers
 from ditto_strategy.contracts import (
     BacktestAttemptStore,
     StrategyCatalogReader,
     StrategyRunStatusWriter,
 )
 
-
-@dataclass(frozen=True)
-class IngestionBundle:
-    """
-    摄取上下文组合包.
-
-    包含数据摄入所需的所有服务和协调器。
-    解决 ARCH-003（组合逻辑分散）和 ARCH-004（重复容器）问题。
-    """
-
-    coordinator: IngestionCoordinatorLike
-    published_refresh: PublishedRefreshProcess
-    backfill_manager: BackfillManager
-    retry_manager: RetryManager
-    sparse_pit_reattestation: SparsePITReattestationProcess
-    metadata_facade: MetadataQueryFacade
-    exchange_transformers: ExchangeTransformers
-    # 账本证据读取口（#583 EOD 就绪核验等宿主能力复用）。
-    snapshot_reader: ProviderSnapshotReader
-    lifecycle_reader: PartitionLifecycleReader
-    publish_observations: Mapping[str, Callable[[], str]]
+__all__ = [
+    "ExperimentExecutionBundle",
+    "LiveResearchAcceptanceBundle",
+    "MaterializationBundle",
+    "ResearchBundle",
+    "StrategyBundle",
+]
 
 
 @dataclass(frozen=True)
@@ -147,9 +119,6 @@ class ExperimentExecutionBundle:
     Holds the concrete coordinator + worker wired by the DI container; the
     flow entrypoint adapts this into the Protocol-typed
     :class:`ExperimentTickRuntime` required by ``experiment_scheduler_tick_flow``.
-    Keeping the bundle concrete (not Protocol-typed) lets the composition root
-    stay decoupled from the jobs/flows layer and avoids a registry -> jobs
-    reverse dependency.
     """
 
     coordinator: ExperimentExecutionCoordinator

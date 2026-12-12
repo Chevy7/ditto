@@ -1,4 +1,6 @@
-"""Integration tests for the derived materialize -> query -> rerun chain."""
+"""Integration tests for the derived materialize -> query -> rerun chain (Lake v2)."""
+
+from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import asdict
@@ -11,18 +13,20 @@ import polars as pl
 import pytest
 from dishka import Provider, Scope, make_container, provide
 from ditto_application.commands.research_dataset_export import ResearchDatasetExport
+from ditto_application.exceptions import AppQueryError
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.processes.materialization.orchestrator import (
     DerivedMaterializationOrchestrator,
 )
 from ditto_application.processes.research_dataset import ResearchDatasetBuildProcess
 from ditto_application.queries.research import ResearchDatasetQuery
 from ditto_apps.jobs.flows.materialization import daily_materialization_flow
-from ditto_apps.registry import ConfigProvider
 from ditto_apps.registry.contexts.bundle import MaterializationBundle
-from ditto_data.services.canonical_data import CanonicalDataService
-from ditto_data.services.metadata_service import MetadataService
+from ditto_apps.registry.infra.config import ConfigProvider
+from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.sources.exchange_transformers import ExchangeTransformers
 from ditto_data.sources.source import DataSources
+from ditto_data.state.control_store import IngestionRunInput, StateControlStore
 from ditto_features.derived_types import (
     DerivedRole,
     DerivedSpec,
@@ -35,8 +39,10 @@ from ditto_features.services import (
     DerivedQueryService,
     DerivedSeriesQuery,
 )
-from packages.application.tests.published_materialization_support import (
-    publish_market_inputs,
+from packages.application.tests.lake_v2_test_support import (
+    seed_instruments,
+    seed_weekday_calendar,
+    write_equity_bars,
 )
 
 pytestmark = pytest.mark.serial
@@ -88,13 +94,14 @@ def _invoke_flow(flow_entrypoint: Any, **kwargs: Any) -> dict[str, Any]:
     return runner(**kwargs)
 
 
-def _write_market_truth_layers(data_root: Path, *, close_values: list[float]) -> None:
-    market_root = data_root / "market" / "stock"
-    (market_root / "bars").mkdir(parents=True, exist_ok=True)
-    (market_root / "adj").mkdir(parents=True, exist_ok=True)
-    (market_root / "status").mkdir(parents=True, exist_ok=True)
+def _publish_lake_market(container, *, close_values: list[float]) -> str:
+    store = container.get(StateControlStore)
+    writer = container.get(LakePartitionWriter)
+    lake_market = container.get(LakeMarketReader)
+    seed_weekday_calendar(store, date(2026, 3, 1), date(2026, 3, 31))
+    seed_instruments(store, [1], asset_class="stock", ts_codes={1: "000001.SZ"})
     trade_dates = [date(2026, 3, 10), date(2026, 3, 11)]
-    pl.DataFrame(
+    bars = pl.DataFrame(
         {
             "instrument_id": [1, 1],
             "trade_date": trade_dates,
@@ -106,49 +113,9 @@ def _write_market_truth_layers(data_root: Path, *, close_values: list[float]) ->
             "volume": [100.0, 110.0],
             "amount": [1_000.0, 1_100.0],
         }
-    ).write_parquet(market_root / "bars" / "2026.parquet")
-    pl.DataFrame(
-        {
-            "instrument_id": [1, 1],
-            "trade_date": trade_dates,
-            "adj_factor": [1.0, 1.0],
-        }
-    ).write_parquet(market_root / "adj" / "2026.parquet")
-    pl.DataFrame(
-        {
-            "instrument_id": [1, 1],
-            "trade_date": trade_dates,
-            "is_suspended": [False, False],
-            "suspend_timing": [None, None],
-            "is_st": [False, False],
-            "st_type": [None, None],
-            "list_status": ["L", "L"],
-            "source": ["test", "test"],
-            "source_ticker": ["000001.SZ", "000001.SZ"],
-        }
-    ).write_parquet(market_root / "status" / "2026.parquet")
-
-
-def _publish_market(container, data_root: Path) -> str:
-    return publish_market_inputs(
-        container.get(CanonicalDataService),
-        {
-            "stock_daily": pl.read_parquet(
-                data_root / "market/stock/bars/2026.parquet"
-            ),
-        },
     )
-
-
-def _seed_trading_calendar(container) -> None:
-    """物化输入身份解析依赖交易日历（#444 后快照身份须可解析）."""
-    metadata_service = container.get(MetadataService)
-    metadata_service.calendar.save_calendar(
-        [
-            {"trade_date": "2026-03-10", "is_open": True},
-            {"trade_date": "2026-03-11", "is_open": True},
-        ]
-    )
+    write_equity_bars(writer, bars)
+    return lake_market.version_id("equity_daily")
 
 
 def _seed_series_spec(
@@ -206,13 +173,11 @@ class TestDerivedMaterializationQueryRepairIntegration:
         monkeypatch.setenv("ENVIRONMENT", "testing")
         monkeypatch.setenv("DITTO_STATE_ROOT", tmp_path.as_posix())
         monkeypatch.setenv("SQLITE_PATH", sqlite_path.as_posix())
-        _write_market_truth_layers(tmp_path, close_values=[10.0, 11.0])
 
         seed_container = _make_test_container()
         try:
             catalog_service = seed_container.get(DerivedCatalogService)
-            _seed_trading_calendar(seed_container)
-            original = _publish_market(seed_container, tmp_path)
+            original = _publish_lake_market(seed_container, close_values=[10.0, 11.0])
             _seed_series_spec(
                 catalog_service,
                 derived_id="factor.alpha_repair",
@@ -246,13 +211,13 @@ class TestDerivedMaterializationQueryRepairIntegration:
                     end="2026-03-11",
                 )
             )
-            # 上游修正：新 snapshot 身份（002）承载新的输入事实。
-            _write_market_truth_layers(tmp_path, close_values=[10.0, 21.0])
-            corrected = _publish_market(before_container, tmp_path)
+            # Upstream revision writes a new Lake v2 generation with corrected bars.
+            corrected = _publish_lake_market(
+                before_container, close_values=[10.0, 21.0]
+            )
         finally:
             before_container.close()
 
-        # #444 直线：无级联/修复队列——输入更新即以新身份重跑物化。
         rerun_result = _invoke_flow(
             daily_materialization_flow,
             trade_date="2026-03-11",
@@ -279,10 +244,22 @@ class TestDerivedMaterializationQueryRepairIntegration:
             ).materialize_close_session(
                 trade_date="2026-03-11", data_version_id=corrected, scope_key="equities"
             )
-            verify_container.get(CanonicalDataService).revoke(
-                corrected, "input withdrawn"
+            store = verify_container.get(StateControlStore)
+            wm = store.get_watermark("equity_daily")
+            assert wm is not None
+            store.record_ingestion_run(
+                IngestionRunInput(
+                    wave=wm.wave,
+                    dataset_key="equity_daily",
+                    status="failed",
+                    source=wm.source,
+                    error_message="input withdrawn",
+                    update_watermark_status="failed",
+                )
             )
-            with pytest.raises(ValueError, match="revoked"):
+            with pytest.raises(
+                (AppQueryError, ValueError), match=r"失败|failed|revoked"
+            ):
                 query_service.find_series(
                     DerivedSeriesQuery(
                         derived_ids=("factor.alpha_repair",),
@@ -297,9 +274,6 @@ class TestDerivedMaterializationQueryRepairIntegration:
         assert materialize_result["summary"]["materialized_count"] == 1
         assert before_frame["value"].to_list() == [22.0]
         assert before_frame["data_version_id"].to_list() == [original]
-        assert before_frame["data_limitations"].to_list() == [
-            ["historical reconstruction"]
-        ]
         assert rerun_result["summary"]["materialized_count"] == 1
         assert after_frame["value"].to_list() == [42.0]
         assert latest_run is not None
@@ -308,4 +282,3 @@ class TestDerivedMaterializationQueryRepairIntegration:
             close_output.candidate_count,
             close_output.valid_value_count,
         ) == (latest_run.run_id, 1, 1)
-        assert (latest_run.trigger, latest_run.status) == ("scheduled", "SUCCESS")

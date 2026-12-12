@@ -1,10 +1,13 @@
-"""Quality batch coordinator application-boundary tests."""
+"""Quality batch coordinator application-boundary tests (Data Layer v2)."""
 
 from __future__ import annotations
 
+from datetime import date
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.processes.quality.batch import QualityBatchCoordinator
 from ditto_application.processes.quality.batch_policy import quality_asset_class
 from ditto_application.processes.quality.types import (
@@ -13,6 +16,23 @@ from ditto_application.processes.quality.types import (
     QualityBatchRequest,
     QualityBatchResult,
 )
+from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.state.control_store import (
+    DQAnomalyInput,
+    LakeCommitRecord,
+    StateControlStore,
+)
+
+
+def _lake_market(tmp_path: Path) -> tuple[StateControlStore, LakeMarketReader]:
+    store = StateControlStore(tmp_path / "state")
+    lake_root = tmp_path / "data" / "lake"
+    reader = LakePartitionReader(lake_root=lake_root)
+    cache = LakeHotCache(reader=reader, control_store=store)
+    query_svc = LakeQueryService(cache=cache, control_store=store)
+    return store, LakeMarketReader(lake_query=query_svc, control_store=store)
 
 
 @pytest.mark.unit
@@ -28,7 +48,10 @@ def test_quality_batch_policy_routes_experimental_market_datasets(
 
 
 @pytest.mark.unit
-def test_batch_coordinator_resolves_defaults_and_last_trading_day() -> None:
+def test_batch_coordinator_resolves_defaults_and_last_trading_day(
+    tmp_path: Path,
+) -> None:
+    _store, lake_market = _lake_market(tmp_path)
     patrol = MagicMock()
     patrol.check_dataset.side_effect = lambda **kwargs: L3CheckResult(
         dataset=kwargs["dataset"],
@@ -42,7 +65,7 @@ def test_batch_coordinator_resolves_defaults_and_last_trading_day() -> None:
     coordinator = QualityBatchCoordinator(
         patrol=patrol,
         metadata=metadata,
-        evidence_verifier=MagicMock(),
+        lake_market=lake_market,
         alert_manager=MagicMock(),
     )
 
@@ -51,21 +74,23 @@ def test_batch_coordinator_resolves_defaults_and_last_trading_day() -> None:
     assert result.trade_date == "2026-07-16"
     assert result.datasets_checked
     assert tuple(result.results_by_dataset) == result.datasets_checked
-    assert all(item.passed is None for item in result.results_by_dataset.values())
     assert all(
-        item.l3_status == "not_configured"
+        item.l3_status == "not_applicable"
         for item in result.results_by_dataset.values()
     )
     metadata.get_last_trading_day.assert_called_once_with()
 
 
 @pytest.mark.unit
-def test_batch_coordinator_preserves_explicit_empty_dataset_selection() -> None:
+def test_batch_coordinator_preserves_explicit_empty_dataset_selection(
+    tmp_path: Path,
+) -> None:
+    _store, lake_market = _lake_market(tmp_path)
     patrol = MagicMock()
     coordinator = QualityBatchCoordinator(
         patrol=patrol,
         metadata=MagicMock(),
-        evidence_verifier=MagicMock(),
+        lake_market=lake_market,
         alert_manager=MagicMock(),
     )
 
@@ -76,91 +101,79 @@ def test_batch_coordinator_preserves_explicit_empty_dataset_selection() -> None:
 
 
 @pytest.mark.unit
-def test_batch_coordinator_blocks_l3_when_persisted_evidence_is_not_durable() -> None:
+def test_batch_coordinator_marks_failed_watermark_and_open_anomalies(
+    tmp_path: Path,
+) -> None:
+    store, lake_market = _lake_market(tmp_path)
+    store.commit_lake_write(
+        LakeCommitRecord(
+            dataset_key="equity_daily",
+            partition_key="2026",
+            wave="wave_1",
+            latest_business_date=date(2026, 7, 16),
+            row_count=5_000,
+            checksum_sha256="a" * 64,
+            status="failed",
+            degraded_reason="upstream_timeout",
+        )
+    )
+    store.record_dq_anomaly(
+        DQAnomalyInput(
+            dataset_key="equity_daily",
+            severity="L2_QUARANTINE_ROW",
+            rule_code="adj_jump",
+            reason="suspect adj jump",
+            trade_date=date(2026, 7, 16),
+            disposition="quarantined",
+        )
+    )
     patrol = MagicMock()
-    verifier = MagicMock()
-    verifier.verify_exact_date.return_value = False
+    patrol.check_dataset.return_value = L3CheckResult(
+        dataset="stock_daily",
+        trade_date="2026-07-16",
+        passed=True,
+        issue_count=0,
+        applicable=True,
+    )
     coordinator = QualityBatchCoordinator(
         patrol=patrol,
         metadata=MagicMock(),
-        evidence_verifier=verifier,
+        lake_market=lake_market,
         alert_manager=MagicMock(),
     )
-    payload: dict[str, object] = {
-        "dataset": "stock_daily",
-        "trade_date": "2026-07-16",
-        "status": "success",
-        "checksum": "sha256:stock",
-        "row_count": 5_000,
-        "quality_evidence": {
-            "kind": "write_time_l1_l2",
-            "status": "passed",
-            "source": "tushare",
-            "trade_date": "2026-07-16",
-            "levels": ["l1", "l2"],
-            "row_count": 5_000,
-            "checksum": "sha256:stock",
-        },
-    }
 
     result = coordinator.run(
         QualityBatchRequest(
             trade_date="2026-07-16",
             datasets=("stock_daily",),
-            ingestion_results={"stock_daily": payload},
         )
     )
 
     row = result.results_by_dataset["stock_daily"]
     assert row.passed is False
-    assert row.error == "INGESTION_COMPONENT_QUALITY_EVIDENCE_INVALID"
-    patrol.check_dataset.assert_not_called()
+    assert row.error == "upstream_timeout"
+    assert row.issue_count == 1
+    assert row.evidence is not None
+    assert row.evidence["watermark_status"] == "failed"
+    assert row.evidence["open_anomaly_count"] == 1
 
 
 @pytest.mark.unit
-def test_batch_coordinator_contains_durable_evidence_verifier_exception() -> None:
-    patrol = MagicMock()
-    verifier = MagicMock()
-    verifier.verify_exact_date.side_effect = RuntimeError("catalog unavailable")
-    coordinator = QualityBatchCoordinator(
-        patrol=patrol,
-        metadata=MagicMock(),
-        evidence_verifier=verifier,
-        alert_manager=MagicMock(),
-    )
-    payload: dict[str, object] = {
-        "dataset": "stock_daily",
-        "trade_date": "2026-07-16",
-        "status": "success",
-        "checksum": "sha256:stock",
-        "row_count": 5_000,
-        "quality_evidence": {
-            "kind": "write_time_l1_l2",
-            "status": "passed",
-            "source": "tushare",
-            "trade_date": "2026-07-16",
-            "levels": ["l1", "l2"],
-            "row_count": 5_000,
-            "checksum": "sha256:stock",
-        },
-    }
-
-    result = coordinator.run(
-        QualityBatchRequest(
-            trade_date="2026-07-16",
-            datasets=("stock_daily",),
-            ingestion_results={"stock_daily": payload},
+def test_batch_coordinator_returns_normalized_evidence_and_l3_status(
+    tmp_path: Path,
+) -> None:
+    store, lake_market = _lake_market(tmp_path)
+    store.commit_lake_write(
+        LakeCommitRecord(
+            dataset_key="equity_daily_basic",
+            partition_key="2026",
+            wave="wave_1",
+            latest_business_date=date(2026, 7, 16),
+            row_count=5_000,
+            checksum_sha256="b" * 64,
+            status="ready",
         )
     )
-
-    row = result.results_by_dataset["stock_daily"]
-    assert row.passed is False
-    assert row.error == "RuntimeError: catalog unavailable"
-    patrol.check_dataset.assert_not_called()
-
-
-@pytest.mark.unit
-def test_batch_coordinator_returns_normalized_evidence_and_l3_status() -> None:
     patrol = MagicMock()
     patrol.check_dataset.return_value = L3CheckResult(
         dataset="valuation_metrics",
@@ -169,36 +182,17 @@ def test_batch_coordinator_returns_normalized_evidence_and_l3_status() -> None:
         issue_count=0,
         applicable=False,
     )
-    verifier = MagicMock()
-    verifier.verify_exact_date.return_value = True
     coordinator = QualityBatchCoordinator(
         patrol=patrol,
         metadata=MagicMock(),
-        evidence_verifier=verifier,
+        lake_market=lake_market,
         alert_manager=MagicMock(),
     )
-    payload: dict[str, object] = {
-        "dataset": "valuation_metrics",
-        "trade_date": "2026-07-16",
-        "status": "success",
-        "checksum": "sha256:valuation",
-        "row_count": 5_000,
-        "quality_evidence": {
-            "kind": "write_time_l1_l2",
-            "status": "passed",
-            "source": "tushare",
-            "trade_date": "2026-07-16",
-            "levels": ["l1"],
-            "row_count": 5_000,
-            "checksum": "sha256:valuation",
-        },
-    }
 
     result = coordinator.run(
         QualityBatchRequest(
             trade_date="2026-07-16",
             datasets=("valuation_metrics",),
-            ingestion_results={"valuation_metrics": payload},
         )
     )
 
@@ -206,24 +200,24 @@ def test_batch_coordinator_returns_normalized_evidence_and_l3_status() -> None:
     assert row.passed is True
     assert row.l3_status == "not_applicable"
     assert row.quality_evidence == {
-        "kind": "persisted_ingestion_l1_l2",
         "status": "passed",
-        "source": "tushare",
-        "trade_date": "2026-07-16",
-        "levels": ["l1"],
-        "row_count": 5_000,
-        "checksum": "sha256:valuation",
+        "dataset_key": "equity_daily_basic",
+        "anomalies": 0,
     }
     assert row.evidence == {
-        "kind": "persisted_ingestion_l1_l2",
-        "trade_date": "2026-07-16",
-        "checksum": "sha256:valuation",
-        "row_count": 5_000,
+        "dataset_key": "equity_daily_basic",
+        "watermark_status": "ready",
+        "latest_business_date": "2026-07-16",
+        "lake_generation_id": 1,
+        "open_anomaly_count": 0,
     }
 
 
 @pytest.mark.unit
-def test_batch_coordinator_records_dataset_exception_without_aborting_batch() -> None:
+def test_batch_coordinator_records_dataset_exception_without_aborting_batch(
+    tmp_path: Path,
+) -> None:
+    _store, lake_market = _lake_market(tmp_path)
     patrol = MagicMock()
     patrol.check_dataset.side_effect = [
         RuntimeError("broken reader"),
@@ -237,7 +231,7 @@ def test_batch_coordinator_records_dataset_exception_without_aborting_batch() ->
     coordinator = QualityBatchCoordinator(
         patrol=patrol,
         metadata=MagicMock(),
-        evidence_verifier=MagicMock(),
+        lake_market=lake_market,
         alert_manager=MagicMock(),
     )
 
@@ -256,12 +250,15 @@ def test_batch_coordinator_records_dataset_exception_without_aborting_batch() ->
 
 
 @pytest.mark.unit
-def test_batch_coordinator_exposes_typed_error_for_unknown_dataset() -> None:
+def test_batch_coordinator_exposes_typed_error_for_unknown_dataset(
+    tmp_path: Path,
+) -> None:
+    _store, lake_market = _lake_market(tmp_path)
     patrol = MagicMock()
     coordinator = QualityBatchCoordinator(
         patrol=patrol,
         metadata=MagicMock(),
-        evidence_verifier=MagicMock(),
+        lake_market=lake_market,
         alert_manager=MagicMock(),
     )
 
@@ -312,9 +309,13 @@ def test_quality_batch_result_serializes_transport_shape_without_null_optionals(
 
 
 @pytest.mark.unit
-def test_batch_coordinator_sends_one_batch_alert_for_alert_severity_issues() -> None:
+def test_batch_coordinator_sends_one_batch_alert_for_alert_severity_issues(
+    tmp_path: Path,
+) -> None:
+    store, lake_market = _lake_market(tmp_path)
     issue = MagicMock()
     issue.rule_name = "price_outlier"
+    issue.message = "close outlier"
     issue.severity.value = "alert"
     patrol = MagicMock()
     patrol.check_dataset.return_value = L3CheckResult(
@@ -329,7 +330,7 @@ def test_batch_coordinator_sends_one_batch_alert_for_alert_severity_issues() -> 
     coordinator = QualityBatchCoordinator(
         patrol=patrol,
         metadata=MagicMock(),
-        evidence_verifier=MagicMock(),
+        lake_market=lake_market,
         alert_manager=alert_manager,
     )
 
@@ -349,10 +350,25 @@ def test_batch_coordinator_sends_one_batch_alert_for_alert_severity_issues() -> 
         "failed_rules": ["price_outlier"],
         "error_count": 1,
     }
+    anomalies = store.list_dq_anomalies(dataset_key="equity_daily")
+    assert len(anomalies) == 1
+    assert anomalies[0].rule_code == "price_outlier"
 
 
 @pytest.mark.unit
-def test_valid_persisted_snapshot_still_fails_when_l3_fails() -> None:
+def test_valid_watermark_still_fails_when_l3_fails(tmp_path: Path) -> None:
+    store, lake_market = _lake_market(tmp_path)
+    store.commit_lake_write(
+        LakeCommitRecord(
+            dataset_key="equity_daily",
+            partition_key="2026",
+            wave="wave_1",
+            latest_business_date=date(2026, 7, 16),
+            row_count=5_000,
+            checksum_sha256="c" * 64,
+            status="ready",
+        )
+    )
     patrol = MagicMock()
     patrol.check_dataset.return_value = L3CheckResult(
         dataset="stock_daily",
@@ -361,37 +377,18 @@ def test_valid_persisted_snapshot_still_fails_when_l3_fails() -> None:
         issue_count=1,
         error="L3_DATA_INVALID",
     )
-    verifier = MagicMock()
-    verifier.verify_exact_date.return_value = True
     coordinator = QualityBatchCoordinator(
         patrol=patrol,
         metadata=MagicMock(),
-        evidence_verifier=verifier,
+        lake_market=lake_market,
         alert_manager=MagicMock(),
     )
-    payload: dict[str, object] = {
-        "dataset": "stock_daily",
-        "trade_date": "2026-07-16",
-        "status": "success",
-        "checksum": "sha256:stock",
-        "row_count": 5_000,
-        "quality_evidence": {
-            "kind": "write_time_l1_l2",
-            "status": "passed",
-            "source": "tushare",
-            "trade_date": "2026-07-16",
-            "levels": ["l1", "l2"],
-            "row_count": 5_000,
-            "checksum": "sha256:stock",
-        },
-    }
 
     result = coordinator.run(
         QualityBatchRequest(
             trade_date="2026-07-16",
             datasets=("stock_daily",),
             market_wide=True,
-            ingestion_results={"stock_daily": payload},
         )
     )
 

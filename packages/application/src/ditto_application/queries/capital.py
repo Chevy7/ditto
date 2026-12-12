@@ -1,66 +1,65 @@
-"""Capital query facade — 封装 capital 数据端口，隐藏内部端口类型."""
+"""Capital query facade — Data Layer v2 + QueryClock capital & smart-money reads."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from datetime import date
-from typing import Protocol
 
 import polars as pl
+from ditto_data.services.capital_store import CapitalStore
+from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.published_history import PLEDGE_RATIO_DATASET
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries._maturity_gate import assert_query_datasets_allowed
+from ditto_application.queries.pledge_history import read_pledge_history
 
-__all__ = ["CapitalDataPort", "CapitalQueryFacade"]
+__all__ = ["CapitalQueryFacade"]
 
 _MARGIN_TRADING_DATASET = "margin_trading"
+_PLEDGE_RATIO_DATASET = "pledge_ratio"
 _VALUATION_METRICS_DATASET = "valuation_metrics"
 _MONEYFLOW_DATASET = "moneyflow"
 _CYQ_PERF_DATASET = "cyq_perf"
 _TOP_LIST_DATASET = "top_list"
 _TOP_INST_DATASET = "top_inst"
-_HK_HOLD_DATASET = "hk_hold"
-_HSGT_TOP10_DATASET = "hsgt_top10"
-_TOP10_HOLDERS_DATASET = "top10_holders"
-_TOP10_FLOATHOLDERS_DATASET = "top10_floatholders"
 _INDEX_VALUATION_DATASET = "index_valuation"
 
 
-class CapitalDataPort(Protocol):
-    """窄 Protocol：CapitalQueryFacade 所需的 capital 数据获取能力."""
+class CapitalQueryFacade:
+    """
+    Capital 域查询 facade (Data Layer v2).
+
+    基于 ``CapitalStore`` 与 ``LakeMarketReader``，仅保留 Data Layer v2 现役资金数据集。
+    """
+
+    def __init__(
+        self,
+        capital_store: CapitalStore,
+        *,
+        lake_market: LakeMarketReader | None = None,
+    ) -> None:
+        self._service = capital_store
+        self._lake_market = lake_market
 
     def get_margin_trading(
         self,
         instrument_id: int,
         as_of_date: date,
+        *,
+        allow_experimental_data: bool = False,
+        clock: QueryClock | None = None,
     ) -> pl.DataFrame:
-        """查询融资融券数据."""
-        ...
-
-    def get_valuation_metrics(
-        self,
-        instrument_id: int,
-        as_of_date: date,
-    ) -> pl.DataFrame:
-        """查询估值指标数据."""
-        ...
-
-    def get_moneyflows(self, start: str, end: str) -> pl.DataFrame:
-        """查询全市场资金流向帧（L3 巡检）."""
-        ...
-
-    def get_moneyflow(self, instrument_id: int, start: str, end: str) -> pl.DataFrame:
-        """逐标的资金流窗口读（画像链）."""
-        ...
-
-    def get_top_list(self, instrument_id: int, start: str, end: str) -> pl.DataFrame:
-        """逐标的龙虎榜窗口读（画像链）."""
-        ...
-
-    def get_top_inst(self, instrument_id: int, start: str, end: str) -> pl.DataFrame:
-        """逐标的龙虎榜席位窗口读（画像链）."""
-        ...
+        """查询单标的 PIT 融资融券数据（D+1 PRE_OPEN 可见性由 Lake 层强制）。"""
+        self._assert_dataset_allowed(
+            _MARGIN_TRADING_DATASET,
+            allow_experimental_data=allow_experimental_data,
+        )
+        effective_clock = clock or QueryClock.post_close(as_of_date)
+        return self._service.get_margin_trading(
+            clock=effective_clock,
+            instrument_ids=[instrument_id],
+            end=as_of_date,
+        )
 
     def get_margin_trading_range(
         self,
@@ -68,172 +67,26 @@ class CapitalDataPort(Protocol):
         start: str,
         end: str,
         as_of_date: date | None = None,
-    ) -> pl.DataFrame:
-        """逐标的两融窗口读（PIT 可选；画像链）."""
-        ...
-
-    def get_hk_hold(self, instrument_id: int, start: str, end: str) -> pl.DataFrame:
-        """逐标的北向持股窗口读."""
-        ...
-
-    def get_hsgt_top10s(
-        self, start: str, end: str, market_type: str | None = None
-    ) -> pl.DataFrame:
-        """市场级沪深港通十大成交窗口读."""
-        ...
-
-    def get_top10_holders(
-        self, instrument_id: int, start: str, end: str
-    ) -> pl.DataFrame:
-        """逐标的前十大股东窗口读."""
-        ...
-
-    def get_top10_floatholders(
-        self, instrument_id: int, start: str, end: str
-    ) -> pl.DataFrame:
-        """逐标的前十大流通股东窗口读."""
-        ...
-
-    def get_index_valuation(
-        self, instrument_id: int, start: str, end: str
-    ) -> pl.DataFrame:
-        """逐指数估值窗口读（#658 批次4c）."""
-        ...
-
-    def get_cyq_perfs(self, start: str, end: str) -> pl.DataFrame:
-        """查询全市场每日筹码及胜率帧（L3 巡检）."""
-        ...
-
-
-class CapitalQueryFacade:
-    """
-    Capital 域查询 facade.
-
-    通过 CapitalDataPort Protocol 获取 capital 数据，
-    对外只暴露原始参数和 pl.DataFrame 返回值。
-    """
-
-    def __init__(
-        self,
-        capital_store: CapitalDataPort,
-        *,
-        pledge_history: Callable[[int, date], pl.DataFrame] | None = None,
-    ) -> None:
-        self._service = capital_store
-        self._pledge_history = pledge_history
-
-    def get_margin_trading(
-        self,
-        instrument_id: int,
-        as_of_date: date,
         *,
         allow_experimental_data: bool = False,
+        clock: QueryClock | None = None,
     ) -> pl.DataFrame:
-        """
-        查询融资融券数据.
-
-        Args:
-            instrument_id: 标的 ID
-            as_of_date: PIT 查询日期
-            allow_experimental_data: 显式允许 experimental 数据集进入研究态查询
-
-        Returns:
-            融资融券 DataFrame
-
-        """
+        """逐标的两融窗口读（显式 clock/as_of_date 为 PIT，None 时按水位截断）。"""
         self._assert_dataset_allowed(
             _MARGIN_TRADING_DATASET,
             allow_experimental_data=allow_experimental_data,
         )
-        return self._service.get_margin_trading(instrument_id, as_of_date)
-
-    def get_moneyflows(
-        self,
-        *,
-        start: str,
-        end: str,
-        allow_experimental_data: bool = False,
-    ) -> pl.DataFrame:
-        """查询全市场资金流向帧（L3 巡检用，金额万元/量手）."""
-        self._assert_dataset_allowed(
-            _MONEYFLOW_DATASET,
-            allow_experimental_data=allow_experimental_data,
+        effective_clock = (
+            clock
+            if clock is not None
+            else (QueryClock.post_close(as_of_date) if as_of_date is not None else None)
         )
-        return self._service.get_moneyflows(start, end)
-
-    def get_cyq_perfs(
-        self,
-        *,
-        start: str,
-        end: str,
-        allow_experimental_data: bool = False,
-    ) -> pl.DataFrame:
-        """查询全市场每日筹码及胜率帧（L3 巡检用）."""
-        self._assert_dataset_allowed(
-            _CYQ_PERF_DATASET,
-            allow_experimental_data=allow_experimental_data,
+        return self._service.get_margin_trading(
+            clock=effective_clock,
+            instrument_ids=[instrument_id],
+            start=start,
+            end=end,
         )
-        return self._service.get_cyq_perfs(start, end)
-
-    def get_hk_hold(
-        self,
-        instrument_id: int,
-        start: str,
-        end: str,
-        *,
-        allow_experimental_data: bool = False,
-    ) -> pl.DataFrame:
-        """逐标的北向持股窗口读(2024-08-19 知识日分段语义随 coverage)."""
-        self._assert_dataset_allowed(
-            _HK_HOLD_DATASET,
-            allow_experimental_data=allow_experimental_data,
-        )
-        return self._service.get_hk_hold(instrument_id, start, end)
-
-    def get_hsgt_top10s(
-        self,
-        start: str,
-        end: str,
-        market_type: str | None = None,
-        *,
-        allow_experimental_data: bool = False,
-    ) -> pl.DataFrame:
-        """市场级沪深港通十大成交窗口读(改制后 buy/sell null 保真)."""
-        self._assert_dataset_allowed(
-            _HSGT_TOP10_DATASET,
-            allow_experimental_data=allow_experimental_data,
-        )
-        return self._service.get_hsgt_top10s(start, end, market_type)
-
-    def get_top10_holders(
-        self,
-        instrument_id: int,
-        start: str,
-        end: str,
-        *,
-        allow_experimental_data: bool = False,
-    ) -> pl.DataFrame:
-        """逐标的前十大股东窗口读(报告期粒度;公告日版本行)."""
-        self._assert_dataset_allowed(
-            _TOP10_HOLDERS_DATASET,
-            allow_experimental_data=allow_experimental_data,
-        )
-        return self._service.get_top10_holders(instrument_id, start, end)
-
-    def get_top10_floatholders(
-        self,
-        instrument_id: int,
-        start: str,
-        end: str,
-        *,
-        allow_experimental_data: bool = False,
-    ) -> pl.DataFrame:
-        """逐标的前十大流通股东窗口读(独立流通口径不互推)."""
-        self._assert_dataset_allowed(
-            _TOP10_FLOATHOLDERS_DATASET,
-            allow_experimental_data=allow_experimental_data,
-        )
-        return self._service.get_top10_floatholders(instrument_id, start, end)
 
     def get_pledge_ratio(
         self,
@@ -241,15 +94,51 @@ class CapitalQueryFacade:
         as_of_date: date,
         *,
         allow_experimental_data: bool = False,
+        clock: QueryClock | None = None,
     ) -> pl.DataFrame:
-        """按观察完成时间读取每个统计期的规范质押版本。"""
+        """查询单标的 PIT 质押比例历史（``smart_pledge_margin`` 质押行）。"""
         self._assert_dataset_allowed(
-            PLEDGE_RATIO_DATASET,
+            _PLEDGE_RATIO_DATASET,
             allow_experimental_data=allow_experimental_data,
         )
-        if self._pledge_history is None:
-            raise AppQueryError("pledge ratio canonical history is unavailable")
-        return self._pledge_history(instrument_id, as_of_date)
+        effective_clock = clock or QueryClock.post_close(as_of_date)
+        if self._lake_market is not None:
+            return read_pledge_history(
+                self._lake_market,
+                instrument_id,
+                effective_clock,
+            )
+        rows = self._service.get_pledge_ratio(
+            clock=effective_clock,
+            instrument_ids=[instrument_id],
+        )
+        if rows.is_empty():
+            return rows
+        return (
+            rows.sort("trade_date", descending=True)
+            .unique("trade_date", keep="first")
+            .with_columns(
+                pl.col("trade_date").alias("report_date"),
+                pl.col("trade_date").alias("effective_from"),
+                pl.lit(None, dtype=pl.Date).alias("effective_to"),
+            )
+            .sort("report_date", descending=True)
+        )
+
+    def get_moneyflows(
+        self,
+        *,
+        start: str,
+        end: str,
+        allow_experimental_data: bool = False,
+        clock: QueryClock | None = None,
+    ) -> pl.DataFrame:
+        """查询全市场资金流向帧（``equity_moneyflow``，单位人民币元）。"""
+        self._assert_dataset_allowed(
+            _MONEYFLOW_DATASET,
+            allow_experimental_data=allow_experimental_data,
+        )
+        return self._service.get_moneyflow(clock=clock, start=start, end=end)
 
     def get_moneyflow(
         self,
@@ -258,13 +147,34 @@ class CapitalQueryFacade:
         end: str,
         *,
         allow_experimental_data: bool = False,
+        clock: QueryClock | None = None,
     ) -> pl.DataFrame:
-        """逐标的资金流窗口读（万元/手；#658 批次3 画像链）."""
+        """逐标的资金流窗口读（``equity_moneyflow``）。"""
         self._assert_dataset_allowed(
             _MONEYFLOW_DATASET,
             allow_experimental_data=allow_experimental_data,
         )
-        return self._service.get_moneyflow(instrument_id, start, end)
+        return self._service.get_moneyflow(
+            clock=clock,
+            instrument_ids=[instrument_id],
+            start=start,
+            end=end,
+        )
+
+    def get_cyq_perfs(
+        self,
+        *,
+        start: str,
+        end: str,
+        allow_experimental_data: bool = False,
+        clock: QueryClock | None = None,
+    ) -> pl.DataFrame:
+        """查询全市场每日筹码及胜率帧（``equity_cyq_perf``）。"""
+        self._assert_dataset_allowed(
+            _CYQ_PERF_DATASET,
+            allow_experimental_data=allow_experimental_data,
+        )
+        return self._service.get_cyq_perf(clock=clock, start=start, end=end)
 
     def get_top_list(
         self,
@@ -273,13 +183,19 @@ class CapitalQueryFacade:
         end: str,
         *,
         allow_experimental_data: bool = False,
+        clock: QueryClock | None = None,
     ) -> pl.DataFrame:
-        """逐标的龙虎榜窗口读（事件按 reason 独立成行）."""
+        """逐标的龙虎榜窗口读（``smart_top_list_inst``）。"""
         self._assert_dataset_allowed(
             _TOP_LIST_DATASET,
             allow_experimental_data=allow_experimental_data,
         )
-        return self._service.get_top_list(instrument_id, start, end)
+        return self._service.get_top_list_inst(
+            clock=clock,
+            instrument_ids=[instrument_id],
+            start=start,
+            end=end,
+        )
 
     def get_top_inst(
         self,
@@ -288,30 +204,18 @@ class CapitalQueryFacade:
         end: str,
         *,
         allow_experimental_data: bool = False,
+        clock: QueryClock | None = None,
     ) -> pl.DataFrame:
-        """逐标的龙虎榜席位窗口读（单边 null 保真）."""
+        """逐标的龙虎榜机构席位窗口读（``smart_top_list_inst``）。"""
         self._assert_dataset_allowed(
             _TOP_INST_DATASET,
             allow_experimental_data=allow_experimental_data,
         )
-        return self._service.get_top_inst(instrument_id, start, end)
-
-    def get_margin_trading_range(
-        self,
-        instrument_id: int,
-        start: str,
-        end: str,
-        as_of_date: date | None = None,
-        *,
-        allow_experimental_data: bool = False,
-    ) -> pl.DataFrame:
-        """逐标的两融窗口读（显式 as_of_date 为 PIT，None 为最新观察）."""
-        self._assert_dataset_allowed(
-            _MARGIN_TRADING_DATASET,
-            allow_experimental_data=allow_experimental_data,
-        )
-        return self._service.get_margin_trading_range(
-            instrument_id, start, end, as_of_date
+        return self._service.get_top_list_inst(
+            clock=clock,
+            instrument_ids=[instrument_id],
+            start=start,
+            end=end,
         )
 
     def get_valuation_metrics(
@@ -320,24 +224,19 @@ class CapitalQueryFacade:
         as_of_date: date,
         *,
         allow_experimental_data: bool = False,
+        clock: QueryClock | None = None,
     ) -> pl.DataFrame:
-        """
-        查询估值指标数据.
-
-        Args:
-            instrument_id: 标的 ID
-            as_of_date: PIT 查询日期
-            allow_experimental_data: 显式允许 experimental 数据集进入研究态查询
-
-        Returns:
-            估值指标 DataFrame
-
-        """
+        """查询单标的 PIT 每日估值指标（``equity_daily_basic``）。"""
         self._assert_dataset_allowed(
             _VALUATION_METRICS_DATASET,
             allow_experimental_data=allow_experimental_data,
         )
-        return self._service.get_valuation_metrics(instrument_id, as_of_date)
+        effective_clock = clock or QueryClock.post_close(as_of_date)
+        return self._service.get_valuation_metrics(
+            clock=effective_clock,
+            instrument_ids=[instrument_id],
+            end=as_of_date,
+        )
 
     def get_index_valuation(
         self,
@@ -346,29 +245,25 @@ class CapitalQueryFacade:
         end: str,
         *,
         allow_experimental_data: bool = False,
+        clock: QueryClock | None = None,
     ) -> pl.DataFrame:
-        """
-        逐指数估值窗口读（latest_available；total_mv/float_mv 元）.
-
-        市值单位元（与个股 daily_basic 万元不同，doc_id=128）；同日多版本
-        （knowledge_date=摄取日）收敛到最新。
-
-        Args:
-            instrument_id: 指数标的 ID
-            start: 窗口开始 (YYYY-MM-DD)
-            end: 窗口结束 (YYYY-MM-DD)
-            allow_experimental_data: 显式允许 experimental 数据集进入研究态查询
-
-        Returns:
-            指数估值 DataFrame（trade_date、total_mv、float_mv、pe、pe_ttm、
-            pb、turnover_rate；每交易日一行）
-
-        """
+        """逐指数估值窗口读（``index_valuation``，市值单位元）。"""
         self._assert_dataset_allowed(
             _INDEX_VALUATION_DATASET,
             allow_experimental_data=allow_experimental_data,
         )
-        return self._service.get_index_valuation(instrument_id, start, end)
+        index_codes: list[str] | None = None
+        if self._lake_market is not None:
+            master = self._lake_market.control_store.get_instrument(instrument_id)
+            if master is None:
+                raise AppQueryError(f"unknown index instrument_id={instrument_id}")
+            index_codes = [master.ts_code]
+        return self._service.get_index_valuation(
+            clock=clock,
+            index_codes=index_codes,
+            start=start,
+            end=end,
+        )
 
     def _assert_dataset_allowed(
         self,

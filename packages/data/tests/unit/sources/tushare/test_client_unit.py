@@ -843,7 +843,6 @@ class TestTushareClientQuery:
         # 官方专页核实（#625）：margin_detail 6000 / fund_share 2000
         assert resolve_page_size("margin_detail") == 6000
         assert resolve_page_size("fund_share") == 2000
-        assert resolve_page_size("fund_portfolio") == 6000
         assert resolve_page_size("unknown_endpoint") == 2000
 
     def test_in_page_duplicate_rows_pass_through_with_warning(

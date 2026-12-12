@@ -45,17 +45,9 @@ from ditto_backtest.engine import (
 from ditto_backtest.simulation import BrokerageModel
 from ditto_backtest.statistics import BacktestReport, build_report
 from ditto_backtest.synchronizer import BacktestSynchronizer
-from ditto_data.ingestion.ingestion_log_store import IngestionLogStore
-from ditto_data.models.ingestion import IngestionLog, IngestionStatus
+from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.models.metadata import InstrumentRegistration
 from ditto_data.provider import BarQuery, InstrumentQuery
-from ditto_data.storage.metadata.instrument.instrument_writer import InstrumentWriter
-from ditto_data.storage.runtime.ingestion.ingestion_log_reader import (
-    IngestionLogReader,
-)
-from ditto_data.storage.runtime.ingestion.ingestion_log_writer import (
-    IngestionLogWriter,
-)
 from ditto_execution.audit.execution_audit_service import ExecutionAuditService
 from ditto_execution.orders.book import OrderBook
 from ditto_execution.orders.journal import InMemoryOrderEventJournal
@@ -64,8 +56,6 @@ from ditto_execution.reality import SimpleFeeModel
 from ditto_kernel.clock import SimulatedClock
 from ditto_kernel.identity import InstrumentId
 from ditto_platform.foundation import (
-    OnDuplicate,
-    ParquetStore,
     SQLiteClient,
     SQLitePool,
 )
@@ -91,6 +81,10 @@ from ditto_strategy.storage.sqlite.services.strategy_run_service import (
     StrategyRunLifecycleStore,
 )
 
+from tests.system.fixtures._lake_v2_seed import (
+    record_fixture_watermark,
+    register_fixture_instrument,
+)
 from tests.system.fixtures.retained_payload import (
     publish_fixture_market,
     retain_fixture_payload,
@@ -311,71 +305,56 @@ def _seed_market() -> dict[InstrumentId, pl.DataFrame]:
     create_fresh_runtime(_state)
     pool = SQLitePool(str(_state / "metadata/metadata.sqlite"))
     client = SQLiteClient(pool)
-    writer = InstrumentWriter(client=client, cache=None)
-    registrations = [
-        (UNIVERSE_IDS[0], "510300.SH", "510300", "沪深300ETF-回测验收", "etf"),
-        (UNIVERSE_IDS[1], "510500.SH", "510500", "中证500ETF-回测验收", "etf"),
-        (BENCH_ID, "159919.SZ", "159919", "沪深300ETF-基准验收", "etf"),
-    ]
-    for instrument_id, source_ticker, ticker, name, asset_class in registrations:
-        writer.register(
-            instrument_id,
-            InstrumentRegistration(
-                source_ticker=source_ticker,
-                ticker=ticker,
-                name=name,
-                exchange="SSE" if source_ticker.endswith(".SH") else "SZSE",
-                asset_class=asset_class,
-                list_date="2012-05-28",
+    try:
+        registrations = [
+            (UNIVERSE_IDS[0], "510300.SH", "510300", "沪深300ETF-回测验收", "etf"),
+            (UNIVERSE_IDS[1], "510500.SH", "510500", "中证500ETF-回测验收", "etf"),
+            (BENCH_ID, "159919.SZ", "159919", "沪深300ETF-基准验收", "etf"),
+        ]
+        for instrument_id, source_ticker, ticker, name, asset_class in registrations:
+            register_fixture_instrument(
+                _state,
+                instrument_id,
+                InstrumentRegistration(
+                    source_ticker=source_ticker,
+                    ticker=ticker,
+                    name=name,
+                    exchange="SSE" if source_ticker.endswith(".SH") else "SZSE",
+                    asset_class=asset_class,
+                    list_date="2012-05-28",
+                ),
+            )
+        frames = {
+            InstrumentId(UNIVERSE_IDS[0]): _bars_frame(
+                UNIVERSE_IDS[0],
+                _close_series(4.0, hump=True),
             ),
+            InstrumentId(UNIVERSE_IDS[1]): _bars_frame(
+                UNIVERSE_IDS[1],
+                _close_series(6.0, hump=False),
+            ),
+        }
+        _retain_chart_evidence(
+            client,
+            pl.concat([*frames.values(), _benchmark_frame()]),
         )
-    frames = {
-        InstrumentId(UNIVERSE_IDS[0]): _bars_frame(
-            UNIVERSE_IDS[0],
-            _close_series(4.0, hump=True),
-        ),
-        InstrumentId(UNIVERSE_IDS[1]): _bars_frame(
-            UNIVERSE_IDS[1],
-            _close_series(6.0, hump=False),
-        ),
-    }
-    store = ParquetStore(
-        _state,
-        key_columns=("instrument_id", "trade_date"),
-        date_column="trade_date",
-        instrument_column="instrument_id",
-    )
-    store.write(
-        "market/etf/bars",
-        pl.concat([*frames.values(), _benchmark_frame()]),
-        OnDuplicate.ERROR.value,
-        year=2026,
-    )
-    # 从已写入的 parquet 读回，保证引擎与 API 查询看到同一份数据；
-    # trade_date 统一转回字符串（引擎 Provider 与 golden E2E 同一口径）。
-    seeded = store.read("market/etf/bars").with_columns(
-        pl.col("trade_date").cast(pl.String),
-    )
-    _retain_chart_evidence(client, seeded)
-    # 最近完整交易日的摄取证据（#748 计划面板锚点）：calendar 数据集在样本
-    # 末日成功摄取，/api/v1/ingestion/status 如实报告 latest_date/latest_status。
-    log_store = IngestionLogStore(
-        IngestionLogReader(client), IngestionLogWriter(client)
-    )
-    log_store.save_log(
-        IngestionLog(
-            dataset="calendar",
-            source="tushare",
-            trade_date=END_DATE,
-            status=IngestionStatus.SUCCESS,
-            checksum=f"fixture:calendar:{END_DATE}",
-            rows=len(TRADING_DAYS),
-            first_attempt_at="2026-03-27T15:30:00Z",
-            last_attempt_at="2026-03-27T15:30:00Z",
+        # 从已写入的 Lake v2 parquet 读回，保证引擎与 API 查询看到同一份数据；
+        # trade_date 统一转回字符串（引擎 Provider 与 golden E2E 同一口径）。
+        seeded = (
+            LakePartitionReader(_state / "lake")
+            .read_dataset("etf_daily")
+            .with_columns(pl.col("trade_date").cast(pl.String))
         )
-    )
-    client.commit()
-    pool.close_all()
+        # 最近完整交易日的摄取证据（#748 计划面板锚点）：calendar 数据集在样本
+        # 末日成功摄取，/api/v1/ingestion/status 如实报告 latest_date/latest_status。
+        record_fixture_watermark(
+            _state,
+            "calendar",
+            TRADING_DAYS[-1],
+            row_count=len(TRADING_DAYS),
+        )
+    finally:
+        pool.close_all()
     return {
         instrument_id: seeded.filter(
             pl.col("instrument_id") == int(instrument_id),

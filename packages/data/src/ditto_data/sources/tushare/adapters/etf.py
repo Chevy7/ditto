@@ -9,8 +9,6 @@ import polars as pl
 from ditto_platform.foundation import Metrics, logger, traced
 from tenacity import RetryError
 
-from ditto_data.catalog.dataset_spec import ETF_DAILY_MARKET_RAW_ROWS
-from ditto_data.catalog.source_observation import source_observation_ids
 from ditto_data.config import DataSourceSettings
 from ditto_data.errors.network import DataSourceError, SourceFetchError
 from ditto_data.sources.tushare.adapters._etf_market import (
@@ -67,21 +65,18 @@ def _listed_fund_shares(result: pl.DataFrame, market_day: str | None) -> pl.Data
         out_of_scope |= known_non_etf(ticker, market_day)
     shares = result.filter(~out_of_scope.fill_null(False))
     if excluded := result.height - shares.height:
-        observations = source_observation_ids()
         logger.info(
             "Fund share response scope",
             event="fund_share_response_scope",
             trade_date=market_day,
             out_of_scope_rows=excluded,
             candidate_rows=shares.height,
-            source_observations=observations,
         )
         if shares.is_empty():
             raise SourceFetchError(
                 message=(
                     "ETF coverage pending: "
-                    f"received only {excluded} out-of-scope fund rows. "
-                    f"Source observations: {', '.join(observations) or 'none'}"
+                    f"received only {excluded} out-of-scope fund rows."
                 ),
                 source="tushare",
                 details={"failure_code": "ETF_COVERAGE_PENDING"},
@@ -294,8 +289,6 @@ class ETFTushareAdapter(BaseTushareAdapter):
             trade_date=trade_date,
         )
 
-        prior_observations = len(source_observation_ids())
-
         with tushare_fetch_error_handler("etf_daily", "fund_daily"):
             ts_date = trade_date.replace("-", "")
             response = self._client.query(
@@ -310,15 +303,8 @@ class ETFTushareAdapter(BaseTushareAdapter):
                 dataset="etf_daily",
             )
 
-        has_raw_quotes = len(source_observation_ids()) > prior_observations
         classified = self._filter_non_etf_rows(response, trade_date=trade_date)
-        bars = TushareDataTransformer.transform_daily_ohlcv(classified, "etf_daily")
-        # Only ingestion with newly retained raw quote pages can issue a scope witness.
-        if not has_raw_quotes:
-            return bars
-        return bars.with_columns(
-            pl.lit(response.height, dtype=pl.UInt32).alias(ETF_DAILY_MARKET_RAW_ROWS)
-        )
+        return TushareDataTransformer.transform_daily_ohlcv(classified, "etf_daily")
 
     def _filter_non_etf_rows(
         self, response: pl.DataFrame, *, trade_date: str | None = None
@@ -362,7 +348,6 @@ class ETFTushareAdapter(BaseTushareAdapter):
             response, trade_date=trade_date, universe=universe, aliases=aliases
         )
         kept, unresolved = classified.quotes, classified.unresolved
-        observations = source_observation_ids()
         logger.info(
             "ETF daily market response scope",
             event="tushare_etf_daily_market_scope",
@@ -372,7 +357,6 @@ class ETFTushareAdapter(BaseTushareAdapter):
             out_of_scope_rows=classified.out_of_scope_rows,
             duplicate_alias_rows=classified.duplicate_alias_rows,
             unresolved_rows=unresolved.height,
-            source_observations=observations,
         )
         if not unresolved.is_empty():
             # Discard the cached roster so the next repair can observe additions.
@@ -382,8 +366,7 @@ class ETFTushareAdapter(BaseTushareAdapter):
                 message=(
                     f"{trade_date} ETF coverage pending: {response.height} raw rows, "
                     f"{kept.height} ETF rows, {unresolved.height} unresolved rows "
-                    f"({codes}). Source observations: "
-                    f"{', '.join(observations) or 'none'}"
+                    f"({codes})."
                 ),
                 source="tushare",
             )

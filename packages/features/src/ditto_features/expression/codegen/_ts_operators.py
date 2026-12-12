@@ -1,4 +1,4 @@
-"""Time-series special operator builders for code generation."""
+"""Time-series special operator builders for code generation (100% native Polars)."""
 
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ def _ts_pct_change(
 ) -> pl.Expr:
     period = read_window_at(raw_arguments, 1, source=source)
     shifted = arguments[0].shift(period).over(entity_keys)
-    return pl.when(shifted == 0).then(0.0).otherwise((arguments[0] / shifted) - 1)
+    return pl.when(shifted == 0).then(None).otherwise((arguments[0] / shifted) - 1)
 
 
 def _ts_rank(
@@ -54,19 +54,9 @@ def _ts_rank(
     source: str,
 ) -> pl.Expr:
     window = read_window_at(raw_arguments, 1, source=source)
-    # PIT safety: shift(1) excludes current row T; Expr.rolling_rank has
-    # no ``closed`` parameter, so shift is the sole defense.
-    shifted = arguments[0].shift(1)
-    ranked = shifted.rolling_rank(window_size=window, min_samples=1).cast(
+    return arguments[0].rolling_rank(window_size=window, min_samples=window).cast(
         pl.Float64
     ).over(entity_keys) / float(window)
-    # Polars >= 1.39 counts non-null values for ``min_samples``.  The public
-    # operator contract instead counts window slots: the first complete slot
-    # window contains the structural null introduced by shift(1), while rank
-    # itself ignores that null.  Gate by group position to preserve that
-    # contract without treating later source nulls as extra warm-up rows.
-    group_position = pl.int_range(0, pl.len()).over(entity_keys)
-    return pl.when(group_position >= window - 1).then(ranked).otherwise(None)
 
 
 def _ts_argmax(
@@ -75,20 +65,21 @@ def _ts_argmax(
     entity_keys: list[str],
     source: str,
 ) -> pl.Expr:
+    """Native vectorized rolling argmax over ``[T - window + 1, T]``."""
     window = read_window_at(raw_arguments, 1, source=source)
-    # PIT safety: shift(1) excludes current row T; Expr.rolling_map has
-    # no ``closed`` parameter, so shift is the sole defense.
-    shifted = arguments[0].shift(1)
-
-    def _rolling_argmax(s: pl.Series) -> int:
-        idx = s.arg_max()
-        return idx if idx is not None else -1
-
-    return shifted.rolling_map(
-        _rolling_argmax,
-        window_size=window,
-        min_samples=window,
-    ).over(entity_keys)
+    expr = arguments[0]
+    window_list = pl.concat_list([expr.shift(k) for k in range(window - 1, -1, -1)])
+    valid_count = (
+        expr.is_not_null()
+        .cast(pl.Int64)
+        .rolling_sum(window_size=window, min_samples=window)
+    )
+    return (
+        pl.when(valid_count == window)
+        .then(window_list.list.arg_max().cast(pl.Int64))
+        .otherwise(None)
+        .over(entity_keys)
+    )
 
 
 def _ts_argmin(
@@ -97,20 +88,21 @@ def _ts_argmin(
     entity_keys: list[str],
     source: str,
 ) -> pl.Expr:
+    """Native vectorized rolling argmin over ``[T - window + 1, T]``."""
     window = read_window_at(raw_arguments, 1, source=source)
-    # PIT safety: shift(1) excludes current row T; Expr.rolling_map has
-    # no ``closed`` parameter, so shift is the sole defense.
-    shifted = arguments[0].shift(1)
-
-    def _rolling_argmin(s: pl.Series) -> int:
-        idx = s.arg_min()
-        return idx if idx is not None else -1
-
-    return shifted.rolling_map(
-        _rolling_argmin,
-        window_size=window,
-        min_samples=window,
-    ).over(entity_keys)
+    expr = arguments[0]
+    window_list = pl.concat_list([expr.shift(k) for k in range(window - 1, -1, -1)])
+    valid_count = (
+        expr.is_not_null()
+        .cast(pl.Int64)
+        .rolling_sum(window_size=window, min_samples=window)
+    )
+    return (
+        pl.when(valid_count == window)
+        .then(window_list.list.arg_min().cast(pl.Int64))
+        .otherwise(None)
+        .over(entity_keys)
+    )
 
 
 def _ts_corr(
@@ -120,13 +112,9 @@ def _ts_corr(
     source: str,
 ) -> pl.Expr:
     window = read_window_at(raw_arguments, 2, source=source)
-    # PIT safety: shift(1) excludes current row T; pl.rolling_corr has no
-    # ``closed`` parameter, so shift is the sole defense.
-    shifted_x = arguments[0].shift(1)
-    shifted_y = arguments[1].shift(1)
     return pl.rolling_corr(
-        shifted_x,
-        shifted_y,
+        arguments[0],
+        arguments[1],
         window_size=window,
         min_samples=window,
     ).over(entity_keys)
@@ -139,13 +127,9 @@ def _ts_cov(
     source: str,
 ) -> pl.Expr:
     window = read_window_at(raw_arguments, 2, source=source)
-    # PIT safety: shift(1) excludes current row T; pl.rolling_cov has no
-    # ``closed`` parameter, so shift is the sole defense.
-    shifted_x = arguments[0].shift(1)
-    shifted_y = arguments[1].shift(1)
     return pl.rolling_cov(
-        shifted_x,
-        shifted_y,
+        arguments[0],
+        arguments[1],
         window_size=window,
         min_samples=window,
     ).over(entity_keys)
@@ -158,10 +142,7 @@ def _ts_ema(
     source: str,
 ) -> pl.Expr:
     window = read_window_at(raw_arguments, 1, source=source)
-    shifted = arguments[0].shift(1)
-    return shifted.ewm_mean(span=window, min_samples=1).over(
-        entity_keys,
-    )
+    return arguments[0].ewm_mean(span=window, min_samples=1).over(entity_keys)
 
 
 def _ts_decay_linear(
@@ -170,28 +151,14 @@ def _ts_decay_linear(
     entity_keys: list[str],
     source: str,
 ) -> pl.Expr:
+    """Native vectorized linearly weighted moving average over window."""
     window = read_window_at(raw_arguments, 1, source=source)
-    # PIT safety: shift(1) excludes current row T; Expr.rolling_map has
-    # no ``closed`` parameter, so shift is the sole defense.
-    shifted = arguments[0].shift(1)
-
-    def _wma(s: pl.Series) -> float:
-        valid = s.drop_nulls()
-        if valid.is_empty():
-            return float("nan")
-        n = len(valid)
-        weights = list(range(1, n + 1))
-        total_weight = n * (n + 1) // 2
-        return (
-            sum(w * v for w, v in zip(weights, valid.to_list(), strict=True))
-            / total_weight
-        )
-
-    return shifted.rolling_map(
-        _wma,
-        window_size=window,
-        min_samples=window,
-    ).over(entity_keys)
+    weights = [float(i) for i in range(1, window + 1)]
+    return (
+        arguments[0]
+        .rolling_mean(window_size=window, weights=weights, min_samples=window)
+        .over(entity_keys)
+    )
 
 
 # ---------------------------------------------------------------------------

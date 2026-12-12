@@ -8,7 +8,7 @@ from typing import Any
 from ditto_application.queries.historical_universe import HistoricalUniverseSources
 from prefect import flow
 
-from ditto_apps.registry import create_materialization_bundle
+from ditto_apps.registry.contexts.materialization import create_materialization_bundle
 
 __all__ = ["research_dataset_build_flow"]
 

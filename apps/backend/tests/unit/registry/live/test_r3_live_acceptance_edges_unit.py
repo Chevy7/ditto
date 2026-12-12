@@ -15,6 +15,7 @@ from ditto_application.processes.experiments.planning_process import (
     ExperimentPreflightStatus,
 )
 from ditto_apps.registry.live import r3_live_acceptance_driver as driver
+from ditto_apps.registry.live import r3_live_governance_lane as gov_lane
 from ditto_apps.registry.live.r3_live_evidence_store import canonical_bytes
 
 
@@ -719,19 +720,19 @@ class _GovernanceContainer:
         pointer = SimpleNamespace(active_version=2, pointer_revision=7)
         restored = SimpleNamespace(active_version=1, pointer_revision=8)
         self.handlers = {
-            driver.SubmitReviewHandler: _StableHandler(
+            gov_lane.SubmitReviewHandler: _StableHandler(
                 SimpleNamespace(state="review"),
                 drift=drift == "submit",
             ),
-            driver.ApproveReviewHandler: _StableHandler(
+            gov_lane.ApproveReviewHandler: _StableHandler(
                 SimpleNamespace(state="approved"),
                 drift=drift == "approve",
             ),
-            driver.PublishStrategyVersionHandler: _StableHandler(
+            gov_lane.PublishStrategyVersionHandler: _StableHandler(
                 pointer,
                 drift=drift == "publish",
             ),
-            driver.ReactivateStrategyHandler: _StableHandler(
+            gov_lane.ReactivateStrategyHandler: _StableHandler(
                 restored,
                 drift=drift == "reactivate",
             ),

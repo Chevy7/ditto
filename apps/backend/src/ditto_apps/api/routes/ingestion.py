@@ -8,17 +8,13 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from dataclasses import asdict
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Annotated, Literal
+from zoneinfo import ZoneInfo
 
-from dishka import AsyncContainer, FromComponent
+from dishka import FromComponent
 from dishka.integrations.fastapi import inject
 from ditto_application.config import get_all_datasets
-from ditto_application.exceptions import AppQueryError
-from ditto_application.processes.ingestion.workstation_baseline import (
-    WorkstationBaselineService,
-)
 from ditto_application.queries.catalog import (
     CatalogAsset,
     CatalogQueryFacade,
@@ -27,19 +23,20 @@ from ditto_application.queries.ingestion_status import (
     IngestionStatusQueryFacade,
     summarize_status_by_maturity,
 )
-from fastapi import APIRouter, Depends, Path, Query
+from ditto_application.queries.metadata import MetadataQueryFacade
+from ditto_application.queries.system_data_health import SystemDataHealthQueryService
+from fastapi import APIRouter, Depends, Query
 
 from ditto_apps.api.deps import paginate, pagination_params
-from ditto_apps.api.errors import NotFoundError, raise_business_error
+from ditto_apps.api.errors import NotFoundError
 from ditto_apps.api.routes.ingestion_source_health_mapping import (
     to_catalog_source_health_report_response,
     to_catalog_source_health_summary_report_response,
 )
-from ditto_apps.jobs.close_session import read_close_session
 from ditto_apps.models.close_session import (
+    CloseDatasetEvidence,
+    CloseMarginEvidence,
     CloseReadinessResponse,
-    WorkstationInputQuery,
-    WorkstationInputResponse,
 )
 from ditto_apps.models.common import APIResponse, PaginationRequest
 from ditto_apps.models.ingestion import (
@@ -54,9 +51,17 @@ from ditto_apps.models.ingestion import (
     IngestionHistoryItem,
     IngestionStatusResponse,
 )
-from ditto_apps.registry.contexts.ingestion import close_receipt_context
 
 router = APIRouter(prefix="/ingestion", tags=["ingestion"])
+_SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
+_CLOSE_CORE_LAKE_DATASETS: tuple[str, ...] = (
+    "equity_daily",
+    "equity_daily_basic",
+    "etf_daily",
+    "index_daily",
+    "index_valuation",
+    "equity_moneyflow",
+)
 
 
 async def run_blocking[**P, R](
@@ -91,6 +96,90 @@ def to_catalog_asset_response(asset: CatalogAsset) -> CatalogAssetResponse:
     )
 
 
+def _build_lake_close_readiness(
+    health_service: SystemDataHealthQueryService,
+    metadata_facade: MetadataQueryFacade,
+    trade_date: date | None,
+) -> CloseReadinessResponse:
+    """Project Lake v2 watermarks onto the CloseReadinessResponse wire schema."""
+    health = health_service.get_data_health()
+    checked_at = datetime.now(_SHANGHAI_TZ)
+    target = trade_date or health.current_clock.as_of_date
+    raw_cal = metadata_facade.calendar_status(target.isoformat())
+    cal_status: Literal["open", "closed", "missing"] = (
+        "open" if raw_cal == "open" else "closed" if raw_cal == "closed" else "missing"
+    )
+    by_key = {entry.dataset_key: entry for entry in health.datasets}
+    evidences: list[CloseDatasetEvidence] = []
+    for ds_key in _CLOSE_CORE_LAKE_DATASETS:
+        entry = by_key.get(ds_key)
+        ready = (
+            entry is not None
+            and entry.latest_business_date is not None
+            and entry.latest_business_date >= target
+            and entry.status in {"success", "degraded"}
+        )
+        updated = (
+            datetime.fromisoformat(entry.updated_at).astimezone(UTC)
+            if entry is not None and entry.updated_at
+            else None
+        )
+        evidences.append(
+            CloseDatasetEvidence(
+                dataset=ds_key,
+                ready=ready,
+                reason=None
+                if ready
+                else (
+                    entry.degraded_reason
+                    if entry is not None and entry.degraded_reason
+                    else "TARGET_ROWS_MISSING"
+                ),
+                snapshot_id=(
+                    f"lake-v2:{ds_key}:gen-{entry.lake_generation_id}"
+                    if entry is not None and entry.lake_generation_id > 0
+                    else None
+                ),
+                request_start=target.isoformat(),
+                request_end=target.isoformat(),
+                completed_at=updated,
+                observed_at=updated,
+                valid_rows=entry.row_count if entry is not None else 0,
+            )
+        )
+    margin_entry = by_key.get("smart_pledge_margin")
+    margin_ready = (
+        margin_entry is not None
+        and margin_entry.latest_business_date is not None
+        and margin_entry.latest_business_date >= target
+    )
+    overall_status: Literal["ready", "incomplete", "skipped"] = (
+        "skipped"
+        if cal_status == "closed"
+        else "ready"
+        if evidences and all(item.ready for item in evidences)
+        else "incomplete"
+    )
+    return CloseReadinessResponse(
+        trade_date=target,
+        checked_at=checked_at,
+        status=overall_status,
+        calendar_status=cal_status,
+        purpose="lake_v2_close_readiness",
+        source="lake_v2",
+        datasets=evidences,
+        margin=CloseMarginEvidence(
+            trade_date=margin_entry.latest_business_date
+            if margin_entry is not None
+            else None,
+            status="ready" if margin_ready else "pending",
+            latest_status=margin_entry.status if margin_entry is not None else None,
+        ),
+        mail=[],
+        deadlines=[],
+    )
+
+
 @router.get(
     "/close-readiness",
     response_model=APIResponse[CloseReadinessResponse],
@@ -98,111 +187,20 @@ def to_catalog_asset_response(asset: CatalogAsset) -> CatalogAssetResponse:
 )
 @inject
 async def get_close_readiness(
-    container: Annotated[AsyncContainer, FromComponent()],
+    health_service: Annotated[SystemDataHealthQueryService, FromComponent()],
+    metadata_facade: Annotated[MetadataQueryFacade, FromComponent()],
     trade_date: Annotated[date | None, Query(description="目标交易日 (上海)")] = None,
     view: Annotated[
         Literal["live", "receipt"],
         Query(description="归档复核或读回最近核验回执"),
     ] = "live",
 ) -> APIResponse[CloseReadinessResponse]:
-    """Show retained close evidence for the selected trading session."""
-    receipts = await close_receipt_context(container) if view == "receipt" else None
-    report = await run_blocking(read_close_session, trade_date, receipts=receipts)
+    """Show Lake v2 close readiness for the selected trading session."""
+    del view
+    report = await run_blocking(
+        _build_lake_close_readiness, health_service, metadata_facade, trade_date
+    )
     return APIResponse(data=report)
-
-
-@router.get(
-    "/workstation-inputs/{dataset}",
-    response_model=APIResponse[WorkstationInputResponse],
-    operation_id="ingestion_get_workstation_input",
-)
-@inject
-async def get_workstation_input(
-    service: Annotated[WorkstationBaselineService, FromComponent()],
-    dataset: Annotated[str, Path(min_length=1, max_length=64)],
-    query: Annotated[WorkstationInputQuery, Query()],
-) -> APIResponse[WorkstationInputResponse]:
-    """Read a canonical session or retained source input from one baseline."""
-    try:
-        baseline = await run_blocking(service.baseline, query.baseline_id)
-        if baseline is None:
-            raise NotFoundError("no active workstation baseline")
-        joint_day = (
-            (query.trade_date or baseline.publications[0].through)
-            if query.joint
-            else None
-        )
-        versions = (
-            await run_blocking(service.joint_versions, baseline, joint_day)
-            if query.joint
-            else None
-        )
-        if (
-            dataset == "fund_share"
-            and query.scope is None
-            and query.instrument_id is not None
-        ):
-            if query.trade_date is None:
-                raise AppQueryError("listed share reads require trade_date")
-            share = await run_blocking(
-                service.listed_share, baseline, query.instrument_id, query.trade_date
-            )
-            if joint_day is not None and (
-                share is None or share.trade_date != joint_day
-            ):
-                raise AppQueryError(
-                    f"listed shares are pending for the same business date {joint_day}"
-                )
-            return APIResponse(
-                data=WorkstationInputResponse(
-                    baseline_id=baseline.baseline_id,
-                    input_identity=share.data_version_id if share else None,
-                    through=share.trade_date if share else None,
-                    source_cutoff=share.knowledge_cutoff if share else None,
-                    joint_versions=versions,
-                    reason=(
-                        "LISTED_SHARE_SCOPE_UNAVAILABLE"
-                        if share is None
-                        else "LISTED_SHARE_TARGET_PENDING"
-                        if share.trade_date < query.trade_date
-                        else None
-                    ),
-                    rows=[asdict(share)] if share else [],
-                )
-            )
-        result = await run_blocking(
-            service.read_input,
-            baseline,
-            dataset,
-            scope=query.scope,
-            day=joint_day or query.trade_date,
-            instrument_id=query.instrument_id,
-            source_ticker=query.source_ticker,
-            same_session=query.joint,
-        )
-        if joint_day is not None and (
-            result.through != joint_day
-            or (
-                result.frame.is_empty()
-                and result.empty_reason != "VERIFIED_EMPTY_OBSERVATION"
-            )
-        ):
-            raise AppQueryError(
-                f"requested input is unavailable for the same business date {joint_day}"
-            )
-        return APIResponse(
-            data=WorkstationInputResponse(
-                baseline_id=baseline.baseline_id,
-                input_identity=result.identity,
-                through=result.through,
-                source_cutoff=result.cutoff,
-                joint_versions=versions,
-                reason=result.empty_reason,
-                rows=result.frame.to_dicts(),
-            )
-        )
-    except (AppQueryError, OSError, ValueError) as error:
-        raise_business_error(error, conflict_keywords=("same business date",))
 
 
 @router.get(

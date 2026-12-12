@@ -949,7 +949,6 @@ dependencies = [
     { name = "ditto-portfolio" },
     { name = "ditto-risk" },
     { name = "ditto-strategy" },
-    { name = "httpx" },
     { name = "lightgbm" },
     { name = "loguru" },
     { name = "numpy", version = "2.4.3", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
@@ -960,7 +959,6 @@ dependencies = [
     { name = "polars", version = "1.43.2", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
     { name = "pydantic", version = "2.13.3", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
     { name = "pydantic", version = "2.13.4", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
-    { name = "tenacity" },
 ]
 
 [package.metadata]
@@ -976,14 +974,12 @@ requires-dist = [
     { name = "ditto-portfolio", editable = "packages/portfolio" },
     { name = "ditto-risk", editable = "packages/risk" },
     { name = "ditto-strategy", editable = "packages/strategy" },
-    { name = "httpx" },
     { name = "lightgbm", specifier = ">=4.7.0" },
     { name = "loguru" },
     { name = "numpy" },
     { name = "orjson" },
     { name = "polars" },
     { name = "pydantic" },
-    { name = "tenacity" },
 ]
 
 [[package]]
@@ -1007,7 +1003,6 @@ dependencies = [
     { name = "fastapi" },
     { name = "granian", version = "2.7.4", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
     { name = "granian", version = "2.8.1", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
-    { name = "httpx" },
     { name = "loguru" },
     { name = "orjson", version = "3.11.8", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
     { name = "orjson", version = "3.11.9", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
@@ -1039,7 +1034,6 @@ requires-dist = [
     { name = "ditto-strategy", editable = "packages/strategy" },
     { name = "fastapi" },
     { name = "granian" },
-    { name = "httpx" },
     { name = "loguru" },
     { name = "orjson" },
     { name = "polars" },

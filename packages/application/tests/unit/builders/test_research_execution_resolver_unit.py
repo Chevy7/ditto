@@ -465,7 +465,7 @@ def test_candidate_runtime_rejects_actual_lookback_above_persisted_envelope() ->
                     "lane": "etf_rotation",
                     "universe_id": "csi_etf_broad",
                     "required_datasets": ["etf_daily"],
-                    "max_lookback_sessions": 21,
+                    "max_lookback_sessions": 20,
                 },
                 "node_registry_manifest_hash": "4" * 64,
                 "factor_registry_manifest_hash": "5" * 64,
@@ -522,7 +522,7 @@ def test_published_baseline_rejects_execution_time_lookback_drift() -> None:
                     "lane": "etf_rotation",
                     "universe_id": "csi_etf_broad",
                     "required_datasets": ["etf_daily"],
-                    "max_lookback_sessions": 21,
+                    "max_lookback_sessions": 20,
                 },
                 "baseline_runtime": {
                     "base_spec_hash": exact.spec_hash,
@@ -532,7 +532,7 @@ def test_published_baseline_rejects_execution_time_lookback_drift() -> None:
                     "compiled_factor_set_hash": compiled_expressions_execution_hash(
                         preflight_compiled
                     ),
-                    "max_lookback_sessions": 21,
+                    "max_lookback_sessions": 20,
                     "node_registry_manifest_hash": "4" * 64,
                     "factor_registry_manifest_hash": "5" * 64,
                     "factor_binding_hashes": ["2" * 64],

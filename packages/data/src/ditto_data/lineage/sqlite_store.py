@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
+import orjson
 from ditto_platform.foundation import SQLiteClient
 
 from ditto_data.catalog.contracts import DataAssetRef
@@ -13,12 +14,24 @@ from ditto_data.lineage.contracts import (
     LineageInputRef,
     LineageOutputRef,
 )
-from ditto_data.storage.base.sqlite_helpers import (
-    partition_keys_from_json,
-    partition_keys_json,
-)
 
 __all__ = ["SQLiteDataLineage"]
+
+
+def partition_keys_json(partition_keys: tuple[str, ...]) -> str:
+    """Serialize partition keys to canonical JSON text."""
+    return orjson.dumps(list(partition_keys)).decode()
+
+
+def partition_keys_from_json(value: object) -> tuple[str, ...]:
+    """Deserialize canonical partition keys from JSON text."""
+    if value is None:
+        return ()
+    parsed: object = orjson.loads(str(value))
+    if not isinstance(parsed, list):
+        raise ValueError("partition keys payload must be a JSON list")
+    values = cast(list[object], parsed)
+    return tuple(str(item) for item in values)
 
 
 def _asset_params(asset: DataAssetRef) -> tuple[str, str, str]:

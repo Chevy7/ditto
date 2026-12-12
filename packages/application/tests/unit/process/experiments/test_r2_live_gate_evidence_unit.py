@@ -492,8 +492,5 @@ def test_hard_provider_contracts_match_catalog_dataset_spec() -> None:
     from ditto_application.processes.experiments.r2_live_gate_evidence import (
         _EXPECTED_CONTRACT_COUNT as _READER_COUNT,
     )
-    from ditto_application.processes.ingestion.r2_preflight import (
-        _EXPECTED_CONTRACT_COUNT as _PREFLIGHT_COUNT,
-    )
 
-    assert len(_R2_CONTRACTS) == _READER_COUNT == _PREFLIGHT_COUNT
+    assert len(_R2_CONTRACTS) == _READER_COUNT

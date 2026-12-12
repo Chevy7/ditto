@@ -1,431 +1,149 @@
-"""Fundamental domain store with dedicated get/save methods."""
+"""
+FundamentalStore - Data Layer v2 PIT financial & corporate events query facade.
+
+Reads strictly from Tier 1 Parquet Lake (``equity_financial_raw``,
+``equity_financial_ttm``, ``equity_earnings_events``, ``ref_dividend``,
+``etf_dividend``) via :class:`LakeQueryService` under :class:`QueryClock`.
+Retired ``fund_portfolio`` and ``fund_report_evidence`` blobs are removed.
+"""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date
-from hashlib import sha256
 
-import orjson
 import polars as pl
-from ditto_platform.foundation import OnDuplicate, logger
+from ditto_kernel.query_clock import QueryClock
 
-from ditto_data.models.metadata import FundReportEvidence
-from ditto_data.services.deps import FundamentalReaders, FundamentalWriters
-from ditto_data.storage.fundamental.fund_portfolio.identity import FundIdentityStore
-from ditto_data.storage.fundamental.specs import (
-    BALANCE_SHEET_SPEC,
-    CASH_FLOW_SPEC,
-    INCOME_STATEMENT_SPEC,
-)
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.state.control_store import StateControlStore
+
+__all__ = ["FundamentalStore"]
 
 
-def statement_query_columns(dataset: str) -> tuple[str, ...]:
-    """Return the workbench's public projection for a financial statement."""
-    return {
-        "balance_sheet": BALANCE_SHEET_SPEC,
-        "cash_flow": CASH_FLOW_SPEC,
-        "income_statement": INCOME_STATEMENT_SPEC,
-    }[dataset].all_columns
+def _parse_date_opt(value: date | str | None) -> date | None:
+    if value is None:
+        return None
+    if isinstance(value, date):
+        return value
+    return date.fromisoformat(str(value)[:10])
 
 
 class FundamentalStore:
-    """
-    Fundamental domain unified service.
-
-    Thin wrapper with dependency injection using CQRS pattern.
-    Delegates read operations to Readers and write operations to Writers.
-
-    跨年分片与同年分区写入锁统一收口在 ParquetDatasetWriter.write
-    （审计 #684 批B #7/#14）。
-    """
+    """Tier 1 Parquet Lake fundamental & dividend query facade."""
 
     def __init__(
         self,
-        read_ports: FundamentalReaders,
-        write_ports: FundamentalWriters,
-        fund_identities: FundIdentityStore | None = None,
-    ) -> None:
-        """
-        Initialize FundamentalStore with CQRS Readers/Writers.
-
-        Args:
-            read_ports: Fundamental 域读取依赖（包含所有 Reader）.
-            write_ports: Fundamental 域写入依赖（包含所有 Writer）.
-            fund_identities: 独立的公募持有人身份存储.
-
-        """
-        self._read_ports = read_ports
-        self._write_ports = write_ports
-        self._fund_identities = fund_identities
-
-        logger.debug(
-            "FundamentalStore initialized with CQRS Readers/Writers",
-            event="fundamental_store_init_complete",
-        )
-
-    # get_* - Single record queries (PIT)
-
-    def register_fund_holders(self, frame: pl.DataFrame) -> None:
-        """Register fund_basic identities without adding tradable securities."""
-        if self._fund_identities is None:
-            raise ValueError("fund holder identity store not configured")
-        self._fund_identities.register(frame)
-
-    def list_fund_holders(self) -> list[str]:
-        """List all observed holders, including OTC and inactive funds."""
-        if self._fund_identities is None:
-            raise ValueError("fund holder identity store not configured")
-        return self._fund_identities.list_codes()
-
-    def require_fund_holders(self, codes: list[str]) -> None:
-        """Reject missing holder identities without filtering any holdings."""
-        if self._fund_identities is None:
-            raise ValueError("fund holder identity store not configured")
-        self._fund_identities.require(codes)
-
-    def get_fund_portfolio(
-        self,
-        source_ticker: str,
-        start: str,
-        end: str,
-        as_of: str | None = None,
-    ) -> pl.DataFrame:
-        """Read disclosures with only exact, explicitly verified report bindings."""
-        frame = self._read_fund_portfolio(source_ticker, start, end, as_of)
-        if frame.is_empty():
-            return frame
-        if self._fund_identities is None:
-            raise ValueError("fund holder identity store not configured")
-        reports = self._fund_identities.reports(source_ticker)
-        groups: list[pl.DataFrame] = []
-        for group in frame.partition_by(["report_date", "knowledge_date"]):
-            checksum = fund_holdings_checksum(group)
-            matched = [
-                report
-                for report in reports
-                if report.holdings_sha256 == checksum
-                and report.report_date == group["report_date"][0]
-                and report.announcement_date == group["knowledge_date"][0]
-            ]
-            types = {report.report_type for report in matched}
-            groups.append(
-                group.with_columns(
-                    pl.lit(next(iter(types)) if len(types) == 1 else "unknown").alias(
-                        "report_type"
-                    ),
-                    pl.lit("disclosed_subset").alias("holding_scope"),
-                    pl.lit(checksum).alias("holdings_sha256"),
-                    pl.lit(
-                        matched[0].revision_of if len(matched) == 1 else None,
-                        dtype=pl.String,
-                    ).alias("revision_of"),
-                    pl.lit(
-                        orjson.dumps(
-                            [item.model_dump(mode="json") for item in matched]
-                        ).decode()
-                    ).alias("report_evidence"),
-                )
-            )
-        return pl.concat(groups).sort(
-            ["report_date", "knowledge_date", "holding_symbol"]
-        )
-
-    def register_fund_report(
-        self, evidence: FundReportEvidence, document: bytes
-    ) -> None:
-        """Attach a reviewed document only to its exact local disclosure values."""
-        frame = self._read_fund_portfolio(
-            evidence.source_ticker,
-            evidence.report_date.isoformat(),
-            evidence.report_date.isoformat(),
-            evidence.announcement_date.isoformat(),
-        ).filter(pl.col("knowledge_date") == evidence.announcement_date)
-        if (
-            frame.is_empty()
-            or fund_holdings_checksum(frame) != evidence.holdings_sha256
-        ):
-            raise ValueError("fund report holdings checksum mismatch")
-        if self._fund_identities is None:
-            raise ValueError("fund holder identity store not configured")
-        self._fund_identities.register_report(evidence, document)
-
-    def _read_fund_portfolio(
-        self, source_ticker: str, start: str, end: str, as_of: str | None
-    ) -> pl.DataFrame:
-        """Read original rows before adding any report interpretation."""
-        self.require_fund_holders([source_ticker])
-        reader = self._read_ports.fund_portfolio
-        if reader is None:
-            raise ValueError("fund_portfolio reader not configured")
-        filters = [pl.col("source_ticker") == source_ticker]
-        if as_of is not None:
-            filters.append(pl.col("knowledge_date") <= date.fromisoformat(as_of))
-        return reader.read(start_date=start, end_date=end, filters=filters)
-
-    def get_balance_sheet(
-        self, instrument_id: int, as_of_date: date
-    ) -> pl.DataFrame | None:
-        """Get balance sheet for instrument on date (PIT query)."""
-        df = self._read_ports.balance_sheet.get(instrument_id, as_of_date)
-        return None if df.is_empty() else df
-
-    def get_income_statement(
-        self, instrument_id: int, as_of_date: date
-    ) -> pl.DataFrame | None:
-        """Get income statement for instrument on date (PIT query)."""
-        df = self._read_ports.income_statement.get(instrument_id, as_of_date)
-        return None if df.is_empty() else df
-
-    def get_cash_flow(
-        self, instrument_id: int, as_of_date: date
-    ) -> pl.DataFrame | None:
-        """Get cash flow for instrument on date (PIT query)."""
-        df = self._read_ports.cash_flow.get(instrument_id, as_of_date)
-        return None if df.is_empty() else df
-
-    def get_dividend(self, instrument_id: int, as_of_date: date) -> pl.DataFrame | None:
-        """Get dividend data for instrument on date (PIT query)."""
-        df = self._read_ports.dividend.get(instrument_id, as_of_date)
-        return None if df.is_empty() else df
-
-    # list_* - Multi record queries
-
-    def get_fina_indicator(
-        self,
-        instrument_id: int,
-        start: str,
-        end: str,
-        as_of: str | None = None,
-    ) -> pl.DataFrame:
-        """
-        逐标的财务指标窗口读（report_date 窗口；118 列透传）.
-
-        knowledge_date=公告日 ann_date;as_of 给定时按 knowledge_date<=as_of
-        收敛到最新公告版本（修订选版）。
-        """
-        reader = self._read_ports.fina_indicator
-        if reader is None:
-            raise ValueError("fina_indicator reader not configured")
-        frame = reader.read(
-            instrument_ids=[instrument_id],
-            start_date=start,
-            end_date=end,
-            filters=(
-                [pl.col("knowledge_date") <= pl.lit(as_of).str.to_date()]
-                if as_of
-                else None
-            ),
-        )
-        if frame.is_empty():
-            return frame
-        if as_of:
-            # pit_asof 词表:同 (instrument, report_date) 收敛到最新可见
-            # knowledge 版本(修订选版,#628)。
-            frame = frame.sort("knowledge_date").unique(
-                subset=["instrument_id", "report_date"], keep="last"
-            )
-        return frame.sort(["report_date", "knowledge_date"])
-
-    def get_earnings_express(
-        self, source_ticker: str, start: str, end: str
-    ) -> pl.DataFrame:
-        """
-        逐标的业绩快报窗口读（ann_date 窗口=公告事件;金额元）.
-
-        平日 0 行=无公告正常;audit_status 透出不伪称已审计。
-        instrument_column=source_ticker（该库以 ticker 为仪器键过滤）。
-        """
-        reader = self._read_ports.earnings_express
-        if reader is None:
-            raise ValueError("earnings_express reader not configured")
-        # ParquetDatasetReader 的 instrument 过滤恒作用于 instrument_id 列,
-        # 该库仪器键是 source_ticker——经 filters 显式过滤。
-        frame = reader.read(
-            start_date=start,
-            end_date=end,
-            filters=[pl.col("source_ticker") == source_ticker],
-        )
-        return frame if frame.is_empty() else frame.sort("ann_date")
-
-    def get_earnings_forecast(
-        self, source_ticker: str, start: str, end: str
-    ) -> pl.DataFrame:
-        """逐标的业绩预告窗口读（ann_date 窗口;净利润上下界万元）."""
-        reader = self._read_ports.earnings_forecast
-        if reader is None:
-            raise ValueError("earnings_forecast reader not configured")
-        frame = reader.read(
-            start_date=start,
-            end_date=end,
-            filters=[pl.col("source_ticker") == source_ticker],
-        )
-        return frame if frame.is_empty() else frame.sort(["ann_date", "report_date"])
-
-    def list_corporate_actions(
-        self,
-        instrument_id: int,
-        start_date: date,
-        end_date: date,
-        as_of_date: date | None = None,
-    ) -> pl.DataFrame:
-        """List corporate actions for instrument in date range (with optional PIT)."""
-        return self._read_ports.corporate_actions.query(
-            instrument_id, start_date, end_date, as_of_date
-        )
-
-    # save_* - Write methods
-
-    def save_balance_sheet(
-        self, df: pl.DataFrame, *, on_duplicate: OnDuplicate = OnDuplicate.KEEP_FIRST
-    ) -> int:
-        """Save balance sheet data."""
-        return self._write_ports.balance_sheet.write(df, on_duplicate=on_duplicate)
-
-    def save_income_statement(
-        self,
-        df: pl.DataFrame,
         *,
-        on_duplicate: OnDuplicate = OnDuplicate.KEEP_FIRST,
-        observation_ids: tuple[str, ...] = (),
-    ) -> int:
-        """Save income statement data and bind captured versions to source receipts."""
-        if on_duplicate is OnDuplicate.VERIFY_IDENTICAL:
-            return self._write_ports.income_statement.write_observation(
-                df, observation_ids=observation_ids
-            )
-        return self._write_ports.income_statement.write(df, on_duplicate=on_duplicate)
+        lake_query: LakeQueryService,
+        control_store: StateControlStore,
+    ) -> None:
+        self._lake = lake_query
+        self._store = control_store
 
-    def save_cash_flow(
-        self, df: pl.DataFrame, *, on_duplicate: OnDuplicate = OnDuplicate.KEEP_FIRST
-    ) -> int:
-        """Save cash flow data."""
-        return self._write_ports.cash_flow.write(df, on_duplicate=on_duplicate)
-
-    def save_dividend(
-        self, df: pl.DataFrame, *, on_duplicate: OnDuplicate = OnDuplicate.KEEP_FIRST
-    ) -> int:
-        """Save dividend data."""
-        return self._write_ports.dividend.write(df, on_duplicate=on_duplicate)
-
-    def save_corporate_actions(
-        self, df: pl.DataFrame, *, on_duplicate: OnDuplicate = OnDuplicate.KEEP_FIRST
-    ) -> int:
-        """Save corporate actions data."""
-        return self._write_ports.corporate_actions.write(df, on_duplicate=on_duplicate)
-
-    # #434 业绩预告/快报：parquet 公告事件写入（无公告时刻，采集日即知识日；
-    # 与 sqlite 写路径共享单活摄取不变量，写入锁由 writer 层统一提供）。
-
-    def save_earnings_forecast(
+    def _resolve_clock(
         self,
-        df: pl.DataFrame,
-        year: int,
-        on_duplicate: OnDuplicate = OnDuplicate.ERROR,
-    ) -> int:
-        """Save earnings-forecast announcement rows (net-profit bounds in 万元)."""
-        writer = self._write_ports.earnings_forecast
-        if writer is None:
-            raise ValueError("earnings_forecast writer not configured")
-        result = writer.write(df, year, on_duplicate=on_duplicate)
-        return result.added + result.updated
+        dataset_key: str,
+        clock: QueryClock | None,
+        asof: date | str | None = None,
+    ) -> QueryClock:
+        if clock is not None:
+            return clock
+        asof_d = _parse_date_opt(asof)
+        if asof_d is not None:
+            return QueryClock.post_close(asof_d)
+        wm = self._store.get_watermark(dataset_key)
+        if wm is not None and wm.latest_business_date is not None:
+            return QueryClock.post_close(wm.latest_business_date)
+        msg = f"Cannot resolve QueryClock for {dataset_key!r}"
+        raise ValueError(msg)
 
-    def save_earnings_express(
+    def get_financial_ttm(
         self,
-        df: pl.DataFrame,
-        year: int,
-        on_duplicate: OnDuplicate = OnDuplicate.ERROR,
-    ) -> int:
-        """Save earnings-express announcement rows (amounts in 元)."""
-        writer = self._write_ports.earnings_express
-        if writer is None:
-            raise ValueError("earnings_express writer not configured")
-        result = writer.write(df, year, on_duplicate=on_duplicate)
-        return result.added + result.updated
-
-    def save_fina_indicator(
-        self,
-        df: pl.DataFrame,
-        year: int,
-        on_duplicate: OnDuplicate = OnDuplicate.ERROR,
-    ) -> int:
-        """
-        Save official financial-indicator rows (#521, 118 列透传).
-
-        行按 report_date 年分片落各自的年分区（correctness review #3）：
-        摄取日年与报告期年跨年时（8 季度超集常态），单一摄取年分区会让
-        按报告期年的范围读漏行。分片由 ParquetDatasetWriter 统一处理。
-        """
-        writer = self._write_ports.fina_indicator
-        if writer is None:
-            raise ValueError("fina_indicator writer not configured")
-        if df.is_empty():
-            return 0
-        result = writer.write(df, year, on_duplicate=on_duplicate)
-        return result.added + result.updated
-
-    def save_fund_portfolio(
-        self,
-        df: pl.DataFrame,
-        year: int,
-        on_duplicate: OnDuplicate = OnDuplicate.ERROR,
-    ) -> int:
-        """
-        Save fund quarterly holding rows (#522, 公告日驱动).
-
-        同 fina_indicator：按 report_date 年分片写（correctness review #3），
-        分片由 ParquetDatasetWriter 统一处理。
-        """
-        writer = self._write_ports.fund_portfolio
-        if writer is None:
-            raise ValueError("fund_portfolio writer not configured")
-        if df.is_empty():
-            return 0
-        self.require_fund_holders(df["source_ticker"].unique().to_list())
-        result = writer.write(
-            self.preserve_fund_trading_links(df), year, on_duplicate=on_duplicate
+        *,
+        clock: QueryClock | None = None,
+        instrument_ids: Sequence[int] | None = None,
+        start: date | str | None = None,
+        end: date | str | None = None,
+    ) -> pl.DataFrame:
+        """Query precomputed PIT single-quarter & rolling TTM financials."""
+        resolved = self._resolve_clock("equity_financial_ttm", clock, end)
+        return self._lake.query(
+            "equity_financial_ttm",
+            clock=resolved,
+            start_date=_parse_date_opt(start),
+            end_date=_parse_date_opt(end),
+            instrument_ids=instrument_ids,
         )
-        return result.added + result.updated
 
-    def preserve_fund_trading_links(self, frame: pl.DataFrame) -> pl.DataFrame:
+    def get_financial_raw(
+        self,
+        *,
+        clock: QueryClock | None = None,
+        statement_type: str | None = None,
+        instrument_ids: Sequence[int] | None = None,
+        start: date | str | None = None,
+        end: date | str | None = None,
+    ) -> pl.DataFrame:
         """
-        Keep legacy links immutable; new disclosures have no trading identity.
+        Query PIT raw financial statements.
 
-        A later securities-master registration must not change an identical
-        provider observation or its canonical checksum. Every service write uses
-        this rule, so concurrent new keys both receive null and existing links
-        cannot change between preparation and the ordinary locked write.
+        Covers ``income``, ``balancesheet``, ``cashflow``, and ``fina_indicator``.
         """
-        reader = self._read_ports.fund_portfolio
-        if reader is None:
-            raise ValueError("fund_portfolio reader not configured")
-        keys = ["source_ticker", "report_date", "holding_symbol", "knowledge_date"]
-        incoming = frame.drop("instrument_id", strict=False)
-        columns = [column for column in incoming.columns if column != "source"]
-        columns.append("instrument_id")
-        if "source" in incoming.columns:
-            columns.append("source")
-        if frame.is_empty():
-            return incoming.with_columns(
-                pl.lit(None, dtype=pl.Int64).alias("instrument_id")
-            ).select(columns)
-        existing = reader.read(
-            start_date=str(frame["report_date"].min()),
-            end_date=str(frame["report_date"].max()),
-            filters=pl.col("source_ticker").is_in(
-                frame["source_ticker"].unique().to_list()
-            ),
+        resolved = self._resolve_clock("equity_financial_raw", clock, end)
+        df = self._lake.query(
+            "equity_financial_raw",
+            clock=resolved,
+            start_date=_parse_date_opt(start),
+            end_date=_parse_date_opt(end),
+            instrument_ids=instrument_ids,
         )
-        if existing.is_empty():
-            return incoming.with_columns(
-                pl.lit(None, dtype=pl.Int64).alias("instrument_id")
-            ).select(columns)
-        return incoming.join(
-            existing.select(*keys, "instrument_id"), on=keys, how="left", validate="m:1"
-        ).select(columns)
+        if (
+            not df.is_empty()
+            and statement_type is not None
+            and "statement_type" in df.columns
+        ):
+            df = df.filter(pl.col("statement_type") == statement_type)
+        return df
 
+    def get_earnings_events(
+        self,
+        *,
+        clock: QueryClock | None = None,
+        event_type: str | None = None,
+        instrument_ids: Sequence[int] | None = None,
+        start: date | str | None = None,
+        end: date | str | None = None,
+    ) -> pl.DataFrame:
+        """Query PIT earnings forecast & express events (``equity_earnings_events``)."""
+        resolved = self._resolve_clock("equity_earnings_events", clock, end)
+        df = self._lake.query(
+            "equity_earnings_events",
+            clock=resolved,
+            start_date=_parse_date_opt(start),
+            end_date=_parse_date_opt(end),
+            instrument_ids=instrument_ids,
+        )
+        if not df.is_empty() and event_type is not None and "event_type" in df.columns:
+            df = df.filter(pl.col("event_type") == event_type)
+        return df
 
-def fund_holdings_checksum(frame: pl.DataFrame) -> str:
-    """Bind evidence to values, nulls and disclosure identity, excluding trading IDs."""
-    columns = sorted(set(frame.columns) - {"instrument_id", "source"})
-    rows = frame.select(columns).sort(columns).to_dicts()
-    return sha256(orjson.dumps(rows, option=orjson.OPT_SORT_KEYS)).hexdigest()
+    def get_dividend(
+        self,
+        *,
+        clock: QueryClock | None = None,
+        instrument_ids: Sequence[int] | None = None,
+        start: date | str | None = None,
+        end: date | str | None = None,
+        etf: bool = False,
+    ) -> pl.DataFrame:
+        """Query PIT stock or ETF dividends (``ref_dividend`` / ``etf_dividend``)."""
+        dataset_key = "etf_dividend" if etf else "ref_dividend"
+        resolved = self._resolve_clock(dataset_key, clock, end)
+        return self._lake.query(
+            dataset_key,
+            clock=resolved,
+            start_date=_parse_date_opt(start),
+            end_date=_parse_date_opt(end),
+            instrument_ids=instrument_ids,
+        )

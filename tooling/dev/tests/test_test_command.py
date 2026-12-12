@@ -1,10 +1,12 @@
 """Test CLI options must reach pytest without losing option values."""
 
 import sys
+from pathlib import Path
 
 import pytest
 from scripts.test import (
     _analyze_pit_args,
+    _discover_pit_file_groups,
     build_pit_commands,
     build_pytest_command,
     main,
@@ -222,3 +224,53 @@ def test_run_pit_commands_exit_code_matrix(codes: list[int], expected: int) -> N
         assert len(calls) == 1
     else:
         assert len(calls) == 2
+
+
+def test_discover_pit_file_groups_splits_parallel_serial_and_fails_closed(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.pytest.ini_options]\ntestpaths = ["packages/*/tests", "apps/*/tests"]\n',
+        encoding="utf-8",
+    )
+    unit_dir = tmp_path / "packages/data/tests/unit"
+    integ_dir = tmp_path / "apps/backend/tests/integration"
+    opt_out_dir = tmp_path / "packages/application/tests/integration"
+    for d in (unit_dir, integ_dir, opt_out_dir):
+        d.mkdir(parents=True)
+
+    (unit_dir / "test_pit_unit.py").write_text(
+        "import pytest\n@pytest.mark.pit\ndef test_ok(): pass\n", encoding="utf-8"
+    )
+    (unit_dir / "test_non_pit_pytestmark.py").write_text(
+        "import pytest\npytestmark = [pytest.mark.unit, pytest.mark.slow]\n",
+        encoding="utf-8",
+    )
+    (unit_dir / "test_dynamic_pytestmark.py").write_text(
+        "from helper import CUSTOM_MARKS\npytestmark = CUSTOM_MARKS\n",
+        encoding="utf-8",
+    )
+    (integ_dir / "test_pit_serial.py").write_text(
+        "import pytest\n@pytest.mark.pit\ndef test_s(): pass\n", encoding="utf-8"
+    )
+    (integ_dir / "test_non_pit_integ.py").write_text(
+        "import pytest\npytestmark = pytest.mark.integration\n", encoding="utf-8"
+    )
+    (opt_out_dir / "test_opt_out_pit.py").write_text(
+        "import pytest\n@pytest.mark.pit\ndef test_p(): pass\n", encoding="utf-8"
+    )
+
+    groups = _discover_pit_file_groups(tmp_path)
+    assert groups is not None
+    parallel_files, serial_files = groups
+    assert parallel_files == [
+        "packages/application/tests/integration/test_opt_out_pit.py",
+        "packages/data/tests/unit/test_dynamic_pytestmark.py",
+        "packages/data/tests/unit/test_pit_unit.py",
+    ]
+    assert serial_files == ["apps/backend/tests/integration/test_pit_serial.py"]
+
+    # Caller --maxprocesses is preserved without duplicate --maxprocesses=4.
+    custom = build_pit_commands(["--maxprocesses=2"])
+    assert custom[0].count("--maxprocesses=4") == 0
+    assert "--maxprocesses=2" in custom[0]

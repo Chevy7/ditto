@@ -6,20 +6,19 @@ the per-operator cross-check suites rely on them.
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import polars as pl
 import pytest
+from packages.features.tests.unit._expression_helpers import cx
 
 
-def test_assert_passes_when_engine_equals_reference(cx: SimpleNamespace) -> None:
+def test_assert_passes_when_engine_equals_reference() -> None:
     df = pl.DataFrame({"x": [1.0, -2.0, 3.0]})
     cx.assert_expr_matches_reference(
         df, engine=pl.col("x").abs(), reference=pl.col("x").abs()
     )
 
 
-def test_assert_catches_a_known_mismatch(cx: SimpleNamespace) -> None:
+def test_assert_catches_a_known_mismatch() -> None:
     df = pl.DataFrame({"x": [1.0, 2.0, 3.0]})
     with pytest.raises(AssertionError, match="row 0"):
         cx.assert_expr_matches_reference(
@@ -27,7 +26,7 @@ def test_assert_catches_a_known_mismatch(cx: SimpleNamespace) -> None:
         )
 
 
-def test_assert_requires_both_null(cx: SimpleNamespace) -> None:
+def test_assert_requires_both_null() -> None:
     df = pl.DataFrame({"x": [1.0, None, 3.0]})
     cx.assert_expr_matches_reference(df, engine=pl.col("x"), reference=pl.col("x"))
     with pytest.raises(AssertionError, match="null mismatch"):
@@ -38,7 +37,6 @@ def test_assert_requires_both_null(cx: SimpleNamespace) -> None:
 
 def test_compile_call_matches_handwritten_abs_on_sample(
     sample_frame: pl.DataFrame,
-    cx: SimpleNamespace,
 ) -> None:
     """Trivial case: engine abs(close) equals a hand-written polars abs."""
     engine = cx.compile_call("abs", cx.col("close"))

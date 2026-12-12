@@ -10,6 +10,7 @@ from ditto_application.builders import (
     BacktestRuntimeBuilder,
     StrategyServiceFactory,
 )
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.processes.execution.backtest_process import (
     BacktestCatalogRequestConfig,
     BacktestService,
@@ -26,13 +27,11 @@ from ditto_application.processes.execution.strategy_run_process import (
     StrategyRunServiceConfig,
 )
 from ditto_application.queries.fundamental import FundamentalQueryFacade
-from ditto_apps.registry import ConfigProvider
+from ditto_apps.registry.infra.config import ConfigProvider
 from ditto_backtest.data_feed import DataFeed, ProviderBackedDataFeed
 from ditto_data.di import RuntimeProvider
 from ditto_data.lineage import DataLineageRecorder
-from ditto_data.services.market_service import MarketService
 from ditto_data.services.metadata_service import MetadataService
-from ditto_data.sources.sina.source import SinaSource
 from ditto_data.sources.source import DataSources
 from ditto_execution.audit import ExecutionAuditService
 from ditto_execution.brokerage import Brokerage
@@ -59,10 +58,6 @@ def _sources_provider() -> Provider:
         def data_sources(self) -> DataSources:
             return DataSources(tushare=MagicMock(), fred=None)
 
-        @provide
-        def sina_source(self) -> SinaSource | None:
-            return None
-
     return SourcesProvider()
 
 
@@ -71,8 +66,8 @@ def _strategy_runtime_deps_provider() -> Provider:
         scope = Scope.APP
 
         @provide
-        def market_service(self) -> MarketService:
-            return MagicMock(spec=MarketService)
+        def lake_market_reader(self) -> LakeMarketReader:
+            return MagicMock(spec=LakeMarketReader)
 
         @provide
         def metadata_service(self) -> MetadataService:
@@ -313,17 +308,15 @@ class TestAppBuilderFactory:
 
         builder = container.get(BacktestRuntimeBuilder)
         from ditto_application.builders.runtime_builder import StrategyRuntimeBuilder
-        from ditto_data.services.canonical_data import CanonicalDataService
 
-        catalog.catalog_runtime_builder(
+        seeded_builder = catalog.catalog_runtime_builder(
             tmp_path,
             strategy_runtime_builder=container.get(StrategyRuntimeBuilder),
             metadata_service=catalog.make_metadata(),
             data_provider=catalog.CatalogProvider(),
         )
-        monkeypatch.setattr(
-            builder, "_canonical_data", CanonicalDataService(tmp_path / "canonical")
-        )
+        monkeypatch.setattr(builder, "_lake_market", seeded_builder._lake_market)
+        monkeypatch.setattr(builder, "_metadata_service", catalog.make_metadata())
         factory = container.get(StrategyServiceFactory)
         service = factory.build_backtest_service_from_catalog(
             config=BacktestCatalogRequestConfig(

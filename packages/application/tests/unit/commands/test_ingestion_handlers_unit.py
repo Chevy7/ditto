@@ -3,8 +3,8 @@
 from datetime import date
 from unittest.mock import create_autospec
 
+from ditto_application.commands.ingestion import IngestionCoordinatorLike
 from ditto_application.contracts import IngestDateCommand
-from ditto_application.processes.ingestion.coordinator import IngestionCoordinator
 from ditto_data.models.ingestion import IngestionResult
 
 
@@ -14,7 +14,7 @@ class TestIngestDateHandler:
     def test_handle_delegates_to_coordinator(self) -> None:
         """Handler 将 command 参数委托给 coordinator.ingest_date."""
         # Arrange
-        coordinator = create_autospec(IngestionCoordinator, instance=True)
+        coordinator = create_autospec(IngestionCoordinatorLike, instance=True)
         expected = IngestionResult(
             dataset="test",
             trade_date="2025-01-01",
@@ -39,7 +39,7 @@ class TestIngestDateHandler:
 
     def test_handle_default_force_false(self) -> None:
         """force 默认为 False，传递给 coordinator."""
-        coordinator = create_autospec(IngestionCoordinator, instance=True)
+        coordinator = create_autospec(IngestionCoordinatorLike, instance=True)
         coordinator.ingest_date.return_value = IngestionResult(
             dataset="test",
             trade_date="2025-01-01",
@@ -60,7 +60,7 @@ class TestIngestDateHandler:
 
     def test_handle_converts_date_to_isoformat(self) -> None:
         """Handler 将 date 对象转换为 ISO 格式字符串."""
-        coordinator = create_autospec(IngestionCoordinator, instance=True)
+        coordinator = create_autospec(IngestionCoordinatorLike, instance=True)
         coordinator.ingest_date.return_value = IngestionResult(
             dataset="test",
             trade_date="2025-06-15",
@@ -83,7 +83,7 @@ class TestIngestDateHandler:
         import pytest
         from ditto_application.exceptions import AppCommandError, AppProcessError
 
-        coordinator = create_autospec(IngestionCoordinator, instance=True)
+        coordinator = create_autospec(IngestionCoordinatorLike, instance=True)
         coordinator.ingest_date.side_effect = AppProcessError("不支持的数据集: bad")
 
         from ditto_application.commands.ingestion import IngestDateHandler
@@ -106,7 +106,7 @@ class TestIngestDateHandler:
         import pytest
         from ditto_application.exceptions import AppCommandError, AppProcessError
 
-        coordinator = create_autospec(IngestionCoordinator, instance=True)
+        coordinator = create_autospec(IngestionCoordinatorLike, instance=True)
         coordinator.ingest_date.side_effect = AppProcessError(
             "Data source 'fred' does not support dataset stock_daily",
             field="source_name",
@@ -145,7 +145,7 @@ class TestIngestDateHandler:
         """IngestDateHandler 满足 CommandHandler Protocol."""
         from ditto_application.commands.protocols import CommandHandler
 
-        coordinator = create_autospec(IngestionCoordinator, instance=True)
+        coordinator = create_autospec(IngestionCoordinatorLike, instance=True)
 
         from ditto_application.commands.ingestion import IngestDateHandler
 

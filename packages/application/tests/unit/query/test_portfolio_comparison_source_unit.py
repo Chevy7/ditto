@@ -4,21 +4,18 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import cast
 from unittest.mock import MagicMock
 
 import pytest
 from ditto_application.exceptions import AppQueryError
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.account_ledger import AccountLedgerQuery
 from ditto_application.queries.portfolio_comparison import PortfolioComparisonRequest
 from ditto_application.queries.portfolio_comparison_source import (
     LivePortfolioComparisonSource,
 )
 from ditto_application.signal_package_contract import compute_signal_package_checksum
-from ditto_data.catalog import DataAssetRef
-from ditto_data.catalog.source_snapshot import (
-    ProviderSnapshot,
-    ProviderSnapshotDraft,
-)
 from ditto_data.query.contracts import PITQueryContext
 from ditto_execution.paper.session import (
     InMemoryPaperSessionStore,
@@ -146,28 +143,7 @@ class _ValuationSource:
         )
 
 
-def _snapshot() -> ProviderSnapshot:
-    return ProviderSnapshot.create(
-        ProviderSnapshotDraft(
-            dataset_id="stock_daily",
-            source="fixture",
-            request_start=_AS_OF,
-            request_end=_AS_OF,
-            schema_version="market.stock_daily.v1",
-            checksum="sha256:retained-bars",
-            canonical_asset=DataAssetRef(
-                dataset_id="stock_daily",
-                namespace="market",
-                partition_keys=(f"trade_date={_AS_OF}",),
-            ),
-            request_parameters_hash="sha256:request",
-            response_metadata=(("fixture", "portfolio-comparison"),),
-            row_count=2,
-            payload_uri="fixtures/stock-daily.parquet",
-            payload_retained=True,
-            created_at=_NOW,
-        )
-    )
+_SNAPSHOT_ID = "lake-v2:equity_daily:gen-1"
 
 
 def _artifact(
@@ -284,10 +260,10 @@ def _request(
 
 
 def _source(
-    snapshot: ProviderSnapshot,
+    snapshot_id: str,
     *,
     target_weight: object = 0.6,
-) -> tuple[LivePortfolioComparisonSource, MagicMock]:
+) -> tuple[LivePortfolioComparisonSource, LakeMarketReader]:
     accounts, events = _account_fixture()
     paper_store = InMemoryPaperSessionStore()
     paper_store.create_session(
@@ -302,7 +278,7 @@ def _source(
             updated_at=_NOW,
         )
     )
-    raw = _ValuationSource(snapshot.snapshot_id)
+    raw = _ValuationSource(snapshot_id)
     bars = {
         iid: raw.load(
             MagicMock(), instrument_id=InstrumentId(iid), instrument_code=str(iid)
@@ -311,29 +287,28 @@ def _source(
     }
     valuation_source = valuation_service(
         bars,
-        snapshot.snapshot_id,
-        source_cutoff=snapshot.created_at,
+        snapshot_id,
+        source_cutoff=_NOW,
         start="2026-08-31",
         end="2026-08-31",
     )
     return (
         LivePortfolioComparisonSource(
             artifact_reader=_ArtifactReader(
-                _artifact(snapshot.snapshot_id, target_weight=target_weight)
+                _artifact(snapshot_id, target_weight=target_weight)
             ),
             account_query=AccountLedgerQuery(journal=_AccountJournal(accounts, events)),
             paper_store=paper_store,
-            canonical=valuation_source,
+            lake_market=valuation_source,
         ),
         valuation_source,
     )
 
 
 def test_live_source_joins_package_ledgers_session_and_exact_pit_prices() -> None:
-    snapshot = _snapshot()
-    source, valuation_source = _source(snapshot)
+    source, valuation_source = _source(_SNAPSHOT_ID)
 
-    result = source.load(_request(snapshot.snapshot_id))
+    result = source.load(_request(_SNAPSHOT_ID))
 
     assert result.model.total_value == Decimal("100200.00")
     assert result.paper.total_value == Decimal("100200.00")
@@ -347,30 +322,30 @@ def test_live_source_joins_package_ledgers_session_and_exact_pit_prices() -> Non
     assert result.paper.valuation_snapshot_id == result.model.valuation_snapshot_id
     assert result.manual.valuation_snapshot_id == result.model.valuation_snapshot_id
     assert result.paper_attribution.unfilled_bps == Decimal("9000.0")
-    assert valuation_source.read.call_count == 2
-    assert result.model.source_snapshot_ids == (f"canonical:{snapshot.snapshot_id}",)
+    assert cast(MagicMock, valuation_source.bars).call_count == 1
+    assert result.model.source_snapshot_ids == (f"canonical:{_SNAPSHOT_ID}",)
 
 
 def test_live_source_rejects_future_target_before_reading_prices() -> None:
-    snapshot = _snapshot()
-    source, valuation_source = _source(snapshot)
+    source, valuation_source = _source(_SNAPSHOT_ID)
 
     with pytest.raises(AppQueryError, match="after the cutoff"):
         source.load(
             _request(
-                snapshot.snapshot_id,
+                _SNAPSHOT_ID,
                 cutoff=datetime(2026, 8, 31, 7, 59, tzinfo=UTC),
             )
         )
 
-    valuation_source.read.assert_not_called()
+    cast(MagicMock, valuation_source.bars).assert_not_called()
+
+    # end check
 
 
 def test_live_source_maps_malformed_target_weight_to_fail_closed_query_error() -> None:
-    snapshot = _snapshot()
-    source, valuation_source = _source(snapshot, target_weight="not-a-decimal")
+    source, valuation_source = _source(_SNAPSHOT_ID, target_weight="not-a-decimal")
 
     with pytest.raises(AppQueryError, match="target weight is malformed"):
-        source.load(_request(snapshot.snapshot_id))
+        source.load(_request(_SNAPSHOT_ID))
 
-    valuation_source.read.assert_not_called()
+    cast(MagicMock, valuation_source.bars).assert_not_called()

@@ -286,7 +286,8 @@ class ETFPaperExecution:
         _after_close(market.observed_at, request.intended_trade_date, "market")
         if (
             market.dataset_id != "etf_daily"
-            or market.source_snapshot_id != f"canonical:{request.data_version_id}"
+            or market.source_snapshot_id
+            not in {request.data_version_id, f"canonical:{request.data_version_id}"}
             or market.observed_at > request.execution_cutoff
             or market.publication_cutoff > request.execution_cutoff
         ):

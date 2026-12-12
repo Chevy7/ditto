@@ -196,15 +196,6 @@ INGESTION_SPECS: dict[_Dataset, DatasetSpec] = {
         task_name="ingest_stock_limit",
         priority=32,
     ),
-    _Dataset.ETF_LIMIT: create_t1_config(
-        dataset=_Dataset.ETF_LIMIT,
-        description="ETF 涨跌停价格",
-        typical_available_time=time(8, 40),  # Tushare etf_limit 接口说明
-        depends_on=[_Dataset.ETF_BASIC],
-        critical_fields=["instrument_id", "trade_date", "up_limit", "down_limit"],
-        task_name="ingest_etf_limit",
-        priority=32,
-    ),
     # #518 个股资金流向：唯一缺失的核心个股资金面因子
     _Dataset.MONEYFLOW: create_t1_config(
         dataset=_Dataset.MONEYFLOW,
@@ -255,26 +246,6 @@ INGESTION_SPECS: dict[_Dataset, DatasetSpec] = {
         task_name="ingest_top_inst",
         priority=37,
     ),
-    # #520 北向持股（改制后北向季度末披露，南向过滤）
-    _Dataset.HK_HOLD: create_t1_config(
-        dataset=_Dataset.HK_HOLD,
-        description="沪深港通持股(北向)",
-        typical_available_time=time(19, 0),
-        depends_on=[_Dataset.STOCK_BASIC],
-        critical_fields=["instrument_id", "trade_date", "vol", "ratio"],
-        task_name="ingest_hk_hold",
-        priority=38,
-    ),
-    # #520 沪深港通十大成交股（改制后 buy/sell/net 停披）
-    _Dataset.HSGT_TOP10: create_t1_config(
-        dataset=_Dataset.HSGT_TOP10,
-        description="沪深港通十大成交股",
-        typical_available_time=time(19, 0),
-        depends_on=[_Dataset.STOCK_BASIC],
-        critical_fields=["instrument_id", "trade_date", "market_type", "amount"],
-        task_name="ingest_hsgt_top10",
-        priority=39,
-    ),
     # #521 官方口径财务指标（披露增量语义对齐三表）
     _Dataset.FINA_INDICATOR: create_t1_config(
         dataset=_Dataset.FINA_INDICATOR,
@@ -295,41 +266,6 @@ INGESTION_SPECS: dict[_Dataset, DatasetSpec] = {
         critical_fields=["instrument_id", "trade_date", "fd_share"],
         task_name="ingest_fund_share",
         priority=41,
-    ),
-    # #708: mandatory ts_code requires bounded, explicitly resumed fund batches.
-    # Keep the full dataset in the registry without claiming nightly freshness.
-    _Dataset.FUND_PORTFOLIO: DatasetSpec(
-        dataset=_Dataset.FUND_PORTFOLIO,
-        tier=TaskTier.T2_REPAIR,
-        description="公募披露持仓",
-        update_frequency="按需逐基金批次(定期披露)",
-        typical_available_time=time(21, 0),
-        depends_on=[],
-        critical_fields=["source_ticker", "report_date", "holding_symbol"],
-        task_name="ingest_fund_portfolio",
-        priority=42,
-        # local-019: 分页重试高发期单请求耗时翻倍，300s 必爆
-        # （11-06 实测 TimedOut 断链）。
-        timeout_seconds=900,
-    ),
-    # #627 前十大股东两榜（公告日驱动，随定期报告披露）
-    _Dataset.TOP10_HOLDERS: create_t1_config(
-        dataset=_Dataset.TOP10_HOLDERS,
-        description="前十大股东",
-        typical_available_time=time(20, 0),
-        depends_on=[_Dataset.STOCK_BASIC],
-        critical_fields=["instrument_id", "report_date", "holder_name", "hold_amount"],
-        task_name="ingest_top10_holders",
-        priority=43,
-    ),
-    _Dataset.TOP10_FLOATHOLDERS: create_t1_config(
-        dataset=_Dataset.TOP10_FLOATHOLDERS,
-        description="前十大流通股东",
-        typical_available_time=time(20, 0),
-        depends_on=[_Dataset.STOCK_BASIC],
-        critical_fields=["instrument_id", "report_date", "holder_name", "hold_amount"],
-        task_name="ingest_top10_floatholders",
-        priority=44,
     ),
     _Dataset.BALANCE_SHEET: create_t1_config(
         dataset=_Dataset.BALANCE_SHEET,
@@ -525,25 +461,6 @@ INGESTION_SPECS: dict[_Dataset, DatasetSpec] = {
         task_name="ingest_st_history",
         priority=14,
         timeout_seconds=900,
-    ),
-    # #434 四组增补
-    _Dataset.FUTURES_DAILY: create_t1_config(
-        dataset=_Dataset.FUTURES_DAILY,
-        description="国内期货合约日线",
-        typical_available_time=time(21, 30),
-        depends_on=[_Dataset.CALENDAR],
-        critical_fields=["source_ticker", "trade_date", "settle", "knowledge_date"],
-        task_name="ingest_futures_daily",
-        priority=58,
-    ),
-    _Dataset.FUTURES_BASIC: create_t1_config(
-        dataset=_Dataset.FUTURES_BASIC,
-        description="期货合约信息快照",
-        typical_available_time=time(21, 30),
-        depends_on=[_Dataset.CALENDAR],
-        critical_fields=["source", "source_ticker", "knowledge_date"],
-        task_name="ingest_futures_basic",
-        priority=58,
     ),
     _Dataset.EARNINGS_FORECAST: create_t1_config(
         dataset=_Dataset.EARNINGS_FORECAST,

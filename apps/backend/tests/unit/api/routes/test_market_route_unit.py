@@ -10,7 +10,6 @@ from unittest.mock import MagicMock, patch
 
 import polars as pl
 import pytest
-from ditto_application.catalog_freshness import aggregate_source_snapshot_ids
 from ditto_application.processes.experiments.regime_diagnostics_reader import (
     RegimeDiagnosticsReader,
     RegimeDiagnosticsView,
@@ -25,7 +24,6 @@ from ditto_application.queries.market_context import (
     MarketContextMetric,
     MarketContextView,
 )
-from ditto_application.queries.snapshot_readiness import SnapshotReadinessQuery
 from ditto_apps.api.errors import UnprocessableEntityError
 from ditto_apps.api.routes.market import (
     get_market_context,
@@ -39,8 +37,6 @@ from ditto_apps.models.market import (
     MarketContextResponse,
     RegimeDiagnosticsResponse,
 )
-from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
-from ditto_data.ingestion.partition_state import PartitionLifecycleReader
 from ditto_strategy.alpha.builtins.regime.regime_types import RegimeLabel
 
 
@@ -75,8 +71,6 @@ class TestPostBarsHandler:
         call_kwargs = facade.find_bars.call_args.kwargs
         assert call_kwargs["asset_class"] == "stock"
         assert call_kwargs["allow_experimental_data"] is True
-        # A display read: an evening ETF shows its released session.
-        assert call_kwargs["released"] is True
 
 
 class TestGetRegimeDiagnosticsHandler:
@@ -147,16 +141,6 @@ class TestGetRegimeDiagnosticsHandler:
         assert response.data.bars_content_hash == "b" * 64
 
 
-def _observed_snapshots_reader() -> MagicMock:
-    reader = MagicMock(spec=ProviderSnapshotReader)
-    reader.list_snapshots.return_value = ()
-    return reader
-
-
-def _empty_lifecycle() -> MagicMock:
-    return MagicMock(spec=PartitionLifecycleReader)
-
-
 class TestGetMarketContextHandler:
     """GET /market/context exposes exact PIT identity and evidence."""
 
@@ -164,9 +148,8 @@ class TestGetMarketContextHandler:
         as_of = datetime(2026, 8, 31, 9, tzinfo=UTC)
         knowledge_cutoff = datetime(2026, 8, 31, 8, tzinfo=UTC)
         publication_cutoff = datetime(2026, 8, 31, 7, 30, tzinfo=UTC)
-        snapshot_ids = ("snapshot-stock", "snapshot-macro")
-        snapshot_set_id = aggregate_source_snapshot_ids(snapshot_ids)
-        assert snapshot_set_id is not None
+        snapshot_ids = ("lake-v2:equity_daily:gen-1", "lake-v2:macro_cn_macro:gen-1")
+        snapshot_set_id = "snapshot-set:sha256:test"
         facade = MagicMock(spec=MarketContextFacade)
         facade.get_context.return_value = MarketContextView(
             as_of=as_of,
@@ -223,18 +206,16 @@ class TestGetMarketContextHandler:
             response = asyncio.run(
                 handler(
                     facade=facade,
-                    readiness=SnapshotReadinessQuery(
-                        _observed_snapshots_reader(), _empty_lifecycle()
-                    ),
                     as_of=as_of,
                     knowledge_cutoff=knowledge_cutoff,
                     publication_cutoff=publication_cutoff,
-                    source_snapshot_id=["snapshot-stock", "snapshot-macro"],
+                    source_snapshot_id=list(snapshot_ids),
+                    query_clock=None,
                 )
             )
 
         request = facade.get_context.call_args.args[0]
-        assert request.source_snapshot_ids == ("snapshot-stock", "snapshot-macro")
+        assert request.source_snapshot_ids == snapshot_ids
         assert request.publication_cutoff == publication_cutoff
         assert response.data.status == "ready"
         assert response.data.source_snapshot_set_id == snapshot_set_id
@@ -260,13 +241,11 @@ class TestGetMarketContextHandler:
             asyncio.run(
                 handler(
                     facade=facade,
-                    readiness=SnapshotReadinessQuery(
-                        _observed_snapshots_reader(), _empty_lifecycle()
-                    ),
                     as_of=datetime(2026, 8, 31, 9),
                     knowledge_cutoff=datetime(2026, 8, 31, 8),
                     publication_cutoff=datetime(2026, 8, 31, 7, 30),
-                    source_snapshot_id=["snapshot-stock"],
+                    source_snapshot_id=["lake-v2:equity_daily:gen-1"],
+                    query_clock=None,
                 )
             )
 

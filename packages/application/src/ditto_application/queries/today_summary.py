@@ -1,0 +1,949 @@
+"""Today v2 workstation summary query service backed by Data Layer v2."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date, timedelta
+from decimal import Decimal
+from typing import Final
+
+import polars as pl
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_kernel.identity import InstrumentId
+from ditto_kernel.query_clock import POST_CLOSE, QueryClock
+from ditto_portfolio.account_ledger import (
+    AccountDefinition,
+    AccountEventJournalPort,
+    AccountKind,
+)
+from ditto_portfolio.daily_pnl import compute_daily_pnl_reconciliation
+
+from ditto_application.exceptions import AppQueryError
+from ditto_application.queries._lake_v2_helpers import (
+    count_limit_list_on_date,
+    extract_fred_series,
+    latest_visible_date,
+    load_instrument_master,
+    normalize_usd_billions,
+    normalize_yield_decimal,
+    query_recent_with_fallback,
+    resolve_default_clock,
+    safe_float,
+)
+
+__all__ = [
+    "CORE_INDEX_DEFINITIONS",
+    "CoreIndexQuoteView",
+    "MacroSentimentPulseView",
+    "MarketBreadthView",
+    "TodayAccountPnlView",
+    "TodayHoldingContributionView",
+    "TodaySummaryQueryService",
+    "TodaySummaryView",
+    "WatchlistAlertView",
+]
+
+CORE_INDEX_DEFINITIONS: Final[tuple[tuple[str, str], ...]] = (
+    ("000300.SH", "沪深300"),
+    ("000905.SH", "中证500"),
+    ("000852.SH", "中证1000"),
+    ("399006.SZ", "创业板指"),
+)
+
+_DEFAULT_CLOCK_DATASETS: Final[tuple[str, ...]] = (
+    "equity_daily",
+    "etf_daily",
+    "index_daily",
+)
+_CSI300_CODE: Final[str] = "000300.SH"
+_LARGE_MOVE_THRESHOLD: Final[float] = 0.05
+_LIMIT_PRICE_EPS: Final[float] = 1e-6
+_WATCHLIST_MINEFIELD_DAYS: Final[int] = 30
+_ADJ_QUARANTINED_STATUS: Final[str] = "SUSPECT_JUMP"
+_INSIDER_REDUCTION_TOKENS: Final[frozenset[str]] = frozenset({"DE", "减持", "SELL"})
+_OPEN_DQ_DISPOSITIONS: Final[frozenset[str]] = frozenset({"open", "quarantined"})
+
+
+@dataclass(frozen=True, slots=True)
+class CoreIndexQuoteView:
+    """Latest visible quote for one core China benchmark index."""
+
+    index_code: str
+    name: str
+    trade_date: date | None
+    close: float | None
+    pre_close: float | None
+    pct_change: float | None
+    amount: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class MarketBreadthView:
+    """Market-wide A-share breadth, turnover, limit sentiment, and core indices."""
+
+    trade_date: date | None
+    up_count: int
+    down_count: int
+    flat_count: int
+    valid_count: int
+    suspended_count: int
+    up_ratio: float | None
+    total_turnover_cny: float | None
+    limit_up_count: int
+    limit_down_count: int
+    broken_limit_count: int
+    core_indices: tuple[CoreIndexQuoteView, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class TodayHoldingContributionView:
+    """Per-holding reconciled pre-fee daily contribution for Today v2."""
+
+    instrument_id: int
+    ts_code: str | None
+    name: str | None
+    prev_quantity: Decimal
+    curr_quantity: Decimal
+    prev_price: Decimal | None
+    curr_price: Decimal | None
+    sold_contribution: Decimal
+    held_contribution: Decimal
+    pre_fee_pnl: Decimal
+    fees_and_taxes_for_instrument: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class TodayAccountPnlView:
+    """Reconciled daily holding P&L vs equity change for the selected account."""
+
+    account_id: str
+    account_name: str
+    account_kind: str
+    currency: str
+    prev_as_of: str | None
+    as_of: str
+    prev_equity: Decimal
+    curr_equity: Decimal
+    equity_change: Decimal
+    gross_holding_pnl: Decimal
+    fees_and_taxes: Decimal
+    daily_holding_pnl_after_fees: Decimal
+    cash_income: Decimal
+    net_external_flow: Decimal
+    net_security_transfers: Decimal
+    reconciles: bool
+    valuation_complete: bool
+    missing_price_instruments: tuple[int, ...]
+    contributions: tuple[TodayHoldingContributionView, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class MacroSentimentPulseView:
+    """Latest PIT-visible global macro & China equity sentiment pulse."""
+
+    cn_10y_yield: float | None
+    cn_10y_date: date | None
+    us_10y_yield: float | None
+    us_10y_date: date | None
+    cn_us_10y_spread: float | None
+    fed_net_liquidity_bn_usd: float | None
+    fed_liquidity_date: date | None
+    csi300_pe_ttm: float | None
+    csi300_erp: float | None
+    csi300_valuation_date: date | None
+    a_share_turnover_cny: float | None
+    limit_up_count: int
+    limit_down_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class WatchlistAlertView:
+    """Latest PIT-visible quote and risk/move flags for one watchlist instrument."""
+
+    instrument_id: int
+    ts_code: str
+    name: str
+    asset_class: str
+    trade_date: date | None
+    close: float | None
+    pre_close: float | None
+    pct_change: float | None
+    amount: float | None
+    adj_status: str | None
+    is_suspended: bool
+    is_limit_up: bool
+    is_limit_down: bool
+    alert_flags: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class TodaySummaryView:
+    """Complete read model powering ``GET /api/v1/today/summary``."""
+
+    clock: QueryClock | None
+    data_available: bool
+    market_breadth: MarketBreadthView
+    account_pnl: TodayAccountPnlView | None
+    macro_pulse: MacroSentimentPulseView
+    watchlist_alerts: tuple[WatchlistAlertView, ...]
+
+
+def _empty_breadth() -> MarketBreadthView:
+    return MarketBreadthView(
+        trade_date=None,
+        up_count=0,
+        down_count=0,
+        flat_count=0,
+        valid_count=0,
+        suspended_count=0,
+        up_ratio=None,
+        total_turnover_cny=None,
+        limit_up_count=0,
+        limit_down_count=0,
+        broken_limit_count=0,
+        core_indices=(),
+    )
+
+
+def _empty_macro_pulse() -> MacroSentimentPulseView:
+    return MacroSentimentPulseView(
+        cn_10y_yield=None,
+        cn_10y_date=None,
+        us_10y_yield=None,
+        us_10y_date=None,
+        cn_us_10y_spread=None,
+        fed_net_liquidity_bn_usd=None,
+        fed_liquidity_date=None,
+        csi300_pe_ttm=None,
+        csi300_erp=None,
+        csi300_valuation_date=None,
+        a_share_turnover_cny=None,
+        limit_up_count=0,
+        limit_down_count=0,
+    )
+
+
+def _count_equity_limits_fallback(day_df: pl.DataFrame) -> tuple[int, int]:
+    up_cnt = 0
+    down_cnt = 0
+    for row in day_df.select(
+        [
+            "close",
+            "up_limit",
+            "down_limit",
+            "is_suspended",
+            "is_limit_up",
+            "is_limit_down",
+        ]
+    ).iter_rows():
+        close_val = safe_float(row[0])
+        up_lim = safe_float(row[1])
+        down_lim = safe_float(row[2])
+        is_susp = bool(row[3]) if row[3] is not None else False
+        if is_susp:
+            continue
+        flag_up = bool(row[4]) if row[4] is not None else False
+        flag_down = bool(row[5]) if row[5] is not None else False
+        hit_up = flag_up or (
+            close_val is not None
+            and up_lim is not None
+            and up_lim > 0.0
+            and close_val >= up_lim - _LIMIT_PRICE_EPS
+        )
+        hit_down = flag_down or (
+            close_val is not None
+            and down_lim is not None
+            and down_lim > 0.0
+            and close_val <= down_lim + _LIMIT_PRICE_EPS
+        )
+        if hit_up:
+            up_cnt += 1
+        if hit_down:
+            down_cnt += 1
+    return up_cnt, down_cnt
+
+
+def _latest_fred_point(
+    fred_df: pl.DataFrame,
+    *,
+    series_id: str,
+    indicator_codes: Sequence[str],
+) -> tuple[date | None, float | None, str | None]:
+    series = extract_fred_series(
+        fred_df,
+        series_id=series_id,
+        indicator_codes=indicator_codes,
+    )
+    if series.is_empty():
+        return None, None, None
+    last_row = series.row(-1, named=True)
+    obs = last_row["obs_date"]
+    val = safe_float(last_row["value"])
+    unit = str(last_row["unit"]) if last_row.get("unit") is not None else None
+    return (obs if isinstance(obs, date) else None), val, unit
+
+
+def _to_decimal_price(value: float) -> Decimal:
+    return Decimal(str(value))
+
+
+class TodaySummaryQueryService:
+    """PIT-enforced Today v2 summary query service over Tier 1 lake + Tier 2 state."""
+
+    def __init__(
+        self,
+        *,
+        lake_query: LakeQueryService,
+        control_store: StateControlStore,
+        account_journal: AccountEventJournalPort | None = None,
+        exchange: str = "SSE",
+    ) -> None:
+        self._lake = lake_query
+        self._store = control_store
+        self._journal = account_journal
+        self._exchange = exchange
+
+    def get_summary(
+        self,
+        *,
+        clock: QueryClock | None = None,
+        account_id: str | None = None,
+        watchlist_ids: Sequence[int] = (),
+    ) -> TodaySummaryView:
+        """Assemble Market Breadth, Account P&L, Macro Pulse, and Watchlist Alerts."""
+        resolved_clock = resolve_default_clock(
+            self._store,
+            _DEFAULT_CLOCK_DATASETS,
+            clock=clock,
+        )
+        if resolved_clock is None:
+            return TodaySummaryView(
+                clock=None,
+                data_available=False,
+                market_breadth=_empty_breadth(),
+                account_pnl=None,
+                macro_pulse=_empty_macro_pulse(),
+                watchlist_alerts=(),
+            )
+
+        breadth = self._build_market_breadth(resolved_clock)
+        account_pnl = self._build_account_pnl(
+            resolved_clock,
+            account_id=account_id,
+            latest_market_date=breadth.trade_date,
+        )
+        macro_pulse = self._build_macro_pulse(resolved_clock, breadth=breadth)
+        watchlist_alerts = self._build_watchlist_alerts(
+            resolved_clock,
+            watchlist_ids=watchlist_ids,
+        )
+
+        has_macro = any(
+            v is not None
+            for v in (
+                macro_pulse.cn_10y_yield,
+                macro_pulse.us_10y_yield,
+                macro_pulse.fed_net_liquidity_bn_usd,
+                macro_pulse.csi300_pe_ttm,
+            )
+        )
+        data_available = (
+            breadth.trade_date is not None
+            or bool(breadth.core_indices)
+            or account_pnl is not None
+            or has_macro
+            or bool(watchlist_alerts)
+        )
+        return TodaySummaryView(
+            clock=resolved_clock,
+            data_available=data_available,
+            market_breadth=breadth,
+            account_pnl=account_pnl,
+            macro_pulse=macro_pulse,
+            watchlist_alerts=watchlist_alerts,
+        )
+
+    def _build_market_breadth(self, clock: QueryClock) -> MarketBreadthView:
+        eq_df = query_recent_with_fallback(self._lake, "equity_daily", clock=clock)
+        latest_trade_date = latest_visible_date(eq_df, "trade_date")
+
+        up_cnt = 0
+        down_cnt = 0
+        flat_cnt = 0
+        susp_cnt = 0
+        turnover_sum = 0.0
+        has_turnover = False
+        day_df = eq_df.head(0)
+
+        if latest_trade_date is not None:
+            day_df = eq_df.filter(pl.col("trade_date") == latest_trade_date)
+            for row in day_df.select(
+                ["close", "pre_close", "amount", "is_suspended"]
+            ).iter_rows():
+                close_v = safe_float(row[0])
+                pre_v = safe_float(row[1])
+                amt_v = safe_float(row[2])
+                is_susp = bool(row[3]) if row[3] is not None else False
+                if amt_v is not None:
+                    turnover_sum += amt_v
+                    has_turnover = True
+                if is_susp:
+                    susp_cnt += 1
+                    continue
+                if close_v is None or pre_v is None or pre_v <= 0.0:
+                    continue
+                if close_v > pre_v:
+                    up_cnt += 1
+                elif close_v < pre_v:
+                    down_cnt += 1
+                else:
+                    flat_cnt += 1
+
+        valid_cnt = up_cnt + down_cnt + flat_cnt
+        up_ratio = (up_cnt / valid_cnt) if valid_cnt > 0 else None
+
+        limit_df = query_recent_with_fallback(
+            self._lake, "smart_limit_list", clock=clock
+        )
+        limit_date = latest_trade_date or latest_visible_date(limit_df, "trade_date")
+        limit_up, limit_down, broken = count_limit_list_on_date(limit_df, limit_date)
+        if limit_up == 0 and limit_down == 0 and not day_df.is_empty():
+            limit_up, limit_down = _count_equity_limits_fallback(day_df)
+
+        core_indices = self._build_core_indices(clock)
+        return MarketBreadthView(
+            trade_date=latest_trade_date,
+            up_count=up_cnt,
+            down_count=down_cnt,
+            flat_count=flat_cnt,
+            valid_count=valid_cnt,
+            suspended_count=susp_cnt,
+            up_ratio=up_ratio,
+            total_turnover_cny=turnover_sum if has_turnover else None,
+            limit_up_count=limit_up,
+            limit_down_count=limit_down,
+            broken_limit_count=broken,
+            core_indices=core_indices,
+        )
+
+    def _build_core_indices(self, clock: QueryClock) -> tuple[CoreIndexQuoteView, ...]:
+        idx_df = query_recent_with_fallback(self._lake, "index_daily", clock=clock)
+        if idx_df.is_empty():
+            return ()
+
+        target_codes = [code for code, _ in CORE_INDEX_DEFINITIONS]
+        filtered = idx_df.filter(pl.col("index_code").is_in(target_codes))
+        if filtered.is_empty():
+            return ()
+
+        latest_by_code = filtered.sort(["index_code", "trade_date"]).unique(
+            subset=["index_code"], keep="last"
+        )
+        row_map: dict[str, dict[str, object]] = {
+            str(r["index_code"]): r for r in latest_by_code.to_dicts()
+        }
+
+        quotes: list[CoreIndexQuoteView] = []
+        for code, label in CORE_INDEX_DEFINITIONS:
+            row = row_map.get(code)
+            if row is None:
+                continue
+            td_raw = row.get("trade_date")
+            td = td_raw if isinstance(td_raw, date) else None
+            close_v = safe_float(row.get("close"))
+            pre_v = safe_float(row.get("pre_close"))
+            pct_v = safe_float(row.get("pct_change"))
+            if (
+                pct_v is None
+                and close_v is not None
+                and pre_v is not None
+                and pre_v > 0.0
+            ):
+                pct_v = (close_v - pre_v) / pre_v
+            amt_v = safe_float(row.get("amount"))
+            quotes.append(
+                CoreIndexQuoteView(
+                    index_code=code,
+                    name=label,
+                    trade_date=td,
+                    close=close_v,
+                    pre_close=pre_v,
+                    pct_change=pct_v,
+                    amount=amt_v,
+                )
+            )
+        return tuple(quotes)
+
+    def _select_account(self, account_id: str | None) -> AccountDefinition | None:
+        if self._journal is None:
+            return None
+        if account_id is not None:
+            found = self._journal.get_account(account_id)
+            if found is None:
+                raise AppQueryError(
+                    "account not found",
+                    code="ACCOUNT_NOT_FOUND",
+                    account_id=account_id,
+                )
+            return found
+        candidates = [
+            acct
+            for acct in self._journal.list_accounts()
+            if acct.kind in {AccountKind.MANUAL, AccountKind.PAPER}
+        ]
+        if not candidates:
+            return None
+        candidates.sort(
+            key=lambda a: (0 if a.kind is AccountKind.MANUAL else 1, a.account_id)
+        )
+        return candidates[0]
+
+    def _resolve_valuation_as_of(
+        self,
+        clock: QueryClock,
+        latest_market_date: date | None,
+    ) -> date | None:
+        if latest_market_date is not None:
+            return latest_market_date
+        if clock.phase == POST_CLOSE:
+            return clock.as_of_date
+        try:
+            return self._store.prev_trading_day(
+                clock.as_of_date, exchange=self._exchange
+            )
+        except LookupError:
+            return None
+
+    def _load_close_prices_on_dates(
+        self,
+        *,
+        clock: QueryClock,
+        instrument_ids: Sequence[int],
+        target_dates: Sequence[date],
+    ) -> dict[date, dict[InstrumentId, Decimal]]:
+        prices_by_date: dict[date, dict[InstrumentId, Decimal]] = {
+            d: {} for d in target_dates
+        }
+        if not instrument_ids or not target_dates:
+            return prices_by_date
+        min_d = min(target_dates)
+        max_d = max(target_dates)
+        date_set = set(target_dates)
+        for dataset_key in ("equity_daily", "etf_daily"):
+            df = self._lake.query(
+                dataset_key,
+                clock=clock,
+                start_date=min_d,
+                end_date=max_d,
+                instrument_ids=instrument_ids,
+            )
+            if df.is_empty():
+                continue
+            for row in df.select(["instrument_id", "trade_date", "close"]).iter_rows():
+                iid_raw, td_raw, close_raw = row
+                if not isinstance(td_raw, date) or td_raw not in date_set:
+                    continue
+                close_v = safe_float(close_raw)
+                if close_v is None or close_v <= 0.0:
+                    continue
+                prices_by_date[td_raw][InstrumentId(int(iid_raw))] = _to_decimal_price(
+                    close_v
+                )
+        return prices_by_date
+
+    def _build_account_pnl(
+        self,
+        clock: QueryClock,
+        *,
+        account_id: str | None,
+        latest_market_date: date | None,
+    ) -> TodayAccountPnlView | None:
+        account = self._select_account(account_id)
+        if account is None or self._journal is None:
+            return None
+
+        as_of_day = self._resolve_valuation_as_of(clock, latest_market_date)
+        if as_of_day is None:
+            return None
+
+        try:
+            prev_as_of_day: date | None = self._store.prev_trading_day(
+                as_of_day, exchange=self._exchange
+            )
+        except LookupError:
+            prev_as_of_day = None
+
+        events = self._journal.list_events(account.account_id)
+        involved_ids = sorted(
+            {int(e.instrument_id) for e in events if e.instrument_id is not None}
+        )
+        price_dates = (
+            [prev_as_of_day, as_of_day] if prev_as_of_day is not None else [as_of_day]
+        )
+        prices_by_date = self._load_close_prices_on_dates(
+            clock=clock,
+            instrument_ids=involved_ids,
+            target_dates=price_dates,
+        )
+        curr_prices = prices_by_date.get(as_of_day, {})
+        prev_prices = (
+            prices_by_date.get(prev_as_of_day, {}) if prev_as_of_day is not None else {}
+        )
+
+        rec = compute_daily_pnl_reconciliation(
+            account=account,
+            events=events,
+            as_of=as_of_day.isoformat(),
+            prev_as_of=prev_as_of_day.isoformat() if prev_as_of_day else None,
+            curr_prices=curr_prices,
+            prev_prices=prev_prices,
+        )
+
+        meta_map: dict[int, InstrumentMasterRow] = {
+            row.instrument_id: row
+            for row in load_instrument_master(
+                self._store,
+                instrument_ids=[int(c.instrument_id) for c in rec.contributions],
+            )
+        }
+        contrib_views = tuple(
+            TodayHoldingContributionView(
+                instrument_id=int(c.instrument_id),
+                ts_code=(
+                    meta.ts_code
+                    if (meta := meta_map.get(int(c.instrument_id))) is not None
+                    else None
+                ),
+                name=(
+                    meta.name
+                    if (meta := meta_map.get(int(c.instrument_id))) is not None
+                    else None
+                ),
+                prev_quantity=c.prev_quantity,
+                curr_quantity=c.curr_quantity,
+                prev_price=c.prev_price,
+                curr_price=c.curr_price,
+                sold_contribution=c.sold_contribution,
+                held_contribution=c.held_contribution,
+                pre_fee_pnl=c.pre_fee_pnl,
+                fees_and_taxes_for_instrument=c.fees_and_taxes_for_instrument,
+            )
+            for c in rec.contributions
+        )
+        return TodayAccountPnlView(
+            account_id=rec.account_id,
+            account_name=account.name,
+            account_kind=account.kind.value,
+            currency=rec.currency,
+            prev_as_of=rec.prev_as_of,
+            as_of=rec.as_of,
+            prev_equity=rec.prev_equity,
+            curr_equity=rec.curr_equity,
+            equity_change=rec.equity_change,
+            gross_holding_pnl=rec.gross_holding_pnl,
+            fees_and_taxes=rec.fees_and_taxes,
+            daily_holding_pnl_after_fees=rec.daily_holding_pnl_after_fees,
+            cash_income=rec.cash_income,
+            net_external_flow=rec.net_external_flow,
+            net_security_transfers=rec.net_security_transfers,
+            reconciles=rec.reconciles,
+            valuation_complete=rec.valuation_complete,
+            missing_price_instruments=tuple(
+                int(iid) for iid in rec.missing_price_instruments
+            ),
+            contributions=contrib_views,
+        )
+
+    def _build_macro_pulse(
+        self,
+        clock: QueryClock,
+        *,
+        breadth: MarketBreadthView,
+    ) -> MacroSentimentPulseView:
+        cn_df = self._lake.query("macro_cn_macro", clock=clock)
+        cn_10y: float | None = None
+        cn_10y_date: date | None = None
+        if not cn_df.is_empty():
+            cn_rows = cn_df.filter(
+                (pl.col("indicator_code") == "CN_BOND_YIELD_10Y")
+                & pl.col("value").is_not_null()
+            ).sort("obs_date")
+            if not cn_rows.is_empty():
+                last_cn = cn_rows.row(-1, named=True)
+                raw_cn = safe_float(last_cn["value"])
+                if raw_cn is not None:
+                    cn_10y = normalize_yield_decimal(raw_cn)
+                obs_cn = last_cn["obs_date"]
+                cn_10y_date = obs_cn if isinstance(obs_cn, date) else None
+
+        fred_df = self._lake.query("macro_us_fred", clock=clock)
+        us_10y_date, us_10y_raw, us_10y_unit = _latest_fred_point(
+            fred_df,
+            series_id="DGS10",
+            indicator_codes=("US_BOND_YIELD_10Y",),
+        )
+        us_10y = (
+            normalize_yield_decimal(us_10y_raw, us_10y_unit)
+            if us_10y_raw is not None
+            else None
+        )
+        spread = (
+            (cn_10y - us_10y) if (cn_10y is not None and us_10y is not None) else None
+        )
+
+        walcl_d, walcl_v, walcl_u = _latest_fred_point(
+            fred_df,
+            series_id="WALCL",
+            indicator_codes=("US_FED_BALANCE_SHEET",),
+        )
+        tga_d, tga_v, tga_u = _latest_fred_point(
+            fred_df,
+            series_id="WTREGEN",
+            indicator_codes=("US_TREASURY_TGA",),
+        )
+        rrp_d, rrp_v, rrp_u = _latest_fred_point(
+            fred_df,
+            series_id="RRPONTSYD",
+            indicator_codes=("US_FED_ON_RRP",),
+        )
+        fed_net_liq: float | None = None
+        fed_liq_date: date | None = None
+        if walcl_v is not None and tga_v is not None and rrp_v is not None:
+            walcl_bn = normalize_usd_billions(walcl_v, series_id="WALCL", unit=walcl_u)
+            tga_bn = normalize_usd_billions(tga_v, series_id="WTREGEN", unit=tga_u)
+            rrp_bn = normalize_usd_billions(rrp_v, series_id="RRPONTSYD", unit=rrp_u)
+            fed_net_liq = walcl_bn - tga_bn - rrp_bn
+            liq_dates = [d for d in (walcl_d, tga_d, rrp_d) if d is not None]
+            fed_liq_date = max(liq_dates) if liq_dates else None
+
+        val_df = self._lake.query("index_valuation", clock=clock)
+        csi300_pe: float | None = None
+        csi300_val_date: date | None = None
+        if not val_df.is_empty():
+            v_rows = val_df.filter(
+                (pl.col("index_code") == _CSI300_CODE)
+                & pl.col("pe_ttm").is_not_null()
+                & (pl.col("pe_ttm") > 0.0)
+            ).sort("trade_date")
+            if not v_rows.is_empty():
+                last_v = v_rows.row(-1, named=True)
+                csi300_pe = safe_float(last_v["pe_ttm"])
+                td_v = last_v["trade_date"]
+                csi300_val_date = td_v if isinstance(td_v, date) else None
+
+        csi300_erp = (
+            ((1.0 / csi300_pe) - cn_10y)
+            if (csi300_pe is not None and csi300_pe > 0.0 and cn_10y is not None)
+            else None
+        )
+
+        return MacroSentimentPulseView(
+            cn_10y_yield=cn_10y,
+            cn_10y_date=cn_10y_date,
+            us_10y_yield=us_10y,
+            us_10y_date=us_10y_date,
+            cn_us_10y_spread=spread,
+            fed_net_liquidity_bn_usd=fed_net_liq,
+            fed_liquidity_date=fed_liq_date,
+            csi300_pe_ttm=csi300_pe,
+            csi300_erp=csi300_erp,
+            csi300_valuation_date=csi300_val_date,
+            a_share_turnover_cny=breadth.total_turnover_cny,
+            limit_up_count=breadth.limit_up_count,
+            limit_down_count=breadth.limit_down_count,
+        )
+
+    def _collect_watchlist_minefields(
+        self,
+        clock: QueryClock,
+        ordered_ids: Sequence[int],
+    ) -> dict[int, set[str]]:
+        flags_by_id: dict[int, set[str]] = {iid: set() for iid in ordered_ids}
+        window_start = clock.as_of_date - timedelta(days=_WATCHLIST_MINEFIELD_DAYS)
+        window_end = clock.as_of_date + timedelta(days=_WATCHLIST_MINEFIELD_DAYS)
+
+        float_df = self._lake.query(
+            "smart_share_float",
+            clock=clock,
+            instrument_ids=ordered_ids,
+        )
+        if not float_df.is_empty():
+            active_unlocks = float_df.filter(
+                (pl.col("float_date") >= window_start)
+                & (pl.col("float_date") <= window_end)
+            )
+            for iid in active_unlocks.get_column("instrument_id").unique().to_list():
+                flags_by_id.setdefault(int(iid), set()).add("SHARE_UNLOCK")
+
+        holder_df = self._lake.query(
+            "smart_holder_trade",
+            clock=clock,
+            start_date=window_start,
+            instrument_ids=ordered_ids,
+        )
+        if not holder_df.is_empty():
+            for row in holder_df.select(["instrument_id", "in_de"]).iter_rows():
+                token = str(row[1] or "").strip().upper()
+                if token in _INSIDER_REDUCTION_TOKENS:
+                    flags_by_id.setdefault(int(row[0]), set()).add("INSIDER_REDUCTION")
+
+        anomalies = self._store.list_dq_anomalies(limit=500)
+        id_set = set(ordered_ids)
+        for item in anomalies:
+            if item.instrument_id not in id_set:
+                continue
+            if item.disposition not in _OPEN_DQ_DISPOSITIONS:
+                continue
+            if item.trade_date is not None and item.trade_date > clock.as_of_date:
+                continue
+            flags_by_id[item.instrument_id].add("DQ_ANOMALY")
+
+        return flags_by_id
+
+    def _build_watchlist_alerts(
+        self,
+        clock: QueryClock,
+        *,
+        watchlist_ids: Sequence[int],
+    ) -> tuple[WatchlistAlertView, ...]:
+        ordered_ids = list(dict.fromkeys(int(iid) for iid in watchlist_ids))
+        if not ordered_ids:
+            return ()
+
+        meta_map: Mapping[int, InstrumentMasterRow] = {
+            row.instrument_id: row
+            for row in load_instrument_master(self._store, instrument_ids=ordered_ids)
+        }
+        latest_bars: dict[int, dict[str, object]] = {}
+        for dataset_key in ("equity_daily", "etf_daily"):
+            df = query_recent_with_fallback(
+                self._lake,
+                dataset_key,
+                clock=clock,
+                instrument_ids=ordered_ids,
+                include_quarantined=True,
+            )
+            if df.is_empty():
+                continue
+            latest_df = df.sort(["instrument_id", "trade_date"]).unique(
+                subset=["instrument_id"], keep="last"
+            )
+            for row in latest_df.to_dicts():
+                iid = int(row["instrument_id"])
+                existing = latest_bars.get(iid)
+                if existing is None:
+                    latest_bars[iid] = row
+                else:
+                    old_d = existing.get("trade_date")
+                    new_d = row.get("trade_date")
+                    if (
+                        isinstance(new_d, date)
+                        and isinstance(old_d, date)
+                        and new_d > old_d
+                    ):
+                        latest_bars[iid] = row
+
+        minefields = self._collect_watchlist_minefields(clock, ordered_ids)
+
+        alerts: list[WatchlistAlertView] = []
+        for iid in ordered_ids:
+            meta = meta_map.get(iid)
+            bar = latest_bars.get(iid)
+            ts_code = (
+                meta.ts_code
+                if meta is not None
+                else (str(bar["ts_code"]) if bar and bar.get("ts_code") else str(iid))
+            )
+            name = meta.name if meta is not None else ts_code
+            asset_class = meta.asset_class if meta is not None else "unknown"
+            alerts.append(
+                self._build_single_watchlist_alert(
+                    instrument_id=iid,
+                    ts_code=ts_code,
+                    name=name,
+                    asset_class=asset_class,
+                    bar=bar,
+                    extra_flags=minefields.get(iid, set()),
+                )
+            )
+        return tuple(alerts)
+
+    @staticmethod
+    def _build_single_watchlist_alert(
+        *,
+        instrument_id: int,
+        ts_code: str,
+        name: str,
+        asset_class: str,
+        bar: dict[str, object] | None,
+        extra_flags: set[str],
+    ) -> WatchlistAlertView:
+        flags: list[str] = []
+        if bar is None:
+            flags.append("NO_QUOTE")
+            flags.extend(sorted(extra_flags))
+            return WatchlistAlertView(
+                instrument_id=instrument_id,
+                ts_code=ts_code,
+                name=name,
+                asset_class=asset_class,
+                trade_date=None,
+                close=None,
+                pre_close=None,
+                pct_change=None,
+                amount=None,
+                adj_status=None,
+                is_suspended=False,
+                is_limit_up=False,
+                is_limit_down=False,
+                alert_flags=tuple(dict.fromkeys(flags)),
+            )
+
+        td_raw = bar.get("trade_date")
+        td = td_raw if isinstance(td_raw, date) else None
+        close_v = safe_float(bar.get("close"))
+        pre_v = safe_float(bar.get("pre_close"))
+        amt_v = safe_float(bar.get("amount"))
+        adj_status = (
+            str(bar["adj_status"]) if bar.get("adj_status") is not None else None
+        )
+        is_susp = bool(bar.get("is_suspended"))
+        is_lim_up = bool(bar.get("is_limit_up"))
+        is_lim_down = bool(bar.get("is_limit_down"))
+
+        pct_v: float | None = None
+        if not is_susp and close_v is not None and pre_v is not None and pre_v > 0.0:
+            pct_v = (close_v - pre_v) / pre_v
+
+        if is_susp:
+            flags.append("SUSPENDED")
+        if is_lim_up:
+            flags.append("LIMIT_UP")
+        if is_lim_down:
+            flags.append("LIMIT_DOWN")
+        if pct_v is not None and pct_v >= _LARGE_MOVE_THRESHOLD:
+            flags.append("LARGE_MOVE_UP")
+        elif pct_v is not None and pct_v <= -_LARGE_MOVE_THRESHOLD:
+            flags.append("LARGE_MOVE_DOWN")
+        if adj_status == _ADJ_QUARANTINED_STATUS:
+            flags.append("ADJ_QUARANTINED")
+        flags.extend(sorted(extra_flags))
+
+        return WatchlistAlertView(
+            instrument_id=instrument_id,
+            ts_code=ts_code,
+            name=name,
+            asset_class=asset_class,
+            trade_date=td,
+            close=close_v,
+            pre_close=pre_v,
+            pct_change=pct_v,
+            amount=amt_v,
+            adj_status=adj_status,
+            is_suspended=is_susp,
+            is_limit_up=is_lim_up,
+            is_limit_down=is_lim_down,
+            alert_flags=tuple(dict.fromkeys(flags)),
+        )

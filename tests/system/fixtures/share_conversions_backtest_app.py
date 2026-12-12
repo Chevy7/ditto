@@ -18,20 +18,24 @@ from ditto_application.commands.strategy import (
 )
 from ditto_apps.registry.container import make_app_container
 from ditto_data.models.metadata import InstrumentRegistration
-from ditto_data.sources.etf_share_conversions import EtfShareConversionsConfigSource
-from ditto_data.storage.metadata.instrument.instrument_writer import InstrumentWriter
-from ditto_data.storage.metadata.universe.universe_writer import UniverseWriter
+from ditto_data.state.universe_store import UniverseWriter
 from ditto_platform.foundation import DataCache, SQLiteClient, SQLitePool
 from ditto_strategy.governance.service import GovernanceService
 from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
     StrategyCatalogService,
 )
 
+from tests.system.fixtures._lake_v2_seed import (
+    default_etf_share_conversions,
+    register_fixture_instrument,
+)
 from tests.system.fixtures.backtest_nav_app import app
 from tests.system.fixtures.historical_backtest_app import (
     retain_empty_dividends,
     retain_history_payload,
 )
+
+_state = Path(os.environ["DITTO_STATE_ROOT"])
 
 _PERIOD = ("2022-05-16", "2022-07-08")
 _WINDOW = ("2022-07-01", "2022-07-08")
@@ -70,11 +74,8 @@ def _reference() -> pl.DataFrame:
 
 
 def _declared_conversions() -> pl.DataFrame:
-    """The maintainer declaration file itself, through its production loader."""
-    return EtfShareConversionsConfigSource(
-        Path(__file__).resolve().parents[3]
-        / "config/default/etf_share_conversions.json"
-    ).fetch_etf_share_conversions()
+    """Return the fixture 159941.SZ share conversion declaration."""
+    return default_etf_share_conversions()
 
 
 def _etf_price(ticker: str, days: list[date]) -> list[dict[str, object]]:
@@ -118,23 +119,22 @@ def _etf_price(ticker: str, days: list[date]) -> list[dict[str, object]]:
 
 def _seed() -> None:
     retain_empty_dividends(_PERIOD)
-    pool = SQLitePool(
-        str(Path(os.environ["DITTO_STATE_ROOT"]) / "metadata/metadata.sqlite")
-    )
+    for iid, ticker, exchange, listed in _ETFS:
+        register_fixture_instrument(
+            _state,
+            iid,
+            InstrumentRegistration(
+                source_ticker=ticker,
+                ticker=ticker[:6],
+                name="ETF折算固定样例",
+                exchange=exchange,
+                asset_class="etf",
+                list_date=listed,
+            ),
+        )
+    pool = SQLitePool(str(_state / "metadata/metadata.sqlite"))
     client = SQLiteClient(pool)
     try:
-        for iid, ticker, exchange, listed in _ETFS:
-            InstrumentWriter(client=client, cache=None).register(
-                iid,
-                InstrumentRegistration(
-                    source_ticker=ticker,
-                    ticker=ticker[:6],
-                    name="ETF折算固定样例",
-                    exchange=exchange,
-                    asset_class="etf",
-                    list_date=listed,
-                ),
-            )
         universe = UniverseWriter(client, DataCache())
         universe.create_universe("etf_share_conversions_fixture", "ETF折算固定样例")
         universe.add_constituents(

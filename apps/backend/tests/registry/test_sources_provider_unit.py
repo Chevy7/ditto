@@ -1,7 +1,7 @@
 """SourcesProvider 数据源 Provider 测试（TDX 已删除，仅 tushare 转换器）."""
 
 from dishka import make_container
-from ditto_apps.registry.infra import ConfigProvider
+from ditto_apps.registry.infra.config import ConfigProvider
 from ditto_data.di.sources import SourcesProvider
 from ditto_data.sources.exchange_transformers import (
     ExchangeTransformer,

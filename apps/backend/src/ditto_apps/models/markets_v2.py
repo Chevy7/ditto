@@ -1,0 +1,500 @@
+"""Strict Pydantic query/response models for Markets v2 and Risk-Minefield Profile."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from ditto_apps.models.system_v2 import QueryClockBoundaryResponse
+from ditto_apps.models.today_v2 import OptionalQueryClockParams
+
+__all__ = [
+    "AlfredVintageAnnotationResponse",
+    "CnUsSpreadPointResponse",
+    "CnUsSpreadQuadrantResponse",
+    "EarningsEventResponse",
+    "ErpBandPointResponse",
+    "ErpBandQuadrantResponse",
+    "EtfRotationGroupResponse",
+    "EtfRotationItemResponse",
+    "EtfRotationResponse",
+    "FedLiquidityPointResponse",
+    "FedLiquidityQuadrantResponse",
+    "FuturesBasisLatestResponse",
+    "FuturesBasisPointResponse",
+    "FuturesSentimentQuadrantResponse",
+    "HolderTradeEventResponse",
+    "IndustryHeatmapConstituentResponse",
+    "IndustryHeatmapGroupResponse",
+    "IndustryHeatmapResponse",
+    "InstrumentDQAnomalyResponse",
+    "InstrumentRiskProfileQueryParams",
+    "InstrumentRiskProfileResponse",
+    "LimitSentimentPointResponse",
+    "MacroQuadrantsQueryParams",
+    "MacroQuadrantsResponse",
+    "MarketsClockQueryParams",
+    "RepurchaseEventResponse",
+    "ShareFloatEventResponse",
+]
+
+_RESPONSE_CONFIG = ConfigDict(strict=True, frozen=True)
+
+
+# ----------------------------------------------------------------------
+# Query Parameter Models
+# ----------------------------------------------------------------------
+
+
+class MarketsClockQueryParams(OptionalQueryClockParams):
+    """Optional paired ``QueryClock`` parameters for Markets v2 endpoints."""
+
+
+class MacroQuadrantsQueryParams(OptionalQueryClockParams):
+    """HTTP query parameters for ``GET /api/v1/markets/macro-quadrants``."""
+
+    lookback_years: int = Field(
+        default=10,
+        ge=1,
+        le=30,
+        description="Historical lookback window in years (1-30, default 10)",
+    )
+
+
+class InstrumentRiskProfileQueryParams(OptionalQueryClockParams):
+    """HTTP query parameters for instrument risk-profile reads."""
+
+    window_days: int = Field(
+        default=30,
+        ge=1,
+        le=365,
+        description="Event lookback/unlock window in calendar days (1-365, default 30)",
+    )
+
+
+# ----------------------------------------------------------------------
+# Macro Quadrants Responses
+# ----------------------------------------------------------------------
+
+
+class ErpBandPointResponse(BaseModel):
+    """Single historical point of CSI300 earnings yield vs CN 10Y yield."""
+
+    model_config = _RESPONSE_CONFIG
+
+    trade_date: str
+    pe_ttm: float
+    earnings_yield: float
+    cn_10y_yield: float
+    erp: float
+
+
+class ErpBandQuadrantResponse(BaseModel):
+    """Q1: CSI300 ERP 10Y percentile bands and current percentile rank."""
+
+    model_config = _RESPONSE_CONFIG
+
+    index_code: str
+    latest_date: str | None = None
+    latest_pe_ttm: float | None = None
+    latest_earnings_yield: float | None = None
+    latest_cn_10y_yield: float | None = None
+    latest_erp: float | None = None
+    p20: float | None = None
+    p50: float | None = None
+    p80: float | None = None
+    current_percentile_rank: float | None = None
+    points: list[ErpBandPointResponse] = Field(default_factory=list)
+
+
+class CnUsSpreadPointResponse(BaseModel):
+    """Single aligned observation of CN-US 10Y yield spread vs USDCNY."""
+
+    model_config = _RESPONSE_CONFIG
+
+    obs_date: str
+    cn_10y_yield: float | None = None
+    us_10y_yield: float | None = None
+    cn_us_10y_spread: float | None = None
+    usdcny: float | None = None
+
+
+class CnUsSpreadQuadrantResponse(BaseModel):
+    """Q2: CN-US 10Y spread vs USDCNY."""
+
+    model_config = _RESPONSE_CONFIG
+
+    latest_date: str | None = None
+    latest_cn_10y: float | None = None
+    latest_us_10y: float | None = None
+    latest_spread: float | None = None
+    latest_usdcny: float | None = None
+    fx_symbol: str | None = None
+    points: list[CnUsSpreadPointResponse] = Field(default_factory=list)
+
+
+class FedLiquidityPointResponse(BaseModel):
+    """Single aligned observation of Fed net liquidity, real yield, gold, Nasdaq."""
+
+    model_config = _RESPONSE_CONFIG
+
+    obs_date: str
+    walcl_bn_usd: float | None = None
+    wtregen_bn_usd: float | None = None
+    rrp_bn_usd: float | None = None
+    fed_net_liquidity_bn_usd: float | None = None
+    real_yield_10y: float | None = None
+    gold_close: float | None = None
+    nasdaq_close: float | None = None
+
+
+class FedLiquidityQuadrantResponse(BaseModel):
+    """Q3: Fed net liquidity + 10Y real yield vs Gold & Nasdaq."""
+
+    model_config = _RESPONSE_CONFIG
+
+    latest_date: str | None = None
+    latest_fed_net_liquidity_bn_usd: float | None = None
+    latest_walcl_bn_usd: float | None = None
+    latest_wtregen_bn_usd: float | None = None
+    latest_rrp_bn_usd: float | None = None
+    latest_real_yield_10y: float | None = None
+    latest_gold_close: float | None = None
+    latest_nasdaq_close: float | None = None
+    gold_symbol: str | None = None
+    nasdaq_symbol: str | None = None
+    points: list[FedLiquidityPointResponse] = Field(default_factory=list)
+
+
+class FuturesBasisLatestResponse(BaseModel):
+    """Latest PIT-visible basis snapshot for one China index futures product."""
+
+    model_config = _RESPONSE_CONFIG
+
+    product: str
+    trade_date: str
+    ts_code: str
+    spot_index_code: str
+    futures_close: float | None = None
+    spot_close: float | None = None
+    basis: float | None = None
+    basis_rate: float | None = None
+    annualized_basis_rate: float | None = None
+
+
+class FuturesBasisPointResponse(BaseModel):
+    """Single daily cross-product annualized futures basis observation."""
+
+    model_config = _RESPONSE_CONFIG
+
+    trade_date: str
+    im_annualized_basis: float | None = None
+    ic_annualized_basis: float | None = None
+    if_annualized_basis: float | None = None
+    ih_annualized_basis: float | None = None
+
+
+class LimitSentimentPointResponse(BaseModel):
+    """Daily small-cap turnover share and limit-up/limit-down temperature."""
+
+    model_config = _RESPONSE_CONFIG
+
+    trade_date: str
+    limit_up_count: int
+    limit_down_count: int
+    broken_limit_count: int
+    limit_up_ratio: float | None = None
+    small_cap_turnover_share: float | None = None
+
+
+class AlfredVintageAnnotationResponse(BaseModel):
+    """PIT-visible ALFRED revision annotation for a revised US FRED series."""
+
+    model_config = _RESPONSE_CONFIG
+
+    indicator_code: str
+    series_id: str
+    obs_date: str
+    realtime_start: str
+    previous_realtime_start: str
+    previous_value: float
+    revised_value: float
+    revision_delta: float
+    unit: str | None = None
+
+
+class FuturesSentimentQuadrantResponse(BaseModel):
+    """Q4: A-share futures basis, small-cap share, limit mood, ALFRED vintages."""
+
+    model_config = _RESPONSE_CONFIG
+
+    latest_date: str | None = None
+    latest_basis: list[FuturesBasisLatestResponse] = Field(default_factory=list)
+    basis_series: list[FuturesBasisPointResponse] = Field(default_factory=list)
+    latest_small_cap_turnover_share: float | None = None
+    latest_limit_up_count: int
+    latest_limit_down_count: int
+    latest_broken_limit_count: int
+    sentiment_series: list[LimitSentimentPointResponse] = Field(default_factory=list)
+    alfred_vintages: list[AlfredVintageAnnotationResponse] = Field(default_factory=list)
+
+
+class MacroQuadrantsResponse(BaseModel):
+    """Full response payload for ``GET /api/v1/markets/macro-quadrants``."""
+
+    model_config = _RESPONSE_CONFIG
+
+    clock: QueryClockBoundaryResponse | None = None
+    data_available: bool
+    lookback_years: int
+    q1_erp_bands: ErpBandQuadrantResponse
+    q2_cn_us_spread: CnUsSpreadQuadrantResponse
+    q3_fed_liquidity: FedLiquidityQuadrantResponse
+    q4_futures_sentiment: FuturesSentimentQuadrantResponse
+
+
+# ----------------------------------------------------------------------
+# Industry Heatmap Responses
+# ----------------------------------------------------------------------
+
+
+class IndustryHeatmapConstituentResponse(BaseModel):
+    """Single constituent cell inside an SW L1 industry heatmap block."""
+
+    model_config = _RESPONSE_CONFIG
+
+    instrument_id: int
+    ts_code: str
+    name: str
+    industry_code: str
+    industry_name: str
+    status: Literal["active", "suspended", "unclassified", "missing_quote", "flat_zero"]
+    close: float | None = None
+    pre_close: float | None = None
+    pct_change: float | None = None
+    amount: float | None = None
+    circ_mv: float | None = None
+    industry_net_flow: float | None = None
+    adj_status: str | None = None
+
+
+class IndustryHeatmapGroupResponse(BaseModel):
+    """SW L1 industry aggregate with constituent breakdown and concentration."""
+
+    model_config = _RESPONSE_CONFIG
+
+    industry_code: str
+    industry_name: str
+    total_amount: float
+    total_circ_mv: float
+    weighted_pct_change: float | None = None
+    industry_net_flow: float | None = None
+    up_count: int
+    down_count: int
+    flat_count: int
+    suspended_count: int
+    missing_quote_count: int
+    leader_concentration: float | None = None
+    constituents: list[IndustryHeatmapConstituentResponse] = Field(default_factory=list)
+
+
+class IndustryHeatmapResponse(BaseModel):
+    """Full response payload for ``GET /api/v1/markets/industry-heatmap``."""
+
+    model_config = _RESPONSE_CONFIG
+
+    clock: QueryClockBoundaryResponse | None = None
+    data_available: bool
+    trade_date: str | None = None
+    total_amount: float
+    total_circ_mv: float
+    industries: list[IndustryHeatmapGroupResponse] = Field(default_factory=list)
+
+
+# ----------------------------------------------------------------------
+# ETF Rotation Responses
+# ----------------------------------------------------------------------
+
+
+class EtfRotationItemResponse(BaseModel):
+    """Single ETF momentum, volatility, flow, premium, and trading-rule row."""
+
+    model_config = _RESPONSE_CONFIG
+
+    instrument_id: int
+    ts_code: str
+    name: str
+    asset_class_group: Literal[
+        "broad_index",
+        "sector_theme",
+        "dividend",
+        "bond",
+        "gold_commodity",
+        "cross_border_qdii",
+    ]
+    raw_etf_category: str | None = None
+    trade_date: str | None = None
+    close: float | None = None
+    pct_change: float | None = None
+    amount: float | None = None
+    return_5d: float | None = None
+    return_20d: float | None = None
+    return_60d: float | None = None
+    return_ytd: float | None = None
+    slope_r2_20d: float | None = None
+    vol_20d: float | None = None
+    net_flow_5d_cny: float | None = None
+    share_change_5d: float | None = None
+    nav_premium_rate: float | None = None
+    lagged_premium_rate: float | None = None
+    nav_lag_days: int
+    nav_as_of_date: str | None = None
+    settlement_cycle: int | None = None
+    limit_pct: float | None = None
+    adj_status: str | None = None
+
+
+class EtfRotationGroupResponse(BaseModel):
+    """Canonical asset-class bucket inside the ETF rotation board."""
+
+    model_config = _RESPONSE_CONFIG
+
+    asset_class_group: Literal[
+        "broad_index",
+        "sector_theme",
+        "dividend",
+        "bond",
+        "gold_commodity",
+        "cross_border_qdii",
+    ]
+    count: int
+    items: list[EtfRotationItemResponse] = Field(default_factory=list)
+
+
+class EtfRotationResponse(BaseModel):
+    """Full response payload for ``GET /api/v1/markets/etf-rotation``."""
+
+    model_config = _RESPONSE_CONFIG
+
+    clock: QueryClockBoundaryResponse | None = None
+    data_available: bool
+    trade_date: str | None = None
+    groups: list[EtfRotationGroupResponse] = Field(default_factory=list)
+
+
+# ----------------------------------------------------------------------
+# Instrument Risk-Minefield Profile Responses
+# ----------------------------------------------------------------------
+
+
+class ShareFloatEventResponse(BaseModel):
+    """PIT-visible restricted-share unlock event."""
+
+    model_config = _RESPONSE_CONFIG
+
+    ann_date: str
+    float_date: str
+    float_share: float | None = None
+    float_ratio: float | None = None
+    holder_name: str
+    share_type: str
+
+
+class HolderTradeEventResponse(BaseModel):
+    """PIT-visible insider / major-shareholder trade event."""
+
+    model_config = _RESPONSE_CONFIG
+
+    ann_date: str
+    holder_name: str
+    holder_type: str | None = None
+    in_de: str
+    change_vol: float | None = None
+    change_ratio: float | None = None
+    after_share: float | None = None
+    after_ratio: float | None = None
+    avg_price: float | None = None
+
+
+class RepurchaseEventResponse(BaseModel):
+    """PIT-visible share buyback disclosure."""
+
+    model_config = _RESPONSE_CONFIG
+
+    ann_date: str
+    end_date: str | None = None
+    exp_date: str | None = None
+    proc: str
+    vol: float | None = None
+    amount: float | None = None
+
+
+class EarningsEventResponse(BaseModel):
+    """PIT-visible earnings forecast / express disclosure."""
+
+    model_config = _RESPONSE_CONFIG
+
+    ann_date: str
+    end_date: str | None = None
+    event_type: str
+    p_change_min: float | None = None
+    p_change_max: float | None = None
+    net_profit_min: float | None = None
+    net_profit_max: float | None = None
+    revenue: float | None = None
+    n_income: float | None = None
+    summary: str | None = None
+
+
+class InstrumentDQAnomalyResponse(BaseModel):
+    """Open or quarantined data-quality anomaly for this instrument."""
+
+    model_config = _RESPONSE_CONFIG
+
+    anomaly_id: int
+    dataset_key: str
+    trade_date: str | None = None
+    severity: Literal["L1_REJECT_WRITE", "L2_QUARANTINE_ROW", "L3_DEGRADE_WITH_BADGE"]
+    rule_code: str
+    reason: str
+    disposition: Literal["open", "quarantined", "resolved", "ignored"]
+    detected_at: str
+
+
+class InstrumentRiskProfileResponse(BaseModel):
+    """Full response payload for instrument risk-minefield profile."""
+
+    model_config = _RESPONSE_CONFIG
+
+    clock: QueryClockBoundaryResponse | None = None
+    data_available: bool
+    window_days: int
+    instrument_id: int
+    ts_code: str
+    ticker: str
+    name: str
+    asset_class: str
+    exchange: str
+    board: str | None = None
+    etf_category: str | None = None
+    settlement_cycle: int | None = None
+    limit_pct: float | None = None
+    nav_lag_days: int | None = None
+    nav_as_of_date: str | None = None
+    nav_premium_rate: float | None = None
+    lagged_premium_rate: float | None = None
+    latest_trade_date: str | None = None
+    latest_close: float | None = None
+    is_st: bool
+    is_suspended: bool
+    adj_status: str | None = None
+    is_quarantined: bool
+    quarantine_reasons: list[str] = Field(default_factory=list)
+    risk_level: Literal["normal", "elevated", "high"]
+    risk_flags: list[str] = Field(default_factory=list)
+    share_float_events: list[ShareFloatEventResponse] = Field(default_factory=list)
+    holder_trade_events: list[HolderTradeEventResponse] = Field(default_factory=list)
+    repurchase_events: list[RepurchaseEventResponse] = Field(default_factory=list)
+    earnings_events: list[EarningsEventResponse] = Field(default_factory=list)
+    open_dq_anomalies: list[InstrumentDQAnomalyResponse] = Field(default_factory=list)

@@ -24,8 +24,8 @@ from ditto_strategy.industry_rotation.contracts import IndustryRotationSnapshot
 from ditto_strategy.industry_rotation.service import IndustryRotationService
 from ditto_strategy.selection.contracts import SelectionRun
 from ditto_strategy.selection.pipeline import SelectionPipeline
-from packages.application.tests.integration.snapshot_readiness_support import (
-    ready_selection,
+from packages.application.tests.lake_v2_test_support import (
+    prepare_lake_selection_request,
 )
 
 _AS_OF = datetime(2026, 8, 31, 7, 0, tzinfo=UTC)
@@ -100,7 +100,7 @@ def _request() -> CreateSelectionRunRequest:
     )
 
 
-def _facade(writer: _Writer, readiness, history) -> SelectionWorkspaceFacade:
+def _facade(writer: _Writer, lake_market) -> SelectionWorkspaceFacade:
     return SelectionWorkspaceFacade(
         RunIndustryAndSecuritySelection(
             rotation_service=IndustryRotationService(),
@@ -109,16 +109,14 @@ def _facade(writer: _Writer, readiness, history) -> SelectionWorkspaceFacade:
             run_writer=writer,
             policy_writer=writer,
         ),
-        readiness=readiness,
-        historical_universe=history,
+        lake_market=lake_market,
     )
 
 
-def test_facade_maps_typed_etf_request_to_exact_process_receipt() -> None:
+def test_facade_maps_typed_etf_request_to_exact_process_receipt(tmp_path) -> None:
     writer = _Writer()
-
-    with ready_selection(_request()) as (readiness, request, history):
-        receipt = _facade(writer, readiness, history).create(request)
+    fx, request = prepare_lake_selection_request(tmp_path, _request())
+    receipt = _facade(writer, fx.lake_market).create(request)
 
     assert receipt.selection_run.asset_kind == "etf"
     assert [item.instrument_id for item in receipt.selection_run.candidates] == [
@@ -127,7 +125,7 @@ def test_facade_maps_typed_etf_request_to_exact_process_receipt() -> None:
     assert [item.run_id for item in writer.saved] == [receipt.selection_run.run_id]
 
 
-def test_facade_maps_domain_validation_to_application_process_error() -> None:
+def test_facade_maps_domain_validation_to_application_process_error(tmp_path) -> None:
     writer = _Writer()
     request = _request()
     invalid_spec = replace(
@@ -135,34 +133,30 @@ def test_facade_maps_domain_validation_to_application_process_error() -> None:
         factor_weights=(SelectionFactorWeightDraft("momentum", 0.5),),
     )
 
-    with ready_selection(request) as (readiness, bound, history):
-        with pytest.raises(AppProcessError, match="weights"):
-            _facade(writer, readiness, history).create(
-                replace(bound, selection_spec=invalid_spec)
-            )
+    fx, bound = prepare_lake_selection_request(tmp_path, request)
+    with pytest.raises(AppProcessError, match="weights"):
+        _facade(writer, fx.lake_market).create(
+            replace(bound, selection_spec=invalid_spec)
+        )
 
     assert writer.saved == []
 
 
 @pytest.mark.pit
-def test_selection_keeps_delisted_instrument_as_explicit_exclusion():
+def test_selection_keeps_delisted_instrument_as_explicit_exclusion(tmp_path):
     writer = _Writer()
-    with ready_selection(_request(), delist_on=_AS_OF.date()) as (
-        readiness,
-        request,
-        history,
-    ):
-        facade = _facade(writer, readiness, history)
-        receipt = facade.create(request)
-        assert receipt.selection_run.candidates == ()
-        assert len(receipt.selection_run.exclusions) == 1
-        assert receipt.selection_run.exclusions[0].reason_code == "universe_ineligible"
-        assert receipt.selection_run.exclusions[0].detail == "DELISTED"
-        assert (
-            receipt.selection_run.universe_snapshot_id == request.universe_snapshot_id
-        )
-        with pytest.raises(AppProcessError):
-            facade.create(replace(request, instruments=()))
+    fx, request = prepare_lake_selection_request(
+        tmp_path, _request(), delist_on=_AS_OF.date()
+    )
+    facade = _facade(writer, fx.lake_market)
+    receipt = facade.create(request)
+    assert receipt.selection_run.candidates == ()
+    assert len(receipt.selection_run.exclusions) == 1
+    assert receipt.selection_run.exclusions[0].reason_code == "universe_ineligible"
+    assert receipt.selection_run.exclusions[0].detail == "DELISTED"
+    assert receipt.selection_run.universe_snapshot_id == request.universe_snapshot_id
+    with pytest.raises(AppProcessError):
+        facade.create(replace(request, instruments=()))
     assert len(writer.saved) == 1
 
 

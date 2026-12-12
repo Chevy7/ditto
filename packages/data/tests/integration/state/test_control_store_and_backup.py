@@ -8,12 +8,12 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from ditto_data.state import (
+from ditto_data.state.backup import SQLiteBackupService
+from ditto_data.state.control_store import (
     CONTROL_TABLE_NAMES,
     DQAnomalyInput,
     InstrumentMasterRow,
     LakeCommitRecord,
-    SQLiteBackupService,
     StateControlStore,
 )
 

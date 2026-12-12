@@ -1,0 +1,647 @@
+"""HTTP route unit & PIT tests for Today v2, Markets v2, and Risk Profile routes."""
+
+from __future__ import annotations
+
+import re
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+import polars as pl
+import pytest
+from dishka import Provider, Scope, make_async_container, provide
+from dishka.integrations.fastapi import setup_dishka
+from ditto_application.queries.instrument_risk_profile import (
+    InstrumentRiskProfileQueryService,
+)
+from ditto_application.queries.markets_v2 import MarketsV2QueryService
+from ditto_application.queries.today_summary import TodaySummaryQueryService
+from ditto_apps.api.routes import instrument_risk, markets_v2, today
+from ditto_apps.middleware import configure_exception_handlers
+from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.state.control_store import (
+    DQAnomalyInput,
+    InstrumentMasterRow,
+    StateControlStore,
+)
+from ditto_kernel.identity import InstrumentId
+from ditto_portfolio.account_ledger import (
+    AccountDefinition,
+    AccountEvent,
+    AccountEventDraft,
+    AccountEventSource,
+    AccountEventType,
+    AccountKind,
+    create_account_event,
+)
+from fastapi import FastAPI
+from fastapi.routing import APIRoute
+from fastapi.testclient import TestClient
+
+_OP_ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]*$")
+
+
+def _iter_route_operation_ids(app: FastAPI) -> list[str | None]:
+    result: list[str | None] = []
+
+    def _walk(routes: list[object]) -> None:
+        for route in routes:
+            if isinstance(route, APIRoute):
+                result.append(route.operation_id)
+                continue
+            inner = getattr(route, "original_router", None)
+            if inner is not None:
+                _walk(list(inner.routes))
+
+    _walk(list(app.routes))
+    return result
+
+
+class _MemoryJournal:
+    def __init__(self) -> None:
+        self._accounts: dict[str, AccountDefinition] = {}
+        self._events: dict[str, list[AccountEvent]] = {}
+
+    def create_account(self, account: AccountDefinition) -> AccountDefinition:
+        self._accounts[account.account_id] = account
+        self._events.setdefault(account.account_id, [])
+        return account
+
+    def get_account(self, account_id: str) -> AccountDefinition | None:
+        return self._accounts.get(account_id)
+
+    def list_accounts(self) -> tuple[AccountDefinition, ...]:
+        return tuple(self._accounts[k] for k in sorted(self._accounts))
+
+    def append(self, event: AccountEvent) -> AccountEvent:
+        self._events.setdefault(event.account_id, []).append(event)
+        return event
+
+    def append_if_revision(
+        self,
+        event: AccountEvent,
+        *,
+        expected_ledger_hash: str,
+    ) -> AccountEvent:
+        del expected_ledger_hash
+        return self.append(event)
+
+    def get_event(self, account_id: str, event_id: str) -> AccountEvent | None:
+        for ev in self._events.get(account_id, ()):
+            if ev.event_id == event_id:
+                return ev
+        return None
+
+    def find_by_idempotency_key(
+        self,
+        account_id: str,
+        idempotency_key: str,
+    ) -> AccountEvent | None:
+        for ev in self._events.get(account_id, ()):
+            if ev.idempotency_key == idempotency_key:
+                return ev
+        return None
+
+    def list_events(self, account_id: str) -> tuple[AccountEvent, ...]:
+        return tuple(self._events.get(account_id, ()))
+
+
+def _seed_app(tmp_path: Path) -> FastAPI:
+    store = StateControlStore(tmp_path / "state")
+    days: list[tuple[date, bool]] = []
+    curr = date(2026, 5, 1)
+    while curr <= date(2026, 6, 15):
+        days.append((curr, curr.weekday() < 5))
+        curr += timedelta(days=1)
+    store.upsert_trading_calendar("SSE", days)
+
+    lake_root = tmp_path / "data" / "lake"
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    reader = LakePartitionReader(lake_root=lake_root)
+    cache = LakeHotCache(reader=reader, control_store=store)
+    lake_query = LakeQueryService(cache=cache, control_store=store)
+
+    d1, d2, d3 = date(2026, 6, 1), date(2026, 6, 2), date(2026, 6, 3)
+
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                100001, "000001.SZ", "000001", "平安银行", "stock", "SZSE"
+            ),
+            InstrumentMasterRow(
+                100002, "600519.SH", "600519", "贵州茅台", "stock", "SSE"
+            ),
+            InstrumentMasterRow(
+                100003, "920627.BJ", "920627", "停牌样例", "stock", "BSE"
+            ),
+            InstrumentMasterRow(
+                100004, "600036.SH", "600036", "缺失样例", "stock", "SSE"
+            ),
+            InstrumentMasterRow(
+                200001,
+                "510300.SH",
+                "510300",
+                "沪深300ETF",
+                "etf",
+                "SSE",
+                etf_category="broad_equity",
+                settlement_cycle=1,
+                limit_pct=0.10,
+                nav_lag_days=0,
+            ),
+        ]
+    )
+
+    def _eq(
+        iid: int,
+        td: date,
+        ts: str,
+        close: float,
+        pre: float,
+        *,
+        amount: float = 1e8,
+        volume: float = 1e6,
+        is_suspended: bool = False,
+        adj_status: str = "OK",
+    ) -> dict[str, object]:
+        return {
+            "instrument_id": iid,
+            "trade_date": td,
+            "ts_code": ts,
+            "board": "MAIN",
+            "open": pre,
+            "high": max(close, pre),
+            "low": min(close, pre),
+            "close": close,
+            "pre_close": pre,
+            "volume": volume,
+            "amount": amount,
+            "adj_factor": 1.0,
+            "up_limit": pre * 1.1,
+            "down_limit": pre * 0.9,
+            "limit_rule": "10pct",
+            "is_suspended": is_suspended,
+            "is_st": False,
+            "is_limit_up": False,
+            "is_limit_down": False,
+            "is_one_word_limit": False,
+            "adj_status": adj_status,
+            "source": "tushare",
+        }
+
+    writer.write_partition(
+        "equity_daily",
+        pl.DataFrame(
+            [
+                _eq(100001, d1, "000001.SZ", 10.0, 9.8, amount=2e8),
+                _eq(100002, d1, "600519.SH", 20.0, 20.0, amount=3e8),
+                _eq(100001, d2, "000001.SZ", 13.0, 10.0, amount=4e8),
+                _eq(100002, d2, "600519.SH", 21.0, 20.0, amount=5e8),
+                _eq(
+                    100003,
+                    d2,
+                    "920627.BJ",
+                    10.0,
+                    10.0,
+                    amount=0.0,
+                    volume=0.0,
+                    is_suspended=True,
+                    adj_status="SUSPECT_JUMP",
+                ),
+                # Future sentinel on d3
+                _eq(100001, d3, "000001.SZ", 88.0, 13.0, amount=9e10),
+            ]
+        ),
+        partition_key="2026",
+    )
+    writer.write_partition(
+        "ref_industry_member",
+        pl.DataFrame(
+            {
+                "instrument_id": [100001, 100003, 100004],
+                "ts_code": ["000001.SZ", "920627.BJ", "600036.SH"],
+                "industry_code": ["801780.SI", "801780.SI", "801780.SI"],
+                "industry_name": ["银行", "银行", "银行"],
+                "effective_from": [date(2020, 1, 1)] * 3,
+                "effective_to": [None, None, None],
+            }
+        ),
+    )
+    writer.write_partition(
+        "etf_daily",
+        pl.DataFrame(
+            [
+                {
+                    "instrument_id": 200001,
+                    "trade_date": d2,
+                    "ts_code": "510300.SH",
+                    "etf_category": "broad_equity",
+                    "open": 4.0,
+                    "high": 4.1,
+                    "low": 3.95,
+                    "close": 4.08,
+                    "pre_close": 4.0,
+                    "volume": 1e6,
+                    "amount": 4e8,
+                    "fund_adj": 1.0,
+                    "adj_status": "OK",
+                    "unit_nav": 4.07,
+                    "accum_nav": 4.07,
+                    "nav_as_of_date": d2,
+                    "nav_available_date": d2,
+                    "nav_premium_rate": (4.08 - 4.07) / 4.07,
+                    "lagged_premium_rate": None,
+                    "fund_share": 1e9,
+                    "share_as_of_date": d2,
+                    "share_change_1d": 1e6,
+                    "est_net_flow_cny": 4e6,
+                    "settlement_cycle": 1,
+                    "limit_pct": 0.10,
+                    "source": "tushare",
+                }
+            ]
+        ),
+        partition_key="2026",
+    )
+    writer.write_partition(
+        "index_valuation",
+        pl.DataFrame(
+            {
+                "index_code": ["000300.SH"],
+                "trade_date": [d2],
+                "total_mv": [5e13],
+                "float_mv": [3e13],
+                "pe": [12.0],
+                "pe_ttm": [12.5],
+                "pb": [1.3],
+                "turnover_rate": [0.01],
+            }
+        ),
+    )
+    writer.write_partition(
+        "macro_cn_macro",
+        pl.DataFrame(
+            {
+                "indicator_code": ["CN_BOND_YIELD_10Y"],
+                "obs_date": [d2],
+                "period_end": [d2],
+                "available_date": [d2],
+                "value": [0.02],
+                "frequency": ["daily"],
+                "source": ["eastmoney"],
+            }
+        ),
+    )
+    writer.write_partition(
+        "macro_us_fred",
+        pl.DataFrame(
+            {
+                "indicator_code": [
+                    "US_BOND_YIELD_10Y",
+                    "US_FED_BALANCE_SHEET",
+                    "US_TREASURY_TGA",
+                    "US_FED_ON_RRP",
+                ],
+                "series_id": ["DGS10", "WALCL", "WTREGEN", "RRPONTSYD"],
+                "obs_date": [d1, d1, d1, d1],
+                "realtime_start": [d1, d1, d1, d1],
+                "realtime_end": [date(9999, 12, 31)] * 4,
+                "value": [4.25, 7_200_000.0, 700_000.0, 300.0],
+                "need_pit": [False] * 4,
+                "frequency": ["daily", "weekly", "weekly", "daily"],
+                "unit": ["%", "百万美元", "百万美元", "十亿美元"],
+            }
+        ),
+    )
+    writer.write_partition(
+        "smart_share_float",
+        pl.DataFrame(
+            {
+                "instrument_id": [100003, 100003],
+                "ts_code": ["920627.BJ", "920627.BJ"],
+                "ann_date": [d1, d3],
+                "float_date": [date(2026, 6, 12), date(2026, 6, 20)],
+                "float_share": [2e6, 8e6],
+                "float_ratio": [0.06, 0.30],
+                "holder_name": ["可见股东", "未来股东"],
+                "share_type": ["首发限售", "定增限售"],
+            }
+        ),
+    )
+    store.record_dq_anomaly(
+        DQAnomalyInput(
+            dataset_key="equity_daily",
+            trade_date=d2,
+            instrument_id=100003,
+            ts_code="920627.BJ",
+            severity="L2_QUARANTINE_ROW",
+            rule_code="ADJ_SUSPECT_JUMP",
+            reason="Unexplained adj jump",
+            disposition="quarantined",
+        )
+    )
+
+    journal = _MemoryJournal()
+    acct = AccountDefinition(
+        account_id="manual-main",
+        kind=AccountKind.MANUAL,
+        name="主力手工账户",
+        currency="CNY",
+        opened_at=datetime(2026, 6, 1, tzinfo=UTC),
+    )
+    journal.create_account(acct)
+
+    def _ev(
+        eid: str,
+        etype: AccountEventType,
+        td: str,
+        *,
+        iid: InstrumentId | None = None,
+        qty: Decimal = Decimal("0"),
+        px: Decimal = Decimal("0"),
+        gross: Decimal = Decimal("0"),
+        fees: Decimal = Decimal("0"),
+        tax: Decimal = Decimal("0"),
+        net_cash: Decimal | None = None,
+    ) -> AccountEvent:
+        return create_account_event(
+            account=acct,
+            draft=AccountEventDraft(
+                event_id=eid,
+                event_type=etype,
+                trade_date=td,
+                settlement_date=td,
+                recorded_at=datetime(2026, 6, 2, 16, 0, tzinfo=UTC),
+                idempotency_key=f"rk-{eid}",
+                actor="user",
+                source=AccountEventSource.MANUAL_ENTRY,
+                instrument_id=iid,
+                quantity=qty,
+                price=px,
+                gross_amount=gross,
+                fees=fees,
+                tax=tax,
+                net_cash=net_cash,
+            ),
+        )
+
+    for ev in (
+        _ev(
+            "e1",
+            AccountEventType.OPENING_CASH,
+            "2026-06-01",
+            gross=Decimal("10000.00"),
+            net_cash=Decimal("10000.00"),
+        ),
+        _ev(
+            "e2",
+            AccountEventType.OPENING_POSITION,
+            "2026-06-01",
+            iid=InstrumentId(100001),
+            qty=Decimal("100"),
+            px=Decimal("10.00"),
+            gross=Decimal("1000.00"),
+            net_cash=Decimal("0.00"),
+        ),
+        _ev(
+            "e3",
+            AccountEventType.OPENING_POSITION,
+            "2026-06-01",
+            iid=InstrumentId(100002),
+            qty=Decimal("100"),
+            px=Decimal("20.00"),
+            gross=Decimal("2000.00"),
+            net_cash=Decimal("0.00"),
+        ),
+        _ev(
+            "e4",
+            AccountEventType.DEPOSIT,
+            "2026-06-02",
+            gross=Decimal("1000.00"),
+            net_cash=Decimal("1000.00"),
+        ),
+        _ev(
+            "e5",
+            AccountEventType.SELL,
+            "2026-06-02",
+            iid=InstrumentId(100001),
+            qty=Decimal("50"),
+            px=Decimal("13.00"),
+            gross=Decimal("650.00"),
+            fees=Decimal("6.00"),
+            tax=Decimal("4.00"),
+            net_cash=Decimal("640.00"),
+        ),
+    ):
+        journal.append(ev)
+
+    today_svc = TodaySummaryQueryService(
+        lake_query=lake_query,
+        control_store=store,
+        account_journal=journal,
+    )
+    markets_svc = MarketsV2QueryService(
+        lake_query=lake_query,
+        control_store=store,
+    )
+    risk_svc = InstrumentRiskProfileQueryService(
+        lake_query=lake_query,
+        control_store=store,
+    )
+
+    class _TestProvider(Provider):
+        scope = Scope.APP
+
+        @provide
+        def provide_today(self) -> TodaySummaryQueryService:
+            return today_svc
+
+        @provide
+        def provide_markets(self) -> MarketsV2QueryService:
+            return markets_svc
+
+        @provide
+        def provide_risk(self) -> InstrumentRiskProfileQueryService:
+            return risk_svc
+
+    app = FastAPI()
+    configure_exception_handlers(app)
+    app.include_router(today.router, prefix="/api/v1")
+    app.include_router(markets_v2.router, prefix="/api/v1")
+    app.include_router(instrument_risk.router, prefix="/api/v1")
+    setup_dishka(make_async_container(_TestProvider()), app)
+    return app
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_today_route_390_reconciliation_and_operation_ids(
+    tmp_path: Path,
+) -> None:
+    """Verify exact +390 vs +1,390 HTTP JSON response and explicit operation_ids."""
+    app = _seed_app(tmp_path)
+
+    raw_ops = _iter_route_operation_ids(app)
+    assert all(op is not None for op in raw_ops)
+    op_ids = [op for op in raw_ops if op is not None]
+    assert sorted(op_ids) == [
+        "get_instrument_risk_profile",
+        "get_markets_etf_rotation",
+        "get_markets_industry_heatmap",
+        "get_markets_macro_quadrants",
+        "get_today_summary",
+    ]
+    assert all(_OP_ID_PATTERN.fullmatch(op) for op in op_ids)
+
+    with TestClient(app) as client:
+        r_today = client.get(
+            "/api/v1/today/summary",
+            params={
+                "as_of_date": "2026-06-02",
+                "phase": "POST_CLOSE",
+                "watchlist_ids": "100001,100003",
+            },
+        )
+        assert r_today.status_code == 200
+        body = r_today.json()
+        assert body["read_semantics"] == "pit_asof"
+        data = body["data"]
+        assert data["clock"] == {"as_of_date": "2026-06-02", "phase": "POST_CLOSE"}
+        assert data["data_available"] is True
+
+        pnl = data["account_pnl"]
+        assert pnl["account_id"] == "manual-main"
+        assert Decimal(pnl["prev_equity"]) == Decimal("13000.00")
+        assert Decimal(pnl["curr_equity"]) == Decimal("14390.00")
+        assert Decimal(pnl["equity_change"]) == Decimal("1390.00")
+        assert Decimal(pnl["gross_holding_pnl"]) == Decimal("400.00")
+        assert Decimal(pnl["fees_and_taxes"]) == Decimal("-10.00")
+        assert Decimal(pnl["daily_holding_pnl_after_fees"]) == Decimal("390.00")
+        assert Decimal(pnl["net_external_flow"]) == Decimal("1000.00")
+        assert pnl["reconciles"] is True
+        assert pnl["valuation_complete"] is True
+        assert len(pnl["contributions"]) == 2
+        assert data["macro_pulse"]["fed_net_liquidity_bn_usd"] == pytest.approx(6200.0)
+        alert_flags = {
+            a["instrument_id"]: a["alert_flags"] for a in data["watchlist_alerts"]
+        }
+        assert "LARGE_MOVE_UP" in alert_flags[100001]
+        assert "ADJ_QUARANTINED" in alert_flags[100003]
+
+        r_no_acct = client.get(
+            "/api/v1/today/summary",
+            params={"account_id": "missing-acct"},
+        )
+        assert r_no_acct.status_code == 404
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_markets_v2_and_risk_profile_routes(tmp_path: Path) -> None:
+    """Verify Markets v2 (3 views) and Instrument Risk Profile HTTP routes + PIT."""
+    app = _seed_app(tmp_path)
+    with TestClient(app) as client:
+        r_macro = client.get(
+            "/api/v1/markets/macro-quadrants",
+            params={"as_of_date": "2026-06-02", "phase": "POST_CLOSE"},
+        )
+        assert r_macro.status_code == 200
+        macro_data = r_macro.json()["data"]
+        assert macro_data["q1_erp_bands"]["latest_erp"] == pytest.approx(0.06)
+        assert macro_data["q3_fed_liquidity"]["latest_fed_net_liquidity_bn_usd"] == (
+            pytest.approx(6200.0)
+        )
+
+        r_hm = client.get(
+            "/api/v1/markets/industry-heatmap",
+            params={"as_of_date": "2026-06-02", "phase": "POST_CLOSE"},
+        )
+        assert r_hm.status_code == 200
+        hm_data = r_hm.json()["data"]
+        by_ind = {g["industry_code"]: g for g in hm_data["industries"]}
+        bank_c = {c["instrument_id"]: c for c in by_ind["801780.SI"]["constituents"]}
+        assert bank_c[100001]["status"] == "active"
+        assert bank_c[100003]["status"] == "suspended"
+        assert bank_c[100003]["pct_change"] is None
+        assert bank_c[100004]["status"] == "missing_quote"
+        assert bank_c[100004]["pct_change"] is None
+        unclass_c = {
+            c["instrument_id"]: c for c in by_ind["UNCLASSIFIED"]["constituents"]
+        }
+        assert unclass_c[100002]["status"] == "unclassified"
+
+        r_etf = client.get(
+            "/api/v1/markets/etf-rotation",
+            params={"as_of_date": "2026-06-02", "phase": "POST_CLOSE"},
+        )
+        assert r_etf.status_code == 200
+        etf_data = r_etf.json()["data"]
+        assert len(etf_data["groups"]) == 6
+        broad = next(
+            g for g in etf_data["groups"] if g["asset_class_group"] == "broad_index"
+        )
+        assert broad["count"] == 1
+        assert broad["items"][0]["ts_code"] == "510300.SH"
+
+        r_risk = client.get(
+            "/api/v1/metadata/instruments/100003/risk-profile",
+            params={
+                "as_of_date": "2026-06-02",
+                "phase": "POST_CLOSE",
+                "window_days": "30",
+            },
+        )
+        assert r_risk.status_code == 200
+        risk_data = r_risk.json()["data"]
+        assert risk_data["adj_status"] == "SUSPECT_JUMP"
+        assert risk_data["is_quarantined"] is True
+        assert [e["holder_name"] for e in risk_data["share_float_events"]] == [
+            "可见股东"
+        ]
+
+        r_risk_404 = client.get("/api/v1/metadata/instruments/999999/risk-profile")
+        assert r_risk_404.status_code == 404
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "/api/v1/today/summary",
+        "/api/v1/markets/macro-quadrants",
+        "/api/v1/markets/industry-heatmap",
+        "/api/v1/markets/etf-rotation",
+        "/api/v1/metadata/instruments/100001/risk-profile",
+    ],
+)
+def test_v2_routes_reject_partial_or_invalid_query_clock_with_422(
+    tmp_path: Path,
+    endpoint: str,
+) -> None:
+    """Every v2 route fails closed with HTTP 422 on partial or invalid QueryClock."""
+    app = _seed_app(tmp_path)
+    with TestClient(app) as client:
+        # Partial clock: as_of_date without phase
+        r1 = client.get(endpoint, params={"as_of_date": "2026-06-02"})
+        assert r1.status_code == 422
+
+        # Partial clock: phase without as_of_date
+        r2 = client.get(endpoint, params={"phase": "POST_CLOSE"})
+        assert r2.status_code == 422
+
+        # Invalid phase token
+        r3 = client.get(
+            endpoint,
+            params={"as_of_date": "2026-06-02", "phase": "MIDDAY"},
+        )
+        assert r3.status_code == 422
+
+        # Malformed date
+        r4 = client.get(
+            endpoint,
+            params={"as_of_date": "2026-13-45", "phase": "POST_CLOSE"},
+        )
+        assert r4.status_code == 422

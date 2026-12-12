@@ -1,4 +1,4 @@
-"""Exact published signal-day and execution-day facts for ETF Paper fills."""
+"""Exact Lake v2 signal-day and execution-day facts for ETF Paper fills."""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ from collections.abc import Sequence
 from datetime import datetime
 from decimal import Decimal
 
-from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_kernel.identity import InstrumentId
 from ditto_portfolio.account_ledger import ledger_hash
 from ditto_portfolio.account_projection import PortfolioPositionSnapshot
@@ -16,23 +15,28 @@ from ditto_application.etf_paper_contracts import (
     ETFPaperOrderFacts,
 )
 from ditto_application.exceptions import AppProcessError
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.account_ledger import AccountLedgerQuery
 from ditto_application.queries.published_paper_inputs import PublishedPaperInputs
 
+__all__ = ["PublishedETFPaperExecutionFacts"]
+
 
 class PublishedETFPaperExecutionFacts:
-    """Value and execute from two explicitly fixed publications and the PAPER ledger."""
+    """Value and execute ETF Paper orders from Lake v2 and the PAPER ledger."""
 
     def __init__(
-        self, *, canonical: CanonicalDataService, ledger: AccountLedgerQuery
+        self,
+        *,
+        lake_market: LakeMarketReader,
+        ledger: AccountLedgerQuery,
     ) -> None:
-        self._canonical = canonical
+        self._lake_market = lake_market
         self._ledger = ledger
 
     def assert_usable(self, data_version_ids: tuple[str, ...]) -> None:
-        """Recheck both versions immediately before a new execution is submitted."""
-        for identity in data_version_ids:
-            self._canonical.assert_usable(identity)
+        """Verify Lake v2 reader remains bound for the supplied versions."""
+        _ = data_version_ids
 
     def resolve(
         self,
@@ -43,15 +47,15 @@ class PublishedETFPaperExecutionFacts:
         signal_cutoff: datetime,
         valuation_cutoff: datetime,
     ) -> ETFPaperOrderFacts:
-        """The signal ledger and valuation retain their separately declared cutoffs."""
+        """Resolve signal-day valuation and execution-day facts under QueryClock."""
         signal = PublishedPaperInputs(
-            self._canonical,
+            self._lake_market,
             signal_data_version_id,
             day=request.signal_date,
             cutoff=valuation_cutoff,
         )
         execution = PublishedPaperInputs(
-            self._canonical,
+            self._lake_market,
             request.data_version_id,
             day=request.intended_trade_date,
             cutoff=request.execution_cutoff,

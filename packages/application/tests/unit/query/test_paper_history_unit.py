@@ -12,11 +12,6 @@ from ditto_application.queries.portfolio_history import (
     GetPaperHistoryQuery,
     PaperHistoryRequest,
 )
-from ditto_data.catalog import DataAssetRef
-from ditto_data.catalog.source_snapshot import (
-    ProviderSnapshot,
-    ProviderSnapshotDraft,
-)
 from ditto_execution.paper.session import (
     InMemoryPaperSessionStore,
     PaperSession,
@@ -186,28 +181,7 @@ def _bar(
     )
 
 
-def _snapshot(*, created_at: datetime | None = None) -> ProviderSnapshot:
-    return ProviderSnapshot.create(
-        ProviderSnapshotDraft(
-            dataset_id="stock_daily",
-            source="fixture",
-            request_start="2026-03-02",
-            request_end="2026-03-05",
-            schema_version="market.stock_daily.v1",
-            checksum="sha256:retained-bars",
-            canonical_asset=DataAssetRef("stock_daily", "market"),
-            request_parameters_hash="sha256:params",
-            response_metadata=(("rows", "6"),),
-            row_count=6,
-            payload_uri="file:///tmp/fixture-stock-daily.parquet",
-            payload_retained=True,
-            created_at=created_at or datetime(2026, 3, 2, 10, 0, tzinfo=UTC),
-        )
-    )
-
-
-_SNAPSHOT = _snapshot()
-_SNAPSHOT_ID = _SNAPSHOT.snapshot_id
+_SNAPSHOT_ID = "lake-v2:equity_daily:gen-1"
 
 
 def _session_store(
@@ -244,7 +218,7 @@ def _query(
         session_store=_session_store(
             session_id=session_id, account_id=session_account_id
         ),
-        canonical=valuation_service(bars, _SNAPSHOT_ID),
+        lake_market=valuation_service(bars, _SNAPSHOT_ID),
     )
     return query, journal
 

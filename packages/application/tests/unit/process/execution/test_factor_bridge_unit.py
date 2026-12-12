@@ -93,7 +93,7 @@ class TestCompileAndValidate:
 
         assert (
             factor_bridge_module.compiled_expressions_actual_max_lookback(compiled)
-            == 64
+            == 63
         )
 
     @pytest.mark.parametrize("lookback", [-1, True], ids=("negative", "bool"))

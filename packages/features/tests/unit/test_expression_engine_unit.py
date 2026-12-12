@@ -74,7 +74,7 @@ def _sample_frame() -> pl.DataFrame:
                 date(2026, 3, 12),
                 date(2026, 3, 13),
             ],
-            "close": [
+            "market.close": [
                 10.0,
                 11.0,
                 10.0,
@@ -88,7 +88,7 @@ def _sample_frame() -> pl.DataFrame:
                 11.0,
                 20.0,
             ],
-            "volume": [
+            "market.volume": [
                 100.0,
                 110.0,
                 100.0,
@@ -159,7 +159,7 @@ class TestExpressionCompiler:
             "alpha_base",
         )
         assert compiled.analysis.operator_names == ("cs_rank", "ts_delta", "ts_mean")
-        assert compiled.analysis.lookback == 3
+        assert compiled.analysis.lookback == 2
         assert compiled.analysis.requires_full_day is True
         assert compiled.analysis.scope == "mixed"
         assert compiled.analysis.output_schema == ("value",)
@@ -313,8 +313,9 @@ class TestExpressionCompiler:
 
         assert "value" in result.columns
         non_null = result.drop_nulls("value")
-        assert non_null.height == 6
-        # arg_max should return integer indices (0-based from the shifted window)
+        # 4 non-null rows per instrument on symmetric window=3 (min_samples=3)
+        assert non_null.height == 8
+        # arg_max should return integer indices (0-based in [T-2, T])
         assert set(non_null["value"].cast(pl.Int64).to_list()).issubset({0, 1, 2})
 
     def test_codegen_ts_argmin(self) -> None:
@@ -335,7 +336,7 @@ class TestExpressionCompiler:
 
         assert "value" in result.columns
         non_null = result.drop_nulls("value")
-        assert non_null.height == 6
+        assert non_null.height == 8
         assert set(non_null["value"].cast(pl.Int64).to_list()).issubset({0, 1, 2})
 
 
@@ -397,7 +398,7 @@ class TestPhase1P0Fixes:
         )
 
     def test_codegen_ts_pct_change_zero_denominator(self) -> None:
-        """ts_pct_change should return 0.0 when the shifted value is 0, not Inf."""
+        """ts_pct_change should return None when the shifted value is 0, not Inf."""
         df = pl.DataFrame(
             {
                 "instrument_id": [1] * 4,
@@ -422,10 +423,11 @@ class TestPhase1P0Fixes:
         result = df.sort(["instrument_id", "trade_date"]).with_columns(
             compiled.steps[-1].alias("value")
         )
-        non_null = result.drop_nulls("value")
-        assert non_null.height > 0
-        for v in non_null["value"].to_list():
-            assert not _is_non_finite(v)
+        values = result["value"].to_list()
+        assert values[0] is None
+        assert values[1] == pytest.approx(-1.0)
+        assert values[2] is None
+        assert values[3] is None
 
     # --- 1B: ts_corr/ts_cov codegen (E-1) ---
 
@@ -505,10 +507,10 @@ class TestPhase1P0Fixes:
             f"Expected positive covariance, got {cov_values}"
         )
 
-    # --- 1C: Lookback off-by-1 (E-2) ---
+    # --- 1C: Symmetric window lookback ---
 
-    def test_lookback_rolling_adds_one(self) -> None:
-        """Rolling fns (ts_mean, ts_std) should have lookback = window + 1."""
+    def test_lookback_rolling_equals_window(self) -> None:
+        """Rolling fns (ts_mean, ts_std) should have lookback == window."""
         spec = DerivedSpec(
             id="factor.rolling_lookback",
             version=1,
@@ -518,7 +520,7 @@ class TestPhase1P0Fixes:
         )
         compiler = ExpressionCompiler()
         compiled = compiler.compile(spec)
-        assert compiled.analysis.lookback == 21
+        assert compiled.analysis.lookback == 20
 
     def test_lookback_shift_only(self) -> None:
         """Shift-only fns (ts_delay, ts_delta, etc.) should have lookback = window."""
@@ -534,7 +536,7 @@ class TestPhase1P0Fixes:
         assert compiled.analysis.lookback == 5
 
     def test_lookback_two_expr_rolling(self) -> None:
-        """ts_corr/ts_cov (two-expr rolling) should have lookback = window + 1."""
+        """ts_corr/ts_cov (two-expr rolling) should have lookback == window."""
         spec = DerivedSpec(
             id="factor.corr_lookback",
             version=1,
@@ -544,7 +546,7 @@ class TestPhase1P0Fixes:
         )
         compiler = ExpressionCompiler()
         compiled = compiler.compile(spec)
-        assert compiled.analysis.lookback == 11
+        assert compiled.analysis.lookback == 10
 
 
 class TestPhase2NewOperators:
@@ -614,14 +616,13 @@ class TestPhase2NewOperators:
         )
         assert "value" in result.columns
         non_null = result.drop_nulls("value")
-        assert non_null.height == 2
-        # After shift(1): [null,1,2,3,4] → rolling_map with window=3, min_samples=3
-        # Window 1: [null,1,2] → only 2 valid → null (min_samples=3)
-        # Window 2: [1,2,3], WMA = (1*1+2*2+3*3)/6 = 14/6 ≈ 2.333
-        # Window 3: [2,3,4], WMA = (1*2+2*3+3*4)/6 = 20/6 ≈ 3.333
+        assert non_null.height == 3
+        # Symmetric rolling_mean with weights [1,2,3], window=3, min_samples=3:
+        # idx 2: [1,2,3] -> (1*1+2*2+3*3)/6 = 14/6
+        # idx 3: [2,3,4] -> (1*2+2*3+3*4)/6 = 20/6
+        # idx 4: [3,4,5] -> (1*3+2*4+3*5)/6 = 26/6
         values = non_null["value"].to_list()
-        assert abs(values[0] - 14.0 / 6.0) < 0.01
-        assert abs(values[1] - 20.0 / 6.0) < 0.01
+        assert values == pytest.approx([14.0 / 6.0, 20.0 / 6.0, 26.0 / 6.0], abs=1e-12)
 
     def test_codegen_coalesce(self) -> None:
         """coalesce should return the first non-null argument."""
@@ -714,15 +715,13 @@ class TestPhase2NewOperators:
         )
         assert "value" in result.columns
         values = result["value"].to_list()
-        # One B member per date has undefined sample standard deviation.
-        assert values[2] is None
-        assert values[3] is None
-        # Sector A has [10,50] and [20,60] on separate dates.
-        assert values[0] is not None
-        # All values should be finite
-        for v in values:
-            if v is not None:
-                assert not _is_non_finite(v)
+        # Singleton B member per date has null sample std -> 0.0 fallback.
+        # Sector A has [10,50] and [20,60] on separate dates -> +/- 1/sqrt(2).
+        inv_sqrt2 = 1.0 / math.sqrt(2.0)
+        assert values == pytest.approx(
+            [-inv_sqrt2, -inv_sqrt2, 0.0, 0.0, inv_sqrt2, inv_sqrt2],
+            abs=1e-12,
+        )
 
 
 class TestDerivedExecutionPlanner:

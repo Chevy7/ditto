@@ -123,14 +123,11 @@ _MARKET_DOMAINS: frozenset[str] = frozenset(
         "etf_nav",
         # 涨跌停价格
         "stock_limit",
-        "etf_limit",
         # #519 涨跌停/炸板名单（事件型）
         "limit_list",
         # #522 基金份额（ETF 逐日申报）
         "fund_share",
         "st_history",
-        "futures_daily",
-        "futures_basic",
     }
 )
 
@@ -142,16 +139,11 @@ _CAPITAL_DOMAINS: frozenset[str] = frozenset(
         "pledge_ratio",
         "corporate_actions",
         "index_valuation",
-        # #518/#519/#520/#523 资金面/席位/北向/筹码
+        # #518/#519/#523 资金面/席位/筹码
         "moneyflow",
         "top_list",
         "top_inst",
-        "hk_hold",
-        "hsgt_top10",
         "cyq_perf",
-        # #627 持仓披露：前十大股东两榜
-        "top10_holders",
-        "top10_floatholders",
     }
 )
 
@@ -165,9 +157,8 @@ _FUNDAMENTAL_DOMAINS: frozenset[str] = frozenset(
         "etf_dividend",
         "earnings_forecast",
         "earnings_express",
-        # #521/#522 官方财务指标/基金持仓
+        # #521 官方财务指标
         "fina_indicator",
-        "fund_portfolio",
     }
 )
 
@@ -229,9 +220,6 @@ _EXPERIMENTAL_DATASETS: frozenset[str] = frozenset(
         "valuation_metrics",
         "margin_trading",
         "pledge_ratio",
-        # #434 四组增补：PIT/回放覆盖未验收前为 experimental
-        "futures_daily",
-        "futures_basic",
         "earnings_forecast",
         "earnings_express",
         "index_valuation",
@@ -239,20 +227,14 @@ _EXPERIMENTAL_DATASETS: frozenset[str] = frozenset(
         "etf_nav",
         # #517 涨跌停价格：PIT/回放覆盖未验收前 experimental
         "stock_limit",
-        "etf_limit",
         # #518-#523 增补：PIT/回放覆盖未验收前 experimental
         "moneyflow",
         "limit_list",
         "top_list",
         "top_inst",
-        "hk_hold",
-        "hsgt_top10",
         "fina_indicator",
         "fund_share",
-        "fund_portfolio",
         "cyq_perf",
-        "top10_holders",
-        "top10_floatholders",
     }
 )
 
@@ -317,14 +299,10 @@ def _resolve_asset_class(dataset_id: str) -> DatasetAssetClass | None:
         "stock_limit",
         "moneyflow",
         "cyq_perf",
-        "hk_hold",
-        "hsgt_top10",
         "limit_list",
         "top_list",
         "top_inst",
         "fina_indicator",
-        "top10_holders",
-        "top10_floatholders",
     }:
         return "stock"
     if dataset_id in {
@@ -333,9 +311,7 @@ def _resolve_asset_class(dataset_id: str) -> DatasetAssetClass | None:
         "etf_dividend",
         "etf_nav",
         "etf_reference",
-        "etf_limit",
         "fund_share",
-        "fund_portfolio",
     }:
         return "etf"
     if dataset_id in {"index_daily", "global_index_daily", "index_weight"}:
@@ -360,11 +336,6 @@ def _resolve_schedule(dataset_id: str) -> DatasetSchedule:
         "corporate_actions",
         "earnings_forecast",
         "earnings_express",
-        # #522 基金持仓：公告日驱动（披露日不一定是交易日）
-        "fund_portfolio",
-        # #627 前十股东两榜：同随定期报告公告日驱动
-        "top10_holders",
-        "top10_floatholders",
     }:
         return "natural_days"
     # Source-defined datasets
@@ -377,8 +348,6 @@ def _resolve_schedule(dataset_id: str) -> DatasetSchedule:
         # 全量事件历史抓取（不随 trade_date 推进）
         "namechange",
         "st_history",
-        # 合约信息快照：按交易所分片全量抓取
-        "futures_basic",
         # 维护者确认的声明式快照（#408）
         "etf_reference",
     }:
@@ -672,20 +641,14 @@ _ALL_DATASET_IDS: tuple[str, ...] = (
     "etf_nav",
     # 原生涨跌停价格
     "stock_limit",
-    "etf_limit",
     # #518-#523 增补
     "moneyflow",
     "limit_list",
     "top_list",
     "top_inst",
-    "hk_hold",
-    "hsgt_top10",
     "fina_indicator",
     "fund_share",
-    "fund_portfolio",
     "cyq_perf",
-    "top10_holders",
-    "top10_floatholders",
     # Maintainer-confirmed ETF reference facts (config source, #408)
     "etf_reference",
     # Fundamental
@@ -713,9 +676,6 @@ _ALL_DATASET_IDS: tuple[str, ...] = (
     # Trustworthy instrument history (#395)
     "namechange",
     "st_history",
-    # #434 四组增补
-    "futures_daily",
-    "futures_basic",
     "earnings_forecast",
     "earnings_express",
     "index_valuation",
@@ -738,17 +698,12 @@ _INSTRUMENT_INGESTION_DATASETS: frozenset[str] = frozenset(
         "margin_trading",
         "pledge_ratio",
         "index_weight",
-        "futures_daily",
         "earnings_forecast",
         "earnings_express",
         "index_valuation",
         "moneyflow",
-        "hk_hold",
         "fina_indicator",
         "fund_share",
-        "fund_portfolio",
-        "top10_holders",
-        "top10_floatholders",
     }
 )
 
@@ -888,26 +843,6 @@ _EQUIVALENT_QUALITY_PROFILES = {
         ),
         "Unmapped indices may be dropped and the provider universe may be partial.",
         "Before promotion or when the source, keys or identity policy changes.",
-        experimental_only=True,
-    ),
-    "top10_holders": EquivalentQualityConstraints(
-        (
-            "Provider disclosure-key coalescing",
-            "Sparse PIT gate",
-            "Identity resolution and Parquet keys",
-        ),
-        "Unresolved and conflicting disclosures may be skipped or coalesced.",
-        "Before promotion or when the provider disclosure or PIT policy changes.",
-        experimental_only=True,
-    ),
-    "top10_floatholders": EquivalentQualityConstraints(
-        (
-            "Provider float-holder disclosure-key coalescing",
-            "Sparse PIT gate",
-            "Identity resolution and Parquet keys",
-        ),
-        "Float-holder coverage is limited to the disclosures the provider returned.",
-        "Before promotion or when float-holder keys, visibility or source changes.",
         experimental_only=True,
     ),
     "namechange": EquivalentQualityConstraints(

@@ -1,1 +1,0 @@
-"""Pledge ratio data tests."""

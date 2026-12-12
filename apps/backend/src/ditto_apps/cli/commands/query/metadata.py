@@ -16,7 +16,7 @@ from ditto_apps.cli.utils.output import (
     print_truncated_hint,
 )
 from ditto_apps.models.metadata import to_instrument_list
-from ditto_apps.registry.contexts import create_query_context
+from ditto_apps.registry.contexts.query import create_query_context
 
 app = typer.Typer(help="标的元数据查询")
 console = Console()

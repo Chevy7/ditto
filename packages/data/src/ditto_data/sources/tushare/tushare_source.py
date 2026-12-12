@@ -6,7 +6,6 @@ from datetime import date, datetime
 
 import polars as pl
 
-from ditto_data.catalog.source_observation import SourceObservationArchive
 from ditto_data.config import DataSourceSettings
 from ditto_data.sources.tushare._announcement_range import (
     fetch_corporate_actions_range as _fetch_corporate_actions_range,
@@ -26,7 +25,6 @@ from ditto_data.sources.tushare.adapters.calendar import CalendarTushareAdapter
 from ditto_data.sources.tushare.adapters.capital import CapitalTushareAdapter
 from ditto_data.sources.tushare.adapters.etf import ETFTushareAdapter
 from ditto_data.sources.tushare.adapters.fundamental import FundamentalTushareAdapter
-from ditto_data.sources.tushare.adapters.futures import FuturesTushareAdapter
 from ditto_data.sources.tushare.adapters.fx import FxTushareAdapter
 from ditto_data.sources.tushare.adapters.index import IndexTushareAdapter
 from ditto_data.sources.tushare.adapters.industry import IndustryTushareAdapter
@@ -56,22 +54,13 @@ from ditto_data.sources.tushare.fundamental_source import (
     fetch_earnings_express,
     fetch_earnings_forecast,
     fetch_fina_indicator,
-    fetch_fund_portfolio,
-    fetch_hk_hold,
-    fetch_hsgt_top10,
     fetch_income_statement,
     fetch_margin_trading,
     fetch_moneyflow,
     fetch_pledge_ratio,
-    fetch_top10_floatholders,
-    fetch_top10_holders,
     fetch_top_inst,
     fetch_top_list,
     fetch_valuation_metrics,
-)
-from ditto_data.sources.tushare.futures_source import (
-    fetch_futures_basic,
-    fetch_futures_daily,
 )
 from ditto_data.sources.tushare.macro_source import (
     fetch_commodities,
@@ -315,8 +304,6 @@ class TushareSource:
         self,
         settings: DataSourceSettings,
         token: str | None = None,
-        *,
-        observation_archive: SourceObservationArchive | None = None,
     ) -> None:
         """
         Initialize Tushare source.
@@ -324,13 +311,9 @@ class TushareSource:
         Args:
             settings: 数据源配置（包含 URL/timeout 等参数）.
             token: API token（可选，优先于 settings 中的 token）。
-            observation_archive: Raw response archive injected by production DI.
 
         """
-        # 创建单例 client，所有 adapter 共享
-        self._client = TushareClient(
-            token=token, settings=settings, observation_archive=observation_archive
-        )
+        self._client = TushareClient(token=token, settings=settings)
 
         # 注入共享 client 到所有 adapter
         self._calendar = CalendarTushareAdapter(_client=self._client)
@@ -345,7 +328,6 @@ class TushareSource:
         self._macro = MacroTushareAdapter(_client=self._client)
         self._fx = FxTushareAdapter(_client=self._client)
         self._metal = MetalTushareAdapter(_client=self._client)
-        self._futures = FuturesTushareAdapter(_client=self._client)
 
         # 初始化 facade
         self._stock_facade = _StockFacade(self._calendar, self._stock)
@@ -421,10 +403,6 @@ class TushareSource:
     def fetch_stock_limit(self, trade_date: str) -> pl.DataFrame:
         """Fetch stock limit up/down prices. 委托给 stock_source.fetch_stock_limit."""
         return fetch_stock_limit(self._stock, trade_date)
-
-    def fetch_etf_limit(self, trade_date: str) -> pl.DataFrame:
-        """Read native ETF limit prices for one trading day."""
-        return self._stock.fetch_price_limits(trade_date, dataset="etf_limit")
 
     def fetch_stock_status(self, trade_date: str) -> pl.DataFrame:
         """Fetch stock status information. 委托给 stock_source.fetch_stock_status."""
@@ -835,27 +813,7 @@ class TushareSource:
         """Tushare 不支持商品数据."""
         return fetch_commodities(codes, start_date, end_date)
 
-    # ── Futures + Earnings + Index Valuation（#434 四组增补）────────
-
-    def fetch_futures_daily(
-        self,
-        trade_date: str | None = None,
-        source_ticker: str | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
-    ) -> pl.DataFrame:
-        """Fetch domestic futures contract daily bars (amount in 万元, raw)."""
-        return fetch_futures_daily(
-            self._futures,
-            trade_date=trade_date,
-            source_ticker=source_ticker,
-            start_date=start_date,
-            end_date=end_date,
-        )
-
-    def fetch_futures_basic(self) -> pl.DataFrame:
-        """Fetch the futures contract reference snapshot (per-exchange)."""
-        return fetch_futures_basic(self._futures)
+    # ── Earnings + Index Valuation ──────────────────────────────────
 
     def fetch_earnings_forecast(
         self,
@@ -936,38 +894,6 @@ class TushareSource:
             end_date=end_date,
         )
 
-    def fetch_hk_hold(
-        self,
-        trade_date: str | None = None,
-        source_ticker: str | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
-    ) -> pl.DataFrame:
-        """获取沪深港通持股（#520）. 委托给 fundamental_source."""
-        return fetch_hk_hold(
-            self._capital,
-            trade_date=trade_date,
-            source_ticker=source_ticker,
-            start_date=start_date,
-            end_date=end_date,
-        )
-
-    def fetch_hsgt_top10(
-        self,
-        trade_date: str | None = None,
-        source_ticker: str | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
-    ) -> pl.DataFrame:
-        """获取沪深港通十大成交股（#520）. 委托给 fundamental_source."""
-        return fetch_hsgt_top10(
-            self._capital,
-            trade_date=trade_date,
-            source_ticker=source_ticker,
-            start_date=start_date,
-            end_date=end_date,
-        )
-
     def fetch_top_list(
         self,
         trade_date: str | None = None,
@@ -1010,61 +936,6 @@ class TushareSource:
         """获取官方口径财务指标（#521）. 委托给 fundamental_source."""
         return fetch_fina_indicator(
             self._fundamental,
-            trade_date=trade_date,
-            source_ticker=source_ticker,
-            start_date=start_date,
-            end_date=end_date,
-        )
-
-    def fetch_fund_holders(self, source_ticker: str | None = None) -> pl.DataFrame:
-        """Public fund holder identities, independent of tradable ETFs."""
-        return self._fundamental.fetch_fund_holders(source_ticker)
-
-    def fetch_fund_portfolio(
-        self,
-        trade_date: str | None = None,
-        source_ticker: str | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
-        *,
-        known_holders: tuple[str, ...] | None = None,
-    ) -> pl.DataFrame:
-        """获取基金季度持仓（#522）. 委托给 fundamental_source."""
-        return fetch_fund_portfolio(
-            self._fundamental,
-            trade_date=trade_date,
-            source_ticker=source_ticker,
-            start_date=start_date,
-            end_date=end_date,
-            known_holders=known_holders,
-        )
-
-    def fetch_top10_holders(
-        self,
-        trade_date: str | None = None,
-        source_ticker: str | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
-    ) -> pl.DataFrame:
-        """获取前十大股东（#627）. 委托给 fundamental_source."""
-        return fetch_top10_holders(
-            self._capital,
-            trade_date=trade_date,
-            source_ticker=source_ticker,
-            start_date=start_date,
-            end_date=end_date,
-        )
-
-    def fetch_top10_floatholders(
-        self,
-        trade_date: str | None = None,
-        source_ticker: str | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
-    ) -> pl.DataFrame:
-        """获取前十大流通股东（#627）. 委托给 fundamental_source."""
-        return fetch_top10_floatholders(
-            self._capital,
             trade_date=trade_date,
             source_ticker=source_ticker,
             start_date=start_date,

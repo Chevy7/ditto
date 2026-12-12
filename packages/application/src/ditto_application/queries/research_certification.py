@@ -1,16 +1,13 @@
-"""Read-only adapter from snapshot readiness evidence to R3 certification probes."""
+"""Read-only adapter from Tier 2 Lake v2 watermarks to R3 certification probes."""
 
 from __future__ import annotations
 
 from datetime import date
 
 from ditto_analysis.research.catalog_service import ResearchCatalogService
+from ditto_data.lake.layout import LAKE_DATASET_SPECS
 
-from ditto_application.queries.snapshot_readiness import (
-    FieldRequirement,
-    SnapshotReadinessQuery,
-    SnapshotReadinessRequest,
-)
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.research_certification_contracts import (
     ResearchCertificationRequest,
     ResearchCertificationResult,
@@ -19,56 +16,75 @@ from ditto_application.research_certification_contracts import (
 
 __all__ = ["DataReadinessCertificationProbe"]
 
+_LEGACY_TO_LAKE_KEY: dict[str, str] = {
+    "stock_daily": "equity_daily",
+    "adj_factor": "equity_daily",
+    "stock_limit": "equity_daily",
+    "stock_status": "equity_daily",
+    "valuation_metrics": "equity_daily_basic",
+    "moneyflow": "equity_moneyflow",
+    "cyq_perf": "equity_cyq_perf",
+    "balance_sheet": "equity_financial_raw",
+    "income_statement": "equity_financial_raw",
+    "cash_flow": "equity_financial_raw",
+    "fina_indicator": "equity_financial_ttm",
+    "limit_list": "smart_limit_list",
+    "margin_trading": "smart_pledge_margin",
+    "pledge_ratio": "smart_pledge_margin",
+    "etf_daily": "etf_daily",
+    "fund_share": "etf_daily",
+    "fund_adj": "etf_daily",
+    "index_daily": "index_daily",
+    "index_weight": "index_weights",
+    "index_valuation": "index_valuation",
+    "macro_indicators": "macro_cn_macro",
+}
+
 
 class DataReadinessCertificationProbe:
-    """Adapt completed observed snapshot evidence to the R3 fixed profile."""
+    """Assess Lake v2 watermark readiness for the R3 certification profile."""
 
     def __init__(
         self,
-        readiness: SnapshotReadinessQuery,
+        lake_market: LakeMarketReader,
         research_catalog: ResearchCatalogService,
     ) -> None:
-        self._readiness = readiness
+        self._lake_market = lake_market
         self._research_catalog = research_catalog
 
     def assess(
         self,
         request: ResearchCertificationRequest,
     ) -> ResearchCertificationResult:
-        """Assess exact observed snapshots without mutating catalog state."""
+        """Assess Lake v2 dataset watermarks without mutating control store state."""
         requirements = request.requirements
-        fields = tuple(
-            FieldRequirement(dataset_id=item.dataset_id, field="", snapshot_id=sid)
-            for item in requirements
-            for sid in item.expected_snapshot_ids
-        )
         reasons: set[str] = set()
         report_ids: list[str] = []
-        if fields:
-            report = self._readiness.assess(
-                SnapshotReadinessRequest(
-                    fields=fields,
-                    required_from=request.required_from,
-                    required_to=request.required_to,
-                )
-            )
-            dataset_reasons: dict[str, list[str]] = {}
-            for item in report.fields:
-                dataset_reasons.setdefault(item.dataset_id, []).extend(
-                    item.reason_codes
-                )
-            for item in requirements:
-                dataset_codes = tuple(
-                    dict.fromkeys(dataset_reasons.get(item.dataset_id, ()))
-                )
-                if dataset_codes:
-                    reasons.update(dataset_codes)
-                elif not item.expected_snapshot_ids:
-                    reasons.add("SNAPSHOT_REQUIREMENT_MISSING")
-                else:
-                    report_ids.append(item.expected_snapshot_ids[-1])
-        else:
+
+        if not requirements:
             reasons.add("SNAPSHOT_REQUIREMENT_MISSING")
+        else:
+            store = self._lake_market.control_store
+            for item in requirements:
+                lake_key = (
+                    item.dataset_id
+                    if item.dataset_id in LAKE_DATASET_SPECS
+                    else _LEGACY_TO_LAKE_KEY.get(item.dataset_id, item.dataset_id)
+                )
+                wm = store.get_watermark(lake_key)
+                if wm is None:
+                    reasons.add(f"WATERMARK_MISSING:{item.dataset_id}")
+                    continue
+                if wm.status == "failed":
+                    reasons.add(f"WATERMARK_FAILED:{item.dataset_id}")
+                    continue
+                if (
+                    wm.latest_business_date is None
+                    or wm.latest_business_date < request.required_to
+                ):
+                    reasons.add(f"WATERMARK_INCOMPLETE:{item.dataset_id}")
+                    continue
+                report_ids.append(self._lake_market.version_id(lake_key))
 
         snapshot_record = self._research_catalog.get_dataset_snapshot(
             request.snapshot_identity.snapshot_id

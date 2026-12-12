@@ -26,7 +26,6 @@ from hashlib import sha256
 from typing import Protocol, cast
 
 import orjson
-from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_portfolio.account_ledger import AccountLedgerError, ledger_parse_date
 from ditto_portfolio.account_returns import (
     ReturnSeries,
@@ -37,6 +36,7 @@ from ditto_portfolio.errors import PortfolioError
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
 
 from ditto_application.exceptions import AppQueryError
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.account_risk import (
     RISK_POLICY_VERSION,
     AccountRiskView,
@@ -472,10 +472,10 @@ class GetModelHistoryQuery:
         self,
         *,
         artifact_reader: ModelArtifactReaderPort,
-        canonical: CanonicalDataService,
+        lake_market: LakeMarketReader,
     ) -> None:
         self._artifact_reader = artifact_reader
-        self._canonical = canonical
+        self._lake_market = lake_market
 
     def history(self, request: ModelHistoryRequest) -> ModelHistoryView:
         """Return the exact replayable series or fail closed."""
@@ -499,7 +499,7 @@ class GetModelHistoryQuery:
             sorted({i for package in packages for i in package.weights})
         )
         valuation = PublishedValuation(
-            self._canonical,
+            self._lake_market,
             request.data_version_ids,
             start=start,
             end=end,

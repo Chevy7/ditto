@@ -7,7 +7,7 @@ from typing import Any
 
 from prefect import flow
 
-from ditto_apps.registry import create_materialization_bundle
+from ditto_apps.registry.contexts.materialization import create_materialization_bundle
 
 __all__ = [
     "daily_materialization_flow",

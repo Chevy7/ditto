@@ -43,12 +43,7 @@ _KNOWLEDGE_AXES: dict[str, str] = {
     "etf_dividend": "provider_anchor",
     "corporate_actions": "provider_anchor",
     "fina_indicator": "provider_anchor",
-    "fund_portfolio": "provider_anchor",
-    "top10_holders": "provider_anchor",
-    "top10_floatholders": "provider_anchor",
     "etf_nav": "provider_anchor",
-    "hk_hold": "provider_anchor",
-    "hsgt_top10": "provider_anchor",
     "top_list": "provider_anchor",
     "top_inst": "provider_anchor",
     "pledge_ratio": "provider_anchor",
@@ -58,7 +53,6 @@ _KNOWLEDGE_AXES: dict[str, str] = {
     "index_daily": "derived_t1",
     "moneyflow": "derived_t1",
     "stock_limit": "derived_t1",
-    "etf_limit": "derived_t1",
     "limit_list": "derived_t1",
     "fund_share": "derived_t1",
     "valuation_metrics": "derived_t1",
@@ -71,8 +65,6 @@ _KNOWLEDGE_AXES: dict[str, str] = {
     # 观察日（#452：官方无公告时刻，不伪造）
     "global_index_daily": "observation",
     "index_valuation": "observation",
-    "futures_daily": "observation",
-    "futures_basic": "observation",
     "earnings_forecast": "observation",
     "earnings_express": "observation",
     "index_weight": "observation",
@@ -256,20 +248,6 @@ _DATASET_COVERAGE: dict[str, DatasetCoverageLimit] = {
             "空不推断停牌。"
         ),
     ),
-    "etf_limit": DatasetCoverageLimit(
-        dataset="etf_limit",
-        domain="market",
-        status="empty",
-        measured_start=None,
-        measured_end=None,
-        gaps=(
-            "12 月 2 日正式基线的只读副本没有原生限价库存。历史覆盖按证券交易日和观察截止核证。",
-        ),
-        notes=(
-            "隔离正常摄取 12 月 2 日共 2,246 行,宽基池 13/13 只。正式执行使用可核原价,"
-            + "历史缺档的推导单独标记。"
-        ),
-    ),
     "etf_nav": DatasetCoverageLimit(
         dataset="etf_nav",
         domain="market",
@@ -321,36 +299,6 @@ _DATASET_COVERAGE: dict[str, DatasetCoverageLimit] = {
             "缺口另列,缺因子仍 fail closed。"
         ),
     ),
-    "fund_portfolio": DatasetCoverageLimit(
-        dataset="fund_portfolio",
-        domain="fundamental",
-        status="partial",
-        measured_start="2013-09-30",
-        measured_end="2026-09-30",
-        gaps=(
-            "全持有人批量补数执行结果见 #708;未验证报告类型保持 unknown。",
-            "原文对拍已证半年报/年报公告组缺前十股票;不支持要求完整持仓/全资产的消费。",
-            "按需 T2 支持逐基金及合法公告日市场请求;后续须人工刷新,尚无自动全公募日更承诺。",
-            "本次业务验收窗截至11-05;另有11-06日级失败保留,不能据本票声明后续日更健康或当前全市场新鲜。",
-            (
-                "历史失败台账保留;合法公告日市场请求已恢复,完成度绑定精确COMPLETE及载荷。11-06旧零"
-                "观察未重取,不计本票截止窗覆盖;旧全窗待修订不由窗口并集伪造关闭。"
-            ),
-        ),
-        notes=(
-            "初始fund_basic 32,842;fresh32,893新增61/缺旧10,保守并集32,"
-            "903独立持有人;有界逐基金或按公告日全市场摄取。持仓金额元、数量股、源比率百分比;null 非"
-            "零。报告类型仅取原文哈希与精确持仓内容绑定,其他 unknown/disclosed_subse"
-            "t;正文/摘要/显式修订分开。000001.OF 季报 10/10、半年报 67/77、年报 1"
-            "22/132 对拍,均不称全资产。CLI 返回源观察快照,不声称可重放的冻结结果。 本次 329"
-            "03/32903 持有人覆盖由初始32,842个核验的截至09-30逐基金前段和10-01至11"
-            "-05全部36/36个公告日市场COMPLETE并集,加新增61个完整窗COMPLETE组成。前"
-            "段有12423个逐基金零观察;市场缺席不称逐基金零响应。另有9764个精确逐基金末段窗独立对拍。"
-            "新增61另有完整窗零响应COMPLETE,成立日未知或晚于截止日不推断其当时已成立。10-27用"
-            "全部名册并集分片经逐值预审后正常重放。旧全窗因截止日截断保持待修订,不合成全窗快照;原请求范围不"
-            "等于已核验覆盖。"
-        ),
-    ),
     "fund_share": DatasetCoverageLimit(
         dataset="fund_share",
         domain="market",
@@ -365,30 +313,6 @@ _DATASET_COVERAGE: dict[str, DatasetCoverageLimit] = {
             "4-01-01…2026-11-05。同码窗绑定快照及载荷或源空观察,市场窗另按完整原生响应及入"
             "库值核验,允许成功窗口并集覆盖,原失败请求不改写。源披露不承诺逐交易日必有;净值公告锚与份额 T"
             "+1 派生分别保留。"
-        ),
-    ),
-    "futures_basic": DatasetCoverageLimit(
-        dataset="futures_basic",
-        domain="market",
-        status="ready",
-        measured_start="1995-04-17",
-        measured_end="2026-11-02",
-        gaps=(),
-        notes="11,363 唯一源身份中实际合约 11,100;目标窗适用 8,979。保留到期历史、挂牌/到期、乘数,连续/占位代码不混作真实合约分母。",
-    ),
-    "futures_daily": DatasetCoverageLimit(
-        dataset="futures_daily",
-        domain="market",
-        status="partial",
-        measured_start="2014-01-02",
-        measured_end="2026-11-06",
-        gaps=(
-            "8 个 INE SCTAS 2020 合约完整挂牌窗 fut_daily 返回 0;精确代码/区间见 #708。",
-        ),
-        notes=(
-            "六所实际合约,2014 或上市日起;8,979 应有合约中 8,971 有行情,8 个 INE "
-            "SCTAS 在原生完整挂牌窗 fut_daily 实测空。结算/持仓单位按合约乘数,观察回填不授"
-            "权历史策略;无主连拼接。"
         ),
     ),
     "fx_daily": DatasetCoverageLimit(
@@ -414,24 +338,6 @@ _DATASET_COVERAGE: dict[str, DatasetCoverageLimit] = {
             "起;对应此前窗口 index_global 实测空。HKTECH 2020-07-27 起。kn"
             "owledge_date 为回填观察,不授权严格历史策略。"
         ),
-    ),
-    "hk_hold": DatasetCoverageLimit(
-        dataset="hk_hold",
-        domain="capital",
-        status="partial",
-        measured_start="2016-06-29",
-        measured_end="2026-09-30",
-        gaps=("制度分段的公开日历与存量版本尚按 #706 整改,不能以现有旧行放行历史。",),
-        notes="通道真实开通/源起点及 2024-08-19 制度分段;观察锚不能冒充季末当时可知。存量版本问题归 #706。",
-    ),
-    "hsgt_top10": DatasetCoverageLimit(
-        dataset="hsgt_top10",
-        domain="capital",
-        status="partial",
-        measured_start="2014-11-17",
-        measured_end="2026-11-06",
-        gaps=("旧 knowledge_date 与重复有效事实归 #706,修正前限制严格历史消费者。",),
-        notes="互联互通活跃榜;制度后未披露买卖/净额保留 null;并存旧错误版本与重复有效事实的纠正归 #706。",
     ),
     "income_statement": DatasetCoverageLimit(
         dataset="income_statement",
@@ -652,24 +558,6 @@ _DATASET_COVERAGE: dict[str, DatasetCoverageLimit] = {
             "允许交易。 其中 6,100 个缺状态会话落在 4 个官方已换码身份的旧码停用区间;这是代码有效"
             "区间例外,不等于公司退市或停牌。"
         ),
-    ),
-    "top10_floatholders": DatasetCoverageLimit(
-        dataset="top10_floatholders",
-        domain="capital",
-        status="ready",
-        measured_start="2014-01-08",
-        measured_end="2026-11-06",
-        gaps=(),
-        notes="独立的流通股股东榜;退出、送转和股份类别不得与总股东榜混用。",
-    ),
-    "top10_holders": DatasetCoverageLimit(
-        dataset="top10_holders",
-        domain="capital",
-        status="ready",
-        measured_start="2014-01-02",
-        measured_end="2026-11-06",
-        gaps=(),
-        notes="公告锚十大股东披露;持股股数/比例与股类透传,名单退出不推造清仓,保留版本限制。",
     ),
     "top_inst": DatasetCoverageLimit(
         dataset="top_inst",
