@@ -231,7 +231,7 @@ def _lake_dataset_snapshots(
         )
 
     if request.as_of.utcoffset() is None:
-        raise ValueError("market context requires timezone-aware cutoffs")
+        raise AppQueryError("market context requires timezone-aware cutoffs")
     through = request.as_of.astimezone(_SHANGHAI_TZ).date()
     snapshots = [
         DatasetSnapshot(
@@ -248,7 +248,9 @@ def _lake_dataset_snapshots(
         )
     ]
     if not snapshots:
-        raise ValueError("market context requires unique explicit source snapshot IDs")
+        raise AppQueryError(
+            "market context requires unique explicit source snapshot IDs"
+        )
     return tuple(snapshots)
 
 
