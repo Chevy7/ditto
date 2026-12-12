@@ -130,7 +130,7 @@ def _selection_request() -> CreateSelectionRunRequest:
 @pytest.mark.asyncio
 async def test_policy_only_create_replays_and_refuses_client_facts(tmp_path):
     fx, bound = prepare_lake_selection_request(tmp_path, _selection_request())
-    assert bound.universe_sources is not None
+    assert isinstance(bound.universe_sources, HistoricalUniverseSources)
     bound = replace(
         bound,
         universe_sources=replace(
