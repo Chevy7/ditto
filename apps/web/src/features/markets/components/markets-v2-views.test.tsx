@@ -6,11 +6,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useQueryClockStore } from "@/features/shell";
 import { marketsHandlers } from "@/mocks/handlers/markets";
 import { server } from "@/mocks/server";
-import { MarketsEtfView } from "./markets-etf-view";
+import { MarketsETFView } from "./markets-etf-view";
 import { MarketsIndustryView } from "./markets-industry-view";
 import { MarketsMacroView } from "./markets-macro-view";
 
+const mockNavigate = vi.fn();
+
 vi.mock("@tanstack/react-router", () => ({
+	useNavigate: () => mockNavigate,
 	Link: ({
 		to,
 		params,
@@ -46,18 +49,26 @@ function createWrapper() {
 
 describe("Markets v2 three views", () => {
 	beforeEach(() => {
+		mockNavigate.mockReset();
 		window.localStorage.clear();
+		window.sessionStorage.clear();
 		useQueryClockStore.getState().reset();
 		server.use(...marketsHandlers);
 	});
 
-	it("renders all 4 macro quadrants, switches lookback windows, and responds to QueryClock time-travel", async () => {
+	it("renders all 4 macro quadrants, Q3 separated liquidity/TIPS + Gold/Nasdaq rebased, Q4 IH + sentiment, and responds to QueryClock", async () => {
 		render(<MarketsMacroView />, { wrapper: createWrapper() });
 
 		expect(await screen.findByTestId("macro-quadrant-erp")).toHaveTextContent("6.18%");
 		expect(screen.getByTestId("macro-quadrant-spread")).toHaveTextContent("7.215");
-		expect(screen.getByTestId("macro-quadrant-liquidity")).toHaveTextContent("5,840.2");
-		expect(screen.getByTestId("macro-quadrant-sentiment")).toHaveTextContent("IM");
+		const q3 = screen.getByTestId("macro-quadrant-liquidity");
+		expect(q3).toHaveTextContent("5,840.2");
+		expect(q3).toHaveTextContent("黄金 / 纳指相对走势（起点 = 100）");
+		expect(q3).toHaveTextContent("纳指 19650.2");
+		const q4 = screen.getByTestId("macro-quadrant-sentiment");
+		expect(q4).toHaveTextContent("IM");
+		expect(q4).toHaveTextContent("IH");
+		expect(q4).toHaveTextContent("小盘成交占比与涨跌停温度");
 		expect(screen.getByTestId("macro-alfred-vintages")).toHaveTextContent("PAYEMS");
 		expect(screen.getByTestId("macro-alfred-vintages")).toHaveTextContent("−45");
 
@@ -135,9 +146,16 @@ describe("Markets v2 three views", () => {
 		expect(screen.getByText(/暂无新增 ALFRED 宏观修订记录/)).toBeInTheDocument();
 	});
 
-	it("switches SW L1 industry heatmap modes, drills down via canvas & buttons, sorts columns, and restores state", async () => {
+	it("switches SW L1 industry heatmap modes, drills down via canvas & buttons, sorts columns, and restores state across remount", async () => {
 		const onToggleQuickChart = vi.fn();
-		render(<MarketsIndustryView onToggleQuickChart={onToggleQuickChart} />, { wrapper: createWrapper() });
+		const onActiveInstrumentChange = vi.fn();
+		const { unmount } = render(
+			<MarketsIndustryView
+				onToggleQuickChart={onToggleQuickChart}
+				onActiveInstrumentChange={onActiveInstrumentChange}
+			/>,
+			{ wrapper: createWrapper() },
+		);
 
 		// Wait for treemap canvas & industry table
 		const canvas = await screen.findByTestId("industry-treemap-canvas");
@@ -177,10 +195,25 @@ describe("Markets v2 three views", () => {
 		fireEvent.click(screen.getByTestId("industry-treemap-canvas"), { clientX: 20, clientY: 20 });
 		expect(onToggleQuickChart).toHaveBeenCalled();
 
-		// Press Space on active constituent row triggers linked quick-chart split
-		const firstRow = screen.getAllByTestId("ditto-table-row")[0]!;
-		fireEvent.keyDown(firstRow, { key: " " });
+		// Press Space on active constituent row triggers linked quick-chart split, J notifies active instrument, Enter navigates
+		const rows = screen.getAllByTestId("ditto-table-row");
+		fireEvent.keyDown(rows[0]!, { key: " " });
 		expect(onToggleQuickChart).toHaveBeenCalledTimes(2);
+		fireEvent.keyDown(rows[0]!, { key: "j" });
+		expect(onActiveInstrumentChange).toHaveBeenCalled();
+		fireEvent.keyDown(rows[1]!, { key: "Enter" });
+		expect(mockNavigate).toHaveBeenCalledWith(expect.objectContaining({ to: "/instruments/$id" }));
+
+		// Unmount & remount restores drilled industry + circ_mv + industry_net_flow via sessionStorage
+		unmount();
+		render(
+			<MarketsIndustryView
+				onToggleQuickChart={onToggleQuickChart}
+				onActiveInstrumentChange={onActiveInstrumentChange}
+			/>,
+			{ wrapper: createWrapper() },
+		);
+		expect(await screen.findByTestId("industry-drilldown-header")).toHaveTextContent("电子");
 
 		// Click Back -> strictly preserves area mode (circ_mv), color mode (industry_net_flow), and selected industry highlight
 		fireEvent.click(screen.getByTestId("industry-drilldown-back"));
@@ -248,9 +281,13 @@ describe("Markets v2 three views", () => {
 		expect(screen.getByText("复权隔离")).toBeInTheDocument();
 	});
 
-	it("renders 6-bucket ETF rotation matrix, exercises all column sorts & error retry, and triggers Space quick-chart", async () => {
+	it("renders 6-bucket ETF rotation matrix, formats unsigned amount cleanly, exercises sorts, and syncs J/Space/Enter", async () => {
 		const onToggleQuickChart = vi.fn();
-		render(<MarketsEtfView onToggleQuickChart={onToggleQuickChart} />, { wrapper: createWrapper() });
+		const onActiveInstrumentChange = vi.fn();
+		render(
+			<MarketsETFView onToggleQuickChart={onToggleQuickChart} onActiveInstrumentChange={onActiveInstrumentChange} />,
+			{ wrapper: createWrapper() },
+		);
 
 		expect(await screen.findByTestId("etf-bucket-all")).toBeInTheDocument();
 		expect(screen.getByTestId("etf-bucket-cross_border_qdii")).toHaveTextContent("跨境 QDII");
@@ -277,17 +314,28 @@ describe("Markets v2 three views", () => {
 		fireEvent.click(screen.getByRole("button", { name: "交收" }));
 		fireEvent.click(screen.getByRole("button", { name: "成交额" }));
 
+		// Unsigned turnover amount must not carry a leading "+" sign
+		const allRowsBeforeFilter = screen.getAllByTestId("ditto-table-row");
+		expect(allRowsBeforeFilter[0]?.textContent).not.toContain("+25.00亿");
+		// Moving with J notifies active instrument change for linked quick chart sync
+		fireEvent.keyDown(allRowsBeforeFilter[0]!, { key: "j" });
+		expect(onActiveInstrumentChange).toHaveBeenCalled();
+
 		// Filter to 跨境 QDII bucket
 		fireEvent.click(screen.getByTestId("etf-bucket-cross_border_qdii"));
 		expect(screen.queryByText("沪深300ETF")).toBeNull();
 		expect(screen.getByText("纳指ETF")).toBeInTheDocument();
 
-		// Space triggers quick chart
+		// Space triggers quick chart & Enter navigates to Instrument Hub
 		const rows = screen.getAllByTestId("ditto-table-row");
 		fireEvent.keyDown(rows[0]!, { key: " " });
 		expect(onToggleQuickChart).toHaveBeenCalledWith(
 			expect.objectContaining({ instrumentId: 1000040, ticker: "513100.SH" }),
 			expect.anything(),
+		);
+		fireEvent.keyDown(rows[0]!, { key: "Enter" });
+		expect(mockNavigate).toHaveBeenCalledWith(
+			expect.objectContaining({ to: "/instruments/$id", params: { id: "1000040" } }),
 		);
 	});
 
@@ -305,7 +353,7 @@ describe("Markets v2 three views", () => {
 				});
 			}),
 		);
-		render(<MarketsEtfView />, { wrapper: createWrapper() });
+		render(<MarketsETFView />, { wrapper: createWrapper() });
 		expect(await screen.findByText("ETF 轮动矩阵加载失败")).toBeInTheDocument();
 		fireEvent.click(screen.getByRole("button", { name: /重试/ }));
 		expect(await screen.findByText("当前资产大类下暂无 ETF 行情数据")).toBeInTheDocument();

@@ -94,7 +94,7 @@ export function InstrumentHubPage({
 					className="pb-(--height-status-bar)"
 					meta={
 						<div data-info-level="l1" data-info-unit="instrument-meta">
-							<InstrumentMetaStrip id={instrumentId} />
+							<InstrumentMetaStrip id={instrumentId} observeDate={search.observeDate} />
 						</div>
 					}
 					tabs={

@@ -12,7 +12,7 @@ import type {
 	MarketObservationDatesQuery,
 } from "./market-view-contracts";
 import { observationDatesLabel } from "./market-view-contracts";
-import { MarketsEtfView } from "./markets-etf-view";
+import { MarketsETFView } from "./markets-etf-view";
 import { MarketsIndustryView, type MarketsQuickChartTarget } from "./markets-industry-view";
 import { MarketsMacroView } from "./markets-macro-view";
 
@@ -71,6 +71,7 @@ export function MarketsPage({
 	etfCandidates,
 	view = "macro",
 	onViewChange,
+	historicalClockLabel = null,
 	renderQuickChartSplit,
 }: {
 	readonly catalogQuery: MarketCatalogQuery;
@@ -80,6 +81,7 @@ export function MarketsPage({
 	readonly etfCandidates?: ReactNode;
 	readonly view?: MarketsViewMode;
 	readonly onViewChange?: (next: MarketsViewMode) => void;
+	readonly historicalClockLabel?: string | null;
 	readonly renderQuickChartSplit?: (props: MarketsQuickChartSlotProps) => ReactNode;
 }) {
 	const [localView, setLocalView] = useState<MarketsViewMode>(view);
@@ -96,14 +98,21 @@ export function MarketsPage({
 	const handleToggleQuickChart = useCallback(
 		(target: MarketsQuickChartTarget, el: HTMLElement | null) => {
 			returnFocusRef.current = el;
-			setQuickChartTarget((prev) => {
-				if (quickChartOpen && prev?.instrumentId === target.instrumentId) {
-					setQuickChartOpen(false);
-					return prev;
-				}
-				setQuickChartOpen(true);
-				return target;
-			});
+			if (quickChartOpen && quickChartTarget?.instrumentId === target.instrumentId) {
+				setQuickChartOpen(false);
+				return;
+			}
+			setQuickChartTarget(target);
+			setQuickChartOpen(true);
+		},
+		[quickChartOpen, quickChartTarget],
+	);
+
+	const handleActiveInstrumentChange = useCallback(
+		(target: MarketsQuickChartTarget) => {
+			if (quickChartOpen) {
+				setQuickChartTarget(target);
+			}
 		},
 		[quickChartOpen],
 	);
@@ -137,8 +146,11 @@ export function MarketsPage({
 				<ContextBarItem
 					data-info-level="l1"
 					data-info-unit="market-observation-anchor"
-					label="最新行情日"
-					value={observationDatesLabel(observationQuery.data, observationQuery.isError, observationQuery.isLoading)}
+					label={historicalClockLabel ? "历史观测时点" : "最新行情日"}
+					value={
+						historicalClockLabel ??
+						observationDatesLabel(observationQuery.data, observationQuery.isError, observationQuery.isLoading)
+					}
 				/>
 				<ContextBarSep />
 				<ContextBarItem label="Regime" value={regimeLabel(context?.regime_label)} />
@@ -194,8 +206,18 @@ export function MarketsPage({
 			{/* Primary Markets v2 Active View */}
 			<div className="flex flex-col gap-(--section-gap) p-(--density-panel-padding)">
 				{activeView === "macro" && <MarketsMacroView />}
-				{activeView === "industry" && <MarketsIndustryView onToggleQuickChart={handleToggleQuickChart} />}
-				{activeView === "etf" && <MarketsEtfView onToggleQuickChart={handleToggleQuickChart} />}
+				{activeView === "industry" && (
+					<MarketsIndustryView
+						onToggleQuickChart={handleToggleQuickChart}
+						onActiveInstrumentChange={handleActiveInstrumentChange}
+					/>
+				)}
+				{activeView === "etf" && (
+					<MarketsETFView
+						onToggleQuickChart={handleToggleQuickChart}
+						onActiveInstrumentChange={handleActiveInstrumentChange}
+					/>
+				)}
 
 				{/* Lower Band: Fail-Closed MarketContext PIT Boundary + ETF Research Allocation Workbench */}
 				<div className="space-y-(--section-gap) border-t border-(--color-border-subtle) pt-4">

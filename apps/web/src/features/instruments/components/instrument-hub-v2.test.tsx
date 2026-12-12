@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { createElement, type ReactNode } from "react";
@@ -72,10 +72,17 @@ describe("InstrumentHubPage v2 (Batch 1B-2 P4)", () => {
 		// External search.tab update reflects immediately (controlled Tabs!)
 		rerender(<InstrumentHubPage search={{ tab: "fundamentals" }} onTabChange={onTabChange} />);
 		expect(screen.getByRole("tab", { name: "财务与事件" })).toHaveAttribute("aria-selected", "true");
-		expect(await screen.findByTestId("instrument-fundamentals-ttm")).toBeInTheDocument();
+		const fundamentals = await screen.findByTestId("instrument-fundamentals-ttm");
+		expect(fundamentals).toBeInTheDocument();
 		expect(await screen.findByText("2026-09-30")).toBeInTheDocument();
+		// Decimal TTM ratios scale by 100 under (%) headers (0.246 -> 24.60, 0.912 -> 91.20)
+		expect(fundamentals).toHaveTextContent("24.60");
+		expect(fundamentals).toHaveTextContent("91.20");
 		expect(await screen.findByText("首发限售股东甲")).toBeInTheDocument();
 		expect(screen.getByText(/股份回购/)).toBeInTheDocument();
+		// Earnings forecast events rendered in fundamentals structured events with decimal -> % scaling
+		expect(fundamentals).toHaveTextContent("业绩预告与快报（1）");
+		expect(fundamentals).toHaveTextContent("+12.5%~+18.0%");
 	});
 
 	it("displays structured 30-day risk-minefield pills and expands/collapses all 3 categories", async () => {
@@ -102,7 +109,7 @@ describe("InstrumentHubPage v2 (Batch 1B-2 P4)", () => {
 		await user.click(earningsPill);
 		const earningsDetail = screen.getByTestId("risk-minefield-detail");
 		expect(earningsDetail).toHaveTextContent("业绩预告");
-		expect(earningsDetail).toHaveTextContent("净利变动");
+		expect(earningsDetail).toHaveTextContent("净利变动 +12.5% ~ +18.0%");
 
 		await user.click(screen.getByRole("button", { name: "收起" }));
 		expect(screen.queryByTestId("risk-minefield-detail")).toBeNull();
@@ -149,5 +156,140 @@ describe("InstrumentHubPage v2 (Batch 1B-2 P4)", () => {
 		expect(await screen.findByText("PIT 财务指标读取失败")).toBeInTheDocument();
 		fireEvent.click(screen.getByRole("button", { name: /重试/ }));
 		expect(await screen.findByText(/暂无可见 PIT 财务指标记录/)).toBeInTheDocument();
+	});
+
+	it("computes valid start_date <= end_date on >3Y historical & leap-day clocks, forwards observeDate to risk-profile, and displays newest quarters first", async () => {
+		const fundamentalRequests: Array<{ start: string | null; end: string | null; asOf: string | null }> = [];
+		const riskRequests: Array<{ asOf: string | null; phase: string | null }> = [];
+		const ascending14Quarters = Array.from({ length: 14 }, (_, idx) => {
+			const year = 2021 + Math.floor(idx / 4);
+			const monthDay = ["03-31", "06-30", "09-30", "12-31"][idx % 4]!;
+			return {
+				end_date: `${year}-${monthDay}`,
+				f_ann_date: `${year}-${monthDay}`,
+				roe_ttm: 0.1 + idx * 0.005,
+				gross_margin: 0.4,
+				revenue_yoy_q: 0.08,
+				net_profit_yoy_q: 0.1,
+			};
+		});
+
+		server.use(
+			http.get("*/api/v1/fundamental/indicators", ({ request }) => {
+				const params = new URL(request.url).searchParams;
+				fundamentalRequests.push({
+					start: params.get("start_date"),
+					end: params.get("end_date"),
+					asOf: params.get("as_of_date"),
+				});
+				return HttpResponse.json({
+					success: true,
+					data: { read_semantics: "pit_asof", rows: ascending14Quarters },
+				});
+			}),
+			http.get("*/api/v1/metadata/instruments/:id/risk-profile", ({ request }) => {
+				const params = new URL(request.url).searchParams;
+				riskRequests.push({ asOf: params.get("as_of_date"), phase: params.get("phase") });
+				return HttpResponse.json({
+					success: true,
+					data: {
+						clock: { as_of_date: params.get("as_of_date") ?? "2024-02-29", phase: params.get("phase") ?? "POST_CLOSE" },
+						data_available: true,
+						window_days: 30,
+						instrument_id: 1000001,
+						ts_code: "600519.SH",
+						ticker: "600519",
+						name: "贵州茅台",
+						asset_class: "stock",
+						exchange: "SSE",
+						board: "主板",
+						etf_category: null,
+						settlement_cycle: 1,
+						limit_pct: 0.1,
+						nav_lag_days: null,
+						nav_as_of_date: null,
+						nav_premium_rate: null,
+						lagged_premium_rate: null,
+						latest_trade_date: "2024-02-29",
+						latest_close: 1500,
+						is_st: false,
+						is_suspended: false,
+						adj_status: "OK",
+						is_quarantined: false,
+						quarantine_reasons: [],
+						risk_level: "normal",
+						risk_flags: [],
+						share_float_events: [],
+						holder_trade_events: [],
+						repurchase_events: [],
+						earnings_events: [],
+						open_dq_anomalies: [],
+					},
+				});
+			}),
+		);
+
+		// Historical leap day >2.5Y ago (2024-02-29): start_date must be valid ISO "2021-03-01", NOT "2021-02-29"
+		act(() => {
+			useQueryClockStore.getState().enterHistorical("2024-02-29", "POST_CLOSE");
+		});
+		const { rerender } = render(<InstrumentHubPage search={{ tab: "fundamentals" }} />, {
+			wrapper: createWrapper(),
+		});
+
+		// Newest quarter (2024-06-30) MUST appear first even though backend sent 14 rows ascending
+		expect((await screen.findAllByText("2024-06-30")).length).toBeGreaterThan(0);
+		const container = screen.getByTestId("instrument-fundamentals-ttm");
+		expect(container.querySelector("tbody tr")).toHaveTextContent("2024-06-30");
+		expect(container).not.toHaveTextContent("2021-03-31");
+		expect(fundamentalRequests.at(-1)).toEqual({
+			start: "2021-03-01",
+			end: "2024-02-29",
+			asOf: "2024-02-29",
+		});
+
+		// Historical date >4Y ago (2022-06-30) with observeDate earlier (2022-05-15): start <= end and observeDate forwarded
+		act(() => {
+			useQueryClockStore.getState().enterHistorical("2022-06-30", "POST_CLOSE");
+		});
+		rerender(<InstrumentHubPage search={{ tab: "fundamentals", observeDate: "2022-05-15" }} />);
+		await vi.waitFor(() => {
+			expect(fundamentalRequests.at(-1)).toEqual({
+				start: "2019-05-15",
+				end: "2022-05-15",
+				asOf: "2022-05-15",
+			});
+			expect(riskRequests.some((r) => r.asOf === "2022-05-15")).toBe(true);
+		});
+	});
+
+	it("fails closed on risk-profile error with retry buttons and resets expanded risk drawer on route $id switch", async () => {
+		const user = userEvent.setup();
+		const { rerender } = render(<InstrumentHubPage search={{ tab: "chart" }} />, { wrapper: createWrapper() });
+
+		// Expand share-float drawer on 1000001
+		await user.click(await screen.findByTestId("risk-pill-share-float"));
+		expect(screen.getByTestId("risk-minefield-detail")).toBeInTheDocument();
+
+		// Switch $id -> expanded drawer resets cleanly
+		mockRouteId = "1000002";
+		rerender(<InstrumentHubPage search={{ tab: "chart" }} />);
+		expect(screen.queryByTestId("risk-minefield-detail")).toBeNull();
+
+		// Risk profile 500 -> explicit fail-closed alert in meta strip & ErrorState in fundamentals tab
+		let failRisk = true;
+		server.use(
+			http.get("*/api/v1/metadata/instruments/:id/risk-profile", () => {
+				if (failRisk) {
+					failRisk = false;
+					return HttpResponse.json({ detail: "risk service error" }, { status: 500 });
+				}
+				return HttpResponse.json({ detail: "still failing" }, { status: 500 });
+			}),
+		);
+		mockRouteId = "1000003";
+		rerender(<InstrumentHubPage search={{ tab: "fundamentals" }} />);
+		expect(await screen.findByTestId("instrument-risk-error")).toBeInTheDocument();
+		expect(await screen.findByText("结构化事件档案读取失败")).toBeInTheDocument();
 	});
 });

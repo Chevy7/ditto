@@ -45,12 +45,41 @@ const ESTIMATED_ROW_HEIGHT_PX = 36;
 const VIRTUAL_VIEWPORT_HEIGHT_PX = 540;
 const VIRTUAL_OVERSCAN = 10;
 
-function compareValues(a: number | string | null | undefined, b: number | string | null | undefined): number {
-	const aNull = a === null || a === undefined || (typeof a === "number" && !Number.isFinite(a));
-	const bNull = b === null || b === undefined || (typeof b === "number" && !Number.isFinite(b));
-	if (aNull && bNull) return 0;
-	if (aNull) return 1;
-	if (bNull) return -1;
+const TABLE_VIEW_STATE_PREFIX = "ditto.table-view.v1.";
+
+interface PersistedTableViewState {
+	readonly activeKey: string | null;
+	readonly scrollTop: number;
+}
+
+function readTableViewState(tableId: string): PersistedTableViewState {
+	if (typeof window === "undefined") return { activeKey: null, scrollTop: 0 };
+	try {
+		const raw = window.sessionStorage.getItem(`${TABLE_VIEW_STATE_PREFIX}${tableId}`);
+		if (!raw) return { activeKey: null, scrollTop: 0 };
+		const parsed = JSON.parse(raw) as Record<string, unknown>;
+		return {
+			activeKey: typeof parsed["activeKey"] === "string" ? parsed["activeKey"] : null,
+			scrollTop:
+				typeof parsed["scrollTop"] === "number" && Number.isFinite(parsed["scrollTop"]) && parsed["scrollTop"] >= 0
+					? parsed["scrollTop"]
+					: 0,
+		};
+	} catch {
+		return { activeKey: null, scrollTop: 0 };
+	}
+}
+
+function writeTableViewState(tableId: string, state: PersistedTableViewState): void {
+	if (typeof window === "undefined") return;
+	try {
+		window.sessionStorage.setItem(`${TABLE_VIEW_STATE_PREFIX}${tableId}`, JSON.stringify(state));
+	} catch {
+		// Ignore quota/privacy-mode errors.
+	}
+}
+
+function compareNonNullValues(a: number | string, b: number | string): number {
 	if (typeof a === "number" && typeof b === "number") {
 		return a - b;
 	}
@@ -88,15 +117,16 @@ export function DittoTable<T>({
 	toolbarExtra,
 	className,
 }: DittoTableProps<T>) {
-	const { prefs, setPreset, toggleColumn, setSort, resetToPreset } = useTableColumnPrefs(
+	const { prefs, setPreset, toggleColumn, moveColumn, setSort, resetToPreset } = useTableColumnPrefs(
 		tableId,
 		defaultPreset,
 		defaultSort,
 	);
+	const initialViewState = useMemo(() => readTableViewState(tableId), [tableId]);
 	const [customizeOpen, setCustomizeOpen] = useState(false);
-	const [internalActiveKey, setInternalActiveKey] = useState<string | null>(null);
+	const [internalActiveKey, setInternalActiveKey] = useState<string | null>(() => initialViewState.activeKey);
 	const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(() => new Set());
-	const [scrollTop, setScrollTop] = useState(0);
+	const [scrollTop, setScrollTop] = useState(() => initialViewState.scrollTop);
 	const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 	const rowRefs = useRef(new Map<string, HTMLTableRowElement>());
 
@@ -132,7 +162,7 @@ export function DittoTable<T>({
 			// Null/missing values always sort last in both asc and desc so real values stay visible first.
 			if (aNull) return 1;
 			if (bNull) return -1;
-			return compareValues(a, b) * dir;
+			return compareNonNullValues(a, b) * dir;
 		});
 	}, [rows, prefs.sort, columnMap]);
 
@@ -150,6 +180,32 @@ export function DittoTable<T>({
 		return sortedRows.findIndex((row) => getRowKey(row) === effectiveActiveKey);
 	}, [effectiveActiveKey, sortedRows, getRowKey]);
 
+	const shouldVirtualize = sortedRows.length > virtualizeThreshold && expandedKeys.size === 0;
+
+	// Restore persisted scroll offset on mount/tableId change, and clamp/reset whenever row set shrinks or virtualization toggles.
+	useEffect(() => {
+		const container = scrollContainerRef.current;
+		if (!shouldVirtualize) {
+			if (scrollTop !== 0) setScrollTop(0);
+			if (container && container.scrollTop !== 0) container.scrollTop = 0;
+			return;
+		}
+		const viewportHeight = container?.clientHeight || VIRTUAL_VIEWPORT_HEIGHT_PX;
+		const maxScrollTop = Math.max(0, sortedRows.length * ESTIMATED_ROW_HEIGHT_PX - viewportHeight);
+		const clampedScroll = Math.min(scrollTop, maxScrollTop);
+		if (clampedScroll !== scrollTop) {
+			setScrollTop(clampedScroll);
+		}
+		if (container && Math.abs(container.scrollTop - clampedScroll) > 1) {
+			container.scrollTop = clampedScroll;
+		}
+	}, [shouldVirtualize, sortedRows.length, scrollTop]);
+
+	// Persist active row and scroll position per tableId for Back-navigation restoration.
+	useEffect(() => {
+		writeTableViewState(tableId, { activeKey: internalActiveKey, scrollTop });
+	}, [tableId, internalActiveKey, scrollTop]);
+
 	const activateIndex = useCallback(
 		(nextIndex: number) => {
 			if (sortedRows.length === 0) return;
@@ -159,12 +215,29 @@ export function DittoTable<T>({
 			const key = getRowKey(row);
 			setInternalActiveKey(key);
 			onActiveRowChange?.(row, clamped);
+			if (shouldVirtualize) {
+				const container = scrollContainerRef.current;
+				const viewportHeight = container?.clientHeight || VIRTUAL_VIEWPORT_HEIGHT_PX;
+				const rowTop = clamped * ESTIMATED_ROW_HEIGHT_PX;
+				const rowBottom = rowTop + ESTIMATED_ROW_HEIGHT_PX;
+				const currentTop = container ? container.scrollTop : scrollTop;
+				let nextTop = currentTop;
+				if (rowTop < currentTop) {
+					nextTop = rowTop;
+				} else if (rowBottom > currentTop + viewportHeight) {
+					nextTop = Math.max(0, rowBottom - viewportHeight);
+				}
+				if (nextTop !== currentTop) {
+					if (container) container.scrollTop = nextTop;
+					setScrollTop(nextTop);
+				}
+			}
 			requestAnimationFrame(() => {
 				const el = rowRefs.current.get(key);
 				el?.focus({ preventScroll: false });
 			});
 		},
-		[sortedRows, getRowKey, onActiveRowChange],
+		[sortedRows, getRowKey, onActiveRowChange, shouldVirtualize, scrollTop],
 	);
 
 	const toggleExpand = useCallback((rowKey: string) => {
@@ -246,7 +319,6 @@ export function DittoTable<T>({
 		}
 	};
 
-	const shouldVirtualize = sortedRows.length > virtualizeThreshold && expandedKeys.size === 0;
 	const { startIdx, endIdx, topSpacerHeight, bottomSpacerHeight } = useMemo(() => {
 		if (!shouldVirtualize) {
 			return {
@@ -258,8 +330,9 @@ export function DittoTable<T>({
 		}
 		const viewportHeight = scrollContainerRef.current?.clientHeight || VIRTUAL_VIEWPORT_HEIGHT_PX;
 		const visibleCount = Math.ceil(viewportHeight / ESTIMATED_ROW_HEIGHT_PX);
+		const maxStart = Math.max(0, sortedRows.length - visibleCount);
 		const rawStart = Math.floor(scrollTop / ESTIMATED_ROW_HEIGHT_PX) - VIRTUAL_OVERSCAN;
-		const start = Math.max(0, rawStart);
+		const start = Math.max(0, Math.min(maxStart, rawStart));
 		const end = Math.min(sortedRows.length, start + visibleCount + VIRTUAL_OVERSCAN * 2);
 		return {
 			startIdx: start,
@@ -327,21 +400,52 @@ export function DittoTable<T>({
 					data-testid="ditto-table-column-picker"
 					className="flex flex-wrap items-center gap-3 border-b border-(--color-border-subtle) bg-(--color-surface-muted) px-3 py-2 text-xs"
 				>
-					{columns.map((column) => {
-						const pinned = Boolean(column.sticky || column.alwaysVisible);
-						const checked = visibleColumnIds.includes(column.id);
-						return (
-							<label key={column.id} className="inline-flex items-center gap-1.5 text-(--color-foreground-secondary)">
-								<input
-									type="checkbox"
-									checked={checked}
-									disabled={pinned}
-									onChange={() => toggleColumn(column.id, visibleColumnIds)}
-								/>
-								<span>{column.header}</span>
-							</label>
-						);
-					})}
+					{(() => {
+						const nonPinnedVisible = visibleColumnIds.filter((id) => !alwaysVisibleIds.includes(id));
+						const orderedColumns = [...visibleColumns, ...columns.filter((col) => !visibleColumnIds.includes(col.id))];
+						return orderedColumns.map((column) => {
+							const pinned = Boolean(column.sticky || column.alwaysVisible);
+							const checked = visibleColumnIds.includes(column.id);
+							const orderIdx = nonPinnedVisible.indexOf(column.id);
+							return (
+								<div key={column.id} className="inline-flex items-center gap-1">
+									<label className="inline-flex items-center gap-1.5 text-(--color-foreground-secondary)">
+										<input
+											type="checkbox"
+											checked={checked}
+											disabled={pinned}
+											onChange={() => toggleColumn(column.id, visibleColumnIds)}
+										/>
+										<span>{column.header}</span>
+									</label>
+									{checked && !pinned && nonPinnedVisible.length > 1 && (
+										<span className="inline-flex items-center gap-0.5">
+											<button
+												type="button"
+												aria-label={`前移 ${column.header}`}
+												data-testid={`ditto-table-move-left-${column.id}`}
+												disabled={orderIdx <= 0}
+												onClick={() => moveColumn(column.id, -1, nonPinnedVisible)}
+												className="rounded-xs border border-(--color-border-subtle) px-1 text-(--color-foreground-tertiary) hover:text-(--color-foreground) disabled:opacity-40"
+											>
+												←
+											</button>
+											<button
+												type="button"
+												aria-label={`后移 ${column.header}`}
+												data-testid={`ditto-table-move-right-${column.id}`}
+												disabled={orderIdx < 0 || orderIdx >= nonPinnedVisible.length - 1}
+												onClick={() => moveColumn(column.id, 1, nonPinnedVisible)}
+												className="rounded-xs border border-(--color-border-subtle) px-1 text-(--color-foreground-tertiary) hover:text-(--color-foreground) disabled:opacity-40"
+											>
+												→
+											</button>
+										</span>
+									)}
+								</div>
+							);
+						});
+					})()}
 					<button
 						type="button"
 						data-testid="ditto-table-reset-columns"

@@ -9,6 +9,7 @@ export {
 	RECENT_RESEARCH_STORAGE_KEY,
 	type RecentResearchSnapshot,
 	readRecentResearchSnapshot,
+	saveRecentResearchSnapshot,
 	TodayContinueRail,
 	type TodayContinueRailProps,
 } from "./today-continue-rail";

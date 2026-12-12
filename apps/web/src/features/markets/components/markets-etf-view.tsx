@@ -1,17 +1,21 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { DittoTable, type DittoTableColumn } from "@/components/data/ditto-table";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { ErrorState } from "@/lib/error-boundary";
-import { ETF_BUCKET_LABELS, type ETFRotationItemResponse, type EtfBucketKey } from "../api/markets-v2";
+import { formatCnyCompact, formatSignedCnyFlow, formatSignedPct, pctDirectionClass } from "@/lib/format-market";
+import { ETF_BUCKET_LABELS, type ETFBucketKey, type ETFRotationItemResponse } from "../api/markets-v2";
 import { useEtfRotation } from "../hooks/use-markets-v2";
 import type { MarketsQuickChartTarget } from "./markets-industry-view";
 
-export interface MarketsEtfViewProps {
+export interface MarketsETFViewProps {
 	readonly onToggleQuickChart?: (target: MarketsQuickChartTarget, el: HTMLElement | null) => void;
+	readonly onActiveInstrumentChange?: (target: MarketsQuickChartTarget) => void;
 }
 
-const BUCKET_ORDER: readonly EtfBucketKey[] = [
+const DEFAULT_ETF_SORT = { columnId: "return_20d", direction: "desc" } as const;
+
+const BUCKET_ORDER: readonly ETFBucketKey[] = [
 	"broad_index",
 	"sector_theme",
 	"dividend",
@@ -20,38 +24,16 @@ const BUCKET_ORDER: readonly EtfBucketKey[] = [
 	"cross_border_qdii",
 ];
 
-function formatSignedPct(ratio: number | null | undefined, digits = 2): string {
-	if (ratio === null || ratio === undefined || !Number.isFinite(ratio)) return "—";
-	const pct = ratio * 100;
-	const sign = pct > 0 ? "+" : pct < 0 ? "−" : "";
-	return `${sign}${Math.abs(pct).toFixed(digits)}%`;
-}
-
-function formatCnyFlow(value: number | null | undefined): string {
-	if (value === null || value === undefined || !Number.isFinite(value)) return "—";
-	const abs = Math.abs(value);
-	const sign = value > 0 ? "+" : value < 0 ? "−" : "";
-	if (abs >= 1e8) return `${sign}${(abs / 1e8).toFixed(2)}亿`;
-	if (abs >= 1e4) return `${sign}${(abs / 1e4).toFixed(1)}万`;
-	return `${sign}${Math.round(abs)}`;
-}
-
-function pctColor(ratio: number | null | undefined): string {
-	if (ratio === null || ratio === undefined || !Number.isFinite(ratio) || ratio === 0) {
-		return "text-(--color-foreground-secondary)";
-	}
-	return ratio > 0 ? "text-(--color-market-up)" : "text-(--color-market-down)";
-}
-
-export function MarketsEtfView({ onToggleQuickChart }: MarketsEtfViewProps) {
+export function MarketsETFView({ onToggleQuickChart, onActiveInstrumentChange }: MarketsETFViewProps) {
 	const query = useEtfRotation();
-	const [selectedBucket, setSelectedBucket] = useState<EtfBucketKey | "all">("all");
+	const navigate = useNavigate();
+	const [selectedBucket, setSelectedBucket] = useState<ETFBucketKey | "all">("all");
 
 	const data = query.data;
 	const groups = data?.groups ?? [];
 
 	const bucketCounts = useMemo(() => {
-		const map = new Map<EtfBucketKey, number>();
+		const map = new Map<ETFBucketKey, number>();
 		for (const g of groups) map.set(g.asset_class_group, g.count);
 		return map;
 	}, [groups]);
@@ -111,7 +93,7 @@ export function MarketsEtfView({ onToggleQuickChart }: MarketsEtfViewProps) {
 				numeric: true,
 				accessor: (row) => row.pct_change,
 				render: (row) => (
-					<span className={`font-medium ${pctColor(row.pct_change)}`}>{formatSignedPct(row.pct_change)}</span>
+					<span className={`font-medium ${pctDirectionClass(row.pct_change)}`}>{formatSignedPct(row.pct_change)}</span>
 				),
 			},
 			{
@@ -119,28 +101,28 @@ export function MarketsEtfView({ onToggleQuickChart }: MarketsEtfViewProps) {
 				header: "5D",
 				numeric: true,
 				accessor: (row) => row.return_5d,
-				render: (row) => <span className={pctColor(row.return_5d)}>{formatSignedPct(row.return_5d)}</span>,
+				render: (row) => <span className={pctDirectionClass(row.return_5d)}>{formatSignedPct(row.return_5d)}</span>,
 			},
 			{
 				id: "return_20d",
 				header: "20D",
 				numeric: true,
 				accessor: (row) => row.return_20d,
-				render: (row) => <span className={pctColor(row.return_20d)}>{formatSignedPct(row.return_20d)}</span>,
+				render: (row) => <span className={pctDirectionClass(row.return_20d)}>{formatSignedPct(row.return_20d)}</span>,
 			},
 			{
 				id: "return_60d",
 				header: "60D",
 				numeric: true,
 				accessor: (row) => row.return_60d,
-				render: (row) => <span className={pctColor(row.return_60d)}>{formatSignedPct(row.return_60d)}</span>,
+				render: (row) => <span className={pctDirectionClass(row.return_60d)}>{formatSignedPct(row.return_60d)}</span>,
 			},
 			{
 				id: "return_ytd",
 				header: "YTD",
 				numeric: true,
 				accessor: (row) => row.return_ytd,
-				render: (row) => <span className={pctColor(row.return_ytd)}>{formatSignedPct(row.return_ytd)}</span>,
+				render: (row) => <span className={pctDirectionClass(row.return_ytd)}>{formatSignedPct(row.return_ytd)}</span>,
 			},
 			{
 				id: "slope_r2_20d",
@@ -163,7 +145,9 @@ export function MarketsEtfView({ onToggleQuickChart }: MarketsEtfViewProps) {
 				header: "近5日净申赎",
 				numeric: true,
 				accessor: (row) => row.net_flow_5d_cny,
-				render: (row) => <span className={pctColor(row.net_flow_5d_cny)}>{formatCnyFlow(row.net_flow_5d_cny)}</span>,
+				render: (row) => (
+					<span className={pctDirectionClass(row.net_flow_5d_cny)}>{formatSignedCnyFlow(row.net_flow_5d_cny)}</span>
+				),
 			},
 			{
 				id: "nav_premium_rate",
@@ -172,7 +156,7 @@ export function MarketsEtfView({ onToggleQuickChart }: MarketsEtfViewProps) {
 				accessor: (row) => (row.nav_lag_days > 0 ? row.lagged_premium_rate : row.nav_premium_rate),
 				render: (row) => {
 					const rate = row.nav_lag_days > 0 ? row.lagged_premium_rate : row.nav_premium_rate;
-					return <span className={pctColor(rate)}>{formatSignedPct(rate)}</span>;
+					return <span className={pctDirectionClass(rate)}>{formatSignedPct(rate)}</span>;
 				},
 			},
 			{
@@ -206,7 +190,7 @@ export function MarketsEtfView({ onToggleQuickChart }: MarketsEtfViewProps) {
 				header: "成交额",
 				numeric: true,
 				accessor: (row) => row.amount,
-				render: (row) => formatCnyFlow(row.amount),
+				render: (row) => formatCnyCompact(row.amount),
 			},
 		],
 		[],
@@ -262,7 +246,7 @@ export function MarketsEtfView({ onToggleQuickChart }: MarketsEtfViewProps) {
 					))}
 				</fieldset>
 				<span className="font-data text-(--color-foreground-tertiary)">
-					交易日 {data?.trade_date ?? "—"} · J/K 切行 · Space 联动 K 线
+					交易日 {data?.trade_date ?? "—"} · J/K 切行 · Space 联动 K 线 · Enter 详情
 				</span>
 			</div>
 
@@ -274,9 +258,28 @@ export function MarketsEtfView({ onToggleQuickChart }: MarketsEtfViewProps) {
 					columns={columns}
 					getRowKey={(row) => String(row.instrument_id)}
 					defaultPreset="etf_momentum_flow"
-					defaultSort={{ columnId: "return_20d", direction: "desc" }}
+					defaultSort={DEFAULT_ETF_SORT}
 					showPresetBar
 					enableGlobalKeys
+					onActiveRowChange={(row) =>
+						onActiveInstrumentChange?.({
+							instrumentId: row.instrument_id,
+							ticker: row.ts_code,
+							name: row.name,
+							observeDate: row.trade_date ?? data?.trade_date ?? null,
+						})
+					}
+					onEnterRow={(row) => {
+						const observeDate = row.trade_date ?? data?.trade_date ?? undefined;
+						void navigate({
+							to: "/instruments/$id",
+							params: { id: String(row.instrument_id) },
+							search: {
+								tab: "chart",
+								...(observeDate ? { observeDate } : {}),
+							},
+						});
+					}}
 					onToggleQuickChart={(row, el) =>
 						onToggleQuickChart?.(
 							{

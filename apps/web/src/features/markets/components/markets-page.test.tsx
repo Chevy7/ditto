@@ -1,11 +1,16 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
-import type { ReactNode } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { createElement, type ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/mocks/server";
 import { MarketsPage } from "@/workflows/market-pages";
+
+vi.mock("@/components/chart", () => ({
+	ChartCockpit: () => createElement("div", { "data-testid": "cockpit-stub" }),
+}));
 
 vi.mock("@tanstack/react-router", () => ({
 	useNavigate: () => vi.fn(),
@@ -43,6 +48,11 @@ function wrapper() {
 }
 
 describe("MarketsPage v2 three views, public evidence boundary & server-side catalog summary", () => {
+	beforeEach(() => {
+		window.localStorage.clear();
+		window.sessionStorage.clear();
+		useQueryClockStore.getState().reset();
+	});
 	it("switches between Macro Quadrants, Industry Heatmap, and ETF Rotation on the same page", async () => {
 		const user = userEvent.setup();
 		render(<MarketsPage />, { wrapper: wrapper() });
@@ -158,5 +168,47 @@ describe("MarketsPage v2 three views, public evidence boundary & server-side cat
 		await expect(screen.findByText("Blocked")).resolves.toBeInTheDocument();
 		expect(screen.getByText("Balanced")).toBeInTheDocument();
 		expect(screen.getByText(/缺少 1 项核心输入/)).toBeInTheDocument();
+	});
+
+	it("shows historical QueryClock label in ContextBar instead of leaking future live close-readiness dates", async () => {
+		server.use(
+			http.get("/api/v1/ingestion/close-readiness", () =>
+				HttpResponse.json({
+					data: {
+						datasets: [],
+						deadlines: [],
+						workstation_baseline: {
+							scope_through: { csi_a_share: "2026-10-14", csi_etf_broad: "2026-10-13" },
+						},
+					},
+				}),
+			),
+		);
+		act(() => {
+			useQueryClockStore.getState().enterHistorical("2026-05-20", "POST_CLOSE");
+		});
+		render(<MarketsPage />, { wrapper: wrapper() });
+
+		const item = await screen.findByText("历史观测时点");
+		const unit = item.closest('[data-info-unit="market-observation-anchor"]');
+		expect(unit).toHaveTextContent("2026-05-20 POST_CLOSE");
+		expect(unit?.textContent).not.toContain("2026-10-14");
+	});
+
+	it("refreshes open linked quick-chart split immediately when pressing J in ETF view", async () => {
+		render(<MarketsPage view="etf" />, { wrapper: wrapper() });
+		const rows = await screen.findAllByTestId("ditto-table-row");
+		expect(rows.length).toBeGreaterThanOrEqual(2);
+
+		// Press Space on first row to open linked quick-chart split
+		fireEvent.keyDown(rows[0]!, { key: " " });
+		const pane = await screen.findByTestId("linked-quick-chart-pane");
+		const initialTitle = pane.textContent ?? "";
+
+		// Press J to move to second row -> already-open split updates to second ETF
+		fireEvent.keyDown(rows[0]!, { key: "j" });
+		await waitFor(() => {
+			expect(screen.getByTestId("linked-quick-chart-pane").textContent).not.toBe(initialTitle);
+		});
 	});
 });

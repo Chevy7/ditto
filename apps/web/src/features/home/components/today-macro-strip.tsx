@@ -1,15 +1,11 @@
 import { Link } from "@tanstack/react-router";
-import { formatCnyAmount, type MacroSentimentPulseResponse } from "../api/today-summary";
+import { formatCnyCompact, formatPct } from "@/lib/format-market";
+import type { MacroSentimentPulseResponse } from "../api/today-summary";
 
 export interface TodayMacroStripProps {
 	readonly tradeDate: string | null;
 	readonly phase: "PRE_OPEN" | "POST_CLOSE";
 	readonly pulse: MacroSentimentPulseResponse;
-}
-
-function formatYieldPct(value: number | null | undefined): string {
-	if (value === null || value === undefined || !Number.isFinite(value)) return "—";
-	return `${(value * 100).toFixed(2)}%`;
 }
 
 function formatLiquidityTrillion(bnUsd: number | null | undefined): string {
@@ -20,11 +16,11 @@ function formatLiquidityTrillion(bnUsd: number | null | undefined): string {
 export function TodayMacroStrip({ tradeDate, phase, pulse }: TodayMacroStripProps) {
 	const phaseText = phase === "PRE_OPEN" ? "PRE_OPEN · 较前收" : "POST_CLOSE · 收盘口径";
 	const metrics = [
-		{ label: "中债10Y", value: formatYieldPct(pulse.cn_10y_yield) },
-		{ label: "美债10Y", value: formatYieldPct(pulse.us_10y_yield) },
-		{ label: "CSI300 ERP", value: formatYieldPct(pulse.csi300_erp) },
+		{ label: "中债10Y", value: formatPct(pulse.cn_10y_yield) },
+		{ label: "美债10Y", value: formatPct(pulse.us_10y_yield) },
+		{ label: "CSI300 ERP", value: formatPct(pulse.csi300_erp) },
 		{ label: "美联储净流动性", value: formatLiquidityTrillion(pulse.fed_net_liquidity_bn_usd) },
-		{ label: "A股成交额", value: formatCnyAmount(pulse.a_share_turnover_cny) },
+		{ label: "A股成交额", value: formatCnyCompact(pulse.a_share_turnover_cny) },
 		{ label: "涨跌停比", value: `${pulse.limit_up_count} / ${pulse.limit_down_count}` },
 	] as const;
 

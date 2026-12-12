@@ -65,25 +65,40 @@ function readPalette(): ResolvedPalette {
 	};
 }
 
+function isMissingMetricCell(node: TreemapNode, colorMode: TreemapColorMode): boolean {
+	if (node.status === "suspended" || node.status === "unclassified") return false;
+	if (colorMode === "industry_net_flow") {
+		return node.colorValue === null || !Number.isFinite(node.colorValue);
+	}
+	return node.status === "missing_quote" || node.colorValue === null || !Number.isFinite(node.colorValue);
+}
+
 function cellFillColor(
 	node: TreemapNode,
 	colorMode: TreemapColorMode,
 	maxAbsFlow: number,
 	palette: ResolvedPalette,
 ): string {
-	if (node.status === "missing_quote") return withAlpha(palette.surfaceMuted, 0.95);
 	if (node.status === "suspended") return withAlpha(palette.neutral, 0.16);
 	if (node.status === "unclassified") return withAlpha(palette.neutral, 0.12);
-	if (node.status === "flat_zero" || node.colorValue === null || node.colorValue === 0) {
+	if (isMissingMetricCell(node, colorMode)) return withAlpha(palette.surfaceMuted, 0.95);
+	// In industry_net_flow mode, color by net flow even if daily price change is 0.00% (flat_zero).
+	const value = node.colorValue;
+	if (
+		value === null ||
+		!Number.isFinite(value) ||
+		value === 0 ||
+		(colorMode === "pct_change" && node.status === "flat_zero")
+	) {
 		return withAlpha(palette.neutral, 0.24);
 	}
 	const intensity =
 		colorMode === "pct_change"
-			? Math.min(1, Math.max(0.18, Math.abs(node.colorValue) / 0.06))
+			? Math.min(1, Math.max(0.18, Math.abs(value) / 0.06))
 			: maxAbsFlow > 0
-				? Math.min(1, Math.max(0.18, Math.abs(node.colorValue) / maxAbsFlow))
+				? Math.min(1, Math.max(0.18, Math.abs(value) / maxAbsFlow))
 				: 0.35;
-	const base = node.colorValue > 0 ? palette.up : palette.down;
+	const base = value > 0 ? palette.up : palette.down;
 	return withAlpha(base, 0.18 + intensity * 0.42);
 }
 
@@ -161,6 +176,13 @@ export function IndustryTreemap({
 		return () => observer.disconnect();
 	}, []);
 
+	// Clear stale hover readout whenever nodes or colorMode change (drilldown, QueryClock step, mode switch).
+	useEffect(() => {
+		void nodes;
+		void colorMode;
+		setHoveredCell(null);
+	}, [nodes, colorMode]);
+
 	const layout = useMemo(
 		() => computeSquarifiedLayout(nodes, { x: 0, y: 0, width: Math.max(320, containerWidth), height }),
 		[nodes, containerWidth, height],
@@ -210,7 +232,7 @@ export function IndustryTreemap({
 			ctx.fillStyle = cellFillColor(cell.node, colorMode, maxAbsFlow, palette);
 			ctx.fillRect(x, y, w, h);
 
-			if (cell.node.status === "missing_quote") {
+			if (isMissingMetricCell(cell.node, colorMode)) {
 				drawHatch(ctx, x, y, w, h, hatchColor);
 			}
 
@@ -257,7 +279,7 @@ export function IndustryTreemap({
 					return cell;
 				}
 			}
-			return layout[0] ?? null;
+			return null;
 		},
 		[layout, containerWidth, height],
 	);

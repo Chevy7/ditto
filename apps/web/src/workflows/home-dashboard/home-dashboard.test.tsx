@@ -87,14 +87,21 @@ beforeEach(() => {
 });
 
 describe("Home dashboard workflow", () => {
-	it("composes Today v2 summary with real manual/paper account options and continuous canvas", async () => {
+	it("composes Today v2 summary with real manual/paper accounts and continuous canvas", async () => {
 		render(<HomePage />, { wrapper: wrapper() });
 
 		expect(await screen.findByTestId("today-breadth-primary")).toHaveTextContent("60.0%");
 		expect(screen.getByTestId("today-account-pnl-primary")).toHaveTextContent("+390.00");
 		expect(screen.getByTestId("today-macro-pulse-strip")).toHaveAttribute("href", "/markets?view=macro");
-		const select = await screen.findByTestId("today-default-account-select");
-		expect(select).toHaveTextContent("主手工实盘（手工）");
-		expect(select).toHaveTextContent("模拟趋势账户（模拟）");
+		expect(screen.getByRole("link", { name: "偏好设置切换首页默认账户" })).toHaveAttribute("href", "/system/settings");
+		expect(screen.queryByTestId("today-accounts-degraded")).toBeNull();
+	});
+
+	it("surfaces an explicit degraded notice when account directory fetch fails", async () => {
+		server.use(http.get("*/api/v1/manual/accounts", () => HttpResponse.json({ detail: "boom" }, { status: 500 })));
+		render(<HomePage />, { wrapper: wrapper() });
+
+		expect(await screen.findByTestId("today-accounts-degraded")).toBeInTheDocument();
+		expect(screen.getByTestId("today-breadth-primary")).toHaveTextContent("60.0%");
 	});
 });

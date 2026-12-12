@@ -119,6 +119,7 @@ const SAMPLE_COLUMNS: readonly DittoTableColumn<SampleRow>[] = [
 describe("DittoTable", () => {
 	beforeEach(() => {
 		window.localStorage.clear();
+		window.sessionStorage.clear();
 	});
 
 	it("defines all 4 required task preset column views", () => {
@@ -354,5 +355,173 @@ describe("DittoTable", () => {
 			/>,
 		);
 		expect(screen.getByText("当前筛选无结果")).toBeInTheDocument();
+	});
+
+	it("clamps/resets virtual scroll when row count shrinks and scrolls active row into view on keyboard J", () => {
+		const makeRows = (count: number): SampleRow[] =>
+			Array.from({ length: count }, (_, i) => ({
+				id: i + 1,
+				ticker: `${String(600000 + i)}.SH`,
+				name: `样本股${i + 1}`,
+				close: 10 + i * 0.1,
+				pctChange: 0.01,
+				amount: 100_000_000,
+				circMv: 5_000_000_000,
+				return5d: 0.01,
+				navLagDays: 0,
+				adjStatus: "OK",
+			}));
+
+		const rows200 = makeRows(200);
+		const { container, rerender } = render(
+			<DittoTable
+				tableId="virtual-shrink-test"
+				caption="虚拟化表"
+				rows={rows200}
+				columns={SAMPLE_COLUMNS}
+				getRowKey={(row) => String(row.id)}
+				defaultPreset="basic_quote"
+				virtualizeThreshold={50}
+			/>,
+		);
+
+		const scrollBox = container.querySelector(".overflow-auto") as HTMLDivElement;
+		expect(scrollBox).not.toBeNull();
+
+		// Scroll near the bottom of 200 rows
+		scrollBox.scrollTop = 6500;
+		fireEvent.scroll(scrollBox);
+		expect(screen.getAllByTestId("ditto-table-row").length).toBeGreaterThan(0);
+
+		// Shrink to 90 rows (still virtualized): scroll clamps and still renders rows without blank table
+		rerender(
+			<DittoTable
+				tableId="virtual-shrink-test"
+				caption="虚拟化表"
+				rows={makeRows(90)}
+				columns={SAMPLE_COLUMNS}
+				getRowKey={(row) => String(row.id)}
+				defaultPreset="basic_quote"
+				virtualizeThreshold={50}
+			/>,
+		);
+		expect(screen.getAllByTestId("ditto-table-row").length).toBeGreaterThan(0);
+
+		// Shrink below threshold (15 rows) then grow back to 200: scroll resets cleanly to top
+		rerender(
+			<DittoTable
+				tableId="virtual-shrink-test"
+				caption="虚拟化表"
+				rows={makeRows(15)}
+				columns={SAMPLE_COLUMNS}
+				getRowKey={(row) => String(row.id)}
+				defaultPreset="basic_quote"
+				virtualizeThreshold={50}
+			/>,
+		);
+		expect(screen.getAllByTestId("ditto-table-row")).toHaveLength(15);
+
+		rerender(
+			<DittoTable
+				tableId="virtual-shrink-test"
+				caption="虚拟化表"
+				rows={rows200}
+				columns={SAMPLE_COLUMNS}
+				getRowKey={(row) => String(row.id)}
+				defaultPreset="basic_quote"
+				virtualizeThreshold={50}
+				enableGlobalKeys
+			/>,
+		);
+		expect(screen.getByText(/样本股1$/)).toBeInTheDocument();
+
+		// Pressing J repeatedly past viewport height scrolls container down so active row stays mounted
+		for (let step = 0; step < 30; step++) {
+			fireEvent.keyDown(window, { key: "j" });
+		}
+		expect(scrollBox.scrollTop).toBeGreaterThan(0);
+		expect(screen.getByText(/样本股31$/)).toBeInTheDocument();
+	});
+
+	it("preserves user sort across inline defaultSort rerenders, reorders columns with persistence, and restores sessionStorage row", () => {
+		const { rerender, unmount } = render(
+			<DittoTable
+				tableId="reorder-persist-test"
+				caption="列重排表"
+				rows={[
+					...SAMPLE_ROWS,
+					{
+						id: 4,
+						ticker: "600999.SH",
+						name: "空值样本",
+						close: null,
+						pctChange: null,
+						amount: null,
+						circMv: null,
+						return5d: null,
+						navLagDays: null,
+						adjStatus: null,
+					},
+				]}
+				columns={SAMPLE_COLUMNS}
+				getRowKey={(row) => String(row.id)}
+				defaultPreset="basic_quote"
+				defaultSort={{ columnId: "amount", direction: "desc" }}
+				showPresetBar
+			/>,
+		);
+
+		// User clicks 最新价 -> asc; nulls stay last in both asc & desc
+		const closeSortBtn = screen.getByRole("button", { name: /最新价/ });
+		fireEvent.click(closeSortBtn);
+		expect(screen.getAllByTestId("ditto-table-row").at(-1)).toHaveTextContent("空值样本");
+
+		// Parent rerenders with fresh inline defaultSort object literal -> user's chosen sort must NOT reset!
+		rerender(
+			<DittoTable
+				tableId="reorder-persist-test"
+				caption="列重排表"
+				rows={SAMPLE_ROWS}
+				columns={SAMPLE_COLUMNS}
+				getRowKey={(row) => String(row.id)}
+				defaultPreset="basic_quote"
+				defaultSort={{ columnId: "amount", direction: "desc" }}
+				showPresetBar
+			/>,
+		);
+		expect(closeSortBtn.closest("th")).toHaveAttribute("aria-sort", "ascending");
+
+		// Reorder columns via ←/→ buttons in custom column picker
+		fireEvent.click(screen.getByTestId("ditto-table-customize-columns"));
+		fireEvent.click(screen.getByTestId("ditto-table-move-left-pct_change"));
+		const headersAfterMove = screen.getAllByRole("columnheader").map((th) => th.textContent);
+		expect(headersAfterMove[1]).toContain("涨跌幅");
+		expect(headersAfterMove[2]).toContain("最新价");
+
+		// Click row 2 to persist activeKey in sessionStorage
+		const rows = screen.getAllByTestId("ditto-table-row");
+		fireEvent.click(rows[1]!);
+		const selectedKey = rows[1]!.getAttribute("data-row-key");
+
+		// Remount verifies both localStorage column order and sessionStorage active row restore
+		unmount();
+		render(
+			<DittoTable
+				tableId="reorder-persist-test"
+				caption="列重排表"
+				rows={SAMPLE_ROWS}
+				columns={SAMPLE_COLUMNS}
+				getRowKey={(row) => String(row.id)}
+				defaultPreset="basic_quote"
+				defaultSort={{ columnId: "amount", direction: "desc" }}
+				showPresetBar
+			/>,
+		);
+		const restoredHeaders = screen.getAllByRole("columnheader").map((th) => th.textContent);
+		expect(restoredHeaders[1]).toContain("涨跌幅");
+		const selectedRow = screen
+			.getAllByTestId("ditto-table-row")
+			.find((r) => r.getAttribute("data-selected") === "true");
+		expect(selectedRow?.getAttribute("data-row-key")).toBe(selectedKey);
 	});
 });

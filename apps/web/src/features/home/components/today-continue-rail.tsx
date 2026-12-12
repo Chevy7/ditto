@@ -17,6 +17,34 @@ export interface RecentResearchSnapshot {
 	readonly variantValues: readonly (number | null)[];
 }
 
+type SafeContinueRoute =
+	| { readonly to: "/research/backtests" }
+	| { readonly to: "/research/backtests/$id"; readonly params: { readonly id: string } }
+	| { readonly to: "/research/factors" }
+	| { readonly to: "/research/reviews" }
+	| { readonly to: "/markets" };
+
+function resolveSafeContinueRoute(href: string): SafeContinueRoute {
+	const pathname = (href.split("?")[0] ?? "").trim();
+	const backtestMatch = /^\/research\/backtests\/([A-Za-z0-9._-]+)$/.exec(pathname);
+	if (backtestMatch?.[1]) {
+		return { to: "/research/backtests/$id", params: { id: backtestMatch[1] } };
+	}
+	if (pathname === "/research/factors") return { to: "/research/factors" };
+	if (pathname === "/research/reviews") return { to: "/research/reviews" };
+	if (pathname === "/markets") return { to: "/markets" };
+	return { to: "/research/backtests" };
+}
+
+export function saveRecentResearchSnapshot(snapshot: RecentResearchSnapshot): void {
+	if (typeof window === "undefined") return;
+	try {
+		window.localStorage.setItem(RECENT_RESEARCH_STORAGE_KEY, JSON.stringify(snapshot));
+	} catch {
+		// Ignore quota/privacy-mode storage errors.
+	}
+}
+
 export function readRecentResearchSnapshot(): RecentResearchSnapshot | null {
 	if (typeof window === "undefined") return null;
 	try {
@@ -60,6 +88,7 @@ export interface TodayContinueRailProps {
 
 export function TodayContinueRail({ snapshot }: TodayContinueRailProps) {
 	const resolved = useMemo(() => snapshot ?? readRecentResearchSnapshot(), [snapshot]);
+	const continueTarget = useMemo(() => (resolved ? resolveSafeContinueRoute(resolved.href) : null), [resolved]);
 
 	return (
 		<aside
@@ -80,7 +109,7 @@ export function TodayContinueRail({ snapshot }: TodayContinueRailProps) {
 					)}
 				</div>
 
-				{resolved ? (
+				{resolved && continueTarget ? (
 					<>
 						<div className="min-w-0 space-y-1">
 							<p className="truncate text-sm font-medium text-(--color-foreground)">{resolved.title}</p>
@@ -117,19 +146,22 @@ export function TodayContinueRail({ snapshot }: TodayContinueRailProps) {
 							</div>
 						)}
 
-						{(() => {
-							const [pathname, query] = resolved.href.split("?");
-							const searchObj = query ? Object.fromEntries(new URLSearchParams(query)) : undefined;
-							return (
-								<Link
-									to={(pathname || "/research/backtests") as "/research/backtests"}
-									{...(searchObj ? { search: searchObj as never } : {})}
-									className="inline-flex h-8 items-center justify-center rounded-(--radius-sm) bg-(--brand-accent) px-3 text-xs font-medium text-(--brand-accent-fg) transition-colors hover:bg-(--brand-accent-hover)"
-								>
-									一键续研 →
-								</Link>
-							);
-						})()}
+						{continueTarget.to === "/research/backtests/$id" ? (
+							<Link
+								to="/research/backtests/$id"
+								params={continueTarget.params}
+								className="inline-flex h-8 items-center justify-center rounded-(--radius-sm) bg-(--brand-accent) px-3 text-xs font-medium text-(--brand-accent-fg) transition-colors hover:bg-(--brand-accent-hover)"
+							>
+								一键续研 →
+							</Link>
+						) : (
+							<Link
+								to={continueTarget.to}
+								className="inline-flex h-8 items-center justify-center rounded-(--radius-sm) bg-(--brand-accent) px-3 text-xs font-medium text-(--brand-accent-fg) transition-colors hover:bg-(--brand-accent-hover)"
+							>
+								一键续研 →
+							</Link>
+						)}
 					</>
 				) : (
 					<div className="flex flex-wrap items-center gap-3 min-[900px]:flex-col min-[900px]:items-stretch">

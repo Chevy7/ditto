@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 // 路由参与首包：共享纯工具从 lib 叶模块导入，不借 feature barrel 拖入重依赖。
 import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
-import { InstrumentHubPage, type InstrumentHubSearch } from "@/workflows/instrument-analysis";
+import { InstrumentHubPage, type InstrumentHubSearch, type InstrumentHubTab } from "@/workflows/instrument-analysis";
 
 function optionalString(value: unknown): string | undefined {
 	return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
@@ -32,6 +32,30 @@ export function parseInstrumentSearch(search: Record<string, unknown>): Instrume
 	};
 }
 
+/**
+ * Serialize `InstrumentHubSearch` back into flat URL search params when switching `?tab=`,
+ * preserving backtest drill context (`focusDate`, `drillRunId`, `drillAsOf`, `drillDirection`),
+ * `selectionRunId`, and `observeDate` cleanly across tab switches.
+ */
+export function serializeInstrumentSearch(
+	prev: InstrumentHubSearch,
+	nextTab: InstrumentHubTab,
+): Record<string, string | undefined> {
+	return {
+		tab: nextTab,
+		...(prev.selectionRunId ? { selectionRunId: prev.selectionRunId } : {}),
+		...(prev.observeDate ? { observeDate: prev.observeDate } : {}),
+		...(prev.drill
+			? {
+					focusDate: prev.drill.date,
+					drillRunId: prev.drill.runId,
+					drillAsOf: prev.drill.asOf,
+					drillDirection: prev.drill.direction,
+				}
+			: {}),
+	};
+}
+
 function InstrumentRoute() {
 	const search = Route.useSearch();
 	const navigate = Route.useNavigate();
@@ -40,10 +64,7 @@ function InstrumentRoute() {
 			search={search}
 			onTabChange={(nextTab) => {
 				void navigate({
-					search: (prev: InstrumentHubSearch) => ({
-						...prev,
-						tab: nextTab,
-					}),
+					search: (prev: InstrumentHubSearch) => serializeInstrumentSearch(prev, nextTab) as InstrumentHubSearch,
 				});
 			}}
 		/>

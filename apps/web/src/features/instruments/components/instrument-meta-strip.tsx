@@ -1,9 +1,10 @@
 import { Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Metric } from "@/components/data/metric";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { StatusBadge } from "@/components/status/status-badge/status-badge";
 import { ErrorState } from "@/lib/error-boundary";
+import { formatCnyCompact, formatPct, formatSignedPct } from "@/lib/format-market";
 import { useInstrumentDetail, useInstrumentRiskProfile } from "../hooks";
 
 const LOADING_METRIC_IDS = ["identity", "status", "asset", "listed"] as const;
@@ -12,32 +13,20 @@ type RiskDetailCategory = "share_float" | "holder_trade" | "earnings" | null;
 
 interface InstrumentMetaStripProps {
 	readonly id: string;
+	readonly observeDate?: string | undefined;
 }
 
-function formatPctRatio(ratio: number | null | undefined, digits = 2): string {
-	if (ratio === null || ratio === undefined || !Number.isFinite(ratio)) return "—";
-	return `${(ratio * 100).toFixed(digits)}%`;
-}
-
-function formatSignedPctRatio(ratio: number | null | undefined, digits = 2): string {
-	if (ratio === null || ratio === undefined || !Number.isFinite(ratio)) return "—";
-	const p = ratio * 100;
-	const sign = p > 0 ? "+" : p < 0 ? "−" : "";
-	return `${sign}${Math.abs(p).toFixed(digits)}%`;
-}
-
-function formatCompactNum(value: number | null | undefined): string {
-	if (value === null || value === undefined || !Number.isFinite(value)) return "—";
-	const abs = Math.abs(value);
-	if (abs >= 1e8) return `${(value / 1e8).toFixed(2)}亿`;
-	if (abs >= 1e4) return `${(value / 1e4).toFixed(1)}万`;
-	return value.toLocaleString("en-US", { maximumFractionDigits: 2 });
-}
-
-export function InstrumentMetaStrip({ id }: InstrumentMetaStripProps) {
+export function InstrumentMetaStrip({ id, observeDate }: InstrumentMetaStripProps) {
 	const query = useInstrumentDetail(id);
-	const riskQuery = useInstrumentRiskProfile(id, 30);
+	const riskQuery = useInstrumentRiskProfile(id, 30, observeDate);
 	const [expandedCategory, setExpandedCategory] = useState<RiskDetailCategory>(null);
+
+	// Reset expanded risk drawer whenever route $id or observeDate changes.
+	useEffect(() => {
+		void id;
+		void observeDate;
+		setExpandedCategory(null);
+	}, [id, observeDate]);
 
 	if (query.isLoading) {
 		return (
@@ -80,7 +69,7 @@ export function InstrumentMetaStrip({ id }: InstrumentMetaStripProps) {
 
 	return (
 		<div className="flex flex-col">
-			{/* Top Identity + Risk-Minefield Pills Row */}
+			{/* Top Identity + QDII Badge Row */}
 			<div className="flex flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3">
 				<div className="min-w-44">
 					<div className="text-lg font-bold text-(--color-foreground)">{instrument.name}</div>
@@ -113,13 +102,29 @@ export function InstrumentMetaStrip({ id }: InstrumentMetaStripProps) {
 							<span className="font-data text-(--color-foreground-secondary)">净值日 {risk.nav_as_of_date}</span>
 						)}
 						{effectivePremium !== null && effectivePremium !== undefined && (
-							<span className="font-data text-(--color-foreground)">
-								折溢价 {formatSignedPctRatio(effectivePremium)}
-							</span>
+							<span className="font-data text-(--color-foreground)">折溢价 {formatSignedPct(effectivePremium)}</span>
 						)}
 					</div>
 				)}
 			</div>
+
+			{/* Fail-Closed Risk Profile Error Notice (never silently look clean when risk API fails!) */}
+			{riskQuery.isError && (
+				<div
+					role="alert"
+					data-testid="instrument-risk-error"
+					className="flex flex-wrap items-center justify-between gap-2 border-t border-(--border-warning) bg-(--feedback-banner-warning-bg) px-4 py-2 text-xs text-(--text-warning)"
+				>
+					<span>排雷与复权隔离档案加载失败，请勿视为无风险或未隔离。</span>
+					<button
+						type="button"
+						onClick={() => void riskQuery.refetch()}
+						className="rounded-(--radius-sm) border border-(--color-border) bg-(--color-surface-1) px-2 py-0.5 font-medium text-(--color-foreground) hover:bg-(--color-interaction-hover-subtle-bg)"
+					>
+						重试排雷档案
+					</button>
+				</div>
+			)}
 
 			{/* 30-Day Structured Risk-Minefield Pills Strip */}
 			{risk && (
@@ -139,7 +144,7 @@ export function InstrumentMetaStrip({ id }: InstrumentMetaStripProps) {
 						>
 							<span className="font-medium text-(--text-warning)">解禁 {shareFloatEvents.length}</span>
 							<span className="font-data text-(--color-foreground-secondary)">
-								占比 {formatPctRatio(totalUnlockRatio)} · 公告 {shareFloatEvents[0]?.ann_date}
+								占比 {formatPct(totalUnlockRatio)} · 公告 {shareFloatEvents[0]?.ann_date}
 							</span>
 						</button>
 					)}
@@ -216,8 +221,8 @@ export function InstrumentMetaStrip({ id }: InstrumentMetaStripProps) {
 										<strong className="text-(--color-foreground)">{ev.holder_name}</strong> · {ev.share_type}
 									</span>
 									<span className="font-data text-(--color-foreground-secondary)">
-										公告 {ev.ann_date} · 解禁日 {ev.float_date} · {formatCompactNum(ev.float_share)} 股（
-										{formatPctRatio(ev.float_ratio)}）
+										公告 {ev.ann_date} · 解禁日 {ev.float_date} · {formatCnyCompact(ev.float_share)} 股（
+										{formatPct(ev.float_ratio)}）
 									</span>
 								</div>
 							))}
@@ -236,7 +241,7 @@ export function InstrumentMetaStrip({ id }: InstrumentMetaStripProps) {
 										{ev.in_de === "DE" ? "减持" : ev.in_de === "IN" ? "增持" : ev.in_de}）
 									</span>
 									<span className="font-data text-(--color-foreground-secondary)">
-										公告 {ev.ann_date} · 变动 {formatCompactNum(ev.change_vol)} 股（{formatPctRatio(ev.change_ratio)}）
+										公告 {ev.ann_date} · 变动 {formatCnyCompact(ev.change_vol)} 股（{formatPct(ev.change_ratio)}）
 										{ev.avg_price ? ` · 均价 ${ev.avg_price.toFixed(2)}` : ""}
 									</span>
 								</div>
@@ -250,7 +255,7 @@ export function InstrumentMetaStrip({ id }: InstrumentMetaStripProps) {
 										<strong className="text-(--color-foreground)">股份回购</strong>（{ev.proc}）
 									</span>
 									<span className="font-data text-(--color-foreground-secondary)">
-										公告 {ev.ann_date} · 金额 {formatCompactNum(ev.amount)} 元 · 数量 {formatCompactNum(ev.vol)} 股
+										公告 {ev.ann_date} · 金额 {formatCnyCompact(ev.amount)} 元 · 数量 {formatCnyCompact(ev.vol)} 股
 									</span>
 								</div>
 							))}
@@ -273,7 +278,7 @@ export function InstrumentMetaStrip({ id }: InstrumentMetaStripProps) {
 									<span className="font-data text-(--color-foreground-secondary)">
 										公告 {ev.ann_date} · 报告期 {ev.end_date ?? "—"}
 										{ev.p_change_min !== null && ev.p_change_min !== undefined
-											? ` · 净利变动 ${ev.p_change_min.toFixed(1)}% ~ ${(ev.p_change_max ?? ev.p_change_min).toFixed(1)}%`
+											? ` · 净利变动 ${formatSignedPct(ev.p_change_min, 1)} ~ ${formatSignedPct(ev.p_change_max ?? ev.p_change_min, 1)}`
 											: ""}
 									</span>
 								</div>

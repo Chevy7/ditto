@@ -1,6 +1,7 @@
 import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
 import type { QueryClockPhase } from "@/features/shell";
+import { assertQueryClockPair } from "@/lib/format-market";
 
 export type TodaySummaryResponse = components["schemas"]["TodaySummaryResponse"];
 export type MarketBreadthResponse = components["schemas"]["MarketBreadthResponse"];
@@ -23,13 +24,43 @@ export interface TodaySummaryRequest {
 	readonly phase?: QueryClockPhase | undefined;
 }
 
-const PLACEHOLDER_ACCOUNT_KINDS = new Set(["model", "manual", "paper"]);
+export interface TodayHoldingContributionViewModel {
+	readonly instrumentId: number;
+	readonly tsCode: string;
+	readonly name: string;
+	readonly soldContribution: number;
+	readonly heldContribution: number;
+	readonly preFeePnl: number;
+}
+
+export interface TodayAccountPnlViewModel {
+	readonly accountId: string;
+	readonly accountName: string;
+	readonly accountKind: "manual" | "paper";
+	readonly asOf: string;
+	readonly prevAsOf: string | null;
+	readonly prevEquity: number;
+	readonly currEquity: number;
+	readonly equityChange: number;
+	readonly grossHoldingPnl: number;
+	readonly feesAndTaxes: number;
+	readonly dailyHoldingPnlAfterFees: number;
+	readonly cashIncome: number;
+	readonly netExternalFlow: number;
+	readonly netSecurityTransfers: number;
+	readonly reconciles: boolean;
+	readonly valuationComplete: boolean;
+	readonly missingPriceInstruments: readonly number[];
+	readonly contributions: readonly TodayHoldingContributionViewModel[];
+}
 
 /**
  * Resolve user's `defaultHomeAccount` preference into an HTTP `account_id` query parameter.
- * Generic kind placeholders ("model" | "manual" | "paper") map to a real listed account of
- * that kind (or undefined so the server selects its default) instead of sending a literal
- * placeholder ID that would 404.
+ *
+ * - Generic kind placeholders ("model" | "manual" | "paper") map to a real listed account
+ *   of that kind (or undefined so the server selects its default).
+ * - When `availableAccounts` is loaded and non-empty, stale/deleted account IDs fall back
+ *   to `undefined` (server default) rather than triggering a fatal 404 on Today.
  */
 export function resolveHomeAccountId(
 	defaultHomeAccount: string,
@@ -42,7 +73,10 @@ export function resolveHomeAccountId(
 	if (trimmed === "manual" || trimmed === "paper") {
 		return availableAccounts.find((account) => account.kind === trimmed)?.accountId;
 	}
-	return PLACEHOLDER_ACCOUNT_KINDS.has(trimmed) ? undefined : trimmed;
+	if (availableAccounts.length > 0) {
+		return undefined;
+	}
+	return trimmed;
 }
 
 export function parseDecimalNumber(value: string | number | null | undefined): number {
@@ -62,44 +96,52 @@ export function formatSignedCny(value: number): string {
 	return abs;
 }
 
-export function formatSignedPct(ratio: number | null | undefined, digits = 2): string {
-	if (ratio === null || ratio === undefined || !Number.isFinite(ratio)) return "—";
-	const pct = ratio * 100;
-	const abs = Math.abs(pct).toFixed(digits);
-	if (pct > 0) return `+${abs}%`;
-	if (pct < 0) return `−${abs}%`;
-	return `${abs}%`;
-}
-
-export function formatCnyAmount(amount: number | null | undefined): string {
-	if (amount === null || amount === undefined || !Number.isFinite(amount)) return "—";
-	const abs = Math.abs(amount);
-	const sign = amount < 0 ? "−" : "";
-	if (abs >= 1e12) return `${sign}${(abs / 1e12).toFixed(2)}万亿`;
-	if (abs >= 1e8) return `${sign}${(abs / 1e8).toFixed(2)}亿`;
-	if (abs >= 1e4) return `${sign}${(abs / 1e4).toFixed(2)}万`;
-	return `${sign}${Math.round(abs)}`;
+export function adaptTodayAccountPnl(raw: TodayAccountPnlResponse | null | undefined): TodayAccountPnlViewModel | null {
+	if (!raw) return null;
+	const contributions = (raw.contributions ?? []).map((item) => ({
+		instrumentId: item.instrument_id,
+		tsCode: item.ts_code ?? `#${item.instrument_id}`,
+		name: item.name ?? `#${item.instrument_id}`,
+		soldContribution: parseDecimalNumber(item.sold_contribution),
+		heldContribution: parseDecimalNumber(item.held_contribution),
+		preFeePnl: parseDecimalNumber(item.pre_fee_pnl),
+	}));
+	return {
+		accountId: raw.account_id,
+		accountName: raw.account_name,
+		accountKind: raw.account_kind === "paper" ? "paper" : "manual",
+		asOf: raw.as_of,
+		prevAsOf: raw.prev_as_of ?? null,
+		prevEquity: parseDecimalNumber(raw.prev_equity),
+		currEquity: parseDecimalNumber(raw.curr_equity),
+		equityChange: parseDecimalNumber(raw.equity_change),
+		grossHoldingPnl: parseDecimalNumber(raw.gross_holding_pnl),
+		feesAndTaxes: parseDecimalNumber(raw.fees_and_taxes),
+		dailyHoldingPnlAfterFees: parseDecimalNumber(raw.daily_holding_pnl_after_fees),
+		cashIncome: parseDecimalNumber(raw.cash_income),
+		netExternalFlow: parseDecimalNumber(raw.net_external_flow),
+		netSecurityTransfers: parseDecimalNumber(raw.net_security_transfers),
+		reconciles: Boolean(raw.reconciles),
+		valuationComplete: raw.valuation_complete !== false,
+		missingPriceInstruments: raw.missing_price_instruments ?? [],
+		contributions,
+	};
 }
 
 export async function fetchTodaySummary(request: TodaySummaryRequest = {}): Promise<TodaySummaryResponse> {
-	const hasDate = request.asOfDate !== undefined;
-	const hasPhase = request.phase !== undefined;
-	if (hasDate !== hasPhase) {
-		throw new Error("QueryClock asOfDate 与 phase 必须成对提供");
-	}
+	const clockParams = assertQueryClockPair({
+		asOfDate: request.asOfDate ?? null,
+		phase: request.phase ?? null,
+	});
 	const query: {
 		account_id?: string;
 		watchlist_ids?: number[];
 		as_of_date?: string;
 		phase?: QueryClockPhase;
-	} = {};
+	} = { ...clockParams };
 	if (request.accountId) query.account_id = request.accountId;
 	if (request.watchlistIds && request.watchlistIds.length > 0) {
 		query.watchlist_ids = [...request.watchlistIds];
-	}
-	if (request.asOfDate && request.phase) {
-		query.as_of_date = request.asOfDate;
-		query.phase = request.phase;
 	}
 	return apiClient.get("/api/v1/today/summary", {
 		params: { query },

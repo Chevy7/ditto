@@ -1,5 +1,5 @@
 export { H10RatesPanel } from "./h10-rates-panel";
-export { MarketsEtfView, type MarketsEtfViewProps } from "./markets-etf-view";
+export { MarketsETFView, type MarketsETFViewProps } from "./markets-etf-view";
 export {
 	type HeatmapAreaMode,
 	MarketsIndustryView,

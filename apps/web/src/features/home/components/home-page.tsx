@@ -1,4 +1,4 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FlowBar } from "@/components/data/flow-bar";
@@ -6,8 +6,9 @@ import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
 import { StatusBar, useUIPreferences } from "@/features/shell";
 import { ErrorState } from "@/lib/error-boundary";
+import { formatSignedPct, pctDirectionClass } from "@/lib/format-market";
 import { attachGlobalShortcuts } from "@/lib/keyboard-registry";
-import { formatSignedPct, type HomeAccountOption, type WatchlistAlertResponse } from "../api/today-summary";
+import type { HomeAccountOption, WatchlistAlertResponse } from "../api/today-summary";
 import { useTodaySummary } from "../hooks";
 import { TodayAccountSection } from "./today-account-section";
 import { type RecentResearchSnapshot, TodayContinueRail } from "./today-continue-rail";
@@ -30,6 +31,7 @@ export interface TodayQuickChartSlotProps {
 
 export interface HomePageProps {
 	readonly availableAccounts?: readonly HomeAccountOption[];
+	readonly accountsDegraded?: boolean;
 	readonly recentResearch?: RecentResearchSnapshot | null;
 	readonly renderQuickChartSplit?: (props: TodayQuickChartSlotProps) => ReactNode;
 }
@@ -41,27 +43,42 @@ const ALERT_FLAG_LABELS: Readonly<Record<string, string>> = {
 	LARGE_MOVE_DOWN: "跌幅 ≥5%",
 	SUSPENDED: "停牌",
 	ADJ_QUARANTINED: "复权隔离",
+	SHARE_UNLOCK: "近30日解禁",
 	UNLOCK_30D: "近30日解禁",
+	INSIDER_REDUCTION: "大股东减持",
 	INSIDER_SELL_30D: "大股东减持",
+	NO_QUOTE: "行情缺值",
 	DQ_ANOMALY: "DQ 异常",
 };
 
-function pctColorClass(pct: number | null | undefined): string {
-	if (pct === null || pct === undefined || !Number.isFinite(pct) || pct === 0) {
-		return "text-(--color-foreground-secondary)";
-	}
-	return pct > 0 ? "text-(--color-market-up)" : "text-(--color-market-down)";
-}
-
-export function HomePage({ availableAccounts = [], recentResearch, renderQuickChartSplit }: HomePageProps) {
+export function HomePage({
+	availableAccounts = [],
+	accountsDegraded = false,
+	recentResearch,
+	renderQuickChartSplit,
+}: HomePageProps) {
 	const defaultHomeAccount = useUIPreferences((state) => state.defaultHomeAccount);
-	const setDefaultHomeAccount = useUIPreferences((state) => state.setDefaultHomeAccount);
 	const summaryQuery = useTodaySummary(defaultHomeAccount, availableAccounts);
+	const navigate = useNavigate();
 
 	const [activeInstrumentId, setActiveInstrumentId] = useState<number | null>(null);
 	const [quickChartOpen, setQuickChartOpen] = useState(false);
 	const [quickChartTarget, setQuickChartTarget] = useState<TodayQuickChartTarget | null>(null);
 	const returnFocusRef = useRef<HTMLElement | null>(null);
+
+	const openInstrumentFullScreen = useCallback(
+		(instrumentId: number, observeDate?: string | null) => {
+			void navigate({
+				to: "/instruments/$id",
+				params: { id: String(instrumentId) },
+				search: {
+					tab: "chart",
+					...(observeDate ? { observeDate } : {}),
+				},
+			});
+		},
+		[navigate],
+	);
 
 	const summary = summaryQuery.data;
 
@@ -96,23 +113,21 @@ export function HomePage({ availableAccounts = [], recentResearch, renderQuickCh
 		(target: TodayQuickChartTarget, el: HTMLElement | null) => {
 			returnFocusRef.current = el;
 			setActiveInstrumentId(target.instrumentId);
-			setQuickChartTarget((prev) => {
-				if (quickChartOpen && prev?.instrumentId === target.instrumentId) {
-					setQuickChartOpen(false);
-					return prev;
-				}
-				setQuickChartOpen(true);
-				return target;
-			});
+			if (quickChartOpen && quickChartTarget?.instrumentId === target.instrumentId) {
+				setQuickChartOpen(false);
+				return;
+			}
+			setQuickChartTarget(target);
+			setQuickChartOpen(true);
 		},
-		[quickChartOpen],
+		[quickChartOpen, quickChartTarget],
 	);
 
 	useEffect(() => {
 		if (navigableTargets.length === 0) return;
 		return attachGlobalShortcuts({
 			onListKey: (key) => {
-				if (key !== "j" && key !== "k" && key !== "space") return;
+				if (key !== "j" && key !== "k" && key !== "space" && key !== "enter") return;
 				const currentIdx = navigableTargets.findIndex((item) => item.instrumentId === activeInstrumentId);
 				if (key === "j") {
 					const nextIdx = currentIdx < 0 ? 0 : Math.min(navigableTargets.length - 1, currentIdx + 1);
@@ -137,10 +152,17 @@ export function HomePage({ availableAccounts = [], recentResearch, renderQuickCh
 					if (current) {
 						openQuickChartFor(current, document.activeElement as HTMLElement | null);
 					}
+					return;
+				}
+				if (key === "enter") {
+					const current = navigableTargets[currentIdx >= 0 ? currentIdx : 0];
+					if (current) {
+						openInstrumentFullScreen(current.instrumentId, current.observeDate ?? null);
+					}
 				}
 			},
 		});
-	}, [navigableTargets, activeInstrumentId, quickChartOpen, openQuickChartFor]);
+	}, [navigableTargets, activeInstrumentId, quickChartOpen, openQuickChartFor, openInstrumentFullScreen]);
 
 	const handleAlertKeyDown = (event: ReactKeyboardEvent<HTMLTableRowElement>, alert: WatchlistAlertResponse) => {
 		if (event.key === " " || event.key === "Spacebar") {
@@ -154,6 +176,14 @@ export function HomePage({ availableAccounts = [], recentResearch, renderQuickCh
 				},
 				event.currentTarget,
 			);
+			return;
+		}
+		if (event.key === "Enter") {
+			const tag = (event.target as HTMLElement | null)?.tagName?.toUpperCase();
+			if (tag !== "A" && tag !== "BUTTON") {
+				event.preventDefault();
+				openInstrumentFullScreen(alert.instrument_id, alert.trade_date ?? summary?.market_breadth.trade_date ?? null);
+			}
 		}
 	};
 
@@ -295,7 +325,7 @@ export function HomePage({ availableAccounts = [], recentResearch, renderQuickCh
 														<span className="text-sm font-medium text-(--color-foreground)">
 															{idx.close !== null && idx.close !== undefined ? idx.close.toFixed(2) : "—"}
 														</span>
-														<span className={`text-xs font-medium ${pctColorClass(idx.pct_change)}`}>
+														<span className={`text-xs font-medium ${pctDirectionClass(idx.pct_change)}`}>
 															{formatSignedPct(idx.pct_change)}
 														</span>
 													</div>
@@ -309,11 +339,10 @@ export function HomePage({ availableAccounts = [], recentResearch, renderQuickCh
 							{/* Section 2: Home Default Account Daily Holding P&L + Contribution Bars + Inline Reconciliation */}
 							<TodayAccountSection
 								accountPnl={summary.account_pnl ?? null}
-								defaultHomeAccount={defaultHomeAccount}
-								availableAccounts={availableAccounts}
-								onSelectDefaultAccount={setDefaultHomeAccount}
+								accountsDegraded={accountsDegraded}
 								activeInstrumentId={activeInstrumentId}
 								onFocusInstrument={setActiveInstrumentId}
+								onOpenInstrument={openInstrumentFullScreen}
 								onToggleQuickChart={openQuickChartFor}
 							/>
 
@@ -428,7 +457,7 @@ export function HomePage({ availableAccounts = [], recentResearch, renderQuickCh
 																		</span>
 																	</td>
 																	<td
-																		className={`px-3 py-1.5 text-right font-data font-medium ${pctColorClass(alert.pct_change)}`}
+																		className={`px-3 py-1.5 text-right font-data font-medium ${pctDirectionClass(alert.pct_change)}`}
 																	>
 																		{formatSignedPct(alert.pct_change)}
 																	</td>

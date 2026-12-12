@@ -14,6 +14,7 @@ import {
 	type MarketsViewMode,
 	WatchlistPage as WatchlistView,
 } from "@/features/markets";
+import { useQueryClockStore } from "@/features/shell";
 import { useCurrentMarketContext } from "@/workflows/market-context";
 import { LinkedQuickChartWorkflow } from "@/workflows/quick-chart";
 import { ETFCandidates } from "./etf-candidates";
@@ -71,6 +72,10 @@ export function MarketsPage({
 	const summaryQuery = useMarketCatalogSummary();
 	const contextQuery = useCurrentMarketContext();
 	const observationQuery = useMarketObservationDates();
+	const clockMode = useQueryClockStore((state) => state.mode);
+	const clockAsOfDate = useQueryClockStore((state) => state.asOfDate);
+	const clockPhase = useQueryClockStore((state) => state.phase);
+	const historicalClockLabel = clockMode === "historical" && clockAsOfDate ? `${clockAsOfDate} ${clockPhase}` : null;
 	return (
 		<MarketsView
 			catalogQuery={catalogQuery}
@@ -78,6 +83,7 @@ export function MarketsPage({
 			contextQuery={contextQuery}
 			etfCandidates={<ETFCandidates />}
 			observationQuery={observationQuery}
+			historicalClockLabel={historicalClockLabel}
 			view={view}
 			{...(onViewChange ? { onViewChange } : {})}
 			renderQuickChartSplit={({ children, open, target, onClose, returnFocusEl }) => (

@@ -99,7 +99,7 @@ export const todaySummaryHandler = http.get("/api/v1/today/summary", ({ request 
 				curr_equity: "101390.00",
 				equity_change: "1390.00",
 				gross_holding_pnl: "400.00",
-				fees_and_taxes: "10.00",
+				fees_and_taxes: "-10.00",
 				daily_holding_pnl_after_fees: "390.00",
 				cash_income: "0.00",
 				net_external_flow: "1000.00",

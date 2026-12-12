@@ -1,9 +1,10 @@
-import { Link } from "@tanstack/react-router";
-import { lazy, Suspense, useMemo, useState } from "react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { DittoTable, type DittoTableColumn } from "@/components/data/ditto-table";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import type { TreemapColorMode, TreemapNode } from "@/components/data/treemap";
 import { ErrorState } from "@/lib/error-boundary";
+import { formatCnyCompact, formatSignedCnyFlow, formatSignedPct, pctDirectionClass } from "@/lib/format-market";
 import {
 	HEATMAP_STATUS_LABELS,
 	type HeatmapStatusKey,
@@ -16,6 +17,36 @@ const LazyIndustryTreemap = lazy(() =>
 	import("@/components/data/treemap").then((mod) => ({ default: mod.IndustryTreemap })),
 );
 
+const INDUSTRY_VIEW_STORAGE_KEY = "ditto.markets-industry-view.v1";
+
+interface PersistedIndustryViewState {
+	readonly areaMode: HeatmapAreaMode;
+	readonly colorMode: TreemapColorMode;
+	readonly drilledIndustryCode: string | null;
+	readonly selectedIndustryCode: string | null;
+}
+
+function readIndustryViewState(): PersistedIndustryViewState {
+	if (typeof window === "undefined") {
+		return { areaMode: "amount", colorMode: "pct_change", drilledIndustryCode: null, selectedIndustryCode: null };
+	}
+	try {
+		const raw = window.sessionStorage.getItem(INDUSTRY_VIEW_STORAGE_KEY);
+		if (!raw) {
+			return { areaMode: "amount", colorMode: "pct_change", drilledIndustryCode: null, selectedIndustryCode: null };
+		}
+		const parsed = JSON.parse(raw) as Record<string, unknown>;
+		return {
+			areaMode: parsed["areaMode"] === "circ_mv" ? "circ_mv" : "amount",
+			colorMode: parsed["colorMode"] === "industry_net_flow" ? "industry_net_flow" : "pct_change",
+			drilledIndustryCode: typeof parsed["drilledIndustryCode"] === "string" ? parsed["drilledIndustryCode"] : null,
+			selectedIndustryCode: typeof parsed["selectedIndustryCode"] === "string" ? parsed["selectedIndustryCode"] : null,
+		};
+	} catch {
+		return { areaMode: "amount", colorMode: "pct_change", drilledIndustryCode: null, selectedIndustryCode: null };
+	}
+}
+
 export type HeatmapAreaMode = "amount" | "circ_mv";
 
 export interface MarketsQuickChartTarget {
@@ -27,30 +58,7 @@ export interface MarketsQuickChartTarget {
 
 export interface MarketsIndustryViewProps {
 	readonly onToggleQuickChart?: (target: MarketsQuickChartTarget, el: HTMLElement | null) => void;
-}
-
-function formatCnyCompact(value: number | null | undefined): string {
-	if (value === null || value === undefined || !Number.isFinite(value)) return "—";
-	const abs = Math.abs(value);
-	const sign = value < 0 ? "−" : "";
-	if (abs >= 1e12) return `${sign}${(abs / 1e12).toFixed(2)}万亿`;
-	if (abs >= 1e8) return `${sign}${(abs / 1e8).toFixed(2)}亿`;
-	if (abs >= 1e4) return `${sign}${(abs / 1e4).toFixed(1)}万`;
-	return `${sign}${Math.round(abs)}`;
-}
-
-function formatSignedPct(ratio: number | null | undefined): string {
-	if (ratio === null || ratio === undefined || !Number.isFinite(ratio)) return "—";
-	const pct = ratio * 100;
-	const sign = pct > 0 ? "+" : pct < 0 ? "−" : "";
-	return `${sign}${Math.abs(pct).toFixed(2)}%`;
-}
-
-function pctColorClass(ratio: number | null | undefined): string {
-	if (ratio === null || ratio === undefined || !Number.isFinite(ratio) || ratio === 0) {
-		return "text-(--color-foreground-secondary)";
-	}
-	return ratio > 0 ? "text-(--color-market-up)" : "text-(--color-market-down)";
+	readonly onActiveInstrumentChange?: (target: MarketsQuickChartTarget) => void;
 }
 
 function StatusCell({ status }: { readonly status: HeatmapStatusKey }) {
@@ -86,12 +94,26 @@ function StatusCell({ status }: { readonly status: HeatmapStatusKey }) {
 	return <span className="text-xs text-(--color-foreground-tertiary)">{HEATMAP_STATUS_LABELS.active}</span>;
 }
 
-export function MarketsIndustryView({ onToggleQuickChart }: MarketsIndustryViewProps) {
+export function MarketsIndustryView({ onToggleQuickChart, onActiveInstrumentChange }: MarketsIndustryViewProps) {
 	const query = useIndustryHeatmap();
-	const [areaMode, setAreaMode] = useState<HeatmapAreaMode>("amount");
-	const [colorMode, setColorMode] = useState<TreemapColorMode>("pct_change");
-	const [drilledIndustryCode, setDrilledIndustryCode] = useState<string | null>(null);
-	const [selectedIndustryCode, setSelectedIndustryCode] = useState<string | null>(null);
+	const navigate = useNavigate();
+	const initial = useMemo(() => readIndustryViewState(), []);
+	const [areaMode, setAreaMode] = useState<HeatmapAreaMode>(initial.areaMode);
+	const [colorMode, setColorMode] = useState<TreemapColorMode>(initial.colorMode);
+	const [drilledIndustryCode, setDrilledIndustryCode] = useState<string | null>(initial.drilledIndustryCode);
+	const [selectedIndustryCode, setSelectedIndustryCode] = useState<string | null>(initial.selectedIndustryCode);
+
+	useEffect(() => {
+		if (typeof window === "undefined") return;
+		try {
+			window.sessionStorage.setItem(
+				INDUSTRY_VIEW_STORAGE_KEY,
+				JSON.stringify({ areaMode, colorMode, drilledIndustryCode, selectedIndustryCode }),
+			);
+		} catch {
+			// Ignore quota/privacy-mode errors.
+		}
+	}, [areaMode, colorMode, drilledIndustryCode, selectedIndustryCode]);
 
 	const data = query.data;
 	const industries = data?.industries ?? [];
@@ -116,15 +138,17 @@ export function MarketsIndustryView({ onToggleQuickChart }: MarketsIndustryViewP
 				colorValue: colorMode === "pct_change" ? (c.pct_change ?? null) : (c.industry_net_flow ?? null),
 				status: c.status,
 				subtitle:
-					c.status === "missing_quote"
-						? "缺值"
-						: c.status === "suspended"
-							? "停牌"
-							: c.status === "flat_zero"
-								? "0.00%"
-								: colorMode === "pct_change"
-									? formatSignedPct(c.pct_change)
-									: formatCnyCompact(c.industry_net_flow),
+					colorMode === "industry_net_flow"
+						? c.industry_net_flow === null || c.industry_net_flow === undefined
+							? "缺值"
+							: formatSignedCnyFlow(c.industry_net_flow)
+						: c.status === "missing_quote"
+							? "缺值"
+							: c.status === "suspended"
+								? "停牌"
+								: c.status === "flat_zero"
+									? "0.00%"
+									: formatSignedPct(c.pct_change),
 				groupName: drilledIndustry.industry_name,
 			}));
 		}
@@ -145,7 +169,9 @@ export function MarketsIndustryView({ onToggleQuickChart }: MarketsIndustryViewP
 			subtitle:
 				colorMode === "pct_change"
 					? formatSignedPct(group.weighted_pct_change)
-					: formatCnyCompact(group.industry_net_flow),
+					: group.industry_net_flow === null || group.industry_net_flow === undefined
+						? "缺值"
+						: formatSignedCnyFlow(group.industry_net_flow),
 		}));
 	}, [drilledIndustry, industries, areaMode, colorMode]);
 
@@ -202,7 +228,9 @@ export function MarketsIndustryView({ onToggleQuickChart }: MarketsIndustryViewP
 					if (row.status === "missing_quote") return <span className="text-(--color-foreground-tertiary)">—</span>;
 					if (row.status === "flat_zero") return <span className="text-(--color-foreground-secondary)">0.00%</span>;
 					return (
-						<span className={`font-medium ${pctColorClass(row.pct_change)}`}>{formatSignedPct(row.pct_change)}</span>
+						<span className={`font-medium ${pctDirectionClass(row.pct_change)}`}>
+							{formatSignedPct(row.pct_change)}
+						</span>
 					);
 				},
 			},
@@ -226,7 +254,7 @@ export function MarketsIndustryView({ onToggleQuickChart }: MarketsIndustryViewP
 				numeric: true,
 				accessor: (row) => row.industry_net_flow,
 				render: (row) => (
-					<span className={pctColorClass(row.industry_net_flow)}>{formatCnyCompact(row.industry_net_flow)}</span>
+					<span className={pctDirectionClass(row.industry_net_flow)}>{formatSignedCnyFlow(row.industry_net_flow)}</span>
 				),
 			},
 			{
@@ -363,7 +391,7 @@ export function MarketsIndustryView({ onToggleQuickChart }: MarketsIndustryViewP
 							← 返回全市场行业
 						</button>
 						<strong className="text-sm text-(--color-foreground)">{drilledIndustry.industry_name}</strong>
-						<span className={`font-data font-medium ${pctColorClass(drilledIndustry.weighted_pct_change)}`}>
+						<span className={`font-data font-medium ${pctDirectionClass(drilledIndustry.weighted_pct_change)}`}>
 							{formatSignedPct(drilledIndustry.weighted_pct_change)}
 						</span>
 					</div>
@@ -434,7 +462,7 @@ export function MarketsIndustryView({ onToggleQuickChart }: MarketsIndustryViewP
 							}
 						>
 							<span>{group.industry_name}</span>
-							<span className={`font-data ${pctColorClass(group.weighted_pct_change)}`}>
+							<span className={`font-data ${pctDirectionClass(group.weighted_pct_change)}`}>
 								{formatSignedPct(group.weighted_pct_change)}
 							</span>
 						</button>
@@ -455,6 +483,24 @@ export function MarketsIndustryView({ onToggleQuickChart }: MarketsIndustryViewP
 					defaultPreset="basic_quote"
 					showPresetBar
 					enableGlobalKeys
+					onActiveRowChange={(row) =>
+						onActiveInstrumentChange?.({
+							instrumentId: row.instrument_id,
+							ticker: row.ts_code,
+							name: row.name,
+							observeDate: data?.trade_date ?? null,
+						})
+					}
+					onEnterRow={(row) => {
+						void navigate({
+							to: "/instruments/$id",
+							params: { id: String(row.instrument_id) },
+							search: {
+								tab: "chart",
+								...(data?.trade_date ? { observeDate: data.trade_date } : {}),
+							},
+						});
+					}}
 					onToggleQuickChart={(row, el) =>
 						onToggleQuickChart?.(
 							{

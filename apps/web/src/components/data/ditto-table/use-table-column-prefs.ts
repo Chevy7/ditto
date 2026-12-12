@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { type DittoTablePresetId, getDittoTablePreset, isDittoTablePresetId } from "./presets";
 
 export type SortDirection = "asc" | "desc";
@@ -144,11 +144,23 @@ export function useTableColumnPrefs(
 	defaultPreset: DittoTablePresetId = "basic_quote",
 	defaultSort: DittoTableSortState | null = null,
 ) {
-	const [prefs, setPrefs] = useState<TableColumnPrefs>(() => loadTableColumnPrefs(tableId, defaultPreset, defaultSort));
+	const defaultSortColumnId = defaultSort?.columnId ?? null;
+	const defaultSortDirection = defaultSort?.direction ?? null;
+	const stableDefaultSort = useMemo<DittoTableSortState | null>(
+		() =>
+			defaultSortColumnId && defaultSortDirection
+				? { columnId: defaultSortColumnId, direction: defaultSortDirection }
+				: null,
+		[defaultSortColumnId, defaultSortDirection],
+	);
+
+	const [prefs, setPrefs] = useState<TableColumnPrefs>(() =>
+		loadTableColumnPrefs(tableId, defaultPreset, stableDefaultSort),
+	);
 
 	useEffect(() => {
-		setPrefs(loadTableColumnPrefs(tableId, defaultPreset, defaultSort));
-	}, [tableId, defaultPreset, defaultSort]);
+		setPrefs(loadTableColumnPrefs(tableId, defaultPreset, stableDefaultSort));
+	}, [tableId, defaultPreset, stableDefaultSort]);
 
 	const updatePrefs = useCallback(
 		(updater: (prev: TableColumnPrefs) => TableColumnPrefs) => {
@@ -187,6 +199,26 @@ export function useTableColumnPrefs(
 		[updatePrefs],
 	);
 
+	const moveColumn = useCallback(
+		(columnId: string, delta: -1 | 1, orderedNonPinnedIds: readonly string[]) => {
+			updatePrefs((prev) => {
+				const order = [...orderedNonPinnedIds];
+				const idx = order.indexOf(columnId);
+				if (idx < 0) return prev;
+				const targetIdx = idx + delta;
+				if (targetIdx < 0 || targetIdx >= order.length) return prev;
+				const [moved] = order.splice(idx, 1);
+				if (!moved) return prev;
+				order.splice(targetIdx, 0, moved);
+				return {
+					...prev,
+					columnOrder: order,
+				};
+			});
+		},
+		[updatePrefs],
+	);
+
 	const setSort = useCallback(
 		(columnId: string) => {
 			updatePrefs((prev) => ({
@@ -209,6 +241,7 @@ export function useTableColumnPrefs(
 		prefs,
 		setPreset,
 		toggleColumn,
+		moveColumn,
 		setSort,
 		resetToPreset,
 	};

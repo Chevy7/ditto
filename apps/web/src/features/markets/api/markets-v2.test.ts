@@ -29,8 +29,8 @@ describe("markets-v2 API adapters", () => {
 	});
 
 	it("fails closed when QueryClock date and phase are unpaired", async () => {
-		await expect(fetchMacroQuadrants({ asOfDate: "2026-12-11" })).rejects.toThrow(/成对/);
-		await expect(fetchIndustryHeatmap({ phase: "PRE_OPEN" })).rejects.toThrow(/成对/);
-		await expect(fetchEtfRotation({ asOfDate: "2026-12-11" })).rejects.toThrow(/成对/);
+		await expect(fetchMacroQuadrants({ asOfDate: "2026-12-11" })).rejects.toThrow(/must be supplied together/);
+		await expect(fetchIndustryHeatmap({ phase: "PRE_OPEN" })).rejects.toThrow(/must be supplied together/);
+		await expect(fetchEtfRotation({ asOfDate: "2026-12-11" })).rejects.toThrow(/must be supplied together/);
 	});
 });

@@ -166,4 +166,94 @@ describe("IndustryTreemap", () => {
 		);
 		expect(screen.getByText("暂无热力图数据")).toBeInTheDocument();
 	});
+
+	it("draws hatch for missing net-flow cells, colors flat_zero by positive net flow, clears stale hover, and ignores outside clicks", () => {
+		const moveTo = vi.fn();
+		const lineTo = vi.fn();
+		const fillRect = vi.fn();
+		const fillStyles: string[] = [];
+		const mockCtx = {
+			save: vi.fn(),
+			restore: vi.fn(),
+			scale: vi.fn(),
+			fillRect: (...args: unknown[]) => {
+				fillStyles.push(String(mockCtx.fillStyle));
+				fillRect(...args);
+			},
+			strokeRect: vi.fn(),
+			fillText: vi.fn(),
+			beginPath: vi.fn(),
+			rect: vi.fn(),
+			clip: vi.fn(),
+			moveTo,
+			lineTo,
+			stroke: vi.fn(),
+			fillStyle: "",
+			strokeStyle: "",
+			lineWidth: 1,
+			font: "",
+			textBaseline: "top",
+		} as unknown as CanvasRenderingContext2D;
+		const getContextSpy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(mockCtx);
+		const onSelect = vi.fn();
+
+		const netFlowNodes: readonly TreemapNode[] = [
+			{
+				id: "flat-with-inflow",
+				code: "600004.SH",
+				name: "平盘净流入",
+				areaValue: 500,
+				colorValue: 250_000_000,
+				status: "flat_zero",
+				subtitle: "+2.50亿",
+			},
+			{
+				id: "active-missing-flow",
+				code: "600008.SH",
+				name: "缺资金流",
+				areaValue: 500,
+				colorValue: null,
+				status: "active",
+				subtitle: "缺值",
+			},
+		];
+
+		const { rerender } = render(
+			<IndustryTreemap
+				nodes={netFlowNodes}
+				colorMode="industry_net_flow"
+				areaLabel="成交额"
+				colorLabel="行业主力净流"
+				onSelectNode={onSelect}
+				height={300}
+			/>,
+		);
+
+		// Missing net-flow cell drew diagonal hatch lines
+		expect(moveTo).toHaveBeenCalled();
+		expect(lineTo).toHaveBeenCalled();
+
+		const canvas = screen.getByTestId("industry-treemap-canvas");
+		// Click outside bounds returns null from hitTest -> does NOT fall back to layout[0]
+		fireEvent.click(canvas, { clientX: -10, clientY: -10 });
+		expect(onSelect).not.toHaveBeenCalled();
+
+		// Hover a cell, then update nodes -> stale hover readout clears immediately
+		fireEvent.mouseMove(canvas, { clientX: 50, clientY: 50 });
+		expect(screen.getByTestId("treemap-hover-readout")).toBeInTheDocument();
+
+		rerender(
+			<IndustryTreemap
+				nodes={[SAMPLE_NODES[0]!]}
+				colorMode="pct_change"
+				areaLabel="成交额"
+				colorLabel="当日涨跌"
+				onSelectNode={onSelect}
+				height={300}
+			/>,
+		);
+		expect(screen.queryByTestId("treemap-hover-readout")).toBeNull();
+
+		getContextSpy.mockRestore();
+	});
 });

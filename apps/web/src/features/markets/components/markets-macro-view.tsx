@@ -3,25 +3,27 @@ import { MacroMiniChart } from "@/components/data/macro-mini-chart";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Panel, PanelBody, PanelHeader } from "@/features/shell";
 import { ErrorState } from "@/lib/error-boundary";
+import { formatPct, formatSignedPct } from "@/lib/format-market";
 import { useMacroQuadrants } from "../hooks/use-markets-v2";
 
 const LOOKBACK_OPTIONS = [3, 5, 10] as const;
 
-function pct(value: number | null | undefined, digits = 2): string {
-	if (value === null || value === undefined || !Number.isFinite(value)) return "—";
-	return `${(value * 100).toFixed(digits)}%`;
-}
-
-function signedPct(value: number | null | undefined, digits = 2): string {
-	if (value === null || value === undefined || !Number.isFinite(value)) return "—";
-	const p = value * 100;
-	const sign = p > 0 ? "+" : p < 0 ? "−" : "";
-	return `${sign}${Math.abs(p).toFixed(digits)}%`;
-}
-
 function signedNumber(value: number, digits = 1): string {
 	const sign = value > 0 ? "+" : value < 0 ? "−" : "";
 	return `${sign}${Math.abs(value).toLocaleString("en-US", { maximumFractionDigits: digits })}`;
+}
+
+/** Rebase a positive price series to 100 at its first finite observation for commensurable comparison. */
+function rebaseSeriesTo100(values: readonly (number | null | undefined)[]): {
+	readonly indexed: readonly (number | null)[];
+	readonly base: number | null;
+} {
+	const base = values.find((v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0) ?? null;
+	if (base === null) return { indexed: values.map(() => null), base: null };
+	return {
+		base,
+		indexed: values.map((v) => (typeof v === "number" && Number.isFinite(v) ? (v / base) * 100 : null)),
+	};
 }
 
 export function MarketsMacroView() {
@@ -58,7 +60,12 @@ export function MarketsMacroView() {
 	const q3Points = q3.points ?? [];
 	const q4LatestBasis = q4.latest_basis ?? [];
 	const q4BasisSeries = q4.basis_series ?? [];
+	const q4SentimentSeries = q4.sentiment_series ?? [];
 	const q4Vintages = q4.alfred_vintages ?? [];
+
+	const goldRebased = rebaseSeriesTo100(q3Points.map((p) => p.gold_close));
+	const nasdaqRebased = rebaseSeriesTo100(q3Points.map((p) => p.nasdaq_close));
+	const hasRiskAssetCurves = goldRebased.base !== null || nasdaqRebased.base !== null;
 
 	return (
 		<div data-info-level="l1" data-info-unit="markets-macro-quadrants" className="space-y-(--section-gap)">
@@ -101,7 +108,9 @@ export function MarketsMacroView() {
 					<PanelBody className="space-y-3 p-3">
 						<div className="flex flex-wrap items-baseline justify-between gap-3 text-xs">
 							<div className="flex items-baseline gap-2">
-								<span className="font-data text-xl font-medium text-(--color-foreground)">{pct(q1.latest_erp)}</span>
+								<span className="font-data text-xl font-medium text-(--color-foreground)">
+									{formatPct(q1.latest_erp)}
+								</span>
 								<span className="text-(--color-foreground-tertiary)">
 									历史分位{" "}
 									<strong className="font-data text-(--color-foreground)">
@@ -113,9 +122,9 @@ export function MarketsMacroView() {
 							</div>
 							<div className="flex flex-wrap gap-3 font-data text-(--color-foreground-tertiary)">
 								<span>PE_TTM {q1.latest_pe_ttm?.toFixed(2) ?? "—"}</span>
-								<span>中债10Y {pct(q1.latest_cn_10y_yield)}</span>
+								<span>中债10Y {formatPct(q1.latest_cn_10y_yield)}</span>
 								<span>
-									P20/P50/P80 {pct(q1.p20, 1)}/{pct(q1.p50, 1)}/{pct(q1.p80, 1)}
+									P20/P50/P80 {formatPct(q1.p20, 1)}/{formatPct(q1.p50, 1)}/{formatPct(q1.p80, 1)}
 								</span>
 							</div>
 						</div>
@@ -135,7 +144,7 @@ export function MarketsMacroView() {
 									values: q1Points.map((p) => p.erp),
 									color: "var(--chart-run-1)",
 									lineStyle: "solid",
-									formatValue: (v) => pct(v),
+									formatValue: (v) => formatPct(v),
 								},
 							]}
 						/>
@@ -161,8 +170,8 @@ export function MarketsMacroView() {
 								</span>
 							</div>
 							<div className="flex flex-wrap gap-3 font-data text-(--color-foreground-tertiary)">
-								<span>中债10Y {pct(q2.latest_cn_10y)}</span>
-								<span>美债10Y {pct(q2.latest_us_10y)}</span>
+								<span>中债10Y {formatPct(q2.latest_cn_10y)}</span>
+								<span>美债10Y {formatPct(q2.latest_us_10y)}</span>
 							</div>
 						</div>
 						<MacroMiniChart
@@ -196,11 +205,11 @@ export function MarketsMacroView() {
 					</PanelBody>
 				</Panel>
 
-				{/* Q3: Fed Net Liquidity + 10Y TIPS vs Gold / Nasdaq */}
+				{/* Q3: Fed Net Liquidity + 10Y TIPS (dedicated dual-axis) & Gold / Nasdaq (rebased=100 sub-chart) */}
 				<Panel data-testid="macro-quadrant-liquidity">
 					<PanelHeader
 						title="三、美联储净流动性 + 10Y TIPS vs 黄金/纳指"
-						subtitle="WALCL − WTREGEN − RRPONTSYD · DFII10"
+						subtitle="WALCL − WTREGEN − RRPONTSYD · DFII10 · 黄金/纳指同基归一化"
 					/>
 					<PanelBody className="space-y-3 p-3">
 						<div className="flex flex-wrap items-baseline justify-between gap-3 text-xs">
@@ -211,7 +220,7 @@ export function MarketsMacroView() {
 										: "—"}
 								</span>
 								<span className="font-data text-(--color-foreground-secondary)">
-									TIPS {pct(q3.latest_real_yield_10y)}
+									TIPS {formatPct(q3.latest_real_yield_10y)}
 								</span>
 							</div>
 							<div className="flex flex-wrap gap-3 font-data text-(--color-foreground-tertiary)">
@@ -220,9 +229,10 @@ export function MarketsMacroView() {
 							</div>
 						</div>
 						<MacroMiniChart
-							title="美联储净流动性与全球资产"
-							ariaLabel="美联储净流动性、十年期实际利率与黄金纳指关系图"
+							title="美联储净流动性与 10Y TIPS"
+							ariaLabel="美联储净流动性与十年期实际利率双轴走势图"
 							dates={q3Points.map((p) => p.obs_date)}
+							height={144}
 							series={[
 								{
 									id: "fed_liq",
@@ -234,27 +244,53 @@ export function MarketsMacroView() {
 									formatValue: (v) => v.toFixed(0),
 								},
 								{
-									id: "gold",
-									label: "黄金",
-									values: q3Points.map((p) => p.gold_close ?? null),
-									color: "var(--chart-run-5)",
-									lineStyle: "dashed",
-									axis: "right",
-									formatValue: (v) => v.toFixed(0),
-								},
-								{
 									id: "tips",
 									label: "TIPS",
 									values: q3Points.map((p) =>
 										p.real_yield_10y !== null && p.real_yield_10y !== undefined ? p.real_yield_10y * 100 : null,
 									),
 									color: "var(--chart-run-2)",
-									lineStyle: "dotted",
+									lineStyle: "dashed",
 									axis: "right",
 									formatValue: (v) => `${v.toFixed(2)}%`,
 								},
 							]}
 						/>
+						{hasRiskAssetCurves && (
+							<div className="border-t border-(--color-border-subtle) pt-2">
+								<p className="mb-1 text-xs text-(--color-foreground-tertiary)">黄金 / 纳指相对走势（起点 = 100）</p>
+								<MacroMiniChart
+									title="黄金与纳指相对走势"
+									ariaLabel="黄金与纳指归一化相对走势图"
+									dates={q3Points.map((p) => p.obs_date)}
+									height={108}
+									series={[
+										{
+											id: "gold",
+											label: "黄金",
+											values: goldRebased.indexed,
+											color: "var(--chart-run-5)",
+											lineStyle: "solid",
+											formatValue: () =>
+												q3.latest_gold_close !== null && q3.latest_gold_close !== undefined
+													? q3.latest_gold_close.toFixed(0)
+													: "—",
+										},
+										{
+											id: "nasdaq",
+											label: "纳指",
+											values: nasdaqRebased.indexed,
+											color: "var(--chart-run-6)",
+											lineStyle: "dashed",
+											formatValue: () =>
+												q3.latest_nasdaq_close !== null && q3.latest_nasdaq_close !== undefined
+													? q3.latest_nasdaq_close.toFixed(0)
+													: "—",
+										},
+									]}
+								/>
+							</div>
+						)}
 					</PanelBody>
 				</Panel>
 
@@ -278,23 +314,24 @@ export function MarketsMacroView() {
 												(b.annualized_basis_rate ?? 0) < 0 ? "text-(--color-market-down)" : "text-(--color-market-up)"
 											}
 										>
-											{signedPct(b.annualized_basis_rate, 1)}
+											{formatSignedPct(b.annualized_basis_rate, 1)}
 										</span>
 									</span>
 								))}
 							</div>
 							<div className="flex flex-wrap gap-3 font-data text-(--color-foreground-tertiary)">
-								<span>小盘占比 {pct(q4.latest_small_cap_turnover_share, 1)}</span>
+								<span>小盘占比 {formatPct(q4.latest_small_cap_turnover_share, 1)}</span>
 								<span className="text-(--color-market-up)">涨停 {q4.latest_limit_up_count}</span>
 								<span className="text-(--color-market-down)">跌停 {q4.latest_limit_down_count}</span>
 								<span>炸板 {q4.latest_broken_limit_count}</span>
 							</div>
 						</div>
 						<MacroMiniChart
-							title="期指年化贴水与情绪"
-							ariaLabel="中金所 IM、IC、IF 期指年化贴水率与小盘拥挤度走势图"
+							title="期指年化贴水率"
+							ariaLabel="中金所 IM、IC、IF、IH 期指年化贴水率走势图"
 							dates={q4BasisSeries.map((p) => p.trade_date)}
 							zeroLine
+							height={144}
 							series={[
 								{
 									id: "im",
@@ -332,8 +369,55 @@ export function MarketsMacroView() {
 									lineStyle: "dotted",
 									formatValue: (v) => `${v.toFixed(1)}%`,
 								},
+								{
+									id: "ih",
+									label: "IH",
+									values: q4BasisSeries.map((p) =>
+										p.ih_annualized_basis !== null && p.ih_annualized_basis !== undefined
+											? p.ih_annualized_basis * 100
+											: null,
+									),
+									color: "var(--chart-run-3)",
+									lineStyle: "dashed",
+									formatValue: (v) => `${v.toFixed(1)}%`,
+								},
 							]}
 						/>
+						{q4SentimentSeries.length > 0 && (
+							<div className="border-t border-(--color-border-subtle) pt-2">
+								<p className="mb-1 text-xs text-(--color-foreground-tertiary)">小盘成交占比与涨跌停温度</p>
+								<MacroMiniChart
+									title="小盘成交占比与涨停家数"
+									ariaLabel="小盘成交占比与涨停家数情绪温度走势图"
+									dates={q4SentimentSeries.map((p) => p.trade_date)}
+									height={108}
+									series={[
+										{
+											id: "small_cap_share",
+											label: "小盘占比",
+											values: q4SentimentSeries.map((p) =>
+												p.small_cap_turnover_share !== null && p.small_cap_turnover_share !== undefined
+													? p.small_cap_turnover_share * 100
+													: null,
+											),
+											color: "var(--chart-run-1)",
+											lineStyle: "solid",
+											axis: "left",
+											formatValue: (v) => `${v.toFixed(1)}%`,
+										},
+										{
+											id: "limit_up",
+											label: "涨停",
+											values: q4SentimentSeries.map((p) => p.limit_up_count),
+											color: "var(--chart-series-up)",
+											lineStyle: "dashed",
+											axis: "right",
+											formatValue: (v) => `${Math.round(v)}家`,
+										},
+									]}
+								/>
+							</div>
+						)}
 					</PanelBody>
 				</Panel>
 			</div>

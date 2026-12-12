@@ -195,14 +195,16 @@ test.describe.serial("Batch 1B-2: Today v2, Markets v2 (Macro / 5000-stock Heatm
 		await page.reload({ waitUntil: "networkidle" });
 		await expect(page.getByTestId("ditto-table-preset-pa_volume_price")).toHaveAttribute("aria-pressed", "true");
 
-		// Switch back to ETF preset and open linked quick-chart split with Space + advance with J + close with Esc
+		// Switch back to ETF preset and open linked quick-chart split with Space + advance with J (updates split!) + close with Esc
 		await page.getByTestId("ditto-table-preset-etf_momentum_flow").click();
 		const firstRow = page.getByTestId("ditto-table-row").first();
 		await firstRow.focus();
 		await page.keyboard.press("Space");
 		const split = page.getByTestId("linked-quick-chart-pane");
 		await expect(split).toBeVisible();
+		const firstSplitText = await split.textContent();
 		await page.keyboard.press("j");
+		await expect(split).not.toHaveText(firstSplitText ?? "");
 		await page.keyboard.press("Escape");
 		await expect(split).toHaveCount(0);
 
@@ -228,8 +230,10 @@ test.describe.serial("Batch 1B-2: Today v2, Markets v2 (Macro / 5000-stock Heatm
 
 		await page.getByRole("tab", { name: "财务与事件" }).click();
 		await expect(page).toHaveURL(/\/instruments\/100001\?tab=fundamentals/);
-		await expect(page.getByTestId("instrument-fundamentals-ttm")).toContainText("2026-03-31");
-		await expect(page.getByTestId("instrument-fundamentals-ttm")).toContainText("14.80");
+		const fundamentals = page.getByTestId("instrument-fundamentals-ttm");
+		await expect(fundamentals).toContainText("2026-03-31");
+		await expect(fundamentals).toContainText("14.80");
+		await expect(fundamentals).toContainText("+18.0%~+28.0%");
 
 		// Back button restores ?tab=chart via controlled bidirectional sync
 		await page.goBack();

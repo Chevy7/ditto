@@ -1,7 +1,7 @@
-import { useMemo } from "react";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { ContextSection } from "@/components/domain/context-section";
 import { ErrorState } from "@/lib/error-boundary";
+import { formatCnyCompact, formatDecimalPctNumber, formatPct, formatSignedPct } from "@/lib/format-market";
 import { useInstrumentDetail, useInstrumentFundamentals, useInstrumentRiskProfile } from "../hooks";
 
 interface InstrumentFundamentalsViewProps {
@@ -9,55 +9,21 @@ interface InstrumentFundamentalsViewProps {
 	readonly observeDate?: string | undefined;
 }
 
-function defaultShanghaiToday(): string {
-	const now = new Date(Date.now() + 8 * 60 * 60 * 1000);
-	return now.toISOString().slice(0, 10);
-}
-
-function readCell(row: Record<string, unknown>, keys: readonly string[]): unknown {
-	for (const key of keys) {
-		const val = row[key];
-		if (val !== undefined && val !== null) return val;
-	}
-	return null;
-}
-
-function formatNum(value: unknown, digits = 2): string {
-	if (typeof value === "number" && Number.isFinite(value)) return value.toFixed(digits);
-	if (typeof value === "string" && value.trim().length > 0) {
-		const n = Number(value);
-		return Number.isFinite(n) ? n.toFixed(digits) : value;
-	}
-	return "—";
-}
-
-function formatBillion(value: unknown): string {
-	if (typeof value !== "number" || !Number.isFinite(value)) return "—";
-	if (Math.abs(value) >= 1e8) return `${(value / 1e8).toFixed(2)}亿`;
-	if (Math.abs(value) >= 1e4) return `${(value / 1e4).toFixed(1)}万`;
-	return value.toFixed(0);
-}
-
 export function InstrumentFundamentalsView({ id, observeDate }: InstrumentFundamentalsViewProps) {
-	const endDate = observeDate ?? defaultShanghaiToday();
-	const startDate = useMemo(() => {
-		const year = Number(endDate.slice(0, 4));
-		return Number.isFinite(year) ? `${year - 3}${endDate.slice(4)}` : "2023-01-01";
-	}, [endDate]);
-
 	const detailQuery = useInstrumentDetail(id);
-	const riskQuery = useInstrumentRiskProfile(id, 30);
+	const riskQuery = useInstrumentRiskProfile(id, 30, observeDate);
 	const fundamentalsQuery = useInstrumentFundamentals(id, {
-		startDate,
-		endDate,
+		observeDate,
+		lookbackYears: 3,
 		allowExperimentalData: true,
 	});
 
-	const rows = (fundamentalsQuery.data?.rows ?? []) as readonly Record<string, unknown>[];
+	const rows = fundamentalsQuery.data ?? [];
 	const risk = riskQuery.data;
 	const shareFloatEvents = risk?.share_float_events ?? [];
 	const holderTradeEvents = risk?.holder_trade_events ?? [];
 	const repurchaseEvents = risk?.repurchase_events ?? [];
+	const earningsEvents = risk?.earnings_events ?? [];
 
 	return (
 		<div data-testid="instrument-fundamentals-ttm" className="space-y-(--section-gap) p-(--density-panel-padding)">
@@ -112,42 +78,21 @@ export function InstrumentFundamentalsView({ id, observeDate }: InstrumentFundam
 								</tr>
 							</thead>
 							<tbody>
-								{rows.slice(0, 12).map((row) => {
-									const end = String(readCell(row, ["end_date", "report_date"]) ?? "—");
-									const ann = String(readCell(row, ["f_ann_date", "ann_date", "available_date"]) ?? "—");
-									const rowKey = `${end}-${ann}-${String(readCell(row, ["profit_dedt", "roe", "fcff"]) ?? "na")}`;
-									return (
-										<tr
-											key={rowKey}
-											className="h-(--density-row-height) border-b border-(--color-border-subtle) hover:bg-(--color-interaction-hover-subtle-bg)"
-										>
-											<td className="px-3 py-1.5 font-data font-medium text-(--color-foreground)">{end}</td>
-											<td className="px-3 py-1.5 font-data text-(--color-foreground-secondary)">{ann}</td>
-											<td className="px-3 py-1.5 text-right font-data">
-												{formatNum(readCell(row, ["roe_ttm", "roe", "roe_q", "roe_dt"]))}
-											</td>
-											<td className="px-3 py-1.5 text-right font-data">
-												{formatNum(readCell(row, ["gross_margin", "grossprofit_margin"]))}
-											</td>
-											<td className="px-3 py-1.5 text-right font-data">
-												{formatNum(readCell(row, ["revenue_yoy_q", "or_yoy"]))}
-											</td>
-											<td className="px-3 py-1.5 text-right font-data">
-												{formatNum(
-													readCell(row, ["net_profit_yoy_q", "netprofit_yoy", "q_profit_yoy", "dt_netprofit_yoy"]),
-												)}
-											</td>
-											<td className="px-3 py-1.5 text-right font-data">
-												{formatBillion(
-													readCell(row, ["profit_dedt_ttm", "profit_dedt_q", "profit_dedt", "net_profit_dedt"]),
-												)}
-											</td>
-											<td className="px-3 py-1.5 text-right font-data">
-												{formatBillion(readCell(row, ["fcff_ttm", "fcff_q", "fcff"]))}
-											</td>
-										</tr>
-									);
-								})}
+								{rows.slice(0, 12).map((row) => (
+									<tr
+										key={row.key}
+										className="h-(--density-row-height) border-b border-(--color-border-subtle) hover:bg-(--color-interaction-hover-subtle-bg)"
+									>
+										<td className="px-3 py-1.5 font-data font-medium text-(--color-foreground)">{row.endDate}</td>
+										<td className="px-3 py-1.5 font-data text-(--color-foreground-secondary)">{row.annDate}</td>
+										<td className="px-3 py-1.5 text-right font-data">{formatDecimalPctNumber(row.roe)}</td>
+										<td className="px-3 py-1.5 text-right font-data">{formatDecimalPctNumber(row.grossMargin)}</td>
+										<td className="px-3 py-1.5 text-right font-data">{formatDecimalPctNumber(row.revenueYoy)}</td>
+										<td className="px-3 py-1.5 text-right font-data">{formatDecimalPctNumber(row.netProfitYoy)}</td>
+										<td className="px-3 py-1.5 text-right font-data">{formatCnyCompact(row.profitDedt)}</td>
+										<td className="px-3 py-1.5 text-right font-data">{formatCnyCompact(row.fcff)}</td>
+									</tr>
+								))}
 							</tbody>
 						</table>
 					</div>
@@ -162,10 +107,16 @@ export function InstrumentFundamentalsView({ id, observeDate }: InstrumentFundam
 			>
 				{riskQuery.isLoading ? (
 					<LoadingSkeleton variant="table" rows={3} />
+				) : riskQuery.isError ? (
+					<ErrorState
+						title="结构化事件档案读取失败"
+						description={riskQuery.error instanceof Error ? riskQuery.error.message : "未知错误"}
+						onRetry={() => void riskQuery.refetch()}
+					/>
 				) : !risk ? (
-					<p className="p-4 text-xs text-(--color-foreground-tertiary)">事件档案不可用。</p>
+					<p className="p-4 text-xs text-(--color-foreground-tertiary)">当前时点暂无结构化事件记录。</p>
 				) : (
-					<div className="grid grid-cols-1 gap-4 p-3 lg:grid-cols-2">
+					<div className="grid grid-cols-1 gap-4 p-3 lg:grid-cols-3">
 						<div className="space-y-1.5">
 							<h3 className="text-xs font-medium text-(--color-foreground)">限售解禁（{shareFloatEvents.length}）</h3>
 							{shareFloatEvents.length === 0 ? (
@@ -179,7 +130,7 @@ export function InstrumentFundamentalsView({ id, observeDate }: InstrumentFundam
 										>
 											<span className="text-(--color-foreground)">{ev.holder_name}</span>
 											<span className="font-data text-(--color-foreground-secondary)">
-												解禁 {ev.float_date} · {ev.float_ratio ? `${(ev.float_ratio * 100).toFixed(2)}%` : "—"}
+												解禁 {ev.float_date} · {formatPct(ev.float_ratio)}
 											</span>
 										</li>
 									))}
@@ -204,7 +155,7 @@ export function InstrumentFundamentalsView({ id, observeDate }: InstrumentFundam
 												{ev.holder_name}（{ev.in_de === "DE" ? "减持" : ev.in_de === "IN" ? "增持" : ev.in_de}）
 											</span>
 											<span className="font-data text-(--color-foreground-secondary)">
-												公告 {ev.ann_date} · {ev.change_ratio ? `${(ev.change_ratio * 100).toFixed(2)}%` : "—"}
+												公告 {ev.ann_date} · {formatPct(ev.change_ratio)}
 											</span>
 										</li>
 									))}
@@ -215,7 +166,36 @@ export function InstrumentFundamentalsView({ id, observeDate }: InstrumentFundam
 										>
 											<span className="text-(--color-foreground)">股份回购（{ev.proc}）</span>
 											<span className="font-data text-(--color-foreground-secondary)">
-												公告 {ev.ann_date} · {formatBillion(ev.amount)}
+												公告 {ev.ann_date} · {formatCnyCompact(ev.amount)}
+											</span>
+										</li>
+									))}
+								</ul>
+							)}
+						</div>
+
+						<div className="space-y-1.5">
+							<h3 className="text-xs font-medium text-(--color-foreground)">
+								业绩预告与快报（{earningsEvents.length}）
+							</h3>
+							{earningsEvents.length === 0 ? (
+								<p className="text-xs text-(--color-foreground-tertiary)">近 {risk.window_days} 日无业绩预告或快报</p>
+							) : (
+								<ul className="divide-y divide-(--color-border-subtle) text-xs">
+									{earningsEvents.map((ev) => (
+										<li
+											key={`${ev.ann_date}-${ev.event_type}-${ev.end_date ?? ""}`}
+											className="flex justify-between gap-2 py-1.5"
+										>
+											<span className="text-(--color-foreground)">
+												{ev.event_type === "forecast" ? "业绩预告" : "业绩快报"}
+												{ev.summary ? ` · ${ev.summary}` : ""}
+											</span>
+											<span className="font-data text-(--color-foreground-secondary)">
+												公告 {ev.ann_date}
+												{ev.p_change_min !== null && ev.p_change_min !== undefined
+													? ` · ${formatSignedPct(ev.p_change_min, 1)}~${formatSignedPct(ev.p_change_max ?? ev.p_change_min, 1)}`
+													: ""}
 											</span>
 										</li>
 									))}

@@ -1,5 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
-import { type QueryClockKey, selectQueryClockKey, toQueryClockParams, useQueryClockStore } from "@/features/shell";
+import {
+	type QueryClockKey,
+	type QueryClockPhase,
+	selectQueryClockKey,
+	toQueryClockParams,
+	useQueryClockStore,
+} from "@/features/shell";
+import { shanghaiTodayIso } from "@/lib/format-market";
+import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import { type CapitalProfileRange, fetchCapitalProfile } from "../api/capital-profile";
 import {
 	type EtfNavRange,
@@ -8,6 +16,7 @@ import {
 	type IndicatorSeriesRange,
 } from "../api/indicator-overlays";
 import {
+	adaptFinancialIndicators,
 	type FundamentalIndicatorsRequest,
 	fetchInstrumentIndicators,
 	fetchInstrumentRiskProfile,
@@ -18,6 +27,33 @@ import {
 	type InstrumentBarRange,
 	parseInstrumentId,
 } from "../api/instrument-workspace";
+
+export interface FundamentalIndicatorsOptions {
+	readonly observeDate?: string | undefined;
+	readonly lookbackYears?: number | undefined;
+	readonly allowExperimentalData?: boolean | undefined;
+}
+
+function resolveEffectiveRiskClock(
+	clock: QueryClockKey,
+	observeDate?: string,
+): { readonly asOfDate: string; readonly phase: QueryClockPhase } | undefined {
+	const clockParams = toQueryClockParams(clock);
+	const validObserve = observeDate && isValidIsoCalendarDate(observeDate) ? observeDate : undefined;
+	if (clockParams && validObserve) {
+		if (validObserve < clockParams.as_of_date) {
+			return { asOfDate: validObserve, phase: "POST_CLOSE" };
+		}
+		return { asOfDate: clockParams.as_of_date, phase: clockParams.phase };
+	}
+	if (clockParams) {
+		return { asOfDate: clockParams.as_of_date, phase: clockParams.phase };
+	}
+	if (validObserve) {
+		return { asOfDate: validObserve, phase: "POST_CLOSE" };
+	}
+	return undefined;
+}
 
 function hasValidId(id: string): boolean {
 	try {
@@ -66,10 +102,28 @@ export const instrumentKeys = {
 			? ([...instrumentKeys.all, id, "etf-nav", range, clock] as const)
 			: ([...instrumentKeys.all, id, "etf-nav", range] as const),
 	profile: (id: string, range: CapitalProfileRange) => [...instrumentKeys.all, id, "capital-profile", range] as const,
-	riskProfile: (id: string, windowDays: number, clock: QueryClockKey) =>
-		[...instrumentKeys.all, id, "risk-profile", windowDays, clock] as const,
-	fundamentals: (id: string, range: FundamentalIndicatorsRequest, clock: QueryClockKey) =>
-		[...instrumentKeys.all, id, "fundamentals", range, clock] as const,
+	riskProfile: (
+		id: string,
+		windowDays: number,
+		clock: QueryClockKey,
+		effectiveAsOf?: string,
+		effectivePhase?: QueryClockPhase,
+	) =>
+		[
+			...instrumentKeys.all,
+			id,
+			"risk-profile",
+			windowDays,
+			clock,
+			effectiveAsOf ?? null,
+			effectivePhase ?? null,
+		] as const,
+	fundamentals: (
+		id: string,
+		range: FundamentalIndicatorsRequest,
+		clock: QueryClockKey,
+		effectivePhase?: QueryClockPhase,
+	) => [...instrumentKeys.all, id, "fundamentals", range, clock, effectivePhase ?? null] as const,
 };
 
 export function useInstrumentDetail(id: string) {
@@ -132,34 +186,41 @@ export function useCapitalProfile(id: string, range: CapitalProfileRange) {
 	});
 }
 
-export function useInstrumentRiskProfile(id: string, windowDays = 30) {
+export function useInstrumentRiskProfile(id: string, windowDays = 30, observeDate?: string) {
 	const clock = useActiveQueryClockKey();
-	const clockParams = toQueryClockParams(clock);
+	const effectiveClock = resolveEffectiveRiskClock(clock, observeDate);
 	return useQuery({
-		queryKey: instrumentKeys.riskProfile(id, windowDays, clock),
+		queryKey: instrumentKeys.riskProfile(id, windowDays, clock, effectiveClock?.asOfDate, effectiveClock?.phase),
 		queryFn: () =>
 			fetchInstrumentRiskProfile(id, {
 				windowDays,
-				...(clockParams ? { asOfDate: clockParams.as_of_date, phase: clockParams.phase } : {}),
+				...(effectiveClock ? { asOfDate: effectiveClock.asOfDate, phase: effectiveClock.phase } : {}),
 			}),
 		enabled: hasValidId(id),
 		staleTime: 60_000,
 	});
 }
 
-export function useInstrumentFundamentals(id: string, range: FundamentalIndicatorsRequest) {
+export function useInstrumentFundamentals(id: string, options: FundamentalIndicatorsOptions = {}) {
 	const clock = useActiveQueryClockKey();
-	const effectiveAsOf = range.asOfDate ?? (clock.mode === "historical" && clock.asOfDate ? clock.asOfDate : undefined);
-	const effectiveEnd = clampIndicatorEndDate(range.endDate, clock);
-	const effectiveRange: FundamentalIndicatorsRequest = {
-		...range,
+	const effectiveClock = resolveEffectiveRiskClock(clock, options.observeDate);
+	const lookbackYears = options.lookbackYears ?? 3;
+	const effectiveEnd = effectiveClock?.asOfDate ?? shanghaiTodayIso();
+	const effectiveStart = dateYearsBefore(effectiveEnd, lookbackYears);
+	const request: FundamentalIndicatorsRequest = {
+		startDate: effectiveStart,
 		endDate: effectiveEnd,
-		...(effectiveAsOf ? { asOfDate: effectiveAsOf } : {}),
+		...(effectiveClock ? { asOfDate: effectiveClock.asOfDate } : {}),
+		allowExperimentalData: options.allowExperimentalData ?? true,
 	};
+	const filterClock = effectiveClock
+		? { mode: "historical" as const, asOfDate: effectiveClock.asOfDate, phase: effectiveClock.phase }
+		: { mode: "live" as const, asOfDate: null, phase: clock.phase };
 	return useQuery({
-		queryKey: instrumentKeys.fundamentals(id, effectiveRange, clock),
-		queryFn: () => fetchInstrumentIndicators(id, effectiveRange),
-		enabled: hasValidId(id) && effectiveRange.startDate.length > 0 && effectiveRange.endDate.length > 0,
+		queryKey: instrumentKeys.fundamentals(id, request, clock, effectiveClock?.phase),
+		queryFn: () => fetchInstrumentIndicators(id, request),
+		select: (data) => adaptFinancialIndicators(data.rows, filterClock),
+		enabled: hasValidId(id) && request.startDate.length > 0 && request.endDate.length > 0,
 		staleTime: 60_000,
 	});
 }

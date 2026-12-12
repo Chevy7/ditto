@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseInstrumentSearch } from "./$id";
+import { parseInstrumentSearch, serializeInstrumentSearch } from "./$id";
 
 describe("parseInstrumentSearch", () => {
 	it("解析合法观察日锚点（自选/筛选带入图表截至日期）", () => {
@@ -33,6 +33,35 @@ describe("parseInstrumentSearch", () => {
 			observeDate: "2026-03-10",
 			selectionRunId: "run-1",
 			tab: "technical",
+		});
+	});
+
+	it("serializeInstrumentSearch preserves nested backtest drill, selectionRunId, and observeDate across tab switches", () => {
+		const parsed = parseInstrumentSearch({
+			tab: "chart",
+			selectionRunId: "run-42",
+			focusDate: "2026-03-09",
+			drillRunId: "bt-99",
+			drillAsOf: "2026-03-27",
+			drillDirection: "buy",
+			observeDate: "2026-03-10",
+		});
+		const nextUrlParams = serializeInstrumentSearch(parsed, "fundamentals");
+		expect(nextUrlParams).toEqual({
+			tab: "fundamentals",
+			selectionRunId: "run-42",
+			observeDate: "2026-03-10",
+			focusDate: "2026-03-09",
+			drillRunId: "bt-99",
+			drillAsOf: "2026-03-27",
+			drillDirection: "buy",
+		});
+		// Round-tripping back through parseInstrumentSearch preserves full drill object
+		expect(parseInstrumentSearch(nextUrlParams)).toMatchObject({
+			tab: "fundamentals",
+			selectionRunId: "run-42",
+			observeDate: "2026-03-10",
+			drill: { date: "2026-03-09", runId: "bt-99", asOf: "2026-03-27", direction: "buy" },
 		});
 	});
 });
