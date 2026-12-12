@@ -1864,6 +1864,7 @@ class TestExecutionDelay:
             options=EngineOptions(
                 fee_model=fee_model,
                 on_checkpoint=on_checkpoint,
+                checkpoint_interval_days=1 if on_checkpoint is not None else 0,
                 restore_runtime_state=restore_runtime_state,
             ),
         )

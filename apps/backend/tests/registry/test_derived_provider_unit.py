@@ -16,6 +16,7 @@ from ditto_application.research_case_contracts import (
     ResearchCaseReader,
     ResearchCaseRecorder,
 )
+from ditto_application.validation_contracts import ValidationToolsPort
 from ditto_apps.registry.infra.config import ConfigProvider
 from ditto_apps.registry.infra.notification import NotificationProvider
 from ditto_data.di import (
@@ -38,7 +39,6 @@ from ditto_data.quality.protocols import (
 )
 from ditto_data.sources.exchange_transformers import ExchangeTransformers
 from ditto_data.sources.source import DataSources
-from ditto_features.compile_cache import SQLiteCompileCacheBackend
 from ditto_features.di import FeaturesStorageProvider
 from ditto_features.services import DerivedQueryService
 
@@ -110,10 +110,6 @@ class _ProtocolAdapterProvider(Provider):
         return MagicMock(spec=InstrumentStoreProtocol)
 
     @provide
-    def compile_cache_backend(self) -> SQLiteCompileCacheBackend:
-        return MagicMock(spec=SQLiteCompileCacheBackend)
-
-    @provide
     def research_case_factory(self) -> ResearchCaseFactory:
         return MagicMock(spec=ResearchCaseFactory)
 
@@ -128,6 +124,10 @@ class _ProtocolAdapterProvider(Provider):
     @provide
     def source_data_port(self) -> SourceDataPort:
         return MagicMock(spec=SourceDataPort)
+
+    @provide
+    def validation_tools_port(self) -> ValidationToolsPort:
+        return MagicMock(spec=ValidationToolsPort)
 
 
 def _make_full_container():

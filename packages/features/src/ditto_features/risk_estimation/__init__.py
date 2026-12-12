@@ -7,23 +7,11 @@ from ditto_features.risk_estimation.covariance import (
     RiskEstimationEvidence,
     ShrinkageCovarianceEstimator,
 )
-from ditto_features.risk_estimation.factor_risk import (
-    FactorRiskError,
-    FactorRiskPosition,
-    FactorRiskRequest,
-    FactorRiskResult,
-    StockFactorRiskEstimator,
-)
 
 __all__ = [
-    "FactorRiskError",
-    "FactorRiskPosition",
-    "FactorRiskRequest",
-    "FactorRiskResult",
     "ReturnMatrixRequest",
     "ReturnRiskEstimate",
     "RiskEstimationError",
     "RiskEstimationEvidence",
     "ShrinkageCovarianceEstimator",
-    "StockFactorRiskEstimator",
 ]

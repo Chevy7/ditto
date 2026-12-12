@@ -71,12 +71,13 @@ class TestImpactModel:
     """ImpactModel 枚举测试."""
 
     def test_members(self) -> None:
-        """应包含 2 个成员."""
-        assert len(ImpactModel) == 2
+        """应包含 3 个成员."""
+        assert len(ImpactModel) == 3
 
     def test_values(self) -> None:
         assert ImpactModel.NONE == "none"
         assert ImpactModel.VOLUME_SHARE == "volume_share"
+        assert ImpactModel.SQUARE_ROOT == "square_root"
 
     def test_is_strenum(self) -> None:
         """应为 StrEnum，支持直接字符串比较."""

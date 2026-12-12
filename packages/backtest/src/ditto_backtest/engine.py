@@ -225,6 +225,7 @@ class EngineLoop:
         self._random_seed = options.random_seed
         self._should_stop = options.should_stop
         self._on_progress = options.on_progress
+        self._on_stage = options.on_stage
         self._on_checkpoint = options.on_checkpoint
         self._checkpoint_interval_days = options.checkpoint_interval_days
         self._restore_runtime_state = options.restore_runtime_state
@@ -399,6 +400,11 @@ class EngineLoop:
 
     # -- public ---------------------------------------------------------------
 
+    def _emit_stage(self, stage: str, progress_pct: float) -> None:
+        """Emit optional staged progress update without blocking execution."""
+        if self._on_stage is not None:
+            self._on_stage(stage, progress_pct)
+
     @traced("engine.backtest.run")
     def run(self) -> EngineResult:
         """
@@ -407,11 +413,14 @@ class EngineLoop:
         通过 Synchronizer 驱动主循环，逐日执行策略决策和订单处理.
         """
         run_id = self._config.strategy_run_id or uuid.uuid4().hex[:8]
+        self._emit_stage("loading_data", 0.0)
         trading_days = self._build_trading_days()
         start = trading_days[0] if trading_days else self._config.start_date
         end = trading_days[-1] if trading_days else self._config.end_date
 
+        self._emit_stage("simulating_days", 0.0)
         skipped, cancelled = self._run_main_loop(run_id, trading_days)
+        self._emit_stage("simulating_days", 100.0)
         valuation_failure = next(
             (
                 f
@@ -562,6 +571,21 @@ class EngineLoop:
             )
             if self._should_stop is not None and self._should_stop():
                 cancelled = True
+                if (
+                    self._checkpoint_interval_days == 0
+                    and last_completed is not None
+                    and (
+                        self._last_checkpoint is None
+                        or self._last_checkpoint.completed_trade_date != last_completed
+                    )
+                ):
+                    self._record_checkpoint(
+                        run_id=run_id,
+                        trade_date=last_completed,
+                        completed_days=completed_days,
+                        total_days=total_days,
+                        force=True,
+                    )
                 break
             missing = self._missing_valuation(time_slice)
             if missing:
@@ -622,13 +646,14 @@ class EngineLoop:
         resume_from = None
         if idx is not None and idx + 1 < len(self._trading_days):
             resume_from = self._trading_days[idx + 1]
-        if (
-            not force
-            and resume_from is not None
-            and completed_days % self._checkpoint_interval_days != 0
-            and completed_days != total_days - 1
-        ):
-            return
+        if not force and resume_from is not None:
+            if self._checkpoint_interval_days == 0:
+                return
+            if (
+                completed_days % self._checkpoint_interval_days != 0
+                and completed_days != total_days - 1
+            ):
+                return
 
         account_view = self._brokerage.get_account()
         checkpoint = BacktestCheckpoint(

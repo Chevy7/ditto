@@ -35,6 +35,10 @@ class AppBuilderError(AppError):
     """应用运行时装配异常."""
 
 
+class AppValidationError(AppError):
+    """应用输入与 DSL 表达式校验异常."""
+
+
 __all__ = [
     "AppBuilderError",
     "AppCommandError",
@@ -44,4 +48,5 @@ __all__ = [
     "AppNotFoundError",
     "AppProcessError",
     "AppQueryError",
+    "AppValidationError",
 ]

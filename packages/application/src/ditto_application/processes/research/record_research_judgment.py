@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from typing import Protocol
 
 from ditto_application.contracts import StrategySpecInfo
@@ -30,6 +31,11 @@ class RecordResearchJudgmentRequest:
     judgment: str
     strategy_id: str | None = None
     strategy_version: int | None = None
+    baseline_run_id: str | None = None
+    variant_run_id: str | None = None
+    selected_start_date: str | None = None
+    selected_end_date: str | None = None
+    pinned_date: str | None = None
 
 
 class JudgmentStrategyVersionReader(Protocol):
@@ -65,6 +71,39 @@ class RecordResearchJudgment:
         strategy_id, strategy_version = self._existing_strategy_reference(
             *_strategy_reference(request.strategy_id, request.strategy_version)
         )
+        baseline_run_id = (
+            _text(request.baseline_run_id, field_name="baseline_run_id")
+            if request.baseline_run_id is not None
+            else None
+        )
+        variant_run_id = (
+            _text(request.variant_run_id, field_name="variant_run_id")
+            if request.variant_run_id is not None
+            else None
+        )
+        selected_start_date = (
+            _iso_date(request.selected_start_date, field_name="selected_start_date")
+            if request.selected_start_date is not None
+            else None
+        )
+        selected_end_date = (
+            _iso_date(request.selected_end_date, field_name="selected_end_date")
+            if request.selected_end_date is not None
+            else None
+        )
+        if (
+            selected_start_date is not None
+            and selected_end_date is not None
+            and selected_start_date > selected_end_date
+        ):
+            raise AppCommandError(
+                "selected_start_date must be on or before selected_end_date"
+            )
+        pinned_date = (
+            _iso_date(request.pinned_date, field_name="pinned_date")
+            if request.pinned_date is not None
+            else None
+        )
         view = self._factory.create(
             ResearchJudgmentMaterial(
                 run_ids=run_ids,
@@ -72,6 +111,11 @@ class RecordResearchJudgment:
                 created_at=self._clock(),
                 strategy_id=strategy_id,
                 strategy_version=strategy_version,
+                baseline_run_id=baseline_run_id,
+                variant_run_id=variant_run_id,
+                selected_start_date=selected_start_date,
+                selected_end_date=selected_end_date,
+                pinned_date=pinned_date,
             )
         )
         return self._recorder.save(view)
@@ -125,3 +169,14 @@ def _text(value: str, *, field_name: str) -> str:
     if not value or value != value.strip():
         raise AppCommandError(f"{field_name} must be a non-empty unpadded text")
     return value
+
+
+def _iso_date(value: str, *, field_name: str) -> str:
+    text = _text(value, field_name=field_name)
+    try:
+        parsed = date.fromisoformat(text)
+    except ValueError as exc:
+        raise AppCommandError(f"{field_name} must be a valid YYYY-MM-DD date") from exc
+    if parsed.isoformat() != text:
+        raise AppCommandError(f"{field_name} must be a valid YYYY-MM-DD date")
+    return text

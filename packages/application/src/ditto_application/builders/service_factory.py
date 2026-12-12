@@ -408,7 +408,11 @@ def _build_fill_model(config: BacktestCatalogRequestConfig) -> AShareFillModel:
     participation_rate = (
         0.0 if config.fill_mode == "all_or_nothing" else config.participation_rate
     )
-    return AShareFillModel(participation_rate=participation_rate)
+    return AShareFillModel(
+        participation_rate=participation_rate,
+        price_mode=config.price_mode,
+        max_adv_participation=config.max_adv_participation,
+    )
 
 
 def _build_account(
@@ -545,6 +549,9 @@ def _resolve_backtest_catalog_request(
         recommendation_status=config.recommendation_status,
         participation_rate=config.participation_rate,
         fill_mode=config.fill_mode,
+        price_mode=config.price_mode,
+        max_adv_participation=config.max_adv_participation,
+        simplified_corporate_actions=config.simplified_corporate_actions,
         resume_from_run_id=config.resume_from_run_id,
         resume_checkpoint_trade_date=config.resume_checkpoint_trade_date,
         resume_checkpoint_completed_days=config.resume_checkpoint_completed_days,
@@ -1996,11 +2003,14 @@ class BacktestRuntimeBuilder:
         window: tuple[date, date],
         id_map: dict[str, InstrumentId],
         universe_ids: list[int],
+        simplified: bool = False,
     ) -> tuple[
         tuple[Distribution, ...],
         tuple[ShareConversion, ...],
         ShareConversionsSourceMeta | None,
     ]:
+        if simplified:
+            return (), (), None
         start_d, end_d = window
         dividends = load_lake_cash_dividends(
             lake_market,
@@ -2251,6 +2261,7 @@ class BacktestRuntimeBuilder:
             window=(date.fromisoformat(config.start_date), end_d),
             id_map=resolution.id_map,
             universe_ids=universe_ids,
+            simplified=config.simplified_corporate_actions,
         )
         brokerage = self._build_lake_brokerage(
             config=config,

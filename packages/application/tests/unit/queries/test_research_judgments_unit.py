@@ -24,6 +24,11 @@ class _StubView:
     created_at: datetime
     strategy_id: str | None = None
     strategy_version: int | None = None
+    baseline_run_id: str | None = None
+    variant_run_id: str | None = None
+    selected_start_date: str | None = None
+    selected_end_date: str | None = None
+    pinned_date: str | None = None
 
     @property
     def schema_version(self) -> int:

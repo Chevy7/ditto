@@ -22,6 +22,7 @@ from ditto_backtest.audit.records import DecisionCoverageRecord, OrderExecutionG
 from ditto_backtest.data_feed import BenchmarkGap
 from ditto_backtest.delisting_valuation import DelistingValuation
 from ditto_backtest.paid_rights import PaidRightsDecision
+from ditto_backtest.tearsheet_analytics import TearsheetAnalytics
 
 __all__ = [
     "AggregatedTradeStatistics",
@@ -178,6 +179,7 @@ class AlphaStatistics:
     total_fees: float
     net_return_after_cost: float
     cost_drag: float
+    total_slippage: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -227,3 +229,4 @@ class BacktestReport:
     decision_coverage: tuple[DecisionCoverageRecord, ...] | None = None
     order_execution_gaps: tuple[OrderExecutionGap, ...] | None = None
     skipped_sessions: tuple[str, ...] | None = None
+    tearsheet_analytics: TearsheetAnalytics | None = None

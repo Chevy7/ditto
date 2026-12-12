@@ -25,12 +25,13 @@ __all__ = [
 
 @dataclass(frozen=True)
 class CostMetrics:
-    """Turnover and fee metrics."""
+    """Turnover, fee, and slippage cost metrics."""
 
     total_turnover: float
     avg_turnover_per_rebalance: float
     total_fees: float
     cost_drag: float
+    total_slippage: float = 0.0
 
 
 @traced("backtest.statistics.trade")
@@ -95,20 +96,24 @@ def compute_aggregated_trade_statistics(
     longs = sum(1 for t in closed if t.direction.value == "buy")
     shorts = total - longs
 
-    gross_pnls: list[float] = []
+    net_pnls: list[float] = []
     return_pcts: list[float] = []
     holding_days: list[int] = []
 
     for t in closed:
-        gp = t.gross_pnl if t.gross_pnl is not None else 0.0
-        gross_pnls.append(gp)
+        npnl = (
+            t.net_pnl
+            if t.net_pnl is not None
+            else (t.gross_pnl if t.gross_pnl is not None else 0.0)
+        )
+        net_pnls.append(npnl)
         rp = t.return_pct if t.return_pct is not None else 0.0
         return_pcts.append(rp)
         hd = t.holding_days if t.holding_days is not None else 0
         holding_days.append(hd)
 
-    wins = [g for g in gross_pnls if g > 0]
-    losses = [g for g in gross_pnls if g < 0]
+    wins = [p for p in net_pnls if p > 0]
+    losses = [p for p in net_pnls if p < 0]
     win_count = len(wins)
     loss_count = len(losses)
 
@@ -126,11 +131,11 @@ def compute_aggregated_trade_statistics(
     max_consec_losses = 0
     current_wins = 0
     current_losses = 0
-    for g in gross_pnls:
-        if g > 0:
+    for p in net_pnls:
+        if p > 0:
             current_wins += 1
             current_losses = 0
-        elif g < 0:
+        elif p < 0:
             current_losses += 1
             current_wins = 0
         else:
@@ -142,8 +147,8 @@ def compute_aggregated_trade_statistics(
     avg_hold = sum(holding_days) / total
     median_hold = float(stats_module.median(holding_days))
 
-    best = max(gross_pnls)
-    worst = min(gross_pnls)
+    best = max(net_pnls)
+    worst = min(net_pnls)
     avg_ret = sum(return_pcts) / total
 
     return AggregatedTradeStatistics(
@@ -208,11 +213,15 @@ def cost_metrics(
     avg_turnover_per_rebalance = total_turnover / rebalance_count
 
     total_fees = sum(f.fee for f in fills)
-    cost_drag = total_fees / initial_nav * 100 if initial_nav > 0 else 0.0
+    total_slippage = sum(abs(f.slippage) * f.filled_quantity for f in fills)
+    cost_drag = (
+        (total_fees + total_slippage) / initial_nav * 100 if initial_nav > 0 else 0.0
+    )
 
     return CostMetrics(
         total_turnover=total_turnover,
         avg_turnover_per_rebalance=avg_turnover_per_rebalance,
         total_fees=total_fees,
         cost_drag=cost_drag,
+        total_slippage=total_slippage,
     )

@@ -536,16 +536,17 @@ class TestAggregatedTradeStatistics:
         assert stats.win_trades == 3
         assert stats.loss_trades == 2
         assert stats.win_rate == pytest.approx(60.0)
-        assert stats.profit_factor == pytest.approx(350.0 / 110.0)
-        assert stats.avg_win == pytest.approx(350.0 / 3)
-        assert stats.avg_loss == pytest.approx(110.0 / 2)
-        assert stats.avg_win_loss_ratio == pytest.approx((350.0 / 3) / (110.0 / 2))
+        # net_pnl = gross_pnl - 5.0: +95, +195, -85, +45, -35 -> wins=335, losses=120
+        assert stats.profit_factor == pytest.approx(335.0 / 120.0)
+        assert stats.avg_win == pytest.approx(335.0 / 3)
+        assert stats.avg_loss == pytest.approx(120.0 / 2)
+        assert stats.avg_win_loss_ratio == pytest.approx((335.0 / 3) / (120.0 / 2))
         assert stats.max_consecutive_wins == 2
         assert stats.max_consecutive_losses == 1
         assert stats.avg_holding_days == pytest.approx((5 + 10 + 3 + 7 + 2) / 5)
         assert stats.median_holding_days == pytest.approx(5.0)
-        assert stats.best_trade == pytest.approx(200.0)
-        assert stats.worst_trade == pytest.approx(-80.0)
+        assert stats.best_trade == pytest.approx(195.0)
+        assert stats.worst_trade == pytest.approx(-85.0)
         assert stats.avg_trade_return_pct == pytest.approx(
             (2.0 + 4.0 - 1.6 + 1.0 - 0.6) / 5,
         )
@@ -784,7 +785,7 @@ class TestAlphaStatistics:
         assert alpha.total_turnover == pytest.approx(2000.0 / 100500.0)
 
     def test_cost_drag_and_fees(self) -> None:
-        """Cost drag = total_fees / initial_nav * 100."""
+        """Cost drag = (total_fees + total_slippage) / initial_nav * 100."""
         collector = ExecutionAuditCollector()
         collector.record_account_view("2026-01-01", _account_view(nav=100_000.0))
         collector.record_account_view("2026-01-02", _account_view(nav=101_000.0))
@@ -794,7 +795,8 @@ class TestAlphaStatistics:
             collector,
         )
         assert alpha.total_fees == pytest.approx(5.0)
-        assert alpha.cost_drag == pytest.approx(5.0 / 100_000.0 * 100)
+        assert alpha.total_slippage == pytest.approx(1.0)
+        assert alpha.cost_drag == pytest.approx(6.0 / 100_000.0 * 100)
 
     def test_frozen(self) -> None:
         """AlphaStatistics is frozen."""

@@ -128,6 +128,7 @@ type FillMode = Literal["partial", "all_or_nothing"]
 
 
 DEFAULT_KNOWLEDGE_LAG_DAYS = 1
+_MAX_PROGRESS_UPDATES = 40
 
 
 @dataclass(frozen=True)
@@ -189,6 +190,9 @@ class BacktestCatalogRequestConfig:
     recommendation_status: str = "research"
     participation_rate: float = 0.05
     fill_mode: FillMode = "partial"
+    price_mode: Literal["close", "next_open", "next_vwap"] = "close"
+    max_adv_participation: float = 0.0
+    simplified_corporate_actions: bool = False
     resume_from_run_id: str = ""
     resume_checkpoint_trade_date: str = ""
     resume_checkpoint_completed_days: int = 0
@@ -227,6 +231,12 @@ class BacktestCatalogRequestConfig:
             raise AppProcessError(msg)
         if self.fill_mode not in _ALLOWED_FILL_MODES:
             msg = f"fill_mode must be one of {sorted(_ALLOWED_FILL_MODES)}"
+            raise AppProcessError(msg)
+        if self.price_mode not in {"close", "next_open", "next_vwap"}:
+            msg = "price_mode must be one of ['close', 'next_open', 'next_vwap']"
+            raise AppProcessError(msg)
+        if not 0.0 <= self.max_adv_participation <= 1.0:
+            msg = "max_adv_participation must be between 0.0 and 1.0"
             raise AppProcessError(msg)
         if self.parameter_overrides:
             raise AppProcessError(
@@ -323,8 +333,9 @@ class BacktestServiceOptions:
     display_map: dict[InstrumentId, str] | None = None
     run_service: RunLifecycleService | None = None
     external_should_stop: Callable[[], bool] | None = None
+    on_stage: Callable[[str, float], None] | None = None
     checkpoint_writer: StrategyRunCheckpointWriterProtocol | None = None
-    checkpoint_interval_days: int = 1
+    checkpoint_interval_days: int = 0
     compiled_expressions: CompiledExpressions | None = None
     prediction_signals: pl.DataFrame | None = None
     lineage_recorder: DataLineageRecorder | None = None
@@ -547,12 +558,28 @@ class BacktestService:
             return None
         return feed.report_only_benchmark
 
+    def _emit_stage(self, run_id: str, stage: str, pct: float) -> None:
+        """Emit staged progress callback and best-effort lifecycle update."""
+        if self._options.on_stage is not None:
+            self._options.on_stage(stage, pct)
+        run_svc = self._options.run_service
+        if run_svc is not None:
+            run_svc.update_progress(
+                run_id,
+                progress_pct=round(pct, 1),
+                current_step=stage,
+                completed_days=0,
+                total_days=0,
+            )
+
     def _execute_backtest(self, run_id: str) -> BacktestReport:
         """执行回测核心逻辑。"""
         collector = ExecutionAuditCollector()
+        self._emit_stage(run_id, "loading_data", 0.0)
         report_index = self._report_only_benchmark()
         engine_config = self._build_engine_config(run_id)
         options = self._build_engine_options(run_id, collector)
+        self._emit_stage(run_id, "computing_signals", 10.0)
 
         # 构造 Synchronizer + EngineLoop
         clock = self._build_clock()
@@ -602,6 +629,7 @@ class BacktestService:
             pass  # 指标记录不阻断主流程
 
         # 构建 BacktestReport
+        self._emit_stage(run_id, "computing_tearsheet", 95.0)
         benchmark = None
         benchmark_gap = None
         if self._config.benchmark_id is not None:
@@ -723,11 +751,18 @@ class BacktestService:
         if run_svc is not None:
 
             def _report_progress(completed: int, total: int) -> None:
+                step = (
+                    max(1, total // _MAX_PROGRESS_UPDATES)
+                    if total > _MAX_PROGRESS_UPDATES
+                    else 1
+                )
+                if completed not in (1, total) and completed % step != 0:
+                    return
                 pct = round(completed / total * 100, 1) if total > 0 else 0.0
                 run_svc.update_progress(
                     run_id,
                     progress_pct=pct,
-                    current_step="engine",
+                    current_step="simulating_days",
                     completed_days=completed,
                     total_days=total,
                 )
@@ -785,6 +820,7 @@ class BacktestService:
             random_seed=self._config.random_seed,
             should_stop=should_stop,
             on_progress=on_progress,
+            on_stage=self._options.on_stage,
             on_checkpoint=on_checkpoint,
             checkpoint_interval_days=self._options.checkpoint_interval_days,
             restore_runtime_state=self._restore_runtime_state(),

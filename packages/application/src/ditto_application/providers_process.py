@@ -23,7 +23,7 @@ from ditto_data.services.capital_store import CapitalStore
 from ditto_data.services.market_service import MarketService
 from ditto_data.services.metadata_service import MetadataService
 from ditto_execution.contracts import FillDataPort, IntentDataPort, PositionDataPort
-from ditto_features.compile_cache import SQLiteCompileCache, SQLiteCompileCacheBackend
+from ditto_features.expression.compiler import ExpressionCompiler
 from ditto_features.services import (
     ArtifactPersistenceService,
     DerivedArtifactReader,
@@ -337,12 +337,9 @@ class AppProcessProvider(Provider):
         )
 
     @provide
-    def compile_cache_service(
-        self,
-        sqlite_client: SQLiteCompileCacheBackend,
-    ) -> SQLiteCompileCache:
-        """编译缓存服务."""
-        return SQLiteCompileCache(sqlite_client)
+    def compile_cache_service(self) -> ExpressionCompiler:
+        """进程内 LRU 表达式编译器与缓存服务."""
+        return ExpressionCompiler()
 
     @provide
     def derived_input_provider(
@@ -370,7 +367,7 @@ class AppProcessProvider(Provider):
     def materialization_runtime_ports(
         self,
         derived_catalog_service: DerivedCatalogService,
-        compile_cache_service: SQLiteCompileCache,
+        compile_cache_service: ExpressionCompiler,
         artifact_writer: ArtifactPersistenceService,
         derived_input_provider: RuntimeDerivedInputProvider,
         lineage_recorder: DataLineageRecorder,

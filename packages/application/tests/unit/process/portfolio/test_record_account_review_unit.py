@@ -123,6 +123,26 @@ class _SavedJudgment:
     def schema_version(self) -> int:
         return 1
 
+    @property
+    def baseline_run_id(self) -> str | None:
+        return None
+
+    @property
+    def variant_run_id(self) -> str | None:
+        return None
+
+    @property
+    def selected_start_date(self) -> str | None:
+        return None
+
+    @property
+    def selected_end_date(self) -> str | None:
+        return None
+
+    @property
+    def pinned_date(self) -> str | None:
+        return None
+
 
 class _JudgmentReader:
     """Reader port stub exposing exactly the given saved judgments."""

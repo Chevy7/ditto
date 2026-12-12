@@ -20,6 +20,13 @@ class ResearchJudgmentResponse(BaseModel):
     created_at: datetime
     strategy_id: str | None = Field(default=None, min_length=1)
     strategy_version: int | None = Field(default=None, ge=1)
+    baseline_run_id: str | None = Field(default=None, min_length=1)
+    variant_run_id: str | None = Field(default=None, min_length=1)
+    selected_start_date: str | None = Field(
+        default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"
+    )
+    selected_end_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    pinned_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     schema_version: int
 
 
@@ -34,6 +41,13 @@ class ResearchJudgmentSummaryResponse(BaseModel):
     judgment: str = Field(min_length=1)
     strategy_id: str | None = Field(default=None, min_length=1)
     strategy_version: int | None = Field(default=None, ge=1)
+    baseline_run_id: str | None = Field(default=None, min_length=1)
+    variant_run_id: str | None = Field(default=None, min_length=1)
+    selected_start_date: str | None = Field(
+        default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"
+    )
+    selected_end_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    pinned_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
 
 
 class CreateResearchJudgmentBody(BaseModel):
@@ -45,6 +59,13 @@ class CreateResearchJudgmentBody(BaseModel):
     judgment: str = Field(min_length=1)
     strategy_id: str | None = Field(default=None, min_length=1)
     strategy_version: int | None = Field(default=None, ge=1)
+    baseline_run_id: str | None = Field(default=None, min_length=1)
+    variant_run_id: str | None = Field(default=None, min_length=1)
+    selected_start_date: str | None = Field(
+        default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"
+    )
+    selected_end_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    pinned_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
 
 
 __all__ = [

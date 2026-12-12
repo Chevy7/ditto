@@ -105,6 +105,7 @@ _NON_CNY1_PAR_VALUE: dict[str, float] = {
 }
 
 _SSE_ETF_CLOSING_AUCTION_DATE = "2026-07-06"
+_ONE_WORD_TOL = 1e-9
 
 
 @dataclass(frozen=True, slots=True)
@@ -1366,7 +1367,57 @@ def _enrich_bar_frame(
     if "down_limit" in cols and "limit_down" not in cols:
         extras.append(pl.col("down_limit").alias("limit_down"))
     extras.extend(_asset_bar_expressions(frame, asset_class=asset_class))
-    return frame.with_columns(extras).sort(["instrument_id", "trade_date"])
+    enriched = frame.with_columns(extras).sort(["instrument_id", "trade_date"])
+
+    # Vectorized microstructure fields consumed by Track 2 SquareRootImpactSlippage
+    # and AShareFillModel (vwap, adv_20d, volatility_20d, is_one_word_limit).
+    micro: list[pl.Expr] = []
+    ecols = set(enriched.columns)
+    if "vwap" not in ecols and {"amount", "volume", "close"}.issubset(ecols):
+        micro.append(
+            pl.when((pl.col("volume") > 0) & (pl.col("amount") > 0))
+            .then(pl.col("amount").cast(pl.Float64) / pl.col("volume").cast(pl.Float64))
+            .otherwise(pl.col("close").cast(pl.Float64))
+            .alias("vwap")
+        )
+    if "adv_20d" not in ecols and "amount" in ecols:
+        micro.append(
+            pl.col("amount")
+            .cast(pl.Float64)
+            .rolling_mean(window_size=20, min_samples=1)
+            .over("instrument_id")
+            .alias("adv_20d")
+        )
+    if "volatility_20d" not in ecols and "close" in ecols:
+        ret_expr = pl.col("close").cast(pl.Float64).pct_change().over("instrument_id")
+        micro.append(
+            ret_expr.rolling_std(window_size=20, min_samples=2)
+            .over("instrument_id")
+            .alias("volatility_20d")
+        )
+    if "is_one_word_limit" not in ecols and {"high", "low", "close"}.issubset(ecols):
+        at_up = (
+            (pl.col("limit_up").is_not_null())
+            & (pl.col("close") >= pl.col("limit_up") - 1e-6)
+            if "limit_up" in ecols
+            else pl.lit(False)
+        )
+        at_down = (
+            (pl.col("limit_down").is_not_null())
+            & (pl.col("close") <= pl.col("limit_down") + 1e-6)
+            if "limit_down" in ecols
+            else pl.lit(False)
+        )
+        micro.append(
+            (
+                (pl.col("high") > 0)
+                & ((pl.col("high") - pl.col("low")).abs() <= _ONE_WORD_TOL)
+                & (at_up | at_down)
+            )
+            .fill_null(False)
+            .alias("is_one_word_limit")
+        )
+    return enriched.with_columns(micro) if micro else enriched
 
 
 def financial_knowledge_clock(

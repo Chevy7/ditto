@@ -985,6 +985,47 @@
         "title": "APIResponse[CandidateSelectionReceiptResponse]",
         "type": "object"
       },
+      "APIResponse_CapacityCurveResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CapacityCurveResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[CapacityCurveResponse]",
+        "type": "object"
+      },
       "APIResponse_CapitalProfileResponse_": {
         "properties": {
           "data": {
@@ -2174,6 +2215,88 @@
         "title": "APIResponse[ExperimentSelectionEvidenceResponse]",
         "type": "object"
       },
+      "APIResponse_FactorCombineResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/FactorCombineResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[FactorCombineResponse]",
+        "type": "object"
+      },
+      "APIResponse_FactorCorrelationMatrixResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/FactorCorrelationMatrixResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[FactorCorrelationMatrixResponse]",
+        "type": "object"
+      },
       "APIResponse_FactorDiagnosticsResponse_": {
         "properties": {
           "data": {
@@ -2213,6 +2336,47 @@
           "data"
         ],
         "title": "APIResponse[FactorDiagnosticsResponse]",
+        "type": "object"
+      },
+      "APIResponse_FactorEvaluateResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/FactorEvaluateResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[FactorEvaluateResponse]",
         "type": "object"
       },
       "APIResponse_FactorEvaluationRunDetailResponse_": {
@@ -2338,6 +2502,47 @@
         "title": "APIResponse[FactorEvaluationSeriesResponse]",
         "type": "object"
       },
+      "APIResponse_FactorSchemaDictionaryResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/FactorSchemaDictionaryResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[FactorSchemaDictionaryResponse]",
+        "type": "object"
+      },
       "APIResponse_FallbackSourceReceiptResponse_": {
         "properties": {
           "data": {
@@ -2377,6 +2582,47 @@
           "data"
         ],
         "title": "APIResponse[FallbackSourceReceiptResponse]",
+        "type": "object"
+      },
+      "APIResponse_FastScreenResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/FastScreenResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[FastScreenResponse]",
         "type": "object"
       },
       "APIResponse_FillAdjustmentResponse_": {
@@ -3648,6 +3894,47 @@
           "data"
         ],
         "title": "APIResponse[PaperSignalSuggestionsResponse]",
+        "type": "object"
+      },
+      "APIResponse_ParameterSweepResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ParameterSweepResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[ParameterSweepResponse]",
         "type": "object"
       },
       "APIResponse_ParticipationPageResponse_": {
@@ -4967,6 +5254,47 @@
           "data"
         ],
         "title": "APIResponse[UniverseResponse]",
+        "type": "object"
+      },
+      "APIResponse_WalkForwardResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/WalkForwardResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[WalkForwardResponse]",
         "type": "object"
       },
       "APIResponse_WatchlistQuotesResponse_": {
@@ -6987,6 +7315,51 @@
         "title": "APIResponse[tuple[AccountReviewSummaryResponse, ...]]",
         "type": "object"
       },
+      "APIResponse_tuple_ClassicBacktestRecipeResponse__________": {
+        "properties": {
+          "data": {
+            "description": "响应数据",
+            "items": {
+              "$ref": "#/components/schemas/ClassicBacktestRecipeResponse"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[tuple[ClassicBacktestRecipeResponse, ...]]",
+        "type": "object"
+      },
       "APIResponse_tuple_FactorEvaluationRunSummaryResponse__________": {
         "properties": {
           "data": {
@@ -7030,6 +7403,51 @@
           "data"
         ],
         "title": "APIResponse[tuple[FactorEvaluationRunSummaryResponse, ...]]",
+        "type": "object"
+      },
+      "APIResponse_tuple_FactorLabPresetResponse__________": {
+        "properties": {
+          "data": {
+            "description": "响应数据",
+            "items": {
+              "$ref": "#/components/schemas/FactorLabPresetResponse"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[tuple[FactorLabPresetResponse, ...]]",
         "type": "object"
       },
       "APIResponse_tuple_NextDayPlanSummaryResponse__________": {
@@ -10636,6 +11054,17 @@
             "title": "Total Fees",
             "type": "number"
           },
+          "total_slippage": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Slippage"
+          },
           "total_turnover": {
             "default": 0.0,
             "title": "Total Turnover",
@@ -10806,6 +11235,13 @@
           "fund"
         ],
         "title": "AssetClass",
+        "type": "string"
+      },
+      "AssetClassParam": {
+        "enum": [
+          "stock",
+          "etf"
+        ],
         "type": "string"
       },
       "AuditRecordResponse": {
@@ -11375,6 +11811,18 @@
               }
             ]
           },
+          "dsr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Deflated Sharpe Ratio 置信概率 [0, 1]",
+            "title": "Dsr"
+          },
           "engine_version": {
             "anyOf": [
               {
@@ -11465,6 +11913,18 @@
             ],
             "title": "Paid Rights"
           },
+          "pbo": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CSCV 过拟合概率 PBO [0, 1]",
+            "title": "Pbo"
+          },
           "period": {
             "additionalProperties": {
               "type": "string"
@@ -11538,6 +11998,31 @@
             ],
             "description": "原报告中的策略版本、来源身份及成本证据。不代表批准",
             "title": "Strategy Promotion"
+          },
+          "tearsheet_analytics": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "扩展 Tearsheet 分析 (回撤/月度热图/滚动指标/市场状态/容量曲线)",
+            "title": "Tearsheet Analytics"
+          },
+          "trial_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "策略族累计尝试次数 (供 DSR 参考)",
+            "title": "Trial Count"
           },
           "usage_context": {
             "anyOf": [
@@ -12844,6 +13329,172 @@
         "title": "CandidateSelectionRequest",
         "type": "object"
       },
+      "CapacityCurvePointResponse": {
+        "additionalProperties": false,
+        "description": "Performance degradation at one capital tier.",
+        "properties": {
+          "adv_capped_orders": {
+            "title": "Adv Capped Orders",
+            "type": "integer"
+          },
+          "annual_return_pct": {
+            "title": "Annual Return Pct",
+            "type": "number"
+          },
+          "capital_cny": {
+            "title": "Capital Cny",
+            "type": "number"
+          },
+          "cost_drag_pct": {
+            "title": "Cost Drag Pct",
+            "type": "number"
+          },
+          "max_drawdown_pct": {
+            "title": "Max Drawdown Pct",
+            "type": "number"
+          },
+          "sharpe": {
+            "title": "Sharpe",
+            "type": "number"
+          }
+        },
+        "required": [
+          "capital_cny",
+          "annual_return_pct",
+          "sharpe",
+          "max_drawdown_pct",
+          "cost_drag_pct",
+          "adv_capped_orders"
+        ],
+        "title": "CapacityCurvePointResponse",
+        "type": "object"
+      },
+      "CapacityCurveRequestBody": {
+        "additionalProperties": false,
+        "description": "Strategy capacity curve stress-test request.",
+        "properties": {
+          "as_of_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of Date"
+          },
+          "asset_class": {
+            "$ref": "#/components/schemas/AssetClassParam",
+            "default": "stock"
+          },
+          "capital_levels": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Capital Levels",
+            "type": "array"
+          },
+          "end_date": {
+            "format": "date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "expression": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Expression",
+            "type": "string"
+          },
+          "impact_y": {
+            "default": 0.25,
+            "maximum": 5.0,
+            "minimum": 0.0,
+            "title": "Impact Y",
+            "type": "number"
+          },
+          "instrument_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instrument Ids"
+          },
+          "mask": {
+            "$ref": "#/components/schemas/FactorMaskConfigRequest"
+          },
+          "max_adv_participation": {
+            "default": 0.05,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Max Adv Participation",
+            "type": "number"
+          },
+          "preprocess": {
+            "$ref": "#/components/schemas/FactorPreprocessConfigRequest"
+          },
+          "price_mode": {
+            "$ref": "#/components/schemas/PriceModeParam",
+            "default": "next_open"
+          },
+          "rebalance_freq": {
+            "$ref": "#/components/schemas/RebalanceFreqParam",
+            "default": "weekly"
+          },
+          "start_date": {
+            "format": "date",
+            "title": "Start Date",
+            "type": "string"
+          },
+          "top_k": {
+            "default": 20,
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "Top K",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expression",
+          "start_date",
+          "end_date"
+        ],
+        "title": "CapacityCurveRequestBody",
+        "type": "object"
+      },
+      "CapacityCurveResponse": {
+        "additionalProperties": false,
+        "description": "Capacity curve stress-test response.",
+        "properties": {
+          "elapsed_ms": {
+            "title": "Elapsed Ms",
+            "type": "number"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/CapacityCurvePointResponse"
+            },
+            "title": "Points",
+            "type": "array"
+          }
+        },
+        "required": [
+          "points",
+          "elapsed_ms"
+        ],
+        "title": "CapacityCurveResponse",
+        "type": "object"
+      },
       "CapitalProfileQuery": {
         "description": "个股资金画像查询参数，含窗口观察及截止日质押.",
         "properties": {
@@ -13761,6 +14412,108 @@
           "count"
         ],
         "title": "CatalogSourceSelectionStatusCountResponse",
+        "type": "object"
+      },
+      "ClassicBacktestRecipeResponse": {
+        "additionalProperties": false,
+        "description": "Built-in A-share/ETF cold-start backtest recipe.",
+        "properties": {
+          "asset_class": {
+            "$ref": "#/components/schemas/AssetClassParam"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "expression": {
+            "title": "Expression",
+            "type": "string"
+          },
+          "expression_template": {
+            "title": "Expression Template",
+            "type": "string"
+          },
+          "impact_y": {
+            "title": "Impact Y",
+            "type": "number"
+          },
+          "max_adv_participation": {
+            "title": "Max Adv Participation",
+            "type": "number"
+          },
+          "price_mode": {
+            "$ref": "#/components/schemas/PriceModeParam"
+          },
+          "rebalance_freq": {
+            "$ref": "#/components/schemas/RebalanceFreqParam"
+          },
+          "recipe_id": {
+            "title": "Recipe Id",
+            "type": "string"
+          },
+          "sweep_param_x_name": {
+            "title": "Sweep Param X Name",
+            "type": "string"
+          },
+          "sweep_param_x_values": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Sweep Param X Values",
+            "type": "array"
+          },
+          "sweep_param_y_name": {
+            "title": "Sweep Param Y Name",
+            "type": "string"
+          },
+          "sweep_param_y_values": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Sweep Param Y Values",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "top_k": {
+            "title": "Top K",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "recipe_id",
+          "title",
+          "description",
+          "asset_class",
+          "expression",
+          "rebalance_freq",
+          "top_k",
+          "price_mode",
+          "impact_y",
+          "max_adv_participation",
+          "sweep_param_x_name",
+          "sweep_param_x_values",
+          "sweep_param_y_name",
+          "sweep_param_y_values",
+          "expression_template"
+        ],
+        "title": "ClassicBacktestRecipeResponse",
         "type": "object"
       },
       "CloseAdjustmentAnchor": {
@@ -15169,6 +15922,14 @@
         "title": "CnUsSpreadQuadrantResponse",
         "type": "object"
       },
+      "CombineMethodParam": {
+        "enum": [
+          "equal_weight",
+          "icir_weighted",
+          "sequential_orthogonalize"
+        ],
+        "type": "string"
+      },
       "CommodityBar": {
         "description": "商品 K 线响应模型.\n\nAttributes:\n    symbol: 商品代码 (如 AU 表示黄金)\n    trade_date_utc: 交易日期 (UTC, YYYY-MM-DD)\n    open: 开盘价\n    high: 最高价\n    low: 最低价\n    close: 收盘价\n    volume: 成交量 (可选)",
         "properties": {
@@ -15567,6 +16328,50 @@
             "default": "none",
             "description": "冲击成本模型"
           },
+          "impact_y": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "平方根市场冲击系数 Y (省略默认 0.25)",
+            "title": "Impact Y"
+          },
+          "max_adv_participation": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "单日 ADV_20d 最大参与率上限 (省略默认 0 表示不限流)",
+            "title": "Max Adv Participation"
+          },
+          "price_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "close",
+                  "next_open",
+                  "next_vwap"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "市价单执行价格口径 (close / next_open / next_vwap, 省略默认 close)",
+            "title": "Price Mode"
+          },
           "slippage_bps": {
             "default": 1.0,
             "description": "滑点(bps)",
@@ -15707,6 +16512,22 @@
             "minLength": 1,
             "title": "End Date",
             "type": "string"
+          },
+          "execution_track": {
+            "anyOf": [
+              {
+                "enum": [
+                  "fast_screen",
+                  "realistic_event"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "执行轨道: fast_screen / realistic_event (省略默认 realistic_event)",
+            "title": "Execution Track"
           },
           "historical_reconstruction": {
             "default": false,
@@ -16145,10 +16966,34 @@
         "additionalProperties": false,
         "description": "User record of one comparison conclusion with optional follow-up entry.",
         "properties": {
+          "baseline_run_id": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Run Id"
+          },
           "judgment": {
             "minLength": 1,
             "title": "Judgment",
             "type": "string"
+          },
+          "pinned_date": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinned Date"
           },
           "run_ids": {
             "items": {
@@ -16157,6 +17002,30 @@
             "minItems": 1,
             "title": "Run Ids",
             "type": "array"
+          },
+          "selected_end_date": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected End Date"
+          },
+          "selected_start_date": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Start Date"
           },
           "strategy_id": {
             "anyOf": [
@@ -16181,6 +17050,18 @@
               }
             ],
             "title": "Strategy Version"
+          },
+          "variant_run_id": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant Run Id"
           }
         },
         "required": [
@@ -16395,6 +17276,134 @@
           "name"
         ],
         "title": "CreateUniverseRequest",
+        "type": "object"
+      },
+      "CrossSectionEntryResponse": {
+        "additionalProperties": false,
+        "description": "Latest cross-section top/bottom ranked security.",
+        "properties": {
+          "circ_mv": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Circ Mv"
+          },
+          "close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close"
+          },
+          "factor_value": {
+            "title": "Factor Value",
+            "type": "number"
+          },
+          "industry": {
+            "title": "Industry",
+            "type": "string"
+          },
+          "instrument_id": {
+            "title": "Instrument Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pct_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pct Change"
+          },
+          "ts_code": {
+            "title": "Ts Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instrument_id",
+          "ts_code",
+          "name",
+          "industry",
+          "factor_value"
+        ],
+        "title": "CrossSectionEntryResponse",
+        "type": "object"
+      },
+      "CscvPboResponse": {
+        "additionalProperties": false,
+        "description": "CSCV Probability of Backtest Overfitting summary.",
+        "properties": {
+          "degradation_slope": {
+            "title": "Degradation Slope",
+            "type": "number"
+          },
+          "is_oos_rank_corr": {
+            "title": "Is Oos Rank Corr",
+            "type": "number"
+          },
+          "logit_mean": {
+            "title": "Logit Mean",
+            "type": "number"
+          },
+          "logit_median": {
+            "title": "Logit Median",
+            "type": "number"
+          },
+          "n_combinations": {
+            "title": "N Combinations",
+            "type": "integer"
+          },
+          "n_partitions": {
+            "title": "N Partitions",
+            "type": "integer"
+          },
+          "n_trials": {
+            "title": "N Trials",
+            "type": "integer"
+          },
+          "oos_rank_mean": {
+            "title": "Oos Rank Mean",
+            "type": "number"
+          },
+          "oos_sharpe_mean": {
+            "title": "Oos Sharpe Mean",
+            "type": "number"
+          },
+          "pbo": {
+            "title": "Pbo",
+            "type": "number"
+          }
+        },
+        "required": [
+          "pbo",
+          "logit_mean",
+          "logit_median",
+          "oos_rank_mean",
+          "oos_sharpe_mean",
+          "is_oos_rank_corr",
+          "n_partitions",
+          "n_combinations",
+          "n_trials",
+          "degradation_slope"
+        ],
+        "title": "CscvPboResponse",
         "type": "object"
       },
       "DQAnomalyResponse": {
@@ -18852,6 +19861,61 @@
         "title": "DatasetStatusResponse",
         "type": "object"
       },
+      "DeflatedSharpeResponse": {
+        "additionalProperties": false,
+        "description": "Deflated Sharpe Ratio diagnostic (244 A-share days).",
+        "properties": {
+          "deflated_sharpe_prob": {
+            "title": "Deflated Sharpe Prob",
+            "type": "number"
+          },
+          "excess_kurtosis": {
+            "title": "Excess Kurtosis",
+            "type": "number"
+          },
+          "expected_max_sharpe": {
+            "title": "Expected Max Sharpe",
+            "type": "number"
+          },
+          "is_statistically_significant": {
+            "title": "Is Statistically Significant",
+            "type": "boolean"
+          },
+          "n_observations": {
+            "title": "N Observations",
+            "type": "integer"
+          },
+          "n_trials": {
+            "title": "N Trials",
+            "type": "integer"
+          },
+          "observed_sharpe": {
+            "title": "Observed Sharpe",
+            "type": "number"
+          },
+          "sharpe_std_error": {
+            "title": "Sharpe Std Error",
+            "type": "number"
+          },
+          "skewness": {
+            "title": "Skewness",
+            "type": "number"
+          }
+        },
+        "required": [
+          "observed_sharpe",
+          "expected_max_sharpe",
+          "sharpe_std_error",
+          "deflated_sharpe_prob",
+          "n_trials",
+          "n_observations",
+          "skewness",
+          "excess_kurtosis",
+          "is_statistically_significant"
+        ],
+        "title": "DeflatedSharpeResponse",
+        "type": "object"
+      },
       "DelistingValuationResponse": {
         "properties": {
           "as_of": {
@@ -18887,6 +19951,36 @@
           "holdings"
         ],
         "title": "DelistingValuationResponse",
+        "type": "object"
+      },
+      "DeviationBarItemResponse": {
+        "additionalProperties": false,
+        "description": "Top-K weight minus universe weight deviation item.",
+        "properties": {
+          "deviation": {
+            "title": "Deviation",
+            "type": "number"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "top_weight": {
+            "title": "Top Weight",
+            "type": "number"
+          },
+          "universe_weight": {
+            "title": "Universe Weight",
+            "type": "number"
+          }
+        },
+        "required": [
+          "label",
+          "top_weight",
+          "universe_weight",
+          "deviation"
+        ],
+        "title": "DeviationBarItemResponse",
         "type": "object"
       },
       "DeviationResponse": {
@@ -19564,6 +20658,128 @@
           "duration_ms"
         ],
         "title": "DoctorCheckItemResponse",
+        "type": "object"
+      },
+      "DrawdownAnatomyResponse": {
+        "additionalProperties": false,
+        "description": "Top drawdown episode breakdown.",
+        "properties": {
+          "depth_pct": {
+            "title": "Depth Pct",
+            "type": "number"
+          },
+          "peak_date": {
+            "title": "Peak Date",
+            "type": "string"
+          },
+          "rank": {
+            "title": "Rank",
+            "type": "integer"
+          },
+          "recovery_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovery Date"
+          },
+          "top_drag_instrument": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top Drag Instrument"
+          },
+          "trough_date": {
+            "title": "Trough Date",
+            "type": "string"
+          },
+          "underwater_days": {
+            "title": "Underwater Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rank",
+          "peak_date",
+          "trough_date",
+          "depth_pct",
+          "underwater_days"
+        ],
+        "title": "DrawdownAnatomyResponse",
+        "type": "object"
+      },
+      "DropOneContributionResponse": {
+        "additionalProperties": false,
+        "description": "Marginal contribution of a single factor via leave-one-out removal.",
+        "properties": {
+          "delta_ic": {
+            "title": "Delta Ic",
+            "type": "number"
+          },
+          "delta_ir": {
+            "title": "Delta Ir",
+            "type": "number"
+          },
+          "delta_long_only_excess": {
+            "title": "Delta Long Only Excess",
+            "type": "number"
+          },
+          "factor_name": {
+            "title": "Factor Name",
+            "type": "string"
+          },
+          "full_ic": {
+            "title": "Full Ic",
+            "type": "number"
+          },
+          "full_ir": {
+            "title": "Full Ir",
+            "type": "number"
+          },
+          "full_long_only_excess": {
+            "title": "Full Long Only Excess",
+            "type": "number"
+          },
+          "weight": {
+            "title": "Weight",
+            "type": "number"
+          },
+          "without_ic": {
+            "title": "Without Ic",
+            "type": "number"
+          },
+          "without_ir": {
+            "title": "Without Ir",
+            "type": "number"
+          },
+          "without_long_only_excess": {
+            "title": "Without Long Only Excess",
+            "type": "number"
+          }
+        },
+        "required": [
+          "factor_name",
+          "weight",
+          "full_ic",
+          "without_ic",
+          "delta_ic",
+          "full_ir",
+          "without_ir",
+          "delta_ir",
+          "full_long_only_excess",
+          "without_long_only_excess",
+          "delta_long_only_excess"
+        ],
+        "title": "DropOneContributionResponse",
         "type": "object"
       },
       "ETFAllocationBody": {
@@ -23038,6 +24254,272 @@
         "title": "ExperimentSummaryResponse",
         "type": "object"
       },
+      "FactorCombineItemRequest": {
+        "additionalProperties": false,
+        "description": "Named factor expression item.",
+        "properties": {
+          "expression": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Expression",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "expression"
+        ],
+        "title": "FactorCombineItemRequest",
+        "type": "object"
+      },
+      "FactorCombineRequestBody": {
+        "additionalProperties": false,
+        "description": "Request to combine 2-6 factors with Drop-One marginal attribution.",
+        "properties": {
+          "as_of_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of Date"
+          },
+          "asset_class": {
+            "$ref": "#/components/schemas/AssetClassParam",
+            "default": "stock"
+          },
+          "end_date": {
+            "format": "date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "factors": {
+            "items": {
+              "$ref": "#/components/schemas/FactorCombineItemRequest"
+            },
+            "maxItems": 6,
+            "minItems": 2,
+            "title": "Factors",
+            "type": "array"
+          },
+          "holding_period": {
+            "default": 5,
+            "maximum": 244.0,
+            "minimum": 1.0,
+            "title": "Holding Period",
+            "type": "integer"
+          },
+          "instrument_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instrument Ids"
+          },
+          "mask": {
+            "$ref": "#/components/schemas/FactorMaskConfigRequest"
+          },
+          "method": {
+            "$ref": "#/components/schemas/CombineMethodParam",
+            "default": "equal_weight"
+          },
+          "n_quantiles": {
+            "default": 5,
+            "maximum": 10.0,
+            "minimum": 2.0,
+            "title": "N Quantiles",
+            "type": "integer"
+          },
+          "preprocess": {
+            "$ref": "#/components/schemas/FactorPreprocessConfigRequest"
+          },
+          "start_date": {
+            "format": "date",
+            "title": "Start Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "factors",
+          "start_date",
+          "end_date"
+        ],
+        "title": "FactorCombineRequestBody",
+        "type": "object"
+      },
+      "FactorCombineResponse": {
+        "additionalProperties": false,
+        "description": "Multi-factor combination & Drop-One attribution output.",
+        "properties": {
+          "block2_draft": {
+            "$ref": "#/components/schemas/StrategyBlock2DraftResponse"
+          },
+          "composite_ic": {
+            "title": "Composite Ic",
+            "type": "number"
+          },
+          "composite_ir": {
+            "title": "Composite Ir",
+            "type": "number"
+          },
+          "composite_long_only_excess": {
+            "title": "Composite Long Only Excess",
+            "type": "number"
+          },
+          "drop_one": {
+            "items": {
+              "$ref": "#/components/schemas/DropOneContributionResponse"
+            },
+            "title": "Drop One",
+            "type": "array"
+          },
+          "method": {
+            "$ref": "#/components/schemas/CombineMethodParam"
+          },
+          "n_dates": {
+            "title": "N Dates",
+            "type": "integer"
+          },
+          "weights": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Weights",
+            "type": "object"
+          }
+        },
+        "required": [
+          "method",
+          "weights",
+          "composite_ic",
+          "composite_ir",
+          "composite_long_only_excess",
+          "n_dates",
+          "drop_one",
+          "block2_draft"
+        ],
+        "title": "FactorCombineResponse",
+        "type": "object"
+      },
+      "FactorCorrelationMatrixResponse": {
+        "additionalProperties": false,
+        "description": "Pairwise cross-sectional Spearman rank correlation matrix.",
+        "properties": {
+          "factor_names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Factor Names",
+            "type": "array"
+          },
+          "matrix": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Matrix",
+            "type": "array"
+          },
+          "n_dates": {
+            "title": "N Dates",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "factor_names",
+          "matrix",
+          "n_dates"
+        ],
+        "title": "FactorCorrelationMatrixResponse",
+        "type": "object"
+      },
+      "FactorCorrelationRequestBody": {
+        "additionalProperties": false,
+        "description": "Request to compute pairwise Spearman factor correlation matrix.",
+        "properties": {
+          "as_of_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of Date"
+          },
+          "asset_class": {
+            "$ref": "#/components/schemas/AssetClassParam",
+            "default": "stock"
+          },
+          "end_date": {
+            "format": "date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "factors": {
+            "items": {
+              "$ref": "#/components/schemas/FactorCombineItemRequest"
+            },
+            "maxItems": 12,
+            "minItems": 2,
+            "title": "Factors",
+            "type": "array"
+          },
+          "instrument_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instrument Ids"
+          },
+          "mask": {
+            "$ref": "#/components/schemas/FactorMaskConfigRequest"
+          },
+          "preprocess": {
+            "$ref": "#/components/schemas/FactorPreprocessConfigRequest"
+          },
+          "start_date": {
+            "format": "date",
+            "title": "Start Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "factors",
+          "start_date",
+          "end_date"
+        ],
+        "title": "FactorCorrelationRequestBody",
+        "type": "object"
+      },
       "FactorDailyCoverageResponse": {
         "description": "Observed and eligible security-session counts for a decision day.",
         "properties": {
@@ -23175,6 +24657,371 @@
           "content_hash"
         ],
         "title": "FactorDiagnosticsResponse",
+        "type": "object"
+      },
+      "FactorEvaluateRequestBody": {
+        "additionalProperties": false,
+        "description": "Request to evaluate a DSL factor expression strictly in memory.",
+        "properties": {
+          "as_of_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of Date"
+          },
+          "asset_class": {
+            "$ref": "#/components/schemas/AssetClassParam",
+            "default": "stock"
+          },
+          "benchmark_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark Code"
+          },
+          "cost_bps_one_way": {
+            "default": 15.0,
+            "maximum": 500.0,
+            "minimum": 0.0,
+            "title": "Cost Bps One Way",
+            "type": "number"
+          },
+          "end_date": {
+            "format": "date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "expression": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Expression",
+            "type": "string"
+          },
+          "holding_period": {
+            "default": 5,
+            "maximum": 244.0,
+            "minimum": 1.0,
+            "title": "Holding Period",
+            "type": "integer"
+          },
+          "instrument_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instrument Ids"
+          },
+          "mask": {
+            "$ref": "#/components/schemas/FactorMaskConfigRequest"
+          },
+          "n_quantiles": {
+            "default": 5,
+            "maximum": 10.0,
+            "minimum": 2.0,
+            "title": "N Quantiles",
+            "type": "integer"
+          },
+          "preprocess": {
+            "$ref": "#/components/schemas/FactorPreprocessConfigRequest"
+          },
+          "rolling_ir_window": {
+            "default": 60,
+            "maximum": 244.0,
+            "minimum": 5.0,
+            "title": "Rolling Ir Window",
+            "type": "integer"
+          },
+          "start_date": {
+            "format": "date",
+            "title": "Start Date",
+            "type": "string"
+          },
+          "top_k": {
+            "default": 20,
+            "maximum": 200.0,
+            "minimum": 1.0,
+            "title": "Top K",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expression",
+          "start_date",
+          "end_date"
+        ],
+        "title": "FactorEvaluateRequestBody",
+        "type": "object"
+      },
+      "FactorEvaluateResponse": {
+        "additionalProperties": false,
+        "description": "Complete Factor Lab single-factor A-share practical diagnostics output.",
+        "properties": {
+          "avg_cross_section": {
+            "title": "Avg Cross Section",
+            "type": "number"
+          },
+          "avg_top_turnover": {
+            "title": "Avg Top Turnover",
+            "type": "number"
+          },
+          "bottom_holdings": {
+            "items": {
+              "$ref": "#/components/schemas/CrossSectionEntryResponse"
+            },
+            "title": "Bottom Holdings",
+            "type": "array"
+          },
+          "dates": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Dates",
+            "type": "array"
+          },
+          "dependencies": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Dependencies",
+            "type": "array"
+          },
+          "elapsed_ms": {
+            "title": "Elapsed Ms",
+            "type": "number"
+          },
+          "expression": {
+            "title": "Expression",
+            "type": "string"
+          },
+          "horizon_decay": {
+            "items": {
+              "$ref": "#/components/schemas/HorizonDecayPointResponse"
+            },
+            "title": "Horizon Decay",
+            "type": "array"
+          },
+          "ic_ir": {
+            "title": "Ic Ir",
+            "type": "number"
+          },
+          "ic_series": {
+            "items": {
+              "$ref": "#/components/schemas/RollingIrPointResponse"
+            },
+            "title": "Ic Series",
+            "type": "array"
+          },
+          "ic_std": {
+            "title": "Ic Std",
+            "type": "number"
+          },
+          "ic_t_stat": {
+            "title": "Ic T Stat",
+            "type": "number"
+          },
+          "ic_win_rate": {
+            "title": "Ic Win Rate",
+            "type": "number"
+          },
+          "industry_deviations": {
+            "items": {
+              "$ref": "#/components/schemas/DeviationBarItemResponse"
+            },
+            "title": "Industry Deviations",
+            "type": "array"
+          },
+          "latest_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Date"
+          },
+          "long_only_excess_annual": {
+            "title": "Long Only Excess Annual",
+            "type": "number"
+          },
+          "long_only_excess_nav": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Long Only Excess Nav",
+            "type": "array"
+          },
+          "long_only_excess_sharpe": {
+            "title": "Long Only Excess Sharpe",
+            "type": "number"
+          },
+          "long_only_net_excess_annual": {
+            "title": "Long Only Net Excess Annual",
+            "type": "number"
+          },
+          "long_only_net_excess_nav": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Long Only Net Excess Nav",
+            "type": "array"
+          },
+          "long_only_top_annual_return": {
+            "title": "Long Only Top Annual Return",
+            "type": "number"
+          },
+          "lookback": {
+            "title": "Lookback",
+            "type": "integer"
+          },
+          "mask_summary": {
+            "$ref": "#/components/schemas/TradableMaskSummaryResponse"
+          },
+          "mcap_deviations": {
+            "items": {
+              "$ref": "#/components/schemas/DeviationBarItemResponse"
+            },
+            "title": "Mcap Deviations",
+            "type": "array"
+          },
+          "mean_pearson_ic": {
+            "title": "Mean Pearson Ic",
+            "type": "number"
+          },
+          "mean_rank_ic": {
+            "title": "Mean Rank Ic",
+            "type": "number"
+          },
+          "monotonicity": {
+            "title": "Monotonicity",
+            "type": "number"
+          },
+          "monthly_ic": {
+            "items": {
+              "$ref": "#/components/schemas/MonthlyIcPointResponse"
+            },
+            "title": "Monthly Ic",
+            "type": "array"
+          },
+          "n_dates": {
+            "title": "N Dates",
+            "type": "integer"
+          },
+          "quantile_nav": {
+            "additionalProperties": {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "title": "Quantile Nav",
+            "type": "object"
+          },
+          "quantiles": {
+            "items": {
+              "$ref": "#/components/schemas/QuantilePerformanceResponse"
+            },
+            "title": "Quantiles",
+            "type": "array"
+          },
+          "rank_autocorrelation": {
+            "items": {
+              "$ref": "#/components/schemas/RankAutocorrPointResponse"
+            },
+            "title": "Rank Autocorrelation",
+            "type": "array"
+          },
+          "regime_ic": {
+            "items": {
+              "$ref": "#/components/schemas/RegimeIcPointResponse"
+            },
+            "title": "Regime Ic",
+            "type": "array"
+          },
+          "top_holdings": {
+            "items": {
+              "$ref": "#/components/schemas/CrossSectionEntryResponse"
+            },
+            "title": "Top Holdings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "expression",
+          "dependencies",
+          "lookback",
+          "elapsed_ms",
+          "mask_summary",
+          "n_dates",
+          "avg_cross_section",
+          "mean_rank_ic",
+          "ic_std",
+          "ic_ir",
+          "ic_t_stat",
+          "ic_win_rate",
+          "mean_pearson_ic",
+          "long_only_top_annual_return",
+          "long_only_excess_annual",
+          "long_only_net_excess_annual",
+          "long_only_excess_sharpe",
+          "avg_top_turnover",
+          "monotonicity",
+          "quantiles",
+          "dates",
+          "ic_series",
+          "monthly_ic",
+          "quantile_nav",
+          "long_only_excess_nav",
+          "long_only_net_excess_nav",
+          "horizon_decay",
+          "rank_autocorrelation",
+          "regime_ic",
+          "top_holdings",
+          "bottom_holdings",
+          "industry_deviations",
+          "mcap_deviations"
+        ],
+        "title": "FactorEvaluateResponse",
         "type": "object"
       },
       "FactorEvaluationInputResponse": {
@@ -23778,6 +25625,55 @@
         "title": "FactorEvaluationSeriesResponse",
         "type": "object"
       },
+      "FactorLabPresetResponse": {
+        "additionalProperties": false,
+        "description": "One cold-start preset factor expression.",
+        "properties": {
+          "asset_class": {
+            "enum": [
+              "stock",
+              "etf"
+            ],
+            "title": "Asset Class",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "expression": {
+            "title": "Expression",
+            "type": "string"
+          },
+          "holding_period": {
+            "title": "Holding Period",
+            "type": "integer"
+          },
+          "n_quantiles": {
+            "title": "N Quantiles",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "preset_id": {
+            "title": "Preset Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "preset_id",
+          "name",
+          "asset_class",
+          "expression",
+          "description",
+          "holding_period",
+          "n_quantiles"
+        ],
+        "title": "FactorLabPresetResponse",
+        "type": "object"
+      },
       "FactorLabelExclusionResponse": {
         "description": "Exact decision, exit, reason and affected instrument identities.",
         "properties": {
@@ -23817,6 +25713,131 @@
           "instrument_ids"
         ],
         "title": "FactorLabelExclusionResponse",
+        "type": "object"
+      },
+      "FactorMaskConfigRequest": {
+        "additionalProperties": false,
+        "description": "A-share tradable universe & minefield exclusion switches.",
+        "properties": {
+          "allowed_boards": {
+            "default": [
+              "MAIN",
+              "CHINEXT",
+              "STAR",
+              "BSE"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Boards",
+            "type": "array"
+          },
+          "exclude_one_word_limit": {
+            "default": true,
+            "title": "Exclude One Word Limit",
+            "type": "boolean"
+          },
+          "exclude_recent_earnings_loss_30d": {
+            "default": false,
+            "title": "Exclude Recent Earnings Loss 30D",
+            "type": "boolean"
+          },
+          "exclude_recent_holder_reduce_30d": {
+            "default": false,
+            "title": "Exclude Recent Holder Reduce 30D",
+            "type": "boolean"
+          },
+          "exclude_recent_unlock_30d": {
+            "default": false,
+            "title": "Exclude Recent Unlock 30D",
+            "type": "boolean"
+          },
+          "exclude_st": {
+            "default": true,
+            "title": "Exclude St",
+            "type": "boolean"
+          },
+          "exclude_suspended": {
+            "default": true,
+            "title": "Exclude Suspended",
+            "type": "boolean"
+          },
+          "min_adv_20d": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Min Adv 20D",
+            "type": "number"
+          },
+          "min_listing_days": {
+            "default": 60,
+            "maximum": 5000.0,
+            "minimum": 0.0,
+            "title": "Min Listing Days",
+            "type": "integer"
+          }
+        },
+        "title": "FactorMaskConfigRequest",
+        "type": "object"
+      },
+      "FactorPreprocessConfigRequest": {
+        "additionalProperties": false,
+        "description": "Canonical factor preprocessing toggles (MAD -> fill -> neutralize -> zscore).",
+        "properties": {
+          "fill_industry_median": {
+            "default": true,
+            "title": "Fill Industry Median",
+            "type": "boolean"
+          },
+          "mad_multiplier": {
+            "default": 3.0,
+            "exclusiveMinimum": 0.0,
+            "maximum": 20.0,
+            "title": "Mad Multiplier",
+            "type": "number"
+          },
+          "neutralize_industry_size": {
+            "default": false,
+            "title": "Neutralize Industry Size",
+            "type": "boolean"
+          },
+          "standardize": {
+            "default": true,
+            "title": "Standardize",
+            "type": "boolean"
+          },
+          "winsorize_mad": {
+            "default": true,
+            "title": "Winsorize Mad",
+            "type": "boolean"
+          }
+        },
+        "title": "FactorPreprocessConfigRequest",
+        "type": "object"
+      },
+      "FactorSchemaDictionaryResponse": {
+        "additionalProperties": false,
+        "description": "Complete Lake v2 field & DSL operator reference for the IDE.",
+        "properties": {
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/SchemaFieldDocResponse"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "operators": {
+            "items": {
+              "$ref": "#/components/schemas/OperatorDocResponse"
+            },
+            "title": "Operators",
+            "type": "array"
+          }
+        },
+        "required": [
+          "fields",
+          "operators"
+        ],
+        "title": "FactorSchemaDictionaryResponse",
         "type": "object"
       },
       "FallbackSourceActionRequest": {
@@ -23897,6 +25918,270 @@
           "duration_ms"
         ],
         "title": "FallbackSourceReceiptResponse",
+        "type": "object"
+      },
+      "FastScreenRequestBody": {
+        "additionalProperties": false,
+        "description": "Track 1 vectorized fast-screen request.",
+        "properties": {
+          "as_of_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of Date"
+          },
+          "asset_class": {
+            "$ref": "#/components/schemas/AssetClassParam",
+            "default": "stock"
+          },
+          "base_slippage_bps": {
+            "default": 2.0,
+            "maximum": 500.0,
+            "minimum": 0.0,
+            "title": "Base Slippage Bps",
+            "type": "number"
+          },
+          "commission_rate": {
+            "default": 0.0003,
+            "maximum": 0.05,
+            "minimum": 0.0,
+            "title": "Commission Rate",
+            "type": "number"
+          },
+          "end_date": {
+            "format": "date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "expression": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Expression",
+            "type": "string"
+          },
+          "impact_y": {
+            "default": 0.25,
+            "maximum": 5.0,
+            "minimum": 0.0,
+            "title": "Impact Y",
+            "type": "number"
+          },
+          "initial_cash": {
+            "default": 1000000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Initial Cash",
+            "type": "number"
+          },
+          "instrument_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instrument Ids"
+          },
+          "mask": {
+            "$ref": "#/components/schemas/FactorMaskConfigRequest"
+          },
+          "max_adv_participation": {
+            "default": 0.05,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Max Adv Participation",
+            "type": "number"
+          },
+          "preprocess": {
+            "$ref": "#/components/schemas/FactorPreprocessConfigRequest"
+          },
+          "price_mode": {
+            "$ref": "#/components/schemas/PriceModeParam",
+            "default": "next_open"
+          },
+          "rebalance_freq": {
+            "$ref": "#/components/schemas/RebalanceFreqParam",
+            "default": "weekly"
+          },
+          "rebalance_interval_days": {
+            "anyOf": [
+              {
+                "maximum": 244.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rebalance Interval Days"
+          },
+          "record_trial": {
+            "default": true,
+            "title": "Record Trial",
+            "type": "boolean"
+          },
+          "stamp_duty_rate": {
+            "default": 0.0005,
+            "maximum": 0.05,
+            "minimum": 0.0,
+            "title": "Stamp Duty Rate",
+            "type": "number"
+          },
+          "start_date": {
+            "format": "date",
+            "title": "Start Date",
+            "type": "string"
+          },
+          "strategy_family": {
+            "default": "adhoc_fast_screen",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Strategy Family",
+            "type": "string"
+          },
+          "top_k": {
+            "default": 20,
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "Top K",
+            "type": "integer"
+          },
+          "transfer_fee_rate": {
+            "default": 1e-05,
+            "maximum": 0.01,
+            "minimum": 0.0,
+            "title": "Transfer Fee Rate",
+            "type": "number"
+          }
+        },
+        "required": [
+          "expression",
+          "start_date",
+          "end_date"
+        ],
+        "title": "FastScreenRequestBody",
+        "type": "object"
+      },
+      "FastScreenResponse": {
+        "additionalProperties": false,
+        "description": "Track 1 vectorized fast-screen result with tearsheet and DSR.",
+        "properties": {
+          "adv_capped_orders": {
+            "title": "Adv Capped Orders",
+            "type": "integer"
+          },
+          "annual_return_pct": {
+            "title": "Annual Return Pct",
+            "type": "number"
+          },
+          "annual_volatility_pct": {
+            "title": "Annual Volatility Pct",
+            "type": "number"
+          },
+          "blocked_orders": {
+            "title": "Blocked Orders",
+            "type": "integer"
+          },
+          "calmar": {
+            "title": "Calmar",
+            "type": "number"
+          },
+          "cost_drag_pct": {
+            "title": "Cost Drag Pct",
+            "type": "number"
+          },
+          "dsr": {
+            "$ref": "#/components/schemas/DeflatedSharpeResponse"
+          },
+          "elapsed_ms": {
+            "title": "Elapsed Ms",
+            "type": "number"
+          },
+          "max_drawdown_pct": {
+            "title": "Max Drawdown Pct",
+            "type": "number"
+          },
+          "nav_series": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Nav Series",
+            "type": "array"
+          },
+          "sharpe": {
+            "title": "Sharpe",
+            "type": "number"
+          },
+          "strategy_family": {
+            "title": "Strategy Family",
+            "type": "string"
+          },
+          "tearsheet": {
+            "$ref": "#/components/schemas/TearsheetAnalyticsResponse"
+          },
+          "total_fees": {
+            "title": "Total Fees",
+            "type": "number"
+          },
+          "total_return_pct": {
+            "title": "Total Return Pct",
+            "type": "number"
+          },
+          "total_slippage": {
+            "title": "Total Slippage",
+            "type": "number"
+          },
+          "total_turnover": {
+            "title": "Total Turnover",
+            "type": "number"
+          },
+          "trial_count": {
+            "title": "Trial Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "strategy_family",
+          "trial_count",
+          "elapsed_ms",
+          "total_return_pct",
+          "annual_return_pct",
+          "annual_volatility_pct",
+          "sharpe",
+          "calmar",
+          "max_drawdown_pct",
+          "total_turnover",
+          "total_fees",
+          "total_slippage",
+          "cost_drag_pct",
+          "adv_capped_orders",
+          "blocked_orders",
+          "nav_series",
+          "dsr",
+          "tearsheet"
+        ],
+        "title": "FastScreenResponse",
         "type": "object"
       },
       "FedLiquidityPointResponse": {
@@ -26303,6 +28588,36 @@
         "title": "HoldoutSelectionReasonRequest",
         "type": "object"
       },
+      "HorizonDecayPointResponse": {
+        "additionalProperties": false,
+        "description": "IC and long-only excess across forward holding horizons.",
+        "properties": {
+          "horizon": {
+            "title": "Horizon",
+            "type": "integer"
+          },
+          "ic_ir": {
+            "title": "Ic Ir",
+            "type": "number"
+          },
+          "long_only_excess_annual": {
+            "title": "Long Only Excess Annual",
+            "type": "number"
+          },
+          "mean_ic": {
+            "title": "Mean Ic",
+            "type": "number"
+          }
+        },
+        "required": [
+          "horizon",
+          "mean_ic",
+          "ic_ir",
+          "long_only_excess_annual"
+        ],
+        "title": "HorizonDecayPointResponse",
+        "type": "object"
+      },
       "HttpTuple_IndustryRotationObservationRequest_": {
         "items": {
           "$ref": "#/components/schemas/IndustryRotationObservationRequest"
@@ -26393,7 +28708,8 @@
         "description": "冲击成本模型枚举。",
         "enum": [
           "none",
-          "volume_share"
+          "volume_share",
+          "square_root"
         ],
         "title": "ImpactModel",
         "type": "string"
@@ -30253,6 +32569,71 @@
         "title": "MonthlyIcCell",
         "type": "object"
       },
+      "MonthlyIcPointResponse": {
+        "additionalProperties": false,
+        "description": "Calendar month average IC cell.",
+        "properties": {
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "mean_ic": {
+            "title": "Mean Ic",
+            "type": "number"
+          },
+          "month": {
+            "title": "Month",
+            "type": "integer"
+          },
+          "year": {
+            "title": "Year",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "year",
+          "month",
+          "mean_ic",
+          "days"
+        ],
+        "title": "MonthlyIcPointResponse",
+        "type": "object"
+      },
+      "MonthlyReturnRowResponse": {
+        "additionalProperties": false,
+        "description": "Calendar year x 12 months return heatmap row.",
+        "properties": {
+          "months": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Months",
+            "type": "object"
+          },
+          "year": {
+            "title": "Year",
+            "type": "integer"
+          },
+          "ytd_pct": {
+            "title": "Ytd Pct",
+            "type": "number"
+          }
+        },
+        "required": [
+          "year",
+          "months",
+          "ytd_pct"
+        ],
+        "title": "MonthlyReturnRowResponse",
+        "type": "object"
+      },
       "NavPointResponse": {
         "description": "NAV 序列数据点.",
         "properties": {
@@ -30696,6 +33077,16 @@
         "title": "NormalizedPortfolioResponse",
         "type": "object"
       },
+      "NumericSweepParam": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "integer"
+          }
+        ]
+      },
       "ObservabilityStatus": {
         "description": "Active observability settings.",
         "properties": {
@@ -30815,6 +33206,46 @@
           "assumption"
         ],
         "title": "OperatePaperOrderBody",
+        "type": "object"
+      },
+      "OperatorDocResponse": {
+        "additionalProperties": false,
+        "description": "Single registered DSL operator reference entry.",
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "max_args": {
+            "title": "Max Args",
+            "type": "integer"
+          },
+          "min_args": {
+            "title": "Min Args",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "signature": {
+            "title": "Signature",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "category",
+          "signature",
+          "min_args",
+          "max_args",
+          "description"
+        ],
+        "title": "OperatorDocResponse",
         "type": "object"
       },
       "PaginationResponse": {
@@ -32406,6 +34837,330 @@
         "title": "PaperSignalSuggestionsResponse",
         "type": "object"
       },
+      "ParameterSweepCellResponse": {
+        "additionalProperties": false,
+        "description": "Single cell in a 2D parameter plateau heatmap.",
+        "properties": {
+          "annual_return_pct": {
+            "title": "Annual Return Pct",
+            "type": "number"
+          },
+          "calmar": {
+            "title": "Calmar",
+            "type": "number"
+          },
+          "max_drawdown_pct": {
+            "title": "Max Drawdown Pct",
+            "type": "number"
+          },
+          "nav_preview": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Nav Preview",
+            "type": "array"
+          },
+          "param_x": {
+            "$ref": "#/components/schemas/NumericSweepParam"
+          },
+          "param_y": {
+            "$ref": "#/components/schemas/NumericSweepParam"
+          },
+          "sharpe": {
+            "title": "Sharpe",
+            "type": "number"
+          },
+          "total_turnover": {
+            "title": "Total Turnover",
+            "type": "number"
+          },
+          "x_index": {
+            "title": "X Index",
+            "type": "integer"
+          },
+          "y_index": {
+            "title": "Y Index",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "x_index",
+          "y_index",
+          "param_x",
+          "param_y",
+          "sharpe",
+          "annual_return_pct",
+          "max_drawdown_pct",
+          "calmar",
+          "total_turnover",
+          "nav_preview"
+        ],
+        "title": "ParameterSweepCellResponse",
+        "type": "object"
+      },
+      "ParameterSweepRequestBody": {
+        "additionalProperties": false,
+        "description": "2D parameter plateau heatmap sweep request.",
+        "properties": {
+          "as_of_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of Date"
+          },
+          "asset_class": {
+            "$ref": "#/components/schemas/AssetClassParam",
+            "default": "stock"
+          },
+          "end_date": {
+            "format": "date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "expression_template": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Expression Template",
+            "type": "string"
+          },
+          "impact_y": {
+            "default": 0.25,
+            "maximum": 5.0,
+            "minimum": 0.0,
+            "title": "Impact Y",
+            "type": "number"
+          },
+          "initial_cash": {
+            "default": 1000000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Initial Cash",
+            "type": "number"
+          },
+          "instrument_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instrument Ids"
+          },
+          "mask": {
+            "$ref": "#/components/schemas/FactorMaskConfigRequest"
+          },
+          "max_adv_participation": {
+            "default": 0.05,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Max Adv Participation",
+            "type": "number"
+          },
+          "param_x_name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Param X Name",
+            "type": "string"
+          },
+          "param_x_values": {
+            "items": {
+              "$ref": "#/components/schemas/NumericSweepParam"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Param X Values",
+            "type": "array"
+          },
+          "param_y_name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Param Y Name",
+            "type": "string"
+          },
+          "param_y_values": {
+            "items": {
+              "$ref": "#/components/schemas/NumericSweepParam"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Param Y Values",
+            "type": "array"
+          },
+          "preprocess": {
+            "$ref": "#/components/schemas/FactorPreprocessConfigRequest"
+          },
+          "price_mode": {
+            "$ref": "#/components/schemas/PriceModeParam",
+            "default": "next_open"
+          },
+          "rebalance_freq": {
+            "$ref": "#/components/schemas/RebalanceFreqParam",
+            "default": "weekly"
+          },
+          "record_trials": {
+            "default": true,
+            "title": "Record Trials",
+            "type": "boolean"
+          },
+          "start_date": {
+            "format": "date",
+            "title": "Start Date",
+            "type": "string"
+          },
+          "strategy_family": {
+            "default": "adhoc_sweep",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Strategy Family",
+            "type": "string"
+          },
+          "top_k": {
+            "default": 20,
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "Top K",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expression_template",
+          "start_date",
+          "end_date",
+          "param_x_name",
+          "param_x_values",
+          "param_y_name",
+          "param_y_values"
+        ],
+        "title": "ParameterSweepRequestBody",
+        "type": "object"
+      },
+      "ParameterSweepResponse": {
+        "additionalProperties": false,
+        "description": "Complete 2D heatmap + plateau smoothness + DSR + CSCV PBO response.",
+        "properties": {
+          "best_x_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Best X Index"
+          },
+          "best_y_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Best Y Index"
+          },
+          "cells": {
+            "items": {
+              "$ref": "#/components/schemas/ParameterSweepCellResponse"
+            },
+            "title": "Cells",
+            "type": "array"
+          },
+          "dsr": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeflatedSharpeResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "elapsed_ms": {
+            "title": "Elapsed Ms",
+            "type": "number"
+          },
+          "param_x_name": {
+            "title": "Param X Name",
+            "type": "string"
+          },
+          "param_x_values": {
+            "items": {
+              "$ref": "#/components/schemas/NumericSweepParam"
+            },
+            "title": "Param X Values",
+            "type": "array"
+          },
+          "param_y_name": {
+            "title": "Param Y Name",
+            "type": "string"
+          },
+          "param_y_values": {
+            "items": {
+              "$ref": "#/components/schemas/NumericSweepParam"
+            },
+            "title": "Param Y Values",
+            "type": "array"
+          },
+          "pbo": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CscvPboResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "plateau_smoothness_score": {
+            "title": "Plateau Smoothness Score",
+            "type": "number"
+          },
+          "sharpe_grid": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Sharpe Grid",
+            "type": "array"
+          },
+          "strategy_family": {
+            "title": "Strategy Family",
+            "type": "string"
+          },
+          "trial_count": {
+            "title": "Trial Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "strategy_family",
+          "trial_count",
+          "param_x_name",
+          "param_x_values",
+          "param_y_name",
+          "param_y_values",
+          "cells",
+          "sharpe_grid",
+          "plateau_smoothness_score",
+          "elapsed_ms"
+        ],
+        "title": "ParameterSweepResponse",
+        "type": "object"
+      },
       "ParticipationPageResponse": {
         "additionalProperties": false,
         "description": "One explicit bounded page of a request's participation evidence.",
@@ -33342,6 +36097,14 @@
         "title": "PositionSnapshotResponse",
         "type": "object"
       },
+      "PriceModeParam": {
+        "enum": [
+          "next_open",
+          "next_vwap",
+          "close"
+        ],
+        "type": "string"
+      },
       "PublishStrategyVersionRequest": {
         "description": "Body for one evidence-gated strategy version publish.",
         "properties": {
@@ -33454,6 +36217,36 @@
         "title": "QuantileNavColumn",
         "type": "object"
       },
+      "QuantilePerformanceResponse": {
+        "additionalProperties": false,
+        "description": "Single quantile bucket summary.",
+        "properties": {
+          "annual_return": {
+            "title": "Annual Return",
+            "type": "number"
+          },
+          "avg_count": {
+            "title": "Avg Count",
+            "type": "number"
+          },
+          "mean_period_return": {
+            "title": "Mean Period Return",
+            "type": "number"
+          },
+          "quantile": {
+            "title": "Quantile",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "quantile",
+          "annual_return",
+          "mean_period_return",
+          "avg_count"
+        ],
+        "title": "QuantilePerformanceResponse",
+        "type": "object"
+      },
       "QueryClockBoundaryResponse": {
         "description": "Current server-side ``QueryClock`` temporal visibility boundary.",
         "properties": {
@@ -33483,6 +36276,26 @@
           "POST_CLOSE"
         ],
         "type": "string"
+      },
+      "RankAutocorrPointResponse": {
+        "additionalProperties": false,
+        "description": "Cross-sectional signal rank autocorrelation at a lag.",
+        "properties": {
+          "autocorr": {
+            "title": "Autocorr",
+            "type": "number"
+          },
+          "lag": {
+            "title": "Lag",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "lag",
+          "autocorr"
+        ],
+        "title": "RankAutocorrPointResponse",
+        "type": "object"
       },
       "ReactivateStrategyRequest": {
         "description": "Reactivate one published version with an optimistic pointer CAS guard.",
@@ -33572,6 +36385,14 @@
         ],
         "title": "ReadinessResponse",
         "type": "object"
+      },
+      "RebalanceFreqParam": {
+        "enum": [
+          "daily",
+          "weekly",
+          "monthly"
+        ],
+        "type": "string"
       },
       "ReconcilePaperSessionBody": {
         "additionalProperties": false,
@@ -33950,6 +36771,41 @@
         "title": "RegimeDiagnosticsResponse",
         "type": "object"
       },
+      "RegimeIcPointResponse": {
+        "additionalProperties": false,
+        "description": "Factor IC and long-only excess segmented by market/macro regime.",
+        "properties": {
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "ic_ir": {
+            "title": "Ic Ir",
+            "type": "number"
+          },
+          "long_only_excess_annual": {
+            "title": "Long Only Excess Annual",
+            "type": "number"
+          },
+          "mean_ic": {
+            "title": "Mean Ic",
+            "type": "number"
+          },
+          "regime": {
+            "title": "Regime",
+            "type": "string"
+          }
+        },
+        "required": [
+          "regime",
+          "mean_ic",
+          "ic_ir",
+          "long_only_excess_annual",
+          "days"
+        ],
+        "title": "RegimeIcPointResponse",
+        "type": "object"
+      },
       "RegimeIndicatorResponse": {
         "description": "One normalized input used by the frozen regime model.",
         "properties": {
@@ -34010,6 +36866,51 @@
           "indicators"
         ],
         "title": "RegimeObservationResponse",
+        "type": "object"
+      },
+      "RegimePerformanceRowResponse": {
+        "additionalProperties": false,
+        "description": "Market regime performance slice.",
+        "properties": {
+          "annual_return_pct": {
+            "title": "Annual Return Pct",
+            "type": "number"
+          },
+          "annual_volatility_pct": {
+            "title": "Annual Volatility Pct",
+            "type": "number"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "max_drawdown_pct": {
+            "title": "Max Drawdown Pct",
+            "type": "number"
+          },
+          "regime": {
+            "title": "Regime",
+            "type": "string"
+          },
+          "sharpe": {
+            "title": "Sharpe",
+            "type": "number"
+          },
+          "win_rate_pct": {
+            "title": "Win Rate Pct",
+            "type": "number"
+          }
+        },
+        "required": [
+          "regime",
+          "days",
+          "annual_return_pct",
+          "annual_volatility_pct",
+          "sharpe",
+          "max_drawdown_pct",
+          "win_rate_pct"
+        ],
+        "title": "RegimePerformanceRowResponse",
         "type": "object"
       },
       "RegimeTransitionResponse": {
@@ -34625,6 +37526,18 @@
         "additionalProperties": false,
         "description": "One saved research conclusion bound to explicit compared run identities.",
         "properties": {
+          "baseline_run_id": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Run Id"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -34641,6 +37554,18 @@
             "title": "Judgment Id",
             "type": "string"
           },
+          "pinned_date": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinned Date"
+          },
           "run_ids": {
             "items": {
               "type": "string"
@@ -34652,6 +37577,30 @@
           "schema_version": {
             "title": "Schema Version",
             "type": "integer"
+          },
+          "selected_end_date": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected End Date"
+          },
+          "selected_start_date": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Start Date"
           },
           "strategy_id": {
             "anyOf": [
@@ -34676,6 +37625,18 @@
               }
             ],
             "title": "Strategy Version"
+          },
+          "variant_run_id": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant Run Id"
           }
         },
         "required": [
@@ -34692,6 +37653,18 @@
         "additionalProperties": false,
         "description": "Compact judgment summary for the reopen list.",
         "properties": {
+          "baseline_run_id": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Run Id"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -34708,6 +37681,18 @@
             "title": "Judgment Id",
             "type": "string"
           },
+          "pinned_date": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinned Date"
+          },
           "run_ids": {
             "items": {
               "type": "string"
@@ -34715,6 +37700,30 @@
             "minItems": 1,
             "title": "Run Ids",
             "type": "array"
+          },
+          "selected_end_date": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected End Date"
+          },
+          "selected_start_date": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Start Date"
           },
           "strategy_id": {
             "anyOf": [
@@ -34739,6 +37748,18 @@
               }
             ],
             "title": "Strategy Version"
+          },
+          "variant_run_id": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant Run Id"
           }
         },
         "required": [
@@ -35020,6 +38041,102 @@
         "title": "ReviewSelectionTraceRefResponse",
         "type": "object"
       },
+      "RollingIrPointResponse": {
+        "additionalProperties": false,
+        "description": "Single date on the daily IC / rolling IR curve.",
+        "properties": {
+          "ic": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ic"
+          },
+          "rolling_ir": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rolling Ir"
+          },
+          "trade_date": {
+            "title": "Trade Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trade_date"
+        ],
+        "title": "RollingIrPointResponse",
+        "type": "object"
+      },
+      "RollingMetricPointResponse": {
+        "additionalProperties": false,
+        "description": "Single rolling 60d/120d Sharpe & Beta point.",
+        "properties": {
+          "rolling_beta_60d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rolling Beta 60D"
+          },
+          "rolling_excess_60d_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rolling Excess 60D Pct"
+          },
+          "rolling_sharpe_120d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rolling Sharpe 120D"
+          },
+          "rolling_sharpe_60d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rolling Sharpe 60D"
+          },
+          "trade_date": {
+            "title": "Trade Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trade_date"
+        ],
+        "title": "RollingMetricPointResponse",
+        "type": "object"
+      },
       "RunResponse": {
         "description": "运行记录响应.",
         "properties": {
@@ -35240,6 +38357,51 @@
           "constraint_findings"
         ],
         "title": "ScenarioRiskPreviewResponse",
+        "type": "object"
+      },
+      "SchemaFieldDocResponse": {
+        "additionalProperties": false,
+        "description": "Single Lake v2 field reference entry.",
+        "properties": {
+          "dataset": {
+            "title": "Dataset",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "namespace": {
+            "title": "Namespace",
+            "type": "string"
+          },
+          "pit_rule": {
+            "title": "Pit Rule",
+            "type": "string"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          },
+          "wave": {
+            "title": "Wave",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "namespace",
+          "label",
+          "unit",
+          "dataset",
+          "wave",
+          "pit_rule"
+        ],
+        "title": "SchemaFieldDocResponse",
         "type": "object"
       },
       "SelectionCandidateResponse": {
@@ -36518,6 +39680,43 @@
         "title": "StrategyAuthorTestResponse",
         "type": "object"
       },
+      "StrategyBlock2DraftResponse": {
+        "additionalProperties": false,
+        "description": "Handoff draft payload for Strategy Studio Block 2.",
+        "properties": {
+          "asset_class": {
+            "$ref": "#/components/schemas/AssetClassParam"
+          },
+          "combine_method": {
+            "$ref": "#/components/schemas/CombineMethodParam"
+          },
+          "composite_expression": {
+            "title": "Composite Expression",
+            "type": "string"
+          },
+          "factors": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Factors",
+            "type": "array"
+          },
+          "holding_period": {
+            "title": "Holding Period",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "combine_method",
+          "asset_class",
+          "factors",
+          "holding_period",
+          "composite_expression"
+        ],
+        "title": "StrategyBlock2DraftResponse",
+        "type": "object"
+      },
       "StrategyGovernanceEventResponse": {
         "additionalProperties": false,
         "description": "Exact append-only decision or activation event projection.",
@@ -37217,6 +40416,19 @@
         "title": "SubmitReviewRequest",
         "type": "object"
       },
+      "SweepParamValue": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "integer"
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
       "SystemDataHealthResponse": {
         "description": "Full System v2 data health payload for ``GET /api/v1/system/data-health``.",
         "properties": {
@@ -37382,6 +40594,56 @@
           "observability"
         ],
         "title": "SystemStatusResponse",
+        "type": "object"
+      },
+      "TearsheetAnalyticsResponse": {
+        "additionalProperties": false,
+        "description": "Extended 5-dimension tearsheet analytics.",
+        "properties": {
+          "capacity_curve": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CapacityCurvePointResponse"
+            },
+            "title": "Capacity Curve",
+            "type": "array"
+          },
+          "monthly_returns": {
+            "items": {
+              "$ref": "#/components/schemas/MonthlyReturnRowResponse"
+            },
+            "title": "Monthly Returns",
+            "type": "array"
+          },
+          "regime_performance": {
+            "items": {
+              "$ref": "#/components/schemas/RegimePerformanceRowResponse"
+            },
+            "title": "Regime Performance",
+            "type": "array"
+          },
+          "rolling_metrics": {
+            "items": {
+              "$ref": "#/components/schemas/RollingMetricPointResponse"
+            },
+            "title": "Rolling Metrics",
+            "type": "array"
+          },
+          "top_drawdowns": {
+            "items": {
+              "$ref": "#/components/schemas/DrawdownAnatomyResponse"
+            },
+            "title": "Top Drawdowns",
+            "type": "array"
+          }
+        },
+        "required": [
+          "top_drawdowns",
+          "monthly_returns",
+          "rolling_metrics",
+          "regime_performance"
+        ],
+        "title": "TearsheetAnalyticsResponse",
         "type": "object"
       },
       "TechnicalAnalysisConflictResponse": {
@@ -38637,6 +41899,71 @@
         "title": "TopListRow",
         "type": "object"
       },
+      "TradableMaskSummaryResponse": {
+        "additionalProperties": false,
+        "description": "Breakdown of rows filtered out by the A-share tradable mask.",
+        "properties": {
+          "eligible_rows": {
+            "title": "Eligible Rows",
+            "type": "integer"
+          },
+          "excluded_board": {
+            "title": "Excluded Board",
+            "type": "integer"
+          },
+          "excluded_earnings_loss": {
+            "title": "Excluded Earnings Loss",
+            "type": "integer"
+          },
+          "excluded_holder_reduce": {
+            "title": "Excluded Holder Reduce",
+            "type": "integer"
+          },
+          "excluded_low_adv": {
+            "title": "Excluded Low Adv",
+            "type": "integer"
+          },
+          "excluded_new_listing": {
+            "title": "Excluded New Listing",
+            "type": "integer"
+          },
+          "excluded_one_word_limit": {
+            "title": "Excluded One Word Limit",
+            "type": "integer"
+          },
+          "excluded_st": {
+            "title": "Excluded St",
+            "type": "integer"
+          },
+          "excluded_suspended": {
+            "title": "Excluded Suspended",
+            "type": "integer"
+          },
+          "excluded_unlock": {
+            "title": "Excluded Unlock",
+            "type": "integer"
+          },
+          "total_rows": {
+            "title": "Total Rows",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total_rows",
+          "eligible_rows",
+          "excluded_st",
+          "excluded_suspended",
+          "excluded_new_listing",
+          "excluded_one_word_limit",
+          "excluded_board",
+          "excluded_low_adv",
+          "excluded_unlock",
+          "excluded_holder_reduce",
+          "excluded_earnings_loss"
+        ],
+        "title": "TradableMaskSummaryResponse",
+        "type": "object"
+      },
       "TradeIntentResponse": {
         "description": "交易意图响应.",
         "properties": {
@@ -38715,6 +42042,18 @@
       "TradeResponse": {
         "description": "成交记录响应.",
         "properties": {
+          "commission": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "佣金",
+            "title": "Commission"
+          },
           "direction": {
             "default": "",
             "description": "交易方向 (buy/sell)",
@@ -38763,11 +42102,71 @@
             "title": "Quantity",
             "type": "number"
           },
+          "slippage": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "滑点成本",
+            "title": "Slippage"
+          },
+          "stamp_duty": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "印花税",
+            "title": "Stamp Duty"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "证券代码",
+            "title": "Symbol"
+          },
+          "total_fee": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "费用合计",
+            "title": "Total Fee"
+          },
           "trade_date": {
             "default": "",
             "description": "成交日期 (YYYY-MM-DD)",
             "title": "Trade Date",
             "type": "string"
+          },
+          "transfer_fee": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "过户费",
+            "title": "Transfer Fee"
           }
         },
         "title": "TradeResponse",
@@ -39073,6 +42472,295 @@
           "reason"
         ],
         "title": "VoidFillRequest",
+        "type": "object"
+      },
+      "WalkForwardFoldResponse": {
+        "additionalProperties": false,
+        "description": "Single Walk-Forward fold IS vs OOS result.",
+        "properties": {
+          "best_params": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SweepParamValue"
+            },
+            "title": "Best Params",
+            "type": "object"
+          },
+          "fold_index": {
+            "title": "Fold Index",
+            "type": "integer"
+          },
+          "in_sample_sharpe": {
+            "title": "In Sample Sharpe",
+            "type": "number"
+          },
+          "out_of_sample_annual_return_pct": {
+            "title": "Out Of Sample Annual Return Pct",
+            "type": "number"
+          },
+          "out_of_sample_max_drawdown_pct": {
+            "title": "Out Of Sample Max Drawdown Pct",
+            "type": "number"
+          },
+          "out_of_sample_sharpe": {
+            "title": "Out Of Sample Sharpe",
+            "type": "number"
+          },
+          "test_end": {
+            "title": "Test End",
+            "type": "string"
+          },
+          "test_start": {
+            "title": "Test Start",
+            "type": "string"
+          },
+          "train_end": {
+            "title": "Train End",
+            "type": "string"
+          },
+          "train_start": {
+            "title": "Train Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fold_index",
+          "train_start",
+          "train_end",
+          "test_start",
+          "test_end",
+          "in_sample_sharpe",
+          "out_of_sample_sharpe",
+          "out_of_sample_annual_return_pct",
+          "out_of_sample_max_drawdown_pct",
+          "best_params"
+        ],
+        "title": "WalkForwardFoldResponse",
+        "type": "object"
+      },
+      "WalkForwardRequestBody": {
+        "additionalProperties": false,
+        "description": "Flexible Walk-Forward Purge/Embargo request (zero 96m/37m hard gates).",
+        "properties": {
+          "as_of_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of Date"
+          },
+          "asset_class": {
+            "$ref": "#/components/schemas/AssetClassParam",
+            "default": "stock"
+          },
+          "embargo_days": {
+            "default": 5,
+            "maximum": 120.0,
+            "minimum": 0.0,
+            "title": "Embargo Days",
+            "type": "integer"
+          },
+          "end_date": {
+            "format": "date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "expanding": {
+            "default": false,
+            "title": "Expanding",
+            "type": "boolean"
+          },
+          "expression_template": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Expression Template",
+            "type": "string"
+          },
+          "impact_y": {
+            "default": 0.25,
+            "maximum": 5.0,
+            "minimum": 0.0,
+            "title": "Impact Y",
+            "type": "number"
+          },
+          "initial_cash": {
+            "default": 1000000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Initial Cash",
+            "type": "number"
+          },
+          "instrument_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instrument Ids"
+          },
+          "mask": {
+            "$ref": "#/components/schemas/FactorMaskConfigRequest"
+          },
+          "max_adv_participation": {
+            "default": 0.05,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Max Adv Participation",
+            "type": "number"
+          },
+          "param_name": {
+            "default": "top_k",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Param Name",
+            "type": "string"
+          },
+          "param_values": {
+            "items": {
+              "$ref": "#/components/schemas/SweepParamValue"
+            },
+            "maxItems": 15,
+            "minItems": 1,
+            "title": "Param Values",
+            "type": "array"
+          },
+          "preprocess": {
+            "$ref": "#/components/schemas/FactorPreprocessConfigRequest"
+          },
+          "price_mode": {
+            "$ref": "#/components/schemas/PriceModeParam",
+            "default": "next_open"
+          },
+          "purge_days": {
+            "default": 5,
+            "maximum": 120.0,
+            "minimum": 0.0,
+            "title": "Purge Days",
+            "type": "integer"
+          },
+          "rebalance_freq": {
+            "$ref": "#/components/schemas/RebalanceFreqParam",
+            "default": "weekly"
+          },
+          "start_date": {
+            "format": "date",
+            "title": "Start Date",
+            "type": "string"
+          },
+          "step_days": {
+            "anyOf": [
+              {
+                "maximum": 1000.0,
+                "minimum": 5.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step Days"
+          },
+          "strategy_family": {
+            "default": "adhoc_walk_forward",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Strategy Family",
+            "type": "string"
+          },
+          "test_days": {
+            "default": 60,
+            "maximum": 1000.0,
+            "minimum": 5.0,
+            "title": "Test Days",
+            "type": "integer"
+          },
+          "top_k": {
+            "default": 20,
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "Top K",
+            "type": "integer"
+          },
+          "train_days": {
+            "default": 244,
+            "maximum": 2500.0,
+            "minimum": 10.0,
+            "title": "Train Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expression_template",
+          "start_date",
+          "end_date"
+        ],
+        "title": "WalkForwardRequestBody",
+        "type": "object"
+      },
+      "WalkForwardResponse": {
+        "additionalProperties": false,
+        "description": "Aggregated Walk-Forward validation & DSR response.",
+        "properties": {
+          "combined_oos_return_pct": {
+            "title": "Combined Oos Return Pct",
+            "type": "number"
+          },
+          "combined_oos_sharpe": {
+            "title": "Combined Oos Sharpe",
+            "type": "number"
+          },
+          "dsr": {
+            "$ref": "#/components/schemas/DeflatedSharpeResponse"
+          },
+          "elapsed_ms": {
+            "title": "Elapsed Ms",
+            "type": "number"
+          },
+          "folds": {
+            "items": {
+              "$ref": "#/components/schemas/WalkForwardFoldResponse"
+            },
+            "title": "Folds",
+            "type": "array"
+          },
+          "is_oos_sharpe_ratio": {
+            "title": "Is Oos Sharpe Ratio",
+            "type": "number"
+          },
+          "oos_positive_fold_ratio": {
+            "title": "Oos Positive Fold Ratio",
+            "type": "number"
+          },
+          "oos_sharpe_mean": {
+            "title": "Oos Sharpe Mean",
+            "type": "number"
+          },
+          "oos_sharpe_median": {
+            "title": "Oos Sharpe Median",
+            "type": "number"
+          }
+        },
+        "required": [
+          "folds",
+          "oos_sharpe_mean",
+          "oos_sharpe_median",
+          "oos_positive_fold_ratio",
+          "is_oos_sharpe_ratio",
+          "combined_oos_return_pct",
+          "combined_oos_sharpe",
+          "dsr",
+          "elapsed_ms"
+        ],
+        "title": "WalkForwardResponse",
         "type": "object"
       },
       "WatchlistAlertResponse": {
@@ -42452,6 +46140,240 @@
         "x-ditto-maturity": "experimental"
       }
     },
+    "/api/v1/backtests/capacity-curve": {
+      "post": {
+        "description": "Compute strategy capacity curve across capital tiers (e.g. 500k/5M/20M CNY).\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "backtests_compute_capacity_curve",
+        "parameters": [
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CapacityCurveRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_CapacityCurveResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Compute Capacity Curve Route",
+        "tags": [
+          "backtests"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
+    "/api/v1/backtests/fast-screen": {
+      "post": {
+        "description": "Run Track 1 vectorized fast-screen (<3s 10y full market) with DSR & tearsheet.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "backtests_run_fast_screen",
+        "parameters": [
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FastScreenRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_FastScreenResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Run Fast Screen",
+        "tags": [
+          "backtests"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
     "/api/v1/backtests/historical-coverage": {
       "get": {
         "description": "Qualify an exact publication against the strategy's runtime inputs.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
@@ -43027,6 +46949,230 @@
           }
         },
         "summary": "Get Data Lineage Graph",
+        "tags": [
+          "backtests"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
+    "/api/v1/backtests/parameter-sweep": {
+      "post": {
+        "description": "Run Track 1 2D parameter plateau heatmap with cumulative DSR & CSCV PBO.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "backtests_run_parameter_sweep",
+        "parameters": [
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ParameterSweepRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_ParameterSweepResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Run Parameter Sweep",
+        "tags": [
+          "backtests"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
+    "/api/v1/backtests/recipes": {
+      "get": {
+        "description": "Return built-in classic A-share & ETF backtest recipes.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "backtests_list_classic_recipes",
+        "parameters": [
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_tuple_ClassicBacktestRecipeResponse__________"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "List Classic Recipes",
         "tags": [
           "backtests"
         ],
@@ -45425,6 +49571,25 @@
             }
           },
           {
+            "description": "精确单日成交与逐项费用筛选(YYYY-MM-DD)",
+            "in": "query",
+            "name": "trade_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "精确单日成交与逐项费用筛选(YYYY-MM-DD)",
+              "title": "Trade Date"
+            }
+          },
+          {
             "description": "每页数量",
             "in": "query",
             "name": "limit",
@@ -45547,6 +49712,123 @@
           }
         },
         "summary": "Get Trades",
+        "tags": [
+          "backtests"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
+    "/api/v1/backtests/walk-forward": {
+      "post": {
+        "description": "Run flexible Walk-Forward validation with Purge & Embargo.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "backtests_run_walk_forward",
+        "parameters": [
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WalkForwardRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_WalkForwardResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Run Walk Forward",
         "tags": [
           "backtests"
         ],
@@ -62268,6 +66550,571 @@
           }
         },
         "summary": "List Research Factors",
+        "tags": [
+          "research"
+        ],
+        "x-ditto-maturity": "experimental"
+      }
+    },
+    "/api/v1/research/factors/combine": {
+      "post": {
+        "description": "Combine 2-6 factors with Drop-One marginal attribution and Block 2 draft.\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
+        "operationId": "research_combine_factors",
+        "parameters": [
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FactorCombineRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_FactorCombineResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Combine Factors",
+        "tags": [
+          "research"
+        ],
+        "x-ditto-maturity": "experimental"
+      }
+    },
+    "/api/v1/research/factors/correlation-matrix": {
+      "post": {
+        "description": "Compute cross-sectional Spearman rank correlation matrix across factors.\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
+        "operationId": "research_compute_factor_correlation_matrix",
+        "parameters": [
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FactorCorrelationRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_FactorCorrelationMatrixResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Compute Factor Correlation Matrix",
+        "tags": [
+          "research"
+        ],
+        "x-ditto-maturity": "experimental"
+      }
+    },
+    "/api/v1/research/factors/evaluate": {
+      "post": {
+        "description": "Compile and evaluate a factor DSL expression in memory.\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
+        "operationId": "research_evaluate_factor_expression",
+        "parameters": [
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FactorEvaluateRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_FactorEvaluateResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Evaluate Factor Expression",
+        "tags": [
+          "research"
+        ],
+        "x-ditto-maturity": "experimental"
+      }
+    },
+    "/api/v1/research/factors/presets": {
+      "get": {
+        "description": "Return built-in cold-start Factor Lab expression presets.\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
+        "operationId": "research_list_factor_presets",
+        "parameters": [
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_tuple_FactorLabPresetResponse__________"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "List Factor Presets",
+        "tags": [
+          "research"
+        ],
+        "x-ditto-maturity": "experimental"
+      }
+    },
+    "/api/v1/research/factors/schema-dictionary": {
+      "get": {
+        "description": "Return Lake v2 field dictionary and registered DSL operator reference.\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
+        "operationId": "research_get_factor_schema_dictionary",
+        "parameters": [
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_FactorSchemaDictionaryResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Get Factor Schema Dictionary",
         "tags": [
           "research"
         ],

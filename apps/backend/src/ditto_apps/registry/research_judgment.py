@@ -41,6 +41,11 @@ class AnalysisResearchJudgmentFactory:
             created_at=material.created_at,
             strategy_id=material.strategy_id,
             strategy_version=material.strategy_version,
+            baseline_run_id=material.baseline_run_id,
+            variant_run_id=material.variant_run_id,
+            selected_start_date=material.selected_start_date,
+            selected_end_date=material.selected_end_date,
+            pinned_date=material.pinned_date,
         )
 
 

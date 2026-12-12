@@ -16,7 +16,7 @@
   "counts": {
     "DEFER/PLANNED": 1,
     "EQUIVALENT/IMPLEMENTED": 6,
-    "IMPLEMENT/IMPLEMENTED": 44
+    "IMPLEMENT/IMPLEMENTED": 49
   },
   "approval_required": {
     "status": "APPROVED",
@@ -1364,6 +1364,242 @@
       "responses": {
         "200": {
           "$ref": "#/components/schemas/APIResponse_list_FactorDescriptorResponse__"
+        },
+        "400": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "403": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "404": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "409": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "422": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "500": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "default": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        }
+      },
+      "parameters": [
+        {
+          "name": "X-Ditto-API-Contract-Version",
+          "in": "header",
+          "required": false,
+          "schema": {
+            "const": "v1",
+            "type": "string",
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "title": "X-Ditto-Api-Contract-Version"
+          }
+        }
+      ],
+      "maturity": "experimental"
+    },
+    {
+      "operation_id": "research_combine_factors",
+      "method": "POST",
+      "path": "/api/v1/research/factors/combine",
+      "request_body_schema": {
+        "$ref": "#/components/schemas/FactorCombineRequestBody"
+      },
+      "responses": {
+        "200": {
+          "$ref": "#/components/schemas/APIResponse_FactorCombineResponse_"
+        },
+        "400": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "403": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "404": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "409": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "422": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "500": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "default": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        }
+      },
+      "parameters": [
+        {
+          "name": "X-Ditto-API-Contract-Version",
+          "in": "header",
+          "required": false,
+          "schema": {
+            "const": "v1",
+            "type": "string",
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "title": "X-Ditto-Api-Contract-Version"
+          }
+        }
+      ],
+      "maturity": "experimental"
+    },
+    {
+      "operation_id": "research_compute_factor_correlation_matrix",
+      "method": "POST",
+      "path": "/api/v1/research/factors/correlation-matrix",
+      "request_body_schema": {
+        "$ref": "#/components/schemas/FactorCorrelationRequestBody"
+      },
+      "responses": {
+        "200": {
+          "$ref": "#/components/schemas/APIResponse_FactorCorrelationMatrixResponse_"
+        },
+        "400": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "403": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "404": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "409": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "422": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "500": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "default": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        }
+      },
+      "parameters": [
+        {
+          "name": "X-Ditto-API-Contract-Version",
+          "in": "header",
+          "required": false,
+          "schema": {
+            "const": "v1",
+            "type": "string",
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "title": "X-Ditto-Api-Contract-Version"
+          }
+        }
+      ],
+      "maturity": "experimental"
+    },
+    {
+      "operation_id": "research_evaluate_factor_expression",
+      "method": "POST",
+      "path": "/api/v1/research/factors/evaluate",
+      "request_body_schema": {
+        "$ref": "#/components/schemas/FactorEvaluateRequestBody"
+      },
+      "responses": {
+        "200": {
+          "$ref": "#/components/schemas/APIResponse_FactorEvaluateResponse_"
+        },
+        "400": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "403": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "404": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "409": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "422": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "500": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "default": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        }
+      },
+      "parameters": [
+        {
+          "name": "X-Ditto-API-Contract-Version",
+          "in": "header",
+          "required": false,
+          "schema": {
+            "const": "v1",
+            "type": "string",
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "title": "X-Ditto-Api-Contract-Version"
+          }
+        }
+      ],
+      "maturity": "experimental"
+    },
+    {
+      "operation_id": "research_list_factor_presets",
+      "method": "GET",
+      "path": "/api/v1/research/factors/presets",
+      "request_body_schema": null,
+      "responses": {
+        "200": {
+          "$ref": "#/components/schemas/APIResponse_tuple_FactorLabPresetResponse__________"
+        },
+        "400": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "403": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "404": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "409": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "422": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "500": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        },
+        "default": {
+          "$ref": "#/components/schemas/ErrorResponse"
+        }
+      },
+      "parameters": [
+        {
+          "name": "X-Ditto-API-Contract-Version",
+          "in": "header",
+          "required": false,
+          "schema": {
+            "const": "v1",
+            "type": "string",
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "title": "X-Ditto-Api-Contract-Version"
+          }
+        }
+      ],
+      "maturity": "experimental"
+    },
+    {
+      "operation_id": "research_get_factor_schema_dictionary",
+      "method": "GET",
+      "path": "/api/v1/research/factors/schema-dictionary",
+      "request_body_schema": null,
+      "responses": {
+        "200": {
+          "$ref": "#/components/schemas/APIResponse_FactorSchemaDictionaryResponse_"
         },
         "400": {
           "$ref": "#/components/schemas/ErrorResponse"
@@ -5389,6 +5625,166 @@
       },
       "page_consumers": [
         "Strategy Studio validation panel"
+      ],
+      "controversy_topic": null
+    },
+    {
+      "operation_id": "research_evaluate_factor_expression",
+      "design_method": "POST",
+      "design_path": "/api/v1/research/factors/evaluate",
+      "disposition": "IMPLEMENT",
+      "runtime_method": "POST",
+      "runtime_path": "/api/v1/research/factors/evaluate",
+      "equivalent_operation_id": null,
+      "implementation_state": "IMPLEMENTED",
+      "closing_task": null,
+      "dod": [
+        10,
+        17
+      ],
+      "reason": "Runtime-only personal-workstation addition (local-176 Batch 2A): zero-materialization in-memory Polars factor DSL v2 evaluation with tradable-pool mask, preprocessing pipeline, and A-share practical diagnostics.",
+      "origins": [
+        "PERSONAL_QUANT_WORKSTATION",
+        "RUNTIME_ONLY"
+      ],
+      "contracts": {
+        "request_identity": "FactorEvaluateRequestBody (expression, date window, universe/mask, preprocessing switches, horizons, benchmark/cost settings).",
+        "response_dto": "APIResponse[FactorEvaluateResponse] with A-share long-only top-group excess, IC/IR, quantile turnover, rank autocorrelation, macro regime IC, and latest top/bottom cross-section.",
+        "error_codes": "400/422 FACTOR_DSL_INVALID or input validation error; 500 internal error.",
+        "idempotency": "Pure read-only in-memory evaluation with no persistent mutation.",
+        "revision_etag": "Stateless analytical evaluation; no mutable ETag.",
+        "maturity": "experimental"
+      },
+      "page_consumers": [
+        "Factor Lab IDE (/research/factors)"
+      ],
+      "controversy_topic": null
+    },
+    {
+      "operation_id": "research_combine_factors",
+      "design_method": "POST",
+      "design_path": "/api/v1/research/factors/combine",
+      "disposition": "IMPLEMENT",
+      "runtime_method": "POST",
+      "runtime_path": "/api/v1/research/factors/combine",
+      "equivalent_operation_id": null,
+      "implementation_state": "IMPLEMENTED",
+      "closing_task": null,
+      "dod": [
+        10,
+        17
+      ],
+      "reason": "Runtime-only personal-workstation addition (local-176 Batch 2A): lightweight multi-factor combiner supporting equal-weight, ICIR-weighted, and sequential orthogonalization plus Drop-One marginal contribution.",
+      "origins": [
+        "PERSONAL_QUANT_WORKSTATION",
+        "RUNTIME_ONLY"
+      ],
+      "contracts": {
+        "request_identity": "FactorCombineRequestBody (named factor expressions, combination method, date window, mask/preprocessing options).",
+        "response_dto": "APIResponse[FactorCombineResponse] with combined diagnostics, resolved weights, and Drop-One marginal attribution.",
+        "error_codes": "400/422 FACTOR_DSL_INVALID or input validation error; 500 internal error.",
+        "idempotency": "Pure read-only in-memory evaluation with no persistent mutation.",
+        "revision_etag": "Stateless analytical evaluation; no mutable ETag.",
+        "maturity": "experimental"
+      },
+      "page_consumers": [
+        "Factor Lab IDE multi-factor combiner (/research/factors)"
+      ],
+      "controversy_topic": null
+    },
+    {
+      "operation_id": "research_compute_factor_correlation_matrix",
+      "design_method": "POST",
+      "design_path": "/api/v1/research/factors/correlation-matrix",
+      "disposition": "IMPLEMENT",
+      "runtime_method": "POST",
+      "runtime_path": "/api/v1/research/factors/correlation-matrix",
+      "equivalent_operation_id": null,
+      "implementation_state": "IMPLEMENTED",
+      "closing_task": null,
+      "dod": [
+        10,
+        17
+      ],
+      "reason": "Runtime-only personal-workstation addition (local-176 Batch 2A): compute cross-sectional Spearman/Pearson correlation matrix across multiple factor expressions.",
+      "origins": [
+        "PERSONAL_QUANT_WORKSTATION",
+        "RUNTIME_ONLY"
+      ],
+      "contracts": {
+        "request_identity": "FactorCorrelationRequestBody (named factor expressions, date window, correlation method, mask/preprocessing options).",
+        "response_dto": "APIResponse[FactorCorrelationMatrixResponse] with factor names and symmetric N x N correlation matrix.",
+        "error_codes": "400/422 FACTOR_DSL_INVALID or input validation error; 500 internal error.",
+        "idempotency": "Pure read-only in-memory evaluation with no persistent mutation.",
+        "revision_etag": "Stateless analytical evaluation; no mutable ETag.",
+        "maturity": "experimental"
+      },
+      "page_consumers": [
+        "Factor Lab IDE correlation heatmap (/research/factors)"
+      ],
+      "controversy_topic": null
+    },
+    {
+      "operation_id": "research_get_factor_schema_dictionary",
+      "design_method": "GET",
+      "design_path": "/api/v1/research/factors/schema-dictionary",
+      "disposition": "IMPLEMENT",
+      "runtime_method": "GET",
+      "runtime_path": "/api/v1/research/factors/schema-dictionary",
+      "equivalent_operation_id": null,
+      "implementation_state": "IMPLEMENTED",
+      "closing_task": null,
+      "dod": [
+        10,
+        17
+      ],
+      "reason": "Runtime-only personal-workstation addition (local-176 Batch 2A): expose canonical eq/fin/etf/macro field dictionary and DSL v2 operator reference for Factor Lab IDE autocomplete and click-to-insert sidebar.",
+      "origins": [
+        "PERSONAL_QUANT_WORKSTATION",
+        "RUNTIME_ONLY"
+      ],
+      "contracts": {
+        "request_identity": "Read-only catalog query with optional X-Ditto-API-Contract-Version header.",
+        "response_dto": "APIResponse[FactorSchemaDictionaryResponse] listing canonical namespaces, fields, and supported DSL v2 operators.",
+        "error_codes": "400/422 invalid contract header; 500 internal error.",
+        "idempotency": "Pure read-only static catalog query.",
+        "revision_etag": "Read-only static metadata; no mutable ETag.",
+        "maturity": "experimental"
+      },
+      "page_consumers": [
+        "Factor Lab IDE schema dictionary sidebar (/research/factors)"
+      ],
+      "controversy_topic": null
+    },
+    {
+      "operation_id": "research_list_factor_presets",
+      "design_method": "GET",
+      "design_path": "/api/v1/research/factors/presets",
+      "disposition": "IMPLEMENT",
+      "runtime_method": "GET",
+      "runtime_path": "/api/v1/research/factors/presets",
+      "equivalent_operation_id": null,
+      "implementation_state": "IMPLEMENTED",
+      "closing_task": null,
+      "dod": [
+        10,
+        17
+      ],
+      "reason": "Runtime-only personal-workstation addition (local-176 Batch 2A): expose built-in Factor Lab DSL v2 presets including ETF slope-R2 momentum, premium/discount, and share-flow acceleration factors.",
+      "origins": [
+        "PERSONAL_QUANT_WORKSTATION",
+        "RUNTIME_ONLY"
+      ],
+      "contracts": {
+        "request_identity": "Read-only catalog query with optional X-Ditto-API-Contract-Version header.",
+        "response_dto": "APIResponse[tuple[FactorLabPresetResponse, ...]] listing built-in factor presets.",
+        "error_codes": "400/422 invalid contract header; 500 internal error.",
+        "idempotency": "Pure read-only static catalog query.",
+        "revision_etag": "Read-only static metadata; no mutable ETag.",
+        "maturity": "experimental"
+      },
+      "page_consumers": [
+        "Factor Lab IDE preset selector (/research/factors)"
       ],
       "controversy_topic": null
     }

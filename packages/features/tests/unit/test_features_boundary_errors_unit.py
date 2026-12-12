@@ -12,10 +12,6 @@ from ditto_features.services.derived.queries import DerivedLatestQuery
 def test_feature_storage_adapters_raise_feature_storage_error() -> None:
     """Feature storage adapters translate boundary validation into domain errors."""
     paths = [
-        Path(
-            "packages/features/src/ditto_features/storage/parquet/factors/"
-            "factor_writer.py"
-        ),
         Path("packages/features/src/ditto_features/storage/sqlite/derived/writer.py"),
     ]
 

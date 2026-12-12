@@ -432,7 +432,7 @@ class TestBacktestServiceOptions:
         assert engine_options.portfolio_constructor is portfolio_constructor
         assert engine_options.risk_runtime is risk_runtime
 
-    @pytest.mark.parametrize("value", [0, -1, True, 1.5])
+    @pytest.mark.parametrize("value", [-1, True, 1.5])
     def test_engine_rejects_invalid_checkpoint_interval(self, value: object) -> None:
         """Invalid cadence must fail before any execution side effect."""
         service = BacktestService(
@@ -450,6 +450,23 @@ class TestBacktestServiceOptions:
                 "run-invalid-checkpoint-interval",
                 ExecutionAuditCollector(),
             )
+
+    def test_engine_accepts_zero_checkpoint_interval_as_disabled(self) -> None:
+        """checkpoint_interval_days=0 explicitly disables periodic checkpoints."""
+        service = BacktestService(
+            config=_make_service_config(),
+            pipeline=MagicMock(),
+            planner=MagicMock(),
+            brokerage=MagicMock(),
+            pre_trade_check=MagicMock(),
+            data_feed=MagicMock(),
+            options=BacktestServiceOptions(checkpoint_interval_days=0),
+        )
+        opts = service._build_engine_options(
+            "run-no-periodic-checkpoint",
+            ExecutionAuditCollector(),
+        )
+        assert opts.checkpoint_interval_days == 0
 
     @pytest.mark.parametrize(
         ("external_result", "lifecycle_result", "expected"),

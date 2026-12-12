@@ -5,7 +5,7 @@
 > 设计事实源：R3 设计 §12.2（37 operations）与 W5 页面接线设计
 > 机器可读事实源：[`r3-v1-api-surface.json`](r3-v1-api-surface.json)
 >
-> JSON canonical SHA-256: `9b6ccb654cb5a434e8b815022038b81261bc038323ee5a8b99352cc483ec36f3`
+> JSON canonical SHA-256: `f42890f4e07bc42b1174fad8c573a8f75376ea69569216d098388bf4d4c710b7`
 
 Task 4 classification 已由用户批准；批准 reference 为
 `user-message:2026-07-31:final-task4-classification-approved`。Task 9 candidate
@@ -32,9 +32,9 @@ JSON 是规范事实源；本 Markdown 是便于审批的派生说明。上述 S
   "classification_counts": {
     "DEFER/PLANNED": 1,
     "EQUIVALENT/IMPLEMENTED": 6,
-    "IMPLEMENT/IMPLEMENTED": 44
+    "IMPLEMENT/IMPLEMENTED": 49
   },
-  "runtime_contract_count": 50,
+  "runtime_contract_count": 55,
   "defer_operation_ids": [
     "design_research_experiment_launch_alias"
   ],
@@ -259,6 +259,11 @@ cursor 还必须绑定 resource kind，不能跨三类 evidence page 复用。
 | `POST /strategies/{id}/versions/{v}/paper-authorizations` | IMPLEMENTED（票 775） | strategy_id/version + actor/reason/account/session/intended_trade_date + Idempotency-Key | `StrategyPaperAuthorizeResponse`（authorization_id） | 409 scope conflict；422 NOT_PUBLISHED/NOT_FOUND/INPUT_INVALID | Paper onboarding 交接；11,12,14,17 |
 | `POST /strategies/{id}/versions/{v}/paper-handoffs` | IMPLEMENTED（票 775） | strategy_id/version + authorization_id/account/session/intended_trade_date + Idempotency-Key | `PaperSessionCommandResponse`（strategy:{id}:v{v} 会话） | 409 authorization missing/mismatch；422 NOT_PUBLISHED/INPUT_INVALID | Paper onboarding 交接；11,12,14,17 |
 | `GET /research/experiments/{id}/selection-evidence` | IMPLEMENTED（Task 9） | experiment_id resolves selected/published ledger | `ExperimentSelectionEvidenceResponse`（typed payload） | 404；artifact_id/content_hash/pinned | Experiment/Review evidence；10,17,23 |
+| `POST /research/factors/evaluate` | IMPLEMENTED（local-176 Batch 2A） | FactorEvaluateRequestBody | `FactorEvaluateResponse` | 400/422 DSL 语法或参数错误；无状态内存求值 | Factor Lab IDE；10,17 |
+| `POST /research/factors/combine` | IMPLEMENTED（local-176 Batch 2A） | FactorCombineRequestBody | `FactorCombineResponse` | 400/422 DSL 语法或参数错误；等权/ICIR/正交+Drop-One | Factor Lab IDE 多因子合成；10,17 |
+| `POST /research/factors/correlation-matrix` | IMPLEMENTED（local-176 Batch 2A） | FactorCorrelationRequestBody | `FactorCorrelationMatrixResponse` | 400/422 DSL 语法或参数错误；截面相关性矩阵 | Factor Lab IDE 相关性矩阵；10,17 |
+| `GET /research/factors/schema-dictionary` | IMPLEMENTED（local-176 Batch 2A） | read-only | `FactorSchemaDictionaryResponse` | 400/422 契约头；字段字典与 DSL v2 算子速查 | Factor Lab IDE 字段字典栏；10,17 |
+| `GET /research/factors/presets` | IMPLEMENTED（local-176 Batch 2A） | read-only | `tuple[FactorLabPresetResponse, ...]` | 400/422 契约头；内置因子与 ETF 专属因子预设 | Factor Lab IDE 预设；10,17 |
 
 这些 runtime-only operation 不是遗漏的“设计完成”：它们以 `origins` 明确标记
 `W5`/`RUNTIME_ONLY`，contract test 仍把它们纳入完整 runtime reconciliation。

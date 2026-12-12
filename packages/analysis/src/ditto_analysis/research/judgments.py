@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import cast
 
 import orjson
@@ -42,6 +42,17 @@ def _strategy_version(value: object) -> int:
     return value
 
 
+def _iso_date(value: object, *, field_name: str) -> str:
+    text = _text(value, field_name=field_name)
+    try:
+        parsed = date.fromisoformat(text)
+    except ValueError as exc:
+        raise ValueError(f"{field_name} must be an ISO YYYY-MM-DD date") from exc
+    if parsed.isoformat() != text:
+        raise ValueError(f"{field_name} must be an ISO YYYY-MM-DD date")
+    return text
+
+
 @dataclass(frozen=True, slots=True)
 class ResearchJudgment:
     """
@@ -57,6 +68,11 @@ class ResearchJudgment:
     created_at: datetime
     strategy_id: str | None = None
     strategy_version: int | None = None
+    baseline_run_id: str | None = None
+    variant_run_id: str | None = None
+    selected_start_date: str | None = None
+    selected_end_date: str | None = None
+    pinned_date: str | None = None
     schema_version: int = _SCHEMA_VERSION
 
     def __post_init__(self) -> None:
@@ -81,6 +97,42 @@ class ResearchJudgment:
             object.__setattr__(
                 self, "strategy_version", _strategy_version(self.strategy_version)
             )
+        if self.baseline_run_id is not None:
+            object.__setattr__(
+                self,
+                "baseline_run_id",
+                _text(self.baseline_run_id, field_name="baseline_run_id"),
+            )
+        if self.variant_run_id is not None:
+            object.__setattr__(
+                self,
+                "variant_run_id",
+                _text(self.variant_run_id, field_name="variant_run_id"),
+            )
+        if self.selected_start_date is not None:
+            object.__setattr__(
+                self,
+                "selected_start_date",
+                _iso_date(self.selected_start_date, field_name="selected_start_date"),
+            )
+        if self.selected_end_date is not None:
+            object.__setattr__(
+                self,
+                "selected_end_date",
+                _iso_date(self.selected_end_date, field_name="selected_end_date"),
+            )
+        if (
+            self.selected_start_date is not None
+            and self.selected_end_date is not None
+            and self.selected_start_date > self.selected_end_date
+        ):
+            raise ValueError("selected_start_date must be <= selected_end_date")
+        if self.pinned_date is not None:
+            object.__setattr__(
+                self,
+                "pinned_date",
+                _iso_date(self.pinned_date, field_name="pinned_date"),
+            )
         object.__setattr__(
             self, "created_at", _utc(self.created_at, field_name="created_at")
         )
@@ -92,9 +144,10 @@ class ResearchJudgment:
 
         created_at stays out of the preimage: one exact user record keeps one
         identity regardless of when the retry landed, while an edited judgment
-        is new content and therefore a new entry. The optional strategy
-        reference rides in the preimage only when present, mirroring
-        NextDayPlan.source_judgment_id.
+        is new content and therefore a new entry. Optional comparison window
+        and strategy references ride in the preimage only when present so
+        legacy v1 payloads retain exact content-addressed hashes while distinct
+        selected windows produce distinct judgment_ids.
         """
         payload: dict[str, object] = {
             "schema_version": self.schema_version,
@@ -105,6 +158,15 @@ class ResearchJudgment:
         if self.strategy_id is not None and self.strategy_version is not None:
             payload["strategy_id"] = self.strategy_id
             payload["strategy_version"] = self.strategy_version
+        for key, value in (
+            ("baseline_run_id", self.baseline_run_id),
+            ("variant_run_id", self.variant_run_id),
+            ("selected_start_date", self.selected_start_date),
+            ("selected_end_date", self.selected_end_date),
+            ("pinned_date", self.pinned_date),
+        ):
+            if value is not None:
+                payload[key] = value
         return payload
 
     @property

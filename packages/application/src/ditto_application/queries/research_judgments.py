@@ -24,6 +24,11 @@ class ResearchJudgmentSummary:
     judgment: str
     strategy_id: str | None
     strategy_version: int | None
+    baseline_run_id: str | None = None
+    variant_run_id: str | None = None
+    selected_start_date: str | None = None
+    selected_end_date: str | None = None
+    pinned_date: str | None = None
 
 
 class ResearchJudgmentQueryService:
@@ -65,6 +70,11 @@ def _summary(item: ResearchJudgmentView) -> ResearchJudgmentSummary:
         judgment=item.judgment,
         strategy_id=item.strategy_id,
         strategy_version=item.strategy_version,
+        baseline_run_id=item.baseline_run_id,
+        variant_run_id=item.variant_run_id,
+        selected_start_date=item.selected_start_date,
+        selected_end_date=item.selected_end_date,
+        pinned_date=item.pinned_date,
     )
 
 

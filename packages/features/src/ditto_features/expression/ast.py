@@ -13,6 +13,8 @@ __all__ = [
     "ExpressionNode",
     "FeatureRefNode",
     "IdentifierNode",
+    "LetBlockNode",
+    "LocalBindingNode",
     "NumberNode",
     "StringNode",
     "UnaryOpNode",
@@ -88,6 +90,24 @@ class CallNode:
     span: Span
 
 
+@dataclass(frozen=True)
+class LocalBindingNode:
+    """Single intermediate variable binding: ``name = expr;``."""
+
+    name: str
+    value: ExpressionNode
+    span: Span
+
+
+@dataclass(frozen=True)
+class LetBlockNode:
+    """Sequence of intermediate local bindings followed by a body expression."""
+
+    bindings: tuple[LocalBindingNode, ...]
+    body: ExpressionNode
+    span: Span
+
+
 type ExpressionNode = (
     IdentifierNode
     | ColumnRefNode
@@ -97,4 +117,5 @@ type ExpressionNode = (
     | UnaryOpNode
     | BinaryOpNode
     | CallNode
+    | LetBlockNode
 )

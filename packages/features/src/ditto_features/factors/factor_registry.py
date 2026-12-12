@@ -6,6 +6,7 @@ from collections.abc import Mapping
 
 from ditto_features.factors.alpha import ALPHAS
 from ditto_features.factors.alternative import ALTERNATIVES
+from ditto_features.factors.etf import ETF_FACTORS
 from ditto_features.factors.fundamental import FUNDAMENTALS
 from ditto_features.factors.growth import GROWTHS
 from ditto_features.factors.liquidity import LIQUIDITIES
@@ -41,6 +42,7 @@ FACTOR_GROUPS: tuple[tuple[str, Mapping[str, FactorSpec]], ...] = (
     ("liquidity", LIQUIDITIES),
     ("growth", GROWTHS),
     ("alternative", ALTERNATIVES),
+    ("etf", ETF_FACTORS),
 )
 
 FACTOR_GROUP_LABELS: Mapping[str, str] = {
@@ -56,6 +58,7 @@ FACTOR_GROUP_LABELS: Mapping[str, str] = {
     "liquidity": "流动性",
     "growth": "成长",
     "alternative": "另类",
+    "etf": "ETF与资金流",
 }
 
 BUILTIN_FACTOR_VERSIONS: Mapping[str, int] = {"value_pe": 3, "momentum_1m": 2}
@@ -73,4 +76,5 @@ ALL_FACTOR_SPECS: dict[str, FactorSpec] = {
     **LIQUIDITIES,
     **GROWTHS,
     **ALTERNATIVES,
+    **ETF_FACTORS,
 }

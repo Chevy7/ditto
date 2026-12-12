@@ -66,6 +66,31 @@ def _decode(payload: str, *, expected_judgment_id: str) -> ResearchJudgment:
             strategy_version=(
                 int(data["strategy_version"]) if "strategy_version" in data else None
             ),
+            baseline_run_id=(
+                str(data["baseline_run_id"])
+                if data.get("baseline_run_id") is not None
+                else None
+            ),
+            variant_run_id=(
+                str(data["variant_run_id"])
+                if data.get("variant_run_id") is not None
+                else None
+            ),
+            selected_start_date=(
+                str(data["selected_start_date"])
+                if data.get("selected_start_date") is not None
+                else None
+            ),
+            selected_end_date=(
+                str(data["selected_end_date"])
+                if data.get("selected_end_date") is not None
+                else None
+            ),
+            pinned_date=(
+                str(data["pinned_date"])
+                if data.get("pinned_date") is not None
+                else None
+            ),
             schema_version=int(data["schema_version"]),
         )
     except (KeyError, TypeError, ValueError) as exc:

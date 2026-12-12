@@ -18,8 +18,18 @@ __all__ = ["OrderBook", "OrderBookReadOnly"]
 class OrderBookReadOnly:
     """OrderBook 只读视图 — dict 副本实现不可变性。"""
 
-    def __init__(self, tickets: dict[str, OrderTicket]) -> None:
+    def __init__(
+        self,
+        tickets: dict[str, OrderTicket],
+        *,
+        pending: tuple[OrderTicket, ...] | None = None,
+    ) -> None:
         self._tickets = dict(tickets)  # 浅拷贝保证不可变性
+        self._pending = (
+            pending
+            if pending is not None
+            else tuple(t for t in self._tickets.values() if not t.status.is_terminal)
+        )
 
     def get(self, client_id: ClientOrderId) -> OrderTicket | None:
         """获取订单票据。"""
@@ -27,7 +37,7 @@ class OrderBookReadOnly:
 
     def get_pending(self) -> tuple[OrderTicket, ...]:
         """获取所有未终结订单。"""
-        return tuple(t for t in self._tickets.values() if not t.status.is_terminal)
+        return self._pending
 
 
 class OrderBook:
@@ -35,6 +45,7 @@ class OrderBook:
 
     def __init__(self, journal: OrderEventJournal) -> None:
         self._tickets: dict[str, OrderTicket] = {}
+        self._pending: dict[str, OrderTicket] = {}
         self._journal = journal
 
     def get(self, client_id: ClientOrderId) -> OrderTicket | None:
@@ -43,13 +54,15 @@ class OrderBook:
 
     def get_pending(self) -> tuple[OrderTicket, ...]:
         """获取所有未终结订单。"""
-        return tuple(t for t in self._tickets.values() if not t.status.is_terminal)
+        return tuple(self._pending.values())
 
     @traced("execution.order.submit")
     def submit(self, order: Order) -> OrderTicket:
         """提交新订单，返回 SUBMITTED 状态的 ticket。"""
         ticket = OrderTicket(order=order, status=OrderStatus.SUBMITTED)
-        self._tickets[order.client_id.value] = ticket
+        key = order.client_id.value
+        self._tickets[key] = ticket
+        self._pending[key] = ticket
         self._journal.append(
             OrderEvent(
                 client_id=order.client_id,
@@ -62,20 +75,31 @@ class OrderBook:
     @traced("execution.order.update")
     def update(self, ticket: OrderTicket, event: OrderEvent | None = None) -> None:
         """更新订单票据，可选地追加事件到 journal。"""
-        self._tickets[ticket.order.client_id.value] = ticket
+        key = ticket.order.client_id.value
+        self._tickets[key] = ticket
+        if ticket.status.is_terminal:
+            self._pending.pop(key, None)
+        else:
+            self._pending[key] = ticket
         if event is not None:
             self._journal.append(event)
 
     def restore_ticket(self, ticket: OrderTicket) -> None:
         """从 checkpoint 恢复订单票据，不追加新的 journal 事件。"""
-        self._tickets[ticket.order.client_id.value] = ticket
+        key = ticket.order.client_id.value
+        self._tickets[key] = ticket
+        if ticket.status.is_terminal:
+            self._pending.pop(key, None)
+        else:
+            self._pending[key] = ticket
 
     @traced("execution.order.cancel")
     def cancel(self, client_id: ClientOrderId) -> None:
         """撤销订单。终态订单静默忽略（no-op）。"""
-        ticket = self._tickets.get(client_id.value)
+        key = client_id.value
+        ticket = self._tickets.get(key)
         if ticket is None:
-            raise KeyError(f"Order not found: {client_id.value}")
+            raise KeyError(f"Order not found: {key}")
         if ticket.status.is_terminal:  # 终态防御
             return
         event = OrderEvent(
@@ -84,9 +108,13 @@ class OrderBook:
             status=OrderStatus.CANCELED,
         )
         canceled = ticket.with_cancel(event)
-        self._tickets[client_id.value] = canceled
+        self._tickets[key] = canceled
+        self._pending.pop(key, None)
         self._journal.append(event)
 
     def readonly_view(self) -> OrderBookReadOnly:
         """返回只读视图快照。"""
-        return OrderBookReadOnly(dict(self._tickets))
+        return OrderBookReadOnly(
+            self._tickets,
+            pending=tuple(self._pending.values()),
+        )

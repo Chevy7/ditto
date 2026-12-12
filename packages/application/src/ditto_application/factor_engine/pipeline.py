@@ -1,0 +1,387 @@
+"""In-memory Factor Lab pipeline: compile -> mask -> preprocess -> diagnose."""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from datetime import date
+
+import polars as pl
+from ditto_features.derived_types import (
+    DerivedRole,
+    DerivedSpec,
+    MaterializationProfile,
+)
+from ditto_features.evaluation.practical_diagnostics import (
+    FactorCorrelationMatrix,
+    PracticalDiagnosticsConfig,
+    PracticalFactorDiagnostics,
+    compute_factor_correlation_matrix,
+    compute_practical_factor_diagnostics,
+)
+from ditto_features.expression.compiler import ExpressionCompiler
+from ditto_features.expression.diagnostics import ExpressionCompileError
+from ditto_kernel.query_clock import QueryClock
+
+from ditto_application.exceptions import AppValidationError
+from ditto_application.factor_engine.panel_builder import (
+    AssetClass,
+    FactorPanelBuilder,
+    PanelBuildRequest,
+)
+from ditto_application.factor_engine.schema_dictionary import (
+    FactorLabPreset,
+    OperatorDoc,
+    SchemaFieldDoc,
+    build_factor_lab_presets,
+    build_operator_dictionary,
+    build_schema_dictionary,
+)
+from ditto_application.factor_engine.tradable_mask import (
+    TRADABLE_MASK_COL,
+    TradableMaskConfig,
+    TradableMaskSummary,
+    apply_tradable_mask,
+)
+
+__all__ = [
+    "FactorEvaluationOutput",
+    "FactorEvaluationRequest",
+    "FactorLabService",
+    "PreprocessConfig",
+    "apply_factor_preprocessing",
+]
+
+_MAD_SCALE = 1.4826
+_ZERO_TOL = 1e-12
+
+
+@dataclass(frozen=True, slots=True)
+class PreprocessConfig:
+    """Factor preprocessing pipeline toggles (applied in fixed canonical order)."""
+
+    winsorize_mad: bool = True
+    mad_multiplier: float = 3.0
+    fill_industry_median: bool = True
+    neutralize_industry_size: bool = False
+    standardize: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class FactorEvaluationRequest:
+    """Request to evaluate a DSL factor expression strictly in-memory."""
+
+    expression: str
+    clock: QueryClock
+    start_date: date
+    end_date: date
+    asset_class: AssetClass = "stock"
+    instrument_ids: tuple[int, ...] | None = None
+    benchmark_code: str | None = None
+    mask: TradableMaskConfig = field(default_factory=TradableMaskConfig)
+    preprocess: PreprocessConfig = field(default_factory=PreprocessConfig)
+    holding_period: int = 5
+    n_quantiles: int = 5
+    rolling_ir_window: int = 60
+    cost_bps_one_way: float = 15.0
+    top_k: int = 20
+
+
+@dataclass(frozen=True, slots=True)
+class FactorCorrelationOptions:
+    """Optional universe/mask/preprocessing overrides for correlation queries."""
+
+    instrument_ids: tuple[int, ...] | None = None
+    mask: TradableMaskConfig = field(default_factory=TradableMaskConfig)
+    preprocess: PreprocessConfig = field(default_factory=PreprocessConfig)
+
+
+@dataclass(frozen=True, slots=True)
+class FactorEvaluationOutput:
+    """Complete output of an in-memory Factor Lab evaluation."""
+
+    expression: str
+    dependencies: tuple[str, ...]
+    lookback: int
+    elapsed_ms: float
+    mask_summary: TradableMaskSummary
+    diagnostics: PracticalFactorDiagnostics
+
+
+def apply_factor_preprocessing(
+    panel: pl.DataFrame,
+    *,
+    factor_col: str = "factor_value",
+    config: PreprocessConfig | None = None,
+    mask_col: str = TRADABLE_MASK_COL,
+) -> pl.DataFrame:
+    """Run MAD -> industry median -> OLS neutralize -> cs_zscore."""
+    cfg = config if config is not None else PreprocessConfig()
+    if panel.is_empty():
+        return panel
+
+    eligible = (
+        pl.col(mask_col).cast(pl.Boolean).fill_null(False)
+        if mask_col in panel.columns
+        else pl.lit(True)
+    )
+    raw = pl.col(factor_col).cast(pl.Float64, strict=False)
+    cur = panel.with_columns(
+        pl.when(eligible & raw.is_finite()).then(raw).otherwise(None).alias(factor_col)
+    )
+
+    if cfg.winsorize_mad:
+        med = pl.col(factor_col).median().over("trade_date")
+        mad = (pl.col(factor_col) - med).abs().median().over("trade_date")
+        scale = mad * _MAD_SCALE
+        cur = cur.with_columns(
+            pl.when(scale.is_not_null() & (scale > _ZERO_TOL))
+            .then(
+                pl.col(factor_col).clip(
+                    med - cfg.mad_multiplier * scale,
+                    med + cfg.mad_multiplier * scale,
+                )
+            )
+            .otherwise(pl.col(factor_col))
+            .alias(factor_col)
+        )
+
+    if cfg.fill_industry_median and "industry" in cur.columns:
+        ind_med = pl.col(factor_col).median().over(["trade_date", "industry"])
+        mkt_med = pl.col(factor_col).median().over("trade_date")
+        cur = cur.with_columns(
+            pl.when(~eligible)
+            .then(None)
+            .when(pl.col(factor_col).is_not_null())
+            .then(pl.col(factor_col))
+            .when(ind_med.is_not_null())
+            .then(ind_med)
+            .otherwise(mkt_med)
+            .alias(factor_col)
+        )
+
+    if cfg.neutralize_industry_size and "industry" in cur.columns:
+        ind = pl.col("industry").cast(pl.String).fill_null("未分类")
+        if "eq.log_circ_mv" in cur.columns:
+            z = pl.col("eq.log_circ_mv").cast(pl.Float64, strict=False)
+            valid = pl.col(factor_col).is_not_null() & z.is_finite()
+            y_v = pl.when(valid).then(pl.col(factor_col)).otherwise(None)
+            z_v = pl.when(valid).then(z).otherwise(None)
+            y_t = y_v - y_v.mean().over(["trade_date", ind])
+            z_t = z_v - z_v.mean().over(["trade_date", ind])
+            num = (y_t * z_t).sum().over("trade_date")
+            den = (z_t * z_t).sum().over("trade_date")
+            beta = (
+                pl.when(den.is_not_null() & (den > _ZERO_TOL))
+                .then(num / den)
+                .otherwise(0.0)
+            )
+            cur = cur.with_columns(
+                pl.when(valid).then(y_t - beta * z_t).otherwise(None).alias(factor_col)
+            )
+        else:
+            cur = cur.with_columns(
+                (
+                    pl.col(factor_col)
+                    - pl.col(factor_col).mean().over(["trade_date", ind])
+                ).alias(factor_col)
+            )
+
+    if cfg.standardize:
+        mean = pl.col(factor_col).mean().over("trade_date")
+        std = pl.col(factor_col).std().over("trade_date")
+        cur = cur.with_columns(
+            pl.when(pl.col(factor_col).is_null())
+            .then(None)
+            .when(std.is_null() | (std <= _ZERO_TOL))
+            .then(0.0)
+            .otherwise((pl.col(factor_col) - mean) / std)
+            .alias(factor_col)
+        )
+
+    return cur
+
+
+class FactorLabService:
+    """Unified in-memory Polars Factor Lab orchestration service."""
+
+    def __init__(
+        self,
+        *,
+        panel_builder: FactorPanelBuilder,
+        compiler: ExpressionCompiler | None = None,
+    ) -> None:
+        self._panel_builder = panel_builder
+        self._compiler = compiler if compiler is not None else ExpressionCompiler()
+
+    def get_schema_dictionary(
+        self,
+    ) -> tuple[tuple[SchemaFieldDoc, ...], tuple[OperatorDoc, ...]]:
+        """Return field dictionary and registered DSL operator reference."""
+        return build_schema_dictionary(), build_operator_dictionary()
+
+    def get_presets(self) -> tuple[FactorLabPreset, ...]:
+        """Return built-in cold-start Factor Lab presets."""
+        return build_factor_lab_presets()
+
+    def evaluate(self, request: FactorEvaluationRequest) -> FactorEvaluationOutput:
+        """Compile, mask, preprocess, and evaluate one factor expression in memory."""
+        t0 = time.perf_counter()
+        spec = DerivedSpec(
+            id="factor.lab.adhoc",
+            version=1,
+            role=DerivedRole.FACTOR,
+            materialization_profile=MaterializationProfile.SERIES,
+            expression=request.expression,
+        )
+        try:
+            compiled = self._compiler.get_or_compile(spec)
+        except ExpressionCompileError as exc:
+            raise AppValidationError(str(exc)) from exc
+        panel = self._panel_builder.build_panel(
+            PanelBuildRequest(
+                clock=request.clock,
+                start_date=request.start_date,
+                end_date=request.end_date,
+                asset_class=request.asset_class,
+                dependencies=compiled.analysis.dependencies,
+                lookback_days=compiled.analysis.lookback,
+                instrument_ids=request.instrument_ids,
+                mask_config=request.mask,
+            )
+        )
+        if panel.is_empty():
+            empty_mask = TradableMaskSummary(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+            diag = compute_practical_factor_diagnostics(panel)
+            return FactorEvaluationOutput(
+                expression=request.expression,
+                dependencies=compiled.analysis.dependencies,
+                lookback=compiled.analysis.lookback,
+                elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+                mask_summary=empty_mask,
+                diagnostics=diag,
+            )
+
+        evaluated = compiled.evaluate(panel, output="factor_value")
+        masked, mask_summary = apply_tradable_mask(evaluated, request.mask)
+        preprocessed = apply_factor_preprocessing(
+            masked,
+            factor_col="factor_value",
+            config=request.preprocess,
+        )
+        in_window = preprocessed.filter(
+            (pl.col("trade_date") >= request.start_date)
+            & (pl.col("trade_date") <= min(request.end_date, request.clock.as_of_date))
+        )
+
+        benchmark_df: pl.DataFrame | None = None
+        if request.benchmark_code:
+            benchmark_df = self._panel_builder.load_benchmark_returns(
+                clock=request.clock,
+                benchmark_code=request.benchmark_code,
+                start_date=request.start_date,
+                end_date=request.end_date,
+                holding_period=request.holding_period,
+            )
+
+        diagnostics = compute_practical_factor_diagnostics(
+            in_window,
+            factor_col="factor_value",
+            price_col="adj_close",
+            config=PracticalDiagnosticsConfig(
+                holding_period=request.holding_period,
+                n_quantiles=request.n_quantiles,
+                rolling_ir_window=request.rolling_ir_window,
+                cost_bps_one_way=request.cost_bps_one_way,
+                top_k=request.top_k,
+            ),
+            benchmark_returns=benchmark_df,
+        )
+        return FactorEvaluationOutput(
+            expression=request.expression,
+            dependencies=compiled.analysis.dependencies,
+            lookback=compiled.analysis.lookback,
+            elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+            mask_summary=mask_summary,
+            diagnostics=diagnostics,
+        )
+
+    def compute_correlation_matrix(
+        self,
+        *,
+        named_expressions: Sequence[tuple[str, str]],
+        clock: QueryClock,
+        start_date: date,
+        end_date: date,
+        asset_class: AssetClass = "stock",
+        options: FactorCorrelationOptions | None = None,
+    ) -> FactorCorrelationMatrix:
+        """Evaluate multiple factors on one panel and compute Spearman correlations."""
+        opts = options if options is not None else FactorCorrelationOptions()
+        instrument_ids = opts.instrument_ids
+        mask = opts.mask
+        preprocess = opts.preprocess
+        try:
+            compiled_list = [
+                (
+                    name,
+                    self._compiler.get_or_compile(
+                        DerivedSpec(
+                            id=f"factor.corr.{idx}",
+                            version=1,
+                            role=DerivedRole.FACTOR,
+                            materialization_profile=MaterializationProfile.SERIES,
+                            expression=expr,
+                        )
+                    ),
+                )
+                for idx, (name, expr) in enumerate(named_expressions)
+            ]
+        except ExpressionCompileError as exc:
+            raise AppValidationError(str(exc)) from exc
+        all_deps = tuple(
+            dict.fromkeys(
+                dep for _, comp in compiled_list for dep in comp.analysis.dependencies
+            )
+        )
+        max_lb = max((comp.analysis.lookback for _, comp in compiled_list), default=0)
+        panel = self._panel_builder.build_panel(
+            PanelBuildRequest(
+                clock=clock,
+                start_date=start_date,
+                end_date=end_date,
+                asset_class=asset_class,
+                dependencies=all_deps,
+                lookback_days=max_lb,
+                instrument_ids=instrument_ids,
+                mask_config=mask,
+            )
+        )
+        if panel.is_empty():
+            return FactorCorrelationMatrix(
+                factor_names=tuple(name for name, _ in compiled_list),
+                matrix=(),
+                n_dates=0,
+            )
+
+        working, _ = apply_tradable_mask(panel, mask)
+        factor_names: list[str] = []
+        for name, comp in compiled_list:
+            col_name = f"__factor_{name}"
+            working = comp.evaluate(working, output=col_name)
+            working = apply_factor_preprocessing(
+                working, factor_col=col_name, config=preprocess
+            )
+            factor_names.append(col_name)
+
+        in_window = working.filter(
+            (pl.col("trade_date") >= start_date)
+            & (pl.col("trade_date") <= min(end_date, clock.as_of_date))
+        )
+        result = compute_factor_correlation_matrix(in_window, factor_names)
+        return FactorCorrelationMatrix(
+            factor_names=tuple(name for name, _ in compiled_list),
+            matrix=result.matrix,
+            n_dates=result.n_dates,
+        )

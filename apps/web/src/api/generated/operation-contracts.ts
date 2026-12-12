@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 250404349c3e90f029da4a7ffd1e6d593c2f67f010b52e1a5a20705c1d50e776
+ * Schema SHA-256: ca232cdc31b3188d9ca1c0ca992ee6361e0542fd04351ed81bf8a30715d6d14c
  * Generator: ditto-operation-response-contracts 4
  */
 
@@ -158,6 +158,16 @@ export const operationResponseContracts = {
     "default": ["application/json"],
   },
   "get /api/v1/backtests/lineage/graph": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "get /api/v1/backtests/recipes": {
     "200": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
@@ -1077,6 +1087,26 @@ export const operationResponseContracts = {
     "500": ["application/json"],
     "default": ["application/json"],
   },
+  "get /api/v1/research/factors/presets": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "get /api/v1/research/factors/schema-dictionary": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
   "get /api/v1/research/factors/{factor_id}/diagnostics": {
     "200": ["application/json"],
     "400": ["application/json"],
@@ -1498,6 +1528,36 @@ export const operationResponseContracts = {
     "500": ["application/json"],
     "default": ["application/json"],
   },
+  "post /api/v1/backtests/capacity-curve": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "post /api/v1/backtests/fast-screen": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "post /api/v1/backtests/parameter-sweep": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
   "post /api/v1/backtests/runs": {
     "202": ["application/json"],
     "400": ["application/json"],
@@ -1540,6 +1600,16 @@ export const operationResponseContracts = {
   },
   "post /api/v1/backtests/runs/{run_id}/retry": {
     "202": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "post /api/v1/backtests/walk-forward": {
+    "200": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
     "404": ["application/json"],
@@ -1938,6 +2008,36 @@ export const operationResponseContracts = {
     "500": ["application/json"],
     "default": ["application/json"],
   },
+  "post /api/v1/research/factors/combine": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "post /api/v1/research/factors/correlation-matrix": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "post /api/v1/research/factors/evaluate": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
   "post /api/v1/research/factors/{factor_id}/evaluation-runs": {
     "201": ["application/json"],
     "400": ["application/json"],
@@ -2305,6 +2405,11 @@ export const operationRequestContracts = {
       "query": ["dataset_id", "direction", "max_depth", "namespace", "partition_keys"],
     },
   },
+  "get /api/v1/backtests/recipes": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+    },
+  },
   "get /api/v1/backtests/runs": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
@@ -2390,7 +2495,7 @@ export const operationRequestContracts = {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
       "path": ["run_id"],
-      "query": ["end_date", "limit", "offset", "start_date"],
+      "query": ["end_date", "limit", "offset", "start_date", "trade_date"],
     },
   },
   "get /api/v1/capital/index-valuation": {
@@ -2859,6 +2964,16 @@ export const operationRequestContracts = {
       "header": ["X-Ditto-API-Contract-Version"],
     },
   },
+  "get /api/v1/research/factors/presets": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+    },
+  },
+  "get /api/v1/research/factors/schema-dictionary": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+    },
+  },
   "get /api/v1/research/factors/{factor_id}/diagnostics": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
@@ -3106,6 +3221,21 @@ export const operationRequestContracts = {
       "header": ["Idempotency-Key", "X-Ditto-API-Contract-Version"],
     },
   },
+  "post /api/v1/backtests/capacity-curve": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+    },
+  },
+  "post /api/v1/backtests/fast-screen": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+    },
+  },
+  "post /api/v1/backtests/parameter-sweep": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+    },
+  },
   "post /api/v1/backtests/runs": {
     parameters: {
       "header": ["Idempotency-Key", "X-Ditto-API-Contract-Version"],
@@ -3133,6 +3263,11 @@ export const operationRequestContracts = {
     parameters: {
       "header": ["Idempotency-Key", "X-Ditto-API-Contract-Version"],
       "path": ["run_id"],
+    },
+  },
+  "post /api/v1/backtests/walk-forward": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
     },
   },
   "post /api/v1/capital/profile": {
@@ -3349,6 +3484,21 @@ export const operationRequestContracts = {
     parameters: {
       "header": ["Idempotency-Key", "X-Ditto-API-Contract-Version"],
       "path": ["experiment_id"],
+    },
+  },
+  "post /api/v1/research/factors/combine": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+    },
+  },
+  "post /api/v1/research/factors/correlation-matrix": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+    },
+  },
+  "post /api/v1/research/factors/evaluate": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
     },
   },
   "post /api/v1/research/factors/{factor_id}/evaluation-runs": {

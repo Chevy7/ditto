@@ -188,6 +188,10 @@ def compile_call(
             time_keys=time_keys,
         )
     if cross_section is not None:
+        if name == "cs_fill_industry_median":
+            if eligible is not None:
+                return pl.when(eligible).then(cross_section).otherwise(None)
+            return cross_section
         # Missing or non-finite input is not a valid observation, even when the
         # group sum/std is zero.
         finite_input = (

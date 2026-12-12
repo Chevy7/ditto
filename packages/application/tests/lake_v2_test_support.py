@@ -283,12 +283,12 @@ def materialize_lake_factor(
     from ditto_application.processes.materialization.runtime_input_provider import (
         RuntimeDerivedInputProvider,
     )
-    from ditto_features.compile_cache import SQLiteCompileCache
     from ditto_features.derived_types import (
         DerivedRole,
         DerivedSpec,
         MaterializationProfile,
     )
+    from ditto_features.expression.compiler import ExpressionCompiler
     from ditto_features.materialization.contracts import DerivedMaterializationRequest
     from ditto_features.materialization.models import (
         DerivedRunMode,
@@ -352,7 +352,7 @@ def materialize_lake_factor(
     orchestrator = DerivedMaterializationOrchestrator(
         MaterializationRuntimePorts(
             catalog_service=catalog,
-            compile_cache_service=SQLiteCompileCache(client),
+            compile_cache_service=ExpressionCompiler(),
             input_provider=RuntimeDerivedInputProvider(
                 lake_market=lake_market,
                 catalog_service=catalog,

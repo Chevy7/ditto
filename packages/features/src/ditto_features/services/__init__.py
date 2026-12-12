@@ -28,12 +28,6 @@ from ditto_features.services.derived.artifact_persistence_service import (
     ArtifactPersistenceService,
 )
 
-# --- derived: concurrent materialization ---
-from ditto_features.services.derived.concurrent_materializer import (
-    ConcurrentMaterializer,
-    MaterializationTaskResult,
-)
-
 # --- catalog ---
 from ditto_features.services.derived_catalog_service import (
     DerivedCatalogReaderProtocol,
@@ -58,7 +52,6 @@ __all__ = [
     "SERIES_RESULT_COLUMNS",
     "ArtifactMetadataParams",
     "ArtifactPersistenceService",
-    "ConcurrentMaterializer",
     "DerivedArtifactFrameRequest",
     "DerivedArtifactReader",
     "DerivedCatalogReaderProtocol",
@@ -74,7 +67,6 @@ __all__ = [
     "GcConfig",
     "GcPlan",
     "GcReport",
-    "MaterializationTaskResult",
     "VersionResolutionStrategy",
     "build_factor_derived_spec",
     "empty_compare_result",

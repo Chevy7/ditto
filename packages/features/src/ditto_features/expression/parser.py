@@ -12,6 +12,8 @@ from ditto_features.expression.ast import (
     ExpressionNode,
     FeatureRefNode,
     IdentifierNode,
+    LetBlockNode,
+    LocalBindingNode,
     NumberNode,
     StringNode,
     UnaryOpNode,
@@ -254,6 +256,7 @@ _INFIX_PARSELETS: dict[str, InfixParselet] = {
     "-": BinaryOperatorParselet(operator="-", binding_power=30),
     "*": BinaryOperatorParselet(operator="*", binding_power=40),
     "/": BinaryOperatorParselet(operator="/", binding_power=40),
+    "^": BinaryOperatorParselet(operator="^", binding_power=60, right_associative=True),
 }
 
 
@@ -268,10 +271,53 @@ class ExpressionParser:
         self._infix_parselets = dict(_INFIX_PARSELETS)
 
     def parse(self) -> ExpressionNode:
-        """Parse the full expression."""
+        """Parse the full expression (optionally preceded by local bindings)."""
+        bindings: list[LocalBindingNode] = []
+        seen_names: set[str] = set()
+        while self._is_local_binding_start():
+            name_tok = self._advance()
+            if name_tok.value in seen_names:
+                self.raise_syntax_error(
+                    message=f"duplicate local binding '{name_tok.value}'",
+                    error_code="E015_DUPLICATE_BINDING",
+                    span=name_tok.span,
+                )
+            seen_names.add(name_tok.value)
+            self._expect("OP", "=")
+            value = self._parse_expression(0)
+            semi_tok = self._expect("OP", ";")
+            bindings.append(
+                LocalBindingNode(
+                    name=name_tok.value,
+                    value=value,
+                    span=merge_spans(name_tok.span, semi_tok.span),
+                )
+            )
+        if bindings and self._peek().kind == "EOF":
+            self.raise_syntax_error(
+                message="expected final expression after local bindings",
+                error_code="E011_UNEXPECTED_TOKEN",
+                span=self._peek().span,
+            )
         expression = self._parse_expression(0)
         self.expect_token("EOF")
+        if bindings:
+            return LetBlockNode(
+                bindings=tuple(bindings),
+                body=expression,
+                span=merge_spans(bindings[0].span, expression.span),
+            )
         return expression
+
+    def _is_local_binding_start(self) -> bool:
+        current = self._peek()
+        if current.kind != "IDENT":
+            return False
+        next_index = self._index + 1
+        if next_index >= len(self._tokens):
+            return False
+        nxt = self._tokens[next_index]
+        return nxt.kind == "OP" and nxt.value == "="
 
     def parse_subexpression(self, min_binding_power: int) -> ExpressionNode:
         """Public Pratt helper used by parselets for recursive descent."""

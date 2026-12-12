@@ -11,6 +11,7 @@ from dataclasses import replace
 
 from ditto_kernel import traced
 
+from ditto_backtest._constants import TRADING_DAYS_PER_YEAR
 from ditto_backtest._statistics_types import PortfolioStatistics
 from ditto_backtest.audit import ExecutionAuditCollector
 
@@ -18,6 +19,7 @@ __all__ = [
     "TRADING_DAYS_PER_YEAR",
     "annualized_return",
     "annualized_volatility",
+    "arithmetic_sharpe_ratio",
     "compute_portfolio_statistics",
     "daily_returns_from_navs",
     "drawdown_analysis",
@@ -26,7 +28,7 @@ __all__ = [
     "total_return",
 ]
 
-TRADING_DAYS_PER_YEAR = 252
+# TRADING_DAYS_PER_YEAR imported from ditto_backtest._constants (244)
 
 
 # ---------------------------------------------------------------------------
@@ -148,6 +150,25 @@ def annualized_volatility(
     mean_ret = sum(daily_returns) / n
     variance = sum((r - mean_ret) ** 2 for r in daily_returns) / (n - 1)
     return math.sqrt(variance) * math.sqrt(TRADING_DAYS_PER_YEAR) * 100
+
+
+def arithmetic_sharpe_ratio(
+    daily_returns: list[float],
+    *,
+    risk_free_rate: float = 0.0,
+) -> float:
+    """Compute arithmetic excess Sharpe: ``sqrt(244) * mean(r_e) / std(r_e)``."""
+    n = len(daily_returns)
+    if n <= 1:
+        return 0.0
+    daily_rf = risk_free_rate / float(TRADING_DAYS_PER_YEAR)
+    excess = [r - daily_rf for r in daily_returns]
+    mean_e = sum(excess) / n
+    variance = sum((e - mean_e) ** 2 for e in excess) / (n - 1)
+    std_e = math.sqrt(variance)
+    if std_e <= 0.0:
+        return 0.0
+    return math.sqrt(TRADING_DAYS_PER_YEAR) * mean_e / std_e
 
 
 def sortino_ratio(

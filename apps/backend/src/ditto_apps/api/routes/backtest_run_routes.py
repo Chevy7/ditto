@@ -75,6 +75,11 @@ def to_cost_config(body: CreateBacktestRunRequest) -> CostConfig | None:
         stamp_duty_rate=cfg.stamp_duty_rate,
         slippage_bps=cfg.slippage_bps,
         impact_model=cfg.impact_model,
+        impact_y=cfg.impact_y if cfg.impact_y is not None else 0.25,
+        max_adv_participation=(
+            cfg.max_adv_participation if cfg.max_adv_participation is not None else 0.0
+        ),
+        price_mode=cfg.price_mode if cfg.price_mode is not None else "close",
     )
 
 

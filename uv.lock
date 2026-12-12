@@ -918,6 +918,8 @@ dependencies = [
     { name = "dishka" },
     { name = "ditto-kernel" },
     { name = "ditto-platform" },
+    { name = "numpy", version = "2.4.3", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+    { name = "numpy", version = "2.5.1", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
     { name = "orjson", version = "3.11.8", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
     { name = "orjson", version = "3.11.9", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
     { name = "polars", version = "1.40.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
@@ -929,6 +931,7 @@ requires-dist = [
     { name = "dishka" },
     { name = "ditto-kernel", editable = "packages/kernel" },
     { name = "ditto-platform", editable = "packages/platform" },
+    { name = "numpy" },
     { name = "orjson" },
     { name = "polars" },
 ]
@@ -1057,6 +1060,8 @@ dependencies = [
     { name = "ditto-risk" },
     { name = "ditto-strategy" },
     { name = "loguru" },
+    { name = "numpy", version = "2.4.3", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+    { name = "numpy", version = "2.5.1", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
     { name = "orjson", version = "3.11.8", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
     { name = "orjson", version = "3.11.9", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
     { name = "polars", version = "1.40.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
@@ -1072,6 +1077,7 @@ requires-dist = [
     { name = "ditto-risk", editable = "packages/risk" },
     { name = "ditto-strategy", editable = "packages/strategy" },
     { name = "loguru" },
+    { name = "numpy" },
     { name = "orjson" },
     { name = "polars" },
 ]

@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 from ditto_backtest.simulation.slippage import (
     FixedBpsSlippage,
+    SquareRootImpactSlippage,
     VolumeShareSlippage,
 )
 from ditto_execution.orders.model import Order
@@ -83,20 +84,31 @@ def build_fee_model(cost_config: CostConfig | None) -> FeeModel:
 
 def build_slippage_model(
     cost_config: CostConfig | None,
-) -> FixedBpsSlippage | VolumeShareSlippage:
+) -> FixedBpsSlippage | VolumeShareSlippage | SquareRootImpactSlippage:
     """
     根据 CostConfig 构建 SlippageModel.
 
     - cost_config=None 或 impact_model='none' → FixedBpsSlippage
+    - impact_model='square_root' → SquareRootImpactSlippage (校准平方根冲击模型)
     - impact_model='volume_share' → VolumeShareSlippage
     - 其他 → AppProcessError
     """
     if cost_config is None or cost_config.impact_model == "none":
-        return FixedBpsSlippage(bps=cost_config.slippage_bps if cost_config else 2.0)
+        return FixedBpsSlippage(
+            bps=cost_config.slippage_bps if cost_config else 2.0,
+            price_mode=cost_config.price_mode if cost_config else "close",
+        )
+    if cost_config.impact_model == "square_root":
+        return SquareRootImpactSlippage(
+            base_bps=cost_config.slippage_bps,
+            impact_y=cost_config.impact_y,
+            price_mode=cost_config.price_mode,
+        )
     if cost_config.impact_model == "volume_share":
         return VolumeShareSlippage(
             base_bps=cost_config.slippage_bps,
             impact_factor=0.1,
+            price_mode=cost_config.price_mode,
         )
     msg = f"Unknown impact model: {cost_config.impact_model}"
     raise AppProcessError(

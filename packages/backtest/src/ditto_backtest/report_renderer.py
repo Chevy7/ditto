@@ -65,7 +65,7 @@ _HTML_TEMPLATE = Template(
 <tr><th>年化波动率</th><td>$annualized_volatility%</td></tr>
 <tr><th>索提诺比率</th><td>$sortino_ratio</td></tr>
 <tr><th>卡玛比率</th><td>$calmar_ratio</td></tr>
-<tr><th>换手率</th><td>$total_turnover%</td></tr>
+<tr><th>换手率</th><td>${total_turnover}x</td></tr>
 </table>
 
 <h2>交易统计</h2>
@@ -105,7 +105,7 @@ class BacktestReportRenderer:
             sortino_ratio=f"{a.sortino_ratio:.2f}",
             max_drawdown=f"{self._fmt(a.max_drawdown)}",
             calmar_ratio=f"{a.calmar_ratio:.2f}",
-            total_turnover=f"{self._fmt(a.total_turnover)}",
+            total_turnover=f"{a.total_turnover:.2f}",
             total_trades=t.total_trades,
             win_rate=f"{t.win_rate:.1f}",
             profit_factor=f"{t.profit_factor:.2f}",

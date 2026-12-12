@@ -88,6 +88,7 @@ class TestBinaryOperators:
             ("-", 3.0, 2.0, 1.0),
             ("*", 3.0, 2.0, 6.0),
             ("/", 6.0, 2.0, 3.0),
+            ("^", 3.0, 2.0, 9.0),
         ],
     )
     def test_arithmetic_ops(
@@ -162,7 +163,7 @@ class TestBinaryOperators:
     def test_unsupported_binary_raises(self) -> None:
         """Unsupported binary operator raises ExpressionCompileError."""
         node = BinaryOpNode(
-            operator="^", left=_num(1.0), right=_num(2.0), span=_ZERO_SPAN
+            operator="%", left=_num(1.0), right=_num(2.0), span=_ZERO_SPAN
         )
         with pytest.raises(ExpressionCompileError, match="unsupported binary operator"):
             _compile(node)

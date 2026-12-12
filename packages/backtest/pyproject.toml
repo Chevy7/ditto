@@ -10,6 +10,7 @@ dependencies = [
     "ditto-risk",
     "ditto-execution",
     "polars",
+    "numpy",
     "orjson",
     "loguru",
 ]

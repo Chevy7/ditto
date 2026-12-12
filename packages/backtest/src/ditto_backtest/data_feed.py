@@ -8,12 +8,12 @@ ProviderBackedDataFeed 通过 DataProvider Protocol 获取数据.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from re import fullmatch
-from typing import Any, Protocol, runtime_checkable
+from typing import Protocol, runtime_checkable
 
 import orjson
 import polars as pl
@@ -36,6 +36,7 @@ __all__ = [
     "ProviderBackedDataFeed",
     "Slice",
     "SnapshotProviders",
+    "_row_to_snapshot",
     "validate_quote_prices",
 ]
 
@@ -85,6 +86,7 @@ class SnapshotProviders:
     monthly_execution: bool = False
     execution_calendar_end: str | None = None
     restored_benchmark_closes: Callable[[Sequence[str]], dict[str, float]] | None = None
+    fast_mode: bool = False
 
 
 @dataclass(frozen=True)
@@ -236,41 +238,135 @@ class ExecutionCalendarFeed(Protocol):
 # ---------------------------------------------------------------------------
 
 
+def _opt_float(value: object) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    return None
+
+
+def _extract_day_snapshots(
+    day_df: pl.DataFrame,
+    date: str,
+    benchmark_id: InstrumentId | None,
+) -> tuple[dict[InstrumentId, _MarketSnapshot], float | None]:
+    """Build MarketSnapshot mapping column-wise without allocating per-row dicts."""
+    n = day_df.height
+    if n == 0 or "instrument_id" not in day_df.columns or "close" not in day_df.columns:
+        return {}, None
+
+    cols = set(day_df.columns)
+    iids = day_df["instrument_id"].to_list()
+    closes = day_df["close"].to_list()
+    opens = day_df["open"].to_list() if "open" in cols else closes
+    highs = day_df["high"].to_list() if "high" in cols else closes
+    lows = day_df["low"].to_list() if "low" in cols else closes
+    prev_closes = day_df["prev_close"].to_list() if "prev_close" in cols else closes
+    volumes = day_df["volume"].to_list() if "volume" in cols else [0.0] * n
+    amounts = day_df["amount"].to_list() if "amount" in cols else [None] * n
+    exec_gaps = (
+        day_df["execution_gap"].to_list() if "execution_gap" in cols else [None] * n
+    )
+    suspended = (
+        day_df["is_suspended"].to_list() if "is_suspended" in cols else [False] * n
+    )
+    lim_ups = day_df["limit_up"].to_list() if "limit_up" in cols else [None] * n
+    lim_downs = day_df["limit_down"].to_list() if "limit_down" in cols else [None] * n
+    avg_vols = (
+        day_df["avg_volume_20d"].to_list() if "avg_volume_20d" in cols else [None] * n
+    )
+    vwaps = day_df["vwap"].to_list() if "vwap" in cols else [None] * n
+    vols_20 = (
+        day_df["volatility_20d"].to_list() if "volatility_20d" in cols else [None] * n
+    )
+    advs_20 = day_df["adv_20d"].to_list() if "adv_20d" in cols else [None] * n
+    one_words = (
+        day_df["is_one_word_limit"].to_list()
+        if "is_one_word_limit" in cols
+        else [False] * n
+    )
+    pre_closes = day_df["pre_close"].to_list() if "pre_close" in cols else [None] * n
+
+    bars: dict[InstrumentId, _MarketSnapshot] = {}
+    benchmark_close: float | None = None
+    for idx in range(n):
+        iid_raw = iids[idx]
+        if iid_raw is None:
+            continue
+        iid = InstrumentId(int(iid_raw))
+        close_val = float(closes[idx])
+        if benchmark_id is not None and iid == benchmark_id:
+            benchmark_close = close_val
+            continue
+        vol_opt = _opt_float(volumes[idx])
+        vol_val = vol_opt if vol_opt is not None else 0.0
+        amt_opt = _opt_float(amounts[idx])
+        amt_val = amt_opt if amt_opt is not None else close_val * vol_val
+        open_opt = _opt_float(opens[idx])
+        high_opt = _opt_float(highs[idx])
+        low_opt = _opt_float(lows[idx])
+        prev_opt = _opt_float(prev_closes[idx])
+        bars[iid] = _MarketSnapshot(
+            trade_date=date,
+            instrument_id=iid,
+            open=open_opt if open_opt is not None else close_val,
+            high=high_opt if high_opt is not None else close_val,
+            low=low_opt if low_opt is not None else close_val,
+            close=close_val,
+            prev_close=prev_opt if prev_opt is not None else close_val,
+            volume=vol_val,
+            amount=amt_val,
+            execution_gap=exec_gaps[idx],
+            is_suspended=bool(suspended[idx]),
+            limit_up=_opt_float(lim_ups[idx]),
+            limit_down=_opt_float(lim_downs[idx]),
+            avg_volume_20d=_opt_float(avg_vols[idx]),
+            vwap=_opt_float(vwaps[idx]),
+            volatility_20d=_opt_float(vols_20[idx]),
+            adv_20d=_opt_float(advs_20[idx]),
+            is_one_word_limit=bool(one_words[idx]),
+            sizing_reference=_sizing_reference(pre_closes[idx], date),
+        )
+    return bars, benchmark_close
+
+
 def _row_to_snapshot(
     date: str,
     iid: InstrumentId,
-    row: dict[str, Any],
+    row: Mapping[str, object],
 ) -> _MarketSnapshot:
-    """Convert a polars row dict (from ``to_dicts()``) to a MarketSnapshot."""
-    close = float(row["close"])
-    volume = float(row.get("volume", 0))
-    raw_amount = row.get("amount")
-    amount = float(raw_amount) if raw_amount is not None else close * volume
+    """Convert one bar dict row into a MarketSnapshot with microstructure fields."""
+    close_opt = _opt_float(row.get("close"))
+    close_val = close_opt if close_opt is not None else 0.0
+    vol_opt = _opt_float(row.get("volume"))
+    vol_val = vol_opt if vol_opt is not None else 0.0
+    amt_opt = _opt_float(row.get("amount"))
+    amt_val = amt_opt if amt_opt is not None else close_val * vol_val
+    open_opt = _opt_float(row.get("open"))
+    high_opt = _opt_float(row.get("high"))
+    low_opt = _opt_float(row.get("low"))
+    prev_opt = _opt_float(row.get("prev_close"))
+    raw_gap = row.get("execution_gap")
     return _MarketSnapshot(
         trade_date=date,
         instrument_id=iid,
-        open=float(row.get("open", close)),
-        high=float(row.get("high", close)),
-        low=float(row.get("low", close)),
-        close=close,
-        prev_close=float(row.get("prev_close", close)),
-        volume=volume,
-        amount=amount,
-        execution_gap=row.get("execution_gap"),
+        open=open_opt if open_opt is not None else close_val,
+        high=high_opt if high_opt is not None else close_val,
+        low=low_opt if low_opt is not None else close_val,
+        close=close_val,
+        prev_close=prev_opt if prev_opt is not None else close_val,
+        volume=vol_val,
+        amount=amt_val,
+        execution_gap=str(raw_gap) if raw_gap is not None else None,
         is_suspended=bool(row.get("is_suspended", False)),
-        limit_up=(float(row["limit_up"]) if row.get("limit_up") is not None else None),
-        limit_down=(
-            float(row["limit_down"]) if row.get("limit_down") is not None else None
-        ),
-        avg_volume_20d=(
-            float(row["avg_volume_20d"])
-            if row.get("avg_volume_20d") is not None
-            else None
-        ),
-        # 事前定量只认交易所参考昨收 pre_close，按数据源合同它是除权后的参考价
-        # （普通回测的行情帧只从 Tushare 快照冻结）。没有 pre_close 的行（含
-        # 首行用当日收盘补出的 prev_close）不提供参考价。
-        # 直接读行而不加列：消费行的哈希写进清单，列集变化会让旧运行无法重放。
+        limit_up=_opt_float(row.get("limit_up")),
+        limit_down=_opt_float(row.get("limit_down")),
+        avg_volume_20d=_opt_float(row.get("avg_volume_20d")),
+        vwap=_opt_float(row.get("vwap")),
+        volatility_20d=_opt_float(row.get("volatility_20d")),
+        adv_20d=_opt_float(row.get("adv_20d")),
+        is_one_word_limit=bool(row.get("is_one_word_limit", False)),
         sizing_reference=_sizing_reference(row.get("pre_close"), date),
     )
 
@@ -486,6 +582,7 @@ class ProviderBackedDataFeed:
         )
         # Lazy-loaded caches
         self._bars_df: pl.DataFrame | None = None
+        self._bars_by_date: dict[str, pl.DataFrame] | None = None
         self._bars_month: str | None = None
         self._execution: pl.LazyFrame | None = None
         if self._snapshots.monthly_execution:
@@ -638,6 +735,13 @@ class ProviderBackedDataFeed:
             )
             result = pl.concat([result, benchmark], how="diagonal_relaxed")
         self._bars_df = self._ensure_prev_close(result)
+        if not self._bars_df.is_empty() and "trade_date" in self._bars_df.columns:
+            partitioned = self._bars_df.with_columns(
+                pl.col("trade_date").cast(pl.String).alias("__ditto_dt")
+            ).partition_by("__ditto_dt", as_dict=True, include_key=False)
+            self._bars_by_date = {str(k[0]): v for k, v in partitioned.items()}
+        else:
+            self._bars_by_date = {}
         self._validate_required_source_snapshot_lineage(self._bars_df)
         return self._bars_df
 
@@ -893,10 +997,16 @@ class ProviderBackedDataFeed:
         return tuple(sorted(schedule["trade_date"].cast(pl.String).to_list()))
 
     def get_slice(self, date: str) -> Slice:
-        """Build Slice for the given date from pre-loaded bar data."""
-        df = (
-            self._month_bars(date) if self._execution is not None else self._load_bars()
-        )
+        """Build Slice for the given date from pre-indexed bar data."""
+        if self._execution is not None:
+            df = self._month_bars(date)
+            day_df = df.filter(pl.col("trade_date").cast(pl.String) == date)
+        else:
+            df = self._load_bars()
+            if self._bars_by_date is not None:
+                day_df = self._bars_by_date.get(date, df.clear())
+            else:
+                day_df = df.filter(pl.col("trade_date").cast(pl.String) == date)
         date_obj = datetime.strptime(date, "%Y-%m-%d")
         step_time = date_obj.replace(
             hour=15,
@@ -905,7 +1015,6 @@ class ProviderBackedDataFeed:
             tzinfo=UTC,
         )
 
-        day_df = df.filter(pl.col("trade_date").cast(pl.String) == date)
         eligible_ids = None
         unavailable_marks: dict[InstrumentId, str] = {}
         if self.participation is not None:
@@ -939,20 +1048,7 @@ class ProviderBackedDataFeed:
             exclude_instrument_id=self._benchmark_id,
         )
 
-        bars: dict[InstrumentId, _MarketSnapshot] = {}
-        benchmark_close: float | None = None
-
-        for row in day_df.to_dicts():
-            iid_raw = row.get("instrument_id")
-            iid = InstrumentId(int(iid_raw)) if iid_raw is not None else None
-            if iid is None:
-                continue
-
-            if self._benchmark_id is not None and iid == self._benchmark_id:
-                benchmark_close = float(row["close"])
-                continue  # benchmark 不进入 bars
-
-            bars[iid] = _row_to_snapshot(date, iid, row)
+        bars, benchmark_close = _extract_day_snapshots(day_df, date, self._benchmark_id)
 
         return Slice(
             trade_date=date,
@@ -1099,7 +1195,7 @@ class ProviderBackedDataFeed:
         self, frame: pl.DataFrame, *, kind: str, cutoff: str
     ) -> None:
         """Hash actual consumed rows, including benchmark, history and revisions."""
-        if self._requirements is None or frame.is_empty():
+        if self._requirements is None or frame.is_empty() or self._snapshots.fast_mode:
             return
         if self._version is not None:
             # The verified publication owns the prices and revisions. Each bit
