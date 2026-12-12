@@ -19,7 +19,6 @@ limit-precision follow-up).
 from __future__ import annotations
 
 import argparse
-import sqlite3
 import sys
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -30,7 +29,6 @@ from pathlib import Path
 import orjson
 import polars as pl
 from ditto_analysis.research.artifact_service import ResearchArtifactService
-from ditto_application.catalog_freshness import observed_snapshot_ids
 from ditto_application.processes.experiments.model_candidate_folds import (
     ModelFoldInputEvidence,
     ModelFoldInputKind,
@@ -39,11 +37,7 @@ from ditto_application.processes.experiments.research_data_artifacts import (
     research_artifact_content_hash,
     research_frame_schema_hash,
 )
-from ditto_data.catalog.source_snapshot import (
-    ProviderSnapshot,
-    ProviderSnapshotReader,
-)
-from ditto_data.ingestion.partition_state import PartitionLifecycleReader
+from ditto_data.state.control_store import StateControlStore
 from ditto_features.evaluation.research_labels import LABEL_PRICE_FRAME_SCHEMA
 
 from ditto_apps.config.runtime import state_root_matches
@@ -54,7 +48,6 @@ from ditto_apps.registry.live.r3_live_market_projection import (
     normalized_bars,
     scan_market_store,
 )
-from ditto_apps.registry.live.r3_live_snapshot_frames import open_live_database
 
 __all__ = [
     "MaterializedModelFoldInputs",
@@ -107,7 +100,7 @@ def _require_window(window_start: date, window_end: date) -> None:
 
 
 def build_model_fold_calendar_frame(
-    connection: sqlite3.Connection,
+    control_store: StateControlStore,
     *,
     window_start: date,
     window_end: date,
@@ -115,15 +108,7 @@ def build_model_fold_calendar_frame(
 ) -> tuple[pl.DataFrame, tuple[date, ...]]:
     """Build the complete natural-day calendar inside one fold window."""
     _require_window(window_start, window_end)
-    rows = connection.execute(
-        """
-        SELECT trade_date, is_open
-        FROM trading_calendar
-        WHERE trade_date BETWEEN ? AND ?
-        ORDER BY trade_date
-        """,
-        (window_start.isoformat(), window_end.isoformat()),
-    ).fetchall()
+    rows = control_store.list_calendar_range(window_start, window_end)
     expected_days = (window_end - window_start).days + 1
     if len(rows) != expected_days:
         raise _materializer_error(
@@ -445,53 +430,44 @@ class MaterializedModelFoldInputs:
 
 @dataclass(frozen=True, slots=True)
 class ModelInputSnapshotSources:
-    """Observed provider snapshot resolution ports, always resolved together."""
+    """Tier 2 Lake v2 watermark resolution port."""
 
-    snapshot_reader: ProviderSnapshotReader
-    lifecycle_reader: PartitionLifecycleReader
+    control_store: StateControlStore
+
+
+_MODEL_DATASET_TO_LAKE: dict[str, str] = {
+    "adj_factor": "equity_daily",
+    "stock_daily": "equity_daily",
+    "stock_limit": "equity_daily",
+}
 
 
 def _observed_snapshots(
     sources: ModelInputSnapshotSources,
     *,
     dataset_id: str,
-    observed_cutoff: datetime,
-    window_start: date,
     window_end: date,
-) -> tuple[tuple[ProviderSnapshot, ...], tuple[str, ...]]:
-    snapshot_ids = observed_snapshot_ids(
-        sources.snapshot_reader,
-        sources.lifecycle_reader,
-        dataset_ids=(dataset_id,),
-        knowledge_cutoff=observed_cutoff,
-    )
-    snapshots: list[ProviderSnapshot] = []
-    for snapshot_id in snapshot_ids:
-        snapshot = sources.snapshot_reader.get_snapshot(snapshot_id)
-        if snapshot is None or snapshot.dataset_id != dataset_id:
-            raise _materializer_error(
-                "observed model input snapshot is missing or mismatched",
-                dataset_id=dataset_id,
-                snapshot_id=snapshot_id,
-            )
-        snapshots.append(snapshot)
-    if not snapshots:
+) -> tuple[str, ...]:
+    lake_key = _MODEL_DATASET_TO_LAKE.get(dataset_id)
+    if lake_key is None:
+        return (f"lake-v2:control:{dataset_id}:{window_end.isoformat()}",)
+    wm = sources.control_store.get_watermark(lake_key)
+    if wm is None or wm.latest_business_date is None:
         raise _materializer_error(
-            "no completed observed snapshots cover the model fold window",
+            "no completed lake watermark covers the model fold window",
             dataset_id=dataset_id,
+            lake_key=lake_key,
         )
-    covered_from = min(date.fromisoformat(item.request_start) for item in snapshots)
-    covered_through = max(date.fromisoformat(item.request_end) for item in snapshots)
-    if covered_from > window_start or covered_through < window_end:
+    if wm.latest_business_date < window_end:
         raise _materializer_error(
-            "observed model input snapshots do not span the fold window",
+            "observed lake watermark does not span the fold window end",
             dataset_id=dataset_id,
-            covered_from=covered_from.isoformat(),
-            covered_through=covered_through.isoformat(),
-            window_start=window_start.isoformat(),
+            covered_through=wm.latest_business_date.isoformat(),
             window_end=window_end.isoformat(),
         )
-    return tuple(snapshots), snapshot_ids
+    return (
+        f"lake-v2:{lake_key}:gen-{wm.lake_generation_id}:{wm.latest_business_date.isoformat()}",
+    )
 
 
 def materialize_model_fold_inputs(
@@ -507,8 +483,6 @@ def materialize_model_fold_inputs(
     """Freeze the label-price and calendar fold inputs from real data."""
     _require_window(window_start, window_end)
     if observed_cutoff is not None and observed_cutoff.tzinfo is None:
-        # A naive cutoff would silently bind to the machine timezone and
-        # shift snapshot visibility; require the caller to be explicit.
         raise _materializer_error("model fold observed cutoff must be tz-aware")
     cutoff = (
         observed_cutoff.astimezone(UTC)
@@ -519,48 +493,23 @@ def materialize_model_fold_inputs(
         dataset_id: _observed_snapshots(
             sources,
             dataset_id=dataset_id,
-            observed_cutoff=cutoff,
-            window_start=window_start,
             window_end=window_end,
         )
         for dataset_id in MODEL_INPUT_DATASETS
     }
-    authority_candidates = tuple(
-        snapshot
-        for snapshot in by_dataset["stock_daily"][0]
-        if date.fromisoformat(snapshot.request_start)
-        <= window_end
-        <= date.fromisoformat(snapshot.request_end)
-    )
-    if not authority_candidates:
-        raise _materializer_error(
-            "stock daily provider evidence does not span the fold window end",
-            window_end=window_end.isoformat(),
-        )
-    authority = max(
-        authority_candidates,
-        key=lambda item: (
-            item.request_end,
-            item.request_start,
-            item.snapshot_id.encode(),
-        ),
-    )
+    authority_id = by_dataset["stock_daily"][0]
     root = data_root.expanduser().resolve(strict=True)
-    connection = open_live_database(root)
-    try:
-        calendar_frame, sessions = build_model_fold_calendar_frame(
-            connection,
-            window_start=window_start,
-            window_end=window_end,
-            authority_snapshot_id=authority.snapshot_id,
-        )
-    finally:
-        connection.close()
+    calendar_frame, sessions = build_model_fold_calendar_frame(
+        sources.control_store,
+        window_start=window_start,
+        window_end=window_end,
+        authority_snapshot_id=authority_id,
+    )
     label_frame = build_model_fold_label_price_frame(
         root,
         instrument_ids=instrument_ids,
         sessions=sessions,
-        authority_snapshot_id=authority.snapshot_id,
+        authority_snapshot_id=authority_id,
         knowledge_cutoff=cutoff.date(),
     )
     label_sources = tuple(
@@ -568,11 +517,11 @@ def materialize_model_fold_inputs(
             {
                 snapshot_id
                 for dataset_id in _LABEL_PRICE_DATASETS
-                for snapshot_id in by_dataset[dataset_id][1]
+                for snapshot_id in by_dataset[dataset_id]
             }
         )
     )
-    calendar_sources = by_dataset["calendar"][1]
+    calendar_sources = by_dataset["calendar"]
     label_evidence, label_payload = _model_input_evidence(
         ModelFoldInputKind.LABEL_PRICES,
         label_frame,
@@ -593,11 +542,9 @@ def materialize_model_fold_inputs(
         label_prices=label_evidence,
         calendar=calendar_evidence,
         sessions=sessions,
-        authority_snapshot_id=authority.snapshot_id,
+        authority_snapshot_id=authority_id,
         source_snapshot_ids=tuple(
-            sorted(
-                {snapshot_id for pair in by_dataset.values() for snapshot_id in pair[1]}
-            )
+            sorted({snapshot_id for ids in by_dataset.values() for snapshot_id in ids})
         ),
     )
 
@@ -660,8 +607,7 @@ def main(argv: list[str] | None = None) -> int:
             data_root=data_root,
             artifact_service=container.get(ResearchArtifactService),
             sources=ModelInputSnapshotSources(
-                snapshot_reader=container.get(ProviderSnapshotReader),
-                lifecycle_reader=container.get(PartitionLifecycleReader),
+                control_store=container.get(StateControlStore),
             ),
             instrument_ids=instrument_ids,
             window_start=args.start,

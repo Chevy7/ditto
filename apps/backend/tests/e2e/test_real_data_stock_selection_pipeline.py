@@ -284,8 +284,8 @@ def _resolve_sample_instruments(
 ) -> dict[str, int]:
     resolved = metadata.instrument.resolve_instrument_ids_batch(
         list(SAMPLE_SOURCE_TICKERS),
-        SOURCE,
-        asof,
+        source=SOURCE,
+        asof=asof,
     )
     expected_tickers: set[str] = set(SAMPLE_SOURCE_TICKERS)
     missing = sorted(expected_tickers - set(resolved))

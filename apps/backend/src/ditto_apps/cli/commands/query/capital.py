@@ -2,6 +2,7 @@
 
 from collections.abc import Generator
 from contextlib import contextmanager
+from typing import TypedDict
 
 import typer
 from ditto_application.queries.capital import CapitalQueryFacade
@@ -20,13 +21,17 @@ from ditto_apps.models.capital import (
     to_margin_list,
     to_valuation_list,
 )
-from ditto_apps.registry.contexts import create_query_context
+from ditto_apps.registry.contexts.query import create_query_context
 
 app = typer.Typer(help="资本数据查询")
 console = Console()
 
 
-def _experimental_kwargs(allow_experimental_data: bool) -> dict[str, bool]:
+class _ExperimentalKwargs(TypedDict, total=False):
+    allow_experimental_data: bool
+
+
+def _experimental_kwargs(allow_experimental_data: bool) -> _ExperimentalKwargs:
     if allow_experimental_data:
         return {"allow_experimental_data": True}
     return {}

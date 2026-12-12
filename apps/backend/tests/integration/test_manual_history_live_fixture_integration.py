@@ -22,10 +22,6 @@ from ditto_application.queries.portfolio_history import (
     GetManualHistoryQuery,
 )
 from ditto_apps.registry.container import make_app_container
-from ditto_data.catalog import DataAssetRef
-from ditto_data.catalog.provider_payload import FilesystemProviderPayloadStore
-from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotDraft
-from ditto_data.catalog.source_snapshot_store import SQLiteProviderSnapshotStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_kernel.identity import InstrumentId
 from ditto_platform.foundation import SQLiteClient, SQLitePool
@@ -75,35 +71,8 @@ def _seed(root: Path) -> tuple[str, str]:
                 ],
             }
         )
-        artifact = FilesystemProviderPayloadStore(root).retain_payload(
-            dataset_id="stock_daily",
-            source="manual_history_fixture",
-            payload=payload,
-        )
-        snapshot = ProviderSnapshot.create(
-            ProviderSnapshotDraft(
-                dataset_id="stock_daily",
-                source="manual_history_fixture",
-                request_start="2026-03-02",
-                request_end="2026-03-04",
-                schema_version="market.stock_daily.v1",
-                checksum=artifact.checksum,
-                canonical_asset=DataAssetRef(
-                    dataset_id="stock_daily",
-                    namespace="market",
-                    partition_keys=("trade_date=2026-03-02",),
-                ),
-                request_parameters_hash="sha256:manual-history-request-v1",
-                response_metadata=(("fixture", "manual-history-live"),),
-                row_count=artifact.row_count,
-                payload_uri=artifact.uri,
-                payload_retained=True,
-                created_at=RECORDED_AT,
-            )
-        )
-        SQLiteProviderSnapshotStore(client).append_snapshot(snapshot)
         data_version = publish_fixture_prices(
-            root, payload, snapshot.snapshot_id, RECORDED_AT
+            root, payload, "manual-history-fixture", RECORDED_AT
         )
 
         journal = SqliteAccountEventJournal(trading_client)

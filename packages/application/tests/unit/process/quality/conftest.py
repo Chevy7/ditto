@@ -1,17 +1,18 @@
 """质量服务层测试共享 Fixtures."""
 
+from __future__ import annotations
+
+from typing import Any
 from unittest.mock import MagicMock
 
-import polars as pl
 import pytest
-from ditto_data.quality.checkers.cross_source import CrossSourceComparison
-from ditto_data.quality.quality_types import DQIssue, DQLevel, DQResult, DQSeverity
-from pytest_mock import MockerFixture
 
 
 @pytest.fixture
-def comparable_report() -> CrossSourceComparison:
+def comparable_report() -> Any:
     """可比较（非零交集、无差异）的结构化对账报告."""
+    from ditto_data.quality.checkers.cross_source import CrossSourceComparison
+
     return CrossSourceComparison(
         status="compared",
         key_columns=("instrument_id", "trade_date"),
@@ -27,13 +28,13 @@ def comparable_report() -> CrossSourceComparison:
 
 
 @pytest.fixture
-def mock_quality_engine(
-    mocker: MockerFixture, comparable_report: CrossSourceComparison
-) -> MagicMock:
+def mock_quality_engine(mocker: Any, comparable_report: Any) -> MagicMock:
     """Mock QualityEngine.
 
     默认配置为返回通过（无问题），可在测试中覆盖。
     """
+    from ditto_data.quality.quality_types import DQResult
+
     engine = mocker.MagicMock()
     engine.check.return_value = DQResult(
         dataset="test_dataset",
@@ -50,7 +51,7 @@ def mock_quality_engine(
 
 
 @pytest.fixture
-def mock_quarantine_writer(mocker: MockerFixture) -> MagicMock:
+def mock_quarantine_writer(mocker: Any) -> MagicMock:
     """Mock QuarantineWriter.
 
     提供 save_failed_data 方法。
@@ -61,10 +62,11 @@ def mock_quarantine_writer(mocker: MockerFixture) -> MagicMock:
         dataset: str,
         rule_id: str,
         severity: str,
-        failed_data: pl.DataFrame,
+        failed_data: Any,
         trade_date: str | None = None,
     ) -> int:
         """模拟 save_failed_data 实现."""
+        _ = (dataset, rule_id, severity, failed_data, trade_date)
         return 1
 
     writer.save_failed_data.side_effect = save_failed_data_impl
@@ -72,14 +74,16 @@ def mock_quarantine_writer(mocker: MockerFixture) -> MagicMock:
 
 
 @pytest.fixture
-def mock_instrument_store(mocker: MockerFixture) -> MagicMock:
+def mock_instrument_store(mocker: Any) -> MagicMock:
     """Mock InstrumentStore.
 
     提供 enrich_with_ticker 方法，将 instrument_id 转换为 ticker。
     """
+    import polars as pl
+
     store = mocker.MagicMock()
 
-    def enrich_with_ticker_impl(df: pl.DataFrame) -> pl.DataFrame:
+    def enrich_with_ticker_impl(df: Any) -> Any:
         """模拟 enrich_with_ticker 实现."""
         if df.is_empty():
             return df
@@ -100,11 +104,13 @@ def mock_instrument_store(mocker: MockerFixture) -> MagicMock:
 
 
 @pytest.fixture
-def mock_tdx_source(mocker: MockerFixture) -> MagicMock:
+def mock_tdx_source(mocker: Any) -> MagicMock:
     """Mock 辅源（历史名保留；现语义为 fuyao 辅源）.
 
     默认返回空 DataFrame，可在测试中覆盖。
     """
+    import polars as pl
+
     source = mocker.MagicMock()
     source.fetch_stock_daily_bars.return_value = pl.DataFrame()
     return source
@@ -123,59 +129,29 @@ def mock_secondary_identity_resolver() -> MagicMock:
 
 
 @pytest.fixture
-def mock_comparison_writer(mocker: MockerFixture) -> MagicMock:
+def mock_comparison_writer(mocker: Any) -> MagicMock:
     """Mock ComparisonWriter.
 
     提供 write_comparison 同步方法。
     """
     writer = mocker.MagicMock()
 
-    def write_comparison_impl(trade_date: str, df: pl.DataFrame, dataset: str) -> None:
+    def write_comparison_impl(trade_date: str, df: Any, dataset: str) -> None:
         """模拟 write_comparison 实现."""
-        pass
+        _ = (trade_date, df, dataset)
 
     writer.write_comparison.side_effect = write_comparison_impl
     return writer
 
 
 @pytest.fixture
-def mock_statistical_engine() -> MagicMock:
-    """Mock QualityEngine configured for statistical checks.
-
-    使用 check_statistical 方法（区别于 mock_quality_engine 的 check 方法）。
-    """
-    engine = MagicMock()
-    result = DQResult(
-        dataset="stock_daily",
-        passed=True,
-        issues=[],
-    )
-    engine.check_statistical.return_value = result
-    return engine
-
-
-@pytest.fixture
-def mock_market_service() -> MagicMock:
-    """Mock MarketService."""
-    service = MagicMock()
-    service.find_bars.return_value = pl.DataFrame()
-    return service
-
-
-@pytest.fixture
-def mock_metadata_service() -> MagicMock:
-    """Mock MetadataService."""
-    service = MagicMock()
-    service.calendar.list_calendar_range.return_value = pl.DataFrame()
-    return service
-
-
-@pytest.fixture
-def sample_primary_df() -> pl.DataFrame:
+def sample_primary_df() -> Any:
     """示例主数据源 DataFrame.
 
     包含 instrument_id 列，需要通过 InstrumentStore 补全 ticker。
     """
+    import polars as pl
+
     return pl.DataFrame(
         {
             "instrument_id": [1000001, 1000002, 1000003],
@@ -192,11 +168,13 @@ def sample_primary_df() -> pl.DataFrame:
 
 
 @pytest.fixture
-def sample_secondary_df() -> pl.DataFrame:
+def sample_secondary_df() -> Any:
     """示例辅助数据源 DataFrame (TDX).
 
     包含 ticker 列（已转换格式）。
     """
+    import polars as pl
+
     return pl.DataFrame(
         {
             "ticker": ["000001", "600000", "510300"],
@@ -212,8 +190,10 @@ def sample_secondary_df() -> pl.DataFrame:
 
 
 @pytest.fixture
-def sample_dq_issue_error() -> DQIssue:
+def sample_dq_issue_error() -> Any:
     """示例 DQ Issue - ERROR 级别."""
+    from ditto_data.quality.quality_types import DQIssue, DQLevel, DQSeverity
+
     return DQIssue(
         level=DQLevel.TECHNICAL,
         severity=DQSeverity.ERROR,
@@ -228,8 +208,10 @@ def sample_dq_issue_error() -> DQIssue:
 
 
 @pytest.fixture
-def sample_dq_issue_warning() -> DQIssue:
+def sample_dq_issue_warning() -> Any:
     """示例 DQ Issue - WARNING 级别."""
+    from ditto_data.quality.quality_types import DQIssue, DQLevel, DQSeverity
+
     return DQIssue(
         level=DQLevel.BUSINESS,
         severity=DQSeverity.WARNING,
@@ -248,8 +230,10 @@ def sample_dq_issue_warning() -> DQIssue:
 
 
 @pytest.fixture
-def sample_dq_result_passed() -> DQResult:
+def sample_dq_result_passed() -> Any:
     """示例 DQ Result - 通过."""
+    from ditto_data.quality.quality_types import DQResult
+
     return DQResult(
         dataset="stock_daily",
         passed=True,
@@ -259,10 +243,12 @@ def sample_dq_result_passed() -> DQResult:
 
 @pytest.fixture
 def sample_dq_result_with_issues(
-    sample_dq_issue_error: DQIssue,
-    sample_dq_issue_warning: DQIssue,
-) -> DQResult:
+    sample_dq_issue_error: Any,
+    sample_dq_issue_warning: Any,
+) -> Any:
     """示例 DQ Result - 包含问题."""
+    from ditto_data.quality.quality_types import DQResult
+
     return DQResult(
         dataset="stock_daily",
         passed=False,

@@ -51,14 +51,15 @@ class TestDINoDuplicatePathProvider:
         )
 
     def test_file_lock_uses_settings(self) -> None:
-        """file_lock 应该使用 DataStoreSettings 而不是 Path。"""
+        """file_lock_manager 应该使用 DataStoreSettings 而不是 Path。"""
         source_file = self._get_source_file()
         source = source_file.read_text()
 
-        params = self._get_method_params(source, "file_lock")
+        params = self._get_method_params(source, "file_lock_manager")
 
         # 应该包含 settings 参数（self 之外）
         non_self_params = [p for p in params if p != "self"]
         assert "settings" in non_self_params, (
-            f"file_lock should have 'settings' parameter, got: {non_self_params}"
+            "file_lock_manager should have 'settings' parameter, "
+            f"got: {non_self_params}"
         )

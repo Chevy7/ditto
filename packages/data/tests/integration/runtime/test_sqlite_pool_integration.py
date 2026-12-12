@@ -71,27 +71,59 @@ class TestSQLitePool:
         assert conn.row_factory is not None
 
     def test_init_schema_creates_tables(self) -> None:
-        """Test init_schema creates all required tables."""
+        """Test init_schema creates all 23 business control-plane tables."""
         self.pool = SQLitePool(str(self.db_path), schema_path=self.schema_path)
         self.pool.init_schema()
 
-        # Check that key tables exist
         tables = self.pool.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
+            "SELECT name FROM sqlite_master WHERE type='table' "
+            "AND name NOT LIKE 'sqlite_%' ORDER BY name"
         ).fetchall()
 
-        table_names = [row["name"] for row in tables]
+        table_names = {row["name"] for row in tables}
+        expected_tables = {
+            # User-defined universes (5)
+            "universe",
+            "universe_constituent",
+            "universe_membership_observation",
+            "universe_constituent_prior_metadata",
+            "universe_rebalance",
+            # Strategy control-plane (4)
+            "strategy_spec",
+            "strategy_artifact",
+            "strategy_run",
+            "strategy_run_checkpoint",
+            # Derived runtime (10)
+            "derived_spec",
+            "derived_version",
+            "derived_run",
+            "derived_partition",
+            "derived_checkpoint",
+            "derived_dependency",
+            "derived_state",
+            "compiled_expression_cache",
+            "compiled_expression_operator",
+            "derived_spec_operator",
+            # Research control-plane (4)
+            "research_spine_spec",
+            "research_dataset_spec",
+            "research_spine_snapshot",
+            "research_dataset_snapshot",
+        }
+        assert len(expected_tables) == 23
+        assert table_names == expected_tables
 
-        # Verify core tables exist
-        assert "instrument_id_sequence" in table_names
-        assert "instrument" in table_names
-        assert "instrument_mapping" in table_names
-        assert "trading_calendar" in table_names
-        assert "freeze_point" not in table_names
-        assert "price_limit_config" in table_names
-        assert "universe" in table_names
-        assert "universe_constituent" in table_names
-        assert "index_weight" in table_names
+        # Legacy data-plane tables migrated to Tier 2 StateControlStore / Tier 1 Lake
+        for legacy_table in (
+            "instrument",
+            "instrument_mapping",
+            "instrument_id_sequence",
+            "trading_calendar",
+            "freeze_point",
+            "price_limit_config",
+            "index_weight",
+        ):
+            assert legacy_table not in table_names
 
     def test_init_schema_idempotent(self) -> None:
         """Test init_schema can be called multiple times safely."""
@@ -127,77 +159,73 @@ class TestSQLitePool:
 
         self.pool.init_schema()
 
-    def test_init_schema_initializes_instrument_id_sequence(self) -> None:
-        """种子与 models _RANGES 逐段对齐（8 段，键名 futures）。"""
+    def test_init_schema_creates_business_indexes(self) -> None:
+        """Test init_schema creates required business control-plane indexes."""
         self.pool = SQLitePool(str(self.db_path), schema_path=self.schema_path)
         self.pool.init_schema()
 
-        # Check initial Instrument ID sequence values
         rows = self.pool.execute(
-            "SELECT * FROM instrument_id_sequence ORDER BY asset_class"
+            "SELECT name FROM sqlite_master WHERE type='index' "
+            "AND name NOT LIKE 'sqlite_%'"
         ).fetchall()
+        index_names = {row["name"] for row in rows}
 
-        asset_classes = {row["asset_class"]: row["current_max"] for row in rows}
-
-        assert asset_classes.get("stock") == 1_000_000
-        assert asset_classes.get("etf") == 2_000_000
-        assert asset_classes.get("index") == 3_000_000
-        assert asset_classes.get("fx") == 4_000_000
-        assert asset_classes.get("commodity") == 5_000_000
-        assert asset_classes.get("bond") == 6_000_000
-        assert asset_classes.get("futures") == 7_000_000
-        assert asset_classes.get("option") == 8_000_000
+        assert {
+            "idx_constituent_current",
+            "idx_constituent_pit",
+            "idx_rebalance_date",
+            "idx_spec_strategy_id",
+            "idx_strategy_run_status",
+            "idx_derived_run_lookup",
+            "idx_research_dataset_snapshot_lookup",
+        } <= index_names
 
     def test_execute_method_works(self) -> None:
         """Test execute method works for basic operations."""
         self.pool = SQLitePool(str(self.db_path), schema_path=self.schema_path)
         self.pool.init_schema()
 
-        # Query instrument_id_sequence table
-        rows = self.pool.execute("SELECT * FROM instrument_id_sequence").fetchall()
-        assert len(rows) == 8  # stock/etf/index/fx/commodity/bond/futures/option
+        rows = self.pool.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' "
+            "AND name NOT LIKE 'sqlite_%'"
+        ).fetchall()
+        assert len(rows) == 23
+        assert self.pool.execute("SELECT * FROM universe").fetchall() == []
 
     def test_commit_method_works(self) -> None:
-        """Test commit method works."""
+        """Test commit method works on business tables."""
         self.pool = SQLitePool(str(self.db_path), schema_path=self.schema_path)
         self.pool.init_schema()
 
-        # Insert a test record
-        sql = (
-            "INSERT INTO instrument "
-            "(instrument_id, ticker, name, exchange, asset_class, list_date) "
-            "VALUES (?, ?, ?, ?, ?, ?)"
+        self.pool.execute(
+            "INSERT INTO universe (universe_id, name, description, universe_type) "
+            "VALUES (?, ?, ?, ?)",
+            ["u_core", "Core Watchlist", "Test universe", "custom"],
         )
-        params = [99999999, "TEST", "Test Security", "TEST", "stock", "2024-01-01"]
-        self.pool.execute(sql, params)
         self.pool.commit()
 
-        # Verify it was committed
         row = self.pool.execute(
-            "SELECT * FROM instrument WHERE instrument_id = ?", [99999999]
+            "SELECT * FROM universe WHERE universe_id = ?", ["u_core"]
         ).fetchone()
         assert row is not None
-        assert row["ticker"] == "TEST"
+        assert row["name"] == "Core Watchlist"
+        assert row["universe_type"] == "custom"
 
     def test_rollback_method_works(self) -> None:
-        """Test rollback method works."""
+        """Test rollback method discards uncommitted writes."""
         self.pool = SQLitePool(str(self.db_path), schema_path=self.schema_path)
         self.pool.init_schema()
 
-        # Begin transaction, insert, rollback
         self.pool.execute("BEGIN")
-        sql = (
-            "INSERT INTO instrument "
-            "(instrument_id, ticker, name, exchange, asset_class, list_date) "
-            "VALUES (?, ?, ?, ?, ?, ?)"
+        self.pool.execute(
+            "INSERT INTO universe (universe_id, name, description, universe_type) "
+            "VALUES (?, ?, ?, ?)",
+            ["u_rollback", "Transient Universe", None, "custom"],
         )
-        params = [99999999, "TEST", "Test Security", "TEST", "stock", "2024-01-01"]
-        self.pool.execute(sql, params)
         self.pool.rollback()
 
-        # Verify record was not saved
         row = self.pool.execute(
-            "SELECT * FROM instrument WHERE instrument_id = ?", [99999999]
+            "SELECT * FROM universe WHERE universe_id = ?", ["u_rollback"]
         ).fetchone()
         assert row is None
 
@@ -218,55 +246,45 @@ class TestSQLitePool:
         assert new_conn is not None
 
     def test_foreign_key_constraint_enforced(self) -> None:
-        """Test that foreign key constraints are enforced."""
+        """Test that foreign key constraints are enforced on universe_constituent."""
         self.pool = SQLitePool(str(self.db_path), schema_path=self.schema_path)
         self.pool.init_schema()
 
-        # Insert a valid instrument first
         self.pool.execute(
-            "INSERT INTO instrument "
-            "(instrument_id, ticker, name, exchange, asset_class, list_date) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            [1000001, "600000", "Test", "SSE", "stock", "2000-01-01"],
+            "INSERT INTO universe (universe_id, name, universe_type) VALUES (?, ?, ?)",
+            ["u_valid", "Valid Universe", "custom"],
         )
         self.pool.commit()
 
-        # Try to insert a mapping with invalid Instrument ID (should fail)
         with pytest.raises(sqlite3.IntegrityError):
             self.pool.execute(
-                "INSERT INTO instrument_mapping "
-                "(instrument_id, source, source_ticker, effective_from) "
-                "VALUES (?, ?, ?, ?)",
-                [999999, "tushare", "INVALID", "2000-01-01"],
+                "INSERT INTO universe_constituent "
+                "(universe_id, instrument_id, effective_from) "
+                "VALUES (?, ?, ?)",
+                ["u_missing", 1_000_001, "2024-01-01"],
             )
 
-    def test_foreign_key_constraint_allows_valid_mapping(self) -> None:
-        """Test that foreign key constraints allow valid mappings."""
+    def test_foreign_key_constraint_allows_valid_constituent(self) -> None:
+        """Test that foreign key constraints allow valid universe constituents."""
         self.pool = SQLitePool(str(self.db_path), schema_path=self.schema_path)
         self.pool.init_schema()
 
-        # Insert a valid instrument
         self.pool.execute(
-            "INSERT INTO instrument "
-            "(instrument_id, ticker, name, exchange, asset_class, list_date) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            [1000001, "600000", "Test", "SSE", "stock", "2000-01-01"],
+            "INSERT INTO universe (universe_id, name, universe_type) VALUES (?, ?, ?)",
+            ["u_valid", "Valid Universe", "custom"],
         )
         self.pool.commit()
 
-        # Should allow valid mapping
         self.pool.execute(
-            "INSERT INTO instrument_mapping "
-            "(instrument_id, source, source_ticker, effective_from) "
-            "VALUES (?, ?, ?, ?)",
-            [1000001, "tushare", "600000.SH", "2000-01-01"],
+            "INSERT INTO universe_constituent "
+            "(universe_id, instrument_id, effective_from, weight, source, "
+            "source_ticker) VALUES (?, ?, ?, ?, ?, ?)",
+            ["u_valid", 1_000_001, "2024-01-01", 1.0, "tushare", "000001.SZ"],
         )
         self.pool.commit()
 
-        # Verify it was inserted
         rows = self.pool.execute(
-            "SELECT COUNT(*) as count FROM instrument_mapping WHERE instrument_id = ?",
-            [1000001],
+            "SELECT COUNT(*) as count FROM universe_constituent WHERE universe_id = ?",
+            ["u_valid"],
         ).fetchall()
-        count = rows[0]["count"]
-        assert count == 1
+        assert rows[0]["count"] == 1

@@ -212,7 +212,7 @@ from ditto_strategy.errors import StrategySpecError
 from ditto_strategy.models import StrategySpecRecord
 from ditto_strategy.runs.models import StrategyRunCheckpointRecord
 
-from .conftest import MemoryArtifactIndex
+from ._helpers import MemoryArtifactIndex
 
 _NOW = datetime(2026, 7, 20, 9, tzinfo=UTC)
 _DATES = ("2026-01-02", "2026-01-05")

@@ -130,7 +130,9 @@ class ETFPaperHandoffBody(BaseModel):
     decision_date: date
     intended_trade_date: date
     knowledge_cutoff: datetime
-    data_version_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    data_version_id: str = Field(
+        pattern=r"^(?:[0-9a-f]{64}|lake-v2:[a-z0-9_]+:gen-[0-9]+)$"
+    )
 
 
 class ETFPaperExecutionBody(BaseModel):
@@ -144,7 +146,9 @@ class ETFPaperExecutionBody(BaseModel):
     signal_date: date
     intended_trade_date: date
     execution_cutoff: datetime
-    data_version_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    data_version_id: str = Field(
+        pattern=r"^(?:[0-9a-f]{64}|lake-v2:[a-z0-9_]+:gen-[0-9]+)$"
+    )
 
 
 class ETFPaperExecutionOutcomeResponse(BaseModel):

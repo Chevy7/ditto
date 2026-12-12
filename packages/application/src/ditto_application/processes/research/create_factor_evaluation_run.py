@@ -6,7 +6,6 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
 
-from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_features.evaluation.metrics import ic_summary
 from ditto_features.evaluation.r3_diagnostics_identity import (
     R3FactorDiagnosticsProvenance,
@@ -21,6 +20,7 @@ from ditto_features.storage.sqlite.evaluation_run_store import (
 )
 
 from ditto_application.exceptions import AppCommandError
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.mutation_idempotency import MutationIdempotency
 from ditto_application.queries.evaluation import (
     EvaluationOptions,
@@ -82,12 +82,12 @@ class CreateFactorEvaluationRun:
         facade: FactorEvaluationFacade,
         store: SQLiteFactorEvaluationRunStore,
         clock: Callable[[], datetime],
-        canonical: CanonicalDataService,
+        lake_market: LakeMarketReader,
     ) -> None:
         self._facade = facade
         self._store = store
         self._clock = clock
-        self._canonical = canonical
+        self._lake_market = lake_market
 
     def create(
         self, request: CreateFactorEvaluationRunRequest
@@ -176,7 +176,7 @@ class CreateFactorEvaluationRun:
             return self._store.save(
                 record,
                 validate=lambda: validate_evaluation_input(
-                    self._canonical, record.input_identity
+                    self._lake_market, record.input_identity
                 ),
                 fence=(
                     None
@@ -249,7 +249,7 @@ class CreateFactorEvaluationRun:
             )
         ):
             raise _idempotency_key_reused()
-        validate_evaluation_input(self._canonical, stored.input_identity)
+        validate_evaluation_input(self._lake_market, stored.input_identity)
         return stored
 
 

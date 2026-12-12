@@ -57,6 +57,7 @@ class TestEarningsForecast:
         assert row["forecast_type"] == "预增"
         assert row["first_ann_date"] == date(2026, 1, 30)
         assert row["report_date"] == date(2025, 12, 31)
+        assert row["knowledge_date"] == date(2026, 1, 30)
 
     def test_ticker_mode_requires_ticker(self) -> None:
         adapter = FundamentalTushareAdapter(_client=MagicMock())
@@ -100,7 +101,7 @@ class TestEarningsExpress:
         assert row["revenue"] == 117802873800.0
         assert row["n_income"] == 1355211500.0
         assert row["audit_status"] is None
-        assert row["knowledge_date"] == date.today()
+        assert row["knowledge_date"] == date(2026, 1, 30)
 
     def test_ticker_mode_uses_non_vip_endpoint(self) -> None:
         mock_client = MagicMock()
@@ -127,6 +128,32 @@ class TestEarningsExpress:
 
         assert result.height == 0
         assert result.columns == list(EARNINGS_EXPRESS_SCHEMA)
+
+    def test_normalize_earnings_events_for_lake_converts_units_and_anchors_ann_date(
+        self,
+    ) -> None:
+        from ditto_data.sources.tushare.adapters.fundamental import (
+            normalize_earnings_events_for_lake,
+        )
+
+        mock_client = MagicMock()
+        mock_client.query.side_effect = [_forecast_response(), _express_response()]
+        adapter = FundamentalTushareAdapter(_client=mock_client)
+        fc = adapter.fetch_earnings_forecast(ann_date="2026-01-30")
+        ex = adapter.fetch_earnings_express(ann_date="2026-01-30")
+
+        lake = normalize_earnings_events_for_lake(forecast_df=fc, express_df=ex)
+        fc_row = lake.filter(
+            (pl.col("ts_code") == "000017.SZ") & (pl.col("event_type") == "forecast")
+        ).to_dicts()[0]
+        assert fc_row["ann_date"] == date(2026, 1, 30)
+        assert fc_row["net_profit_min"] == pytest.approx(36_000_000.0)
+        assert fc_row["p_change_min"] == pytest.approx(1.1371)
+
+        ex_row = lake.filter(pl.col("event_type") == "express").to_dicts()[0]
+        assert ex_row["ann_date"] == date(2026, 1, 30)
+        assert ex_row["revenue"] == pytest.approx(117_802_873_800.0)
+        assert ex_row["n_income"] == pytest.approx(1_355_211_500.0)
 
 
 def _forecast_response() -> pl.DataFrame:

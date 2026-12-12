@@ -310,16 +310,32 @@ def prepare_input_frame(
     spec: DerivedSpec,
     dependencies: tuple[str, ...],
 ) -> pl.DataFrame:
-    """Prepare input data frame, validating all dependencies exist."""
+    """Prepare input frame, validating dependencies and dataset namespaces."""
     sort_columns = [*spec.entity_keys, *spec.effective_time_keys]
     prepared = frame.sort(sort_columns)
 
-    missing: list[str] = []
+    # Detect bare-column collisions across distinct datasets.
+    bare_to_deps: dict[str, set[str]] = {}
     for dependency in dependencies:
-        if dependency not in prepared.columns:
-            input_col = _dependency_input_column(dependency)
-            if input_col not in prepared.columns:
+        if "." in dependency:
+            _, _, bare = dependency.partition(".")
+            bare_to_deps.setdefault(bare, set()).add(dependency)
+
+    missing: list[str] = []
+    aliases: list[pl.Expr] = []
+    for dependency in dependencies:
+        if dependency in prepared.columns:
+            continue
+        if "." in dependency:
+            _, _, bare = dependency.partition(".")
+            if len(bare_to_deps.get(bare, ())) > 1:
+                # Ambiguous bare collision (e.g. market vs benchmark): fail closed.
                 missing.append(dependency)
+                continue
+            if bare in prepared.columns:
+                aliases.append(pl.col(bare).alias(dependency))
+                continue
+        missing.append(dependency)
 
     if missing:
         raise MissingDependencyError(
@@ -327,10 +343,7 @@ def prepare_input_frame(
             available=list(prepared.columns),
         )
 
+    if aliases:
+        prepared = prepared.with_columns(aliases)
+
     return prepared
-
-
-def _dependency_input_column(dependency: str) -> str:
-    if dependency.startswith(("market.", "etf.")):
-        return dependency.partition(".")[2]
-    return dependency

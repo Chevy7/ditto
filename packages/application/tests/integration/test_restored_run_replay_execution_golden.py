@@ -508,6 +508,26 @@ class _InstrumentLookup:
 
 
 class _UniverseLookup:
+    def get_constituent_instrument_ids(
+        self,
+        universe_id: str,
+        *,
+        asof: str | None = None,
+    ) -> list[int]:
+        _ = (universe_id, asof)
+        return [2_000_001, 2_000_002]
+
+    def get_constituent_history(self, universe_id: str) -> list[dict[str, object]]:
+        _ = universe_id
+        return [
+            {
+                "instrument_id": iid,
+                "effective_from": "2010-01-01",
+                "effective_to": None,
+            }
+            for iid in (2_000_001, 2_000_002)
+        ]
+
     def get_universe_detail(self, universe_id: str) -> dict[str, object]:
         return {
             "universe_id": universe_id,

@@ -97,12 +97,16 @@ class TestCommodityQueryFacadeMappings:
 
 
 class TestCommodityQueryFacadeListBars:
-    """CommodityQueryFacade.list_bars — 委托 MarketService, asset_class='commodity'."""
+    """CommodityQueryFacade.list_bars — 委托 MarketService.get_fx_commodity_bars."""
 
     def test_delegates_with_commodity_asset_class(self) -> None:
-        service = MagicMock(spec=["list_bars"])
-        service.list_bars.return_value = pl.DataFrame({"close": [75.0]})
+        service = MagicMock(spec=["get_fx_commodity_bars"])
+        service.get_fx_commodity_bars.return_value = pl.DataFrame(
+            {"symbol": ["CL"], "trade_date": ["2024-01-02"], "close": [75.0]}
+        )
         facade = CommodityQueryFacade(market_service=service)
+        code = facade.instrument_id_to_code(5_000_001)
+        assert code is not None
 
         result = facade.list_bars(
             instrument_ids=[5_000_001],
@@ -112,25 +116,23 @@ class TestCommodityQueryFacadeListBars:
         )
 
         assert len(result) == 1
-        service.list_bars.assert_called_once_with(
-            instrument_ids=[5_000_001],
+        service.get_fx_commodity_bars.assert_called_once_with(
+            symbols=[code],
             start="2024-01-01",
             end="2024-01-31",
-            asset_class="commodity",
-            limit=200,
         )
 
     def test_delegates_with_none_optional_params(self) -> None:
-        service = MagicMock(spec=["list_bars"])
-        service.list_bars.return_value = pl.DataFrame()
+        service = MagicMock(spec=["get_fx_commodity_bars"])
+        service.get_fx_commodity_bars.return_value = pl.DataFrame()
         facade = CommodityQueryFacade(market_service=service)
+        code = facade.instrument_id_to_code(5_000_001)
+        assert code is not None
 
         facade.list_bars(instrument_ids=[5_000_001])
 
-        service.list_bars.assert_called_once_with(
-            instrument_ids=[5_000_001],
+        service.get_fx_commodity_bars.assert_called_once_with(
+            symbols=[code],
             start=None,
             end=None,
-            asset_class="commodity",
-            limit=None,
         )

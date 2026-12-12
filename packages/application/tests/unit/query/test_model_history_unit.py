@@ -12,11 +12,6 @@ from ditto_application.queries.model_history import (
     ModelHistoryRequest,
 )
 from ditto_application.signal_package_contract import compute_signal_package_checksum
-from ditto_data.catalog import DataAssetRef
-from ditto_data.catalog.source_snapshot import (
-    ProviderSnapshot,
-    ProviderSnapshotDraft,
-)
 from ditto_features.technical_analysis.contracts import TechnicalBar
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
 from scripts.evidence.valuation_reader_fixture import valuation_service
@@ -60,28 +55,7 @@ def _bar(day: str, close: float) -> TechnicalBar:
     )
 
 
-def _snapshot(*, created_at: datetime | None = None) -> ProviderSnapshot:
-    return ProviderSnapshot.create(
-        ProviderSnapshotDraft(
-            dataset_id="stock_daily",
-            source="model-history-fixture",
-            request_start="2026-03-02",
-            request_end="2026-03-05",
-            schema_version="market.stock_daily.v1",
-            checksum="sha256:model-history-bars",
-            canonical_asset=DataAssetRef("stock_daily", "market"),
-            request_parameters_hash="sha256:params",
-            response_metadata=(("rows", "6"),),
-            row_count=6,
-            payload_uri="file:///tmp/model-history-bars.parquet",
-            payload_retained=True,
-            created_at=created_at or _CREATED_AT,
-        )
-    )
-
-
-_SNAPSHOT = _snapshot()
-_SNAPSHOT_ID = _SNAPSHOT.snapshot_id
+_SNAPSHOT_ID = "lake-v2:equity_daily:gen-1"
 
 
 def _artifact(
@@ -149,15 +123,13 @@ _BARS: dict[int, tuple[TechnicalBar, ...]] = {
 def _query(
     records: list[StrategyArtifactRecord],
     *,
-    snapshot: ProviderSnapshot | None = None,
     bars: dict[int, tuple[TechnicalBar, ...]] | None = None,
 ) -> GetModelHistoryQuery:
     return GetModelHistoryQuery(
         artifact_reader=_ArtifactReader(records),
-        canonical=valuation_service(
+        lake_market=valuation_service(
             bars or _BARS,
             _SNAPSHOT_ID,
-            source_cutoff=(snapshot or _SNAPSHOT).created_at,
         ),
     )
 
@@ -341,20 +313,28 @@ def test_pinned_artifact_must_stay_inside_the_range() -> None:
     assert error.value.details["code"] == "MODEL_HISTORY_ARTIFACT_DATE_OUT_OF_RANGE"
 
 
-def test_declared_valuation_version_must_exist() -> None:
-    service = valuation_service(_BARS, "different-version")
+def test_missing_instrument_in_lake_control_store_fails_closed() -> None:
+    service = valuation_service({}, _SNAPSHOT_ID)
     query = GetModelHistoryQuery(
-        artifact_reader=_ArtifactReader(_base_records()), canonical=service
+        artifact_reader=_ArtifactReader(_base_records()), lake_market=service
     )
-    with pytest.raises(AppQueryError, match="publication not found"):
+    with pytest.raises(AppQueryError, match="control store"):
         query.history(_request())
 
 
-def test_valuation_inputs_after_cutoff_are_rejected() -> None:
-    with pytest.raises(AppQueryError, match="future"):
-        _query(
-            _base_records(), snapshot=_snapshot(created_at=_LATE_CREATED_AT)
-        ).history(_request())
+def test_publication_cutoff_after_knowledge_cutoff_is_rejected() -> None:
+    req = ModelHistoryRequest(
+        strategy_id=_STRATEGY_ID,
+        start_date="2026-03-02",
+        end_date="2026-03-04",
+        initial_capital=_D("100"),
+        knowledge_cutoff=_KNOWLEDGE,
+        publication_cutoff=_LATE_CREATED_AT,
+        data_version_ids=(_SNAPSHOT_ID,),
+        artifact_ids=(),
+    )
+    with pytest.raises(AppQueryError, match="cutoff"):
+        _query(_base_records()).history(req)
 
 
 def test_future_published_package_is_invisible_to_fresh_resolution() -> None:

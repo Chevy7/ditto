@@ -142,7 +142,7 @@ test.describe
 			await page.getByRole("button", { name: "导出评价明细 CSV" }).click();
 			const seriesCsv = await readFile(await (await csvDownloaded).path(), "utf8");
 			expect(seriesCsv).toContain("trade_date,label_end_date,rank_ic");
-			expect(seriesCsv).toContain("2027-01-01T00:00:00Z");
+			expect(seriesCsv).toContain("2026-04-24T07:00:00Z");
 			expect(seriesCsv).toContain("q_5_gross_forward_return");
 			expect(seriesCsv).toContain("record_type,source_observation");
 			const [columns = "", ...rows] = seriesCsv.split("\r\n");
@@ -230,9 +230,10 @@ test.describe
 			expect(csv).toContain("并入比较");
 			expect(csv).toContain("未并入比较");
 			expect(csv).toContain("收益定义");
-			// 与表同值：表格里呈现的 IC 均值串（1.0000）原样出现在导出中。
+			// 与表同值：表格里呈现的 IC 均值串（1.0000）与 Lake v2 身份/截止时间原样出现在导出中。
 			expect(csv).toContain("1.0000");
-			expect(csv).toContain("historical reconstruction");
+			expect(csv).toContain("lake-v2:etf_daily:gen-");
+			expect(csv).toContain("2026-04-24T07:00:00Z");
 
 			await expectNoSeriousAccessibilityViolations(page);
 			expect(

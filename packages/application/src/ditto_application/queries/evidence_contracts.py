@@ -36,12 +36,25 @@ __all__ = [
     "ResearchEvidenceReadModel",
     "SelectionRunEvidenceQueryPort",
     "SelectionRunEvidenceReadModel",
+    "aggregate_source_snapshot_ids",
 ]
 
 type EvidenceScalar = str | bool | int | float | None
 type EvidenceValue = (
     EvidenceScalar | tuple[EvidenceValue, ...] | Mapping[str, EvidenceValue]
 )
+
+
+def aggregate_source_snapshot_ids(snapshot_ids: Sequence[str]) -> str | None:
+    """Build the deterministic aggregate ID shared by PIT evidence."""
+    normalized = tuple(sorted(set(snapshot_ids)))
+    if not normalized:
+        return None
+    if len(normalized) == 1:
+        return normalized[0]
+    digest = sha256(orjson.dumps(normalized)).hexdigest()
+    return f"snapshot-set:sha256:{digest}"
+
 
 _SHA256_HEX_LENGTH = 64
 

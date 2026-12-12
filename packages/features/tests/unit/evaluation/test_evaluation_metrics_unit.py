@@ -221,33 +221,30 @@ class TestGrinoldKahnIR:
     """Verify Grinold-Kahn IR computation."""
 
     def test_formula_known_inputs(self) -> None:
-        """Known inputs should produce expected output."""
-        # IC = 0.05, IC_std = 0.15, rho = 0.3, BR = 100
+        """Known inputs should produce exact Fundamental Law AR(1)-adjusted IR."""
         mean_ic = 0.05
         ic_std = 0.15
         rho = 0.3
         breadth = 100.0
+        rebalance_freq = 5
 
         result = grinold_kahn_ir(
             mean_ic=mean_ic,
             ic_std=ic_std,
             ic_autocorr_lag1=rho,
             breadth=breadth,
-            rebalance_freq=5,
+            rebalance_freq=rebalance_freq,
         )
 
-        # IC = mean_ic / ic_std
-        ic_ratio = mean_ic / ic_std  # 0.3333...
-        # BR_effective with Gordon Ritter correction: T = periods_per_year = 244
-        t_periods = 244
-        denominator = 1 - 2 * rho * math.cos(math.pi / t_periods) + rho * rho
-        br_effective = breadth * (1 - rho * rho) / denominator
-        expected = ic_ratio * math.sqrt(br_effective)
+        # IR = mean_ic * sqrt(breadth * (1 - rho^R) / (1 + rho^R))
+        rho_eff = rho**rebalance_freq
+        br_effective = breadth * (1.0 - rho_eff) / (1.0 + rho_eff)
+        expected = mean_ic * math.sqrt(br_effective)
 
         assert result == pytest.approx(expected, rel=1e-10)
 
     def test_zero_autocorr(self) -> None:
-        """With rho=0, IR = IC * sqrt(breadth) (simple Fundamental Law)."""
+        """With rho=0, IR = mean_ic * sqrt(breadth) (simple Fundamental Law)."""
         mean_ic = 0.05
         ic_std = 0.15
         breadth = 100.0
@@ -260,19 +257,18 @@ class TestGrinoldKahnIR:
             rebalance_freq=5,
         )
 
-        ic_ratio = mean_ic / ic_std
-        expected = ic_ratio * math.sqrt(breadth)
+        expected = mean_ic * math.sqrt(breadth)
         assert result == pytest.approx(expected, rel=1e-10)
 
-    def test_zero_ic_std_returns_zero(self) -> None:
-        """When ic_std is 0, should return 0.0."""
+    def test_zero_ic_std_uses_mean_ic(self) -> None:
+        """Fundamental Law uses mean_ic directly, even when ic_std=0."""
         result = grinold_kahn_ir(
             mean_ic=0.05,
             ic_std=0.0,
             ic_autocorr_lag1=0.0,
             breadth=100.0,
         )
-        assert result == 0.0
+        assert result == pytest.approx(0.05 * math.sqrt(100.0), rel=1e-10)
 
     def test_negative_breadth_returns_zero(self) -> None:
         """When breadth <= 0, should return 0.0."""
@@ -284,23 +280,23 @@ class TestGrinoldKahnIR:
         )
         assert result == 0.0
 
-    def test_high_autocorr_increases_ir(self) -> None:
-        """Strong positive autocorrelation increases effective breadth.
-
-        With large T (= periods_per_year), the Gordon Ritter correction
-        amplifies effective breadth when rho is close to 1, because
-        highly autocorrelated ICs mean the signal persists across periods.
-        """
-        ir_low = grinold_kahn_ir(
+    def test_high_autocorr_decreases_ir(self) -> None:
+        """Positive IC autocorrelation strictly shrinks effective breadth and IR."""
+        ir_zero = grinold_kahn_ir(
             mean_ic=0.05,
             ic_std=0.15,
             ic_autocorr_lag1=0.0,
             breadth=100.0,
+            rebalance_freq=5,
         )
         ir_high = grinold_kahn_ir(
             mean_ic=0.05,
             ic_std=0.15,
             ic_autocorr_lag1=0.9,
             breadth=100.0,
+            rebalance_freq=5,
         )
-        assert ir_high > ir_low
+        rho_eff = 0.9**5
+        expected_high = 0.05 * math.sqrt(100.0 * (1.0 - rho_eff) / (1.0 + rho_eff))
+        assert ir_high == pytest.approx(expected_high, rel=1e-10)
+        assert ir_high < ir_zero

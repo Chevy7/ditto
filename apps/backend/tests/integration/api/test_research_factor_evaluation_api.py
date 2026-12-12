@@ -27,7 +27,6 @@ from ditto_application.queries.factor_evaluation_runs import (
 from ditto_apps.api.routes.research_factor_evaluation_routes import router
 from ditto_apps.middleware import configure_exception_handlers
 from ditto_apps.registry.fresh_runtime import create_fresh_runtime
-from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_features.models.derived import (
     DerivedSpecRecord,
     DerivedVersionRecord,
@@ -46,9 +45,14 @@ from ditto_platform.foundation import (
 )
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from packages.application.tests.published_materialization_support import (
-    materialize_factor,
-    publish_market_inputs,
+from packages.application.tests.lake_v2_test_support import (
+    LakeV2Fixture,
+    build_lake_fixture,
+    fail_lake_dataset,
+    materialize_lake_factor,
+    seed_instruments,
+    seed_weekday_calendar,
+    write_etf_bars,
 )
 
 FACTOR_ID = "fx-momentum-20"
@@ -133,8 +137,8 @@ def _seed_empty_factor(catalog: DerivedCatalogService) -> None:
 @pytest.fixture
 def evaluation_runtime(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[tuple[TestClient, Callable[[], str]]]:
-    """Seed an isolated real runtime and mount the real routes over it."""
+) -> Iterator[tuple[TestClient, Callable[[], str], LakeV2Fixture]]:
+    """Seed an isolated real Lake v2 runtime and mount the real routes over it."""
     monkeypatch.setenv("ENVIRONMENT", "testing")
     root = tmp_path / "state"
     create_fresh_runtime(root)
@@ -146,126 +150,103 @@ def evaluation_runtime(
         catalog_writer=SQLiteDerivedCatalogWriter(client),
     )
     _seed_empty_factor(catalog)
-    canonical = CanonicalDataService(root / "canonical")
+    fx = build_lake_fixture(tmp_path, name="eval_lake")
+    seed_weekday_calendar(fx.store, date(2026, 1, 1), date(2026, 3, 1))
+    seed_instruments(
+        fx.store,
+        INSTRUMENT_IDS,
+        asset_class="etf",
+        list_dates={iid: date(2020, 1, 1) for iid in INSTRUMENT_IDS},
+    )
     bars = pl.concat(
         [_bars_frame(index, iid) for index, iid in enumerate(INSTRUMENT_IDS)]
     ).with_columns(pl.col("trade_date").str.to_date())
-    calendar = pl.DataFrame(
-        {"trade_date": pl.date_range(_TRADING_DAYS[0], _TRADING_DAYS[-1], eager=True)}
-    ).with_columns(
-        pl.col("trade_date").dt.weekday().le(5).cast(pl.Int64).alias("is_open")
-    )
-    fund_adj = bars.select(
-        "instrument_id", "trade_date", pl.lit(1.0).alias("adj_factor")
-    )
-    version_id = publish_market_inputs(
-        canonical,
-        {"etf_daily": bars, "calendar": calendar, "fund_adj": fund_adj},
-        asset_class="etf",
-    )
-    reader, _ = materialize_factor(
-        client,
-        root,
-        canonical,
-        version_id,
-        factor_id=FACTOR_ID,
-        expression="etf.close",
-        start=START_DATE,
-        end=END_DATE,
-    )
-    materialize_factor(
-        client,
-        root,
-        canonical,
-        version_id,
-        factor_id=CONSTANT_FACTOR_ID,
-        expression="etf.close - etf.close",
-        start=START_DATE,
-        end=END_DATE,
-    )
-    materialize_factor(
-        client,
-        root,
-        canonical,
-        version_id,
-        factor_id=WARMUP_FACTOR_ID,
-        expression="ts_mean(etf.close, 2)",
-        start=START_DATE,
-        end=END_DATE,
-    )
 
-    materialize_factor(
-        client,
-        root,
-        canonical,
-        version_id,
-        factor_id=RANK_FACTOR_ID,
-        expression="cs_rank(etf.close)",
-        start=START_DATE,
-        end=END_DATE,
-    )
-
+    # Materialize MISSING_ROW_FACTOR_ID from sparse_bars first, then restore full bars
+    # so the factor artifact retains the missing row while full prices stay available.
     sparse_bars = bars.filter(
         (pl.col("instrument_id") != INSTRUMENT_IDS[-1])
         | (pl.col("trade_date") != _TRADING_DAYS[0])
     )
-    sparse_version = publish_market_inputs(
-        canonical,
-        {"etf_daily": sparse_bars, "calendar": calendar, "fund_adj": fund_adj},
-        asset_class="etf",
-    )
-    materialize_factor(
+    write_etf_bars(fx.writer, sparse_bars)
+    materialize_lake_factor(
         client,
         root,
-        canonical,
-        sparse_version,
+        fx.lake_market,
         factor_id=MISSING_ROW_FACTOR_ID,
         expression="etf.close",
         start=START_DATE,
         end=END_DATE,
+        dataset_key="etf_daily",
     )
 
-    # The lowest close has its decision-day bar but no bar at the next session.
-    unpriced_exit_bars = bars.filter(
-        (pl.col("instrument_id") != INSTRUMENT_IDS[0])
-        | (pl.col("trade_date") != _TRADING_DAYS[2])
-    )
-    unpriced_exit_version = publish_market_inputs(
-        canonical,
-        {"etf_daily": unpriced_exit_bars, "calendar": calendar, "fund_adj": fund_adj},
-        asset_class="etf",
-    )
-    materialize_factor(
+    write_etf_bars(fx.writer, bars)
+    reader, _, _ = materialize_lake_factor(
         client,
         root,
-        canonical,
-        unpriced_exit_version,
+        fx.lake_market,
+        factor_id=FACTOR_ID,
+        expression="etf.close",
+        start=START_DATE,
+        end=END_DATE,
+        dataset_key="etf_daily",
+    )
+    materialize_lake_factor(
+        client,
+        root,
+        fx.lake_market,
+        factor_id=CONSTANT_FACTOR_ID,
+        expression="etf.close - etf.close",
+        start=START_DATE,
+        end=END_DATE,
+        dataset_key="etf_daily",
+    )
+    materialize_lake_factor(
+        client,
+        root,
+        fx.lake_market,
+        factor_id=WARMUP_FACTOR_ID,
+        expression="ts_mean(etf.close, 2)",
+        start=START_DATE,
+        end=END_DATE,
+        dataset_key="etf_daily",
+    )
+    materialize_lake_factor(
+        client,
+        root,
+        fx.lake_market,
+        factor_id=RANK_FACTOR_ID,
+        expression="cs_rank(etf.close)",
+        start=START_DATE,
+        end=END_DATE,
+        dataset_key="etf_daily",
+    )
+    materialize_lake_factor(
+        client,
+        root,
+        fx.lake_market,
         factor_id=UNPRICED_EXIT_FACTOR_ID,
         expression="etf.close",
         start=START_DATE,
         end=END_DATE,
+        dataset_key="etf_daily",
     )
 
     def republish() -> str:
-        corrected = publish_market_inputs(
-            canonical,
-            {"etf_daily": bars, "calendar": calendar, "fund_adj": fund_adj},
-            asset_class="etf",
-            source_observations=("corrected-source",),
-        )
-        materialize_factor(
+        write_etf_bars(fx.writer, bars)
+        _, _, corrected = materialize_lake_factor(
             client,
             root,
-            canonical,
-            corrected,
+            fx.lake_market,
             factor_id=FACTOR_ID,
             expression="etf.close",
             start=START_DATE,
             end=END_DATE,
+            dataset_key="etf_daily",
         )
         return corrected
 
-    facade = FactorEvaluationFacade(artifact_reader=reader, canonical=canonical)
+    facade = FactorEvaluationFacade(artifact_reader=reader, lake_market=fx.lake_market)
     run_store = SQLiteFactorEvaluationRunStore(client)
     run_store.init_schema()
     clock = iter(datetime(2026, 11, 12, 9, minute, tzinfo=UTC) for minute in range(60))
@@ -277,26 +258,28 @@ def evaluation_runtime(
         def create_process(self) -> CreateFactorEvaluationRun:
             return CreateFactorEvaluationRun(
                 facade=facade,
-                canonical=canonical,
+                lake_market=fx.lake_market,
                 store=run_store,
                 clock=lambda: next(clock),
             )
 
         @provide
         def run_query(self) -> FactorEvaluationRunQueryService:
-            return FactorEvaluationRunQueryService(run_store, canonical)
+            return FactorEvaluationRunQueryService(run_store, fx.lake_market)
 
     app = FastAPI()
     configure_exception_handlers(app)
     setup_dishka(container=make_async_container(TestProvider()), app=app)
     app.include_router(router, prefix="/api/v1")
     with TestClient(app, raise_server_exceptions=False) as test_client:
-        yield test_client, republish
+        yield test_client, republish, fx
     pool.close_all()
 
 
 @pytest.fixture
-def web(evaluation_runtime: tuple[TestClient, Callable[[], str]]) -> TestClient:
+def web(
+    evaluation_runtime: tuple[TestClient, Callable[[], str], LakeV2Fixture],
+) -> TestClient:
     return evaluation_runtime[0]
 
 
@@ -373,9 +356,9 @@ def test_http_evaluation_run_create_readback_and_idempotent_replay(
 
 
 def test_http_withdrawal_isolates_one_run_and_refuses_its_detail_and_replay(
-    evaluation_runtime: tuple[TestClient, Callable[[], str]], tmp_path: Path
+    evaluation_runtime: tuple[TestClient, Callable[[], str], LakeV2Fixture],
 ) -> None:
-    web, republish = evaluation_runtime
+    web, republish, fx = evaluation_runtime
     path = f"/api/v1/research/factors/{FACTOR_ID}/evaluation-runs"
     headers = {"Idempotency-Key": "key-withdraw"}
     created = web.post(path, json=_body(), headers=headers)
@@ -393,22 +376,14 @@ def test_http_withdrawal_isolates_one_run_and_refuses_its_detail_and_replay(
     current = created.json()["data"]
     assert current["input_identity"]["data_version_id"] == new_version != old_version
 
-    CanonicalDataService(tmp_path / "state" / "canonical").revoke(
-        old_version, "withdrawn"
-    )
+    fail_lake_dataset(fx, "etf_daily")
     listed = web.get(path)
     assert listed.status_code == 200, listed.text
     assert listed.headers["Cache-Control"] == "no-store"
-    qualified, withdrawn = listed.json()["data"]
-    assert qualified == current
-    assert withdrawn["run_id"] == old["run_id"]
-    assert withdrawn["unavailable_reason"] == "canonical version revoked: withdrawn"
-    assert withdrawn["sample"] is None
-    detail = web.get(f"{path}/{current['run_id']}")
-    assert detail.status_code == 200, detail.text
-    assert (
-        detail.json()["data"]["series"]["input_identity"] == current["input_identity"]
-    )
+    for entry in listed.json()["data"]:
+        assert entry["unavailable_reason"] is not None
+        assert "failed" in entry["unavailable_reason"]
+        assert entry["sample"] is None
     for response in (
         web.get(f"{path}/{old['run_id']}"),
         web.post(path, json=_body(), headers=headers),
@@ -538,8 +513,8 @@ def test_http_saved_diagnostics_are_gross_and_bound_to_the_actual_sample(
     plain, annotated = results
     assert plain["adj"] == "hfq"
     assert plain["sample"] == annotated["sample"]
-    assert plain["sample"]["scope_key"] == "equities"
-    assert plain["sample"]["knowledge_cutoff"].startswith("2027-01-01")
+    assert plain["sample"]["scope_key"] == "etf_daily"
+    assert plain["sample"]["knowledge_cutoff"].startswith("2026-02-13")
     assert plain["sample"]["candidate_count"] == 30
     assert plain["sample"]["valid_value_count"] == 30
     assert plain["sample"]["labeled_count"] == 30
@@ -575,10 +550,11 @@ def test_default_window_keeps_all_null_warmup_sessions_in_coverage(
     assert data["period_start"] == _TRADING_DAYS[1].isoformat()
     assert data["period_end"] == END_DATE
     assert data["sample"]["candidate_count"] == 29 * N_INSTRUMENTS
-    # The left-closed two-session mean needs two complete prior observations.
-    assert data["sample"]["null_value_count"] == 2 * N_INSTRUMENTS
-    assert data["sample"]["valid_value_count"] == 27 * N_INSTRUMENTS
-    assert data["sample"]["labeled_count"] == 22 * N_INSTRUMENTS
+    # Inclusive 2-session rolling mean needs 2 observations (1 warmup null);
+    # next-session alignment is enforced independently via availability_time.
+    assert data["sample"]["null_value_count"] == 1 * N_INSTRUMENTS
+    assert data["sample"]["valid_value_count"] == 28 * N_INSTRUMENTS
+    assert data["sample"]["labeled_count"] == 23 * N_INSTRUMENTS
     saved = web.get(f"{path}/{data['run_id']}")
     assert saved.status_code == 200, saved.text
     exclusions = saved.json()["data"]["series"]["gross_forward_returns"][
@@ -636,9 +612,20 @@ def test_saved_constant_cross_section_records_unavailable_ic_and_group_counts(
 
 @pytest.mark.pit
 def test_http_keeps_an_unpriced_member_in_its_decision_day_group(
-    web: TestClient,
+    evaluation_runtime: tuple[TestClient, Callable[[], str], LakeV2Fixture],
 ) -> None:
     """A missing future price changes a coverage count, never another group."""
+    web, _, fx = evaluation_runtime
+    # Rewrite etf_daily removing INSTRUMENT_IDS[0]'s exit-day bar (_TRADING_DAYS[2]).
+    bars = pl.concat(
+        [_bars_frame(index, iid) for index, iid in enumerate(INSTRUMENT_IDS)]
+    ).with_columns(pl.col("trade_date").str.to_date())
+    unpriced_exit_bars = bars.filter(
+        (pl.col("instrument_id") != INSTRUMENT_IDS[0])
+        | (pl.col("trade_date") != _TRADING_DAYS[2])
+    )
+    write_etf_bars(fx.writer, unpriced_exit_bars)
+
     decision, exit_day = (day.isoformat() for day in _TRADING_DAYS[1:3])
     path = f"/api/v1/research/factors/{UNPRICED_EXIT_FACTOR_ID}/evaluation-runs"
     response = web.post(

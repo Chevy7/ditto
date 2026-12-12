@@ -474,8 +474,12 @@ def test_account_validation_rejects_evidence_ledger_and_session_drift(
 
 def test_sizing_contexts_cover_held_new_and_zero_nav_positions(tmp_path) -> None:
     from ditto_application.queries.published_valuation import PublishedValuation
-    from ditto_data.services.canonical_data import CanonicalDataService
-    from scripts.evidence.published_valuation_fixture import publish_fixture_prices
+    from packages.application.tests.lake_v2_test_support import (
+        build_lake_fixture,
+        seed_instruments,
+        seed_weekday_calendar,
+        write_etf_bars,
+    )
 
     cutoff = datetime(2026, 9, 2, 8, tzinfo=UTC)
     approved = cast(
@@ -489,17 +493,27 @@ def test_sizing_contexts_cover_held_new_and_zero_nav_positions(tmp_path) -> None
             ),
         ),
     )
-    version = publish_fixture_prices(
-        tmp_path,
-        pl.DataFrame(approved.provider_rows).with_columns(
-            pl.lit(cutoff).alias("available_at")
+    fx = build_lake_fixture(tmp_path)
+    seed_weekday_calendar(fx.store, date(2026, 8, 25), date(2026, 9, 10))
+    seed_instruments(
+        fx.store,
+        [1, 2],
+        asset_class="etf",
+        list_dates={1: date(2020, 1, 1), 2: date(2020, 1, 1)},
+        ts_codes={1: "518880.SH", 2: "159915.SZ"},
+    )
+    write_etf_bars(
+        fx.writer,
+        pl.DataFrame(
+            {
+                "instrument_id": [1, 2],
+                "trade_date": [date(2026, 9, 2), date(2026, 9, 2)],
+                "close": [15.0, 2.31],
+            }
         ),
-        "canonical-sizing",
-        cutoff,
     )
     valuation = PublishedValuation(
-        CanonicalDataService(tmp_path / "canonical"),
-        (version,),
+        fx.lake_market,
         start=date(2026, 9, 2),
         end=date(2026, 9, 2),
         instrument_ids=(1, 2),
@@ -541,36 +555,3 @@ def test_sizing_contexts_cover_held_new_and_zero_nav_positions(tmp_path) -> None
     assert (
         runtime._sizing_contexts(approved, zero_nav, valuation)[1].current_weight == 0.0
     )
-
-
-def test_approved_snapshot_reconstruction_requires_exact_snapshot_id(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    approved = cast(
-        "runtime.ApprovedLivePortfolioAcceptance",
-        SimpleNamespace(
-            signal_date="2026-09-02",
-            strategy_universe="etf_industry",
-            provider_payload_checksum="a" * 64,
-            observed_at=datetime(2026, 9, 2, 8, tzinfo=UTC),
-            raw_provider_row_count=1,
-            provider_rows=(_provider_row(),),
-            provider_snapshot_id="snapshot-approved",
-        ),
-    )
-    monkeypatch.setattr(
-        runtime.ProviderSnapshot,
-        "create",
-        staticmethod(lambda _draft: SimpleNamespace(snapshot_id="snapshot-approved")),
-    )
-    assert (
-        runtime._approved_provider_snapshot(approved).snapshot_id == "snapshot-approved"
-    )
-
-    monkeypatch.setattr(
-        runtime.ProviderSnapshot,
-        "create",
-        staticmethod(lambda _draft: SimpleNamespace(snapshot_id="snapshot-drifted")),
-    )
-    with pytest.raises(ValueError, match="cannot be reconstructed"):
-        runtime._approved_provider_snapshot(approved)

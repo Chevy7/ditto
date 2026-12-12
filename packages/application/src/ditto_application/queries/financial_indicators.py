@@ -1,39 +1,54 @@
-"""Read normalized indicator values visible by a historical cutoff."""
+"""Read PIT-visible financial indicators from ``equity_financial_ttm``."""
 
+from __future__ import annotations
+
+from collections.abc import Sequence
 from datetime import date
 
 import polars as pl
-from ditto_data.services.canonical_data import CanonicalDataService, CanonicalRead
+from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.published_history import FINANCIAL_INDICATOR_DATASET
+from ditto_application.lake_market import LakeMarketReader
+
+__all__ = ["financial_indicators_as_of"]
 
 
 def financial_indicators_as_of(
-    canonical: CanonicalDataService, window: CanonicalRead, cutoff: date
+    lake_market: LakeMarketReader,
+    *,
+    clock: QueryClock,
+    instrument_ids: Sequence[int] | None = None,
+    start: date | None = None,
+    end: date | None = None,
 ) -> pl.DataFrame:
-    """Use each report period's latest disclosure, as of a cutoff day."""
-    publication = canonical.bind(scope_key=FINANCIAL_INDICATOR_DATASET)
-    rows = canonical.read(publication, FINANCIAL_INDICATOR_DATASET, window)
-    # A disclosure is knowable from the day after its announcement, like a
-    # statement (ADR 0020), so the cutoff has to be a later day.
-    visible = rows.filter(pl.col("knowledge_date") < cutoff)
-    if visible.is_empty():
+    """
+    Read each report period's latest PIT-visible TTM/single-quarter indicators.
+
+    ``LakeQueryService`` enforces ``POST_CLOSE(f_ann_date)`` (with non-trading
+    disclosure days rolled to ``PRE_OPEN(next_trading_day)``).
+    """
+    rows = lake_market.query_dataset(
+        "equity_financial_ttm",
+        clock=clock,
+        start=start,
+        end=end,
+        instrument_ids=instrument_ids,
+    )
+    if rows.is_empty():
         raise AppQueryError(
             "financial indicators have no disclosure known at this cutoff"
         )
-    key = ("instrument_id", "report_date")
-    latest = visible.sort("knowledge_date", descending=True).unique(key, keep="first")
-    # One disclosure carries one value (ADR 0020): a second row of the disclosure
-    # announced the same day has no order left to break the tie.
-    tied = visible.join(
-        latest.select(*key, "knowledge_date"),
-        on=[*key, "knowledge_date"],
-        how="semi",
-        nulls_equal=True,
+    anchor_expr = pl.coalesce(["available_date", "f_ann_date", "ann_date"])
+    version_id = lake_market.version_id("equity_financial_ttm")
+    latest = (
+        rows.with_columns(
+            anchor_expr.alias("knowledge_date"),
+            pl.col("end_date").alias("report_date"),
+        )
+        .sort("knowledge_date", descending=True)
+        .unique(subset=("instrument_id", "end_date"), keep="first")
+        .with_columns(pl.lit(version_id).alias("data_version_id"))
+        .sort(["instrument_id", "end_date"])
     )
-    if tied.height != latest.height:
-        raise AppQueryError("financial indicator disclosure has conflicting values")
-    return latest.with_columns(
-        pl.lit(publication.version_id).alias("data_version_id")
-    ).sort("report_date")
+    return latest

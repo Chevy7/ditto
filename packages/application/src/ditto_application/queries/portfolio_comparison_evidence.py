@@ -12,12 +12,12 @@ from zoneinfo import ZoneInfo
 
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
 
-from ditto_application.catalog_freshness import aggregate_source_snapshot_ids
 from ditto_application.exceptions import AppQueryError
 from ditto_application.queries.evidence_contracts import (
     EvidenceArtifactReference,
     EvidencePayloadReadModel,
     EvidenceTemporalContext,
+    aggregate_source_snapshot_ids,
 )
 from ditto_application.queries.portfolio_comparison import (
     PortfolioComparisonQueryPort,

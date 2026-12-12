@@ -1,84 +1,55 @@
-"""Read each pledge report as it was known at the requested Shanghai cutoff."""
+"""Read PIT-visible share pledge history from Tier 1 Lake under QueryClock."""
 
-from datetime import UTC, date, datetime, time, timedelta
-from sqlite3 import Error as SQLiteError
-from zoneinfo import ZoneInfo
+from __future__ import annotations
 
 import polars as pl
-from ditto_data.services.canonical_data import CanonicalDataService, CanonicalRead
-from ditto_data.services.metadata.instrument import InstrumentService
+from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.published_history import PLEDGE_RATIO_DATASET
+from ditto_application.lake_market import LakeMarketReader
+
+__all__ = ["read_pledge_history"]
 
 
 def read_pledge_history(
-    canonical: CanonicalDataService,
-    instruments: InstrumentService,
+    lake_market: LakeMarketReader,
     instrument_id: int,
-    as_of_date: date,
+    clock: QueryClock,
 ) -> pl.DataFrame:
-    """Select one latest visible revision per report period."""
-    source = "tushare"
-    before = datetime.combine(
-        as_of_date + timedelta(days=1), time.min, ZoneInfo("Asia/Shanghai")
-    ).astimezone(UTC)
-    try:
-        codes = {
-            ticker
-            for ticker, _, _ in instruments.get_ticker_aliases(
-                [instrument_id], source=source
-            )
-        }
-        if not codes:
-            return pl.DataFrame()
-        publication = canonical.bind(scope_key=PLEDGE_RATIO_DATASET)
-        definition = publication.manifest.datasets[PLEDGE_RATIO_DATASET]
-        if not definition.files_for_window(None, as_of_date):
-            return pl.DataFrame()
-        rows = (
-            canonical.scan_verified(
-                publication, PLEDGE_RATIO_DATASET, CanonicalRead(end=as_of_date)
-            )
-            .filter(
-                pl.col("source_ticker").is_in(codes), pl.col("available_at") < before
-            )
-            .collect()
-        )
-        canonical.assert_usable(publication.version_id)
-        if rows.is_empty():
-            return rows
+    """
+    Read PIT-visible pledge ratio records for one instrument at ``clock``.
 
-        periods = sorted(period.isoformat() for period in rows["report_date"].unique())
-        cutoff = min(
-            publication.manifest.inputs.source_cutoff,
-            before - timedelta(microseconds=1),
+    Queries ``smart_pledge_margin`` (pledge rows, ``record_type != "margin"``).
+    ``LakeQueryService`` enforces business-time event announcement visibility.
+    """
+    try:
+        rows = lake_market.query_dataset(
+            "smart_pledge_margin",
+            clock=clock,
+            instrument_ids=[instrument_id],
         )
-        tickers = instruments.get_source_tickers(
-            instrument_id, source=source, asofs=periods, cutoff=cutoff.isoformat()
-        )
-    except (
-        KeyError,
-        ValueError,
-        OSError,
-        SQLiteError,
-        pl.exceptions.PolarsError,
-    ) as exc:
-        raise AppQueryError(f"pledge ratio canonical publication: {exc}") from exc
+    except (KeyError, ValueError, OSError, pl.exceptions.PolarsError) as exc:
+        raise AppQueryError(f"pledge ratio lake query failed: {exc}") from exc
+
+    if rows.is_empty():
+        return rows
+
+    pledge_rows = rows.filter(pl.col("record_type") != "margin")
+    if pledge_rows.is_empty():
+        return pledge_rows
+
+    version_id = lake_market.version_id("smart_pledge_margin")
     return (
-        rows.filter(
-            pl.col("source_ticker")
-            == pl.col("report_date")
-            .cast(pl.String)
-            .replace_strict(tickers, default=None)
-        )
-        .sort("available_at", "observed_at", descending=True)
-        .unique("report_date", keep="first")
+        pledge_rows.sort("trade_date", descending=True)
+        .unique("trade_date", keep="first")
         .with_columns(
-            pl.lit(instrument_id).alias("instrument_id"),
-            pl.col("knowledge_date").alias("effective_from"),
+            pl.col("trade_date").alias("report_date"),
+            pl.col("trade_date").alias("effective_from"),
             pl.lit(None, dtype=pl.Date).alias("effective_to"),
-            pl.lit(publication.version_id).alias("data_version_id"),
+            pl.col("trade_date").cast(pl.Datetime("us", "UTC")).alias("observed_at"),
+            pl.col("trade_date").cast(pl.Datetime("us", "UTC")).alias("available_at"),
+            pl.lit(version_id).alias("source_snapshot_id"),
+            pl.lit(version_id).alias("data_version_id"),
         )
         .sort("report_date", descending=True)
     )

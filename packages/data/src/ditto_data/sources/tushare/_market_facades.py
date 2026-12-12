@@ -89,10 +89,6 @@ class StockFacade:
         """获取股票涨跌停价格."""
         return fetch_stock_limit(self._stock, trade_date)
 
-    def fetch_etf_limit(self, trade_date: str) -> pl.DataFrame:
-        """Read native ETF limit prices for one trading day."""
-        return self._stock.fetch_price_limits(trade_date, dataset="etf_limit")
-
     def fetch_stock_status(self, trade_date: str) -> pl.DataFrame:
         """获取股票状态信息."""
         return fetch_stock_status(self._stock, trade_date)

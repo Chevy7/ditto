@@ -43,15 +43,17 @@ VOLATILITIES: dict[str, FactorSpec] = {
     ),
     "vol_ratio": FactorSpec(
         id="vol_ratio",
-        expression="volatility_20 / volatility_60",
-        dependencies=("volatility_20", "volatility_60"),
-        description="Volatility ratio: short-term vs long-term return volatility",
+        expression="ts_std(returns_1, 20) / ts_std(returns_1, 60)",
+        dependencies=("returns_1",),
+        description=(
+            "Volatility ratio: un-annualized 20-day vs 60-day return volatility"
+        ),
     ),
     "volatility_60": FactorSpec(
         id="volatility_60",
-        expression="ts_std(returns_1, 60) * sqrt(252)",
+        expression="ts_std(returns_1, 60)",
         dependencies=("returns_1",),
-        description="Annualized 60-day return volatility",
+        description="Return volatility: rolling std of daily returns (window=60)",
     ),
     "volatility_120": FactorSpec(
         id="volatility_120",
@@ -75,9 +77,11 @@ VOLATILITIES: dict[str, FactorSpec] = {
     ),
     "overnight_vol": FactorSpec(
         id="overnight_vol",
-        expression="ts_std(market.open / market.close - 1, 20) * sqrt(252)",
+        expression=(
+            "ts_std(market.open / ts_delay(market.close, 1) - 1, 20) * sqrt(252)"
+        ),
         dependencies=("market.open", "market.close"),
-        description="Annualized overnight (close-to-open) return volatility",
+        description="Annualized overnight (prev-close to open) return volatility",
     ),
     "intraday_vol": FactorSpec(
         id="intraday_vol",

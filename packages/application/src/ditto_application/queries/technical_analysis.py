@@ -1,4 +1,4 @@
-"""Exact PIT orchestration for deterministic technical analysis."""
+"""Exact PIT orchestration for deterministic technical analysis (Lake v2)."""
 
 from __future__ import annotations
 
@@ -6,10 +6,6 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Literal, Protocol, runtime_checkable
 
-from ditto_data.catalog.source_snapshot import (
-    ProviderSnapshot,
-    ProviderSnapshotReader,
-)
 from ditto_data.query.contracts import DatasetSnapshot, PITQueryContext
 from ditto_features.technical_analysis.contracts import (
     TechnicalAnalysisInput,
@@ -19,8 +15,10 @@ from ditto_features.technical_analysis.contracts import (
     TechnicalTimeframe,
 )
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.exceptions import AppQueryError
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.selection_runs import SelectionRunQueryService
 
 __all__ = [
@@ -61,7 +59,7 @@ class TechnicalAnalysisSpecDraft:
 
 @dataclass(frozen=True, slots=True)
 class TechnicalAnalysisRequest:
-    """Public exact-snapshot request for one instrument."""
+    """Public PIT technical-analysis request for one instrument."""
 
     instrument_id: InstrumentId
     instrument_name: str
@@ -75,11 +73,12 @@ class TechnicalAnalysisRequest:
     research_case_id: str | None = None
     portfolio_snapshot_id: str | None = None
     observation_cutoff: datetime | None = None
+    clock: QueryClock | None = None
 
 
 @runtime_checkable
 class TechnicalAnalysisSourcePort(Protocol):
-    """Load source-bound bars for one exact PIT context."""
+    """Load PIT-visible bars for one exact query context."""
 
     def load(
         self,
@@ -88,7 +87,7 @@ class TechnicalAnalysisSourcePort(Protocol):
         instrument_id: InstrumentId,
         instrument_code: str,
     ) -> tuple[TechnicalBar, ...]:
-        """Return raw bars without substituting a latest dataset snapshot."""
+        """Return PIT bars bounded by ``context``."""
         ...
 
 
@@ -110,12 +109,12 @@ class TechnicalAnalysisQueryPort(Protocol):
         context: PITQueryContext,
         request: TechnicalAnalysisRequest,
     ) -> TechnicalAnalysisSnapshot:
-        """Return only results derived from the exact requested source snapshots."""
+        """Return results derived from the exact PIT context."""
         ...
 
 
 class UnavailableTechnicalAnalysisSource:
-    """Fail-closed source used when no retained-payload adapter is configured."""
+    """Fail-closed source used when no Lake v2 adapter is configured."""
 
     def load(
         self,
@@ -151,7 +150,7 @@ def _spec(value: TechnicalAnalysisSpecDraft) -> TechnicalAnalysisSpec:
 
 
 class TechnicalAnalysisQueryService:
-    """Coordinate a narrow data adapter with the feature-owned evaluator."""
+    """Coordinate a Lake v2 bar adapter with the feature-owned evaluator."""
 
     def __init__(
         self,
@@ -166,7 +165,7 @@ class TechnicalAnalysisQueryService:
         context: PITQueryContext,
         request: TechnicalAnalysisRequest,
     ) -> TechnicalAnalysisSnapshot:
-        """Build the feature input from exact source facts and evaluate it."""
+        """Build the feature input from PIT Lake bars and evaluate it."""
         if (
             request.as_of != context.as_of
             or request.knowledge_cutoff != context.knowledge_cutoff
@@ -204,41 +203,17 @@ class TechnicalAnalysisQueryService:
             raise AppQueryError(str(error)) from error
 
 
-def _dataset_snapshots(
-    snapshots: tuple[ProviderSnapshot, ...],
-) -> tuple[DatasetSnapshot, ...]:
-    grouped: dict[str, list[ProviderSnapshot]] = {}
-    for snapshot in snapshots:
-        grouped.setdefault(snapshot.dataset_id, []).append(snapshot)
-    resolved: list[DatasetSnapshot] = []
-    for dataset_id, values in grouped.items():
-        versions = {item.schema_version for item in values}
-        if len(versions) != 1:
-            raise AppQueryError(
-                f"technical analysis dataset {dataset_id!r} has mixed schema versions"
-            )
-        resolved.append(
-            DatasetSnapshot(
-                dataset_id=dataset_id,
-                dataset_version=next(iter(versions)),
-                source_snapshot_ids=tuple(item.snapshot_id for item in values),
-                created_at=max(item.created_at for item in values),
-            )
-        )
-    return tuple(resolved)
-
-
 class TechnicalAnalysisFacade:
-    """Resolve immutable provider evidence before evaluating indicators."""
+    """Resolve Lake v2 generation provenance before evaluating technical indicators."""
 
     def __init__(
         self,
         *,
-        snapshot_reader: ProviderSnapshotReader,
+        lake_market: LakeMarketReader,
         query: TechnicalAnalysisQueryPort,
         selection_runs: SelectionRunQueryService | None = None,
     ) -> None:
-        self._snapshot_reader = snapshot_reader
+        self._lake_market = lake_market
         self._query = query
         self._selection_runs = selection_runs
 
@@ -274,36 +249,45 @@ class TechnicalAnalysisFacade:
         self,
         request: TechnicalAnalysisRequest,
     ) -> TechnicalAnalysisSnapshot:
-        """Read every exact snapshot identity and never fall back to latest."""
-        if not request.source_snapshot_ids or len(
-            set(request.source_snapshot_ids)
-        ) != len(request.source_snapshot_ids):
-            raise AppQueryError(
-                "technical analysis requires unique explicit source snapshot IDs"
-            )
+        """Evaluate technical analysis bounded by explicit PIT cutoffs / QueryClock."""
         if not request.instrument_code or request.instrument_code.strip() != (
             request.instrument_code
         ):
             raise AppQueryError("technical analysis instrument code is invalid")
-        snapshots: list[ProviderSnapshot] = []
-        for snapshot_id in request.source_snapshot_ids:
-            snapshot = self._snapshot_reader.get_snapshot(snapshot_id)
-            if snapshot is None or snapshot.snapshot_id != snapshot_id:
+        master = self._lake_market.control_store.get_instrument(
+            int(request.instrument_id)
+        )
+        dataset_key = (
+            "etf_daily"
+            if master is not None and master.asset_class == "etf"
+            else "equity_daily"
+        )
+        if request.source_snapshot_ids:
+            if len(set(request.source_snapshot_ids)) != len(
+                request.source_snapshot_ids
+            ):
                 raise AppQueryError(
-                    f"technical analysis source snapshot {snapshot_id!r} was not found"
+                    "technical analysis requires unique explicit source snapshot IDs"
                 )
-            if snapshot.created_at > request.knowledge_cutoff:
-                raise AppQueryError(
-                    f"technical analysis source snapshot {snapshot_id!r} is not visible"
-                )
-            snapshots.append(snapshot)
+            snapshot_ids = request.source_snapshot_ids
+        else:
+            snapshot_ids = (self._lake_market.version_id(dataset_key),)
+            request = replace(request, source_snapshot_ids=snapshot_ids)
+
         try:
             request = self._selection_decision(request)
             context = PITQueryContext(
                 as_of=request.as_of,
                 knowledge_cutoff=request.knowledge_cutoff,
                 publication_cutoff=request.publication_cutoff,
-                source_snapshots=_dataset_snapshots(tuple(snapshots)),
+                source_snapshots=(
+                    DatasetSnapshot(
+                        dataset_id=dataset_key,
+                        dataset_version="lake-v2",
+                        source_snapshot_ids=snapshot_ids,
+                        created_at=request.publication_cutoff,
+                    ),
+                ),
             )
         except ValueError as error:
             raise AppQueryError(str(error)) from error

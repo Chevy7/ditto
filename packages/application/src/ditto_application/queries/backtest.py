@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 import orjson
-from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_execution.audit.execution_audit_service import ExecutionAuditService
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
 from ditto_strategy.runs.models import StrategyRunRecord
@@ -32,6 +31,7 @@ from ditto_application.artifact_evidence import (
     workbench_rerun_pin,
 )
 from ditto_application.exceptions import AppQueryError
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.published_history import (
     BacktestPublicationCoverage,
     BacktestPublicationRequest,
@@ -44,9 +44,11 @@ from ditto_application.queries.backtest_trade import (
 from ditto_application.queries.backtest_yearly import derive_yearly_performance
 from ditto_application.queries.market import MarketQueryFacade
 from ditto_application.queries.run import RunReadModel
+from ditto_application.research_dataset_inputs import parse_lake_version_id
 
 __all__ = [
     "BacktestHistoricalCoverageQuery",
+    "BacktestQueryEvidence",
     "BacktestQueryFacade",
     "ReplayEvidenceSummary",
     "RunSummary",
@@ -174,26 +176,78 @@ def _build_path(base: str, filename: str) -> str:
 
 
 class BacktestHistoricalCoverageQuery:
-    """Read the selected historical publication without creating a run."""
+    """Read Lake v2 historical coverage without creating a backtest run."""
 
     def __init__(
         self,
         qualify_publication: Callable[
             [BacktestPublicationRequest], BacktestPublicationCoverage
-        ],
+        ]
+        | None = None,
+        *,
+        lake_market: LakeMarketReader | None = None,
     ) -> None:
         self._qualify_publication = qualify_publication
+        self._lake_market = lake_market
 
     def read(self, request: BacktestPublicationRequest) -> BacktestPublicationCoverage:
-        """Read the requested preview or the full qualification used on submission."""
-        return self._qualify_publication(request)
+        """Read the requested preview or Lake v2 watermark qualification."""
+        if self._qualify_publication is not None:
+            return self._qualify_publication(request)
+        if self._lake_market is None:
+            raise AppQueryError("backtest historical coverage source is not configured")
+        return self._qualify_from_lake(request)
+
+    def _qualify_from_lake(
+        self, request: BacktestPublicationRequest
+    ) -> BacktestPublicationCoverage:
+        lake_market = self._lake_market
+        if lake_market is None:
+            raise AppQueryError("backtest historical coverage source is not configured")
+        dataset_key = "equity_daily"
+        wm = lake_market.control_store.get_watermark(dataset_key)
+        min_cal, max_cal = lake_market.control_store.calendar_bounds()
+        if (
+            wm is None
+            or wm.latest_business_date is None
+            or wm.status == "failed"
+            or wm.row_count <= 0
+            or min_cal is None
+            or max_cal is None
+        ):
+            raise AppQueryError("no completed canonical data; prepare data first")
+        end_date = request.end_date or wm.latest_business_date
+        missing: list[str] = []
+        reason: str | None = None
+        if request.end_date is not None and request.end_date > wm.latest_business_date:
+            reason = "REQUEST_END_EXCEEDS_LAKE_WATERMARK"
+        effective_start = request.start_date or min_cal
+        effective_end = min(end_date, wm.latest_business_date)
+        trading_days = (
+            lake_market.open_trading_dates(effective_start, effective_end)
+            if effective_start <= effective_end
+            else []
+        )
+        return BacktestPublicationCoverage(
+            data_version_id=request.data_version_id
+            or lake_market.version_id(dataset_key),
+            scope_key=dataset_key,
+            start_date=request.start_date,
+            end_date=end_date,
+            reason=reason,
+            missing_datasets=tuple(missing),
+            preview_only=request.preview,
+            effective_start_date=effective_start,
+            effective_end_date=effective_end,
+            planned_trading_days=len(trading_days),
+        )
 
 
 @dataclass(frozen=True)
 class BacktestQueryEvidence:
-    """Runtime roots for canonical and saved backtest evidence."""
+    """Runtime roots for Lake v2 and saved backtest evidence."""
 
-    canonical: CanonicalDataService | None = None
+    lake_market: LakeMarketReader | None = None
     artifacts: ArtifactFileLayout | None = None
 
 
@@ -220,7 +274,7 @@ class BacktestQueryFacade:
         self._artifact_service = artifact_service
         self._artifact_reader = artifact_reader
         self._market = market
-        self._canonical_data = evidence.canonical
+        self._lake_market = evidence.lake_market
         self._evidence_layout = evidence.artifacts
 
     # ------------------------------------------------------------------
@@ -354,14 +408,19 @@ class BacktestQueryFacade:
         evidence, limitations = self._request_inputs(record)
         metadata = dict(evidence.metadata) if evidence is not None else {}
         version_id = metadata.get("data_version_id") or config.get("data_version_id")
-        if isinstance(version_id, str):
-            try:
-                if self._canonical_data is None:
-                    raise AppQueryError("canonical version status unavailable")
-                self._canonical_data.assert_usable(version_id)
-            except (AppQueryError, ValueError) as exc:
-                metadata.update(input_status="restricted", reason=str(exc))
-                limitations.append(str(exc))
+        if isinstance(version_id, str) and version_id:
+            parsed = parse_lake_version_id(version_id)
+            if parsed is not None and self._lake_market is not None:
+                ds_key, pinned_gen = parsed
+                wm = self._lake_market.control_store.get_watermark(ds_key)
+                if (
+                    wm is None
+                    or wm.status == "failed"
+                    or wm.lake_generation_id < pinned_gen
+                ):
+                    exc_msg = f"Lake v2 dataset watermark unavailable for {version_id}"
+                    metadata.update(input_status="restricted", reason=exc_msg)
+                    limitations.append(exc_msg)
         summary = self._request_participation(record, evidence, limitations)
         purpose = (
             "historical_reconstruction" if historical else "limited_historical_research"

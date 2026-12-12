@@ -7,7 +7,7 @@ lifecycle.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime
 from functools import partial
@@ -44,6 +44,7 @@ from ditto_features.materialization.time_evidence import (
     MEMBERSHIP_EXPIRES_AT,
     REFUSED_MEMBERSHIP_INPUT,
     available_at,
+    requires_membership_evidence,
     section_availability,
     section_membership_refused,
 )
@@ -71,7 +72,7 @@ from ditto_features.services.spec_registration import (
 from ditto_platform.foundation import logger
 
 from ditto_application.config import now_iso
-from ditto_application.exceptions import AppError, AppProcessError
+from ditto_application.exceptions import AppError, AppProcessError, AppQueryError
 from ditto_application.processes.materialization.dependency_refs import dependency_refs
 from ditto_application.processes.materialization.factor_orthogonalization import (
     FactorOrthogonalizationService,
@@ -93,10 +94,6 @@ from ditto_application.processes.materialization.types import (
     hydrate_spec,
     prepare_input_frame,
 )
-from ditto_application.published_membership import (
-    decision_close,
-    uses_decision_membership,
-)
 from ditto_application.settings import ResearchExecutionSettings
 
 __all__ = [
@@ -104,6 +101,22 @@ __all__ = [
     "FactorOrthogonalizationService",
     "RuntimeDerivedInputProvider",
 ]
+
+
+def _decision_close(column: str = "trade_date") -> pl.Expr:
+    return (
+        pl.col(column).cast(pl.Datetime).dt.replace_time_zone("Asia/Shanghai")
+        + pl.duration(hours=15)
+    ).dt.convert_time_zone("UTC")
+
+
+def _uses_decision_membership(manifest: Mapping[str, object]) -> bool:
+    try:
+        return requires_membership_evidence(manifest)
+    except ValueError as exc:
+        raise AppQueryError(
+            str(exc), details={"reason": "MEMBERSHIP_EVIDENCE_MISSING"}
+        ) from exc
 
 
 class _RunIdentity(NamedTuple):
@@ -319,7 +332,7 @@ def _evaluate_window(
         )
         if canonical:
             result = result.with_columns(
-                pl.max_horizontal(decision_close(), "availability_time").alias(
+                pl.max_horizontal(_decision_close(), "availability_time").alias(
                     "availability_time"
                 )
             )
@@ -361,6 +374,12 @@ def _exclude_unqualified_sections(
         == UNQUALIFIED_SECTION_CLOCK
     ).fill_null(False)
     return result.with_columns(refused).drop(LAST_SECTION_DECISION, strict=False)
+
+
+def _snapshot_id_for_version(data_version_id: str) -> str:
+    if data_version_id.startswith(("canonical:", "lake-v2:")):
+        return data_version_id
+    return f"canonical:{data_version_id}"
 
 
 def _finite_value_count(frame: pl.DataFrame) -> int:
@@ -564,7 +583,9 @@ class DerivedMaterializationOrchestrator:
                             request.request_end,
                             previous.coverage_end or request.request_end,
                         ),
-                        source_snapshot_id=f"canonical:{loaded.data_version_id}",
+                        source_snapshot_id=_snapshot_id_for_version(
+                            loaded.data_version_id
+                        ),
                     )
                     plan = self._planner.plan(
                         spec=spec, compiled=compiled, request=effective_request
@@ -711,7 +732,7 @@ class DerivedMaterializationOrchestrator:
                     request_start=trade_date,
                     request_end=trade_date,
                     trigger=DerivedRunTrigger.SCHEDULED,
-                    source_snapshot_id=f"canonical:{data_version_id}"
+                    source_snapshot_id=_snapshot_id_for_version(data_version_id)
                     if data_version_id
                     else None,
                 )
@@ -765,7 +786,7 @@ class DerivedMaterializationOrchestrator:
                     request_start=trade_date,
                     request_end=trade_date,
                     trigger=DerivedRunTrigger.SCHEDULED,
-                    source_snapshot_id=f"canonical:{data_version_id}",
+                    source_snapshot_id=_snapshot_id_for_version(data_version_id),
                 )
             )
         except AppProcessError as exc:
@@ -831,7 +852,7 @@ class DerivedMaterializationOrchestrator:
         cross_section = False
         if isinstance(self._input_provider, RuntimeDerivedInputProvider):
             try:
-                cross_section = uses_decision_membership(manifest)
+                cross_section = _uses_decision_membership(manifest)
             except AppError:
                 return None
         reader.assert_manifest_usable(manifest)

@@ -1,22 +1,63 @@
-"""Bind server-derived consumed selection inputs to durable snapshot evidence."""
+"""Bind server-derived consumed selection inputs to Lake v2 watermark evidence."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import fields, is_dataclass, replace
+from dataclasses import dataclass, fields, is_dataclass, replace
+from datetime import date
 
 from ditto_application.exceptions import AppProcessError
-from ditto_application.queries.snapshot_readiness import (
-    SnapshotReadiness,
-    SnapshotReadinessQuery,
-    SnapshotReadinessReport,
-    SnapshotReadinessRequest,
-)
+from ditto_application.lake_market import LakeMarketReader
+from ditto_application.research_dataset_inputs import parse_lake_version_id
+
+__all__ = [
+    "FieldRequirement",
+    "SelectionFieldReadiness",
+    "SelectionReadinessReport",
+    "assess_lake_selection_readiness",
+    "missing_field",
+    "observed_fields",
+]
 
 
-def missing_field(name: str, reason: str) -> SnapshotReadiness:
+@dataclass(frozen=True, slots=True)
+class FieldRequirement:
+    """One consumed selection input field bound to its Lake v2 dataset identity."""
+
+    dataset_id: str
+    field: str
+    snapshot_id: str
+    consumer_field: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class SelectionFieldReadiness:
+    """Readiness verdict for one required selection input field."""
+
+    dataset_id: str
+    field: str
+    snapshot_id: str
+    consumer_field: str = ""
+    reason_codes: tuple[str, ...] = ()
+
+    @property
+    def ready(self) -> bool:
+        """Whether this required input field has no blocking reason codes."""
+        return not self.reason_codes
+
+
+@dataclass(frozen=True, slots=True)
+class SelectionReadinessReport:
+    """Aggregate data-readiness gate outcome for a selection run request."""
+
+    ready: bool
+    fields: tuple[SelectionFieldReadiness, ...]
+    rule_version: str = "lake-v2-readiness"
+
+
+def missing_field(name: str, reason: str) -> SelectionFieldReadiness:
     """Represent an unmet input requirement alongside actual field findings."""
-    return SnapshotReadiness(
+    return SelectionFieldReadiness(
         dataset_id="",
         field=name,
         snapshot_id="",
@@ -25,24 +66,56 @@ def missing_field(name: str, reason: str) -> SnapshotReadiness:
     )
 
 
-def assess_selection_readiness(
-    query: SnapshotReadinessQuery,
-    request: SnapshotReadinessRequest,
+def _check_dataset_watermark(
+    lake_market: LakeMarketReader,
+    dataset_key: str,
+    snapshot_id: str,
+    required_to: date,
+) -> tuple[str, ...]:
+    reasons: list[str] = []
+    parsed = parse_lake_version_id(snapshot_id)
+    effective_key = parsed[0] if parsed is not None else dataset_key
+    pinned_gen = parsed[1] if parsed is not None else 0
+    wm = lake_market.control_store.get_watermark(effective_key)
+    if wm is None:
+        reasons.append("LAKE_WATERMARK_MISSING")
+        return tuple(reasons)
+    if wm.status == "failed":
+        reasons.append("LAKE_WATERMARK_FAILED")
+    if wm.latest_business_date is None or wm.latest_business_date < required_to:
+        reasons.append("LAKE_COVERAGE_INCOMPLETE")
+    current_gen = max(
+        lake_market.control_store.latest_generation_id(effective_key),
+        wm.lake_generation_id,
+    )
+    if pinned_gen > 0 and current_gen < pinned_gen:
+        reasons.append("LAKE_GENERATION_MISSING")
+    return tuple(reasons)
+
+
+def assess_lake_selection_readiness(
     *,
+    lake_market: LakeMarketReader,
+    data_fields: tuple[FieldRequirement, ...],
+    required_from: date,
+    required_to: date,
     consumed_fields: frozenset[str],
     snapshot_bindings: Mapping[str, tuple[str, frozenset[str]]],
     qualified_selection_sources: frozenset[str] = frozenset(),
-) -> SnapshotReadinessReport:
+) -> SelectionReadinessReport:
     """
-    Ignore unrelated inputs and refuse omitted or foreign dependencies.
+    Validate consumed selection inputs against Lake v2 watermarks and stage bindings.
 
     Each consumed input binds to its stage's identity and may only be served
-    by that stage's declared sources, never by the other stage's list; usage
-    is tracked per stage identity, so a declared source must be claimed by a
-    binding of its own stage even when both stages declare the same set.
+    by that stage's declared sources.
     """
+    if required_from > required_to:
+        return SelectionReadinessReport(
+            ready=False,
+            fields=(missing_field("window", "INVALID_REQUIRED_WINDOW"),),
+        )
     bound = tuple(
-        item for item in request.fields if item.consumer_field in consumed_fields
+        item for item in data_fields if item.consumer_field in consumed_fields
     )
     missing = [
         missing_field(name, "CONSUMER_BINDING_MISSING")
@@ -64,22 +137,49 @@ def assess_selection_readiness(
         )
     )
     if not bound:
-        return SnapshotReadinessReport(
-            False,
-            tuple(missing) or (missing_field("inputs", "FIELD_EVIDENCE_MISSING"),),
+        fallback = (missing_field("inputs", "FIELD_EVIDENCE_MISSING"),)
+        return SelectionReadinessReport(
+            ready=False,
+            fields=tuple(missing) or fallback,
         )
-    report = query.assess(replace(request, fields=bound))
-    assessed = tuple(
-        item
-        if item.snapshot_id
-        in snapshot_bindings.get(item.consumer_field, ("", frozenset()))[1]
-        else replace(item, reason_codes=(*item.reason_codes, "SNAPSHOT_CONFLICT"))
-        for item in report.fields
-    ) + tuple(missing)
+
+    open_days = lake_market.open_trading_dates(required_from, required_to)
+    calendar_reasons: tuple[str, ...] = () if open_days else ("CALENDAR_WINDOW_EMPTY",)
+
+    watermark_cache: dict[tuple[str, str], tuple[str, ...]] = {}
+    assessed_list: list[SelectionFieldReadiness] = []
+    for item in bound:
+        cache_key = (item.dataset_id, item.snapshot_id)
+        if cache_key not in watermark_cache:
+            watermark_cache[cache_key] = _check_dataset_watermark(
+                lake_market,
+                item.dataset_id,
+                item.snapshot_id,
+                required_to,
+            )
+        reasons = list(watermark_cache[cache_key])
+        reasons.extend(calendar_reasons)
+        allowed_sources = snapshot_bindings.get(item.consumer_field, ("", frozenset()))[
+            1
+        ]
+        if item.snapshot_id not in allowed_sources:
+            reasons.append("SNAPSHOT_CONFLICT")
+        assessed_list.append(
+            SelectionFieldReadiness(
+                dataset_id=item.dataset_id,
+                field=item.field,
+                snapshot_id=item.snapshot_id,
+                consumer_field=item.consumer_field,
+                reason_codes=tuple(dict.fromkeys(reasons)),
+            )
+        )
+
+    assessed = tuple(assessed_list) + tuple(missing)
     return replace(
-        report,
-        fields=assessed,
-        ready=all(item.ready for item in assessed),
+        SelectionReadinessReport(
+            ready=all(item.ready for item in assessed),
+            fields=assessed,
+        )
     )
 
 

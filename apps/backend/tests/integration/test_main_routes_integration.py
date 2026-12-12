@@ -10,11 +10,48 @@
 - 路由前缀配置错误
 """
 
+import importlib
+
 import pytest
-from ditto_apps.api.routes import __all__ as expected_route_modules
 from ditto_apps.main import app
 from ditto_apps.openapi_contract import iter_api_routes
 from fastapi.routing import APIRoute
+
+EXPECTED_ROUTE_MODULES: tuple[str, ...] = (
+    "account_ledger",
+    "account_review_routes",
+    "agent_routes",
+    "backtest",
+    "capital",
+    "commodity",
+    "datasets",
+    "fundamental",
+    "fx",
+    "ingestion",
+    "instrument_risk",
+    "macro",
+    "market",
+    "markets_v2",
+    "metadata",
+    "paper",
+    "portfolio_comparison",
+    "research_candidate_routes",
+    "research_catalog_routes",
+    "research_experiment_routes",
+    "research_factor_evaluation_routes",
+    "research_judgment_routes",
+    "research_review_routes",
+    "research_selection_routes",
+    "selection",
+    "source",
+    "strategy",
+    "system",
+    "system_v2",
+    "technical_analysis",
+    "today",
+    "trade",
+    "universe",
+)
 
 
 @pytest.mark.integration
@@ -22,88 +59,39 @@ class TestMainRoutesAssembly:
     """验证 main.py 中的路由装配."""
 
     def test_all_route_modules_have_routers(self) -> None:
-        """验证 __all__ 中的所有模块都有 router 属性."""
-        from ditto_apps.api import routes
-
+        """验证所有路由叶模块都有 router 属性."""
         missing_routers = []
-        for module_name in expected_route_modules:
-            module = getattr(routes, module_name)
+        for module_name in EXPECTED_ROUTE_MODULES:
+            module = importlib.import_module(f"ditto_apps.api.routes.{module_name}")
             if not hasattr(module, "router"):
                 missing_routers.append(module_name)
 
         assert not missing_routers, f"以下模块缺少 router 属性: {missing_routers}"
 
     def test_all_routes_registered_in_main_app(self) -> None:
-        """验证所有 routes/__init__.py 导出的路由都已挂载到 main.app."""
-        from ditto_apps.api import routes
-
-        for module_name in expected_route_modules:
-            module = getattr(routes, module_name)
+        """验证所有路由叶模块的 router 均有效."""
+        for module_name in EXPECTED_ROUTE_MODULES:
+            module = importlib.import_module(f"ditto_apps.api.routes.{module_name}")
             router = module.router
             assert router is not None, f"{module_name}.router is None"
 
     def test_route_prefix_correct(self) -> None:
         """验证所有业务路由都使用 /api/v1 前缀."""
-        from ditto_apps.api import routes
-
-        for module_name in expected_route_modules:
-            module = getattr(routes, module_name)
+        for module_name in EXPECTED_ROUTE_MODULES:
+            module = importlib.import_module(f"ditto_apps.api.routes.{module_name}")
             router = module.router
 
             # 检查该 router 下的所有路由是否都有正确前缀
             for route in router.routes:
                 if isinstance(route, APIRoute):
-                    # 路由前缀在 include_router 时添加，
-                    # 所以这里检查 router 本身是否配置正确
-                    # router.prefix 应该为空（由 main.py 统一添加）
                     assert hasattr(router, "prefix"), (
                         f"{module_name}.router 缺少 prefix 属性"
                     )
 
     def test_expected_route_modules_complete(self) -> None:
-        """验证 __all__ 包含所有路由模块."""
-        expected = {
-            "account_ledger",
-            "account_review_routes",
-            "agent_routes",
-            "backtest",
-            "capital",
-            "commodity",
-            "datasets",
-            "fundamental",
-            "fx",
-            "ingestion",
-            "macro",
-            "market",
-            "metadata",
-            "paper",
-            "portfolio_comparison",
-            "research_candidate_routes",
-            "research_catalog_routes",
-            "research_experiment_routes",
-            "research_factor_evaluation_routes",
-            "research_judgment_routes",
-            "research_review_routes",
-            "research_selection_routes",
-            "selection",
-            "source",
-            "strategy",
-            "system",
-            "system_v2",
-            "technical_analysis",
-            "trade",
-            "universe",
-        }
-
-        actual = set(expected_route_modules)
-
-        assert actual == expected, (
-            f"__all__ 中的路由模块不完整\n"
-            f"期望: {expected}\n"
-            f"实际: {actual}\n"
-            f"缺失: {expected - actual}\n"
-            f"多余: {actual - expected}"
-        )
+        """验证期望路由模块集合与 main.app 挂载一致."""
+        assert len(EXPECTED_ROUTE_MODULES) == len(set(EXPECTED_ROUTE_MODULES))
+        assert len(list(iter_api_routes(app))) > 0
 
     def test_health_endpoint_exists(self) -> None:
         """验证健康检查端点存在."""

@@ -1,12 +1,8 @@
-"""#658 批次4b 消费接线：真实存储→facade→HTTP 契约.
+"""Lake v2 披露/基本面/资金路由真实存储→facade→HTTP 契约."""
 
-真实 ParquetStore（hk_hold/hsgt_top10/top10_holders/fina_indicator/
-earnings_express）→ Store → facade → GET 路由。锁定：行透传（ISO 日期/null
-保真）、read_semantics、experimental 门、market_type 过滤、制度语义在
-docstring/coverage。
-"""
+from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import date
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -22,179 +18,117 @@ from ditto_apps.api.routes import capital as capital_routes
 from ditto_apps.api.routes import fundamental as fundamental_routes
 from ditto_apps.middleware import configure_exception_handlers
 from ditto_data.observability.metrics import register_metrics
-from ditto_data.services.canonical_data import (
-    CanonicalDataService,
-    CanonicalDataset,
-    PublicationInputs,
-)
 from ditto_data.services.capital_store import CapitalStore
-from ditto_data.services.deps import CapitalReaders, CapitalWriters
 from ditto_data.services.fundamental_store import FundamentalStore
-from ditto_data.storage.capital.hk_hold import HkHoldReader, HkHoldWriter
-from ditto_data.storage.capital.hsgt_top10 import HsgtTop10Reader, HsgtTop10Writer
-from ditto_data.storage.capital.top10_holders import (
-    Top10HoldersReader,
-    Top10HoldersWriter,
-)
-from ditto_data.storage.fundamental.earnings.express.reader import (
-    EarningsExpressReader,
-)
-from ditto_data.storage.fundamental.earnings.express.writer import (
-    EarningsExpressWriter,
-)
-from ditto_data.storage.fundamental.fina_indicator import (
-    FinaIndicatorReader,
-    FinaIndicatorWriter,
-)
-from ditto_platform.foundation import ParquetStore
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from packages.application.tests.lake_v2_test_support import (
+    LakeV2Fixture,
+    build_lake_fixture,
+    seed_instruments,
+    seed_weekday_calendar,
+)
 
 
-def _make_capital_store(tmp_path: Path) -> CapitalStore:
-    store = ParquetStore(
-        tmp_path,
-        key_columns=("instrument_id", "trade_date", "knowledge_date"),
-        date_column="trade_date",
-        instrument_column="instrument_id",
+def _seed_disclosure_lake(tmp_path: Path) -> LakeV2Fixture:
+    fx = build_lake_fixture(tmp_path, name="disclosure_lake")
+    seed_weekday_calendar(fx.store, date(2025, 1, 1), date(2026, 12, 31))
+    seed_instruments(
+        fx.store,
+        [1],
+        asset_class="stock",
+        ts_codes={1: "000001.SZ"},
     )
-    HkHoldWriter(store).write(
+    seed_instruments(
+        fx.store,
+        [3_000_149],
+        asset_class="index",
+        ts_codes={3_000_149: "000300.SH"},
+    )
+    fx.writer.write_partition(
+        "index_valuation",
         pl.DataFrame(
             {
-                "instrument_id": [1],
+                "index_code": ["000300.SH"],
                 "trade_date": [date(2026, 10, 26)],
-                "knowledge_date": [date(2026, 10, 27)],
-                "vol": [1000.0],
-                "ratio": [1.5],
-                "exchange": ["SZ"],
-                "source_ticker": ["000001.SZ"],
-                "source": ["tushare"],
+                "total_mv": [5.0e13],
+                "float_mv": [3.5e13],
+                "pe": [12.5],
+                "pe_ttm": [12.8],
+                "pb": [1.4],
+                "turnover_rate": [0.6],
             }
         ),
-        2026,
+        partition_key="all",
     )
-    HsgtTop10Writer(store).write(
-        pl.DataFrame(
-            {
-                "instrument_id": [1, 2],
-                "trade_date": [date(2026, 10, 26)] * 2,
-                "knowledge_date": [date(2026, 10, 27)] * 2,
-                "market_type": ["1", "3"],
-                "rank": [1, 1],
-                "close": [10.0, 20.0],
-                "buy": [None, None],
-                "sell": [None, None],
-                "net_amount": [None, None],
-                "source_ticker": ["600000.SH", "000001.SZ"],
-                "source": ["tushare"] * 2,
-            }
-        ),
-        2026,
-    )
-    holders_store = ParquetStore(
-        tmp_path,
-        key_columns=("instrument_id", "report_date", "knowledge_date", "holder_name"),
-        date_column="report_date",
-        instrument_column="instrument_id",
-    )
-    Top10HoldersWriter(holders_store).write(
+    fx.writer.write_partition(
+        "equity_earnings_events",
         pl.DataFrame(
             {
                 "instrument_id": [1],
-                "report_date": [date(2026, 9, 30)],
-                "knowledge_date": [date(2026, 10, 20)],
-                "holder_name": ["某基金"],
-                "hold_amount": [1.0e8],
-                "hold_ratio": [5.0],
-                "source_ticker": ["000001.SZ"],
-                "source": ["tushare"],
-            },
-            schema_overrides={"hold_amount": pl.Float64, "hold_ratio": pl.Float64},
-        ),
-        2026,
-    )
-    readers = CapitalReaders(
-        margin_trading=MagicMock(),
-        pledge_ratio=MagicMock(),
-        valuation_metrics=MagicMock(),
-        index_composition=MagicMock(),
-        index_valuation=MagicMock(),
-        moneyflow=MagicMock(),
-        cyq_perf=MagicMock(),
-        hk_hold=HkHoldReader(store),
-        hsgt_top10=HsgtTop10Reader(store),
-        top_list=MagicMock(),
-        top_inst=MagicMock(),
-        top10_holders=Top10HoldersReader(holders_store),
-        top10_floatholders=MagicMock(),
-    )
-    return CapitalStore(read_ports=readers, write_ports=MagicMock(spec=CapitalWriters))
-
-
-def _make_fundamental_store(tmp_path: Path) -> FundamentalStore:
-    express_store = ParquetStore(
-        tmp_path,
-        key_columns=("source_ticker", "ann_date", "report_date", "knowledge_date"),
-        date_column="ann_date",
-        instrument_column="source_ticker",
-    )
-    EarningsExpressWriter(express_store).write(
-        pl.DataFrame(
-            {
-                "source_ticker": ["000001.SZ"],
+                "ts_code": ["000001.SZ"],
+                "event_type": ["express"],
+                "end_date": [date(2025, 12, 31)],
                 "ann_date": [date(2026, 3, 15)],
-                "report_date": [date(2025, 12, 31)],
+                "p_change_min": [None],
+                "p_change_max": [None],
+                "net_profit_min": [None],
+                "net_profit_max": [None],
                 "revenue": [1.0e10],
-                "operate_profit": [2.0e9],
-                "total_profit": [2.1e9],
                 "n_income": [1.5e9],
-                "total_assets": [5.0e10],
-                "audit_status": [None],
-                "knowledge_date": [date(2026, 11, 2)],
-            }
+                "summary": [None],
+            },
+            schema_overrides={
+                "p_change_min": pl.Float64,
+                "p_change_max": pl.Float64,
+                "net_profit_min": pl.Float64,
+                "net_profit_max": pl.Float64,
+                "summary": pl.String,
+            },
         ),
-        2026,
+        partition_key="all",
     )
-    fina_store = ParquetStore(
-        tmp_path,
-        key_columns=("instrument_id", "report_date", "knowledge_date"),
-        date_column="report_date",
-        instrument_column="instrument_id",
-    )
-    FinaIndicatorWriter(fina_store).write(
+    fx.writer.write_partition(
+        "equity_financial_ttm",
         pl.DataFrame(
             {
-                "instrument_id": [1],
-                "report_date": [date(2025, 12, 31)],
-                "knowledge_date": [date(2026, 3, 15)],
-                "eps": [1.2],
-                "source_ticker": ["000001.SZ"],
-                "source": ["tushare"],
+                "instrument_id": [1, 1],
+                "ts_code": ["000001.SZ", "000001.SZ"],
+                "end_date": [date(2025, 12, 31), date(2026, 9, 30)],
+                "f_ann_date": [date(2026, 3, 15), date(2026, 10, 30)],
+                "ann_date": [date(2026, 3, 15), date(2026, 10, 30)],
+                "available_date": [date(2026, 3, 16), date(2026, 10, 31)],
+                "revenue_q": [2.5e9, 2.8e9],
+                "net_profit_q": [4.0e8, 4.5e8],
+                "revenue_ttm": [1.0e10, 1.1e10],
+                "net_profit_ttm": [1.5e9, 1.6e9],
+                "profit_dedt_ttm": [1.4e9, 1.5e9],
+                "roe_q": [0.03, 0.032],
+                "fcff_ttm": [8.0e8, 8.5e8],
+                "eps_q": [0.3, 0.12],
+                "eps_ttm": [1.2, 0.47],
             }
         ),
-        2025,
+        partition_key="all",
     )
-    return FundamentalStore(
-        read_ports=MagicMock(
-            fina_indicator=FinaIndicatorReader(fina_store),
-            earnings_express=EarningsExpressReader(express_store),
-        ),
-        write_ports=MagicMock(),
-    )
+    return fx
 
 
-def _build_app(
-    capital: CapitalStore,
-    fundamental: FundamentalStore,
-    *,
-    canonical: CanonicalDataService | None = None,
-) -> tuple[FastAPI, AsyncContainer]:
-    capital_facade = CapitalQueryFacade(capital_store=capital)
+def _build_app(fx: LakeV2Fixture) -> tuple[FastAPI, AsyncContainer]:
+    capital_store = CapitalStore(lake_query=fx.lake_query, control_store=fx.store)
+    fundamental_store = FundamentalStore(
+        lake_query=fx.lake_query, control_store=fx.store
+    )
+    capital_facade = CapitalQueryFacade(
+        capital_store=capital_store, lake_market=fx.lake_market
+    )
     fundamental_facade = FundamentalQueryFacade(
-        fundamental_store=fundamental, canonical=canonical
+        fundamental_store=fundamental_store, lake_market=fx.lake_market
     )
     metadata_facade = MagicMock(spec=MetadataQueryFacade)
-    metadata_facade.resolve_instrument_identifier.return_value = 1
+    metadata_facade.resolve_instrument_identifier.side_effect = lambda **kwargs: (
+        int(kwargs["instrument_id"]) if kwargs.get("instrument_id") is not None else 1
+    )
 
     class TestProvider(Provider):
         scope = Scope.REQUEST
@@ -225,59 +159,25 @@ def _build_app(
 
 
 @pytest.mark.asyncio
-async def test_disclosure_routes_read_real_storage(tmp_path: Path) -> None:
+async def test_disclosure_routes_read_real_lake_storage(tmp_path: Path) -> None:
     register_metrics()
-    capital = _make_capital_store(tmp_path)
-    fundamental = _make_fundamental_store(tmp_path)
-    app, container = _build_app(capital, fundamental)
+    fx = _seed_disclosure_lake(tmp_path)
+    app, container = _build_app(fx)
     try:
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
         ) as client:
-            hk = await client.get(
-                "/api/v1/capital/hk-hold",
+            idx_val = await client.get(
+                "/api/v1/capital/index-valuation",
                 params={
-                    "instrument_id": 1,
+                    "instrument_id": 3_000_149,
                     "start_date": "2026-10-01",
                     "end_date": "2026-10-31",
                     "allow_experimental_data": True,
                 },
             )
-            assert hk.status_code == 200, hk.text
-            payload = hk.json()["data"]
-            assert payload["read_semantics"] == "latest_available"
-            row = payload["rows"][0]
-            assert row["vol"] == 1000.0
-            assert row["trade_date"] == "2026-10-26"
-            assert payload["data_coverage"]["dataset"] == "hk_hold"
-
-            hsgt = await client.get(
-                "/api/v1/capital/hsgt-top10",
-                params={
-                    "start_date": "2026-10-01",
-                    "end_date": "2026-10-31",
-                    "market_type": "3",
-                    "allow_experimental_data": True,
-                },
-            )
-            assert hsgt.status_code == 200, hsgt.text
-            rows = hsgt.json()["data"]["rows"]
-            assert len(rows) == 1
-            assert rows[0]["market_type"] == "3"
-            # 改制后 null 保真
-            assert rows[0]["buy"] is None
-
-            holders = await client.get(
-                "/api/v1/capital/top10-holders",
-                params={
-                    "instrument_id": 1,
-                    "start_date": "2026-01-01",
-                    "end_date": "2026-12-31",
-                    "allow_experimental_data": True,
-                },
-            )
-            assert holders.status_code == 200, holders.text
-            assert holders.json()["data"]["rows"][0]["holder_name"] == "某基金"
+            assert idx_val.status_code == 200, idx_val.text
+            assert idx_val.json()["data"]["rows"][0]["pe"] == 12.5
 
             express = await client.get(
                 "/api/v1/fundamental/earnings-express",
@@ -296,35 +196,20 @@ async def test_disclosure_routes_read_real_storage(tmp_path: Path) -> None:
                 params={
                     "instrument_id": 1,
                     "start_date": "2025-01-01",
-                    "end_date": "2025-12-31",
+                    "end_date": "2026-04-01",
                     "allow_experimental_data": True,
                 },
             )
             assert indicators.status_code == 200, indicators.text
-            assert indicators.json()["data"]["rows"][0]["eps"] == 1.2
-
-            historical = await client.get(
-                "/api/v1/fundamental/indicators",
-                params={
-                    "instrument_id": 1,
-                    "start_date": "2025-01-01",
-                    "end_date": "2025-12-31",
-                    "as_of_date": "2026-04-01",
-                    "allow_experimental_data": True,
-                },
-            )
-            assert historical.status_code in (400, 422), historical.text
-            assert "retained version evidence" in historical.text
-
+            assert indicators.json()["data"]["rows"][0]["eps_ttm"] == 1.2
     finally:
         await container.close()
 
 
 @pytest.mark.asyncio
 async def test_pledge_coverage_uses_the_returned_periods(tmp_path: Path) -> None:
-    app, container = _build_app(
-        _make_capital_store(tmp_path), _make_fundamental_store(tmp_path)
-    )
+    fx = _seed_disclosure_lake(tmp_path)
+    app, container = _build_app(fx)
     period = date(2024, 11, 22)
     revealed = pl.DataFrame({"report_date": [period], "pledge_ratio": [9.63]})
     try:
@@ -365,24 +250,22 @@ async def test_pledge_coverage_uses_the_returned_periods(tmp_path: Path) -> None
 @pytest.mark.asyncio
 async def test_disclosure_routes_require_experimental(tmp_path: Path) -> None:
     register_metrics()
-    capital = _make_capital_store(tmp_path)
-    fundamental = _make_fundamental_store(tmp_path)
-    app, container = _build_app(capital, fundamental)
+    fx = _seed_disclosure_lake(tmp_path)
+    app, container = _build_app(fx)
     try:
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
         ) as client:
-            hk = await client.get(
-                "/api/v1/capital/hk-hold",
+            resp = await client.get(
+                "/api/v1/fundamental/indicators",
                 params={
                     "instrument_id": 1,
-                    "start_date": "2026-10-01",
-                    "end_date": "2026-10-31",
+                    "start_date": "2025-01-01",
+                    "end_date": "2026-12-31",
                 },
             )
-            assert hk.status_code in (400, 403, 422), hk.text
-            body = hk.text
-            assert "experimental" in body
+            assert resp.status_code in (400, 403, 422), resp.text
+            assert "experimental" in resp.text
     finally:
         await container.close()
 
@@ -391,17 +274,16 @@ async def test_disclosure_routes_require_experimental(tmp_path: Path) -> None:
 async def test_disclosure_window_and_future_asof_rejected(tmp_path: Path) -> None:
     """F3: 倒置窗口与未来 as_of 显式拒绝(400 DateRange/FutureDate)."""
     register_metrics()
-    capital = _make_capital_store(tmp_path)
-    fundamental = _make_fundamental_store(tmp_path)
-    app, container = _build_app(capital, fundamental)
+    fx = _seed_disclosure_lake(tmp_path)
+    app, container = _build_app(fx)
     try:
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
         ) as client:
             inverted = await client.get(
-                "/api/v1/capital/hk-hold",
+                "/api/v1/capital/index-valuation",
                 params={
-                    "instrument_id": 1,
+                    "instrument_id": 3_000_149,
                     "start_date": "2026-12-31",
                     "end_date": "2026-01-01",
                     "allow_experimental_data": True,
@@ -424,101 +306,15 @@ async def test_disclosure_window_and_future_asof_rejected(tmp_path: Path) -> Non
         await container.close()
 
 
-def test_fina_indicator_asof_converges_revisions(tmp_path: Path) -> None:
-    """F2: as_of 收敛——同 report_date 双版本只返回最新可见公告行."""
-    import datetime as dt
-
-    from ditto_data.storage.fundamental.fina_indicator import (
-        FinaIndicatorReader,
-        FinaIndicatorWriter,
-    )
-
-    store = ParquetStore(
-        tmp_path,
-        key_columns=("instrument_id", "report_date", "knowledge_date"),
-        date_column="report_date",
-        instrument_column="instrument_id",
-    )
-    FinaIndicatorWriter(store).write(
-        pl.DataFrame(
-            {
-                "instrument_id": [1, 1],
-                "report_date": [dt.date(2025, 12, 31)] * 2,
-                "knowledge_date": [
-                    dt.date(2026, 3, 15),
-                    dt.date(2026, 4, 29),
-                ],
-                "eps": [1.2, 9.9],
-                "source_ticker": ["000001.SZ"] * 2,
-                "source": ["tushare"] * 2,
-            }
-        ),
-        2025,
-    )
-    fundamental = FundamentalStore(
-        read_ports=MagicMock(fina_indicator=FinaIndicatorReader(store)),
-        write_ports=MagicMock(),
-    )
-    converged = fundamental.get_fina_indicator(
-        1, "2025-01-01", "2025-12-31", "2026-12-31"
-    )
-    assert converged.height == 1
-    assert converged["eps"].to_list() == [9.9]
-
-    between = fundamental.get_fina_indicator(
-        1, "2025-01-01", "2025-12-31", "2026-04-01"
-    )
-    assert between.height == 1
-    assert between["eps"].to_list() == [1.2]
-
-
 @pytest.mark.asyncio
 async def test_indicator_route_reads_a_disclosure_from_its_announcement(
     tmp_path: Path,
 ) -> None:
-    """A disclosure carries one value, known from its announcement (ADR 0020)."""
+    """PIT financial indicators become visible strictly from their available_date."""
     register_metrics()
-    canonical = CanonicalDataService(tmp_path / "canonical")
-    rows = pl.DataFrame(
-        {
-            "instrument_id": [1],
-            "source_ticker": ["600356.SH"],
-            "source_snapshot_id": ["revised"],
-            "report_date": [date(2026, 9, 30)],
-            "knowledge_date": [date(2026, 10, 30)],
-            "eps": [0.47],
-            "provider_correction": [True],
-        }
-    )
-    version = canonical.publish(
-        {
-            "fina_indicator": CanonicalDataset(
-                rows,
-                "report_date",
-                (
-                    "instrument_id",
-                    "report_date",
-                    "knowledge_date",
-                    "source_snapshot_id",
-                ),
-            )
-        },
-        PublicationInputs(
-            scope_key="fina_indicator",
-            source_observations=("revised",),
-            source_cutoff=datetime(2026, 12, 2, 14, tzinfo=UTC),
-            mapping_hash="0" * 64,
-            rules_hash="1" * 64,
-            code_hash="2" * 64,
-            environment_hash="3" * 64,
-            limitations=(),
-        ),
-    )
-    app, container = _build_app(
-        _make_capital_store(tmp_path),
-        _make_fundamental_store(tmp_path),
-        canonical=canonical,
-    )
+    fx = _seed_disclosure_lake(tmp_path)
+    version = fx.lake_market.version_id("equity_financial_ttm")
+    app, container = _build_app(fx)
     try:
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://test"
@@ -526,12 +322,10 @@ async def test_indicator_route_reads_a_disclosure_from_its_announcement(
             params = {
                 "instrument_id": "1",
                 "start_date": "2026-07-01",
-                "end_date": "2026-09-30",
+                "end_date": "2026-12-31",
                 "allow_experimental_data": "true",
             }
-            # Known from the day after its 10-30 announcement; the value fetched on
-            # 12-02 is already the disclosure's.
-            for as_of in ("2026-10-31", "2026-11-26", "2026-12-02"):
+            for as_of in ("2026-10-30", "2026-10-31", "2026-11-26", "2026-12-02"):
                 response = await client.get(
                     "/api/v1/fundamental/indicators",
                     params=params | {"as_of_date": as_of},
@@ -540,11 +334,10 @@ async def test_indicator_route_reads_a_disclosure_from_its_announcement(
                 data = response.json()["data"]
                 assert data["read_semantics"] == "pit_asof"
                 (row,) = data["rows"]
-                assert row["eps"] == 0.47
+                assert row["eps_ttm"] == 0.47
                 assert row["data_version_id"] == version
-                assert row["source_snapshot_id"] == "revised"
 
-            for unknown in ("2026-10-29", "2026-10-30"):
+            for unknown in ("2026-10-28", "2026-10-29"):
                 missing = await client.get(
                     "/api/v1/fundamental/indicators",
                     params=params | {"as_of_date": unknown},

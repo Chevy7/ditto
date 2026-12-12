@@ -1,79 +1,76 @@
-"""Point-in-time selection from published consolidated statement history."""
+"""Point-in-time selection from Tier 1 ``equity_financial_raw`` statements."""
 
-from datetime import date
+from __future__ import annotations
 
 import polars as pl
-from ditto_data.services.canonical_data import CanonicalDataService, CanonicalRead
-from ditto_data.services.fundamental_store import statement_query_columns
-from ditto_data.services.metadata.instrument import InstrumentService
+from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.financial_disclosures import FINANCIAL_DISCLOSURE_COLUMN
-from ditto_application.published_history import FINANCIAL_STATEMENT_SCOPE
+from ditto_application.lake_market import LakeMarketReader
+
+__all__ = ["read_financial_history"]
+
+_DATASET_TO_STATEMENT_TYPE: dict[str, str] = {
+    "balance_sheet": "balancesheet",
+    "balancesheet": "balancesheet",
+    "income_statement": "income",
+    "income": "income",
+    "cash_flow": "cashflow",
+    "cashflow": "cashflow",
+    "fina_indicator": "fina_indicator",
+}
+_CONSOLIDATED_REPORT_TYPES: tuple[int, ...] = (1, 4, 5, 11)
 
 
 def read_financial_history(
-    canonical: CanonicalDataService,
-    instruments: InstrumentService,
+    lake_market: LakeMarketReader,
     dataset: str,
     instrument_id: int,
-    as_of_date: date,
+    clock: QueryClock,
 ) -> pl.DataFrame | None:
-    """Bind a single verified publication and resolve the instrument at disclosure."""
-    source = "tushare"
-    codes = sorted(
-        {
-            ticker
-            for ticker, _, _ in instruments.get_ticker_aliases(
-                [instrument_id], source=source
-            )
-        }
-    )
-    if not codes:
-        return None
+    """Read PIT-visible consolidated financial statements for one instrument."""
+    statement_type = _DATASET_TO_STATEMENT_TYPE.get(dataset, dataset)
     try:
-        bound = canonical.bind(scope_key=FINANCIAL_STATEMENT_SCOPE)
-        definition = bound.manifest.datasets[dataset]
-        if not definition.files_for_window(None, as_of_date):
-            return None
-        versions = (
-            canonical.scan_verified(bound, dataset, CanonicalRead(end=as_of_date))
-            .filter(pl.col("source_ticker").is_in(codes))
-            .collect()
+        versions = lake_market.query_dataset(
+            "equity_financial_raw",
+            clock=clock,
+            instrument_ids=[instrument_id],
         )
-        canonical.assert_usable(bound.version_id)
     except (KeyError, ValueError, OSError, pl.exceptions.PolarsError) as exc:
-        raise AppQueryError(f"{dataset} canonical publication: {exc}") from exc
+        raise AppQueryError(f"{dataset} lake query failed: {exc}") from exc
+
     if versions.is_empty():
         return None
-    anchor = pl.col(FINANCIAL_DISCLOSURE_COLUMN).cast(pl.String)
-    days = sorted({day.isoformat() for day in versions[FINANCIAL_DISCLOSURE_COLUMN]})
-    tickers = instruments.get_source_tickers(
-        instrument_id,
-        source=source,
-        asofs=days,
-        cutoff=bound.manifest.inputs.source_cutoff.isoformat(),
-    )
-    versions = versions.filter(
-        pl.col("source_ticker") == anchor.replace_strict(tickers, default=None)
-    )
+
+    if "statement_type" in versions.columns:
+        versions = versions.filter(pl.col("statement_type") == statement_type)
     if versions.is_empty():
         return None
+
+    if "report_type" in versions.columns:
+        versions = versions.filter(
+            pl.col("report_type").is_in(_CONSOLIDATED_REPORT_TYPES).fill_null(True)
+        )
+    if versions.is_empty():
+        return None
+
+    version_id = lake_market.version_id("equity_financial_raw")
+    knowledge_expr = pl.coalesce(["f_ann_date", "ann_date"])
     return (
-        versions.sort(
-            "report_date",
-            FINANCIAL_DISCLOSURE_COLUMN,
-            pl.col("source").is_in(["cninfo", "neeq", "sse"]),
-            "knowledge_date",
-            "source_snapshot_id",
+        versions.with_columns(knowledge_expr.alias("_knowledge_date"))
+        .sort(
+            ["end_date", "_knowledge_date", "update_flag"],
             descending=True,
+            nulls_last=True,
         )
-        .unique("report_date", keep="first", maintain_order=True)
+        .unique("end_date", keep="first", maintain_order=True)
         .with_columns(
-            pl.lit(instrument_id).alias("instrument_id"),
-            pl.col("knowledge_date").alias("effective_from"),
-            pl.col(FINANCIAL_DISCLOSURE_COLUMN).alias("knowledge_date"),
+            pl.col("end_date").alias("report_date"),
+            pl.col("_knowledge_date").alias("knowledge_date"),
+            pl.col("_knowledge_date").alias("effective_from"),
             pl.lit(None, dtype=pl.Date).alias("effective_to"),
+            pl.lit(version_id).alias("data_version_id"),
         )
-        .select(statement_query_columns(dataset))
+        .drop("_knowledge_date")
+        .sort("end_date", descending=True)
     )

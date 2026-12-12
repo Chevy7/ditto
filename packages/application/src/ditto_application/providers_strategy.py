@@ -7,9 +7,7 @@ from functools import partial
 from dishka import Provider, Scope, provide
 from ditto_analysis.experiments import ExperimentReaderProtocol
 from ditto_data.catalog import DataCatalogReader
-from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
 from ditto_data.lineage import DataLineageReader
-from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_execution.audit import ExecutionAuditService
 from ditto_strategy.contracts import StrategyCatalogReader
 from ditto_strategy.storage.sqlite.services.backtest_artifact_reader import (
@@ -27,6 +25,7 @@ from ditto_strategy.storage.sqlite.strategy_governance_store import (
 
 from ditto_application.artifact_evidence import ArtifactFileLayout
 from ditto_application.builders.service_factory import BacktestRuntimeBuilder
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.authoring_preview import AuthoringPreviewFacade
 from ditto_application.queries.backtest import (
     BacktestHistoricalCoverageQuery,
@@ -75,11 +74,11 @@ class AppStrategyQueryProvider(Provider):
     @provide
     def backtest_query_evidence(
         self,
-        canonical: CanonicalDataService,
+        lake_market: LakeMarketReader,
         layout: ArtifactFileLayout,
     ) -> BacktestQueryEvidence:
-        """Bind the product's canonical and managed artifact evidence."""
-        return BacktestQueryEvidence(canonical, layout)
+        """Bind the product's Lake v2 and managed artifact evidence."""
+        return BacktestQueryEvidence(lake_market=lake_market, artifacts=layout)
 
     @provide
     def run_read_model(
@@ -173,10 +172,12 @@ class AppStrategyQueryProvider(Provider):
     def backtest_historical_coverage_query(
         self,
         runtime_builder: BacktestRuntimeBuilder,
+        lake_market: LakeMarketReader,
     ) -> BacktestHistoricalCoverageQuery:
-        """Supply the execution qualification over the exact publication."""
+        """Supply the execution qualification over Lake v2."""
         return BacktestHistoricalCoverageQuery(
-            partial(runtime_builder.qualify_publication, include_alternatives=True)
+            partial(runtime_builder.qualify_publication, include_alternatives=True),
+            lake_market=lake_market,
         )
 
     @provide
@@ -185,14 +186,14 @@ class AppStrategyQueryProvider(Provider):
         run_service: StrategyRunLifecycleStore,
         data_lineage_reader: DataLineageReader,
         data_catalog_reader: DataCatalogReader,
-        provider_snapshots: ProviderSnapshotReader,
+        lake_market: LakeMarketReader,
     ) -> LineageQueryFacade:
         """运行血统查询 facade — 提供 lineage chain 查询."""
         return LineageQueryFacade(
             run_service=run_service,
             data_lineage_reader=data_lineage_reader,
             data_catalog_reader=data_catalog_reader,
-            provider_snapshots=provider_snapshots,
+            lake_market=lake_market,
         )
 
     @provide

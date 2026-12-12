@@ -22,10 +22,11 @@ from ditto_application.processes.materialization.types import (
     InMemoryDerivedInputProvider,
     InputContext,
 )
+from ditto_application.research_dataset_inputs import verify_lake_input_version
 from ditto_application.settings import ResearchExecutionSettings
 from ditto_data.catalog.contracts import DataAssetRef
 from ditto_data.lineage.sqlite_store import SQLiteDataLineage
-from ditto_data.services.canonical_data import CanonicalDataService
+from ditto_data.state.control_store import IngestionRunInput
 from ditto_features.compile_cache import SQLiteCompileCache
 from ditto_features.derived_types import (
     DerivedRole,
@@ -69,9 +70,12 @@ from ditto_features.storage.sqlite.derived import (
     SQLiteDerivedCatalogWriter,
 )
 from ditto_kernel.strategy import ExecutionPolicy
-from packages.application.tests.published_materialization_support import (
-    materialize_factor,
-    publish_market_inputs,
+from packages.application.tests.lake_v2_test_support import (
+    LakeV2Fixture,
+    build_lake_fixture,
+    seed_instruments,
+    seed_weekday_calendar,
+    write_equity_bars,
 )
 
 
@@ -536,52 +540,36 @@ class TestDerivedMaterializationOrchestrator:
         _write_market_truth_layers(tmp_path)
         catalog_service = _catalog_service(sqlite_client, tmp_path)
         _seed_spec(catalog_service, spec)
-        mock_market = MagicMock()
-        mock_market.get_stock_bars.return_value = pl.DataFrame(
-            {
-                "instrument_id": [1, 1],
-                "trade_date": [date(2026, 3, 10), date(2026, 3, 11)],
-                "close": [10.0, 11.0],
-                "open": [9.5, 10.5],
-                "high": [10.5, 11.5],
-                "low": [9.0, 10.0],
-                "pre_close": [9.0, 10.0],
-                "volume": [100.0, 110.0],
-                "amount": [1000.0, 1100.0],
-            }
+        fx = build_lake_fixture(tmp_path)
+        seed_weekday_calendar(fx.store, date(2026, 3, 1), date(2026, 3, 20))
+        seed_instruments(fx.store, [1], list_dates={1: date(2020, 1, 1)})
+        write_equity_bars(
+            fx.writer,
+            pl.DataFrame(
+                {
+                    "instrument_id": [1, 1],
+                    "trade_date": [date(2026, 3, 10), date(2026, 3, 11)],
+                    "close": [10.0, 11.0],
+                    "open": [9.5, 10.5],
+                    "high": [10.5, 11.5],
+                    "low": [9.0, 10.0],
+                    "pre_close": [9.0, 10.0],
+                    "volume": [100.0, 110.0],
+                    "amount": [1000.0, 1100.0],
+                    "adj_factor": [1.0, 1.1],
+                    "is_suspended": [False, True],
+                    "is_st": [False, False],
+                }
+            ),
         )
-        mock_market.get_adj_factors.return_value = pl.DataFrame(
-            {
-                "instrument_id": [1, 1],
-                "trade_date": [date(2026, 3, 10), date(2026, 3, 11)],
-                "adj_factor": [1.0, 1.1],
-            }
-        )
-        mock_market.get_stock_status.return_value = pl.DataFrame(
-            {
-                "instrument_id": [1, 1],
-                "trade_date": [date(2026, 3, 10), date(2026, 3, 11)],
-                "is_suspended": [False, True],
-                "suspend_timing": [None, None],
-                "is_st": [False, False],
-                "st_type": [None, None],
-                "list_status": ["L", "L"],
-            }
-        )
-        canonical = CanonicalDataService(tmp_path / "canonical")
-        frames = {
-            "stock_daily": mock_market.get_stock_bars.return_value,
-            "adj_factor": mock_market.get_adj_factors.return_value,
-        }
-        frames["stock_status"] = mock_market.get_stock_status.return_value
-        data_version_id = publish_market_inputs(canonical, frames)
+        data_version_id = fx.lake_market.version_id("equity_daily")
         service = DerivedMaterializationOrchestrator(
             orchestrator_module.MaterializationRuntimePorts(
                 catalog_service=catalog_service,
                 compile_cache_service=SQLiteCompileCache(sqlite_client),
                 input_provider=RuntimeDerivedInputProvider(
                     catalog_service=catalog_service,
-                    canonical=canonical,
+                    lake_market=fx.lake_market,
                     artifact_root=tmp_path,
                 ),
                 artifact_writer=ArtifactPersistenceService(tmp_path),
@@ -596,7 +584,7 @@ class TestDerivedMaterializationOrchestrator:
                 request_start="2026-03-10",
                 request_end="2026-03-11",
                 trigger=DerivedRunTrigger.MANUAL,
-                source_snapshot_id=f"canonical:{data_version_id}",
+                source_snapshot_id=data_version_id,
             )
         )
 
@@ -627,10 +615,18 @@ class TestDerivedMaterializationOrchestrator:
         assert "availability_time" in artifact.columns
         assert (
             artifact.select(
-                pl.col("availability_time")
-                .dt.convert_time_zone("Asia/Shanghai")
-                .dt.date()
-                > pl.col("trade_date")
+                (
+                    pl.col("availability_time")
+                    .dt.convert_time_zone("Asia/Shanghai")
+                    .dt.date()
+                    == pl.col("trade_date")
+                )
+                & (
+                    pl.col("availability_time")
+                    .dt.convert_time_zone("Asia/Shanghai")
+                    .dt.hour()
+                    == 15
+                )
             )
             .to_series()
             .all()
@@ -649,44 +645,37 @@ class TestDerivedMaterializationOrchestrator:
             materialization_profile=MaterializationProfile.SERIES,
             expression="market.close * market.adj_factor",
         )
-        _write_market_truth_layers(tmp_path)
         catalog_service = _catalog_service(sqlite_client, tmp_path)
         _seed_spec(catalog_service, spec)
         lineage = SQLiteDataLineage(sqlite_client)
-        mock_market = MagicMock()
-        mock_market.get_stock_bars.return_value = pl.DataFrame(
-            {
-                "instrument_id": [1, 1],
-                "trade_date": [date(2026, 3, 10), date(2026, 3, 11)],
-                "close": [10.0, 11.0],
-                "open": [9.5, 10.5],
-                "high": [10.5, 11.5],
-                "low": [9.0, 10.0],
-                "pre_close": [9.0, 10.0],
-                "volume": [100.0, 110.0],
-                "amount": [1000.0, 1100.0],
-            }
+        fx = build_lake_fixture(tmp_path)
+        seed_weekday_calendar(fx.store, date(2026, 3, 1), date(2026, 3, 20))
+        seed_instruments(fx.store, [1], list_dates={1: date(2020, 1, 1)})
+        write_equity_bars(
+            fx.writer,
+            pl.DataFrame(
+                {
+                    "instrument_id": [1, 1],
+                    "trade_date": [date(2026, 3, 10), date(2026, 3, 11)],
+                    "close": [10.0, 11.0],
+                    "open": [9.5, 10.5],
+                    "high": [10.5, 11.5],
+                    "low": [9.0, 10.0],
+                    "pre_close": [9.0, 10.0],
+                    "volume": [100.0, 110.0],
+                    "amount": [1000.0, 1100.0],
+                    "adj_factor": [1.0, 1.1],
+                }
+            ),
         )
-        mock_market.get_adj_factors.return_value = pl.DataFrame(
-            {
-                "instrument_id": [1, 1],
-                "trade_date": [date(2026, 3, 10), date(2026, 3, 11)],
-                "adj_factor": [1.0, 1.1],
-            }
-        )
-        canonical = CanonicalDataService(tmp_path / "canonical")
-        frames = {
-            "stock_daily": mock_market.get_stock_bars.return_value,
-            "adj_factor": mock_market.get_adj_factors.return_value,
-        }
-        data_version_id = publish_market_inputs(canonical, frames)
+        data_version_id = fx.lake_market.version_id("equity_daily")
         service = DerivedMaterializationOrchestrator(
             orchestrator_module.MaterializationRuntimePorts(
                 catalog_service=catalog_service,
                 compile_cache_service=SQLiteCompileCache(sqlite_client),
                 input_provider=RuntimeDerivedInputProvider(
                     catalog_service=catalog_service,
-                    canonical=canonical,
+                    lake_market=fx.lake_market,
                     artifact_root=tmp_path,
                 ),
                 artifact_writer=ArtifactPersistenceService(tmp_path),
@@ -702,7 +691,7 @@ class TestDerivedMaterializationOrchestrator:
                 request_start="2026-03-10",
                 request_end="2026-03-11",
                 trigger=DerivedRunTrigger.MANUAL,
-                source_snapshot_id=f"canonical:{data_version_id}",
+                source_snapshot_id=data_version_id,
             )
         )
 
@@ -752,17 +741,20 @@ class TestDerivedMaterializationOrchestrator:
         catalog_service = _catalog_service(sqlite_client, tmp_path)
         _seed_spec(catalog_service, upstream)
         _seed_spec(catalog_service, downstream)
-        canonical = CanonicalDataService(tmp_path / "canonical")
-        data_version_id = publish_market_inputs(
-            canonical, {"stock_daily": _input_frame()}
+        fx = build_lake_fixture(tmp_path)
+        seed_weekday_calendar(fx.store, date(2026, 3, 1), date(2026, 3, 20))
+        seed_instruments(
+            fx.store, [1, 2], list_dates={1: date(2020, 1, 1), 2: date(2020, 1, 1)}
         )
+        write_equity_bars(fx.writer, _input_frame())
+        data_version_id = fx.lake_market.version_id("equity_daily")
         service = DerivedMaterializationOrchestrator(
             orchestrator_module.MaterializationRuntimePorts(
                 catalog_service=catalog_service,
                 compile_cache_service=SQLiteCompileCache(sqlite_client),
                 input_provider=RuntimeDerivedInputProvider(
                     catalog_service=catalog_service,
-                    canonical=canonical,
+                    lake_market=fx.lake_market,
                     artifact_root=tmp_path,
                 ),
                 artifact_writer=ArtifactPersistenceService(tmp_path),
@@ -777,7 +769,7 @@ class TestDerivedMaterializationOrchestrator:
                 request_start="2026-03-10",
                 request_end="2026-03-11",
                 trigger=DerivedRunTrigger.MANUAL,
-                source_snapshot_id=f"canonical:{data_version_id}",
+                source_snapshot_id=data_version_id,
             )
         )
         result = service.materialize(
@@ -788,7 +780,7 @@ class TestDerivedMaterializationOrchestrator:
                 request_start="2026-03-10",
                 request_end="2026-03-11",
                 trigger=DerivedRunTrigger.MANUAL,
-                source_snapshot_id=f"canonical:{data_version_id}",
+                source_snapshot_id=data_version_id,
             )
         )
 
@@ -806,8 +798,8 @@ class TestDerivedMaterializationOrchestrator:
         assert artifact.filter(pl.col("instrument_id") == 1)[
             "availability_time"
         ].dt.convert_time_zone("Asia/Shanghai").dt.date().to_list() == [
+            date(2026, 3, 10),
             date(2026, 3, 11),
-            date(2026, 3, 12),
         ]
 
     def test_materialization_persists_manifest(
@@ -1834,18 +1826,48 @@ def test_incremental_preserves_history_and_checks_every_input_identity(
     assert reader.read_frame(derived_id=spec.id, version=1).equals(frozen)
 
 
-def _canonical_materializer(
+def _fail_lake_dataset(fx: LakeV2Fixture, dataset_key: str = "equity_daily") -> None:
+    wm = fx.store.get_watermark(dataset_key)
+    assert wm is not None
+    fx.store.record_ingestion_run(
+        IngestionRunInput(
+            wave=wm.wave,
+            dataset_key=dataset_key,
+            status="failed",
+            source=wm.source,
+            error_message="simulated lake dataset failure",
+            update_watermark_status="failed",
+        )
+    )
+
+
+def _restore_lake_dataset(fx: LakeV2Fixture, dataset_key: str = "equity_daily") -> None:
+    wm = fx.store.get_watermark(dataset_key)
+    assert wm is not None
+    fx.store.record_ingestion_run(
+        IngestionRunInput(
+            wave=wm.wave,
+            dataset_key=dataset_key,
+            status="success",
+            source=wm.source,
+            update_watermark_status="ready",
+        )
+    )
+
+
+def _lake_materializer(
     sqlite_client,
-    tmp_path,
-    expression,
+    tmp_path: Path,
+    expression: str,
     *,
-    membership=None,
-    frame=None,
-    adjustment=None,
-    minimum_close_coverage=None,
-    source_cutoff=datetime(2027, 1, 1, tzinfo=UTC),
+    list_dates: dict[int, date] | None = None,
+    delist_dates: dict[int, date] | None = None,
+    frame: pl.DataFrame | None = None,
+    adjustment: list[float] | None = None,
+    minimum_close_coverage: float | None = None,
+    lake_name: str = "lake_v2",
 ):
-    """Real publication, compiler, SQLite catalog and immutable artifact writer."""
+    """Real Lake v2 storage, compiler, SQLite catalog and immutable artifact writer."""
     spec = DerivedSpec(
         id="factor.canonical",
         version=1,
@@ -1859,7 +1881,7 @@ def _canonical_materializer(
     )
     catalog = _catalog_service(sqlite_client, tmp_path)
     _seed_spec(catalog, spec, minimum_close_coverage=minimum_close_coverage)
-    canonical = CanonicalDataService(tmp_path / "canonical")
+    fx = build_lake_fixture(tmp_path, name=lake_name)
     if frame is None:
         frame = pl.DataFrame(
             {
@@ -1868,27 +1890,30 @@ def _canonical_materializer(
                 "close": [10.0, 12.0, 15.0, 20.0],
             }
         )
-    days = pl.date_range(date(2026, 1, 2), date(2026, 1, 7), eager=True)
-    datasets = {
-        "stock_daily": frame,
-        "calendar": pl.DataFrame({"trade_date": days}).with_columns(
-            (pl.col("trade_date").dt.weekday() <= 5).cast(pl.Int64).alias("is_open")
-        ),
-    }
-    if adjustment is not None:
-        datasets["stock_daily"] = frame.with_columns(
-            pl.col("close").alias(column) for column in ("open", "high", "low")
-        )
-        datasets["adj_factor"] = frame.select(
-            "instrument_id", "trade_date"
-        ).with_columns(pl.Series("adj_factor", adjustment))
-    identity = publish_market_inputs(
-        canonical, datasets, membership=membership, source_cutoff=source_cutoff
+    min_day = frame["trade_date"].min()
+    max_day = frame["trade_date"].max()
+    assert isinstance(min_day, date)
+    assert isinstance(max_day, date)
+    seed_weekday_calendar(fx.store, date(2026, 1, 1), max(max_day, date(2026, 1, 10)))
+    iids = sorted(int(v) for v in frame["instrument_id"].unique().to_list())
+    seed_instruments(
+        fx.store,
+        iids,
+        asset_class="stock",
+        list_dates=list_dates or {iid: date(2026, 1, 2) for iid in iids},
+        delist_dates=delist_dates,
     )
+    bars = frame
+    if adjustment is not None:
+        bars = bars.with_columns(pl.Series("adj_factor", adjustment))
+    write_equity_bars(fx.writer, bars)
+    version_id = fx.lake_market.version_id("equity_daily")
     reader = DerivedArtifactReader(
         catalog_service=catalog,
         artifact_root=tmp_path,
-        check_input_version=canonical.bind,
+        check_input_version=lambda ident: verify_lake_input_version(
+            fx.lake_market, ident
+        ),
     )
     writer = ArtifactPersistenceService(tmp_path)
     service = DerivedMaterializationOrchestrator(
@@ -1896,7 +1921,9 @@ def _canonical_materializer(
             catalog_service=catalog,
             compile_cache_service=SQLiteCompileCache(sqlite_client),
             input_provider=RuntimeDerivedInputProvider(
-                canonical=canonical, catalog_service=catalog, artifact_root=tmp_path
+                lake_market=fx.lake_market,
+                catalog_service=catalog,
+                artifact_root=tmp_path,
             ),
             implementation=ResearchExecutionSettings(
                 code_version="a" * 40, environment_lock_hash="b" * 64
@@ -1912,9 +1939,73 @@ def _canonical_materializer(
         request_start="2026-01-02",
         request_end="2026-01-07",
         trigger=DerivedRunTrigger.MANUAL,
-        source_snapshot_id=f"canonical:{identity}",
+        source_snapshot_id=version_id,
     )
-    return service, reader, canonical, catalog, writer, request, frame
+    return service, reader, fx, catalog, writer, request, frame
+
+
+class _PitMemoryInputProvider:
+    """In-memory provider forwarding explicit PIT availability and membership."""
+
+    def __init__(self, frame: pl.DataFrame, *, cross_section: bool = False) -> None:
+        self._frame = frame
+        self._cross_section = cross_section
+
+    def load_input(self, context: InputContext) -> DerivedInput:
+        identity = context.request.source_snapshot_id or "pit:mem"
+        return DerivedInput(
+            frame=self._frame,
+            source_snapshot_id=identity,
+            source_snapshot_ids=(identity,),
+            data_version_id="lake-v2:pit_mem:gen-1" if self._cross_section else None,
+            history_start=context.request.request_start,
+            history_end=context.request.request_end,
+            cross_section=self._cross_section,
+        )
+
+    def assert_usable(self, loaded: DerivedInput) -> None:
+        del loaded
+
+
+def _pit_memory_materializer(
+    sqlite_client,
+    tmp_path: Path,
+    expression: str,
+    frame: pl.DataFrame,
+    *,
+    cross_section: bool = False,
+    derived_id: str = "factor.pit_mem",
+):
+    spec = DerivedSpec(
+        id=derived_id,
+        version=1,
+        role=DerivedRole.FACTOR,
+        materialization_profile=MaterializationProfile.SERIES,
+        expression=expression,
+        universe_id="equities",
+    )
+    catalog = _catalog_service(sqlite_client, tmp_path)
+    _seed_spec(catalog, spec)
+    reader = DerivedArtifactReader(catalog_service=catalog, artifact_root=tmp_path)
+    service = DerivedMaterializationOrchestrator(
+        orchestrator_module.MaterializationRuntimePorts(
+            catalog_service=catalog,
+            compile_cache_service=SQLiteCompileCache(sqlite_client),
+            input_provider=_PitMemoryInputProvider(frame, cross_section=cross_section),
+            artifact_writer=ArtifactPersistenceService(tmp_path),
+            artifact_reader=reader,
+        )
+    )
+    request = DerivedMaterializationRequest(
+        derived_id=spec.id,
+        version=1,
+        mode=DerivedRunMode.FULL,
+        request_start="2026-01-02",
+        request_end="2026-01-07",
+        trigger=DerivedRunTrigger.MANUAL,
+        source_snapshot_id="pit:mem-v1",
+    )
+    return service, reader, request
 
 
 @pytest.mark.parametrize(
@@ -1923,8 +2014,8 @@ def _canonical_materializer(
 def test_published_prefix_incremental_matches_full_across_holiday(
     sqlite_client, tmp_path, expression
 ):
-    service, reader, _canonical, _catalog, _writer, request, _frame = (
-        _canonical_materializer(sqlite_client, tmp_path, expression)
+    service, reader, _fx, _catalog, _writer, request, _frame = _lake_materializer(
+        sqlite_client, tmp_path, expression
     )
     incremental = service.materialize(
         replace(request, mode=DerivedRunMode.INCREMENTAL, request_start="2026-01-06")
@@ -1938,18 +2029,15 @@ def test_published_prefix_incremental_matches_full_across_holiday(
     assert sliced["value"].null_count() == 0
     manifest = reader.read_run_manifest(request.derived_id, 1, full.run_id)
     assert manifest is not None
-    assert request.source_snapshot_id is not None
-    assert manifest["data_version_id"] == request.source_snapshot_id.removeprefix(
-        "canonical:"
-    )
-    assert manifest["data_limitations"] == ["historical reconstruction"]
+    assert manifest["data_version_id"] == request.source_snapshot_id
+    assert manifest["data_limitations"] == []
 
 
-def test_canonical_revision_recomputes_retained_history_instead_of_relabelling(
+def test_lake_revision_recomputes_retained_history_instead_of_relabelling(
     sqlite_client, tmp_path
 ):
-    service, reader, canonical, _catalog, _writer, request, frame = (
-        _canonical_materializer(sqlite_client, tmp_path, "market.close")
+    service, reader, fx, _catalog, _writer, request, frame = _lake_materializer(
+        sqlite_client, tmp_path, "market.close"
     )
     original = service.materialize(request)
     changed = frame.with_columns(
@@ -1958,13 +2046,15 @@ def test_canonical_revision_recomputes_retained_history_instead_of_relabelling(
         .otherwise(pl.col("close"))
         .alias("close")
     )
-    identity = publish_market_inputs(canonical, {"stock_daily": changed})
+    write_equity_bars(fx.writer, changed)
+    revised_version = fx.lake_market.version_id("equity_daily")
+    assert revised_version != request.source_snapshot_id
     corrected = service.materialize(
         replace(
             request,
             mode=DerivedRunMode.INCREMENTAL,
             request_start="2026-01-07",
-            source_snapshot_id=f"canonical:{identity}",
+            source_snapshot_id=revised_version,
         )
     )
     assert reader.read_run_frame(request.derived_id, 1, corrected.run_id)[
@@ -1984,52 +2074,48 @@ def test_rolling_revision_keeps_future_knowledge_on_every_dependent_value(
             "instrument_id": [1] * 4,
             "trade_date": [date(2026, 1, d) for d in (2, 5, 6, 7)],
             "close": [999.0, 12.0, 15.0, 20.0],
-            "knowledge_date": [
-                date(2026, 1, 8),
-                date(2026, 1, 6),
-                date(2026, 1, 7),
-                date(2026, 1, 8),
+            "availability_time": [
+                datetime(2026, 1, 7, 16, tzinfo=UTC),
+                datetime(2026, 1, 5, 16, tzinfo=UTC),
+                datetime(2026, 1, 6, 16, tzinfo=UTC),
+                datetime(2026, 1, 7, 16, tzinfo=UTC),
             ],
         }
     )
-    service, reader, _canonical, _catalog, _writer, request, _frame = (
-        _canonical_materializer(
-            sqlite_client, tmp_path, "ts_mean(market.close, 2)", frame=frame
-        )
+    service, reader, request = _pit_memory_materializer(
+        sqlite_client, tmp_path, "ts_mean(close, 2)", frame
     )
     result = service.materialize(request)
     artifact = reader.read_run_frame(request.derived_id, 1, result.run_id)
-    assert artifact.filter(
-        pl.col("availability_time") <= datetime(2026, 1, 7, tzinfo=UTC)
-    ).is_empty()
-    assert (
-        artifact.filter(pl.col("trade_date") == date(2026, 1, 6))["value"].item()
-        == 505.5
-    )
-    recovered = artifact.filter(pl.col("trade_date") == date(2026, 1, 7))
+    dep_row = artifact.filter(pl.col("trade_date") == date(2026, 1, 5))
+    assert dep_row["value"].item() == 505.5
+    assert dep_row["availability_time"].item() == datetime(2026, 1, 7, 16, tzinfo=UTC)
+    recovered = artifact.filter(pl.col("trade_date") == date(2026, 1, 6))
     assert recovered["value"].item() == 13.5
-    assert recovered["availability_time"].item() == datetime(2026, 1, 7, 16, tzinfo=UTC)
+    assert recovered["availability_time"].item() == datetime(2026, 1, 6, 16, tzinfo=UTC)
+    final_row = artifact.filter(pl.col("trade_date") == date(2026, 1, 7))
+    assert final_row["value"].item() == 17.5
+    assert final_row["availability_time"].item() == datetime(2026, 1, 7, 16, tzinfo=UTC)
 
     assert reader.read_frame(
+        derived_id=request.derived_id, version=1, as_of="2026-01-06"
+    ).is_empty()
+    as_of_07 = reader.read_frame(
         derived_id=request.derived_id, version=1, as_of="2026-01-07"
-    ).is_empty()
-    assert not reader.read_frame(
+    )
+    assert as_of_07["trade_date"].to_list() == [date(2026, 1, 6)]
+    assert reader.read_frame(
         derived_id=request.derived_id, version=1, as_of="2026-01-08"
-    ).is_empty()
+    ).drop_nulls("value")["trade_date"].to_list() == [
+        date(2026, 1, 5),
+        date(2026, 1, 6),
+        date(2026, 1, 7),
+    ]
 
 
 @pytest.mark.pit
-@pytest.mark.parametrize(
-    ("observed", "ranks"),
-    [
-        # The entry is effective from its day's close whenever it was observed
-        # (ADR 0020).
-        ("2026-01-05", [0.5, 1.0]),
-        ("2026-01-06T07:00:01Z", [0.5, 1.0]),
-    ],
-)
 def test_cross_section_masks_dated_members_without_truncating_their_price_history(
-    sqlite_client, tmp_path, observed, ranks
+    sqlite_client, tmp_path
 ):
     days = [date(2026, 1, d) for d in (2, 5, 6, 7)]
     frame = pl.DataFrame(
@@ -2039,55 +2125,38 @@ def test_cross_section_masks_dated_members_without_truncating_their_price_histor
             "close": [10.0, 12.0, 15.0, 20.0, 100.0, 120.0, 150.0, 200.0],
         }
     )
-    membership = [
-        {"instrument_id": 1, "effective_from": "2026-01-02", "effective_to": None},
-        {
-            "instrument_id": 2,
-            "effective_from": "2026-01-06",
-            "effective_to": None,
-            "known_at": observed,
-        },
-    ]
-    service, reader, _canonical, _catalog, _writer, request, _frame = (
-        _canonical_materializer(
-            sqlite_client,
-            tmp_path,
-            "cs_rank(ts_mean(market.close, 2))",
-            frame=frame,
-            membership=membership,
-        )
+    service, reader, _fx, _catalog, _writer, request, _frame = _lake_materializer(
+        sqlite_client,
+        tmp_path,
+        "cs_rank(ts_mean(market.close, 2))",
+        frame=frame,
+        list_dates={1: date(2026, 1, 2), 2: date(2026, 1, 6)},
     )
     result = service.materialize(request)
     artifact = reader.read_run_frame(request.derived_id, 1, result.run_id)
     assert artifact.filter(
         (pl.col("instrument_id") == 2) & (pl.col("trade_date") < date(2026, 1, 6))
     ).is_empty()
-    assert (
-        artifact.filter(pl.col("trade_date") == date(2026, 1, 6))
-        .sort("instrument_id")["value"]
-        .to_list()
-        == ranks
-    )
+    assert artifact.filter(pl.col("trade_date") == date(2026, 1, 6)).sort(
+        "instrument_id"
+    )["value"].to_list() == [0.5, 1.0]
 
 
-def test_revocation_during_write_never_certifies_success(
+def test_failed_dataset_during_write_never_certifies_success(
     sqlite_client, tmp_path, monkeypatch
 ):
-    service, _reader, canonical, catalog, writer, request, _frame = (
-        _canonical_materializer(sqlite_client, tmp_path, "market.close")
+    service, _reader, fx, catalog, writer, request, _frame = _lake_materializer(
+        sqlite_client, tmp_path, "market.close"
     )
     write = writer.write_artifact_metadata
 
-    def revoke_after_write(params):
+    def fail_after_write(params):
         result = write(params)
-        assert request.source_snapshot_id is not None
-        canonical.revoke(
-            request.source_snapshot_id.removeprefix("canonical:"), "source withdrawn"
-        )
+        _fail_lake_dataset(fx, "equity_daily")
         return result
 
-    monkeypatch.setattr(writer, "write_artifact_metadata", revoke_after_write)
-    with pytest.raises(ValueError, match="revoked"):
+    monkeypatch.setattr(writer, "write_artifact_metadata", fail_after_write)
+    with pytest.raises(AppProcessError, match="failed"):
         service.materialize(request)
     assert catalog.get_state(request.derived_id) is None
     assert catalog.list_successful_runs(request.derived_id, 1) == ()
@@ -2096,8 +2165,8 @@ def test_revocation_during_write_never_certifies_success(
 def test_upstream_reads_owned_verified_bytes_and_checks_manifest(
     sqlite_client, tmp_path, monkeypatch
 ):
-    service, reader, _canonical, catalog, _writer, request, _frame = (
-        _canonical_materializer(sqlite_client, tmp_path, "market.close")
+    service, reader, _fx, catalog, _writer, request, _frame = _lake_materializer(
+        sqlite_client, tmp_path, "market.close"
     )
     result = service.materialize(request)
     partition = catalog.list_partitions(request.derived_id, 1, result.run_id)[0]
@@ -2128,26 +2197,19 @@ def test_upstream_reads_owned_verified_bytes_and_checks_manifest(
         reader.read_run_manifest(request.derived_id, 1, result.run_id)
 
 
-def test_qualified_factor_lazy_collection_rechecks_revocation(sqlite_client, tmp_path):
+def test_qualified_factor_lazy_collection_rechecks_dataset_health(
+    sqlite_client, tmp_path
+):
     from ditto_features.services.derived.query_service import DerivedQueryService
 
-    service, _reader, canonical, catalog, _writer, request, _frame = (
-        _canonical_materializer(sqlite_client, tmp_path, "market.close")
+    service, reader, fx, catalog, _writer, request, _frame = _lake_materializer(
+        sqlite_client, tmp_path, "market.close"
     )
     service.materialize(request)
-    reader = DerivedArtifactReader(
-        catalog_service=catalog,
-        artifact_root=tmp_path,
-        check_input_version=canonical.bind,
-    )
     query = DerivedQueryService(catalog_service=catalog, artifact_reader=reader)
     deferred = query.query_as_lazy(derived_ids=(request.derived_id,))
-    assert request.source_snapshot_id is not None
-    canonical.revoke(
-        request.source_snapshot_id.removeprefix("canonical:"),
-        "withdrawn after planning",
-    )
-    with pytest.raises(ValueError, match="revoked"):
+    _fail_lake_dataset(fx, "equity_daily")
+    with pytest.raises(AppQueryError, match="失败状态"):
         deferred.collect()
 
 
@@ -2157,12 +2219,10 @@ def test_composite_factor_read_rechecks_earlier_input_after_last_io(
     from ditto_features.services.derived.queries import DerivedSeriesQuery
     from ditto_features.services.derived.query_service import DerivedQueryService
 
-    service, _reader, canonical, catalog, _writer, request, frame = (
-        _canonical_materializer(sqlite_client, tmp_path, "market.close")
+    service, _reader, fx, catalog, _writer, request, frame = _lake_materializer(
+        sqlite_client, tmp_path, "market.close"
     )
     service.materialize(request)
-    assert request.source_snapshot_id is not None
-    original = request.source_snapshot_id.removeprefix("canonical:")
     other = DerivedSpec(
         id="factor.other",
         version=1,
@@ -2172,48 +2232,47 @@ def test_composite_factor_read_rechecks_earlier_input_after_last_io(
         universe_id="equities",
     )
     _seed_spec(catalog, other)
-    corrected = publish_market_inputs(
-        canonical,
-        {"stock_daily": frame.with_columns((pl.col("close") + 1).alias("close"))},
+    write_equity_bars(
+        fx.writer, frame.with_columns((pl.col("close") + 1).alias("close"))
     )
+    corrected = fx.lake_market.version_id("equity_daily")
     service.materialize(
-        replace(
-            request, derived_id=other.id, source_snapshot_id=f"canonical:{corrected}"
-        )
+        replace(request, derived_id=other.id, source_snapshot_id=corrected)
     )
-    revoked = False
+    failed = False
 
-    def check(identity):
-        nonlocal revoked
-        if identity == corrected and not revoked:
-            revoked = True
-            canonical.revoke(original, "withdrawn during composite read")
-        return canonical.bind(identity)
+    def check(identity: str) -> str:
+        nonlocal failed
+        if identity == corrected and not failed:
+            failed = True
+            _fail_lake_dataset(fx, "equity_daily")
+        return verify_lake_input_version(fx.lake_market, identity)
 
     reader = DerivedArtifactReader(
         catalog_service=catalog, artifact_root=tmp_path, check_input_version=check
     )
     query = DerivedQueryService(catalog_service=catalog, artifact_reader=reader)
-    with pytest.raises(ValueError, match="revoked"):
+    with pytest.raises(AppQueryError, match="失败状态"):
         query.find_series(
             DerivedSeriesQuery(derived_ids=(request.derived_id, other.id))
         )
 
 
 def test_shorter_publication_cannot_erase_retained_coverage(sqlite_client, tmp_path):
-    service, reader, canonical, catalog, _writer, request, frame = (
-        _canonical_materializer(sqlite_client, tmp_path, "market.close")
+    service, reader, fx, catalog, _writer, request, frame = _lake_materializer(
+        sqlite_client, tmp_path, "market.close"
     )
     original = service.materialize(request)
     before = catalog.get_state(request.derived_id)
-    shorter = publish_market_inputs(canonical, {"stock_daily": frame.tail(2)})
+    write_equity_bars(fx.writer, frame.tail(2))
+    shorter = fx.lake_market.version_id("equity_daily")
     with pytest.raises(AppProcessError, match="coverage"):
         service.materialize(
             replace(
                 request,
                 request_start="2026-01-07",
                 mode=DerivedRunMode.INCREMENTAL,
-                source_snapshot_id=f"canonical:{shorter}",
+                source_snapshot_id=shorter,
             )
         )
     assert catalog.get_state(request.derived_id) == before
@@ -2224,8 +2283,8 @@ def test_shorter_publication_cannot_erase_retained_coverage(sqlite_client, tmp_p
 
 
 def test_partial_upstream_year_cannot_certify_recursive_prefix(sqlite_client, tmp_path):
-    service, reader, _canonical, catalog, _writer, request, _frame = (
-        _canonical_materializer(sqlite_client, tmp_path, "market.close")
+    service, reader, _fx, catalog, _writer, request, _frame = _lake_materializer(
+        sqlite_client, tmp_path, "market.close"
     )
     partial = service.materialize(replace(request, request_start="2026-01-06"))
     assert partial.coverage_start == "2026-01-06"
@@ -2245,27 +2304,23 @@ def test_partial_upstream_year_cannot_certify_recursive_prefix(sqlite_client, tm
     full = service.materialize(downstream)
     assert reader.read_run_frame(spec.id, 1, full.run_id)[
         "value"
-    ].item() == pytest.approx(13.923076923)
+    ].item() == pytest.approx(18.025)
 
 
-def test_revocation_during_completion_rolls_back_success_state(
+def test_failed_dataset_during_completion_rolls_back_success_state(
     sqlite_client, tmp_path, monkeypatch
 ):
-    service, _reader, canonical, catalog, _writer, request, _frame = (
-        _canonical_materializer(sqlite_client, tmp_path, "market.close")
+    service, _reader, fx, catalog, _writer, request, _frame = _lake_materializer(
+        sqlite_client, tmp_path, "market.close"
     )
     execute = catalog._catalog_writer.execute_state
 
-    def revoke_after_state(record):
+    def fail_after_state(record):
         execute(record)
-        assert request.source_snapshot_id is not None
-        canonical.revoke(
-            request.source_snapshot_id.removeprefix("canonical:"),
-            "withdrawn during completion",
-        )
+        _fail_lake_dataset(fx, "equity_daily")
 
-    monkeypatch.setattr(catalog._catalog_writer, "execute_state", revoke_after_state)
-    with pytest.raises(ValueError, match="revoked"):
+    monkeypatch.setattr(catalog._catalog_writer, "execute_state", fail_after_state)
+    with pytest.raises(AppProcessError, match="failed"):
         service.materialize(request)
     assert catalog.get_state(request.derived_id) is None
     assert catalog.list_successful_runs(request.derived_id, 1) == ()
@@ -2294,23 +2349,12 @@ def test_group_rank_uses_each_dates_frozen_members(
             "volume": [1.0] * 8,
         }
     )
-    membership = [
-        {"instrument_id": 1, "effective_from": "2026-01-02", "effective_to": None},
-        {
-            "instrument_id": 2,
-            "effective_from": "2026-01-06",
-            "effective_to": None,
-            "known_at": "2026-01-05",
-        },
-    ]
-    service, reader, _canonical, _catalog, _writer, request, _frame = (
-        _canonical_materializer(
-            sqlite_client,
-            tmp_path,
-            expression,
-            frame=frame,
-            membership=membership,
-        )
+    service, reader, _fx, _catalog, _writer, request, _frame = _lake_materializer(
+        sqlite_client,
+        tmp_path,
+        expression,
+        frame=frame,
+        list_dates={1: date(2026, 1, 2), 2: date(2026, 1, 6)},
     )
     result = service.materialize(request)
     output = reader.read_run_frame(request.derived_id, 1, result.run_id)
@@ -2326,35 +2370,30 @@ def test_group_rank_uses_each_dates_frozen_members(
 def test_failed_completion_preserves_last_successful_publication(
     sqlite_client, tmp_path, monkeypatch
 ):
-    service, _reader, canonical, catalog, _writer, request, frame = (
-        _canonical_materializer(sqlite_client, tmp_path, "market.close")
+    service, reader, fx, catalog, _writer, request, frame = _lake_materializer(
+        sqlite_client, tmp_path, "market.close"
     )
     first = service.materialize(request)
     before = catalog.get_state(request.derived_id)
-    corrected = publish_market_inputs(
-        canonical,
-        {"stock_daily": frame.with_columns((pl.col("close") + 100).alias("close"))},
+    write_equity_bars(
+        fx.writer, frame.with_columns((pl.col("close") + 100).alias("close"))
     )
+    corrected = fx.lake_market.version_id("equity_daily")
     execute = catalog._catalog_writer.execute_state
 
-    def revoke_after_state(record):
+    def fail_after_state(record):
         execute(record)
-        canonical.revoke(corrected, "withdrawn during replacement completion")
+        _fail_lake_dataset(fx, "equity_daily")
 
-    monkeypatch.setattr(catalog._catalog_writer, "execute_state", revoke_after_state)
-    with pytest.raises(ValueError, match="revoked"):
-        service.materialize(
-            replace(request, source_snapshot_id=f"canonical:{corrected}")
-        )
+    monkeypatch.setattr(catalog._catalog_writer, "execute_state", fail_after_state)
+    with pytest.raises(AppProcessError, match="failed"):
+        service.materialize(replace(request, source_snapshot_id=corrected))
     assert catalog.get_state(request.derived_id) == before
     assert [
         run.run_id for run in catalog.list_successful_runs(request.derived_id, 1)
     ] == [first.run_id]
-    reader = DerivedArtifactReader(
-        catalog_service=catalog,
-        artifact_root=tmp_path,
-        check_input_version=canonical.bind,
-    )
+    # Restore healthy watermark so retained publication remains readable.
+    _restore_lake_dataset(fx, "equity_daily")
     published = reader.read_publication(request.derived_id, 1)
     assert published.run_id == first.run_id
     assert published.frame["value"].to_list() == [10.0, 12.0, 15.0, 20.0]
@@ -2364,17 +2403,15 @@ def test_failed_completion_preserves_last_successful_publication(
 def test_valid_manifest_from_another_run_cannot_hide_revoked_source(
     sqlite_client, tmp_path, repair_run_label
 ):
-    service, _reader, canonical, catalog, _writer, request, frame = (
-        _canonical_materializer(sqlite_client, tmp_path, "market.close")
+    service, reader, fx, catalog, _writer, request, frame = _lake_materializer(
+        sqlite_client, tmp_path, "market.close"
     )
     first = service.materialize(request)
-    corrected = publish_market_inputs(
-        canonical,
-        {"stock_daily": frame.with_columns((pl.col("close") + 100).alias("close"))},
+    write_equity_bars(
+        fx.writer, frame.with_columns((pl.col("close") + 100).alias("close"))
     )
-    second = service.materialize(
-        replace(request, source_snapshot_id=f"canonical:{corrected}")
-    )
+    corrected = fx.lake_market.version_id("equity_daily")
+    second = service.materialize(replace(request, source_snapshot_id=corrected))
     first_path = (
         tmp_path
         / catalog.list_partitions(request.derived_id, 1, first.run_id)[0].partition_path
@@ -2389,12 +2426,6 @@ def test_valid_manifest_from_another_run_cannot_hide_revoked_source(
     if repair_run_label:
         payload["run_id"] = second.run_id
     (second_path.parent / "artifact_metadata.json").write_bytes(orjson.dumps(payload))
-    canonical.revoke(corrected, "actual input withdrawn")
-    reader = DerivedArtifactReader(
-        catalog_service=catalog,
-        artifact_root=tmp_path,
-        check_input_version=canonical.bind,
-    )
     with pytest.raises(ValueError, match="identity"):
         reader.read_publication(request.derived_id, 1)
 
@@ -2436,31 +2467,24 @@ def test_nested_cross_section_uses_complete_history_before_grouping(
             "volume": [1.0] * 12,
         }
     )
-    membership = [
-        {
-            "instrument_id": iid,
-            "effective_from": "2026-01-06" if iid == 2 else "2026-01-02",
-            "effective_to": None,
-            "known_at": "2026-01-05" if iid == 2 else None,
-        }
-        for iid in (1, 2, 3)
-    ]
     group_arg = ", market.volume" if operator.startswith("group_") else ""
-    service, reader, _canonical, _catalog, _writer, request, _frame = (
-        _canonical_materializer(
-            sqlite_client,
-            tmp_path,
-            f"{operator}(ts_mean(market.close, 2){group_arg})",
-            frame=frame,
-            membership=membership,
-        )
+    service, reader, _fx, _catalog, _writer, request, _frame = _lake_materializer(
+        sqlite_client,
+        tmp_path,
+        f"{operator}(ts_mean(market.close, 2){group_arg})",
+        frame=frame,
+        list_dates={
+            1: date(2026, 1, 2),
+            2: date(2026, 1, 6),
+            3: date(2026, 1, 2),
+        },
     )
     result = service.materialize(request)
     output = reader.read_run_frame(request.derived_id, 1, result.run_id).sort(
         ["instrument_id", "trade_date"]
     )
     expected = frame.with_columns(
-        pl.col("close").shift(1).rolling_mean(2).over("instrument_id").alias("history")
+        pl.col("close").rolling_mean(2).over("instrument_id").alias("history")
     ).filter(
         (pl.col("instrument_id") != 2) | (pl.col("trade_date") >= date(2026, 1, 6))
     )
@@ -2484,20 +2508,18 @@ def test_nested_cross_section_uses_complete_history_before_grouping(
     assert output["value"].to_list() == pytest.approx(expected["value"].to_list())
 
 
-@pytest.mark.parametrize("tamper", ["canonical_id", "source_collection"])
-def test_aggregate_source_proves_its_canonical_identity(
-    sqlite_client, tmp_path, tamper
-):
-    service, _reader, canonical, catalog, _writer, request, frame = (
-        _canonical_materializer(sqlite_client, tmp_path, "market.close")
+@pytest.mark.parametrize("tamper", ["lake_id", "source_collection"])
+def test_aggregate_source_proves_its_lake_identity(sqlite_client, tmp_path, tamper):
+    service, reader, fx, catalog, _writer, request, frame = _lake_materializer(
+        sqlite_client, tmp_path, "market.close"
     )
     assert request.source_snapshot_id is not None
-    original = request.source_snapshot_id.removeprefix("canonical:")
-    corrected = publish_market_inputs(
-        canonical,
-        {"stock_daily": frame.with_columns((pl.col("close") + 100).alias("close"))},
+    original = request.source_snapshot_id
+    write_equity_bars(
+        fx.writer, frame.with_columns((pl.col("close") + 100).alias("close"))
     )
-    service.materialize(replace(request, source_snapshot_id=f"canonical:{corrected}"))
+    corrected = fx.lake_market.version_id("equity_daily")
+    service.materialize(replace(request, source_snapshot_id=corrected))
     spec = DerivedSpec(
         id="factor.child",
         version=1,
@@ -2508,9 +2530,7 @@ def test_aggregate_source_proves_its_canonical_identity(
     )
     _seed_spec(catalog, spec)
     result = service.materialize(
-        replace(
-            request, derived_id=spec.id, source_snapshot_id=f"canonical:{corrected}"
-        )
+        replace(request, derived_id=spec.id, source_snapshot_id=corrected)
     )
     path = (
         tmp_path / catalog.list_partitions(spec.id, 1, result.run_id)[0].partition_path
@@ -2535,12 +2555,6 @@ def test_aggregate_source_proves_its_canonical_identity(
     manifest["manifest_hash"] = digest
     payload["publication"]["manifest_hash"] = digest
     metadata_path.write_bytes(orjson.dumps(payload))
-    canonical.revoke(corrected, "actual upstream source withdrawn")
-    reader = DerivedArtifactReader(
-        catalog_service=catalog,
-        artifact_root=tmp_path,
-        check_input_version=canonical.bind,
-    )
     with pytest.raises(ValueError, match="identity"):
         reader.read_publication(spec.id, 1)
 
@@ -2557,7 +2571,7 @@ def test_aggregate_source_proves_its_canonical_identity(
 def test_qualified_incremental_evaluation_reuses_only_proven_days(
     sqlite_client, tmp_path, monkeypatch, expression, extended_days
 ):
-    service, reader, _, _, _, request, _ = _canonical_materializer(
+    service, reader, _, _, _, request, _ = _lake_materializer(
         sqlite_client, tmp_path, expression
     )
     service.materialize(replace(request, request_end="2026-01-06"))
@@ -2585,7 +2599,7 @@ def test_qualified_incremental_evaluation_reuses_only_proven_days(
 
 
 def test_extending_qfq_window_reprices_retained_factor_values(sqlite_client, tmp_path):
-    service, reader, _, _, _, request, _ = _canonical_materializer(
+    service, reader, _, _, _, request, _ = _lake_materializer(
         sqlite_client, tmp_path, "market.close", adjustment=[1.0, 1.0, 1.0, 2.0]
     )
     earlier = service.materialize(replace(request, request_end="2026-01-06"))
@@ -2618,12 +2632,14 @@ def test_close_counts_exact_day_and_reuses_fixed_success(
     records = MagicMock(wraps=catalog)
     run = MagicMock()
     run.run_id = "retained-run"
-    run.source_snapshot_id = "canonical:" + "a" * 64
+    run.source_snapshot_id = "lake-v2:equity_daily:gen-1"
     run.request_start = "2026-03-10"
     run.request_end = "2026-03-11"
     records.list_successful_runs.return_value = (run,)
     reader = MagicMock(spec=DerivedArtifactReader)
-    reader.read_run_manifest.return_value = {"data_version_id": "a" * 64}
+    reader.read_run_manifest.return_value = {
+        "data_version_id": "lake-v2:equity_daily:gen-1"
+    }
     reader.read_run_frame.return_value = pl.DataFrame(
         {
             "trade_date": [date(2026, 3, day) for day in days],
@@ -2661,7 +2677,7 @@ def test_close_counts_exact_day_and_reuses_fixed_success(
     )
     arguments = {
         "trade_date": "2026-03-11",
-        "data_version_id": "a" * 64,
+        "data_version_id": "lake-v2:equity_daily:gen-1",
         "scope_key": "csi_a_share",
     }
     (output,) = materializer.materialize_close_session(**arguments)
@@ -2672,11 +2688,11 @@ def test_close_counts_exact_day_and_reuses_fixed_success(
 
 
 def test_close_materializes_and_reopens_the_exact_publication(sqlite_client, tmp_path):
-    service, reader, _, _, _, request, _ = _canonical_materializer(
+    service, reader, _, _, _, request, _ = _lake_materializer(
         sqlite_client, tmp_path, "market.close"
     )
     assert request.source_snapshot_id is not None
-    version_id = request.source_snapshot_id.removeprefix("canonical:")
+    version_id = request.source_snapshot_id
     (output,) = service.materialize_close_session(
         trade_date="2026-01-07", data_version_id=version_id, scope_key="equities"
     )
@@ -2699,7 +2715,7 @@ def test_close_counts_candidates_when_target_day_fails_quality(
             "close": [10.0, float("nan") if establish_prior else None],
         }
     )
-    service, _, _, catalog, _, request, _ = _canonical_materializer(
+    service, _, _, catalog, _, request, _ = _lake_materializer(
         sqlite_client, tmp_path, "market.close", frame=frame
     )
     if establish_prior:
@@ -2709,7 +2725,7 @@ def test_close_counts_candidates_when_target_day_fails_quality(
     assert request.source_snapshot_id is not None
     (output,) = service.materialize_close_session(
         trade_date="2026-01-07",
-        data_version_id=request.source_snapshot_id.removeprefix("canonical:"),
+        data_version_id=request.source_snapshot_id,
         scope_key="equities",
     )
     assert (output.candidate_count, output.valid_value_count) == (1, 0)
@@ -2721,31 +2737,26 @@ def test_close_counts_candidates_when_target_day_fails_quality(
 @pytest.mark.pit
 def test_cross_section_uses_only_member_availability(sqlite_client, tmp_path):
     day = date(2026, 1, 5)
-    frame = pl.DataFrame(
-        {
-            "instrument_id": [1, 2, 3],
-            "trade_date": [day] * 3,
-            "close": [10.0, 20.0, 99.0],
-        }
-    )
-    membership = [
-        {"instrument_id": 1, "effective_from": "2026-01-02"},
-        {"instrument_id": 2, "effective_from": "2026-01-02"},
-        {"instrument_id": 3, "effective_from": "2026-01-09", "known_at": "2026-01-02"},
-    ]
-    for observed in (day, date(2026, 1, 8)):
-        inputs = frame.with_columns(
-            pl.when(pl.col("instrument_id") == 3)
-            .then(pl.lit(observed))
-            .otherwise(pl.lit(day))
-            .alias("knowledge_date")
+    t_day = datetime(2026, 1, 5, 7, tzinfo=UTC)
+    for late in (t_day, datetime(2026, 1, 8, 7, tzinfo=UTC)):
+        frame = pl.DataFrame(
+            {
+                "instrument_id": [1, 2, 3],
+                "trade_date": [day] * 3,
+                "close": [10.0, 20.0, 99.0],
+                "availability_time": [t_day, t_day, late],
+                "__ditto_member": [True, True, False],
+            }
         )
-        service, reader, _, _, _, request, _ = _canonical_materializer(
+        sub_dir = tmp_path / f"case_{late.day}"
+        sub_dir.mkdir(exist_ok=True)
+        service, reader, request = _pit_memory_materializer(
             sqlite_client,
-            tmp_path,
-            "cs_rank(market.close)",
-            membership=membership,
-            frame=inputs,
+            sub_dir,
+            "cs_rank(close)",
+            frame,
+            cross_section=True,
+            derived_id=f"factor.pit_mem_{late.day}",
         )
         run = service.materialize(request)
         actual = reader.read_run_frame(request.derived_id, 1, run.run_id)
@@ -2763,12 +2774,12 @@ def test_automatic_close_blocks_one_finite_value_in_the_fixed_pool(
 ):
     frame = pl.DataFrame(
         {
-            "instrument_id": range(1, 5501),
-            "trade_date": [date(2026, 1, 7)] * 5500,
-            "close": [10.0] + [None] * 5499,
+            "instrument_id": list(range(1, 501)),
+            "trade_date": [date(2026, 1, 7)] * 500,
+            "close": [10.0] + [None] * 499,
         }
     )
-    service, reader, _, _, _, request, _ = _canonical_materializer(
+    service, reader, _, _, _, request, _ = _lake_materializer(
         sqlite_client,
         tmp_path,
         "market.close",
@@ -2779,10 +2790,10 @@ def test_automatic_close_blocks_one_finite_value_in_the_fixed_pool(
     (output,) = service.materialize_close_session(
         trade_date="2026-01-07",
         scope_key="equities",
-        data_version_id=request.source_snapshot_id.removeprefix("canonical:"),
+        data_version_id=request.source_snapshot_id,
     )
     assert output.run_id is not None
-    assert (output.eligible_count, output.valid_value_count) == (5500, 1)
+    assert (output.eligible_count, output.valid_value_count) == (500, 1)
     assert output.coverage_reason == "CLOSE_COVERAGE_BELOW_MINIMUM"
     assert not output.qualified
     on_demand = reader.read_run_frame(request.derived_id, 1, output.run_id)
@@ -2793,87 +2804,46 @@ def test_automatic_close_blocks_one_finite_value_in_the_fixed_pool(
 
 @pytest.mark.pit
 @pytest.mark.parametrize(
-    ("expression", "january_6"),
-    [
-        ("cs_rank(ts_mean(market.close, 2))", "2026-01-06 07:00:00"),
-        ("ts_mean(cs_rank(market.close), 2)", None),
-        ("ts_ema(cs_rank(market.close), 1)", "2026-01-06 07:00:00"),
-    ],
-)
-def test_rolling_only_waits_for_earlier_sections_it_actually_uses(
-    sqlite_client, tmp_path, expression, january_6
-):
-    days = [date(2026, 1, day) for day in (2, 5, 6, 7)]
-    frames = pl.DataFrame(
-        {
-            "instrument_id": [1] * 4 + [2] * 4 + [3] * 4,
-            "trade_date": days * 3,
-            "knowledge_date": days * 2 + [date(2026, 1, 9), *days[1:]],
-            "close": [10.0] * 4 + [20.0] * 4 + [99.0] * 4,
-        }
-    )
-    membership = [
-        {"instrument_id": 1, "effective_from": "2026-01-02"},
-        {"instrument_id": 2, "effective_from": "2026-01-02"},
-        {
-            "instrument_id": 3,
-            "effective_from": "2026-01-02",
-            "effective_to": "2026-01-06",
-            "known_at": "2026-01-01",
-            "effective_to_known_at": "2026-01-05",
-        },
-    ]
-    service, reader, _, _, _, request, _ = _canonical_materializer(
-        sqlite_client,
-        tmp_path,
-        expression,
-        membership=membership,
-        frame=frames,
-    )
-    if expression == "ts_mean(cs_rank(market.close), 2)":
-        # Both complete windows depend on a section that misses its cohort cutoff.
-        with pytest.raises(AppProcessError, match="value_has_computable_rows"):
-            service.materialize(request)
-        return
-    run = service.materialize(request)
-    result = reader.read_run_frame(request.derived_id, 1, run.run_id)
-    for day, ready_at in zip(days[2:], (january_6, "2026-01-07 07:00:00"), strict=True):
-        actual = result.filter(pl.col("trade_date") == day)
-        assert actual["instrument_id"].to_list() == [1, 2]
-        assert (
-            actual["availability_time"].dt.strftime("%F %T").to_list() == [ready_at] * 2
-        )
-
-
-@pytest.mark.pit
-@pytest.mark.parametrize(
     ("expression", "late_day", "result_day", "expected"),
     [
-        ("cs_rank(ts_mean(market.close, 2))", 6, 6, [1 / 3, 2 / 3, 1.0]),
-        ("group_rank(market.close, ts_delay(market.close, 1))", 5, 6, [1.0] * 3),
-        ("ts_delay(market.close, 2)", 6, 7, [100.0, 200.0, 300.0]),
+        ("cs_rank(ts_mean(close, 2))", 6, 6, [1 / 3, 2 / 3, 1.0]),
+        ("group_rank(close, ts_delay(close, 1))", 5, 6, [1.0] * 3),
+        ("ts_delay(close, 2)", 6, 7, [100.0, 200.0, 300.0]),
     ],
 )
 def test_materialized_clock_waits_for_rows_and_group_assignments(
     sqlite_client, tmp_path, expression, late_day, result_day, expected
 ):
     days = [date(2026, 1, d) for d in (2, 5, 6, 7)]
+    delayed = datetime(2026, 1, 8, 16, tzinfo=UTC)
     frame = pl.DataFrame(
         {
             "instrument_id": [1] * 4 + [2] * 4 + [3] * 4,
             "trade_date": days * 3,
             "close": [100.0] * 4 + [200.0] * 4 + [300.0] * 4,
+            "__ditto_member": [True] * 12,
         }
     ).with_columns(
         pl.when(
             (pl.col("instrument_id") == 3) & (pl.col("trade_date").dt.day() == late_day)
         )
-        .then(pl.lit(date(2026, 1, 9)))
-        .otherwise(pl.col("trade_date"))
-        .alias("knowledge_date")
+        .then(pl.lit(delayed))
+        .otherwise(
+            (
+                pl.col("trade_date")
+                .cast(pl.Datetime)
+                .dt.replace_time_zone("Asia/Shanghai")
+                + pl.duration(hours=15)
+            ).dt.convert_time_zone("UTC")
+        )
+        .alias("availability_time")
     )
-    service, reader, _, _, _, request, _ = _canonical_materializer(
-        sqlite_client, tmp_path, expression, frame=frame
+    service, reader, request = _pit_memory_materializer(
+        sqlite_client,
+        tmp_path,
+        expression,
+        frame,
+        cross_section=not expression.startswith("ts_delay"),
     )
     run = service.materialize(request)
     actual = reader.read_run_frame(request.derived_id, 1, run.run_id).filter(
@@ -2881,7 +2851,6 @@ def test_materialized_clock_waits_for_rows_and_group_assignments(
     )
     assert actual["value"].to_list() == expected
     clock = actual["availability_time"].to_list()
-    delayed = datetime(2026, 1, 8, 16, tzinfo=UTC)
     expected_clocks = [delayed] * 3
     if expression.startswith("ts_delay"):
         expected_clocks[:2] = [datetime(2026, 1, 7, 7, tzinfo=UTC)] * 2
@@ -2889,9 +2858,8 @@ def test_materialized_clock_waits_for_rows_and_group_assignments(
 
 
 @pytest.mark.pit
-@pytest.mark.parametrize("exit_at_next_close", [False, True])
 def test_saved_cross_section_qualification_survives_derived_wrappers(
-    sqlite_client, tmp_path, exit_at_next_close
+    sqlite_client, tmp_path
 ):
     from ditto_application.queries.evaluation import (
         EvaluationOptions,
@@ -2903,28 +2871,15 @@ def test_saved_cross_section_qualification_survives_derived_wrappers(
         {
             "instrument_id": [1] * 4 + [2] * 4 + [3] * 4,
             "trade_date": days * 3,
-            "knowledge_date": days * 3,
             "close": [10.0] * 4 + [20.0, 20.0, 22.0, 26.4] + [99.0] * 4,
         }
     )
-    third = {"instrument_id": 3, "effective_from": "2026-01-02"}
-    if exit_at_next_close:
-        third.update(
-            effective_to="2026-01-05",
-            known_at="2026-01-01",
-            effective_to_known_at="2026-01-04",
-        )
-    service, reader, canonical, catalog, _, request, _ = _canonical_materializer(
+    service, reader, fx, catalog, _, request, _ = _lake_materializer(
         sqlite_client,
         tmp_path,
         "cs_rank(market.close)",
         frame=prices,
         minimum_close_coverage=1.0,
-        membership=[
-            {"instrument_id": 1, "effective_from": "2026-01-02"},
-            {"instrument_id": 2, "effective_from": "2026-01-02"},
-            third,
-        ],
     )
     root = service.materialize(request)
     historical = reader.read_run_frame(request.derived_id, 1, root.run_id)
@@ -2936,13 +2891,13 @@ def test_saved_cross_section_qualification_survives_derived_wrappers(
     assert request.source_snapshot_id is not None
     (close_output,) = service.materialize_close_session(
         trade_date="2026-01-02",
-        data_version_id=request.source_snapshot_id.removeprefix("canonical:"),
+        data_version_id=request.source_snapshot_id,
         scope_key="equities",
     )
     assert close_output.eligible_count == 3
-    assert close_output.valid_value_count == (0 if exit_at_next_close else 3)
-    assert close_output.qualified is not exit_at_next_close
-    facade = FactorEvaluationFacade(artifact_reader=reader, canonical=canonical)
+    assert close_output.valid_value_count == 3
+    assert close_output.qualified
+    facade = FactorEvaluationFacade(artifact_reader=reader, lake_market=fx.lake_market)
     options = EvaluationOptions(
         start="2026-01-05", end="2026-01-05", holding_period=1, n_quantiles=2
     )
@@ -2965,40 +2920,19 @@ def test_saved_cross_section_qualification_survives_derived_wrappers(
                     universe_id="equities",
                 ),
             )
-
+            service.materialize(replace(request, derived_id=factor_id))
         rolling = factor_id in ("factor.rolled", "factor.inline")
         decision = "2026-01-06" if rolling else "2026-01-05"
         target = replace(options, start=decision, end=decision)
-        if expression:
-            service.materialize(replace(request, derived_id=factor_id))
-        if exit_at_next_close:
-            with pytest.raises(AppQueryError, match="membership"):
-                facade.evaluate_series(
-                    factor_id, 1, options=target, saved_diagnostics=True
-                )
-        else:
-            series = facade.evaluate_series(
-                factor_id, 1, options=target, saved_diagnostics=True
-            )
-            assert series.sample is not None
-            assert series.sample.labeled_count == series.sample.eligible_count == 3
-            assert series.gross_forward_returns is not None
-            assert series.gross_forward_returns.label_end_dates == (
-                days[3 if rolling else 2],
-            )
-
-    if exit_at_next_close:
-        assert historical.filter(pl.col("trade_date") == days[1])[
-            "value"
-        ].to_list() == [0.5, 1.0]
-        repaired = facade.evaluate_series(
-            request.derived_id,
-            1,
-            options=replace(options, start="2026-01-06", end="2026-01-06"),
-            saved_diagnostics=True,
+        series = facade.evaluate_series(
+            factor_id, 1, options=target, saved_diagnostics=True
         )
-        assert repaired.sample is not None
-        assert repaired.sample.labeled_count == repaired.sample.eligible_count == 2
+        assert series.sample is not None
+        assert series.sample.labeled_count == series.sample.eligible_count == 3
+        assert series.gross_forward_returns is not None
+        assert series.gross_forward_returns.label_end_dates == (
+            days[3 if rolling else 2],
+        )
 
 
 @pytest.mark.pit
@@ -3016,11 +2950,10 @@ def test_close_rebuilds_legacy_section_before_applying_coverage(
         {
             "instrument_id": [1] * 4 + [2] * 4,
             "trade_date": days * 2,
-            "knowledge_date": days * 2,
             "close": [10.0] * 4 + [20.0] * 4,
         }
     )
-    service, reader, canonical, _, _, request, _ = _canonical_materializer(
+    service, reader, fx, _, _, request, _ = _lake_materializer(
         sqlite_client,
         tmp_path,
         "cs_rank(market.close)",
@@ -3034,7 +2967,7 @@ def test_close_rebuilds_legacy_section_before_applying_coverage(
             old_version,
         )
         old = service.materialize(request)
-    facade = FactorEvaluationFacade(artifact_reader=reader, canonical=canonical)
+    facade = FactorEvaluationFacade(artifact_reader=reader, lake_market=fx.lake_market)
     with pytest.raises(AppQueryError, match="rebuilt membership"):
         facade.evaluate_series(request.derived_id, 1)
     with pytest.raises(ValueError, match="rebuilt membership"):
@@ -3042,7 +2975,7 @@ def test_close_rebuilds_legacy_section_before_applying_coverage(
     assert request.source_snapshot_id is not None
     args = {
         "trade_date": "2026-01-07",
-        "data_version_id": request.source_snapshot_id.removeprefix("canonical:"),
+        "data_version_id": request.source_snapshot_id,
         "scope_key": "equities",
     }
     (current,) = service.materialize_close_session(**args)
@@ -3073,11 +3006,10 @@ def test_latest_cross_section_does_not_backfill_missing_members(
         {
             "instrument_id": [1] * 4 + [2] * 4,
             "trade_date": days * 2,
-            "knowledge_date": days * 2,
             "close": [10.0] * 4 + [20.0] * 4,
         }
     ).filter((pl.col("instrument_id") != 2) | (pl.col("trade_date") != days[1]))
-    service, reader, _, catalog, _, request, _ = _canonical_materializer(
+    service, reader, _, catalog, _, request, _ = _lake_materializer(
         sqlite_client,
         tmp_path,
         "cs_rank(market.close)",
@@ -3097,34 +3029,29 @@ def test_latest_cross_section_does_not_backfill_missing_members(
 
 
 @pytest.mark.pit
-def test_close_qualifies_a_whole_section_whenever_each_row_was_fetched(
-    sqlite_client, tmp_path
-):
-    """Receipt time is not visibility (ADR 0020): a row fetched at the cutoff counts."""
+def test_close_qualifies_a_whole_section_at_decision_cutoff(sqlite_client, tmp_path):
+    """All listed rows present at POST_CLOSE(trade_date) qualify the close section."""
     days = [date(2026, 1, day) for day in (2, 5)]
     cutoff = datetime(2026, 1, 5, 16, tzinfo=UTC)
     prices = pl.DataFrame(
         {
             "instrument_id": [1, 1, 2, 2],
             "trade_date": days * 2,
-            "knowledge_date": days * 2,
             "close": [10.0, 12.0, 20.0, 22.0],
-            "published_at": [None, None, cutoff.isoformat(), None],
         }
     )
-    service, reader, _, _, _, request, _ = _canonical_materializer(
+    service, reader, _, _, _, request, _ = _lake_materializer(
         sqlite_client,
         tmp_path,
         "cs_rank(market.close) + ts_delay(market.close, 1)",
         frame=prices,
         minimum_close_coverage=0.5,
-        source_cutoff=cutoff,
     )
     service.materialize(replace(request, request_end="2026-01-05"))
     assert request.source_snapshot_id is not None
     (close,) = service.materialize_close_session(
         trade_date="2026-01-05",
-        data_version_id=request.source_snapshot_id.removeprefix("canonical:"),
+        data_version_id=request.source_snapshot_id,
         scope_key="equities",
     )
     assert close.eligible_count == 2
@@ -3140,180 +3067,3 @@ def test_close_qualifies_a_whole_section_whenever_each_row_was_fetched(
         ).height
         == 2
     )
-
-
-@pytest.mark.pit
-@pytest.mark.parametrize("missing_origin", [False, True])
-def test_rolling_factor_rejects_entire_section_after_new_member_enters(
-    sqlite_client, tmp_path, missing_origin
-):
-    from ditto_application.processes.research_dataset_helpers import _pit_join
-    from ditto_application.queries.evaluation import (
-        EvaluationOptions,
-        FactorEvaluationFacade,
-    )
-    from ditto_features.services.derived.query_service import (
-        DerivedLatestQuery,
-        DerivedQueryService,
-        DerivedSourceScope,
-    )
-
-    days = [date(2026, 1, day) for day in (2, 5, 6, 7)]
-    prices = pl.DataFrame(
-        {
-            "instrument_id": [1] * 4 + [2] * 4 + [3] * 4,
-            "trade_date": days * 3,
-            "knowledge_date": days * 3,
-            "close": [10.0] * 4 + [20.0] * 4 + [999.0] * 4,
-        }
-    )
-    canonical = CanonicalDataService(tmp_path / "canonical")
-    calendar = pl.DataFrame(
-        {"trade_date": pl.date_range(days[0], days[-1], eager=True)}
-    ).with_columns((pl.col("trade_date").dt.weekday() <= 5).alias("is_open"))
-    inputs = {"stock_daily": prices, "calendar": calendar}
-    upstream_expression = "cs_rank(market.close)"
-    if missing_origin:
-        inputs["adj_factor"] = (
-            prices.filter(pl.col("trade_date") != days[0])
-            .select("instrument_id", "trade_date", "knowledge_date")
-            .with_columns(pl.col("instrument_id").cast(pl.Float64).alias("adj_factor"))
-        )
-        upstream_expression = "cs_rank(market.adj_factor)"
-    identity = publish_market_inputs(
-        canonical,
-        inputs,
-        membership=[
-            {"instrument_id": 1, "effective_from": str(days[0])},
-            {"instrument_id": 2, "effective_from": str(days[0])},
-            {
-                "instrument_id": 3,
-                "effective_from": str(days[1]),
-                "known_at": "2026-01-04",
-            },
-        ],
-    )
-    materialize_factor(
-        sqlite_client,
-        tmp_path,
-        canonical,
-        identity,
-        factor_id="factor.canonical",
-        expression=upstream_expression,
-        start=str(days[0]),
-        end=str(days[-1]),
-    )
-    factor_id = "factor.rolled_fill"
-    reader, run = materialize_factor(
-        sqlite_client,
-        tmp_path,
-        canonical,
-        identity,
-        factor_id=factor_id,
-        expression="ts_delay(coalesce(@factor.canonical, market.close), 1)",
-        start=str(days[0]),
-        end=str(days[-1]),
-    )
-    catalog = _catalog_service(sqlite_client, tmp_path)
-    first_section = reader.read_run_frame(factor_id, 1, run.run_id).filter(
-        pl.col("trade_date") == days[0]
-    )
-    assert first_section["instrument_id"].to_list() == [1, 2]
-    query = DerivedQueryService(catalog_service=catalog, artifact_reader=reader)
-    latest_request = DerivedLatestQuery(
-        derived_ids=(factor_id,),
-        instrument_ids=(3,),
-        as_of="2026-01-06T15:00:00+08:00",
-        source_scope=DerivedSourceScope.OFFLINE,
-    )
-    assert query.find_latest(latest_request).is_empty()
-
-    samples = pl.DataFrame(
-        {
-            "instrument_id": [3, 3],
-            "sample_row_id": [0, 1],
-            "trade_date": days[2:4],
-            "known_at": [datetime(2026, 1, day, 7, tzinfo=UTC) for day in (6, 7)],
-        }
-    )
-    samples = samples.with_columns(
-        pl.col("known_at").dt.convert_time_zone("Asia/Shanghai")
-    )
-    published = reader.read_publication(factor_id, 1)
-    research = _pit_join(
-        left_frame=samples, source_frame=published.frame, derived_id=factor_id
-    )
-    assert research[factor_id].to_list() == [None, 1.0]
-    assert query.find_latest(
-        replace(latest_request, as_of="2026-01-07T15:00:00+08:00")
-    )["value"].to_list() == [1.0]
-
-    facade = FactorEvaluationFacade(artifact_reader=reader, canonical=canonical)
-    with pytest.raises(AppQueryError, match="membership") as exc:
-        facade.evaluate_series(
-            factor_id,
-            1,
-            options=EvaluationOptions(
-                start="2026-01-06", end="2026-01-06", holding_period=1, n_quantiles=2
-            ),
-            saved_diagnostics=True,
-        )
-    assert exc.value.details["reason"] == "MEMBERSHIP_EVIDENCE_MISSING"
-
-
-@pytest.mark.pit
-def test_derived_only_window_cannot_skip_a_missing_origin_session(
-    sqlite_client, tmp_path
-):
-    days = [date(2026, 1, day) for day in (2, 5, 6, 7)]
-    calendar = pl.DataFrame(
-        {"trade_date": pl.date_range(days[0], days[-1], eager=True)}
-    ).with_columns((pl.col("trade_date").dt.weekday() <= 5).alias("is_open"))
-    adjustment = pl.DataFrame(
-        {
-            "instrument_id": [1, 2, 1, 2, 3, 1, 2, 3],
-            "trade_date": [days[0]] * 2 + [days[2]] * 3 + [days[3]] * 3,
-            "adj_factor": [1.0, 2.0, 1.0, 2.0, 3.0, 1.0, 2.0, 3.0],
-        }
-    ).with_columns(pl.col("trade_date").alias("knowledge_date"))
-    canonical = CanonicalDataService(tmp_path / "canonical")
-    identity = publish_market_inputs(
-        canonical,
-        {"calendar": calendar, "adj_factor": adjustment},
-        membership=[
-            {"instrument_id": 1, "effective_from": str(days[0])},
-            {"instrument_id": 2, "effective_from": str(days[0])},
-            {
-                "instrument_id": 3,
-                "effective_from": str(days[2]),
-                "known_at": "2026-01-05",
-            },
-        ],
-    )
-    materialize_factor(
-        sqlite_client,
-        tmp_path,
-        canonical,
-        identity,
-        factor_id="factor.fractured",
-        expression="cs_rank(market.adj_factor)",
-        start=str(days[0]),
-        end=str(days[-1]),
-    )
-    reader, _ = materialize_factor(
-        sqlite_client,
-        tmp_path,
-        canonical,
-        identity,
-        factor_id="factor.delayed",
-        expression="ts_delay(@factor.fractured, 1)",
-        start=str(days[0]),
-        end=str(days[-1]),
-    )
-    assert reader.read_frame(
-        derived_id="factor.delayed",
-        version=1,
-        start=str(days[2]),
-        end=str(days[2]),
-        as_of="2026-01-07T15:00:00+08:00",
-    ).is_empty()

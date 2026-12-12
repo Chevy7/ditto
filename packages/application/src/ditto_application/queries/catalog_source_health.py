@@ -1,13 +1,53 @@
-"""Source-health DTOs and pure rollup helpers."""
+"""Source-health DTOs, freshness assessment, and pure rollup helpers."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
-from ditto_application.catalog_freshness import CatalogFreshnessStatus
+from ditto_data.catalog import (
+    DataCatalogEntry,
+    DataCatalogReader,
+    default_dataset_metadata,
+)
 
+__all__ = [
+    "CatalogCoverageReason",
+    "CatalogFreshnessAssessment",
+    "CatalogFreshnessStatus",
+    "CatalogSourceHealth",
+    "CatalogSourceHealthAttentionItem",
+    "CatalogSourceHealthAttentionReason",
+    "CatalogSourceHealthAttentionReasonCount",
+    "CatalogSourceHealthAttentionSeverity",
+    "CatalogSourceHealthAttentionSeverityCount",
+    "CatalogSourceHealthReport",
+    "CatalogSourceHealthStatusCount",
+    "CatalogSourceHealthSummaryReport",
+    "CatalogSourceSelectionBlocker",
+    "CatalogSourceSelectionCount",
+    "CatalogSourceSelectionStatus",
+    "CatalogSourceSelectionStatusCount",
+    "assess_catalog_freshness",
+    "attention_reason_counts",
+    "attention_required",
+    "attention_severity_counts",
+    "failover_count",
+    "fallback_source_counts",
+    "latest_catalog_entry_for_dataset",
+    "no_fallback_source_count",
+    "selected_source_counts",
+    "source_health_attention_reasons",
+    "source_health_attention_severity",
+    "source_health_for_source",
+    "source_health_status_counts",
+    "source_selection_blockers",
+    "source_selection_status_counts",
+]
+
+type CatalogFreshnessStatus = Literal["fresh", "stale", "missing", "not_applicable"]
 type CatalogSourceHealthAttentionReason = Literal[
     "selected_source_missing",
     "selected_source_stale",
@@ -16,7 +56,6 @@ type CatalogSourceHealthAttentionReason = Literal[
     "no_fallback_source",
     "unsupported_sources_present",
 ]
-
 type CatalogSourceHealthAttentionSeverity = Literal["critical", "warning", "info"]
 type CatalogSourceSelectionBlocker = Literal["selected_source_unsupported"]
 type CatalogSourceSelectionStatus = Literal["ready", "blocked"]
@@ -34,6 +73,63 @@ type CatalogCoverageReason = Literal[
     "registered_not_live",
     "unknown",
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogFreshnessAssessment:
+    """Catalog freshness classification against configured dataset SLA."""
+
+    status: CatalogFreshnessStatus
+    sla_hours: int | None
+
+
+def latest_catalog_entry_for_dataset(
+    reader: DataCatalogReader | None,
+    dataset: str,
+) -> DataCatalogEntry | None:
+    """Return the most recently refreshed catalog entry matching ``dataset``."""
+    if reader is None:
+        return None
+    matches = [
+        entry for entry in reader.list_assets() if entry.asset.dataset_id == dataset
+    ]
+    if not matches:
+        return None
+    return max(matches, key=lambda entry: entry.freshness_at)
+
+
+def assess_catalog_freshness(
+    *,
+    dataset: str,
+    catalog_entry: DataCatalogEntry | None,
+    now: Callable[[], datetime] | None = None,
+) -> CatalogFreshnessAssessment:
+    """Evaluate freshness of one catalog entry against metadata SLA."""
+    metadata = default_dataset_metadata().get(dataset)
+    sla_hours = metadata.freshness_sla_hours if metadata is not None else None
+    if sla_hours is None:
+        return CatalogFreshnessAssessment(status="not_applicable", sla_hours=None)
+    if catalog_entry is None:
+        return CatalogFreshnessAssessment(status="missing", sla_hours=sla_hours)
+    current = (now or _utcnow)()
+    entry_time = (
+        catalog_entry.freshness_at.astimezone(UTC)
+        if catalog_entry.freshness_at.tzinfo is not None
+        else catalog_entry.freshness_at.replace(tzinfo=UTC)
+    )
+    current_utc = (
+        current.astimezone(UTC)
+        if current.tzinfo is not None
+        else current.replace(tzinfo=UTC)
+    )
+    status: CatalogFreshnessStatus = (
+        "fresh" if current_utc - entry_time <= timedelta(hours=sla_hours) else "stale"
+    )
+    return CatalogFreshnessAssessment(status=status, sla_hours=sla_hours)
+
+
+def _utcnow() -> datetime:
+    return datetime.now(UTC)
 
 
 @dataclass(frozen=True)

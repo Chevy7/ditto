@@ -7,7 +7,7 @@ maturity: experimental
 from __future__ import annotations
 
 import asyncio
-from typing import Annotated
+from typing import Annotated, TypedDict
 
 import polars as pl
 from dishka import FromComponent
@@ -25,7 +25,11 @@ from ditto_apps.models.macro import (
 router = APIRouter(prefix="/macro", tags=["macro"])
 
 
-def _experimental_kwargs(allow_experimental_data: bool) -> dict[str, bool]:
+class _ExperimentalKwargs(TypedDict, total=False):
+    allow_experimental_data: bool
+
+
+def _experimental_kwargs(allow_experimental_data: bool) -> _ExperimentalKwargs:
     if allow_experimental_data:
         return {"allow_experimental_data": True}
     return {}

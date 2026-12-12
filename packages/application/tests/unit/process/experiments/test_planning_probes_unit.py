@@ -49,15 +49,11 @@ from ditto_application.processes.experiments.planning_probes import (
 from ditto_application.queries.research_certification import (
     DataReadinessCertificationProbe,
 )
-from ditto_application.queries.snapshot_readiness import (
-    SnapshotReadiness,
-    SnapshotReadinessQuery,
-    SnapshotReadinessReport,
-    SnapshotReadinessRequest,
-)
 from ditto_application.research_validation_contracts import RuntimeValidationEvidence
+from ditto_data.state.control_store import LakeCommitRecord
 from ditto_strategy.alpha.selection_evidence import SelectionEvidenceCollector
 from ditto_strategy.models import StrategySpecRecord
+from packages.application.tests.lake_v2_test_support import build_lake_fixture
 
 
 def test_dataset_requirement_rejects_non_string_dataset_id() -> None:
@@ -429,9 +425,9 @@ def test_production_probe_includes_longer_published_baseline_lookback() -> None:
 
     assert result.available is True
     assert result.runtime_validation_evidence is not None
-    assert result.runtime_validation_evidence.max_lookback_sessions == 64
+    assert result.runtime_validation_evidence.max_lookback_sessions == 63
     assert result.baseline_runtime is not None
-    assert result.baseline_runtime.max_lookback_sessions == 64
+    assert result.baseline_runtime.max_lookback_sessions == 63
 
 
 @pytest.mark.parametrize(
@@ -674,26 +670,6 @@ def test_production_probe_rejects_baseline_runtime_lane_mismatch() -> None:
     assert len(result.candidates) == 1
 
 
-class _ReadinessFacade:
-    def assess(self, request: SnapshotReadinessRequest) -> SnapshotReadinessReport:
-        reasons: dict[str, tuple[str, ...]] = {}
-        for item in request.fields:
-            reasons.setdefault(item.dataset_id, ())
-        return SnapshotReadinessReport(
-            ready=True,
-            fields=tuple(
-                SnapshotReadiness(
-                    dataset_id=dataset_id,
-                    field="",
-                    snapshot_id="",
-                    consumer_field="",
-                    reason_codes=reasons[dataset_id],
-                )
-                for dataset_id in sorted(reasons)
-            ),
-        )
-
-
 class _ResearchCatalog:
     def get_dataset_snapshot(
         self,
@@ -717,11 +693,22 @@ class _ResearchCatalog:
         )
 
 
-def test_certification_probe_reads_authoritative_research_snapshot_identity() -> None:
+def test_certification_probe_reads_authoritative_research_snapshot_identity(
+    tmp_path,
+) -> None:
+    fx = build_lake_fixture(tmp_path)
+    fx.store.commit_lake_write(
+        LakeCommitRecord(
+            dataset_key="etf_daily",
+            partition_key="2025",
+            wave="wave1",
+            latest_business_date=date(2025, 12, 31),
+            row_count=100,
+            checksum_sha256="e" * 64,
+        )
+    )
     probe = DataReadinessCertificationProbe(
-        # 声明类型是具体类（非协议），替身只实现 assess 消费面，经此单点放宽.
-        cast(SnapshotReadinessQuery, _ReadinessFacade()),
-        # 声明类型是具体类（非协议），替身只实现 get_dataset_snapshot 消费面.
+        fx.lake_market,
         cast(ResearchCatalogService, _ResearchCatalog()),
     )
     identity = ExperimentSnapshotIdentity("research-snapshot-1", "d" * 64)

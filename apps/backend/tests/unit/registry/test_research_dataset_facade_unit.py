@@ -17,10 +17,13 @@ from ditto_analysis.research.domain import (
     ResearchSpineSpecRecord,
 )
 from ditto_application.processes.research_dataset import ResearchDatasetBuildProcess
+from ditto_application.queries.historical_universe import HistoricalUniverseSources
 from ditto_application.queries.research import ResearchDatasetQuery
-from ditto_apps.registry import ConfigProvider
+from ditto_apps.registry.infra.config import ConfigProvider
+from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.sources.exchange_transformers import ExchangeTransformers
 from ditto_data.sources.source import DataSources
+from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_features.derived_types import (
     DerivedRole,
     DerivedSpec,
@@ -33,10 +36,13 @@ from ditto_features.models.derived import (
 )
 from ditto_features.services import DerivedCatalogService
 from ditto_features.services.derived.artifact_reader import DerivedArtifactReader
-from ditto_platform.foundation import SQLiteClient
-from packages.application.tests.integration.historical_universe_support import (
-    seed_history,
-)
+
+
+def _lake_sources() -> HistoricalUniverseSources:
+    return HistoricalUniverseSources(
+        universe_id="universe.cn.all",
+        asset_kind="stock",
+    )
 
 
 def _sources_provider() -> Provider:
@@ -68,83 +74,61 @@ def _make_container(*, monkeypatch, tmp_path: Path):
     return make_container(ConfigProvider(), _sources_provider(), *_get_base_providers())
 
 
-def _seed_calendar(sqlite_client: SQLiteClient, dates: list[date]) -> None:
-    rows = []
-    for idx, trade_date in enumerate(dates):
-        prev_trade_date = dates[idx - 1].isoformat() if idx > 0 else None
-        next_trade_date = dates[idx + 1].isoformat() if idx + 1 < len(dates) else None
-        rows.append(
-            (
-                trade_date.isoformat(),
-                1,
-                prev_trade_date,
-                next_trade_date,
-                11,
-                trade_date.month,
-                1,
-                trade_date.year,
-                0,
-                0,
-                0,
-            )
-        )
-    sqlite_client.executemany(
-        """
-        INSERT INTO trading_calendar (
-            trade_date, is_open, prev_trade_date, next_trade_date,
-            week_of_year, month, quarter, year,
-            is_week_end, is_month_end, is_quarter_end
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        rows,
-    )
-    sqlite_client.commit()
+def _seed_calendar(control_store: StateControlStore, dates: list[date]) -> None:
+    control_store.upsert_trading_calendar("SSE", [(d, True) for d in dates])
 
 
-def _seed_universe(sqlite_client: SQLiteClient) -> None:
-    sqlite_client.execute(
-        """
-        INSERT INTO instrument (
-            instrument_id, ticker, name, display_name, exchange,
-            board, asset_class, list_date, delist_date,
-            is_st, is_active, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            1,
-            "000001",
-            "Ping An Bank",
-            "Ping An Bank",
-            "SZSE",
-            "main",
-            "stock",
-            "2020-01-01",
-            None,
-            0,
-            1,
-            None,
-        ),
-    )
-    sqlite_client.execute(
-        """
-        INSERT INTO universe (
-            universe_id, name, description, universe_type, source_ref
-        ) VALUES (?, ?, ?, ?, ?)
-        """,
-        ("universe.cn.all", "CN All", None, "custom", None),
-    )
-    sqlite_client.executemany(
-        """
-        INSERT INTO universe_constituent (
-            universe_id, instrument_id, effective_from, effective_to,
-            weight, source, source_ticker
-        ) VALUES (?, ?, ?, ?, ?, ?, ?)
-        """,
+def _seed_universe(
+    control_store: StateControlStore,
+    writer: LakePartitionWriter,
+    dates: list[date],
+) -> None:
+    from datetime import timedelta
+
+    control_store.upsert_instruments(
         [
-            ("universe.cn.all", 1, "2026-01-01", None, 1.0, "test", "000001.SZ"),
-        ],
+            InstrumentMasterRow(
+                instrument_id=1,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="Ping An Bank",
+                asset_class="stock",
+                exchange="SZSE",
+                board="main",
+                list_date=date(2020, 1, 1),
+                delist_date=None,
+                is_active=True,
+            )
+        ]
     )
-    sqlite_client.commit()
+    bar_dates = [dates[0] - timedelta(days=1), *dates]
+    bars = pl.DataFrame(
+        {
+            "instrument_id": [1] * len(bar_dates),
+            "ts_code": ["000001.SZ"] * len(bar_dates),
+            "trade_date": bar_dates,
+            "open": [10.0] * len(bar_dates),
+            "high": [10.5] * len(bar_dates),
+            "low": [9.8] * len(bar_dates),
+            "close": [10.2] * len(bar_dates),
+            "pre_close": [10.0] * len(bar_dates),
+            "volume": [100_000.0] * len(bar_dates),
+            "amount": [1_020_000.0] * len(bar_dates),
+            "adj_factor": [1.0] * len(bar_dates),
+            "up_limit": [11.0] * len(bar_dates),
+            "down_limit": [9.0] * len(bar_dates),
+            "limit_rule": ["main_10pct"] * len(bar_dates),
+            "board": ["main"] * len(bar_dates),
+            "is_suspended": [False] * len(bar_dates),
+            "is_st": [False] * len(bar_dates),
+            "is_limit_up": [False] * len(bar_dates),
+            "is_limit_down": [False] * len(bar_dates),
+            "is_one_word_limit": [False] * len(bar_dates),
+            "adj_status": ["normal"] * len(bar_dates),
+            "source": ["test"] * len(bar_dates),
+        }
+    )
+    writer.write_partition("equity_daily", bars, partition_key=str(dates[0].year))
 
 
 def _seed_derived_spec(
@@ -197,11 +181,11 @@ def _write_artifact(
     rows: list[dict[str, object]],
     input_snapshots: tuple[str, ...] = (),
     container: Container,
-) -> None:
+) -> str:
     version_root = data_root / f"derived/artifacts/series/{derived_id}/v{version}"
     version_root.mkdir(parents=True, exist_ok=True)
     pl.DataFrame(rows).write_parquet(version_root / "2026.parquet")
-    publish_factor_run(
+    return publish_factor_run(
         container,
         data_root,
         derived_id=derived_id,
@@ -222,9 +206,11 @@ class TestResearchDatasetBuildProcess:
         container = _make_container(monkeypatch=monkeypatch, tmp_path=tmp_path)
 
         try:
-            sqlite_client = container.get(SQLiteClient)
-            _seed_calendar(sqlite_client, [date(2026, 3, 10), date(2026, 3, 11)])
-            _seed_universe(sqlite_client)
+            control_store = container.get(StateControlStore)
+            writer = container.get(LakePartitionWriter)
+            dates = [date(2026, 3, 10), date(2026, 3, 11)]
+            _seed_calendar(control_store, dates)
+            _seed_universe(control_store, writer, dates)
 
             derived_catalog = container.get(DerivedCatalogService)
             research_catalog = container.get(ResearchCatalogService)
@@ -282,6 +268,7 @@ class TestResearchDatasetBuildProcess:
                 ],
                 container=container,
             )
+            _seed_universe(control_store, writer, dates)
             research_catalog.save_spine_spec(
                 ResearchSpineSpecRecord(
                     spine_id="spine.cn_stock.default",
@@ -306,7 +293,7 @@ class TestResearchDatasetBuildProcess:
                 )
             )
 
-            sources = seed_history(sqlite_client, tmp_path)
+            sources = _lake_sources()
             snapshot = facade.build(
                 universe_sources=sources,
                 dataset_id="research.alpha_beta",
@@ -333,7 +320,7 @@ class TestResearchDatasetBuildProcess:
                 assert item["run_id"] == run.run_id
                 assert item["manifest_hash"] == run.manifest["manifest_hash"]
                 assert item["data_version_id"] == run.manifest["data_version_id"]
-                assert item["source_snapshot_ids"] == ["test-source"]
+                assert item["source_snapshot_ids"] == [run.manifest["data_version_id"]]
             assert snapshot_record.manifest_hash
 
             frame = pl.read_parquet(tmp_path / snapshot.data_path)
@@ -374,9 +361,11 @@ class TestResearchDatasetBuildProcess:
         container = _make_container(monkeypatch=monkeypatch, tmp_path=tmp_path)
 
         try:
-            sqlite_client = container.get(SQLiteClient)
-            _seed_calendar(sqlite_client, [date(2026, 3, 11)])
-            _seed_universe(sqlite_client)
+            control_store = container.get(StateControlStore)
+            writer = container.get(LakePartitionWriter)
+            dates = [date(2026, 3, 11)]
+            _seed_calendar(control_store, dates)
+            _seed_universe(control_store, writer, dates)
 
             derived_catalog = container.get(DerivedCatalogService)
             research_catalog = container.get(ResearchCatalogService)
@@ -446,7 +435,7 @@ class TestResearchDatasetBuildProcess:
                 )
             )
 
-            sources = seed_history(sqlite_client, tmp_path)
+            sources = _lake_sources()
             snapshot = facade.build(
                 universe_sources=sources,
                 dataset_id="research.alpha_override",
@@ -482,9 +471,11 @@ class TestResearchDatasetBuildProcess:
         container = _make_container(monkeypatch=monkeypatch, tmp_path=tmp_path)
 
         try:
-            sqlite_client = container.get(SQLiteClient)
-            _seed_calendar(sqlite_client, [date(2026, 3, 11)])
-            _seed_universe(sqlite_client)
+            control_store = container.get(StateControlStore)
+            writer = container.get(LakePartitionWriter)
+            dates = [date(2026, 3, 11)]
+            _seed_calendar(control_store, dates)
+            _seed_universe(control_store, writer, dates)
 
             derived_catalog = container.get(DerivedCatalogService)
             research_catalog = container.get(ResearchCatalogService)
@@ -504,7 +495,7 @@ class TestResearchDatasetBuildProcess:
                 is_online=True,
                 is_primary=True,
             )
-            _write_artifact(
+            alpha_ver = _write_artifact(
                 tmp_path,
                 derived_id="factor.alpha",
                 version=2,
@@ -518,7 +509,7 @@ class TestResearchDatasetBuildProcess:
                 input_snapshots=("market:20260311-001",),
                 container=container,
             )
-            _write_artifact(
+            beta_ver = _write_artifact(
                 tmp_path,
                 derived_id="factor.beta",
                 version=1,
@@ -556,7 +547,7 @@ class TestResearchDatasetBuildProcess:
                 )
             )
 
-            sources = seed_history(sqlite_client, tmp_path)
+            sources = _lake_sources()
             snapshot = facade.build(
                 universe_sources=sources,
                 dataset_id="research.alpha_beta_cutoff",
@@ -569,12 +560,12 @@ class TestResearchDatasetBuildProcess:
             assert record is not None
             assert record.effective_cutoff == "2026-03-11"
             assert set(record.source_snapshot_ids) == set(sources.snapshot_ids) | {
-                "market:20260310-001",
-                "market:20260311-001",
+                alpha_ver,
+                beta_ver,
             }
             assert set(snapshot.source_snapshot_ids) == set(sources.snapshot_ids) | {
-                "market:20260310-001",
-                "market:20260311-001",
+                alpha_ver,
+                beta_ver,
             }
         finally:
             container.close()
@@ -588,9 +579,11 @@ class TestResearchDatasetBuildProcess:
         container = _make_container(monkeypatch=monkeypatch, tmp_path=tmp_path)
 
         try:
-            sqlite_client = container.get(SQLiteClient)
-            _seed_calendar(sqlite_client, [date(2026, 3, 10), date(2026, 3, 11)])
-            _seed_universe(sqlite_client)
+            control_store = container.get(StateControlStore)
+            writer = container.get(LakePartitionWriter)
+            dates = [date(2026, 3, 10), date(2026, 3, 11)]
+            _seed_calendar(control_store, dates)
+            _seed_universe(control_store, writer, dates)
 
             derived_catalog = container.get(DerivedCatalogService)
             research_catalog = container.get(ResearchCatalogService)
@@ -603,7 +596,7 @@ class TestResearchDatasetBuildProcess:
                 is_online=True,
                 is_primary=True,
             )
-            _write_artifact(
+            report_ver = _write_artifact(
                 tmp_path,
                 derived_id="factor.alpha",
                 version=2,
@@ -648,7 +641,7 @@ class TestResearchDatasetBuildProcess:
                 )
             )
 
-            sources = seed_history(sqlite_client, tmp_path)
+            sources = _lake_sources()
             snapshot = facade.build(
                 universe_sources=sources,
                 dataset_id="research.alpha_report",
@@ -666,9 +659,7 @@ class TestResearchDatasetBuildProcess:
                 "resolved_versions": {"factor.alpha": 2},
                 "known_at_policy": "sample_time",
                 "effective_cutoff": None,
-                "source_snapshot_ids": sorted(
-                    ["market:20260311-001", *sources.snapshot_ids]
-                ),
+                "source_snapshot_ids": sorted([report_ver, *sources.snapshot_ids]),
                 "builder_version": "canonical-research-v4",
             }
             report_path = tmp_path / snapshot.data_path

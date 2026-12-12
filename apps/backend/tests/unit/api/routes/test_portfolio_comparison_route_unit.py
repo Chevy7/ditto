@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Coroutine
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import patch
 
@@ -33,11 +34,6 @@ from ditto_apps.models.portfolio_comparison import (
     PortfolioScenarioBody,
 )
 from ditto_apps.openapi_contract import create_openapi_app
-from ditto_data.catalog import DataAssetRef
-from ditto_data.catalog.source_snapshot import (
-    ProviderSnapshot,
-    ProviderSnapshotDraft,
-)
 from ditto_execution.paper.session import PaperSession, PaperSessionStatus
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
@@ -245,24 +241,8 @@ def _model_bar(day: str, close: float, snapshot_id: str) -> TechnicalBar:
     )
 
 
-def _model_fixture() -> tuple[GetModelHistoryQuery, ProviderSnapshot]:
-    snapshot = ProviderSnapshot.create(
-        ProviderSnapshotDraft(
-            dataset_id="stock_daily",
-            source="model-route-fixture",
-            request_start="2026-08-31",
-            request_end="2026-09-02",
-            schema_version="market.stock_daily.v1",
-            checksum="sha256:model-route-bars",
-            canonical_asset=DataAssetRef("stock_daily", "market"),
-            request_parameters_hash="sha256:params",
-            response_metadata=(("rows", "6"),),
-            row_count=6,
-            payload_uri="file:///tmp/model-route-bars.parquet",
-            payload_retained=True,
-            created_at=NOW,
-        )
-    )
+def _model_fixture() -> tuple[GetModelHistoryQuery, SimpleNamespace]:
+    snapshot = SimpleNamespace(snapshot_id="lake-v2:equity_daily:gen-1")
     records = []
     for artifact_id, signal_date, weights in (
         ("model-route-a", "2026-08-31", {"600519": 0.6, "510300": 0.4}),
@@ -315,7 +295,7 @@ def _model_fixture() -> tuple[GetModelHistoryQuery, ProviderSnapshot]:
     }
     query = GetModelHistoryQuery(
         artifact_reader=_ArtifactReader(tuple(records)),
-        canonical=valuation_service(
+        lake_market=valuation_service(
             bars, snapshot.snapshot_id, start="2026-08-31", end="2026-09-30"
         ),
     )
@@ -379,7 +359,7 @@ def _comparison_fixture(
     tmp_path: Any,
 ) -> tuple[
     GetHistoryComparisonQuery,
-    ProviderSnapshot,
+    SimpleNamespace,
     SqliteAccountEventJournal,
     SqlitePaperSessionStore,
 ]:
@@ -498,7 +478,7 @@ def _comparison_fixture(
                     ),
                 )
             )
-    canonical = valuation_service(
+    lake_market = valuation_service(
         {
             600519: tuple(
                 _model_bar(day, close, snapshot.snapshot_id)
@@ -524,16 +504,16 @@ def _comparison_fixture(
     query = GetHistoryComparisonQuery(
         manual_query=GetManualHistoryQuery(
             journal=journal,
-            canonical=canonical,
+            lake_market=lake_market,
         ),
         paper_query=GetPaperHistoryQuery(
             journal=journal,
             session_store=store,
-            canonical=canonical,
+            lake_market=lake_market,
         ),
         model_query=model_query,
         journal=journal,
-        canonical=canonical,
+        lake_market=lake_market,
     )
     return query, snapshot, journal, store
 

@@ -1,7 +1,8 @@
 """NotificationProvider unit tests."""
 
 from dishka import Provider, Scope, make_container, provide
-from ditto_apps.registry.infra import ConfigProvider, NotificationProvider
+from ditto_apps.registry.infra.config import ConfigProvider
+from ditto_apps.registry.infra.notification import NotificationProvider
 from ditto_platform.services.notification import (
     AlertManager,
     NotificationSender,

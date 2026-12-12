@@ -1,1 +1,0 @@
-"""Margin trading data tests."""

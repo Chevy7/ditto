@@ -253,10 +253,12 @@ class TestLiteralAndReferenceNodes:
         assert result[0] == 99.0
 
     def test_column_ref_node(self) -> None:
-        """ColumnRefNode produces column reference by column name."""
+        """ColumnRefNode produces namespaced column reference (dataset.column)."""
         node = _col("open")
         expr = _compile(node)
-        df = pl.DataFrame({"open": [10.0], "instrument_id": [1], "trade_date": [1]})
+        df = pl.DataFrame(
+            {"market.open": [10.0], "instrument_id": [1], "trade_date": [1]}
+        )
         result = df.select(expr.alias("result")).to_series().to_list()
         assert result[0] == 10.0
 
@@ -351,19 +353,20 @@ class TestRollingWindowOperators:
         expr = _compile(node)
         df = pl.DataFrame(
             {
-                "close": [1.0, 2.0, 3.0, 4.0, 5.0],
+                "market.close": [1.0, 2.0, 3.0, 4.0, 5.0],
                 "instrument_id": [1, 1, 1, 1, 1],
                 "trade_date": [1, 2, 3, 4, 5],
             }
         )
         result = df.select(expr.alias("result")).to_series().to_list()
-        # shift(1) + rolling(3, min_samples=3) -> first non-null at index 3
-        # Exception: ts_count counts non-nulls so may produce values earlier
+        # Symmetric rolling(3, min_samples=3) over [T-2, T] -> first non-null at index 2
         assert result[0] is None
+        assert result[1] is None
+        assert result[2] is not None
         assert result[-1] is not None
 
     def test_ts_sum_values(self) -> None:
-        """ts_sum computes correct rolling sum with shift(1)."""
+        """ts_sum computes correct rolling sum over [T-window+1, T]."""
         node = CallNode(
             name="ts_sum",
             arguments=(_col("close"), _num(3)),
@@ -372,17 +375,18 @@ class TestRollingWindowOperators:
         expr = _compile(node)
         df = pl.DataFrame(
             {
-                "close": [1.0, 2.0, 3.0, 4.0, 5.0],
+                "market.close": [1.0, 2.0, 3.0, 4.0, 5.0],
                 "instrument_id": [1, 1, 1, 1, 1],
                 "trade_date": [1, 2, 3, 4, 5],
             }
         )
         result = df.select(expr.alias("result")).to_series().to_list()
-        # At index 3: shifted=[None,1,2,3], rolling_sum(3) on [1,2,3] = 6
-        assert result[3] == pytest.approx(6.0)
+        # Symmetric windows: [1,2,3]=6, [2,3,4]=9, [3,4,5]=12
+        assert result[:2] == [None, None]
+        assert result[2:] == pytest.approx([6.0, 9.0, 12.0])
 
     def test_ts_count_values(self) -> None:
-        """ts_count counts non-null values in window."""
+        """ts_count counts non-null values in symmetric window [T-window+1, T]."""
         node = CallNode(
             name="ts_count",
             arguments=(_col("close"), _num(3)),
@@ -391,11 +395,10 @@ class TestRollingWindowOperators:
         expr = _compile(node)
         df = pl.DataFrame(
             {
-                "close": [1.0, 2.0, 3.0, 4.0, 5.0],
+                "market.close": [1.0, 2.0, 3.0, 4.0, 5.0],
                 "instrument_id": [1, 1, 1, 1, 1],
                 "trade_date": [1, 2, 3, 4, 5],
             }
         )
         result = df.select(expr.alias("result")).to_series().to_list()
-        # At index 3: shifted values [1,2,3], count of non-null = 3
-        assert result[3] == 3.0
+        assert result == [None, None, 3.0, 3.0, 3.0]

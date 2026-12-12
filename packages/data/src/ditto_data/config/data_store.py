@@ -131,26 +131,6 @@ class _CapitalPaths:
         """龙虎榜席位明细路径（#519）."""
         return self._root / "capital" / "top_inst"
 
-    @property
-    def hk_hold(self) -> Path:
-        """北向持股路径（#520）."""
-        return self._root / "capital" / "hk_hold"
-
-    @property
-    def hsgt_top10(self) -> Path:
-        """沪深港通十大成交股路径（#520）."""
-        return self._root / "capital" / "hsgt_top10"
-
-    @property
-    def top10_holders(self) -> Path:
-        """前十大股东路径（#627）."""
-        return self._root / "capital" / "top10_holders"
-
-    @property
-    def top10_floatholders(self) -> Path:
-        """前十大流通股东路径（#627）."""
-        return self._root / "capital" / "top10_floatholders"
-
     def directories(self) -> list[str]:
         """该子域下的所有相对目录."""
         return [
@@ -159,10 +139,6 @@ class _CapitalPaths:
             "capital/cyq_perf",
             "capital/top_list",
             "capital/top_inst",
-            "capital/hk_hold",
-            "capital/hsgt_top10",
-            "capital/top10_holders",
-            "capital/top10_floatholders",
         ]
 
 
@@ -184,17 +160,11 @@ class _FundamentalPaths:
         """官方口径财务指标路径（#521）."""
         return self._root / "fundamental" / "fina_indicator"
 
-    @property
-    def fund_portfolio(self) -> Path:
-        """基金季度持仓路径（#522）."""
-        return self._root / "fundamental" / "fund_portfolio"
-
     def directories(self) -> list[str]:
         """该子域下的所有相对目录."""
         return [
             "fundamental/financial",
             "fundamental/fina_indicator",
-            "fundamental/fund_portfolio",
         ]
 
 

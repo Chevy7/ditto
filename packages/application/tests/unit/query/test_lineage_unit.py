@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 from datetime import UTC, date, datetime
+from pathlib import Path
 from unittest.mock import MagicMock
 
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.lineage import LineageQueryFacade
 from ditto_data.catalog import (
     DataAssetRef,
@@ -13,16 +14,16 @@ from ditto_data.catalog import (
     DataSchemaFingerprint,
     InMemoryDataCatalog,
 )
-from ditto_data.catalog.source_snapshot import (
-    ProviderSnapshot,
-    ProviderSnapshotDraft,
-)
+from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.lake.reader import LakePartitionReader
 from ditto_data.lineage import (
     InMemoryDataLineage,
     LineageEvent,
     LineageInputRef,
     LineageOutputRef,
 )
+from ditto_data.state.control_store import IngestionRunInput, StateControlStore
 from ditto_kernel.strategy import RunStatus
 from ditto_strategy.runs.models import StrategyRunRecord
 
@@ -541,213 +542,91 @@ class TestGetDataLineageGraphForAsset:
         ]
 
 
-# ========== ingest 事件合成（provider snapshots 单一事实） ==========
+# ========== Lake v2 ingest 事件合成（Tier 2 ingestion_runs） ==========
 
 
-class _SnapshotReader:
-    """Minimal ProviderSnapshotReader over in-memory snapshots."""
-
-    def __init__(self, *snapshots) -> None:
-        self._snapshots = tuple(snapshots)
-
-    def get_snapshot(self, snapshot_id: str):
-        return next(
-            (item for item in self._snapshots if item.snapshot_id == snapshot_id),
-            None,
-        )
-
-    def get_observed_at(self, snapshot_id: str):
-        snapshot = self.get_snapshot(snapshot_id)
-        return None if snapshot is None else snapshot.created_at
-
-    def get_predecessor(self, snapshot_id: str):
-        return None
-
-    def list_snapshots(
-        self,
-        *,
-        dataset_id: str | None = None,
-        source: str | None = None,
-        canonical_asset: DataAssetRef | None = None,
-        covering_date: date | None = None,
-        dataset_ids: tuple[str, ...] | None = None,
-    ):
-        return tuple(
-            item
-            for item in self._snapshots
-            if (dataset_id is None or item.dataset_id == dataset_id)
-            and (source is None or item.source == source)
-            and (canonical_asset is None or item.canonical_asset == canonical_asset)
-        )
-
-
-def _ingested_snapshot(
+def _lake_market_with_run(
+    tmp_path: Path,
     *,
-    created_at: datetime,
-    observations: tuple[datetime, ...] = (),
-    partition_keys: tuple[str, ...] = ("trade_date=2026-01-05",),
-) -> ProviderSnapshot:
-    snapshot = ProviderSnapshot.create(
-        ProviderSnapshotDraft(
-            dataset_id="stock_daily",
+    run_id: str = "run-ingest-20260105",
+    dataset_key: str = "equity_daily",
+    target_date: date = date(2026, 1, 5),
+) -> LakeMarketReader:
+    store = StateControlStore(tmp_path / "state")
+    store.record_ingestion_run(
+        IngestionRunInput(
+            wave="wave1",
+            dataset_key=dataset_key,
+            status="success",
+            target_date=target_date,
             source="tushare",
-            request_start="2026-01-05",
-            request_end="2026-01-05",
-            schema_version="market.stock_daily.v1",
-            checksum="sha256:payload",
-            canonical_asset=DataAssetRef(
-                dataset_id="stock_daily",
-                namespace="market",
-                partition_keys=partition_keys,
-            ),
-            request_parameters_hash="sha256:request",
-            response_metadata=(),
-            row_count=1,
-            payload_uri="stock_daily/2026/01/05.parquet",
-            payload_retained=True,
-            created_at=created_at,
+            rows_fetched=5000,
+            rows_written=5000,
+            run_id=run_id,
         )
     )
-    return replace(snapshot, observations=observations)
+    lake_root = tmp_path / "lake"
+    lake_root.mkdir(parents=True, exist_ok=True)
+    cache = LakeHotCache(reader=LakePartitionReader(lake_root), control_store=store)
+    query = LakeQueryService(cache=cache, control_store=store)
+    return LakeMarketReader(lake_query=query, control_store=store)
 
 
-class TestSyntheticIngestEvents:
-    """摄取 ingest 事件从 provider snapshots 合成,store 只供非 ingest 血缘。"""
+class TestLakeV2IngestEvents:
+    """Lake v2 ingest 事件从 Tier 2 control store ingestion_runs 合成."""
 
-    def _facade(self, snapshots) -> LineageQueryFacade:
-        lineage = InMemoryDataLineage()
-        return LineageQueryFacade(
+    def test_synthesizes_ingest_event_for_lake_asset(self, tmp_path: Path) -> None:
+        lake_market = _lake_market_with_run(tmp_path)
+        facade = LineageQueryFacade(
             run_service=_make_service(),
-            data_lineage_reader=lineage,
-            provider_snapshots=_SnapshotReader(*snapshots),
+            data_lineage_reader=InMemoryDataLineage(),
+            lake_market=lake_market,
         )
-
-    def test_metadata_scoped_ingestion_keeps_ticker_in_source_and_run(self) -> None:
-        snapshot = replace(
-            _ingested_snapshot(created_at=datetime(2026, 1, 5, 9, tzinfo=UTC)),
-            response_metadata=(("source_ticker", "600519.SH"),),
-        )
-        facade = self._facade((snapshot,))
-        events = facade.list_data_events_for_asset(
-            namespace="source",
-            dataset_id="stock_daily",
-            partition_keys=(
-                "source=tushare",
-                "source_ticker=600519.SH",
-                "start_date=2026-01-05",
-                "end_date=2026-01-05",
-            ),
-        )
-        assert len(events) == 1
-        assert events[0].run_id == (
-            "ingest:tushare:stock_daily:600519.SH:2026-01-05:2026-01-05:sha256:payload"
-        )
-        assert facade.get_data_lineage_for_run(events[0].run_id).events == events
-
-    def test_synthesizes_ingest_event_for_canonical_asset(self) -> None:
-        observed = datetime(2026, 1, 5, 9, 0, tzinfo=UTC)
-        reobserved = datetime(2026, 1, 6, 9, 0, tzinfo=UTC)
-        # 真实 store 中观察事件包含首次可见时间与其后重观察。
-        snapshot = _ingested_snapshot(
-            created_at=observed,
-            observations=(observed, reobserved),
-        )
-        facade = self._facade((snapshot,))
 
         events = facade.list_data_events_for_asset(
-            namespace="market",
-            dataset_id="stock_daily",
-            partition_keys=("trade_date=2026-01-05",),
+            namespace="lake_v2",
+            dataset_id="equity_daily",
+            partition_keys=("target_date=2026-01-05",),
         )
 
         assert len(events) == 1
         event = events[0]
         assert event.operation == "ingest"
-        # 事件时间取观察事件(首次可见)。
-        assert event.timestamp == observed
+        assert event.run_id == "run-ingest-20260105"
         assert event.inputs[0].asset.namespace == "source"
         assert event.inputs[0].asset.partition_keys == (
             "source=tushare",
-            "start_date=2026-01-05",
-            "end_date=2026-01-05",
+            "target_date=2026-01-05",
         )
-        assert event.outputs[0].asset.partition_keys == ("trade_date=2026-01-05",)
+        assert event.outputs[0].asset.namespace == "lake_v2"
+        assert event.outputs[0].asset.partition_keys == ("target_date=2026-01-05",)
 
-    def test_synthesizes_ingest_event_for_source_asset(self) -> None:
-        snapshot = _ingested_snapshot(created_at=datetime(2026, 1, 5, 9, 0, tzinfo=UTC))
-        facade = self._facade((snapshot,))
-
-        events = facade.list_data_events_for_asset(
-            namespace="source",
-            dataset_id="stock_daily",
-            partition_keys=(
-                "source=tushare",
-                "start_date=2026-01-05",
-                "end_date=2026-01-05",
-            ),
-        )
-
-        assert [event.operation for event in events] == ["ingest"]
-
-    def test_run_summary_resolves_synthetic_ingest_run_id(self) -> None:
-        snapshot = _ingested_snapshot(created_at=datetime(2026, 1, 5, 9, 0, tzinfo=UTC))
-        facade = self._facade((snapshot,))
-
-        events = facade.list_data_events_for_asset(
-            namespace="market",
-            dataset_id="stock_daily",
-            partition_keys=("trade_date=2026-01-05",),
-        )
-        summary = facade.get_data_lineage_for_run(events[0].run_id)
-
-        assert [event.run_id for event in summary.events] == [events[0].run_id]
-        assert summary.input_assets[0].namespace == "source"
-        assert summary.output_assets[0].namespace == "market"
-
-    def test_store_ingest_rows_are_superseded_by_synthesis(self) -> None:
-        """遗留 store ingest 行让位给合成事件,避免双源重复。"""
-        service = _make_service()
-        lineage = InMemoryDataLineage()
-        asset = DataAssetRef(
-            dataset_id="stock_daily",
-            namespace="market",
-            partition_keys=("trade_date=2026-01-05",),
-        )
-        lineage.record_event(
-            LineageEvent(
-                run_id="ingest:legacy:tushare:stock_daily:2026-01-05:sha256:old",
-                operation="ingest",
-                inputs=(LineageInputRef(asset=asset, role="source"),),
-                outputs=(LineageOutputRef(asset=asset, role="dataset"),),
-                timestamp=datetime(2026, 1, 5, 9, 0, tzinfo=UTC),
-            )
-        )
-        snapshot = _ingested_snapshot(created_at=datetime(2026, 1, 5, 9, 0, tzinfo=UTC))
+    def test_run_summary_resolves_lake_ingest_run_id(self, tmp_path: Path) -> None:
+        lake_market = _lake_market_with_run(tmp_path)
         facade = LineageQueryFacade(
-            run_service=service,
-            data_lineage_reader=lineage,
-            provider_snapshots=_SnapshotReader(snapshot),
+            run_service=_make_service(),
+            data_lineage_reader=InMemoryDataLineage(),
+            lake_market=lake_market,
         )
 
-        events = facade.list_data_events_for_asset(
-            namespace="market",
-            dataset_id="stock_daily",
-            partition_keys=("trade_date=2026-01-05",),
-        )
+        summary = facade.get_data_lineage_for_run("run-ingest-20260105")
 
-        assert len(events) == 1
-        assert events[0].run_id == (
-            f"ingest:tushare:stock_daily:2026-01-05:{snapshot.checksum}"
-        )
+        assert [event.run_id for event in summary.events] == ["run-ingest-20260105"]
+        assert summary.input_assets[0].namespace == "source"
+        assert summary.output_assets[0].namespace == "lake_v2"
 
-    def test_graph_traverses_synthetic_ingest_edges(self) -> None:
-        snapshot = _ingested_snapshot(created_at=datetime(2026, 1, 5, 9, 0, tzinfo=UTC))
-        facade = self._facade((snapshot,))
+    def test_graph_traverses_lake_ingest_edges(self, tmp_path: Path) -> None:
+        lake_market = _lake_market_with_run(tmp_path)
+        facade = LineageQueryFacade(
+            run_service=_make_service(),
+            data_lineage_reader=InMemoryDataLineage(),
+            lake_market=lake_market,
+        )
 
         graph = facade.get_data_lineage_graph_for_asset(
-            namespace="market",
-            dataset_id="stock_daily",
-            partition_keys=("trade_date=2026-01-05",),
+            namespace="lake_v2",
+            dataset_id="equity_daily",
+            partition_keys=("target_date=2026-01-05",),
             direction="upstream",
             max_depth=1,
         )
@@ -755,4 +634,4 @@ class TestSyntheticIngestEvents:
         assert [event.operation for event in graph.events] == ["ingest"]
         assert [
             (edge.source.namespace, edge.target.namespace) for edge in graph.edges
-        ] == [("source", "market")]
+        ] == [("source", "lake_v2")]

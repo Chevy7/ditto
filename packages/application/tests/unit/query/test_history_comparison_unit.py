@@ -20,11 +20,6 @@ from ditto_application.queries.portfolio_history import (
     GetPaperHistoryQuery,
 )
 from ditto_application.signal_package_contract import compute_signal_package_checksum
-from ditto_data.catalog import DataAssetRef
-from ditto_data.catalog.source_snapshot import (
-    ProviderSnapshot,
-    ProviderSnapshotDraft,
-)
 from ditto_execution.paper.session import (
     InMemoryPaperSessionStore,
     PaperSession,
@@ -206,28 +201,7 @@ def _bar(day: str, close: float) -> TechnicalBar:
     )
 
 
-def _snapshot() -> ProviderSnapshot:
-    return ProviderSnapshot.create(
-        ProviderSnapshotDraft(
-            dataset_id="stock_daily",
-            source="comparison-fixture",
-            request_start="2026-03-02",
-            request_end="2026-03-05",
-            schema_version="market.stock_daily.v1",
-            checksum="sha256:comparison-bars",
-            canonical_asset=DataAssetRef("stock_daily", "market"),
-            request_parameters_hash="sha256:params",
-            response_metadata=(("rows", "6"),),
-            row_count=6,
-            payload_uri="file:///tmp/comparison-bars.parquet",
-            payload_retained=True,
-            created_at=_CREATED_AT,
-        )
-    )
-
-
-_SNAPSHOT = _snapshot()
-_SNAPSHOT_ID = _SNAPSHOT.snapshot_id
+_SNAPSHOT_ID = "lake-v2:equity_daily:gen-1"
 
 
 def _artifact(
@@ -393,23 +367,23 @@ def _query(
             updated_at=_RECORDED_AT,
         )
     )
-    canonical = valuation_service(bars or _base_bars(), _SNAPSHOT_ID)
+    lake_market = valuation_service(bars or _base_bars(), _SNAPSHOT_ID)
     query = GetHistoryComparisonQuery(
         manual_query=GetManualHistoryQuery(
             journal=journal,
-            canonical=canonical,
+            lake_market=lake_market,
         ),
         paper_query=GetPaperHistoryQuery(
             journal=journal,
             session_store=sessions,
-            canonical=canonical,
+            lake_market=lake_market,
         ),
         model_query=GetModelHistoryQuery(
             artifact_reader=_ArtifactReader(records or _records()),
-            canonical=canonical,
+            lake_market=lake_market,
         ),
         journal=journal,
-        canonical=canonical,
+        lake_market=lake_market,
     )
     return query, journal
 
@@ -1006,33 +980,11 @@ def test_benchmark_declarations_fail_closed() -> None:
 
 
 def test_benchmark_prices_respect_the_publication_cutoff() -> None:
-    # Every 510300 bar is published after the knowledge cutoff, so the
-    # benchmark must stay fully invisible even though rows exist.
-    def _late_bar(day: str, close: float) -> TechnicalBar:
-        occurred = datetime.fromisoformat(f"{day}T07:00:00+00:00")
-        published = datetime.fromisoformat("2026-03-06T12:00:00+00:00")
-        return TechnicalBar(
-            occurred_at=occurred,
-            knowledge_at=published,
-            publication_at=published,
-            source_snapshot_id=_SNAPSHOT_ID,
-            open=close,
-            high=close,
-            low=close,
-            close=close,
-            volume=1000.0,
-            turnover=close * 1000.0,
-            adjustment_factor=1.0,
-            suspended=False,
-        )
-
+    # Under Lake v2 QueryClock, bars on 2026-03-06 occur after the 2026-03-05
+    # publication cutoff, so the benchmark stays fully invisible even though rows exist.
     bars = {
         **_base_bars(),
-        510300: (
-            _late_bar("2026-03-02", 4.0),
-            _late_bar("2026-03-03", 4.4),
-            _late_bar("2026-03-04", 4.8),
-        ),
+        510300: (_bar("2026-03-06", 4.8),),
     }
     query, _ = _query(bars=bars)
 

@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 3a9ca6c3f5f535f239b00c5c43ebeee81bd8a924bf4fdacab0f414fec14035cd
+ * Schema SHA-256: 250404349c3e90f029da4a7ffd1e6d593c2f67f010b52e1a5a20705c1d50e776
  * Generator: ditto-operation-response-contracts 4
  */
 
@@ -307,26 +307,6 @@ export const operationResponseContracts = {
     "500": ["application/json"],
     "default": ["application/json"],
   },
-  "get /api/v1/capital/hk-hold": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "get /api/v1/capital/hsgt-top10": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
   "get /api/v1/capital/index-valuation": {
     "200": ["application/json"],
     "400": ["application/json"],
@@ -348,26 +328,6 @@ export const operationResponseContracts = {
     "default": ["application/json"],
   },
   "get /api/v1/capital/pledge-ratio": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "get /api/v1/capital/top10-floatholders": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "get /api/v1/capital/top10-holders": {
     "200": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
@@ -457,16 +417,6 @@ export const operationResponseContracts = {
     "500": ["application/json"],
     "default": ["application/json"],
   },
-  "get /api/v1/futures/contracts": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
   "get /api/v1/ingestion/catalog/asset": {
     "200": ["application/json"],
     "400": ["application/json"],
@@ -538,16 +488,6 @@ export const operationResponseContracts = {
     "default": ["application/json"],
   },
   "get /api/v1/ingestion/status": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "get /api/v1/ingestion/workstation-inputs/{dataset}": {
     "200": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
@@ -777,6 +717,36 @@ export const operationResponseContracts = {
     "500": ["application/json"],
     "default": ["application/json"],
   },
+  "get /api/v1/markets/etf-rotation": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "get /api/v1/markets/industry-heatmap": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "get /api/v1/markets/macro-quadrants": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
   "get /api/v1/metadata/etf-candidates": {
     "200": ["application/json"],
     "400": ["application/json"],
@@ -828,6 +798,16 @@ export const operationResponseContracts = {
     "default": ["application/json"],
   },
   "get /api/v1/metadata/instruments/{instrument_id}": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
+  "get /api/v1/metadata/instruments/{instrument_id}/risk-profile": {
     "200": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
@@ -1367,6 +1347,16 @@ export const operationResponseContracts = {
     "500": ["application/json"],
     "default": ["application/json"],
   },
+  "get /api/v1/today/summary": {
+    "200": ["application/json"],
+    "400": ["application/json"],
+    "403": ["application/json"],
+    "404": ["application/json"],
+    "409": ["application/json"],
+    "422": ["application/json"],
+    "500": ["application/json"],
+    "default": ["application/json"],
+  },
   "get /api/v1/universes": {
     "200": ["application/json"],
     "400": ["application/json"],
@@ -1569,16 +1559,6 @@ export const operationResponseContracts = {
     "default": ["application/json"],
   },
   "post /api/v1/commodity/bars": {
-    "200": ["application/json"],
-    "400": ["application/json"],
-    "403": ["application/json"],
-    "404": ["application/json"],
-    "409": ["application/json"],
-    "422": ["application/json"],
-    "500": ["application/json"],
-    "default": ["application/json"],
-  },
-  "post /api/v1/futures/bars": {
     "200": ["application/json"],
     "400": ["application/json"],
     "403": ["application/json"],
@@ -2413,18 +2393,6 @@ export const operationRequestContracts = {
       "query": ["end_date", "limit", "offset", "start_date"],
     },
   },
-  "get /api/v1/capital/hk-hold": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-      "query": ["allow_experimental_data", "as_of_date", "end_date", "instrument_id", "standard_ticker", "start_date", "ticker"],
-    },
-  },
-  "get /api/v1/capital/hsgt-top10": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-      "query": ["allow_experimental_data", "end_date", "market_type", "start_date"],
-    },
-  },
   "get /api/v1/capital/index-valuation": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
@@ -2441,18 +2409,6 @@ export const operationRequestContracts = {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
       "query": ["allow_experimental_data", "as_of_date", "instrument_id", "standard_ticker", "ticker"],
-    },
-  },
-  "get /api/v1/capital/top10-floatholders": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-      "query": ["allow_experimental_data", "as_of_date", "end_date", "instrument_id", "standard_ticker", "start_date", "ticker"],
-    },
-  },
-  "get /api/v1/capital/top10-holders": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-      "query": ["allow_experimental_data", "as_of_date", "end_date", "instrument_id", "standard_ticker", "start_date", "ticker"],
     },
   },
   "get /api/v1/capital/valuation": {
@@ -2503,12 +2459,6 @@ export const operationRequestContracts = {
       "query": ["allow_experimental_data", "as_of_date", "end_date", "instrument_id", "standard_ticker", "start_date", "ticker"],
     },
   },
-  "get /api/v1/futures/contracts": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-      "query": ["allow_experimental_data", "exchange", "fut_code"],
-    },
-  },
   "get /api/v1/ingestion/catalog/asset": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
@@ -2553,13 +2503,6 @@ export const operationRequestContracts = {
   "get /api/v1/ingestion/status": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
-    },
-  },
-  "get /api/v1/ingestion/workstation-inputs/{dataset}": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-      "path": ["dataset"],
-      "query": ["baseline_id", "instrument_id", "joint", "scope", "source_ticker", "trade_date"],
     },
   },
   "get /api/v1/macro/indicators/metadata": {
@@ -2696,6 +2639,24 @@ export const operationRequestContracts = {
       "query": ["benchmark_instrument_id", "end_date", "knowledge_cutoff", "snapshot_id", "snapshot_manifest_hash", "start_date"],
     },
   },
+  "get /api/v1/markets/etf-rotation": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "query": ["as_of_date", "phase"],
+    },
+  },
+  "get /api/v1/markets/industry-heatmap": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "query": ["as_of_date", "phase"],
+    },
+  },
+  "get /api/v1/markets/macro-quadrants": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "query": ["as_of_date", "lookback_years", "phase"],
+    },
+  },
   "get /api/v1/metadata/etf-candidates": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
@@ -2730,6 +2691,13 @@ export const operationRequestContracts = {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
       "path": ["instrument_id"],
+    },
+  },
+  "get /api/v1/metadata/instruments/{instrument_id}/risk-profile": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "path": ["instrument_id"],
+      "query": ["as_of_date", "phase", "window_days"],
     },
   },
   "get /api/v1/paper/accounts": {
@@ -3053,6 +3021,12 @@ export const operationRequestContracts = {
       "header": ["X-Ditto-API-Contract-Version"],
     },
   },
+  "get /api/v1/today/summary": {
+    parameters: {
+      "header": ["X-Ditto-API-Contract-Version"],
+      "query": ["account_id", "as_of_date", "phase", "watchlist_ids"],
+    },
+  },
   "get /api/v1/universes": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
@@ -3167,11 +3141,6 @@ export const operationRequestContracts = {
     },
   },
   "post /api/v1/commodity/bars": {
-    parameters: {
-      "header": ["X-Ditto-API-Contract-Version"],
-    },
-  },
-  "post /api/v1/futures/bars": {
     parameters: {
       "header": ["X-Ditto-API-Contract-Version"],
     },

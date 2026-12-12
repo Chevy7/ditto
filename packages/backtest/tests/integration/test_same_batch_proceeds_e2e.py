@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -43,18 +42,11 @@ from ditto_strategy.alpha.templates.etf_rotation import (
     ETFRotationConfig,
     build_etf_rotation_pipeline,
 )
-
-_conftest_path = Path(__file__).parent / "conftest.py"
-_spec = importlib.util.spec_from_file_location("_conftest", _conftest_path)
-# conftest.py 必然存在，对真实 .py 文件返回的 spec 含 loader；断言收窄而非忽略。
-assert _spec is not None
-assert _spec.loader is not None
-_mod = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_mod)
-
-INITIAL_CASH = _mod.INITIAL_CASH
-build_test_data_feed = _mod.build_test_data_feed
-write_parquet_data = _mod.write_parquet_data
+from packages.backtest.tests.integration._helpers import (
+    INITIAL_CASH,
+    build_test_data_feed,
+    write_parquet_data,
+)
 
 _EMPTY_PARAMETER_HASH = (
     "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"

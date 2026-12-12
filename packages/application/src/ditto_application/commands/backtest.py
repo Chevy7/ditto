@@ -40,7 +40,11 @@ from ditto_strategy.storage.sqlite.services.strategy_run_service import (
 from ditto_application.artifact_evidence import workbench_rerun_pin
 from ditto_application.config import DEFAULT_INITIAL_CASH
 from ditto_application.contracts import CostConfig
-from ditto_application.exceptions import AppBuilderError, AppCommandError
+from ditto_application.exceptions import (
+    AppBuilderError,
+    AppCommandError,
+    AppQueryError,
+)
 from ditto_application.mutation_idempotency import (
     MutationIdempotency,
     canonical_request_hash,
@@ -76,13 +80,17 @@ __all__ = [
 ]
 
 
+_DATA_VERSION_PATTERN = re.compile(r"(?:[a-f0-9]{64}|lake-v2:[a-z0-9_]+:gen-[0-9]+)")
+
+
 def requested_data_version(value: object) -> str | None:
     """An omitted version selects the current scope; a malformed pin is rejected."""
     if value is None:
         return None
-    if not isinstance(value, str) or re.fullmatch(r"[a-f0-9]{64}", value) is None:
+    if not isinstance(value, str) or _DATA_VERSION_PATTERN.fullmatch(value) is None:
         raise AppCommandError(
-            "data_version_id must be a 64-character lowercase hex digest"
+            "data_version_id must be a Lake v2 generation id "
+            + "or 64-char lowercase hex digest"
         )
     return value
 
@@ -331,7 +339,7 @@ class BacktestRunHandler:
                     confirmed_window=command.confirmed_window,
                 )
             )
-        except (AppBuilderError, ValueError) as exc:
+        except (AppBuilderError, AppQueryError, ValueError) as exc:
             raise AppCommandError(
                 str(exc), details={"code": "BACKTEST_INPUT_REFUSED"}
             ) from exc

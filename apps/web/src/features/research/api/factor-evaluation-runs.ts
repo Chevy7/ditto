@@ -1,5 +1,6 @@
 import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
+import { isValidDataVersionId } from "@/lib/data-version";
 
 type RunSummaryDTO = components["schemas"]["FactorEvaluationRunSummaryResponse"];
 type RunDetailDTO = components["schemas"]["FactorEvaluationRunDetailResponse"];
@@ -133,7 +134,7 @@ export type FactorEvaluationRunCreateRequest = {
 function toInput(value: components["schemas"]["FactorEvaluationInputResponse"]): FactorEvaluationInput {
 	if (
 		!value ||
-		!/^[a-f0-9]{64}$/u.test(value.data_version_id) ||
+		!isValidDataVersionId(value.data_version_id) ||
 		!/^[a-f0-9]{64}$/u.test(value.factor_manifest_hash) ||
 		typeof value.factor_run_id !== "string" ||
 		!value.factor_run_id.trim() ||

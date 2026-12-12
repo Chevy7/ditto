@@ -111,12 +111,12 @@ class TestTailRiskMetrics:
 class TestGrinoldKahnIR:
     """Tests for grinold_kahn_ir."""
 
-    def test_zero_ic_std_returns_zero(self) -> None:
-        """Zero IC std returns 0.0."""
+    def test_zero_ic_std_uses_mean_ic(self) -> None:
+        """Zero IC std still computes mean_ic * sqrt(BR) under Fundamental Law."""
         result = grinold_kahn_ir(
             mean_ic=0.05, ic_std=0.0, ic_autocorr_lag1=0.0, breadth=100
         )
-        assert result == 0.0
+        assert result == pytest.approx(0.05 * math.sqrt(100.0), abs=1e-10)
 
     def test_zero_breadth_returns_zero(self) -> None:
         """Zero breadth returns 0.0."""
@@ -133,24 +133,22 @@ class TestGrinoldKahnIR:
         assert result == 0.0
 
     def test_zero_autocorr_basic_ir(self) -> None:
-        """With zero autocorrelation, IR = (IC/std) * sqrt(BR)."""
+        """With zero autocorrelation, IR = mean_ic * sqrt(BR)."""
         mean_ic = 0.05
         ic_std = 0.10
         breadth = 100.0
-        expected = (mean_ic / ic_std) * math.sqrt(breadth)
+        expected = mean_ic * math.sqrt(breadth)
         result = grinold_kahn_ir(mean_ic, ic_std, ic_autocorr_lag1=0.0, breadth=breadth)
         assert result == pytest.approx(expected, abs=1e-10)
 
-    def test_positive_autocorr_changes_ir(self) -> None:
-        """Strong positive autocorrelation changes the IR value.
-
-        Note: The GK formula uses T = periods_per_year (large), so the
-        autocorrelation correction may increase or decrease IR depending
-        on the parameter values. We just verify the result is different.
-        """
-        ir_zero = grinold_kahn_ir(0.05, 0.10, 0.0, breadth=100)
-        ir_pos = grinold_kahn_ir(0.05, 0.10, 0.9, breadth=100)
-        assert ir_pos != ir_zero
+    def test_positive_autocorr_shrinks_ir(self) -> None:
+        """Positive IC autocorrelation strictly shrinks effective breadth and IR."""
+        ir_zero = grinold_kahn_ir(0.05, 0.10, 0.0, breadth=100, rebalance_freq=5)
+        ir_pos = grinold_kahn_ir(0.05, 0.10, 0.9, breadth=100, rebalance_freq=5)
+        rho_eff = 0.9**5
+        expected = 0.05 * math.sqrt(100.0 * (1.0 - rho_eff) / (1.0 + rho_eff))
+        assert ir_pos == pytest.approx(expected, abs=1e-10)
+        assert ir_pos < ir_zero
         assert math.isfinite(ir_pos)
 
     def test_negative_ic_produces_negative_ir(self) -> None:

@@ -1,16 +1,34 @@
-"""Build exact live R3 frame inputs from the isolated R2 SQLite root."""
+"""
+Build exact live R3 frame inputs from Tier 1 Parquet Lake + Tier 2 Control Store.
+
+Unified on :class:`ditto_kernel.query_clock.QueryClock` (closing ``local-161``):
+eliminates raw ``metadata.sqlite`` queries against retired tables
+(``trading_calendar``, ``instrument``, ``income_statement``, ``balance_sheet``,
+``valuation_metrics``) and enforces ``PRE_OPEN(session)`` visibility across
+calendar, index weights, PIT financial TTM, and valuation snapshots.
+"""
 
 from __future__ import annotations
 
-import sqlite3
-from datetime import date, datetime, time, timedelta
-from math import isfinite
-from pathlib import Path
-from typing import Literal, cast
-from zoneinfo import ZoneInfo
+from datetime import date, timedelta
+from typing import Literal
 
 import polars as pl
-from ditto_application.queries.index_weights import visible_index_weight_basket
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.state.control_store import StateControlStore
+from ditto_kernel.query_clock import QueryClock
+
+__all__ = [
+    "LIVE_END",
+    "LIVE_START",
+    "LiveLane",
+    "align_instrument_lifecycle",
+    "build_calendar_frame",
+    "build_etf_membership_frame",
+    "build_fundamental_frame",
+    "build_stock_membership_frame",
+    "retain_complete_fundamental_membership",
+]
 
 type LiveLane = Literal["stock", "etf"]
 
@@ -19,32 +37,16 @@ LIVE_END = date(2026, 7, 31)
 _ETF_TICKERS = ("510050", "510300", "510500")
 
 
-def open_live_database(data_root: Path) -> sqlite3.Connection:
-    """Open the exact isolated live metadata database with named rows."""
-    path = data_root / "metadata" / "metadata.sqlite"
-    if not path.is_file():
-        raise ValueError(f"live metadata database is missing: {path}")
-    connection = sqlite3.connect(path)
-    connection.row_factory = sqlite3.Row
-    return connection
-
-
 def build_calendar_frame(
-    connection: sqlite3.Connection,
+    control_store: StateControlStore,
     *,
     authority_snapshot_id: str,
+    start: date = LIVE_START,
+    end: date = LIVE_END,
 ) -> tuple[pl.DataFrame, tuple[date, ...]]:
-    """Build the complete natural-day calendar and ordered open sessions."""
-    rows = connection.execute(
-        """
-        SELECT trade_date, is_open
-        FROM trading_calendar
-        WHERE trade_date BETWEEN ? AND ?
-        ORDER BY trade_date
-        """,
-        (LIVE_START.isoformat(), LIVE_END.isoformat()),
-    ).fetchall()
-    expected_days = (LIVE_END - LIVE_START).days + 1
+    """Build the complete natural-day calendar and ordered open sessions from Tier 2."""
+    rows = control_store.list_calendar_range(start, end)
+    expected_days = (end - start).days + 1
     if len(rows) != expected_days:
         raise ValueError("live calendar does not contain every natural day")
     dates = tuple(date.fromisoformat(str(row["trade_date"])) for row in rows)
@@ -73,60 +75,58 @@ def build_calendar_frame(
 
 
 def build_stock_membership_frame(
-    observations: pl.DataFrame,
+    lake_query: LakeQueryService,
     sessions: tuple[date, ...],
     *,
-    observed_cutoff: datetime,
+    authority_snapshot_id: str,
+    index_code: str = "000300.SH",
 ) -> pl.DataFrame:
-    """Project full CSI300 baskets using receipts known before each session."""
-    shanghai = ZoneInfo("Asia/Shanghai")
+    """Project PIT CSI300 baskets at ``QueryClock.pre_open(session)``."""
     parts: list[pl.DataFrame] = []
     for session in sessions:
-        basket = visible_index_weight_basket(
-            observations,
-            session - timedelta(days=1),
-            before=min(datetime.combine(session, time.min, shanghai), observed_cutoff),
-        )
-        if basket.is_empty():
+        clock = QueryClock.pre_open(session)
+        weights = lake_query.query("index_weights", clock=clock)
+        if weights.is_empty():
             raise ValueError(f"CSI300 PIT membership evidence is missing on {session}")
+        if "index_code" in weights.columns:
+            weights = weights.filter(pl.col("index_code") == index_code)
+        if weights.is_empty():
+            raise ValueError(
+                f"{index_code} PIT membership evidence is missing on {session}"
+            )
+        latest_obs = weights["obs_date"].max()
+        basket = weights.filter(pl.col("obs_date") == latest_obs).unique(
+            subset=["instrument_id"], keep="last"
+        )
         parts.append(
             basket.select(
-                pl.lit(session).alias("trade_date"),
-                "instrument_id",
+                pl.lit(session).cast(pl.Date).alias("trade_date"),
+                pl.col("instrument_id").cast(pl.Int64),
                 pl.lit(True).alias("is_member"),
-                pl.col("available_at")
-                .dt.convert_time_zone(shanghai.key)
-                .dt.date()
-                .alias("known_at"),
-                "source_snapshot_id",
+                pl.col("obs_date").cast(pl.Date).alias("known_at"),
+                pl.lit(authority_snapshot_id).alias("source_snapshot_id"),
             )
         )
-    return pl.concat(parts)
+    return pl.concat(parts).sort(["trade_date", "instrument_id"])
 
 
 def build_etf_membership_frame(
-    connection: sqlite3.Connection,
+    control_store: StateControlStore,
     sessions: tuple[date, ...],
     *,
     authority_snapshot_id: str,
     tickers: tuple[str, ...] = _ETF_TICKERS,
 ) -> pl.DataFrame:
-    """Resolve an exact portable ETF universe and apply prior-day knowledge."""
+    """Resolve an exact portable ETF universe from Tier 2 ``instrument_master``."""
     if not tickers:
         raise ValueError("live ETF ticker selection is empty")
     if len(set(tickers)) != len(tickers):
         raise ValueError("live ETF ticker selection contains duplicates")
-    placeholders = ",".join("?" for _ in tickers)
-    query = f"""SELECT instrument_id, ticker FROM instrument
-        WHERE asset_class = 'etf' AND ticker IN ({placeholders})
-        ORDER BY instrument_id"""  # noqa: S608 -- only placeholders are interpolated
-    rows = connection.execute(
-        query,
-        tickers,
-    ).fetchall()
+    etf_rows = control_store.list_instruments(asset_class="etf")
     by_ticker: dict[str, list[int]] = {}
-    for row in rows:
-        by_ticker.setdefault(str(row["ticker"]), []).append(int(row["instrument_id"]))
+    for row in etf_rows:
+        if row.ticker in tickers:
+            by_ticker.setdefault(row.ticker, []).append(row.instrument_id)
     missing_or_ambiguous = tuple(
         ticker for ticker in tickers if len(by_ticker.get(ticker, ())) != 1
     )
@@ -156,13 +156,14 @@ def build_etf_membership_frame(
 
 
 def build_fundamental_frame(
-    connection: sqlite3.Connection,
+    lake_query: LakeQueryService,
     lane: LiveLane,
     instrument_ids: tuple[int, ...],
     *,
     authority_snapshot_id: str,
+    clock: QueryClock | None = None,
 ) -> pl.DataFrame:
-    """Build PIT factor leaves plus audited convenience projections."""
+    """Build PIT factor leaves from ``equity_financial_ttm`` and daily basic."""
     if lane == "etf":
         return pl.DataFrame(
             {
@@ -190,139 +191,109 @@ def build_fundamental_frame(
                 "source_snapshot_id": pl.String,
             },
         )
-    query = (
-        "SELECT i.instrument_id, i.report_date, i.knowledge_date AS income_disclosed, "
-        "max(i.knowledge_date, i.effective_from) AS income_known_at, "
-        "b.knowledge_date AS balance_known_at, i.net_profit, i.revenue, "
-        "i.eps, b.net_assets FROM income_statement AS i "
-        "LEFT JOIN balance_sheet AS b ON b.instrument_id = i.instrument_id "
-        "AND b.report_date = i.report_date WHERE i.instrument_id = ? "
-        "AND max(i.knowledge_date, i.effective_from) <= ? "
-        "ORDER BY i.instrument_id, i.report_date, i.knowledge_date, "
-        "i.effective_from, i.observed_at, b.knowledge_date"
+
+    effective_clock = clock or QueryClock.post_close(LIVE_END)
+    ttm = lake_query.query(
+        "equity_financial_ttm",
+        clock=effective_clock,
+        instrument_ids=list(instrument_ids),
     )
-    rows = tuple(
-        row
-        for instrument_id in instrument_ids
-        for row in connection.execute(
-            query,
-            (instrument_id, LIVE_END.isoformat()),
-        ).fetchall()
-    )
-    output: list[dict[str, object]] = []
-    for row in rows:
-        instrument_id = int(row["instrument_id"])
-        income_known = date.fromisoformat(str(row["income_known_at"]))
-        balance_known = (
-            income_known
-            if row["balance_known_at"] is None
-            else date.fromisoformat(str(row["balance_known_at"]))
-        )
-        net_profit = None if row["net_profit"] is None else float(row["net_profit"])
-        revenue = None if row["revenue"] is None else float(row["revenue"])
-        net_assets = None if row["net_assets"] is None else float(row["net_assets"])
-        eps = None if row["eps"] is None else float(row["eps"])
-        if (
-            net_profit is None
-            or revenue in {None, 0.0}
-            or net_assets in {None, 0.0}
-            or eps is None
-        ):
-            continue
-        roe = net_profit / cast("float", net_assets)
-        net_margin = net_profit / cast("float", revenue)
-        if not all(isfinite(value) for value in (roe, net_margin, eps)):
-            continue
-        output.append(
-            {
-                "instrument_id": instrument_id,
-                "known_at": max(income_known, balance_known),
-                "report_date": date.fromisoformat(str(row["report_date"])),
-                "income_disclosed": date.fromisoformat(str(row["income_disclosed"])),
-                "roe": roe,
-                "net_margin": net_margin,
-                "eps": eps,
-                "net_income": net_profit,
-                "equity": net_assets,
-                "earnings_per_share": eps,
-                "source_snapshot_id": authority_snapshot_id,
-            }
-        )
-    financial = (
-        pl.DataFrame(
-            output,
+    if ttm.is_empty():
+        return pl.DataFrame(
             schema={
                 "instrument_id": pl.Int64,
                 "known_at": pl.Date,
-                "report_date": pl.Date,
-                "income_disclosed": pl.Date,
                 "roe": pl.Float64,
                 "net_margin": pl.Float64,
                 "eps": pl.Float64,
                 "net_income": pl.Float64,
                 "equity": pl.Float64,
                 "earnings_per_share": pl.Float64,
+                "market_cap": pl.Float64,
                 "source_snapshot_id": pl.String,
-            },
-        )
-        # A later observation of an older report or disclosure cannot replace
-        # a newer one already visible to the probe.
-        .sort(
-            ["instrument_id", "known_at", "report_date", "income_disclosed"],
-            maintain_order=True,
-        )
-        .filter(
-            pl.col("report_date")
-            == pl.col("report_date").cum_max().over("instrument_id")
-        )
-        .filter(
-            pl.col("income_disclosed")
-            == pl.col("income_disclosed").cum_max().over("instrument_id", "report_date")
-        )
-        .drop("report_date", "income_disclosed")
-        .unique(subset=("instrument_id", "known_at"), keep="last")
-        .sort(["instrument_id", "known_at"])
-    )
-    if financial.is_empty():
-        return financial.with_columns(
-            pl.lit(None, dtype=pl.Float64).alias("market_cap")
+            }
         )
 
-    placeholders = ",".join("?" for _ in instrument_ids)
-    valuation_query = (
-        f"SELECT instrument_id, trade_date, knowledge_date, market_cap FROM "  # noqa: S608 -- placeholders only
-        f"valuation_metrics WHERE instrument_id IN ({placeholders}) "
-        "AND knowledge_date <= ? AND market_cap IS NOT NULL ORDER BY "
-        "instrument_id, knowledge_date, trade_date"
+    equity_col = (
+        "total_equity"
+        if "total_equity" in ttm.columns
+        else "total_hldr_eqy_exc_min_int"
     )
-    valuation = pl.read_database(
-        query=valuation_query,
-        connection=connection,
-        execute_options={"parameters": (*instrument_ids, LIVE_END.isoformat())},
+    eps_col = "eps_ttm" if "eps_ttm" in ttm.columns else "basic_eps"
+    financial = (
+        ttm.with_columns(
+            pl.col("available_date").cast(pl.Date).alias("known_at"),
+            pl.col("net_profit_ttm").cast(pl.Float64).alias("net_income"),
+            pl.col(equity_col).cast(pl.Float64).alias("equity")
+            if equity_col in ttm.columns
+            else pl.lit(None, dtype=pl.Float64).alias("equity"),
+            pl.col("revenue_ttm").cast(pl.Float64).alias("_revenue_ttm"),
+            pl.col(eps_col).cast(pl.Float64).alias("eps")
+            if eps_col in ttm.columns
+            else pl.lit(None, dtype=pl.Float64).alias("eps"),
+            pl.col("roe_ttm").cast(pl.Float64).alias("roe")
+            if "roe_ttm" in ttm.columns
+            else (
+                pl.col("net_profit_ttm").cast(pl.Float64)
+                / pl.col(equity_col).cast(pl.Float64)
+            ).alias("roe"),
+        )
+        .with_columns(
+            pl.when(
+                pl.col("_revenue_ttm").is_not_null() & (pl.col("_revenue_ttm") != 0.0)
+            )
+            .then(pl.col("net_income") / pl.col("_revenue_ttm"))
+            .otherwise(None)
+            .alias("net_margin"),
+            pl.col("eps").alias("earnings_per_share"),
+        )
+        .filter(
+            pl.col("roe").is_finite()
+            & pl.col("net_margin").is_finite()
+            & pl.col("eps").is_finite()
+        )
+        .sort(["instrument_id", "known_at", "end_date"])
+        .unique(subset=("instrument_id", "known_at"), keep="last")
+        .select(
+            "instrument_id",
+            "known_at",
+            "roe",
+            "net_margin",
+            "eps",
+            "net_income",
+            "equity",
+            "earnings_per_share",
+        )
+        .sort(["instrument_id", "known_at"])
+    )
+
+    valuation = lake_query.query(
+        "equity_daily_basic",
+        clock=effective_clock,
+        instrument_ids=list(instrument_ids),
     )
     if valuation.is_empty():
         return financial.head(0).with_columns(
-            pl.lit(None, dtype=pl.Float64).alias("market_cap")
+            pl.lit(None, dtype=pl.Float64).alias("market_cap"),
+            pl.lit(authority_snapshot_id).alias("source_snapshot_id"),
         )
+    mv_col = "total_mv" if "total_mv" in valuation.columns else "circ_mv"
     valuation = (
-        valuation.with_columns(
-            pl.col("trade_date").cast(pl.String).str.to_date(),
-            pl.col("knowledge_date").cast(pl.String).str.to_date().alias("known_at"),
-            pl.col("market_cap").cast(pl.Float64),
+        valuation.select(
+            pl.col("instrument_id").cast(pl.Int64),
+            pl.col("trade_date").cast(pl.Date).alias("known_at"),
+            pl.col(mv_col).cast(pl.Float64).alias("market_cap"),
         )
         .filter(pl.col("market_cap").is_finite() & (pl.col("market_cap") > 0.0))
-        .sort(["instrument_id", "known_at", "trade_date"])
         .unique(subset=("instrument_id", "known_at"), keep="last")
-        .select("instrument_id", "known_at", "market_cap")
         .sort(["instrument_id", "known_at"])
     )
     return (
         valuation.join_asof(
-            financial.drop("source_snapshot_id"),
+            financial,
             on="known_at",
             by="instrument_id",
             strategy="backward",
-            check_sortedness=False,
         )
         .drop_nulls(("roe", "net_margin", "eps", "market_cap"))
         .with_columns(pl.lit(authority_snapshot_id).alias("source_snapshot_id"))
@@ -362,7 +333,7 @@ def retain_complete_fundamental_membership(
 
 
 def align_instrument_lifecycle(
-    connection: sqlite3.Connection,
+    control_store: StateControlStore,
     membership: pl.DataFrame,
 ) -> pl.DataFrame:
     """Remove index rows outside exact listed and delisted date boundaries."""
@@ -371,34 +342,17 @@ def align_instrument_lifecycle(
     )
     if not instrument_ids:
         raise ValueError("live membership has no instrument identities")
-    requested_ids = set(instrument_ids)
-    rows = tuple(
-        row
-        for row in connection.execute(
-            "SELECT instrument_id, list_date, delist_date FROM instrument"
-        ).fetchall()
-        if int(row["instrument_id"]) in requested_ids
-    )
-    observed_ids = {int(row["instrument_id"]) for row in rows}
+    rows = control_store.list_instruments(instrument_ids=instrument_ids)
+    observed_ids = {row.instrument_id for row in rows}
     missing = sorted(set(instrument_ids) - observed_ids)
     if missing:
         rendered = ", ".join(str(item) for item in missing)
         raise ValueError(f"live membership instrument metadata is missing: {rendered}")
     lifecycle = pl.DataFrame(
         {
-            "instrument_id": tuple(int(row["instrument_id"]) for row in rows),
-            "_list_date": tuple(
-                None
-                if row["list_date"] is None
-                else date.fromisoformat(str(row["list_date"]))
-                for row in rows
-            ),
-            "_delist_date": tuple(
-                None
-                if row["delist_date"] is None
-                else date.fromisoformat(str(row["delist_date"]))
-                for row in rows
-            ),
+            "instrument_id": tuple(row.instrument_id for row in rows),
+            "_list_date": tuple(row.list_date for row in rows),
+            "_delist_date": tuple(row.delist_date for row in rows),
         },
         schema={
             "instrument_id": pl.Int64,
@@ -415,7 +369,7 @@ def align_instrument_lifecycle(
             )
             & (
                 pl.col("_delist_date").is_null()
-                | (pl.col("trade_date") <= pl.col("_delist_date"))
+                | (pl.col("trade_date") < pl.col("_delist_date"))
             )
         )
         .drop("_list_date", "_delist_date")

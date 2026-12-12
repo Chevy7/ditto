@@ -13,6 +13,7 @@ import {
 	saveETFAllocationVersion,
 	tradingKeys,
 } from "@/features/portfolio";
+import { isValidDataVersionId } from "@/lib/data-version";
 
 type Props = {
 	readonly items: readonly ETFCandidate[];
@@ -747,7 +748,7 @@ export function ETFAllocationEditor({ items, asof, cutoff, cutoffInput, snapshot
 										!paperCutoff ||
 										!paperActor.trim() ||
 										!paperReason.trim() ||
-										!/^[0-9a-f]{64}$/.test(paperDataVersion.trim()) ||
+										!isValidDataVersionId(paperDataVersion.trim()) ||
 										authorizePaper.isPending
 									}
 									onClick={() => authorizePaper.mutate()}
@@ -757,7 +758,7 @@ export function ETFAllocationEditor({ items, asof, cutoff, cutoffInput, snapshot
 								{authorizationId && (
 									<button
 										type="button"
-										disabled={handoffPaper.isPending || !/^[0-9a-f]{64}$/.test(paperDataVersion.trim())}
+										disabled={handoffPaper.isPending || !isValidDataVersionId(paperDataVersion.trim())}
 										onClick={() => handoffPaper.mutate()}
 									>
 										{handoffPaper.isPending ? "交接中…" : "创建 Paper 会话"}
@@ -818,7 +819,7 @@ export function ETFAllocationEditor({ items, asof, cutoff, cutoffInput, snapshot
 							<button
 								type="button"
 								disabled={
-									!executionCutoff || !/^[0-9a-f]{64}$/.test(executionDataVersion.trim()) || executePaper.isPending
+									!executionCutoff || !isValidDataVersionId(executionDataVersion.trim()) || executePaper.isPending
 								}
 								onClick={() => executePaper.mutate()}
 							>

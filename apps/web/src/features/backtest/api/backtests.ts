@@ -1,5 +1,6 @@
 import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
+import { isValidDataVersionId } from "@/lib/data-version";
 import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 
 export async function fetchBacktestHistoricalPreview(input: {
@@ -31,7 +32,7 @@ export async function fetchBacktestHistoricalPreview(input: {
 	if (
 		!coverage ||
 		!isValidIsoCalendarDate(coverage.end_date) ||
-		!/^[a-f0-9]{64}$/u.test(coverage.data_version_id) ||
+		!isValidDataVersionId(coverage.data_version_id) ||
 		(coverage.start_date && !isValidIsoCalendarDate(coverage.start_date)) ||
 		((effectiveStart != null || effectiveEnd != null) &&
 			(!effectiveStart ||
@@ -672,7 +673,7 @@ export async function fetchBacktestRequest(runId: string): Promise<BacktestReque
 	if (
 		!dto ||
 		dto.run_id !== runId ||
-		(dto.data_version_id != null && !/^[a-f0-9]{64}$/u.test(dto.data_version_id)) ||
+		(dto.data_version_id != null && !isValidDataVersionId(dto.data_version_id)) ||
 		!["historical_reconstruction", "limited_historical_research", "strict_snapshot_replay", "unclassified"].includes(
 			dto.purpose,
 		) ||

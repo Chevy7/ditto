@@ -3,17 +3,21 @@
 import json
 import sqlite3
 from collections.abc import Mapping
+from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 from ditto_apps.registry.contexts.universe import create_universe_write_context
 from ditto_apps.scripts.materialize_research_universe import main
+from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_platform.foundation import SQLiteClient
 
 
 def _prepare_state(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, asset_class: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    asset_class: Literal["stock", "etf", "index", "futures"],
 ) -> None:
     """Isolate state roots and seed the instrument registry the plan freezes."""
     monkeypatch.setenv("DITTO_STATE_ROOT", str(tmp_path))
@@ -23,25 +27,33 @@ def _prepare_state(
 
     container = make_app_container()
     try:
-        client = container.get(SQLiteClient)
-        client.executemany(
-            "INSERT INTO instrument "
-            "(instrument_id,ticker,name,exchange,asset_class,list_date,delist_date) "
-            "VALUES (?,?,?,?,?,?,?)",
+        store = container.get(StateControlStore)
+        store.upsert_instruments(
             [
-                (2000001, "510300", "Test ETF", "SSE", asset_class, "2020-01-02", None),
-                (
-                    2000002,
-                    "159915",
-                    "Closed ETF",
-                    "SZSE",
-                    asset_class,
-                    "2020-01-03",
-                    "2020-02-01",
+                InstrumentMasterRow(
+                    instrument_id=2000001,
+                    ts_code="510300.SH",
+                    ticker="510300",
+                    name="Test ETF",
+                    asset_class=asset_class,
+                    exchange="SSE",
+                    list_date=date(2020, 1, 2),
+                    delist_date=None,
+                    is_active=True,
                 ),
-            ],
+                InstrumentMasterRow(
+                    instrument_id=2000002,
+                    ts_code="159915.SZ",
+                    ticker="159915",
+                    name="Closed ETF",
+                    asset_class=asset_class,
+                    exchange="SZSE",
+                    list_date=date(2020, 1, 3),
+                    delist_date=date(2020, 2, 1),
+                    is_active=False,
+                ),
+            ]
         )
-        client.commit()
     finally:
         container.close()
 
@@ -92,7 +104,10 @@ def _write_plan(tmp_path: Path, filename: str, plan: Mapping[str, Any]) -> Path:
 )
 @pytest.mark.pit
 def test_frozen_etf_initialization_is_repeatable_and_preserves_history(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, asset_class: str, universe_id: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    asset_class: Literal["stock", "etf"],
+    universe_id: str,
 ) -> None:
     _prepare_state(tmp_path, monkeypatch, asset_class)
     plan = _plan(asset_class, universe_id)
@@ -116,18 +131,32 @@ def test_frozen_etf_initialization_is_repeatable_and_preserves_history(
     assert main([*args, "--apply"]) == 0
     with create_universe_write_context() as metadata:
         before = metadata.universe.get_constituent_history(universe_id)
-        assert metadata.get_universe(universe_id, "2020-01-01") == []
-        assert metadata.get_universe(universe_id, "2020-01-02") == [2000001]
-        assert metadata.get_universe(universe_id, "2020-01-03") == [
+        assert (
+            metadata.universe.get_constituent_instrument_ids(universe_id, "2020-01-01")
+            == []
+        )
+        assert metadata.universe.get_constituent_instrument_ids(
+            universe_id, "2020-01-02"
+        ) == [2000001]
+        assert metadata.universe.get_constituent_instrument_ids(
+            universe_id, "2020-01-03"
+        ) == [
             2000001,
             2000002,
         ]
-        assert metadata.get_universe(universe_id, "2020-02-01") == [2000001]
+        assert metadata.universe.get_constituent_instrument_ids(
+            universe_id, "2020-02-01"
+        ) == [2000001]
     assert main([*args, "--apply"]) == 0
     with create_universe_write_context() as metadata:
         assert metadata.universe.get_constituent_history(universe_id) == before
-        assert metadata.get_universe("unrelated", "2019-12-31") == [2000001]
-        assert metadata.get_universe("unrelated", "2020-01-01") == []
+        assert metadata.universe.get_constituent_instrument_ids(
+            "unrelated", "2019-12-31"
+        ) == [2000001]
+        assert (
+            metadata.universe.get_constituent_instrument_ids("unrelated", "2020-01-01")
+            == []
+        )
         metadata.universe.add_constituents(
             universe_id,
             [
@@ -141,7 +170,9 @@ def test_frozen_etf_initialization_is_repeatable_and_preserves_history(
     with pytest.raises(ValueError, match="conflict"):
         main([*args, "--apply"])
     with create_universe_write_context() as metadata:
-        assert metadata.get_universe(universe_id, "2019-12-31") == [2000001]
+        assert metadata.universe.get_constituent_instrument_ids(
+            universe_id, "2019-12-31"
+        ) == [2000001]
     # --apply --force 是已评审的整池替换：重建定义与区间，不合并旧行。
     replacement = {**plan, "name": "Frozen sample v2", "members": plan["members"][:1]}
     replacement_path = _write_plan(tmp_path, "replacement.json", replacement)
@@ -151,8 +182,12 @@ def test_frozen_etf_initialization_is_repeatable_and_preserves_history(
         detail = metadata.universe.get_universe_detail(universe_id)
         assert detail is not None
         assert detail["name"] == "Frozen sample v2"
-        assert metadata.get_universe(universe_id, "2020-01-03") == [2000001]
-        assert metadata.get_universe("unrelated", "2019-12-31") == [2000001]
+        assert metadata.universe.get_constituent_instrument_ids(
+            universe_id, "2020-01-03"
+        ) == [2000001]
+        assert metadata.universe.get_constituent_instrument_ids(
+            "unrelated", "2019-12-31"
+        ) == [2000001]
 
 
 @pytest.mark.parametrize(
@@ -161,7 +196,10 @@ def test_frozen_etf_initialization_is_repeatable_and_preserves_history(
 )
 @pytest.mark.pit
 def test_force_replacement_is_atomic_when_constituent_add_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, asset_class: str, universe_id: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    asset_class: Literal["stock", "etf"],
+    universe_id: str,
 ) -> None:
     """整池替换单事务：成分插入步失败 → 旧池完整原状，绝不 0 成员半成品."""
     _prepare_state(tmp_path, monkeypatch, asset_class)
@@ -190,6 +228,12 @@ def test_force_replacement_is_atomic_when_constituent_add_fails(
         detail = metadata.universe.get_universe_detail(universe_id)
         assert detail is not None
         assert detail["name"] == "Frozen sample"
-        assert metadata.get_universe(universe_id, "2020-01-02") == [2000001]
-        assert metadata.get_universe(universe_id, "2020-01-03") == [2000001, 2000002]
-        assert metadata.get_universe(universe_id, "2020-02-01") == [2000001]
+        assert metadata.universe.get_constituent_instrument_ids(
+            universe_id, "2020-01-02"
+        ) == [2000001]
+        assert metadata.universe.get_constituent_instrument_ids(
+            universe_id, "2020-01-03"
+        ) == [2000001, 2000002]
+        assert metadata.universe.get_constituent_instrument_ids(
+            universe_id, "2020-02-01"
+        ) == [2000001]

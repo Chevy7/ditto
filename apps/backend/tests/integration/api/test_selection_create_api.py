@@ -1,6 +1,9 @@
-"""Real HTTP selection create with isolated SQLite evidence and run stores."""
+"""Real HTTP selection create with isolated SQLite evidence and Lake v2 stores."""
 
-from dataclasses import asdict
+from __future__ import annotations
+
+from dataclasses import asdict, replace
+from datetime import UTC, datetime
 
 import httpx
 import orjson
@@ -12,11 +15,22 @@ from ditto_application.processes.selection.assemble_facts import (
     AssembleSelectionFactsRequest,
     validate_assembly_policy,
 )
-from ditto_application.processes.selection.facade import SelectionWorkspaceFacade
+from ditto_application.processes.selection.facade import (
+    CreateSelectionRunRequest,
+    IndustryRotationObservationDraft,
+    SelectionFactorValueDraft,
+    SelectionFactorWeightDraft,
+    SelectionInstrumentDraft,
+    SelectionWorkspaceFacade,
+    StockSelectionSpecDraft,
+)
 from ditto_application.processes.selection.run_industry_and_security_selection import (
     RunIndustryAndSecuritySelection,
 )
-from ditto_application.queries.historical_universe import HistoricalUniverseQuery
+from ditto_application.queries.historical_universe import (
+    HistoricalUniverseQuery,
+    HistoricalUniverseSources,
+)
 from ditto_application.queries.selection_factor_catalog import (
     SelectionFactorCatalogQuery,
 )
@@ -25,6 +39,7 @@ from ditto_apps.api.routes.selection import router
 from ditto_apps.api.routes.universe import router as universe_router
 from ditto_apps.middleware import api_error_handler
 from ditto_features.factors.factor_specs import ALL_FACTOR_SPECS
+from ditto_kernel.identity import InstrumentId
 from ditto_platform.foundation import SQLitePool
 from ditto_strategy.industry_rotation.service import IndustryRotationService
 from ditto_strategy.selection.pipeline import SelectionPipeline
@@ -36,17 +51,16 @@ from ditto_strategy.storage.sqlite.selection_policy_store import (
 )
 from ditto_strategy.storage.sqlite.selection_run_store import SQLiteSelectionRunStore
 from fastapi import FastAPI
-from packages.application.tests.integration.snapshot_readiness_support import (
-    ready_selection,
+from packages.application.tests.lake_v2_test_support import (
+    prepare_lake_selection_request,
 )
-from packages.application.tests.integration.test_snapshot_readiness import (
-    selection_request,
-)
+
+_AS_OF = datetime(2026, 9, 18, 9, 0, tzinfo=UTC)
 
 _POLICY_BODY = {
     "universe_id": "universe.cn.all",
     "asset_kind": "stock",
-    "as_of": "2026-09-18T09:00:00+00:00",
+    "as_of": _AS_OF.isoformat(),
     "spec_id": "admission-test",
     "spec_version": "1",
     "top_k": 1,
@@ -57,159 +71,224 @@ _POLICY_BODY = {
 }
 
 
+def _selection_request() -> CreateSelectionRunRequest:
+    return CreateSelectionRunRequest(
+        as_of=_AS_OF,
+        knowledge_cutoff=_AS_OF,
+        publication_cutoff=_AS_OF,
+        market_context_feature_set_id="market-ctx-v1",
+        membership_version="sw-2026-09",
+        rotation_algorithm_version="industry-rotation-v1",
+        rotation_source_snapshot_ids=("placeholder",),
+        industries=(
+            IndustryRotationObservationDraft(
+                industry_id="ind-bank",
+                industry_name="Bank",
+                relative_strength_5d=0.02,
+                relative_strength_20d=0.05,
+                relative_strength_60d=0.08,
+                advancing_count=14,
+                declining_count=6,
+                member_count=20,
+                trend_score=0.7,
+                fundamental_score=0.5,
+                regime_alignment_score=0.6,
+            ),
+        ),
+        universe_snapshot_id="placeholder",
+        selection_source_snapshot_ids=("placeholder",),
+        selection_spec=StockSelectionSpecDraft(
+            spec_id="admission-test",
+            spec_version="1",
+            top_k=1,
+            min_average_turnover=0.0,
+            min_listing_days=1,
+            factor_weights=(SelectionFactorWeightDraft(name="liquidity", weight=1.0),),
+        ),
+        instruments=(
+            SelectionInstrumentDraft(
+                instrument_id=InstrumentId(600000),
+                instrument_name="SPDB",
+                industry_id="ind-bank",
+                factor_values=(SelectionFactorValueDraft(name="liquidity", value=1.0),),
+                average_turnover=1_000_000.0,
+                is_st=False,
+                is_suspended=False,
+                listing_days=1000,
+                limit_state="normal",
+                tracking_error=None,
+            ),
+        ),
+        seed=1,
+        universe_sources=HistoricalUniverseSources(
+            universe_id="universe.cn.all",
+            asset_kind="stock",
+        ),
+    )
+
+
 @pytest.mark.asyncio
 async def test_policy_only_create_replays_and_refuses_client_facts(tmp_path):
-    with ready_selection(selection_request()) as (readiness, bound, history):
-        pool = SQLitePool(tmp_path / "runs.sqlite")
-        runs = SQLiteSelectionRunStore(pool)
-        rotations = SQLiteIndustryRotationStore(pool)
-        policies = SQLiteSelectionPolicyStore(pool)
-        runs.init_schema()
-        rotations.init_schema()
-        policies.init_schema()
-        facade = SelectionWorkspaceFacade(
-            RunIndustryAndSecuritySelection(
-                rotation_service=IndustryRotationService(),
-                selection_pipeline=SelectionPipeline(),
-                rotation_writer=rotations,
-                run_writer=runs,
-                policy_writer=policies,
-            ),
-            readiness=readiness,
-            historical_universe=history,
+    fx, bound = prepare_lake_selection_request(tmp_path, _selection_request())
+    assert isinstance(bound.universe_sources, HistoricalUniverseSources)
+    bound = replace(
+        bound,
+        universe_sources=replace(
+            bound.universe_sources,
+            master_snapshot_ids=bound.selection_source_snapshot_ids,
+            status_snapshot_ids=bound.selection_source_snapshot_ids,
+        ),
+    )
+    history = HistoricalUniverseQuery(fx.lake_market)
+    pool = SQLitePool(tmp_path / "runs.sqlite")
+    runs = SQLiteSelectionRunStore(pool)
+    rotations = SQLiteIndustryRotationStore(pool)
+    policies = SQLiteSelectionPolicyStore(pool)
+    runs.init_schema()
+    rotations.init_schema()
+    policies.init_schema()
+    facade = SelectionWorkspaceFacade(
+        RunIndustryAndSecuritySelection(
+            rotation_service=IndustryRotationService(),
+            selection_pipeline=SelectionPipeline(),
+            rotation_writer=rotations,
+            run_writer=runs,
+            policy_writer=policies,
+        ),
+        lake_market=fx.lake_market,
+    )
+
+    class _RecordingAssemble(AssembleSelectionFacts):
+        def __init__(self) -> None:
+            self.requests: list[AssembleSelectionFactsRequest] = []
+
+        def assemble(self, request: AssembleSelectionFactsRequest):
+            # 保真替换：策略门（权重/条件/阈值域）在录制前照常执行，
+            # 否则测试会接受真实引擎必拒的请求体。
+            validate_assembly_policy(request)
+            self.requests.append(request)
+            return bound
+
+    process = _RecordingAssemble()
+
+    class TestProvider(Provider):
+        scope = Scope.APP
+
+        @provide
+        def selection_facade(self) -> SelectionWorkspaceFacade:
+            return facade
+
+        @provide
+        def assemble_process(self) -> AssembleSelectionFacts:
+            return process
+
+        @provide
+        def historical_query(self) -> HistoricalUniverseQuery:
+            return history
+
+        @provide
+        def factor_catalog(self) -> SelectionFactorCatalogQuery:
+            return SelectionFactorCatalogQuery(ALL_FACTOR_SPECS)
+
+    container = make_async_container(TestProvider())
+    app = FastAPI()
+    setup_dishka(container=container, app=app)
+    app.include_router(router, prefix="/api/v1")
+    app.include_router(universe_router, prefix="/api/v1")
+    app.add_exception_handler(APIError, api_error_handler)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        await _assert_historical_scope(client, bound)
+        await _assert_factor_catalog(client)
+        first = await client.post("/api/v1/selections/runs", json=_POLICY_BODY)
+        assert first.status_code == 201, first.text
+        assert (
+            first.json()["data"]["selection_run"]["candidates"][0]["instrument_id"]
+            == 600000
         )
-
-        class _RecordingAssemble(AssembleSelectionFacts):
-            def __init__(self) -> None:
-                self.requests: list[AssembleSelectionFactsRequest] = []
-
-            def assemble(self, request: AssembleSelectionFactsRequest):
-                # 保真替换：策略门（权重/条件/阈值域）在录制前照常执行，
-                # 否则测试会接受真实引擎必拒的请求体。
-                validate_assembly_policy(request)
-                self.requests.append(request)
-                return bound
-
-        process = _RecordingAssemble()
-
-        class TestProvider(Provider):
-            scope = Scope.APP
-
-            @provide
-            def selection_facade(self) -> SelectionWorkspaceFacade:
-                return facade
-
-            @provide
-            def assemble_process(self) -> AssembleSelectionFacts:
-                return process
-
-            @provide
-            def historical_query(self) -> HistoricalUniverseQuery:
-                return history
-
-            @provide
-            def factor_catalog(self) -> SelectionFactorCatalogQuery:
-                return SelectionFactorCatalogQuery(ALL_FACTOR_SPECS)
-
-        container = make_async_container(TestProvider())
-        app = FastAPI()
-        setup_dishka(container=container, app=app)
-        app.include_router(router, prefix="/api/v1")
-        app.include_router(universe_router, prefix="/api/v1")
-        app.add_exception_handler(APIError, api_error_handler)
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://test"
-        ) as client:
-            await _assert_historical_scope(client, bound)
-            await _assert_factor_catalog(client)
-            first = await client.post("/api/v1/selections/runs", json=_POLICY_BODY)
-            assert first.status_code == 201, first.text
-            assert (
-                first.json()["data"]["selection_run"]["candidates"][0]["instrument_id"]
-                == 600000
-            )
-            second = await client.post("/api/v1/selections/runs", json=_POLICY_BODY)
-            assert second.status_code == 201, second.text
-            assert (
-                first.json()["data"]["selection_run"]["run_id"]
-                == second.json()["data"]["selection_run"]["run_id"]
-            )
-            assert len(runs.list_by_spec("admission-test")) == 1
-            assert len(process.requests) == 2
-            await _assert_client_facts_refused(client)
-            # 条件 policy 精确透传到组装请求（字段/算子/值原样到达）。
-            conditioned = await client.post(
-                "/api/v1/selections/runs",
-                json={
-                    **_POLICY_BODY,
-                    "factor_filter_groups": [
-                        {
-                            "conditions": [
-                                {
-                                    "factor_name": "reversal_1w",
-                                    "operator": "gte",
-                                    "value": 0.8,
-                                }
-                            ]
-                        }
-                    ],
-                },
-            )
-            assert conditioned.status_code == 201, conditioned.text
-            lifted = process.requests[-1].factor_filter_groups
-            assert lifted[0][0].factor_name == "reversal_1w"
-            assert lifted[0][0].operator == "gte"
-            assert lifted[0][0].value == 0.8
-            # 非法算子在 transport 层直接拒绝（422），不进入装配。
-            invalid = await client.post(
-                "/api/v1/selections/runs",
-                json={
-                    **_POLICY_BODY,
-                    "factor_filter_groups": [
-                        {
-                            "conditions": [
-                                {
-                                    "factor_name": "reversal_1w",
-                                    "operator": "eq",
-                                    "value": 0.8,
-                                }
-                            ]
-                        }
-                    ],
-                },
-            )
-            assert invalid.status_code == 422, invalid.text
-            # 空条件组同样拒绝。
-            empty_group = await client.post(
-                "/api/v1/selections/runs",
-                json={
-                    **_POLICY_BODY,
-                    "factor_filter_groups": [{"conditions": []}],
-                },
-            )
-            assert empty_group.status_code == 422, empty_group.text
-            # 出域阈值（截面分数秩 [0,1]）服务端拒绝（#740 F2），不再
-            # 静默生成零候选运行。
-            out_of_domain = await client.post(
-                "/api/v1/selections/runs",
-                json={
-                    **_POLICY_BODY,
-                    "factor_filter_groups": [
-                        {
-                            "conditions": [
-                                {
-                                    "factor_name": "liquidity",
-                                    "operator": "gte",
-                                    "value": 1.5,
-                                }
-                            ]
-                        }
-                    ],
-                },
-            )
-            assert out_of_domain.status_code == 422, out_of_domain.text
-        await container.close()
-        pool.close_all()
+        second = await client.post("/api/v1/selections/runs", json=_POLICY_BODY)
+        assert second.status_code == 201, second.text
+        assert (
+            first.json()["data"]["selection_run"]["run_id"]
+            == second.json()["data"]["selection_run"]["run_id"]
+        )
+        assert len(runs.list_by_spec("admission-test")) == 1
+        assert len(process.requests) == 2
+        await _assert_client_facts_refused(client)
+        # 条件 policy 精确透传到组装请求（字段/算子/值原样到达）。
+        conditioned = await client.post(
+            "/api/v1/selections/runs",
+            json={
+                **_POLICY_BODY,
+                "factor_filter_groups": [
+                    {
+                        "conditions": [
+                            {
+                                "factor_name": "reversal_1w",
+                                "operator": "gte",
+                                "value": 0.8,
+                            }
+                        ]
+                    }
+                ],
+            },
+        )
+        assert conditioned.status_code == 201, conditioned.text
+        lifted = process.requests[-1].factor_filter_groups
+        assert lifted[0][0].factor_name == "reversal_1w"
+        assert lifted[0][0].operator == "gte"
+        assert lifted[0][0].value == 0.8
+        # 非法算子在 transport 层直接拒绝（422），不进入装配。
+        invalid = await client.post(
+            "/api/v1/selections/runs",
+            json={
+                **_POLICY_BODY,
+                "factor_filter_groups": [
+                    {
+                        "conditions": [
+                            {
+                                "factor_name": "reversal_1w",
+                                "operator": "eq",
+                                "value": 0.8,
+                            }
+                        ]
+                    }
+                ],
+            },
+        )
+        assert invalid.status_code == 422, invalid.text
+        # 空条件组同样拒绝。
+        empty_group = await client.post(
+            "/api/v1/selections/runs",
+            json={
+                **_POLICY_BODY,
+                "factor_filter_groups": [{"conditions": []}],
+            },
+        )
+        assert empty_group.status_code == 422, empty_group.text
+        # 出域阈值（截面分数秩 [0,1]）服务端拒绝（#740 F2），不再
+        # 静默生成零候选运行。
+        out_of_domain = await client.post(
+            "/api/v1/selections/runs",
+            json={
+                **_POLICY_BODY,
+                "factor_filter_groups": [
+                    {
+                        "conditions": [
+                            {
+                                "factor_name": "liquidity",
+                                "operator": "gte",
+                                "value": 1.5,
+                            }
+                        ]
+                    }
+                ],
+            },
+        )
+        assert out_of_domain.status_code == 422, out_of_domain.text
+    await container.close()
+    pool.close_all()
 
 
 async def _assert_factor_catalog(client):
@@ -256,5 +335,4 @@ async def _assert_historical_scope(client, bound):
         },
     )
     assert historical.status_code == 200, historical.text
-    assert historical.json()["data"]["snapshot_id"] == bound.universe_snapshot_id
     assert historical.json()["data"]["members"][0]["investable"] is True

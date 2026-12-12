@@ -195,10 +195,8 @@ def test_production_analysis_wiring_allowances_are_owned_and_reasoned():
     assert all(allowance.owner for allowance in allowances)
     assert all(allowance.reason for allowance in allowances)
     assert {
-        "packages/application/src/ditto_application/providers.py",
         "packages/application/src/ditto_application/providers_market.py",
         "packages/application/src/ditto_application/providers_command.py",
-        "packages/application/src/ditto_application/providers_portfolio.py",
         "packages/application/src/ditto_application/providers_process.py",
         "packages/application/src/ditto_application/providers_strategy.py",
         "packages/application/src/ditto_application/providers_research_memory.py",
@@ -334,7 +332,6 @@ def test_production_analysis_wiring_allowances_are_owned_and_reasoned():
             "packages/application/src/ditto_application/processes/experiments/"
             "evidence_collector.py"
         ),
-        ("packages/application/src/ditto_application/commands/strategy_governance.py"),
         (
             "packages/application/src/ditto_application/processes/experiments/"
             "_control_runtime.py"
@@ -588,11 +585,12 @@ def test_application_provider_modules_are_allowed_to_wire_analysis():
     )
 
     for rel_path in (
-        "packages/application/src/ditto_application/providers.py",
         "packages/application/src/ditto_application/providers_market.py",
         "packages/application/src/ditto_application/providers_command.py",
-        "packages/application/src/ditto_application/providers_portfolio.py",
+        "packages/application/src/ditto_application/providers_process.py",
         "packages/application/src/ditto_application/providers_strategy.py",
+        "packages/application/src/ditto_application/providers_research_memory.py",
+        "packages/application/src/ditto_application/providers_research_execution.py",
     ):
         assert check_application_analysis_import_allowlist(source, rel_path) == []
 

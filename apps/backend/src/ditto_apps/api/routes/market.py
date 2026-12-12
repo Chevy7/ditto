@@ -36,7 +36,6 @@ from ditto_application.queries.market_context import (
 )
 from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_application.queries.next_day_plans import NextDayPlanQueryService
-from ditto_application.queries.snapshot_readiness import SnapshotReadinessQuery
 from ditto_application.queries.watchlist_quotes import WatchlistQuotesQueryService
 from ditto_kernel.query_clock import QueryClock
 from fastapi import APIRouter, Depends, Path, Query, status
@@ -138,18 +137,8 @@ def _resolve_clock_chart_bounds(
         return clock_end_date, now, False
 
     if clock.phase == "POST_CLOSE":
-        # Historical POST_CLOSE(D): expose day D on both canonical (knowledge_date=D+1)
-        # and retained-snapshot (_daily_knowledge_at=D+1 15:00) paths while clamping
-        # end_date <= D so day D+1 never enters the window.
-        post_close_knowledge = min(
-            datetime.combine(
-                clock_end_date + timedelta(days=1),
-                time(15, 0),
-                tzinfo=_SHANGHAI_TZ,
-            ),
-            now,
-        )
-        return clock_end_date, post_close_knowledge, True
+        # Historical POST_CLOSE(D): Lake v2 QueryClock exposes trade_date <= D directly.
+        return clock_end_date, min(clock_cutoff, now), True
 
     return clock_end_date, min(clock_cutoff, now), True
 
@@ -157,8 +146,8 @@ def _resolve_clock_chart_bounds(
 def _resolve_chart_request_bounds(
     query: MarketChartQuery,
     now: datetime,
-) -> tuple[date, datetime, bool, bool]:
-    """Resolve ``(end_date, effective_now, historical_cutoff, has_clock)``."""
+) -> tuple[date, datetime, bool, QueryClock | None]:
+    """Resolve ``(end_date, effective_now, historical_cutoff, explicit_clock)``."""
     if query.as_of is not None:
         if query.as_of.utcoffset() is None:
             raise UnprocessableEntityError(
@@ -176,14 +165,19 @@ def _resolve_chart_request_bounds(
             query.end_date,
             query.as_of or now,
             query.as_of is not None,
-            False,
+            None,
         )
 
     clock = QueryClock(as_of_date=query.as_of_date, phase=query.phase)
     end_date, effective_now, historical_cutoff = _resolve_clock_chart_bounds(
         query, clock, now
     )
-    return end_date, effective_now, historical_cutoff, True
+    return (
+        end_date,
+        effective_now,
+        historical_cutoff,
+        (clock if query.as_of is None else None),
+    )
 
 
 @router.post(
@@ -199,9 +193,10 @@ async def post_chart(
 ) -> APIResponse[MarketChartResponse]:
     """Read exact retained price and calendar evidence for the chart."""
     now = datetime.now(UTC)
-    effective_end_date, effective_now, historical_cutoff, has_clock = (
+    effective_end_date, effective_now, historical_cutoff, explicit_clock = (
         _resolve_chart_request_bounds(query, now)
     )
+    has_clock = query.as_of_date is not None and query.phase is not None
     instrument = await asyncio.to_thread(metadata.get_instrument, query.instrument_id)
     if instrument is None:
         raise NotFoundError("Instrument not found")
@@ -218,6 +213,7 @@ async def post_chart(
                 allow_experimental_data=query.allow_experimental_data,
                 now=effective_now,
                 historical_cutoff=historical_cutoff,
+                clock=explicit_clock,
                 delisted_on=date.fromisoformat(str(instrument["delist_date"]))
                 if not historical_cutoff and instrument.get("delist_date")
                 else None,
@@ -360,14 +356,13 @@ def _optional_query_clock_params(
 @inject
 async def get_market_context(
     facade: Annotated[MarketContextFacade, FromComponent()],
-    readiness: Annotated[SnapshotReadinessQuery, FromComponent()],
     as_of: datetime,
     knowledge_cutoff: datetime,
     publication_cutoff: datetime,
     source_snapshot_id: Annotated[list[str] | None, Query()] = None,
     query_clock: QueryClock | None = Depends(_optional_query_clock_params),
 ) -> APIResponse[MarketContextResponse]:
-    """Read one market context from explicit or server-resolved snapshots."""
+    """Read one market context from explicit or Lake v2 server-resolved snapshots."""
     resolved_clock = query_clock if isinstance(query_clock, QueryClock) else None
     resolved = tuple(source_snapshot_id or ())
     try:
@@ -384,12 +379,6 @@ async def get_market_context(
             effective_as_of = min(as_of, clock_dt)
             effective_knowledge_cutoff = min(knowledge_cutoff, clock_dt)
             effective_publication_cutoff = min(publication_cutoff, clock_dt)
-        if not resolved:
-            resolved = await asyncio.to_thread(
-                readiness.market_context_snapshot_ids,
-                as_of=effective_as_of,
-                knowledge_cutoff=effective_knowledge_cutoff,
-            )
         view = await asyncio.to_thread(
             facade.get_context,
             MarketContextRequest(
@@ -397,6 +386,7 @@ async def get_market_context(
                 knowledge_cutoff=effective_knowledge_cutoff,
                 publication_cutoff=effective_publication_cutoff,
                 source_snapshot_ids=resolved,
+                clock=resolved_clock,
             ),
         )
     except (AppQueryError, ValueError) as exc:
@@ -491,7 +481,6 @@ async def post_bars(
         asset_class=query.asset_class,
         allow_experimental_data=query.allow_experimental_data,
         limit=query.limit,
-        released=True,
     )
 
     # 转换为模型列表

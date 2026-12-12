@@ -1,15 +1,15 @@
 """Pytest configuration for integration tests.
 
-这个文件为 tests/integration/ 目录下的所有测试自动添加 @pytest.mark.integration marker。
+这个文件为 tests/integration/ 目录下的测试提供隔离的环境与 session 级基础设施。
 """
+
+from __future__ import annotations
 
 import os
 from collections.abc import Generator
 from pathlib import Path
 
 import pytest
-from prefect.testing.utilities import prefect_test_harness
-from prometheus_client import CollectorRegistry
 
 
 @pytest.fixture(autouse=True)
@@ -22,9 +22,10 @@ def set_test_database_path(tmp_path: Path) -> Generator[None]:
     original_environment = os.environ.get("ENVIRONMENT")
     original_sqlite_path = os.environ.get("SQLITE_PATH")
     original_data_root = os.environ.get("DATA_ROOT")
+    set_pytest_current_test = "PYTEST_CURRENT_TEST" not in os.environ
 
     # 确保 pytest 环境变量已设置（用于观察性系统）
-    if "PYTEST_CURRENT_TEST" not in os.environ:
+    if set_pytest_current_test:
         os.environ["PYTEST_CURRENT_TEST"] = "test"
 
     # 强制使用 testing 配置，避免读取开发目录中的历史数据
@@ -38,41 +39,27 @@ def set_test_database_path(tmp_path: Path) -> Generator[None]:
     # 确保目录存在
     test_db_path.parent.mkdir(parents=True, exist_ok=True)
 
-    yield
+    try:
+        yield
+    finally:
+        # 清理环境变量
+        if set_pytest_current_test:
+            os.environ.pop("PYTEST_CURRENT_TEST", None)
 
-    # 清理环境变量
-    if original_sqlite_path is None:
-        os.environ.pop("SQLITE_PATH", None)
-    else:
-        os.environ["SQLITE_PATH"] = original_sqlite_path
+        if original_sqlite_path is None:
+            os.environ.pop("SQLITE_PATH", None)
+        else:
+            os.environ["SQLITE_PATH"] = original_sqlite_path
 
-    if original_data_root is None:
-        os.environ.pop("DATA_ROOT", None)
-    else:
-        os.environ["DATA_ROOT"] = original_data_root
+        if original_data_root is None:
+            os.environ.pop("DATA_ROOT", None)
+        else:
+            os.environ["DATA_ROOT"] = original_data_root
 
-    if original_environment is None:
-        os.environ.pop("ENVIRONMENT", None)
-    else:
-        os.environ["ENVIRONMENT"] = original_environment
-
-
-@pytest.fixture
-def metrics_registry() -> CollectorRegistry:
-    """提供内存 Registry（不依赖外部服务）。
-
-    使用方式:
-        def test_metrics(metrics_registry):
-            from prometheus_client import Counter
-            counter = Counter("api_requests", "API 请求计数", registry=metrics_registry)
-            counter.inc()
-            # 验证指标值
-            for metric in metrics_registry.collect():
-                for sample in metric.samples:
-                    if sample.name == "api_requests_total":
-                        assert sample.value == 1.0
-    """
-    return CollectorRegistry()
+        if original_environment is None:
+            os.environ.pop("ENVIRONMENT", None)
+        else:
+            os.environ["ENVIRONMENT"] = original_environment
 
 
 @pytest.fixture(scope="session")
@@ -84,18 +71,32 @@ def prefect_test_session() -> Generator[None]:
     - 但 Prefect server.stop() 在 atexit 时记录日志
     - 导致 Rich Console 尝试写入已关闭的文件句柄
     """
-    import os
+    from prefect.testing.utilities import prefect_test_harness
+
+    original_colors = os.environ.get("PREFECT_LOGGING_COLORS")
+    original_level = os.environ.get("PREFECT_SERVER_LOGGING_LEVEL")
 
     # 禁用 Prefect 控制台日志，避免 Rich Console I/O 错误
     os.environ["PREFECT_LOGGING_COLORS"] = "False"
     os.environ["PREFECT_SERVER_LOGGING_LEVEL"] = "CRITICAL"
 
-    with prefect_test_harness(server_startup_timeout=30):
-        yield
+    try:
+        with prefect_test_harness(server_startup_timeout=30):
+            yield
+    finally:
+        if original_colors is None:
+            os.environ.pop("PREFECT_LOGGING_COLORS", None)
+        else:
+            os.environ["PREFECT_LOGGING_COLORS"] = original_colors
+
+        if original_level is None:
+            os.environ.pop("PREFECT_SERVER_LOGGING_LEVEL", None)
+        else:
+            os.environ["PREFECT_SERVER_LOGGING_LEVEL"] = original_level
 
 
 @pytest.fixture(scope="session", autouse=True)
-def configure_observability_for_testing() -> None:
+def configure_observability_for_testing() -> Generator[None]:
     """配置观察性系统用于测试环境（禁用日志输出到 stdout）.
 
     解决 CliRunner I/O 错误：
@@ -113,12 +114,16 @@ def configure_observability_for_testing() -> None:
     )
 
     reset_for_testing()
-    register_app_metric_definitions()
-    config = ObservabilityConfig(
-        environment=Environment.TESTING,
-        pytest_running=True,  # 关键：跳过 stdout handler 配置
-    )
-    init(config, force=True)
+    try:
+        register_app_metric_definitions()
+        config = ObservabilityConfig(
+            environment=Environment.TESTING,
+            pytest_running=True,  # 关键：跳过 stdout handler 配置
+        )
+        init(config, force=True)
+        yield
+    finally:
+        reset_for_testing()
 
 
 # 集成目录的 serial 由根 layering 规则赋予（tests/integration ⇒ integration+serial）；

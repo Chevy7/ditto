@@ -6,8 +6,8 @@ from typing import cast
 
 import pytest
 from dishka import make_container
-from ditto_apps.registry.infra import ConfigProvider
 from ditto_apps.registry.infra import config as config_module
+from ditto_apps.registry.infra.config import ConfigProvider
 from ditto_data.config import (
     DataSourceSettings,
     FileStorageSettings,

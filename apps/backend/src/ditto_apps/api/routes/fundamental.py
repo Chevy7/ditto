@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import date as date_type
-from typing import Annotated
+from typing import Annotated, TypedDict
 
 import polars as pl
 from dishka import FromComponent
@@ -49,7 +49,11 @@ def _reject_future_date(value: date_type | None, field_name: str) -> None:
         raise FutureDateError(field_name=field_name, date_value=value.isoformat())
 
 
-def _experimental_kwargs(allow_experimental_data: bool) -> dict[str, bool]:
+class _ExperimentalKwargs(TypedDict, total=False):
+    allow_experimental_data: bool
+
+
+def _experimental_kwargs(allow_experimental_data: bool) -> _ExperimentalKwargs:
     if allow_experimental_data:
         return {"allow_experimental_data": True}
     return {}
@@ -326,7 +330,7 @@ async def get_indicators(
         params.start_date.isoformat(),
         params.end_date.isoformat(),
         params.as_of_date.isoformat() if params.as_of_date else None,
-        **{"allow_experimental_data": params.allow_experimental_data},
+        allow_experimental_data=params.allow_experimental_data,
     )
     return APIResponse(
         data=DisclosureRowsResponse(
@@ -366,7 +370,7 @@ async def get_earnings_express(
         ticker,
         start_date.isoformat(),
         end_date.isoformat(),
-        **{"allow_experimental_data": allow_experimental_data},
+        allow_experimental_data=allow_experimental_data,
     )
     return APIResponse(
         data=DisclosureRowsResponse(
@@ -406,7 +410,7 @@ async def get_earnings_forecast(
         ticker,
         start_date.isoformat(),
         end_date.isoformat(),
-        **{"allow_experimental_data": allow_experimental_data},
+        allow_experimental_data=allow_experimental_data,
     )
     return APIResponse(
         data=DisclosureRowsResponse(

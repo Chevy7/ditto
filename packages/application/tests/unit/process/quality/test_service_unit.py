@@ -14,15 +14,16 @@ class TestCheckDataQualityHandlerInit:
         handler = CheckDataQualityHandler(engine=mock_quality_engine)
         assert handler._engine is mock_quality_engine
 
-    def test_init_with_quarantine_writer(
-        self, mock_quality_engine, mock_quarantine_writer
-    ) -> None:
-        """带 quarantine_writer 初始化."""
+    def test_init_with_quarantine_writer(self, mock_quality_engine) -> None:
+        """带 control_store 初始化."""
+        from unittest.mock import MagicMock
+
+        control_store = MagicMock()
         handler = CheckDataQualityHandler(
-            engine=mock_quality_engine, quarantine_writer=mock_quarantine_writer
+            engine=mock_quality_engine, control_store=control_store
         )
         assert handler._engine is mock_quality_engine
-        assert handler._quarantine_writer is mock_quarantine_writer
+        assert handler._control_store is control_store
 
 
 @pytest.mark.unit
@@ -185,12 +186,13 @@ class TestQuarantineData:
         mock_quality_engine,
         sample_primary_df,
         sample_dq_result_with_issues,
-        mock_quarantine_writer,
     ) -> None:
-        """测试 quarantine_writer.save_failed_data 被调用."""
-        # Arrange
+        """测试 control_store.record_dq_anomaly 被调用."""
+        from unittest.mock import MagicMock
+
+        control_store = MagicMock()
         handler = CheckDataQualityHandler(
-            engine=mock_quality_engine, quarantine_writer=mock_quarantine_writer
+            engine=mock_quality_engine, control_store=control_store
         )
         mock_quality_engine.check.return_value = sample_dq_result_with_issues
 
@@ -198,11 +200,8 @@ class TestQuarantineData:
 
         cmd = CheckDataQualityCommand(df=sample_primary_df, dataset="stock_daily")
 
-        # Act
         handler.handle(cmd)
 
-        # Assert - 验证 quarantine store 被调用
-        # 每个 issue 应该调用一次 save_failed_data
-        assert mock_quarantine_writer.save_failed_data.call_count == len(
+        assert control_store.record_dq_anomaly.call_count == len(
             sample_dq_result_with_issues.issues
         )

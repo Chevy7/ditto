@@ -8,6 +8,7 @@ from datetime import date
 from pathlib import Path
 
 from ditto_data.config import DataSourceSettings
+from ditto_data.quality.lake_dq_gate import LakeDQGateService
 from ditto_data.services.lake_v2_runtime import (
     WaveFetchBatch,
     build_lake_v2_bootstrap_fetchers,
@@ -112,6 +113,7 @@ def build_v2_cli_services(
     scheduler = DataLakeWaveScheduler(
         control_store=bundle.control_store,
         lake_writer=bundle.partition_writer,
+        lake_reader=bundle.partition_reader,
         backup_service=bundle.backup_service,
         task_handlers={
             key: _adapt_wave_handler(fn) for key, fn in raw_handlers.items()
@@ -160,6 +162,7 @@ def run_v2_cli_bootstrap(
         control_store=bundle.control_store,
         lake_writer=bundle.partition_writer,
         doctor=doctor,
+        dq_gate=LakeDQGateService(control_store=bundle.control_store),
         sources=BootstrapSources(
             calendar_fetcher=fetchers.calendar_fetcher,
             instrument_fetcher=fetchers.instrument_fetcher,

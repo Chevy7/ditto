@@ -55,7 +55,7 @@ export async function prepareHistory(page: Page, window: HistoricalWindow, error
 	} else {
 		expect(result.ok(), body).toBe(true);
 		const id: string = JSON.parse(body).data_version_id;
-		expect(id).toMatch(/^[a-f0-9]{64}$/);
+		expect(id).toMatch(/^(?:[a-f0-9]{64}|lake-v2:[a-z0-9_]+:gen-[0-9]+)$/);
 		return id;
 	}
 }

@@ -7,7 +7,6 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal, cast
 
-from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_kernel.identity import InstrumentId
 from ditto_portfolio.portfolio_comparison import (
     NormalizedPortfolio,
@@ -22,6 +21,7 @@ from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
 )
 
 from ditto_application.exceptions import AppQueryError
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.account_ledger import AccountLedgerQuery
 from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_application.queries.portfolio_comparison import PortfolioComparisonRequest
@@ -35,6 +35,12 @@ from ditto_application.queries.published_valuation import (
     PublishedValuation,
     target_publication_version,
 )
+
+__all__ = [
+    "ETFAllocationReviewRequest",
+    "ETFAllocationReviewView",
+    "GetETFAllocationReviewQuery",
+]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -136,12 +142,12 @@ class GetETFAllocationReviewQuery:
         artifacts: StrategyArtifactService,
         accounts: AccountLedgerQuery,
         metadata: MetadataQueryFacade,
-        canonical: CanonicalDataService,
+        lake_market: LakeMarketReader,
     ) -> None:
         self._artifacts = artifacts
         self._accounts = accounts
         self._metadata = metadata
-        self._canonical = canonical
+        self._lake_market = lake_market
 
     def get(self, request: ETFAllocationReviewRequest) -> ETFAllocationReviewView:
         """Return a comparison only when all required evidence is visible."""
@@ -220,7 +226,7 @@ class GetETFAllocationReviewQuery:
         )
         day = date.fromisoformat(request.as_of)
         valuation = PublishedValuation(
-            self._canonical,
+            self._lake_market,
             request.data_version_ids,
             start=day,
             end=day,

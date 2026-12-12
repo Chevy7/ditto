@@ -20,9 +20,9 @@ def test_main_help() -> None:
     assert result.exit_code == 0
     assert "Ditto" in result.stdout
     assert "init" in result.stdout
-    assert "ingest" in result.stdout
-    assert "backfill" in result.stdout
+    assert "data" in result.stdout
     assert "query" in result.stdout
+    assert "ops" in result.stdout
     assert "version" in result.stdout
 
 
@@ -49,20 +49,15 @@ def test_init_help() -> None:
     assert "db" in result.stdout
 
 
-def test_ingest_help() -> None:
-    """测试 ingest 命令组帮助."""
-    result = runner.invoke(app, ["ingest", "--help"])
+def test_data_help() -> None:
+    """测试 Data Layer v2 data 命令组帮助."""
+    result = runner.invoke(app, ["data", "--help"])
     assert result.exit_code == 0
-    assert "metadata" in result.stdout
-    assert "market" in result.stdout
-
-
-def test_backfill_help() -> None:
-    """测试 backfill 命令组帮助."""
-    result = runner.invoke(app, ["backfill", "--help"])
-    assert result.exit_code == 0
-    assert "metadata" in result.stdout
-    assert "market" in result.stdout
+    assert "probe-proxy" in result.stdout
+    assert "doctor" in result.stdout
+    assert "wave" in result.stdout
+    assert "backup" in result.stdout
+    assert "bootstrap" in result.stdout
 
 
 def test_query_help() -> None:

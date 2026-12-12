@@ -1,501 +1,291 @@
-"""Capital domain store with dedicated query/write methods."""
+"""
+CapitalStore - Data Layer v2 PIT capital, valuation & smart-money query facade.
+
+Reads strictly from Tier 1 Parquet Lake via :class:`LakeQueryService` under
+:class:`ditto_kernel.query_clock.QueryClock`. Retired datasets
+(``top10_holders``, ``top10_floatholders``, ``hk_hold``, ``hsgt_top10``)
+are permanently removed.
+"""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date
-from pathlib import Path
-from typing import Any
 
 import polars as pl
-from ditto_platform.foundation import OnDuplicate, logger
+from ditto_kernel.query_clock import QueryClock
 
-from ditto_data.services.deps import CapitalReaders, CapitalWriters
-from ditto_data.storage.capital.version_eligibility import publish_correction
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.state.control_store import StateControlStore
+
+__all__ = ["CapitalStore"]
+
+
+def _parse_date_opt(value: date | str | None) -> date | None:
+    if value is None:
+        return None
+    if isinstance(value, date):
+        return value
+    return date.fromisoformat(str(value)[:10])
 
 
 class CapitalStore:
-    """
-    Capital domain unified store.
-
-    Thin wrapper around Reader/Writer components with dependency injection.
-    Delegates all operations to the underlying readers and writers.
-
-    跨年分片与同年分区写入锁统一收口在 ParquetDatasetWriter.write
-    （审计 #684 批B #7/#14）。
-    """
+    """Tier 1 Parquet Lake capital & smart-money query facade."""
 
     def __init__(
         self,
-        read_ports: CapitalReaders,
-        write_ports: CapitalWriters,
+        *,
+        lake_query: LakeQueryService,
+        control_store: StateControlStore,
     ) -> None:
-        """
-        Initialize CapitalStore.
+        self._lake = lake_query
+        self._store = control_store
 
-        Args:
-            read_ports: Capital domain read ports (all readers).
-            write_ports: Capital domain write ports (all writers).
-
-        """
-        self._read_ports = read_ports
-        self._write_ports = write_ports
-
-        logger.debug(
-            "CapitalStore initialized",
-            event="capital_store_init_complete",
-        )
-
-    @staticmethod
-    def publish_correction(data_root: Path, report: dict[str, Any]) -> str:
-        """发布普通查询共用的版本资格，并保留完整影响证据。"""
-        return publish_correction(data_root, report)
-
-    # Query methods (get_*)
-
-    def get_margin_trading(self, instrument_id: int, as_of_date: date) -> pl.DataFrame:
-        """
-        Query margin trading data for an instrument.
-
-        Args:
-            instrument_id: The instrument ID to query.
-            as_of_date: The point-in-time query date.
-
-        Returns:
-            DataFrame with margin trading data.
-
-        """
-        return self._read_ports.margin_trading.get(instrument_id, as_of_date)
-
-    def get_pledge_ratio(self, instrument_id: int, as_of_date: date) -> pl.DataFrame:
-        """
-        Query pledge ratio data for an instrument.
-
-        Args:
-            instrument_id: The instrument ID to query.
-            as_of_date: The point-in-time query date.
-
-        Returns:
-            DataFrame with pledge ratio data.
-
-        """
-        return self._read_ports.pledge_ratio.get(instrument_id, as_of_date)
+    def _resolve_clock(
+        self,
+        dataset_key: str,
+        clock: QueryClock | None,
+        asof: date | str | None = None,
+    ) -> QueryClock:
+        if clock is not None:
+            return clock
+        asof_d = _parse_date_opt(asof)
+        if asof_d is not None:
+            return QueryClock.post_close(asof_d)
+        wm = self._store.get_watermark(dataset_key)
+        if wm is not None and wm.latest_business_date is not None:
+            return QueryClock.post_close(wm.latest_business_date)
+        msg = f"Cannot resolve QueryClock for {dataset_key!r}"
+        raise ValueError(msg)
 
     def get_valuation_metrics(
-        self, instrument_id: int, as_of_date: date
+        self,
+        *,
+        clock: QueryClock | None = None,
+        instrument_ids: Sequence[int] | None = None,
+        start: date | str | None = None,
+        end: date | str | None = None,
     ) -> pl.DataFrame:
-        """
-        Query valuation metrics data for an instrument.
+        """Query daily basic valuation metrics (``equity_daily_basic``)."""
+        resolved = self._resolve_clock("equity_daily_basic", clock, end)
+        return self._lake.query(
+            "equity_daily_basic",
+            clock=resolved,
+            start_date=_parse_date_opt(start),
+            end_date=_parse_date_opt(end),
+            instrument_ids=instrument_ids,
+        )
 
-        Args:
-            instrument_id: The instrument ID to query.
-            as_of_date: The point-in-time query date.
-
-        Returns:
-            DataFrame with valuation metrics data.
-
-        """
-        return self._read_ports.valuation_metrics.get(instrument_id, as_of_date)
-
-    def get_index_composition(self, index_id: str, as_of_date: date) -> pl.DataFrame:
-        """
-        Query index composition data for an index.
-
-        Args:
-            index_id: The index ID to query.
-            as_of_date: The point-in-time query date.
-
-        Returns:
-            DataFrame with index composition data.
-
-        """
-        return self._read_ports.index_composition.get(index_id, as_of_date)
-
-    # Write methods (save_*)
-
-    def validate_margin_trading_rows(self, df: pl.DataFrame) -> None:
-        """Apply storage row constraints without starting a write."""
-        self._write_ports.margin_trading.validate_rows(df)
-
-    def verify_existing_margin_trading_rows(self, df: pl.DataFrame) -> None:
-        """Verify that retained margin rows already match the canonical PIT store."""
-        self._write_ports.margin_trading.verify_existing_rows(df)
-
-    def save_margin_trading(
+    def get_moneyflow(
         self,
-        df: pl.DataFrame,
-        on_duplicate: OnDuplicate = OnDuplicate.KEEP_FIRST,
-    ) -> int:
-        """
-        Save margin trading data.
+        *,
+        clock: QueryClock | None = None,
+        instrument_ids: Sequence[int] | None = None,
+        start: date | str | None = None,
+        end: date | str | None = None,
+    ) -> pl.DataFrame:
+        """Query individual stock capital flow (``equity_moneyflow``)."""
+        resolved = self._resolve_clock("equity_moneyflow", clock, end)
+        return self._lake.query(
+            "equity_moneyflow",
+            clock=resolved,
+            start_date=_parse_date_opt(start),
+            end_date=_parse_date_opt(end),
+            instrument_ids=instrument_ids,
+        )
 
-        Args:
-            df: DataFrame with margin trading data to save.
-            on_duplicate: 冲突策略（KEEP_FIRST 忽略冲突行；KEEP_LAST
-                同主键后写覆盖——force 重取的值修正收敛依赖它）.
-
-        Returns:
-            Number of records written.
-
-        """
-        return self._write_ports.margin_trading.write(df, on_duplicate=on_duplicate)
-
-    def save_pledge_ratio(self, df: pl.DataFrame) -> int:
-        """
-        Save pledge ratio data.
-
-        Args:
-            df: DataFrame with pledge ratio data to save.
-
-        Returns:
-            Number of records written.
-
-        """
-        return self._write_ports.pledge_ratio.write(df)
-
-    def save_valuation_metrics(
-        self, df: pl.DataFrame, on_duplicate: OnDuplicate = OnDuplicate.KEEP_FIRST
-    ) -> int:
-        """
-        Save valuation metrics data.
-
-        Args:
-            df: DataFrame with valuation metrics data to save.
-            on_duplicate: Policy for rows with the same trade and effective dates.
-
-        Returns:
-            Number of records written.
-
-        """
-        if on_duplicate is OnDuplicate.KEEP_FIRST:
-            return self._write_ports.valuation_metrics.write(df)
-        return self._write_ports.valuation_metrics.write(df, on_duplicate=on_duplicate)
-
-    def save_index_composition(self, df: pl.DataFrame) -> int:
-        """
-        Save index composition data.
-
-        Args:
-            df: DataFrame with index composition data to save.
-
-        Returns:
-            Number of records written.
-
-        """
-        return self._write_ports.index_composition.write(df)
-
-    def save_index_valuation(
+    def get_cyq_perf(
         self,
-        df: pl.DataFrame,
-        year: int,
-        on_duplicate: OnDuplicate = OnDuplicate.ERROR,
-    ) -> int:
-        """Save index daily valuation rows (market cap in 元, shares in 股)."""
-        writer = self._write_ports.index_valuation
-        if writer is None:
-            raise ValueError("index_valuation writer not configured")
-        result = writer.write(df, year, on_duplicate=on_duplicate)
-        return result.added + result.updated
+        *,
+        clock: QueryClock | None = None,
+        instrument_ids: Sequence[int] | None = None,
+        start: date | str | None = None,
+        end: date | str | None = None,
+    ) -> pl.DataFrame:
+        """Query chip-distribution metrics (``equity_cyq_perf``)."""
+        resolved = self._resolve_clock("equity_cyq_perf", clock, end)
+        return self._lake.query(
+            "equity_cyq_perf",
+            clock=resolved,
+            start_date=_parse_date_opt(start),
+            end_date=_parse_date_opt(end),
+            instrument_ids=instrument_ids,
+        )
 
-    def save_index_weight(self, df: pl.DataFrame) -> int:
-        """Save canonical effective-dated index weights."""
-        return self._write_ports.index_composition.write(df)
-
-    # ── #518/#519/#520/#523 日频资金面/席位/北向/筹码（parquet 追加观察）──
-
-    def save_moneyflow(
+    def get_margin_trading(
         self,
-        df: pl.DataFrame,
-        year: int,
-        on_duplicate: OnDuplicate = OnDuplicate.ERROR,
-    ) -> int:
-        """Save moneyflow rows（金额万元/量手）."""
-        writer = self._write_ports.moneyflow
-        if writer is None:
-            raise ValueError("moneyflow writer not configured")
-        result = writer.write(df, year, on_duplicate=on_duplicate)
-        return result.added + result.updated
-
-    def save_cyq_perf(
-        self,
-        df: pl.DataFrame,
-        year: int,
-        on_duplicate: OnDuplicate = OnDuplicate.ERROR,
-    ) -> int:
-        """Save daily chip performance rows（价格元/winner_rate %）."""
-        writer = self._write_ports.cyq_perf
-        if writer is None:
-            raise ValueError("cyq_perf writer not configured")
-        result = writer.write(df, year, on_duplicate=on_duplicate)
-        return result.added + result.updated
-
-    def save_hk_hold(
-        self,
-        df: pl.DataFrame,
-        year: int,
-        on_duplicate: OnDuplicate = OnDuplicate.ERROR,
-    ) -> int:
-        """Save northbound holding rows（vol 股/ratio %）."""
-        writer = self._write_ports.hk_hold
-        if writer is None:
-            raise ValueError("hk_hold writer not configured")
-        result = writer.write(df, year, on_duplicate=on_duplicate)
-        return result.added + result.updated
-
-    def save_hsgt_top10(
-        self,
-        df: pl.DataFrame,
-        year: int,
-        on_duplicate: OnDuplicate = OnDuplicate.ERROR,
-    ) -> int:
-        """Save HSGT top-10 rows（金额元；改制后买/卖/净为 null）."""
-        writer = self._write_ports.hsgt_top10
-        if writer is None:
-            raise ValueError("hsgt_top10 writer not configured")
-        result = writer.write(df, year, on_duplicate=on_duplicate)
-        return result.added + result.updated
-
-    def save_top_list(
-        self,
-        df: pl.DataFrame,
-        year: int,
-        on_duplicate: OnDuplicate = OnDuplicate.ERROR,
-    ) -> int:
-        """Save dragon-tiger stock rows（金额元，reason 进主键）."""
-        writer = self._write_ports.top_list
-        if writer is None:
-            raise ValueError("top_list writer not configured")
-        result = writer.write(df, year, on_duplicate=on_duplicate)
-        return result.added + result.updated
-
-    def save_top_inst(
-        self,
-        df: pl.DataFrame,
-        year: int,
-        on_duplicate: OnDuplicate = OnDuplicate.ERROR,
-    ) -> int:
-        """Save dragon-tiger seat rows（金额元，exalter+side 进主键）."""
-        writer = self._write_ports.top_inst
-        if writer is None:
-            raise ValueError("top_inst writer not configured")
-        result = writer.write(df, year, on_duplicate=on_duplicate)
-        return result.added + result.updated
-
-    def save_top10_holders(
-        self,
-        df: pl.DataFrame,
-        year: int,
-        on_duplicate: OnDuplicate = OnDuplicate.ERROR,
-    ) -> int:
-        """
-        Save top-10 holder rows（hold_amount 股/比率 %，#627）.
-
-        report_date 跨年分片由 ParquetDatasetWriter 统一处理：年报/Q4
-        行报告期与公告年跨年时，行须落报告期年的分区（#627 F1）。
-        """
-        writer = self._write_ports.top10_holders
-        if writer is None:
-            raise ValueError("top10_holders writer not configured")
+        *,
+        clock: QueryClock | None = None,
+        instrument_ids: Sequence[int] | None = None,
+        start: date | str | None = None,
+        end: date | str | None = None,
+    ) -> pl.DataFrame:
+        """Query margin-trading records (D+1 PRE_OPEN visibility enforced)."""
+        resolved = self._resolve_clock("smart_pledge_margin", clock, end)
+        df = self._lake.query(
+            "smart_pledge_margin",
+            clock=resolved,
+            start_date=_parse_date_opt(start),
+            end_date=_parse_date_opt(end),
+            instrument_ids=instrument_ids,
+        )
         if df.is_empty():
-            return 0
-        result = writer.write(df, year, on_duplicate=on_duplicate)
-        return result.added + result.updated
+            return df
+        filtered = df.filter(pl.col("record_type") == "margin")
+        if filtered.is_empty():
+            return filtered
+        return filtered.sort(
+            ["trade_date", "instrument_id"],
+            descending=[True, False],
+            nulls_last=True,
+        )
 
-    def save_top10_floatholders(
+    def get_pledge_ratio(
         self,
-        df: pl.DataFrame,
-        year: int,
-        on_duplicate: OnDuplicate = OnDuplicate.ERROR,
-    ) -> int:
-        """Save top-10 float holder rows（#627，分片语义同 save_top10_holders）."""
-        writer = self._write_ports.top10_floatholders
-        if writer is None:
-            raise ValueError("top10_floatholders writer not configured")
+        *,
+        clock: QueryClock | None = None,
+        instrument_ids: Sequence[int] | None = None,
+        start: date | str | None = None,
+        end: date | str | None = None,
+    ) -> pl.DataFrame:
+        """Query share-pledge ratio records."""
+        resolved = self._resolve_clock("smart_pledge_margin", clock, end)
+        df = self._lake.query(
+            "smart_pledge_margin",
+            clock=resolved,
+            start_date=_parse_date_opt(start),
+            end_date=_parse_date_opt(end),
+            instrument_ids=instrument_ids,
+        )
         if df.is_empty():
-            return 0
-        result = writer.write(df, year, on_duplicate=on_duplicate)
-        return result.added + result.updated
-
-    def get_moneyflows(self, start: str, end: str) -> pl.DataFrame:
-        """Read market-wide moneyflow rows（L3 巡检用）."""
-        reader = self._read_ports.moneyflow
-        if reader is None:
-            raise ValueError("moneyflow reader not configured")
-        return reader.read(start_date=start, end_date=end)
-
-    def get_moneyflow(self, instrument_id: int, start: str, end: str) -> pl.DataFrame:
-        """
-        逐标的资金流窗口读（万元/手；#658 批次3 画像链）.
-
-        当前 knowledge_date=映射层自然日 T+1（确定性，重取同键原位替换，
-        生产通路无多版本）；latest_available 收敛到最新 knowledge_date
-        （#628 词表；#667）是防御性统一——kd 策略若改为摄取日锚
-        （如 index_valuation）即产生真实多版本，读取语义不变。
-        """
-        reader = self._read_ports.moneyflow
-        if reader is None:
-            raise ValueError("moneyflow reader not configured")
-        frame = reader.read(
-            instrument_ids=[instrument_id], start_date=start, end_date=end
-        )
-        if frame.is_empty():
-            return frame
-        return (
-            frame.sort("knowledge_date")
-            .unique(subset=["instrument_id", "trade_date"], keep="last")
-            .sort("trade_date")
+            return df
+        filtered = df.filter(pl.col("record_type") != "margin")
+        if filtered.is_empty():
+            return filtered
+        return filtered.sort(
+            ["trade_date", "instrument_id"],
+            descending=[True, False],
+            nulls_last=True,
         )
 
-    def get_top_list(self, instrument_id: int, start: str, end: str) -> pl.DataFrame:
-        """逐标的龙虎榜窗口读（金额元；事件按 reason 独立成行）."""
-        reader = self._read_ports.top_list
-        if reader is None:
-            raise ValueError("top_list reader not configured")
-        frame = reader.read(
-            instrument_ids=[instrument_id], start_date=start, end_date=end
-        )
-        return frame if frame.is_empty() else frame.sort(["trade_date", "reason"])
-
-    def get_top_inst(self, instrument_id: int, start: str, end: str) -> pl.DataFrame:
-        """逐标的龙虎榜席位窗口读（单边 null 保真；席位≠总仓位）."""
-        reader = self._read_ports.top_inst
-        if reader is None:
-            raise ValueError("top_inst reader not configured")
-        frame = reader.read(
-            instrument_ids=[instrument_id], start_date=start, end_date=end
-        )
-        return (
-            frame
-            if frame.is_empty()
-            else frame.sort(["trade_date", "reason", "side", "exalter"])
-        )
-
-    def get_margin_trading_range(
+    def get_top_list_inst(
         self,
-        instrument_id: int,
-        start: str,
-        end: str,
-        as_of_date: date | None = None,
+        *,
+        clock: QueryClock | None = None,
+        instrument_ids: Sequence[int] | None = None,
+        start: date | str | None = None,
+        end: date | str | None = None,
     ) -> pl.DataFrame:
-        """逐标的两融窗口读（PIT 可选；修订收敛到 knowledge 最新版本）."""
-        return self._read_ports.margin_trading.get_range(
-            instrument_id,
-            start_date=date.fromisoformat(start) if start else None,
-            end_date=date.fromisoformat(end) if end else None,
-            as_of_date=as_of_date,
+        """Query dragon-tiger institutional seats (``smart_top_list_inst``)."""
+        resolved = self._resolve_clock("smart_top_list_inst", clock, end)
+        return self._lake.query(
+            "smart_top_list_inst",
+            clock=resolved,
+            start_date=_parse_date_opt(start),
+            end_date=_parse_date_opt(end),
+            instrument_ids=instrument_ids,
         )
 
-    def get_cyq_perfs(self, start: str, end: str) -> pl.DataFrame:
-        """Read market-wide chip performance rows（L3 巡检用）."""
-        reader = self._read_ports.cyq_perf
-        if reader is None:
-            raise ValueError("cyq_perf reader not configured")
-        return reader.read(start_date=start, end_date=end)
-
-    # ── #658 批次4b 消费接线：北向双库/持仓双榜读取 ──────────────────────
-
-    def get_hk_hold(self, instrument_id: int, start: str, end: str) -> pl.DataFrame:
-        """
-        逐标的北向持股窗口读（vol 股/ratio %；latest_available 收敛）.
-
-        知识日分段 2024-08-19（日频制度段=次交易日；季度段=官方披露
-        发布日，#693；已撤销的旧锚由 reader 排除）——有效修订收敛到
-        最新 knowledge_date 版本（镜像 get_moneyflow；#628 词表），否则
-        存量多版本会向窗口读重复行。2024-08-19 后非季末无行＝制度性
-        缺席不是缺口。
-        """
-        reader = self._read_ports.hk_hold
-        if reader is None:
-            raise ValueError("hk_hold reader not configured")
-        frame = reader.read(
-            instrument_ids=[instrument_id], start_date=start, end_date=end
-        )
-        if frame.is_empty():
-            return frame
-        return (
-            frame.sort("knowledge_date")
-            .unique(subset=["instrument_id", "trade_date"], keep="last")
-            .sort("trade_date")
-        )
-
-    def get_hsgt_top10s(
-        self, start: str, end: str, market_type: str | None = None
+    def get_index_weights(
+        self,
+        *,
+        clock: QueryClock | None = None,
+        index_code: str | None = None,
+        start: date | str | None = None,
+        end: date | str | None = None,
     ) -> pl.DataFrame:
-        """
-        市场级沪深港通十大成交窗口读（每日 20 行事件型）.
-
-        2024-08-19 改制后 buy/sell/net_amount 官方停披——null 保留不填零。
-        """
-        reader = self._read_ports.hsgt_top10
-        if reader is None:
-            raise ValueError("hsgt_top10 reader not configured")
-        filters = [pl.col("market_type") == market_type] if market_type else None
-        frame = reader.read(start_date=start, end_date=end, filters=filters)
-        return (
-            frame
-            if frame.is_empty()
-            else frame.sort("knowledge_date")
-            .unique(subset=["instrument_id", "trade_date", "market_type"], keep="last")
-            .sort(["trade_date", "market_type", "rank"])
+        """Query PIT index constituent weights (``index_weights``)."""
+        resolved = self._resolve_clock("index_weights", clock, end)
+        df = self._lake.query(
+            "index_weights",
+            clock=resolved,
+            start_date=_parse_date_opt(start),
+            end_date=_parse_date_opt(end),
         )
-
-    def get_top10_holders(
-        self, instrument_id: int, start: str, end: str
-    ) -> pl.DataFrame:
-        """
-        逐标的前十大股东窗口读（报告期粒度;公告日=knowledge_date 版本行）.
-
-        窗口过滤 report_date;名单跌出≠清仓,两榜语义独立不互推。
-        """
-        reader = self._read_ports.top10_holders
-        if reader is None:
-            raise ValueError("top10_holders reader not configured")
-        frame = reader.read(
-            instrument_ids=[instrument_id], start_date=start, end_date=end
-        )
-        return (
-            frame
-            if frame.is_empty()
-            else frame.sort(["report_date", "knowledge_date", "holder_name"])
-        )
-
-    def get_top10_floatholders(
-        self, instrument_id: int, start: str, end: str
-    ) -> pl.DataFrame:
-        """逐标的前十大流通股东窗口读（独立流通股榜口径）."""
-        reader = self._read_ports.top10_floatholders
-        if reader is None:
-            raise ValueError("top10_floatholders reader not configured")
-        frame = reader.read(
-            instrument_ids=[instrument_id], start_date=start, end_date=end
-        )
-        return (
-            frame
-            if frame.is_empty()
-            else frame.sort(["report_date", "knowledge_date", "holder_name"])
-        )
-
-    # ── #658 批次4c 消费接线：指数估值读取 ─────────────────────────────
+        if not df.is_empty() and index_code is not None and "index_code" in df.columns:
+            df = df.filter(pl.col("index_code") == index_code)
+        return df
 
     def get_index_valuation(
-        self, instrument_id: int, start: str, end: str
+        self,
+        *,
+        clock: QueryClock | None = None,
+        index_codes: Sequence[str] | None = None,
+        start: date | str | None = None,
+        end: date | str | None = None,
     ) -> pl.DataFrame:
-        """
-        逐指数估值窗口读（total_mv/float_mv 元，pe/pe_ttm/pb 倍数）.
-
-        单位合同与个股 daily_basic 不同：市值单位元、股本单位股（doc_id=128）。
-        knowledge_date=摄取日（非源发布日），重拉产生同日多版本；latest_available
-        收敛到最新 knowledge_date（#628 词表）。
-        """
-        reader = self._read_ports.index_valuation
-        if reader is None:
-            raise ValueError("index_valuation reader not configured")
-        frame = reader.read(
-            instrument_ids=[instrument_id], start_date=start, end_date=end
+        """Query index valuation history (``index_valuation``)."""
+        resolved = self._resolve_clock("index_valuation", clock, end)
+        df = self._lake.query(
+            "index_valuation",
+            clock=resolved,
+            start_date=_parse_date_opt(start),
+            end_date=_parse_date_opt(end),
         )
-        if frame.is_empty():
-            return frame
-        return (
-            frame.sort("knowledge_date")
-            .unique(subset=["instrument_id", "trade_date"], keep="last")
-            .sort("trade_date")
+        if not df.is_empty() and index_codes is not None and "index_code" in df.columns:
+            df = df.filter(pl.col("index_code").is_in(list(index_codes)))
+        return df
+
+    def get_share_float(
+        self,
+        *,
+        clock: QueryClock | None = None,
+        instrument_ids: Sequence[int] | None = None,
+        start: date | str | None = None,
+        end: date | str | None = None,
+    ) -> pl.DataFrame:
+        """Query structured numeric lock-up expiry events (``smart_share_float``)."""
+        resolved = self._resolve_clock("smart_share_float", clock, end)
+        return self._lake.query(
+            "smart_share_float",
+            clock=resolved,
+            start_date=_parse_date_opt(start),
+            end_date=_parse_date_opt(end),
+            instrument_ids=instrument_ids,
+        )
+
+    def get_repurchase(
+        self,
+        *,
+        clock: QueryClock | None = None,
+        instrument_ids: Sequence[int] | None = None,
+        start: date | str | None = None,
+        end: date | str | None = None,
+    ) -> pl.DataFrame:
+        """Query structured numeric share-repurchase events (``smart_repurchase``)."""
+        resolved = self._resolve_clock("smart_repurchase", clock, end)
+        return self._lake.query(
+            "smart_repurchase",
+            clock=resolved,
+            start_date=_parse_date_opt(start),
+            end_date=_parse_date_opt(end),
+            instrument_ids=instrument_ids,
+        )
+
+    def get_holder_number(
+        self,
+        *,
+        clock: QueryClock | None = None,
+        instrument_ids: Sequence[int] | None = None,
+    ) -> pl.DataFrame:
+        """Query shareholder count disclosures (``smart_holder_number``)."""
+        resolved = self._resolve_clock("smart_holder_number", clock)
+        return self._lake.query(
+            "smart_holder_number",
+            clock=resolved,
+            instrument_ids=instrument_ids,
+        )
+
+    def get_holder_trade(
+        self,
+        *,
+        clock: QueryClock | None = None,
+        instrument_ids: Sequence[int] | None = None,
+    ) -> pl.DataFrame:
+        """Query insider / major-shareholder trades (``smart_holder_trade``)."""
+        resolved = self._resolve_clock("smart_holder_trade", clock)
+        return self._lake.query(
+            "smart_holder_trade",
+            clock=resolved,
+            instrument_ids=instrument_ids,
         )

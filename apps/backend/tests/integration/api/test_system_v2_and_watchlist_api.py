@@ -11,6 +11,7 @@ import polars as pl
 import pytest
 from dishka import Provider, Scope, make_async_container, provide
 from dishka.integrations.fastapi import setup_dishka
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.processes.ingestion.doctor_v2 import DataLakeDoctorV2
 from ditto_application.processes.ingestion.system_v2_actions import (
     SystemV2OperatorActions,
@@ -34,15 +35,24 @@ from ditto_application.queries.market_context import (
     MarketContextView,
 )
 from ditto_application.queries.metadata import MetadataQueryFacade
-from ditto_application.queries.snapshot_readiness import SnapshotReadinessQuery
 from ditto_application.queries.system_data_health import SystemDataHealthQueryService
 from ditto_application.queries.watchlist_quotes import WatchlistQuotesQueryService
 from ditto_apps.cli.commands.data import app as data_cli_app
 from ditto_apps.openapi_contract import create_openapi_app
 from ditto_data.ingestion.guards import FuyaoEmergencyFallbackGuard
-from ditto_data.lake import LakePartitionReader, LakePartitionWriter
-from ditto_data.state import SQLiteBackupService, StateControlStore
+from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.state.backup import SQLiteBackupService
+from ditto_data.state.control_store import StateControlStore
+from ditto_kernel.query_clock import QueryClock
 from fastapi.testclient import TestClient
+from packages.application.tests.lake_v2_test_support import (
+    seed_instruments,
+    write_equity_bars,
+    write_etf_bars,
+)
 from typer.testing import CliRunner
 
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -69,7 +79,7 @@ class _FakeMarketFacade:
         asset_class: str | None = None,
         allow_experimental_data: bool = False,
         limit: int | None = None,
-        released: bool = False,
+        clock: QueryClock | None = None,
     ) -> pl.DataFrame:
         df = self._bars
         if instrument_ids:
@@ -78,6 +88,11 @@ class _FakeMarketFacade:
             df = df.filter(pl.col("trade_date") >= date.fromisoformat(start))
         if end:
             df = df.filter(pl.col("trade_date") <= date.fromisoformat(end))
+        if clock is not None:
+            if clock.phase == "PRE_OPEN":
+                df = df.filter(pl.col("trade_date") < clock.as_of_date)
+            else:
+                df = df.filter(pl.col("trade_date") <= clock.as_of_date)
         if limit is not None:
             df = df.head(limit)
         return df
@@ -172,16 +187,20 @@ class _FakeMetadataFacade:
 
 
 class _RecordingChartFacade:
-    """Simulates canonical daily knowledge_date=D+1 (released=True for live)."""
+    """Simulates Lake v2 QueryClock daily visibility."""
 
     def __init__(self, bars: pl.DataFrame) -> None:
         self._bars = bars
         self.requests: list[MarketChartRequest] = []
 
     def get_chart(self, request: MarketChartRequest) -> MarketChartView:
+        from ditto_application.lake_market import clock_from_cutoff
+
         self.requests.append(request)
         cutoff = request.now.astimezone(UTC)
-        released = not request.historical_cutoff
+        clock = (
+            request.clock if request.clock is not None else clock_from_cutoff(cutoff)
+        )
         rows: list[MarketChartBar] = []
         for row in self._bars.iter_rows(named=True):
             if int(row["instrument_id"]) != request.instrument_id:
@@ -189,17 +208,14 @@ class _RecordingChartFacade:
             day: date = row["trade_date"]
             if day < request.start_date or day > request.end_date:
                 continue
-            # Mirror canonical: knowledge_date = D+1 00:00+08:00 when historical_cutoff
-            knowledge_at = datetime(
-                day.year, day.month, day.day, 0, 0, tzinfo=_SHANGHAI
-            )
-            if not released:
-                next_day = date.fromordinal(day.toordinal() + 1)
-                knowledge_at = datetime(
-                    next_day.year, next_day.month, next_day.day, 0, 0, tzinfo=_SHANGHAI
-                )
-            if knowledge_at.astimezone(UTC) > cutoff:
+            if clock.phase == "POST_CLOSE":
+                if day > clock.as_of_date:
+                    continue
+            elif day >= clock.as_of_date:
                 continue
+            knowledge_at = datetime(
+                day.year, day.month, day.day, 15, 0, tzinfo=_SHANGHAI
+            )
             rows.append(
                 MarketChartBar(
                     trade_date=day.isoformat(),
@@ -238,13 +254,6 @@ class _RecordingChartFacade:
 class _StubMarketContextFacade:
     def get_context(self, request: MarketContextRequest) -> MarketContextView:
         raise AssertionError(f"Should not reach facade on invalid input: {request}")
-
-
-class _StubReadinessQuery:
-    def market_context_snapshot_ids(
-        self, *, as_of: datetime, knowledge_cutoff: datetime
-    ) -> tuple[str, ...]:
-        return ("snap-1",)
 
 
 @pytest.mark.integration
@@ -365,8 +374,20 @@ def test_system_v2_routes_watchlist_query_clock_and_exchange_counts(
     )
     market_facade = _FakeMarketFacade(bars_df, etf_nav_df)
     chart_facade = _RecordingChartFacade(bars_df)
+    seed_instruments(store, [1], asset_class="stock", ts_codes={1: "600000.SH"})
+    seed_instruments(
+        store,
+        [2_000_001, 2_000_002],
+        asset_class="etf",
+        ts_codes={2_000_001: "510300.SH", 2_000_002: "513100.SH"},
+    )
+    write_equity_bars(writer, bars_df.filter(pl.col("instrument_id") == 1))
+    write_etf_bars(writer, bars_df.filter(pl.col("instrument_id") >= 2_000_000))
+    lake_cache = LakeHotCache(reader=reader, control_store=store)
+    lake_query = LakeQueryService(cache=lake_cache, control_store=store)
+    lake_market = LakeMarketReader(lake_query=lake_query, control_store=store)
     watchlist_service = WatchlistQuotesQueryService(
-        market_facade=cast(MarketQueryFacade, market_facade),
+        lake_market=lake_market,
         metadata_facade=cast(MetadataQueryFacade, meta_facade),
     )
 
@@ -384,10 +405,6 @@ def test_system_v2_routes_watchlist_query_clock_and_exchange_counts(
         @provide
         def market_context(self) -> MarketContextFacade:
             return cast(MarketContextFacade, _StubMarketContextFacade())
-
-        @provide
-        def readiness(self) -> SnapshotReadinessQuery:
-            return cast(SnapshotReadinessQuery, _StubReadinessQuery())
 
         @provide
         def metadata(self) -> MetadataQueryFacade:

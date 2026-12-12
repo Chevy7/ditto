@@ -246,52 +246,19 @@ class DerivedArtifactReader:
             return None
         payload = orjson.loads(path.read_bytes())
         run = self._catalog_service.get_run(derived_id, version, run_id)
-        if (
-            run is None
-            or run.derived_id != derived_id
-            or run.version != version
-            or run.run_id != run_id
-            or payload.get("run_id") != run_id
-            or payload.get("derived_id") != derived_id
-            or payload.get("version") != version
-            or payload.get("coverage")
-            != {"start": run.request_start, "end": run.request_end}
-        ):
-            raise ValueError("derived run metadata identity mismatch")
-        publication = payload.get("publication", {})
-        manifest = publication.get("compatibility_manifest")
-        if not isinstance(manifest, dict):
-            raise ValueError("derived run compatibility manifest is missing")
-        manifest = cast(JsonDict, manifest)
-        claimed = manifest.get("manifest_hash")
-        unsigned = {
-            key: value for key, value in manifest.items() if key != "manifest_hash"
-        }
-        actual = sha256(orjson.dumps(unsigned, option=orjson.OPT_SORT_KEYS)).hexdigest()
-        if claimed != actual or publication.get("manifest_hash") != actual:
-            raise ValueError("derived run manifest integrity mismatch")
-        source = run.source_snapshot_id
-        if manifest.get("source_snapshot_id") != source:
-            raise ValueError("derived run source identity mismatch")
-        sources = manifest.get("source_snapshot_ids")
-        if not isinstance(sources, list) or any(
-            not isinstance(item, str) for item in sources
-        ):
-            raise ValueError("derived run source collection identity mismatch")
-        source_ids = cast(list[str], sources)
-        provenance = SourceSnapshotProvenance.from_ids(source_ids)
-        if (
-            payload.get("input_snapshots") != sources
-            or tuple(source_ids) != provenance.source_snapshot_ids
-            or source != provenance.source_snapshot_id
-        ):
-            raise ValueError("derived run source collection identity mismatch")
-        canonical_ids = {item for item in source_ids if item.startswith("canonical:")}
-        identity = manifest.get("data_version_id")
-        if (canonical_ids or identity is not None) and (
-            not isinstance(identity, str) or canonical_ids != {f"canonical:{identity}"}
-        ):
-            raise ValueError("derived run canonical identity mismatch")
+        verified_run = _verify_run_payload_identity(
+            run,
+            payload,
+            derived_id=derived_id,
+            version=version,
+            run_id=run_id,
+        )
+        manifest = _extract_verified_manifest(payload.get("publication", {}))
+        _verify_manifest_source_identity(
+            manifest,
+            payload,
+            source_snapshot_id=verified_run.source_snapshot_id,
+        )
         return manifest
 
     def read_run_frame(
@@ -580,6 +547,81 @@ class DerivedArtifactReader:
                     expected_checksum=record.checksum,
                     actual_checksum=actual,
                 )
+
+
+def _verify_run_payload_identity(
+    run: DerivedRunRecord | None,
+    payload: JsonDict,
+    *,
+    derived_id: str,
+    version: int,
+    run_id: str,
+) -> DerivedRunRecord:
+    if (
+        run is None
+        or run.derived_id != derived_id
+        or run.version != version
+        or run.run_id != run_id
+        or payload.get("run_id") != run_id
+        or payload.get("derived_id") != derived_id
+        or payload.get("version") != version
+        or payload.get("coverage")
+        != {"start": run.request_start, "end": run.request_end}
+    ):
+        raise ValueError("derived run metadata identity mismatch")
+    return run
+
+
+def _extract_verified_manifest(publication: object) -> JsonDict:
+    if not isinstance(publication, dict):
+        raise ValueError("derived run compatibility manifest is missing")
+    pub_map = cast(dict[str, object], publication)
+    manifest = pub_map.get("compatibility_manifest")
+    if not isinstance(manifest, dict):
+        raise ValueError("derived run compatibility manifest is missing")
+    typed_manifest = cast(JsonDict, manifest)
+    claimed = typed_manifest.get("manifest_hash")
+    unsigned = {
+        key: value for key, value in typed_manifest.items() if key != "manifest_hash"
+    }
+    actual = sha256(orjson.dumps(unsigned, option=orjson.OPT_SORT_KEYS)).hexdigest()
+    if claimed != actual or pub_map.get("manifest_hash") != actual:
+        raise ValueError("derived run manifest integrity mismatch")
+    return typed_manifest
+
+
+def _verify_manifest_source_identity(
+    manifest: JsonDict,
+    payload: JsonDict,
+    *,
+    source_snapshot_id: str | None,
+) -> None:
+    if manifest.get("source_snapshot_id") != source_snapshot_id:
+        raise ValueError("derived run source identity mismatch")
+    sources = manifest.get("source_snapshot_ids")
+    if not isinstance(sources, list) or any(
+        not isinstance(item, str) for item in sources
+    ):
+        raise ValueError("derived run source collection identity mismatch")
+    source_ids = cast(list[str], sources)
+    provenance = SourceSnapshotProvenance.from_ids(source_ids)
+    if (
+        payload.get("input_snapshots") != sources
+        or tuple(source_ids) != provenance.source_snapshot_ids
+        or source_snapshot_id != provenance.source_snapshot_id
+    ):
+        raise ValueError("derived run source collection identity mismatch")
+    canonical_ids = {item for item in source_ids if item.startswith("canonical:")}
+    lake_ids = {item for item in source_ids if item.startswith("lake-v2:")}
+    identity = manifest.get("data_version_id")
+    if canonical_ids:
+        if not isinstance(identity, str) or canonical_ids != {f"canonical:{identity}"}:
+            raise ValueError("derived run canonical identity mismatch")
+    elif lake_ids:
+        if not isinstance(identity, str) or identity not in lake_ids:
+            raise ValueError("derived run canonical identity mismatch")
+    elif identity is not None:
+        raise ValueError("derived run canonical identity mismatch")
 
 
 def _filter_slice(

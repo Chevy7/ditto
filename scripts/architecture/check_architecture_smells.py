@@ -92,21 +92,6 @@ APPS_CAPABILITY_IMPORT_ROOTS = frozenset(
 
 APPS_HOST_COMPOSITION_ALLOWANCES = (
     CompositionImportAllowance(
-        path="apps/backend/src/ditto_apps/jobs/context.py",
-        allowed_modules=frozenset(
-            {
-                "ditto_data.quality",
-                "ditto_data.quality.protocols",
-            }
-        ),
-        owner="apps Prefect host composition",
-        reason=(
-            "Prefect task context owns task-level DQ container lookup only; "
-            "ordinary routes and jobs must use application facades or registry "
-            "composition instead of direct capability imports."
-        ),
-    ),
-    CompositionImportAllowance(
         path="apps/backend/src/ditto_apps/jobs/tasks/monitoring.py",
         allowed_modules=frozenset({"ditto_data.quality.quality_types"}),
         owner="apps ingestion monitoring task",
@@ -114,33 +99,6 @@ APPS_HOST_COMPOSITION_ALLOWANCES = (
             "Ingestion monitoring task uses DQResult type annotations for "
             "task signatures; types are frozen dataclasses from the quality "
             "migration (B8.1)."
-        ),
-    ),
-    CompositionImportAllowance(
-        path="apps/backend/src/ditto_apps/registry/infra/protocol_adapters.py",
-        allowed_modules=frozenset(
-            {
-                "ditto_data.models.ingestion",
-                "ditto_data.quality.golden",
-                "ditto_data.quality.protocols",
-                "ditto_data.services.deps",
-                "ditto_data.services.market_service",
-                "ditto_data.services.metadata.instrument",
-                "ditto_data.services.metadata_service",
-                "ditto_data.services.source_accessor",
-                "ditto_data.sources.base",
-                "ditto_data.sources.fuyao.source",
-                "ditto_data.storage.base.sqlite_table_reader",
-                "ditto_data.storage.metadata.instrument",
-                "ditto_data.storage.runtime.quality",
-                "ditto_features.compile_cache",
-            }
-        ),
-        owner="apps registry Protocol adapter provider",
-        reason=(
-            "ProtocolAdapterProvider bridges concrete infrastructure types "
-            "to Protocol interfaces for DI resolution. This is the composition "
-            "root's responsibility — concrete imports are intentional."
         ),
     ),
     CompositionImportAllowance(
@@ -159,16 +117,6 @@ APPS_HOST_COMPOSITION_ALLOWANCES = (
         ),
     ),
     CompositionImportAllowance(
-        path=("apps/backend/src/ditto_apps/scripts/r2_live_runtime_probe.py"),
-        allowed_modules=frozenset({"ditto_data.catalog.metadata"}),
-        owner="apps isolated R2 live runtime probe composition",
-        reason=(
-            "The operator-run runtime probe derives the fixed hard-scope "
-            "product list from the data-owned catalog metadata before timing "
-            "the workbench read path."
-        ),
-    ),
-    CompositionImportAllowance(
         path="apps/backend/src/ditto_apps/scripts/data_live_gate.py",
         allowed_modules=frozenset({"ditto_data.catalog"}),
         owner="apps #630 LIVE gate matrix composition",
@@ -176,69 +124,6 @@ APPS_HOST_COMPOSITION_ALLOWANCES = (
             "The operator-run gate probe attaches registry schedule/SLA "
             "metadata to ledger facts it reads via read-only SQL; ordinary "
             "API, CLI, and job modules remain behind application facades."
-        ),
-    ),
-    CompositionImportAllowance(
-        path="apps/backend/src/ditto_apps/scripts/data_perf_baseline.py",
-        allowed_modules=frozenset({"ditto_data.coverage.limits"}),
-        owner="apps #630 performance baseline composition",
-        reason=(
-            "The operator-run baseline times the /datasets/coverage consumer "
-            "path by loading the coverage distillate directly, mirroring the "
-            "application facade's runtime source of truth."
-        ),
-    ),
-    CompositionImportAllowance(
-        path="apps/backend/src/ditto_apps/scripts/q2_live_market_context.py",
-        allowed_modules=frozenset(
-            {
-                "ditto_data.catalog.metadata",
-                "ditto_data.catalog.provider_payload",
-                "ditto_data.catalog.source_snapshot",
-            }
-        ),
-        owner="apps isolated Q2 live acceptance entrypoint",
-        reason=(
-            "The operator-run Q2 acceptance composes exact retained provider "
-            "payloads under an isolated data root."
-        ),
-    ),
-    CompositionImportAllowance(
-        path=("apps/backend/src/ditto_apps/scripts/q3_live_discovery_support.py"),
-        allowed_modules=frozenset(
-            {
-                "ditto_data.catalog.metadata",
-                "ditto_data.catalog.provider_payload",
-                "ditto_data.catalog.source_snapshot",
-            }
-        ),
-        owner="apps isolated Q3 live discovery composition",
-        reason=(
-            "The operator-run Q3 acceptance resolves exact provider snapshots "
-            "and payloads before invoking application facades."
-        ),
-    ),
-    CompositionImportAllowance(
-        path=("apps/backend/src/ditto_apps/scripts/q3_live_discovery.py"),
-        allowed_modules=frozenset(
-            {
-                "ditto_data.catalog.provider_payload",
-                "ditto_data.catalog.source_snapshot",
-            }
-        ),
-        owner="apps isolated Q3 live discovery entrypoint",
-        reason=(
-            "The operator-run Q3 acceptance resolves exact provider snapshots "
-            "and payloads before invoking application facades."
-        ),
-    ),
-    CompositionImportAllowance(
-        path=("apps/backend/src/ditto_apps/scripts/q5_live_agent_author_support.py"),
-        allowed_modules=frozenset({"ditto_strategy.models"}),
-        owner="apps isolated Q5 Author acceptance composition",
-        reason=(
-            "The operator-run Q5 acceptance validates the model proposal against "
-            "the strategy-owned canonical record before exposing an approval hash."
         ),
     ),
 )
@@ -453,71 +338,11 @@ APPS_REGISTRY_COMPOSITION_ALLOWANCES = (
     ),
     CompositionImportAllowance(
         path="apps/backend/src/ditto_apps/registry/contexts/bundle.py",
-        allowed_modules=frozenset(
-            {
-                "ditto_data.catalog.source_snapshot",
-                "ditto_data.ingestion.partition_state",
-                "ditto_data.sources.exchange_transformers",
-                "ditto_strategy.contracts",
-            }
-        ),
+        allowed_modules=frozenset({"ditto_strategy.contracts"}),
         owner="apps registry context bundle",
         reason=(
             "The context bundle owns typed composition references shared across "
             "registry context factories only."
-        ),
-    ),
-    CompositionImportAllowance(
-        path="apps/backend/src/ditto_apps/registry/contexts/ingestion.py",
-        allowed_modules=frozenset(
-            {
-                "ditto_data.catalog",
-                "ditto_data.catalog.provider_payload",
-                "ditto_data.config.data_store",
-                "ditto_data.catalog.snapshot_reader",
-                "ditto_data.catalog.source_snapshot",
-                "ditto_data.catalog.source_health_evidence",
-                "ditto_data.ingestion.partition_state",
-                "ditto_data.ingestion.published_refresh_evidence",
-                "ditto_data.ingestion.ingestion_cursor_store",
-                "ditto_data.ingestion.ingestion_log_store",
-                "ditto_data.services.capital_store",
-                "ditto_data.services.fundamental_store",
-                "ditto_data.services.macro_service",
-                "ditto_data.services.market_service",
-                "ditto_data.services.market_write_service",
-                "ditto_data.services.metadata_service",
-                "ditto_data.services.source_accessor",
-                "ditto_data.sources.exchange_transformers",
-                "ditto_data.sources.fuyao.source",
-                "ditto_data.sources.fred.indicators",
-                "ditto_data.sources.protocols",
-                "ditto_data.sources.reference_config",
-                "ditto_data.sources.registry",
-            }
-        ),
-        owner="apps ingestion registry context",
-        reason=(
-            "Ingestion registry context owns data service and runtime policy "
-            + "Protocol wiring for application ingestion handlers; published refresh "
-            + "also binds the evidence root and existing FRED series configuration."
-        ),
-    ),
-    CompositionImportAllowance(
-        path="apps/backend/src/ditto_apps/registry/contexts/query.py",
-        allowed_modules=frozenset(
-            {
-                "ditto_data.services.capital_store",
-                "ditto_data.services.fundamental_store",
-                "ditto_data.services.macro_service",
-                "ditto_data.services.market_service",
-                "ditto_data.services.metadata_service",
-            }
-        ),
-        owner="apps query registry context",
-        reason=(
-            "Query registry context owns data query service wiring behind "
-            "application query facades."
         ),
     ),
     CompositionImportAllowance(
@@ -552,21 +377,6 @@ APPS_REGISTRY_COMPOSITION_ALLOWANCES = (
         ),
     ),
     CompositionImportAllowance(
-        path="apps/backend/src/ditto_apps/registry/contexts/canonical_recovery.py",
-        allowed_modules=frozenset(
-            {
-                "ditto_data.services.canonical_data",
-                "ditto_data.catalog.source_observation",
-            }
-        ),
-        owner="apps canonical recovery composition boundary",
-        reason=(
-            "Offline recovery binds the canonical service to an explicit data root; "
-            "the configured maintenance CLI resolves the same service through DI. "
-            "File/source checks, publication locking and orphan ownership stay in data."
-        ),
-    ),
-    CompositionImportAllowance(
         path="apps/backend/src/ditto_apps/registry/contexts/r3_recovery.py",
         allowed_modules=frozenset(
             {
@@ -589,19 +399,11 @@ APPS_REGISTRY_COMPOSITION_ALLOWANCES = (
         path="apps/backend/src/ditto_apps/registry/infra/protocol_adapters.py",
         allowed_modules=frozenset(
             {
-                "ditto_data.models.ingestion",
-                "ditto_data.quality.golden",
+                "ditto_data.lake.query_service",
                 "ditto_data.quality.protocols",
-                "ditto_data.services.deps",
-                "ditto_data.services.market_service",
-                "ditto_data.services.metadata.instrument",
-                "ditto_data.services.metadata_service",
                 "ditto_data.services.source_accessor",
-                "ditto_data.sources.base",
                 "ditto_data.sources.fuyao.source",
-                "ditto_data.storage.base.sqlite_table_reader",
-                "ditto_data.storage.metadata.instrument",
-                "ditto_data.storage.runtime.quality",
+                "ditto_data.state.control_store",
                 "ditto_features.compile_cache",
             }
         ),
@@ -613,21 +415,6 @@ APPS_REGISTRY_COMPOSITION_ALLOWANCES = (
         ),
     ),
     CompositionImportAllowance(
-        path="apps/backend/src/ditto_apps/registry/infra/retained_fuyao.py",
-        allowed_modules=frozenset(
-            {
-                "ditto_data.services.paid_rights",
-                "ditto_data.sources.base",
-                "ditto_data.sources.fuyao.source",
-            }
-        ),
-        owner="apps retained Fuyao composition boundary",
-        reason=(
-            "Binds close receipts and immutable Fuyao dump bytes to historical "
-            "preparation. Ordinary consumers use the published data service."
-        ),
-    ),
-    CompositionImportAllowance(
         path="apps/backend/src/ditto_apps/registry/infra/config.py",
         allowed_modules=frozenset(
             {
@@ -635,7 +422,6 @@ APPS_REGISTRY_COMPOSITION_ALLOWANCES = (
                 "ditto_data.config.data_source_validation",
                 "ditto_data.config.data_store",
                 "ditto_data.quality.config",
-                "ditto_data.sources.reference_config",
                 "ditto_features.config",
             }
         ),
@@ -682,15 +468,28 @@ APPS_REGISTRY_COMPOSITION_ALLOWANCES = (
                 "ditto_analysis.research.artifact_service",
                 "ditto_analysis.research.catalog_service",
                 "ditto_analysis.research.records",
-                "ditto_data.catalog.source_snapshot",
-                "ditto_data.ingestion.partition_state",
-                "ditto_data.services.canonical_data",
+                "ditto_data.lake.query_service",
+                "ditto_data.state.control_store",
             }
         ),
         owner="apps isolated R3 live snapshot composition",
         reason=(
-            "Task 18 freezes analysis artifacts against exact observed provider "
-            "snapshots and canonical index weights in the isolated live root."
+            "Task 18 freezes analysis artifacts against Lake v2 market frames "
+            "and control-store watermarks in the isolated live root."
+        ),
+    ),
+    CompositionImportAllowance(
+        path=("apps/backend/src/ditto_apps/registry/live/r3_live_snapshot_frames.py"),
+        allowed_modules=frozenset(
+            {
+                "ditto_data.lake.query_service",
+                "ditto_data.state.control_store",
+            }
+        ),
+        owner="apps isolated R3 live snapshot frame reader",
+        reason=(
+            "Task 18 frame loader reads PIT Lake v2 partitions and control-store "
+            "metadata under the isolated live root."
         ),
     ),
     CompositionImportAllowance(
@@ -701,15 +500,14 @@ APPS_REGISTRY_COMPOSITION_ALLOWANCES = (
         allowed_modules=frozenset(
             {
                 "ditto_analysis.research.artifact_service",
-                "ditto_data.catalog.source_snapshot",
-                "ditto_data.ingestion.partition_state",
+                "ditto_data.state.control_store",
                 "ditto_features.evaluation.research_labels",
             }
         ),
         owner="apps model-fold input materializer composition",
         reason=(
             "#565 W4 freezes the real-data label-price and calendar fold inputs "
-            "against exact observed provider snapshots, pinning the features "
+            "against Lake v2 control-store state, pinning the features "
             "label contract over the isolated data root."
         ),
     ),
@@ -723,8 +521,8 @@ APPS_REGISTRY_COMPOSITION_ALLOWANCES = (
                 "ditto_analysis.research.artifact_service",
                 "ditto_analysis.research.catalog_service",
                 "ditto_backtest.context_inputs",
-                "ditto_data.catalog.source_snapshot",
-                "ditto_data.ingestion.partition_state",
+                "ditto_data.lake.query_service",
+                "ditto_data.state.control_store",
                 "ditto_strategy.alpha.seeds",
                 "ditto_strategy.models",
                 "ditto_strategy.storage.sqlite.services.strategy_catalog_service",
@@ -733,7 +531,7 @@ APPS_REGISTRY_COMPOSITION_ALLOWANCES = (
         owner="apps isolated R3 live planning composition",
         reason=(
             "Task 18 composes frozen analysis planning inputs with the canonical "
-            "seed catalog and exact observed live snapshot identities."
+            "seed catalog and Lake v2 generation identities."
         ),
     ),
     CompositionImportAllowance(
@@ -742,8 +540,8 @@ APPS_REGISTRY_COMPOSITION_ALLOWANCES = (
             {
                 "ditto_analysis.research.artifact_service",
                 "ditto_analysis.research.catalog_service",
-                "ditto_data.catalog.source_snapshot",
-                "ditto_data.ingestion.partition_state",
+                "ditto_data.lake.query_service",
+                "ditto_data.state.control_store",
                 "ditto_strategy.storage.sqlite.services.strategy_catalog_service",
             }
         ),
@@ -796,10 +594,6 @@ APPS_REGISTRY_COMPOSITION_ALLOWANCES = (
         allowed_modules=frozenset(
             {
                 "ditto_backtest.data_feed",
-                "ditto_data.catalog",
-                "ditto_data.catalog.provider_payload",
-                "ditto_data.catalog.source_snapshot",
-                "ditto_data.services.canonical_data",
                 "ditto_execution.paper.session",
                 "ditto_portfolio.account_projection",
                 "ditto_strategy.storage.sqlite.services.strategy_run_service",
@@ -807,12 +601,11 @@ APPS_REGISTRY_COMPOSITION_ALLOWANCES = (
         ),
         owner="apps Q5 live portfolio acceptance composition",
         reason=(
-            "The exact-approval acceptance runtime binds one frozen provider "
-            "payload and snapshot to the published strategy, canonical Paper and "
-            "Manual projections, EOD lifecycle, and read-only comparison evidence; "
-            "the approved canonical valuation is preflighted through Application "
-            "before writes; ordinary API and CLI paths remain behind Application "
-            "contracts."
+            "The exact-approval acceptance runtime binds Lake v2 market frames "
+            "to the published strategy, canonical Paper and Manual projections, "
+            "EOD lifecycle, and read-only comparison evidence; the approved "
+            "valuation is preflighted through Application before writes; ordinary "
+            "API and CLI paths remain behind Application contracts."
         ),
     ),
     CompositionImportAllowance(
@@ -854,30 +647,12 @@ APPS_REGISTRY_COMPOSITION_IMPORT_ALLOWLIST: dict[str, frozenset[str]] = {
 
 APPLICATION_ANALYSIS_WIRING_ALLOWANCES = (
     ApplicationAnalysisWiringAllowance(
-        path="packages/application/src/ditto_application/providers.py",
-        owner="application DI providers",
-        reason=(
-            "Application providers wire analysis dependencies into the host "
-            "container; ordinary application services and queries must not "
-            "directly depend on analysis."
-        ),
-    ),
-    ApplicationAnalysisWiringAllowance(
         path="packages/application/src/ditto_application/providers_market.py",
         owner="application DI providers",
         reason=(
             "Application market providers wire analysis dependencies into the "
             "host container; ordinary application services and queries must "
             "not directly depend on analysis."
-        ),
-    ),
-    ApplicationAnalysisWiringAllowance(
-        path="packages/application/src/ditto_application/providers_portfolio.py",
-        owner="application DI providers",
-        reason=(
-            "Application portfolio providers are explicit host wiring modules; "
-            "ordinary application services and queries must not directly depend "
-            "on analysis."
         ),
     ),
     ApplicationAnalysisWiringAllowance(
@@ -1083,17 +858,6 @@ APPLICATION_ANALYSIS_WIRING_ALLOWANCES = (
             "application-owned view of the analysis-owned immutable "
             "ReviewPacket through its narrow gate-evaluation contract; they "
             "perform no storage or execution I/O."
-        ),
-    ),
-    ApplicationAnalysisWiringAllowance(
-        path=(
-            "packages/application/src/ditto_application/commands/strategy_governance.py"
-        ),
-        owner="application R3 evidence-gated publish command boundary",
-        reason=(
-            "The evidence-gated publish command reads the analysis-owned immutable "
-            "review packet through a narrow reader port and forwards it to the "
-            "promotion process; it performs no direct storage I/O."
         ),
     ),
     ApplicationAnalysisWiringAllowance(
@@ -1956,17 +1720,40 @@ def check_missing_init_py() -> list[str]:
     return errors
 
 
+def _iter_repo_pkg_dirs(root: Path = ROOT) -> list[tuple[Path, str]]:
+    """Return ``(pkg_dir, logical_pkg_name)`` for all workspace Python packages.
+
+    Covers both ``packages/*`` and ``apps/backend`` (``ditto-apps``) so no check
+    silently skips the host composition root.
+    """
+    result: list[tuple[Path, str]] = []
+    packages_root = root / "packages"
+    if packages_root.is_dir():
+        for pkg_dir in sorted(packages_root.iterdir()):
+            if pkg_dir.is_dir():
+                result.append((pkg_dir, pkg_dir.name))
+    backend_dir = root / "apps" / "backend"
+    if backend_dir.is_dir():
+        result.append((backend_dir, "apps"))
+    return result
+
+
 def check_missing_dunder_all(root: Path = ROOT) -> list[str]:
     """Check that every src ``__init__.py`` declares an explicit ``__all__``.
 
     Forces package surface to be explicit (CLAUDE.md: consumers must import from
     leaf modules; an ``__init__.py`` must not mix re-export with inline
     definitions). Both ``__all__ = [...]`` and ``__all__: list[str] = [...]``
-    satisfy this check.
+    satisfy this check. Covers both ``packages/*`` and ``apps/backend``.
     """
     errors: list[str] = []
-    for src_dir in (root / "packages").glob("**/src"):
-        for init_file in src_dir.rglob("__init__.py"):
+    for pkg_dir, _ in _iter_repo_pkg_dirs(root):
+        src_dir = pkg_dir / "src"
+        if not src_dir.is_dir():
+            continue
+        for init_file in sorted(src_dir.rglob("__init__.py")):
+            if "__pycache__" in init_file.parts:
+                continue
             try:
                 tree = ast.parse(init_file.read_text(encoding="utf-8"))
             except SyntaxError:
@@ -2059,9 +1846,12 @@ def _wildcard_import_modules_from_source(source: str) -> set[str]:
     }
 
 
-def _repo_python_module_exists(module: str) -> bool:
+def _repo_python_module_exists(module: str, root: Path = ROOT) -> bool:
     module_path = Path(*module.split("."))
-    for src_root in (ROOT / "packages").glob("*/src"):
+    for pkg_dir, _ in _iter_repo_pkg_dirs(root):
+        src_root = pkg_dir / "src"
+        if not src_root.is_dir():
+            continue
         if (src_root / module_path).with_suffix(".py").is_file():
             return True
         if (src_root / module_path / "__init__.py").is_file():
@@ -2521,9 +2311,15 @@ def _owner_package_for_source(path: Path, root: Path) -> str | None:
         return None
     if len(rel_path.parts) < _MIN_PACKAGE_SOURCE_PARTS:
         return None
-    if rel_path.parts[0] != "packages" or rel_path.parts[2] != "src":
-        return None
-    return rel_path.parts[1]
+    if rel_path.parts[0] == "packages" and rel_path.parts[2] == "src":
+        return rel_path.parts[1]
+    if (
+        rel_path.parts[0] == "apps"
+        and rel_path.parts[1] == "backend"
+        and rel_path.parts[2] == "src"
+    ):
+        return "apps"
+    return None
 
 
 def _is_all_target(target: ast.expr) -> bool:
@@ -2651,15 +2447,15 @@ def _find_cross_package_exports_in_file(
 
 def find_cross_package_exports(root: Path = ROOT) -> list[CrossPackageExport]:
     """Find unapproved symbols re-exported from other Ditto packages."""
-    packages_root = root / "packages"
-    if not packages_root.is_dir():
-        return []
-
     exports: list[CrossPackageExport] = []
-    for path in sorted(packages_root.glob("*/src/**/*.py")):
-        if "__pycache__" in path.parts or "tests" in path.parts:
+    for pkg_dir, _ in _iter_repo_pkg_dirs(root):
+        src_dir = pkg_dir / "src"
+        if not src_dir.is_dir():
             continue
-        exports.extend(_find_cross_package_exports_in_file(path, root))
+        for path in sorted(src_dir.rglob("*.py")):
+            if "__pycache__" in path.parts or "tests" in path.parts:
+                continue
+            exports.extend(_find_cross_package_exports_in_file(path, root))
 
     return sorted(
         exports,
@@ -2764,52 +2560,123 @@ def _is_optional_import_guard(handler: ast.ExceptHandler) -> bool:
     return False
 
 
-def _optional_import_nodes(tree: ast.AST) -> set[ast.AST]:
-    """Find import nodes inside try bodies guarded by ImportError handlers."""
-    optional_nodes: set[ast.AST] = set()
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Try):
-            continue
-        if not any(_is_optional_import_guard(handler) for handler in node.handlers):
-            continue
-        for body_node in node.body:
-            for nested in ast.walk(body_node):
-                if isinstance(nested, ast.Import | ast.ImportFrom):
-                    optional_nodes.add(nested)
-    return optional_nodes
+def _child_stmt_suites(
+    stmt: ast.stmt,
+    *,
+    in_optional: bool,
+) -> list[tuple[list[ast.stmt], bool]]:
+    """Return ``(statement_list, is_optional)`` child suites for compound statements."""
+    if isinstance(stmt, ast.Try | ast.TryStar):
+        body_optional = in_optional or any(
+            _is_optional_import_guard(handler) for handler in stmt.handlers
+        )
+        suites: list[tuple[list[ast.stmt], bool]] = [(stmt.body, body_optional)]
+        suites.extend((handler.body, in_optional) for handler in stmt.handlers)
+        suites.append((stmt.orelse, in_optional))
+        suites.append((stmt.finalbody, in_optional))
+        return suites
+    if isinstance(stmt, ast.Match):
+        return [(case.body, in_optional) for case in stmt.cases]
+    return [
+        (nested, in_optional)
+        for attr in ("body", "orelse")
+        if isinstance(nested := getattr(stmt, attr, None), list)
+    ]
 
 
-def _external_imports_in_file(path: Path, local_modules: set[str]) -> set[str]:
-    """Scan direct external import roots from one Python source file."""
-    try:
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-    except (OSError, SyntaxError, UnicodeDecodeError):
-        return set()
-
-    optional_imports = _optional_import_nodes(tree)
-    imports: set[str] = set()
-    for node in ast.walk(tree):
-        if node in optional_imports:
-            continue
-        modules: list[str] = []
-        if isinstance(node, ast.Import):
-            modules = [alias.name for alias in node.names]
-        elif isinstance(node, ast.ImportFrom):
-            if node.level > 0 or node.module is None:
-                continue
-            modules = [node.module]
-
-        for module in modules:
-            root = module.split(".")[0]
-            if (
-                root in local_modules
-                or root in _STDLIB_MODULES
-                or root == "__future__"
-                or root.startswith("ditto_")
+def _collect_stmt_imports(
+    stmts: list[ast.stmt],
+    local_modules: set[str],
+    required: set[str],
+    all_used: set[str],
+    *,
+    in_optional: bool = False,
+) -> None:
+    """Walk only statement suites (never expression subtrees) in one pass."""
+    for stmt in stmts:
+        if isinstance(stmt, ast.Import):
+            for alias in stmt.names:
+                _record_external_module(
+                    alias.name,
+                    local_modules,
+                    required,
+                    all_used,
+                    in_optional=in_optional,
+                )
+        elif isinstance(stmt, ast.ImportFrom):
+            if stmt.level == 0 and stmt.module is not None:
+                _record_external_module(
+                    stmt.module,
+                    local_modules,
+                    required,
+                    all_used,
+                    in_optional=in_optional,
+                )
+        else:
+            for child_stmts, child_optional in _child_stmt_suites(
+                stmt, in_optional=in_optional
             ):
-                continue
-            imports.add(_external_dependency_for_module(module))
-    return imports
+                _collect_stmt_imports(
+                    child_stmts,
+                    local_modules,
+                    required,
+                    all_used,
+                    in_optional=child_optional,
+                )
+
+
+def _record_external_module(
+    module: str,
+    local_modules: set[str],
+    required: set[str],
+    all_used: set[str],
+    *,
+    in_optional: bool,
+) -> None:
+    root = module.split(".", maxsplit=1)[0]
+    if (
+        root in local_modules
+        or root in _STDLIB_MODULES
+        or root == "__future__"
+        or root.startswith("ditto_")
+    ):
+        return
+    dep = _external_dependency_for_module(module)
+    all_used.add(dep)
+    if not in_optional:
+        required.add(dep)
+
+
+def _external_imports_pair_in_file(
+    path: Path,
+    local_modules: set[str],
+) -> tuple[set[str], set[str]]:
+    """Return ``(required_deps, all_deps)`` from one Python source file in one pass."""
+    try:
+        source = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return set(), set()
+    if "import" not in source:
+        return set(), set()
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return set(), set()
+    required: set[str] = set()
+    all_used: set[str] = set()
+    _collect_stmt_imports(tree.body, local_modules, required, all_used)
+    return required, all_used
+
+
+def _external_imports_in_file(
+    path: Path,
+    local_modules: set[str],
+    *,
+    include_optional: bool = False,
+) -> set[str]:
+    """Scan direct external import roots from one Python source file."""
+    required, all_used = _external_imports_pair_in_file(path, local_modules)
+    return all_used if include_optional else required
 
 
 def _is_external_runtime_import_source(path: Path) -> bool:
@@ -2821,38 +2688,65 @@ def _is_external_runtime_import_source(path: Path) -> bool:
     )
 
 
-def _scan_external_pkg_imports(src_dir: Path) -> set[str]:
-    """Scan direct runtime external dependencies imported from a package's src/."""
+def _scan_external_pkg_imports_pair(src_dir: Path) -> tuple[set[str], set[str]]:
+    """Scan ``(required, all_used)`` external runtime dependencies in one pass."""
     local_modules = _package_local_top_level_modules(src_dir)
-    deps: set[str] = set()
+    required: set[str] = set()
+    all_used: set[str] = set()
     for py_file in sorted(src_dir.rglob("*.py")):
         if not _is_external_runtime_import_source(py_file):
             continue
-        for import_root in _external_imports_in_file(py_file, local_modules):
-            deps.add(import_root)
-    return deps
+        file_req, file_all = _external_imports_pair_in_file(py_file, local_modules)
+        required.update(file_req)
+        all_used.update(file_all)
+    return required, all_used
+
+
+def _scan_external_pkg_imports(
+    src_dir: Path,
+    *,
+    include_optional: bool = False,
+) -> set[str]:
+    """Scan direct runtime external dependencies imported from a package's src/."""
+    required, all_used = _scan_external_pkg_imports_pair(src_dir)
+    return all_used if include_optional else required
 
 
 def check_external_package_metadata(root: Path) -> list[str]:
-    """Check package pyproject.toml deps declare direct external runtime imports."""
+    """Check package pyproject.toml external deps bidirectionally.
+
+    Covers both ``packages/*`` and ``apps/backend``:
+    - flags required runtime imports missing from ``project.dependencies``;
+    - flags declared external ``project.dependencies`` not imported anywhere in
+      ``src/`` (including optional-guarded imports).
+    """
     errors: list[str] = []
-    for pkg_dir in sorted((root / "packages").iterdir()):
-        if not pkg_dir.is_dir():
-            continue
+    for pkg_dir, _ in _iter_repo_pkg_dirs(root):
         pyproject = pkg_dir / "pyproject.toml"
         src_dir = pkg_dir / "src"
         if not pyproject.exists() or not src_dir.is_dir():
             continue
 
-        actual = _scan_external_pkg_imports(src_dir)
-        declared = _declared_dependency_names(pyproject)
+        required, raw_all_imported = _scan_external_pkg_imports_pair(src_dir)
+        all_imported = {_normalize_dep_name(dep) for dep in raw_all_imported}
+        declared_all = _declared_dependency_names(pyproject)
+        declared_ext = {dep for dep in declared_all if not dep.startswith("ditto-")}
+
         missing = [
-            dep for dep in sorted(actual) if _normalize_dep_name(dep) not in declared
+            dep
+            for dep in sorted(required)
+            if _normalize_dep_name(dep) not in declared_ext
         ]
+        unused = [dep for dep in sorted(declared_ext) if dep not in all_imported]
         if missing:
             errors.append(
                 f"{pyproject.relative_to(root)}: "
                 + f"missing external runtime dependencies {missing}"
+            )
+        if unused:
+            errors.append(
+                f"{pyproject.relative_to(root)}: "
+                + f"unused external runtime dependencies {unused}"
             )
     return errors
 
@@ -2888,11 +2782,9 @@ def _check_version_mismatch(
 def check_runtime_package_versions_removed(root: Path) -> list[str]:
     """Check package roots do not duplicate package metadata as __version__."""
     errors: list[str] = []
-    for pkg_dir in sorted((root / "packages").iterdir()):
-        if not pkg_dir.is_dir():
-            continue
+    for pkg_dir, pkg_name in _iter_repo_pkg_dirs(root):
         src_dir = pkg_dir / "src"
-        import_pkg = _PKG_TO_IMPORT.get(pkg_dir.name, pkg_dir.name.replace("-", "_"))
+        import_pkg = _PKG_TO_IMPORT.get(pkg_name, pkg_name.replace("-", "_"))
         pkg_root = src_dir / import_pkg
         if not pkg_root.is_dir():
             continue
@@ -2933,15 +2825,13 @@ def check_runtime_package_versions_removed(root: Path) -> list[str]:
 def check_package_metadata(root: Path) -> list[str]:
     """Check pyproject.toml deps match actual source imports."""
     errors: list[str] = []
-    for pkg_dir in sorted((root / "packages").iterdir()):
-        if not pkg_dir.is_dir():
-            continue
+    for pkg_dir, pkg_name in _iter_repo_pkg_dirs(root):
         pyproject = pkg_dir / "pyproject.toml"
         src_dir = pkg_dir / "src"
         if not pyproject.exists() or not src_dir.is_dir():
             continue
 
-        actual = _scan_pkg_imports(src_dir, pkg_dir.name)
+        actual = _scan_pkg_imports(src_dir, pkg_name)
         data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
         declared = set(data.get("project", {}).get("dependencies", []))
 
@@ -2957,9 +2847,131 @@ def check_package_metadata(root: Path) -> list[str]:
             )
 
         pv = data.get("project", {}).get("version")
-        errors.extend(
-            _check_version_mismatch(pyproject, src_dir, pkg_dir.name, pv, root)
+        errors.extend(_check_version_mismatch(pyproject, src_dir, pkg_name, pv, root))
+    return errors
+
+
+def _check_composition_allowance_group(
+    allowances: tuple[CompositionImportAllowance, ...],
+    *,
+    group_name: str,
+    expect_registry: bool,
+    root: Path,
+) -> list[str]:
+    """Verify every composition allowance targets an active file & used modules."""
+    errors: list[str] = []
+    seen_paths: set[str] = set()
+    for allowance in allowances:
+        if allowance.path in seen_paths:
+            errors.append(f"{group_name}: duplicate allowance path {allowance.path!r}")
+            continue
+        seen_paths.add(allowance.path)
+        is_registry = allowance.path.startswith(APPS_REGISTRY_SOURCE_PREFIX)
+        if is_registry != expect_registry:
+            errors.append(
+                f"{group_name}: {allowance.path!r} belongs in the "
+                + ("registry" if is_registry else "host")
+                + " allowance list"
+            )
+        if not allowance.allowed_modules:
+            errors.append(
+                f"{group_name}: {allowance.path!r} declares empty allowed_modules"
+            )
+        file_path = root / allowance.path
+        if not file_path.is_file():
+            errors.append(
+                f"{group_name}: stale allowance for missing file {allowance.path!r}"
+            )
+            continue
+        actual_cap_imports = {
+            mod
+            for mod in _imported_modules_from_source(
+                file_path.read_text(encoding="utf-8")
+            )
+            if mod.split(".")[0] in APPS_CAPABILITY_IMPORT_ROOTS
+        }
+        unused = sorted(allowance.allowed_modules - actual_cap_imports)
+        if unused:
+            errors.append(
+                f"{group_name}: {allowance.path!r} has idle allowed_modules {unused}"
+            )
+    return errors
+
+
+def check_stale_architecture_allowlists(root: Path = ROOT) -> list[str]:
+    """Fail closed when any architecture allowlist entry is stale, missing, or idle."""
+    errors: list[str] = []
+    errors.extend(
+        _check_composition_allowance_group(
+            APPS_HOST_COMPOSITION_ALLOWANCES,
+            group_name="APPS_HOST_COMPOSITION_ALLOWANCES",
+            expect_registry=False,
+            root=root,
         )
+    )
+    errors.extend(
+        _check_composition_allowance_group(
+            APPS_REGISTRY_COMPOSITION_ALLOWANCES,
+            group_name="APPS_REGISTRY_COMPOSITION_ALLOWANCES",
+            expect_registry=True,
+            root=root,
+        )
+    )
+
+    seen_analysis_paths: set[str] = set()
+    for allowance in APPLICATION_ANALYSIS_WIRING_ALLOWANCES:
+        if allowance.path in seen_analysis_paths:
+            errors.append(
+                "APPLICATION_ANALYSIS_WIRING_ALLOWANCES: duplicate path "
+                + f"{allowance.path!r}"
+            )
+            continue
+        seen_analysis_paths.add(allowance.path)
+        file_path = root / allowance.path
+        if not file_path.is_file():
+            errors.append(
+                "APPLICATION_ANALYSIS_WIRING_ALLOWANCES: stale allowance for missing "
+                + f"file {allowance.path!r}"
+            )
+            continue
+        if not _has_import(file_path.read_text(encoding="utf-8"), "ditto_analysis"):
+            errors.append(
+                "APPLICATION_ANALYSIS_WIRING_ALLOWANCES: idle allowance for "
+                + f"{allowance.path!r} (no ditto_analysis import)"
+            )
+
+    for rel_path, exported_name, imported_from in sorted(ALLOWED_CROSS_PACKAGE_EXPORTS):
+        file_path = root / rel_path
+        if not file_path.is_file():
+            errors.append(
+                f"ALLOWED_CROSS_PACKAGE_EXPORTS: missing file {rel_path!r} "
+                + f"for {exported_name!r}"
+            )
+            continue
+        owner_package = _owner_package_for_source(file_path, root)
+        if owner_package is None:
+            errors.append(
+                f"ALLOWED_CROSS_PACKAGE_EXPORTS: invalid source path {rel_path!r}"
+            )
+            continue
+        tree = ast.parse(file_path.read_text(encoding="utf-8"))
+        exported = _collect_literal_all_names(tree)
+        cross = {
+            (name, mod) for name, mod, _ in _cross_package_imports(tree, owner_package)
+        }
+        if not exported and _is_pure_import_export_shim(tree):
+            exported = {name for name, _ in cross}
+        strict_private = rel_path.startswith(STRICT_PRIVATE_CROSS_IMPORT_PREFIXES)
+        still_used = (exported_name, imported_from) in cross and (
+            exported_name in exported
+            or (strict_private and not exported_name.startswith("_"))
+        )
+        if not still_used:
+            errors.append(
+                "ALLOWED_CROSS_PACKAGE_EXPORTS: idle exception "
+                + f"({rel_path!r}, {exported_name!r}, {imported_from!r})"
+            )
+
     return errors
 
 
@@ -3032,6 +3044,12 @@ def main() -> int:
         errors,
         check_external_package_metadata(ROOT),
         "[OK] Package metadata declares external runtime imports",
+        args.verbose,
+    )
+    _collect(
+        errors,
+        check_stale_architecture_allowlists(ROOT),
+        "[OK] All architecture allowlist entries are active and non-idle",
         args.verbose,
     )
 

@@ -10,7 +10,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -49,19 +48,14 @@ from ditto_strategy.alpha.templates.etf_rotation import (
     ETFRotationConfig,
     build_etf_rotation_pipeline,
 )
-
-_conftest_path = Path(__file__).parent / "conftest.py"
-_spec = importlib.util.spec_from_file_location("_conftest", _conftest_path)
-assert _spec is not None, f"failed to load conftest spec: {_conftest_path}"
-_mod = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_mod)  # type: ignore[union-attr]
-
-INITIAL_CASH = _mod.INITIAL_CASH
-TRADE_DATES_3 = _mod.TRADE_DATES_3
-TRADE_DATES_5 = _mod.TRADE_DATES_5
-_make_market_df = _mod._make_market_df
-build_test_data_feed = _mod.build_test_data_feed
-write_parquet_data = _mod.write_parquet_data
+from packages.backtest.tests.integration._helpers import (
+    INITIAL_CASH,
+    TRADE_DATES_3,
+    TRADE_DATES_5,
+    _make_market_df,
+    build_test_data_feed,
+    write_parquet_data,
+)
 
 # ---------------------------------------------------------------------------
 # Helpers

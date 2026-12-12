@@ -1,1 +1,0 @@
-"""Index composition data tests."""

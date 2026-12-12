@@ -1,14 +1,19 @@
-"""Typed application boundary for creating saved industry/selection runs."""
+"""Typed application boundary for creating saved industry/selection runs (Lake v2)."""
 
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass, replace
 from datetime import date, datetime
+from hashlib import sha256
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from ditto_data.services.canonical_data import CanonicalDataService
+import orjson
+import polars as pl
+from ditto_data.services.historical_universe import (
+    project_historical_universe_from_lake,
+)
 from ditto_kernel.identity import InstrumentId
 from ditto_strategy.errors import StrategySpecError
 from ditto_strategy.industry_rotation.contracts import (
@@ -28,10 +33,12 @@ from ditto_strategy.selection.contracts import (
     StockSelectionSpec,
 )
 
-from ditto_application.canonical_market import CanonicalMarket
 from ditto_application.exceptions import AppProcessError, AppQueryError
+from ditto_application.lake_market import LakeMarketReader, clock_from_cutoff
 from ditto_application.processes.selection.admission import (
-    assess_selection_readiness,
+    FieldRequirement,
+    SelectionReadinessReport,
+    assess_lake_selection_readiness,
     missing_field,
     observed_fields,
 )
@@ -39,21 +46,9 @@ from ditto_application.processes.selection.run_industry_and_security_selection i
     RunIndustryAndSecuritySelection,
     RunIndustryAndSecuritySelectionRequest,
 )
-from ditto_application.queries.historical_universe import (
-    CANONICAL_MEMBERSHIP_PREFIX,
-    HistoricalUniverseQuery,
-    HistoricalUniverseResult,
-    HistoricalUniverseSources,
-)
 from ditto_application.queries.selection_views import (
     SelectionWorkspaceReceiptView,
     to_selection_workspace_receipt_view,
-)
-from ditto_application.queries.snapshot_readiness import (
-    FieldRequirement,
-    SnapshotReadinessQuery,
-    SnapshotReadinessReport,
-    SnapshotReadinessRequest,
 )
 
 __all__ = [
@@ -67,10 +62,31 @@ __all__ = [
     "SelectionInstrumentDraft",
     "SelectionWorkspaceFacade",
     "StockSelectionSpecDraft",
+    "derive_limit_state",
+    "lake_universe_snapshot_id",
 ]
 
 type LimitStateDraft = Literal["normal", "limit_up", "limit_down"]
 type SelectionConditionOperatorDraft = Literal["gte", "lte"]
+_SHANGHAI = ZoneInfo("Asia/Shanghai")
+
+
+def lake_universe_snapshot_id(
+    frame: pl.DataFrame,
+    *,
+    as_of: date,
+    phase: str,
+    version_id: str,
+) -> str:
+    """Compute deterministic content-addressed universe snapshot id for Lake v2."""
+    payload = {
+        "as_of": as_of.isoformat(),
+        "phase": phase,
+        "version_id": version_id,
+        "rows": frame.to_dicts(),
+    }
+    digest = sha256(orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)).hexdigest()
+    return f"universe:sha256:{digest}"
 
 
 def derive_limit_state(
@@ -228,7 +244,7 @@ class CreateSelectionRunRequest:
     data_fields: tuple[FieldRequirement, ...] = ()
     data_from: date | None = None
     data_to: date | None = None
-    universe_sources: HistoricalUniverseSources | None = None
+    universe_sources: object | None = None
 
 
 def _factor_weights(
@@ -349,71 +365,43 @@ def _selection_input(value: CreateSelectionRunRequest) -> SelectionInputBundle:
 
 
 class SelectionWorkspaceFacade:
-    """Validate public drafts through strategy contracts and execute the process."""
+    """Validate public drafts through strategy contracts and execute over Lake v2."""
 
     def __init__(
         self,
         process: RunIndustryAndSecuritySelection,
         *,
-        readiness: SnapshotReadinessQuery,
-        historical_universe: HistoricalUniverseQuery | None = None,
-        canonical: CanonicalDataService | None = None,
+        lake_market: LakeMarketReader,
     ) -> None:
         self._process = process
-        self._readiness = readiness
-        self._historical_universe = historical_universe
-        self._canonical = canonical
+        self._lake_market = lake_market
 
     def assess_data_readiness(
         self, request: CreateSelectionRunRequest
-    ) -> SnapshotReadinessReport:
-        """Preview the same snapshot and historical universe gates used by create."""
+    ) -> SelectionReadinessReport:
+        """Preview Lake v2 watermark and historical universe gates used by create."""
         if (
             not request.data_fields
             or request.data_from is None
             or request.data_to is None
         ):
-            return SnapshotReadinessReport(
-                False,
-                (missing_field("data_fields", "CONSUMER_BINDING_MISSING"),),
+            return SelectionReadinessReport(
+                ready=False,
+                fields=(missing_field("data_fields", "CONSUMER_BINDING_MISSING"),),
             )
         history_failure = ()
         qualified_sources: frozenset[str] = frozenset()
-        required_dates: dict[str, tuple[date, ...]] | None = None
         try:
-            history = self._resolve_history(request)
-            qualified_sources = frozenset(history.source_snapshot_ids)
-            if request.membership_version.startswith(CANONICAL_MEMBERSHIP_PREFIX):
-                required_dates, published_sources = self._published_admission(
-                    request, request.data_from, request.data_to
-                )
-                qualified_sources |= published_sources
-            if request.universe_sources is not None:
-                qualified_sources = frozenset(request.universe_sources.snapshot_ids)
+            _frame, version_id = self._resolve_history(request)
+            qualified_sources = frozenset({version_id})
         except AppProcessError as error:
-            historical_report = error.details.get("report")
-            history_failure = (
-                tuple(
-                    replace(item, consumer_field=f"universe_sources.{item.field}")
-                    for item in historical_report.fields
-                    if item.reason_codes
-                )
-                if isinstance(historical_report, SnapshotReadinessReport)
-                else (missing_field("universe_sources", str(error)),)
-            )
+            history_failure = (missing_field("universe_sources", str(error)),)
         try:
-            report = assess_selection_readiness(
-                self._readiness,
-                SnapshotReadinessRequest(
-                    fields=tuple(
-                        item
-                        for item in request.data_fields
-                        if item.consumer_field in _consumed_fields(request)
-                    ),
-                    required_from=request.data_from,
-                    required_to=request.data_to,
-                    required_dates_by_dataset=required_dates,
-                ),
+            report = assess_lake_selection_readiness(
+                lake_market=self._lake_market,
+                data_fields=request.data_fields,
+                required_from=request.data_from,
+                required_to=request.data_to,
                 consumed_fields=_consumed_fields(request),
                 snapshot_bindings=_snapshot_bindings(request),
                 qualified_selection_sources=qualified_sources,
@@ -427,33 +415,6 @@ class SelectionWorkspaceFacade:
             raise AppProcessError(
                 str(exc), details={"reason": "invalid_data_readiness_request"}
             ) from exc
-
-    def _published_admission(
-        self, request: CreateSelectionRunRequest, start: date, end: date
-    ) -> tuple[dict[str, tuple[date, ...]], frozenset[str]]:
-        """Verify the publication calendar and eligible receipts at the same cutoff."""
-        if self._canonical is None:
-            raise AppProcessError("HISTORY_PUBLICATION_MISSING")
-        version = request.membership_version.removeprefix(CANONICAL_MEMBERSHIP_PREFIX)
-        try:
-            bound = self._canonical.bind(version, scope_key="csi_a_share")
-            market = CanonicalMarket(
-                self._canonical, bound, request.publication_cutoff, "stock"
-            )
-            schedule = market.get_schedule(start.isoformat(), end.isoformat())
-            days = tuple(date.fromisoformat(value) for value in schedule["trade_date"])
-            if not days:
-                raise AppProcessError("HISTORY_CALENDAR_EMPTY")
-            observed = market.source_observations().keys()
-        except (ValueError, OSError) as error:
-            raise AppProcessError(str(error)) from error
-        status_day = request.as_of.astimezone(ZoneInfo("Asia/Shanghai")).date()
-        return (
-            {"stock_daily": days, "adj_factor": days, "stock_status": (status_day,)},
-            frozenset(
-                {version} | (set(bound.manifest.inputs.source_observations) & observed)
-            ),
-        )
 
     def create(
         self,
@@ -506,8 +467,9 @@ class SelectionWorkspaceFacade:
         request: CreateSelectionRunRequest,
         value: SelectionInputBundle,
     ) -> SelectionInputBundle:
-        history = self._resolve_history(request)
-        rows = {row["instrument_id"]: row for row in history.frame.to_dicts()}
+        frame, _version_id = self._resolve_history(request)
+        rows = {int(row["instrument_id"]): row for row in frame.to_dicts()}
+        as_of_day = request.as_of.astimezone(_SHANGHAI).date()
         return replace(
             value,
             instruments=tuple(
@@ -516,10 +478,7 @@ class SelectionWorkspaceFacade:
                     is_suspended=rows[int(item.instrument_id)]["is_suspended"],
                     listing_days=max(
                         0,
-                        (
-                            request.as_of.astimezone(ZoneInfo("Asia/Shanghai")).date()
-                            - rows[int(item.instrument_id)]["list_date"]
-                        ).days,
+                        (as_of_day - rows[int(item.instrument_id)]["list_date"]).days,
                     ),
                     universe_exclusion_reasons=tuple(
                         rows[int(item.instrument_id)]["exclusion_reasons"]
@@ -531,47 +490,39 @@ class SelectionWorkspaceFacade:
 
     def _resolve_history(
         self, request: CreateSelectionRunRequest
-    ) -> HistoricalUniverseResult:
-        if self._historical_universe is None:
-            raise AppProcessError("HISTORY_SNAPSHOT_MISSING")
-        sources = request.universe_sources
+    ) -> tuple[pl.DataFrame, str]:
         is_etf = isinstance(request.selection_spec, EtfSelectionSpecDraft)
+        asset_class = "etf" if is_etf else "stock"
+        dataset_key = "etf_daily" if is_etf else "equity_daily"
         try:
-            if request.membership_version.startswith(CANONICAL_MEMBERSHIP_PREFIX):
-                if is_etf or sources is not None:
-                    raise AppProcessError("HISTORY_SCOPE_CONFLICT")
-                history = self._historical_universe.resolve_published_stock(
-                    request.membership_version.removeprefix(
-                        CANONICAL_MEMBERSHIP_PREFIX
-                    ),
-                    as_of=request.as_of,
-                    knowledge_cutoff=request.knowledge_cutoff,
-                    publication_cutoff=request.publication_cutoff,
-                )
-            else:
-                if sources is None:
-                    raise AppProcessError("HISTORY_SNAPSHOT_MISSING")
-                if sources.asset_kind != ("etf" if is_etf else "stock"):
-                    raise AppProcessError("HISTORY_ASSET_KIND_CONFLICT")
-                history = self._historical_universe.resolve(
-                    sources,
-                    as_of=request.as_of.astimezone(ZoneInfo("Asia/Shanghai")).date(),
-                    knowledge_cutoff=request.knowledge_cutoff,
-                    publication_cutoff=request.publication_cutoff,
-                )
-        except AppQueryError as error:
-            raise AppProcessError(str(error), details=error.details) from error
-        history_sources = (
-            sources.snapshot_ids if sources is not None else history.source_snapshot_ids
-        )
-        if history.snapshot_id != request.universe_snapshot_id or not set(
-            history_sources
-        ).issubset(request.selection_source_snapshot_ids):
-            raise AppProcessError("HISTORY_SNAPSHOT_CONFLICT")
-        rows = {row["instrument_id"]: row for row in history.frame.to_dicts()}
-        if set(rows) != {int(item.instrument_id) for item in request.instruments}:
+            clock = clock_from_cutoff(request.publication_cutoff)
+            frame = project_historical_universe_from_lake(
+                lake_query=self._lake_market.lake_query,
+                control_store=self._lake_market.control_store,
+                clock=clock,
+                asset_class=asset_class,
+            )
+        except (ValueError, OSError, pl.exceptions.PolarsError) as error:
+            raise AppProcessError(str(error)) from error
+
+        version_id = self._lake_market.version_id(dataset_key)
+        request_ids = {int(item.instrument_id) for item in request.instruments}
+        if not frame.is_empty():
+            frame = frame.filter(pl.col("instrument_id").is_in(sorted(request_ids)))
+        rows = {int(row["instrument_id"]): row for row in frame.to_dicts()}
+        if set(rows) != request_ids:
             raise AppProcessError("HISTORY_ROSTER_CONFLICT")
-        return history
+        expected_snapshot = lake_universe_snapshot_id(
+            frame,
+            as_of=clock.as_of_date,
+            phase=clock.phase,
+            version_id=version_id,
+        )
+        if expected_snapshot != request.universe_snapshot_id or (
+            version_id not in request.selection_source_snapshot_ids
+        ):
+            raise AppProcessError("HISTORY_SNAPSHOT_CONFLICT")
+        return frame, version_id
 
 
 def _snapshot_bindings(
@@ -603,9 +554,6 @@ def _consumed_fields(request: CreateSelectionRunRequest) -> frozenset[str]:
     ):
         excluded.add("tracking_error")
     weighted = {item.name for item in request.selection_spec.factor_weights}
-    # Condition factors gate eligibility like weighted factors; readiness
-    # must bind their snapshots too or a condition-only factor would pass
-    # with unattested inputs (#740).
     weighted.update(
         condition.factor_name
         for group in request.selection_spec.filter_groups

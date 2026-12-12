@@ -1,357 +1,252 @@
-"""MacroService - Macro domain unified query service."""
+"""
+MacroService - Data Layer v2 PIT macro query facade.
+
+Reads CN sovereign yields & empirical-lag CN macro (``macro_cn_macro``),
+US FRED + ALFRED vintage series (``macro_us_fred``), and FX/commodity reference
+series (``macro_fx_commodity``) strictly via :class:`LakeQueryService` and
+:class:`QueryClock`.
+"""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Sequence
 from datetime import date
-from typing import Any, ClassVar
 
 import polars as pl
-from ditto_kernel.market import MacroCategory, MacroFrequency
-from ditto_platform.foundation import logger, traced
+from ditto_kernel.query_clock import QueryClock
 
-from ditto_data.models.macro import IndicatorMetadataSpec
-from ditto_data.storage.macro.indicator.indicator_reader import IndicatorReader
-from ditto_data.storage.macro.indicator.indicator_writer import IndicatorWriter
-from ditto_data.storage.macro.indicator.metadata_reader import (
-    IndicatorMetadataReader,
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.sources.fred.indicators import FRED_INDICATORS
+from ditto_data.state.control_store import StateControlStore
+
+__all__ = ["MacroService"]
+
+_CN_SERIES_META: tuple[dict[str, object], ...] = (
+    {
+        "code": "CN_BOND_YIELD_1Y",
+        "name": "中债1年期国债收益率",
+        "category": "rates",
+        "frequency": "daily",
+        "need_pit": False,
+        "source": "cn_bond",
+    },
+    {
+        "code": "CN_BOND_YIELD_2Y",
+        "name": "中债2年期国债收益率",
+        "category": "rates",
+        "frequency": "daily",
+        "need_pit": False,
+        "source": "cn_bond",
+    },
+    {
+        "code": "CN_BOND_YIELD_5Y",
+        "name": "中债5年期国债收益率",
+        "category": "rates",
+        "frequency": "daily",
+        "need_pit": False,
+        "source": "cn_bond",
+    },
+    {
+        "code": "CN_BOND_YIELD_10Y",
+        "name": "中债10年期国债收益率",
+        "category": "rates",
+        "frequency": "daily",
+        "need_pit": False,
+        "source": "cn_bond",
+    },
+    {
+        "code": "CN_BOND_YIELD_30Y",
+        "name": "中债30年期国债收益率",
+        "category": "rates",
+        "frequency": "daily",
+        "need_pit": False,
+        "source": "cn_bond",
+    },
+    {
+        "code": "CN_PMI",
+        "name": "中国制造业PMI",
+        "category": "growth",
+        "frequency": "monthly",
+        "need_pit": True,
+        "source": "tushare",
+    },
+    {
+        "code": "CN_CPI",
+        "name": "中国CPI同比",
+        "category": "inflation",
+        "frequency": "monthly",
+        "need_pit": True,
+        "source": "tushare",
+    },
+    {
+        "code": "CN_PPI",
+        "name": "中国PPI同比",
+        "category": "inflation",
+        "frequency": "monthly",
+        "need_pit": True,
+        "source": "tushare",
+    },
+    {
+        "code": "CN_M2",
+        "name": "中国M2同比",
+        "category": "liquidity",
+        "frequency": "monthly",
+        "need_pit": True,
+        "source": "tushare",
+    },
+    {
+        "code": "CN_GDP",
+        "name": "中国GDP同比",
+        "category": "growth",
+        "frequency": "quarterly",
+        "need_pit": True,
+        "source": "tushare",
+    },
+    {
+        "code": "LPR_1Y",
+        "name": "1年期LPR",
+        "category": "rates",
+        "frequency": "monthly",
+        "need_pit": False,
+        "source": "tushare",
+    },
+    {
+        "code": "SHIBOR_ON",
+        "name": "隔夜SHIBOR",
+        "category": "rates",
+        "frequency": "daily",
+        "need_pit": False,
+        "source": "tushare",
+    },
 )
-from ditto_data.storage.macro.indicator.metadata_writer import (
-    IndicatorMetadataWriter,
-)
 
 
-@dataclass(frozen=True)
-class _MacroWriteResult:
-    """Internal write result for Macro domain service."""
-
-    records_written: int
-
-
-@dataclass(frozen=True)
-class MacroQuery:
-    """
-    Macro indicator query parameters.
-
-    Attributes:
-        indicators: Indicator IDs or codes (None = all).
-        start: Start date (YYYY-MM-DD).
-        end: End date (YYYY-MM-DD).
-        asof: PIT query date - only return data known as of this date.
-        category: Filter by category.
-        frequency: Filter by frequency.
-
-    """
-
-    indicators: list[int] | list[str] | None = None
-    start: str | None = None
-    end: str | None = None
-    asof: str | None = None
-    category: MacroCategory | None = None
-    frequency: MacroFrequency | None = None
+def _parse_date_opt(value: date | str | None) -> date | None:
+    if value is None:
+        return None
+    if isinstance(value, date):
+        return value
+    return date.fromisoformat(str(value)[:10])
 
 
 class MacroService:
-    """
-    Macro domain unified query service.
-
-    Provides high-level query API for macro indicator data,
-    integrating IndicatorReader/Writer and IndicatorMetadataReader/Writer.
-
-    Follows CQRS pattern with separate Reader and Writer components.
-    """
-
-    _WRITE_REQUIRED_COLUMNS: ClassVar[set[str]] = {
-        "indicator_code",
-        "indicator_name",
-        "category",
-        "frequency",
-        "need_pit",
-        "date",
-        "value",
-    }
+    """Tier 1 Parquet Lake macro query facade enforcing ``QueryClock``."""
 
     def __init__(
         self,
-        indicator_reader: IndicatorReader,
-        indicator_writer: IndicatorWriter,
-        metadata_reader: IndicatorMetadataReader,
-        metadata_writer: IndicatorMetadataWriter,
+        *,
+        lake_query: LakeQueryService,
+        control_store: StateControlStore,
     ) -> None:
-        """
-        Initialize MacroService with CQRS Readers and Writers.
+        self._lake = lake_query
+        self._store = control_store
 
-        Args:
-            indicator_reader: Indicator data reader.
-            indicator_writer: Indicator data writer.
-            metadata_reader: Indicator metadata reader.
-            metadata_writer: Indicator metadata writer.
-
-        """
-        self._indicator_reader = indicator_reader
-        self._indicator_writer = indicator_writer
-        self._metadata_reader = metadata_reader
-        self._metadata_writer = metadata_writer
-
-        logger.debug(
-            "MacroService initialized with CQRS Readers and Writers",
-            event="macro_service_init_complete",
-        )
-
-    @traced("macro.save")
-    def save_indicators(self, df: pl.DataFrame) -> _MacroWriteResult:
-        """Save macro indicator records via unified service contract."""
-        missing = self._WRITE_REQUIRED_COLUMNS - set(df.columns)
-        if missing:
-            msg = f"macro_indicators 写入缺少必要列: {sorted(missing)}"
-            raise ValueError(msg)
-
-        if df.is_empty():
-            return _MacroWriteResult(records_written=0)
-
-        indicator_mapping = self._upsert_indicator_metadata(df)
-        write_df = self._prepare_indicator_records(df, indicator_mapping)
-        records_written = self._indicator_writer.write(write_df)
-
-        return _MacroWriteResult(
-            records_written=records_written,
-        )
-
-    @traced("macro.find")
-    def find_indicators(self, query: MacroQuery) -> pl.DataFrame:
-        """
-        Find macro indicator data via unified service contract.
-
-        Args:
-            query: MacroQuery object with query parameters.
-
-        Returns:
-            DataFrame with indicator data including metadata.
-
-        """
-        logger.debug(
-            "Fetching macro indicators",
-            event="macro_indicators_get_start",
-            indicators=query.indicators,
-            start=query.start,
-            end=query.end,
-            asof=query.asof,
-            category=query.category,
-            frequency=query.frequency,
-        )
-
-        # Step 1: Resolve indicator IDs from codes
-        indicator_ids = self._resolve_indicator_ids(
-            query.indicators, query.category, query.frequency
-        )
-
-        if not indicator_ids:
-            return pl.DataFrame()
-
-        # Step 2: Query indicator data
-        data_df = self._indicator_reader.get(
-            indicator_ids=indicator_ids,
-            start_date=query.start,
-            end_date=query.end,
-            as_of_date=query.asof,
-        )
-
-        if data_df.is_empty():
-            return pl.DataFrame()
-
-        # Step 3: Enrich with metadata
-        result = self._enrich_with_metadata(data_df)
-
-        logger.debug(
-            "Macro indicators fetched",
-            event="macro_indicators_get_complete",
-            row_count=len(result),
-        )
-
-        return result
-
-    def list_indicators(
+    def _resolve_clock(
         self,
-        start: str,
-        end: str,
-        category: MacroCategory | None = None,
+        clock: QueryClock | None,
+        asof: date | str | None = None,
+    ) -> QueryClock:
+        if clock is not None:
+            return clock
+        asof_d = _parse_date_opt(asof)
+        if asof_d is not None:
+            return QueryClock.post_close(asof_d)
+        for key in ("macro_cn_macro", "macro_us_fred"):
+            wm = self._store.get_watermark(key)
+            if wm is not None and wm.latest_business_date is not None:
+                return QueryClock.post_close(wm.latest_business_date)
+        msg = (
+            "Cannot resolve QueryClock for macro queries without watermark or "
+            "explicit clock"
+        )
+        raise ValueError(msg)
+
+    def find_indicators(
+        self,
+        *,
+        codes: Sequence[str] | None = None,
+        start: date | str | None = None,
+        end: date | str | None = None,
+        clock: QueryClock | None = None,
+        asof: date | str | None = None,
     ) -> pl.DataFrame:
-        """
-        List indicators by date range (convenience method).
+        """Query CN + US FRED/ALFRED macro observations truncated at ``clock``."""
+        resolved = self._resolve_clock(clock, asof or end)
+        start_d = _parse_date_opt(start)
+        end_d = _parse_date_opt(end)
+        frames: list[pl.DataFrame] = []
 
-        Args:
-            start: Start date (YYYY-MM-DD).
-            end: End date (YYYY-MM-DD).
-            category: Filter by category.
-
-        Returns:
-            DataFrame with indicator data including metadata.
-
-        """
-        query = MacroQuery(
-            start=start,
-            end=end,
-            category=category,
+        cn_df = self._lake.query(
+            "macro_cn_macro",
+            clock=resolved,
+            start_date=start_d,
+            end_date=end_d,
         )
-        return self.find_indicators(query)
-
-    def _resolve_indicator_ids(
-        self,
-        indicators: list[int] | list[str] | None,
-        category: str | None = None,
-        frequency: str | None = None,
-    ) -> list[int]:
-        """
-        Resolve indicator IDs from codes or filter by metadata.
-
-        Args:
-            indicators: List of indicator IDs or codes.
-            category: Filter by category.
-            frequency: Filter by frequency.
-
-        Returns:
-            List of indicator IDs.
-
-        """
-        # If indicators is None, get all indicators (filtered by category/frequency)
-        if indicators is None:
-            metadata = self._metadata_reader.list_by_category(category)
-            if frequency:
-                metadata = metadata.filter(pl.col("frequency") == frequency)
-            return metadata["indicator_id"].to_list()
-
-        # If indicators is a list of codes, resolve to IDs
-        if indicators and isinstance(indicators[0], str):
-            codes = list(set(indicators))  # Deduplicate
-            ids: list[int] = []
-            for code in codes:
-                # Ensure code is string type
-                row = self._metadata_reader.get_by_code(str(code))
-                if not row.is_empty():
-                    ids.append(int(row["indicator_id"][0]))
-            return ids
-
-        # If indicators is already a list of IDs, apply category/frequency filters
-        # Cast to list[int] since we know it's not str at this point
-        ids = [int(iid) for iid in set(indicators)]  # Deduplicate and ensure int
-        if category or frequency:
-            # Get all metadata and filter
-            all_metadata = self._metadata_reader.list_by_category(category)
-            if frequency:
-                all_metadata = all_metadata.filter(pl.col("frequency") == frequency)
-            valid_ids = set(all_metadata["indicator_id"].to_list())
-            return [iid for iid in ids if iid in valid_ids]
-
-        return ids
-
-    def _upsert_indicator_metadata(self, df: pl.DataFrame) -> dict[str, int]:
-        metadata_by_code: dict[str, dict[str, Any]] = {}
-        for row in df.to_dicts():
-            code = str(row["indicator_code"])
-            if code not in metadata_by_code:
-                metadata_by_code[code] = row
-
-        mapping: dict[str, int] = {}
-        for code, row in metadata_by_code.items():
-            mapping[code] = self._metadata_writer.upsert(
-                IndicatorMetadataSpec(
-                    code=code,
-                    name=str(row["indicator_name"]),
-                    category=MacroCategory(str(row["category"])),
-                    frequency=MacroFrequency(str(row["frequency"])),
-                    need_pit=bool(row["need_pit"]),
-                    source=self._as_optional_text(row.get("source")),
-                    unit=self._as_optional_text(row.get("unit")),
-                    description=self._as_optional_text(row.get("description")),
+        if not cn_df.is_empty():
+            cn_code_col = (
+                "indicator_code" if "indicator_code" in cn_df.columns else "series_id"
+            )
+            frames.append(
+                cn_df.select(
+                    pl.col(cn_code_col).cast(pl.String).alias("code"),
+                    pl.col("obs_date").cast(pl.Date).alias("date"),
+                    pl.col("value").cast(pl.Float64),
+                    pl.lit("cn").alias("region"),
                 )
             )
-        return mapping
 
-    def _prepare_indicator_records(
-        self, df: pl.DataFrame, mapping: dict[str, int]
-    ) -> pl.DataFrame:
-        records: list[dict[str, Any]] = []
-        for row in df.to_dicts():
-            code = str(row["indicator_code"])
-            indicator_id = mapping.get(code)
-            if indicator_id is None:
-                msg = f"未找到指标代码映射: {code}"
-                raise ValueError(msg)
-            records.append(
-                {
-                    "indicator_id": indicator_id,
-                    "date": row["date"],
-                    "value": row["value"],
-                    "knowledge_date": row.get("knowledge_date"),
+        us_df = self._lake.query(
+            "macro_us_fred",
+            clock=resolved,
+            start_date=start_d,
+            end_date=end_d,
+        )
+        if not us_df.is_empty():
+            us_code_col = (
+                "indicator_code" if "indicator_code" in us_df.columns else "series_id"
+            )
+            frames.append(
+                us_df.select(
+                    pl.col(us_code_col).cast(pl.String).alias("code"),
+                    pl.col("obs_date").cast(pl.Date).alias("date"),
+                    pl.col("value").cast(pl.Float64),
+                    pl.lit("us").alias("region"),
+                )
+            )
+
+        if not frames:
+            return pl.DataFrame(
+                schema={
+                    "code": pl.String,
+                    "date": pl.Date,
+                    "value": pl.Float64,
+                    "region": pl.String,
                 }
             )
 
-        write_df = pl.DataFrame(records)
-        if "knowledge_date" not in write_df.columns:
-            write_df = write_df.with_columns(
-                pl.lit(None, dtype=pl.Date).alias("knowledge_date")
+        combined = pl.concat(frames, how="vertical")
+        if codes is not None:
+            combined = combined.filter(pl.col("code").is_in(list(codes)))
+        return combined.sort(["code", "date"])
+
+    def list_indicators(self, category: str | None = None) -> pl.DataFrame:
+        """Return metadata catalog for all supported CN + US FRED macro series."""
+        rows: list[dict[str, object]] = list(_CN_SERIES_META)
+        for code, meta in FRED_INDICATORS.items():
+            rows.append(
+                {
+                    "code": code,
+                    "name": meta.name,
+                    "category": meta.category,
+                    "frequency": meta.frequency,
+                    "need_pit": meta.need_pit,
+                    "source": "fred_alfred" if meta.need_pit else "fred",
+                }
             )
-
-        return write_df.with_columns(
-            pl.col("indicator_id").cast(pl.Int64),
-            pl.col("date").cast(pl.Date),
-            pl.col("value").cast(pl.Float64),
-            pl.col("knowledge_date").cast(pl.Date),
-        )
-
-    @staticmethod
-    def _as_optional_text(value: object) -> str | None:
-        if value is None:
-            return None
-        if isinstance(value, str):
-            return value
-        if isinstance(value, date):
-            return value.isoformat()
-        return str(value)
-
-    def _enrich_with_metadata(self, df: pl.DataFrame) -> pl.DataFrame:
-        """
-        Enrich indicator data with metadata.
-
-        Args:
-            df: Indicator data DataFrame.
-
-        Returns:
-            Enriched DataFrame with metadata columns.
-
-        """
-        # Get unique indicator IDs
-        indicator_ids = df["indicator_id"].unique().to_list()
-
-        # Batch fetch metadata for all indicators (优化：一次性查询所有元数据)
-        metadata_df = pl.DataFrame()
-        for iid in indicator_ids:
-            row = self._metadata_reader.get_by_id(iid)
-            if not row.is_empty():
-                if metadata_df.is_empty():
-                    metadata_df = row
-                else:
-                    metadata_df = pl.concat([metadata_df, row])
-
-        if metadata_df.is_empty():
-            return df
-
-        # Join metadata
-        result = df.join(
-            metadata_df.select(
-                ["indicator_id", "code", "name", "category", "frequency", "unit"]
-            ),
-            on="indicator_id",
-            how="left",
-        )
-
-        return result
+        df = pl.DataFrame(rows)
+        if category is not None:
+            df = df.filter(pl.col("category") == category)
+        return df.sort("code")
 
     def close(self) -> None:
-        """
-        Close the underlying stores.
-
-        Note: Readers/Writers share SQLite client which should be closed by the owner.
-        """
-        # Readers/Writers don't own resources, no action needed
-        pass
+        """No-op compatibility close hook."""

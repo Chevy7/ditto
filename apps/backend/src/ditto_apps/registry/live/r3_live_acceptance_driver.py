@@ -24,15 +24,6 @@ from ditto_application.commands.experiments import (
     LaunchExperimentCommand,
 )
 from ditto_application.commands.strategy import UpdateStrategyHandler
-
-# 直接从定义模块导入并经 __all__ 再导出：保留既有测试/组合查找点，
-# 命令编排在 governance lane 模块。
-from ditto_application.commands.strategy_governance import (
-    ApproveReviewHandler,
-    PublishStrategyVersionHandler,
-    ReactivateStrategyHandler,
-    SubmitReviewHandler,
-)
 from ditto_application.exceptions import AppCommandError
 from ditto_application.mutation_idempotency import (
     build_mutation_idempotency,
@@ -60,8 +51,8 @@ from ditto_application.queries.experiments import (
     ExperimentDetailReadModel,
     ExperimentReviewPacketReadModel,
 )
-from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
-from ditto_data.ingestion.partition_state import PartitionLifecycleReader
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.state.control_store import StateControlStore
 from ditto_platform.foundation.util.io import sha256_file
 from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
     StrategyCatalogService,
@@ -90,14 +81,10 @@ from ditto_apps.registry.live.r3_live_recovery_driver import (
 )
 
 __all__ = [
-    "ApproveReviewHandler",
     "LiveBackupRestoreResult",
     "LiveGoldenLaneResult",
     "LiveGovernanceLaneResult",
     "LiveGovernanceLifecycleResult",
-    "PublishStrategyVersionHandler",
-    "ReactivateStrategyHandler",
-    "SubmitReviewHandler",
     "run_live_backup_restore",
     "run_live_golden_lane",
     "run_live_governance_lifecycle",
@@ -240,8 +227,8 @@ def _build_planning(
             services=LivePlanningServices(
                 artifact_service=container.get(ResearchArtifactService),
                 research_catalog=container.get(ResearchCatalogService),
-                snapshot_reader=container.get(ProviderSnapshotReader),
-                lifecycle_reader=container.get(PartitionLifecycleReader),
+                control_store=container.get(StateControlStore),
+                lake_query=container.get(LakeQueryService),
                 strategy_catalog=container.get(StrategyCatalogService),
                 update_handler=container.get(UpdateStrategyHandler),
                 executor_probe=container.get(BuilderBackedResearchExecutorProbe),

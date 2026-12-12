@@ -38,9 +38,8 @@ _WINDOW_KIND_BY_NAME = {
     "ts_var": "var",
 }
 
-# PIT safety: Polars Expr-level .rolling_*() methods do NOT expose a
-# ``closed`` parameter (unlike DataFrame.rolling()).  The caller (_rolling)
-# therefore pre-shifts by 1 so the window only sees [T-window, T-1].
+# Rolling builders operate directly on [T - window + 1, T]; PIT input truncation
+# is governed centrally by QueryClock(as_of_date, phase).
 _ROLLING_BUILDERS: dict[str, RollingBuilder] = {
     "count": lambda expr, window: (
         expr.is_not_null()
@@ -92,27 +91,15 @@ def _rolling(
     source: str,
 ) -> pl.Expr:
     """
-    Construct a PIT-safe rolling expression.
+    Construct a symmetric rolling expression over ``[T - window + 1, T]``.
 
-    Uses ``shift(1)`` to prevent look-ahead bias: the rolling window
-    operates on data up to *T-1* rather than including the current row *T*.
-
-    **Window semantics**
-
-    ``shift(1) + rolling(window)`` consumes data in ``[T-window, T-1]``
-    (exactly *window* historical data points, excluding the current row).
-
-    This is equivalent to ``rolling(window, closed="left")`` — both
-    approaches yield the same number of data points and neither leaks
-    future information.  The ``shift(1)`` strategy is required here
-    because Polars Expr-level ``.rolling_*()`` methods do not expose a
-    ``closed`` parameter (only ``DataFrame.rolling()`` does).  ``shift(1)``
-    also composes cleanly with polars' ``.over()`` partitioning.
+    Input visibility truncation is enforced upstream by ``QueryClock``, keeping
+    rolling windows consistent with ``ts_delay``, ``ts_delta``, ``ts_pct_change``,
+    and scalar expressions on row ``T``.
     """
     window = read_int_literal(raw_arguments, index, source=source)
 
     require_positive(window, raw_arguments[index].span, source=source)
-    shifted = argument.shift(1)
     builder = _ROLLING_BUILDERS.get(kind)
     if builder is None:
         raise make_compile_error(
@@ -121,7 +108,7 @@ def _rolling(
             error_code="E021_UNKNOWN_OPERATOR",
             span=raw_arguments[index].span,
         )
-    return builder(shifted, window).over(entity_keys)
+    return builder(argument, window).over(entity_keys)
 
 
 # ---------------------------------------------------------------------------
@@ -201,8 +188,13 @@ def compile_call(
             time_keys=time_keys,
         )
     if cross_section is not None:
-        # Missing input is not a zero observation, even when the group sum/std is zero.
-        return pl.when(arguments[0].is_not_null()).then(cross_section).otherwise(None)
+        # Missing or non-finite input is not a valid observation, even when the
+        # group sum/std is zero.
+        finite_input = (
+            arguments[0].is_not_null()
+            & arguments[0].cast(pl.Float64, strict=False).is_finite()
+        )
+        return pl.when(finite_input).then(cross_section).otherwise(None)
 
     scalar = compile_scalar(
         name=name,

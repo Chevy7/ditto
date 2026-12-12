@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Coroutine
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Any, Literal, cast
 from unittest.mock import patch
 
@@ -34,11 +35,6 @@ from ditto_apps.models.account_ledger import (
     ReverseManualEventBody,
 )
 from ditto_apps.openapi_contract import create_openapi_app
-from ditto_data.catalog import DataAssetRef
-from ditto_data.catalog.source_snapshot import (
-    ProviderSnapshot,
-    ProviderSnapshotDraft,
-)
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_kernel.identity import InstrumentId
 from pydantic import ValidationError
@@ -548,30 +544,14 @@ def test_manual_catalog_route_lists_only_manual_accounts(tmp_path) -> None:
 def _history_query(journal: SqliteAccountEventJournal) -> GetManualHistoryQuery:
     return GetManualHistoryQuery(
         journal=journal,
-        canonical=valuation_service(
+        lake_market=valuation_service(
             {}, _history_snapshot().snapshot_id, start="2026-08-31", end="2026-09-30"
         ),
     )
 
 
-def _history_snapshot() -> ProviderSnapshot:
-    return ProviderSnapshot.create(
-        ProviderSnapshotDraft(
-            dataset_id="stock_daily",
-            source="route-fixture",
-            request_start="2026-08-31",
-            request_end="2026-09-01",
-            schema_version="market.stock_daily.v1",
-            checksum="sha256:route-bars",
-            canonical_asset=DataAssetRef("stock_daily", "market"),
-            request_parameters_hash="sha256:params",
-            response_metadata=(("rows", "0"),),
-            row_count=0,
-            payload_uri="file:///tmp/route-bars.parquet",
-            payload_retained=True,
-            created_at=NOW,
-        )
-    )
+def _history_snapshot() -> SimpleNamespace:
+    return SimpleNamespace(snapshot_id="lake-v2:equity_daily:gen-1")
 
 
 def test_manual_history_route_replays_cash_flow_adjusted_series(tmp_path) -> None:

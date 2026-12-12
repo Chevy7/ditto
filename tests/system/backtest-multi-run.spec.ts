@@ -218,11 +218,11 @@ test.describe
 			await expect(page).toHaveURL(/\/research\/backtests$/u);
 
 			// 转入次日计划：判断列表的交接链接带 ?judgment= 来源进入计划面板。
+			// Lake v2 已就绪 etf_daily 水位（csi_etf_broad），观察日期自动锚定最近交易日。
 			await page.goto(`${webOrigin}/markets/watchlist?judgment=${encodeURIComponent(judgmentId)}`);
 			const panel = page.locator('[data-info-unit="watchlist-next-day-plan"]');
 			const anchor = await fetchCalendarAnchor(page);
-			await expect(panel.getByLabel("观察日期")).toHaveValue("");
-			await panel.getByLabel("观察日期").fill(anchor);
+			await expect(panel.getByLabel("观察日期")).toHaveValue(anchor);
 			await expect(panel.getByTestId("plan-source-judgment")).toContainText(judgmentId);
 			// 真实操作加入自选候选（代码检索 → 保存），不用 API 代替用户动作。
 			await page.getByRole("button", { name: "添加标的" }).click();

@@ -96,35 +96,26 @@ def quantile_returns(
 def long_short_returns(
     quantile_ret_df: pl.DataFrame,
     *,
-    quantile_col: str = "quantile",
-    return_col: str = "mean_return",
+    columns: tuple[str, str] = ("quantile", "mean_return"),
     top_quantile: int = 5,
     bottom_quantile: int = 1,
     risk_free_rate: float = 0.0,
     periods_per_year: int = 244,
+    holding_period: int = 1,
 ) -> LongShortResult:
     """
-    Compute long-short portfolio risk metrics.
+    Compute long-short risk metrics with overlapping holding-period normalization.
 
-    Daily LS returns = top-quantile mean return - bottom-quantile mean return.
-
-    Metrics: annualised return (net of risk-free rate), annualised volatility,
-    Sharpe ratio, Portfolio IR, Sortino ratio, maximum drawdown, Calmar ratio,
-    and tail risk metrics.
-
-    Args:
-        quantile_ret_df: Output of :func:`quantile_returns`.
-        quantile_col: Name of the quantile column.
-        return_col: Name of the mean return column.
-        top_quantile: Quantile number to go long.
-        bottom_quantile: Quantile number to go short.
-        risk_free_rate: Annualised risk-free rate.
-        periods_per_year: Number of trading periods per year.
-
-    Returns:
-        A :class:`~ditto_features.evaluation.report.LongShortResult`.
-
+    When ``holding_period = H > 1``, each row in ``quantile_ret_df`` represents
+    an overlapping ``H``-day forward return. Effective non-overlapping periods
+    per year are ``periods_per_year / H``, and the overlapping stratified
+    portfolio's daily mark-to-market return is ``ls_period / H``.
     """
+    if holding_period < 1:
+        msg = f"holding_period must be >= 1, got {holding_period}"
+        raise ValueError(msg)
+
+    quantile_col, return_col = columns
     top_df = quantile_ret_df.filter(pl.col(quantile_col) == top_quantile).sort(
         "trade_date"
     )
@@ -166,35 +157,33 @@ def long_short_returns(
         .sort("trade_date")
         .drop_nulls()
     )
-    ls_daily = paired["top"] - paired["bottom"]
-    n = len(ls_daily)
+    ls_period = paired["top"] - paired["bottom"]
+    n = len(ls_period)
     if n == 0:
         return empty_result
 
-    # Subtract daily risk-free rate BEFORE annualizing.
-    daily_rf = risk_free_rate / periods_per_year
-    ls_daily_adjusted = ls_daily - daily_rf
+    eff_periods = periods_per_year / float(holding_period)
+    period_rf = risk_free_rate / eff_periods
+    ls_adjusted = ls_period - period_rf
 
-    mean_daily = scalar_to_float(ls_daily_adjusted.mean())
-    std_daily = scalar_to_float(ls_daily_adjusted.std(ddof=1) if n > 1 else None)
+    mean_period = scalar_to_float(ls_adjusted.mean())
+    std_period = scalar_to_float(ls_adjusted.std(ddof=1) if n > 1 else None)
 
-    annual_return = mean_daily * periods_per_year
-    annual_vol = std_daily * math.sqrt(periods_per_year)
+    annual_return = mean_period * eff_periods
+    annual_vol = std_period * math.sqrt(eff_periods)
 
     sharpe = annual_return / annual_vol if annual_vol > 0 else 0.0
-    # portfolio_ir is now the same as sharpe since rf is already subtracted.
     portfolio_ir = sharpe
 
-    # Sortino — downside deviation only (using adjusted returns).
-    negative = ls_daily_adjusted.filter(ls_daily_adjusted < 0)
-    neg_std = scalar_to_float(
-        negative.std(ddof=1) if len(negative) > 1 else None,
-    )
-    downside_std = neg_std * math.sqrt(periods_per_year)
+    # Sortino — RMS downside deviation over all N observations: sqrt(mean(min(r, 0)^2))
+    downside_sq = ls_adjusted.clip(upper_bound=0.0) ** 2
+    downside_rms = math.sqrt(scalar_to_float(downside_sq.mean()))
+    downside_std = downside_rms * math.sqrt(eff_periods)
     sortino = annual_return / downside_std if downside_std > 0 else 0.0
 
-    # Max drawdown.
-    cumulative = (1 + ls_daily).cum_prod()
+    # Overlapping H-tranche daily return for NAV / drawdown / tail risk.
+    ls_cohort_daily = ls_period / float(holding_period)
+    cumulative = (1.0 + ls_cohort_daily).cum_prod()
     running_max = cumulative.cum_max()
     drawdown = (cumulative - running_max) / running_max
     max_drawdown = scalar_to_float(drawdown.min())
@@ -202,8 +191,8 @@ def long_short_returns(
     # Calmar ratio.
     calmar = annual_return / abs(max_drawdown) if max_drawdown != 0 else 0.0
 
-    # Tail risk metrics.
-    tr = tail_risk_metrics(ls_daily)
+    # Tail risk metrics on normalized daily cohort returns.
+    tr = tail_risk_metrics(ls_cohort_daily)
 
     return LongShortResult(
         annual_return=annual_return,
@@ -251,13 +240,14 @@ def turnover_adjusted_ir(
         Turnover-adjusted information ratio.
 
     """
-    br = total_periods / rebalance_freq
-    rho = ic_autocorr_lag1
-    t = rebalance_freq
-    denominator = 1 - 2 * rho * math.cos(math.pi / t) + rho * rho
-    if denominator <= 0:
+    if rebalance_freq <= 0 or total_periods <= 0:
         return 0.0
-    br_effective = br * (1 - rho * rho) / denominator
+    br = total_periods / float(rebalance_freq)
+    rho = max(-0.999, min(0.999, float(ic_autocorr_lag1)))
+    # AR(1) serial-correlation effective breadth over rebalance intervals:
+    # positive autocorrelation strictly reduces independent breadth.
+    rho_step = rho**rebalance_freq
+    br_effective = br * (1.0 - rho_step) / (1.0 + rho_step)
     if br_effective <= 0:
         return 0.0
     return mean_ic * math.sqrt(br_effective)
@@ -298,8 +288,12 @@ def turnover(
     joined = current_weights.join(
         previous_weights,
         on=[date_col, entity_col],
-        how="inner",
+        how="full",
+        coalesce=True,
         suffix="_prev",
+    ).with_columns(
+        pl.col(weight_col).fill_null(0.0),
+        pl.col(f"{weight_col}_prev").fill_null(0.0),
     )
     diff_col = pl.col(weight_col) - pl.col(f"{weight_col}_prev")
     result = (

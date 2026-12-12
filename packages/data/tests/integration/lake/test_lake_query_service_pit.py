@@ -8,13 +8,11 @@ from typing import Any, cast
 
 import polars as pl
 import pytest
-from ditto_data.lake import (
-    LakeHotCache,
-    LakePartitionReader,
-    LakePartitionWriter,
-    LakeQueryService,
-)
-from ditto_data.state import StateControlStore
+from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.state.control_store import StateControlStore
 from ditto_kernel.query_clock import QueryClock
 
 

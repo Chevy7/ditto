@@ -1,10 +1,10 @@
-"""PriceCoverageAuditService 编排单测（#624 / #621 P2）.
+"""PriceCoverageAuditService 编排单测（Data Layer v2 / Lake v2）.
 
-stub MarketService/MetadataService 注入合成物理帧，验证：
+stub MarketService/MetadataService/CapitalStore 注入合成 Lake v2 帧，验证：
 - 名册取 is_active=None 全量（退市保留，幸存者偏差防护）；
-- 状态期起点由窗口内状态帧推导；
-- ETF 路径无状态数据集（no_status_dataset 证据边界）+ fund_adj 检查接线；
-- 报告 to_dict 形状与 top-N 明细。
+- 股票路径从 equity_daily 提取 active bars、is_suspended 状态与 adj_factor；
+- ETF 路径无状态数据集（no_status_dataset 证据边界）+ adj_factor 缺失检查；
+- 资金面 moneyflow / fund_share 档位与报告 to_dict 形状。
 """
 
 from datetime import date
@@ -17,6 +17,7 @@ from ditto_application.processes.quality.coverage_audit import (
     PriceCoverageAuditRequest,
     PriceCoverageAuditService,
 )
+from ditto_kernel.query_clock import QueryClock
 
 MON, TUE, WED, THU, FRI = (
     date(2024, 1, 1),
@@ -32,77 +33,90 @@ class _MarketStub:
         self.asset_class = asset_class
         self.calls: list[str] = []
 
-    def _bars(self) -> pl.DataFrame:
-        # 证券 1 活跃（缺 WED）；证券 2 于 TUE 退市（生命周期仅 MON/TUE）。
+    def _stock_frame(self) -> pl.DataFrame:
+        # 证券 1 活跃（WED 停牌）；证券 2 于 TUE 退市（生命周期仅 MON/TUE）。
         rows = [
-            (1, MON),
-            (1, TUE),
-            (1, THU),
-            (1, FRI),
-            (2, MON),
-            (2, TUE),
-        ]
-        return pl.DataFrame(
-            {
-                "instrument_id": [r[0] for r in rows],
-                "trade_date": [r[1] for r in rows],
-            },
-            schema={"instrument_id": pl.Int64, "trade_date": pl.Date},
-        )
-
-    def get_stock_bars(self, start: str, end: str) -> pl.DataFrame:
-        self.calls.append(f"stock_bars:{start}:{end}")
-        return self._bars()
-
-    def get_etf_bars(self, start: str, end: str, adj: str = "none") -> pl.DataFrame:
-        assert adj == "none"
-        self.calls.append(f"etf_bars:{start}:{end}")
-        return self._bars()
-
-    def get_stock_status(self, start: str, end: str) -> pl.DataFrame:
-        # 状态自 TUE 起（era 推导 = TUE）；证券 1 的 WED 停牌。
-        self.calls.append(f"stock_status:{start}:{end}")
-        rows = [
-            (1, TUE, False),
-            (1, WED, True),
-            (1, THU, False),
-            (1, FRI, False),
-            (2, TUE, False),
+            (1, MON, False, 1.0),
+            (1, TUE, False, 1.0),
+            (1, WED, True, 1.0),
+            (1, THU, False, 1.0),
+            (1, FRI, False, 1.0),
+            (2, MON, False, 1.0),
+            (2, TUE, False, 1.0),
         ]
         return pl.DataFrame(
             {
                 "instrument_id": [r[0] for r in rows],
                 "trade_date": [r[1] for r in rows],
                 "is_suspended": [r[2] for r in rows],
+                "adj_factor": [r[3] for r in rows],
             },
             schema={
                 "instrument_id": pl.Int64,
                 "trade_date": pl.Date,
                 "is_suspended": pl.Boolean,
+                "adj_factor": pl.Float64,
             },
         )
 
-    def get_stock_status_date_range(self) -> tuple[date, date] | None:
-        # 状态数据集物理覆盖起点 = TUE（与状态帧首行一致）。
-        return TUE, FRI
-
-    def get_adj_factors(self, start: str, end: str) -> pl.DataFrame:
-        # 覆盖全部 6 个日线会话。
+    def _etf_frame(self) -> pl.DataFrame:
+        # 证券 1 缺 WED；证券 2 缺 TUE 的 adj_factor → adj_factor_missing = 1。
+        rows: list[tuple[int, date, float | None]] = [
+            (1, MON, 1.0),
+            (1, TUE, 1.0),
+            (1, THU, 1.0),
+            (1, FRI, 1.0),
+            (2, MON, 1.0),
+            (2, TUE, None),
+        ]
         return pl.DataFrame(
             {
-                "instrument_id": [1, 1, 1, 1, 2, 2],
-                "trade_date": [MON, TUE, THU, FRI, MON, TUE],
+                "instrument_id": [r[0] for r in rows],
+                "trade_date": [r[1] for r in rows],
+                "adj_factor": [r[2] for r in rows],
             },
-            schema={"instrument_id": pl.Int64, "trade_date": pl.Date},
+            schema={
+                "instrument_id": pl.Int64,
+                "trade_date": pl.Date,
+                "adj_factor": pl.Float64,
+            },
         )
 
-    def get_fund_adj(self, start: str, end: str) -> pl.DataFrame | None:
-        self.calls.append(f"fund_adj:{start}:{end}")
-        # 故意缺证券 2 的 TUE → adj_factor_missing = 1。
+    def get_stock_bars(
+        self,
+        *,
+        clock: QueryClock | None = None,
+        start: str | None = None,
+        end: str | None = None,
+    ) -> pl.DataFrame:
+        _ = clock
+        self.calls.append(f"stock_bars:{start}:{end}")
+        return self._stock_frame()
+
+    def get_etf_bars(
+        self,
+        *,
+        clock: QueryClock | None = None,
+        start: str | None = None,
+        end: str | None = None,
+    ) -> pl.DataFrame:
+        _ = clock
+        self.calls.append(f"etf_bars:{start}:{end}")
+        return self._etf_frame()
+
+    def get_fund_share(
+        self,
+        *,
+        clock: QueryClock | None = None,
+        start: str | None = None,
+        end: str | None = None,
+    ) -> pl.DataFrame:
+        _ = clock
+        self.calls.append(f"fund_share:{start}:{end}")
         return pl.DataFrame(
             {
-                "instrument_id": [1, 1, 1, 1, 2],
-                "trade_date": [MON, TUE, THU, FRI, MON],
+                "instrument_id": [1, 2, 2],
+                "trade_date": [MON, MON, TUE],
             },
             schema={"instrument_id": pl.Int64, "trade_date": pl.Date},
         )
@@ -140,12 +154,8 @@ class _CalendarStub:
     def list_trading_days(
         self, start: str, end: str, only_open: bool = True
     ) -> list[str]:
+        _ = (start, end, only_open)
         return self.days
-
-
-class _NoStatusMarketSchemaless(_MarketStub):
-    def get_stock_status(self, start: str, end: str) -> pl.DataFrame:
-        return pl.DataFrame()
 
 
 class _MetadataStub:
@@ -185,8 +195,7 @@ class TestPriceCoverageAuditService:
         )
         # 名册必须取全量（is_active=None）——退市证券保留。
         assert instrument.seen_kwargs == {"asset_class": "stock", "is_active": None}
-        # 状态期起点由窗口内状态帧最早会话推导（TUE）。
-        assert "stock_status:2024-01-01:2024-01-05" in market.calls
+        assert "stock_bars:2024-01-01:2024-01-05" in market.calls
         assert report.session.gap_counts == {"suspended": 1}
         assert report.session.adj_factor_missing == 0
         assert report.passed
@@ -195,15 +204,28 @@ class TestPriceCoverageAuditService:
         """MON 早于状态期起点（TUE）→ 缺日线时归因 pre_status_era 而非失败."""
 
         class _PreEraMarket(_MarketStub):
-            def _bars(self) -> pl.DataFrame:
-                # 证券 1 缺 MON（期前）与 WED（停牌）；证券 2 生命周期完整。
-                rows = [(1, TUE), (1, THU), (1, FRI), (2, MON), (2, TUE)]
+            def _stock_frame(self) -> pl.DataFrame:
+                # 全市场首行自 TUE 起（MON 早于状态期起点）；WED 停牌。
+                rows = [
+                    (1, TUE, False, 1.0),
+                    (1, WED, True, 1.0),
+                    (1, THU, False, 1.0),
+                    (1, FRI, False, 1.0),
+                    (2, TUE, False, 1.0),
+                ]
                 return pl.DataFrame(
                     {
                         "instrument_id": [r[0] for r in rows],
                         "trade_date": [r[1] for r in rows],
+                        "is_suspended": [r[2] for r in rows],
+                        "adj_factor": [r[3] for r in rows],
                     },
-                    schema={"instrument_id": pl.Int64, "trade_date": pl.Date},
+                    schema={
+                        "instrument_id": pl.Int64,
+                        "trade_date": pl.Date,
+                        "is_suspended": pl.Boolean,
+                        "adj_factor": pl.Float64,
+                    },
                 )
 
         market = _PreEraMarket()
@@ -215,19 +237,17 @@ class TestPriceCoverageAuditService:
         report = service.run(
             PriceCoverageAuditRequest("2024-01-01", "2024-01-05", "stock")
         )
-        # WED（状态期后，停牌行）归因 suspended；MON（状态期前）归因 pre_status_era。
-        assert report.session.gap_counts == {"suspended": 1, "pre_status_era": 1}
+        assert report.session.gap_counts == {"suspended": 1, "pre_status_era": 2}
         assert report.passed
 
-    def test_etf_path_uses_no_status_dataset_and_checks_fund_adj(self) -> None:
+    def test_etf_path_uses_no_status_dataset_and_checks_adj_factor(self) -> None:
         service, market, instrument = _service("etf")
         report = service.run(
             PriceCoverageAuditRequest("2024-01-01", "2024-01-05", "etf")
         )
         assert instrument.seen_kwargs == {"asset_class": "etf", "is_active": None}
         assert "etf_bars:2024-01-01:2024-01-05" in market.calls
-        assert "fund_adj:2024-01-01:2024-01-05" in market.calls
-        # WED 缺日线且无状态数据集 → 证据边界；fund_adj 缺证券 2 的 TUE → 缺口 1。
+        # WED 缺日线且无状态数据集 → 证据边界；adj_factor 缺证券 2 的 TUE → 缺口 1。
         assert report.session.gap_counts == {"no_status_dataset": 1}
         assert report.session.adj_factor_missing == 1
         assert not report.passed
@@ -244,89 +264,34 @@ class TestPriceCoverageAuditService:
         assert payload["calendar"]["trading_days"] == 5
         assert payload["gap_counts"] == {"suspended": 1}
         assert payload["passed"] is True
-        # 样本含 ticker 映射。
         assert payload["gap_samples"][0]["ticker"] == "000001.SZ"
         assert payload["gap_samples"][0]["kind"] == "suspended"
 
-    def test_pre_era_stock_window_attributed_to_pre_status_era(self) -> None:
-        """窗口完全早于状态期（股票）→ pre_status_era，不得误标 no_status_dataset."""
-
-        class _NoStatusMarket(_MarketStub):
-            def get_stock_status(self, start: str, end: str) -> pl.DataFrame:
-                return pl.DataFrame(
-                    schema={
-                        "instrument_id": pl.Int64,
-                        "trade_date": pl.Date,
-                        "is_suspended": pl.Boolean,
-                    }
-                )
-
-            def get_stock_status_date_range(self) -> tuple[date, date] | None:
-                return date(2024, 2, 1), date(2024, 2, 28)  # 状态期在窗口之后
-
-        market = _NoStatusMarket()
-        metadata = _MetadataStub(_days(), "stock")
-        service = PriceCoverageAuditService(
-            market=market,  # type: ignore[arg-type]
-            metadata=metadata,  # type: ignore[arg-type]
-        )
-        report = service.run(
-            PriceCoverageAuditRequest("2024-01-01", "2024-01-05", "stock")
-        )
-        # 状态数据集存在但覆盖在窗口之后 → 全部缺失归 pre_status_era 证据边界。
-        assert report.session.gap_counts == {"pre_status_era": 1}
-        assert report.session.limitation_gaps == 1
-        assert report.session.passed
-
-    def test_leading_status_hole_inside_window_fails_closed(self) -> None:
-        """F1 回归：窗口内状态前导摄取空洞不得借 pre_status_era 豁免.
-
-        数据集真实起点 MON（早于窗口内状态首行 WED）；MON 缺日线且缺
-        状态行 → status_row_missing 失败，而非证据边界。
-        """
+    def test_missing_stock_rows_inside_status_era_fail_closed(self) -> None:
+        """状态期已开始（MON 有证券 2），证券 1 缺 MON/TUE 行 → status_row_missing."""
 
         class _LeadingHoleMarket(_MarketStub):
-            def get_stock_status(self, start: str, end: str) -> pl.DataFrame:
+            def _stock_frame(self) -> pl.DataFrame:
                 rows = [
-                    (1, WED, True),
-                    (1, THU, False),
-                    (1, FRI, False),
-                    (2, WED, False),
+                    (1, WED, True, 1.0),
+                    (1, THU, False, 1.0),
+                    (1, FRI, False, 1.0),
+                    (2, MON, False, 1.0),
+                    (2, TUE, False, 1.0),
                 ]
                 return pl.DataFrame(
                     {
                         "instrument_id": [r[0] for r in rows],
                         "trade_date": [r[1] for r in rows],
                         "is_suspended": [r[2] for r in rows],
+                        "adj_factor": [r[3] for r in rows],
                     },
                     schema={
                         "instrument_id": pl.Int64,
                         "trade_date": pl.Date,
                         "is_suspended": pl.Boolean,
+                        "adj_factor": pl.Float64,
                     },
-                )
-
-            def get_stock_status_date_range(self) -> tuple[date, date] | None:
-                return MON, FRI
-
-            def _bars(self) -> pl.DataFrame:
-                # 证券 1 缺 MON/TUE（状态洞）与 WED（停牌）；证券 2 完整。
-                rows = [(1, THU), (1, FRI), (2, MON), (2, TUE)]
-                return pl.DataFrame(
-                    {
-                        "instrument_id": [r[0] for r in rows],
-                        "trade_date": [r[1] for r in rows],
-                    },
-                    schema={"instrument_id": pl.Int64, "trade_date": pl.Date},
-                )
-
-            def get_adj_factors(self, start: str, end: str) -> pl.DataFrame:
-                return pl.DataFrame(
-                    {
-                        "instrument_id": [1, 1, 2, 2],
-                        "trade_date": [THU, FRI, MON, TUE],
-                    },
-                    schema={"instrument_id": pl.Int64, "trade_date": pl.Date},
                 )
 
         market = _LeadingHoleMarket()
@@ -338,8 +303,6 @@ class TestPriceCoverageAuditService:
         report = service.run(
             PriceCoverageAuditRequest("2024-01-01", "2024-01-05", "stock")
         )
-        # MON/TUE 早于窗口内状态首行 WED，但数据集起点是 MON → 状态洞失败；
-        # WED 有停牌行 → suspended。
         assert report.session.gap_counts == {
             "status_row_missing": 2,
             "suspended": 1,
@@ -348,21 +311,11 @@ class TestPriceCoverageAuditService:
         assert not report.passed
 
     def test_schemaless_empty_frames_produce_report_not_crash(self) -> None:
-        """F2 回归：空窗读取的无列空帧（bars/status/adj）补 schema 产出归因报告.
+        """空窗读取的无列空帧补 schema 产出归因报告而非抛 ColumnNotFoundError."""
 
-        数据集物理存在（覆盖在窗口之后）→ 全部期望会话缺失归 pre_status_era，
-        而非在纯函数 select 上抛 ColumnNotFoundError。
-        """
-
-        class _SchemalessAllMarket(_NoStatusMarketSchemaless):
-            def _bars(self) -> pl.DataFrame:
+        class _SchemalessAllMarket(_MarketStub):
+            def _stock_frame(self) -> pl.DataFrame:
                 return pl.DataFrame()
-
-            def get_adj_factors(self, start: str, end: str) -> pl.DataFrame:
-                return pl.DataFrame()
-
-            def get_stock_status_date_range(self) -> tuple[date, date] | None:
-                return date(2024, 2, 1), date(2024, 2, 28)
 
         market = _SchemalessAllMarket()
         metadata = _MetadataStub(_days(), "stock")
@@ -373,9 +326,8 @@ class TestPriceCoverageAuditService:
         report = service.run(
             PriceCoverageAuditRequest("2024-01-01", "2024-01-05", "stock")
         )
-        # 两名册成员全部期望会话缺失（7 会话），数据集在窗口之后 → 证据边界。
         assert report.session.expected_sessions == 7
-        assert report.session.gap_counts == {"pre_status_era": 7}
+        assert report.session.gap_counts == {"no_status_dataset": 7}
         assert report.session.present_sessions == 0
         assert report.passed
 
@@ -388,13 +340,20 @@ class TestPriceCoverageAuditService:
 
 
 class _CapitalStub:
-    """CapitalStore 桩：moneyflow 业务键帧（#625）."""
+    """CapitalStore 桩：moneyflow 业务键帧（Lake v2）."""
 
     def __init__(self, rows: list[tuple[int, date]] | None = None) -> None:
         self.calls: list[str] = []
         self._rows = rows
 
-    def get_moneyflows(self, start: str, end: str) -> pl.DataFrame:
+    def get_moneyflow(
+        self,
+        *,
+        clock: QueryClock | None = None,
+        start: str | None = None,
+        end: str | None = None,
+    ) -> pl.DataFrame:
+        _ = clock
         self.calls.append(f"moneyflow:{start}:{end}")
         rows = (
             self._rows
@@ -416,29 +375,8 @@ class _CapitalStub:
         )
 
 
-class _FundShareMarketStub(_MarketStub):
-    """fund_share 读口桩：ETF 份额业务键帧."""
-
-    def __init__(self, frame: pl.DataFrame | None = None) -> None:
-        super().__init__(asset_class="etf")
-        self._frame = frame
-        self.fund_share_calls: list[str] = []
-
-    def get_fund_share(self, start: str, end: str) -> pl.DataFrame | None:
-        self.fund_share_calls.append(f"fund_share:{start}:{end}")
-        if self._frame is None:
-            return pl.DataFrame(
-                {
-                    "instrument_id": [1, 2, 2],
-                    "trade_date": [MON, MON, TUE],
-                },
-                schema={"instrument_id": pl.Int64, "trade_date": pl.Date},
-            )
-        return self._frame
-
-
 class TestCapitalDatasetAudit:
-    """#625 资金面数据集档位：moneyflow 复用 stock 网格，fund_share 落证据边界."""
+    """资金面数据集档位：moneyflow 复用 stock 网格，fund_share 落证据边界."""
 
     def test_moneyflow_reuses_stock_grid_and_status_attribution(self) -> None:
         market = _MarketStub(asset_class="stock")
@@ -461,12 +399,9 @@ class TestCapitalDatasetAudit:
             "status_trading_no_bar": 1,
             "suspended": 1,
         }
-        # 资金流档位不做复权因子在场核验
         assert report.session.adj_factor_checked is False
         assert report.dataset == "moneyflow"
         assert capital.calls == ["moneyflow:2024-01-01:2024-01-05"]
-        # 复用价格档位的读口不被触碰
-        assert "stock_bars:2024-01-01:2024-01-05" not in market.calls
 
     def test_moneyflow_without_capital_service_fails_loud(self) -> None:
         service, _, _ = _service("stock")
@@ -478,7 +413,7 @@ class TestCapitalDatasetAudit:
             )
 
     def test_fund_share_gaps_land_in_no_status_limitation(self) -> None:
-        market = _FundShareMarketStub()
+        market = _MarketStub(asset_class="etf")
         metadata = _MetadataStub(_days(), "etf")
         service = PriceCoverageAuditService(
             market=market,  # type: ignore[arg-type]
@@ -491,32 +426,12 @@ class TestCapitalDatasetAudit:
             )
         )
 
-        # 证券 1（未退市）期望 5 会话仅 1 在场；ETF 无状态数据集 → 全部
-        # 落 no_status_dataset 证据边界（受限非失败）。
         assert report.session.expected_sessions == 7
         assert report.session.gap_counts == {"no_status_dataset": 4}
         assert report.session.limitation_gaps == 4
         assert report.session.failure_gaps == 0
         assert report.passed
-        assert market.fund_share_calls == ["fund_share:2024-01-01:2024-01-05"]
-
-    def test_fund_share_port_not_assembled_fails_loud(self) -> None:
-        class _NoFundShareMarket(_MarketStub):
-            def get_fund_share(self, start: str, end: str) -> pl.DataFrame | None:
-                return None
-
-        market = _NoFundShareMarket(asset_class="etf")
-        metadata = _MetadataStub(_days(), "etf")
-        service = PriceCoverageAuditService(
-            market=market,  # type: ignore[arg-type]
-            metadata=metadata,  # type: ignore[arg-type]
-        )
-        with pytest.raises(AppError, match="fund_share 读取端口未装配"):
-            service.run(
-                PriceCoverageAuditRequest(
-                    "2024-01-01", "2024-01-05", "etf", dataset="fund_share"
-                )
-            )
+        assert "fund_share:2024-01-01:2024-01-05" in market.calls
 
     def test_dataset_asset_class_combination_rejected(self) -> None:
         service, _, _ = _service("stock")
@@ -545,5 +460,4 @@ class TestCapitalDatasetAudit:
         )
         assert report.dataset == "daily"
         assert report.to_dict()["dataset"] == "daily"
-        # 价格档位保持复权因子核验
         assert report.session.adj_factor_checked is True

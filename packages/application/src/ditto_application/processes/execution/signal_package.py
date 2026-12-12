@@ -6,7 +6,6 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 
-from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_execution.contracts import FillDataPort, IntentDataPort
 from ditto_execution.models import SignalRecord
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
@@ -14,9 +13,12 @@ from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 
-from ditto_application.catalog_freshness import aggregate_source_snapshot_ids
 from ditto_application.exceptions import AppProcessError
 from ditto_application.execution_dto import intent_to_record
+from ditto_application.lake_market import LakeMarketReader
+from ditto_application.processes.execution._lake_backtest_provider import (
+    assert_lake_version_usable,
+)
 from ditto_application.processes.execution.manual_sizing import AShareTradeDateResolver
 from ditto_application.processes.execution.signal_package_models import (
     SelectionReason,
@@ -69,7 +71,6 @@ from ditto_application.processes.execution.signal_package_payload import (
     validate_target_numbers as _validate_target_numbers,
 )
 from ditto_application.processes.execution.signal_snapshot import SignalSnapshotProcess
-from ditto_application.published_history import publication_dataset_sources
 from ditto_application.signal_package_contract import (
     compute_signal_package_checksum,
     verify_signal_package_metadata,
@@ -94,55 +95,32 @@ class SignalPackagePublisher:
         fill_port: FillDataPort,
         date_resolver: AShareTradeDateResolver,
         artifact_service: StrategyArtifactService,
-        canonical_data: CanonicalDataService | None = None,
+        lake_market: LakeMarketReader | None = None,
     ) -> None:
         self._snapshot = snapshot_process
         self._intent_port = intent_port
         self._fill_port = fill_port
         self._date_resolver = date_resolver
         self._artifact_service = artifact_service
-        self._canonical_data = canonical_data
+        self._lake_market = lake_market
 
     def _validate_publication(
         self, identity: str | None, snapshots: Mapping[str, str]
     ) -> None:
         if identity is None:
             return
-        if self._canonical_data is None:
-            raise AppProcessError("canonical package evidence is not configured")
-        bound = self._canonical_data.bind(identity)
-        sources = bound.manifest.inputs.context.get("sources")
-        if not isinstance(sources, list):
-            raise AppProcessError("canonical source evidence is missing")
-        by_dataset = publication_dataset_sources(
-            [row for row in sources if isinstance(row, dict)]
-        )
-        available = {
-            (dataset, source_id)
-            for dataset, members in by_dataset.items()
-            for source_id in members
-        }
-        available.update(
-            (dataset, aggregate)
-            for dataset, members in by_dataset.items()
-            if dataset in bound.manifest.datasets
-            and (aggregate := aggregate_source_snapshot_ids(tuple(sorted(members))))
-            is not None
-        )
-        market_sources = {
-            (dataset, identity)
-            for dataset, identity in snapshots.items()
-            if dataset
-            not in {
+        if self._lake_market is None:
+            raise AppProcessError("Lake v2 package evidence is not configured")
+        assert_lake_version_usable(self._lake_market, identity)
+        for dataset, source_id in snapshots.items():
+            if dataset in {
                 "paper_signal_ledger",
                 "paper_signal_reference_cutoff",
                 "etf_research_reference",
-            }
-        }
-        if not market_sources.issubset(available):
-            raise AppProcessError(
-                "EOD sources differ from the fixed publication; prepare data first"
-            )
+            }:
+                continue
+            if source_id.startswith(("lake-v2:", "canonical:lake-v2:")):
+                assert_lake_version_usable(self._lake_market, source_id)
 
     def publish(self, request: SignalPackagePublishRequest) -> SignalPackage:
         """Publish a deterministic manual-trading signal package."""

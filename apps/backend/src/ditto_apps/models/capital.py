@@ -219,27 +219,26 @@ def _iso(value: object) -> str:
 
 
 def to_moneyflow_rows(df: pl.DataFrame) -> list[MoneyflowRow]:
-    """Moneyflow 帧转画像行（万元/手）."""
+    """Moneyflow 帧转画像行（支持旧列与 Lake v2 ``equity_moneyflow`` 列）."""
     if df.is_empty():
         return []
     return [
         MoneyflowRow(
             trade_date=_iso(row["trade_date"]),
-            **{
-                col: row.get(col)
-                for col in (
-                    "buy_sm_amount",
-                    "buy_md_amount",
-                    "buy_lg_amount",
-                    "buy_elg_amount",
-                    "sell_sm_amount",
-                    "sell_md_amount",
-                    "sell_lg_amount",
-                    "sell_elg_amount",
-                    "net_mf_amount",
-                    "net_mf_vol",
-                )
-            },
+            buy_sm_amount=row.get("buy_sm_amount"),
+            buy_md_amount=row.get("buy_md_amount"),
+            buy_lg_amount=row.get("buy_lg_amount"),
+            buy_elg_amount=row.get("buy_elg_amount"),
+            sell_sm_amount=row.get("sell_sm_amount"),
+            sell_md_amount=row.get("sell_md_amount"),
+            sell_lg_amount=row.get("sell_lg_amount"),
+            sell_elg_amount=row.get("sell_elg_amount"),
+            net_mf_amount=(
+                row["net_mf_amount"]
+                if row.get("net_mf_amount") is not None
+                else row.get("net_amount")
+            ),
+            net_mf_vol=row.get("net_mf_vol"),
         )
         for row in df.to_dicts()
     ]
@@ -274,7 +273,11 @@ def to_top_list_rows(df: pl.DataFrame) -> list[TopListRow]:
 
 
 def to_top_inst_rows(df: pl.DataFrame) -> list[TopInstRow]:
-    """top_inst 帧转画像行（单边 null 保真）."""
+    """
+    top_inst 帧转画像行.
+
+    支持旧列与 Lake v2 ``smart_top_list_inst`` 列，单边 null 保真.
+    """
     if df.is_empty():
         return []
     return [
@@ -282,10 +285,16 @@ def to_top_inst_rows(df: pl.DataFrame) -> list[TopInstRow]:
             trade_date=_iso(row["trade_date"]),
             reason=str(row["reason"]),
             exalter=str(row["exalter"]),
-            **{
-                col: row.get(col)
-                for col in ("side", "buy", "buy_rate", "sell", "sell_rate", "net_buy")
-            },
+            side=row.get("side"),
+            buy=row["buy"] if row.get("buy") is not None else row.get("buy_amount"),
+            buy_rate=row.get("buy_rate"),
+            sell=row["sell"] if row.get("sell") is not None else row.get("sell_amount"),
+            sell_rate=row.get("sell_rate"),
+            net_buy=(
+                row["net_buy"]
+                if row.get("net_buy") is not None
+                else row.get("net_buy_amount")
+            ),
         )
         for row in df.to_dicts()
     ]

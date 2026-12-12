@@ -1,4 +1,4 @@
-"""摄取状态查询 Facade."""
+"""摄取状态查询 Facade (Data Layer v2 StateControlStore watermarks & runs)."""
 
 from __future__ import annotations
 
@@ -11,10 +11,11 @@ from ditto_data.catalog import (
     DatasetMetadata,
     default_dataset_metadata,
 )
-from ditto_data.ingestion.ingestion_log_store import IngestionLogStore
-from ditto_data.models.ingestion import IngestionStatus
+from ditto_data.lake.layout import LAKE_DATASET_SPECS
 
-from ditto_application.catalog_freshness import (
+from ditto_application.lake_market import LakeMarketReader
+from ditto_application.queries.catalog_source_health import (
+    CatalogFreshnessStatus,
     assess_catalog_freshness,
     latest_catalog_entry_for_dataset,
 )
@@ -26,6 +27,41 @@ __all__ = [
     "IngestionStatusQueryFacade",
     "summarize_status_by_maturity",
 ]
+
+_LEGACY_TO_LAKE_KEY: dict[str, str] = {
+    "stock_daily": "equity_daily",
+    "adj_factor": "equity_daily",
+    "stock_limit": "equity_daily",
+    "stock_status": "equity_daily",
+    "valuation_metrics": "equity_daily_basic",
+    "moneyflow": "equity_moneyflow",
+    "cyq_perf": "equity_cyq_perf",
+    "balance_sheet": "equity_financial_raw",
+    "income_statement": "equity_financial_raw",
+    "cash_flow": "equity_financial_raw",
+    "fina_indicator": "equity_financial_ttm",
+    "earnings_express": "equity_earnings_events",
+    "earnings_forecast": "equity_earnings_events",
+    "limit_list": "smart_limit_list",
+    "top_list": "smart_top_list_inst",
+    "top_inst": "smart_top_list_inst",
+    "margin_trading": "smart_pledge_margin",
+    "pledge_ratio": "smart_pledge_margin",
+    "etf_daily": "etf_daily",
+    "fund_share": "etf_daily",
+    "fund_adj": "etf_daily",
+    "etf_nav": "etf_daily",
+    "etf_dividend": "etf_dividend",
+    "index_daily": "index_daily",
+    "global_index_daily": "index_daily",
+    "index_weight": "index_weights",
+    "index_valuation": "index_valuation",
+    "macro_indicators": "macro_cn_macro",
+    "fx_daily": "macro_fx_commodity",
+    "commodity_daily": "macro_fx_commodity",
+    "dividend": "ref_dividend",
+    "corporate_actions": "ref_dividend",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,62 +179,95 @@ def summarize_status_by_maturity(
 
 
 class IngestionStatusQueryFacade:
-    """摄取状态查询编排."""
+    """摄取状态查询编排（基于 Tier 2 ``StateControlStore`` watermarks & runs）。"""
 
     def __init__(
         self,
-        ingestion_log_store: IngestionLogStore,
-        data_catalog_reader: DataCatalogReader,
+        lake_market: LakeMarketReader,
+        data_catalog_reader: DataCatalogReader | None = None,
         *,
         now: Callable[[], datetime] | None = None,
     ) -> None:
-        self._log_service = ingestion_log_store
+        self._lake_market = lake_market
         self._data_catalog_reader = data_catalog_reader
         self._now = now or _utcnow
 
     def get_status(self, datasets: list[str]) -> list[DatasetStatus]:
-        """
-        获取各数据集的最新摄取状态.
-
-        Args:
-            datasets: 要查询的数据集名称列表
-
-        Returns:
-            每个数据集的状态
-
-        """
+        """获取各数据集的最新 Lake v2 水位与摄取状态."""
         results: list[DatasetStatus] = []
         dataset_metadata = default_dataset_metadata()
+        store = self._lake_market.control_store
         for dataset in datasets:
             metadata = dataset_metadata.get(dataset)
-            stats = self._log_service.get_stats(dataset)
-            last_success = self._log_service.get_last_success_date(dataset)
-
-            fail_dates = self._log_service.list_ingested_dates(
-                dataset, status=IngestionStatus.FAIL
+            lake_key = (
+                dataset
+                if dataset in LAKE_DATASET_SPECS
+                else _LEGACY_TO_LAKE_KEY.get(dataset, dataset)
             )
+            wm = store.get_watermark(lake_key)
+            runs = store.list_ingestion_runs(dataset_key=lake_key, limit=1)
+            latest_run = runs[0] if runs else None
 
-            # 确定最新状态
-            latest_date: str | None = last_success
-            latest_status: str | None = "success" if last_success else None
-            record_count = stats.get("success_count", 0)
+            latest_date: str | None = (
+                wm.latest_business_date.isoformat()
+                if wm is not None and wm.latest_business_date is not None
+                else (
+                    latest_run.target_date.isoformat()
+                    if latest_run is not None and latest_run.target_date is not None
+                    else None
+                )
+            )
+            latest_status: str | None = None
+            if latest_run is not None:
+                latest_status = (
+                    "failed" if latest_run.status == "failed" else latest_run.status
+                )
+            elif wm is not None:
+                latest_status = "success" if wm.status == "ready" else wm.status
 
-            # 如果有失败记录，需要检查是否比最新成功更晚
-            if fail_dates:
-                latest_fail = fail_dates[-1] if fail_dates else None
-                if latest_fail and (not latest_date or latest_fail > latest_date):
-                    latest_date = latest_fail
-                    latest_status = "failed"
+            record_count = wm.row_count if wm is not None else 0
+            last_attempt = (
+                latest_run.finished_at or latest_run.started_at
+                if latest_run is not None
+                else (wm.updated_at if wm is not None else None)
+            )
 
             catalog_entry = latest_catalog_entry_for_dataset(
-                self._data_catalog_reader,
-                dataset,
+                self._data_catalog_reader, dataset
             )
-            freshness = assess_catalog_freshness(
-                dataset=dataset,
-                catalog_entry=catalog_entry,
-                now=self._now,
-            )
+            freshness_status: CatalogFreshnessStatus
+            sla_hours = metadata.freshness_sla_hours if metadata is not None else None
+            freshness_at: datetime | None = None
+            storage_uri: str | None = None
+            schema_hash: str | None = None
+            catalog_row_count: int | None = None
+
+            if catalog_entry is not None:
+                assessed = assess_catalog_freshness(
+                    dataset=dataset,
+                    catalog_entry=catalog_entry,
+                    now=self._now,
+                )
+                freshness_status = assessed.status
+                sla_hours = assessed.sla_hours
+                freshness_at = catalog_entry.freshness_at
+                storage_uri = catalog_entry.storage_uri
+                schema_hash = catalog_entry.schema.schema_hash
+                catalog_row_count = catalog_entry.schema.row_count
+            elif wm is not None:
+                freshness_status = _watermark_to_freshness(wm.status, wm.optional_skip)
+                try:
+                    freshness_at = datetime.fromisoformat(
+                        wm.updated_at.replace("Z", "+00:00")
+                    )
+                except ValueError:
+                    freshness_at = None
+                storage_uri = f"lake-v2://{lake_key}"
+                schema_hash = f"gen-{wm.lake_generation_id}"
+                catalog_row_count = wm.row_count
+            else:
+                freshness_status = "missing"
+
             results.append(
                 DatasetStatus(
                     dataset=dataset,
@@ -209,21 +278,13 @@ class IngestionStatusQueryFacade:
                     ),
                     dataset_maturity_warning=_dataset_maturity_warning(metadata),
                     record_count=record_count,
-                    last_attempt=None,
-                    catalog_freshness_at=catalog_entry.freshness_at
-                    if catalog_entry is not None
-                    else None,
-                    catalog_storage_uri=catalog_entry.storage_uri
-                    if catalog_entry is not None
-                    else None,
-                    catalog_schema_hash=catalog_entry.schema.schema_hash
-                    if catalog_entry is not None
-                    else None,
-                    catalog_row_count=catalog_entry.schema.row_count
-                    if catalog_entry is not None
-                    else None,
-                    catalog_freshness_status=freshness.status,
-                    catalog_freshness_sla_hours=freshness.sla_hours,
+                    last_attempt=last_attempt,
+                    catalog_freshness_at=freshness_at,
+                    catalog_storage_uri=storage_uri,
+                    catalog_schema_hash=schema_hash,
+                    catalog_row_count=catalog_row_count,
+                    catalog_freshness_status=freshness_status,
+                    catalog_freshness_sla_hours=sla_hours,
                 )
             )
         return results
@@ -233,55 +294,44 @@ class IngestionStatusQueryFacade:
         dataset: str,
         limit: int = 20,
     ) -> list[HistoryItem]:
-        """
-        获取数据集的摄取历史.
-
-        Args:
-            dataset: 数据集名称
-            limit: 返回条数上限
-
-        Returns:
-            摄取历史记录列表
-
-        """
-        success_dates = self._log_service.list_ingested_dates(
-            dataset, status=IngestionStatus.SUCCESS
+        """获取数据集的近期 Lake v2 摄取执行历史."""
+        lake_key = (
+            dataset
+            if dataset in LAKE_DATASET_SPECS
+            else _LEGACY_TO_LAKE_KEY.get(dataset, dataset)
         )
-        fail_dates = self._log_service.list_ingested_dates(
-            dataset, status=IngestionStatus.FAIL
+        runs = self._lake_market.control_store.list_ingestion_runs(
+            dataset_key=lake_key,
+            limit=limit,
         )
-
-        history: list[HistoryItem] = []
-        for date in success_dates[-limit:]:
-            log = self._log_service.get_log(dataset, "tushare", date)
-            history.append(
-                HistoryItem(
-                    dataset=dataset,
-                    trade_date=date,
-                    status="success",
-                    rows=log.rows if log else None,
-                    error_message=None,
-                    attempts=log.attempts if log else 1,
-                    last_attempt_at=log.last_attempt_at if log else None,
-                )
+        history = [
+            HistoryItem(
+                dataset=dataset,
+                trade_date=(
+                    run.target_date.isoformat()
+                    if run.target_date is not None
+                    else run.started_at[:10]
+                ),
+                status="failed" if run.status == "failed" else run.status,
+                rows=run.rows_written,
+                error_message=run.error_message,
+                attempts=1,
+                last_attempt_at=run.finished_at or run.started_at,
             )
-        for date in fail_dates[-limit:]:
-            log = self._log_service.get_log(dataset, "tushare", date)
-            history.append(
-                HistoryItem(
-                    dataset=dataset,
-                    trade_date=date,
-                    status="failed",
-                    rows=None,
-                    error_message=log.error_message if log else None,
-                    attempts=log.attempts if log else 1,
-                    last_attempt_at=log.last_attempt_at if log else None,
-                )
-            )
-
-        # 按日期降序排序
-        history.sort(key=lambda x: x.trade_date, reverse=True)
+            for run in runs
+        ]
+        history.sort(key=lambda item: item.trade_date, reverse=True)
         return history[:limit]
+
+
+def _watermark_to_freshness(status: str, optional_skip: bool) -> CatalogFreshnessStatus:
+    if optional_skip or status == "optional_skip":
+        return "not_applicable"
+    if status == "ready":
+        return "fresh"
+    if status in {"degraded", "empty_suspect"}:
+        return "stale"
+    return "missing"
 
 
 def _utcnow() -> datetime:

@@ -38,16 +38,14 @@ from zoneinfo import ZoneInfo
 
 import orjson
 import polars as pl
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.processes.quality.coverage_audit import (
     PriceCoverageAuditRequest,
     PriceCoverageAuditService,
 )
+from ditto_kernel.query_clock import QueryClock
 
 from ditto_apps.registry.container import make_app_container
-from ditto_apps.registry.infra.protocol_adapters import (
-    MarketService,
-    MetadataService,
-)
 
 __all__ = ["classify_gap_rows", "collect_attribution", "main"]
 
@@ -138,8 +136,7 @@ def classify_gap_rows(
 def _attribute_asset_class(
     *,
     audit_service: PriceCoverageAuditService,
-    market: MarketService,
-    metadata: MetadataService,
+    lake_market: LakeMarketReader,
     asset_class: str,
     start: str,
     end: str,
@@ -153,7 +150,25 @@ def _attribute_asset_class(
     )
     report = audit_service.run(request)
     session = report.session
-    roster = metadata.find_securities(asset_class=asset_class, is_active=None)
+    start_d = date.fromisoformat(start)
+    end_d = date.fromisoformat(end)
+    clock = QueryClock.post_close(end_d)
+    instruments = lake_market.control_store.list_instruments(asset_class=asset_class)
+    roster = pl.DataFrame(
+        [
+            {
+                "instrument_id": item.instrument_id,
+                "source_ticker": item.ts_code,
+                "list_date": item.list_date,
+            }
+            for item in instruments
+        ],
+        schema={
+            "instrument_id": pl.Int64,
+            "source_ticker": pl.String,
+            "list_date": pl.Date,
+        },
+    )
     tickers = {
         int(instrument_id): str(ticker)
         for instrument_id, ticker in roster.select("instrument_id", "source_ticker")
@@ -166,14 +181,20 @@ def _attribute_asset_class(
         .drop_nulls()
         .iter_rows()
     }
-    bars = (
-        market.get_stock_bars(start, end)
-        if asset_class == "stock"
-        else (market.get_etf_bars(start, end))
+    dataset_key = "equity_daily" if asset_class == "stock" else "etf_daily"
+    bars = lake_market.query_dataset(
+        dataset_key,
+        clock=clock,
+        start=start_d,
+        end=end_d,
     )
-    bars = bars.select(
-        pl.col("instrument_id").cast(pl.Int64), pl.col("trade_date").cast(pl.Date)
-    ).unique()
+    if bars.is_empty():
+        bars = pl.DataFrame(schema={"instrument_id": pl.Int64, "trade_date": pl.Date})
+    else:
+        bars = bars.select(
+            pl.col("instrument_id").cast(pl.Int64),
+            pl.col("trade_date").cast(pl.Date),
+        ).unique()
 
     annotated = classify_gap_rows(
         session.gap_detail,
@@ -301,13 +322,11 @@ def collect_attribution(*, data_root: Path, start: str, end: str) -> dict[str, A
         container = make_app_container()
         try:
             audit_service = container.get(PriceCoverageAuditService)
-            market = container.get(MarketService)
-            metadata = container.get(MetadataService)
+            lake_market = container.get(LakeMarketReader)
             payload = {
                 asset_class: _attribute_asset_class(
                     audit_service=audit_service,
-                    market=market,
-                    metadata=metadata,
+                    lake_market=lake_market,
                     asset_class=asset_class,
                     start=start,
                     end=end,

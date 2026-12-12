@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from datetime import date
 from math import floor
 from types import MappingProxyType
 from typing import Literal
 
-import polars as pl
-from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_execution.orders.ids import ClientOrderId
 from ditto_execution.orders.model import Order
 from ditto_execution.planner import (
@@ -35,6 +34,10 @@ from ditto_portfolio.accounting import AccountView, CashBook, Position
 
 from ditto_application.exceptions import AppProcessError
 from ditto_application.execution_dto import TradeIntent
+from ditto_application.lake_market import LakeMarketReader
+from ditto_application.processes.execution._lake_backtest_provider import (
+    assert_lake_version_usable,
+)
 from ditto_application.processes.execution.manual_sizing_context import (
     ManualSizingContext,
     ManualSizingContextBuilder,
@@ -69,10 +72,10 @@ class AShareTradeDateResolver:
         self,
         *,
         trading_days: tuple[str, ...],
-        canonical_data: CanonicalDataService | None = None,
+        lake_market: LakeMarketReader | None = None,
     ) -> None:
         self._trading_days = tuple(sorted(set(trading_days)))
-        self._canonical_data = canonical_data
+        self._lake_market = lake_market
 
     def resolve(
         self,
@@ -84,18 +87,32 @@ class AShareTradeDateResolver:
         """解析信号日后的下一开市日。"""
         if decision_date < signal_date:
             raise AppProcessError("decision_date cannot precede signal_date")
-        days = self._trading_days
         if data_version_id is not None:
-            if self._canonical_data is None:
-                raise AppProcessError("canonical calendar is not configured")
-            calendar = self._canonical_data.read(
-                self._canonical_data.bind(data_version_id), "calendar"
+            if self._lake_market is None:
+                raise AppProcessError("Lake v2 calendar is not configured")
+            assert_lake_version_usable(self._lake_market, data_version_id)
+            day = date.fromisoformat(signal_date)
+            store = self._lake_market.control_store
+            try:
+                if not store.is_trading_day(day):
+                    msg = (
+                        "signal_date is absent from A-share trading calendar: "
+                        f"{signal_date}"
+                    )
+                    raise AppProcessError(msg)
+                next_day = store.next_trading_day(day)
+            except LookupError as exc:
+                msg = (
+                    "next A-share trading date is unavailable for signal_date: "
+                    f"{signal_date}"
+                )
+                raise AppProcessError(msg) from exc
+            return ManualTradeDates(
+                signal_date=signal_date,
+                decision_date=decision_date,
+                intended_trade_date=next_day.isoformat(),
             )
-            days = tuple(
-                calendar.filter(pl.col("is_open"))["trade_date"]
-                .cast(pl.String)
-                .to_list()
-            )
+        days = self._trading_days
         try:
             index = days.index(signal_date)
         except ValueError as exc:

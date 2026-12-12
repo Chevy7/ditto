@@ -106,16 +106,12 @@ class Dataset(StrEnum):
     INDUSTRY_CLASSIFICATION = "industry_classification"
     INDUSTRY_MAPPING = "industry_mapping"
 
-    # #434 四组增补：期货/业绩预告快报/指数估值
-    FUTURES_DAILY = "futures_daily"
-    FUTURES_BASIC = "futures_basic"
     EARNINGS_FORECAST = "earnings_forecast"
     EARNINGS_EXPRESS = "earnings_express"
     INDEX_VALUATION = "index_valuation"
 
     # #517 涨跌停价格（stk_limit）
     STOCK_LIMIT = "stock_limit"
-    ETF_LIMIT = "etf_limit"
 
     # #518 个股资金流向
     MONEYFLOW = "moneyflow"
@@ -123,19 +119,12 @@ class Dataset(StrEnum):
     LIMIT_LIST = "limit_list"
     TOP_LIST = "top_list"
     TOP_INST = "top_inst"
-    # #520 北向两接口
-    HK_HOLD = "hk_hold"
-    HSGT_TOP10 = "hsgt_top10"
     # #521 官方口径财务指标
     FINA_INDICATOR = "fina_indicator"
-    # #522 基金份额/持仓
+    # #522 基金份额
     FUND_SHARE = "fund_share"
-    FUND_PORTFOLIO = "fund_portfolio"
     # #523 每日筹码及胜率
     CYQ_PERF = "cyq_perf"
-    # #627 持仓披露：前十大股东/前十大流通股东（公告日驱动）
-    TOP10_HOLDERS = "top10_holders"
-    TOP10_FLOATHOLDERS = "top10_floatholders"
 
     # 证券可信历史（#395：退市/名称/ST 历史写侧）
     NAME_CHANGE = "namechange"
@@ -158,24 +147,18 @@ class Dataset(StrEnum):
             Dataset.STOCK_LIMIT,
             Dataset.MONEYFLOW,
             Dataset.CYQ_PERF,
-            Dataset.HK_HOLD,
-            Dataset.HSGT_TOP10,
             Dataset.LIMIT_LIST,
             Dataset.TOP_LIST,
             Dataset.TOP_INST,
             Dataset.FINA_INDICATOR,
-            Dataset.TOP10_HOLDERS,
-            Dataset.TOP10_FLOATHOLDERS,
         ):
             return AssetClass.STOCK
         # ETF 数据集
         if self in (
             Dataset.ETF_DAILY,
             Dataset.FUND_ADJ,
-            Dataset.ETF_LIMIT,
             Dataset.ETF_NAV,
             Dataset.FUND_SHARE,
-            Dataset.FUND_PORTFOLIO,
         ):
             return AssetClass.ETF
         # Index 数据集

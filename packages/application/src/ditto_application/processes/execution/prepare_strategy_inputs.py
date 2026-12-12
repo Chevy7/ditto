@@ -1,13 +1,13 @@
-"""Published strategy and canonical publication to a single-day market slice."""
+"""Published strategy and Lake v2 market reader to a single-day market slice."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
+from typing import Literal
 from zoneinfo import ZoneInfo
 
-import polars as pl
 from ditto_backtest.data_feed import (
     FeedInputRequirements,
     ProviderBackedDataFeed,
@@ -16,10 +16,10 @@ from ditto_backtest.data_feed import (
 )
 from ditto_backtest.participation import apply_market_participation, daily_participation
 from ditto_backtest.steps.types import StepContext
-from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
 from ditto_data.provider import BarQuery
-from ditto_data.services.canonical_data import BoundPublication, CanonicalDataService
+from ditto_data.services.metadata_service import MetadataService
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.query_clock import QueryClock
 from ditto_kernel.time_context import TimeContext
 from ditto_strategy.alpha.pipeline import StrategyInputBundle
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
@@ -27,12 +27,17 @@ from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
 
-from ditto_application.catalog_freshness import (
-    aggregate_source_snapshot_ids,
-    snapshot_request_scope,
-)
 from ditto_application.catalog_maturity import assert_strategy_runtime_data_allowed
-from ditto_application.exceptions import AppBuilderError
+from ditto_application.contracts import BACKTEST_DATA_BASELINE
+from ditto_application.exceptions import AppBuilderError, AppError
+from ditto_application.lake_market import LakeMarketReader
+from ditto_application.processes.execution._lake_backtest_provider import (
+    FULL_MARKET_UNIVERSES,
+    LakeBacktestDataProvider,
+    assert_lake_version_usable,
+    resolve_lake_benchmark,
+    resolve_lake_roster,
+)
 from ditto_application.processes.execution.factor_bridge import (
     build_backtest_input_bundle_builder,
     compiled_expressions_actual_max_lookback,
@@ -42,22 +47,19 @@ from ditto_application.processes.execution.strategy_runtime import (
     financial_dependencies,
     requires_classification,
 )
-from ditto_application.processes.ingestion.frozen_history import (
-    FrozenHistoryProvider,
-    HistoryFreezeRequest,
-)
-from ditto_application.processes.ingestion.sparse_pit import is_sparse_pit_dataset
-from ditto_application.published_history import (
-    PublishedHistoryScope,
-    publication_dataset_sources,
-)
 
-__all__ = ["PrepareStrategyInputs"]
+__all__ = [
+    "EodPublishedInputs",
+    "PrepareStrategyInputs",
+    "PreparedStrategyDay",
+]
+
+_SHANGHAI = ZoneInfo("Asia/Shanghai")
 
 
 @dataclass(frozen=True)
 class EodPublishedInputs:
-    """One complete release and its fixed source sets for the requested day."""
+    """One Data Layer v2 dataset version and its committed watermark identities."""
 
     version_id: str
     scope_key: str
@@ -78,20 +80,49 @@ class PreparedStrategyDay:
 
 
 class PrepareStrategyInputs:
-    """Read the same prepared execution facts used by ordinary backtests."""
+    """Assemble single-day market slice and factor inputs via Lake v2 QueryClock."""
 
     def __init__(
         self,
         *,
         resolve_runtime: Callable[[str, int | None], PublishedStrategyRuntime],
-        canonical_data: CanonicalDataService,
+        lake_market: LakeMarketReader,
         artifact_service: StrategyArtifactService | None = None,
-        snapshots: ProviderSnapshotReader | None = None,
+        metadata_service: MetadataService | None = None,
     ) -> None:
         self._resolve_runtime = resolve_runtime
-        self._canonical_data = canonical_data
+        self._lake_market = lake_market
         self._artifacts = artifact_service
-        self._snapshots = snapshots
+        self._metadata = metadata_service
+
+    def _resolve_universe_ids(
+        self,
+        runtime: PublishedStrategyRuntime,
+        *,
+        as_of: date,
+    ) -> list[int] | None:
+        universe_id = runtime.spec.universe
+        if not universe_id or universe_id in FULL_MARKET_UNIVERSES:
+            return None
+        if self._metadata is None:
+            raise AppBuilderError(
+                f"custom universe {universe_id!r} requires MetadataService"
+            )
+        try:
+            member_ids = self._metadata.universe.get_constituent_instrument_ids(
+                universe_id, asof=as_of.isoformat()
+            )
+        except (RuntimeError, ValueError, LookupError) as exc:
+            raise AppBuilderError(
+                f"failed to resolve custom universe {universe_id!r} as of "
+                + f"{as_of.isoformat()}: {exc}"
+            ) from exc
+        if not member_ids:
+            raise AppBuilderError(
+                f"custom universe {universe_id!r} has no constituents as of "
+                + f"{as_of.isoformat()}"
+            )
+        return sorted({int(iid) for iid in member_ids})
 
     def prepare(
         self,
@@ -104,7 +135,7 @@ class PrepareStrategyInputs:
         data_version_id: str | None = None,
         run_id: str = "",
     ) -> Slice:
-        """Read one published market slice."""
+        """Read one QueryClock-bounded market slice."""
         return self.prepare_run(
             strategy_id,
             trade_date=trade_date,
@@ -126,92 +157,106 @@ class PrepareStrategyInputs:
         data_version_id: str | None = None,
         run_id: str = "",
     ) -> PreparedStrategyDay:
-        """Bind once and prepare the factors declared by the strategy."""
+        """Bind once and prepare strategy factors at ``POST_CLOSE(trade_date)``."""
         runtime = self._resolve_runtime(strategy_id, version)
         assert_strategy_runtime_data_allowed(
             runtime.spec,
             allow_experimental_data=allow_experimental_data,
-            context="catalog-backed strategy slice",
+            context="lake-v2 strategy slice",
         )
+        asset_class: Literal["stock", "etf"] = (
+            "etf" if runtime.spec.asset_class == "etf" else "stock"
+        )
+        primary_dataset = "etf_daily" if asset_class == "etf" else "equity_daily"
         request_identity = self._request_identity(runtime, trade_date, source)
-        bound, existing = self._bind(
-            strategy_id, request_identity, run_id, data_version_id
+        resolved_version, existing = self._bind(
+            strategy_id,
+            request_identity,
+            run_id,
+            data_version_id,
+            primary_dataset=primary_dataset,
         )
-        provider = FrozenHistoryProvider.from_publication(self._canonical_data, bound)
-        if provider.source != source:
-            raise AppBuilderError("requested source differs from canonical publication")
-        members = {
-            int(str(row["instrument_id"]))
-            for row in provider.membership_intervals
-            if str(row["effective_from"]) <= trade_date
-            and (
-                row.get("effective_to") is None or trade_date < str(row["effective_to"])
-            )
-        }
-        if not members:
-            raise AppBuilderError(f"published universe has 0 members on {trade_date}")
-        id_map = {
-            str(row["source_ticker"]): InstrumentId(int(str(row["instrument_id"])))
-            for row in provider.roster
-            if int(str(row["instrument_id"])) in members
-        }
-        if set(id_map.values()) != members:
-            raise AppBuilderError("published member identities are incomplete")
-        benchmark_id, benchmark_ticker = provider.resolve_benchmark(
-            runtime.spec.benchmark, None
+
+        day = date.fromisoformat(trade_date)
+        clock = QueryClock.post_close(day)
+        scoped_ids = self._resolve_universe_ids(runtime, as_of=day)
+        roster_rows = resolve_lake_roster(
+            self._lake_market,
+            asset_class=asset_class,
+            start=day,
+            end=day,
+            instrument_ids=scoped_ids,
+        )
+        id_map = {row.ts_code: InstrumentId(row.instrument_id) for row in roster_rows}
+        members = {row.instrument_id for row in roster_rows}
+        benchmark_id, benchmark_ticker = resolve_lake_benchmark(
+            self._lake_market, runtime.spec.benchmark, None
         )
         compiled = runtime.compiled_expressions
         warmup = max(1, compiled_expressions_actual_max_lookback(compiled))
         financials = financial_dependencies(compiled)
         include_classification = requires_classification(runtime)
-        start = provider.prepare_calendar(
-            start=trade_date, end=trade_date, warmup=warmup, lag=0
-        )
-        provider.execution_required_from = trade_date
-        provider.freeze(
-            HistoryFreezeRequest(
-                ticker_ids=id_map,
-                asset_class=runtime.spec.asset_class,
-                start=start,
-                end=trade_date,
-                benchmark={benchmark_ticker: benchmark_id}
-                if benchmark_ticker is not None and benchmark_id is not None
-                else None,
-                financial_datasets=financials,
-                include_classification=include_classification,
+        try:
+            start_day = self._lake_market.control_store.offset_trading_days(
+                day, -warmup
             )
+        except LookupError:
+            start_day = day - timedelta(days=warmup * 2 + 31)
+        start = max(start_day.isoformat(), BACKTEST_DATA_BASELINE)
+
+        provider = LakeBacktestDataProvider(
+            lake_market=self._lake_market,
+            asset_class=asset_class,
+            clock=clock,
+            id_map=id_map,
+            benchmark_ticker=benchmark_ticker,
+            benchmark_id=benchmark_id,
         )
+        trading_days = provider.get_schedule(start, trade_date)["trade_date"].to_list()
+        roster_dicts: list[dict[str, object]] = [
+            {
+                "instrument_id": row.instrument_id,
+                "source_ticker": row.ts_code,
+                "ticker": row.ticker,
+                "exchange": row.exchange,
+                "asset_class": row.asset_class,
+                "list_date": row.list_date.isoformat()
+                if row.list_date
+                else BACKTEST_DATA_BASELINE,
+                "delist_date": row.delist_date.isoformat() if row.delist_date else None,
+                "effective_from": row.list_date.isoformat()
+                if row.list_date
+                else BACKTEST_DATA_BASELINE,
+                "effective_to": row.delist_date.isoformat()
+                if row.delist_date
+                else None,
+            }
+            for row in roster_rows
+        ]
         participation = daily_participation(
-            [
-                row
-                for row in provider.roster
-                if int(str(row["instrument_id"])) in members
-            ],
-            provider.get_schedule(start, trade_date)["trade_date"].to_list(),
+            roster_dicts,
+            trading_days,
             warmup_days=warmup,
             knowledge_lag_days=0,
             ipo_covered_ids=frozenset(members),
         )
+        bars_exec = provider.get_bars(
+            BarQuery(
+                instruments=tuple(id_map),
+                start=start,
+                end=trade_date,
+                with_execution_state=True,
+            )
+        )
         participation = apply_market_participation(
             participation,
-            provider.get_bars(
-                BarQuery(
-                    instruments=tuple(id_map),
-                    start=start,
-                    end=trade_date,
-                    with_execution_state=True,
-                )
-            ),
+            bars_exec,
             provider.get_bars(
                 BarQuery(instruments=tuple(id_map), start=start, end=trade_date)
             ),
             knowledge_lag_days=0,
-            announced_halts=provider.announced_halts(),
+            announced_halts=None,
         )
-        if (gaps := provider.execution_gaps()) is not None:
-            participation = _exclude_unavailable_at_close(
-                participation, gaps, trade_date
-            )
         feed = ProviderBackedDataFeed(
             provider,
             tickers=tuple(id_map),
@@ -220,7 +265,7 @@ class PrepareStrategyInputs:
             id_map=id_map,
             benchmark_id=benchmark_id,
             snapshot_providers=SnapshotProviders(
-                fundamental=provider.financial_snapshot if financials else None,
+                fundamental=provider.fundamental_snapshot if financials else None,
                 classification=provider.classification_snapshot
                 if include_classification
                 else None,
@@ -236,7 +281,7 @@ class PrepareStrategyInputs:
             ),
         )
         feed.validate_inputs()
-        slice_ = replace(feed.get_slice(trade_date), data_version_id=bound.version_id)
+        slice_ = replace(feed.get_slice(trade_date), data_version_id=resolved_version)
         builder = build_backtest_input_bundle_builder(
             compiled=compiled,
             pipeline=runtime.pipeline,
@@ -248,12 +293,8 @@ class PrepareStrategyInputs:
             builder(
                 StepContext(
                     time_context=TimeContext(
-                        decision_time=datetime.combine(
-                            date.fromisoformat(trade_date),
-                            time(15),
-                            ZoneInfo("Asia/Shanghai"),
-                        ),
-                        knowledge_date=date.fromisoformat(trade_date),
+                        decision_time=datetime.combine(day, time(15), _SHANGHAI),
+                        knowledge_date=day,
                         trade_date=trade_date,
                     ),
                     is_rebalance_day=True,
@@ -267,9 +308,12 @@ class PrepareStrategyInputs:
         )
         if factor_inputs is not None:
             factor_inputs = replace(factor_inputs, parameters=dict(runtime.spec.params))
-        provider.assert_usable()
+        try:
+            assert_lake_version_usable(self._lake_market, resolved_version)
+        except AppError as exc:
+            raise AppBuilderError(str(exc)) from exc
         if run_id and existing is None:
-            self._save_binding(strategy_id, request_identity, run_id, bound.version_id)
+            self._save_binding(strategy_id, request_identity, run_id, resolved_version)
         return PreparedStrategyDay(slice_, factor_inputs)
 
     def publication_for_eod(
@@ -283,109 +327,53 @@ class PrepareStrategyInputs:
         data_version_id: str | None = None,
         admit: Callable[[EodPublishedInputs], bool] | None = None,
     ) -> EodPublishedInputs:
-        """Select an EOD version and bind it after the caller qualifies its sources."""
+        """Select a Lake v2 version for EOD execution and bind it if admitted."""
         runtime = self._resolve_runtime(strategy_id, version)
-        request_identity = self._request_identity(runtime, trade_date, source)
-        bound, existing = self._bind(
-            strategy_id, request_identity, run_id, data_version_id
+        primary_dataset = (
+            "etf_daily" if runtime.spec.asset_class == "etf" else "equity_daily"
         )
-        inputs = bound.manifest.inputs
-        scope = PublishedHistoryScope.model_validate(inputs.context)
+        request_identity = self._request_identity(runtime, trade_date, source)
+        resolved_version, existing = self._bind(
+            strategy_id,
+            request_identity,
+            run_id,
+            data_version_id,
+            primary_dataset=primary_dataset,
+        )
         day = date.fromisoformat(trade_date)
-        shanghai = ZoneInfo("Asia/Shanghai")
-        deadline = datetime.combine(day, time.max, shanghai)
         now = datetime.now(UTC)
-        if now < datetime.combine(day, time(15), shanghai):
+        if now < datetime.combine(day, time(15), _SHANGHAI):
             raise AppBuilderError(f"A-share session has not closed: {trade_date}")
-        if scope.source != source or not scope.execution_start <= day <= scope.end:
-            raise AppBuilderError(f"no canonical execution coverage for {trade_date}")
-        observed = datetime.fromisoformat(existing.created_at) if existing else now
-        if observed.tzinfo is None or not inputs.source_cutoff <= observed <= min(
-            now, deadline
+
+        wm = self._lake_market.control_store.get_watermark(primary_dataset)
+        if (
+            wm is None
+            or wm.latest_business_date is None
+            or wm.latest_business_date < day
         ):
-            raise AppBuilderError(
-                f"canonical data was unavailable by close of {trade_date}"
-            )
-        datasets = {
-            name: identity
-            for name, ids in publication_dataset_sources(scope.sources).items()
-            if name in bound.manifest.datasets
-            and (identity := aggregate_source_snapshot_ids(tuple(sorted(ids))))
-            is not None
-        }
-        session_facts = [
-            row
-            for row in scope.sources
-            if row.get("source") == source
-            and row.get("verified") is True
-            and str(row.get("request_end")) == trade_date
-        ]
-        snapshots = publication_dataset_sources(session_facts)
-        observed_sources = self._check_sparse_sources(scope, trade_date, snapshots)
-        writes: dict[str, set[str]] = {}
-        for row in session_facts:
-            name, checksum = row.get("dataset"), row.get("canonical_checksum")
-            if isinstance(name, str) and isinstance(checksum, str):
-                writes.setdefault(name, set()).add(checksum)
+            raise AppBuilderError(f"no Lake v2 execution coverage for {trade_date}")
+        checksums = self._lake_market.control_store.latest_partition_checksums(
+            primary_dataset
+        )
         publication = EodPublishedInputs(
-            bound.version_id,
-            inputs.scope_key,
-            datasets,
-            {name: frozenset(ids) for name, ids in snapshots.items()},
-            {name: frozenset(ids) for name, ids in writes.items()},
-            observed_sources,
+            version_id=resolved_version,
+            scope_key=runtime.spec.universe,
+            dataset_sources={primary_dataset: resolved_version},
+            session_snapshot_ids={primary_dataset: frozenset({resolved_version})},
+            session_write_checksums={primary_dataset: frozenset(checksums.values())},
+            observed_relevant_snapshot_ids={
+                primary_dataset: frozenset({resolved_version})
+            },
         )
         if admit is not None and admit(publication) and existing is None:
             self._save_binding(
                 strategy_id,
                 request_identity,
                 run_id,
-                bound.version_id,
-                observed=observed,
+                resolved_version,
+                observed=now,
             )
         return publication
-
-    def _check_sparse_sources(
-        self,
-        scope: PublishedHistoryScope,
-        trade_date: str,
-        expected: dict[str, set[str]],
-    ) -> dict[str, frozenset[str]]:
-        """Compare DQ's revisions of the cumulative requests used by this release."""
-        if self._snapshots is None:
-            return {}
-        groups = publication_dataset_sources(scope.sources)
-        moments = {
-            str(row["snapshot_id"]): str(row.get("observed_at", ""))
-            for row in scope.sources
-            if "snapshot_id" in row
-        }
-        observed: dict[str, frozenset[str]] = {}
-        for name, released in groups.items():
-            if not is_sparse_pit_dataset(name):
-                continue
-            current_day = expected.get(name)
-            inventory = self._snapshots.list_snapshots(
-                dataset_id=name, source=scope.source
-            )
-            by_request: dict[tuple[str, str, str], str] = {}
-            for item in inventory:
-                if item.snapshot_id not in released or item.request_end > trade_date:
-                    continue
-                key = snapshot_request_scope(item)
-                previous = by_request.get(key)
-                if previous is None or moments[item.snapshot_id] >= moments[previous]:
-                    by_request[key] = item.snapshot_id
-            observed[name] = frozenset(
-                item.snapshot_id
-                for item in inventory
-                if not item.source_ticker_scope
-                or item.source_ticker_scope.intersection(scope.ticker_ids)
-                or snapshot_request_scope(item) in by_request
-            )
-            if current_day:
-                expected[name] = set(by_request.values())
-        return observed
 
     def _save_binding(
         self,
@@ -427,7 +415,9 @@ class PrepareStrategyInputs:
         request_identity: dict[str, int | str],
         run_id: str,
         data_version_id: str | None,
-    ) -> tuple[BoundPublication, StrategyArtifactRecord | None]:
+        *,
+        primary_dataset: str,
+    ) -> tuple[str, StrategyArtifactRecord | None]:
         existing = None
         if run_id:
             if self._artifacts is None:
@@ -448,37 +438,9 @@ class PrepareStrategyInputs:
                         "daily run input identity conflicts with original"
                     )
                 data_version_id = original
+        resolved = data_version_id or self._lake_market.version_id(primary_dataset)
         try:
-            scope = str(request_identity["scope_key"])
-            bound = (
-                self._canonical_data.bind_workstation(scope_key=scope)
-                if data_version_id is None
-                else self._canonical_data.bind(data_version_id, scope_key=scope)
-            )
-        except ValueError as exc:
+            assert_lake_version_usable(self._lake_market, resolved)
+        except AppError as exc:
             raise AppBuilderError(str(exc)) from exc
-        return bound, existing
-
-
-def _exclude_unavailable_at_close(
-    participation: pl.DataFrame, gaps: pl.DataFrame, trade_date: str
-) -> pl.DataFrame:
-    """Exclude evidence-backed close gaps already known to the after-close decision."""
-    joined = participation.join(
-        gaps.select(
-            "instrument_id", pl.col("trade_date").cast(pl.String), "execution_gap"
-        ),
-        on=["instrument_id", "trade_date"],
-        how="left",
-        validate="1:1",
-    )
-    usable = (
-        (pl.col("trade_date") != trade_date)
-        | pl.col("execution_gap").is_null()
-        | (pl.col("execution_gap") == "unverified_price_limit")
-    )
-    return joined.with_columns(
-        (pl.col("factor_candidate") & usable).alias("factor_candidate"),
-        (pl.col("execution_available") & usable).alias("execution_available"),
-        (pl.col("requires_quote") & usable).alias("requires_quote"),
-    )
+        return resolved, existing

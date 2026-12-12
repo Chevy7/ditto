@@ -35,7 +35,7 @@ from ditto_application.processes.experiments.model_candidates import (
 )
 from ditto_features.evaluation.research_labels import label_spec_hash
 
-from .conftest import MemoryArtifactIndex
+from ._helpers import MemoryArtifactIndex
 
 _EXPERIMENT = ExperimentId("experiment-1")
 _CANDIDATE = CandidateId("candidate-1")

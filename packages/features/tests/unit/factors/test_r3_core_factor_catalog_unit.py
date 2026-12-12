@@ -159,7 +159,7 @@ EXPECTED_CONTRACT = {
     ),
     "revenue_growth": (
         STOCK_LANE,
-        {AssetLane.STOCK: ("income_statement",)},
+        {AssetLane.STOCK: ("equity_financial_ttm",)},
         Lookback(4, LookbackUnit.REPORTING_PERIODS),
         PitRequirement.ANNOUNCEMENT_KNOWN_AT,
     ),
@@ -223,6 +223,7 @@ def _context(
         "valuation_metrics": frozenset(
             {"market_cap", "fundamentals.free_float_shares"}
         ),
+        "equity_financial_ttm": frozenset({"fundamentals.revenue_yoy_q"}),
         "industry_mapping": frozenset({"industry_id"}),
     }
     coverage = CertifiedHistoryCoverage(
@@ -251,7 +252,8 @@ def _context(
         certified_pit={
             dataset: (
                 PitRequirement.ANNOUNCEMENT_KNOWN_AT
-                if dataset in {"income_statement", "balance_sheet"}
+                if dataset
+                in {"income_statement", "balance_sheet", "equity_financial_ttm"}
                 else PitRequirement.KNOWN_AT
             )
             for dataset in expanded_datasets
@@ -483,7 +485,7 @@ def test_catalog_is_valid_for_production_without_relaxing_expression_guard() -> 
             column_id="ts_mean_daily_amount_20d",
             expression="ts_mean(market.amount, 20)",
             dependencies=("market.amount",),
-            lookback=Lookback(21, LookbackUnit.TRADING_DAYS),
+            lookback=Lookback(20, LookbackUnit.TRADING_DAYS),
         ),
     )
 
@@ -697,7 +699,7 @@ def test_liquidity_materialization_uses_certified_amount_capability() -> None:
             column_id="ts_mean_daily_amount_20d",
             expression="ts_mean(market.amount, 20)",
             dependencies=("market.amount",),
-            lookback=Lookback(21, LookbackUnit.TRADING_DAYS),
+            lookback=Lookback(20, LookbackUnit.TRADING_DAYS),
         ),
     )
     assert ALL_FACTOR_SPECS["liquidity"].dependencies == ("market.amount",)
@@ -969,7 +971,7 @@ def test_catalog_guard_binds_transitive_factor_dependency_graph(monkeypatch) -> 
 
 def test_catalog_hash_is_a_frozen_external_literal() -> None:
     assert R3_CORE_FACTOR_CATALOG.payload_hash == (
-        "ec79390c84b1bcc2234ffc24bcb50c36cccf38b28492e6052b9a924e0f5e67f3"
+        "9c3589dea96b17544676978268e58461268d7d4722a3b6bfd32d1c4964c4c0bb"
     )
 
 

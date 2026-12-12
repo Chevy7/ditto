@@ -30,6 +30,10 @@ from ditto_application.processes.selection.facade import (
 from ditto_application.processes.selection.run_industry_and_security_selection import (
     RunIndustryAndSecuritySelection,
 )
+from ditto_application.queries.historical_universe import (
+    HistoricalUniverseQuery,
+    HistoricalUniverseSources,
+)
 from ditto_application.queries.industry_rotations import IndustryRotationQueryService
 from ditto_application.queries.research_cases import ResearchCaseQueryService
 from ditto_application.queries.selection_runs import SelectionRunQueryService
@@ -63,8 +67,8 @@ from ditto_strategy.selection.contracts import (
     canonical_spec_hash,
 )
 from ditto_strategy.selection.pipeline import SelectionPipeline
-from packages.application.tests.integration.snapshot_readiness_support import (
-    ready_selection,
+from packages.application.tests.lake_v2_test_support import (
+    prepare_lake_selection_request,
 )
 
 _AS_OF = datetime(2026, 8, 31, 7, 0, tzinfo=UTC)
@@ -216,7 +220,7 @@ def _history_request(*, seed: int = 17) -> CreateSelectionRunRequest:
     )
 
 
-def _facade(store: _Store, readiness, history) -> SelectionWorkspaceFacade:
+def _facade(store: _Store, lake_market, _history) -> SelectionWorkspaceFacade:
     return SelectionWorkspaceFacade(
         RunIndustryAndSecuritySelection(
             rotation_service=IndustryRotationService(),
@@ -225,8 +229,7 @@ def _facade(store: _Store, readiness, history) -> SelectionWorkspaceFacade:
             run_writer=store,
             policy_writer=store,
         ),
-        readiness=readiness,
-        historical_universe=history,
+        lake_market=lake_market,
     )
 
 
@@ -249,9 +252,17 @@ class _FakeAssembleProcess(AssembleSelectionFacts):
 
 
 @pytest.fixture
-def gate():
-    with ready_selection(_history_request()) as (readiness, bound, history):
-        yield readiness, bound, history
+def gate(tmp_path):
+    fx, bound = prepare_lake_selection_request(tmp_path, _history_request())
+    history = HistoricalUniverseQuery(fx.lake_market)
+    sources = HistoricalUniverseSources(
+        universe_id="a-share-main",
+        asset_kind="stock",
+        master_snapshot_ids=bound.selection_source_snapshot_ids,
+        status_snapshot_ids=bound.selection_source_snapshot_ids,
+    )
+    bound = replace(bound, universe_sources=sources)
+    return fx.lake_market, bound, history
 
 
 def test_create_handler_is_content_idempotent_and_preserves_evidence(gate) -> None:
@@ -496,15 +507,7 @@ def test_assemble_handler_round_trips_request_without_client_facts(
     readiness, bound, history = gate
     assert bound.universe_sources is not None
     sources = replace(bound.universe_sources, registry_member_ids=registry_members)
-    roster = history.resolve(
-        sources,
-        as_of=bound.as_of.date(),
-        knowledge_cutoff=bound.knowledge_cutoff,
-        publication_cutoff=bound.publication_cutoff,
-    )
-    assembled = replace(
-        bound, universe_sources=sources, universe_snapshot_id=roster.snapshot_id
-    )
+    assembled = replace(bound, universe_sources=sources)
 
     process = _FakeAssembleProcess(lambda request: assembled)
     facade = _facade(_Store(), readiness, history)

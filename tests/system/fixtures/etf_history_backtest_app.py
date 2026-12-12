@@ -13,16 +13,20 @@ from ditto_application.commands.strategy import (
 )
 from ditto_apps.registry.container import make_app_container
 from ditto_data.models.metadata import InstrumentRegistration
-from ditto_data.sources.reference_config import EtfReferenceConfigSource
-from ditto_data.storage.metadata.instrument.instrument_writer import InstrumentWriter
-from ditto_data.storage.metadata.universe.universe_writer import UniverseWriter
+from ditto_data.state.universe_store import UniverseWriter
 from ditto_platform.foundation import DataCache, SQLiteClient, SQLitePool
 from ditto_strategy.governance.service import GovernanceService
 from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
     StrategyCatalogService,
 )
 
+from tests.system.fixtures._lake_v2_seed import (
+    default_etf_reference_rows,
+    register_fixture_instrument,
+)
 from tests.system.fixtures.historical_backtest_app import app, retain_history_payload
+
+_state = Path(os.environ["DITTO_STATE_ROOT"])
 
 _PERIOD = ("2020-06-01", "2020-10-02")
 _ETFS = (
@@ -36,9 +40,7 @@ _ETFS = (
 
 
 def _reference(*, repair: bool) -> None:
-    frame = EtfReferenceConfigSource(
-        Path(__file__).resolve().parents[3] / "config/default/etf_reference.json"
-    ).fetch_etf_reference()
+    frame = default_etf_reference_rows(tuple(t for _, t, _, _ in _ETFS))
     if repair:
         frame = frame.with_columns(
             (pl.col("basis") + " ; synthetic repair receipt").alias("basis")
@@ -57,23 +59,22 @@ def _reference(*, repair: bool) -> None:
 
 
 def _seed() -> None:
-    pool = SQLitePool(
-        str(Path(os.environ["DITTO_STATE_ROOT"]) / "metadata/metadata.sqlite")
-    )
+    for iid, ticker, listed, _ in _ETFS:
+        register_fixture_instrument(
+            _state,
+            iid,
+            InstrumentRegistration(
+                source_ticker=ticker,
+                ticker=ticker[:6],
+                name="ETF六类固定样例",
+                exchange="SZSE" if ticker.endswith(".SZ") else "SSE",
+                asset_class="etf",
+                list_date=listed,
+            ),
+        )
+    pool = SQLitePool(str(_state / "metadata/metadata.sqlite"))
     client = SQLiteClient(pool)
     try:
-        for iid, ticker, listed, _ in _ETFS:
-            InstrumentWriter(client=client, cache=None).register(
-                iid,
-                InstrumentRegistration(
-                    source_ticker=ticker,
-                    ticker=ticker[:6],
-                    name="ETF六类固定样例",
-                    exchange="SZSE" if ticker.endswith(".SZ") else "SSE",
-                    asset_class="etf",
-                    list_date=listed,
-                ),
-            )
         universe = UniverseWriter(client, DataCache())
         universe.create_universe("etf_history_fixture", "ETF六类历史规则固定样例")
         universe.add_constituents(

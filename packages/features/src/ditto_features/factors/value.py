@@ -9,35 +9,37 @@ __all__ = ["VALUES"]
 VALUES: dict[str, FactorSpec] = {
     "value_ps": FactorSpec(
         id="value_ps",
-        expression="market.close / fundamentals.rvps",
-        dependencies=("market.close", "fundamentals.rvps"),
-        description="Inverse Price-to-Sales ratio (close / revenue per share)",
+        expression="fundamentals.rvps / market.close",
+        dependencies=("fundamentals.rvps", "market.close"),
+        description=(
+            "Sales-to-Price yield (revenue per share / close; higher = cheaper)"
+        ),
     ),
     "value_pcf": FactorSpec(
         id="value_pcf",
-        expression=("market.close * fundamentals.total_shares / fundamentals.ocf_ttm"),
+        expression="fundamentals.ocf_ttm / (market.close * fundamentals.total_shares)",
         dependencies=(
+            "fundamentals.ocf_ttm",
             "market.close",
             "fundamentals.total_shares",
-            "fundamentals.ocf_ttm",
         ),
-        description="Inverse Price-to-Cash-Flow ratio",
+        description="Cash-Flow-to-Price yield (OCF TTM / market cap; higher = cheaper)",
     ),
     "value_evebitda": FactorSpec(
         id="value_evebitda",
         expression=(
+            "fundamentals.ebitda / "
             "(market.close * fundamentals.total_shares "
-            "+ fundamentals.total_debt - fundamentals.cash) "
-            "/ fundamentals.ebitda"
+            "+ fundamentals.total_debt - fundamentals.cash)"
         ),
         dependencies=(
+            "fundamentals.ebitda",
             "market.close",
             "fundamentals.total_shares",
             "fundamentals.total_debt",
             "fundamentals.cash",
-            "fundamentals.ebitda",
         ),
-        description="Inverse EV/EBITDA ratio (enterprise value / EBITDA)",
+        description="EBITDA-to-EV yield (EBITDA / enterprise value; higher = cheaper)",
     ),
     "dividend_yield": FactorSpec(
         id="dividend_yield",
@@ -72,18 +74,20 @@ VALUES: dict[str, FactorSpec] = {
     "ev_to_sales": FactorSpec(
         id="ev_to_sales",
         expression=(
+            "fundamentals.revenue_ttm / "
             "(market.close * fundamentals.total_shares "
-            "+ fundamentals.total_debt - fundamentals.cash) "
-            "/ fundamentals.revenue_ttm"
+            "+ fundamentals.total_debt - fundamentals.cash)"
         ),
         dependencies=(
+            "fundamentals.revenue_ttm",
             "market.close",
             "fundamentals.total_shares",
             "fundamentals.total_debt",
             "fundamentals.cash",
-            "fundamentals.revenue_ttm",
         ),
-        description="Inverse EV/Sales ratio (enterprise value / TTM revenue)",
+        description=(
+            "Sales-to-EV yield (TTM revenue / enterprise value; higher = cheaper)"
+        ),
     ),
     "pcf_ttm": FactorSpec(
         id="pcf_ttm",

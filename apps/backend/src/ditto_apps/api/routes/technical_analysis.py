@@ -8,7 +8,6 @@ from typing import Annotated
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
 from ditto_application.exceptions import AppQueryError
-from ditto_application.queries.snapshot_readiness import SnapshotReadinessQuery
 from ditto_application.queries.technical_analysis import (
     TechnicalAnalysisFacade,
     TechnicalAnalysisRequest,
@@ -35,16 +34,10 @@ router = APIRouter(prefix="/technical-analysis", tags=["technical-analysis"])
 async def query_technical_analysis(
     body: TechnicalAnalysisQueryBody,
     facade: Annotated[TechnicalAnalysisFacade, FromComponent()],
-    readiness: Annotated[SnapshotReadinessQuery, FromComponent()],
 ) -> APIResponse[TechnicalAnalysisSnapshotResponse]:
-    """Compute one exact snapshot from retained, server-resolved data."""
+    """Compute one exact snapshot from retained, Lake v2 server-resolved data."""
     spec = body.spec
     source_snapshot_ids = body.source_snapshot_ids
-    if not source_snapshot_ids:
-        source_snapshot_ids = readiness.observed_snapshot_ids(
-            dataset_ids=("stock_daily",),
-            knowledge_cutoff=body.knowledge_cutoff,
-        )
     try:
         snapshot = await asyncio.to_thread(
             facade.get_snapshot,
@@ -55,7 +48,7 @@ async def query_technical_analysis(
                 as_of=body.as_of,
                 knowledge_cutoff=body.knowledge_cutoff,
                 publication_cutoff=body.publication_cutoff,
-                source_snapshot_ids=source_snapshot_ids,
+                source_snapshot_ids=source_snapshot_ids or (),
                 spec=TechnicalAnalysisSpecDraft(
                     spec_id=spec.spec_id,
                     spec_version=spec.spec_version,

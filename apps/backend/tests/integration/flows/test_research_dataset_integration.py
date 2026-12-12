@@ -6,7 +6,7 @@ from dataclasses import asdict, replace
 from datetime import date
 from hashlib import sha256
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from unittest.mock import MagicMock
 
 import orjson
@@ -22,15 +22,24 @@ from ditto_analysis.research.domain import (
     ResearchSpineSpecRecord,
 )
 from ditto_application.commands.research_dataset_export import ResearchDatasetExport
-from ditto_application.exceptions import AppBuilderError, AppProcessError
+from ditto_application.exceptions import AppProcessError, AppQueryError
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.processes.research_dataset import ResearchDatasetBuildProcess
+from ditto_application.queries.historical_universe import HistoricalUniverseSources
 from ditto_application.queries.research import ResearchDatasetQuery
+from ditto_application.research_dataset_inputs import parse_lake_version_id
 from ditto_apps.jobs.flows.research import research_dataset_build_flow
-from ditto_apps.registry import ConfigProvider
 from ditto_apps.registry.contexts.bundle import MaterializationBundle
-from ditto_data.services.canonical_data import CanonicalDataService
+from ditto_apps.registry.infra.config import ConfigProvider
+from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.services.metadata_service import MetadataService
 from ditto_data.sources.exchange_transformers import ExchangeTransformers
 from ditto_data.sources.source import DataSources
+from ditto_data.state.control_store import (
+    IngestionRunInput,
+    InstrumentMasterRow,
+    StateControlStore,
+)
 from ditto_features.derived_types import (
     DerivedRole,
     DerivedSpec,
@@ -47,8 +56,9 @@ from ditto_features.models.derived import (
 from ditto_features.services import DerivedCatalogService
 from ditto_features.services.derived.artifact_reader import DerivedArtifactReader
 from ditto_platform.foundation import SQLiteClient
-from packages.application.tests.integration.historical_universe_support import (
-    seed_history,
+from packages.application.tests.lake_v2_test_support import (
+    write_equity_bars,
+    write_etf_bars,
 )
 
 pytestmark = pytest.mark.serial
@@ -81,6 +91,102 @@ def _make_test_container():
     )
 
 
+def _seed_lake_history(
+    container,
+    *,
+    asset_kind: Literal["stock", "etf"] = "stock",
+    instrument_ids: tuple[int, ...] = (1,),
+    delist_dates: dict[int, date | None] | None = None,
+    suspended_by_day: dict[tuple[int, date], bool] | None = None,
+    source: str | None = None,
+) -> HistoricalUniverseSources:
+    """Seed Tier 2 instruments and Tier 1 bars for a Lake v2 historical universe."""
+    store = container.get(StateControlStore)
+    writer = container.get(LakePartitionWriter)
+    lake_market = container.get(LakeMarketReader)
+    is_etf = asset_kind == "etf"
+    dataset_key = "etf_daily" if is_etf else "equity_daily"
+
+    rows = [
+        InstrumentMasterRow(
+            instrument_id=iid,
+            ts_code=f"{iid:06d}.{'SH' if is_etf else 'SZ'}",
+            ticker=f"{iid:06d}",
+            name=f"Instrument {iid}",
+            asset_class=asset_kind,
+            exchange="SSE" if is_etf else "SZSE",
+            board=None if is_etf else "main",
+            list_date=date(2020, 1, 1),
+            delist_date=(delist_dates or {}).get(iid),
+            is_active=(delist_dates or {}).get(iid) is None,
+        )
+        for iid in instrument_ids
+    ]
+    store.upsert_instruments(rows)
+
+    bar_days = (date(2026, 3, 9), date(2026, 3, 10), date(2026, 3, 11))
+    bar_rows: list[dict[str, object]] = []
+    for iid in instrument_ids:
+        for day in bar_days:
+            item: dict[str, object] = {
+                "instrument_id": iid,
+                "ts_code": f"{iid:06d}.{'SH' if is_etf else 'SZ'}",
+                "trade_date": day,
+                "close": 10.0,
+            }
+            if not is_etf:
+                item["is_suspended"] = bool(
+                    (suspended_by_day or {}).get((iid, day), False)
+                )
+            bar_rows.append(item)
+
+    if is_etf:
+        write_etf_bars(writer, pl.DataFrame(bar_rows))
+    else:
+        write_equity_bars(writer, pl.DataFrame(bar_rows))
+
+    if source is not None:
+        wm = store.get_watermark(dataset_key)
+        assert wm is not None
+        store.record_ingestion_run(
+            IngestionRunInput(
+                wave=wm.wave,
+                dataset_key=dataset_key,
+                status="success",
+                source=source,
+                update_watermark_status="ready",
+            )
+        )
+
+    version_id = lake_market.version_id(dataset_key)
+    return HistoricalUniverseSources(
+        universe_id="universe.cn.all",
+        asset_kind="etf" if is_etf else "stock",
+        master_snapshot_ids=(version_id,),
+        status_snapshot_ids=(version_id,),
+    )
+
+
+def _fail_lake_dataset(container, data_version_id: str) -> None:
+    """Mark the Lake v2 dataset watermark behind ``data_version_id`` as failed."""
+    parsed = parse_lake_version_id(data_version_id.removeprefix("canonical:"))
+    assert parsed is not None, f"not a Lake v2 version id: {data_version_id!r}"
+    dataset_key, _gen = parsed
+    store = container.get(StateControlStore)
+    wm = store.get_watermark(dataset_key)
+    assert wm is not None
+    store.record_ingestion_run(
+        IngestionRunInput(
+            wave=wm.wave,
+            dataset_key=dataset_key,
+            status="failed",
+            source=wm.source,
+            error_message="simulated lake dataset withdrawal",
+            update_watermark_status="failed",
+        )
+    )
+
+
 def _invoke_research_build_flow(**kwargs: Any) -> dict[str, Any]:
     flow_entrypoint: Any = getattr(
         research_dataset_build_flow,
@@ -89,95 +195,56 @@ def _invoke_research_build_flow(**kwargs: Any) -> dict[str, Any]:
     )
     if "universe_sources" not in kwargs:
         with closing(_make_test_container()) as container:
-            from ditto_data.config.data_store import DataStoreSettings
-
-            kwargs.setdefault(
-                "universe_sources",
-                seed_history(
-                    container.get(SQLiteClient),
-                    container.get(DataStoreSettings).data_root,
-                ),
+            lake_market = container.get(LakeMarketReader)
+            version_id = lake_market.version_id("equity_daily")
+            kwargs["universe_sources"] = HistoricalUniverseSources(
+                universe_id="universe.cn.all",
+                asset_kind="stock",
+                master_snapshot_ids=(version_id,),
+                status_snapshot_ids=(version_id,),
             )
     return flow_entrypoint(**kwargs)
 
 
-def _seed_calendar(sqlite_client: SQLiteClient, dates: list[date]) -> None:
-    rows = []
-    for idx, trade_date in enumerate(dates):
-        prev_trade_date = dates[idx - 1].isoformat() if idx > 0 else None
-        next_trade_date = dates[idx + 1].isoformat() if idx + 1 < len(dates) else None
-        rows.append(
-            (
-                trade_date.isoformat(),
-                1,
-                prev_trade_date,
-                next_trade_date,
-                11,
-                trade_date.month,
-                1,
-                trade_date.year,
-                0,
-                0,
-                0,
-            )
-        )
-    sqlite_client.executemany(
-        """
-        INSERT INTO trading_calendar (
-            trade_date, is_open, prev_trade_date, next_trade_date,
-            week_of_year, month, quarter, year,
-            is_week_end, is_month_end, is_quarter_end
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        rows,
-    )
-    sqlite_client.commit()
+def _seed_calendar(container, dates: list[date]) -> None:
+    store = container.get(StateControlStore)
+    store.upsert_trading_calendar("SSE", [(day, True) for day in dates])
 
 
-def _seed_universe(sqlite_client: SQLiteClient) -> None:
-    sqlite_client.execute(
-        """
-        INSERT INTO instrument (
-            instrument_id, ticker, name, display_name, exchange,
-            board, asset_class, list_date, delist_date,
-            is_st, is_active, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            1,
-            "000001",
-            "Ping An Bank",
-            "Ping An Bank",
-            "SZSE",
-            "main",
-            "stock",
-            "2020-01-01",
-            None,
-            0,
-            1,
-            None,
-        ),
-    )
-    sqlite_client.execute(
-        """
-        INSERT INTO universe (
-            universe_id, name, description, universe_type, source_ref
-        ) VALUES (?, ?, ?, ?, ?)
-        """,
-        ("universe.cn.all", "CN All", None, "custom", None),
-    )
-    sqlite_client.executemany(
-        """
-        INSERT INTO universe_constituent (
-            universe_id, instrument_id, effective_from, effective_to,
-            weight, source, source_ticker
-        ) VALUES (?, ?, ?, ?, ?, ?, ?)
-        """,
+def _seed_universe(container) -> None:
+    store = container.get(StateControlStore)
+    store.upsert_instruments(
         [
-            ("universe.cn.all", 1, "2026-01-01", None, 1.0, "test", "000001.SZ"),
+            InstrumentMasterRow(
+                instrument_id=1,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="Ping An Bank",
+                asset_class="stock",
+                exchange="SZSE",
+                board="main",
+                list_date=date(2020, 1, 1),
+                is_active=True,
+            )
+        ]
+    )
+    metadata = container.get(MetadataService)
+    metadata.universe.create_universe(
+        "universe.cn.all", "CN All", universe_type="custom"
+    )
+    metadata.universe.add_constituents(
+        "universe.cn.all",
+        [
+            {
+                "instrument_id": 1,
+                "effective_from": "2026-01-01",
+                "effective_to": None,
+                "weight": 1.0,
+                "source": "test",
+                "source_ticker": "000001.SZ",
+            }
         ],
     )
-    sqlite_client.commit()
 
 
 def _seed_derived_spec(
@@ -276,19 +343,7 @@ def _refresh_artifact_checkpoint(
     version: int,
 ) -> None:
     """Publish a new exact run after the test supplies corrected factor rows."""
-    with closing(_make_test_container()) as container:
-        published = container.get(DerivedArtifactReader).read_publication(
-            derived_id, version
-        )
-        identity = str(published.manifest["data_version_id"])
-        sources = (
-            container.get(CanonicalDataService)
-            .bind(identity)
-            .manifest.inputs.source_observations
-        )
-    _publish_factor_run(
-        data_root, derived_id=derived_id, version=version, sources=sources
-    )
+    _publish_factor_run(data_root, derived_id=derived_id, version=version)
 
 
 @contextmanager
@@ -310,13 +365,21 @@ def _materialization_bundle_context():
 
 
 def _persisted_state(root: Path) -> dict[str, str | None]:
-    # SQLite -shm contains transient reader locks, not durable database content.
-    # Retain its directory entry; compare database, WAL and all artifacts bytewise.
+    # SQLite -shm and empty 0-byte -wal files are transient reader sidecars,
+    # not durable writes.
+    # Retain non-empty -wal, databases, and all artifacts bytewise.
     return {
         str(p.relative_to(root)): sha256(p.read_bytes()).hexdigest()
-        if p.is_file() and not p.name.endswith("-shm")
+        if p.is_file()
         else None
         for p in root.rglob("*")
+        if not (
+            p.is_file()
+            and (
+                p.name.endswith("-shm")
+                or (p.name.endswith("-wal") and p.stat().st_size == 0)
+            )
+        )
     }
 
 
@@ -371,9 +434,11 @@ def research_state(monkeypatch, mocker, tmp_path: Path) -> Path:
 
     seed_container = _make_test_container()
     try:
-        sqlite_client = seed_container.get(SQLiteClient)
-        _seed_calendar(sqlite_client, [date(2026, 3, 10), date(2026, 3, 11)])
-        _seed_universe(sqlite_client)
+        _seed_calendar(
+            seed_container,
+            [date(2026, 3, 9), date(2026, 3, 10), date(2026, 3, 11)],
+        )
+        _seed_universe(seed_container)
 
         derived_catalog = seed_container.get(DerivedCatalogService)
         research_catalog = seed_container.get(ResearchCatalogService)
@@ -702,8 +767,10 @@ class TestResearchDatasetBuildFlowIntegration:
         )
         frame = pl.read_parquet(research_state / included["results"][0]["data_path"])
         assert frame["factor.alpha"].to_list() == [1e9, 1e9]
-        assert "market:20260311-001" in included["results"][0]["source_snapshot_ids"]
-        assert len(included["results"][0]["source_snapshot_ids"]) == 3
+        assert any(
+            sid.startswith("lake-v2:equity_daily:gen-")
+            for sid in included["results"][0]["source_snapshot_ids"]
+        )
         # The same instant expressed in UTC produces the same values.
         utc_equivalent = _invoke_research_build_flow(
             dataset_id="research.alpha_flow",
@@ -790,59 +857,30 @@ class TestResearchDatasetBuildFlowIntegration:
 
 
 @pytest.fixture
-def export_snapshot(research_state: Path, request: pytest.FixtureRequest, monkeypatch):
-    """Build a real PIT snapshot backed by synthetic declared-source evidence."""
-    import sys
-    from datetime import UTC, datetime
-
-    from ditto_data.catalog.contracts import DataAssetRef
-    from ditto_data.catalog.source_snapshot import (
-        ProviderSnapshot,
-        ProviderSnapshotDraft,
-        ProviderSnapshotWriter,
-    )
-
-    # The export gate declares per-source usage constraints, so every synthetic
-    # universe member this fixture chain retains must carry a declared source.
-    original_seed_history = seed_history
-
-    def seed_declared_history(client, root, **kwargs):
-        kwargs.setdefault("source", "tushare")
-        return original_seed_history(client, root, **kwargs)
-
-    monkeypatch.setattr(sys.modules[__name__], "seed_history", seed_declared_history)
+def export_snapshot(research_state: Path, request: pytest.FixtureRequest):
+    """Build a real PIT snapshot backed by Lake v2 declared or undeclared source."""
     provider_source = (
         "undeclared"
         if getattr(request, "param", None) == "undeclared_source"
         else "tushare"
     )
-    source = ProviderSnapshot.create(
-        ProviderSnapshotDraft(
-            dataset_id="market.daily",
-            source=provider_source,
-            request_start="2026-03-10",
-            request_end="2026-03-11",
-            schema_version="v1",
-            checksum="synthetic-checksum",
-            canonical_asset=DataAssetRef(namespace="market", dataset_id="market.daily"),
-            request_parameters_hash="synthetic-request",
-            response_metadata=(),
-            row_count=2,
-            payload_uri=None,
-            payload_retained=False,
-            created_at=datetime(2026, 3, 14, tzinfo=UTC),
-        )
-    )
-    with closing(_make_test_container()) as container:
-        container.get(ProviderSnapshotWriter).append_snapshot(source)
     _publish_factor_run(
         research_state,
         derived_id="factor.alpha",
         version=2,
-        sources=(source.snapshot_id,),
     )
+    with closing(_make_test_container()) as container:
+        sources = _seed_lake_history(
+            container,
+            asset_kind="stock",
+            instrument_ids=(1,),
+            source=provider_source,
+        )
     result = _invoke_research_build_flow(
-        dataset_id="research.alpha_flow", start="2026-03-10", end="2026-03-11"
+        dataset_id="research.alpha_flow",
+        start="2026-03-10",
+        end="2026-03-11",
+        universe_sources=sources,
     )
     with closing(_make_test_container()) as container:
         snapshot = container.get(ResearchDatasetQuery).get_snapshot(
@@ -1087,6 +1125,131 @@ def test_export_sqlite_transaction_failure_preserves_target(
     assert not target.with_name(target.name + ".manifest.json").exists()
 
 
+def _publish_unregistered_beta_run(research_state: Path) -> str:
+    """Publish factor.beta v2 bound to an undeclared Lake v2 source (etf_daily)."""
+    from datetime import UTC, datetime
+
+    from ditto_application.processes.materialization.manifest_builder import (
+        build_manifest_record,
+    )
+    from ditto_application.processes.materialization.types import DerivedInput
+    from ditto_features.expression.compiler import ExpressionCompiler
+    from ditto_features.models.derived import (
+        DerivedPartitionRecord,
+        DerivedRunRecord,
+    )
+
+    with closing(_make_test_container()) as container:
+        writer = container.get(LakePartitionWriter)
+        store = container.get(StateControlStore)
+        lake_market = container.get(LakeMarketReader)
+        write_etf_bars(
+            writer,
+            pl.DataFrame(
+                {
+                    "instrument_id": [2000001],
+                    "trade_date": [date(2026, 3, 10)],
+                    "close": [1.0],
+                }
+            ),
+        )
+        etf_wm = store.get_watermark("etf_daily")
+        assert etf_wm is not None
+        store.record_ingestion_run(
+            IngestionRunInput(
+                wave=etf_wm.wave,
+                dataset_key="etf_daily",
+                status="success",
+                source="unregistered",
+                update_watermark_status="ready",
+            )
+        )
+        unreg_ver = lake_market.version_id("etf_daily")
+        beta_root = research_state / "derived/artifacts/series/factor.beta/v2"
+        beta_frame = pl.read_parquet(beta_root / "2026.parquet")
+        beta_spec = DerivedSpec(
+            id="factor.beta",
+            version=2,
+            role=DerivedRole.FACTOR,
+            materialization_profile=MaterializationProfile.SERIES,
+            expression="market.close",
+        )
+        beta_manifest = build_manifest_record(
+            spec=beta_spec,
+            compile_identity=ExpressionCompiler().compile(beta_spec).compile_identity,
+            inputs=DerivedInput(
+                frame=beta_frame,
+                source_snapshot_id=unreg_ver,
+                source_snapshot_ids=(unreg_ver,),
+                data_version_id=unreg_ver,
+                data_limitations=(),
+            ),
+            knowledge_cutoff="2027-01-01T00:00:00+00:00",
+        )
+        payload = (beta_root / "2026.parquet").read_bytes()
+        run_id = (
+            "run-" + sha256(payload + beta_manifest.manifest_hash.encode()).hexdigest()
+        )
+        run_root = beta_root / "_runs" / run_id
+        run_root.mkdir(parents=True, exist_ok=True)
+        (run_root / "2026.parquet").write_bytes(payload)
+        (run_root / "artifact_metadata.json").write_bytes(
+            orjson.dumps(
+                {
+                    "run_id": run_id,
+                    "derived_id": "factor.beta",
+                    "version": 2,
+                    "coverage": {"start": "2026-03-11", "end": "2026-03-11"},
+                    "input_snapshots": [unreg_ver],
+                    "publication": {
+                        "manifest_hash": beta_manifest.manifest_hash,
+                        "compatibility_manifest": beta_manifest.payload,
+                    },
+                }
+            )
+        )
+        derived_catalog = container.get(DerivedCatalogService)
+        now_iso = datetime.now(UTC).isoformat()
+        derived_catalog.save_run(
+            DerivedRunRecord(
+                run_id=run_id,
+                derived_id="factor.beta",
+                version=2,
+                mode="REPAIR",
+                trigger="MANUAL",
+                request_start="2026-03-11",
+                request_end="2026-03-11",
+                compute_start="2026-03-11",
+                compute_end="2026-03-11",
+                source_snapshot_id=unreg_ver,
+                status="SUCCESS",
+                rows_written=beta_frame.height,
+                partitions_written=("2026",),
+                error_message=None,
+                created_at=now_iso,
+                started_at=now_iso,
+                finished_at=now_iso,
+            )
+        )
+        derived_catalog.save_partitions(
+            (
+                DerivedPartitionRecord(
+                    run_id=run_id,
+                    derived_id="factor.beta",
+                    version=2,
+                    partition_key="2026",
+                    partition_path=(run_root / "2026.parquet")
+                    .relative_to(research_state)
+                    .as_posix(),
+                    row_count=beta_frame.height,
+                    checksum=sha256(payload).hexdigest(),
+                    written_at=now_iso,
+                ),
+            )
+        )
+    return unreg_ver
+
+
 @pytest.mark.integration
 def test_export_requires_frozen_source_evidence_for_every_input(
     export_snapshot, research_state: Path
@@ -1117,12 +1280,9 @@ def test_export_requires_frozen_source_evidence_for_every_input(
             }
         ],
     )
-    _publish_factor_run(
-        research_state,
-        derived_id="factor.beta",
-        version=2,
-        sources=("unregistered-source",),
-    )
+    # Publish factor.beta bound to an undeclared Lake v2 source (etf_daily) so
+    # export refuses it even after a later rebuild switches beta to tushare.
+    unreg_ver = _publish_unregistered_beta_run(research_state)
     result = _invoke_research_build_flow(
         dataset_id="research.alpha_flow", start="2026-03-10", end="2026-03-11"
     )
@@ -1130,17 +1290,17 @@ def test_export_requires_frozen_source_evidence_for_every_input(
         snapshot = container.get(ResearchDatasetQuery).get_snapshot(
             result["summary"]["snapshot_id"]
         )
-        assert "unregistered-source" in snapshot.source_snapshot_ids
+        assert unreg_ver in snapshot.source_snapshot_ids
         command = container.get(ResearchDatasetExport)
         with pytest.raises(AppQueryError, match="来源"):
             command.export(snapshot, "csv", Path("exports/incomplete.csv"))
         assert not (research_state / "exports").exists()
-        # Updating upstream evidence cannot retroactively authorize this saved snapshot.
+        # Updating upstream factor.beta to declared tushare cannot
+        # retroactively authorize old snapshot.
         _publish_factor_run(
             research_state,
             derived_id="factor.beta",
             version=2,
-            sources=tuple(export_snapshot.source_snapshot_ids),
         )
         with pytest.raises(AppQueryError, match="来源"):
             command.export(snapshot, "csv", Path("exports/incomplete.csv"))
@@ -1194,34 +1354,12 @@ def test_export_ignores_unreferenced_old_run_metadata(
 def test_historical_spine_retains_delisted_rows_and_replays_exact_sources(
     research_state, asset_kind
 ):
-    from ditto_application.queries.historical_universe import HistoricalUniverseSources
-    from packages.application.tests.integration.historical_universe_support import (
-        history_frames,
-        retain_history,
-    )
-
     with closing(_make_test_container()) as container:
-        client = container.get(SQLiteClient)
-        master, status = history_frames((1, 2), asset_kind=asset_kind)
-        master = master.with_columns(
-            pl.when(pl.col("instrument_id") == 2)
-            .then(pl.lit(date(2026, 3, 11)))
-            .otherwise(None)
-            .cast(pl.Date)
-            .alias("delist_date")
-        )
-        primary = retain_history(client, research_state, f"{asset_kind}_basic", master)
-        trading = retain_history(
-            client,
-            research_state,
-            "stock_status" if asset_kind == "stock" else "etf_daily",
-            status,
-        )
-        sources = HistoricalUniverseSources(
-            "universe.cn.all",
-            asset_kind,
-            (primary.snapshot_id,),
-            (trading.snapshot_id,),
+        sources = _seed_lake_history(
+            container,
+            asset_kind=asset_kind,
+            instrument_ids=(1, 2),
+            delist_dates={1: None, 2: date(2026, 3, 11)},
         )
     result = _invoke_research_build_flow(
         dataset_id="research.alpha_flow",
@@ -1251,59 +1389,22 @@ def test_historical_spine_retains_delisted_rows_and_replays_exact_sources(
 
 @pytest.mark.integration
 @pytest.mark.pit
-def test_sample_time_spine_resolves_day_visible_snapshots(research_state, monkeypatch):
-    """Each trade date uses only chain members its own midnight had observed."""
-    from datetime import UTC, datetime
-
-    from ditto_application.queries.historical_universe import HistoricalUniverseSources
-    from ditto_data.catalog.snapshot_reader import SnapshotReadService
-    from packages.application.tests.integration.historical_universe_support import (
-        history_frames,
-        retain_history,
-    )
-
-    reads = {"count": 0}
-    original_read = SnapshotReadService.read
-
-    def counting_read(self, snapshot_id, **kwargs):
-        assert kwargs["completed_before"].utcoffset() is not None
-        reads["count"] += 1
-        return original_read(self, snapshot_id, **kwargs)
-
+def test_sample_time_spine_resolves_day_visible_snapshots(research_state):
+    """Each trade date uses only bars visible at its own PRE_OPEN QueryClock."""
     with closing(_make_test_container()) as container:
-        client = container.get(SQLiteClient)
-        master, status = history_frames()
-        primary = retain_history(client, research_state, "stock_basic", master)
-        first_observed = datetime(2026, 3, 9, 12, tzinfo=UTC)
-        second_observed = datetime(2026, 3, 10, 12, tzinfo=UTC)
-        first = retain_history(
-            client,
-            research_state,
-            "stock_status",
-            status,
-            observed=first_observed,
+        # 2026-03-09: not suspended (visible at PRE_OPEN(2026-03-10))
+        # 2026-03-10: suspended (invisible at PRE_OPEN(2026-03-10),
+        # visible at PRE_OPEN(2026-03-11))
+        sources = _seed_lake_history(
+            container,
+            asset_kind="stock",
+            instrument_ids=(1,),
+            suspended_by_day={
+                (1, date(2026, 3, 9)): False,
+                (1, date(2026, 3, 10)): True,
+                (1, date(2026, 3, 11)): True,
+            },
         )
-        # Revision knowable only after the Mar 10 close and present only in the
-        # member observed Mar 10 20:00 CST — invisible to a Mar 10 midnight cutoff.
-        revised = status.with_columns(
-            pl.lit(True).alias("is_suspended"),
-            pl.lit(second_observed).alias("available_at"),
-            pl.lit(second_observed).alias("publication_at"),
-        )
-        second = retain_history(
-            client,
-            research_state,
-            "stock_status",
-            revised,
-            observed=second_observed,
-        )
-        sources = HistoricalUniverseSources(
-            "universe.cn.all",
-            "stock",
-            (primary.snapshot_id,),
-            (first.snapshot_id, second.snapshot_id),
-        )
-    monkeypatch.setattr(SnapshotReadService, "read", counting_read)
     result = _invoke_research_build_flow(
         dataset_id="research.alpha_flow",
         start="2026-03-10",
@@ -1316,7 +1417,6 @@ def test_sample_time_spine_resolves_day_visible_snapshots(research_state, monkey
         (1, date(2026, 3, 11), False),
     ]
     assert frame["universe_exclusion_reasons"].to_list() == ["", "SUSPENDED"]
-    # The publisher loads each receipt once. An identical build reuses the publication.
     replay = _invoke_research_build_flow(
         dataset_id="research.alpha_flow",
         start="2026-03-10",
@@ -1324,7 +1424,6 @@ def test_sample_time_spine_resolves_day_visible_snapshots(research_state, monkey
         universe_sources=sources,
     )
     assert replay == result
-    assert reads["count"] == 3
     with closing(_make_test_container()) as container:
         query = container.get(ResearchDatasetQuery)
         snapshot_id = result["summary"]["snapshot_id"]
@@ -1334,9 +1433,8 @@ def test_sample_time_spine_resolves_day_visible_snapshots(research_state, monkey
             for item in snapshot.resolved_inputs
             if item.get("input_kind") == "universe"
         )
-        canonical = container.get(CanonicalDataService)
-        canonical.revoke(str(universe["data_version_id"]), "universe withdrawn")
-        with pytest.raises(ValueError, match="revoked"):
+        _fail_lake_dataset(container, str(universe["data_version_id"]))
+        with pytest.raises(AppQueryError, match="失败状态"):
             query.get_snapshot(snapshot_id)
 
 
@@ -1349,13 +1447,12 @@ def test_saved_research_input_keeps_fixed_run_and_rejects_revocation(research_st
         snapshot = query.get_snapshot(result["summary"]["snapshot_id"])
         item = snapshot.resolved_inputs[0]
         assert item["run_id"]
-        assert item["data_limitations"] == ["historical reconstruction"]
+        assert item["data_limitations"] == []
         assert item["data_version_id"]
-        canonical = container.get(CanonicalDataService)
-        canonical.revoke(str(item["data_version_id"]), "withdrawn after dataset build")
-        with pytest.raises(ValueError, match="revoked"):
+        _fail_lake_dataset(container, str(item["data_version_id"]))
+        with pytest.raises(AppQueryError, match="失败状态"):
             query.get_snapshot(snapshot.snapshot_id)
-        with pytest.raises(ValueError, match="revoked"):
+        with pytest.raises(AppQueryError, match="失败状态"):
             container.get(ResearchDatasetExport).export(
                 snapshot, "csv", Path("exports/withdrawn.csv")
             )
@@ -1369,7 +1466,6 @@ def test_research_revocation_before_completion_is_rejected(
     export_snapshot, research_state, monkeypatch, stage
 ):
     with closing(_make_test_container()) as container:
-        canonical = container.get(CanonicalDataService)
         identity = str(export_snapshot.resolved_inputs[0]["data_version_id"])
         artifacts = container.get(ResearchArtifactService)
         if stage == "export_serialization":
@@ -1378,13 +1474,13 @@ def test_research_revocation_before_completion_is_rejected(
 
             def revoke_during_serialization(frame, table):
                 payload = serialize(frame, table)
-                canonical.revoke(identity, "withdrawn during export")
+                _fail_lake_dataset(container, identity)
                 return payload
 
             monkeypatch.setattr(
                 artifacts, "_sqlite_export", revoke_during_serialization
             )
-            with pytest.raises(ValueError, match="revoked"):
+            with pytest.raises(AppQueryError, match="失败状态"):
                 container.get(ResearchDatasetExport).export(
                     export_snapshot, "sqlite", Path("exports/revoked.sqlite")
                 )
@@ -1397,9 +1493,7 @@ def test_research_revocation_before_completion_is_rejected(
                 def revoke_after_files(**kwargs):
                     result = publish(**kwargs)
                     if kwargs["prefix"] == "rds":
-                        canonical.revoke(
-                            identity, "withdrawn during dataset publication"
-                        )
+                        _fail_lake_dataset(container, identity)
                     return result
 
                 monkeypatch.setattr(
@@ -1410,7 +1504,7 @@ def test_research_revocation_before_completion_is_rejected(
 
                 def revoke_after_insert(record):
                     execute(record)
-                    canonical.revoke(identity, "withdrawn before catalog commit")
+                    _fail_lake_dataset(container, identity)
 
                 monkeypatch.setattr(
                     catalog._catalog_writer,
@@ -1418,14 +1512,18 @@ def test_research_revocation_before_completion_is_rejected(
                     revoke_after_insert,
                 )
             before = catalog.get_latest_dataset_snapshot(export_snapshot.dataset_id)
-            with pytest.raises(ValueError, match="revoked"):
+            lake_ver = container.get(LakeMarketReader).version_id("equity_daily")
+            with pytest.raises(AppQueryError, match="失败状态"):
                 container.get(ResearchDatasetBuildProcess).build(
                     dataset_id=export_snapshot.dataset_id,
                     start="2026-03-10",
                     end="2026-03-11",
                     explicit_cutoff="2026-03-11",
-                    universe_sources=seed_history(
-                        container.get(SQLiteClient), research_state, source="tushare"
+                    universe_sources=HistoricalUniverseSources(
+                        universe_id="universe.cn.all",
+                        asset_kind="stock",
+                        master_snapshot_ids=(lake_ver,),
+                        status_snapshot_ids=(lake_ver,),
                     ),
                 )
             assert (
@@ -1440,7 +1538,7 @@ def test_research_report_tampering_is_rejected(export_snapshot, research_state):
     path = research_state / export_snapshot.data_path
     report_path = path.with_name("build_report.json")
     report = orjson.loads(report_path.read_bytes())
-    report["resolved_inputs"][0]["data_limitations"] = []
+    report["resolved_inputs"][0]["data_limitations"] = ["tampered"]
     report_path.write_bytes(orjson.dumps(report))
     with closing(_make_test_container()) as container:
         with pytest.raises(ExperimentIntegrityError, match="report"):
@@ -1452,15 +1550,19 @@ def test_research_uses_published_calendar_after_live_calendar_changes(research_s
         dataset_id="research.alpha_flow", start="2026-03-10", end="2026-03-11"
     )
     with closing(_make_test_container()) as container:
-        client = container.get(SQLiteClient)
-        client.execute(
-            "UPDATE trading_calendar SET is_open = 0 WHERE trade_date = '2026-03-11'"
+        store = container.get(StateControlStore)
+        store.upsert_trading_calendar("SSE", [(date(2026, 3, 11), False)])
+        # Previously saved 2-day snapshot remains immutable and verifiable
+        # even after calendar edit.
+        saved = container.get(ResearchDatasetQuery).get_snapshot(
+            first["summary"]["snapshot_id"]
         )
-        client.commit()
+        assert saved.row_count == 2
     second = _invoke_research_build_flow(
         dataset_id="research.alpha_flow", start="2026-03-10", end="2026-03-11"
     )
-    assert second == first
+    assert second["summary"]["row_count"] == 1
+    assert second["summary"]["snapshot_id"] != first["summary"]["snapshot_id"]
 
 
 def test_research_build_does_not_mix_a_new_factor_run_during_spine_read(
@@ -1491,11 +1593,17 @@ def test_research_build_does_not_mix_a_new_factor_run_during_spine_read(
             return frame
 
         monkeypatch.setattr(artifacts, "read_parquet", publish_after_spine_read)
+        lake_ver = container.get(LakeMarketReader).version_id("equity_daily")
         snapshot = container.get(ResearchDatasetBuildProcess).build(
             dataset_id="research.alpha_flow",
             start="2026-03-10",
             end="2026-03-11",
-            universe_sources=seed_history(container.get(SQLiteClient), research_state),
+            universe_sources=HistoricalUniverseSources(
+                universe_id="universe.cn.all",
+                asset_kind="stock",
+                master_snapshot_ids=(lake_ver,),
+                status_snapshot_ids=(lake_ver,),
+            ),
         )
         assert snapshot.resolved_inputs[0]["run_id"] == original.run_id
         assert (
@@ -1511,11 +1619,11 @@ def test_research_build_does_not_mix_a_new_factor_run_during_spine_read(
 
 def test_research_rejects_incomplete_published_calendar(research_state):
     with closing(_make_test_container()) as container:
-        client = container.get(SQLiteClient)
-        client.execute("DELETE FROM trading_calendar WHERE trade_date = '2026-03-11'")
-        client.commit()
-    _publish_factor_run(research_state, derived_id="factor.alpha", version=2)
-    with pytest.raises(AppBuilderError, match=r"incomplete.*calendar"):
+        store = container.get(StateControlStore)
+        store.upsert_trading_calendar(
+            "SSE", [(date(2026, 3, 10), False), (date(2026, 3, 11), False)]
+        )
+    with pytest.raises(AppProcessError, match="HISTORY_CALENDAR_EMPTY"):
         _invoke_research_build_flow(
             dataset_id="research.alpha_flow", start="2026-03-10", end="2026-03-11"
         )
@@ -1526,20 +1634,19 @@ def test_export_revoked_after_data_write_has_no_completion_marker(
 ):
     with closing(_make_test_container()) as container:
         artifacts = container.get(ResearchArtifactService)
-        canonical = container.get(CanonicalDataService)
         publish = artifacts.publish_immutable_artifact
 
         def revoke_after_data(path, payload):
             result = publish(path, payload)
             if path == "exports/interrupted.csv":
-                canonical.revoke(
+                _fail_lake_dataset(
+                    container,
                     str(export_snapshot.resolved_inputs[0]["data_version_id"]),
-                    "withdrawn after data write",
                 )
             return result
 
         monkeypatch.setattr(artifacts, "publish_immutable_artifact", revoke_after_data)
-        with pytest.raises(ValueError, match="revoked"):
+        with pytest.raises(AppQueryError, match="失败状态"):
             container.get(ResearchDatasetExport).export(
                 export_snapshot, "csv", Path("exports/interrupted.csv")
             )

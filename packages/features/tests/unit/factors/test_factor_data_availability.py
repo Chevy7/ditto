@@ -162,6 +162,16 @@ class TestKnownDataGaps:
             "fundamentals.earnings_per_share",
             # PIT strategy valuation supplies this from the visible raw quote.
             "fundamentals.eps_valuation_close",
+            # PIT equity_financial_ttm quarterly growth/quality columns.
+            "fundamentals.roe_delta_yoy",
+            "fundamentals.roe_stability_8q",
+            "fundamentals.operating_leverage_yoy",
+            "fundamentals.earnings_smoothness_8q",
+            "fundamentals.revenue_yoy_q",
+            "fundamentals.net_profit_yoy_q",
+            "fundamentals.op_profit_yoy_q",
+            "fundamentals.growth_stability_8q",
+            "fundamentals.eps_yoy_q",
         }
     )
 

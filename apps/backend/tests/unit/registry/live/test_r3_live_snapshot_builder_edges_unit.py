@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-import sqlite3
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
-from pathlib import Path
-from types import SimpleNamespace
 from typing import cast
 
 import polars as pl
@@ -16,237 +13,153 @@ from ditto_application.processes.experiments.execution_bundle import (
     ContentAddressedResearchInput,
 )
 from ditto_apps.registry.live import r3_live_snapshot_builder as subject
-from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
-from ditto_data.ingestion.partition_state import (
-    PartitionCheckpoint,
-    PartitionLifecycleReader,
-    PartitionLifecycleStatus,
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.state.control_store import (
+    DatasetWatermarkRow,
+    InstrumentMasterRow,
+    StateControlStore,
 )
 
 _CUTOFF = datetime(2026, 8, 1, tzinfo=UTC)
 
 
-def _snapshot(
+def _watermark(
+    dataset_key: str,
     *,
-    snapshot_id: str = "snapshot-1",
-    dataset_id: str = "stock_daily",
-    retained: bool = True,
-    payload_uri: str | None = "artifact://snapshot-1",
-    request_start: str = "2015-01-01",
-    request_end: str = "2026-07-31",
-    created_at: datetime = _CUTOFF,
-) -> SimpleNamespace:
-    return SimpleNamespace(
-        snapshot_id=snapshot_id,
-        dataset_id=dataset_id,
+    latest_business_date: date | None = date(2026, 7, 31),
+    generation_id: int = 1,
+    updated_at: str = "2026-08-01T00:00:00+00:00",
+) -> DatasetWatermarkRow:
+    return DatasetWatermarkRow(
+        dataset_key=dataset_key,
+        wave="daily",
+        latest_business_date=latest_business_date,
+        row_count=100,
+        lake_generation_id=generation_id,
+        status="ready",
         source="tushare",
-        request_start=request_start,
-        request_end=request_end,
-        checksum=f"checksum-{snapshot_id}",
-        payload_retained=retained,
-        row_count=1,
-        payload_uri=payload_uri,
-        created_at=created_at,
-        observations=(created_at,),
+        degraded_reason=None,
+        optional_skip=False,
+        updated_at=updated_at,
     )
 
 
-class _Snapshots:
+class _ControlStoreFake:
     def __init__(
         self,
-        snapshots: tuple[SimpleNamespace, ...],
-        *,
-        hide: frozenset[str] = frozenset(),
+        watermarks: dict[str, DatasetWatermarkRow] | None = None,
+        instruments: list[InstrumentMasterRow] | None = None,
     ) -> None:
-        self._snapshots = snapshots
-        self._hide = hide
+        self._watermarks = watermarks or {}
+        self._instruments = instruments or []
 
-    def list_snapshots(self, *, dataset_id: str) -> tuple[SimpleNamespace, ...]:
-        return tuple(item for item in self._snapshots if item.dataset_id == dataset_id)
+    def get_watermark(self, dataset_key: str) -> DatasetWatermarkRow | None:
+        return self._watermarks.get(dataset_key)
 
-    def get_snapshot(self, snapshot_id: str) -> SimpleNamespace | None:
-        if snapshot_id in self._hide:
-            return None
-        return next(
-            (item for item in self._snapshots if item.snapshot_id == snapshot_id),
-            None,
-        )
-
-
-class _Lifecycle:
-    """Mark exactly the addressed snapshots as durably completed."""
-
-    def __init__(self, snapshots: tuple[SimpleNamespace, ...]) -> None:
-        self._snapshots = snapshots
-
-    def list_complete(self, *, dataset_id: str) -> tuple[PartitionCheckpoint, ...]:
-        return tuple(
-            PartitionCheckpoint(
-                chunk_id=f"chunk-{snapshot.snapshot_id}",
-                dataset_id=snapshot.dataset_id,
-                source="tushare",
-                request_start=snapshot.request_start,
-                request_end=snapshot.request_end,
-                status=PartitionLifecycleStatus.COMPLETE,
-                payload_id=(
-                    f"payload:{snapshot.checksum}:synthetic:{snapshot.snapshot_id}"
-                ),
-                complete_evidence_id=snapshot.snapshot_id,
-                error_code=None,
-                updated_at=_CUTOFF,
-            )
-            for snapshot in self._snapshots
-            if snapshot.dataset_id == dataset_id
-        )
+    def list_instruments(
+        self, *, instrument_ids: tuple[int, ...] | None = None, **_kwargs: object
+    ) -> list[InstrumentMasterRow]:
+        if instrument_ids is None:
+            return list(self._instruments)
+        want = set(instrument_ids)
+        return [row for row in self._instruments if row.instrument_id in want]
 
 
 @pytest.mark.parametrize(
     "condition",
     [
-        "late_start",
         "early_end",
-        "missing_snapshot",
-        "dataset",
-        "retention",
-        "empty",
+        "null_business_date",
+        "missing_watermark",
     ],
 )
 def test_observed_binding_rejects_incomplete_history(condition: str) -> None:
-    snapshot = _snapshot()
-    hide: frozenset[str] = frozenset()
-    if condition == "late_start":
-        snapshot = _snapshot(request_start="2026-01-01")
-    elif condition == "early_end":
-        snapshot = _snapshot(request_end="2020-01-01")
-    elif condition == "missing_snapshot":
-        hide = frozenset({"snapshot-1"})
-    elif condition == "dataset":
-        snapshot = _snapshot(dataset_id="other")
-    elif condition == "retention":
-        snapshot = _snapshot(retained=False, payload_uri=None)
-    else:
-        snapshot = None
+    watermarks: dict[str, DatasetWatermarkRow] = {}
+    if condition == "early_end":
+        watermarks["equity_daily"] = _watermark(
+            "equity_daily", latest_business_date=date(2020, 1, 1)
+        )
+    elif condition == "null_business_date":
+        watermarks["equity_daily"] = _watermark(
+            "equity_daily", latest_business_date=None
+        )
+    # else: missing_watermark -> empty dict
 
-    snapshots = () if snapshot is None else (snapshot,)
     with pytest.raises(ValueError):
         subject._observed_dataset_binding(
-            snapshot_reader=cast(
-                ProviderSnapshotReader, _Snapshots(snapshots, hide=hide)
-            ),
-            lifecycle_reader=cast(PartitionLifecycleReader, _Lifecycle(snapshots)),
+            control_store=cast(StateControlStore, _ControlStoreFake(watermarks)),
             dataset_id="stock_daily",
             observed_cutoff=_CUTOFF,
         )
 
 
 def test_primary_observed_snapshot_is_the_latest_covering_live_end() -> None:
-    snapshots = tuple(
-        _snapshot(
-            snapshot_id=snapshot_id,
-            dataset_id=dataset_id,
-        )
-        for dataset_id, snapshot_id in (
-            ("calendar", "calendar-1"),
-            ("etf_basic", "etf-basic-1"),
-            ("etf_daily", "etf-daily-1"),
-            ("etf_daily", "etf-daily-older"),
-            ("index_daily", "index-daily-1"),
-        )
-    )
-    older = snapshots[3]
-    snapshots = (
-        *snapshots[:3],
-        _snapshot(
-            snapshot_id=older.snapshot_id,
-            dataset_id=older.dataset_id,
-            request_end="2026-06-30",
-        ),
-        snapshots[4],
-    )
+    watermarks = {
+        "etf_daily": _watermark("etf_daily", generation_id=2),
+        "index_daily": _watermark("index_daily", generation_id=1),
+    }
 
     sources, authority, _by_dataset, bindings = subject._observed_source_snapshots(
-        snapshot_reader=cast(ProviderSnapshotReader, _Snapshots(snapshots)),
-        lifecycle_reader=cast(PartitionLifecycleReader, _Lifecycle(snapshots)),
+        control_store=cast(StateControlStore, _ControlStoreFake(watermarks)),
         lane="etf",
         observed_cutoff=_CUTOFF,
     )
 
-    assert authority == "etf-daily-1"
+    assert authority == "lake-v2:etf_daily:gen-2:2026-07-31"
     assert tuple(binding.dataset_id for binding in bindings) == (
         "calendar",
         "etf_basic",
         "etf_daily",
         "index_daily",
     )
-    assert sources == tuple(sorted(item.snapshot_id for item in snapshots))
+    assert authority in sources
+    assert "lake-v2:index_daily:gen-1:2026-07-31" in sources
 
 
 def test_instrument_rules_require_every_member_and_benchmark() -> None:
-    connection = sqlite3.connect(":memory:")
-    connection.row_factory = sqlite3.Row
-    connection.execute(
-        """
-        CREATE TABLE instrument (
-            instrument_id INTEGER,
-            ticker TEXT,
-            exchange TEXT,
-            asset_class TEXT,
-            list_date TEXT,
-            delist_date TEXT,
-            board TEXT
-        )
-        """
-    )
+    store = _ControlStoreFake(instruments=[])
 
     with pytest.raises(ValueError, match="instrument rules are incomplete"):
         subject._instrument_rules(
-            connection,
+            cast(StateControlStore, store),
             (1,),
             authority_snapshot_id="snapshot-1",
         )
-    connection.close()
 
 
 @pytest.mark.parametrize("lane", ["stock", "etf-default", "etf-explicit"])
 def test_live_membership_dispatches_only_to_the_selected_lane(
     monkeypatch: pytest.MonkeyPatch,
     lane: str,
-    tmp_path: Path,
 ) -> None:
     calls: list[tuple[str, object]] = []
     frame = pl.DataFrame({"instrument_id": [1]})
 
-    def stock(*_args: object, **_kwargs: object) -> pl.DataFrame:
-        calls.append(("stock", None))
+    def stock(*_args: object, **kwargs: object) -> pl.DataFrame:
+        calls.append(("stock", kwargs.get("index_code")))
         return frame
 
     def etf(*_args: object, **kwargs: object) -> pl.DataFrame:
         calls.append(("etf", kwargs.get("tickers")))
         return frame
 
-    def read_weights(_canonical: object, index: str, through: date) -> pl.DataFrame:
-        calls.append(("weights", (index, through)))
-        return frame
-
     monkeypatch.setattr(subject, "_stock_membership", stock)
     monkeypatch.setattr(subject, "_etf_membership", etf)
-    monkeypatch.setattr(subject, "read_index_weight_observations", read_weights)
     selected_lane: subject.LiveLane = "stock" if lane == "stock" else "etf"
     tickers = ("510300.SH",) if lane == "etf-explicit" else None
 
     result = subject._live_membership(
-        cast(sqlite3.Connection, object()),
+        cast(StateControlStore, _ControlStoreFake()),
+        cast(LakeQueryService, object()),
         lane=selected_lane,
         sessions=(date(2026, 8, 1),),
         authority_snapshot_id="snapshot-1",
         options=subject.LiveResearchSnapshotOptions(etf_tickers=tickers),
-        root=tmp_path,
-        observed_cutoff=_CUTOFF,
     )
 
     assert result.equals(frame)
     if lane == "stock":
-        assert calls == [("weights", ("000300.SH", date(2026, 8, 1))), ("stock", None)]
+        assert calls == [("stock", "000300.SH")]
     else:
         assert calls == [("etf", tickers)]
 

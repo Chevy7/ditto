@@ -66,6 +66,7 @@ type DQSeverity = Literal[
 ]
 type DQDisposition = Literal["open", "quarantined", "resolved", "ignored"]
 _BOOTSTRAP_CHECKPOINT_FILENAME: Final[str] = "bootstrap_v2_checkpoint.json"
+_CN_SHARED_CALENDAR_EXCHANGES: Final[frozenset[str]] = frozenset({"SZSE", "BSE"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -403,27 +404,47 @@ class StateControlStore:
                 )
         return len(incoming)
 
+    @staticmethod
+    def _resolve_calendar_exchange(conn: sqlite3.Connection, exchange: str) -> str:
+        """
+        Resolve effective calendar exchange key.
+
+        A-share exchanges (SSE/SZSE/BSE) share identical trading sessions and
+        ``bootstrap_v2`` seeds ``SSE``. When ``exchange in {"SZSE", "BSE"}``
+        has zero rows in ``trading_calendar``, transparently fall back to
+        ``"SSE"`` while preserving explicit per-exchange rows if seeded.
+        """
+        if exchange not in _CN_SHARED_CALENDAR_EXCHANGES:
+            return exchange
+        row = conn.execute(
+            "SELECT 1 FROM trading_calendar WHERE exchange = ? LIMIT 1",
+            (exchange,),
+        ).fetchone()
+        return exchange if row is not None else "SSE"
+
     def _load_open_days(self, exchange: str = "SSE") -> list[date]:
         with self._connect(readonly=True) as conn:
+            effective_exchange = self._resolve_calendar_exchange(conn, exchange)
             rows = conn.execute(
                 """
                 SELECT trade_date FROM trading_calendar
                 WHERE exchange = ? AND is_open = 1
                 ORDER BY trade_date ASC
                 """,
-                (exchange,),
+                (effective_exchange,),
             ).fetchall()
         return [date.fromisoformat(str(row["trade_date"])) for row in rows]
 
     def is_trading_day(self, day: date, *, exchange: str = "SSE") -> bool:
         """Return whether ``day`` is open (fail-closed if unrecorded)."""
         with self._connect(readonly=True) as conn:
+            effective_exchange = self._resolve_calendar_exchange(conn, exchange)
             row = conn.execute(
                 """
                 SELECT is_open FROM trading_calendar
                 WHERE exchange = ? AND trade_date = ?
                 """,
-                (exchange, day.isoformat()),
+                (effective_exchange, day.isoformat()),
             ).fetchone()
         if row is None:
             msg = (
@@ -436,13 +457,14 @@ class StateControlStore:
     def next_trading_day(self, day: date, *, exchange: str = "SSE") -> date:
         """Return the first open trading day strictly after ``day``."""
         with self._connect(readonly=True) as conn:
+            effective_exchange = self._resolve_calendar_exchange(conn, exchange)
             row = conn.execute(
                 """
                 SELECT trade_date FROM trading_calendar
                 WHERE exchange = ? AND is_open = 1 AND trade_date > ?
                 ORDER BY trade_date ASC LIMIT 1
                 """,
-                (exchange, day.isoformat()),
+                (effective_exchange, day.isoformat()),
             ).fetchone()
         if row is None:
             msg = (
@@ -455,13 +477,14 @@ class StateControlStore:
     def on_or_next_trading_day(self, day: date, *, exchange: str = "SSE") -> date:
         """Return ``day`` if open, else the first open trading day after ``day``."""
         with self._connect(readonly=True) as conn:
+            effective_exchange = self._resolve_calendar_exchange(conn, exchange)
             row = conn.execute(
                 """
                 SELECT trade_date FROM trading_calendar
                 WHERE exchange = ? AND is_open = 1 AND trade_date >= ?
                 ORDER BY trade_date ASC LIMIT 1
                 """,
-                (exchange, day.isoformat()),
+                (effective_exchange, day.isoformat()),
             ).fetchone()
         if row is None:
             msg = (
@@ -474,13 +497,14 @@ class StateControlStore:
     def prev_trading_day(self, day: date, *, exchange: str = "SSE") -> date:
         """Return the latest open trading day strictly before ``day``."""
         with self._connect(readonly=True) as conn:
+            effective_exchange = self._resolve_calendar_exchange(conn, exchange)
             row = conn.execute(
                 """
                 SELECT trade_date FROM trading_calendar
                 WHERE exchange = ? AND is_open = 1 AND trade_date < ?
                 ORDER BY trade_date DESC LIMIT 1
                 """,
-                (exchange, day.isoformat()),
+                (effective_exchange, day.isoformat()),
             ).fetchone()
         if row is None:
             msg = (
@@ -528,17 +552,75 @@ class StateControlStore:
     ) -> tuple[date | None, date | None]:
         """Return ``(min_open_date, max_open_date)`` recorded in the calendar."""
         with self._connect(readonly=True) as conn:
+            effective_exchange = self._resolve_calendar_exchange(conn, exchange)
             row = conn.execute(
                 """
                 SELECT MIN(trade_date) AS min_d, MAX(trade_date) AS max_d
                 FROM trading_calendar
                 WHERE exchange = ? AND is_open = 1
                 """,
-                (exchange,),
+                (effective_exchange,),
             ).fetchone()
         if row is None:
             return None, None
         return _parse_optional_date(row["min_d"]), _parse_optional_date(row["max_d"])
+
+    def list_trading_days(
+        self,
+        start: date | str,
+        end: date | str,
+        *,
+        exchange: str = "SSE",
+    ) -> list[date]:
+        """Return all open trading dates in ``[start, end]`` sorted ascending."""
+        start_s = start.isoformat() if isinstance(start, date) else str(start)
+        end_s = end.isoformat() if isinstance(end, date) else str(end)
+        with self._connect(readonly=True) as conn:
+            effective_exchange = self._resolve_calendar_exchange(conn, exchange)
+            rows = conn.execute(
+                """
+                SELECT trade_date FROM trading_calendar
+                WHERE exchange = ? AND is_open = 1
+                  AND trade_date >= ? AND trade_date <= ?
+                ORDER BY trade_date ASC
+                """,
+                (effective_exchange, start_s, end_s),
+            ).fetchall()
+        return [date.fromisoformat(str(row["trade_date"])) for row in rows]
+
+    def list_calendar_range(
+        self,
+        start: date | str,
+        end: date | str,
+        *,
+        exchange: str = "SSE",
+    ) -> list[dict[str, object]]:
+        """Return all calendar rows (open & closed) in ``[start, end]``."""
+        start_s = start.isoformat() if isinstance(start, date) else str(start)
+        end_s = end.isoformat() if isinstance(end, date) else str(end)
+        with self._connect(readonly=True) as conn:
+            effective_exchange = self._resolve_calendar_exchange(conn, exchange)
+            rows = conn.execute(
+                """
+                SELECT exchange, trade_date, is_open, session_ordinal,
+                       prev_open_date, next_open_date
+                FROM trading_calendar
+                WHERE exchange = ? AND trade_date >= ? AND trade_date <= ?
+                ORDER BY trade_date ASC
+                """,
+                (effective_exchange, start_s, end_s),
+            ).fetchall()
+        return [
+            {
+                "exchange": str(row["exchange"]),
+                "trade_date": str(row["trade_date"]),
+                "is_open": bool(row["is_open"]),
+                "session_ordinal": row["session_ordinal"],
+                "prev_open_date": row["prev_open_date"],
+                "next_open_date": row["next_open_date"],
+            }
+            for row in rows
+        ]
 
     # ------------------------------------------------------------------
     # Instruments & Aliases
@@ -706,6 +788,157 @@ class StateControlStore:
                 ),
             ).fetchall()
         return {str(row["exchange"]): int(row["cnt"]) for row in rows}
+
+    def get_instrument(self, instrument_id: int) -> InstrumentMasterRow | None:
+        """Read one instrument master row by ``instrument_id``."""
+        with self._connect(readonly=True) as conn:
+            row = conn.execute(
+                "SELECT * FROM instrument_master WHERE instrument_id = ?",
+                (int(instrument_id),),
+            ).fetchone()
+        return self._row_to_instrument(row) if row is not None else None
+
+    def list_instruments(
+        self,
+        *,
+        asset_class: str | None = None,
+        exchange: str | None = None,
+        is_active: bool | None = None,
+        search: str | None = None,
+        instrument_ids: Iterable[int] | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> list[InstrumentMasterRow]:
+        """Query ``instrument_master`` with optional filters and pagination."""
+        ids_json: str | None = None
+        if instrument_ids is not None:
+            id_list = [int(i) for i in instrument_ids]
+            if not id_list:
+                return []
+            ids_json = json.dumps(id_list)
+        active_flag = None if is_active is None else (1 if is_active else 0)
+        like_val = f"%{search}%" if search else None
+        limit_val = -1 if limit is None else int(limit)
+        offset_val = 0 if limit is None else int(offset)
+        sql = """
+            SELECT * FROM instrument_master
+            WHERE (? IS NULL OR asset_class = ?)
+              AND (? IS NULL OR exchange = ?)
+              AND (? IS NULL OR is_active = ?)
+              AND (
+                  ? IS NULL
+                  OR ticker LIKE ?
+                  OR name LIKE ?
+                  OR ts_code LIKE ?
+              )
+              AND (
+                  ? IS NULL
+                  OR instrument_id IN (SELECT value FROM json_each(?))
+              )
+            ORDER BY instrument_id ASC
+            LIMIT ? OFFSET ?
+        """
+        params: tuple[object, ...] = (
+            asset_class,
+            asset_class,
+            exchange,
+            exchange,
+            active_flag,
+            active_flag,
+            like_val,
+            like_val,
+            like_val,
+            like_val,
+            ids_json,
+            ids_json,
+            limit_val,
+            offset_val,
+        )
+        with self._connect(readonly=True) as conn:
+            rows = conn.execute(sql, params).fetchall()
+        return [self._row_to_instrument(row) for row in rows]
+
+    def get_ts_codes_by_ids(self, instrument_ids: Iterable[int]) -> dict[int, str]:
+        """Map ``instrument_id -> ts_code`` for a batch of instruments."""
+        id_list = [int(i) for i in instrument_ids]
+        if not id_list:
+            return {}
+        ids_json = json.dumps(id_list)
+        with self._connect(readonly=True) as conn:
+            rows = conn.execute(
+                """
+                SELECT instrument_id, ts_code
+                FROM instrument_master
+                WHERE instrument_id IN (SELECT value FROM json_each(?))
+                """,
+                (ids_json,),
+            ).fetchall()
+        return {int(row["instrument_id"]): str(row["ts_code"]) for row in rows}
+
+    def list_instrument_dq_anomalies(
+        self,
+        instrument_id: int,
+        *,
+        disposition: str | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, object]]:
+        """List DQ anomaly records for a single ``instrument_id``."""
+        with self._connect(readonly=True) as conn:
+            rows = conn.execute(
+                """
+                SELECT anomaly_id, dataset_key, trade_date, instrument_id, ts_code,
+                       severity, rule_code, reason, disposition, detected_at,
+                       resolved_at
+                FROM dq_anomalies
+                WHERE instrument_id = ?
+                  AND (? IS NULL OR disposition = ?)
+                ORDER BY detected_at DESC, anomaly_id DESC
+                LIMIT ?
+                """,
+                (int(instrument_id), disposition, disposition, int(limit)),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    @staticmethod
+    def _coerce_asset_class(
+        raw: object,
+    ) -> Literal["stock", "etf", "index", "futures"]:
+        value = str(raw)
+        if value == "stock":
+            return "stock"
+        if value == "etf":
+            return "etf"
+        if value == "index":
+            return "index"
+        if value == "futures":
+            return "futures"
+        msg = f"Unexpected asset_class in instrument_master: {value!r}"
+        raise ValueError(msg)
+
+    @staticmethod
+    def _row_to_instrument(row: sqlite3.Row) -> InstrumentMasterRow:
+        return InstrumentMasterRow(
+            instrument_id=int(row["instrument_id"]),
+            ts_code=str(row["ts_code"]),
+            ticker=str(row["ticker"]),
+            name=str(row["name"]),
+            asset_class=StateControlStore._coerce_asset_class(row["asset_class"]),
+            exchange=str(row["exchange"]),
+            board=str(row["board"]) if row["board"] is not None else None,
+            list_date=_parse_optional_date(row["list_date"]),
+            delist_date=_parse_optional_date(row["delist_date"]),
+            is_active=bool(row["is_active"]),
+            etf_category=str(row["etf_category"])
+            if row["etf_category"] is not None
+            else None,
+            settlement_cycle=int(row["settlement_cycle"])
+            if row["settlement_cycle"] is not None
+            else None,
+            limit_pct=float(row["limit_pct"]) if row["limit_pct"] is not None else None,
+            nav_lag_days=int(row["nav_lag_days"])
+            if row["nav_lag_days"] is not None
+            else None,
+        )
 
     # ------------------------------------------------------------------
     # Atomic Lake Generation + Watermark + Drift + Run Commit

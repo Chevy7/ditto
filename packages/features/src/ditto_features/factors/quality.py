@@ -27,15 +27,18 @@ QUALITIES: dict[str, FactorSpec] = {
     ),
     "delta_roe": FactorSpec(
         id="delta_roe",
-        expression="ts_delta(roe, 4)",
-        dependencies=("roe",),
-        description="ROE marginal change over 4 quarters",
+        expression="fundamentals.roe_delta_yoy",
+        dependencies=("fundamentals.roe_delta_yoy",),
+        description="ROE marginal YoY change over 4 quarters (from PIT financial_ttm)",
     ),
     "roe_stability": FactorSpec(
         id="roe_stability",
-        expression="-ts_std(roe, 8)",
-        dependencies=("roe",),
-        description="ROE stability: neg. rolling std over 8 quarters",
+        expression="fundamentals.roe_stability_8q",
+        dependencies=("fundamentals.roe_stability_8q",),
+        description=(
+            "ROE stability: negative rolling std over 8 quarters "
+            + "(from PIT financial_ttm)"
+        ),
     ),
     "cash_ratio": FactorSpec(
         id="cash_ratio",
@@ -51,16 +54,20 @@ QUALITIES: dict[str, FactorSpec] = {
     ),
     "operating_leverage": FactorSpec(
         id="operating_leverage",
-        expression=(
-            "ts_delta(fundamentals.op_income, 4) / ts_delta(fundamentals.revenue, 4)"
+        expression="fundamentals.operating_leverage_yoy",
+        dependencies=("fundamentals.operating_leverage_yoy",),
+        description=(
+            "Operating leverage: 4-quarter op_profit vs revenue delta "
+            + "(from PIT financial_ttm)"
         ),
-        dependencies=("fundamentals.op_income", "fundamentals.revenue"),
-        description="Operating leverage: op_income vs revenue quarterly change",
     ),
     "earnings_smoothness": FactorSpec(
         id="earnings_smoothness",
-        expression="-ts_corr(roe, delta_roe, 8)",
-        dependencies=("roe", "delta_roe"),
-        description="Earnings smoothness: neg. corr of ROE level vs change",
+        expression="fundamentals.earnings_smoothness_8q",
+        dependencies=("fundamentals.earnings_smoothness_8q",),
+        description=(
+            "Earnings smoothness: neg. 8-quarter corr of ROE vs delta ROE "
+            + "(from PIT financial_ttm)"
+        ),
     ),
 }

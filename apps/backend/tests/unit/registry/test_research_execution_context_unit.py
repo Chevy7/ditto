@@ -12,11 +12,11 @@ from ditto_application.processes.experiments.coordinator import (
     ExperimentExecutionCoordinator,
 )
 from ditto_application.processes.experiments.worker import ResearchExperimentWorker
-from ditto_apps.registry.contexts import (
-    ExperimentExecutionBundle,
+from ditto_apps.registry.contexts import research_execution as research_execution_ctx
+from ditto_apps.registry.contexts.bundle import ExperimentExecutionBundle
+from ditto_apps.registry.contexts.research_execution import (
     create_experiment_tick_bundle,
 )
-from ditto_apps.registry.contexts import research_execution as research_execution_ctx
 
 
 class _FakeContainer:

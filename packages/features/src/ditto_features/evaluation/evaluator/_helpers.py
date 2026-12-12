@@ -8,7 +8,7 @@ import polars as pl
 import polars.exceptions as pl_exc
 from ditto_platform.foundation import logger
 
-from ditto_features.evaluation.metrics import ic_decay
+from ditto_features.evaluation.metrics import ic_decay, turnover
 from ditto_features.evaluation.report import (
     FactorEvaluationReport,
     ICSummary,
@@ -17,6 +17,7 @@ from ditto_features.evaluation.report import (
 )
 
 _MIN_DATES_FOR_TURNOVER = 2
+_MIN_QUANTILES_FOR_LONG_SHORT = 2
 
 
 def resolve_period(
@@ -106,43 +107,142 @@ def compute_quantile_annual_returns(
     q_ret_df: pl.DataFrame,
     *,
     periods_per_year: int = 244,
+    holding_period: int = 1,
 ) -> dict[int, float]:
-    """Compute annualized return per quantile group."""
+    """Compute annualized return per quantile group normalized by ``holding_period``."""
+    if holding_period < 1:
+        msg = f"holding_period must be >= 1, got {holding_period}"
+        raise ValueError(msg)
     if q_ret_df.height == 0:
         return {}
+    eff_periods = periods_per_year / float(holding_period)
     result: dict[int, float] = {}
     for q in q_ret_df.select(pl.col("quantile").unique()).to_series().sort():
         group = q_ret_df.filter(pl.col("quantile") == q)
         mean_ret = group.select(pl.col("mean_return").mean()).item()
         if mean_ret is None:
             continue
-        annual = float(mean_ret) * periods_per_year
+        annual = float(mean_ret) * eff_periods
         result[int(q)] = round(annual, 6)
     return result
 
 
+def _leg_mean_turnover(
+    weighted: pl.DataFrame,
+    quantile: int,
+    next_date_map: pl.DataFrame,
+    *,
+    date_col: str,
+    entity_col: str,
+) -> float | None:
+    """Compute mean two-way turnover for a single quantile leg."""
+    curr = weighted.filter(pl.col("quantile") == quantile).select(
+        date_col, entity_col, "weight"
+    )
+    if curr.is_empty():
+        return None
+    prev = (
+        curr.join(next_date_map, on=date_col, how="inner")
+        .drop(date_col)
+        .rename({"_next_date": date_col})
+    )
+    if prev.is_empty():
+        return None
+    # Restrict curr to dates with a prior date so day 0 is not counted as 100% entry.
+    curr_valid = curr.join(
+        next_date_map.select(pl.col("_next_date").alias(date_col)),
+        on=date_col,
+        how="semi",
+    )
+    if curr_valid.is_empty():
+        return None
+    tv_df = turnover(
+        curr_valid,
+        prev,
+        entity_col=entity_col,
+        weight_col="weight",
+        date_col=date_col,
+    )
+    if tv_df.is_empty():
+        return None
+    mean_tv = tv_df.select(pl.col("turnover_two_way").mean()).item()
+    return float(mean_tv) if mean_tv is not None else None
+
+
 def estimate_avg_turnover(
-    q_ret_df: pl.DataFrame,
+    factor_df: pl.DataFrame,
+    *,
+    n_quantiles: int = 5,
+    rebalance_freq: int = 1,
+    factor_col: str = "value",
+    date_col: str = "trade_date",
+    entity_col: str = "instrument_id",
 ) -> float:
-    """Estimate average turnover from quantile migration."""
-    if q_ret_df.height < _MIN_DATES_FOR_TURNOVER:
+    """Compute average per-rebalance quantile portfolio weight turnover (two-way)."""
+    if rebalance_freq < 1:
+        msg = f"rebalance_freq must be >= 1, got {rebalance_freq}"
+        raise ValueError(msg)
+    required = {date_col, entity_col, factor_col}
+    if factor_df.is_empty() or not required.issubset(factor_df.columns):
         return 0.0
 
-    try:
-        daily = (
-            q_ret_df.group_by("trade_date")
-            .agg(pl.col("mean_return").mean())
-            .sort("trade_date")
-        )
+    dates = factor_df.select(pl.col(date_col)).unique().sort(date_col)
+    if dates.height < max(_MIN_DATES_FOR_TURNOVER, rebalance_freq + 1):
+        return 0.0
 
-        if daily.height < _MIN_DATES_FOR_TURNOVER:
+    # Map each trade_date t to t + rebalance_freq so holdings are compared at
+    # the rebalance cadence (rebalances_per_year = periods_per_year / freq).
+    next_date_map = dates.with_columns(
+        pl.col(date_col).shift(-rebalance_freq).alias("_next_date")
+    ).drop_nulls("_next_date")
+
+    try:
+        assigned = (
+            factor_df.select(date_col, entity_col, factor_col)
+            .drop_nulls(subset=[factor_col])
+            .with_columns(
+                quantile=pl.col(factor_col)
+                .qcut(
+                    n_quantiles,
+                    labels=[str(i + 1) for i in range(n_quantiles)],
+                    allow_duplicates=True,
+                )
+                .over(date_col)
+                .cast(pl.String)
+                .cast(pl.Int64)
+            )
+        )
+        if assigned.is_empty():
             return 0.0
 
-        migrations = daily.select(pl.col("mean_return").diff().abs().drop_nans())
+        # Equal weight per member inside each (date, quantile) bucket.
+        weighted = assigned.with_columns(
+            weight=1.0 / pl.len().over([date_col, "quantile"]).cast(pl.Float64)
+        )
 
-        return float(migrations.select(pl.col("mean_return").mean()).item()) or 0.0
+        # Evaluate long-short legs (top & bottom quantiles, or Q1 if single quantile).
+        target_quantiles = (
+            [1, n_quantiles] if n_quantiles >= _MIN_QUANTILES_FOR_LONG_SHORT else [1]
+        )
+        leg_turnovers = [
+            leg_tv
+            for q in target_quantiles
+            if (
+                leg_tv := _leg_mean_turnover(
+                    weighted,
+                    q,
+                    next_date_map,
+                    date_col=date_col,
+                    entity_col=entity_col,
+                )
+            )
+            is not None
+        ]
+        if not leg_turnovers:
+            return 0.0
+        return sum(leg_turnovers) / len(leg_turnovers)
     except (pl_exc.ComputeError, TypeError, IndexError):
-        logger.debug("换手率估算失败, 返回默认值", exc_info=True)
+        logger.debug("换手率计算失败, 返回默认值", exc_info=True)
         return 0.0
 
 

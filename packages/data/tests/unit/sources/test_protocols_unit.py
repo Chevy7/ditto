@@ -137,9 +137,6 @@ class _StubMarketFetcher:
     def fetch_stock_limit(self, trade_date: str) -> pl.DataFrame:
         raise AssertionError("stub member not exercised by these tests")
 
-    def fetch_etf_limit(self, trade_date: str) -> pl.DataFrame:
-        raise AssertionError("stub member not exercised by these tests")
-
     def fetch_st_history(
         self,
         ts_code: str | None = None,
@@ -172,18 +169,6 @@ class _StubMarketFetcher:
         start_date: str | None = None,
         end_date: str | None = None,
     ) -> pl.DataFrame:
-        raise AssertionError("stub member not exercised by these tests")
-
-    def fetch_futures_daily(
-        self,
-        trade_date: str | None = None,
-        source_ticker: str | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
-    ) -> pl.DataFrame:
-        raise AssertionError("stub member not exercised by these tests")
-
-    def fetch_futures_basic(self) -> pl.DataFrame:
         raise AssertionError("stub member not exercised by these tests")
 
 
@@ -241,17 +226,6 @@ class _StubFundamentalFetcher:
         source_ticker: str | None = None,
         start_date: str | None = None,
         end_date: str | None = None,
-    ) -> pl.DataFrame:
-        raise AssertionError("stub member not exercised by these tests")
-
-    def fetch_fund_portfolio(
-        self,
-        trade_date: str | None = None,
-        source_ticker: str | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
-        *,
-        known_holders: tuple[str, ...] | None = None,
     ) -> pl.DataFrame:
         raise AssertionError("stub member not exercised by these tests")
 
@@ -340,24 +314,6 @@ class _StubCapitalFetcher:
     ) -> pl.DataFrame:
         raise AssertionError("stub member not exercised by these tests")
 
-    def fetch_hk_hold(
-        self,
-        trade_date: str | None = None,
-        source_ticker: str | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
-    ) -> pl.DataFrame:
-        raise AssertionError("stub member not exercised by these tests")
-
-    def fetch_hsgt_top10(
-        self,
-        trade_date: str | None = None,
-        source_ticker: str | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
-    ) -> pl.DataFrame:
-        raise AssertionError("stub member not exercised by these tests")
-
     def fetch_top_list(
         self,
         trade_date: str | None = None,
@@ -368,25 +324,6 @@ class _StubCapitalFetcher:
         raise AssertionError("stub member not exercised by these tests")
 
     def fetch_top_inst(
-        self,
-        trade_date: str | None = None,
-        source_ticker: str | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
-    ) -> pl.DataFrame:
-        raise AssertionError("stub member not exercised by these tests")
-
-    # #627 前十股东两榜
-    def fetch_top10_holders(
-        self,
-        trade_date: str | None = None,
-        source_ticker: str | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
-    ) -> pl.DataFrame:
-        raise AssertionError("stub member not exercised by these tests")
-
-    def fetch_top10_floatholders(
         self,
         trade_date: str | None = None,
         source_ticker: str | None = None,

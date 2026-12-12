@@ -40,7 +40,7 @@ def factor_history_days(expressions: tuple[CompiledDerivedExpression, ...]) -> i
     """Return the number of distinct observations needed at the decision cutoff."""
     return max(
         (
-            expression.analysis.lookback + uses_observed_close_row(expression)
+            expression.analysis.lookback + 1 if expression.analysis.lookback > 0 else 0
             for expression in expressions
         ),
         default=0,
@@ -204,11 +204,7 @@ def build_factor_aware_bundle_builder[CompiledT: _CompiledExpressionSet](
     run_id: str,
 ) -> Callable[[StepContext], StrategyInputBundle]:
     """Build a reusable factor-aware input-bundle factory for one run."""
-    required = (
-        factor_history_days(compiled.expressions)
-        if bridge.observed_close_returns
-        else max((expr.analysis.lookback for expr in compiled.expressions), default=0)
-    )
+    required = factor_history_days(compiled.expressions)
     lookback_days = (
         max(1, required) if compiled.expressions else REGIME_DEFAULT_LOOKBACK
     )
@@ -305,9 +301,13 @@ def build_factor_bundle[CompiledT: _CompiledExpressionSet](
             signal_values=signals,
             decision_data_unavailable=True,
         )
-    # Execution-day quotes are realized outcomes, not decision-time inputs.
-    # Keep the history's adjusted prices separate from raw brokerage prices.
-    market_data = history_df.select(
+    # Rolling and shift operators now both evaluate symmetrically on the true
+    # visible historical bars (controlled by QueryClock / knowledge_date),
+    # without duplicating the final bar during signal computation.
+    # For scoring, tag each instrument's last visible bar with quote_trade_date
+    # and join fundamentals/classification onto it; for bundle.market_data,
+    # retain all historical trade_date rows plus the decision-date snapshot row.
+    scoring_base = history_df.select(
         "instrument_id",
         "open",
         "high",
@@ -319,30 +319,29 @@ def build_factor_bundle[CompiledT: _CompiledExpressionSet](
         else pl.lit(None, dtype=pl.Float64).alias("raw_close"),
         pl.col("trade_date").cast(pl.String),
     ).sort("trade_date")
-    # The expression engine shifts rolling inputs before the decision row.
-    # Populate that row with the last visible observation, never today's fill
-    # quote. It also receives fundamentals queried at the knowledge cutoff.
-    decision_rows = (
-        market_data.group_by("instrument_id", maintain_order=True)
-        .tail(1)
-        .with_columns(
-            pl.col("trade_date").cast(pl.Date).alias("quote_trade_date"),
-            pl.lit(ctx.time_context.trade_date).alias("trade_date"),
-        )
+    last_bar_mask = pl.int_range(0, pl.len()).over("instrument_id") == (
+        pl.len().over("instrument_id") - 1
     )
-    market_data = pl.concat([market_data, decision_rows], how="diagonal").sort(
-        "trade_date"
-    )
+    scoring_market = scoring_base.with_columns(
+        pl.when(last_bar_mask)
+        .then(pl.col("trade_date").cast(pl.Date))
+        .otherwise(pl.lit(None, dtype=pl.Date))
+        .alias("quote_trade_date"),
+        pl.when(last_bar_mask)
+        .then(pl.lit(ctx.time_context.trade_date))
+        .otherwise(pl.col("trade_date"))
+        .alias("trade_date"),
+    ).sort("trade_date")
 
-    market_data = _enrich_with_fundamentals(
-        market_data,
+    scoring_market = _enrich_with_fundamentals(
+        scoring_market,
         data_feed=data_feed,
         instrument_ids=instrument_ids,
         knowledge_date=ctx.time_context.knowledge_date,
         trade_date=ctx.time_context.trade_date,
     )
-    market_data = _enrich_with_classification(
-        market_data,
+    scoring_market = _enrich_with_classification(
+        scoring_market,
         data_feed=data_feed,
         instrument_ids=instrument_ids,
         knowledge_date=ctx.time_context.knowledge_date,
@@ -350,18 +349,20 @@ def build_factor_bundle[CompiledT: _CompiledExpressionSet](
     )
     instruments = _exposure_source_instruments(
         instruments,
-        market_data=market_data,
+        market_data=scoring_market,
         trade_date=ctx.time_context.trade_date,
     )
 
-    required_valuation = {
+    required_fundamentals = {
         dependency.removeprefix("fundamentals.")
         for expression in compiled.expressions
         for dependency in expression.analysis.dependencies
-    } & {"earnings_per_share", "eps_valuation_close"}
-    market_data = market_data.with_columns(
+        if dependency.startswith("fundamentals.")
+        or dependency in {"earnings_per_share", "eps_valuation_close"}
+    }
+    scoring_market = scoring_market.with_columns(
         pl.lit(None, dtype=pl.Float64).alias(column)
-        for column in sorted(required_valuation.difference(market_data.columns))
+        for column in sorted(required_fundamentals.difference(scoring_market.columns))
     )
 
     incomplete = (
@@ -372,11 +373,17 @@ def build_factor_bundle[CompiledT: _CompiledExpressionSet](
         else {}
     )
     scoring_data = (
-        market_data.filter(~pl.col("instrument_id").is_in(list(incomplete)))
+        scoring_market.filter(~pl.col("instrument_id").is_in(list(incomplete)))
         if incomplete
-        else market_data
+        else scoring_market
     )
     signals = bridge.compute_signals(scoring_data, compiled)
+    decision_rows = scoring_market.filter(
+        pl.col("trade_date") == ctx.time_context.trade_date
+    )
+    market_data = pl.concat([scoring_base, decision_rows], how="diagonal").sort(
+        "trade_date"
+    )
     if incomplete:
         signals = instruments.select("instrument_id").join(
             signals, on="instrument_id", how="left", validate="1:1"

@@ -16,15 +16,10 @@ from ditto_application.research_case_contracts import (
     ResearchCaseReader,
     ResearchCaseRecorder,
 )
-from ditto_apps.registry import ConfigProvider
-from ditto_apps.registry.infra import NotificationProvider
+from ditto_apps.registry.infra.config import ConfigProvider
+from ditto_apps.registry.infra.notification import NotificationProvider
 from ditto_data.di import (
-    CapitalProvider,
-    FundamentalProvider,
     LakeV2DataProvider,
-    MacroProvider,
-    MarketProvider,
-    MetadataProvider,
     QualityProvider,
     RuntimeProvider,
 )
@@ -42,7 +37,6 @@ from ditto_data.quality.protocols import (
     SecondaryIndexBarsSourceProtocol,
 )
 from ditto_data.sources.exchange_transformers import ExchangeTransformers
-from ditto_data.sources.sina.source import SinaSource
 from ditto_data.sources.source import DataSources
 from ditto_features.compile_cache import SQLiteCompileCacheBackend
 from ditto_features.di import FeaturesStorageProvider
@@ -58,10 +52,6 @@ def _sources_provider() -> Provider:
         @provide
         def data_sources(self) -> DataSources:
             return DataSources(tushare=MagicMock(), fred=None)
-
-        @provide
-        def sina_source(self) -> SinaSource | None:
-            return None
 
         @provide
         def exchange_transformers(self) -> ExchangeTransformers:
@@ -153,12 +143,7 @@ def _make_full_container():
         _GoldenNoneProvider(),
         _ProtocolAdapterProvider(),
         RuntimeProvider(),
-        MetadataProvider(),
-        MarketProvider(),
-        CapitalProvider(),
-        FundamentalProvider(),
         LakeV2DataProvider(),
-        MacroProvider(),
         FeaturesStorageProvider(),
         AnalysisStorageProvider(),
         ExecutionStorageProvider(),

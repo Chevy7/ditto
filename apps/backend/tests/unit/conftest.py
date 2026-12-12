@@ -7,23 +7,41 @@ mock 以两种作用域生效（#330 B1）：导入期经 layering 插件的 bra
 两种作用域都不泄漏到其他 owner。
 """
 
+from __future__ import annotations
+
+import sys
 from collections.abc import Generator
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
-from ditto_apps import prefect_mock
 from tooling.quality.pytest_layering import register_import_bracket
 
 _UNIT_TREE = Path(__file__).resolve().parent
 
-register_import_bracket(_UNIT_TREE, prefect_mock.apply, prefect_mock.restore)
+
+def _apply_prefect_mock() -> None:
+    from ditto_apps import prefect_mock
+
+    prefect_mock.apply()
+
+
+def _restore_prefect_mock() -> None:
+    if "ditto_apps.prefect_mock" not in sys.modules:
+        return
+    from ditto_apps import prefect_mock
+
+    prefect_mock.restore()
+
+
+register_import_bracket(_UNIT_TREE, _apply_prefect_mock, _restore_prefect_mock)
 
 
 @pytest.fixture(autouse=True)
 def disable_prefect_api_server() -> Generator[None]:
     """单测期间启用 Prefect 装饰器 mock 并禁用 API 服务器，测试后恢复."""
     import prefect.settings
+    from ditto_apps import prefect_mock
 
     prefect_mock.apply()
     try:
@@ -38,8 +56,6 @@ def disable_prefect_api_server() -> Generator[None]:
 @pytest.fixture
 def app_ctx() -> MagicMock:
     """CLI 测试用的 AppContext mock (兼容旧测试)."""
-    from unittest.mock import MagicMock
-
     mock = MagicMock()
 
     # Data mock
@@ -49,61 +65,3 @@ def app_ctx() -> MagicMock:
     mock.hub.ingestion_log_store.save_log.return_value = None
 
     return mock
-
-
-@pytest.fixture
-def mock_services() -> dict[str, MagicMock]:
-    """Service mocks 用于 CLIExecutor 测试."""
-    from unittest.mock import MagicMock
-
-    return {
-        "metadata_service": MagicMock(),
-        "market_service": MagicMock(),
-        "fundamental_store": MagicMock(),
-        "capital_store": MagicMock(),
-        "macro_service": MagicMock(),
-        "source_accessor": MagicMock(),
-        "ingestion_log_store": MagicMock(),
-    }
-
-
-@pytest.fixture
-def mock_metadata_service(mock_services: dict[str, MagicMock]) -> MagicMock:
-    """MetadataService mock."""
-    return mock_services["metadata_service"]
-
-
-@pytest.fixture
-def mock_market_service(mock_services: dict[str, MagicMock]) -> MagicMock:
-    """MarketService mock."""
-    return mock_services["market_service"]
-
-
-@pytest.fixture
-def mock_fundamental_store(mock_services: dict[str, MagicMock]) -> MagicMock:
-    """FundamentalStore mock."""
-    return mock_services["fundamental_store"]
-
-
-@pytest.fixture
-def mock_capital_store(mock_services: dict[str, MagicMock]) -> MagicMock:
-    """CapitalStore mock."""
-    return mock_services["capital_store"]
-
-
-@pytest.fixture
-def mock_macro_service(mock_services: dict[str, MagicMock]) -> MagicMock:
-    """MacroService mock."""
-    return mock_services["macro_service"]
-
-
-@pytest.fixture
-def mock_source_accessor(mock_services: dict[str, MagicMock]) -> MagicMock:
-    """SourceAccessor mock."""
-    return mock_services["source_accessor"]
-
-
-@pytest.fixture
-def mock_ingestion_log_store(mock_services: dict[str, MagicMock]) -> MagicMock:
-    """IngestionLogStore mock."""
-    return mock_services["ingestion_log_store"]

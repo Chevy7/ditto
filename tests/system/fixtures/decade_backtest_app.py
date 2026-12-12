@@ -27,16 +27,20 @@ from ditto_application.commands.strategy import (
 )
 from ditto_apps.registry.container import make_app_container
 from ditto_data.models.metadata import InstrumentRegistration
-from ditto_data.sources.etf_share_conversions import EtfShareConversionsConfigSource
-from ditto_data.storage.metadata.instrument.instrument_writer import InstrumentWriter
-from ditto_data.storage.metadata.universe.universe_writer import UniverseWriter
+from ditto_data.state.universe_store import UniverseWriter
 from ditto_platform.foundation import DataCache, SQLiteClient, SQLitePool
 from ditto_strategy.governance.service import GovernanceService
 from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
     StrategyCatalogService,
 )
 
+from tests.system.fixtures._lake_v2_seed import (
+    default_etf_share_conversions,
+    register_fixture_instrument,
+)
 from tests.system.fixtures.historical_backtest_app import app, retain_history_payload
+
+_state = Path(os.environ["DITTO_STATE_ROOT"])
 
 _UNIVERSE = "etf_decade_fixture"
 _RUN_START = date(2014, 1, 1)
@@ -299,24 +303,23 @@ def _reference() -> pl.DataFrame:
 
 
 def _seed() -> None:
-    pool = SQLitePool(
-        str(Path(os.environ["DITTO_STATE_ROOT"]) / "metadata/metadata.sqlite")
-    )
+    for iid, ticker, exchange, listed, delisted, _ in _ETFS:
+        register_fixture_instrument(
+            _state,
+            iid,
+            InstrumentRegistration(
+                source_ticker=ticker,
+                ticker=ticker[:6],
+                name="ETF十年窗固定样例",
+                exchange=exchange,
+                asset_class="etf",
+                list_date=listed,
+                delist_date=delisted,
+            ),
+        )
+    pool = SQLitePool(str(_state / "metadata/metadata.sqlite"))
     client = SQLiteClient(pool)
     try:
-        for iid, ticker, exchange, listed, delisted, _ in _ETFS:
-            InstrumentWriter(client=client, cache=None).register(
-                iid,
-                InstrumentRegistration(
-                    source_ticker=ticker,
-                    ticker=ticker[:6],
-                    name="ETF十年窗固定样例",
-                    exchange=exchange,
-                    asset_class="etf",
-                    list_date=listed,
-                    delist_date=delisted,
-                ),
-            )
         universe = UniverseWriter(client, DataCache())
         universe.create_universe(_UNIVERSE, "ETF十年窗固定样例")
         # 成员自运行首日起在池（晚上市者由生命周期参与门控），不静默缩池。
@@ -365,12 +368,7 @@ def _seed() -> None:
         # 真实声明文件随票 766/768 批次扩充了宽基池折算（159901/510500 等）；
         # 本固定样例的合成行情只建模 159941 的 1:4 折算，故按车道过滤到
         # 已建模事件，未建模声明的因子核对会 fail-closed 拒绝整条旅程。
-        EtfShareConversionsConfigSource(
-            Path(__file__).resolve().parents[3]
-            / "config/default/etf_share_conversions.json"
-        )
-        .fetch_etf_share_conversions()
-        .filter(pl.col("source_ticker") == "159941.SZ"),
+        default_etf_share_conversions().filter(pl.col("source_ticker") == "159941.SZ"),
         period=("2006-01-01", _DATA_END.isoformat()),
         source="config",
     )

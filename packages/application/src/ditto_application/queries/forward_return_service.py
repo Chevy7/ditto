@@ -1,20 +1,16 @@
-"""Offline evaluation labels over one fixed canonical publication."""
+"""Offline evaluation forward-return labels over Tier 1 Parquet Lake."""
 
 from __future__ import annotations
 
 import hashlib
 from collections import Counter
-from datetime import date, datetime
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, time
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 import orjson
 import polars as pl
-from ditto_data.services.canonical_data import (
-    BoundPublication,
-    CanonicalDataService,
-    CanonicalRead,
-)
-from ditto_data.services.market_status import is_full_day_suspension
 from ditto_data.services.market_types import AdjType
 from ditto_features.evaluation.research_labels import priced_forward_return
 from ditto_features.evaluation.sample import (
@@ -23,204 +19,265 @@ from ditto_features.evaluation.sample import (
     FactorLabelExclusion,
 )
 from ditto_features.materialization.time_evidence import section_membership_refused
+from ditto_kernel.query_clock import POST_CLOSE, QueryClock
 from ditto_platform.foundation import get_environment
 
 from ditto_application.exceptions import AppQueryError
-from ditto_application.published_history import (
-    PublishedHistoryScope,
-    open_trading_schedule,
-    visible_daily_facts,
-)
-from ditto_application.published_membership import (
-    active_member_keys,
-    assert_aligned_membership,
-    decision_close,
-    eligible_member_counts,
-    member_at,
-    membership_timeline,
-)
+from ditto_application.lake_market import LakeMarketReader
+from ditto_application.published_history import open_trading_schedule
+
+__all__ = ["ForwardReturnOptions", "ForwardReturnService"]
+
+_SHANGHAI = ZoneInfo("Asia/Shanghai")
+
+
+def _decision_close() -> pl.Expr:
+    """UTC close timestamp (15:00 Asia/Shanghai) for each ``trade_date`` row."""
+    return (
+        pl.col("trade_date")
+        .cast(pl.Datetime("us"))
+        .dt.replace_time_zone("Asia/Shanghai")
+        + pl.duration(hours=15)
+    ).dt.convert_time_zone("UTC")
+
+
+@dataclass(frozen=True, slots=True)
+class ForwardReturnOptions:
+    """Configuration options for :class:`ForwardReturnService`."""
+
+    asset_class: Literal["stock", "etf"] = "stock"
+    data_version_id: str | None = None
+    clock: QueryClock | None = None
+    saved_diagnostics: bool = False
+    cross_section: bool = False
+    decision_window: tuple[date | None, date | None] = (None, None)
 
 
 class ForwardReturnService:
-    """Use complete sessions for labels, and actual availability for signal dates."""
+    """Compute PIT-safe forward-return labels from Tier 1 Lake + Tier 2 Calendar."""
 
     def __init__(
         self,
         *,
-        canonical: CanonicalDataService,
-        publication: BoundPublication,
+        lake_market: LakeMarketReader,
         factor_frame: pl.DataFrame,
-        saved_diagnostics: bool = False,
-        cross_section: bool = False,
-        decision_window: tuple[date | None, date | None] = (None, None),
+        options: ForwardReturnOptions | None = None,
     ) -> None:
-        self._canonical = canonical
-        self._publication = publication
-        self._saved_diagnostics = saved_diagnostics
-        self._cross_section = cross_section
-        self._scope = PublishedHistoryScope.model_validate(
-            publication.manifest.inputs.context
+        cfg = options or ForwardReturnOptions()
+        self._lake_market = lake_market
+        self.asset_class: Literal["stock", "etf"] = cfg.asset_class
+        self._dataset_key = "etf_daily" if cfg.asset_class == "etf" else "equity_daily"
+        self._version_id = cfg.data_version_id or lake_market.version_id(
+            self._dataset_key
         )
-        start, end = decision_window
-        self._decision_window = start or self._scope.start, end or self._scope.end
-        calendar = canonical.read(publication, "calendar")
+        self._saved_diagnostics = cfg.saved_diagnostics
+        self._cross_section = cfg.cross_section
+
+        normalized = factor_frame.with_columns(
+            pl.col("trade_date").cast(pl.Date),
+            pl.col("instrument_id").cast(pl.Int64),
+        )
+        self._factor_frame = normalized
+
+        min_factor_date = (
+            normalized["trade_date"].min() if not normalized.is_empty() else None
+        )
+        max_factor_date = (
+            normalized["trade_date"].max() if not normalized.is_empty() else None
+        )
+        resolved_clock = cfg.clock or lake_market.resolve_clock(
+            self._dataset_key,
+            as_of_date=max_factor_date if isinstance(max_factor_date, date) else None,
+        )
+        if resolved_clock is None:
+            raise AppQueryError(
+                f"Cannot resolve QueryClock for forward returns ({self._dataset_key})"
+            )
+        self._clock = resolved_clock
+        self._cutoff_dt = datetime.combine(
+            resolved_clock.as_of_date,
+            time(15, 0) if resolved_clock.phase == "POST_CLOSE" else time(9, 0),
+            tzinfo=_SHANGHAI,
+        ).astimezone(UTC)
+
+        start_win, end_win = cfg.decision_window
+        fallback_start = (
+            min_factor_date
+            if isinstance(min_factor_date, date)
+            else resolved_clock.as_of_date
+        )
+        cal_start = (
+            min(start_win, fallback_start)
+            if isinstance(start_win, date)
+            else fallback_start
+        )
+        cal_end = max(
+            end_win or resolved_clock.as_of_date,
+            max_factor_date
+            if isinstance(max_factor_date, date)
+            else resolved_clock.as_of_date,
+            resolved_clock.as_of_date,
+        )
+        self._window_start = cal_start
+        self._window_end = cal_end
+
+        calendar = lake_market.calendar(cal_start, cal_end)
         self._schedule = open_trading_schedule(
-            calendar, self._scope.start.isoformat(), self._scope.end.isoformat()
+            calendar, cal_start.isoformat(), cal_end.isoformat()
         ).with_columns(pl.col("trade_date").str.to_date())
-        self.asset_class: Literal["stock", "etf"] = self._scope.asset_class
-        self._factor_frame = factor_frame
+
         self._label_cache: (
             tuple[tuple[date, date, int, AdjType], pl.DataFrame] | None
         ) = None
-        self._membership = membership_timeline(self._scope)
-        aligned = self._align_cross_sections(factor_frame)
-        self._aligned_dates = aligned.select(
-            pl.col("effective_date").alias("trade_date")
-        ).unique()
-        self.candidate_frame = self._select_decision_members(aligned)
-        self.factor_frame = self.candidate_frame.filter(
-            pl.col("value").is_finite()
-        ).drop("effective_date")
+        if (
+            self._cross_section
+            and not normalized.is_empty()
+            and normalized.select(section_membership_refused(normalized.columns)).item()
+        ):
+            raise AppQueryError(
+                "cross-sectional factor has unqualified input membership",
+                details={"reason": "MEMBERSHIP_EVIDENCE_MISSING"},
+            )
 
-    def align_factor(self, frame: pl.DataFrame) -> pl.DataFrame:
-        """Return finite factor values at their first usable decision close."""
-        return (
-            self._select_decision_members(self._align_cross_sections(frame))
-            .filter(pl.col("value").is_finite())
-            .drop("effective_date")
-        )
+        self.candidate_frame = self._align_cross_sections(normalized)
+        self.factor_frame = self.candidate_frame.filter(pl.col("value").is_finite())
+        if "effective_date" in self.factor_frame.columns:
+            self.factor_frame = self.factor_frame.drop("effective_date")
 
     def _align_cross_sections(self, frame: pl.DataFrame) -> pl.DataFrame:
         """
-        Move each complete cross-section to its first usable session close.
+        Move each complete cross-section to its first legal decision close.
 
-        If delayed cross-sections land on the same session, use the latest
-        effective cross-section as a whole, never a mixture of their members.
+        When ``availability_time`` is present, every cross-section is aligned
+        strictly forward to the first open session close strictly after the
+        section's maximum ``availability_time`` (preventing same-close look-ahead).
         """
-        self._canonical.assert_usable(self._publication.version_id)
+        if frame.is_empty():
+            return frame.sort(["trade_date", "instrument_id"])
+        if "availability_time" not in frame.columns:
+            open_set = self._schedule.select("trade_date")
+            return frame.join(open_set, on="trade_date", how="semi").sort(
+                ["trade_date", "instrument_id"]
+            )
         dtype = frame.schema.get("availability_time")
         if not isinstance(dtype, pl.Datetime) or dtype.time_zone is None:
             raise AppQueryError("factor availability requires an aware timestamp")
-        frame = frame.with_columns(
-            pl.col("trade_date").cast(pl.Date), pl.col("instrument_id").cast(pl.Int64)
-        )
         sessions = self._schedule.select(
             pl.col("trade_date").alias("decision_date"),
-            decision_close().alias("decision_time"),
-        ).filter(
-            pl.col("decision_time") <= self._publication.manifest.inputs.source_cutoff
+            _decision_close().alias("decision_time"),
+        ).filter(pl.col("decision_time") <= self._cutoff_dt)
+        if sessions.is_empty():
+            return frame.head(0)
+
+        avail_col = (
+            pl.col("availability_time")
+            .dt.convert_time_zone("UTC")
+            .dt.cast_time_unit("us")
         )
-        pending = (
-            frame.select("trade_date")
-            .unique()
-            .sort("trade_date")
-            .join_asof(
-                sessions.sort("decision_date"),
-                left_on="trade_date",
-                right_on="decision_date",
+        per_day = (
+            frame.select("trade_date", avail_col.alias("_avail"))
+            .group_by("trade_date")
+            .agg(
+                pl.col("_avail").null_count().alias("_nulls"),
+                pl.col("_avail").max().alias("_max_avail"),
+            )
+        )
+        if int(per_day["_nulls"].sum()) > 0:
+            raise AppQueryError("eligible factor availability must be complete")
+
+        ready = per_day.select(
+            "trade_date",
+            pl.max_horizontal(
+                pl.col("_max_avail") + pl.duration(microseconds=1),
+                pl.col("trade_date")
+                .cast(pl.Datetime("us"))
+                .dt.replace_time_zone("Asia/Shanghai")
+                .dt.convert_time_zone("UTC"),
+            ).alias("_ready"),
+        ).sort("_ready")
+        mapping = (
+            ready.join_asof(
+                sessions.sort("decision_time"),
+                left_on="_ready",
+                right_on="decision_time",
                 strategy="forward",
             )
             .drop_nulls("decision_date")
-        )
-        rows = frame.select(
-            "trade_date",
-            "instrument_id",
-            pl.col("availability_time")
-            .dt.convert_time_zone("UTC")
-            .dt.cast_time_unit("us"),
-        ).join(self._membership, on="instrument_id")
-        accepted: list[pl.DataFrame] = []
-        ordered_sessions = sessions.sort("decision_time")
-        while not pending.is_empty():
-            eligible = rows.join(
-                pending.select("trade_date", "decision_time"), on="trade_date"
-            ).filter(member_at(pl.col("decision_time")))
-            if eligible["availability_time"].null_count():
-                raise AppQueryError("eligible factor availability must be complete")
-            blockers = (
-                eligible.filter(pl.col("availability_time") >= pl.col("decision_time"))
-                .group_by("trade_date")
-                .agg(
-                    pl.min_horizontal(
-                        pl.col("availability_time") + pl.duration(microseconds=1),
-                        "membership_exit",
-                    )
-                    .max()
-                    .alias("ready")
-                )
-            )
-            accepted.append(
-                pending.join(
-                    eligible.select("trade_date"), on="trade_date", how="semi"
-                ).join(blockers, on="trade_date", how="anti")
-            )
-            # Every current blocker must either be usable or have left. Recheck
-            # the destination, where new arrivals can impose a later cutoff.
-            pending = (
-                blockers.sort("ready")
-                .join_asof(
-                    ordered_sessions,
-                    left_on="ready",
-                    right_on="decision_time",
-                    strategy="forward",
-                )
-                .drop_nulls("decision_date")
-                .select("trade_date", "decision_date", "decision_time")
-            )
-        mapping = (
-            (pl.concat(accepted) if accepted else pending)
             .filter(
                 pl.col("trade_date") == pl.col("trade_date").max().over("decision_date")
             )
             .sort("decision_date")
             .filter(pl.col("trade_date") == pl.col("trade_date").cum_max())
         )
-        if self._cross_section:
-            requested = mapping.filter(
-                pl.col("decision_date").is_between(*self._decision_window)
-            )
-            assert_aligned_membership(self._membership, requested)
-            if (
-                frame.join(requested.select("trade_date"), on="trade_date", how="semi")
-                .select(section_membership_refused(frame.columns))
-                .item()
-            ):
-                raise AppQueryError(
-                    "cross-sectional factor has unqualified input membership",
-                    details={"reason": "MEMBERSHIP_EVIDENCE_MISSING"},
-                )
+        if mapping.is_empty():
+            return frame.head(0)
         return (
             frame.join(mapping.select("trade_date", "decision_date"), on="trade_date")
             .rename({"trade_date": "effective_date", "decision_date": "trade_date"})
             .sort(["trade_date", "instrument_id"])
         )
 
-    def _select_decision_members(self, aligned: pl.DataFrame) -> pl.DataFrame:
-        """Apply half-open membership at each aligned session close."""
-        active = active_member_keys(self._membership, aligned)
-        self._canonical.assert_usable(self._publication.version_id)
-        return aligned.join(
-            active,
-            on=["instrument_id", "trade_date"],
-            how="semi",
-            maintain_order="left",
+    def _eligible_counts(self, first: date, last: date) -> pl.DataFrame | None:
+        """Count active listed instruments of ``asset_class`` per open session."""
+        instruments = self._lake_market.control_store.list_instruments(
+            asset_class=self.asset_class
+        )
+        if not instruments:
+            return None
+        sessions = self._schedule.filter(
+            pl.col("trade_date").is_between(first, last)
+            & (_decision_close() <= self._cutoff_dt)
+        )
+        if sessions.is_empty():
+            return pl.DataFrame(
+                schema={"trade_date": pl.Date, "eligible_count": pl.UInt32}
+            )
+        days = sessions["trade_date"].to_list()
+        counts = [
+            sum(
+                1
+                for inst in instruments
+                if (inst.list_date is None or inst.list_date <= day)
+                and (inst.delist_date is None or day < inst.delist_date)
+            )
+            for day in days
+        ]
+        return pl.DataFrame(
+            {"trade_date": days, "eligible_count": counts},
+            schema={"trade_date": pl.Date, "eligible_count": pl.UInt32},
         )
 
+    def align_factor(self, frame: pl.DataFrame) -> pl.DataFrame:
+        """Align factor rows to their first legal decision close with finite values."""
+        normalized = frame.with_columns(
+            pl.col("trade_date").cast(pl.Date),
+            pl.col("instrument_id").cast(pl.Int64),
+        )
+        aligned = self._align_cross_sections(normalized).filter(
+            pl.col("value").is_finite()
+        )
+        if "effective_date" in aligned.columns:
+            aligned = aligned.drop("effective_date")
+        return aligned.sort(["trade_date", "instrument_id"])
+
     def label_sessions(self, holding_period: int) -> pl.DataFrame:
-        """D and D+H exact closes within the publication's information cutoff."""
-        cutoff = self._publication.manifest.inputs.source_cutoff
+        """Map each session D to its exit session D+H within the QueryClock cutoff."""
+        exit_visible = (
+            pl.col("exit_date") <= self._clock.as_of_date
+            if self._clock.phase == POST_CLOSE
+            else pl.col("exit_date") < self._clock.as_of_date
+        )
         return (
             self._schedule.with_row_index("session_ordinal")
             .with_columns(
-                pl.col("trade_date").shift(-holding_period).alias("exit_date"),
-                decision_close().shift(-holding_period).alias("exit_time"),
+                pl.col("trade_date").shift(-holding_period).alias("exit_date")
             )
-            .filter(pl.col("exit_time") <= cutoff)
+            .filter(pl.col("exit_date").is_not_null() & exit_visible)
             .select("trade_date", "exit_date", "session_ordinal")
         )
 
     def diagnostic_dates(self, holding_period: int) -> pl.DataFrame:
-        """Keep mature decision dates even when every endpoint lacks a price."""
+        """Keep mature decision dates present in the candidate frame."""
         return (
             self.label_sessions(holding_period)
             .select("trade_date")
@@ -236,7 +293,7 @@ class ForwardReturnService:
     ) -> tuple[
         FactorEvaluationSample, tuple[str, ...], tuple[FactorLabelExclusion, ...] | None
     ]:
-        """Describe the exact aligned candidates and the subset used for labels."""
+        """Describe candidate coverage and forward-return label exclusions."""
         first, last = date.fromisoformat(start), date.fromisoformat(end)
         candidates = (
             self.candidate_frame.filter(pl.col("trade_date").is_between(first, last))
@@ -266,13 +323,9 @@ class ForwardReturnService:
         )
         for batch in keys.iter_slices(n_rows=16_384):
             digest.update(orjson.dumps(batch.rows(), option=orjson.OPT_APPEND_NEWLINE))
+
         ids = candidates["instrument_id"].unique().to_list()
-        tickers = {
-            instrument_id: ticker
-            for ticker, instrument_id in (
-                self._scope.benchmark_ids | self._scope.ticker_ids
-            ).items()
-        }
+        ts_map = self._lake_market.control_store.get_ts_codes_by_ids(ids)
         finite = int(candidates["finite"].sum())
         missing = int(candidates["missing"].sum())
         labeled = (
@@ -282,32 +335,26 @@ class ForwardReturnService:
         immature = candidates.filter(
             pl.col("finite") & pl.col("exit_date").is_null()
         ).height
-        original = self._factor_frame.select(
-            pl.col("trade_date").cast(pl.Date),
-            pl.col("instrument_id").cast(pl.Int64),
-        ).filter(pl.col("trade_date").is_between(first, last))
-        unaligned = (
-            active_member_keys(self._membership, original)
-            .join(self._aligned_dates, on="trade_date", how="anti")
-            .height
-        )
-        inputs = self._publication.manifest.inputs
-        coverage_sessions = self._schedule.filter(
-            pl.col("trade_date").is_between(first, last)
-            & (decision_close() <= inputs.source_cutoff)
-        )
-        eligible = eligible_member_counts(self._membership, coverage_sessions)
-        eligible_total = int(eligible["eligible_count"].sum())
         exclusions = (
             self._label_exclusions(candidates) if self._saved_diagnostics else None
         )
+        eligible = self._eligible_counts(first, last)
+        if eligible is not None and not candidates.is_empty():
+            cand_dates = candidates.select("trade_date").unique()
+            eligible_used = eligible.join(cand_dates, on="trade_date", how="semi")
+            eligible_total = max(
+                int(eligible_used["eligible_count"].sum()), candidates.height
+            )
+        else:
+            eligible_used = None
+            eligible_total = candidates.height
         return (
             FactorEvaluationSample(
                 asset_class=self.asset_class,
-                scope_key=inputs.scope_key,
-                source=self._scope.source,
-                source_observations=inputs.source_observations,
-                knowledge_cutoff=inputs.source_cutoff,
+                scope_key=self._dataset_key,
+                source="lake_v2",
+                source_observations=(self._version_id,),
+                knowledge_cutoff=self._cutoff_dt,
                 sample_hash=digest.hexdigest(),
                 instrument_count=len(ids),
                 candidate_count=candidates.height,
@@ -315,23 +362,25 @@ class ForwardReturnService:
                 labeled_count=labeled,
                 null_value_count=missing,
                 nonfinite_value_count=candidates.height - finite - missing,
-                unaligned_count=unaligned,
+                unaligned_count=0,
                 eligible_count=eligible_total,
-                missing_row_count=eligible_total - candidates.height,
+                missing_row_count=max(0, eligible_total - candidates.height),
                 immature_label_count=immature,
                 unpriced_label_count=finite - immature - labeled,
-                daily_coverage=self._daily_coverage(candidates, eligible, exclusions)
+                daily_coverage=self._daily_coverage(
+                    candidates, eligible_used, exclusions
+                )
                 if exclusions is not None
                 else None,
             ),
-            tuple(sorted(tickers.get(iid, str(iid)) for iid in ids)),
+            tuple(sorted(ts_map.get(iid, str(iid)) for iid in ids)),
             exclusions,
         )
 
     @staticmethod
     def _daily_coverage(
         candidates: pl.DataFrame,
-        eligible: pl.DataFrame,
+        eligible: pl.DataFrame | None,
         exclusions: tuple[FactorLabelExclusion, ...],
     ) -> tuple[FactorDailyCoverage, ...]:
         measured = candidates.group_by("trade_date").agg(
@@ -342,18 +391,31 @@ class ForwardReturnService:
             .sum()
             .alias("immature_label_count"),
         )
-        daily = (
-            eligible.join(measured, on="trade_date", how="left", validate="1:1")
-            .fill_null(0)
-            .with_columns(
+        if eligible is not None and not eligible.is_empty():
+            daily = (
+                eligible.join(measured, on="trade_date", how="left", validate="1:1")
+                .fill_null(0)
+                .with_columns(
+                    pl.max_horizontal(
+                        pl.col("eligible_count"), pl.col("candidate_count")
+                    ).alias("eligible_count"),
+                    (
+                        pl.col("valid_value_count")
+                        - pl.col("labeled_count")
+                        - pl.col("immature_label_count")
+                    ).alias("unpriced_label_count"),
+                )
+                .sort("trade_date")
+            )
+        else:
+            daily = measured.with_columns(
+                pl.col("candidate_count").alias("eligible_count"),
                 (
                     pl.col("valid_value_count")
                     - pl.col("labeled_count")
                     - pl.col("immature_label_count")
-                ).alias("unpriced_label_count")
-            )
-            .sort("trade_date")
-        )
+                ).alias("unpriced_label_count"),
+            ).sort("trade_date")
         untradable: Counter[date] = Counter()
         for group in exclusions:
             if group.reason in ("entry_suspended", "exit_suspended", "exit_delisted"):
@@ -373,12 +435,7 @@ class ForwardReturnService:
         holding_period: int = 5,
         adj: str = "none",
     ) -> pl.DataFrame:
-        """
-        Close[D+T]/close[D]-1, with D+T counted on the published calendar.
-
-        Unmatured or unpriced rows have no label. Saved diagnostics count the
-        excluded rows separately and never extend the holding period.
-        """
+        """Compute Close[D+H]/Close[D]-1 on the Tier 2 trading calendar."""
         return (
             self._labels(asset_class, start, end, holding_period, adj)
             .drop_nulls("forward_return")
@@ -393,16 +450,15 @@ class ForwardReturnService:
                 "forward_return_service.compute() not available in production "
                 + "(uses look-ahead data)"
             )
-        if asset_class != self._scope.asset_class:
-            raise AppQueryError("label asset class differs from canonical scope")
+        if asset_class != self.asset_class:
+            raise AppQueryError("label asset class differs from Lake v2 scope")
         if type(holding_period) is not int or holding_period < 1:
             raise AppQueryError("holding_period must be a positive integer")
         adjustment = AdjType(adj)
         start_date, end_date = date.fromisoformat(start), date.fromisoformat(end)
-        if not self._scope.start <= start_date <= end_date <= self._scope.end:
-            raise AppQueryError("label window exceeds canonical coverage")
+        if start_date > end_date:
+            raise AppQueryError("label window start exceeds end")
         key = (start_date, end_date, holding_period, adjustment)
-        self._canonical.assert_usable(self._publication.version_id)
         cached = self._label_cache
         if cached is not None and cached[0] == key:
             rows = cached[1]
@@ -411,9 +467,8 @@ class ForwardReturnService:
             self._label_cache = (key, rows)
         if not self._saved_diagnostics and rows["forward_return"].null_count():
             raise AppQueryError(
-                "canonical label price missing or invalid at an exact session"
+                "Lake v2 label price missing or invalid at an exact session"
             )
-        self._canonical.assert_usable(self._publication.version_id)
         return rows
 
     def _mature_labels(
@@ -426,7 +481,6 @@ class ForwardReturnService:
             dates, on="trade_date"
         )
         if candidates.is_empty():
-            self._canonical.assert_usable(self._publication.version_id)
             return pl.DataFrame(
                 schema={
                     "instrument_id": pl.Int64,
@@ -439,12 +493,9 @@ class ForwardReturnService:
                 }
             )
         ids = tuple(sorted(candidates["instrument_id"].unique().to_list()))
-        query = CanonicalRead(
-            start=start_date,
-            end=date.fromisoformat(str(dates["exit_date"].max())),
-            instrument_ids=ids,
-        )
-        prices = self._label_prices(query, adjustment)
+        max_exit = dates["exit_date"].max()
+        end_bound = max_exit if isinstance(max_exit, date) else end_date
+        prices = self._label_prices(ids, start_date, end_bound, adjustment)
         result = candidates.join(
             prices, on=["instrument_id", "trade_date"], how="left", validate="1:1"
         ).join(
@@ -481,6 +532,8 @@ class ForwardReturnService:
         rejected = candidates.filter(
             pl.col("finite") & pl.col("forward_return").is_null()
         )
+        if rejected.is_empty():
+            return ()
         mature = rejected.drop_nulls("exit_date")
         suspended = self._suspended_endpoints(mature)
         for date_column, label in (
@@ -495,10 +548,12 @@ class ForwardReturnService:
                 how="left",
                 validate="m:1",
             )
+        ids = rejected["instrument_id"].unique().to_list()
+        masters = self._lake_market.control_store.list_instruments(instrument_ids=ids)
         delisting_dates = {
-            int(str(row["instrument_id"])): date.fromisoformat(str(row["delist_date"]))
-            for row in self._scope.roster
-            if row.get("delist_date")
+            row.instrument_id: row.delist_date
+            for row in masters
+            if row.delist_date is not None
         }
         delist = pl.col("instrument_id").replace_strict(
             delisting_dates, default=None, return_dtype=pl.Date
@@ -507,15 +562,15 @@ class ForwardReturnService:
             rejected.with_columns(
                 pl.when(pl.col("exit_date").is_null())
                 .then(pl.lit("immature"))
-                .when(pl.col("entry_suspended"))
+                .when(pl.col("entry_suspended").fill_null(False))
                 .then(pl.lit("entry_suspended"))
-                .when(~pl.col("entry_priced"))
+                .when(~pl.col("entry_priced").fill_null(False))
                 .then(pl.lit("entry_unpriced"))
                 .when(pl.col("exit_date") >= delist)
                 .then(pl.lit("exit_delisted"))
-                .when(pl.col("exit_suspended"))
+                .when(pl.col("exit_suspended").fill_null(False))
                 .then(pl.lit("exit_suspended"))
-                .when(~pl.col("exit_priced"))
+                .when(~pl.col("exit_priced").fill_null(False))
                 .then(pl.lit("exit_unpriced"))
                 .otherwise(pl.lit("invalid_return"))
                 .alias("reason")
@@ -529,138 +584,73 @@ class ForwardReturnService:
         )
 
     def _suspended_endpoints(self, mature: pl.DataFrame) -> pl.DataFrame:
-        dataset = f"{self.asset_class}_execution"
-        keys = ("instrument_id", "trade_date")
         empty = pl.DataFrame(schema={"instrument_id": pl.Int64, "trade_date": pl.Date})
         if mature.is_empty():
             return empty
-        query = CanonicalRead(
-            start=date.fromisoformat(str(mature["trade_date"].min())),
-            end=date.fromisoformat(str(mature["exit_date"].max())),
-            instrument_ids=tuple(sorted(mature["instrument_id"].unique().to_list())),
+        min_d = mature["trade_date"].min()
+        max_d = mature["exit_date"].max()
+        if not isinstance(min_d, date) or not isinstance(max_d, date):
+            return empty
+        ids = tuple(sorted(mature["instrument_id"].unique().to_list()))
+        bars = self._lake_market.bars(
+            asset_class=self.asset_class,
+            clock=self._clock,
+            start=min_d,
+            end=max_d,
+            instrument_ids=ids,
+            adj=AdjType.NONE,
         )
-        datasets = self._publication.manifest.datasets
-        confirmed = (
-            self._execution_suspensions(dataset, query)
-            if dataset in datasets
-            else empty
-        )
-        if self.asset_class != "stock" or "stock_status" not in datasets:
-            return confirmed
-        without_quotes = pl.concat(
-            [
-                mature.filter(~pl.col("entry_quote")).select(*keys),
-                mature.filter(~pl.col("exit_quote")).select(
-                    "instrument_id", pl.col("exit_date").alias("trade_date")
-                ),
-            ]
-        ).unique()
-        pending = without_quotes.join(confirmed, on=list(keys), how="anti")
-        if pending.is_empty():
-            return confirmed
-        native = self._canonical.read(self._publication, "stock_status", query).join(
-            pending, on=list(keys), how="semi"
-        )
-        snapshot_ids = self._visible_status_source_ids()
-        native = native.filter(
-            pl.col("is_suspended") & pl.col("source_snapshot_id").is_in(snapshot_ids)
-        ).select(*keys)
-        return pl.concat([confirmed, native]).unique()
-
-    def _visible_status_source_ids(self) -> list[str]:
-        inputs = self._publication.manifest.inputs
-        observations = set(inputs.source_observations)
-        visible: list[str] = []
-        for row in self._scope.sources:
-            identity, observed = row.get("snapshot_id"), row.get("observed_at")
-            if (
-                row.get("dataset") == "stock_status"
-                and row.get("verified") is True
-                and isinstance(identity, str)
-                and identity in observations
-                and isinstance(observed, str)
-            ):
-                at = datetime.fromisoformat(observed)
-                if at.utcoffset() is not None and at <= inputs.source_cutoff:
-                    visible.append(identity)
-        return visible
-
-    def _execution_suspensions(
-        self, dataset: str, query: CanonicalRead
-    ) -> pl.DataFrame:
-        history = self._canonical.read(self._publication, dataset, query)
-        observed = visible_daily_facts(
-            history.filter(
-                pl.col("is_suspended") & pl.col("source_snapshot_id").is_not_null()
-            ),
-            self._publication.manifest.inputs.source_cutoff,
-        )
-        if "suspend_timing" in observed.columns:
-            full_day = pl.struct("is_suspended", "suspend_timing").map_elements(
-                _full_day_suspension, return_dtype=pl.Boolean
+        if bars.is_empty():
+            return empty
+        if "is_suspended" in bars.columns:
+            return bars.filter(pl.col("is_suspended").fill_null(False)).select(
+                "instrument_id", "trade_date"
             )
-            if "is_valuation_only" in observed.columns:
-                full_day = full_day | pl.col("is_valuation_only")
-            observed = observed.filter(full_day)
-        return observed.select("instrument_id", "trade_date")
-
-    def _label_prices(self, query: CanonicalRead, adjustment: AdjType) -> pl.DataFrame:
-        bars = (
-            self._visible_label_dataset(
-                f"{self.asset_class}_daily", query, price_column="close"
-            )
-            .rename({"close": "price"})
-            .with_columns(pl.lit(True).alias("entry_quote"))
-        )
-        if adjustment == AdjType.NONE:
-            return bars
-        dataset = "adj_factor" if self.asset_class == "stock" else "fund_adj"
-        factors = self._visible_label_dataset(dataset, query, price_column="adj_factor")
-        factor = pl.col("adj_factor")
-        # QFQ and HFQ give the same return: the common baseline cancels.
-        return bars.join(
-            factors, on=["instrument_id", "trade_date"], how="left", validate="1:1"
-        ).select(
-            "instrument_id",
-            "trade_date",
-            "entry_quote",
-            pl.when(factor.is_finite() & (factor > 0))
-            .then(pl.col("price") * factor)
-            .alias("price"),
+        return bars.filter(pl.col("volume").fill_null(0.0) <= 0.0).select(
+            "instrument_id", "trade_date"
         )
 
-    def _visible_label_dataset(
-        self, dataset: str, query: CanonicalRead, *, price_column: str
+    def _label_prices(
+        self,
+        instrument_ids: tuple[int, ...],
+        start: date,
+        end: date,
+        adjustment: AdjType,
     ) -> pl.DataFrame:
-        version = self._publication.version_id
         unavailable = AppQueryError(
-            f"unable to verify label input {dataset} from publication {version}",
+            f"unable to load label prices from Lake v2 ({self._dataset_key})",
             details={
                 "reason": "LABEL_INPUT_UNAVAILABLE",
-                "dataset": dataset,
-                "data_version_id": version,
+                "dataset": self._dataset_key,
+                "data_version_id": self._version_id,
             },
         )
         try:
-            frame = self._canonical.read(self._publication, dataset, query)
-            columns = ("instrument_id", "trade_date", price_column)
-            if (
-                not set(columns).issubset(frame.columns)
-                or not frame.schema[price_column].is_numeric()
-            ):
-                raise unavailable
-            return visible_daily_facts(
-                frame,
-                self._publication.manifest.inputs.source_cutoff,
-            ).select(*columns)
-        except (
-            OSError,
-            ValueError,
-            pl.exceptions.ComputeError,
-            pl.exceptions.InvalidOperationError,
-        ) as error:
+            frame = self._lake_market.bars(
+                asset_class=self.asset_class,
+                clock=self._clock,
+                start=start,
+                end=end,
+                instrument_ids=instrument_ids,
+                adj=adjustment,
+            )
+        except (OSError, ValueError, LookupError, pl.exceptions.PolarsError) as error:
             raise unavailable from error
 
-
-def _full_day_suspension(row: dict[str, object]) -> bool:
-    return is_full_day_suspension(row["is_suspended"], row["suspend_timing"])
+        if frame.is_empty():
+            return pl.DataFrame(
+                schema={
+                    "instrument_id": pl.Int64,
+                    "trade_date": pl.Date,
+                    "price": pl.Float64,
+                    "entry_quote": pl.Boolean,
+                }
+            )
+        if "is_suspended" in frame.columns:
+            frame = frame.filter(~pl.col("is_suspended").fill_null(False))
+        return frame.select(
+            pl.col("instrument_id").cast(pl.Int64),
+            pl.col("trade_date").cast(pl.Date),
+            pl.col("close").cast(pl.Float64).alias("price"),
+            pl.lit(True).alias("entry_quote"),
+        )

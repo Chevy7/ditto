@@ -1,4 +1,4 @@
-"""Application tests for exact PIT technical-analysis queries."""
+"""Application tests for exact PIT technical-analysis queries (Lake v2)."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from ditto_application.exceptions import AppQueryError
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.selection_runs import SelectionRunQueryService
 from ditto_application.queries.technical_analysis import (
     TechnicalAnalysisFacade,
@@ -16,37 +17,13 @@ from ditto_application.queries.technical_analysis import (
     TechnicalAnalysisSourcePort,
     TechnicalAnalysisSpecDraft,
 )
-from ditto_data.catalog.contracts import DataAssetRef
-from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotReader
 from ditto_data.query.contracts import PITQueryContext
 from ditto_features.technical_analysis.contracts import TechnicalBar
 from ditto_features.technical_analysis.service import TechnicalAnalysisService
 from ditto_kernel.identity import InstrumentId
 
 _AS_OF = datetime(2026, 8, 31, 7, tzinfo=UTC)
-
-
-def _snapshot(
-    snapshot_id: str = "snapshot-stock",
-    *,
-    created_at: datetime = datetime(2026, 8, 30, 7, tzinfo=UTC),
-) -> ProviderSnapshot:
-    return ProviderSnapshot(
-        snapshot_id=snapshot_id,
-        dataset_id="stock_daily",
-        source="tushare",
-        request_start="2026-01-01",
-        request_end="2026-08-30",
-        schema_version="v1",
-        checksum=f"checksum-{snapshot_id}",
-        canonical_asset=DataAssetRef(dataset_id="stock_daily", namespace="market"),
-        request_parameters_hash=f"request-{snapshot_id}",
-        response_metadata=(),
-        row_count=100,
-        payload_uri=f"artifact://{snapshot_id}",
-        payload_retained=True,
-        created_at=created_at,
-    )
+_SNAP = "lake-v2:equity_daily:gen-1"
 
 
 def _bar(day: int, close: float) -> TechnicalBar:
@@ -55,7 +32,7 @@ def _bar(day: int, close: float) -> TechnicalBar:
         occurred_at=occurred_at,
         knowledge_at=occurred_at + timedelta(minutes=5),
         publication_at=occurred_at,
-        source_snapshot_id="snapshot-stock",
+        source_snapshot_id=_SNAP,
         open=close - 1,
         high=close + 2,
         low=close - 2,
@@ -77,7 +54,7 @@ def _request() -> TechnicalAnalysisRequest:
         as_of=_AS_OF,
         knowledge_cutoff=_AS_OF,
         publication_cutoff=_AS_OF,
-        source_snapshot_ids=("snapshot-stock",),
+        source_snapshot_ids=(_SNAP,),
         spec=TechnicalAnalysisSpecDraft(
             spec_id="technical-core",
             spec_version="1",
@@ -115,11 +92,17 @@ class _Source:
         return self.bars
 
 
+def _mock_lake_market() -> MagicMock:
+    lake_market = MagicMock(spec=LakeMarketReader)
+    lake_market.control_store = MagicMock()
+    lake_market.control_store.get_instrument.return_value = None
+    lake_market.version_id.return_value = _SNAP
+    return lake_market
+
+
 def _facade(source: TechnicalAnalysisSourcePort) -> TechnicalAnalysisFacade:
-    reader = MagicMock(spec=ProviderSnapshotReader)
-    reader.get_snapshot.side_effect = {"snapshot-stock": _snapshot()}.get
     query = TechnicalAnalysisQueryService(source, TechnicalAnalysisService())
-    return TechnicalAnalysisFacade(snapshot_reader=reader, query=query)
+    return TechnicalAnalysisFacade(lake_market=_mock_lake_market(), query=query)
 
 
 @pytest.mark.pit
@@ -129,16 +112,26 @@ def test_query_resolves_exact_snapshots_and_computes_replayable_view() -> None:
     snapshot = _facade(source).get_snapshot(_request())
 
     assert snapshot.instrument_id == InstrumentId(600519)
-    assert snapshot.source_snapshot_ids == ("snapshot-stock",)
+    assert snapshot.source_snapshot_ids == (_SNAP,)
     assert snapshot.selection_run_id == "selection-run:sha256:a"
     assert snapshot.status == "ready"
-    assert source.calls[0][0].source_snapshot_ids == ("snapshot-stock",)
+    assert source.calls[0][0].source_snapshot_ids == (_SNAP,)
     assert source.calls[0][1:] == (InstrumentId(600519), "600519.SH")
+
+
+@pytest.mark.pit
+def test_query_auto_resolves_lake_version_when_snapshot_ids_omitted() -> None:
+    source = _Source(tuple(_bar(day, 100 + day) for day in range(1, 7)), [])
+
+    snapshot = _facade(source).get_snapshot(replace(_request(), source_snapshot_ids=()))
+
+    assert snapshot.source_snapshot_ids == (_SNAP,)
+    assert snapshot.status == "ready"
 
 
 def test_query_maps_source_lineage_drift_to_application_error() -> None:
     drifted = _Source(
-        (replace(_bar(1, 100), source_snapshot_id="snapshot-other"),),
+        (replace(_bar(1, 100), source_snapshot_id="lake-v2:equity_daily:other"),),
         [],
     )
 
@@ -149,10 +142,6 @@ def test_query_maps_source_lineage_drift_to_application_error() -> None:
 @pytest.mark.pit
 def test_live_selection_keeps_its_observation_boundary() -> None:
     source = _Source(tuple(_bar(day, 100 + day) for day in range(1, 8)), [])
-    reader = MagicMock(spec=ProviderSnapshotReader)
-    reader.get_snapshot.return_value = _snapshot(
-        created_at=datetime(2026, 8, 6, 8, tzinfo=UTC)
-    )
     query = TechnicalAnalysisQueryService(source, TechnicalAnalysisService())
     selection = MagicMock(spec=SelectionRunQueryService)
     request = replace(
@@ -169,7 +158,7 @@ def test_live_selection_keeps_its_observation_boundary() -> None:
         exclusions=(),
     )
     facade = TechnicalAnalysisFacade(
-        snapshot_reader=reader, query=query, selection_runs=selection
+        lake_market=_mock_lake_market(), query=query, selection_runs=selection
     )
 
     result = facade.get_snapshot(request)
@@ -180,23 +169,10 @@ def test_live_selection_keeps_its_observation_boundary() -> None:
         facade.get_snapshot(replace(request, as_of=request.as_of - timedelta(days=1)))
 
 
-@pytest.mark.parametrize(
-    ("provider_snapshot", "message"),
-    [
-        (None, "not found"),
-        (
-            _snapshot(created_at=datetime(2026, 9, 1, tzinfo=UTC)),
-            "not visible",
-        ),
-    ],
-)
-def test_facade_fails_closed_without_exact_visible_snapshot(
-    provider_snapshot: ProviderSnapshot | None,
-    message: str,
-) -> None:
-    reader = MagicMock(spec=ProviderSnapshotReader)
-    reader.get_snapshot.return_value = provider_snapshot
-    facade = TechnicalAnalysisFacade(snapshot_reader=reader, query=MagicMock())
+def test_facade_fails_closed_for_duplicate_or_invalid_inputs() -> None:
+    facade = TechnicalAnalysisFacade(lake_market=_mock_lake_market(), query=MagicMock())
 
-    with pytest.raises(AppQueryError, match=message):
-        facade.get_snapshot(_request())
+    with pytest.raises(AppQueryError, match="unique"):
+        facade.get_snapshot(replace(_request(), source_snapshot_ids=(_SNAP, _SNAP)))
+    with pytest.raises(AppQueryError, match="instrument code"):
+        facade.get_snapshot(replace(_request(), instrument_code=" 600519.SH "))

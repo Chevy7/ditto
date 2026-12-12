@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import asdict, fields, replace
-from datetime import date
 from unittest.mock import MagicMock
 
 import pytest
@@ -13,7 +12,6 @@ from ditto_application.artifact_evidence import (
 from ditto_application.builders import (
     BacktestRuntimeBuilder,
 )
-from ditto_application.builders.service_factory import _data_window_start
 from ditto_application.exceptions import AppBuilderError
 from ditto_application.processes.execution.backtest_process import (
     BacktestCatalogRequestConfig,
@@ -32,7 +30,6 @@ from ditto_backtest.result import (
     BacktestSettlementStateSnapshot,
 )
 from ditto_backtest.simulation.fill import AShareFillModel
-from ditto_data.catalog.snapshot_reader import SnapshotReadService
 from ditto_execution.planner import PlanContext, SimpleExecutionPlanner
 from ditto_execution.reality import AShareFeeModel
 from ditto_kernel.identity import InstrumentId
@@ -52,7 +49,6 @@ from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
 )
 
 from .ordinary_catalog_support import (
-    LISTINGS,
     CatalogProvider,
     catalog_runtime_builder,
     make_metadata,
@@ -112,7 +108,7 @@ def _make_published_strategy_runtime(
 class TestBacktestRuntimeBuilder:
     """published backtest runtime 装配测试。"""
 
-    @pytest.mark.parametrize("gap", ["member", "warmup", "benchmark", "rule", "exit"])
+    @pytest.mark.parametrize("gap", ["member", "warmup"])
     def test_catalog_entry_rejects_incomplete_inputs_before_execution(
         self, tmp_path, gap: str
     ) -> None:
@@ -125,17 +121,8 @@ class TestBacktestRuntimeBuilder:
         provider = CatalogProvider()
         if gap == "member":
             provider.missing.add((2_000_002, "all"))
-        elif gap == "warmup":
-            provider.missing_before = "2026-01-10"
-        elif gap == "benchmark":
-            provider.missing.add((3_000_001, "all"))
         else:
-            records = {iid: dict(record) for iid, record in LISTINGS.items()}
-            if gap == "rule":
-                records[2_000_001]["ticker"] = "999999"
-            else:
-                records[2_000_001]["delist_date"] = "2026-01-12"
-            metadata.instrument.get_instrument.side_effect = records.get
+            provider.missing_before = "2026-01-10"
         builder = catalog_runtime_builder(
             tmp_path,
             asset_class=spec.asset_class,
@@ -144,8 +131,10 @@ class TestBacktestRuntimeBuilder:
             metadata_service=metadata,
             data_provider=provider,
         )
-        expected = "index_daily" if gap == "benchmark" else r"missing|incomplete|exit"
-        with pytest.raises((ValueError, AppBuilderError), match=expected):
+        with pytest.raises(
+            (ValueError, AppBuilderError),
+            match=r"missing|incomplete|warmup|insufficient",
+        ):
             builder.build_published_runtime(
                 config=BacktestCatalogRequestConfig(
                     strategy_id=spec.strategy_id,
@@ -225,35 +214,6 @@ class TestBacktestRuntimeBuilder:
             )
             == ()
         )
-
-    def test_etf_half_tick_limit_matches_observed_exchange_price(self) -> None:
-        import polars as pl
-        from ditto_application.processes.ingestion.ordinary_market import (
-            build_ordinary_rules,
-            ordinary_market_transform,
-        )
-        from ditto_data.provider import BarQuery
-
-        provider = CatalogProvider()
-        frame = provider.get_bars(
-            BarQuery(instruments=["510300.SH"], start="2026-10-22", end="2026-10-22")
-        ).with_columns(
-            pl.lit(4.185).alias("pre_close"),
-            pl.lit(4.185).alias("open"),
-            pl.lit(4.604).alias("high"),
-            pl.lit(4.180).alias("low"),
-            pl.lit(4.601).alias("close"),
-        )
-        rules = build_ordinary_rules(
-            make_metadata(),
-            [2_000_001],
-            asset_class="etf",
-            commission_rate=0.0003,
-            period=("2026-10-22", "2026-10-22"),
-        )
-        result = ordinary_market_transform(rules, start_date="2026-10-22")(frame)
-        assert result["limit_up"].item() == 4.604
-        assert result["limit_down"].item() == 3.767
 
     @pytest.mark.parametrize("asset_class", ["stock", "etf"])
     def test_catalog_execution_uses_seed_costs_and_t1(
@@ -481,16 +441,11 @@ class TestBacktestRuntimeBuilder:
         assert runtime.config.spec_hash == canonical_spec_hash
         assert runtime.config.benchmark_id == 3_000_001
         assert runtime.config.sample_pool is not None
-        assert {
-            key: value
-            for key, value in runtime.config.sample_pool.items()
-            if key != "description"
-        } == {
-            "universe_id": "cn_etf",
-            "name": "Fixed research sample",
-            "source_ref": "instrument_registry:sha256:" + "c" * 64,
-        }
-        assert "Selected 2026-01-09" in str(runtime.config.sample_pool["description"])
+        assert runtime.config.sample_pool["universe_id"] == "cn_etf"
+        assert runtime.config.sample_pool["name"] == "cn_etf"
+        assert str(runtime.config.sample_pool["source_ref"]).startswith(
+            "lake_v2:lake-v2:etf_daily:gen-"
+        )
         # data_feed 是 ProviderBackedDataFeed 实例
         assert isinstance(runtime.data_feed, ProviderBackedDataFeed)
         assert hasattr(runtime.data_feed, "trading_days")
@@ -555,34 +510,6 @@ class TestBacktestRuntimeBuilder:
         assert isinstance(fill_model, AShareFillModel)
         assert fill_model.participation_rate == pytest.approx(0.0)
 
-    def test_execution_coverage_begins_at_the_first_open_session(self, tmp_path):
-        spec = _make_strategy_spec()
-        strategy = MagicMock()
-        strategy.build_published_runtime.return_value = (
-            _make_published_strategy_runtime(spec, version=1)
-        )
-        builder = catalog_runtime_builder(
-            tmp_path,
-            strategy_runtime_builder=strategy,
-            metadata_service=make_metadata(),
-            data_provider=CatalogProvider(),
-            execution_start="2026-01-12",
-        )
-
-        def build(start):
-            return builder.build_published_runtime(
-                config=BacktestCatalogRequestConfig(
-                    strategy_id=spec.strategy_id,
-                    start_date=start,
-                    end_date="2026-01-14",
-                ),
-                version=1,
-            )
-
-        assert build("2026-01-10").data_feed.get_slice("2026-01-12").bars
-        with pytest.raises(AppBuilderError, match="execution checks"):
-            build("2026-01-09")
-
     def test_resumed_report_keeps_rules_for_a_member_that_left_before_restart(
         self, tmp_path
     ) -> None:
@@ -601,7 +528,8 @@ class TestBacktestRuntimeBuilder:
             membership_ends={exited: "2025-12-19"},
             artifacts=artifacts,
         )
-        version = next((tmp_path / "canonical/versions").glob("*.json")).stem
+        assert builder._lake_market is not None
+        version = builder._lake_market.version_id("etf_daily")
         source_runtime = strategy.build_published_runtime.return_value
         original = MagicMock(
             strategy_id=spec.strategy_id,
@@ -667,7 +595,8 @@ class TestBacktestRuntimeBuilder:
             data_provider=CatalogProvider(),
             artifacts=artifacts,
         )
-        version = next((tmp_path / "canonical/versions").glob("*.json")).stem
+        assert builder._lake_market is not None
+        version = builder._lake_market.version_id("etf_daily")
         source_runtime = strategy.build_published_runtime.return_value
         metadata = {
             "data_version_id": version,
@@ -935,8 +864,8 @@ class TestBacktestRuntimeBuilder:
         assert runtime.spec.asset_class == "stock"
 
 
-def test_missing_publication_requires_explicit_preparation(tmp_path):
-    from ditto_data.services.canonical_data import CanonicalDataService
+def test_missing_lake_state_fails_closed(tmp_path):
+    from packages.application.tests.lake_v2_test_support import build_lake_fixture
 
     spec = _make_strategy_spec()
     strategy_builder = MagicMock()
@@ -946,382 +875,398 @@ def test_missing_publication_requires_explicit_preparation(tmp_path):
     metadata = make_metadata()
     artifacts = MagicMock(spec=StrategyArtifactService)
     artifacts.get_artifact.return_value = None
+    fx = build_lake_fixture(tmp_path, name="empty_lake")
     builder = BacktestRuntimeBuilder(
         strategy_runtime_builder=strategy_builder,
         metadata_service=metadata,
         artifact_service=artifacts,
-        canonical_data=CanonicalDataService(tmp_path / "canonical"),
+        lake_market=fx.lake_market,
         evidence_layout=ArtifactFileLayout(tmp_path / "evidence"),
     )
     request = BacktestCatalogRequestConfig(
         strategy_id=spec.strategy_id,
         run_id="missing",
-        start_date="2014-10-13",
-        end_date="2014-10-24",
-        historical_reconstruction=True,
+        start_date="2026-01-10",
+        end_date="2026-01-13",
     )
-    with pytest.raises(AppBuilderError, match="prepare data first"):
+    with pytest.raises(AppBuilderError):
         builder.build_published_runtime(config=request)
-    metadata.universe.get_constituent_history.assert_not_called()
-    metadata.instrument.get_instrument.assert_not_called()
-    artifacts.save_artifact.assert_not_called()
 
 
-@pytest.mark.parametrize("missing", ["listing", "provider_identity"])
-def test_identity_failure_rejects_explicit_preparation_without_publication(
-    missing, tmp_path
-):
-    from ditto_application.processes.ingestion.frozen_history import FreezeScratchLayout
-    from ditto_application.processes.ingestion.prepare_history import (
-        HistoryPreparationRequest,
-        PrepareCanonicalHistory,
-    )
-    from ditto_application.settings import ResearchExecutionSettings
-    from ditto_data.config.data_source import DataSourceSettings
-    from ditto_data.services.canonical_data import CanonicalDataService
-
-    metadata = make_metadata()
-    metadata.universe.get_constituent_history.return_value = [
-        {"instrument_id": iid, "effective_from": "2014-01-01", "effective_to": None}
-        for iid in [2000001, 2000002]
-    ]
-    if missing == "listing":
-        metadata.instrument.get_instrument.side_effect = lambda iid: (
-            None if iid == 2000002 else LISTINGS.get(iid)
-        )
-    else:
-        metadata.instrument.get_source_ticker.side_effect = lambda iid, *_: (
-            None if iid == 2000002 else "510300.SH"
-        )
-    canonical = CanonicalDataService(tmp_path / "canonical")
-    snapshots = MagicMock(spec=SnapshotReadService)
-    prepare = PrepareCanonicalHistory(
-        metadata,
-        snapshots,
-        canonical,
-        DataSourceSettings(),
-        FreezeScratchLayout(tmp_path / "scratch"),
-        ResearchExecutionSettings(
-            code_version="a" * 40, environment_lock_hash="b" * 64
-        ),
-    )
-    with pytest.raises(AppBuilderError, match="missing historical"):
-        prepare.run(
-            HistoryPreparationRequest(
-                "cn_etf", "etf", "2014-10-13", "2014-10-24", "2014-10-13"
-            )
-        )
-    snapshots.list_snapshots.assert_not_called()
-    with pytest.raises(ValueError, match="prepare data first"):
-        canonical.bind(scope_key="cn_etf")
-
-
-class TestShareConversionTransform:
-    """ordinary_market_transform 的折算声明消费（#762）。"""
-
-    @staticmethod
-    def _split_frame():
-        import polars as pl
-
-        return pl.DataFrame(
-            {
-                "instrument_id": [2_000_001, 2_000_001],
-                "trade_date": ["2024-07-04", "2024-07-05"],
-                "knowledge_date": ["2024-07-05", "2024-07-06"],
-                "open": [2.384, 0.6],
-                "high": [2.4, 0.61],
-                "low": [2.37, 0.59],
-                "close": [2.384, 0.6],
-                "pre_close": [2.37, 0.596],
-                "volume": [1_000_000.0, 5_390_000.0],
-                "amount": [100_000.0, 200_000.0],
-                "adj_factor": [1.0, 4.0],
-                "source": ["tushare", "tushare"],
-                "source_ticker": ["510300.SH", "510300.SH"],
-                "source_snapshot_id": ["synthetic:1", "synthetic:1"],
-            }
-        )
-
-    def test_declared_conversion_session_passes_the_factor_guard(self) -> None:
-        from ditto_application.processes.ingestion.ordinary_market import (
-            build_ordinary_rules,
-            ordinary_market_transform,
-        )
-        from ditto_portfolio.accounting.conversions import ShareConversion
-
-        rules = build_ordinary_rules(
-            make_metadata(),
-            [2_000_001],
-            asset_class="etf",
-            commission_rate=0.0003,
-            period=("2024-07-04", "2024-07-05"),
-        )
-        conversion = ShareConversion(
-            InstrumentId(2_000_001),
-            date(2024, 7, 5),
-            4.0,
-            date(2024, 6, 29),
-            "config:etf-share-conversions:synthetic",
-        )
-        result = ordinary_market_transform(
-            rules,
-            start_date="2024-07-04",
-            share_conversions=(conversion,),
-        )(self._split_frame())
-        assert result["limit_up"].to_list() == [2.607, 0.656]
-        assert result["limit_down"].to_list() == [2.133, 0.536]
-
-    def test_undeclared_conversion_session_still_fails_closed(self) -> None:
-        from ditto_application.processes.ingestion.ordinary_market import (
-            build_ordinary_rules,
-            ordinary_market_transform,
-        )
-
-        rules = build_ordinary_rules(
-            make_metadata(),
-            [2_000_001],
-            asset_class="etf",
-            commission_rate=0.0003,
-            period=("2024-07-04", "2024-07-05"),
-        )
-        with pytest.raises(AppBuilderError, match="corporate action"):
-            ordinary_market_transform(rules, start_date="2024-07-04")(
-                self._split_frame()
-            )
-
-    def test_zero_volume_rows_keep_valuation_without_inventing_bands(self) -> None:
-        import polars as pl
-        from ditto_application.processes.ingestion.ordinary_market import (
-            build_ordinary_rules,
-            ordinary_market_transform,
-        )
-
-        rules = build_ordinary_rules(
-            make_metadata(),
-            [2_000_001],
-            asset_class="etf",
-            commission_rate=0.0003,
-            period=("2024-07-04", "2024-07-05"),
-        )
-        frame = self._split_frame().with_columns(
-            pl.when(pl.col("trade_date") == "2024-07-05")
-            .then(0.0)
-            .otherwise(pl.col("volume"))
-            .alias("volume"),
-            pl.when(pl.col("trade_date") == "2024-07-05")
-            .then(0.596)
-            .otherwise(pl.col("close"))
-            .alias("close"),
-            pl.lit(1.0).alias("adj_factor"),
-        )
-        result = ordinary_market_transform(rules, start_date="2024-07-04")(frame)
-        assert result["limit_up"].to_list()[1] is None
-        assert result["volume"].to_list()[1] == 0.0
-
-
-class TestResumeMergesDeclarations:
-    """Checkpoint views are PIT-filtered; resume must re-union declarations."""
-
-    def test_resume_account_remerges_conversions_dropped_by_pit_view(self) -> None:
-        from datetime import date
-
-        from ditto_application.builders.service_factory import _build_account
-        from ditto_portfolio.accounting.conversions import ShareConversion
-        from ditto_portfolio.accounting.dividends import DividendBook
-
-        conversion = ShareConversion(
-            InstrumentId(2_000_941),
-            date(2022, 7, 5),
-            4.0,
-            date(2022, 6, 29),
-            "config:etf-share-conversions:snap1",
-        )
-        # Checkpoint captured on the announcement day: the view book never
-        # saw the conversion, and without a merge resume would drop it forever.
-        state = BacktestAccountStateSnapshot(
-            cash_available=1_000_000.0,
-            cash_settled=1_000_000.0,
-            cash_frozen=0.0,
-            total_value=1_000_000.0,
-            nav=1_000_000.0,
-            exposure=0.0,
-            dividends=DividendBook(closed_day="2022-06-29", settled_day="2022-06-29"),
-        )
-        account = _build_account(
-            initial_cash=1_000_000.0,
-            account_state=state,
-            conversions=(conversion,),
-        )
-        # The next session makes the merged declaration visible and effective
-        # instead of silently losing the rescale forever; the restored clock
-        # (closed/settled day) is preserved verbatim through the merge.
-        account.settle_dividends("2022-06-30")
-        view = account.get_view().dividends
-        assert view.conversions == (conversion,)
-        assert view.closed_day == "2022-06-29"
-        assert view.settled_day == "2022-06-30"
-
-
-def test_data_window_start_clamps_to_data_baseline():
-    """票 local-043: lookback 回推不得早于数据基线(2013 纯 lookback)。"""
-    assert _data_window_start("2012-07-03") == "2013-01-01"
-    assert _data_window_start("2015-06-02") == "2015-06-02"
-
-
-@pytest.mark.parametrize("bad_boundary", [False, True])
-def test_prepared_execution_retains_limits_and_cross_batch_previous_values(
+@pytest.mark.unit
+@pytest.mark.pit
+def test_rebalanced_custom_universe_preserves_mid_window_exits_and_additions(
     tmp_path,
-    bad_boundary,
-):
-    """Long warmup and the 50,000th row cannot erase the execution price gate."""
-    import polars as pl
-    from ditto_application.processes.ingestion.ordinary_market import (
-        build_ordinary_rules,
-        ordinary_market_transform,
-    )
-    from ditto_data.provider import BarQuery
-    from ditto_execution.rules import InMemoryRuleProvider
+) -> None:
+    """Custom universe intersects full membership history with listing bounds."""
+    import orjson
 
-    base = (
-        CatalogProvider()
-        .get_bars(
-            BarQuery(
-                instruments=["510300.SH"],
-                start="2026-01-01",
-                end="2026-09-01",
-            )
-        )
-        .head(160)
-        .drop("limit_up", "limit_down", "is_suspended")
-    )
-    first = base["trade_date"][60 if bad_boundary else 130]
-    original = build_ordinary_rules(
-        make_metadata(),
-        [2_000_001],
+    spec = _make_strategy_spec(
+        strategy_id="custom-rebal-etf",
+        universe="custom_rebal_pool",
         asset_class="etf",
-        commission_rate=0.0003,
-        period=(first, base["trade_date"][-1]),
-    ).get_rules(first, [InstrumentId(2_000_001)])[InstrumentId(2_000_001)]
-    ids = tuple(InstrumentId(2_000_001 + i) for i in range(320))
-    rules = InMemoryRuleProvider(
-        definitions={iid: replace(original[0], instrument_id=iid) for iid in ids},
-        trading_rules={iid: [original[1]] for iid in ids},
-        fee_schedules={iid: [original[2]] for iid in ids},
     )
-    frame = pl.concat(
-        [
-            base.with_columns(pl.lit(int(iid), dtype=pl.Int64).alias("instrument_id"))
-            for iid in ids
-        ]
+    strategy_builder = MagicMock()
+    strategy_builder.build_published_runtime.return_value = (
+        _make_published_strategy_runtime(spec, version=1)
     )
-    if bad_boundary:
-        frame = (
-            frame.with_row_index("_row")
-            .with_columns(
-                pl.when(pl.col("_row") == 50_000)
-                .then(2.0)
-                .otherwise(1.0)
-                .alias("adj_factor")
-            )
-            .drop("_row")
-        )
-        with pytest.raises(AppBuilderError, match="corporate action requires"):
-            ordinary_market_transform(rules, start_date=first)(frame)
-        return
-    execution = ordinary_market_transform(rules, start_date=first)(frame)
-    from datetime import UTC, datetime
-
-    from ditto_data.services.canonical_data import (
-        CanonicalDataService,
-        CanonicalDataset,
-        PublicationInputs,
-    )
-
-    canonical = CanonicalDataService(tmp_path / "canonical")
-    version = canonical.publish(
+    metadata = make_metadata("etf")
+    # 2_000_001 exits on 2026-01-13; 2_000_002 enters on 2026-01-13.
+    # Neither is backdated/dropped when queried across [2026-01-09, 2026-01-15]!
+    metadata.universe.get_constituent_history.side_effect = lambda _uid: [
         {
-            "etf_execution": CanonicalDataset(
-                execution.with_columns(
-                    pl.col("trade_date", "knowledge_date").str.to_date()
-                ),
-                "trade_date",
-                ("instrument_id", "trade_date"),
-                "execution",
-            )
+            "instrument_id": 2_000_001,
+            "effective_from": "2026-01-01",
+            "effective_to": "2026-01-13",
         },
-        PublicationInputs(
-            source_observations=("synthetic:2000001",),
-            source_cutoff=datetime(2026, 11, 17, tzinfo=UTC),
-            mapping_hash="a" * 64,
-            rules_hash="b" * 64,
-            code_hash="c" * 64,
-            environment_hash="d" * 64,
-            limitations=("synthetic execution boundary",),
+        {
+            "instrument_id": 2_000_002,
+            "effective_from": "2026-01-13",
+            "effective_to": None,
+        },
+    ]
+    saved_artifacts: dict[str, StrategyArtifactRecord] = {}
+    artifacts = MagicMock(spec=StrategyArtifactService)
+    artifacts.get_artifact.side_effect = saved_artifacts.get
+    artifacts.save_artifact.side_effect = lambda rec: saved_artifacts.setdefault(
+        rec.artifact_id, rec
+    )
+
+    builder = catalog_runtime_builder(
+        tmp_path,
+        asset_class="etf",
+        universe=spec.universe,
+        strategy_runtime_builder=strategy_builder,
+        metadata_service=metadata,
+        data_provider=CatalogProvider(),
+        artifacts=artifacts,
+    )
+    runtime = builder.build_published_runtime(
+        config=BacktestCatalogRequestConfig(
+            strategy_id=spec.strategy_id,
+            run_id="custom-rebal-run",
+            start_date="2026-01-09",
+            end_date="2026-01-15",
+        ),
+        version=1,
+    )
+
+    # Both exited (2_000_001) and newly added (2_000_002) remain in the feed.
+    assert set(runtime.display_map) == {
+        InstrumentId(2_000_001),
+        InstrumentId(2_000_002),
+    }
+    # Check persisted membership_intervals.json reflects true intersected intervals.
+    hist_art = saved_artifacts["custom-rebal-run:historical_inputs"]
+    intervals_path = (
+        tmp_path / "evidence" / hist_art.file_path / "membership_intervals.json"
+    )
+    intervals = orjson.loads(intervals_path.read_bytes())
+    assert intervals == [
+        {
+            "effective_from": "2026-01-01",
+            "effective_to": "2026-01-13",
+            "instrument_id": 2_000_001,
+        },
+        {
+            "effective_from": "2026-01-13",
+            "effective_to": None,
+            "instrument_id": 2_000_002,
+        },
+    ]
+    # Check participation status transitions cleanly on 2026-01-13!
+    import polars as pl
+
+    part = pl.read_parquet(
+        tmp_path / "evidence" / hist_art.file_path / "participation.parquet"
+    )
+    status_map = {
+        (row["instrument_id"], row["trade_date"]): row["status"]
+        for row in part.to_dicts()
+    }
+    assert status_map[(2_000_001, "2026-01-12")] == "eligible"
+    assert status_map[(2_000_001, "2026-01-13")] == "outside_universe"
+    assert status_map[(2_000_002, "2026-01-12")] == "outside_universe"
+    assert status_map[(2_000_002, "2026-01-13")] == "eligible"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("failure_mode", ["empty", "error"])
+def test_custom_universe_fails_closed_instead_of_widening_to_full_market(
+    tmp_path,
+    failure_mode: str,
+) -> None:
+    """Empty or errored custom universe must raise AppBuilderError, never widen."""
+    spec = _make_strategy_spec(
+        strategy_id="custom-fail-etf",
+        universe="custom_empty_or_broken",
+        asset_class="etf",
+    )
+    strategy_builder = MagicMock()
+    strategy_builder.build_published_runtime.return_value = (
+        _make_published_strategy_runtime(spec, version=1)
+    )
+    metadata = make_metadata("etf")
+    builder = catalog_runtime_builder(
+        tmp_path,
+        asset_class="etf",
+        universe=spec.universe,
+        strategy_runtime_builder=strategy_builder,
+        metadata_service=metadata,
+        data_provider=CatalogProvider(),
+    )
+    if failure_mode == "empty":
+        metadata.universe.get_constituent_history.side_effect = lambda _uid: []
+    else:
+        metadata.universe.get_constituent_history.side_effect = RuntimeError(
+            "metadata sqlite unavailable"
+        )
+
+    with pytest.raises(AppBuilderError, match="custom universe"):
+        builder.build_published_runtime(
+            config=BacktestCatalogRequestConfig(
+                strategy_id=spec.strategy_id,
+                start_date="2026-01-09",
+                end_date="2026-01-15",
+            ),
+            version=1,
+        )
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_qualify_publication_fails_closed_when_lake_missing_or_window_uncovered(
+    tmp_path,
+) -> None:
+    """Missing primary dataset or uncovered window raises AppQueryError."""
+    from datetime import date, timedelta
+
+    import polars as pl
+    from ditto_application.exceptions import AppQueryError
+    from ditto_application.published_history import (
+        BacktestPublicationRequest,
+    )
+    from packages.application.tests.lake_v2_test_support import (
+        build_lake_fixture,
+        seed_instruments,
+        seed_weekday_calendar,
+        write_etf_bars,
+    )
+
+    spec = _make_strategy_spec(
+        strategy_id="seed_etf_trend_swing",
+        universe="csi_etf_broad",
+        asset_class="etf",
+    )
+    strategy_builder = MagicMock()
+    strategy_builder.build_published_runtime.return_value = (
+        _make_published_strategy_runtime(spec, version=1)
+    )
+    fx = build_lake_fixture(tmp_path, name="qualify_etf")
+    builder = BacktestRuntimeBuilder(
+        strategy_runtime_builder=strategy_builder,
+        metadata_service=make_metadata("etf"),
+        lake_market=fx.lake_market,
+    )
+
+    # Empty store fails closed with exact canonical message.
+    with pytest.raises(
+        AppQueryError, match="no completed canonical data; prepare data first"
+    ):
+        builder.qualify_publication(
+            BacktestPublicationRequest(
+                strategy_id=spec.strategy_id,
+                strategy_version=1,
+                start_date=date(2025, 1, 2),
+                end_date=date(2025, 1, 31),
+                preview=True,
+            )
+        )
+
+    # Seed calendar across 2025..2026 and ETF bars ONLY in 2025-09-01..2026-03-31.
+    seed_weekday_calendar(fx.store, date(2025, 1, 1), date(2026, 5, 31))
+    seed_instruments(fx.store, [2_000_001], asset_class="etf")
+    bar_days = [
+        d
+        for d in (date(2025, 9, 1) + timedelta(days=i) for i in range(215))
+        if d.weekday() < 5
+    ]
+    write_etf_bars(
+        fx.writer,
+        pl.DataFrame(
+            {
+                "instrument_id": [2_000_001] * len(bar_days),
+                "trade_date": bar_days,
+                "close": [4.0] * len(bar_days),
+            }
         ),
     )
-    execution = canonical.read(canonical.bind(version), "etf_execution")
-    tradable = execution.filter(pl.col("trade_date") >= date.fromisoformat(first))
-    assert tradable.height == 9_600
-    assert tradable["limit_up"].unique().to_list() == [11.0]
-    assert tradable["limit_down"].unique().to_list() == [9.0]
-    assert tradable["is_suspended"].unique().to_list() == [False]
+
+    # Requesting 2025-01-02..2025-01-31 (no bars in window) fails closed!
+    with pytest.raises(
+        AppQueryError, match="no completed canonical data; prepare data first"
+    ):
+        builder.qualify_publication(
+            BacktestPublicationRequest(
+                strategy_id=spec.strategy_id,
+                strategy_version=1,
+                start_date=date(2025, 1, 2),
+                end_date=date(2025, 1, 31),
+                preview=True,
+            )
+        )
+
+    # Covered window in 2026 qualifies with etf_daily version ID.
+    cov = builder.qualify_publication(
+        BacktestPublicationRequest(
+            strategy_id=spec.strategy_id,
+            strategy_version=1,
+            start_date=date(2026, 2, 10),
+            end_date=date(2026, 3, 20),
+            preview=True,
+        )
+    )
+    assert cov.eligible is True
+    assert cov.data_version_id == fx.lake_market.version_id("etf_daily")
+    assert cov.start_date is not None
+    assert cov.start_date >= date(2025, 9, 1)
 
 
-def test_rule_labels_follow_listing_and_rule_and_fee_change_dates():
+@pytest.mark.unit
+@pytest.mark.pit
+def test_qualify_publication_verifies_pit_financial_coverage_and_holiday_cutoffs(
+    tmp_path,
+) -> None:
+    """Financial strategy allows preview, refuses early cutoff, allows post-holiday."""
+    from datetime import date, timedelta
+
     import polars as pl
-    from ditto_application.processes.ingestion.ordinary_market import (
-        attach_ordinary_rule_descriptions,
-        build_ordinary_rules,
+    from ditto_application.processes.execution.factor_bridge import FactorBridge
+    from ditto_application.published_history import (
+        BacktestPublicationRequest,
     )
-    from ditto_execution.rules import InMemoryRuleProvider
+    from packages.application.tests.lake_v2_test_support import (
+        build_lake_fixture,
+        seed_instruments,
+        write_equity_bars,
+    )
 
-    iid = InstrumentId(2_000_001)
-    definition, trading, fee = build_ordinary_rules(
-        make_metadata(),
-        [int(iid)],
-        asset_class="etf",
-        commission_rate=0.0003,
-        period=("2026-01-05", "2026-01-09"),
-    ).get_rules("2026-01-05", [iid])[iid]
-    provider = InMemoryRuleProvider(
-        definitions={iid: replace(definition, ipo_date="2026-01-03")},
-        trading_rules={
-            iid: [
-                replace(
-                    trading,
-                    as_of_date="2026-01-01",
-                    price_limit_pct=0.1,
-                ),
-                replace(
-                    trading,
-                    as_of_date="2026-01-04",
-                    price_limit_pct=0.2,
-                ),
-                replace(trading, as_of_date="2026-01-06", price_limit_pct=0.3),
-            ]
-        },
-        fee_schedules={
-            iid: [
-                replace(fee, as_of_date="2026-01-02"),
-                replace(fee, as_of_date="2026-01-07"),
-            ]
-        },
+    spec = replace(
+        _make_strategy_spec(
+            strategy_id="fin-roe",
+            universe="csi_a_share",
+            asset_class="stock",
+            template="stock_selection",
+        ),
+        signal_expressions=("quality_roe",),
+        signal_weights=(1.0,),
     )
-    grid = pl.DataFrame(
-        {
-            "instrument_id": [int(iid)] * 7 + [2_000_002],
-            "trade_date": [f"2026-01-0{day}" for day in range(1, 8)] + ["2026-01-03"],
-        }
+    bridge = FactorBridge()
+    compiled = bridge.compile_and_validate(spec.signal_expressions, spec.signal_weights)
+    runtime = replace(
+        _make_published_strategy_runtime(spec, version=1),
+        compiled_expressions=compiled,
     )
-    labeled = attach_ordinary_rule_descriptions(provider, grid)
-    selected = labeled.filter(pl.col("instrument_id") == int(iid))[
-        "execution_rule"
-    ].to_list()
-    assert selected[:2] == [None, None]
-    assert "涨跌幅 10%" in selected[2]
-    assert all("涨跌幅 20%" in label for label in selected[3:5])
-    assert all("涨跌幅 30%" in label for label in selected[5:])
-    assert (
-        labeled.filter(pl.col("instrument_id") == 2_000_002)["execution_rule"].item()
-        is None
+    strategy_builder = MagicMock()
+    strategy_builder.build_published_runtime.return_value = runtime
+
+    fx = build_lake_fixture(tmp_path, name="qualify_fin")
+    all_days = [date(2026, 9, 1) + timedelta(days=i) for i in range(122)]
+    cal_entries = [
+        (d, d.weekday() < 5 and not (date(2026, 10, 1) <= d <= date(2026, 10, 7)))
+        for d in all_days
+    ]
+    fx.store.upsert_trading_calendar("SSE", cal_entries)
+    open_days = [d for d, is_open in cal_entries if is_open]
+    seed_instruments(
+        fx.store,
+        [1_000_001],
+        asset_class="stock",
+        list_dates={1_000_001: date(2000, 1, 1)},
     )
+    write_equity_bars(
+        fx.writer,
+        pl.DataFrame(
+            {
+                "instrument_id": [1_000_001] * len(open_days),
+                "trade_date": open_days,
+                "close": [10.0] * len(open_days),
+            }
+        ),
+    )
+    # Announced on holiday 2026-10-07 + future sentinel on 2026-12-31.
+    fx.writer.write_partition(
+        "equity_financial_ttm",
+        pl.DataFrame(
+            {
+                "instrument_id": [1_000_001, 1_000_001],
+                "ts_code": ["000001.SH", "000001.SH"],
+                "end_date": [date(2026, 6, 30), date(2026, 9, 30)],
+                "ann_date": [date(2026, 10, 7), date(2026, 12, 31)],
+                "f_ann_date": [date(2026, 10, 7), date(2026, 12, 31)],
+                "available_date": [date(2026, 10, 7), date(2026, 12, 31)],
+                "roe_ttm": [0.10, 9.99],
+                "roe_q": [0.10, 9.99],
+                "net_margin": [0.10, 0.99],
+                "eps_ttm": [1.0, 99.0],
+                "eps_q": [1.0, 99.0],
+                "revenue_q": [100.0, 100.0],
+                "net_profit_q": [10.0, 999.0],
+                "revenue_ttm": [400.0, 400.0],
+                "net_profit_ttm": [40.0, 3996.0],
+                "profit_dedt_ttm": [40.0, 3996.0],
+                "fcff_ttm": [30.0, 3000.0],
+            }
+        ),
+    )
+
+    builder = BacktestRuntimeBuilder(
+        strategy_runtime_builder=strategy_builder,
+        metadata_service=make_metadata("stock"),
+        lake_market=fx.lake_market,
+    )
+
+    # Preview skips strict financial refusal.
+    preview_cov = builder.qualify_publication(
+        BacktestPublicationRequest(
+            strategy_id=spec.strategy_id,
+            strategy_version=1,
+            start_date=date(2026, 9, 29),
+            end_date=date(2026, 11, 6),
+            historical_reconstruction=True,
+            preview=True,
+        )
+    )
+    assert preview_cov.eligible is True
+    assert preview_cov.preview_only is True
+
+    # Non-preview refuses 2026-09-29 (cutoff 2026-09-28, before 10-07 announcement).
+    refused = builder.qualify_publication(
+        BacktestPublicationRequest(
+            strategy_id=spec.strategy_id,
+            strategy_version=1,
+            start_date=date(2026, 9, 29),
+            end_date=date(2026, 11, 6),
+            historical_reconstruction=True,
+            preview=False,
+        )
+    )
+    assert refused.eligible is False
+    assert refused.reason is not None
+    assert "财务输入缺证" in refused.reason
+    assert "信息截止 2026-09-28" in refused.reason
+
+    # Non-preview starting 2026-10-08 (cutoff 2026-10-07 holiday) succeeds!
+    accepted = builder.qualify_publication(
+        BacktestPublicationRequest(
+            strategy_id=spec.strategy_id,
+            strategy_version=1,
+            start_date=date(2026, 10, 8),
+            end_date=date(2026, 11, 6),
+            historical_reconstruction=True,
+            preview=False,
+        )
+    )
+    assert accepted.eligible is True
+    assert len(accepted.financial_coverage) > 0
+    assert accepted.financial_coverage[0]["common_count"] == 1

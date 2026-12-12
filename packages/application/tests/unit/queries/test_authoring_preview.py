@@ -198,7 +198,7 @@ def test_compile_golden_is_deterministic_and_contains_compiler_identity() -> Non
     assert first == second
     assert first.valid is True
     assert first.payload.payload_hash == second.payload.payload_hash
-    assert _dig(first.payload.value, "analysis", "lookback") == 21
+    assert _dig(first.payload.value, "analysis", "lookback") == 20
     cache_key = _dig(first.payload.value, "compile_identity", "cache_key")
     assert isinstance(cache_key, str)
     assert len(cache_key) == 64

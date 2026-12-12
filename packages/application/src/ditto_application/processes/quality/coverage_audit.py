@@ -32,6 +32,7 @@ from ditto_data.quality.coverage_audit import (
 from ditto_data.services.capital_store import CapitalStore
 from ditto_data.services.market_service import MarketService
 from ditto_data.services.metadata_service import MetadataService
+from ditto_kernel.query_clock import QueryClock
 
 from ditto_application.exceptions import AppQueryError
 
@@ -151,6 +152,35 @@ class PriceCoverageAuditReport:
         }
 
 
+def _earliest_trade_date(frame: pl.DataFrame) -> date | None:
+    if frame.is_empty() or "trade_date" not in frame.columns:
+        return None
+    earliest = frame.get_column("trade_date").drop_nulls().min()
+    if isinstance(earliest, date):
+        return earliest
+    if isinstance(earliest, str):
+        return date.fromisoformat(earliest[:10])
+    return None
+
+
+def _active_stock_bars(raw_bars: pl.DataFrame) -> pl.DataFrame:
+    if raw_bars.is_empty() or "is_suspended" not in raw_bars.columns:
+        return raw_bars
+    return raw_bars.filter(~pl.col("is_suspended").fill_null(False))
+
+
+def _adj_factor_keys(raw_bars: pl.DataFrame) -> pl.DataFrame | None:
+    adj_col = (
+        "adj_factor"
+        if "adj_factor" in raw_bars.columns
+        else ("fund_adj" if "fund_adj" in raw_bars.columns else None)
+    )
+    if adj_col is None:
+        return None
+    present = raw_bars.filter(pl.col(adj_col).is_not_null())
+    return _ensure_schema(present, _BAR_KEYS_SCHEMA)
+
+
 class PriceCoverageAuditService:
     """编排物理帧并调用纯审计函数."""
 
@@ -238,69 +268,65 @@ class PriceCoverageAuditService:
         self, request: PriceCoverageAuditRequest
     ) -> tuple[pl.DataFrame, pl.DataFrame | None, date | None, pl.DataFrame | None]:
         """按数据集档位装配审计帧: bars/status/status 期起点/复权因子."""
+        clock = QueryClock.post_close(date.fromisoformat(request.end_date))
         if request.dataset == "moneyflow":
             # 资金流会话网格复用价格审计口径：bars 换成 moneyflow 业务键，
-            # 停牌归因沿用 stock_status（停牌日无资金流行是正常缺席）。
+            # 停牌归因沿用 equity_daily.is_suspended（停牌日无资金流行是正常缺席）。
             if self._capital is None:
                 raise AppQueryError("moneyflow 审计需要 capital 存储服务")
             bars = _ensure_schema(
-                self._capital.get_moneyflows(request.start_date, request.end_date),
+                self._capital.get_moneyflow(
+                    clock=clock,
+                    start=request.start_date,
+                    end=request.end_date,
+                ),
                 _BAR_KEYS_SCHEMA,
             )
-            status = _ensure_schema(
-                self._market.get_stock_status(request.start_date, request.end_date),
-                _STATUS_KEYS_SCHEMA,
+            stock_bars = self._market.get_stock_bars(
+                clock=clock,
+                start=request.start_date,
+                end=request.end_date,
             )
-            status_range = self._market.get_stock_status_date_range()
-            status_frame = status if status_range is not None else None
-            return bars, status_frame, (status_range[0] if status_range else None), None
+            status = _ensure_schema(stock_bars, _STATUS_KEYS_SCHEMA)
+            status_start = _earliest_trade_date(status)
+            status_frame = status if status_start is not None else None
+            return bars, status_frame, status_start, None
 
         if request.dataset == "fund_share":
             fund_share = self._market.get_fund_share(
-                request.start_date, request.end_date
+                clock=clock,
+                start=request.start_date,
+                end=request.end_date,
             )
-            if fund_share is None:
-                raise AppQueryError(
-                    "fund_share 读取端口未装配: 无法执行场内份额覆盖审计"
-                )
             # ETF 无状态数据集：缺口归因诚实落在 no_status_dataset 证据边界。
             return _ensure_schema(fund_share, _BAR_KEYS_SCHEMA), None, None, None
 
         if request.asset_class == "stock":
-            bars = _ensure_schema(
-                self._market.get_stock_bars(request.start_date, request.end_date),
-                _BAR_KEYS_SCHEMA,
+            raw_bars = self._market.get_stock_bars(
+                clock=clock,
+                start=request.start_date,
+                end=request.end_date,
             )
-            status = _ensure_schema(
-                self._market.get_stock_status(request.start_date, request.end_date),
-                _STATUS_KEYS_SCHEMA,
+            bars = _ensure_schema(_active_stock_bars(raw_bars), _BAR_KEYS_SCHEMA)
+            status = _ensure_schema(raw_bars, _STATUS_KEYS_SCHEMA)
+            adj_factors = (
+                _adj_factor_keys(raw_bars)
+                if not raw_bars.is_empty()
+                else pl.DataFrame(schema=_BAR_KEYS_SCHEMA)
             )
-            adj_factors = _ensure_schema(
-                self._market.get_adj_factors(request.start_date, request.end_date),
-                _BAR_KEYS_SCHEMA,
-            )
-            # 状态期起点 = 数据集物理覆盖起点（不受请求窗口约束）。窗口内
-            # 状态帧最早行无法区分「数据集尚未开始」与「窗口内前导摄取
-            # 空洞」——后者按状态缺失失败处理，不得借 pre_status_era 豁免。
-            status_range = self._market.get_stock_status_date_range()
-            status_frame = status if status_range is not None else None
-            return (
-                bars,
-                status_frame,
-                status_range[0] if status_range else None,
-                adj_factors,
-            )
+            status_start = _earliest_trade_date(status)
+            status_frame = status if status_start is not None else None
+            return bars, status_frame, status_start, adj_factors
 
-        bars = _ensure_schema(
-            self._market.get_etf_bars(request.start_date, request.end_date),
-            _BAR_KEYS_SCHEMA,
+        raw_etf = self._market.get_etf_bars(
+            clock=clock,
+            start=request.start_date,
+            end=request.end_date,
         )
-        # ETF 无状态数据集（market/etf/status 未注册摄取）：缺口归因
-        # 诚实落在 no_status_dataset 证据边界，不冒充停牌可判。
-        fund_adj = self._market.get_fund_adj(request.start_date, request.end_date)
-        adj_factors = (
-            _ensure_schema(fund_adj, _BAR_KEYS_SCHEMA) if fund_adj is not None else None
-        )
+        bars = _ensure_schema(raw_etf, _BAR_KEYS_SCHEMA)
+        # ETF 无状态数据集：缺口归因诚实落在 no_status_dataset 证据边界，
+        # 不冒充停牌可判。
+        adj_factors = _adj_factor_keys(raw_etf)
         return bars, None, None, adj_factors
 
 

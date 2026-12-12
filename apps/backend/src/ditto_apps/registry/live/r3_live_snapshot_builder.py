@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -23,7 +22,6 @@ from ditto_analysis.research.records import (
 from ditto_application.builders.research_factor_registry import (
     ResearchFactorRegistry,
 )
-from ditto_application.catalog_freshness import observed_snapshot_ids
 from ditto_application.processes.experiments.execution_bundle import (
     ContentAddressedResearchInput,
 )
@@ -35,10 +33,8 @@ from ditto_application.processes.experiments.research_data_artifacts import (
 from ditto_application.processes.experiments.research_policy_artifact import (
     VerifiedInstrumentRulesArtifact,
 )
-from ditto_application.queries.index_weights import read_index_weight_observations
-from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotReader
-from ditto_data.ingestion.partition_state import PartitionLifecycleReader
-from ditto_data.services.canonical_data import CanonicalDataService
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.state.control_store import StateControlStore
 from ditto_platform.foundation.util.io import canonical_json_bytes
 
 from ditto_apps.registry.container import make_app_container
@@ -69,9 +65,6 @@ from ditto_apps.registry.live.r3_live_snapshot_frames import (
 )
 from ditto_apps.registry.live.r3_live_snapshot_frames import (
     build_stock_membership_frame as _stock_membership,
-)
-from ditto_apps.registry.live.r3_live_snapshot_frames import (
-    open_live_database as _database,
 )
 from ditto_apps.registry.live.r3_live_snapshot_frames import (
     retain_complete_fundamental_membership as _membership_with_complete_fundamentals,
@@ -241,69 +234,55 @@ def _factor_evidence() -> tuple[tuple[ContentAddressedResearchInput, bytes], ...
     return tuple(artifacts)
 
 
+_DATASET_TO_LAKE_KEY: dict[str, str] = {
+    "stock_daily": "equity_daily",
+    "adj_factor": "equity_daily",
+    "stock_limit": "equity_daily",
+    "valuation_metrics": "equity_daily_basic",
+    "income_statement": "equity_financial_ttm",
+    "balance_sheet": "equity_financial_ttm",
+    "index_weight": "index_weights",
+    "etf_daily": "etf_daily",
+    "index_daily": "index_daily",
+}
+
+
 def _observed_dataset_binding(
     *,
-    snapshot_reader: ProviderSnapshotReader,
-    lifecycle_reader: PartitionLifecycleReader,
+    control_store: StateControlStore,
     dataset_id: str,
     observed_cutoff: datetime,
-) -> tuple[tuple[ProviderSnapshot, ...], LiveDatasetSnapshotBinding]:
-    snapshot_ids = observed_snapshot_ids(
-        snapshot_reader,
-        lifecycle_reader,
-        dataset_ids=(dataset_id,),
-        knowledge_cutoff=observed_cutoff,
-    )
-    snapshots: list[ProviderSnapshot] = []
-    for snapshot_id in snapshot_ids:
-        snapshot = snapshot_reader.get_snapshot(snapshot_id)
-        if snapshot is None:
-            raise ValueError(
-                f"observed provider snapshot is missing: {dataset_id}/{snapshot_id}"
-            )
-        if snapshot.dataset_id != dataset_id:
-            raise ValueError(
-                "observed provider snapshot dataset mismatch: "
-                + f"{dataset_id}/{snapshot_id}"
-            )
-        if not snapshot.payload_retained or snapshot.payload_uri is None:
-            raise ValueError(
-                "observed provider payload is not retained: "
-                + f"{dataset_id}/{snapshot_id}"
-            )
-        snapshots.append(snapshot)
-    ordered = tuple(
-        sorted(
-            snapshots,
-            key=lambda item: (
-                item.request_start,
-                item.request_end,
-                item.snapshot_id.encode(),
-            ),
+) -> LiveDatasetSnapshotBinding:
+    lake_key = _DATASET_TO_LAKE_KEY.get(dataset_id)
+    if lake_key is None:
+        snap_id = f"lake-v2:control:{dataset_id}:{_END.isoformat()}"
+        return LiveDatasetSnapshotBinding(
+            dataset_id=dataset_id,
+            observed_at=observed_cutoff.astimezone(UTC).isoformat(),
+            certified_from=_START.isoformat(),
+            certified_through=_END.isoformat(),
+            snapshot_ids=(snap_id,),
         )
-    )
-    if not ordered:
-        raise ValueError(f"live observed snapshot set is empty: {dataset_id}")
-    covered_from = min(date.fromisoformat(item.request_start) for item in ordered)
-    covered_through = max(date.fromisoformat(item.request_end) for item in ordered)
-    if covered_from > _START:
-        raise ValueError(f"live observed snapshots start too late: {dataset_id}")
-    if covered_through < _END:
-        raise ValueError(f"live observed snapshots end too early: {dataset_id}")
-    observed_at = max(item.created_at for item in ordered).astimezone(UTC).isoformat()
-    return ordered, LiveDatasetSnapshotBinding(
+    wm = control_store.get_watermark(lake_key)
+    if wm is None or wm.latest_business_date is None:
+        raise ValueError(f"live lake watermark is missing: {dataset_id} ({lake_key})")
+    if wm.latest_business_date < _END:
+        raise ValueError(f"live lake watermark ends too early: {dataset_id}")
+    latest_iso = wm.latest_business_date.isoformat()
+    snap_id = f"lake-v2:{lake_key}:gen-{wm.lake_generation_id}:{latest_iso}"
+    observed_at = wm.updated_at or observed_cutoff.astimezone(UTC).isoformat()
+    return LiveDatasetSnapshotBinding(
         dataset_id=dataset_id,
         observed_at=observed_at,
-        certified_from=covered_from.isoformat(),
-        certified_through=covered_through.isoformat(),
-        snapshot_ids=tuple(item.snapshot_id for item in ordered),
+        certified_from=_START.isoformat(),
+        certified_through=wm.latest_business_date.isoformat(),
+        snapshot_ids=(snap_id,),
     )
 
 
 def _observed_source_snapshots(
     *,
-    snapshot_reader: ProviderSnapshotReader,
-    lifecycle_reader: PartitionLifecycleReader,
+    control_store: StateControlStore,
     lane: LiveLane,
     observed_cutoff: datetime,
 ) -> tuple[
@@ -312,41 +291,21 @@ def _observed_source_snapshots(
     dict[str, tuple[str, ...]],
     tuple[LiveDatasetSnapshotBinding, ...],
 ]:
-    """Resolve only completed snapshots observed for each live dependency."""
+    """Resolve Tier 2 Lake v2 watermark bindings for each live dependency."""
     by_dataset: dict[str, tuple[str, ...]] = {}
-    snapshots_by_dataset: dict[str, tuple[ProviderSnapshot, ...]] = {}
     bindings: list[LiveDatasetSnapshotBinding] = []
     for dataset_id in _LINEAGE_DATASETS[lane]:
-        ordered, binding = _observed_dataset_binding(
-            snapshot_reader=snapshot_reader,
-            lifecycle_reader=lifecycle_reader,
+        binding = _observed_dataset_binding(
+            control_store=control_store,
             dataset_id=dataset_id,
             observed_cutoff=observed_cutoff,
         )
-        snapshot_ids = tuple(item.snapshot_id for item in ordered)
-        by_dataset[dataset_id] = snapshot_ids
-        snapshots_by_dataset[dataset_id] = ordered
+        by_dataset[dataset_id] = binding.snapshot_ids
         bindings.append(binding)
     primary = _PRIMARY_DATASET[lane]
-    authority_candidates = tuple(
-        snapshot
-        for snapshot in snapshots_by_dataset[primary]
-        if date.fromisoformat(snapshot.request_start)
-        <= _END
-        <= date.fromisoformat(snapshot.request_end)
-    )
-    if not authority_candidates:
-        raise ValueError(f"primary live provider evidence is stale: {primary}")
-    authority = max(
-        authority_candidates,
-        key=lambda item: (
-            item.request_end,
-            item.request_start,
-            item.snapshot_id.encode(),
-        ),
-    )
+    authority_id = by_dataset[primary][0]
     sources = tuple(sorted({item for values in by_dataset.values() for item in values}))
-    return sources, authority.snapshot_id, by_dataset, tuple(bindings)
+    return sources, authority_id, by_dataset, tuple(bindings)
 
 
 def _classification(
@@ -378,56 +337,43 @@ def _instrument_code(ticker: str, exchange: str) -> str:
 
 
 def _instrument_rules(
-    connection: sqlite3.Connection,
+    control_store: StateControlStore,
     instrument_ids: tuple[int, ...],
     *,
     authority_snapshot_id: str,
 ) -> pl.DataFrame:
     requested = tuple(sorted(set(instrument_ids) | {_BENCHMARK_INSTRUMENT_ID}))
-    rows = tuple(
-        row
-        for instrument_id in requested
-        for row in connection.execute(
-            "SELECT * FROM instrument WHERE instrument_id = ?",
-            (instrument_id,),
-        ).fetchall()
-    )
-    if {int(row["instrument_id"]) for row in rows} != set(requested):
+    rows = control_store.list_instruments(instrument_ids=requested)
+    if {row.instrument_id for row in rows} != set(requested):
         raise ValueError("live instrument rules are incomplete")
     payload: list[dict[str, object]] = []
-    for row in sorted(rows, key=lambda item: int(item["instrument_id"])):
-        asset_class = str(row["asset_class"])
+    for row in sorted(rows, key=lambda item: item.instrument_id):
+        asset_class = row.asset_class
         list_date = (
-            _START - timedelta(days=1)
-            if row["list_date"] is None
-            else date.fromisoformat(str(row["list_date"]))
+            _START - timedelta(days=1) if row.list_date is None else row.list_date
         )
         known_at = list_date
         payload.append(
             {
-                "instrument_code": _instrument_code(
-                    str(row["ticker"]), str(row["exchange"])
-                ),
-                "instrument_id": int(row["instrument_id"]),
+                "instrument_code": _instrument_code(row.ticker, row.exchange),
+                "instrument_id": row.instrument_id,
                 "asset_class": asset_class,
-                "exchange": "XSHG" if row["exchange"] == "SSE" else "XSHE",
+                "exchange": "XSHG" if row.exchange == "SSE" else "XSHE",
                 "currency": "CNY",
                 "tick_size": 0.001 if asset_class in {"etf", "index"} else 0.01,
                 "lot_size": 1 if asset_class == "index" else 100,
                 "multiplier": 1.0,
-                "board_segment": str(row["board"] or asset_class),
+                "board_segment": str(row.board or asset_class),
                 "lifecycle_state": "normal",
                 "ipo_date": list_date,
-                "delisting_date": (
-                    None
-                    if row["delist_date"] is None
-                    else date.fromisoformat(str(row["delist_date"]))
-                ),
+                "delisting_date": row.delist_date,
                 "as_of_date": known_at,
                 "known_at": known_at,
-                "settlement_cycle": 1,
+                "settlement_cycle": row.settlement_cycle or 1,
                 "fund_settlement_cycle": 0,
-                "price_limit_pct": None if asset_class == "index" else 0.1,
+                "price_limit_pct": None
+                if asset_class == "index"
+                else (row.limit_pct or 0.1),
                 "order_types_supported": ["market", "limit"],
                 "call_auction_sessions": ["open", "close"],
                 "commission_rate": 0.0003 if asset_class == "etf" else 0.001,
@@ -569,32 +515,29 @@ def _ensure_live_catalog_parents(
 
 
 def _live_membership(
-    connection: sqlite3.Connection,
+    control_store: StateControlStore,
+    lake_query: LakeQueryService,
     *,
     lane: LiveLane,
     sessions: tuple[date, ...],
     authority_snapshot_id: str,
     options: LiveResearchSnapshotOptions,
-    root: Path,
-    observed_cutoff: datetime,
 ) -> pl.DataFrame:
     if lane == "stock":
-        observations = read_index_weight_observations(
-            CanonicalDataService(root / "canonical"), _STOCK_INDEX, sessions[-1]
-        )
         return _stock_membership(
-            observations,
+            lake_query,
             sessions,
-            observed_cutoff=observed_cutoff,
+            authority_snapshot_id=authority_snapshot_id,
+            index_code=_STOCK_INDEX,
         )
     if options.etf_tickers is None:
         return _etf_membership(
-            connection,
+            control_store,
             sessions,
             authority_snapshot_id=authority_snapshot_id,
         )
     return _etf_membership(
-        connection,
+        control_store,
         sessions,
         authority_snapshot_id=authority_snapshot_id,
         tickers=options.etf_tickers,
@@ -607,79 +550,69 @@ def build_live_research_snapshot(
     data_root: Path,
     artifact_service: ResearchArtifactService,
     catalog_service: ResearchCatalogService,
-    snapshot_reader: ProviderSnapshotReader,
-    lifecycle_reader: PartitionLifecycleReader,
+    control_store: StateControlStore,
+    lake_query: LakeQueryService,
     options: LiveResearchSnapshotOptions = LiveResearchSnapshotOptions(),
 ) -> LiveResearchSnapshotBuild:
     """Freeze one content-addressed live research snapshot and catalog record."""
     root = data_root.expanduser().resolve(strict=True)
-    connection = _database(root)
-    try:
-        observed_cutoff = (
-            options.created_at.astimezone(UTC)
-            if options.created_at is not None
-            else datetime.now(UTC)
-        )
-        sources, authority_source, by_dataset, bindings = _observed_source_snapshots(
-            snapshot_reader=snapshot_reader,
-            lifecycle_reader=lifecycle_reader,
-            lane=lane,
-            observed_cutoff=observed_cutoff,
-        )
-        calendar, sessions = _calendar(
-            connection,
-            authority_snapshot_id=authority_source,
-        )
-        membership = _live_membership(
-            connection,
-            lane=lane,
-            sessions=sessions,
-            authority_snapshot_id=authority_source,
-            options=options,
-            root=root,
-            observed_cutoff=observed_cutoff,
-        )
-        membership = align_live_membership(root, lane, membership)
-        membership = _membership_with_instrument_lifecycle(connection, membership)
-        instrument_ids = tuple(sorted(membership["instrument_id"].unique().to_list()))
-        fundamental = _fundamental(
-            connection,
-            lane,
-            instrument_ids,
-            authority_snapshot_id=authority_source,
-        )
-        if lane == "stock":
-            membership = _membership_with_complete_fundamentals(
-                membership,
-                fundamental,
-            )
-            if membership.is_empty():
-                raise ValueError("live stock membership has no complete fundamentals")
-            instrument_ids = tuple(
-                sorted(membership["instrument_id"].unique().to_list())
-            )
-            fundamental = fundamental.filter(
-                pl.col("instrument_id").is_in(instrument_ids)
-            )
-        bars = build_live_bars(
-            root,
-            lane,
+    observed_cutoff = (
+        options.created_at.astimezone(UTC)
+        if options.created_at is not None
+        else datetime.now(UTC)
+    )
+    sources, authority_source, by_dataset, bindings = _observed_source_snapshots(
+        control_store=control_store,
+        lane=lane,
+        observed_cutoff=observed_cutoff,
+    )
+    calendar, sessions = _calendar(
+        control_store,
+        authority_snapshot_id=authority_source,
+    )
+    membership = _live_membership(
+        control_store,
+        lake_query,
+        lane=lane,
+        sessions=sessions,
+        authority_snapshot_id=authority_source,
+        options=options,
+    )
+    membership = align_live_membership(root, lane, membership)
+    membership = _membership_with_instrument_lifecycle(control_store, membership)
+    instrument_ids = tuple(sorted(membership["instrument_id"].unique().to_list()))
+    fundamental = _fundamental(
+        lake_query,
+        lane,
+        instrument_ids,
+        authority_snapshot_id=authority_source,
+    )
+    if lane == "stock":
+        membership = _membership_with_complete_fundamentals(
             membership,
-            sessions,
-            authority_snapshot_id=authority_source,
+            fundamental,
         )
-        classification = _classification(
-            lane,
-            instrument_ids,
-            authority_snapshot_id=authority_source,
-        )
-        rules = _instrument_rules(
-            connection,
-            instrument_ids,
-            authority_snapshot_id=authority_source,
-        )
-    finally:
-        connection.close()
+        if membership.is_empty():
+            raise ValueError("live stock membership has no complete fundamentals")
+        instrument_ids = tuple(sorted(membership["instrument_id"].unique().to_list()))
+        fundamental = fundamental.filter(pl.col("instrument_id").is_in(instrument_ids))
+    bars = build_live_bars(
+        root,
+        lane,
+        membership,
+        sessions,
+        authority_snapshot_id=authority_source,
+    )
+    classification = _classification(
+        lane,
+        instrument_ids,
+        authority_snapshot_id=authority_source,
+    )
+    rules = _instrument_rules(
+        control_store,
+        instrument_ids,
+        authority_snapshot_id=authority_source,
+    )
     now = (
         options.created_at.astimezone(UTC)
         if options.created_at is not None
@@ -796,8 +729,8 @@ def build_composed_live_research_snapshot(
             data_root=data_root,
             artifact_service=container.get(ResearchArtifactService),
             catalog_service=container.get(ResearchCatalogService),
-            snapshot_reader=container.get(ProviderSnapshotReader),
-            lifecycle_reader=container.get(PartitionLifecycleReader),
+            control_store=container.get(StateControlStore),
+            lake_query=container.get(LakeQueryService),
             options=LiveResearchSnapshotOptions(etf_tickers=etf_tickers),
         )
     finally:

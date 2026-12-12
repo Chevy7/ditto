@@ -18,8 +18,8 @@ from ditto_strategy.di import get_strategy_providers
 
 from .account_review import AccountPeriodReviewCompositionProvider
 from .agent.provider import AgentRuntimeProvider
-from .infra import R2LiveGateEvidenceProvider, get_infra_providers
-from .infra.retained_fuyao import RetainedPaidRightsProvider
+from .infra._factory import get_infra_providers
+from .infra.protocol_adapters import R2LiveGateEvidenceProvider
 from .infra.risk_persistence import RiskPersistenceProvider
 from .infra.trading_storage import TradingStorageProvider
 from .next_day_plan import NextDayPlanCompositionProvider
@@ -47,7 +47,6 @@ def _get_base_providers(*, read_only_metadata: bool = False) -> tuple[Provider, 
         # Analysis→Application 账户期间复盘适配
         AccountPeriodReviewCompositionProvider(),
         *get_app_providers(),  # App 层
-        RetainedPaidRightsProvider(),
         AgentRuntimeProvider(),  # R5 Agent 默认关闭并结构化 fail closed
         RiskPersistenceProvider(),  # 显式覆盖 V3 fail-closed reader
         R2LiveGateEvidenceProvider(),  # 显式实盘证据覆盖 fail-closed 默认值

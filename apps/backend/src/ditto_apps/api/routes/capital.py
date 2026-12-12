@@ -7,14 +7,13 @@ maturity: experimental
 from __future__ import annotations
 
 import asyncio
-from datetime import date, datetime
-from typing import Annotated
+from datetime import date, datetime, time
+from typing import Annotated, TypedDict
 from zoneinfo import ZoneInfo
 
 import polars as pl
 from dishka import FromComponent
 from dishka.integrations.fastapi import inject
-from ditto_application.processes.ingestion.published_refresh import MARGIN_FIRST_FETCH
 from ditto_application.queries.capital import CapitalQueryFacade
 from ditto_application.queries.capital_profile import (
     CapitalProfileQueryFacade,
@@ -56,9 +55,14 @@ from ditto_apps.models.common import APIResponse, DataCoverageInfo
 router = APIRouter(prefix="/capital", tags=["capital"])
 
 _SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
+_MARGIN_FIRST_FETCH = time(9, 50)
 
 
-def _experimental_kwargs(allow_experimental_data: bool) -> dict[str, bool]:
+class _ExperimentalKwargs(TypedDict, total=False):
+    allow_experimental_data: bool
+
+
+def _experimental_kwargs(allow_experimental_data: bool) -> _ExperimentalKwargs:
     if allow_experimental_data:
         return {"allow_experimental_data": True}
     return {}
@@ -329,176 +333,11 @@ def _margin_due_through(calendar: MetadataQueryFacade, now: datetime) -> date:
         return date.min
     if (
         calendar.calendar_status(day.isoformat()) == "open"
-        and now.time() >= MARGIN_FIRST_FETCH
+        and now.time() >= _MARGIN_FIRST_FETCH
     ):
         return previous
     prior_due, known = calendar.previous_session_or_gap(previous)
     return prior_due if known else date.min
-
-
-# ── #658 批次4b 消费接线：北向双库/持仓双榜 GET ────────────────────────
-
-
-@router.get(
-    "/hk-hold",
-    response_model=APIResponse[DisclosureRowsResponse],
-    operation_id="capital_get_hk_hold",
-)
-@inject
-async def get_hk_hold(
-    capital_facade: Annotated[CapitalQueryFacade, FromComponent()],
-    coverage_facade: Annotated[DatasetCoverageQueryFacade, FromComponent()],
-    metadata_facade: Annotated[MetadataQueryFacade, FromComponent()],
-    params: Annotated[DateRangeQueryParams, Depends()],
-) -> APIResponse[DisclosureRowsResponse]:
-    """
-    逐标的北向持股窗口读(latest_available;2024-08-19 知识日分段).
-
-    2024-08-19 起季度披露制:非季末交易日无行=制度性缺席不是缺口
-    (docs/data/event-disclosure-verification.md 分段详证)。
-    """
-    _validate_disclosure_window(params.start_date, params.end_date, params.as_of_date)
-    resolved_id = resolve_identifier_or_404(
-        metadata_facade,
-        instrument_id=params.instrument_id,
-        standard_ticker=params.standard_ticker,
-        ticker=params.ticker,
-        as_of_date=params.end_date,
-        domain="capital",
-    )
-    df = await asyncio.to_thread(
-        capital_facade.get_hk_hold,
-        resolved_id,
-        params.start_date.isoformat(),
-        params.end_date.isoformat(),
-        **_experimental_kwargs(params.allow_experimental_data),
-    )
-    return APIResponse(
-        data=DisclosureRowsResponse(
-            rows=to_disclosure_rows(df),
-            read_semantics="latest_available",
-            data_coverage=_coverage(coverage_facade, "hk_hold"),
-        ),
-    )
-
-
-@router.get(
-    "/hsgt-top10",
-    response_model=APIResponse[DisclosureRowsResponse],
-    operation_id="capital_get_hsgt_top10",
-)
-@inject
-async def get_hsgt_top10(
-    capital_facade: Annotated[CapitalQueryFacade, FromComponent()],
-    coverage_facade: Annotated[DatasetCoverageQueryFacade, FromComponent()],
-    start_date: date = Query(..., description="窗口起点"),
-    end_date: date = Query(..., description="窗口终点"),
-    market_type: str | None = Query(
-        None, description="1=沪股通 3=深股通(本地库仅北向);缺省全通道"
-    ),
-    allow_experimental_data: bool = Query(False),
-) -> APIResponse[DisclosureRowsResponse]:
-    """
-    市场级沪深港通十大成交窗口读(latest_available;每日 20 行事件型).
-
-    2024-08-19 改制后 buy/sell/net_amount 官方停披——null 保留不填零。
-    """
-    _validate_disclosure_window(start_date, end_date)
-    df = await asyncio.to_thread(
-        capital_facade.get_hsgt_top10s,
-        start_date.isoformat(),
-        end_date.isoformat(),
-        market_type,
-        **_experimental_kwargs(allow_experimental_data),
-    )
-    return APIResponse(
-        data=DisclosureRowsResponse(
-            rows=to_disclosure_rows(df),
-            read_semantics="latest_available",
-            data_coverage=_coverage(coverage_facade, "hsgt_top10"),
-        ),
-    )
-
-
-@router.get(
-    "/top10-holders",
-    response_model=APIResponse[DisclosureRowsResponse],
-    operation_id="capital_get_top10_holders",
-)
-@inject
-async def get_top10_holders(
-    capital_facade: Annotated[CapitalQueryFacade, FromComponent()],
-    coverage_facade: Annotated[DatasetCoverageQueryFacade, FromComponent()],
-    metadata_facade: Annotated[MetadataQueryFacade, FromComponent()],
-    params: Annotated[DateRangeQueryParams, Depends()],
-) -> APIResponse[DisclosureRowsResponse]:
-    """
-    逐标的前十大股东窗口读(latest_available;report_date 报告期粒度).
-
-    修订=新公告日(knowledge_date)版本行并存;名单跌出≠清仓;
-    hold_change 0=不变 null=新进;两榜与流通榜语义独立不互推。
-    """
-    _validate_disclosure_window(params.start_date, params.end_date, params.as_of_date)
-    resolved_id = resolve_identifier_or_404(
-        metadata_facade,
-        instrument_id=params.instrument_id,
-        standard_ticker=params.standard_ticker,
-        ticker=params.ticker,
-        as_of_date=params.end_date,
-        domain="capital",
-    )
-    df = await asyncio.to_thread(
-        capital_facade.get_top10_holders,
-        resolved_id,
-        params.start_date.isoformat(),
-        params.end_date.isoformat(),
-        **_experimental_kwargs(params.allow_experimental_data),
-    )
-    return APIResponse(
-        data=DisclosureRowsResponse(
-            rows=to_disclosure_rows(df),
-            read_semantics="latest_available",
-            data_coverage=_coverage(coverage_facade, "top10_holders"),
-        ),
-    )
-
-
-@router.get(
-    "/top10-floatholders",
-    response_model=APIResponse[DisclosureRowsResponse],
-    operation_id="capital_get_top10_floatholders",
-)
-@inject
-async def get_top10_floatholders(
-    capital_facade: Annotated[CapitalQueryFacade, FromComponent()],
-    coverage_facade: Annotated[DatasetCoverageQueryFacade, FromComponent()],
-    metadata_facade: Annotated[MetadataQueryFacade, FromComponent()],
-    params: Annotated[DateRangeQueryParams, Depends()],
-) -> APIResponse[DisclosureRowsResponse]:
-    """逐标的前十大流通股东窗口读(独立流通股榜口径)."""
-    _validate_disclosure_window(params.start_date, params.end_date, params.as_of_date)
-    resolved_id = resolve_identifier_or_404(
-        metadata_facade,
-        instrument_id=params.instrument_id,
-        standard_ticker=params.standard_ticker,
-        ticker=params.ticker,
-        as_of_date=params.end_date,
-        domain="capital",
-    )
-    df = await asyncio.to_thread(
-        capital_facade.get_top10_floatholders,
-        resolved_id,
-        params.start_date.isoformat(),
-        params.end_date.isoformat(),
-        **_experimental_kwargs(params.allow_experimental_data),
-    )
-    return APIResponse(
-        data=DisclosureRowsResponse(
-            rows=to_disclosure_rows(df),
-            read_semantics="latest_available",
-            data_coverage=_coverage(coverage_facade, "top10_floatholders"),
-        ),
-    )
 
 
 @router.get(

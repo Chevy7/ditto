@@ -1,25 +1,32 @@
 # Ditto PIT contract
 
-## Visibility model
+## Visibility model (`QueryClock`)
 
-At decision time `T`, a row is usable only if every required visibility condition is satisfied:
+Every PIT read requires an explicit `QueryClock(as_of_date: date, phase: Literal["PRE_OPEN", "POST_CLOSE"])` with strict total order:
 
-- its business time is no later than the declared cutoff: the trade date for adjustment factors and status, the day after the session for quotes and valuation, the day after the announcement for filings (statements and indicators), effective dates for identity and classification;
-- where it carries an effective interval, that interval is effective at the requested as-of time;
-- it belongs to the publication the read is bound to;
-- required identity and time metadata are present.
+`PRE_OPEN(D) < POST_CLOSE(D) < PRE_OPEN(D+1)`
 
-Among the usable rows of one record, take the latest. The workstation's receipt time (`available_at`, `observed_at`, `published_at`) does not gate historical visibility; it only decides whether a row exists yet for a real-time decision ([ADR 0020](../../../docs/adr/0020-point-in-time-by-business-time-only.md)).
+Wall-clock `date.today()` is never substituted for business time; missing or malformed clocks fail closed.
 
-## Scope
+All 18 Tier 1 Parquet lake families enforce their visibility boundary inside `LakeQueryService`:
 
-ADR 0020 is implemented for the nightly decision publications: quotes, adjustment factors, status, valuation, industry mapping, membership intervals, financial statements and financial indicators. One exception to "latest wins": a financial indicator row the provider flags as a correction outranks an unflagged row of the same disclosure, whatever the receipt order.
+- **A-share daily OHLC / adj_factor / limit / status / `daily_basic` / moneyflow / cyq_perf / limit_list / top_list_inst / industry_flow / ETF daily prices / CN & SW indices / CN bond curve / CFFEX futures basis**: visible at `POST_CLOSE(D)` (never at `PRE_OPEN(D)`).
+- **Margin trading (`smart_pledge_margin` `margin`) & ETF shares (`etf_daily` share columns)**: visible only at `PRE_OPEN(next_trading_day(D))` (`POST_CLOSE(D)` is strictly masked).
+- **ETF NAV (`etf_daily` NAV columns)**: domestic ETFs at `POST_CLOSE(D)`; cross-border QDII at `POST_CLOSE(D + nav_lag_days)` (default conservative `D+2`), preserving `nav_as_of_date` and `lagged_premium_rate`.
+- **Financial statements & single-quarter/TTM (`equity_financial_raw`, `equity_financial_ttm`)**: single business-time anchor `POST_CLOSE(f_ann_date)` (non-trading disclosure day rolls to `PRE_OPEN(next_trading_day(f_ann_date))`; empty `f_ann_date` falls back to `ann_date`; both null drops row). Late incomplete revisions coalesce field-by-field (`coalesce(new, previous_non_null)`) and log erasure warnings to `dq_anomalies`.
+- **Event disclosures (`equity_earnings_events`, `smart_share_float`, `smart_repurchase`, `smart_holder_number`, `smart_holder_trade`, `ref_dividend`, `etf_dividend`, pledge rows)**: `POST_CLOSE(ann_date)` (non-trading day rolls to `PRE_OPEN(next_trading_day(ann_date))`).
+- **Index weights (`index_weights`)**: `PRE_OPEN(next_trading_day(obs_date))` forward-filled.
+- **Industry membership (`ref_industry_member`)**: half-open `[effective_from, effective_to)`.
+- **Global indices & US FRED daily market series**: `PRE_OPEN(first_cn_trading_day > U)`.
+- **US FRED revised macro series (9 ALFRED vintage series)**: full revision history preserved with `realtime_start = R`, backward `join_asof` at `PRE_OPEN(first_cn_trading_day > R)`.
+- **China macro (`macro_cn_macro`)**: explicit empirical lag from `period_end` (`PMI +1d`, `CPI/PPI +12d`, `M2/TSF +15d`, `GDP +20d`, `LPR/SHIBOR +0d`).
 
-Other readers still select by receipt time until they are converted. Do not take them as examples of the rule: index weights, pledge ratios, ETF NAV, ETF listings, market context, the catalog roster lane, the research lane, and a market read whose cutoff predates the current release (`CanonicalMarket.bind` falls back to the release built before it). The live valuation reader refuses a price not yet received, which is the real-time use ADR 0020 keeps.
+Local receipt timestamps (`available_at`, `observed_at`, `published_at`) never gate historical visibility ([ADR 0020](../../../docs/adr/0020-point-in-time-by-business-time-only.md)), and the legacy `released=True` / `released_daily_facts` exception has been retired: live evening display simply queries `QueryClock.post_close(latest_business_date)`, while pre-open decisions query `QueryClock.pre_open(decision_date)`.
 
-One deliberate exception for live evening reads: the workbench's live chart, its overlay series and the bars display reads bind the market with `released=True` and read a session once the bound release was built after it closed, so an evening chart shows that day's bar. The evening manual sizing reads the signal day's execution bar and native ETF limits from its bound release by the same rule (`released_daily_facts`), because the quantities it gives execute on the next session. A next session's risk-warning status is not a released fact: it is a separate knowledge-date read and must be declared by the signal day. The release only stands in for the provider's next-day stamp: a row stamped to be known later than the day after its session keeps the knowledge clock. Only the published chart path can turn the flag on for a chart: the chart facade clears a caller's `released` flag at entry and sets it again once a release is bound for a request without a chosen cutoff. Signals, backtests and research keep the knowledge-date clock above, `CanonicalMarket.get_bars` refuses a released market, and Paper execution still reads by knowledge date.
+## Quarantine & fail-closed boundaries
 
-Missing cutoff or identity metadata is an error for PIT-sensitive paths. Ignoring the cutoff and falling back to whatever is latest is not safe.
+- Rows flagged `adj_status == "SUSPECT_JUMP"` (unexplained non-dividend adjustment jumps) are excluded by default (`include_quarantined=False`) and disclosed on UI/risk-profile endpoints.
+- Missing cutoff, missing calendar coverage, or invalid clock parameters fail closed rather than falling back to latest rows.
 
 ## Version intervals
 
@@ -37,22 +44,12 @@ visible = frame.filter(
 
 If `effective_to == 2026-01-15`, the version is not visible on that date. Boundary tests must cover the last included and first excluded instants.
 
-## Knowledge time
-
-Knowledge time is source-specific and must come from an explicit project contract. Typical interpretations include next-session availability for end-of-day bars, the day after the announcement for filings, and published effective time for index constituents. Do not invent `trade_date + 1` locally when an existing service owns that rule, and never derive it from when this workstation fetched the row.
-
 ## Historical windows
 
-The value computed for decision row `T` must not consume row `T` when that observation is known only after the decision.
+All expression rolling (`ts_mean`, `ts_std`, etc.) and lag (`ts_delay`, `ts_pct_change`) operators evaluate symmetrically over `[T - W + 1, T]` on input frames that `QueryClock` has already truncated to information available at decision time.
 
-- Time-indexed DataFrame rolling: use a left-closed interval.
-- Point-count Expr rolling: shift the series first, then roll.
-
-```python
-safe = pl.col("close").shift(1).rolling_mean(window_size=20).over("instrument_id")
-```
-
-Sort by entity and time before shift or rolling. Validate sparse calendars and group boundaries.
+- For `PRE_OPEN(D)` decisions, `LakeQueryService` excludes bar `D`, so the final visible bar is `D - 1` and rolling/lag expressions naturally consume `[D - W, D - 1]` without hidden `.shift(1)` distortion.
+- Sort by `(instrument_id, trade_date)` before rolling or shifting, and validate sparse calendars and group boundaries.
 
 ## As-of joins
 
@@ -68,18 +65,16 @@ result = decisions.join_asof(
 )
 ```
 
-The join output must retain or trace the selected record's source snapshot.
+## Generation propagation
 
-## Snapshot propagation
-
-Publication and snapshot identity are part of the request and artifact identity. Include them in query DTOs, cache keys, materialization manifests, backtest inputs, lineage, and replay evidence. A cache keyed only by symbol/date can mix two publications inside one run. A source that changes a value replaces it in the next publication, so a comparison that must share data binds one publication.
+Include `(QueryClock, lake_generation_id)` in query cache keys, materialization manifests, backtest inputs, lineage, and replay evidence so distinct generations or clocks are never mixed.
 
 ## Execution timing
 
-Separate signal generation from execution eligibility. If a signal uses T close, it cannot fill at that same close unless the data contract explicitly proves earlier availability and the execution model supports it.
+Separate signal generation (`PRE_OPEN(D)` or prior `POST_CLOSE(D-1)`) from execution fills on session `D`. A signal consuming session `D`'s close cannot fill at session `D`'s close.
 
 ## Future-sentinel test
 
-Create a row, or a changed value for an existing record, whose business time is strictly after the cutoff, with an extreme value. Assert the result is identical with and without that future data. Then add a nearby row just inside the cutoff and assert it is consumed. This pair proves both exclusion and useful inclusion.
+Create a row, or a changed value for an existing record, whose business-time visibility slot is strictly after `clock`, with an extreme value. Assert the result is identical with and without that future data. Then add a nearby row just inside `clock` and assert it is consumed. Verify monotonicity `visible(PRE_OPEN(D)) <= visible(POST_CLOSE(D)) <= visible(PRE_OPEN(D+1))`.
 
 Mark the test `@pytest.mark.pit` and keep a focused regression test beside the owning package.

@@ -6,8 +6,7 @@ import datetime
 from dataclasses import asdict
 from datetime import date
 from pathlib import Path
-from sqlite3 import OperationalError
-from typing import Any, cast
+from typing import Any
 
 import polars as pl
 import typer
@@ -16,7 +15,6 @@ from ditto_application.commands.quality_reconciliation import (
     ReconcileSourcesHandler,
 )
 from ditto_application.config import get_all_datasets
-from ditto_application.processes.ingestion.retry_manager import DEFAULT_MAX_ATTEMPTS
 from ditto_application.processes.materialization.orchestrator import (
     DerivedMaterializationOrchestrator,
 )
@@ -49,14 +47,7 @@ from ditto_platform.foundation.storage.sqlite_backup import (
 )
 
 from ditto_apps.cli.utils.output import output_json_dict, output_json_dicts
-from ditto_apps.jobs.close_run_evidence import close_run_evidence
-from ditto_apps.jobs.close_session import CloseScope, refresh_close_verifications
-from ditto_apps.jobs.eod_evidence import run_eod_readiness_verification
-from ditto_apps.jobs.flows.eod import run_eod_pipeline
-from ditto_apps.jobs.flows.repair import run_sparse_pit_reattestation
-from ditto_apps.registry import create_ingestion_bundle
 from ditto_apps.registry.container import Container, make_app_container
-from ditto_apps.registry.contexts.ingestion import read_repair_holes
 
 app = typer.Typer(help="运维命令")
 
@@ -120,74 +111,6 @@ def verify_sqlite(
     output_json_dict({"status": "completed", **asdict(report)})
 
 
-@app.command("release-repair-key")
-def release_repair_key(
-    dataset: str = typer.Option(..., "--dataset"),
-    source: str = typer.Option(..., "--source"),
-    trade_date: str = typer.Option(..., "--trade-date"),
-    max_attempts: int = typer.Option(DEFAULT_MAX_ATTEMPTS, min=1),
-) -> None:
-    """重置指定失败键的尝试计数，保留已记录的证据。"""
-    if dataset not in _KNOWN_DATASETS:
-        raise typer.BadParameter("未知数据集", param_hint="--dataset")
-    try:
-        day = date.fromisoformat(trade_date).isoformat()
-    except ValueError as error:
-        raise typer.BadParameter("需要 ISO 日期", param_hint="--trade-date") from error
-    with create_ingestion_bundle(source=source.lower()) as bundle:
-        changed = bundle.retry_manager.release_failed_key(
-            dataset, day, max_attempts=max_attempts
-        )
-    output_json_dict(
-        {
-            "dataset": dataset,
-            "source": source.lower(),
-            "trade_date": day,
-            "released": changed,
-        }
-    )
-    if not changed:
-        raise typer.Exit(1)
-
-
-@app.command("audit-repair-holes")
-def audit_repair_holes(
-    start: str = typer.Option(..., "--start", help="起始日期"),
-    end: str = typer.Option(..., "--end", help="结束日期"),
-    dataset: list[str] = typer.Option(..., "--dataset", help="可重复指定数据集"),
-    source: str = typer.Option("tushare", "--source"),
-) -> None:
-    """按正式修补规则普查明确范围内的空洞。"""
-    unknown = set(dataset) - set(_KNOWN_DATASETS)
-    if unknown:
-        raise typer.BadParameter(
-            f"未知数据集 {sorted(unknown)}", param_hint="--dataset"
-        )
-    try:
-        first, last = date.fromisoformat(start), date.fromisoformat(end)
-    except ValueError as error:
-        raise typer.BadParameter("需要 ISO 日期") from error
-    if first > last:
-        raise typer.BadParameter("起始日期晚于结束日期")
-    source = source.lower()
-    try:
-        coverage = read_repair_holes(
-            tuple(dict.fromkeys(dataset)), source, first.isoformat(), last.isoformat()
-        )
-    except (OperationalError, ValueError) as error:
-        raise typer.BadParameter(f"现有状态库无法普查: {error}") from error
-    reports = [
-        {
-            "dataset": name,
-            "expected": expected,
-            "hole_count": len(holes),
-            "dates": holes,
-        }
-        for name, (expected, holes) in coverage.items()
-    ]
-    output_json_dict({"source": source, "start": start, "end": end, "reports": reports})
-
-
 @app.command("restore-sqlite")
 def restore_sqlite(
     backup: Path = typer.Option(..., "--backup", help="已验证的 SQLite 备份路径"),
@@ -204,109 +127,6 @@ def restore_sqlite(
         _output_sqlite_failure("SQLITE_RESTORE_FAILED", error)
         return
     output_json_dict({"status": "completed", **asdict(report)})
-
-
-@app.command("run-eod")
-def run_eod(
-    signal_date: str = typer.Option(..., "--signal-date", help="信号日 YYYY-MM-DD"),
-    strategy_id: str = typer.Option(..., "--strategy-id", help="显式选择活动执行策略"),
-    account_id: str = typer.Option(..., "--account-id", help="显式选择人工交易账户"),
-    factor_data_version_id: str | None = typer.Option(
-        None,
-        "--data-version-id",
-        "--factor-data-version-id",
-        help="策略与因子共同使用的规范发布",
-    ),
-    allow_experimental_data: bool = typer.Option(
-        False,
-        "--allow-experimental-data",
-        help="显式允许实验级数据集进入本次 EOD 策略输入",
-    ),
-) -> None:
-    """运行与 Prefect 共用的 EOD 业务入口并结构化输出结果。"""
-    result = run_eod_pipeline(
-        trade_date=signal_date,
-        strategy_id=strategy_id,
-        account_id=account_id,
-        allow_experimental_data=allow_experimental_data,
-        materialization_data_version_id=factor_data_version_id,
-    )
-    output_json_dict(dict(result))
-    strategies = result.get("strategies", [])
-    if isinstance(strategies, list) and any(
-        isinstance(item, dict)
-        and cast("dict[str, object]", item).get("status")
-        in {"blocked", "failed", "rerun_conflict"}
-        for item in cast("list[object]", strategies)
-    ):
-        raise typer.Exit(1)
-
-
-@app.command("close-run-evidence")
-def close_run_evidence_command(
-    first: str = typer.Option(..., "--from"),
-    last: str = typer.Option(..., "--through"),
-    log_paths: list[Path] | None = typer.Option(None, "--log-path"),
-) -> None:
-    """Read Prefect run measurements and optional local JSONL evidence."""
-    output_json_dict(
-        close_run_evidence(
-            date.fromisoformat(first), date.fromisoformat(last), logs=log_paths or ()
-        )
-    )
-
-
-@app.command("verify-eod")
-def verify_eod(
-    trade_date: str = typer.Option(
-        ..., "--date", help="核验交易日 YYYY-MM-DD (通常为当日)"
-    ),
-    no_retry: bool = typer.Option(False, "--no-retry", help="只核验不重拉缺失数据集"),
-) -> None:
-    """核验 EOD 数据就绪：缺则重拉一次，仍缺发超高优先级告警并退出非零。"""
-    result = run_eod_readiness_verification(trade_date, retry=not no_retry)
-    output_json_dict(result)
-    if result.get("status") == "incomplete":
-        raise typer.Exit(1)
-
-
-@app.command("verify-close-receipt")
-def verify_close_receipt(
-    trade_date: str = typer.Option(..., "--date", help="核验原业务日 YYYY-MM-DD"),
-    scope: list[CloseScope] | None = typer.Option(
-        None, "--scope", help="核验范围 (可重复), 默认核验 A 股与 ETF"
-    ),
-) -> None:
-    """Fully verify the day's published versions and recover missing close receipts."""
-    try:
-        day = date.fromisoformat(trade_date)
-    except ValueError as exc:
-        raise typer.BadParameter(
-            "请使用有效交易日 YYYY-MM-DD", param_hint="--date"
-        ) from exc
-    outcome = (
-        refresh_close_verifications(
-            day,
-            scopes=tuple(dict.fromkeys(scope)),
-        )
-        if scope
-        else refresh_close_verifications(day)
-    )
-    output_json_dict(
-        {
-            "trade_date": outcome.trade_date.isoformat(),
-            "status": outcome.status,
-            "requested_scopes": [scope.value for scope in outcome.requested_scopes],
-            "verified_at": {
-                key: timestamp.isoformat()
-                for key, timestamp in outcome.verified_at.items()
-            },
-            "scope_issues": outcome.scope_issues,
-            "scope_issue_details": outcome.scope_issue_details,
-        }
-    )
-    if outcome.scope_issues:
-        raise typer.Exit(1)
 
 
 @app.command("verify-publications")
@@ -345,59 +165,39 @@ def verify_publications(
         raise typer.Exit(1)
 
 
-@app.command("reattest-sparse-pit")
-def reattest_sparse_pit(
-    dataset: str = typer.Option(
-        ...,
-        "--dataset",
-        help="稀疏 PIT 数据集, 如 balance_sheet",
-    ),
-    signal_date: str = typer.Option(
-        ...,
-        "--signal-date",
-        help="恢复截止信号日 YYYY-MM-DD",
-    ),
-    source: str = typer.Option(
-        "tushare",
-        "--source",
-        help="需要重摄取并核验的具体数据源",
-    ),
-) -> None:
-    """全量重摄取稀疏 PIT 历史并重建可验证 L1/L2 证据。"""
-    result = run_sparse_pit_reattestation(
-        dataset=dataset,
-        signal_date=signal_date,
-        source=source,
-    )
-    output_json_dict(result)
-    if result.get("passed") is not True:
-        raise typer.Exit(1)
-
-
 def _reconcile_primary(
     container: Container, date: str, dataset: str
 ) -> tuple[pl.DataFrame, Path]:
     """按数据集读取主源帧与数据根目录（未配置读取器/由调用方处理空帧）."""
     from ditto_apps.registry.infra.protocol_adapters import (  # noqa: PLC0415
         FinancialReconcileContextProtocol,
-        MarketReaders,
-        MarketService,
     )
 
+    data_root = container.get(Path)
     if dataset == "adj_factor":
         # adj_factor 主源：当日因子帧（比例所需回看窗由 handler 上下文提供）
-        market = container.get(MarketService)
-        return market.get_adj_factors(date, date), container.get(Path)
+        market_query = container.get(MarketQueryFacade)
+        frame = market_query.get_adj_factors(
+            start=date, end=date, allow_experimental_data=True
+        )
+        if not frame.is_empty() and "adj_factor" in frame.columns:
+            frame = frame.filter(pl.col("adj_factor").is_not_null())
+        return frame, data_root
     if dataset == "etf_nav":
         market_query = container.get(MarketQueryFacade)
-        return market_query.get_etf_nav(start=date, end=date), container.get(Path)
+        return market_query.get_etf_nav(start=date, end=date), data_root
     if dataset == "index_daily":
-        readers = container.get(MarketReaders)
-        reader = readers.index_bars
-        if reader is None:
-            typer.secho(f"主源 {dataset} 读取器未配置", fg=typer.colors.RED, err=True)
-            raise typer.Exit(1)
-        return reader.read(start_date=date, end_date=date), reader.data_root
+        market_query = container.get(MarketQueryFacade)
+        return (
+            market_query.find_bars(
+                start=date,
+                end=date,
+                asset_class="index",
+                market_wide=True,
+                allow_experimental_data=True,
+            ),
+            data_root,
+        )
     if dataset in {"income_statement", "balance_sheet", "cash_flow"}:
         # 财务主源：黄金集标的最新有效 vintage（辅源无历史 vintage 查询，
         # as-of 取当日与辅源同基线；DATE 参数仅作报告标签）
@@ -406,12 +206,18 @@ def _reconcile_primary(
             financial_context.latest_statements(
                 dataset, datetime.date.today().isoformat()
             ),
-            container.get(Path),
+            data_root,
         )
-    stock_bars_reader = container.get(MarketReaders).stock_bars
+    market_query = container.get(MarketQueryFacade)
     return (
-        stock_bars_reader.read(start_date=date, end_date=date),
-        stock_bars_reader.data_root,
+        market_query.find_bars(
+            start=date,
+            end=date,
+            asset_class="stock",
+            market_wide=True,
+            allow_experimental_data=True,
+        ),
+        data_root,
     )
 
 

@@ -85,6 +85,8 @@ class TestPrepareInputFrameSuccess:
             "close",
             "open",
             "volume",
+            "market.close",
+            "market.volume",
         }
 
     @pytest.mark.parametrize("namespace", ["market", "etf"])
@@ -109,8 +111,10 @@ class TestPrepareInputFrameSuccess:
         )
         assert result.height == 1
 
-    def test_does_not_add_extra_alias_columns(self) -> None:
-        """Ensure no fallback alias is injected when a dependency exists."""
+    def test_projects_qualified_namespace_columns_for_unambiguous_dependencies(
+        self,
+    ) -> None:
+        """Unambiguous single-dataset bare inputs project to dataset.column names."""
         spec = _make_spec()
         frame = _make_frame("close")
         result = prepare_input_frame(
@@ -118,8 +122,20 @@ class TestPrepareInputFrameSuccess:
             spec=spec,
             dependencies=("market.close",),
         )
-        # Must NOT contain a spurious alias column
-        assert "market.close" not in result.columns
+        assert "market.close" in result.columns
+        assert result["market.close"].to_list() == [1.0]
+
+    def test_raises_on_ambiguous_multi_dataset_bare_collision(self) -> None:
+        """Cross-dataset bare collisions fail closed when only bare close exists."""
+        spec = _make_spec()
+        frame = _make_frame("close")
+        with pytest.raises(MissingDependencyError) as exc_info:
+            prepare_input_frame(
+                frame=frame,
+                spec=spec,
+                dependencies=("market.close", "etf.close"),
+            )
+        assert set(exc_info.value.missing) == {"market.close", "etf.close"}
 
 
 # ---------------------------------------------------------------------------

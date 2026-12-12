@@ -80,7 +80,7 @@ test("approved ETF target fills once through the real Paper ledger", async ({
 	await expect(workspace.getByText(/Paper 会话 .+ 已创建/)).toBeVisible();
 	await workspace.getByLabel("执行日证据截止时间").fill("2026-09-03T16:00");
 	await workspace.getByLabel("执行日数据版本").fill(fixture.execution_version);
-	await workspace.getByLabel("执行日证据截止时间").fill("2026-09-03T14:00");
+	await workspace.getByLabel("执行日证据截止时间").fill("2026-09-02T14:00");
 	await workspace.getByRole("button", { name: "按已批准意图模拟成交" }).click();
 	await expect(workspace.getByRole("alert")).toContainText("Paper 执行失败");
 	await workspace.getByLabel("执行日证据截止时间").fill("2026-09-03T16:00");
@@ -202,7 +202,7 @@ test("restricted ETF cannot enter Paper and returns to tool selection", async ({
 	await expect(workspace.getByRole("alert")).toContainText(
 		"not investable; choose alternatives",
 	);
-	await expect(workspace.getByRole("alert")).toContainText("ETF trading restriction");
+	await expect(workspace.getByRole("alert")).toContainText("Lake v2 lacks the requested ETF bar");
 	// The refusal names the restricted tool by its business ticker.
 	await expect(workspace.getByRole("alert")).toContainText("510301");
 	await expect(workspace.getByRole("alert")).not.toContainText("2000102");
@@ -242,10 +242,38 @@ test("signal and execution ETF publications survive handoff and execution", asyn
 		...common, decision_date: "2026-09-01", knowledge_cutoff: "2026-09-01T09:00:00Z",
         data_version_id: fixture.signal_version,
     };
-    for (const [id, reason] of [[fixture.execution_version, "future"], ["f".repeat(64), "completed"]]) {
-        const rejected = await request.post(`${base}/paper-handoffs`, {
+    for (const [id, reason] of [["lake-v2:etf_daily:gen-999", "drifted"], ["f".repeat(64), "invalid"]]) {
+        const rejectAllocation = `${apiOrigin}/api/v1/portfolio/etf-allocations/composed-reject-${reason}`;
+        const rejectVersion = await post(`${rejectAllocation}/versions`, `save-${reason}`, {
+            asof: "2026-09-01", knowledge_cutoff: "2026-09-01T09:00:00Z",
+            source_snapshot_id: fixture.signal_reference, instrument_ids: [2000101],
+            mode: "equal", cash_weight: "0.5", max_position_weight: "0.5",
+            reason: `reject ${reason} data_version_id`,
+        });
+        const rejectBase = `${rejectAllocation}/versions/${rejectVersion.version_id}`;
+        for (const action of ["submit", "approve"]) {
+            await post(`${rejectBase}/review`, `${action}-${reason}`, {
+                action, actor: "recorded test", reason: "exact version",
+            });
+        }
+        const rejectIdentity = {
+            account_id: "etf-composed-inputs",
+            session_id: `composed-reject-${reason}`,
+            intended_trade_date: "2026-09-02",
+        };
+        const rejectAuth = await post(`${rejectBase}/paper-authorizations`, `auth-${reason}`, {
+            ...rejectIdentity, actor: "recorded test", reason: "isolated Paper rejection check",
+        });
+        const rejected = await request.post(`${rejectBase}/paper-handoffs`, {
             headers: { "Idempotency-Key": `reject-${reason}` },
-            data: { ...handoff, data_version_id: id },
+            data: {
+                ...rejectIdentity,
+                authorization_id: rejectAuth.authorization_id,
+                signal_date: "2026-09-01",
+                decision_date: "2026-09-01",
+                knowledge_cutoff: "2026-09-01T09:00:00Z",
+                data_version_id: id,
+            },
         });
         expect(rejected.status()).toBe(422);
         expect(await rejected.text()).toContain(reason);

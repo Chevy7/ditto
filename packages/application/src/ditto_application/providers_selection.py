@@ -2,18 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from datetime import date, datetime
-from typing import Literal
+from collections.abc import Mapping
 
 from dishka import Provider, Scope, provide
-from ditto_data.catalog.provider_payload import ProviderPayloadReader
-from ditto_data.catalog.snapshot_completion import completed_snapshots
-from ditto_data.catalog.snapshot_reader import SnapshotReadService, SourceTickerResolver
-from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotReader
-from ditto_data.ingestion.partition_state import PartitionLifecycleReader
-from ditto_data.services.canonical_data import CanonicalDataService
-from ditto_data.services.metadata.instrument import SecurityQuery
 from ditto_data.services.metadata_service import MetadataService
 from ditto_features.factors.factor_specs import ALL_FACTOR_SPECS
 from ditto_features.factors.spec import FactorSpec
@@ -29,16 +20,9 @@ from ditto_strategy.selection.policy_store import (
 )
 from ditto_strategy.selection.store import SelectionRunReader, SelectionRunWriter
 
-from ditto_application.exceptions import AppProcessError
-from ditto_application.processes.ingestion.historical_members import (
-    FULL_A_SHARE_HISTORY,
-)
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.processes.selection.assemble_facts import (
     AssembleSelectionFacts,
-    InstrumentIdentityReader,
-    SnapshotCoverageIndex,
-    SnapshotWindow,
-    UniverseSourcesDiscovery,
 )
 from ditto_application.processes.selection.create_research_case import (
     CreateResearchCaseFromSelection,
@@ -50,12 +34,8 @@ from ditto_application.processes.selection.run_industry_and_security_selection i
 from ditto_application.processes.strategy.template_handoff import (
     ProposeStrategyTemplateDraft,
 )
-from ditto_application.queries.historical_universe import (
-    HistoricalUniverseQuery,
-    HistoricalUniverseSources,
-)
+from ditto_application.queries.historical_universe import HistoricalUniverseQuery
 from ditto_application.queries.industry_rotations import IndustryRotationQueryService
-from ditto_application.queries.provider_snapshot import ProviderSnapshotQuery
 from ditto_application.queries.research_cases import ResearchCaseQueryService
 from ditto_application.queries.selection_evidence import (
     IndustryRotationEvidenceQueryFacade,
@@ -65,7 +45,6 @@ from ditto_application.queries.selection_factor_catalog import (
     SelectionFactorCatalogQuery,
 )
 from ditto_application.queries.selection_runs import SelectionRunQueryService
-from ditto_application.queries.snapshot_readiness import SnapshotReadinessQuery
 from ditto_application.queries.strategy_templates import StrategyTemplateCatalogQuery
 from ditto_application.research_case_contracts import (
     ResearchCaseFactory,
@@ -76,161 +55,6 @@ from ditto_application.research_case_contracts import (
 __all__ = ["AppSelectionProvider"]
 
 
-def _metadata_ticker_resolver(metadata: MetadataService) -> SourceTickerResolver:
-    """Resolve replay scopes through the durable PIT source-ticker mapping."""
-
-    def resolve(
-        instrument_ids: Sequence[int],
-        *,
-        source: str,
-        asofs: Sequence[date],
-        cutoff: datetime,
-    ) -> Mapping[str, Mapping[int, str]]:
-        cutoff_text = cutoff.isoformat()
-        resolved_by_date: dict[str, dict[int, str]] = {
-            asof.isoformat(): {} for asof in asofs
-        }
-        for instrument_id in instrument_ids:
-            tickers = metadata.instrument.get_source_tickers(
-                instrument_id,
-                source=source,
-                asofs=[asof.isoformat() for asof in asofs],
-                cutoff=cutoff_text,
-            )
-            for asof in asofs:
-                ticker = tickers.get(asof.isoformat())
-                if ticker is not None:
-                    resolved_by_date[asof.isoformat()][instrument_id] = ticker
-        return resolved_by_date
-
-    return resolve
-
-
-def _metadata_identities(metadata: MetadataService) -> InstrumentIdentityReader:
-    """Serve registry names, PIT source tickers, and PIT ST status."""
-
-    class _MetadataIdentities:
-        def names(
-            self,
-            instrument_ids: Sequence[int],
-            *,
-            asof: date,
-            allow_current_fallback: bool = True,
-        ) -> Mapping[int, str]:
-            # One registry read plus one batched PIT history query; the
-            # registry map doubles as the documented restricted fallback
-            # while the history table lacks evidence for an instrument.
-            frame = metadata.instrument.find_securities(
-                SecurityQuery(asset_class="stock", is_active=None)
-            )
-            known = {
-                int(row["instrument_id"]): str(row["name"])
-                for row in frame.unique(subset=["instrument_id"]).to_dicts()
-                if row["name"] is not None
-            }
-            historical = metadata.instrument.get_stock_names(
-                list(instrument_ids), asof.isoformat()
-            )
-            # Unresolved ids stay absent: the assembler distinguishes a
-            # missing name (ST fact unavailable) from a real one.
-            if allow_current_fallback:
-                return {
-                    instrument_id: name
-                    for instrument_id in instrument_ids
-                    if (
-                        name := historical.get(instrument_id)
-                        or known.get(instrument_id)
-                    )
-                    is not None
-                }
-            # Historical-only resolution: the cross-date band must not be
-            # decided by a current registry name when no PIT record exists.
-            return {
-                instrument_id: name
-                for instrument_id in instrument_ids
-                if (name := historical.get(instrument_id)) is not None
-            }
-
-        def source_tickers(
-            self,
-            instrument_ids: Sequence[int],
-            *,
-            asof: date,
-            cutoff: datetime,
-        ) -> Mapping[int, str]:
-            resolved: dict[int, str] = {}
-            for instrument_id in instrument_ids:
-                ticker = metadata.instrument.get_source_ticker(
-                    instrument_id,
-                    "tushare",
-                    asof.isoformat(),
-                    cutoff=cutoff.isoformat(),
-                )
-                if ticker is not None:
-                    resolved[instrument_id] = ticker
-            return resolved
-
-        def st_status(
-            self,
-            instrument_ids: Sequence[int],
-            *,
-            asof: date,
-            cutoff: datetime | None = None,
-        ) -> Mapping[int, bool]:
-            # 仅返回有 st_change_history 证据的证券；无证据的键缺席，
-            # assemble_facts 据此走名称标记的受限回退。
-            evidence = metadata.instrument.get_st_status_batch(
-                list(instrument_ids),
-                asof.isoformat(),
-                cutoff=cutoff.isoformat() if cutoff is not None else None,
-            )
-            return {
-                instrument_id: bool(row["is_st"])
-                for instrument_id, row in evidence.items()
-            }
-
-    return _MetadataIdentities()
-
-
-def completed_snapshot_index(
-    lifecycle: PartitionLifecycleReader, snapshots: ProviderSnapshotReader
-) -> SnapshotCoverageIndex:
-    """Qualify snapshots through their own ingestion completion evidence."""
-
-    class _CompletedIndex:
-        def _completed(self, dataset_id: str) -> tuple[ProviderSnapshot, ...]:
-            return tuple(
-                snapshot
-                for snapshot in completed_snapshots(
-                    snapshots.list_snapshots(dataset_id=dataset_id), lifecycle
-                )
-                if snapshot.payload_retained
-                # Same restricted-scope rule as covering_snapshots: a
-                # per-ticker/per-exchange request cannot prove the whole
-                # market, so it must not advance the live session (#583).
-                and snapshot.market_wide
-                and not snapshot.known_report_period_gaps
-            )
-
-        def snapshot_ids(self, dataset_id: str) -> tuple[str, ...]:
-            return tuple(
-                snapshot.snapshot_id for snapshot in self._completed(dataset_id)
-            )
-
-        def windows(self, dataset_id: str) -> tuple[SnapshotWindow, ...]:
-            return tuple(
-                SnapshotWindow(
-                    snapshot.snapshot_id,
-                    date.fromisoformat(snapshot.request_start),
-                    date.fromisoformat(snapshot.request_end),
-                    row_count=snapshot.row_count,
-                )
-                for snapshot in self._completed(dataset_id)
-            )
-
-    return _CompletedIndex()
-
-
 class _GovernedFactorRegistry:
     """Serve the governed factor table through the assembly port."""
 
@@ -239,85 +63,6 @@ class _GovernedFactorRegistry:
 
     def get(self, factor_id: str) -> FactorSpec | None:
         return self._specs.get(factor_id)
-
-
-def _index_universe_discovery(
-    index: SnapshotCoverageIndex,
-    metadata: MetadataService,
-) -> UniverseSourcesDiscovery:
-    """
-    Retain the completed registry chains for one universe at a cutoff.
-
-    For the registry-defined A-share market, bind the members observed at the
-    decision cutoff alongside the immutable master and status chains. Other
-    pools still need their own fixed membership evidence to use a narrower roster.
-    """
-
-    def discover(
-        *,
-        universe_id: str,
-        asset_kind: Literal["stock", "etf"],
-        knowledge_cutoff: datetime,
-        as_of: date | None = None,
-    ) -> HistoricalUniverseSources:
-        registry_member_ids: tuple[int, ...] | None = None
-        if asset_kind == "stock":
-            try:
-                members = metadata.universe.get_members_at(
-                    universe_id, knowledge_cutoff, as_of=as_of
-                )
-            except ValueError as exc:
-                raise AppProcessError(
-                    "universe lacks decision-time membership evidence",
-                    details={
-                        "reason": "ASSEMBLY_MEMBERSHIP_EVIDENCE_MISSING",
-                        "universe_id": universe_id,
-                    },
-                ) from exc
-            if not members:
-                raise AppProcessError(
-                    f"unknown universe: {universe_id}",
-                    details={
-                        "reason": "ASSEMBLY_UNIVERSE_UNKNOWN",
-                        "universe_id": universe_id,
-                    },
-                )
-            definition = metadata.universe.get_universe_detail(universe_id)
-            if (
-                universe_id == FULL_A_SHARE_HISTORY
-                and definition is not None
-                and definition.get("universe_type") == "derived"
-                and definition.get("source_ref") == "instrument_registry"
-            ):
-                registry_member_ids = tuple(members)
-            else:
-                registered = set(
-                    metadata.instrument.list_instrument_ids(
-                        asset_class="stock", is_active=None
-                    )
-                )
-                if set(members) != registered:
-                    raise AppProcessError(
-                        "universe membership is narrower than the registered roster "
-                        + "lane; pool rosters need membership snapshots",
-                        details={
-                            "reason": "ASSEMBLY_UNIVERSE_SCOPE_UNSUPPORTED",
-                            "universe_id": universe_id,
-                            "member_count": len(members),
-                            "roster_count": len(registered),
-                        },
-                    )
-        return HistoricalUniverseSources(
-            universe_id=universe_id,
-            asset_kind=asset_kind,
-            master_snapshot_ids=index.snapshot_ids(f"{asset_kind}_basic"),
-            status_snapshot_ids=index.snapshot_ids(
-                "stock_status" if asset_kind == "stock" else "etf_daily",
-            ),
-            registry_member_ids=registry_member_ids,
-        )
-
-    return discover
 
 
 class AppSelectionProvider(Provider):
@@ -347,36 +92,25 @@ class AppSelectionProvider(Provider):
     def selection_workspace_facade(
         self,
         process: RunIndustryAndSecuritySelection,
-        readiness: SnapshotReadinessQuery,
-        historical_universe: HistoricalUniverseQuery,
-        canonical: CanonicalDataService,
+        lake_market: LakeMarketReader,
     ) -> SelectionWorkspaceFacade:
         """Expose typed create-selection requests to transport adapters."""
         return SelectionWorkspaceFacade(
             process,
-            readiness=readiness,
-            historical_universe=historical_universe,
-            canonical=canonical,
+            lake_market=lake_market,
         )
 
     @provide
     def assemble_selection_facts(
         self,
-        canonical: CanonicalDataService,
-        historical_universe: HistoricalUniverseQuery,
+        lake_market: LakeMarketReader,
         metadata: MetadataService,
-        lifecycle: PartitionLifecycleReader,
-        snapshots: ProviderSnapshotReader,
     ) -> AssembleSelectionFacts:
-        """Assemble policy-only selection requests from completed evidence."""
-        index = completed_snapshot_index(lifecycle, snapshots)
+        """Assemble policy-only selection requests from Lake v2 QueryClock evidence."""
         return AssembleSelectionFacts(
-            provider=canonical,
-            history=historical_universe,
-            discover_sources=_index_universe_discovery(index, metadata),
-            identities=_metadata_identities(metadata),
+            lake_market=lake_market,
+            metadata=metadata,
             factors=_GovernedFactorRegistry(ALL_FACTOR_SPECS),
-            snapshots=index,
         )
 
     @provide
@@ -455,52 +189,9 @@ class AppSelectionProvider(Provider):
         return SelectionRunEvidenceQueryFacade(reader)
 
     @provide
-    def snapshot_readiness_query(
-        self,
-        snapshots: ProviderSnapshotReader,
-        lifecycle: PartitionLifecycleReader,
-    ) -> SnapshotReadinessQuery:
-        """Reuse durable data evidence for both selection checks and previews."""
-        return SnapshotReadinessQuery(snapshots, lifecycle)
-
-    @provide
-    def provider_snapshot_query(
-        self,
-        snapshots: ProviderSnapshotReader,
-        payloads: ProviderPayloadReader,
-        lifecycle: PartitionLifecycleReader,
-        readiness: SnapshotReadinessQuery,
-        metadata: MetadataService,
-    ) -> ProviderSnapshotQuery:
-        """Bind exact replay to data-owned immutable reads and current qualification."""
-        return ProviderSnapshotQuery(
-            SnapshotReadService(snapshots, payloads, lifecycle),
-            readiness,
-            ticker_resolver=_metadata_ticker_resolver(metadata),
-        )
-
-    @provide
     def historical_universe_query(
         self,
-        snapshots: ProviderSnapshotReader,
-        payloads: ProviderPayloadReader,
-        lifecycle: PartitionLifecycleReader,
-        readiness: SnapshotReadinessQuery,
-        metadata: MetadataService,
-        canonical: CanonicalDataService,
+        lake_market: LakeMarketReader,
     ) -> HistoricalUniverseQuery:
-        """Resolve qualified historical scopes from completed retained evidence."""
-
-        def resolve_tickers(
-            source_tickers: list[str], *, source: str, asof: str
-        ) -> dict[str, int]:
-            return metadata.instrument.resolve_instrument_ids_batch(
-                source_tickers, source=source, asof=asof
-            )
-
-        return HistoricalUniverseQuery(
-            SnapshotReadService(snapshots, payloads, lifecycle),
-            readiness,
-            ticker_resolver=resolve_tickers,
-            canonical=canonical,
-        )
+        """Resolve qualified historical scopes from Lake v2 QueryClock evidence."""
+        return HistoricalUniverseQuery(lake_market)

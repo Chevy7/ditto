@@ -271,9 +271,6 @@ class TestDefaultMetadataMaturityAssignments:
             "valuation_metrics",
             "margin_trading",
             "pledge_ratio",
-            # #434 四组增补
-            "futures_daily",
-            "futures_basic",
             "earnings_forecast",
             "earnings_express",
             "index_valuation",
@@ -281,21 +278,14 @@ class TestDefaultMetadataMaturityAssignments:
             "etf_nav",
             # #517 涨跌停价格
             "stock_limit",
-            "etf_limit",
-            # #518-#523 十数据集增补
+            # #518-#523 增补
             "moneyflow",
             "limit_list",
             "top_list",
             "top_inst",
-            "hk_hold",
-            "hsgt_top10",
             "fina_indicator",
             "fund_share",
-            "fund_portfolio",
             "cyq_perf",
-            # #627 前十股东两榜
-            "top10_holders",
-            "top10_floatholders",
         }
     )
 
@@ -565,9 +555,6 @@ class TestR2DataProductContracts:
             "fx_daily",
             "namechange",
             "st_history",
-            # #434 四组增补
-            "futures_daily",
-            "futures_basic",
             "earnings_forecast",
             "earnings_express",
             "index_valuation",
@@ -575,21 +562,14 @@ class TestR2DataProductContracts:
             "etf_nav",
             # #517 涨跌停价格
             "stock_limit",
-            "etf_limit",
-            # #518-#523 十数据集增补
+            # #518-#523 增补
             "moneyflow",
             "limit_list",
             "top_list",
             "top_inst",
-            "hk_hold",
-            "hsgt_top10",
             "fina_indicator",
             "fund_share",
-            "fund_portfolio",
             "cyq_perf",
-            # #627 前十股东两榜
-            "top10_holders",
-            "top10_floatholders",
             # #408 维护者确认的 ETF 参考事实（配置源）
             "etf_reference",
         }

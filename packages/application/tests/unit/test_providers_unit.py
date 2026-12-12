@@ -52,7 +52,6 @@ from ditto_application.processes.experiments.worker import (
     ResearchExperimentWorker,
     ResearchFoldRunner,
 )
-from ditto_application.processes.ingestion.frozen_history import FreezeScratchLayout
 from ditto_application.processes.materialization.orchestrator import (
     DerivedMaterializationOrchestrator,
     MaterializationRuntimePorts,
@@ -100,12 +99,7 @@ from ditto_data.catalog import InMemoryDataCatalog
 from ditto_data.config.data_source import DataSourceSettings
 from ditto_data.config.data_store import DataStoreSettings
 from ditto_data.di import (
-    CapitalProvider,
-    FundamentalProvider,
     LakeV2DataProvider,
-    MacroProvider,
-    MarketProvider,
-    MetadataProvider,
     QualityProvider,
     RuntimeProvider,
 )
@@ -178,11 +172,6 @@ class _TestConfigProvider(Provider):
         return TradingSettings()
 
     @provide
-    def freeze_scratch_layout(self) -> FreezeScratchLayout:
-        """提供测试用冻结 scratch 布局（票 local-002，隔离在 data root 下）。"""
-        return FreezeScratchLayout(self._data_root / "freeze-scratch")
-
-    @provide
     def artifact_file_layout(self) -> ArtifactFileLayout:
         """提供测试用证据文件布局（票 local-034，隔离在 data root 下）。"""
         return ArtifactFileLayout(self._data_root / "strategy-artifacts")
@@ -199,8 +188,6 @@ class _TestConfigProvider(Provider):
 
 
 def _sources_provider() -> Provider:
-    from ditto_data.sources.sina.source import SinaSource
-
     class SourcesProvider(Provider):
         scope = Scope.APP
 
@@ -211,10 +198,6 @@ def _sources_provider() -> Provider:
         @provide
         def exchange_transformers(self) -> ExchangeTransformers:
             return ExchangeTransformers(tushare=MagicMock())
-
-        @provide
-        def sina_source(self) -> SinaSource | None:
-            return None  # #436：新浪源在集成容器里以关闭形态注入
 
     return SourcesProvider()
 
@@ -649,20 +632,20 @@ class TestAppProviderStructure:
         provider = AppProcessProvider()
         patrol = MagicMock()
         metadata = MagicMock()
-        verifier = MagicMock()
+        lake_market = MagicMock()
         alert_manager = MagicMock()
 
         coordinator = provider.quality_batch_coordinator(
             quality_patrol_service=patrol,
             metadata_facade=metadata,
-            evidence_verifier=verifier,
+            lake_market=lake_market,
             alert_manager=alert_manager,
         )
 
         assert isinstance(coordinator, QualityBatchCoordinator)
         assert coordinator._patrol is patrol
         assert coordinator._metadata is metadata
-        assert coordinator._evidence_verifier is verifier
+        assert coordinator._lake_market is lake_market
         assert coordinator._alert_manager is alert_manager
 
     def test_quality_completeness_provider_wires_market_facade(self) -> None:
@@ -677,7 +660,7 @@ class TestAppProviderStructure:
     def test_signal_package_provider_reuses_sizing_snapshot_and_runtime_ports(
         self,
     ) -> None:
-        """Publisher 必须复用带 sizing 的 snapshot，并注入 fill/date 事实源。"""
+        """Publisher 必须复用带 sizing 的 snapshot，并注入 fill/date/lake 事实源。"""
         provider_source = AppProcessProvider.__dict__["signal_package_publisher"]
         signature = inspect.signature(provider_source.origin)
 
@@ -688,7 +671,7 @@ class TestAppProviderStructure:
             "fill_port",
             "date_resolver",
             "artifact_service",
-            "canonical_data",
+            "lake_market",
         ]
 
     def test_materialization_orchestrator_provider_accepts_runtime_ports(self) -> None:
@@ -723,57 +706,50 @@ class TestAppProviderStructure:
         assert expected.issubset(method_names)
 
     def test_lineage_query_facade_receives_data_readers(self) -> None:
-        """LineageQueryFacade 应接收 lineage/catalog/快照读取端口。"""
+        """LineageQueryFacade 应接收 lineage/catalog/Lake v2 读取端口。"""
         provider = AppStrategyQueryProvider()
         lineage_reader = InMemoryDataLineage()
         catalog_reader = InMemoryDataCatalog()
-        snapshots = _SnapshotReaderStub()
+        lake_market = MagicMock()
         facade = provider.lineage_query_facade(
             run_service=MagicMock(),
             data_lineage_reader=lineage_reader,
             data_catalog_reader=catalog_reader,
-            provider_snapshots=snapshots,
+            lake_market=lake_market,
         )
 
         assert isinstance(facade, LineageQueryFacade)
         assert facade._data_lineage_reader is lineage_reader
         assert facade._data_catalog_reader is catalog_reader
-        assert facade._provider_snapshots is snapshots
+        assert facade._lake_market is lake_market
 
     def test_catalog_query_facade_receives_data_catalog_reader(self) -> None:
-        """CatalogQueryFacade 应接收 catalog reader 与 snapshot 完成事实端口。"""
+        """CatalogQueryFacade 应接收 catalog reader 与 Lake v2 读取端口。"""
         provider = AppMarketQueryProvider()
         reader = InMemoryDataCatalog()
-        snapshots = MagicMock()
-        lifecycle = MagicMock()
-        coverage = MagicMock()
+        lake_market = MagicMock()
         facade = provider.catalog_query_facade(
             data_catalog_reader=reader,
-            snapshots=snapshots,
-            lifecycle=lifecycle,
-            source_health_reader=MagicMock(),
-            market=MagicMock(),
-            metadata=MagicMock(),
-            coverage=coverage,
+            lake_market=lake_market,
         )
 
         assert isinstance(facade, CatalogQueryFacade)
         assert facade._data_catalog_reader is reader
-        assert facade._snapshot_reader is snapshots
-        assert facade._lifecycle_reader is lifecycle
-        assert facade._fund_share_assess is coverage.catalog_coverage
+        assert facade._lake_market is lake_market
 
     def test_ingestion_status_query_facade_receives_data_catalog_reader(self) -> None:
-        """IngestionStatusQueryFacade 应接收 catalog reader 以暴露 freshness."""
+        """IngestionStatusQueryFacade 应接收 Lake v2 与 catalog reader."""
         provider = AppMarketQueryProvider()
         reader = InMemoryDataCatalog()
+        lake_market = MagicMock()
         facade = provider.ingestion_status_query_facade(
-            ingestion_log_store=MagicMock(),
+            lake_market=lake_market,
             data_catalog_reader=reader,
         )
 
         assert isinstance(facade, IngestionStatusQueryFacade)
         assert facade._data_catalog_reader is reader
+        assert facade._lake_market is lake_market
 
 
 # ---------------------------------------------------------------------------
@@ -802,12 +778,7 @@ class TestAppProviderIntegration:
             _sources_provider(),
             _GoldenNoneProvider(),
             RuntimeProvider(),
-            MetadataProvider(),
-            MarketProvider(),
-            CapitalProvider(),
-            FundamentalProvider(),
             LakeV2DataProvider(),
-            MacroProvider(),
             FeaturesStorageProvider(),
             AnalysisStorageProvider(),
             ExecutionStorageProvider(),

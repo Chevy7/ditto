@@ -1,0 +1,1855 @@
+"""Unit & PIT future-sentinel tests for Today v2, Markets v2, and Risk Profile."""
+
+from __future__ import annotations
+
+import math
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+import polars as pl
+import pytest
+from ditto_application.exceptions import AppQueryError
+from ditto_application.queries.instrument_risk_profile import (
+    InstrumentRiskProfileQueryService,
+)
+from ditto_application.queries.markets_v2 import (
+    CANONICAL_ETF_ASSET_CLASSES,
+    MarketsV2QueryService,
+)
+from ditto_application.queries.today_summary import TodaySummaryQueryService
+from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.state.control_store import (
+    DQAnomalyInput,
+    InstrumentMasterRow,
+    StateControlStore,
+)
+from ditto_kernel.identity import InstrumentId
+from ditto_kernel.query_clock import QueryClock
+from ditto_portfolio.account_ledger import (
+    AccountDefinition,
+    AccountEvent,
+    AccountEventDraft,
+    AccountEventSource,
+    AccountEventType,
+    AccountKind,
+    create_account_event,
+)
+
+
+class _InMemoryAccountJournal:
+    """Minimal deterministic AccountEventJournalPort for unit tests."""
+
+    def __init__(self) -> None:
+        self._accounts: dict[str, AccountDefinition] = {}
+        self._events: dict[str, list[AccountEvent]] = {}
+
+    def create_account(self, account: AccountDefinition) -> AccountDefinition:
+        self._accounts.setdefault(account.account_id, account)
+        self._events.setdefault(account.account_id, [])
+        return self._accounts[account.account_id]
+
+    def get_account(self, account_id: str) -> AccountDefinition | None:
+        return self._accounts.get(account_id)
+
+    def list_accounts(self) -> tuple[AccountDefinition, ...]:
+        return tuple(self._accounts[k] for k in sorted(self._accounts))
+
+    def append(self, event: AccountEvent) -> AccountEvent:
+        self._events.setdefault(event.account_id, []).append(event)
+        return event
+
+    def append_if_revision(
+        self,
+        event: AccountEvent,
+        *,
+        expected_ledger_hash: str,
+    ) -> AccountEvent:
+        del expected_ledger_hash
+        return self.append(event)
+
+    def get_event(self, account_id: str, event_id: str) -> AccountEvent | None:
+        for ev in self._events.get(account_id, ()):
+            if ev.event_id == event_id:
+                return ev
+        return None
+
+    def find_by_idempotency_key(
+        self,
+        account_id: str,
+        idempotency_key: str,
+    ) -> AccountEvent | None:
+        for ev in self._events.get(account_id, ()):
+            if ev.idempotency_key == idempotency_key:
+                return ev
+        return None
+
+    def list_events(self, account_id: str) -> tuple[AccountEvent, ...]:
+        return tuple(self._events.get(account_id, ()))
+
+
+def _build_lake(
+    tmp_path: Path,
+) -> tuple[StateControlStore, LakePartitionWriter, LakeQueryService]:
+    store = StateControlStore(tmp_path / "state")
+    lake_root = tmp_path / "data" / "lake"
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    reader = LakePartitionReader(lake_root=lake_root)
+    cache = LakeHotCache(reader=reader, control_store=store)
+    query_svc = LakeQueryService(cache=cache, control_store=store)
+    return store, writer, query_svc
+
+
+def _seed_weekdays_calendar(
+    store: StateControlStore,
+    start: date,
+    end: date,
+) -> list[date]:
+    days: list[tuple[date, bool]] = []
+    open_days: list[date] = []
+    curr = start
+    while curr <= end:
+        is_open = curr.weekday() < 5
+        days.append((curr, is_open))
+        if is_open:
+            open_days.append(curr)
+        curr += timedelta(days=1)
+    store.upsert_trading_calendar("SSE", days)
+    return open_days
+
+
+def _seed_390_account_journal() -> _InMemoryAccountJournal:
+    journal = _InMemoryAccountJournal()
+    account = AccountDefinition(
+        account_id="manual-main",
+        kind=AccountKind.MANUAL,
+        name="主力手工账户",
+        currency="CNY",
+        opened_at=datetime(2026, 6, 1, tzinfo=UTC),
+    )
+    journal.create_account(account)
+
+    def _ev(
+        event_id: str,
+        event_type: AccountEventType,
+        trade_date: str,
+        *,
+        instrument_id: InstrumentId | None = None,
+        quantity: Decimal = Decimal("0"),
+        price: Decimal = Decimal("0"),
+        gross_amount: Decimal = Decimal("0"),
+        fees: Decimal = Decimal("0"),
+        tax: Decimal = Decimal("0"),
+        net_cash: Decimal | None = None,
+    ) -> AccountEvent:
+        return create_account_event(
+            account=account,
+            draft=AccountEventDraft(
+                event_id=event_id,
+                event_type=event_type,
+                trade_date=trade_date,
+                settlement_date=trade_date,
+                recorded_at=datetime(2026, 6, 2, 16, 0, tzinfo=UTC),
+                idempotency_key=f"k-{event_id}",
+                actor="user",
+                source=AccountEventSource.MANUAL_ENTRY,
+                instrument_id=instrument_id,
+                quantity=quantity,
+                price=price,
+                gross_amount=gross_amount,
+                fees=fees,
+                tax=tax,
+                net_cash=net_cash,
+            ),
+        )
+
+    inst_a = InstrumentId(100001)
+    inst_b = InstrumentId(100002)
+    for ev in (
+        _ev(
+            "e1",
+            AccountEventType.OPENING_CASH,
+            "2026-06-01",
+            gross_amount=Decimal("10000.00"),
+            net_cash=Decimal("10000.00"),
+        ),
+        _ev(
+            "e2",
+            AccountEventType.OPENING_POSITION,
+            "2026-06-01",
+            instrument_id=inst_a,
+            quantity=Decimal("100"),
+            price=Decimal("10.00"),
+            gross_amount=Decimal("1000.00"),
+            net_cash=Decimal("0.00"),
+        ),
+        _ev(
+            "e3",
+            AccountEventType.OPENING_POSITION,
+            "2026-06-01",
+            instrument_id=inst_b,
+            quantity=Decimal("100"),
+            price=Decimal("20.00"),
+            gross_amount=Decimal("2000.00"),
+            net_cash=Decimal("0.00"),
+        ),
+        _ev(
+            "e4",
+            AccountEventType.DEPOSIT,
+            "2026-06-02",
+            gross_amount=Decimal("1000.00"),
+            net_cash=Decimal("1000.00"),
+        ),
+        _ev(
+            "e5",
+            AccountEventType.SELL,
+            "2026-06-02",
+            instrument_id=inst_a,
+            quantity=Decimal("50"),
+            price=Decimal("13.00"),
+            gross_amount=Decimal("650.00"),
+            fees=Decimal("6.00"),
+            tax=Decimal("4.00"),
+            net_cash=Decimal("640.00"),
+        ),
+    ):
+        journal.append(ev)
+    return journal
+
+
+def _eq_row(
+    iid: int,
+    td: date,
+    ts_code: str,
+    close: float,
+    pre_close: float,
+    *,
+    amount: float = 1_000_000.0,
+    volume: float = 100_000.0,
+    is_suspended: bool = False,
+    is_st: bool = False,
+    is_limit_up: bool = False,
+    is_limit_down: bool = False,
+    adj_status: str = "OK",
+) -> dict[str, object]:
+    return {
+        "instrument_id": iid,
+        "trade_date": td,
+        "ts_code": ts_code,
+        "board": "MAIN",
+        "open": pre_close,
+        "high": max(close, pre_close),
+        "low": min(close, pre_close),
+        "close": close,
+        "pre_close": pre_close,
+        "volume": volume,
+        "amount": amount,
+        "adj_factor": 1.0,
+        "up_limit": pre_close * 1.1,
+        "down_limit": pre_close * 0.9,
+        "limit_rule": "10pct",
+        "is_suspended": is_suspended,
+        "is_st": is_st,
+        "is_limit_up": is_limit_up,
+        "is_limit_down": is_limit_down,
+        "is_one_word_limit": False,
+        "adj_status": adj_status,
+        "source": "tushare",
+    }
+
+
+@pytest.mark.unit
+def test_empty_lake_returns_data_available_false_without_date_today(
+    tmp_path: Path,
+) -> None:
+    """All v2 query services fail closed to data_available=False on empty lake."""
+    store, _writer, lake_query = _build_lake(tmp_path)
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=100001,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="平安银行",
+                asset_class="stock",
+                exchange="SZSE",
+            )
+        ]
+    )
+
+    today_svc = TodaySummaryQueryService(lake_query=lake_query, control_store=store)
+    summary = today_svc.get_summary()
+    assert summary.clock is None
+    assert summary.data_available is False
+    assert summary.market_breadth.valid_count == 0
+    assert summary.account_pnl is None
+
+    markets_svc = MarketsV2QueryService(lake_query=lake_query, control_store=store)
+    macro = markets_svc.get_macro_quadrants()
+    assert macro.clock is None
+    assert macro.data_available is False
+    heatmap = markets_svc.get_industry_heatmap()
+    assert heatmap.clock is None
+    assert heatmap.data_available is False
+    etf_rot = markets_svc.get_etf_rotation()
+    assert etf_rot.clock is None
+    assert etf_rot.data_available is False
+    assert tuple(g.asset_class_group for g in etf_rot.groups) == (
+        CANONICAL_ETF_ASSET_CLASSES
+    )
+
+    risk_svc = InstrumentRiskProfileQueryService(
+        lake_query=lake_query, control_store=store
+    )
+    profile = risk_svc.get_risk_profile(100001)
+    assert profile.clock is None
+    assert profile.data_available is False
+
+    with pytest.raises(AppQueryError):
+        risk_svc.get_risk_profile(999999)
+
+
+def _seed_today_summary_lake(
+    store: StateControlStore,
+    writer: LakePartitionWriter,
+    d1: date,
+    d2: date,
+    d3: date,
+) -> None:
+    _seed_weekdays_calendar(store, date(2026, 5, 25), date(2026, 6, 12))
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=100001,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="平安银行",
+                asset_class="stock",
+                exchange="SZSE",
+            ),
+            InstrumentMasterRow(
+                instrument_id=100002,
+                ts_code="600519.SH",
+                ticker="600519",
+                name="贵州茅台",
+                asset_class="stock",
+                exchange="SSE",
+            ),
+            InstrumentMasterRow(
+                instrument_id=100003,
+                ts_code="000002.SZ",
+                ticker="000002",
+                name="万科A",
+                asset_class="stock",
+                exchange="SZSE",
+            ),
+            InstrumentMasterRow(
+                instrument_id=100004,
+                ts_code="920627.BJ",
+                ticker="920627",
+                name="北交样例",
+                asset_class="stock",
+                exchange="BSE",
+            ),
+        ]
+    )
+
+    eq_rows = [
+        _eq_row(100001, d1, "000001.SZ", 10.0, 9.8, amount=2e8),
+        _eq_row(100002, d1, "600519.SH", 20.0, 20.0, amount=3e8),
+        # Day 2: A +30%, B +5%, C -2%, D suspended + quarantined
+        _eq_row(100001, d2, "000001.SZ", 13.0, 10.0, amount=5e8, is_limit_up=True),
+        _eq_row(100002, d2, "600519.SH", 21.0, 20.0, amount=4e8),
+        _eq_row(100003, d2, "000002.SZ", 9.8, 10.0, amount=1e8),
+        _eq_row(
+            100004,
+            d2,
+            "920627.BJ",
+            15.0,
+            15.0,
+            amount=0.0,
+            volume=0.0,
+            is_suspended=True,
+            adj_status="SUSPECT_JUMP",
+        ),
+        # Future sentinel on d3 with extreme price & turnover
+        _eq_row(100001, d3, "000001.SZ", 99.0, 13.0, amount=9.9e11),
+    ]
+    writer.write_partition("equity_daily", pl.DataFrame(eq_rows), partition_key="2026")
+    writer.write_partition(
+        "smart_limit_list",
+        pl.DataFrame(
+            {
+                "instrument_id": [100001, 100003, 100001],
+                "trade_date": [d2, d2, d3],
+                "ts_code": ["000001.SZ", "000002.SZ", "000001.SZ"],
+                "limit_type": ["U", "D", "U"],
+                "close": [13.0, 9.0, 99.0],
+                "pct_change": [0.10, -0.10, 0.10],
+                "amount": [5e8, 1e8, 9e8],
+                "limit_amount": [1e7, 1e7, 1e7],
+                "open_times": [0, 0, 0],
+                "limit_times": [1, 1, 2],
+            }
+        ),
+        partition_key="2026",
+    )
+    writer.write_partition(
+        "index_daily",
+        pl.DataFrame(
+            {
+                "index_code": [
+                    "000300.SH",
+                    "000905.SH",
+                    "000852.SH",
+                    "399006.SZ",
+                    "000300.SH",
+                ],
+                "trade_date": [d2, d2, d2, d2, d3],
+                "market": ["CN", "CN", "CN", "CN", "CN"],
+                "open": [3500.0, 5200.0, 5600.0, 1900.0, 9999.0],
+                "high": [3550.0, 5250.0, 5650.0, 1950.0, 9999.0],
+                "low": [3480.0, 5180.0, 5580.0, 1890.0, 9999.0],
+                "close": [3535.0, 5226.0, 5656.0, 1938.0, 9999.0],
+                "pre_close": [3500.0, 5200.0, 5600.0, 1900.0, 3535.0],
+                "volume": [1e8, 1e8, 1e8, 1e8, 9e9],
+                "amount": [2.5e11, 1.5e11, 2.0e11, 1.8e11, 9e12],
+                "pct_change": [0.01, 0.005, 0.01, 0.02, 1.82],
+            }
+        ),
+        partition_key="2026",
+    )
+    writer.write_partition(
+        "macro_cn_macro",
+        pl.DataFrame(
+            {
+                "indicator_code": ["CN_BOND_YIELD_10Y", "CN_BOND_YIELD_10Y"],
+                "obs_date": [d2, d3],
+                "period_end": [d2, d3],
+                "available_date": [d2, d3],
+                "value": [0.02, 0.99],
+                "frequency": ["daily", "daily"],
+                "source": ["eastmoney", "eastmoney"],
+            }
+        ),
+    )
+    writer.write_partition(
+        "macro_us_fred",
+        pl.DataFrame(
+            {
+                "indicator_code": [
+                    "US_BOND_YIELD_10Y",
+                    "US_FED_BALANCE_SHEET",
+                    "US_TREASURY_TGA",
+                    "US_FED_ON_RRP",
+                    "US_BOND_YIELD_10Y",
+                ],
+                "series_id": ["DGS10", "WALCL", "WTREGEN", "RRPONTSYD", "DGS10"],
+                "obs_date": [d1, d1, d1, d1, d2],
+                "realtime_start": [d1, d1, d1, d1, d2],
+                "realtime_end": [date(9999, 12, 31)] * 5,
+                "value": [4.25, 7_200_000.0, 700_000.0, 300.0, 99.0],
+                "need_pit": [False] * 5,
+                "frequency": ["daily", "weekly", "weekly", "daily", "daily"],
+                "unit": ["%", "百万美元", "百万美元", "十亿美元", "%"],
+            }
+        ),
+    )
+    writer.write_partition(
+        "index_valuation",
+        pl.DataFrame(
+            {
+                "index_code": ["000300.SH", "000300.SH"],
+                "trade_date": [d2, d3],
+                "total_mv": [5e13, 9e13],
+                "float_mv": [3e13, 9e13],
+                "pe": [12.0, 99.0],
+                "pe_ttm": [12.5, 99.0],
+                "pb": [1.3, 9.9],
+                "turnover_rate": [0.01, 0.99],
+            }
+        ),
+    )
+
+
+def _assert_390_pnl_reconciliation(pnl: object) -> None:
+    from ditto_application.queries.today_summary import TodayAccountPnlView
+
+    assert isinstance(pnl, TodayAccountPnlView)
+    assert pnl.account_id == "manual-main"
+    assert pnl.prev_as_of == "2026-06-01"
+    assert pnl.as_of == "2026-06-02"
+    assert pnl.prev_equity == Decimal("13000.00")
+    assert pnl.curr_equity == Decimal("14390.00")
+    assert pnl.equity_change == Decimal("1390.00")
+    assert pnl.gross_holding_pnl == Decimal("400.00")
+    assert pnl.fees_and_taxes == Decimal("-10.00")
+    assert pnl.daily_holding_pnl_after_fees == Decimal("390.00")
+    assert pnl.net_external_flow == Decimal("1000.00")
+    assert pnl.reconciles is True
+    assert pnl.valuation_complete is True
+    by_id = {c.instrument_id: c for c in pnl.contributions}
+    assert by_id[100001].sold_contribution == Decimal("150.00")
+    assert by_id[100001].held_contribution == Decimal("150.00")
+    assert by_id[100001].pre_fee_pnl == Decimal("300.00")
+    assert by_id[100002].pre_fee_pnl == Decimal("100.00")
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_today_summary_390_reconciliation_macro_alerts_and_pit_sentinel(
+    tmp_path: Path,
+) -> None:
+    """Verify Today v2 +390 vs +1,390 reconciliation, breadth, macro, and PIT."""
+    store, writer, lake_query = _build_lake(tmp_path)
+    d1, d2, d3 = date(2026, 6, 1), date(2026, 6, 2), date(2026, 6, 3)
+    _seed_today_summary_lake(store, writer, d1, d2, d3)
+
+    journal = _seed_390_account_journal()
+    svc = TodaySummaryQueryService(
+        lake_query=lake_query,
+        control_store=store,
+        account_journal=journal,
+    )
+
+    # At POST_CLOSE(d2), d3 sentinels and d2 US close must not leak.
+    summary = svc.get_summary(
+        clock=QueryClock.post_close(d2),
+        watchlist_ids=[100001, 100004],
+    )
+    assert summary.data_available is True
+    assert summary.clock == QueryClock.post_close(d2)
+
+    assert summary.market_breadth.trade_date == d2
+    assert summary.market_breadth.up_count == 2
+    assert summary.market_breadth.down_count == 1
+    assert summary.market_breadth.flat_count == 0
+    assert summary.market_breadth.valid_count == 3
+    assert summary.market_breadth.up_ratio == pytest.approx(2 / 3)
+    assert summary.market_breadth.total_turnover_cny == pytest.approx(1.0e9)
+    assert summary.market_breadth.limit_up_count == 1
+    assert summary.market_breadth.limit_down_count == 1
+    assert len(summary.market_breadth.core_indices) == 4
+    assert summary.market_breadth.core_indices[0].close == pytest.approx(3535.0)
+
+    _assert_390_pnl_reconciliation(summary.account_pnl)
+
+    pulse = summary.macro_pulse
+    assert pulse.cn_10y_yield == pytest.approx(0.02)
+    assert pulse.us_10y_yield == pytest.approx(0.0425)
+    assert pulse.cn_us_10y_spread == pytest.approx(0.02 - 0.0425)
+    assert pulse.fed_net_liquidity_bn_usd == pytest.approx(6200.0)
+    assert pulse.csi300_pe_ttm == pytest.approx(12.5)
+    assert pulse.csi300_erp == pytest.approx(0.08 - 0.02)
+
+    alert_map = {a.instrument_id: a for a in summary.watchlist_alerts}
+    assert "LARGE_MOVE_UP" in alert_map[100001].alert_flags
+    assert "LIMIT_UP" in alert_map[100001].alert_flags
+    assert "ADJ_QUARANTINED" in alert_map[100004].alert_flags
+    assert "SUSPENDED" in alert_map[100004].alert_flags
+
+    pre_d3 = svc.get_summary(clock=QueryClock.pre_open(d3))
+    assert pre_d3.market_breadth.trade_date == d2
+    assert pre_d3.macro_pulse.us_10y_yield == pytest.approx(0.99)
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_markets_macro_quadrants_unit_normalization_and_alfred_vintages(
+    tmp_path: Path,
+) -> None:
+    """Verify Q1-Q4 math, Fed liquidity unit normalization, and ALFRED PIT vintages."""
+    store, writer, lake_query = _build_lake(tmp_path)
+    _seed_weekdays_calendar(store, date(2026, 4, 1), date(2026, 7, 10))
+
+    d1, d2, d3, d4 = (
+        date(2026, 6, 1),
+        date(2026, 6, 2),
+        date(2026, 6, 3),
+        date(2026, 6, 4),
+    )
+    writer.write_partition(
+        "index_valuation",
+        pl.DataFrame(
+            {
+                "index_code": ["000300.SH", "000300.SH", "000300.SH", "000300.SH"],
+                "trade_date": [d1, d2, d3, d4],
+                "total_mv": [5e13, 5e13, 5e13, 5e13],
+                "float_mv": [3e13, 3e13, 3e13, 3e13],
+                "pe": [12.0, 11.0, 10.0, 5.0],
+                # Earnings yield: 0.08, 0.09, 0.10, and future 0.20
+                "pe_ttm": [12.5, 11.1111111111, 10.0, 5.0],
+                "pb": [1.3, 1.3, 1.3, 1.3],
+                "turnover_rate": [0.01, 0.01, 0.01, 0.01],
+            }
+        ),
+    )
+    writer.write_partition(
+        "macro_cn_macro",
+        pl.DataFrame(
+            {
+                "indicator_code": ["CN_BOND_YIELD_10Y"] * 4,
+                "obs_date": [d1, d2, d3, d4],
+                "period_end": [d1, d2, d3, d4],
+                "available_date": [d1, d2, d3, d4],
+                "value": [0.02, 0.02, 0.02, 0.01],
+                "frequency": ["daily"] * 4,
+                "source": ["eastmoney"] * 4,
+            }
+        ),
+    )
+    writer.write_partition(
+        "macro_us_fred",
+        pl.DataFrame(
+            {
+                "indicator_code": [
+                    "US_BOND_YIELD_10Y",
+                    "US_FED_BALANCE_SHEET",
+                    "US_TREASURY_TGA",
+                    "US_FED_ON_RRP",
+                    "US_TIPS_REAL_YIELD_10Y",
+                    # ALFRED revised: initial May 1, rev June 2, sentinel June 5
+                    "US_PAYEMS",
+                    "US_PAYEMS",
+                    "US_PAYEMS",
+                ],
+                "series_id": [
+                    "DGS10",
+                    "WALCL",
+                    "WTREGEN",
+                    "RRPONTSYD",
+                    "DFII10",
+                    "PAYEMS",
+                    "PAYEMS",
+                    "PAYEMS",
+                ],
+                "obs_date": [
+                    d1,
+                    d1,
+                    d1,
+                    d1,
+                    d1,
+                    date(2026, 4, 1),
+                    date(2026, 4, 1),
+                    date(2026, 4, 1),
+                ],
+                "realtime_start": [
+                    d1,
+                    d1,
+                    d1,
+                    d1,
+                    d1,
+                    date(2026, 5, 1),
+                    d2,
+                    date(2026, 6, 5),
+                ],
+                "realtime_end": [date(9999, 12, 31)] * 8,
+                "value": [
+                    4.50,
+                    7_500_000.0,
+                    800_000.0,
+                    200.0,
+                    2.10,
+                    158_000.0,
+                    158_250.0,
+                    999_999.0,
+                ],
+                "need_pit": [False, False, False, False, False, True, True, True],
+                "frequency": [
+                    "daily",
+                    "weekly",
+                    "weekly",
+                    "daily",
+                    "daily",
+                    "monthly",
+                    "monthly",
+                    "monthly",
+                ],
+                "unit": [
+                    "%",
+                    "百万美元",
+                    "百万美元",
+                    "十亿美元",
+                    "%",
+                    "千人",
+                    "千人",
+                    "千人",
+                ],
+            }
+        ),
+    )
+    writer.write_partition(
+        "macro_fx_commodity",
+        pl.DataFrame(
+            {
+                "symbol": ["USDCNY", "XAUUSD"],
+                "trade_date": [d1, d1],
+                "category": ["fx", "commodity"],
+                "close": [7.22, 2350.0],
+                "pct_change": [0.001, 0.005],
+                "source": ["tushare", "tushare"],
+            }
+        ),
+    )
+    writer.write_partition(
+        "index_daily",
+        pl.DataFrame(
+            {
+                "index_code": ["IXIC", "000300.SH", "000905.SH", "000852.SH"],
+                "trade_date": [d1, d3, d3, d3],
+                "market": ["US", "CN", "CN", "CN"],
+                "open": [17000.0, 3500.0, 5200.0, 5600.0],
+                "high": [17100.0, 3520.0, 5220.0, 5620.0],
+                "low": [16900.0, 3490.0, 5190.0, 5590.0],
+                "close": [17050.0, 3510.0, 5210.0, 5610.0],
+                "pre_close": [17000.0, 3500.0, 5200.0, 5600.0],
+                "volume": [1e9, 1e8, 1e8, 1e8],
+                "amount": [1e11, 3e11, 2e11, 5e11],
+                "pct_change": [0.003, 0.003, 0.002, 0.002],
+            }
+        ),
+        partition_key="2026",
+    )
+    writer.write_partition(
+        "index_futures_basis",
+        pl.DataFrame(
+            {
+                "trade_date": [d3, d3, d3, d3, d4],
+                "product": ["IM", "IC", "IF", "IH", "IM"],
+                "ts_code": [
+                    "IM2606.CFX",
+                    "IC2606.CFX",
+                    "IF2606.CFX",
+                    "IH2606.CFX",
+                    "IM2606.CFX",
+                ],
+                "spot_index_code": [
+                    "000852.SH",
+                    "000905.SH",
+                    "000300.SH",
+                    "000016.SH",
+                    "000852.SH",
+                ],
+                "futures_close": [5580.0, 5190.0, 3505.0, 2405.0, 9999.0],
+                "futures_settle": [5580.0, 5190.0, 3505.0, 2405.0, 9999.0],
+                "spot_close": [5610.0, 5210.0, 3510.0, 2400.0, 5610.0],
+                "basis": [-30.0, -20.0, -5.0, 5.0, 999.0],
+                "basis_rate": [-0.0053, -0.0038, -0.0014, 0.0021, 0.99],
+                "annualized_basis_rate": [-0.08, -0.05, -0.02, 0.03, 9.99],
+                "volume": [1e5] * 5,
+                "open_interest": [2e5] * 5,
+            }
+        ),
+    )
+
+    svc = MarketsV2QueryService(lake_query=lake_query, control_store=store)
+    quad = svc.get_macro_quadrants(clock=QueryClock.post_close(d3), lookback_years=10)
+    assert quad.data_available is True
+
+    # Q1: ERPs on d1,d2,d3 are 0.06, 0.07, 0.08 (d4=0.19 MUST be excluded!)
+    assert len(quad.q1_erp_bands.points) == 3
+    assert quad.q1_erp_bands.latest_erp == pytest.approx(0.08)
+    assert quad.q1_erp_bands.p50 == pytest.approx(0.07)
+    assert quad.q1_erp_bands.current_percentile_rank == pytest.approx(1.0)
+
+    # Q2: CN 2.0% - US 4.5% = -2.5% (-0.025), USDCNY = 7.22
+    assert quad.q2_cn_us_spread.latest_spread == pytest.approx(-0.025)
+    assert quad.q2_cn_us_spread.latest_usdcny == pytest.approx(7.22)
+
+    # Q3: Fed Net Liquidity = 7500 - 800 - 200 = 6500 bn USD, DFII10 = 0.021
+    q3 = quad.q3_fed_liquidity
+    assert q3.latest_fed_net_liquidity_bn_usd == pytest.approx(6500.0)
+    assert q3.latest_real_yield_10y == pytest.approx(0.021)
+    assert q3.latest_gold_close == pytest.approx(2350.0)
+    assert q3.latest_nasdaq_close == pytest.approx(17050.0)
+
+    # Q4: Futures basis excludes d4; small-cap turnover share = 5e11 / 10e11 = 0.5
+    q4 = quad.q4_futures_sentiment
+    assert len(q4.latest_basis) == 4
+    im_basis = next(b for b in q4.latest_basis if b.product == "IM")
+    assert im_basis.annualized_basis_rate == pytest.approx(-0.08)
+    assert q4.latest_small_cap_turnover_share == pytest.approx(0.5)
+
+    # ALFRED vintage: June 2 revision (+250) visible; June 5 future hidden
+    assert len(q4.alfred_vintages) == 1
+    vint = q4.alfred_vintages[0]
+    assert vint.indicator_code == "US_PAYEMS"
+    assert vint.realtime_start == d2
+    assert vint.previous_realtime_start == date(2026, 5, 1)
+    assert vint.revision_delta == pytest.approx(250.0)
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_industry_heatmap_explicit_statuses_and_half_open_membership(
+    tmp_path: Path,
+) -> None:
+    """Verify all 5 heatmap statuses, dual metrics, concentration, and half-open PIT."""
+    store, writer, lake_query = _build_lake(tmp_path)
+    _seed_weekdays_calendar(store, date(2026, 6, 1), date(2026, 6, 5))
+    d2 = date(2026, 6, 2)
+
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(1, "600001.SH", "600001", "活跃股A", "stock", "SSE"),
+            InstrumentMasterRow(2, "600002.SH", "600002", "平盘股B", "stock", "SSE"),
+            InstrumentMasterRow(3, "600003.SH", "600003", "停牌股C", "stock", "SSE"),
+            InstrumentMasterRow(4, "600004.SH", "600004", "缺行情D", "stock", "SSE"),
+            InstrumentMasterRow(5, "600005.SH", "600005", "未分类E", "stock", "SSE"),
+            InstrumentMasterRow(6, "600006.SH", "600006", "已移出F", "stock", "SSE"),
+        ]
+    )
+
+    writer.write_partition(
+        "ref_industry_member",
+        pl.DataFrame(
+            {
+                "instrument_id": [1, 2, 3, 4, 6],
+                "ts_code": [
+                    "600001.SH",
+                    "600002.SH",
+                    "600003.SH",
+                    "600004.SH",
+                    "600006.SH",
+                ],
+                "industry_code": ["801780.SI"] * 5,
+                "industry_name": ["银行", "银行", "银行", "银行", "银行"],
+                "effective_from": [date(2020, 1, 1)] * 5,
+                # Instrument 6 has effective_to == d2 -> half-open excludes it on d2!
+                "effective_to": [None, None, None, None, d2],
+            }
+        ),
+    )
+
+    writer.write_partition(
+        "equity_daily",
+        pl.DataFrame(
+            [
+                _eq_row(1, d2, "600001.SH", 11.0, 10.0, amount=8e8),
+                _eq_row(2, d2, "600002.SH", 10.0, 10.0, amount=2e8),
+                _eq_row(
+                    3,
+                    d2,
+                    "600003.SH",
+                    10.0,
+                    10.0,
+                    amount=0.0,
+                    volume=0.0,
+                    is_suspended=True,
+                ),
+                # Instrument 4 intentionally omitted -> missing_quote
+                _eq_row(5, d2, "600005.SH", 9.5, 10.0, amount=1e8),
+                _eq_row(6, d2, "600006.SH", 10.5, 10.0, amount=5e7),
+            ]
+        ),
+        partition_key="2026",
+    )
+    writer.write_partition(
+        "equity_daily_basic",
+        pl.DataFrame(
+            {
+                "instrument_id": [1, 2, 3, 4, 5, 6],
+                "trade_date": [d2] * 6,
+                "ts_code": [f"60000{i}.SH" for i in range(1, 7)],
+                "pe": [10.0] * 6,
+                "pe_ttm": [10.0] * 6,
+                "pb": [1.0] * 6,
+                "ps": [1.0] * 6,
+                "ps_ttm": [1.0] * 6,
+                "dv_ratio": [0.03] * 6,
+                "dv_ttm": [0.03] * 6,
+                "total_mv": [1e10] * 6,
+                "circ_mv": [3e9, 1e9, 5e8, 5e8, 2e9, 1e9],
+                "free_share": [1e8] * 6,
+                "turnover_rate_f": [0.02] * 6,
+                "volume_ratio": [1.0] * 6,
+            }
+        ),
+        partition_key="2026",
+    )
+    writer.write_partition(
+        "smart_industry_flow",
+        pl.DataFrame(
+            {
+                "trade_date": [d2],
+                "ts_code": ["801780.SI"],
+                "industry": ["银行"],
+                "lead_stock": ["600001.SH"],
+                "pct_change": [0.075],
+                "company_num": [4],
+                "net_buy_amount": [5e8],
+                "net_sell_amount": [2e8],
+                "net_amount": [3e8],
+            }
+        ),
+        partition_key="2026",
+    )
+
+    svc = MarketsV2QueryService(lake_query=lake_query, control_store=store)
+    hm = svc.get_industry_heatmap(clock=QueryClock.post_close(d2))
+    assert hm.data_available is True
+    assert hm.trade_date == d2
+
+    by_ind = {g.industry_code: g for g in hm.industries}
+    bank = by_ind["801780.SI"]
+    assert bank.industry_net_flow == pytest.approx(3e8)
+    assert bank.up_count == 1
+    assert bank.flat_count == 1
+    assert bank.suspended_count == 1
+    assert bank.missing_quote_count == 1
+    # circ_mv weighted pct: (0.10 * 3e9 + 0.0 * 1e9) / 4e9 = 0.075
+    assert bank.weighted_pct_change == pytest.approx(0.075)
+    assert bank.leader_concentration == pytest.approx(1.0)
+
+    c_map = {c.instrument_id: c for c in bank.constituents}
+    assert c_map[1].status == "active"
+    assert c_map[1].pct_change == pytest.approx(0.10)
+    assert c_map[1].industry_net_flow == pytest.approx(3e8)
+    assert c_map[2].status == "flat_zero"
+    assert c_map[2].pct_change == pytest.approx(0.0)
+    assert c_map[3].status == "suspended"
+    assert c_map[3].pct_change is None
+    assert c_map[4].status == "missing_quote"
+    assert c_map[4].pct_change is None
+
+    # Instrument 5 & expired Instrument 6 (effective_to == d2) are unclassified!
+    unclass = by_ind["UNCLASSIFIED"]
+    u_map = {c.instrument_id: c for c in unclass.constituents}
+    assert u_map[5].status == "unclassified"
+    assert u_map[6].status == "unclassified"
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_etf_rotation_6_groups_ols_slope_qdii_lag_and_share_pit(
+    tmp_path: Path,
+) -> None:
+    """Verify ETF 6 buckets, slope*R^2, vol, QDII NAV lag, and share T+1 PIT."""
+    store, writer, lake_query = _build_lake(tmp_path)
+    open_days = _seed_weekdays_calendar(store, date(2025, 12, 20), date(2026, 6, 15))
+    # Pick 65 consecutive open days ending in 2026
+    series_days = [d for d in open_days if d >= date(2025, 12, 29)][:65]
+    last_day = series_days[-1]
+    prev_day = series_days[-2]
+    lag2_day = series_days[-3]
+
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                200001,
+                "510300.SH",
+                "510300",
+                "沪深300ETF",
+                "etf",
+                "SSE",
+                etf_category="broad_equity",
+                settlement_cycle=1,
+                limit_pct=0.10,
+                nav_lag_days=0,
+            ),
+            InstrumentMasterRow(
+                200002,
+                "513100.SH",
+                "513100",
+                "纳指ETF",
+                "etf",
+                "SSE",
+                etf_category="cross_border_qdii",
+                settlement_cycle=0,
+                limit_pct=0.10,
+                nav_lag_days=2,
+            ),
+            InstrumentMasterRow(
+                200003,
+                "518880.SH",
+                "518880",
+                "黄金ETF",
+                "etf",
+                "SSE",
+                etf_category="gold_commodity",
+                settlement_cycle=0,
+                limit_pct=0.10,
+                nav_lag_days=0,
+            ),
+        ]
+    )
+
+    rows: list[dict[str, object]] = []
+    daily_growth = 0.01  # log-linear p_t = exp(0.01 * i)
+    for idx, td in enumerate(series_days):
+        px = math.exp(daily_growth * idx)
+        pre_px = math.exp(daily_growth * (idx - 1)) if idx > 0 else px
+        rows.append(
+            {
+                "instrument_id": 200001,
+                "trade_date": td,
+                "ts_code": "510300.SH",
+                "etf_category": "broad_equity",
+                "open": px,
+                "high": px,
+                "low": px,
+                "close": px,
+                "pre_close": pre_px,
+                "volume": 1e6,
+                "amount": 5e8,
+                "fund_adj": 1.0,
+                "adj_status": "OK",
+                "unit_nav": px,
+                "accum_nav": px,
+                "nav_as_of_date": td,
+                "nav_available_date": td,
+                "nav_premium_rate": 0.001,
+                "lagged_premium_rate": None,
+                "fund_share": 1e9,
+                "share_as_of_date": td,
+                "share_change_1d": 1e6,
+                "est_net_flow_cny": 1e7,
+                "settlement_cycle": 1,
+                "limit_pct": 0.10,
+                "source": "tushare",
+            }
+        )
+
+    # QDII ETF: lag2_day NAV visible on last_day; last_day NAV visible 2 days later
+    next_2_open = store.offset_trading_days(last_day, 2)
+    next_1_open = store.offset_trading_days(last_day, 1)
+    for td, close_v, nav_v, nav_avail in (
+        (lag2_day, 1.40, 1.40, last_day),
+        (prev_day, 1.44, 1.43, next_1_open),
+        (last_day, 1.54, 1.50, next_2_open),
+    ):
+        rows.append(
+            {
+                "instrument_id": 200002,
+                "trade_date": td,
+                "ts_code": "513100.SH",
+                "etf_category": "cross_border_qdii",
+                "open": close_v,
+                "high": close_v,
+                "low": close_v,
+                "close": close_v,
+                "pre_close": 1.40,
+                "volume": 5e5,
+                "amount": 1e8,
+                "fund_adj": 1.0,
+                "adj_status": "OK",
+                "unit_nav": nav_v,
+                "accum_nav": nav_v,
+                "nav_as_of_date": td,
+                "nav_available_date": nav_avail,
+                "nav_premium_rate": (close_v - nav_v) / nav_v,
+                "lagged_premium_rate": None,
+                "fund_share": 5e8,
+                "share_as_of_date": td,
+                "share_change_1d": 2e5,
+                "est_net_flow_cny": 5e6,
+                "settlement_cycle": 0,
+                "limit_pct": 0.10,
+                "source": "tushare",
+            }
+        )
+
+    # Quarantined gold ETF -> adj_status="SUSPECT_JUMP" fails closed on returns
+    rows.append(
+        {
+            "instrument_id": 200003,
+            "trade_date": last_day,
+            "ts_code": "518880.SH",
+            "etf_category": "gold_commodity",
+            "open": 5.0,
+            "high": 5.1,
+            "low": 4.9,
+            "close": 5.05,
+            "pre_close": 5.0,
+            "volume": 1e5,
+            "amount": 5e7,
+            "fund_adj": 1.0,
+            "adj_status": "SUSPECT_JUMP",
+            "unit_nav": 5.05,
+            "accum_nav": 5.05,
+            "nav_as_of_date": last_day,
+            "nav_available_date": last_day,
+            "nav_premium_rate": 0.0,
+            "lagged_premium_rate": None,
+            "fund_share": 1e8,
+            "share_as_of_date": last_day,
+            "share_change_1d": 1e5,
+            "est_net_flow_cny": 5e5,
+            "settlement_cycle": 0,
+            "limit_pct": 0.10,
+            "source": "tushare",
+        }
+    )
+
+    writer.write_yearly_frame("etf_daily", pl.DataFrame(rows))
+
+    svc = MarketsV2QueryService(lake_query=lake_query, control_store=store)
+    rot = svc.get_etf_rotation(clock=QueryClock.post_close(last_day))
+    assert rot.data_available is True
+    assert tuple(g.asset_class_group for g in rot.groups) == CANONICAL_ETF_ASSET_CLASSES
+
+    items_by_id = {it.instrument_id: it for grp in rot.groups for it in grp.items}
+    csi_etf = items_by_id[200001]
+    assert csi_etf.asset_class_group == "broad_index"
+    assert csi_etf.return_5d == pytest.approx(math.exp(0.05) - 1.0, rel=1e-6)
+    assert csi_etf.return_20d == pytest.approx(math.exp(0.20) - 1.0, rel=1e-6)
+    assert csi_etf.return_60d == pytest.approx(math.exp(0.60) - 1.0, rel=1e-6)
+    assert csi_etf.slope_r2_20d == pytest.approx(0.01, rel=1e-6)
+    assert csi_etf.vol_20d == pytest.approx(0.0, abs=1e-12)
+    # PIT share rule: last_day share hidden at POST_CLOSE -> last 5 visible days summed
+    assert csi_etf.net_flow_5d_cny == pytest.approx(5e7)
+    assert csi_etf.share_change_5d == pytest.approx(5e6)
+
+    # QDII ETF: last_day NAV hidden at POST_CLOSE, lagged lag2_day NAV visible
+    qdii = items_by_id[200002]
+    assert qdii.asset_class_group == "cross_border_qdii"
+    assert qdii.nav_premium_rate is None
+    assert qdii.nav_as_of_date == lag2_day
+    assert qdii.nav_lag_days == 2
+    assert qdii.lagged_premium_rate == pytest.approx((1.54 - 1.40) / 1.40)
+
+    # Quarantined gold ETF exposes adj_status and hides adjusted returns
+    gold = items_by_id[200003]
+    assert gold.adj_status == "SUSPECT_JUMP"
+    assert gold.return_5d is None
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_instrument_risk_profile_pit_and_quarantine_disclosure(
+    tmp_path: Path,
+) -> None:
+    """Verify PIT truncation of minefield events, adj quarantine, and QDII NAV lag."""
+    store, writer, lake_query = _build_lake(tmp_path)
+    _seed_weekdays_calendar(store, date(2026, 5, 1), date(2026, 7, 15))
+    d_cut = date(2026, 6, 5)
+    d_future = date(2026, 6, 8)
+
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                100010,
+                "920627.BJ",
+                "920627",
+                "风险测试股",
+                "stock",
+                "BSE",
+                board="BSE",
+            ),
+            InstrumentMasterRow(
+                200010,
+                "513100.SH",
+                "513100",
+                "纳指ETF",
+                "etf",
+                "SSE",
+                etf_category="cross_border_qdii",
+                settlement_cycle=0,
+                limit_pct=0.10,
+                nav_lag_days=2,
+            ),
+        ]
+    )
+
+    writer.write_partition(
+        "equity_daily",
+        pl.DataFrame(
+            [
+                _eq_row(
+                    100010,
+                    d_cut,
+                    "920627.BJ",
+                    12.0,
+                    11.5,
+                    adj_status="SUSPECT_JUMP",
+                )
+            ]
+        ),
+        partition_key="2026",
+    )
+    store.record_dq_anomaly(
+        DQAnomalyInput(
+            dataset_key="equity_daily",
+            trade_date=d_cut,
+            instrument_id=100010,
+            ts_code="920627.BJ",
+            severity="L2_QUARANTINE_ROW",
+            rule_code="ADJ_SUSPECT_JUMP",
+            reason="BSE anchor reset to 1.0",
+            disposition="quarantined",
+        )
+    )
+    # Future anomaly must NOT leak at d_cut
+    store.record_dq_anomaly(
+        DQAnomalyInput(
+            dataset_key="equity_daily",
+            trade_date=d_future,
+            instrument_id=100010,
+            ts_code="920627.BJ",
+            severity="L3_DEGRADE_WITH_BADGE",
+            rule_code="FUTURE_ANOMALY",
+            reason="Should stay hidden at d_cut",
+            disposition="open",
+        )
+    )
+
+    writer.write_partition(
+        "smart_share_float",
+        pl.DataFrame(
+            {
+                "instrument_id": [100010, 100010],
+                "ts_code": ["920627.BJ", "920627.BJ"],
+                "ann_date": [date(2026, 6, 1), d_future],
+                "float_date": [date(2026, 6, 15), date(2026, 6, 20)],
+                "float_share": [5_000_000.0, 9_000_000.0],
+                "float_ratio": [0.08, 0.25],
+                "holder_name": ["首发股东A", "未来公告股东B"],
+                "share_type": ["首发原股东限售股份", "定增解禁"],
+            }
+        ),
+    )
+    writer.write_partition(
+        "smart_holder_trade",
+        pl.DataFrame(
+            {
+                "instrument_id": [100010, 100010],
+                "ts_code": ["920627.BJ", "920627.BJ"],
+                "ann_date": [date(2026, 6, 3), d_future],
+                "holder_name": ["高管甲", "未来高管乙"],
+                "holder_type": ["P", "P"],
+                "in_de": ["DE", "DE"],
+                "change_vol": [100_000.0, 900_000.0],
+                "change_ratio": [0.01, 0.09],
+                "after_share": [900_000.0, 0.0],
+                "after_ratio": [0.09, 0.0],
+                "avg_price": [12.0, 12.5],
+                "total_share": [10_000_000.0, 10_000_000.0],
+            }
+        ),
+    )
+    writer.write_partition(
+        "smart_repurchase",
+        pl.DataFrame(
+            {
+                "instrument_id": [100010, 100010],
+                "ts_code": ["920627.BJ", "920627.BJ"],
+                "ann_date": [date(2026, 6, 2), d_future],
+                "end_date": [date(2026, 6, 2), d_future],
+                "exp_date": [date(2026, 12, 31), date(2026, 12, 31)],
+                "proc": ["实施", "完成"],
+                "vol": [200_000.0, 500_000.0],
+                "amount": [2_400_000.0, 6_000_000.0],
+            }
+        ),
+    )
+    writer.write_partition(
+        "equity_earnings_events",
+        pl.DataFrame(
+            {
+                "instrument_id": [100010, 100010],
+                "ts_code": ["920627.BJ", "920627.BJ"],
+                "event_type": ["forecast", "forecast"],
+                "end_date": [date(2026, 6, 30), date(2026, 6, 30)],
+                "ann_date": [date(2026, 6, 4), d_future],
+                "p_change_min": [-0.35, -0.90],
+                "p_change_max": [-0.20, -0.80],
+                "net_profit_min": [-5e6, -5e7],
+                "net_profit_max": [-2e6, -4e7],
+                "revenue": [1e8, 1e8],
+                "n_income": [-3e6, -4.5e7],
+                "summary": ["预亏", "未来暴雷"],
+            }
+        ),
+    )
+
+    svc = InstrumentRiskProfileQueryService(lake_query=lake_query, control_store=store)
+    prof = svc.get_risk_profile(
+        100010, clock=QueryClock.post_close(d_cut), window_days=30
+    )
+    assert prof.data_available is True
+    assert prof.adj_status == "SUSPECT_JUMP"
+    assert prof.is_quarantined is True
+    assert "BSE anchor reset to 1.0" in prof.quarantine_reasons
+    assert prof.risk_level == "high"
+    assert "ADJ_QUARANTINED" in prof.risk_flags
+    assert "LARGE_SHARE_UNLOCK" in prof.risk_flags
+    assert "INSIDER_REDUCTION" in prof.risk_flags
+    assert "EARNINGS_NEGATIVE_ALERT" in prof.risk_flags
+
+    # Strictly 1 visible event per table — future d_future announcements NEVER leak!
+    assert [e.holder_name for e in prof.share_float_events] == ["首发股东A"]
+    assert [e.holder_name for e in prof.holder_trade_events] == ["高管甲"]
+    assert [e.proc for e in prof.repurchase_events] == ["实施"]
+    assert [e.summary for e in prof.earnings_events] == ["预亏"]
+    assert [a.rule_code for a in prof.open_dq_anomalies] == ["ADJ_SUSPECT_JUMP"]
+
+    # QDII ETF risk profile exposes nav_lag_days, nav_as_of_date, lagged_premium_rate
+    writer.write_partition(
+        "etf_daily",
+        pl.DataFrame(
+            [
+                {
+                    "instrument_id": 200010,
+                    "trade_date": date(2026, 6, 3),
+                    "ts_code": "513100.SH",
+                    "etf_category": "cross_border_qdii",
+                    "open": 1.40,
+                    "high": 1.40,
+                    "low": 1.40,
+                    "close": 1.40,
+                    "pre_close": 1.39,
+                    "volume": 1e5,
+                    "amount": 1.4e5,
+                    "fund_adj": 1.0,
+                    "adj_status": "OK",
+                    "unit_nav": 1.40,
+                    "accum_nav": 1.40,
+                    "nav_as_of_date": date(2026, 6, 3),
+                    "nav_available_date": d_cut,
+                    "nav_premium_rate": 0.0,
+                    "lagged_premium_rate": None,
+                    "fund_share": 1e8,
+                    "share_as_of_date": date(2026, 6, 3),
+                    "share_change_1d": 0.0,
+                    "est_net_flow_cny": 0.0,
+                    "settlement_cycle": 0,
+                    "limit_pct": 0.10,
+                    "source": "tushare",
+                },
+                {
+                    "instrument_id": 200010,
+                    "trade_date": d_cut,
+                    "ts_code": "513100.SH",
+                    "etf_category": "cross_border_qdii",
+                    "open": 1.47,
+                    "high": 1.47,
+                    "low": 1.47,
+                    "close": 1.47,
+                    "pre_close": 1.40,
+                    "volume": 1e5,
+                    "amount": 1.47e5,
+                    "fund_adj": 1.0,
+                    "adj_status": "OK",
+                    "unit_nav": 1.45,
+                    "accum_nav": 1.45,
+                    "nav_as_of_date": d_cut,
+                    "nav_available_date": date(2026, 6, 9),
+                    "nav_premium_rate": (1.47 - 1.45) / 1.45,
+                    "lagged_premium_rate": None,
+                    "fund_share": 1e8,
+                    "share_as_of_date": d_cut,
+                    "share_change_1d": 0.0,
+                    "est_net_flow_cny": 0.0,
+                    "settlement_cycle": 0,
+                    "limit_pct": 0.10,
+                    "source": "tushare",
+                },
+            ]
+        ),
+        partition_key="2026",
+    )
+    etf_prof = svc.get_risk_profile(200010, clock=QueryClock.post_close(d_cut))
+    assert etf_prof.nav_lag_days == 2
+    assert etf_prof.nav_as_of_date == date(2026, 6, 3)
+    assert etf_prof.nav_premium_rate is None
+    assert etf_prof.lagged_premium_rate == pytest.approx((1.47 - 1.40) / 1.40)
+    assert "QDII_NAV_LAG" in etf_prof.risk_flags
+
+
+@pytest.mark.unit
+def test_lake_v2_instrument_helpers_delegate_to_control_store() -> None:
+    """get_instrument_master / load_instrument_master never open raw sqlite3."""
+    from unittest.mock import MagicMock
+
+    from ditto_application.queries._lake_v2_helpers import (
+        get_instrument_master,
+        load_instrument_master,
+    )
+
+    row = InstrumentMasterRow(
+        instrument_id=100001,
+        ts_code="000001.SZ",
+        ticker="000001",
+        name="平安银行",
+        asset_class="stock",
+        exchange="SZSE",
+    )
+    store = MagicMock(spec=StateControlStore)
+    store.get_instrument.return_value = row
+    store.list_instruments.return_value = [row]
+
+    assert get_instrument_master(store, 100001) == row
+    store.get_instrument.assert_called_once_with(100001)
+
+    loaded = load_instrument_master(
+        store, instrument_ids=[100001], asset_class="stock", is_active=True
+    )
+    assert loaded == [row]
+    store.list_instruments.assert_called_once_with(
+        asset_class="stock", is_active=True, instrument_ids=[100001]
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_today_pnl_includes_quarantined_and_carries_forward_suspended_closes(
+    tmp_path: Path,
+) -> None:
+    """Neither SUSPECT_JUMP nor suspension falls back to average_cost."""
+    store, writer, lake_query = _build_lake(tmp_path)
+    d0, d1, d2 = date(2026, 5, 29), date(2026, 6, 1), date(2026, 6, 2)
+    _seed_weekdays_calendar(store, date(2026, 5, 25), date(2026, 6, 10))
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                100001, "000001.SZ", "000001", "隔离股", "stock", "SZSE"
+            ),
+            InstrumentMasterRow(
+                100002, "600519.SH", "600519", "停牌股", "stock", "SSE"
+            ),
+            InstrumentMasterRow(
+                100003, "000002.SZ", "000002", "正常股", "stock", "SZSE"
+            ),
+        ]
+    )
+    # 100001 has SUSPECT_JUMP on d2 (raw close 15.0 is still valid MTM!).
+    # 100002 traded on d0 at 30.0, then suspended (no bar on d1/d2!).
+    # 100003 trades normally on d2 so market breadth advances to d2.
+    writer.write_partition(
+        "equity_daily",
+        pl.DataFrame(
+            [
+                _eq_row(100001, d0, "000001.SZ", 14.0, 14.0),
+                _eq_row(100002, d0, "600519.SH", 30.0, 30.0),
+                _eq_row(100003, d0, "000002.SZ", 10.0, 10.0),
+                _eq_row(100001, d1, "000001.SZ", 14.0, 14.0),
+                _eq_row(100003, d1, "000002.SZ", 10.0, 10.0),
+                _eq_row(
+                    100001,
+                    d2,
+                    "000001.SZ",
+                    15.0,
+                    14.0,
+                    adj_status="SUSPECT_JUMP",
+                ),
+                _eq_row(100003, d2, "000002.SZ", 10.2, 10.0),
+            ]
+        ),
+        partition_key="2026",
+    )
+
+    journal = _InMemoryAccountJournal()
+    account = AccountDefinition(
+        account_id="acct-susp",
+        kind=AccountKind.MANUAL,
+        name="停牌隔离测试",
+        currency="CNY",
+        opened_at=datetime(2026, 5, 29, tzinfo=UTC),
+    )
+    journal.create_account(account)
+    for eid, etype, iid, qty, px, gross, cash in (
+        (
+            "c0",
+            AccountEventType.OPENING_CASH,
+            None,
+            Decimal("0"),
+            Decimal("0"),
+            Decimal("1000.00"),
+            Decimal("1000.00"),
+        ),
+        (
+            "p1",
+            AccountEventType.OPENING_POSITION,
+            InstrumentId(100001),
+            Decimal("100"),
+            Decimal("5.00"),
+            Decimal("500.00"),
+            Decimal("0.00"),
+        ),
+        (
+            "p2",
+            AccountEventType.OPENING_POSITION,
+            InstrumentId(100002),
+            Decimal("100"),
+            Decimal("10.00"),
+            Decimal("1000.00"),
+            Decimal("0.00"),
+        ),
+    ):
+        journal.append(
+            create_account_event(
+                account=account,
+                draft=AccountEventDraft(
+                    event_id=eid,
+                    event_type=etype,
+                    trade_date="2026-05-29",
+                    settlement_date="2026-05-29",
+                    recorded_at=datetime(2026, 5, 29, 16, 0, tzinfo=UTC),
+                    idempotency_key=f"k-{eid}",
+                    actor="user",
+                    source=AccountEventSource.MANUAL_ENTRY,
+                    instrument_id=iid,
+                    quantity=qty,
+                    price=px,
+                    gross_amount=gross,
+                    net_cash=cash,
+                ),
+            )
+        )
+
+    svc = TodaySummaryQueryService(
+        lake_query=lake_query,
+        control_store=store,
+        account_journal=journal,
+    )
+    summary = svc.get_summary(clock=QueryClock.post_close(d2), account_id="acct-susp")
+    pnl = summary.account_pnl
+    assert pnl is not None
+    assert pnl.valuation_complete is True
+    assert pnl.reconciles is True
+    assert pnl.missing_price_instruments == ()
+    # Prev (d1): 1000 cash + 100*14 + 100*30 = 5400
+    # Curr (d2): 1000 cash + 100*15 + 100*30 = 5500 -> +100 daily holding P&L!
+    assert pnl.prev_equity == Decimal("5400.00")
+    assert pnl.curr_equity == Decimal("5500.00")
+    assert pnl.gross_holding_pnl == Decimal("100.00")
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_dq_anomalies_enforce_pre_open_phase_undated_exclusion_and_per_instrument_query(
+    tmp_path: Path,
+) -> None:
+    """PRE_OPEN hides same-day anomalies; undated excluded; >500 noise safe."""
+    store, writer, lake_query = _build_lake(tmp_path)
+    d1, d2 = date(2026, 6, 4), date(2026, 6, 5)
+    _seed_weekdays_calendar(store, date(2026, 6, 1), date(2026, 6, 10))
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                100010, "920627.BJ", "920627", "目标股", "stock", "BSE"
+            ),
+        ]
+    )
+    writer.write_partition(
+        "equity_daily",
+        pl.DataFrame(
+            [
+                _eq_row(100010, d1, "920627.BJ", 10.0, 10.0),
+                _eq_row(100010, d2, "920627.BJ", 10.5, 10.0),
+            ]
+        ),
+        partition_key="2026",
+    )
+
+    # Record d2 dated anomaly + undated anomaly for target 100010 FIRST...
+    store.record_dq_anomaly(
+        DQAnomalyInput(
+            dataset_key="equity_daily",
+            trade_date=d2,
+            instrument_id=100010,
+            ts_code="920627.BJ",
+            severity="L2_QUARANTINE_ROW",
+            rule_code="SAME_DAY_ANOMALY",
+            reason="Detected at d2 close",
+            disposition="open",
+        )
+    )
+    store.record_dq_anomaly(
+        DQAnomalyInput(
+            dataset_key="equity_daily",
+            trade_date=None,
+            instrument_id=100010,
+            ts_code="920627.BJ",
+            severity="L3_DEGRADE_WITH_BADGE",
+            rule_code="UNDATED_ANOMALY",
+            reason="Missing trade date",
+            disposition="open",
+        )
+    )
+    # ...then insert 505 newer anomalies for another instrument so a global
+    # list_dq_anomalies(limit=500) would silently drop 100010's anomalies!
+    for idx in range(505):
+        store.record_dq_anomaly(
+            DQAnomalyInput(
+                dataset_key="equity_daily",
+                trade_date=d2,
+                instrument_id=999001,
+                ts_code="600999.SH",
+                severity="L3_DEGRADE_WITH_BADGE",
+                rule_code=f"NOISE_{idx}",
+                reason="unrelated noise",
+                disposition="open",
+            )
+        )
+
+    today_svc = TodaySummaryQueryService(lake_query=lake_query, control_store=store)
+    risk_svc = InstrumentRiskProfileQueryService(
+        lake_query=lake_query, control_store=store
+    )
+
+    # At PRE_OPEN(d2): d2 anomaly and undated anomaly MUST BOTH be hidden!
+    pre_summary = today_svc.get_summary(
+        clock=QueryClock.pre_open(d2), watchlist_ids=[100010]
+    )
+    assert "DQ_ANOMALY" not in pre_summary.watchlist_alerts[0].alert_flags
+    pre_prof = risk_svc.get_risk_profile(100010, clock=QueryClock.pre_open(d2))
+    assert pre_prof.open_dq_anomalies == ()
+
+    # At POST_CLOSE(d2): d2 anomaly IS visible despite >500 newer noise rows,
+    # while undated anomaly remains excluded!
+    post_summary = today_svc.get_summary(
+        clock=QueryClock.post_close(d2), watchlist_ids=[100010]
+    )
+    assert "DQ_ANOMALY" in post_summary.watchlist_alerts[0].alert_flags
+    post_prof = risk_svc.get_risk_profile(100010, clock=QueryClock.post_close(d2))
+    assert [a.rule_code for a in post_prof.open_dq_anomalies] == ["SAME_DAY_ANOMALY"]
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_today_summary_active_strategy_signals_respect_query_clock(
+    tmp_path: Path,
+) -> None:
+    """TodaySummaryView exposes PIT-visible active_strategy_signals and hides future."""
+    from unittest.mock import MagicMock
+
+    from ditto_application.queries.today_summary import TodayStrategySignalView
+    from ditto_strategy.contracts import StrategyCatalogReader
+    from ditto_strategy.models import (
+        ArtifactKind,
+        StrategyArtifactRecord,
+        StrategySpecRecord,
+    )
+    from ditto_strategy.runs.models import StrategyRunRecord
+    from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
+        StrategyArtifactService,
+    )
+
+    store, writer, lake_query = _build_lake(tmp_path)
+    d1, d2, d3 = date(2026, 6, 1), date(2026, 6, 2), date(2026, 6, 3)
+    _seed_today_summary_lake(store, writer, d1, d2, d3)
+
+    # Unwired -> returns () cleanly
+    unwired_svc = TodaySummaryQueryService(lake_query=lake_query, control_store=store)
+    assert (
+        unwired_svc.get_summary(clock=QueryClock.post_close(d2)).active_strategy_signals
+        == ()
+    )
+
+    # Wired with recommendation runs on d2 and future d3, plus backtest run
+    run_store = MagicMock()
+    run_store.list_runs.return_value = [
+        StrategyRunRecord(
+            run_id="run-future",
+            strategy_id="strat-alpha",
+            mode="recommendation",
+            status="completed",
+            completed_at="2026-06-03T12:20:00Z",
+        ),
+        StrategyRunRecord(
+            run_id="run-d2",
+            strategy_id="strat-alpha",
+            mode="recommendation",
+            status="completed",
+            completed_at="2026-06-02T12:20:00Z",
+        ),
+        StrategyRunRecord(
+            run_id="run-bt",
+            strategy_id="strat-bt",
+            mode="backtest",
+            status="completed",
+            completed_at="2026-06-02T12:20:00Z",
+        ),
+    ]
+    artifacts = MagicMock(spec=StrategyArtifactService)
+    artifacts.list_for_runs.return_value = [
+        StrategyArtifactRecord(
+            artifact_id="signal-run-d2-2026-06-02",
+            strategy_id="strat-alpha",
+            run_id="run-d2",
+            artifact_type=ArtifactKind.SIGNAL_SNAPSHOT,
+            file_path="",
+            metadata={
+                "trade_date": "2026-06-02",
+                "positions": {100001: 0.5, 100002: 0.5},
+            },
+        ),
+        StrategyArtifactRecord(
+            artifact_id="signal-run-future-2026-06-03",
+            strategy_id="strat-alpha",
+            run_id="run-future",
+            artifact_type=ArtifactKind.SIGNAL_SNAPSHOT,
+            file_path="",
+            metadata={
+                "trade_date": "2026-06-03",
+                "positions": {100001: 1.0},
+            },
+        ),
+    ]
+    catalog = MagicMock(spec=StrategyCatalogReader)
+    catalog.get_spec.return_value = StrategySpecRecord(
+        strategy_id="strat-alpha",
+        name="动量轮动一号",
+        spec_json={},
+        version=1,
+    )
+
+    svc = TodaySummaryQueryService(
+        lake_query=lake_query,
+        control_store=store,
+        strategy_run_store=run_store,
+        strategy_artifacts=artifacts,
+        strategy_catalog=catalog,
+    )
+    post_d2 = svc.get_summary(clock=QueryClock.post_close(d2))
+    assert post_d2.active_strategy_signals == (
+        TodayStrategySignalView(
+            strategy_id="strat-alpha",
+            strategy_name="动量轮动一号",
+            run_id="run-d2",
+            signal_date="2026-06-02",
+            summary="2026-06-02 目标持仓 2 只",
+            target_count=2,
+            status="completed",
+        ),
+    )
+
+    # At PRE_OPEN(d2), EOD signal for d2 is not yet published!
+    pre_d2 = svc.get_summary(clock=QueryClock.pre_open(d2))
+    assert pre_d2.active_strategy_signals == ()
+
+
+@pytest.mark.unit
+@pytest.mark.pit
+def test_markets_etf_rotation_no_adj_scale_mixing_and_alfred_cn_holiday_vintages(
+    tmp_path: Path,
+) -> None:
+    """Verify ETF renamed symbols, no mixed adj scale, and ALFRED holidays."""
+    from ditto_application.queries.markets_v2 import (
+        ETFAssetClassGroup,
+        ETFRotationGroupView,
+        ETFRotationItemView,
+        ETFRotationView,
+    )
+
+    assert ETFAssetClassGroup is not None
+    assert ETFRotationItemView is not None
+    assert ETFRotationGroupView is not None
+
+    store, writer, lake_query = _build_lake(tmp_path)
+    # Seed CN Golden Week holiday: May 1..May 5 closed, May 6 open!
+    all_days: list[tuple[date, bool]] = []
+    curr = date(2026, 4, 1)
+    while curr <= date(2026, 5, 15):
+        is_holiday = date(2026, 5, 1) <= curr <= date(2026, 5, 5)
+        all_days.append((curr, curr.weekday() < 5 and not is_holiday))
+        curr += timedelta(days=1)
+    store.upsert_trading_calendar("SSE", all_days)
+    open_days = [d for d, is_open in all_days if is_open]
+
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                200050,
+                "510300.SH",
+                "510300",
+                "混合复权测试ETF",
+                "etf",
+                "SSE",
+                etf_category="broad_equity",
+            ),
+        ]
+    )
+    # 10 open days: days 0..8 have fund_adj=2.0, last day has fund_adj=None!
+    # Also put huge sentinel est_net_flow_cny=999e7 on last_day (masked at POST_CLOSE).
+    etf_days = open_days[:10]
+    last_etf_day = etf_days[-1]
+    etf_rows: list[dict[str, object]] = []
+    for idx, td in enumerate(etf_days):
+        is_last = idx == len(etf_days) - 1
+        etf_rows.append(
+            {
+                "instrument_id": 200050,
+                "trade_date": td,
+                "ts_code": "510300.SH",
+                "etf_category": "broad_equity",
+                "open": 4.0,
+                "high": 4.0,
+                "low": 4.0,
+                "close": 4.0,
+                "pre_close": 4.0,
+                "volume": 1e6,
+                "amount": 4e6,
+                "fund_adj": None if is_last else 2.0,
+                "adj_status": "OK",
+                "unit_nav": 4.0,
+                "accum_nav": 4.0,
+                "nav_as_of_date": td,
+                "nav_available_date": td,
+                "nav_premium_rate": 0.0,
+                "lagged_premium_rate": None,
+                "fund_share": 1e8,
+                "share_as_of_date": td,
+                "share_change_1d": 999e6 if is_last else 1e6,
+                "est_net_flow_cny": 999e7 if is_last else 1e7,
+                "settlement_cycle": 1,
+                "limit_pct": 0.10,
+                "source": "tushare",
+            }
+        )
+    writer.write_yearly_frame("etf_daily", pl.DataFrame(etf_rows))
+
+    # ALFRED: two vintages released during the SAME CN holiday window
+    # (2026-05-01 and 2026-05-04 -> both become visible at PRE_OPEN(2026-05-06)),
+    # plus a future vintage on 2026-05-06 (visible only on 2026-05-07!).
+    writer.write_partition(
+        "macro_us_fred",
+        pl.DataFrame(
+            {
+                "indicator_code": ["US_PAYEMS", "US_PAYEMS", "US_PAYEMS"],
+                "series_id": ["PAYEMS", "PAYEMS", "PAYEMS"],
+                "obs_date": [date(2026, 4, 1)] * 3,
+                "realtime_start": [
+                    date(2026, 5, 1),
+                    date(2026, 5, 4),
+                    date(2026, 5, 6),
+                ],
+                "realtime_end": [date(9999, 12, 31)] * 3,
+                "value": [158_000.0, 158_250.0, 999_999.0],
+                "need_pit": [True, True, True],
+                "frequency": ["monthly"] * 3,
+                "unit": ["千人"] * 3,
+            }
+        ),
+    )
+
+    svc = MarketsV2QueryService(lake_query=lake_query, control_store=store)
+    rot = svc.get_etf_rotation(clock=QueryClock.post_close(last_etf_day))
+    assert isinstance(rot, ETFRotationView)
+    item = next(
+        it for grp in rot.groups for it in grp.items if it.instrument_id == 200050
+    )
+    # Missing fund_adj on latest bar must NOT mix with fund_adj=2.0 -> returns None!
+    assert item.return_5d is None
+    assert item.vol_20d is None
+    assert item.slope_r2_20d is None
+    # Last 5 PIT-visible flow/share days summed (5 * 1e7), last_day 999e7 masked out!
+    assert item.net_flow_5d_cny == pytest.approx(5e7)
+    assert item.share_change_5d == pytest.approx(5e6)
+
+    # ALFRED revision between two holiday-window vintages IS detected at 2026-05-06,
+    # while the 2026-05-06 future sentinel (999_999) stays hidden!
+    quad = svc.get_macro_quadrants(
+        clock=QueryClock.post_close(date(2026, 5, 6)), lookback_years=1
+    )
+    assert len(quad.q4_futures_sentiment.alfred_vintages) == 1
+    vint = quad.q4_futures_sentiment.alfred_vintages[0]
+    assert vint.previous_realtime_start == date(2026, 5, 1)
+    assert vint.realtime_start == date(2026, 5, 4)
+    assert vint.previous_value == pytest.approx(158_000.0)
+    assert vint.revised_value == pytest.approx(158_250.0)
+    assert vint.revision_delta == pytest.approx(250.0)

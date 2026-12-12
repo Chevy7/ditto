@@ -28,10 +28,6 @@ from ditto_application.processes.execution.reconcile_paper_account import (
     ReconcilePaperAccount,
 )
 from ditto_application.signal_package_contract import compute_signal_package_checksum
-from ditto_data.catalog import DataAssetRef
-from ditto_data.catalog.provider_payload import FilesystemProviderPayloadStore
-from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotDraft
-from ditto_data.catalog.source_snapshot_store import SQLiteProviderSnapshotStore
 from ditto_execution.paper.sqlite_store import SqlitePaperSessionStore
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_kernel.identity import InstrumentId
@@ -199,34 +195,9 @@ def seed(root: Path, *, include_manual: bool = True) -> dict[str, object]:
                 ],
             }
         )
-        artifact = FilesystemProviderPayloadStore(root).retain_payload(
-            dataset_id="stock_daily",
-            source="history_comparison_fixture",
-            payload=payload,
+        data_version = publish_fixture_prices(
+            root, payload, "history-comparison-fixture", NOW
         )
-        snapshot = ProviderSnapshot.create(
-            ProviderSnapshotDraft(
-                dataset_id="stock_daily",
-                source="history_comparison_fixture",
-                request_start="2026-03-02",
-                request_end="2026-03-04",
-                schema_version="market.stock_daily.v1",
-                checksum=artifact.checksum,
-                canonical_asset=DataAssetRef(
-                    dataset_id="stock_daily",
-                    namespace="market",
-                    partition_keys=("trade_date=2026-03-02",),
-                ),
-                request_parameters_hash="sha256:history-comparison-request-v1",
-                response_metadata=(("fixture", "history-comparison-journey"),),
-                row_count=artifact.row_count,
-                payload_uri=artifact.uri,
-                payload_retained=True,
-                created_at=NOW,
-            )
-        )
-        SQLiteProviderSnapshotStore(client).append_snapshot(snapshot)
-        data_version = publish_fixture_prices(root, payload, snapshot.snapshot_id, NOW)
 
         writer = SQLiteStrategyArtifactWriter(pool)
         writer.init_schema()
@@ -239,13 +210,11 @@ def seed(root: Path, *, include_manual: bool = True) -> dict[str, object]:
                 "cmp-journey-a",
                 "2026-03-02",
                 {600519: 0.6, 510300: 0.4},
-                snapshot.snapshot_id,
+                data_version,
             )
         )
         service.save_artifact(
-            _package_record(
-                "cmp-journey-b", "2026-03-03", {600519: 1.0}, snapshot.snapshot_id
-            )
+            _package_record("cmp-journey-b", "2026-03-03", {600519: 1.0}, data_version)
         )
 
         # The strategies catalog feeds the picker; a bare spec row is enough

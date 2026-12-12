@@ -150,10 +150,6 @@ class MarketFetcher(Protocol):
         """获取全市场涨跌停价格（#517 stk_limit 单日全市场）."""
         ...
 
-    def fetch_etf_limit(self, trade_date: str) -> pl.DataFrame:
-        """获取当日 ETF 原生涨跌停价格."""
-        ...
-
     def fetch_st_history(
         self,
         ts_code: str | None = None,
@@ -190,20 +186,6 @@ class MarketFetcher(Protocol):
         end_date: str | None = None,
     ) -> pl.DataFrame:
         """获取证券名称变更历史（事件流）."""
-        ...
-
-    def fetch_futures_daily(
-        self,
-        trade_date: str | None = None,
-        source_ticker: str | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
-    ) -> pl.DataFrame:
-        """获取国内期货合约日线（amount 万元，原始口径）."""
-        ...
-
-    def fetch_futures_basic(self) -> pl.DataFrame:
-        """获取期货合约信息快照（按交易所分片）."""
         ...
 
 
@@ -270,18 +252,6 @@ class FundamentalFetcher(Protocol):
 
     def fetch_fund_holders(self, source_ticker: str | None = None) -> pl.DataFrame:
         """Fetch public-fund identities from fund_basic, including OTC funds."""
-        ...
-
-    def fetch_fund_portfolio(
-        self,
-        trade_date: str | None = None,
-        source_ticker: str | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
-        *,
-        known_holders: tuple[str, ...] | None = None,
-    ) -> pl.DataFrame:
-        """获取基金季度持仓（#522 公告日驱动，kd=公告日）."""
         ...
 
     def fetch_earnings_forecast(
@@ -378,26 +348,6 @@ class CapitalFetcher(Protocol):
         """获取每日筹码及胜率（#523）."""
         ...
 
-    def fetch_hk_hold(
-        self,
-        trade_date: str | None = None,
-        source_ticker: str | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
-    ) -> pl.DataFrame:
-        """获取沪深港通持股（#520 vol 股/ratio %）."""
-        ...
-
-    def fetch_hsgt_top10(
-        self,
-        trade_date: str | None = None,
-        source_ticker: str | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
-    ) -> pl.DataFrame:
-        """获取沪深港通十大成交股（#520 金额元）."""
-        ...
-
     def fetch_top_list(
         self,
         trade_date: str | None = None,
@@ -416,26 +366,6 @@ class CapitalFetcher(Protocol):
         end_date: str | None = None,
     ) -> pl.DataFrame:
         """获取龙虎榜席位明细（#519 金额元）."""
-        ...
-
-    def fetch_top10_holders(
-        self,
-        trade_date: str | None = None,
-        source_ticker: str | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
-    ) -> pl.DataFrame:
-        """获取前十大股东（#627 公告日驱动，kd=公告日）."""
-        ...
-
-    def fetch_top10_floatholders(
-        self,
-        trade_date: str | None = None,
-        source_ticker: str | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
-    ) -> pl.DataFrame:
-        """获取前十大流通股东（#627 公告日驱动，kd=公告日）."""
         ...
 
 

@@ -1,53 +1,51 @@
-"""Metadata query facade — 封装 MetadataService，隐藏 SecurityQuery 等内部类型."""
+"""Metadata query facade — Data Layer v2 + QueryClock metadata boundary."""
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime
 from typing import Any, Literal
-from zoneinfo import ZoneInfo
 
 import polars as pl
-from ditto_data.catalog.provider_payload import ProviderPayloadReader
-from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
-from ditto_data.services.canonical_data import CanonicalDataService
-from ditto_data.services.metadata.calendar import session_from_flags
 from ditto_data.services.metadata_service import MetadataService
+from ditto_kernel.query_clock import QueryClock
 
-from ditto_application.published_history import ETF_BASIC_DATASET
+from ditto_application.exceptions import AppQueryError
+from ditto_application.lake_market import LakeMarketReader, clock_from_cutoff
 from ditto_application.queries.etf_candidates import ETFCandidate, ETFCandidateQuery
-from ditto_application.queries.published_etf_listings import read_etf_listings
-from ditto_application.queries.snapshot_readiness import SnapshotReadinessQuery
 
 __all__ = ["MetadataQueryFacade"]
+
+_INDUSTRY_SCHEMA: dict[str, pl.DataType | type[pl.DataType]] = {
+    "industry_id": pl.String,
+    "industry_name": pl.String,
+    "industry_level": pl.String,
+    "parent_id": pl.String,
+    "source": pl.String,
+    "is_active": pl.Int64,
+}
 
 
 class MetadataQueryFacade:
     """
-    Metadata 域查询 facade.
+    Metadata 域查询 facade (Data Layer v2).
 
-    封装 MetadataService，隐藏 SecurityQuery 等内部查询类型，
-    对外只暴露原始参数和 pl.DataFrame 返回值。
+    封装 ``MetadataService`` 与 ``LakeMarketReader``，
+    对外只暴露原始参数与 ``pl.DataFrame`` / view 返回值。
     """
 
     def __init__(
         self,
         metadata_service: MetadataService,
-        readiness: SnapshotReadinessQuery | None = None,
-        snapshots: ProviderSnapshotReader | None = None,
-        payloads: ProviderPayloadReader | None = None,
-        canonical: CanonicalDataService | None = None,
+        lake_market: LakeMarketReader | None = None,
     ) -> None:
         self._service = metadata_service
-        self._readiness = readiness
-        self._snapshots = snapshots
-        self._payloads = payloads
-        self._canonical = canonical
+        self._lake_market = lake_market
 
     def list_etf_reference_snapshots(self, *, cutoff: str) -> list[str]:
-        """List ETF reference source snapshots visible at the cutoff."""
-        return ETFCandidateQuery(
-            self._service, self._readiness, self._snapshots, self._payloads
-        ).snapshots(cutoff=cutoff)
+        """List ETF reference generation snapshots visible at the cutoff."""
+        return ETFCandidateQuery(self._service, self._lake_market).snapshots(
+            cutoff=cutoff
+        )
 
     def list_etf_candidates(
         self,
@@ -60,10 +58,8 @@ class MetadataQueryFacade:
         search: str | None = None,
         sort_field: str = "ticker",
     ) -> list[ETFCandidate]:
-        """Compare ETF candidates at one exact reference snapshot."""
-        return ETFCandidateQuery(
-            self._service, self._readiness, self._snapshots, self._payloads
-        ).list_candidates(
+        """Compare ETF candidates at one explicit reference snapshot."""
+        return ETFCandidateQuery(self._service, self._lake_market).list_candidates(
             asof=asof,
             cutoff=cutoff,
             source_snapshot_id=source_snapshot_id,
@@ -79,71 +75,143 @@ class MetadataQueryFacade:
         is_active: bool = True,
         industry_level: str | None = None,
         source: str | None = None,
+        clock: QueryClock | None = None,
     ) -> pl.DataFrame:
-        """Read stored industry definitions and their parent IDs."""
-        return self._service.instrument.find_industries(
-            is_active=is_active,
-            industry_level=industry_level,
-            source=source,
+        """Read industry directory from Tier 1 ``ref_industry_member``."""
+        resolved_source = source or "sw"
+        valid_level = industry_level is None or industry_level in {"L1", "L2", "L3"}
+        if resolved_source != "sw" or not valid_level or not is_active:
+            return pl.DataFrame(schema=_INDUSTRY_SCHEMA)
+
+        if self._lake_market is not None:
+            return self._list_industries_from_lake(
+                industry_level=industry_level,
+                clock=clock,
+            )
+
+        base = self._service.instrument.find_industries(
+            clock=clock,
+            source=resolved_source,
+            level=industry_level,
+        )
+        if base.is_empty():
+            return pl.DataFrame(schema=_INDUSTRY_SCHEMA)
+        level_label = industry_level or "L1"
+        return base.with_columns(
+            pl.lit(level_label).alias("industry_level"),
+            pl.lit(None, dtype=pl.String).alias("parent_id"),
+            pl.lit(resolved_source).alias("source"),
+            pl.lit(1, dtype=pl.Int64).alias("is_active"),
+        )
+
+    def _list_industries_from_lake(
+        self,
+        *,
+        industry_level: str | None,
+        clock: QueryClock | None,
+    ) -> pl.DataFrame:
+        if self._lake_market is None:
+            return pl.DataFrame(schema=_INDUSTRY_SCHEMA)
+        effective_clock = self._lake_market.resolve_clock(
+            "ref_industry_member",
+            clock=clock,
+        )
+        if effective_clock is None:
+            return pl.DataFrame(schema=_INDUSTRY_SCHEMA)
+        raw = self._lake_market.query_dataset(
+            "ref_industry_member",
+            clock=effective_clock,
+        )
+        if raw.is_empty():
+            return pl.DataFrame(schema=_INDUSTRY_SCHEMA)
+        code_col = (
+            "industry_code" if "industry_code" in raw.columns else "industry_l1_code"
+        )
+        name_col = (
+            "industry_name" if "industry_name" in raw.columns else "industry_l1_name"
+        )
+        if code_col not in raw.columns or name_col not in raw.columns:
+            return pl.DataFrame(schema=_INDUSTRY_SCHEMA)
+        level_label = industry_level or "L1"
+        return (
+            raw.select(
+                pl.col(code_col).cast(pl.String).alias("industry_id"),
+                pl.col(name_col).cast(pl.String).alias("industry_name"),
+            )
+            .drop_nulls()
+            .unique()
+            .with_columns(
+                pl.lit(level_label).alias("industry_level"),
+                pl.lit(None, dtype=pl.String).alias("parent_id"),
+                pl.lit("sw").alias("source"),
+                pl.lit(1, dtype=pl.Int64).alias("is_active"),
+            )
+            .sort("industry_id")
         )
 
     def get_stock_names(
-        self, instrument_ids: list[int], *, asof: str, cutoff: str
+        self,
+        instrument_ids: list[int],
+        *,
+        asof: str | None = None,
+        cutoff: str | None = None,
     ) -> dict[int, str]:
-        """Observed historical names; absence never falls back to today's name."""
-        return self._service.instrument.get_stock_names(
-            instrument_ids, asof, cutoff=cutoff
-        )
+        """Return instrument names from ``instrument_master``."""
+        _ = (asof, cutoff)
+        return self._service.instrument.get_stock_names(instrument_ids)
 
     def get_st_status(
-        self, instrument_ids: list[int], *, asof: str, cutoff: str
+        self,
+        instrument_ids: list[int],
+        *,
+        asof: str | None = None,
+        cutoff: str | None = None,
+        clock: QueryClock | None = None,
     ) -> dict[int, dict[str, object]]:
-        """Historical ST evidence; missing keys remain unknown."""
-        return self._service.instrument.get_st_status_batch(
-            instrument_ids, asof, cutoff=cutoff
+        """Return PIT ST status per instrument from ``equity_daily`` at ``clock``."""
+        effective_clock = clock
+        if effective_clock is None and cutoff is not None:
+            parsed_cutoff = datetime.fromisoformat(cutoff.replace("Z", "+00:00"))
+            effective_clock = clock_from_cutoff(parsed_cutoff)
+        elif effective_clock is None and asof is not None:
+            effective_clock = QueryClock.post_close(date.fromisoformat(asof[:10]))
+        flags = self._service.instrument.get_st_status_batch(
+            instrument_ids, clock=effective_clock
         )
+        return {iid: {"is_st": flag} for iid, flag in flags.items()}
 
     def get_instrument(self, instrument_id: int) -> dict[str, Any] | None:
-        """
-        获取单个证券信息.
-
-        Args:
-            instrument_id: 标的 ID
-
-        Returns:
-            证券信息字典，不存在返回 None
-
-        """
-        row = self._service.instrument.get_instrument(instrument_id)
-        if row is None or row.get("asset_class") != "etf" or self._canonical is None:
-            return row
-        return self._with_etf_listing_status(pl.DataFrame([row])).row(0, named=True)
+        """获取单个证券信息."""
+        return self._service.instrument.get_instrument(instrument_id)
 
     def get_source_ticker(
         self,
         instrument_id: int,
         *,
-        source: str,
-        asof: str,
+        source: str = "tushare",
+        asof: str | None = None,
         cutoff: str | None = None,
     ) -> str | None:
-        """Resolve the PIT-visible provider identity of one instrument."""
-        return self._service.instrument.get_source_ticker(
-            instrument_id, source=source, asof=asof, cutoff=cutoff
-        )
+        """Resolve the canonical provider ticker of one instrument."""
+        _ = (asof, cutoff)
+        return self._service.instrument.get_source_ticker(instrument_id, source=source)
 
     def get_source_tickers(
         self,
         instrument_id: int,
         *,
-        source: str,
-        asofs: list[str],
-        cutoff: str,
+        source: str = "tushare",
+        asofs: list[str] | None = None,
+        cutoff: str | None = None,
     ) -> dict[str, str | None]:
-        """Resolve PIT-visible provider identities for multiple dates in one query."""
-        return self._service.instrument.get_source_tickers(
-            instrument_id, source=source, asofs=asofs, cutoff=cutoff
+        """Resolve canonical provider ticker across requested dates."""
+        _ = cutoff
+        ticker = self._service.instrument.get_source_ticker(
+            instrument_id, source=source
         )
+        if not asofs:
+            return {}
+        return dict.fromkeys(asofs, ticker)
 
     def find_securities(
         self,
@@ -153,70 +221,16 @@ class MetadataQueryFacade:
         is_active: bool | None = True,
         source_tickers: list[str] | None = None,
         search: str | None = None,
+        asof: str | None = None,
     ) -> pl.DataFrame:
-        """
-        多维查询证券数据.
-
-        Args:
-            asset_class: 资产类别过滤
-            exchange: 交易所过滤
-            is_active: 活跃状态过滤
-            source_tickers: 源代码列表
-            search: 名称/裸代码/源代码子串检索
-
-        Returns:
-            证券数据 DataFrame
-
-        """
-        resolve_etfs = self._canonical is not None and asset_class in (None, "etf")
-        instruments = self._service.find_securities(
+        """多维查询证券数据."""
+        return self._service.find_securities(
             source_tickers=source_tickers,
             asset_class=asset_class,
             exchange=exchange,
-            is_active=None if resolve_etfs else is_active,
+            is_active=is_active,
             search=search,
-        )
-        if not resolve_etfs or instruments.is_empty():
-            return instruments
-        instruments = self._with_etf_listing_status(instruments)
-        if is_active is not None:
-            instruments = instruments.filter(
-                pl.col("is_active").cast(pl.Boolean) == is_active
-            )
-        return instruments
-
-    def _with_etf_listing_status(self, instruments: pl.DataFrame) -> pl.DataFrame:
-        """Apply the current ETF roster to matching exchange listing identities."""
-        canonical = self._canonical
-        if canonical is None or not (instruments["asset_class"] == "etf").any():
-            return instruments
-        version_id = canonical.current_version_id(ETF_BASIC_DATASET)
-        if version_id is None:
-            return instruments
-        publication = canonical.bind(version_id, scope_key=ETF_BASIC_DATASET)
-        now = datetime.now(UTC)
-        facts = read_etf_listings(canonical, publication, cutoff=now)
-        if facts.is_empty():
-            return instruments
-        day = now.astimezone(ZoneInfo("Asia/Shanghai")).date()
-        keys = ("asset_class", "exchange", "ticker", "list_date")
-        active = (
-            (pl.col("list_date") <= day)
-            & ((pl.col("list_status") == "L") | (pl.col("delist_date") > day))
-        ).fill_null(False)
-        statuses = facts.select(
-            pl.lit("etf").alias("asset_class"),
-            "exchange",
-            "ticker",
-            pl.col("list_date").cast(instruments.schema["list_date"]),
-            active.cast(instruments.schema["is_active"]).alias("_etf_is_active"),
-        )
-        return (
-            instruments.join(
-                statuses, on=keys, how="left", validate="m:1", maintain_order="left"
-            )
-            .with_columns(pl.coalesce("_etf_is_active", "is_active").alias("is_active"))
-            .drop("_etf_is_active")
+            asof=asof,
         )
 
     def resolve_instrument_identifier(
@@ -229,30 +243,86 @@ class MetadataQueryFacade:
         source: str = "tushare",
         asof: str | None = None,
     ) -> int | None:
-        """
-        统一标识符解析.
+        """统一标识符解析（优先级：instrument_id > standard_ticker > ticker）。"""
+        if instrument_id is not None:
+            return self._confirm_asset_class(instrument_id, asset_class)
+        if standard_ticker is not None:
+            return self._resolve_standard_ticker(
+                standard_ticker.strip(),
+                asset_class=asset_class,
+                source=source,
+                asof=asof,
+            )
+        if ticker is not None:
+            return self._resolve_plain_ticker(
+                ticker.strip(),
+                asset_class=asset_class,
+                asof=asof,
+            )
+        return None
 
-        Args:
-            instrument_id: 标的 ID
-            standard_ticker: 标准代码
-            ticker: 裸代码
-            asset_class: 资产类别
-            source: 数据源
-            asof: PIT 日期
+    def _confirm_asset_class(
+        self,
+        candidate: int | None,
+        asset_class: str | None,
+    ) -> int | None:
+        if candidate is None:
+            return None
+        row = self._service.instrument.get_instrument(candidate)
+        if row is None:
+            return None
+        if asset_class is not None and row.get("asset_class") != asset_class:
+            return None
+        return int(candidate)
 
-        Returns:
-            instrument_id 或 None
+    def _resolve_standard_ticker(
+        self,
+        normalized: str,
+        *,
+        asset_class: str | None,
+        source: str,
+        asof: str | None,
+    ) -> int | None:
+        candidate = self._service.instrument.resolve_instrument_id(
+            normalized, source=source, asof=asof
+        )
+        if candidate is None:
+            converted = _standard_to_ts_code(normalized)
+            if converted != normalized:
+                candidate = self._service.instrument.resolve_instrument_id(
+                    converted, source=source, asof=asof
+                )
+        if candidate is None:
+            candidate = self._service.instrument.resolve_instrument_identifier(
+                normalized
+            )
+        if asset_class is None:
+            return int(candidate) if candidate is not None else None
+        return self._confirm_asset_class(candidate, asset_class)
 
-        """
-        result = self._service.instrument.resolve_instrument_identifier(
-            instrument_id=instrument_id,
-            standard_ticker=standard_ticker,
-            ticker=ticker,
+    def _resolve_plain_ticker(
+        self,
+        raw: str,
+        *,
+        asset_class: str | None,
+        asof: str | None,
+    ) -> int | None:
+        df = self._service.find_securities(
             asset_class=asset_class,
-            source=source,
+            search=raw,
             asof=asof,
         )
-        return int(result) if result is not None else None
+        if not df.is_empty():
+            exact = df.filter(
+                (pl.col("ticker") == raw)
+                | (pl.col("ts_code").str.to_uppercase() == raw.upper())
+            )
+            if not exact.is_empty():
+                return int(exact["instrument_id"][0])
+        resolved = self._service.instrument.resolve_instrument_identifier(raw)
+        if asset_class is None:
+            return int(resolved) if resolved is not None else None
+        return self._confirm_asset_class(resolved, asset_class)
 
     def resolve_source_ticker(
         self,
@@ -264,76 +334,58 @@ class MetadataQueryFacade:
         source: str = "tushare",
         asof: str | None = None,
     ) -> str:
-        """
-        将任意标识符解析为 source_ticker.
-
-        Args:
-            ticker: 裸代码
-            standard_ticker: 标准代码
-            instrument_id: 标的 ID
-            asset_class: 资产类别
-            source: 数据源
-            asof: PIT 日期
-
-        Returns:
-            source ticker 字符串
-
-        """
-        return self._service.instrument.resolve_source_ticker(
-            ticker=ticker,
-            standard_ticker=standard_ticker,
+        """将任意标识符解析为 canonical source_ticker."""
+        resolved_id = self.resolve_instrument_identifier(
             instrument_id=instrument_id,
-            asset_class=asset_class,
+            standard_ticker=standard_ticker,
+            ticker=ticker,
+            asset_class=asset_class if instrument_id is None else None,
             source=source,
             asof=asof,
         )
+        if resolved_id is None:
+            raise AppQueryError(
+                "unable to resolve instrument identifier to source_ticker"
+            )
+        ts_code = self._service.instrument.resolve_source_ticker(
+            resolved_id, source=source
+        )
+        if ts_code is None:
+            raise AppQueryError(
+                f"no source_ticker registered for instrument_id={resolved_id}"
+            )
+        return ts_code
 
-    def is_trading_day(self, date: str) -> bool:
-        """
-        判断是否为交易日.
-
-        Args:
-            date: 日期 (YYYY-MM-DD)
-
-        Returns:
-            是否为交易日
-
-        """
-        return self._service.is_trading_day(date)
+    def is_trading_day(self, date_str: str) -> bool:
+        """判断是否为交易日."""
+        return self._service.is_trading_day(date_str)
 
     def calendar_status(self, day: str) -> Literal["open", "closed", "missing"]:
         """Distinguish a recorded closure from missing calendar evidence."""
         rows = self.list_calendar_range(start=day, end=day, only_open=False)
         if rows.height != 1 or rows["is_open"].null_count():
             return "missing"
-        return "open" if rows["is_open"].item() else "closed"
+        return "open" if bool(rows["is_open"].item()) else "closed"
 
     def previous_session_or_gap(self, before: date) -> tuple[date, bool]:
         """Find the most recent open session without crossing calendar gaps."""
-        first = before - timedelta(days=1)
-        rows = self.list_calendar_range(
-            start=(first - timedelta(days=30)).isoformat(),
-            end=first.isoformat(),
-            only_open=False,
-        )
-        open_by_day = {
-            str(item["trade_date"]): item["is_open"] for item in rows.to_dicts()
-        }
-        return session_from_flags(first, open_by_day, step_days=-1)
+        return self._service.calendar.previous_session_or_gap(before)
 
     def list_trading_days(self, start: str, end: str) -> list[str]:
         """Return the canonical ordered open-session dates for one interval."""
         return self._service.list_trading_days(start, end)
 
-    def get_last_trading_day(self) -> str | None:
-        """
-        获取最后一个交易日.
-
-        Returns:
-            最后交易日的日期字符串，不存在返回 None
-
-        """
-        return self._service.get_last_trading_day()
+    def get_last_trading_day(self, asof: str | date | None = None) -> str | None:
+        """获取最后一个交易日（优先显式 asof，其次 Lake 水位，不采用系统当前日期）。"""
+        if asof is not None:
+            return self._service.get_last_trading_day(asof)
+        if self._lake_market is not None:
+            wm_day = self._lake_market.latest_business_date("equity_daily")
+            if wm_day is not None:
+                return self._service.get_last_trading_day(wm_day)
+            _min_d, max_d = self._lake_market.control_store.calendar_bounds()
+            return max_d.isoformat() if max_d is not None else None
+        return None
 
     def list_calendar_range(
         self,
@@ -342,23 +394,11 @@ class MetadataQueryFacade:
         end: str,
         only_open: bool = True,
     ) -> pl.DataFrame:
-        """
-        查询日历范围.
-
-        Args:
-            start: 开始日期 (YYYY-MM-DD)
-            end: 结束日期 (YYYY-MM-DD)
-            only_open: 是否只返回交易日
-
-        Returns:
-            日历 DataFrame
-
-        """
-        return self._service.calendar.list_calendar_range(
-            start=start,
-            end=end,
-            only_open=only_open,
-        )
+        """查询日历范围."""
+        df = self._service.calendar.list_calendar_range(start=start, end=end)
+        if only_open and not df.is_empty() and "is_open" in df.columns:
+            return df.filter(pl.col("is_open").cast(pl.Boolean))
+        return df
 
     def summarize_instruments(
         self,
@@ -369,6 +409,13 @@ class MetadataQueryFacade:
         search: str | None = None,
     ) -> tuple[int, dict[str, int]]:
         """Return exact total and per-exchange instrument counts without page bias."""
+        if exchange is None:
+            counts = self._service.instrument.exchange_counts(
+                asset_class=asset_class,
+                is_active=is_active,
+                search=search,
+            )
+            return sum(counts.values()), counts
         df = self.find_securities(
             asset_class=asset_class,
             exchange=exchange,
@@ -388,3 +435,14 @@ class MetadataQueryFacade:
                 for row in grouped.iter_rows(named=True)
             }
         return df.height, exchange_counts
+
+
+def _standard_to_ts_code(code: str) -> str:
+    upper = code.upper()
+    if upper.endswith(".XSHG"):
+        return upper[:-5] + ".SH"
+    if upper.endswith(".XSHE"):
+        return upper[:-5] + ".SZ"
+    if upper.endswith(".XBSE"):
+        return upper[:-5] + ".BJ"
+    return code

@@ -40,9 +40,23 @@ def _make_ic_df(
     return pl.DataFrame({"trade_date": dates, "ic": [float(v) for v in ic_vals]})
 
 
-# ---------------------------------------------------------------------------
-# regime_adjusted_ic
-# ---------------------------------------------------------------------------
+def _make_market_returns_df(
+    n: int,
+    *,
+    seed: int = 123,
+    start_date: date = date(2024, 1, 1),
+    low_vol_std: float = 0.005,
+    high_vol_std: float = 0.04,
+) -> pl.DataFrame:
+    """Create exogenous market returns: low-vol first half, high-vol second half."""
+    rng = np.random.default_rng(seed)
+    dates = [start_date + timedelta(days=i) for i in range(n)]
+    half = n // 2
+    rets = [
+        float(rng.normal(0.0, low_vol_std if i < half else high_vol_std))
+        for i in range(n)
+    ]
+    return pl.DataFrame({"trade_date": dates, "market_return": rets})
 
 
 class TestRegimeAdjustedIC:
@@ -70,65 +84,86 @@ class TestRegimeAdjustedIC:
         result = regime_adjusted_ic(df)
         assert result.regimes == {}
 
+    def test_missing_regime_source_raises(self) -> None:
+        """Non-empty IC DataFrame without an external regime source fails closed."""
+        df = _make_ic_df(10)
+        with pytest.raises(EvaluationError, match="external regime source"):
+            regime_adjusted_ic(df)
+
     def test_single_row(self) -> None:
-        """Single IC observation produces valid result."""
+        """Single IC observation with external market returns produces valid result."""
         df = pl.DataFrame({"trade_date": [date(2024, 1, 1)], "ic": [0.05]})
-        result = regime_adjusted_ic(df)
+        mkt = pl.DataFrame({"trade_date": [date(2024, 1, 1)], "market_return": [0.01]})
+        result = regime_adjusted_ic(df, market_returns=mkt)
         assert isinstance(result, RegimeICResult)
-        # Single observation gets assigned to low_vol (|IC| <= median(|IC|))
-        assert len(result.regime_labels) == 1
+        assert result.regime_labels == [("2024-01-01", "low_vol")]
+        assert "low_vol" in result.regimes
+        assert result.regimes["low_vol"].mean == pytest.approx(0.05)
         # Not enough transitions for a matrix
         assert result.transition_matrix == {}
 
     def test_two_regimes_split(self) -> None:
-        """With enough data, both low_vol and high_vol regimes exist."""
+        """With exogenous market volatility regimes, both low_vol and high_vol exist."""
         df = _make_ic_df(100, mean_ic=0.0, ic_std=0.2)
-        result = regime_adjusted_ic(df)
-        # Should have both regimes
-        assert "low_vol" in result.regimes or "high_vol" in result.regimes
-        assert len(result.regime_labels) > 0
+        mkt = _make_market_returns_df(100)
+        result = regime_adjusted_ic(df, market_returns=mkt)
+        assert "low_vol" in result.regimes
+        assert "high_vol" in result.regimes
+        assert len(result.regime_labels) == 100
 
     def test_regime_labels_are_date_regime_pairs(self) -> None:
         """regime_labels is list of (date_str, regime_name)."""
         df = _make_ic_df(20)
-        result = regime_adjusted_ic(df)
+        mkt = _make_market_returns_df(20)
+        result = regime_adjusted_ic(df, market_returns=mkt)
+        assert len(result.regime_labels) == 20
         for date_str, regime_name in result.regime_labels:
             assert isinstance(date_str, str)
             assert regime_name in ("low_vol", "high_vol")
 
     def test_transition_matrix_row_sums_to_one(self) -> None:
-        """Each row of transition matrix sums to ~1.0."""
+        """Each row of transition matrix sums to 1.0."""
         df = _make_ic_df(50)
-        result = regime_adjusted_ic(df)
-        if result.transition_matrix:
-            for _from_regime, transitions in result.transition_matrix.items():
-                total = sum(transitions.values())
-                assert total == pytest.approx(1.0, abs=0.01)
+        mkt = _make_market_returns_df(50)
+        result = regime_adjusted_ic(df, market_returns=mkt)
+        assert result.transition_matrix
+        for _from_regime, transitions in result.transition_matrix.items():
+            total = sum(transitions.values())
+            assert total == pytest.approx(1.0, abs=1e-12)
 
     def test_custom_ic_column(self) -> None:
-        """Custom ic_col parameter is respected."""
+        """Custom ic_col parameter is respected with explicit regime_df."""
+        dates = [date(2024, 1, 1) + timedelta(days=i) for i in range(50)]
         df = pl.DataFrame(
             {
-                "trade_date": [date(2024, 1, 1) + timedelta(days=i) for i in range(50)],
+                "trade_date": dates,
                 "custom_ic": [0.1 * (i % 5) for i in range(50)],
             }
         )
-        result = regime_adjusted_ic(df, ic_col="custom_ic")
-        assert isinstance(result, RegimeICResult)
-
-    def test_all_same_ic_value(self) -> None:
-        """All same IC value: median = that value, all low_vol."""
-        df = pl.DataFrame(
+        regime_df = pl.DataFrame(
             {
-                "trade_date": [date(2024, 1, 1) + timedelta(days=i) for i in range(20)],
-                "ic": [0.05] * 20,
+                "trade_date": dates,
+                "regime": ["low_vol"] * 25 + ["high_vol"] * 25,
             }
         )
-        result = regime_adjusted_ic(df)
+        result = regime_adjusted_ic(df, regime_df=regime_df, ic_col="custom_ic")
         assert isinstance(result, RegimeICResult)
-        # All values have |IC| == 0.05 == median -> all low_vol
+        assert set(result.regimes) == {"low_vol", "high_vol"}
+        assert result.regimes["low_vol"].mean == pytest.approx(0.2)
+        assert result.regimes["high_vol"].mean == pytest.approx(0.2)
+
+    def test_all_same_ic_value(self) -> None:
+        """All same IC with zero-volatility market returns classifies all low_vol."""
+        dates = [date(2024, 1, 1) + timedelta(days=i) for i in range(20)]
+        df = pl.DataFrame({"trade_date": dates, "ic": [0.05] * 20})
+        mkt = pl.DataFrame({"trade_date": dates, "market_return": [0.0] * 20})
+        result = regime_adjusted_ic(df, market_returns=mkt)
+        assert isinstance(result, RegimeICResult)
+        assert len(result.regime_labels) == 20
         for _, regime_name in result.regime_labels:
             assert regime_name == "low_vol"
+        assert result.regimes["low_vol"].mean == pytest.approx(0.05)
+        assert result.regimes["low_vol"].std == pytest.approx(0.0)
 
 
 # ---------------------------------------------------------------------------

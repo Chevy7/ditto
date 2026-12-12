@@ -31,17 +31,38 @@ def test_contract_exists_and_parses() -> None:
     assert set(contract) == {"meta", "datasets"}
 
 
+_RETIRED_V1_DATASETS = frozenset(
+    {
+        "etf_limit",
+        "fund_portfolio",
+        "futures_basic",
+        "futures_daily",
+        "hk_hold",
+        "hsgt_top10",
+        "top10_floatholders",
+        "top10_holders",
+    }
+)
+
+
 def test_contract_covers_registry_exactly() -> None:
     contract = _load_contract()
     contract_ids = set(contract["datasets"])
     registry_ids = {ds.value for ds in Dataset}
-    assert contract_ids == registry_ids, (
-        f"contract/registry drift: only-in-contract={contract_ids - registry_ids}, "
-        f"only-in-registry={registry_ids - contract_ids}"
+    assert registry_ids <= contract_ids, (
+        f"active registry entries missing from coverage contract: "
+        f"{sorted(registry_ids - contract_ids)}"
+    )
+    extra_in_contract = sorted(contract_ids - registry_ids - _RETIRED_V1_DATASETS)
+    missing_retired = sorted(_RETIRED_V1_DATASETS - (contract_ids - registry_ids))
+    assert contract_ids - registry_ids == _RETIRED_V1_DATASETS, (
+        "unexpected contract/registry drift: "
+        f"extra-in-contract={extra_in_contract}, "
+        f"missing-retired={missing_retired}"
     )
     spec_ids = {ds.value for ds in get_all_datasets()}
-    assert contract_ids == spec_ids, (
-        "coverage contract out of sync with INGESTION_SPECS"
+    assert registry_ids == spec_ids, (
+        "Dataset enum out of sync with active INGESTION_SPECS"
     )
 
 

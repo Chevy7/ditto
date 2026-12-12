@@ -1805,6 +1805,47 @@
         "title": "APIResponse[ETFPaperExecutionResponse]",
         "type": "object"
       },
+      "APIResponse_ETFRotationResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ETFRotationResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[ETFRotationResponse]",
+        "type": "object"
+      },
       "APIResponse_EtfNavResponse_": {
         "properties": {
           "data": {
@@ -2420,88 +2461,6 @@
         "title": "APIResponse[FillResponse]",
         "type": "object"
       },
-      "APIResponse_FuturesBarsResponse_": {
-        "properties": {
-          "data": {
-            "$ref": "#/components/schemas/FuturesBarsResponse",
-            "description": "响应数据"
-          },
-          "pagination": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/PaginationResponse"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "分页信息(可选)"
-          },
-          "read_semantics": {
-            "anyOf": [
-              {
-                "enum": [
-                  "latest_available",
-                  "pit_asof",
-                  "frozen_snapshot"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
-            "title": "Read Semantics"
-          }
-        },
-        "required": [
-          "data"
-        ],
-        "title": "APIResponse[FuturesBarsResponse]",
-        "type": "object"
-      },
-      "APIResponse_FuturesContractsResponse_": {
-        "properties": {
-          "data": {
-            "$ref": "#/components/schemas/FuturesContractsResponse",
-            "description": "响应数据"
-          },
-          "pagination": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/PaginationResponse"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "分页信息(可选)"
-          },
-          "read_semantics": {
-            "anyOf": [
-              {
-                "enum": [
-                  "latest_available",
-                  "pit_asof",
-                  "frozen_snapshot"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
-            "title": "Read Semantics"
-          }
-        },
-        "required": [
-          "data"
-        ],
-        "title": "APIResponse[FuturesContractsResponse]",
-        "type": "object"
-      },
       "APIResponse_HistoricalUniverseResponse_": {
         "properties": {
           "data": {
@@ -2666,6 +2625,47 @@
         "title": "APIResponse[IndicatorSeriesResponse]",
         "type": "object"
       },
+      "APIResponse_IndustryHeatmapResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/IndustryHeatmapResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[IndustryHeatmapResponse]",
+        "type": "object"
+      },
       "APIResponse_IndustryRotationResponse_": {
         "properties": {
           "data": {
@@ -2789,6 +2789,47 @@
         "title": "APIResponse[InstrumentCatalogSummaryResponse]",
         "type": "object"
       },
+      "APIResponse_InstrumentRiskProfileResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/InstrumentRiskProfileResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[InstrumentRiskProfileResponse]",
+        "type": "object"
+      },
       "APIResponse_Instrument_": {
         "properties": {
           "data": {
@@ -2869,6 +2910,47 @@
           "data"
         ],
         "title": "APIResponse[LineageResponse]",
+        "type": "object"
+      },
+      "APIResponse_MacroQuadrantsResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/MacroQuadrantsResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[MacroQuadrantsResponse]",
         "type": "object"
       },
       "APIResponse_ManualAccountCatalogResponse_": {
@@ -4757,6 +4839,47 @@
         "title": "APIResponse[TechnicalAnalysisSnapshotResponse]",
         "type": "object"
       },
+      "APIResponse_TodaySummaryResponse_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/TodaySummaryResponse",
+            "description": "响应数据"
+          },
+          "pagination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaginationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分页信息(可选)"
+          },
+          "read_semantics": {
+            "anyOf": [
+              {
+                "enum": [
+                  "latest_available",
+                  "pit_asof",
+                  "frozen_snapshot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
+            "title": "Read Semantics"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "APIResponse[TodaySummaryResponse]",
+        "type": "object"
+      },
       "APIResponse_Union_AccountBaselineResponse__NoneType__": {
         "properties": {
           "data": {
@@ -4885,47 +5008,6 @@
           "data"
         ],
         "title": "APIResponse[WatchlistQuotesResponse]",
-        "type": "object"
-      },
-      "APIResponse_WorkstationInputResponse_": {
-        "properties": {
-          "data": {
-            "$ref": "#/components/schemas/WorkstationInputResponse",
-            "description": "响应数据"
-          },
-          "pagination": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/PaginationResponse"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "分页信息(可选)"
-          },
-          "read_semantics": {
-            "anyOf": [
-              {
-                "enum": [
-                  "latest_available",
-                  "pit_asof",
-                  "frozen_snapshot"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放",
-            "title": "Read Semantics"
-          }
-        },
-        "required": [
-          "data"
-        ],
-        "title": "APIResponse[WorkstationInputResponse]",
         "type": "object"
       },
       "APIResponse_bool_": {
@@ -10403,6 +10485,66 @@
         "title": "AggregatedTradeStatsResponse",
         "type": "object"
       },
+      "AlfredVintageAnnotationResponse": {
+        "description": "PIT-visible ALFRED revision annotation for a revised US FRED series.",
+        "properties": {
+          "indicator_code": {
+            "title": "Indicator Code",
+            "type": "string"
+          },
+          "obs_date": {
+            "title": "Obs Date",
+            "type": "string"
+          },
+          "previous_realtime_start": {
+            "title": "Previous Realtime Start",
+            "type": "string"
+          },
+          "previous_value": {
+            "title": "Previous Value",
+            "type": "number"
+          },
+          "realtime_start": {
+            "title": "Realtime Start",
+            "type": "string"
+          },
+          "revised_value": {
+            "title": "Revised Value",
+            "type": "number"
+          },
+          "revision_delta": {
+            "title": "Revision Delta",
+            "type": "number"
+          },
+          "series_id": {
+            "title": "Series Id",
+            "type": "string"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          }
+        },
+        "required": [
+          "indicator_code",
+          "series_id",
+          "obs_date",
+          "realtime_start",
+          "previous_realtime_start",
+          "previous_value",
+          "revised_value",
+          "revision_delta"
+        ],
+        "title": "AlfredVintageAnnotationResponse",
+        "type": "object"
+      },
       "AlphaStatsResponse": {
         "description": "绩效分析统计.",
         "properties": {
@@ -14889,6 +15031,144 @@
         "title": "CloseScheduleEvidence",
         "type": "object"
       },
+      "CnUsSpreadPointResponse": {
+        "description": "Single aligned observation of CN-US 10Y yield spread vs USDCNY.",
+        "properties": {
+          "cn_10y_yield": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cn 10Y Yield"
+          },
+          "cn_us_10y_spread": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cn Us 10Y Spread"
+          },
+          "obs_date": {
+            "title": "Obs Date",
+            "type": "string"
+          },
+          "us_10y_yield": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Us 10Y Yield"
+          },
+          "usdcny": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usdcny"
+          }
+        },
+        "required": [
+          "obs_date"
+        ],
+        "title": "CnUsSpreadPointResponse",
+        "type": "object"
+      },
+      "CnUsSpreadQuadrantResponse": {
+        "description": "Q2: CN-US 10Y spread vs USDCNY.",
+        "properties": {
+          "fx_symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fx Symbol"
+          },
+          "latest_cn_10y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Cn 10Y"
+          },
+          "latest_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Date"
+          },
+          "latest_spread": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Spread"
+          },
+          "latest_us_10y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Us 10Y"
+          },
+          "latest_usdcny": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Usdcny"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/CnUsSpreadPointResponse"
+            },
+            "title": "Points",
+            "type": "array"
+          }
+        },
+        "title": "CnUsSpreadQuadrantResponse",
+        "type": "object"
+      },
       "CommodityBar": {
         "description": "商品 K 线响应模型.\n\nAttributes:\n    symbol: 商品代码 (如 AU 表示黄金)\n    trade_date_utc: 交易日期 (UTC, YYYY-MM-DD)\n    open: 开盘价\n    high: 最高价\n    low: 最低价\n    close: 收盘价\n    volume: 成交量 (可选)",
         "properties": {
@@ -15099,6 +15379,80 @@
           "avg_daily_tracking_error_bps"
         ],
         "title": "ComparisonMetricsResponse",
+        "type": "object"
+      },
+      "CoreIndexQuoteResponse": {
+        "description": "Latest PIT-visible quote for one core China benchmark index.",
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount"
+          },
+          "close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close"
+          },
+          "index_code": {
+            "title": "Index Code",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pct_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pct Change"
+          },
+          "pre_close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pre Close"
+          },
+          "trade_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trade Date"
+          }
+        },
+        "required": [
+          "index_code",
+          "name"
+        ],
+        "title": "CoreIndexQuoteResponse",
         "type": "object"
       },
       "CorporateAction": {
@@ -15338,7 +15692,7 @@
           "data_version_id": {
             "anyOf": [
               {
-                "pattern": "^[a-f0-9]{64}$",
+                "pattern": "^(?:[a-f0-9]{64}|lake-v2:[a-z0-9_]+:gen-[0-9]+)$",
                 "type": "string"
               },
               {
@@ -19837,7 +20191,7 @@
             "type": "string"
           },
           "data_version_id": {
-            "pattern": "^[0-9a-f]{64}$",
+            "pattern": "^(?:[0-9a-f]{64}|lake-v2:[a-z0-9_]+:gen-[0-9]+)$",
             "title": "Data Version Id",
             "type": "string"
           },
@@ -19966,7 +20320,7 @@
             "type": "string"
           },
           "data_version_id": {
-            "pattern": "^[0-9a-f]{64}$",
+            "pattern": "^(?:[0-9a-f]{64}|lake-v2:[a-z0-9_]+:gen-[0-9]+)$",
             "title": "Data Version Id",
             "type": "string"
           },
@@ -20007,6 +20361,333 @@
           "data_version_id"
         ],
         "title": "ETFPaperHandoffBody",
+        "type": "object"
+      },
+      "ETFRotationGroupResponse": {
+        "description": "Canonical asset-class bucket inside the ETF rotation board.",
+        "properties": {
+          "asset_class_group": {
+            "enum": [
+              "broad_index",
+              "sector_theme",
+              "dividend",
+              "bond",
+              "gold_commodity",
+              "cross_border_qdii"
+            ],
+            "title": "Asset Class Group",
+            "type": "string"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ETFRotationItemResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "asset_class_group",
+          "count"
+        ],
+        "title": "ETFRotationGroupResponse",
+        "type": "object"
+      },
+      "ETFRotationItemResponse": {
+        "description": "Single ETF momentum, volatility, flow, premium, and trading-rule row.",
+        "properties": {
+          "adj_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adj Status"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount"
+          },
+          "asset_class_group": {
+            "enum": [
+              "broad_index",
+              "sector_theme",
+              "dividend",
+              "bond",
+              "gold_commodity",
+              "cross_border_qdii"
+            ],
+            "title": "Asset Class Group",
+            "type": "string"
+          },
+          "close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close"
+          },
+          "instrument_id": {
+            "title": "Instrument Id",
+            "type": "integer"
+          },
+          "lagged_premium_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lagged Premium Rate"
+          },
+          "limit_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit Pct"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "nav_as_of_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nav As Of Date"
+          },
+          "nav_lag_days": {
+            "title": "Nav Lag Days",
+            "type": "integer"
+          },
+          "nav_premium_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nav Premium Rate"
+          },
+          "net_flow_5d_cny": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Flow 5D Cny"
+          },
+          "pct_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pct Change"
+          },
+          "raw_etf_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Etf Category"
+          },
+          "return_20d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return 20D"
+          },
+          "return_5d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return 5D"
+          },
+          "return_60d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return 60D"
+          },
+          "return_ytd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Return Ytd"
+          },
+          "settlement_cycle": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settlement Cycle"
+          },
+          "share_change_5d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Change 5D"
+          },
+          "slope_r2_20d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slope R2 20D"
+          },
+          "trade_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trade Date"
+          },
+          "ts_code": {
+            "title": "Ts Code",
+            "type": "string"
+          },
+          "vol_20d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vol 20D"
+          }
+        },
+        "required": [
+          "instrument_id",
+          "ts_code",
+          "name",
+          "asset_class_group",
+          "nav_lag_days"
+        ],
+        "title": "ETFRotationItemResponse",
+        "type": "object"
+      },
+      "ETFRotationResponse": {
+        "description": "Full response payload for ``GET /api/v1/markets/etf-rotation``.",
+        "properties": {
+          "clock": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QueryClockBoundaryResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "data_available": {
+            "title": "Data Available",
+            "type": "boolean"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/ETFRotationGroupResponse"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "trade_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trade Date"
+          }
+        },
+        "required": [
+          "data_available"
+        ],
+        "title": "ETFRotationResponse",
         "type": "object"
       },
       "ETFTrackingResponse": {
@@ -20128,6 +20809,267 @@
           "method"
         ],
         "title": "ETFTrackingResponse",
+        "type": "object"
+      },
+      "EarningsEventResponse": {
+        "description": "PIT-visible earnings forecast / express disclosure.",
+        "properties": {
+          "ann_date": {
+            "title": "Ann Date",
+            "type": "string"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Date"
+          },
+          "event_type": {
+            "title": "Event Type",
+            "type": "string"
+          },
+          "n_income": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Income"
+          },
+          "net_profit_max": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Profit Max"
+          },
+          "net_profit_min": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Profit Min"
+          },
+          "p_change_max": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P Change Max"
+          },
+          "p_change_min": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P Change Min"
+          },
+          "revenue": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revenue"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          }
+        },
+        "required": [
+          "ann_date",
+          "event_type"
+        ],
+        "title": "EarningsEventResponse",
+        "type": "object"
+      },
+      "ErpBandPointResponse": {
+        "description": "Single historical point of CSI300 earnings yield vs CN 10Y yield.",
+        "properties": {
+          "cn_10y_yield": {
+            "title": "Cn 10Y Yield",
+            "type": "number"
+          },
+          "earnings_yield": {
+            "title": "Earnings Yield",
+            "type": "number"
+          },
+          "erp": {
+            "title": "Erp",
+            "type": "number"
+          },
+          "pe_ttm": {
+            "title": "Pe Ttm",
+            "type": "number"
+          },
+          "trade_date": {
+            "title": "Trade Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trade_date",
+          "pe_ttm",
+          "earnings_yield",
+          "cn_10y_yield",
+          "erp"
+        ],
+        "title": "ErpBandPointResponse",
+        "type": "object"
+      },
+      "ErpBandQuadrantResponse": {
+        "description": "Q1: CSI300 ERP 10Y percentile bands and current percentile rank.",
+        "properties": {
+          "current_percentile_rank": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Percentile Rank"
+          },
+          "index_code": {
+            "title": "Index Code",
+            "type": "string"
+          },
+          "latest_cn_10y_yield": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Cn 10Y Yield"
+          },
+          "latest_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Date"
+          },
+          "latest_earnings_yield": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Earnings Yield"
+          },
+          "latest_erp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Erp"
+          },
+          "latest_pe_ttm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Pe Ttm"
+          },
+          "p20": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P20"
+          },
+          "p50": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P50"
+          },
+          "p80": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P80"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/ErpBandPointResponse"
+            },
+            "title": "Points",
+            "type": "array"
+          }
+        },
+        "required": [
+          "index_code"
+        ],
+        "title": "ErpBandQuadrantResponse",
         "type": "object"
       },
       "ErrorResponse": {
@@ -22957,6 +23899,221 @@
         "title": "FallbackSourceReceiptResponse",
         "type": "object"
       },
+      "FedLiquidityPointResponse": {
+        "description": "Single aligned observation of Fed net liquidity, real yield, gold, Nasdaq.",
+        "properties": {
+          "fed_net_liquidity_bn_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fed Net Liquidity Bn Usd"
+          },
+          "gold_close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gold Close"
+          },
+          "nasdaq_close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nasdaq Close"
+          },
+          "obs_date": {
+            "title": "Obs Date",
+            "type": "string"
+          },
+          "real_yield_10y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Real Yield 10Y"
+          },
+          "rrp_bn_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rrp Bn Usd"
+          },
+          "walcl_bn_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Walcl Bn Usd"
+          },
+          "wtregen_bn_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wtregen Bn Usd"
+          }
+        },
+        "required": [
+          "obs_date"
+        ],
+        "title": "FedLiquidityPointResponse",
+        "type": "object"
+      },
+      "FedLiquidityQuadrantResponse": {
+        "description": "Q3: Fed net liquidity + 10Y real yield vs Gold & Nasdaq.",
+        "properties": {
+          "gold_symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gold Symbol"
+          },
+          "latest_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Date"
+          },
+          "latest_fed_net_liquidity_bn_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Fed Net Liquidity Bn Usd"
+          },
+          "latest_gold_close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Gold Close"
+          },
+          "latest_nasdaq_close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Nasdaq Close"
+          },
+          "latest_real_yield_10y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Real Yield 10Y"
+          },
+          "latest_rrp_bn_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Rrp Bn Usd"
+          },
+          "latest_walcl_bn_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Walcl Bn Usd"
+          },
+          "latest_wtregen_bn_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Wtregen Bn Usd"
+          },
+          "nasdaq_symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nasdaq Symbol"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/FedLiquidityPointResponse"
+            },
+            "title": "Points",
+            "type": "array"
+          }
+        },
+        "title": "FedLiquidityQuadrantResponse",
+        "type": "object"
+      },
       "FeeBillResponse": {
         "description": "One actual fill, including entries that remain open at the end of the run.",
         "properties": {
@@ -23372,10 +24529,10 @@
         "title": "FinancialType",
         "type": "string"
       },
-      "FuturesBar": {
-        "description": "期货合约日线响应模型（amount 万元）.\n\nAttributes:\n    source_ticker: 合约代码 (ts_code 形态, 如 RB2410.SHF)\n    trade_date: 交易日期 (YYYY-MM-DD, 中国交易日历)\n    open: 开盘价 (可选; 停牌/无成交日 null)\n    high: 最高价 (可选)\n    low: 最低价 (可选)\n    close: 收盘价 (可选)\n    settle: 结算价 (可选)\n    pre_settle: 昨结算价 (可选; 上市首日 null)\n    volume: 成交量 (手)\n    amount: 成交额 (万元)\n    open_interest: 持仓量 (手)",
+      "FuturesBasisLatestResponse": {
+        "description": "Latest PIT-visible basis snapshot for one China index futures product.",
         "properties": {
-          "amount": {
+          "annualized_basis_rate": {
             "anyOf": [
               {
                 "type": "number"
@@ -23384,10 +24541,9 @@
                 "type": "null"
               }
             ],
-            "description": "成交额 (万元)",
-            "title": "Amount"
+            "title": "Annualized Basis Rate"
           },
-          "close": {
+          "basis": {
             "anyOf": [
               {
                 "type": "number"
@@ -23396,10 +24552,9 @@
                 "type": "null"
               }
             ],
-            "description": "收盘价",
-            "title": "Close"
+            "title": "Basis"
           },
-          "high": {
+          "basis_rate": {
             "anyOf": [
               {
                 "type": "number"
@@ -23408,10 +24563,9 @@
                 "type": "null"
               }
             ],
-            "description": "最高价",
-            "title": "High"
+            "title": "Basis Rate"
           },
-          "low": {
+          "futures_close": {
             "anyOf": [
               {
                 "type": "number"
@@ -23420,10 +24574,13 @@
                 "type": "null"
               }
             ],
-            "description": "最低价",
-            "title": "Low"
+            "title": "Futures Close"
           },
-          "open": {
+          "product": {
+            "title": "Product",
+            "type": "string"
+          },
+          "spot_close": {
             "anyOf": [
               {
                 "type": "number"
@@ -23432,56 +24589,34 @@
                 "type": "null"
               }
             ],
-            "description": "开盘价",
-            "title": "Open"
+            "title": "Spot Close"
           },
-          "open_interest": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "持仓量 (手)",
-            "title": "Open Interest"
-          },
-          "pre_settle": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "昨结算价",
-            "title": "Pre Settle"
-          },
-          "settle": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "结算价",
-            "title": "Settle"
-          },
-          "source_ticker": {
-            "description": "合约代码 (ts_code 形态)",
-            "title": "Source Ticker",
+          "spot_index_code": {
+            "title": "Spot Index Code",
             "type": "string"
           },
           "trade_date": {
-            "description": "交易日期",
             "title": "Trade Date",
             "type": "string"
           },
-          "volume": {
+          "ts_code": {
+            "title": "Ts Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "product",
+          "trade_date",
+          "ts_code",
+          "spot_index_code"
+        ],
+        "title": "FuturesBasisLatestResponse",
+        "type": "object"
+      },
+      "FuturesBasisPointResponse": {
+        "description": "Single daily cross-product annualized futures basis observation.",
+        "properties": {
+          "ic_annualized_basis": {
             "anyOf": [
               {
                 "type": "number"
@@ -23490,123 +24625,81 @@
                 "type": "null"
               }
             ],
-            "description": "成交量 (手)",
-            "title": "Volume"
+            "title": "Ic Annualized Basis"
+          },
+          "if_annualized_basis": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "If Annualized Basis"
+          },
+          "ih_annualized_basis": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ih Annualized Basis"
+          },
+          "im_annualized_basis": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Im Annualized Basis"
+          },
+          "trade_date": {
+            "title": "Trade Date",
+            "type": "string"
           }
         },
         "required": [
-          "source_ticker",
           "trade_date"
         ],
-        "title": "FuturesBar",
+        "title": "FuturesBasisPointResponse",
         "type": "object"
       },
-      "FuturesBarsQuery": {
-        "description": "期货日线查询参数模型.\n\nAttributes:\n    source_tickers: 合约代码列表 (可选, ts_code 形态如 [\"RB2410.SHF\"];\n        缺省=全部合约; 空列表拒绝——非缺省选择不得静默全量)\n    start_date: 开始日期\n    end_date: 结束日期\n    limit: 窗口内最新 N 行, 默认 1000, 范围 1-10000\n    allow_experimental_data: 显式允许 experimental 数据集",
+      "FuturesSentimentQuadrantResponse": {
+        "description": "Q4: A-share futures basis, small-cap share, limit mood, ALFRED vintages.",
         "properties": {
-          "allow_experimental_data": {
-            "default": false,
-            "description": "显式允许 experimental 数据集进入研究态查询",
-            "title": "Allow Experimental Data",
-            "type": "boolean"
-          },
-          "end_date": {
-            "anyOf": [
-              {
-                "format": "date",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "结束日期",
-            "title": "End Date"
-          },
-          "limit": {
-            "default": 1000,
-            "description": "窗口内最新 N 行(按交易日截断)",
-            "maximum": 10000.0,
-            "minimum": 1.0,
-            "title": "Limit",
-            "type": "integer"
-          },
-          "source_tickers": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "合约代码列表 (ts_code 形态, 如 RB2410.SHF)",
-            "title": "Source Tickers"
-          },
-          "start_date": {
-            "anyOf": [
-              {
-                "format": "date",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "开始日期",
-            "title": "Start Date"
-          }
-        },
-        "title": "FuturesBarsQuery",
-        "type": "object"
-      },
-      "FuturesBarsResponse": {
-        "description": "期货日线响应模型（语义+知界随行，DisclosureRowsResponse 同构）.\n\nAttributes:\n    bars: 期货日线列表（同日多版本已收敛至最新 knowledge_date）\n    read_semantics: 读取时间语义\n    data_coverage: 数据集覆盖限制 (可选)",
-        "properties": {
-          "bars": {
-            "description": "期货日线列表",
+          "alfred_vintages": {
             "items": {
-              "$ref": "#/components/schemas/FuturesBar"
+              "$ref": "#/components/schemas/AlfredVintageAnnotationResponse"
             },
-            "title": "Bars",
+            "title": "Alfred Vintages",
             "type": "array"
           },
-          "data_coverage": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/DataCoverageInfo"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "数据集覆盖限制"
+          "basis_series": {
+            "items": {
+              "$ref": "#/components/schemas/FuturesBasisPointResponse"
+            },
+            "title": "Basis Series",
+            "type": "array"
           },
-          "read_semantics": {
-            "description": "读取时间语义",
-            "enum": [
-              "latest_available",
-              "pit_asof",
-              "frozen_snapshot"
-            ],
-            "title": "Read Semantics",
-            "type": "string"
-          }
-        },
-        "required": [
-          "bars",
-          "read_semantics"
-        ],
-        "title": "FuturesBarsResponse",
-        "type": "object"
-      },
-      "FuturesContract": {
-        "description": "期货合约身份响应模型（与日线同范围，含已到期合约）.\n\nAttributes:\n    source_ticker: 合约代码 (ts_code 形态)\n    symbol: 合约简称 (如 RB2410)\n    exchange: 交易所 (SHFE/CZCE/DCE/INE/CFFEX/GFEX)\n    fut_code: 品种代码 (如 RB)\n    multiplier: 合约乘数\n    list_date: 上市日期 (源端声明)\n    delist_date: 到期日期 (源端声明; 可选)\n    source: 来源 (如 tushare)\n    knowledge_date: 快照摄取日",
-        "properties": {
-          "delist_date": {
+          "latest_basis": {
+            "items": {
+              "$ref": "#/components/schemas/FuturesBasisLatestResponse"
+            },
+            "title": "Latest Basis",
+            "type": "array"
+          },
+          "latest_broken_limit_count": {
+            "title": "Latest Broken Limit Count",
+            "type": "integer"
+          },
+          "latest_date": {
             "anyOf": [
               {
                 "type": "string"
@@ -23615,30 +24708,17 @@
                 "type": "null"
               }
             ],
-            "description": "到期日期",
-            "title": "Delist Date"
+            "title": "Latest Date"
           },
-          "exchange": {
-            "description": "交易所",
-            "title": "Exchange",
-            "type": "string"
+          "latest_limit_down_count": {
+            "title": "Latest Limit Down Count",
+            "type": "integer"
           },
-          "fut_code": {
-            "description": "品种代码",
-            "title": "Fut Code",
-            "type": "string"
+          "latest_limit_up_count": {
+            "title": "Latest Limit Up Count",
+            "type": "integer"
           },
-          "knowledge_date": {
-            "description": "快照摄取日",
-            "title": "Knowledge Date",
-            "type": "string"
-          },
-          "list_date": {
-            "description": "上市日期",
-            "title": "List Date",
-            "type": "string"
-          },
-          "multiplier": {
+          "latest_small_cap_turnover_share": {
             "anyOf": [
               {
                 "type": "number"
@@ -23647,75 +24727,22 @@
                 "type": "null"
               }
             ],
-            "description": "合约乘数",
-            "title": "Multiplier"
+            "title": "Latest Small Cap Turnover Share"
           },
-          "source": {
-            "description": "来源",
-            "title": "Source",
-            "type": "string"
-          },
-          "source_ticker": {
-            "description": "合约代码 (ts_code 形态)",
-            "title": "Source Ticker",
-            "type": "string"
-          },
-          "symbol": {
-            "description": "合约简称",
-            "title": "Symbol",
-            "type": "string"
-          }
-        },
-        "required": [
-          "source_ticker",
-          "symbol",
-          "exchange",
-          "fut_code",
-          "list_date",
-          "source",
-          "knowledge_date"
-        ],
-        "title": "FuturesContract",
-        "type": "object"
-      },
-      "FuturesContractsResponse": {
-        "description": "期货合约身份响应模型（语义+知界随行）.\n\nAttributes:\n    contracts: 合约身份列表（与日线同范围，含已到期合约）\n    read_semantics: 读取时间语义\n    data_coverage: 数据集覆盖限制 (可选)",
-        "properties": {
-          "contracts": {
-            "description": "合约身份列表",
+          "sentiment_series": {
             "items": {
-              "$ref": "#/components/schemas/FuturesContract"
+              "$ref": "#/components/schemas/LimitSentimentPointResponse"
             },
-            "title": "Contracts",
+            "title": "Sentiment Series",
             "type": "array"
-          },
-          "data_coverage": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/DataCoverageInfo"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "数据集覆盖限制"
-          },
-          "read_semantics": {
-            "description": "读取时间语义",
-            "enum": [
-              "latest_available",
-              "pit_asof",
-              "frozen_snapshot"
-            ],
-            "title": "Read Semantics",
-            "type": "string"
           }
         },
         "required": [
-          "contracts",
-          "read_semantics"
+          "latest_limit_up_count",
+          "latest_limit_down_count",
+          "latest_broken_limit_count"
         ],
-        "title": "FuturesContractsResponse",
+        "title": "FuturesSentimentQuadrantResponse",
         "type": "object"
       },
       "FxBar": {
@@ -25043,6 +26070,96 @@
         "title": "HistorySegmentResponse",
         "type": "object"
       },
+      "HolderTradeEventResponse": {
+        "description": "PIT-visible insider / major-shareholder trade event.",
+        "properties": {
+          "after_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After Ratio"
+          },
+          "after_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After Share"
+          },
+          "ann_date": {
+            "title": "Ann Date",
+            "type": "string"
+          },
+          "avg_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Price"
+          },
+          "change_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Ratio"
+          },
+          "change_vol": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Vol"
+          },
+          "holder_name": {
+            "title": "Holder Name",
+            "type": "string"
+          },
+          "holder_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holder Type"
+          },
+          "in_de": {
+            "title": "In De",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ann_date",
+          "holder_name",
+          "in_de"
+        ],
+        "title": "HolderTradeEventResponse",
+        "type": "object"
+      },
       "HoldoutEvaluationReceiptResponse": {
         "description": "API projection of one committed or exactly replayed holdout claim.",
         "properties": {
@@ -25714,6 +26831,275 @@
         "title": "IndustryClassificationResponse",
         "type": "object"
       },
+      "IndustryHeatmapConstituentResponse": {
+        "description": "Single constituent cell inside an SW L1 industry heatmap block.",
+        "properties": {
+          "adj_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adj Status"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount"
+          },
+          "circ_mv": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Circ Mv"
+          },
+          "close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close"
+          },
+          "industry_code": {
+            "title": "Industry Code",
+            "type": "string"
+          },
+          "industry_name": {
+            "title": "Industry Name",
+            "type": "string"
+          },
+          "industry_net_flow": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry Net Flow"
+          },
+          "instrument_id": {
+            "title": "Instrument Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pct_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pct Change"
+          },
+          "pre_close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pre Close"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "suspended",
+              "unclassified",
+              "missing_quote",
+              "flat_zero"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "ts_code": {
+            "title": "Ts Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instrument_id",
+          "ts_code",
+          "name",
+          "industry_code",
+          "industry_name",
+          "status"
+        ],
+        "title": "IndustryHeatmapConstituentResponse",
+        "type": "object"
+      },
+      "IndustryHeatmapGroupResponse": {
+        "description": "SW L1 industry aggregate with constituent breakdown and concentration.",
+        "properties": {
+          "constituents": {
+            "items": {
+              "$ref": "#/components/schemas/IndustryHeatmapConstituentResponse"
+            },
+            "title": "Constituents",
+            "type": "array"
+          },
+          "down_count": {
+            "title": "Down Count",
+            "type": "integer"
+          },
+          "flat_count": {
+            "title": "Flat Count",
+            "type": "integer"
+          },
+          "industry_code": {
+            "title": "Industry Code",
+            "type": "string"
+          },
+          "industry_name": {
+            "title": "Industry Name",
+            "type": "string"
+          },
+          "industry_net_flow": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry Net Flow"
+          },
+          "leader_concentration": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leader Concentration"
+          },
+          "missing_quote_count": {
+            "title": "Missing Quote Count",
+            "type": "integer"
+          },
+          "suspended_count": {
+            "title": "Suspended Count",
+            "type": "integer"
+          },
+          "total_amount": {
+            "title": "Total Amount",
+            "type": "number"
+          },
+          "total_circ_mv": {
+            "title": "Total Circ Mv",
+            "type": "number"
+          },
+          "up_count": {
+            "title": "Up Count",
+            "type": "integer"
+          },
+          "weighted_pct_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weighted Pct Change"
+          }
+        },
+        "required": [
+          "industry_code",
+          "industry_name",
+          "total_amount",
+          "total_circ_mv",
+          "up_count",
+          "down_count",
+          "flat_count",
+          "suspended_count",
+          "missing_quote_count"
+        ],
+        "title": "IndustryHeatmapGroupResponse",
+        "type": "object"
+      },
+      "IndustryHeatmapResponse": {
+        "description": "Full response payload for ``GET /api/v1/markets/industry-heatmap``.",
+        "properties": {
+          "clock": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QueryClockBoundaryResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "data_available": {
+            "title": "Data Available",
+            "type": "boolean"
+          },
+          "industries": {
+            "items": {
+              "$ref": "#/components/schemas/IndustryHeatmapGroupResponse"
+            },
+            "title": "Industries",
+            "type": "array"
+          },
+          "total_amount": {
+            "title": "Total Amount",
+            "type": "number"
+          },
+          "total_circ_mv": {
+            "title": "Total Circ Mv",
+            "type": "number"
+          },
+          "trade_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trade Date"
+          }
+        },
+        "required": [
+          "data_available",
+          "total_amount",
+          "total_circ_mv"
+        ],
+        "title": "IndustryHeatmapResponse",
+        "type": "object"
+      },
       "IndustryRotationContributionResponse": {
         "description": "One additive industry score contribution.",
         "properties": {
@@ -26193,6 +27579,326 @@
         "title": "InstrumentCatalogSummaryResponse",
         "type": "object"
       },
+      "InstrumentDQAnomalyResponse": {
+        "description": "Open or quarantined data-quality anomaly for this instrument.",
+        "properties": {
+          "anomaly_id": {
+            "title": "Anomaly Id",
+            "type": "integer"
+          },
+          "dataset_key": {
+            "title": "Dataset Key",
+            "type": "string"
+          },
+          "detected_at": {
+            "title": "Detected At",
+            "type": "string"
+          },
+          "disposition": {
+            "enum": [
+              "open",
+              "quarantined",
+              "resolved",
+              "ignored"
+            ],
+            "title": "Disposition",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "rule_code": {
+            "title": "Rule Code",
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "L1_REJECT_WRITE",
+              "L2_QUARANTINE_ROW",
+              "L3_DEGRADE_WITH_BADGE"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "trade_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trade Date"
+          }
+        },
+        "required": [
+          "anomaly_id",
+          "dataset_key",
+          "severity",
+          "rule_code",
+          "reason",
+          "disposition",
+          "detected_at"
+        ],
+        "title": "InstrumentDQAnomalyResponse",
+        "type": "object"
+      },
+      "InstrumentRiskProfileResponse": {
+        "description": "Full response payload for instrument risk-minefield profile.",
+        "properties": {
+          "adj_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adj Status"
+          },
+          "asset_class": {
+            "title": "Asset Class",
+            "type": "string"
+          },
+          "board": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Board"
+          },
+          "clock": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QueryClockBoundaryResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "data_available": {
+            "title": "Data Available",
+            "type": "boolean"
+          },
+          "earnings_events": {
+            "items": {
+              "$ref": "#/components/schemas/EarningsEventResponse"
+            },
+            "title": "Earnings Events",
+            "type": "array"
+          },
+          "etf_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Etf Category"
+          },
+          "exchange": {
+            "title": "Exchange",
+            "type": "string"
+          },
+          "holder_trade_events": {
+            "items": {
+              "$ref": "#/components/schemas/HolderTradeEventResponse"
+            },
+            "title": "Holder Trade Events",
+            "type": "array"
+          },
+          "instrument_id": {
+            "title": "Instrument Id",
+            "type": "integer"
+          },
+          "is_quarantined": {
+            "title": "Is Quarantined",
+            "type": "boolean"
+          },
+          "is_st": {
+            "title": "Is St",
+            "type": "boolean"
+          },
+          "is_suspended": {
+            "title": "Is Suspended",
+            "type": "boolean"
+          },
+          "lagged_premium_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lagged Premium Rate"
+          },
+          "latest_close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Close"
+          },
+          "latest_trade_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Trade Date"
+          },
+          "limit_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit Pct"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "nav_as_of_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nav As Of Date"
+          },
+          "nav_lag_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nav Lag Days"
+          },
+          "nav_premium_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nav Premium Rate"
+          },
+          "open_dq_anomalies": {
+            "items": {
+              "$ref": "#/components/schemas/InstrumentDQAnomalyResponse"
+            },
+            "title": "Open Dq Anomalies",
+            "type": "array"
+          },
+          "quarantine_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Quarantine Reasons",
+            "type": "array"
+          },
+          "repurchase_events": {
+            "items": {
+              "$ref": "#/components/schemas/RepurchaseEventResponse"
+            },
+            "title": "Repurchase Events",
+            "type": "array"
+          },
+          "risk_flags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Risk Flags",
+            "type": "array"
+          },
+          "risk_level": {
+            "enum": [
+              "normal",
+              "elevated",
+              "high"
+            ],
+            "title": "Risk Level",
+            "type": "string"
+          },
+          "settlement_cycle": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Settlement Cycle"
+          },
+          "share_float_events": {
+            "items": {
+              "$ref": "#/components/schemas/ShareFloatEventResponse"
+            },
+            "title": "Share Float Events",
+            "type": "array"
+          },
+          "ticker": {
+            "title": "Ticker",
+            "type": "string"
+          },
+          "ts_code": {
+            "title": "Ts Code",
+            "type": "string"
+          },
+          "window_days": {
+            "title": "Window Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "data_available",
+          "window_days",
+          "instrument_id",
+          "ts_code",
+          "ticker",
+          "name",
+          "asset_class",
+          "exchange",
+          "is_st",
+          "is_suspended",
+          "is_quarantined",
+          "risk_level"
+        ],
+        "title": "InstrumentRiskProfileResponse",
+        "type": "object"
+      },
       "IsoCalendarDateStr": {
         "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
         "type": "string"
@@ -26472,6 +28178,57 @@
         "title": "LedgerRevisionResponse",
         "type": "object"
       },
+      "LimitSentimentPointResponse": {
+        "description": "Daily small-cap turnover share and limit-up/limit-down temperature.",
+        "properties": {
+          "broken_limit_count": {
+            "title": "Broken Limit Count",
+            "type": "integer"
+          },
+          "limit_down_count": {
+            "title": "Limit Down Count",
+            "type": "integer"
+          },
+          "limit_up_count": {
+            "title": "Limit Up Count",
+            "type": "integer"
+          },
+          "limit_up_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit Up Ratio"
+          },
+          "small_cap_turnover_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Small Cap Turnover Share"
+          },
+          "trade_date": {
+            "title": "Trade Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "trade_date",
+          "limit_up_count",
+          "limit_down_count",
+          "broken_limit_count"
+        ],
+        "title": "LimitSentimentPointResponse",
+        "type": "object"
+      },
       "LimitStateRequest": {
         "enum": [
           "normal",
@@ -26532,6 +28289,191 @@
         ],
         "title": "MacroFrequency",
         "type": "string"
+      },
+      "MacroQuadrantsResponse": {
+        "description": "Full response payload for ``GET /api/v1/markets/macro-quadrants``.",
+        "properties": {
+          "clock": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QueryClockBoundaryResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "data_available": {
+            "title": "Data Available",
+            "type": "boolean"
+          },
+          "lookback_years": {
+            "title": "Lookback Years",
+            "type": "integer"
+          },
+          "q1_erp_bands": {
+            "$ref": "#/components/schemas/ErpBandQuadrantResponse"
+          },
+          "q2_cn_us_spread": {
+            "$ref": "#/components/schemas/CnUsSpreadQuadrantResponse"
+          },
+          "q3_fed_liquidity": {
+            "$ref": "#/components/schemas/FedLiquidityQuadrantResponse"
+          },
+          "q4_futures_sentiment": {
+            "$ref": "#/components/schemas/FuturesSentimentQuadrantResponse"
+          }
+        },
+        "required": [
+          "data_available",
+          "lookback_years",
+          "q1_erp_bands",
+          "q2_cn_us_spread",
+          "q3_fed_liquidity",
+          "q4_futures_sentiment"
+        ],
+        "title": "MacroQuadrantsResponse",
+        "type": "object"
+      },
+      "MacroSentimentPulseResponse": {
+        "description": "Latest PIT-visible global macro & China equity sentiment pulse.",
+        "properties": {
+          "a_share_turnover_cny": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "A Share Turnover Cny"
+          },
+          "cn_10y_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cn 10Y Date"
+          },
+          "cn_10y_yield": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cn 10Y Yield"
+          },
+          "cn_us_10y_spread": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cn Us 10Y Spread"
+          },
+          "csi300_erp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Csi300 Erp"
+          },
+          "csi300_pe_ttm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Csi300 Pe Ttm"
+          },
+          "csi300_valuation_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Csi300 Valuation Date"
+          },
+          "fed_liquidity_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fed Liquidity Date"
+          },
+          "fed_net_liquidity_bn_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fed Net Liquidity Bn Usd"
+          },
+          "limit_down_count": {
+            "title": "Limit Down Count",
+            "type": "integer"
+          },
+          "limit_up_count": {
+            "title": "Limit Up Count",
+            "type": "integer"
+          },
+          "us_10y_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Us 10Y Date"
+          },
+          "us_10y_yield": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Us 10Y Yield"
+          }
+        },
+        "required": [
+          "limit_up_count",
+          "limit_down_count"
+        ],
+        "title": "MacroSentimentPulseResponse",
+        "type": "object"
       },
       "ManifestDiffResponse": {
         "description": "Manifest 差异报告.",
@@ -27161,6 +29103,95 @@
           "completed_at"
         ],
         "title": "MarginSessionReceipt",
+        "type": "object"
+      },
+      "MarketBreadthResponse": {
+        "description": "Market-wide A-share breadth, turnover, limit sentiment, and core indices.",
+        "properties": {
+          "broken_limit_count": {
+            "title": "Broken Limit Count",
+            "type": "integer"
+          },
+          "core_indices": {
+            "items": {
+              "$ref": "#/components/schemas/CoreIndexQuoteResponse"
+            },
+            "title": "Core Indices",
+            "type": "array"
+          },
+          "down_count": {
+            "title": "Down Count",
+            "type": "integer"
+          },
+          "flat_count": {
+            "title": "Flat Count",
+            "type": "integer"
+          },
+          "limit_down_count": {
+            "title": "Limit Down Count",
+            "type": "integer"
+          },
+          "limit_up_count": {
+            "title": "Limit Up Count",
+            "type": "integer"
+          },
+          "suspended_count": {
+            "title": "Suspended Count",
+            "type": "integer"
+          },
+          "total_turnover_cny": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Turnover Cny"
+          },
+          "trade_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trade Date"
+          },
+          "up_count": {
+            "title": "Up Count",
+            "type": "integer"
+          },
+          "up_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Up Ratio"
+          },
+          "valid_count": {
+            "title": "Valid Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "up_count",
+          "down_count",
+          "flat_count",
+          "valid_count",
+          "suspended_count",
+          "limit_up_count",
+          "limit_down_count",
+          "broken_limit_count"
+        ],
+        "title": "MarketBreadthResponse",
         "type": "object"
       },
       "MarketChartBarResponse": {
@@ -32347,6 +34378,69 @@
         "title": "ReplayResponse",
         "type": "object"
       },
+      "RepurchaseEventResponse": {
+        "description": "PIT-visible share buyback disclosure.",
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount"
+          },
+          "ann_date": {
+            "title": "Ann Date",
+            "type": "string"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Date"
+          },
+          "exp_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exp Date"
+          },
+          "proc": {
+            "title": "Proc",
+            "type": "string"
+          },
+          "vol": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vol"
+          }
+        },
+        "required": [
+          "ann_date",
+          "proc"
+        ],
+        "title": "RepurchaseEventResponse",
+        "type": "object"
+      },
       "ResearchCaseResponse": {
         "description": "Content-addressed SelectionRun-to-research lineage response.",
         "properties": {
@@ -33837,6 +35931,57 @@
           "selection_run"
         ],
         "title": "SelectionWorkspaceReceiptResponse",
+        "type": "object"
+      },
+      "ShareFloatEventResponse": {
+        "description": "PIT-visible restricted-share unlock event.",
+        "properties": {
+          "ann_date": {
+            "title": "Ann Date",
+            "type": "string"
+          },
+          "float_date": {
+            "title": "Float Date",
+            "type": "string"
+          },
+          "float_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Float Ratio"
+          },
+          "float_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Float Share"
+          },
+          "holder_name": {
+            "title": "Holder Name",
+            "type": "string"
+          },
+          "share_type": {
+            "title": "Share Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ann_date",
+          "float_date",
+          "holder_name",
+          "share_type"
+        ],
+        "title": "ShareFloatEventResponse",
         "type": "object"
       },
       "SignalDeviationItem": {
@@ -35837,6 +37982,325 @@
         ],
         "type": "string"
       },
+      "TodayAccountPnlResponse": {
+        "description": "Reconciled daily holding P&L vs equity change breakdown.",
+        "properties": {
+          "account_id": {
+            "title": "Account Id",
+            "type": "string"
+          },
+          "account_kind": {
+            "title": "Account Kind",
+            "type": "string"
+          },
+          "account_name": {
+            "title": "Account Name",
+            "type": "string"
+          },
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "cash_income": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Cash Income",
+            "type": "string"
+          },
+          "contributions": {
+            "items": {
+              "$ref": "#/components/schemas/TodayHoldingContributionResponse"
+            },
+            "title": "Contributions",
+            "type": "array"
+          },
+          "curr_equity": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Curr Equity",
+            "type": "string"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "daily_holding_pnl_after_fees": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Daily Holding Pnl After Fees",
+            "type": "string"
+          },
+          "equity_change": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Equity Change",
+            "type": "string"
+          },
+          "fees_and_taxes": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Fees And Taxes",
+            "type": "string"
+          },
+          "gross_holding_pnl": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Gross Holding Pnl",
+            "type": "string"
+          },
+          "missing_price_instruments": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Missing Price Instruments",
+            "type": "array"
+          },
+          "net_external_flow": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Net External Flow",
+            "type": "string"
+          },
+          "net_security_transfers": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Net Security Transfers",
+            "type": "string"
+          },
+          "prev_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev As Of"
+          },
+          "prev_equity": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Prev Equity",
+            "type": "string"
+          },
+          "reconciles": {
+            "title": "Reconciles",
+            "type": "boolean"
+          },
+          "valuation_complete": {
+            "title": "Valuation Complete",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "account_id",
+          "account_name",
+          "account_kind",
+          "currency",
+          "as_of",
+          "prev_equity",
+          "curr_equity",
+          "equity_change",
+          "gross_holding_pnl",
+          "fees_and_taxes",
+          "daily_holding_pnl_after_fees",
+          "cash_income",
+          "net_external_flow",
+          "net_security_transfers",
+          "reconciles",
+          "valuation_complete"
+        ],
+        "title": "TodayAccountPnlResponse",
+        "type": "object"
+      },
+      "TodayHoldingContributionResponse": {
+        "description": "Per-holding reconciled pre-fee daily contribution.",
+        "properties": {
+          "curr_price": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Curr Price"
+          },
+          "curr_quantity": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Curr Quantity",
+            "type": "string"
+          },
+          "fees_and_taxes_for_instrument": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Fees And Taxes For Instrument",
+            "type": "string"
+          },
+          "held_contribution": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Held Contribution",
+            "type": "string"
+          },
+          "instrument_id": {
+            "title": "Instrument Id",
+            "type": "integer"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "pre_fee_pnl": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Pre Fee Pnl",
+            "type": "string"
+          },
+          "prev_price": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prev Price"
+          },
+          "prev_quantity": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Prev Quantity",
+            "type": "string"
+          },
+          "sold_contribution": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Sold Contribution",
+            "type": "string"
+          },
+          "ts_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ts Code"
+          }
+        },
+        "required": [
+          "instrument_id",
+          "prev_quantity",
+          "curr_quantity",
+          "sold_contribution",
+          "held_contribution",
+          "pre_fee_pnl",
+          "fees_and_taxes_for_instrument"
+        ],
+        "title": "TodayHoldingContributionResponse",
+        "type": "object"
+      },
+      "TodayStrategySignalItem": {
+        "description": "Active strategy signal summary displayed on Today v2.",
+        "properties": {
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "signal_date": {
+            "title": "Signal Date",
+            "type": "string"
+          },
+          "status": {
+            "default": "completed",
+            "title": "Status",
+            "type": "string"
+          },
+          "strategy_id": {
+            "title": "Strategy Id",
+            "type": "string"
+          },
+          "strategy_name": {
+            "title": "Strategy Name",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "target_count": {
+            "default": 0,
+            "title": "Target Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "strategy_id",
+          "strategy_name",
+          "run_id",
+          "signal_date",
+          "summary"
+        ],
+        "title": "TodayStrategySignalItem",
+        "type": "object"
+      },
+      "TodaySummaryResponse": {
+        "description": "Full response payload for ``GET /api/v1/today/summary``.",
+        "properties": {
+          "account_pnl": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TodayAccountPnlResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "active_strategy_signals": {
+            "items": {
+              "$ref": "#/components/schemas/TodayStrategySignalItem"
+            },
+            "title": "Active Strategy Signals",
+            "type": "array"
+          },
+          "clock": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QueryClockBoundaryResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "data_available": {
+            "title": "Data Available",
+            "type": "boolean"
+          },
+          "macro_pulse": {
+            "$ref": "#/components/schemas/MacroSentimentPulseResponse"
+          },
+          "market_breadth": {
+            "$ref": "#/components/schemas/MarketBreadthResponse"
+          },
+          "watchlist_alerts": {
+            "items": {
+              "$ref": "#/components/schemas/WatchlistAlertResponse"
+            },
+            "title": "Watchlist Alerts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data_available",
+          "market_breadth",
+          "macro_pulse"
+        ],
+        "title": "TodaySummaryResponse",
+        "type": "object"
+      },
       "TopInstBlock": {
         "description": "画像块:龙虎榜席位(与 top_list 同事件范围).",
         "properties": {
@@ -36611,6 +39075,123 @@
         "title": "VoidFillRequest",
         "type": "object"
       },
+      "WatchlistAlertResponse": {
+        "description": "Latest PIT-visible quote and move/risk flags for one watchlist instrument.",
+        "properties": {
+          "adj_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adj Status"
+          },
+          "alert_flags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Alert Flags",
+            "type": "array"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount"
+          },
+          "asset_class": {
+            "title": "Asset Class",
+            "type": "string"
+          },
+          "close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close"
+          },
+          "instrument_id": {
+            "title": "Instrument Id",
+            "type": "integer"
+          },
+          "is_limit_down": {
+            "title": "Is Limit Down",
+            "type": "boolean"
+          },
+          "is_limit_up": {
+            "title": "Is Limit Up",
+            "type": "boolean"
+          },
+          "is_suspended": {
+            "title": "Is Suspended",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pct_change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pct Change"
+          },
+          "pre_close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pre Close"
+          },
+          "trade_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trade Date"
+          },
+          "ts_code": {
+            "title": "Ts Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instrument_id",
+          "ts_code",
+          "name",
+          "asset_class",
+          "is_suspended",
+          "is_limit_up",
+          "is_limit_down"
+        ],
+        "title": "WatchlistAlertResponse",
+        "type": "object"
+      },
       "WatchlistQuoteItemResponse": {
         "description": "Single Watchlist quote item with explicit quote_date and missing_reason.",
         "properties": {
@@ -36941,90 +39522,6 @@
           "scope_through"
         ],
         "title": "WorkstationBaselineStatus",
-        "type": "object"
-      },
-      "WorkstationInputResponse": {
-        "description": "Rows and provenance from one fixed workstation combination.",
-        "properties": {
-          "baseline_id": {
-            "pattern": "^[a-f0-9]{64}$",
-            "title": "Baseline Id",
-            "type": "string"
-          },
-          "input_identity": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Input Identity"
-          },
-          "joint_versions": {
-            "anyOf": [
-              {
-                "additionalProperties": {
-                  "type": "string"
-                },
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Joint Versions"
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reason"
-          },
-          "rows": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Rows",
-            "type": "array"
-          },
-          "source_cutoff": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source Cutoff"
-          },
-          "through": {
-            "anyOf": [
-              {
-                "format": "date",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Through"
-          }
-        },
-        "required": [
-          "baseline_id",
-          "rows"
-        ],
-        "title": "WorkstationInputResponse",
         "type": "object"
       },
       "YearlyPerformanceResponse": {
@@ -39987,7 +42484,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "pattern": "^[a-f0-9]{64}$",
+                  "pattern": "^(?:[a-f0-9]{64}|lake-v2:[a-z0-9_]+:gen-[0-9]+)$",
                   "type": "string"
                 },
                 {
@@ -43056,367 +45553,6 @@
         "x-ditto-maturity": "initial-focus"
       }
     },
-    "/api/v1/capital/hk-hold": {
-      "get": {
-        "description": "逐标的北向持股窗口读(latest_available;2024-08-19 知识日分段).\n\n2024-08-19 起季度披露制:非季末交易日无行=制度性缺席不是缺口\n(docs/data/event-disclosure-verification.md 分段详证)。\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
-        "operationId": "capital_get_hk_hold",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "instrument_id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Instrument Id"
-            }
-          },
-          {
-            "in": "query",
-            "name": "ticker",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Ticker"
-            }
-          },
-          {
-            "in": "query",
-            "name": "standard_ticker",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Standard Ticker"
-            }
-          },
-          {
-            "in": "query",
-            "name": "start_date",
-            "required": true,
-            "schema": {
-              "format": "date",
-              "title": "Start Date",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "end_date",
-            "required": true,
-            "schema": {
-              "format": "date",
-              "title": "End Date",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "as_of_date",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "date",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "As Of Date"
-            }
-          },
-          {
-            "in": "query",
-            "name": "allow_experimental_data",
-            "required": false,
-            "schema": {
-              "default": false,
-              "title": "Allow Experimental Data",
-              "type": "boolean"
-            }
-          },
-          {
-            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
-            "in": "header",
-            "name": "X-Ditto-API-Contract-Version",
-            "required": false,
-            "schema": {
-              "const": "v1",
-              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
-              "title": "X-Ditto-Api-Contract-Version",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIResponse_DisclosureRowsResponse_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Bad request"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Resource not found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Request conflicts with current state"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Request or domain validation failed"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Internal server error"
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Structured Ditto API error"
-          }
-        },
-        "summary": "Get Hk Hold",
-        "tags": [
-          "capital"
-        ],
-        "x-ditto-maturity": "experimental"
-      }
-    },
-    "/api/v1/capital/hsgt-top10": {
-      "get": {
-        "description": "市场级沪深港通十大成交窗口读(latest_available;每日 20 行事件型).\n\n2024-08-19 改制后 buy/sell/net_amount 官方停披——null 保留不填零。\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
-        "operationId": "capital_get_hsgt_top10",
-        "parameters": [
-          {
-            "description": "窗口起点",
-            "in": "query",
-            "name": "start_date",
-            "required": true,
-            "schema": {
-              "description": "窗口起点",
-              "format": "date",
-              "title": "Start Date",
-              "type": "string"
-            }
-          },
-          {
-            "description": "窗口终点",
-            "in": "query",
-            "name": "end_date",
-            "required": true,
-            "schema": {
-              "description": "窗口终点",
-              "format": "date",
-              "title": "End Date",
-              "type": "string"
-            }
-          },
-          {
-            "description": "1=沪股通 3=深股通(本地库仅北向);缺省全通道",
-            "in": "query",
-            "name": "market_type",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "1=沪股通 3=深股通(本地库仅北向);缺省全通道",
-              "title": "Market Type"
-            }
-          },
-          {
-            "in": "query",
-            "name": "allow_experimental_data",
-            "required": false,
-            "schema": {
-              "default": false,
-              "title": "Allow Experimental Data",
-              "type": "boolean"
-            }
-          },
-          {
-            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
-            "in": "header",
-            "name": "X-Ditto-API-Contract-Version",
-            "required": false,
-            "schema": {
-              "const": "v1",
-              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
-              "title": "X-Ditto-Api-Contract-Version",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIResponse_DisclosureRowsResponse_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Bad request"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Resource not found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Request conflicts with current state"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Request or domain validation failed"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Internal server error"
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Structured Ditto API error"
-          }
-        },
-        "summary": "Get Hsgt Top10",
-        "tags": [
-          "capital"
-        ],
-        "x-ditto-maturity": "experimental"
-      }
-    },
     "/api/v1/capital/index-valuation": {
       "get": {
         "description": "逐指数估值窗口读(latest_available;total_mv/float_mv 元).\n\n市值单位元(与个股 daily_basic 万元不同,doc_id=128);同日多版本\n(knowledge_date=摄取日)收敛到最新;标的须为指数(instrument 解析)。\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
@@ -44090,410 +46226,6 @@
           }
         },
         "summary": "Post Capital Profile",
-        "tags": [
-          "capital"
-        ],
-        "x-ditto-maturity": "experimental"
-      }
-    },
-    "/api/v1/capital/top10-floatholders": {
-      "get": {
-        "description": "逐标的前十大流通股东窗口读(独立流通股榜口径).\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
-        "operationId": "capital_get_top10_floatholders",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "instrument_id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Instrument Id"
-            }
-          },
-          {
-            "in": "query",
-            "name": "ticker",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Ticker"
-            }
-          },
-          {
-            "in": "query",
-            "name": "standard_ticker",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Standard Ticker"
-            }
-          },
-          {
-            "in": "query",
-            "name": "start_date",
-            "required": true,
-            "schema": {
-              "format": "date",
-              "title": "Start Date",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "end_date",
-            "required": true,
-            "schema": {
-              "format": "date",
-              "title": "End Date",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "as_of_date",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "date",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "As Of Date"
-            }
-          },
-          {
-            "in": "query",
-            "name": "allow_experimental_data",
-            "required": false,
-            "schema": {
-              "default": false,
-              "title": "Allow Experimental Data",
-              "type": "boolean"
-            }
-          },
-          {
-            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
-            "in": "header",
-            "name": "X-Ditto-API-Contract-Version",
-            "required": false,
-            "schema": {
-              "const": "v1",
-              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
-              "title": "X-Ditto-Api-Contract-Version",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIResponse_DisclosureRowsResponse_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Bad request"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Resource not found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Request conflicts with current state"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Request or domain validation failed"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Internal server error"
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Structured Ditto API error"
-          }
-        },
-        "summary": "Get Top10 Floatholders",
-        "tags": [
-          "capital"
-        ],
-        "x-ditto-maturity": "experimental"
-      }
-    },
-    "/api/v1/capital/top10-holders": {
-      "get": {
-        "description": "逐标的前十大股东窗口读(latest_available;report_date 报告期粒度).\n\n修订=新公告日(knowledge_date)版本行并存;名单跌出≠清仓;\nhold_change 0=不变 null=新进;两榜与流通榜语义独立不互推。\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
-        "operationId": "capital_get_top10_holders",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "instrument_id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Instrument Id"
-            }
-          },
-          {
-            "in": "query",
-            "name": "ticker",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Ticker"
-            }
-          },
-          {
-            "in": "query",
-            "name": "standard_ticker",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Standard Ticker"
-            }
-          },
-          {
-            "in": "query",
-            "name": "start_date",
-            "required": true,
-            "schema": {
-              "format": "date",
-              "title": "Start Date",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "end_date",
-            "required": true,
-            "schema": {
-              "format": "date",
-              "title": "End Date",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "as_of_date",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "date",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "As Of Date"
-            }
-          },
-          {
-            "in": "query",
-            "name": "allow_experimental_data",
-            "required": false,
-            "schema": {
-              "default": false,
-              "title": "Allow Experimental Data",
-              "type": "boolean"
-            }
-          },
-          {
-            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
-            "in": "header",
-            "name": "X-Ditto-API-Contract-Version",
-            "required": false,
-            "schema": {
-              "const": "v1",
-              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
-              "title": "X-Ditto-Api-Contract-Version",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIResponse_DisclosureRowsResponse_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Bad request"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Resource not found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Request conflicts with current state"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Request or domain validation failed"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Internal server error"
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Structured Ditto API error"
-          }
-        },
-        "summary": "Get Top10 Holders",
         "tags": [
           "capital"
         ],
@@ -45975,278 +47707,6 @@
         "x-ditto-maturity": "experimental"
       }
     },
-    "/api/v1/futures/bars": {
-      "post": {
-        "description": "查询期货合约日线（latest_available：同日多版本收敛至最新摄取日）.\n\n合约以 source_ticker（ts_code 形态，如 \"RB2410.SHF\"）为键，不映射\ninstrument_id；六所（SHFE/CZCE/DCE/INE/CFFEX/GFEX）实际合约，含到期\n前完整日线。amount 万元；首日 pre_settle 与无成交日 OHLC 以 null 透出。\nlimit 取窗口内最新 N 行（按交易日）；空 source_tickers 列表拒绝。\n\nRaises:\n    AppQueryError: 400 未显式 allow_experimental_data 时拒绝\n\nArgs:\n    query: 查询参数\n        - source_tickers: 合约代码列表 (可选, 缺省=全部合约, 空列表拒绝)\n        - start_date: 开始日期 (可选)\n        - end_date: 结束日期 (可选)\n        - limit: 窗口内最新 N 行 (默认 1000, 范围 1-10000)\n        - allow_experimental_data: 显式允许 experimental 数据集\n    facade: FuturesQueryFacade 依赖注入\n    coverage_facade: 覆盖限制查询 facade\n\nReturns:\n    APIResponse 包含期货日线数据（bars+语义+知界）\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
-        "operationId": "futures_post_bars",
-        "parameters": [
-          {
-            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
-            "in": "header",
-            "name": "X-Ditto-API-Contract-Version",
-            "required": false,
-            "schema": {
-              "const": "v1",
-              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
-              "title": "X-Ditto-Api-Contract-Version",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/FuturesBarsQuery"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIResponse_FuturesBarsResponse_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Bad request"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Resource not found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Request conflicts with current state"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Request or domain validation failed"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Internal server error"
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Structured Ditto API error"
-          }
-        },
-        "summary": "Post Bars",
-        "tags": [
-          "futures"
-        ],
-        "x-ditto-maturity": "experimental"
-      }
-    },
-    "/api/v1/futures/contracts": {
-      "get": {
-        "description": "查询期货合约身份（与日线同范围，含已到期合约）.\n\nlist_date/delist_date 为源端声明窗口（非本地观察）；delist_date null=\n未提供而非在市推断；source/knowledge_date 随行（来源与快照摄取日传播）。\n\nRaises:\n    AppQueryError: 400 未显式 allow_experimental_data 时拒绝\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
-        "operationId": "futures_get_contracts",
-        "parameters": [
-          {
-            "description": "交易所过滤 (SHFE/CZCE/DCE/INE/CFFEX/GFEX)",
-            "in": "query",
-            "name": "exchange",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "交易所过滤 (SHFE/CZCE/DCE/INE/CFFEX/GFEX)",
-              "title": "Exchange"
-            }
-          },
-          {
-            "description": "品种代码过滤 (如 RB)",
-            "in": "query",
-            "name": "fut_code",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "品种代码过滤 (如 RB)",
-              "title": "Fut Code"
-            }
-          },
-          {
-            "description": "显式允许 experimental 数据集进入研究态查询",
-            "in": "query",
-            "name": "allow_experimental_data",
-            "required": false,
-            "schema": {
-              "default": false,
-              "description": "显式允许 experimental 数据集进入研究态查询",
-              "title": "Allow Experimental Data",
-              "type": "boolean"
-            }
-          },
-          {
-            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
-            "in": "header",
-            "name": "X-Ditto-API-Contract-Version",
-            "required": false,
-            "schema": {
-              "const": "v1",
-              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
-              "title": "X-Ditto-Api-Contract-Version",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIResponse_FuturesContractsResponse_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Bad request"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Resource not found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Request conflicts with current state"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Request or domain validation failed"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Internal server error"
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Structured Ditto API error"
-          }
-        },
-        "summary": "Get Contracts",
-        "tags": [
-          "futures"
-        ],
-        "x-ditto-maturity": "experimental"
-      }
-    },
     "/api/v1/fx/bars": {
       "post": {
         "description": "查询外汇 K 线数据（latest_available：库内现存行，无 PIT 过滤，#628 标注）.\n\nfx_daily 当前本地零行（empty，见 GET /datasets/coverage）；\n空列表=不覆盖而非正常无数据.\n\nArgs:\n    query: 查询参数\n        - currency_pairs: 货币对列表 (可选, 如 [\"USDCNH.FXCM\", \"EURUSD.FXCM\"])\n        - start_date: 开始日期 (可选)\n        - end_date: 结束日期 (可选)\n        - limit: 返回数量限制 (默认 1000, 范围 1-10000)\n    facade: FXQueryFacade 依赖注入\n\nReturns:\n    APIResponse 包含外汇 K 线数据列表\n\nCapability maturity: `experimental`. Implemented or partly implemented; not production scope.",
@@ -47006,7 +48466,7 @@
     },
     "/api/v1/ingestion/close-readiness": {
       "get": {
-        "description": "Show retained close evidence for the selected trading session.\n\nCapability maturity: `infrastructure`. Foundation surface supporting product workflows.",
+        "description": "Show Lake v2 close readiness for the selected trading session.\n\nCapability maturity: `infrastructure`. Foundation surface supporting product workflows.",
         "operationId": "ingestion_get_close_readiness",
         "parameters": [
           {
@@ -47486,225 +48946,6 @@
           }
         },
         "summary": "Get Ingestion Status",
-        "tags": [
-          "ingestion"
-        ],
-        "x-ditto-maturity": "infrastructure"
-      }
-    },
-    "/api/v1/ingestion/workstation-inputs/{dataset}": {
-      "get": {
-        "description": "Read a canonical session or retained source input from one baseline.\n\nCapability maturity: `infrastructure`. Foundation surface supporting product workflows.",
-        "operationId": "ingestion_get_workstation_input",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "dataset",
-            "required": true,
-            "schema": {
-              "maxLength": 64,
-              "minLength": 1,
-              "title": "Dataset",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "baseline_id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "pattern": "^[a-f0-9]{64}$",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Baseline Id"
-            }
-          },
-          {
-            "in": "query",
-            "name": "scope",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "enum": [
-                    "csi_a_share",
-                    "csi_etf_broad"
-                  ],
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Scope"
-            }
-          },
-          {
-            "in": "query",
-            "name": "trade_date",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "date",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Trade Date"
-            }
-          },
-          {
-            "in": "query",
-            "name": "instrument_id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "exclusiveMinimum": 0,
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Instrument Id"
-            }
-          },
-          {
-            "in": "query",
-            "name": "source_ticker",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maxLength": 32,
-                  "minLength": 1,
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Source Ticker"
-            }
-          },
-          {
-            "description": "Require the same business date in both markets",
-            "in": "query",
-            "name": "joint",
-            "required": false,
-            "schema": {
-              "default": false,
-              "description": "Require the same business date in both markets",
-              "title": "Joint",
-              "type": "boolean"
-            }
-          },
-          {
-            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
-            "in": "header",
-            "name": "X-Ditto-API-Contract-Version",
-            "required": false,
-            "schema": {
-              "const": "v1",
-              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
-              "title": "X-Ditto-Api-Contract-Version",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIResponse_WorkstationInputResponse_"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Bad request"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Resource not found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Request conflicts with current state"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Request or domain validation failed"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Internal server error"
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Structured Ditto API error"
-          }
-        },
-        "summary": "Get Workstation Input",
         "tags": [
           "ingestion"
         ],
@@ -51943,7 +53184,7 @@
     },
     "/api/v1/market/context": {
       "get": {
-        "description": "Read one market context from explicit or server-resolved snapshots.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "description": "Read one market context from explicit or Lake v2 server-resolved snapshots.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "market_get_context",
         "parameters": [
           {
@@ -53022,6 +54263,452 @@
         "x-ditto-maturity": "initial-focus"
       }
     },
+    "/api/v1/markets/etf-rotation": {
+      "get": {
+        "description": "Read PIT-truncated 6-bucket ETF asset-class momentum and flow rotation board.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "get_markets_etf_rotation",
+        "parameters": [
+          {
+            "description": "Optional QueryClock business date (YYYY-MM-DD, paired with phase)",
+            "in": "query",
+            "name": "as_of_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional QueryClock business date (YYYY-MM-DD, paired with phase)",
+              "title": "As Of Date"
+            }
+          },
+          {
+            "description": "Optional QueryClock phase (PRE_OPEN or POST_CLOSE, paired with as_of_date)",
+            "in": "query",
+            "name": "phase",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/QueryPhase"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional QueryClock phase (PRE_OPEN or POST_CLOSE, paired with as_of_date)",
+              "title": "Phase"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_ETFRotationResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Get Markets Etf Rotation",
+        "tags": [
+          "markets"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
+    "/api/v1/markets/industry-heatmap": {
+      "get": {
+        "description": "Read PIT-truncated SW L1 industry heatmap with explicit status classification.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "get_markets_industry_heatmap",
+        "parameters": [
+          {
+            "description": "Optional QueryClock business date (YYYY-MM-DD, paired with phase)",
+            "in": "query",
+            "name": "as_of_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional QueryClock business date (YYYY-MM-DD, paired with phase)",
+              "title": "As Of Date"
+            }
+          },
+          {
+            "description": "Optional QueryClock phase (PRE_OPEN or POST_CLOSE, paired with as_of_date)",
+            "in": "query",
+            "name": "phase",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/QueryPhase"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional QueryClock phase (PRE_OPEN or POST_CLOSE, paired with as_of_date)",
+              "title": "Phase"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_IndustryHeatmapResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Get Markets Industry Heatmap",
+        "tags": [
+          "markets"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
+    "/api/v1/markets/macro-quadrants": {
+      "get": {
+        "description": "Read PIT-truncated global macro four-quadrant view + ALFRED vintages.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "get_markets_macro_quadrants",
+        "parameters": [
+          {
+            "description": "Optional QueryClock business date (YYYY-MM-DD, paired with phase)",
+            "in": "query",
+            "name": "as_of_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional QueryClock business date (YYYY-MM-DD, paired with phase)",
+              "title": "As Of Date"
+            }
+          },
+          {
+            "description": "Optional QueryClock phase (PRE_OPEN or POST_CLOSE, paired with as_of_date)",
+            "in": "query",
+            "name": "phase",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/QueryPhase"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional QueryClock phase (PRE_OPEN or POST_CLOSE, paired with as_of_date)",
+              "title": "Phase"
+            }
+          },
+          {
+            "description": "Historical lookback window in years (1-30, default 10)",
+            "in": "query",
+            "name": "lookback_years",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "description": "Historical lookback window in years (1-30, default 10)",
+              "maximum": 30,
+              "minimum": 1,
+              "title": "Lookback Years",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_MacroQuadrantsResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Get Markets Macro Quadrants",
+        "tags": [
+          "markets"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
     "/api/v1/metadata/etf-candidates": {
       "get": {
         "description": "Compare ETFs by exposure using one explicit published reference snapshot.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
@@ -53965,6 +55652,174 @@
           }
         },
         "summary": "Get Instrument",
+        "tags": [
+          "metadata"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
+    "/api/v1/metadata/instruments/{instrument_id}/risk-profile": {
+      "get": {
+        "description": "Read PIT-safe instrument minefield events, adj quarantine, and QDII NAV lag.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "get_instrument_risk_profile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "instrument_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Instrument Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Optional QueryClock business date (YYYY-MM-DD, paired with phase)",
+            "in": "query",
+            "name": "as_of_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional QueryClock business date (YYYY-MM-DD, paired with phase)",
+              "title": "As Of Date"
+            }
+          },
+          {
+            "description": "Optional QueryClock phase (PRE_OPEN or POST_CLOSE, paired with as_of_date)",
+            "in": "query",
+            "name": "phase",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/QueryPhase"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional QueryClock phase (PRE_OPEN or POST_CLOSE, paired with as_of_date)",
+              "title": "Phase"
+            }
+          },
+          {
+            "description": "Event lookback/unlock window in calendar days (1-365, default 30)",
+            "in": "query",
+            "name": "window_days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "description": "Event lookback/unlock window in calendar days (1-365, default 30)",
+              "maximum": 365,
+              "minimum": 1,
+              "title": "Window Days",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_InstrumentRiskProfileResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Get Instrument Risk Profile",
         "tags": [
           "metadata"
         ],
@@ -66753,7 +68608,7 @@
     },
     "/api/v1/technical-analysis/snapshots/query": {
       "post": {
-        "description": "Compute one exact snapshot from retained, server-resolved data.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "description": "Compute one exact snapshot from retained, Lake v2 server-resolved data.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
         "operationId": "technical_analysis_query",
         "parameters": [
           {
@@ -66864,6 +68719,185 @@
         "summary": "Query Technical Analysis",
         "tags": [
           "technical-analysis"
+        ],
+        "x-ditto-maturity": "initial-focus"
+      }
+    },
+    "/api/v1/today/summary": {
+      "get": {
+        "description": "Read PIT-safe Today v2 summary: breadth, holding P&L, macro, alerts.\n\nCapability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+        "operationId": "get_today_summary",
+        "parameters": [
+          {
+            "description": "Optional QueryClock business date (YYYY-MM-DD, paired with phase)",
+            "in": "query",
+            "name": "as_of_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional QueryClock business date (YYYY-MM-DD, paired with phase)",
+              "title": "As Of Date"
+            }
+          },
+          {
+            "description": "Optional QueryClock phase (PRE_OPEN or POST_CLOSE, paired with as_of_date)",
+            "in": "query",
+            "name": "phase",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/QueryPhase"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional QueryClock phase (PRE_OPEN or POST_CLOSE, paired with as_of_date)",
+              "title": "Phase"
+            }
+          },
+          {
+            "description": "Optional account_id (defaults to first manual/paper account)",
+            "in": "query",
+            "name": "account_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional account_id (defaults to first manual/paper account)",
+              "title": "Account Id"
+            }
+          },
+          {
+            "description": "Optional watchlist instrument IDs (repeatable or comma-separated)",
+            "in": "query",
+            "name": "watchlist_ids",
+            "required": false,
+            "schema": {
+              "description": "Optional watchlist instrument IDs (repeatable or comma-separated)",
+              "items": {
+                "type": "integer"
+              },
+              "maxItems": 200,
+              "title": "Watchlist Ids",
+              "type": "array"
+            }
+          },
+          {
+            "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+            "in": "header",
+            "name": "X-Ditto-API-Contract-Version",
+            "required": false,
+            "schema": {
+              "const": "v1",
+              "description": "Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required.",
+              "title": "X-Ditto-Api-Contract-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIResponse_TodaySummaryResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Resource not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request or domain validation failed"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal server error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Structured Ditto API error"
+          }
+        },
+        "summary": "Get Today Summary",
+        "tags": [
+          "today"
         ],
         "x-ditto-maturity": "initial-focus"
       }
@@ -67993,12 +70027,22 @@
     },
     {
       "description": "Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+      "name": "markets",
+      "x-ditto-maturity": "initial-focus"
+    },
+    {
+      "description": "Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
       "name": "metadata",
       "x-ditto-maturity": "initial-focus"
     },
     {
       "description": "Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
       "name": "strategies",
+      "x-ditto-maturity": "initial-focus"
+    },
+    {
+      "description": "Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.",
+      "name": "today",
       "x-ditto-maturity": "initial-focus"
     },
     {
@@ -68024,11 +70068,6 @@
     {
       "description": "Capability maturity: `experimental`. Implemented or partly implemented; not production scope.",
       "name": "fundamental",
-      "x-ditto-maturity": "experimental"
-    },
-    {
-      "description": "Capability maturity: `experimental`. Implemented or partly implemented; not production scope.",
-      "name": "futures",
       "x-ditto-maturity": "experimental"
     },
     {

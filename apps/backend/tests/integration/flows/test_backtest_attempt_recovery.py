@@ -4,58 +4,179 @@ from __future__ import annotations
 
 import multiprocessing
 import os
-import subprocess
-import sys
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from contextvars import copy_context
 from dataclasses import asdict, replace
+from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier, Event
 from time import monotonic, sleep
 from uuid import UUID
 
+import polars as pl
 import pytest
 from ditto_application.commands.backtest import BacktestRunCommand, BacktestRunHandler
 from ditto_application.exceptions import AppProcessError
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.processes.execution.backtest_audit import REPORT_WRITE_FAILURE
 from ditto_application.processes.execution.backtest_process import BacktestService
 from ditto_application.queries.backtest import BacktestQueryFacade
 from ditto_apps.jobs.flows.backtest import BacktestFlowRequest, run_backtest_flow
 from ditto_apps.registry.container import make_app_container
 from ditto_apps.registry.contexts.strategy import create_strategy_bundle
+from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.lineage.contracts import DataLineageReader
+from ditto_data.services.metadata_service import MetadataService
+from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
 from ditto_execution.audit.execution_audit_service import ExecutionAuditService
+from ditto_platform.foundation import ConfigInitCoordinator, InitScope
+from ditto_strategy.governance.service import GovernanceService
+from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
+    StrategyCatalogService,
+)
 from ditto_strategy.storage.sqlite.strategy_run_store import SQLiteStrategyRunWriter
+from packages.application.tests.lake_v2_test_support import (
+    write_etf_bars,
+    write_index_bars,
+)
 from prefect.client.orchestration import SyncPrefectClient, get_client
 from prefect.client.schemas.objects import State
 from prefect.flow_engine import run_flow
 from prefect.settings import PREFECT_API_URL
 from prefect.states import Crashed
 
-_PREPARE_INPUTS = """
-from pathlib import Path
-from sys import argv
 
-from ditto_application.processes.ingestion.prepare_history import (
-    HistoryPreparationRequest,
-)
-from tests.system.fixtures.historical_backtest_app import prepare_history, repair
+def _seed_lake_backtest_inputs() -> str:
+    """Seed isolated 2014 Lake v2 ETF bars, benchmark, calendar, and universe."""
+    all_days = pl.date_range(date(2014, 1, 1), date(2014, 12, 31), eager=True).to_list()
+    open_days = [day for day in all_days if day.weekday() < 5]
 
-repair()
-version = prepare_history(
-    HistoryPreparationRequest(
-        universe="csi_etf_broad",
-        asset_class="etf",
-        start="2014-01-01",
-        end="2014-11-07",
-        trading_from="2014-10-13",
-        benchmark={"000300.SH": 3_000_001},
+    etf_defs = (
+        (2_001_001, "510300.SH", "510300", "沪深300ETF", date(2012, 5, 28)),
+        (2_001_002, "510500.SH", "510500", "中证500ETF", date(2013, 3, 15)),
+        (2_001_004, "510050.SH", "510050", "晚上市-固定样例", date(2014, 10, 14)),
     )
-)["data_version_id"]
-Path(argv[1]).write_text(version, encoding="utf-8")
-"""
+    etf_rows = [
+        {
+            "instrument_id": iid,
+            "ts_code": ts_code,
+            "trade_date": day,
+            "open": 4.0 + i * 0.001,
+            "high": 4.05 + i * 0.001,
+            "low": 3.95 + i * 0.001,
+            "close": 4.01 + i * 0.001,
+            "pre_close": 4.009 + i * 0.001,
+            "volume": 10_000_000.0,
+            "amount": 4_000_000.0,
+            "fund_adj": 1.0,
+            "is_suspended": False,
+        }
+        for iid, ts_code, _tk, _nm, list_dt in etf_defs
+        for i, day in enumerate(open_days)
+        if day >= list_dt
+    ]
+    index_rows = [
+        {
+            "index_code": "000300.SH",
+            "trade_date": day,
+            "open": 2200.0 + i * 0.5,
+            "high": 2210.0 + i * 0.5,
+            "low": 2190.0 + i * 0.5,
+            "close": 2205.0 + i * 0.5,
+            "pre_close": 2204.5 + i * 0.5,
+            "volume": 100_000_000.0,
+            "amount": 1_000_000_000.0,
+        }
+        for i, day in enumerate(open_days)
+    ]
+
+    with closing(make_app_container()) as container:
+        container.get(ConfigInitCoordinator).initialize(
+            scope=InitScope.STARTUP, data_root=container.get(Path)
+        )
+        store = container.get(StateControlStore)
+        store.upsert_trading_calendar(
+            "SSE", [(day, day.weekday() < 5) for day in all_days]
+        )
+        store.upsert_instruments(
+            [
+                *[
+                    InstrumentMasterRow(
+                        instrument_id=iid,
+                        ts_code=ts_code,
+                        ticker=ticker,
+                        name=name,
+                        asset_class="etf",
+                        exchange="SSE",
+                        list_date=list_dt,
+                        is_active=True,
+                    )
+                    for iid, ts_code, ticker, name, list_dt in etf_defs
+                ],
+                InstrumentMasterRow(
+                    instrument_id=3_000_001,
+                    ts_code="000300.SH",
+                    ticker="000300",
+                    name="沪深300-历史验收",
+                    asset_class="index",
+                    exchange="SSE",
+                    list_date=date(2005, 4, 8),
+                    is_active=True,
+                ),
+            ]
+        )
+        writer = container.get(LakePartitionWriter)
+        write_etf_bars(writer, pl.DataFrame(etf_rows), partition_key="2014")
+        write_index_bars(writer, pl.DataFrame(index_rows), partition_key="2014")
+
+        metadata = container.get(MetadataService)
+        metadata.universe.create_universe(
+            "csi_etf_broad",
+            "历史请求验收池",
+            description="Synthetic fixed pool; no historical membership certification",
+        )
+        metadata.universe.add_constituents(
+            "csi_etf_broad",
+            [
+                {
+                    "instrument_id": 2_001_001,
+                    "effective_from": "2014-01-01",
+                    "source": "synthetic",
+                },
+                {
+                    "instrument_id": 2_001_002,
+                    "effective_from": "2014-01-01",
+                    "effective_to": "2014-10-20",
+                    "source": "synthetic",
+                },
+                {
+                    "instrument_id": 2_001_002,
+                    "effective_from": "2014-11-03",
+                    "source": "synthetic",
+                },
+                {
+                    "instrument_id": 2_001_004,
+                    "effective_from": "2014-01-01",
+                    "source": "synthetic",
+                },
+            ],
+        )
+
+        with create_strategy_bundle() as bundle:
+            assert bundle.seed_bootstrap is not None
+            bundle.seed_bootstrap.run()
+        catalog = container.get(StrategyCatalogService)
+        original = catalog.get_spec("seed_etf_industry_rotation", 1)
+        assert original is not None
+        container.get(GovernanceService).create_draft(
+            strategy_id=original.strategy_id,
+            version=2,
+            spec_record=replace(original, version=2, parent_version=1),
+            created_at="2026-11-09T00:00:00Z",
+        )
+        return container.get(LakeMarketReader).version_id("etf_daily")
 
 
 def _crash_before_installation(flow_run_id: UUID) -> None:
@@ -132,13 +253,7 @@ def test_prefect_takeover_requires_the_original_attempt_to_be_terminal(
         monkeypatch.setenv("DITTO_ACCEPTANCE_DATA_ROOT", root)
         monkeypatch.setenv("DITTO_STATE_ROOT", f"{root}/state")
         monkeypatch.setenv("SQLITE_PATH", f"{root}/state/metadata/metadata.sqlite")
-        version_file = Path(root) / "version"
-        subprocess.run(  # noqa: S603 - fixed interpreter and fixture code.
-            [sys.executable, "-c", _PREPARE_INPUTS, str(version_file)],
-            timeout=60,
-            check=True,
-        )
-        version = version_file.read_text(encoding="utf-8")
+        version = _seed_lake_backtest_inputs()
         request = BacktestFlowRequest(
             run_id="prefect-backtest-crashed-before-install",
             strategy_id="seed_etf_industry_rotation",
@@ -404,13 +519,7 @@ def test_workbench_http_restart_takes_over_the_same_frozen_run(
         monkeypatch.setenv("DITTO_ACCEPTANCE_DATA_ROOT", root)
         monkeypatch.setenv("DITTO_STATE_ROOT", f"{root}/state")
         monkeypatch.setenv("SQLITE_PATH", f"{root}/state/metadata/metadata.sqlite")
-        version_file = Path(root) / "version"
-        subprocess.run(  # noqa: S603 - fixed interpreter and fixture code.
-            [sys.executable, "-c", _PREPARE_INPUTS, str(version_file)],
-            timeout=60,
-            check=True,
-        )
-        version = version_file.read_text(encoding="utf-8")
+        version = _seed_lake_backtest_inputs()
         context = multiprocessing.get_context("spawn")
         receipt = Path(root) / "http-run-id"
         worker = context.Process(

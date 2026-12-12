@@ -1,46 +1,34 @@
 """Visual screener journey fixture: conditions and factor weights (#740).
 
 The production app runs without mocks. Deterministic instrument registry,
-a whole-market universe, retained stock_daily/adj_factor/status/basic and
-calendar evidence with completed partition lifecycle are seeded so the
-visual screening journey (catalog -> conditions -> weights -> saved fixed
-run -> replay same identity -> exclusion reasons) can be accepted through
-the real UI, real API and real persistence.
+a whole-market universe, and Lake v2 stock_daily/adj_factor/status/calendar
+partitions are seeded so the visual screening journey (catalog -> conditions ->
+weights -> saved fixed run -> replay same identity -> exclusion reasons) can be
+accepted through the real UI, real API and real persistence.
 """
 
 from __future__ import annotations
 
 import importlib
 import os
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, timedelta
 from pathlib import Path
 
 import polars as pl
 from ditto_apps.registry.fresh_runtime import create_fresh_runtime
-from ditto_data.catalog.contracts import DataAssetRef
-from ditto_data.catalog.provider_payload import (
-    FilesystemProviderPayloadStore,
-    schema_fingerprint,
-)
-from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotDraft
-from ditto_data.catalog.source_snapshot_store import SQLiteProviderSnapshotStore
-from ditto_data.ingestion.partition_state import (
-    PartitionCheckpoint,
-    PartitionLifecycleStatus,
-)
-from ditto_data.ingestion.partition_state_store import SQLitePartitionLifecycleStore
 from ditto_data.models.metadata import InstrumentRegistration
-from ditto_data.storage.metadata.instrument.instrument_writer import InstrumentWriter
-from ditto_data.storage.metadata.universe.universe_writer import UniverseWriter
+from ditto_data.state.universe_store import UniverseWriter
 from ditto_platform.foundation import (
     DataCache,
-    OnDuplicate,
-    ParquetStore,
     SQLiteClient,
     SQLitePool,
 )
 
-from tests.system.fixtures.retained_payload import publish_fixture_market
+from tests.system.fixtures._lake_v2_seed import (
+    lake_version_id,
+    register_fixture_instrument,
+    write_fixture_dataset,
+)
 
 if os.environ.get("DITTO_ENVIRONMENT") != "testing":
     raise RuntimeError("selection screener fixture requires testing mode")
@@ -123,89 +111,24 @@ def _bars_frame() -> pl.DataFrame:
     return pl.DataFrame(records)
 
 
-def _retain(dataset: str, frame: pl.DataFrame) -> ProviderSnapshot:
-    """Retain payload + snapshot + completed partition lifecycle."""
-    pool = SQLitePool(str(_state / "metadata/metadata.sqlite"))
-    client = SQLiteClient(pool)
-    try:
-        now = datetime(2026, 11, 10, 15, 30, tzinfo=UTC)
-        dates = frame.get_column("trade_date").cast(pl.String).to_list()
-        payload = FilesystemProviderPayloadStore(_state).retain_payload(
-            dataset_id=dataset, source="tushare", payload=frame
-        )
-        snapshot = ProviderSnapshot.create(
-            ProviderSnapshotDraft(
-                dataset_id=dataset,
-                source="tushare",
-                request_start=min(dates),
-                request_end=max(dates),
-                schema_version=f"fixture.{dataset}.v1",
-                checksum=payload.checksum,
-                canonical_asset=DataAssetRef(dataset, "market"),
-                request_parameters_hash=f"fixture:{dataset}:screener",
-                response_metadata=(("fixture", "screener-isolated"),),
-                row_count=frame.height,
-                payload_uri=payload.uri,
-                payload_retained=True,
-                created_at=now,
-                schema_fingerprint=schema_fingerprint(frame),
-            )
-        )
-        snapshots = SQLiteProviderSnapshotStore(client)
-        if snapshots.get_snapshot(snapshot.snapshot_id) is None:
-            snapshots.append_snapshot(snapshot)
-            lifecycle = SQLitePartitionLifecycleStore(client)
-            lifecycle.plan_partition(
-                PartitionCheckpoint(
-                    chunk_id=snapshot.snapshot_id,
-                    dataset_id=dataset,
-                    source="tushare",
-                    request_start=min(dates),
-                    request_end=max(dates),
-                    status=PartitionLifecycleStatus.PLANNED,
-                    payload_id=None,
-                    complete_evidence_id=None,
-                    error_code=None,
-                    updated_at=now,
-                )
-            )
-            lifecycle.advance_partition(
-                snapshot.snapshot_id,
-                PartitionLifecycleStatus.PAYLOAD_COMMITTED,
-                occurred_at=now,
-                # 完成匹配要求 payload 证据钉住精确快照身份：
-                # payload:{checksum}:{snapshot_id}。
-                evidence_id=f"payload:{snapshot.checksum}:{snapshot.snapshot_id}",
-            )
-            lifecycle.advance_partition(
-                snapshot.snapshot_id,
-                PartitionLifecycleStatus.COMPLETE,
-                occurred_at=now,
-                evidence_id=snapshot.snapshot_id,
-            )
-    finally:
-        pool.close_all()
-    return snapshot
-
-
-def _seed() -> None:
+def _seed() -> str:
     create_fresh_runtime(_state)
+    for instrument_id, ticker, name, _base in STOCKS:
+        register_fixture_instrument(
+            _state,
+            instrument_id,
+            InstrumentRegistration(
+                source_ticker=ticker,
+                ticker=ticker.partition(".")[0],
+                name=name,
+                exchange="SSE",
+                asset_class="stock",
+                list_date="2015-03-10",
+            ),
+        )
     pool = SQLitePool(str(_state / "metadata/metadata.sqlite"))
     client = SQLiteClient(pool)
     try:
-        writer = InstrumentWriter(client=client, cache=None)
-        for instrument_id, ticker, name, _base in STOCKS:
-            writer.register(
-                instrument_id,
-                InstrumentRegistration(
-                    source_ticker=ticker,
-                    ticker=ticker.partition(".")[0],
-                    name=name,
-                    exchange="SSE",
-                    asset_class="stock",
-                    list_date="2015-03-10",
-                ),
-            )
         universe = UniverseWriter(client, DataCache())
         universe.create_universe(UNIVERSE_ID, UNIVERSE_NAME)
         universe.add_constituents(
@@ -219,81 +142,9 @@ def _seed() -> None:
                 for instrument_id, *_ in STOCKS
             ],
         )
-        insert_calendar = (
-            "INSERT OR IGNORE INTO trading_calendar (trade_date, is_open) VALUES (?, 1)"
-        )
-        client.executemany(
-            insert_calendar,
-            [[day.isoformat()] for day in sorted(_TRADING_DAYS)],
-        )
-        client.commit()
     finally:
         pool.close_all()
 
-    bars = _bars_frame()
-    tickers = [ticker for _iid, ticker, _n, _b in STOCKS]
-    # 种子行情同时提供给设施验证和规范发布。
-    market_store = ParquetStore(
-        _state,
-        key_columns=("instrument_id", "trade_date"),
-        date_column="trade_date",
-        instrument_column="instrument_id",
-    )
-    parquet_bars = bars.select(
-        "instrument_id",
-        pl.col("trade_date").str.to_date().alias("trade_date"),
-        "open",
-        "high",
-        "low",
-        "close",
-        "pre_close",
-        "volume",
-        "amount",
-        pl.col("knowledge_date").str.to_date().alias("knowledge_date"),
-        "source_ticker",
-        "source",
-    )
-    market_store.write(
-        "market/stock/bars", parquet_bars, OnDuplicate.ERROR.value, year=2026
-    )
-    market_store.write(
-        "market/stock/adj",
-        parquet_bars.select(
-            "instrument_id",
-            "trade_date",
-            "knowledge_date",
-            "source_ticker",
-        ).with_columns(
-            pl.lit(1.0).alias("adj_factor"),
-            pl.lit("tushare").alias("source"),
-        ),
-        OnDuplicate.ERROR.value,
-        year=2026,
-    )
-    factors = bars.select("instrument_id", "source_ticker", "trade_date").with_columns(
-        pl.col("trade_date").alias("knowledge_date"),
-        pl.lit(1.0).alias("adj_factor"),
-    )
-    status = bars.select("instrument_id", "source_ticker", "trade_date").with_columns(
-        pl.lit(False).alias("is_suspended"),
-        pl.lit("").alias("suspend_timing"),
-        pl.lit(False).alias("is_st"),
-        pl.lit(None, dtype=pl.String).alias("st_type"),
-        pl.lit("L").alias("list_status"),
-    )
-    master = pl.DataFrame(
-        {
-            "instrument_id": [iid for iid, *_ in STOCKS],
-            "source_ticker": tickers,
-            "name": [name for _iid, _t, name, _b in STOCKS],
-            "exchange": ["SSE"] * len(tickers),
-            "list_date": ["2015-03-10"] * len(tickers),
-            "delist_date": [None] * len(tickers),
-            "list_status": ["L"] * len(tickers),
-        }
-    ).with_columns(
-        pl.lit(ANCHOR_DATE.isoformat()).alias("trade_date"),
-    )
     # 日历快照：自然日全覆盖（周末闭市），覆盖全部交易日。
     calendar_days: list[str] = []
     calendar_open: list[bool] = []
@@ -303,24 +154,28 @@ def _seed() -> None:
         calendar_days.append(cursor.isoformat())
         calendar_open.append(cursor.isoformat() in open_days)
         cursor += timedelta(days=1)
-    frames = {
-        "stock_daily": bars,
-        "adj_factor": factors,
-        "stock_status": status,
-        "stock_basic": master,
-        "calendar": pl.DataFrame(
-            {"trade_date": calendar_days, "is_open": calendar_open}
-        ),
-    }
-    publish_fixture_market(
+    write_fixture_dataset(
         _state,
-        {name: (_retain(name, frame), frame) for name, frame in frames.items()},
-        asset_class="stock",
-        roster=[
-            {"instrument_id": iid, "list_date": "2015-03-10", "delist_date": None}
-            for iid, *_ in STOCKS
-        ],
+        "calendar",
+        pl.DataFrame({"trade_date": calendar_days, "is_open": calendar_open}),
     )
+
+    bars = _bars_frame()
+    write_fixture_dataset(_state, "stock_daily", bars)
+    factors = bars.select("instrument_id", "source_ticker", "trade_date").with_columns(
+        pl.col("trade_date").alias("knowledge_date"),
+        pl.lit(1.0).alias("adj_factor"),
+    )
+    write_fixture_dataset(_state, "adj_factor", factors)
+    status = bars.select("instrument_id", "source_ticker", "trade_date").with_columns(
+        pl.lit(False).alias("is_suspended"),
+        pl.lit("").alias("suspend_timing"),
+        pl.lit(False).alias("is_st"),
+        pl.lit(None, dtype=pl.String).alias("st_type"),
+        pl.lit("L").alias("list_status"),
+    )
+    write_fixture_dataset(_state, "stock_status", status)
+    return lake_version_id(_state, "equity_daily")
 
 
 _seed()

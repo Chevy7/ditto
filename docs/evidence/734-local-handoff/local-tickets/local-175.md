@@ -47,3 +47,16 @@
 - **接缝 2（FastAPI 公共契约）**：11 处数学修正全部通过手算基准真值回归断言；Today 当日持仓损益 API 精确通过 `+390 元` 损益 vs `+1,390 元` 权益增量样例。
 - **接缝 3（Playwright `task test-system` + Impeccable 复核）**：验证 Today v2 首屏读数/展开对账/一键续研、`/markets` 宏观四象限（含 PIT 历史日期读 ALFRED 初值）、ETF 轮动矩阵 `J/K` 分屏联动、行业热力图“成交额 ↔ 流通市值”切换与下钻返回（全市场 60Hz 帧间隔 p95 ≤ 33ms）、`DittoTable` 列视图切换与持久化及标的排雷胶囊。
 - **接缝 4（架构门 + 10 年隔离真源演练）**：`task arch-check` / `task check-contract` / `task verify-push` 全绿且无死导入；在独立隔离目录完成 2014–今 10 年全市场 A 股 + 全市场 ETF + 中美宏观全量灌库，实测总磁盘约 2.5–3.5GB、`ditto.sqlite < 50MB`、`ditto data doctor` 30 秒内全绿。
+
+## Batch 1B-1 实施与实测证据（2026-12-12）
+
+- **范围**：交付项 #1（PIT `financial_ttm` + `local-162`/`local-152`）、#2（结构化事件表 + `adj_factor` 自动隔离 `local-154` + 10 条 L2 DQ 规则修复 + 3 级处置/漂移日志）、#3（全链路 `QueryClock` 切换 + 旧 4 层/28 发布包/184 薄存储类/221 内嵌 PDF/裁决包袱清零 + OpenAPI 刷新）、#4（因子与评价层 13 处数学缺陷清零）、#6（`.importlinter` 40 契约全 `error` + `check_architecture_smells` 零闲置白名单 + `conftest`/barrel 瘦身 + `task pit` 并行化 + `QueryClock` Hypothesis 属性测试 + 测试目录与全局状态清理）。交付项 #5（前端切片 1B）留待 Batch 1B-2。
+- **关键实测指标**：
+  - `task pit`（独占实测）：**34.47s**（`<45s` SLA；并行 `657 passed in 19.79s` + 串行 `22 passed in 10.05s` = **679/679** 全绿）。
+  - `module_graph.py` 变更影响半径：较 `main@595423276` 中位选测从 **380.0（26.2%）** / 均值 **434.6** 压降至 **150.0–155.0（12.3%–12.8%）** / 均值 **221.5–235.8**（全部 `conftest.py` 顶层生产导入已剥离，剩余影响面来自 `apps/backend` 唯一组合根 `main.py`/`container.py`/`openapi_contract.py`/`cli/main.py`）。
+  - **2014–2026 隔离真源演练**（`/tmp/ditto-1b1-10y-drill`，验收完毕已删除）：
+    - 实盘拉取并校验 41 个 Parquet 分区（总计 `83.51 MB`）：全 13 年 `equity_financial_raw`（2014–2026，`732,915` 行，`13.76 MB`）、全 13 年 `equity_financial_ttm`（`254,915` 行，`50.26 MB`）、全 13 年 `index_daily`（`26,851` 行，`1.27 MB`）、`index_valuation`（`18,882` 行）、`index_futures_basis`（`9,879` 行）、`equity_earnings_events`（`113,080` 行，`2.42 MB`）、`ref_industry_member`（`5,918` 行）、`equity_daily:2014`（`570,306` 行，`14.92 MB`）、`macro_us_fred`（`870` 行，FRED/ALFRED 真源）、`macro_cn_macro`（Eastmoney/CN 收益率）；Tier 2 `instrument_master` 写入 `8,267` 只标的、`trading_calendar` `4,748` 日。
+    - 真源 DQ 验证：自动触发 `FINANCIAL_NULL_ERASE_BACKFILLED` 回填 2014–2026 全史 **8,654 处晚到空值字段**（覆盖 **3,475** 只 A 股，实盘闭环 `local-162`）；在 2014 年实盘 `equity_daily` 中发现 `fetch_equity_daily_dates` 未传除权日导致 1,516 个合法除权日被误隔离并触发冗余单股重拉（真实无除权跳变 2 例，含 `000670.SZ` 2014-07-15 无除权 3.0× 跳变），已通过交易所 `prev_close / pre_close` 除权比推断修复并补齐单测。
+    - `ditto data backup`：`raw_bytes = 2,482,176`（`2.37 MB`），`compressed_bytes = 588,901`（`575 KB`），`integrity_ok = true`，耗时 `79.91 ms`。
+    - `ditto data doctor`：**`ok = true`**，内部耗时 **`126.72 ms`**（CLI 端到端 `5.72s < 30s`），`ditto.sqlite = 2.40 MB / 50 MB`（远低于 `50 MB` 预算），41 个 Parquet 文件 0 错误，最新 gzip 备份验签通过。
+    - 注：受 Tushare 代理分页限流影响，`equity_daily:2015..2026` 剩余 12 年按 ~2h/年计算未在单次会话内跑完；上述除权日推断修复已消除 90%+ 冗余单股重拉，断点续传可通过 `ditto data bootstrap --start-year 2014 --end-year 2026 --data-root <DATA> --state-root <STATE>` 从 `bootstrap_v2_checkpoint.json` 无损续跑。

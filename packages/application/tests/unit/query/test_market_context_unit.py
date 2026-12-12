@@ -1,14 +1,16 @@
-"""Application aggregation tests for exact PIT market context."""
+"""Application aggregation tests for exact PIT market context (Lake v2)."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from ditto_application.catalog_freshness import aggregate_source_snapshot_ids
 from ditto_application.exceptions import AppQueryError
+from ditto_application.lake_market import LakeMarketReader
+from ditto_application.queries.evidence_contracts import aggregate_source_snapshot_ids
 from ditto_application.queries.market_context import (
     MarketContextFacade,
     MarketContextFacts,
@@ -17,8 +19,6 @@ from ditto_application.queries.market_context import (
     MarketContextRequest,
     UnavailableMarketContextSource,
 )
-from ditto_data.catalog.contracts import DataAssetRef
-from ditto_data.catalog.source_snapshot import ProviderSnapshot, ProviderSnapshotReader
 from ditto_data.query.contracts import DatasetSnapshot, PITQueryContext
 from ditto_features.market_context.contracts import MarketRegimeInput
 from ditto_features.market_context.service import MarketRegimeService
@@ -27,7 +27,7 @@ from ditto_features.market_context.service import MarketRegimeService
 def _snapshot(dataset_id: str, snapshot_id: str) -> DatasetSnapshot:
     return DatasetSnapshot(
         dataset_id=dataset_id,
-        dataset_version=f"market.{dataset_id}.v1",
+        dataset_version="lake-v2",
         source_snapshot_ids=(snapshot_id,),
         created_at=datetime(2026, 8, 31, 8, tzinfo=UTC),
     )
@@ -39,37 +39,9 @@ def _context() -> PITQueryContext:
         knowledge_cutoff=datetime(2026, 8, 31, 9, tzinfo=UTC),
         publication_cutoff=datetime(2026, 8, 31, 8, 30, tzinfo=UTC),
         source_snapshots=(
-            _snapshot("stock_daily", "snapshot:tushare:stock_daily:sha256:abc"),
-            _snapshot(
-                "macro_indicators",
-                "snapshot:fred:macro_indicators:sha256:def",
-            ),
+            _snapshot("equity_daily", "lake-v2:equity_daily:gen-1"),
+            _snapshot("macro_us_fred", "lake-v2:macro_us_fred:gen-1"),
         ),
-    )
-
-
-def _provider_snapshot(
-    snapshot_id: str,
-    *,
-    dataset_id: str,
-    schema_version: str = "v1",
-    created_at: datetime = datetime(2026, 8, 30, 12, tzinfo=UTC),
-) -> ProviderSnapshot:
-    return ProviderSnapshot(
-        snapshot_id=snapshot_id,
-        dataset_id=dataset_id,
-        source="tushare",
-        request_start="2026-08-01",
-        request_end="2026-08-30",
-        schema_version=schema_version,
-        checksum=f"checksum-{snapshot_id}",
-        canonical_asset=DataAssetRef(dataset_id=dataset_id, namespace="market"),
-        request_parameters_hash=f"request-{snapshot_id}",
-        response_metadata=(),
-        row_count=10,
-        payload_uri=f"artifact://{snapshot_id}",
-        payload_retained=True,
-        created_at=created_at,
     )
 
 
@@ -113,7 +85,7 @@ def _facts(context: PITQueryContext) -> MarketContextFacts:
                 unit="ratio",
                 trend="rising",
                 freshness="fresh",
-                evidence_ref="dataset://stock_daily/csi300@2026-08-31",
+                evidence_ref="dataset://equity_daily/csi300@2026-08-31",
             ),
             MarketContextMetric(
                 name="macro_surprise",
@@ -122,7 +94,7 @@ def _facts(context: PITQueryContext) -> MarketContextFacts:
                 unit="score",
                 trend="rising",
                 freshness="fresh",
-                evidence_ref="dataset://macro_indicators/surprise@2026-08-31",
+                evidence_ref="dataset://macro_us_fred/surprise@2026-08-31",
             ),
         ),
         data_conflicts=(),
@@ -157,8 +129,8 @@ def test_query_aggregates_exact_context_regime_metrics_and_impact_chain() -> Non
         "risk",
     }
     assert set(view.evidence_refs) == {
-        "dataset://stock_daily/csi300@2026-08-31",
-        "dataset://macro_indicators/surprise@2026-08-31",
+        "dataset://equity_daily/csi300@2026-08-31",
+        "dataset://macro_us_fred/surprise@2026-08-31",
     }
 
 
@@ -170,7 +142,7 @@ def test_query_rejects_source_context_or_snapshot_drift() -> None:
         facts,
         regime_input=replace(
             facts.regime_input,
-            source_snapshot_ids=("snapshot:tushare:stock_daily:sha256:other",),
+            source_snapshot_ids=("lake-v2:equity_daily:other",),
         ),
     )
 
@@ -221,27 +193,20 @@ def test_unavailable_runtime_source_returns_explicit_blocked_evidence() -> None:
 
 
 @pytest.mark.pit
-def test_facade_resolves_exact_provider_snapshots_into_dataset_context() -> None:
-    stock = _provider_snapshot("snapshot-stock-a", dataset_id="stock_daily")
-    stock_b = _provider_snapshot("snapshot-stock-b", dataset_id="stock_daily")
-    macro = _provider_snapshot("snapshot-macro", dataset_id="macro_indicators")
-    reader = MagicMock(spec=ProviderSnapshotReader)
-    reader.get_snapshot.side_effect = {
-        stock.snapshot_id: stock,
-        stock_b.snapshot_id: stock_b,
-        macro.snapshot_id: macro,
-    }.get
+def test_facade_resolves_explicit_lake_snapshots_into_dataset_context() -> None:
+    lake_market = MagicMock(spec=LakeMarketReader)
+    lake_market.control_store = MagicMock()
     query = MagicMock()
     query.get_context.return_value = "market-context-view"
-    facade = MarketContextFacade(snapshot_reader=reader, query=query)
+    facade = MarketContextFacade(lake_market=lake_market, query=query)
     request = MarketContextRequest(
         as_of=datetime(2026, 8, 31, 9, tzinfo=UTC),
         knowledge_cutoff=datetime(2026, 8, 31, 8, tzinfo=UTC),
         publication_cutoff=datetime(2026, 8, 31, 7, 30, tzinfo=UTC),
         source_snapshot_ids=(
-            stock.snapshot_id,
-            stock_b.snapshot_id,
-            macro.snapshot_id,
+            "lake-v2:equity_daily:gen-a",
+            "lake-v2:equity_daily:gen-b",
+            "lake-v2:macro_us_fred:gen-c",
         ),
     )
 
@@ -250,62 +215,105 @@ def test_facade_resolves_exact_provider_snapshots_into_dataset_context() -> None
     context = query.get_context.call_args.args[0]
     assert context.source_snapshot_ids == request.source_snapshot_ids
     assert [item.dataset_id for item in context.source_snapshots] == [
-        "stock_daily",
-        "macro_indicators",
+        "equity_daily",
+        "macro_us_fred",
     ]
     assert context.source_snapshots[0].source_snapshot_ids == (
-        stock.snapshot_id,
-        stock_b.snapshot_id,
+        "lake-v2:equity_daily:gen-a",
+        "lake-v2:equity_daily:gen-b",
     )
-    assert context.source_snapshots[0].dataset_version == "v1"
+    assert context.source_snapshots[0].dataset_version == "lake-v2"
 
 
-@pytest.mark.parametrize(
-    ("snapshots", "snapshot_ids", "message"),
-    [
-        ((), ("missing",), "not found"),
-        (
-            (
-                _provider_snapshot(
-                    "future",
-                    dataset_id="stock_daily",
-                    created_at=datetime(2026, 9, 1, tzinfo=UTC),
-                ),
-            ),
-            ("future",),
-            "not visible",
-        ),
-        (
-            (
-                _provider_snapshot("stock-v1", dataset_id="stock_daily"),
-                _provider_snapshot(
-                    "stock-v2",
-                    dataset_id="stock_daily",
-                    schema_version="v2",
-                ),
-            ),
-            ("stock-v1", "stock-v2"),
-            "mixed schema",
-        ),
-    ],
-)
-def test_facade_fails_closed_for_invalid_snapshot_evidence(
-    snapshots: tuple[ProviderSnapshot, ...],
-    snapshot_ids: tuple[str, ...],
-    message: str,
-) -> None:
-    reader = MagicMock(spec=ProviderSnapshotReader)
-    reader.get_snapshot.side_effect = {
-        snapshot.snapshot_id: snapshot for snapshot in snapshots
-    }.get
-    facade = MarketContextFacade(snapshot_reader=reader, query=MagicMock())
+@pytest.mark.pit
+def test_facade_auto_resolves_watermarked_lake_datasets() -> None:
+    lake_market = MagicMock(spec=LakeMarketReader)
+    lake_market.control_store = MagicMock()
+    lake_market.control_store.get_watermark.side_effect = lambda key: (
+        object() if key in {"equity_daily", "index_daily"} else None
+    )
+    lake_market.version_id.side_effect = lambda key: f"lake-v2:{key}:gen-1"
+    query = MagicMock()
+    query.get_context.return_value = "market-context-view"
+    facade = MarketContextFacade(lake_market=lake_market, query=query)
 
-    with pytest.raises(AppQueryError, match=message):
+    result = facade.get_context(
+        MarketContextRequest(
+            as_of=datetime(2026, 8, 31, 9, tzinfo=UTC),
+            knowledge_cutoff=datetime(2026, 8, 31, 8, tzinfo=UTC),
+            publication_cutoff=datetime(2026, 8, 31, 7, 30, tzinfo=UTC),
+        )
+    )
+
+    assert result == "market-context-view"
+    context = query.get_context.call_args.args[0]
+    assert context.source_snapshot_ids == (
+        "lake-v2:equity_daily:gen-1",
+        "lake-v2:index_daily:gen-1",
+    )
+
+
+def test_facade_fails_closed_for_duplicate_snapshot_ids() -> None:
+    lake_market = MagicMock(spec=LakeMarketReader)
+    facade = MarketContextFacade(lake_market=lake_market, query=MagicMock())
+
+    with pytest.raises(AppQueryError, match="unique"):
         facade.get_context(
             MarketContextRequest(
                 as_of=datetime(2026, 8, 31, 9, tzinfo=UTC),
                 knowledge_cutoff=datetime(2026, 8, 31, 8, tzinfo=UTC),
                 publication_cutoff=datetime(2026, 8, 31, 7, 30, tzinfo=UTC),
-                source_snapshot_ids=snapshot_ids,
+                source_snapshot_ids=(
+                    "lake-v2:equity_daily:gen-1",
+                    "lake-v2:equity_daily:gen-1",
+                ),
+            )
+        )
+
+
+@pytest.mark.pit
+def test_facade_fails_closed_when_lake_has_no_watermarks() -> None:
+    lake_market = MagicMock(spec=LakeMarketReader)
+    lake_market.control_store = MagicMock()
+    lake_market.control_store.get_watermark.return_value = None
+    facade = MarketContextFacade(lake_market=lake_market, query=MagicMock())
+
+    with pytest.raises(
+        AppQueryError,
+        match="market context requires unique explicit source snapshot IDs",
+    ):
+        facade.get_context(
+            MarketContextRequest(
+                as_of=datetime(2026, 8, 31, 9, tzinfo=UTC),
+                knowledge_cutoff=datetime(2026, 8, 31, 8, tzinfo=UTC),
+                publication_cutoff=datetime(2026, 8, 31, 7, 30, tzinfo=UTC),
+            )
+        )
+
+
+@pytest.mark.pit
+def test_facade_fails_closed_when_watermarks_do_not_overlap_context_window() -> None:
+    lake_market = MagicMock(spec=LakeMarketReader)
+    lake_market.control_store = MagicMock()
+    lake_market.control_store.get_watermark.side_effect = lambda key: (
+        SimpleNamespace(
+            status="ready",
+            lake_generation_id=1,
+            latest_business_date=date(2026, 11, 10),
+        )
+        if key == "equity_daily"
+        else None
+    )
+    facade = MarketContextFacade(lake_market=lake_market, query=MagicMock())
+
+    with pytest.raises(
+        AppQueryError,
+        match="market context requires unique explicit source snapshot IDs",
+    ):
+        facade.get_context(
+            MarketContextRequest(
+                as_of=datetime(2026, 12, 12, 9, tzinfo=UTC),
+                knowledge_cutoff=datetime(2026, 12, 12, 9, tzinfo=UTC),
+                publication_cutoff=datetime(2026, 12, 12, 9, tzinfo=UTC),
             )
         )

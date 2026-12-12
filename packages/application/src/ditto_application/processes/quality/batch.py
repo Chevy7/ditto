@@ -1,21 +1,19 @@
-"""Application coordinator for scheduled data-quality batches."""
+"""Application coordinator for scheduled data-quality batches (Data Layer v2)."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from datetime import date
 
 from ditto_data.quality.quality_types import DQIssue
+from ditto_data.state.control_store import DQAnomalyInput
 from ditto_platform.foundation import logger
 from ditto_platform.services import AlertManager, NotificationLevel
 
-from ditto_application.catalog_freshness import PersistedIngestionEvidenceVerifier
 from ditto_application.exceptions import AppProcessError
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.processes.quality.batch_policy import (
     DEFAULT_QUALITY_DATASETS,
     quality_asset_class,
-)
-from ditto_application.processes.quality.evidence_policy import (
-    verify_batch_ingestion_evidence,
 )
 from ditto_application.processes.quality.patrol import QualityPatrolService
 from ditto_application.processes.quality.types import (
@@ -27,25 +25,47 @@ from ditto_application.queries.metadata import MetadataQueryFacade
 
 __all__ = ["QualityBatchCoordinator"]
 
+_DATASET_TO_LAKE_KEY: dict[str, str] = {
+    "stock_daily": "equity_daily",
+    "adj_factor": "equity_daily",
+    "stock_status": "equity_daily",
+    "valuation_metrics": "equity_daily_basic",
+    "moneyflow": "equity_moneyflow",
+    "cyq_perf": "equity_cyq_perf",
+    "balance_sheet": "equity_financial_raw",
+    "income_statement": "equity_financial_raw",
+    "cash_flow": "equity_financial_raw",
+    "dividend": "ref_dividend",
+    "corporate_actions": "ref_dividend",
+    "etf_daily": "etf_daily",
+    "index_daily": "index_daily",
+    "index_weight": "index_weights",
+    "margin_trading": "smart_pledge_margin",
+    "pledge_ratio": "smart_pledge_margin",
+    "macro_indicators": "macro_cn_macro",
+    "fx_daily": "macro_fx_commodity",
+    "commodity_daily": "macro_fx_commodity",
+}
+
 
 class QualityBatchCoordinator:
-    """Coordinate one L1/L2 evidence gate followed by L3 patrol checks."""
+    """Coordinate Lake v2 watermark/DQ anomaly checks and L3 patrol checks."""
 
     def __init__(
         self,
         *,
         patrol: QualityPatrolService,
         metadata: MetadataQueryFacade,
-        evidence_verifier: PersistedIngestionEvidenceVerifier,
+        lake_market: LakeMarketReader,
         alert_manager: AlertManager,
     ) -> None:
         self._patrol = patrol
         self._metadata = metadata
-        self._evidence_verifier = evidence_verifier
+        self._lake_market = lake_market
         self._alert_manager = alert_manager
 
     def run(self, request: QualityBatchRequest) -> QualityBatchResult:
-        """Run the configured checks and return a transport-neutral result."""
+        """Run configured L3 patrol & Tier 2 ``dq_anomalies`` checks."""
         trade_date = self._resolve_trade_date(request.trade_date)
         datasets = (
             DEFAULT_QUALITY_DATASETS if request.datasets is None else request.datasets
@@ -53,16 +73,10 @@ class QualityBatchCoordinator:
         results: dict[str, QualityBatchDatasetResult] = {}
         all_issues: list[DQIssue] = []
         for dataset in datasets:
-            persisted_payload = (
-                request.ingestion_results.get(dataset)
-                if request.ingestion_results is not None
-                else None
-            )
             dataset_result, issues = self._check_dataset(
                 dataset=dataset,
                 trade_date=trade_date,
                 market_wide=request.market_wide,
-                persisted_payload=persisted_payload,
             )
             results[dataset] = dataset_result
             all_issues.extend(issues)
@@ -85,31 +99,39 @@ class QualityBatchCoordinator:
         dataset: str,
         trade_date: str,
         market_wide: bool,
-        persisted_payload: Mapping[str, object] | None,
     ) -> tuple[QualityBatchDatasetResult, tuple[DQIssue, ...]]:
+        lake_key = _DATASET_TO_LAKE_KEY.get(dataset, dataset)
+        store = self._lake_market.control_store
+        target_day = date.fromisoformat(trade_date)
         try:
-            evidence_decision = verify_batch_ingestion_evidence(
-                persisted_payload,
-                dataset=dataset,
-                trade_date=trade_date,
-                verifier=self._evidence_verifier,
-            )
-            if evidence_decision.error is not None:
-                return (
-                    QualityBatchDatasetResult(
-                        passed=False,
-                        issue_count=0,
-                        alert_count=0,
-                        error=evidence_decision.error,
-                    ),
-                    (),
-                )
+            watermark = store.get_watermark(lake_key)
+            anomalies = [
+                row
+                for row in store.list_dq_anomalies(dataset_key=lake_key, limit=200)
+                if row.disposition in {"open", "quarantined"}
+                and (row.trade_date is None or row.trade_date == target_day)
+            ]
             l3_result = self._patrol.check_dataset(
                 dataset=dataset,
                 trade_date=trade_date,
                 asset_class=quality_asset_class(dataset),
                 market_wide=market_wide,
             )
+            for issue in l3_result.issues:
+                store.record_dq_anomaly(
+                    DQAnomalyInput(
+                        dataset_key=lake_key,
+                        severity=(
+                            "L1_REJECT_WRITE"
+                            if issue.severity.value == "error"
+                            else "L3_DEGRADE_WITH_BADGE"
+                        ),
+                        rule_code=issue.rule_name,
+                        reason=issue.message,
+                        trade_date=target_day,
+                        disposition="open",
+                    )
+                )
         except (
             AppProcessError,
             ValueError,
@@ -134,42 +156,57 @@ class QualityBatchCoordinator:
             )
             return self._error_result(error), ()
 
-        persisted_evidence = evidence_decision.evidence
-        quality_evidence = (
-            persisted_evidence.quality_evidence
-            if persisted_evidence is not None
-            else None
-        )
+        wm_status = watermark.status if watermark is not None else "missing"
+        evidence: dict[str, object] = {
+            "dataset_key": lake_key,
+            "watermark_status": wm_status,
+            "latest_business_date": (
+                watermark.latest_business_date.isoformat()
+                if watermark is not None and watermark.latest_business_date is not None
+                else None
+            ),
+            "lake_generation_id": (
+                watermark.lake_generation_id if watermark is not None else 0
+            ),
+            "open_anomaly_count": len(anomalies),
+        }
+        quality_evidence: dict[str, object] = {
+            "status": (
+                "failed"
+                if wm_status == "failed" or l3_result.passed is False
+                else "passed"
+                if wm_status == "ready" and not anomalies
+                else "degraded"
+            ),
+            "dataset_key": lake_key,
+            "anomalies": len(anomalies) + l3_result.issue_count,
+        }
         passed = l3_result.passed
         l3_status: str | None = None
         result_error: str | None = None
         if not l3_result.applicable:
-            l3_status = (
-                "not_applicable" if persisted_evidence is not None else "not_configured"
-            )
-            passed = (
-                True
-                if quality_evidence is not None
-                and quality_evidence["status"] == "passed"
-                else None
-            )
-        elif persisted_evidence is not None:
-            l3_status = "passed"
+            l3_status = "not_applicable"
+            passed = wm_status == "ready" and not anomalies
+        else:
+            l3_status = "failed" if l3_result.passed is False else "passed"
             if l3_result.passed is False:
-                l3_status = "failed"
                 result_error = l3_result.error or "L3_CHECK_FAILED"
+        if wm_status == "failed":
+            passed = False
+            result_error = (
+                result_error
+                or (watermark.degraded_reason if watermark is not None else None)
+                or "LAKE_WATERMARK_FAILED"
+            )
+
         return (
             QualityBatchDatasetResult(
                 passed=passed,
-                issue_count=l3_result.issue_count,
+                issue_count=l3_result.issue_count + len(anomalies),
                 alert_count=l3_result.alert_count,
                 l3_status=l3_status,
                 quality_evidence=quality_evidence,
-                evidence=(
-                    persisted_evidence.evidence
-                    if persisted_evidence is not None
-                    else None
-                ),
+                evidence=evidence,
                 error=result_error,
             ),
             l3_result.issues,
@@ -210,6 +247,9 @@ class QualityBatchCoordinator:
     def _resolve_trade_date(self, trade_date: str | None) -> str:
         if trade_date is not None:
             return trade_date
+        latest = self._lake_market.latest_business_date("equity_daily")
+        if latest is not None:
+            return latest.isoformat()
         resolved = self._metadata.get_last_trading_day()
         if resolved is None:
             raise AppProcessError("Failed to resolve trade_date", field="trade_date")

@@ -12,7 +12,7 @@ from ditto_application.commands.strategy import (
     PublishStrategyHandler,
 )
 from ditto_apps.registry.container import make_app_container
-from ditto_data.storage.metadata.universe.universe_writer import UniverseWriter
+from ditto_data.state.universe_store import UniverseWriter
 from ditto_platform.foundation import DataCache, SQLiteClient, SQLitePool
 from ditto_strategy.governance.service import GovernanceService
 from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (

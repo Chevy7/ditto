@@ -58,9 +58,6 @@ from ditto_application.processes.execution._factor_bundle import (
 from ditto_application.processes.execution._factor_bundle import (
     build_prediction_aware_bundle_builder as _build_prediction_aware_bundle_builder,
 )
-from ditto_application.processes.execution._factor_bundle import (
-    uses_observed_close_row,
-)
 
 __all__ = [
     "CompiledExpressions",
@@ -589,6 +586,30 @@ class FactorBridge:
             input_labels=expressions,
         )
 
+    @staticmethod
+    def _project_namespace_columns(
+        df: pl.DataFrame,
+        compiled: CompiledExpressions,
+    ) -> pl.DataFrame:
+        """Alias unambiguous bare columns to declared ``dataset.column`` namespaces."""
+        bare_to_deps: dict[str, set[str]] = {}
+        for expression in compiled.expressions:
+            for dep in expression.analysis.dependencies:
+                if "." in dep:
+                    _, _, bare = dep.partition(".")
+                    bare_to_deps.setdefault(bare, set()).add(dep)
+        ns_aliases: list[pl.Expr] = []
+        seen_deps: set[str] = set()
+        for expression in compiled.expressions:
+            for dep in expression.analysis.dependencies:
+                if "." not in dep or dep in seen_deps or dep in df.columns:
+                    continue
+                seen_deps.add(dep)
+                _, _, bare = dep.partition(".")
+                if len(bare_to_deps.get(bare, ())) == 1 and bare in df.columns:
+                    ns_aliases.append(pl.col(bare).alias(dep))
+        return df.with_columns(ns_aliases) if ns_aliases else df
+
     def compute_signals(
         self,
         df: pl.DataFrame,
@@ -630,12 +651,14 @@ class FactorBridge:
             )
             return pl.DataFrame(schema=schema)
 
+        eval_df = self._project_namespace_columns(df, compiled)
+
         # Step 1: 计算各因子列
         factor_columns = [
             factor_value_column(i) for i in range(len(compiled.expressions))
         ]
         if all(len(expression.steps) == 1 for expression in compiled.expressions):
-            enriched = df.with_columns(
+            enriched = eval_df.with_columns(
                 [
                     expression.steps[0].alias(name)
                     for name, expression in zip(
@@ -645,22 +668,11 @@ class FactorBridge:
             )
         else:
             # ponytail: mixed windows run sequentially; fuse only after profiling.
-            enriched = df
+            enriched = eval_df
             for name, expression in zip(
                 factor_columns, compiled.expressions, strict=True
             ):
                 enriched = expression.evaluate(enriched, name)
-        if self.observed_close_returns and "quote_trade_date" in enriched.columns:
-            enriched = enriched.with_columns(
-                pl.when(pl.col("quote_trade_date").is_not_null())
-                .then(pl.col(name).shift(1).over("instrument_id"))
-                .otherwise(pl.col(name))
-                .alias(name)
-                for name, expression in zip(
-                    factor_columns, compiled.expressions, strict=True
-                )
-                if uses_observed_close_row(expression)
-            )
         # A finite frozen input can still produce NaN/Inf (for example PE when
         # earnings per share is zero).  Such values are undefined factor
         # observations, not rankable extremes, so normalize them to null before

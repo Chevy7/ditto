@@ -4,6 +4,7 @@ import { ApiError } from "@/api/errors";
 import { Button } from "@/components/ui/button";
 import { createBacktestRun, fetchBacktestHistoricalPreview } from "@/features/backtest";
 import { useStrategies, useStrategyVersions } from "@/features/strategy";
+import { DATA_VERSION_ID_HTML_PATTERN, isValidDataVersionId } from "@/lib/data-version";
 
 interface BacktestCreateFormProps {
 	readonly strategyId?: string;
@@ -113,7 +114,7 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 		Number.isSafeInteger(strategyVersion) &&
 		strategyVersion > 0 &&
 		Boolean(startDate && endDate && startDate <= endDate) &&
-		(!dataVersionId || /^[a-f0-9]{64}$/u.test(dataVersionId));
+		(!dataVersionId || isValidDataVersionId(dataVersionId));
 	const coverageInput = {
 		strategyId,
 		strategyVersion,
@@ -475,8 +476,8 @@ export function BacktestCreateForm({ strategyId: initialStrategyId = "", version
 						className={fieldClass}
 						value={dataVersionId}
 						onChange={(event) => setDataVersionId(event.currentTarget.value.trim())}
-						pattern="[a-f0-9]{64}"
-						title="64 位小写十六进制数据版本"
+						pattern={DATA_VERSION_ID_HTML_PATTERN}
+						title="64 位小写十六进制或 Lake v2 数据版本（lake-v2:{dataset}:gen-{N}）"
 						placeholder="留空使用策略样本池当前发布"
 						aria-describedby="backtest-data-version-help"
 					/>

@@ -75,7 +75,9 @@ def _provider_rows(
     metadata: MetadataService,
     universe: str,
 ) -> tuple[dict[str, object], ...]:
-    universe_ids = tuple(metadata.get_universe(universe, asof=_SIGNAL_DATE))
+    universe_ids = tuple(
+        metadata.universe.get_constituent_instrument_ids(universe, asof=_SIGNAL_DATE)
+    )
     if not universe_ids:
         raise ValueError("published strategy universe is empty")
     id_by_ticker = {

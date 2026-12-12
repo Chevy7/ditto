@@ -13,11 +13,6 @@ from ditto_application.queries.portfolio_history import (
     AccountHistoryView,
     GetManualHistoryQuery,
 )
-from ditto_data.catalog import DataAssetRef
-from ditto_data.catalog.source_snapshot import (
-    ProviderSnapshot,
-    ProviderSnapshotDraft,
-)
 from ditto_features.technical_analysis.contracts import TechnicalBar
 from ditto_kernel.identity import InstrumentId
 from ditto_portfolio.account_ledger import (
@@ -179,28 +174,7 @@ def _bar(
     )
 
 
-def _snapshot(*, created_at: datetime | None = None) -> ProviderSnapshot:
-    return ProviderSnapshot.create(
-        ProviderSnapshotDraft(
-            dataset_id="stock_daily",
-            source="fixture",
-            request_start="2026-03-02",
-            request_end="2026-03-05",
-            schema_version="market.stock_daily.v1",
-            checksum="sha256:retained-bars",
-            canonical_asset=DataAssetRef("stock_daily", "market"),
-            request_parameters_hash="sha256:params",
-            response_metadata=(("rows", "6"),),
-            row_count=6,
-            payload_uri="file:///tmp/fixture-stock-daily.parquet",
-            payload_retained=True,
-            created_at=created_at or datetime(2026, 3, 2, 10, 0, tzinfo=UTC),
-        )
-    )
-
-
-_SNAPSHOT = _snapshot()
-_SNAPSHOT_ID = _SNAPSHOT.snapshot_id
+_SNAPSHOT_ID = "lake-v2:equity_daily:gen-1"
 
 
 def _query(
@@ -212,7 +186,7 @@ def _query(
     journal = _Journal(account or _account(), events)
     query = GetManualHistoryQuery(
         journal=journal,
-        canonical=valuation_service(bars, _SNAPSHOT_ID),
+        lake_market=valuation_service(bars, _SNAPSHOT_ID),
     )
     return query, journal
 
@@ -592,23 +566,26 @@ def test_retrospective_knowledge_cutoff_after_range_end_is_accepted() -> None:
     assert by_date["2026-03-03"].total_value == _D("110")
 
 
-def test_price_snapshot_after_knowledge_cutoff_is_rejected() -> None:
+def test_publication_cutoff_after_knowledge_cutoff_is_rejected() -> None:
     events = _base_events()
-    late_snapshot = _snapshot(created_at=datetime(2026, 3, 9, 10, 0, tzinfo=UTC))
     journal = _Journal(_account(), events)
     query = GetManualHistoryQuery(
         journal=journal,
-        canonical=valuation_service(
-            _base_bars(), _SNAPSHOT_ID, source_cutoff=late_snapshot.created_at
-        ),
+        lake_market=valuation_service(_base_bars(), _SNAPSHOT_ID),
     )
-    request = _request(
-        event_count=len(events),
-        ledger_hash_value=ledger_hash(tuple(events)),
+    request = AccountHistoryRequest(
+        account_id=_ACCOUNT_ID,
+        start_date="2026-03-02",
+        end_date="2026-03-05",
+        knowledge_cutoff=_KNOWLEDGE,
+        publication_cutoff=datetime(2026, 3, 9, 10, 0, tzinfo=UTC),
+        data_version_ids=(_SNAPSHOT_ID,),
+        ledger_event_count=len(events),
+        ledger_hash=ledger_hash(tuple(events)),
     )
     with pytest.raises(AppQueryError) as error:
         query.history(request)
-    assert error.value.details["code"] == "PUBLISHED_VALUATION_UNAVAILABLE"
+    assert error.value.details["code"] == "MANUAL_HISTORY_REQUEST_INVALID"
 
 
 def test_retrospective_prices_use_the_explicit_publication_cutoff() -> None:

@@ -11,7 +11,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 from pathlib import Path
 
 import pytest
@@ -21,20 +20,15 @@ from ditto_strategy.alpha.templates.stock_selection_trend import (
     StockSelectionTrendConfig,
     build_stock_selection_trend_pipeline,
 )
-
-_conftest_path = Path(__file__).parent / "conftest.py"
-_spec = importlib.util.spec_from_file_location("_conftest", _conftest_path)
-assert _spec is not None
-_mod = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_mod)  # type: ignore[union-attr]
-
-INITIAL_CASH = _mod.INITIAL_CASH
-STOCK_INSTRUMENT_IDS = _mod.STOCK_INSTRUMENT_IDS
-TRADE_DATES_10 = _mod.TRADE_DATES_10
-account_position_signature = _mod.account_position_signature
-assert_cash_conservation = _mod.assert_cash_conservation
-build_snapshot_engine = _mod.build_snapshot_engine
-make_stock_10day_data = _mod.make_stock_10day_data
+from packages.strategy.tests.integration.alpha._helpers import (
+    INITIAL_CASH,
+    STOCK_INSTRUMENT_IDS,
+    TRADE_DATES_10,
+    account_position_signature,
+    assert_cash_conservation,
+    build_snapshot_engine,
+    make_stock_10day_data,
+)
 
 # ---------------------------------------------------------------------------
 # Fixtures

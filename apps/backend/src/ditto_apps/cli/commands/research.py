@@ -34,8 +34,8 @@ from ditto_apps.models.research import (
     ExperimentPlanningRequest,
     canonical_planning_document,
 )
-from ditto_apps.registry.contexts import create_research_bundle
 from ditto_apps.registry.contexts.materialization import create_materialization_bundle
+from ditto_apps.registry.contexts.research import create_research_bundle
 
 app = typer.Typer(help="研究实验查询与控制")
 

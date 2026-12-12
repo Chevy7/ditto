@@ -1,4 +1,6 @@
-"""Write a complete fixed factor run for route and research-storage fixtures."""
+"""Write a complete fixed Lake v2 factor run for route and research-storage fixtures."""
+
+from __future__ import annotations
 
 from datetime import UTC, date, datetime
 from hashlib import sha256
@@ -7,11 +9,13 @@ from pathlib import Path
 import orjson
 import polars as pl
 from dishka import Container
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.processes.materialization.manifest_builder import (
     build_manifest_record,
 )
 from ditto_application.processes.materialization.types import DerivedInput
-from ditto_data.services.canonical_data import CanonicalDataService
+from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.state.control_store import StateControlStore
 from ditto_features.derived_types import (
     DerivedRole,
     DerivedSpec,
@@ -20,9 +24,10 @@ from ditto_features.derived_types import (
 from ditto_features.expression.compiler import ExpressionCompiler
 from ditto_features.models.derived import DerivedPartitionRecord, DerivedRunRecord
 from ditto_features.services.derived_catalog_service import DerivedCatalogService
-from ditto_platform.foundation import SQLiteClient
-from packages.application.tests.published_materialization_support import (
-    publish_market_inputs,
+from packages.application.tests.lake_v2_test_support import (
+    seed_instruments,
+    seed_weekday_calendar,
+    write_equity_bars,
 )
 
 
@@ -34,30 +39,37 @@ def publish_factor_run(
     version: int,
     sources: tuple[str, ...] = ("market:20260311-001",),
 ) -> str:
-    """Publish owned factor bytes and their complete canonical input identity."""
+    """Publish owned factor bytes and their Lake v2 input identity."""
+    del sources
     root = data_root / f"derived/artifacts/series/{derived_id}/v{version}"
     frame = pl.read_parquet(root / "2026.parquet")
-    canonical = container.get(CanonicalDataService)
-    calendar = container.get(SQLiteClient).fetchall(
-        "SELECT trade_date FROM trading_calendar WHERE is_open = 1 ORDER BY trade_date"
+    store = container.get(StateControlStore)
+    writer = container.get(LakePartitionWriter)
+    lake_market = container.get(LakeMarketReader)
+
+    days = frame["trade_date"].cast(pl.Date)
+    min_day = days.min()
+    max_day = days.max()
+    start_day = min_day if isinstance(min_day, date) else date(2026, 3, 10)
+    end_day = max_day if isinstance(max_day, date) else date(2026, 3, 11)
+    seed_weekday_calendar(store, date(2026, 1, 1), date(2026, 12, 31))
+    iids = sorted(int(v) for v in frame["instrument_id"].unique().to_list())
+    seed_instruments(
+        store,
+        iids,
+        asset_class="stock",
+        list_dates={iid: date(2020, 1, 1) for iid in iids},
     )
-    version_id = publish_market_inputs(
-        canonical,
-        {
-            "stock_daily": frame.select(
-                "instrument_id", "trade_date", pl.col("value").alias("close")
-            ).unique(["instrument_id", "trade_date"], keep="last"),
-            "calendar": pl.DataFrame(
-                {
-                    "trade_date": [
-                        date.fromisoformat(row["trade_date"]) for row in calendar
-                    ],
-                    "is_open": [True] * len(calendar),
-                }
-            ),
-        },
-        source_observations=sources,
+    bars = (
+        frame.select("instrument_id", "trade_date", pl.col("value").alias("close"))
+        .unique(["instrument_id", "trade_date"], keep="last")
+        .with_columns(
+            pl.col("close").fill_null(10.0),
+        )
     )
+    write_equity_bars(writer, bars)
+    version_id = lake_market.version_id("equity_daily")
+
     spec = DerivedSpec(
         id=derived_id,
         version=version,
@@ -70,10 +82,10 @@ def publish_factor_run(
         compile_identity=ExpressionCompiler().compile(spec).compile_identity,
         inputs=DerivedInput(
             frame=frame,
-            source_snapshot_id=f"canonical:{version_id}",
-            source_snapshot_ids=(f"canonical:{version_id}",),
+            source_snapshot_id=version_id,
+            source_snapshot_ids=(version_id,),
             data_version_id=version_id,
-            data_limitations=canonical.bind(version_id).manifest.inputs.limitations,
+            data_limitations=(),
         ),
         knowledge_cutoff="2027-01-01T00:00:00+00:00",
     )
@@ -88,8 +100,11 @@ def publish_factor_run(
                 "run_id": run_id,
                 "derived_id": derived_id,
                 "version": version,
-                "coverage": {"start": "2026-03-10", "end": "2026-03-11"},
-                "input_snapshots": [f"canonical:{version_id}"],
+                "coverage": {
+                    "start": start_day.isoformat(),
+                    "end": end_day.isoformat(),
+                },
+                "input_snapshots": [version_id],
                 "publication": {
                     "manifest_hash": manifest.manifest_hash,
                     "compatibility_manifest": manifest.payload,
@@ -106,11 +121,11 @@ def publish_factor_run(
             version=version,
             mode="REPAIR",
             trigger="MANUAL",
-            request_start="2026-03-10",
-            request_end="2026-03-11",
-            compute_start="2026-03-10",
-            compute_end="2026-03-11",
-            source_snapshot_id=f"canonical:{version_id}",
+            request_start=start_day.isoformat(),
+            request_end=end_day.isoformat(),
+            compute_start=start_day.isoformat(),
+            compute_end=end_day.isoformat(),
+            source_snapshot_id=version_id,
             status="SUCCESS",
             rows_written=frame.height,
             partitions_written=("2026",),

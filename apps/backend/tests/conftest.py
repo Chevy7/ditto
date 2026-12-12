@@ -1,37 +1,17 @@
 """pytest配置文件."""
 
+from __future__ import annotations
+
 import logging
-import sqlite3
 from collections.abc import Generator
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock
 
-import polars as pl
 import pytest
-from ditto_platform.foundation import Environment, ObservabilityConfig, Settings
 
 
 @pytest.fixture
-def fake_time(monkeypatch: pytest.MonkeyPatch) -> None:
-    """可控的时间 fixture，通过 monkeypatch 替换时间函数.
-
-    使 time.sleep 立即完成，time.time 按预期前进，提高测试速度和确定性。
-    """
-    current_time = [0.0]
-
-    def fake_sleep(seconds: float) -> None:
-        current_time[0] += seconds
-
-    def fake_time_func() -> float:
-        return current_time[0]
-
-    monkeypatch.setattr("time.sleep", fake_sleep)
-    monkeypatch.setattr("time.time", fake_time_func)
-
-
-@pytest.fixture
-def test_settings(tmp_path: Path) -> Settings:
+def test_settings(tmp_path: Path) -> Any:
     """测试配置fixture.
 
     使用 pytest 内置 tmp_path，每个测试获得独立的 Settings 实例和临时目录。
@@ -43,93 +23,18 @@ def test_settings(tmp_path: Path) -> Settings:
     Returns:
         Settings: 测试配置对象
     """
+    _ = tmp_path
     from ditto_platform.foundation import (
+        Environment,
         ObservabilitySettings,
+        Settings,
         SystemSettings,
     )
 
-    settings = Settings(
+    return Settings(
         system=SystemSettings(environment=Environment.TESTING),
         observability=ObservabilitySettings(),
     )
-    return settings
-
-
-@pytest.fixture
-def sqlite_conn(
-    tmp_path: Path,
-) -> Generator[sqlite3.Connection]:
-    """SQLite 连接 fixture.
-
-    使用 pytest 内置 tmp_path，每个测试获得独立的 SQLite 数据库。
-
-    Args:
-        tmp_path: pytest 内置 fixture，提供独立临时目录
-    """
-    sqlite_path = tmp_path / "test.sqlite"
-    conn = sqlite3.connect(str(sqlite_path))
-
-    # 初始化表结构
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS trading_calendar (
-            date DATE PRIMARY KEY,
-            is_trading_day BOOLEAN,
-            knowledge_date DATE
-        )
-    """)
-
-    yield conn
-
-    conn.close()
-
-
-@pytest.fixture
-def sample_etf_data() -> list[dict[str, Any]]:
-    """示例ETF数据."""
-    return [
-        {
-            "ticker": "510300",
-            "name": "沪深300ETF",
-            "market": "上海",
-            "category": "指数型",
-            "establish_date": "2012-04-26",
-            "fund_manager": "柳军",
-            "tracking_index": "沪深300指数",
-            "knowledge_date": "2024-01-01",
-        },
-        {
-            "ticker": "159915",
-            "name": "创业板ETF",
-            "market": "深圳",
-            "category": "指数型",
-            "establish_date": "2011-09-20",
-            "fund_manager": "王军",
-            "tracking_index": "创业板指数",
-            "knowledge_date": "2024-01-01",
-        },
-    ]
-
-
-@pytest.fixture
-def sample_daily_data() -> list[dict[str, Any]]:
-    """示例日线数据."""
-    data = []
-    ticker = "510300"
-    for i in range(10):
-        date = f"2024-01-{i + 1:02d}"
-        data.append(
-            {
-                "ticker": ticker,
-                "date": date,
-                "open": 3.5 + i * 0.01,
-                "high": 3.6 + i * 0.01,
-                "low": 3.4 + i * 0.01,
-                "close": 3.55 + i * 0.01,
-                "volume": 1000000 + i * 10000,
-                "knowledge_date": "2024-01-01",
-            }
-        )
-    return data
 
 
 # =============================================================================
@@ -142,101 +47,14 @@ def reset_observability() -> Generator[None]:
     """仅在显式请求时重置可观测性状态.
 
     注意：此 fixture 不再自动应用，需要显式请求。
-    CLI 测试目录有独立的空 override 以避免 I/O 冲突。
     """
     from ditto_platform.foundation import reset_for_testing
 
     reset_for_testing()
-    yield
-    reset_for_testing()
-
-
-@pytest.fixture
-def obs_noop() -> None:
-    """静默模式 - 最快, 不输出日志."""
-    from ditto_apps.registry.infra.observability import register_app_metric_definitions
-    from ditto_platform.foundation import init, reset_for_testing
-
-    reset_for_testing()
-    register_app_metric_definitions()
-    config = ObservabilityConfig(
-        environment=Environment.TESTING,
-        pytest_running=True,
-        assertions_enabled=False,
-        verbose_logging=False,
-        tracing_enabled=False,
-        metrics_enabled=False,
-    )
-    init(config, force=True)
-
-
-@pytest.fixture
-def obs_assertions() -> None:
-    """断言模式 - 可验证, 内存记录."""
-    from ditto_apps.registry.infra.observability import register_app_metric_definitions
-    from ditto_platform.foundation import init, reset_for_testing
-
-    reset_for_testing()
-    register_app_metric_definitions()
-    config = ObservabilityConfig(
-        environment=Environment.TESTING,
-        pytest_running=True,
-        assertions_enabled=True,
-        verbose_logging=False,
-        tracing_enabled=True,
-        tracing_sample_rate=1.0,
-        metrics_enabled=True,
-    )
-    init(config, force=True)
-
-
-@pytest.fixture
-def mock_data() -> MagicMock:
-    """每个测试独立的 Mock Services (替代旧的 Data 层).
-
-    使用 function 作用域确保测试隔离，支持并行测试。
-
-    Returns:
-        MagicMock: 包含所有 Domain Services 的 Mock 对象
-    """
-    mock = MagicMock()
-
-    # MetadataService mock
-    mock.metadata_service.is_trading_day.return_value = True
-    mock.metadata_service.resolve_instrument_id.return_value = 1
-
-    # MarketService mock
-    mock.market_service.query.return_value = pl.DataFrame()
-
-    # IngestionLogStore mock (通过 MetadataService 访问)
-    mock.ingestion_log_store.list_failed_dates.return_value = []
-    mock.ingestion_log_store.list_ingested_dates.return_value = []
-
-    return mock
-
-
-@pytest.fixture
-def patch_data(mock_data: MagicMock) -> MagicMock:
-    """返回 Mock Services 对象（不进行全局 patch）.
-
-    注意：此 fixture 不再全局 patch Data 类，
-    因为会与 dishka 依赖注入容器冲突。
-
-    集成测试应使用真实的 Services（通过 create_ingestion_bundle），
-    单元测试可自行 mock 需要的组件。
-
-    使用方式（单元测试）：
-        def test_something(patch_data):
-            # 使用 mock 对象进行测试
-            assert patch_data.metadata_service.is_trading_day() is True
-
-    Args:
-        mock_data: 独立的 Mock Services 对象
-
-    Returns:
-        MagicMock: mock_data 对象
-    """
-    return mock_data
+    try:
+        yield
+    finally:
+        reset_for_testing()
 
 
 # =============================================================================
@@ -245,27 +63,28 @@ def patch_data(mock_data: MagicMock) -> MagicMock:
 
 
 @pytest.fixture(scope="session", autouse=True)
-def flush_prefect_logs():
+def flush_prefect_logs() -> Generator[None]:
     """确保所有 Prefect 日志在 teardown 前刷新。
 
     解决 pytest 关闭 stderr 后 Prefect 后台线程写入导致的 I/O 错误。
 
     参考: https://linen.prefect.io/t/23466101
     """
-    yield
+    try:
+        yield
+    finally:
+        # 清理所有 loggers 和 handlers
+        loggers_to_cleanup = [
+            logging.getLogger(),  # Root logger
+            logging.getLogger("prefect"),
+            logging.getLogger("prefect.client"),
+        ]
 
-    # 清理所有 loggers 和 handlers
-    loggers_to_cleanup = [
-        logging.getLogger(),  # Root logger
-        logging.getLogger("prefect"),
-        logging.getLogger("prefect.client"),
-    ]
-
-    for lgr in loggers_to_cleanup:
-        for handler in lgr.handlers[:]:
-            try:
-                handler.flush()
-                handler.close()
-            except (ValueError, OSError):
-                pass  # 忽略已关闭的 handler
-            lgr.removeHandler(handler)
+        for lgr in loggers_to_cleanup:
+            for handler in lgr.handlers[:]:
+                try:
+                    handler.flush()
+                    handler.close()
+                except (ValueError, OSError):
+                    pass  # 忽略已关闭的 handler
+                lgr.removeHandler(handler)

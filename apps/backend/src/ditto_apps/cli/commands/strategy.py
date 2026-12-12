@@ -18,7 +18,7 @@ from ditto_application.processes.strategy.seed_bootstrap import (
 )
 
 from ditto_apps.cli.utils.output import output_json_dict
-from ditto_apps.registry.contexts import create_strategy_bundle
+from ditto_apps.registry.contexts.strategy import create_strategy_bundle
 
 app = typer.Typer(help="运行策略与回测")
 

@@ -1,15 +1,15 @@
-"""CLI 单元测试配置.
+"""CLI 单元测试配置."""
 
-覆盖父级 conftest.py 中的 reset_observability fixture，
-避免与 CliRunner 的 I/O 捕获机制冲突。
-"""
+from __future__ import annotations
+
+from collections.abc import Generator
 
 import pytest
 
 
 @pytest.fixture(scope="session", autouse=True)
-def configure_observability_for_cli_tests() -> None:
-    """Session 级别：确保 CLI 测试禁用 stdout 日志 handler.
+def configure_observability_for_cli_tests() -> Generator[None]:
+    """Session 级别：确保 CLI 测试禁用 stdout 日志 handler，并在结束时重置状态.
 
     解决 CliRunner + pytest-xdist 的 I/O 竞态条件：
     - 设置 pytest_running=True 跳过日志 handler 配置
@@ -26,15 +26,13 @@ def configure_observability_for_cli_tests() -> None:
     )
 
     reset_for_testing()
-    register_app_metric_definitions()
-    config = ObservabilityConfig(
-        environment=Environment.TESTING,
-        pytest_running=True,  # 关键：跳过 stdout handler 配置
-    )
-    init(config, force=True)
-
-
-@pytest.fixture(autouse=True)
-def reset_observability() -> None:
-    """CLI 测试不重置 observability，避免 I/O 冲突."""
-    # 空操作：覆盖父级 fixture，不做任何事
+    try:
+        register_app_metric_definitions()
+        config = ObservabilityConfig(
+            environment=Environment.TESTING,
+            pytest_running=True,  # 关键：跳过 stdout handler 配置
+        )
+        init(config, force=True)
+        yield
+    finally:
+        reset_for_testing()

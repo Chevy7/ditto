@@ -7,9 +7,11 @@ from datetime import date
 from hashlib import sha256
 from pathlib import Path
 
+import orjson
 import polars as pl
 import pytest
 from ditto_features.errors import DerivedIntegrityError, DerivedVersionError
+from ditto_features.materialization.provenance import SourceSnapshotProvenance
 from ditto_features.models.derived import (
     DerivedCheckpointRecord,
     DerivedCheckpointStatus,
@@ -20,6 +22,7 @@ from ditto_features.models.derived import (
     DerivedVersionRecord,
 )
 from ditto_features.services import DerivedArtifactReader
+from ditto_features.storage.derived_artifact_writer import run_metadata_path
 
 
 class _FakeCatalog:
@@ -234,3 +237,135 @@ def test_inflight_tmp_residue_not_globbed(tmp_path: Path) -> None:
     reader = DerivedArtifactReader(catalog_service=catalog, artifact_root=tmp_path)
     frame = reader.read_frame(derived_id="factor.momentum_1m", version=1)
     assert frame.height == 2
+
+
+class _RunCatalog(_FakeCatalog):
+    """Catalog stub returning one DerivedRunRecord for manifest gate tests."""
+
+    def __init__(self, run: DerivedRunRecord) -> None:
+        super().__init__()
+        self._run = run
+
+    def get_run(
+        self, derived_id: str, version: int, run_id: str
+    ) -> DerivedRunRecord | None:
+        if (
+            self._run.derived_id == derived_id
+            and self._run.version == version
+            and self._run.run_id == run_id
+        ):
+            return self._run
+        return None
+
+
+def _write_signed_run_metadata(
+    artifact_root: Path,
+    *,
+    source_ids: list[str],
+    data_version_id: str | None,
+) -> DerivedRunRecord:
+    provenance = SourceSnapshotProvenance.from_ids(source_ids)
+    run = DerivedRunRecord(
+        run_id="drv-lake-1",
+        derived_id="factor.momentum_1m",
+        version=1,
+        mode="full",
+        trigger="manual",
+        request_start="2026-09-01",
+        request_end="2026-09-30",
+        compute_start="2026-09-01",
+        compute_end="2026-09-30",
+        source_snapshot_id=provenance.source_snapshot_id,
+        status="SUCCESS",
+        rows_written=2,
+        partitions_written=("2026",),
+        error_message=None,
+        created_at="2026-10-04T10:00:00+08:00",
+        started_at="2026-10-04T10:00:00+08:00",
+        finished_at="2026-10-04T10:00:01+08:00",
+    )
+    unsigned_manifest: dict[str, object] = {
+        "source_snapshot_id": provenance.source_snapshot_id,
+        "source_snapshot_ids": list(provenance.source_snapshot_ids),
+        "data_version_id": data_version_id,
+    }
+    manifest_hash = sha256(
+        orjson.dumps(unsigned_manifest, option=orjson.OPT_SORT_KEYS)
+    ).hexdigest()
+    manifest = {**unsigned_manifest, "manifest_hash": manifest_hash}
+    payload = {
+        "run_id": run.run_id,
+        "derived_id": run.derived_id,
+        "version": run.version,
+        "coverage": {"start": run.request_start, "end": run.request_end},
+        "input_snapshots": list(provenance.source_snapshot_ids),
+        "publication": {
+            "manifest_hash": manifest_hash,
+            "compatibility_manifest": manifest,
+        },
+    }
+    meta_path = run_metadata_path(
+        artifact_root,
+        profile="SERIES",
+        derived_id=run.derived_id,
+        version=run.version,
+        run_id=run.run_id,
+    )
+    meta_path.parent.mkdir(parents=True, exist_ok=True)
+    meta_path.write_bytes(orjson.dumps(payload))
+    return run
+
+
+@pytest.mark.unit
+def test_lake_v2_source_with_missing_data_version_id_fails_closed(
+    tmp_path: Path,
+) -> None:
+    """#22: Non-empty lake-v2 source_snapshot_ids must reject data_version_id=None."""
+    run = _write_signed_run_metadata(
+        tmp_path,
+        source_ids=["lake-v2:stock_daily:gen-7"],
+        data_version_id=None,
+    )
+    reader = DerivedArtifactReader(
+        catalog_service=_RunCatalog(run),
+        artifact_root=tmp_path,
+    )
+    with pytest.raises(ValueError, match="derived run canonical identity mismatch"):
+        reader.read_run_manifest(run.derived_id, run.version, run.run_id)
+
+
+@pytest.mark.unit
+def test_lake_v2_source_with_matching_and_mismatched_data_version_id(
+    tmp_path: Path,
+) -> None:
+    """#22: Matching lake-v2 id passes; mismatched lake-v2 id fails closed."""
+    ok_root = tmp_path / "ok"
+    ok_run = _write_signed_run_metadata(
+        ok_root,
+        source_ids=["lake-v2:stock_daily:gen-7"],
+        data_version_id="lake-v2:stock_daily:gen-7",
+    )
+    ok_reader = DerivedArtifactReader(
+        catalog_service=_RunCatalog(ok_run),
+        artifact_root=ok_root,
+    )
+    manifest = ok_reader.read_run_manifest(
+        ok_run.derived_id, ok_run.version, ok_run.run_id
+    )
+    assert manifest is not None
+    assert manifest["data_version_id"] == "lake-v2:stock_daily:gen-7"
+
+    bad_root = tmp_path / "bad"
+    bad_run = _write_signed_run_metadata(
+        bad_root,
+        source_ids=["lake-v2:stock_daily:gen-7"],
+        data_version_id="lake-v2:stock_daily:gen-8",
+    )
+    bad_reader = DerivedArtifactReader(
+        catalog_service=_RunCatalog(bad_run),
+        artifact_root=bad_root,
+    )
+    with pytest.raises(ValueError, match="derived run canonical identity mismatch"):
+        bad_reader.read_run_manifest(
+            bad_run.derived_id, bad_run.version, bad_run.run_id
+        )

@@ -1,93 +1,78 @@
 """Tests for MetadataService.resolve_source_ticker method."""
 
-from unittest.mock import MagicMock
+from __future__ import annotations
+
+from datetime import date
+from pathlib import Path
 
 import polars as pl
 import pytest
+from ditto_data.errors import IdentifierNotFoundError
+from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.lake.writer import LakePartitionWriter
 from ditto_data.services.metadata_service import MetadataService
-from ditto_data.sources.exchange_transformers import ExchangeTransformers
-from ditto_data.sources.tushare.transformer import TushareExchangeTransformer
+from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_kernel import AmbiguousTickerError
+from ditto_kernel.query_clock import QueryClock
 
 
 @pytest.fixture
-def mock_dependencies() -> dict[str, MagicMock]:
-    """创建 MetadataService 的 mock 依赖."""
-    return {
-        "instrument_reader": MagicMock(),
-        "instrument_writer": MagicMock(),
-        "name_history_reader": MagicMock(),
-        "name_history_writer": MagicMock(),
-        "calendar_reader": MagicMock(),
-        "calendar_writer": MagicMock(),
-        "industry_reader": MagicMock(),
-        "industry_writer": MagicMock(),
-        "industry_mapping_reader": MagicMock(),
-        "industry_mapping_writer": MagicMock(),
-        "universe_reader": MagicMock(),
-        "universe_writer": MagicMock(),
-        "rebalance_reader": MagicMock(),
-        "rebalance_writer": MagicMock(),
-        "instrument_id_allocator": MagicMock(),
-        "index_composition_reader": MagicMock(),
-    }
+def control_store(tmp_path: Path) -> StateControlStore:
+    """Create a real tmp StateControlStore seeded with test instruments."""
+    store = StateControlStore(tmp_path / "state")
+    store.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=1_000_001,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="平安银行",
+                asset_class="stock",
+                exchange="SZSE",
+                list_date=date(1991, 4, 3),
+                is_active=True,
+            ),
+            InstrumentMasterRow(
+                instrument_id=1_000_002,
+                ts_code="600519.SH",
+                ticker="600519",
+                name="贵州茅台",
+                asset_class="stock",
+                exchange="SSE",
+                list_date=date(2001, 8, 27),
+                is_active=True,
+            ),
+        ]
+    )
+    return store
 
 
 @pytest.fixture
-def exchange_transformers() -> ExchangeTransformers:
-    """创建 ExchangeTransformers 实例."""
-    return ExchangeTransformers(tushare=TushareExchangeTransformer())
+def service(control_store: StateControlStore) -> MetadataService:
+    """Build MetadataService backed by real StateControlStore."""
+    return MetadataService(control_store=control_store)
 
 
 @pytest.mark.unit
 class TestResolveSourceTicker:
     """测试 resolve_source_ticker 方法."""
 
-    def test_resolve_by_instrument_id(
-        self,
-        mock_dependencies: dict[str, MagicMock],
-        exchange_transformers: ExchangeTransformers,
-    ) -> None:
-        """instrument_id 优先级最高."""
-        mock_dependencies[
-            "instrument_reader"
-        ].get_source_ticker.return_value = "000001.SZ"
-
-        service = MetadataService(
-            **mock_dependencies,
-            exchange_transformers=exchange_transformers,
-        )
-
+    def test_resolve_by_instrument_id(self, service: MetadataService) -> None:
+        """instrument_id 优先级最高，覆盖 standard_ticker 与 ticker."""
         result = service.resolve_source_ticker(
-            ticker="000001",
-            standard_ticker="000001.XSHE",
-            instrument_id=1000001,
+            ticker="600519",
+            standard_ticker="600519.XSHG",
+            instrument_id=1_000_001,
             asset_class="stock",
             source="tushare",
         )
 
         assert result == "000001.SZ"
-        mock_dependencies[
-            "instrument_reader"
-        ].get_source_ticker.assert_called_once_with(1000001, "tushare", None)
 
-    def test_resolve_by_standard_ticker(
-        self,
-        mock_dependencies: dict[str, MagicMock],
-        exchange_transformers: ExchangeTransformers,
-    ) -> None:
-        """standard_ticker 应转换为 source_ticker."""
-        mock_dependencies[
-            "instrument_reader"
-        ].resolve_instrument_id.return_value = 1000001
-        mock_dependencies[
-            "instrument_reader"
-        ].get_source_ticker.return_value = "000001.SZ"
-
-        service = MetadataService(
-            **mock_dependencies,
-            exchange_transformers=exchange_transformers,
-        )
-
+    def test_resolve_by_standard_ticker(self, service: MetadataService) -> None:
+        """standard_ticker 应转换为 canonical source_ticker."""
         result = service.resolve_source_ticker(
             standard_ticker="000001.XSHE",
             asset_class="stock",
@@ -96,28 +81,8 @@ class TestResolveSourceTicker:
 
         assert result == "000001.SZ"
 
-    def test_resolve_by_ticker_unique(
-        self,
-        mock_dependencies: dict[str, MagicMock],
-        exchange_transformers: ExchangeTransformers,
-    ) -> None:
+    def test_resolve_by_ticker_unique(self, service: MetadataService) -> None:
         """唯一 ticker 应正常解析."""
-        mock_dependencies[
-            "instrument_reader"
-        ].find_securities.return_value = pl.DataFrame(
-            {
-                "instrument_id": [1000001],
-                "source_ticker": ["600519.SH"],
-                "name": ["贵州茅台"],
-                "ticker": ["600519"],
-            }
-        )
-
-        service = MetadataService(
-            **mock_dependencies,
-            exchange_transformers=exchange_transformers,
-        )
-
         result = service.resolve_source_ticker(
             ticker="600519",
             asset_class="stock",
@@ -128,27 +93,26 @@ class TestResolveSourceTicker:
 
     def test_resolve_by_ticker_ambiguous_raises_error(
         self,
-        mock_dependencies: dict[str, MagicMock],
-        exchange_transformers: ExchangeTransformers,
+        control_store: StateControlStore,
+        service: MetadataService,
     ) -> None:
         """歧义 ticker 应抛出 AmbiguousTickerError."""
-        mock_dependencies[
-            "instrument_reader"
-        ].find_securities.return_value = pl.DataFrame(
-            {
-                "instrument_id": [1000001, 1000002],
-                "source_ticker": ["000001.SZ", "000001.SH"],
-                "name": ["平安银行", "上证指数"],
-                "ticker": ["000001", "000001"],
-            }
+        control_store.upsert_instruments(
+            [
+                InstrumentMasterRow(
+                    instrument_id=1_000_099,
+                    ts_code="000001.SH",
+                    ticker="000001",
+                    name="同码冲突标的",
+                    asset_class="stock",
+                    exchange="SSE",
+                    list_date=date(1995, 1, 1),
+                    is_active=True,
+                )
+            ]
         )
 
-        service = MetadataService(
-            **mock_dependencies,
-            exchange_transformers=exchange_transformers,
-        )
-
-        with pytest.raises(Exception) as exc_info:
+        with pytest.raises(AmbiguousTickerError) as exc_info:
             service.resolve_source_ticker(
                 ticker="000001",
                 asset_class="stock",
@@ -157,39 +121,17 @@ class TestResolveSourceTicker:
 
         assert "歧义" in str(exc_info.value) or "Ambiguous" in str(exc_info.value)
 
-    def test_no_identifier_raises_error(
-        self,
-        mock_dependencies: dict[str, MagicMock],
-        exchange_transformers: ExchangeTransformers,
-    ) -> None:
+    def test_no_identifier_raises_error(self, service: MetadataService) -> None:
         """未提供任何标识符应抛出 ValueError."""
-        service = MetadataService(
-            **mock_dependencies,
-            exchange_transformers=exchange_transformers,
-        )
-
         with pytest.raises(ValueError, match="必须指定"):
             service.resolve_source_ticker(
                 asset_class="stock",
                 source="tushare",
             )
 
-    def test_not_found_ticker_raises_error(
-        self,
-        mock_dependencies: dict[str, MagicMock],
-        exchange_transformers: ExchangeTransformers,
-    ) -> None:
-        """未找到 ticker 应抛出 NotFoundError."""
-        mock_dependencies[
-            "instrument_reader"
-        ].find_securities.return_value = pl.DataFrame()
-
-        service = MetadataService(
-            **mock_dependencies,
-            exchange_transformers=exchange_transformers,
-        )
-
-        with pytest.raises(Exception) as exc_info:
+    def test_not_found_ticker_raises_error(self, service: MetadataService) -> None:
+        """未找到 ticker 应抛出 IdentifierNotFoundError."""
+        with pytest.raises(IdentifierNotFoundError) as exc_info:
             service.resolve_source_ticker(
                 ticker="999999",
                 asset_class="stock",
@@ -200,24 +142,94 @@ class TestResolveSourceTicker:
         assert "未找到" in str(exc_info.value) or "not found" in err_msg
 
     def test_not_found_instrument_id_raises_error(
-        self,
-        mock_dependencies: dict[str, MagicMock],
-        exchange_transformers: ExchangeTransformers,
+        self, service: MetadataService
     ) -> None:
-        """未找到 instrument_id 应抛出 NotFoundError."""
-        mock_dependencies["instrument_reader"].get_source_ticker.return_value = None
-
-        service = MetadataService(
-            **mock_dependencies,
-            exchange_transformers=exchange_transformers,
-        )
-
-        with pytest.raises(Exception) as exc_info:
+        """未找到 instrument_id 应抛出 IdentifierNotFoundError."""
+        with pytest.raises(IdentifierNotFoundError) as exc_info:
             service.resolve_source_ticker(
-                instrument_id=9999999,
+                instrument_id=9_999_999,
                 asset_class="stock",
                 source="tushare",
             )
 
         err_msg = str(exc_info.value).lower()
         assert "未找到" in str(exc_info.value) or "not found" in err_msg
+
+
+@pytest.mark.unit
+def test_find_industries_reads_canonical_ref_industry_member_columns(
+    tmp_path: Path,
+) -> None:
+    """Correctness #24: find_industries selects industry_code and industry_name."""
+    store = StateControlStore(tmp_path / "state")
+    lake_root = tmp_path / "lake"
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=store)
+    reader = LakePartitionReader(lake_root=lake_root)
+    query_svc = LakeQueryService(
+        cache=LakeHotCache(reader=reader, control_store=store),
+        control_store=store,
+    )
+    writer.write_partition(
+        "ref_industry_member",
+        pl.DataFrame(
+            {
+                "instrument_id": [1, 2, 3],
+                "ts_code": ["000001.SZ", "600036.SH", "600519.SH"],
+                "industry_code": ["801780.SI", "801780.SI", "801120.SI"],
+                "industry_name": ["银行", "银行", "食品饮料"],
+                "effective_from": [date(2020, 1, 1)] * 3,
+                "effective_to": [None, None, None],
+            },
+            schema_overrides={"effective_to": pl.Date},
+        ),
+        partition_key="all",
+    )
+    svc = MetadataService(control_store=store, lake_query=query_svc)
+    industries = svc.instrument.find_industries(
+        clock=QueryClock.post_close(date(2026, 6, 1))
+    )
+    assert industries.columns == ["industry_id", "industry_name"]
+    assert industries.to_dicts() == [
+        {"industry_id": "801120.SI", "industry_name": "食品饮料"},
+        {"industry_id": "801780.SI", "industry_name": "银行"},
+    ]
+
+
+@pytest.mark.unit
+def test_find_securities_handles_sparse_nullable_columns_beyond_100_rows(
+    tmp_path: Path,
+) -> None:
+    """Regression: >100 rows with delist_date=None before row 105 must not crash."""
+    store = StateControlStore(tmp_path / "state")
+    rows: list[InstrumentMasterRow] = []
+    for idx in range(1, 111):
+        is_delisted = idx == 105
+        is_etf = idx == 106
+        rows.append(
+            InstrumentMasterRow(
+                instrument_id=1_000_000 + idx,
+                ts_code=f"{idx:06d}.{'SH' if is_etf else 'SZ'}",
+                ticker=f"{idx:06d}",
+                name=f"标的{idx}",
+                asset_class="etf" if is_etf else "stock",
+                exchange="SSE" if is_etf else "SZSE",
+                board=None if idx <= 104 else "MAIN",
+                list_date=date(2020, 1, 2),
+                delist_date=date(2026, 6, 30) if is_delisted else None,
+                is_active=not is_delisted,
+                etf_category="broad_index" if is_etf else None,
+                settlement_cycle=1 if is_etf else None,
+                limit_pct=0.10 if is_etf else None,
+                nav_lag_days=0 if is_etf else None,
+            )
+        )
+    store.upsert_instruments(rows)
+    svc = MetadataService(control_store=store)
+
+    all_sec = svc.find_securities()
+    assert all_sec.height == 110
+    delisted = all_sec.filter(pl.col("instrument_id") == 1_000_105).to_dicts()[0]
+    assert delisted["delist_date"] == "2026-06-30"
+    etf_df = svc.instrument.find_etf_reference()
+    assert etf_df.height == 1
+    assert etf_df.to_dicts()[0]["etf_category"] == "broad_index"

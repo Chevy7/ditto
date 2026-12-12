@@ -41,13 +41,13 @@ __all__ = [
     "detect_dependency_cycles",
 ]
 
-_ANALYSIS_VERSION = "analysis-v2"
-_CODEGEN_VERSION = "expr-v3"
+_ANALYSIS_VERSION = "analysis-v3"
+_CODEGEN_VERSION = "expr-v4"
 _EXPR_SERIALIZATION_FORMAT = "polars-program-v1"
-_MAX_EXPRESSION_LENGTH = 500
-_MAX_EXPRESSION_DEPTH = 10
-_MAX_EXPRESSION_NODES = 100
-_MAX_LOOKBACK = 252
+_MAX_EXPRESSION_LENGTH = 2000
+_MAX_EXPRESSION_DEPTH = 24
+_MAX_EXPRESSION_NODES = 300
+_MAX_LOOKBACK = 504
 
 
 def compute_compile_cache_key(

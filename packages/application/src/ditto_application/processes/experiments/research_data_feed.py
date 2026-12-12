@@ -10,6 +10,7 @@ import polars as pl
 from ditto_backtest.data_feed import Slice
 from ditto_backtest.provenance import aggregate_source_snapshot_id
 from ditto_kernel.identity import InstrumentId
+from ditto_kernel.query_clock import POST_CLOSE, QueryClock
 from ditto_kernel.trading import MarketSnapshot
 
 from ditto_application.processes.experiments._research_data_feed_values import (
@@ -94,6 +95,12 @@ _FRAME_KINDS_BY_VALUE = {
 _SUPPORTED_KNOWN_AT_POLICIES = frozenset({"sample_time"})
 
 
+def _max_visible_bar_date(clock: QueryClock) -> date:
+    if clock.phase == POST_CLOSE:
+        return clock.as_of_date
+    return clock.as_of_date - timedelta(days=1)
+
+
 class ResearchDataFeed(ResearchDataFeedVerificationMixin):
     """DataFeed backed exclusively by injected frozen research frames."""
 
@@ -103,10 +110,80 @@ class ResearchDataFeed(ResearchDataFeedVerificationMixin):
         snapshot: ResearchSnapshotBinding,
         frames: FrozenResearchDataFrames,
         start_date: str,
-        end_date: str,
+        end_date: str | QueryClock,
         knowledge_lag_days: int,
         benchmark: ExactBenchmarkBinding | None = None,
         expected_manifest_hash: str | None = None,
+    ) -> None:
+        self._init_bindings(
+            snapshot=snapshot,
+            frames=frames,
+            start_date=start_date,
+            end_date=end_date,
+            knowledge_lag_days=knowledge_lag_days,
+            benchmark=benchmark,
+            expected_manifest_hash=expected_manifest_hash,
+        )
+        self._validate_frame_bindings()
+        declared_manifest_hash = research_data_feed_manifest_hash(snapshot)
+        if (
+            expected_manifest_hash is not None
+            and expected_manifest_hash != declared_manifest_hash
+        ):
+            raise _error(
+                "expected feed manifest drifted from the exact snapshot",
+                "data_feed_manifest_hash_drift",
+                expected_manifest_hash=expected_manifest_hash,
+                actual_manifest_hash=declared_manifest_hash,
+            )
+        self._validate_benchmark_binding()
+        self._validate_pit_membership()
+        self._validate_execution_sessions()
+        self._validate_query_clock()
+        self._validate_benchmark_coverage()
+        self._evidence_manifest = self._build_evidence_manifest()
+        if (
+            self._expected_manifest_hash is not None
+            and self._evidence_manifest.canonical_hash != self._expected_manifest_hash
+        ):
+            raise _error(
+                "constructed feed manifest drifted from execution semantics",
+                "data_feed_manifest_hash_drift",
+            )
+
+    @classmethod
+    def with_query_clock(
+        cls,
+        *,
+        snapshot: ResearchSnapshotBinding,
+        frames: FrozenResearchDataFrames,
+        start_date: str,
+        query_clock: QueryClock,
+        knowledge_lag_days: int,
+        benchmark: ExactBenchmarkBinding | None = None,
+        expected_manifest_hash: str | None = None,
+    ) -> ResearchDataFeed:
+        """Construct a feed explicitly bounded by a ``QueryClock``."""
+        return cls(
+            snapshot=snapshot,
+            frames=frames,
+            start_date=start_date,
+            end_date=query_clock,
+            knowledge_lag_days=knowledge_lag_days,
+            benchmark=benchmark,
+            expected_manifest_hash=expected_manifest_hash,
+        )
+
+    def _init_bindings(
+        self,
+        *,
+        snapshot: ResearchSnapshotBinding,
+        frames: FrozenResearchDataFrames,
+        start_date: str,
+        end_date: str | QueryClock,
+        knowledge_lag_days: int,
+        benchmark: ExactBenchmarkBinding | None,
+        expected_manifest_hash: str | None,
     ) -> None:
         if type(snapshot) is not ResearchSnapshotBinding:
             raise _error(
@@ -119,9 +196,15 @@ class ResearchDataFeed(ResearchDataFeedVerificationMixin):
                 "invalid_research_frame_set",
             )
         self._snapshot = snapshot
-        self._frames = frames
         self._start_date = _exact_iso_date(start_date, "start_date")
-        self._end_date = _exact_iso_date(end_date, "end_date")
+        if isinstance(end_date, QueryClock):
+            self._query_clock = end_date
+            self._end_date = end_date.as_of_date.isoformat()
+        else:
+            self._end_date = _exact_iso_date(end_date, "end_date")
+            self._query_clock = QueryClock.post_close(
+                date.fromisoformat(self._end_date)
+            )
         self._knowledge_lag_days = _exact_knowledge_lag_days(knowledge_lag_days)
         if self._start_date > self._end_date:
             raise _error(
@@ -167,31 +250,6 @@ class ResearchDataFeed(ResearchDataFeedVerificationMixin):
                 else replace(frames.classification)
             ),
         )
-        self._validate_frame_bindings()
-        declared_manifest_hash = research_data_feed_manifest_hash(snapshot)
-        if (
-            expected_manifest_hash is not None
-            and expected_manifest_hash != declared_manifest_hash
-        ):
-            raise _error(
-                "expected feed manifest drifted from the exact snapshot",
-                "data_feed_manifest_hash_drift",
-                expected_manifest_hash=expected_manifest_hash,
-                actual_manifest_hash=declared_manifest_hash,
-            )
-        self._validate_benchmark_binding()
-        self._validate_pit_membership()
-        self._validate_execution_sessions()
-        self._validate_benchmark_coverage()
-        self._evidence_manifest = self._build_evidence_manifest()
-        if (
-            self._expected_manifest_hash is not None
-            and self._evidence_manifest.canonical_hash != self._expected_manifest_hash
-        ):
-            raise _error(
-                "constructed feed manifest drifted from execution semantics",
-                "data_feed_manifest_hash_drift",
-            )
 
     def _build_evidence_manifest(self) -> ResearchDataEvidenceManifest:
         frames = tuple(
@@ -216,6 +274,23 @@ class ResearchDataFeed(ResearchDataFeedVerificationMixin):
     def evidence_manifest(self) -> ResearchDataEvidenceManifest:
         """Return immutable hashes/sources for execution-bundle cross-checking."""
         return self._evidence_manifest
+
+    @property
+    def query_clock(self) -> QueryClock:
+        """Return the fail-closed business-time PIT clock bounding this feed."""
+        return self._query_clock
+
+    def _validate_query_clock(self) -> None:
+        """Ensure every execution session stays within the feed's ``QueryClock``."""
+        for session in self.trading_days():
+            session_clock = QueryClock.post_close(date.fromisoformat(session))
+            if session_clock > self._query_clock:
+                raise _error(
+                    "execution session exceeds feed QueryClock cutoff",
+                    "query_clock_violation",
+                    trade_date=session,
+                    query_clock=self._query_clock.to_cache_key(),
+                )
 
     def _validate_frame_bindings(self) -> None:
         """Bind every feed frame to an exact snapshot input and source set."""
@@ -595,11 +670,23 @@ class ResearchDataFeed(ResearchDataFeedVerificationMixin):
     def get_history(
         self,
         instrument_ids: list[InstrumentId],
-        as_of_date: str,
+        as_of_date: str | QueryClock,
         lookback_days: int,
     ) -> pl.DataFrame:
-        """Return exact pre-as-of bars for instruments in the current PIT universe."""
-        as_of_date = _exact_iso_date(as_of_date, "as_of_date")
+        """Return bars visible at ``PRE_OPEN(as_of_date)`` or explicit clock."""
+        if isinstance(as_of_date, QueryClock):
+            clock = as_of_date
+            as_of_iso = clock.as_of_date.isoformat()
+        else:
+            as_of_iso = _exact_iso_date(as_of_date, "as_of_date")
+            clock = QueryClock.pre_open(date.fromisoformat(as_of_iso))
+        if _max_visible_bar_date(clock) > _max_visible_bar_date(self._query_clock):
+            raise _error(
+                "history request exceeds feed QueryClock cutoff",
+                "query_clock_violation",
+                as_of_date=as_of_iso,
+                query_clock=self._query_clock.to_cache_key(),
+            )
         if type(lookback_days) is not int or lookback_days < 0:
             raise _error(
                 "lookback_days must be a non-negative exact integer",
@@ -616,17 +703,17 @@ class ResearchDataFeed(ResearchDataFeedVerificationMixin):
             _iso_date_expr(membership, "known_at").alias("known_at"),
         )
         membership_cutoff = (
-            date.fromisoformat(as_of_date) + timedelta(days=self._knowledge_lag_days)
+            clock.as_of_date + timedelta(days=self._knowledge_lag_days)
         ).isoformat()
         known_membership = dated_membership.filter(
             (pl.col("trade_date") <= membership_cutoff)
-            & (pl.col("known_at") <= as_of_date),
+            & (pl.col("known_at") <= as_of_iso),
         )
         if known_membership.is_empty():
             raise _error(
                 "history request predates frozen PIT membership",
                 "history_membership_date_unavailable",
-                as_of_date=as_of_date,
+                as_of_date=as_of_iso,
             )
         membership_date = str(known_membership["trade_date"].max())
         current_ids = set(
@@ -644,12 +731,17 @@ class ResearchDataFeed(ResearchDataFeedVerificationMixin):
                 "history request includes instrument outside current PIT membership",
                 "history_request_outside_pit_membership",
                 instrument_ids=outside_membership,
-                as_of_date=as_of_date,
+                as_of_date=as_of_iso,
                 membership_date=membership_date,
             )
         calendar = self._frames.calendar.frame
         open_sessions = calendar.filter(pl.col("is_open")).select(
             _iso_date_expr(calendar, "trade_date").alias("trade_date"),
+        )
+        date_filter = (
+            pl.col("trade_date") <= as_of_iso
+            if clock.phase == POST_CLOSE
+            else pl.col("trade_date") < as_of_iso
         )
         result = (
             bars.with_columns(
@@ -657,8 +749,7 @@ class ResearchDataFeed(ResearchDataFeedVerificationMixin):
             )
             .join(open_sessions, on="trade_date", how="semi")
             .filter(
-                pl.col("instrument_id").is_in(requested_ids)
-                & (pl.col("trade_date") < as_of_date),
+                pl.col("instrument_id").is_in(requested_ids) & date_filter,
             )
             .sort(["instrument_id", "trade_date"])
             .group_by("instrument_id", maintain_order=True)
@@ -679,7 +770,7 @@ class ResearchDataFeed(ResearchDataFeedVerificationMixin):
                 "exact frozen history is shorter than lookback",
                 "insufficient_frozen_history",
                 instrument_ids=insufficient,
-                as_of_date=as_of_date,
+                as_of_date=as_of_iso,
                 lookback_days=lookback_days,
             )
         return result
@@ -687,27 +778,29 @@ class ResearchDataFeed(ResearchDataFeedVerificationMixin):
     def get_fundamental_snapshot(
         self,
         instrument_ids: Sequence[InstrumentId],
-        as_of_date: date,
+        as_of_date: date | QueryClock,
     ) -> pl.DataFrame:
-        """Return latest frozen fundamental rows known by ``as_of_date``."""
+        """Return frozen fundamental rows visible at ``POST_CLOSE(date)`` or clock."""
         return self._get_pit_snapshot(
             kind=ResearchFrameKind.FUNDAMENTAL,
             verified=self._frames.fundamental,
             instrument_ids=instrument_ids,
             as_of_date=as_of_date,
+            max_clock=self._query_clock,
         )
 
     def get_classification_snapshot(
         self,
         instrument_ids: Sequence[InstrumentId],
-        as_of_date: date,
+        as_of_date: date | QueryClock,
     ) -> pl.DataFrame:
-        """Return latest frozen classification rows known by ``as_of_date``."""
+        """Return frozen classification rows at ``POST_CLOSE(date)`` or clock."""
         return self._get_pit_snapshot(
             kind=ResearchFrameKind.CLASSIFICATION,
             verified=self._frames.classification,
             instrument_ids=instrument_ids,
             as_of_date=as_of_date,
+            max_clock=self._query_clock,
         )
 
     @staticmethod
@@ -716,21 +809,34 @@ class ResearchDataFeed(ResearchDataFeedVerificationMixin):
         kind: ResearchFrameKind,
         verified: VerifiedResearchFrame | None,
         instrument_ids: Sequence[InstrumentId],
-        as_of_date: date,
+        as_of_date: date | QueryClock,
+        max_clock: QueryClock,
     ) -> pl.DataFrame:
-        """Project one latest-known row per requested instrument, without fallback."""
+        """Project latest-known row per instrument under ``QueryClock``."""
         if verified is None:
             raise _error(
                 f"{kind.value} evidence was not frozen for this execution",
                 "missing_frozen_pit_frame",
                 frame_kind=kind.value,
             )
-        raw_as_of: object = as_of_date
-        if type(raw_as_of) is not date:
+        if isinstance(as_of_date, QueryClock):
+            clock = as_of_date
+        else:
+            raw_as_of: object = as_of_date
+            if type(raw_as_of) is not date:
+                raise _error(
+                    "PIT snapshot as_of_date must be an exact date or QueryClock",
+                    "invalid_pit_as_of_date",
+                    frame_kind=kind.value,
+                )
+            clock = QueryClock.post_close(as_of_date)
+        if clock > max_clock:
             raise _error(
-                "PIT snapshot as_of_date must be an exact date",
-                "invalid_pit_as_of_date",
+                f"{kind.value} snapshot request exceeds feed QueryClock cutoff",
+                "query_clock_violation",
                 frame_kind=kind.value,
+                as_of_date=clock.as_of_date.isoformat(),
+                query_clock=max_clock.to_cache_key(),
             )
         requested_ids = sorted({int(item) for item in instrument_ids})
         output_columns = [
@@ -740,10 +846,14 @@ class ResearchDataFeed(ResearchDataFeedVerificationMixin):
         ]
         if not requested_ids:
             return verified.frame.select(output_columns).clear()
+        known_filter = (
+            _date_expr(verified.frame, "known_at") <= pl.lit(clock.as_of_date)
+            if clock.phase == POST_CLOSE
+            else _date_expr(verified.frame, "known_at") < pl.lit(clock.as_of_date)
+        )
         result = (
             verified.frame.filter(
-                pl.col("instrument_id").is_in(requested_ids)
-                & (_date_expr(verified.frame, "known_at") <= pl.lit(as_of_date)),
+                pl.col("instrument_id").is_in(requested_ids) & known_filter,
             )
             .sort(["instrument_id", "known_at"])
             .group_by("instrument_id", maintain_order=True)
@@ -759,6 +869,6 @@ class ResearchDataFeed(ResearchDataFeedVerificationMixin):
                 "missing_frozen_pit_row",
                 frame_kind=kind.value,
                 instrument_ids=missing,
-                as_of_date=as_of_date.isoformat(),
+                as_of_date=clock.as_of_date.isoformat(),
             )
         return result

@@ -318,8 +318,8 @@ R3_CORE_FACTOR_CATALOG = CoreFactorCatalog(
             "revenue_growth",
             (
                 _stock_input(
-                    "income_statement",
-                    ("fundamentals.revenue",),
+                    "equity_financial_ttm",
+                    ("fundamentals.revenue_yoy_q",),
                     4,
                     LookbackUnit.REPORTING_PERIODS,
                     PitRequirement.ANNOUNCEMENT_KNOWN_AT,

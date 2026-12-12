@@ -361,7 +361,6 @@ class TestComputeOptionalAnalysis:
             q_ret_df=q_ret_df,
             config=config,
             risk_dfs={},
-            ppw=244,
         )
         assert isinstance(result, OptionalAnalysisData)
         assert result.fama_macbeth is None
@@ -390,7 +389,6 @@ class TestComputeOptionalAnalysis:
             q_ret_df=q_ret_df,
             config=config,
             risk_dfs={},
-            ppw=244,
         )
         assert result.regime_ic is not None
 
@@ -412,7 +410,6 @@ class TestComputeOptionalAnalysis:
             q_ret_df=q_ret_df,
             config=config,
             risk_dfs={},
-            ppw=244,
         )
         assert result.performance_attribution is not None
         assert result.performance_attribution.selection_return > 0
@@ -438,7 +435,6 @@ class TestComputeOptionalAnalysis:
             q_ret_df=q_ret_df,
             config=config,
             risk_dfs={},
-            ppw=244,
         )
         assert result.fama_macbeth is None
         assert result.factor_exposure is None

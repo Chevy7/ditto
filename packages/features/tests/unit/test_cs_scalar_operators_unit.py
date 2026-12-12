@@ -80,7 +80,7 @@ class TestCsRank:
         expr = _compile(node)
         df = pl.DataFrame(
             {
-                "close": [3.0, 1.0, 2.0],
+                "market.close": [3.0, 1.0, 2.0],
                 "instrument_id": [1, 2, 3],
                 "trade_date": [1, 1, 1],
             }
@@ -101,7 +101,7 @@ class TestCsRank:
         expr = _compile(node)
         df = pl.DataFrame(
             {
-                "close": [5.0, 5.0, 5.0],
+                "market.close": [5.0, 5.0, 5.0],
                 "instrument_id": [1, 2, 3],
                 "trade_date": [1, 1, 1],
             }
@@ -117,7 +117,9 @@ class TestCsRank:
             span=_ZERO_SPAN,
         )
         expr = _compile(node)
-        df = pl.DataFrame({"close": [42.0], "instrument_id": [1], "trade_date": [1]})
+        df = pl.DataFrame(
+            {"market.close": [42.0], "instrument_id": [1], "trade_date": [1]}
+        )
         result = df.select(expr.alias("rank")).to_series().to_list()
         assert result[0] == pytest.approx(1.0)
 
@@ -140,7 +142,7 @@ class TestCsScale:
         expr = _compile(node)
         df = pl.DataFrame(
             {
-                "close": [3.0, 1.0, 2.0],
+                "market.close": [3.0, 1.0, 2.0],
                 "instrument_id": [1, 2, 3],
                 "trade_date": [1, 1, 1],
             }
@@ -161,7 +163,7 @@ class TestCsScale:
         expr = _compile(node)
         df = pl.DataFrame(
             {
-                "close": [0.0, 0.0, 0.0],
+                "market.close": [0.0, 0.0, 0.0],
                 "instrument_id": [1, 2, 3],
                 "trade_date": [1, 1, 1],
             }
@@ -188,7 +190,7 @@ class TestCsZscore:
         expr = _compile(node)
         df = pl.DataFrame(
             {
-                "close": [1.0, 2.0, 3.0],
+                "market.close": [1.0, 2.0, 3.0],
                 "instrument_id": [1, 2, 3],
                 "trade_date": [1, 1, 1],
             }
@@ -209,7 +211,7 @@ class TestCsZscore:
         expr = _compile(node)
         df = pl.DataFrame(
             {
-                "close": [5.0, 5.0, 5.0],
+                "market.close": [5.0, 5.0, 5.0],
                 "instrument_id": [1, 2, 3],
                 "trade_date": [1, 1, 1],
             }
@@ -236,7 +238,7 @@ class TestCsDemean:
         expr = _compile(node)
         df = pl.DataFrame(
             {
-                "close": [10.0, 20.0, 30.0],
+                "market.close": [10.0, 20.0, 30.0],
                 "instrument_id": [1, 2, 3],
                 "trade_date": [1, 1, 1],
             }
@@ -257,7 +259,7 @@ class TestCsDemean:
         expr = _compile(node)
         df = pl.DataFrame(
             {
-                "close": [3.0, 7.0, 11.0],
+                "market.close": [3.0, 7.0, 11.0],
                 "instrument_id": [1, 2, 3],
                 "trade_date": [1, 1, 1],
             }
@@ -286,7 +288,7 @@ class TestCsWinsorize:
         # 1-sigma upper bound = 22 + 44.3 ≈ 66.3, so 100.0 will be clipped
         df = pl.DataFrame(
             {
-                "close": [1.0, 2.0, 3.0, 4.0, 100.0],
+                "market.close": [1.0, 2.0, 3.0, 4.0, 100.0],
                 "instrument_id": [1, 2, 3, 4, 5],
                 "trade_date": [1, 1, 1, 1, 1],
             }
@@ -310,7 +312,7 @@ class TestCsWinsorize:
         expr = _compile(node)
         df = pl.DataFrame(
             {
-                "close": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 100.0],
+                "market.close": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 100.0],
                 "instrument_id": list(range(10)),
                 "trade_date": [1] * 10,
             }
@@ -338,8 +340,8 @@ class TestGroupRank:
         expr = _compile(node)
         df = pl.DataFrame(
             {
-                "close": [3.0, 1.0, 5.0, 2.0],
-                "sector": ["A", "A", "B", "B"],
+                "market.close": [3.0, 1.0, 5.0, 2.0],
+                "market.sector": ["A", "A", "B", "B"],
                 "instrument_id": [1, 2, 3, 4],
                 "trade_date": [1, 1, 1, 1],
             }
@@ -375,8 +377,8 @@ class TestGroupZscore:
         expr = _compile(node)
         df = pl.DataFrame(
             {
-                "close": [1.0, 3.0, 10.0, 20.0],
-                "sector": ["A", "A", "B", "B"],
+                "market.close": [1.0, 3.0, 10.0, 20.0],
+                "market.sector": ["A", "A", "B", "B"],
                 "instrument_id": [1, 2, 3, 4],
                 "trade_date": [1, 1, 1, 1],
             }
@@ -466,7 +468,7 @@ class TestScalarUnaryOperators:
         expr = _compile(node)
         df = pl.DataFrame(
             {
-                "close": [-1.0, 2.0, -3.0],
+                "market.close": [-1.0, 2.0, -3.0],
                 "instrument_id": [1, 1, 1],
                 "trade_date": [1, 2, 3],
             }
@@ -562,7 +564,7 @@ class TestScalarSpecialOperators:
         expr = _compile(node)
         df = pl.DataFrame(
             {
-                "close": [1.0, 3.0, 7.0],
+                "market.close": [1.0, 3.0, 7.0],
                 "instrument_id": [1, 1, 1],
                 "trade_date": [1, 2, 3],
             }
@@ -589,7 +591,7 @@ class TestScalarSpecialOperators:
         expr = _compile(node)
         df = pl.DataFrame(
             {
-                "close": [1.0, 5.0, 2.0, 8.0],
+                "market.close": [1.0, 5.0, 2.0, 8.0],
                 "instrument_id": [1, 1, 1, 1],
                 "trade_date": [1, 2, 3, 4],
             }
@@ -610,7 +612,7 @@ class TestScalarSpecialOperators:
         expr = _compile(node)
         df = pl.DataFrame(
             {
-                "close": [None, 5.0, None],
+                "market.close": [None, 5.0, None],
                 "instrument_id": [1, 1, 1],
                 "trade_date": [1, 2, 3],
             }

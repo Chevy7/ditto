@@ -8,7 +8,6 @@ from datetime import date, datetime
 from math import isfinite
 from statistics import fmean, stdev
 
-from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_features.evaluation.input_identity import FactorEvaluationInput
 from ditto_features.evaluation.run_records import FactorEvaluationRunRecord
 from ditto_features.evaluation.sample import FactorEvaluationSample, GrossForwardReturns
@@ -17,6 +16,7 @@ from ditto_features.storage.sqlite.evaluation_run_store import (
 )
 
 from ditto_application.exceptions import AppQueryError
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.evaluation import validate_evaluation_input
 from ditto_application.queries.evidence_contracts import (
     EvidenceTemporalContext,
@@ -241,10 +241,12 @@ class FactorEvaluationRunQueryService:
     """Exact saved-run reads; never re-evaluates and never writes artifacts."""
 
     def __init__(
-        self, store: SQLiteFactorEvaluationRunStore, canonical: CanonicalDataService
+        self,
+        store: SQLiteFactorEvaluationRunStore,
+        lake_market: LakeMarketReader,
     ) -> None:
         self._store = store
-        self._canonical = canonical
+        self._lake_market = lake_market
 
     def get(self, factor_id: str, run_id: str) -> FactorEvaluationRunDetailView:
         """Return one saved run bound to its factor, or raise not-found."""
@@ -258,7 +260,7 @@ class FactorEvaluationRunQueryService:
                     "run_id": run_id,
                 },
             )
-        validate_evaluation_input(self._canonical, record.input_identity)
+        validate_evaluation_input(self._lake_market, record.input_identity)
         return to_factor_evaluation_run_detail(record)
 
     def get_matching_diagnostic(
@@ -288,10 +290,9 @@ class FactorEvaluationRunQueryService:
                 visible.append(record)
         terminal = _sole_terminal(visible)
         if terminal is not None:
-            validate_evaluation_input(self._canonical, terminal.input_identity)
+            validate_evaluation_input(self._lake_market, terminal.input_identity)
             return terminal
         if visible:
-            # Several terminals or none: neither proves which report to read.
             raise AppQueryError(
                 "saved factor evidence unavailable: factor_report_ambiguous",
                 details={
@@ -326,24 +327,18 @@ class FactorEvaluationRunQueryService:
         """List saved runs, attaching input refusals only to affected rows."""
         records = self._store.list_for_factor(factor_id, limit=limit)
         refusals: dict[str, str] = {}
-        versions: set[str] = set()
         for record in records:
             try:
-                validate_evaluation_input(self._canonical, record.input_identity)
+                validate_evaluation_input(self._lake_market, record.input_identity)
             except AppQueryError as exc:
                 if exc.details.get("reason") != "EVALUATION_INPUT_REFUSED":
                     raise
                 refusals[record.run_id] = str(exc)
-            else:
-                versions.add(record.input_identity.data_version_id)
 
-        # Observe revocations during manifest validation consistently across versions.
-        unusable = self._canonical.unusable_versions(versions)
         return tuple(
             to_factor_evaluation_run_summary(
                 record,
-                unavailable_reason=refusals.get(record.run_id)
-                or unusable.get(record.input_identity.data_version_id),
+                unavailable_reason=refusals.get(record.run_id),
             )
             for record in records
         )

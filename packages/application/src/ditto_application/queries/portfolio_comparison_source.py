@@ -10,7 +10,6 @@ from hashlib import sha256
 from typing import Protocol, cast
 
 import orjson
-from ditto_data.services.canonical_data import CanonicalDataService
 from ditto_execution.paper.session import PaperSessionStorePort
 from ditto_kernel.identity import InstrumentId
 from ditto_portfolio.account_projection import PortfolioSnapshot
@@ -22,6 +21,7 @@ from ditto_portfolio.portfolio_comparison import (
 from ditto_strategy.models import ArtifactKind, StrategyArtifactRecord
 
 from ditto_application.exceptions import AppQueryError
+from ditto_application.lake_market import LakeMarketReader
 from ditto_application.queries.account_ledger import AccountLedgerQuery
 from ditto_application.queries.history_valuation import PricedBar, price_at
 from ditto_application.queries.portfolio_comparison import (
@@ -356,12 +356,12 @@ class LivePortfolioComparisonSource:
         artifact_reader: _SignalPackageReader,
         account_query: AccountLedgerQuery,
         paper_store: PaperSessionStorePort,
-        canonical: CanonicalDataService,
+        lake_market: LakeMarketReader,
     ) -> None:
         self._artifact_reader = artifact_reader
         self._account_query = account_query
         self._paper_store = paper_store
-        self._canonical = canonical
+        self._lake_market = lake_market
 
     def load(self, request: PortfolioComparisonRequest) -> PortfolioComparisonSource:
         """Load all exact facts and reject any missing or drifted identity."""
@@ -382,7 +382,7 @@ class LivePortfolioComparisonSource:
         )
         day = date.fromisoformat(request.as_of)
         valuation = PublishedValuation(
-            self._canonical,
+            self._lake_market,
             request.data_version_ids,
             start=day,
             end=day,

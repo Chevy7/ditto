@@ -83,8 +83,8 @@ from ditto_application.strategy_spec_deserialization import (
     canonical_spec_hash_for_record,
 )
 from ditto_backtest.context_inputs import ReplayContextInputRef
-from ditto_data.catalog.source_snapshot import ProviderSnapshotReader
-from ditto_data.ingestion.partition_state import PartitionLifecycleReader
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.state.control_store import StateControlStore
 from ditto_strategy.alpha.seeds import SEED_STRATEGY_SPECS
 from ditto_strategy.models import StrategySpecRecord
 from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
@@ -130,8 +130,8 @@ class LivePlanningServices:
 
     artifact_service: ResearchArtifactService
     research_catalog: ResearchCatalogService
-    snapshot_reader: ProviderSnapshotReader
-    lifecycle_reader: PartitionLifecycleReader
+    control_store: StateControlStore
+    lake_query: LakeQueryService
     strategy_catalog: StrategyCatalogService
     update_handler: UpdateStrategyHandler
     executor_probe: BuilderBackedResearchExecutorProbe
@@ -457,8 +457,8 @@ def build_live_planning_artifact(
         data_root=data_root,
         artifact_service=services.artifact_service,
         catalog_service=services.research_catalog,
-        lifecycle_reader=services.lifecycle_reader,
-        snapshot_reader=services.snapshot_reader,
+        control_store=services.control_store,
+        lake_query=services.lake_query,
         options=LiveResearchSnapshotOptions(etf_tickers=selected.etf_tickers),
     )
     candidate = ensure_research_candidate(
@@ -670,8 +670,8 @@ def main(argv: list[str] | None = None) -> int:
             services=LivePlanningServices(
                 artifact_service=container.get(ResearchArtifactService),
                 research_catalog=container.get(ResearchCatalogService),
-                lifecycle_reader=container.get(PartitionLifecycleReader),
-                snapshot_reader=container.get(ProviderSnapshotReader),
+                control_store=container.get(StateControlStore),
+                lake_query=container.get(LakeQueryService),
                 strategy_catalog=container.get(StrategyCatalogService),
                 update_handler=container.get(UpdateStrategyHandler),
                 executor_probe=container.get(BuilderBackedResearchExecutorProbe),

@@ -1,212 +1,18 @@
--- SQLite Database Schema for Ditto DataHub
--- This schema supports Instrument ID allocation, 证券主数据, PIT queries,
--- trading calendar, and universe management.
+-- SQLite Business Control-Plane Schema for Ditto Workstation (data/metadata/metadata.sqlite)
+--
+-- Data Layer v2 keeps all market quotes, fundamentals, macro series, and
+-- reference time-series in Tier 1 Parquet (data/lake/) and data control tables
+-- (instrument_master, trading_calendar, dataset_watermarks, dq_anomalies, etc.)
+-- in Tier 2 data/state/ditto.sqlite.
+--
+-- This schema retains strictly business control-plane tables:
+--   - User-defined universes (5 tables)
+--   - Strategy specs/artifacts/runs/checkpoints (4 tables)
+--   - Derived/features catalog and compile cache (10 tables)
+--   - Research spine/dataset specs and snapshots (4 tables)
 
--- Instrument ID 序列 (百万级范围，与 SidRange 保持一致)
-CREATE TABLE IF NOT EXISTS instrument_id_sequence (
-    asset_class TEXT PRIMARY KEY,
-    current_max INTEGER NOT NULL,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
--- 种子与 models/common.py _RANGES 逐段对齐：当前值 = min_id（保留 ID 语义上
--- 不可用），首笔分配恒为 min_id + 1；键名统一 futures（与 _RANGES 一致）。
--- 旧种子的 bond=4M/future=5M 与 _RANGES（fx=4M/commodity=5M）冲突，一并修正。
-INSERT OR IGNORE INTO instrument_id_sequence (asset_class, current_max)
-VALUES ('stock', 1000000);
-INSERT OR IGNORE INTO instrument_id_sequence (asset_class, current_max)
-VALUES ('etf', 2000000);
-INSERT OR IGNORE INTO instrument_id_sequence (asset_class, current_max)
-VALUES ('index', 3000000);
-INSERT OR IGNORE INTO instrument_id_sequence (asset_class, current_max)
-VALUES ('fx', 4000000);
-INSERT OR IGNORE INTO instrument_id_sequence (asset_class, current_max)
-VALUES ('commodity', 5000000);
-INSERT OR IGNORE INTO instrument_id_sequence (asset_class, current_max)
-VALUES ('bond', 6000000);
-INSERT OR IGNORE INTO instrument_id_sequence (asset_class, current_max)
-VALUES ('futures', 7000000);
-INSERT OR IGNORE INTO instrument_id_sequence (asset_class, current_max)
-VALUES ('option', 8000000);
+-- ============ User-Defined Universes ============
 
--- 证券主表
--- Public fund holders are not tradable instruments. Evidence is the observed
--- fund_basic payload, not a historical membership assertion.
-CREATE TABLE IF NOT EXISTS fund_holder (
-    source_ticker TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    market TEXT NOT NULL CHECK (market IN ('E', 'O')),
-    status TEXT NOT NULL CHECK (status IN ('L', 'D', 'I')),
-    source_payload TEXT NOT NULL,
-    observed_at TEXT NOT NULL
-);
-
--- Verified report attachments are immutable and do not overwrite disclosure rows.
-CREATE TABLE IF NOT EXISTS fund_report_evidence (
-    source_ticker TEXT NOT NULL REFERENCES fund_holder(source_ticker),
-    document_sha256 TEXT NOT NULL,
-    report_date TEXT NOT NULL,
-    announcement_date TEXT NOT NULL,
-    holdings_sha256 TEXT NOT NULL,
-    evidence_json TEXT NOT NULL,
-    document BLOB NOT NULL,
-    observed_at TEXT NOT NULL,
-    PRIMARY KEY (source_ticker, document_sha256)
-);
-
-CREATE TABLE IF NOT EXISTS instrument (
-    instrument_id INTEGER PRIMARY KEY,
-    ticker TEXT NOT NULL,
-    name TEXT,
-    display_name TEXT,
-    exchange TEXT NOT NULL,
-    board TEXT,
-    asset_class TEXT NOT NULL,
-    list_date DATE,  -- 可为 NULL，后续通过行情数据推断
-    delist_date DATE,
-    is_st BOOLEAN DEFAULT FALSE,
-    is_active BOOLEAN DEFAULT TRUE,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP
-);
-CREATE INDEX IF NOT EXISTS idx_instrument_ticker ON instrument(ticker);
-CREATE INDEX IF NOT EXISTS idx_instrument_asset_class ON instrument(asset_class);
-
--- 证券映射 (PIT support)
-CREATE TABLE IF NOT EXISTS instrument_mapping (
-    instrument_id INTEGER NOT NULL,
-    source TEXT NOT NULL,
-    source_ticker TEXT NOT NULL,
-    effective_from DATE NOT NULL DEFAULT '1990-01-01',
-    effective_to DATE,
-    is_primary BOOLEAN DEFAULT FALSE,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (source, source_ticker, effective_from),
-    FOREIGN KEY (instrument_id) REFERENCES instrument(instrument_id)
-);
-CREATE INDEX IF NOT EXISTS idx_mapping_current
-    ON instrument_mapping(source, source_ticker) WHERE effective_to IS NULL;
-CREATE INDEX IF NOT EXISTS idx_mapping_instrument_id ON instrument_mapping(instrument_id);
-
--- ============ 资产类型扩展表 ============
--- 使用扩展表模式（而非宽表）以保持类型安全和可扩展性
-
--- 股票扩展表
-CREATE TABLE IF NOT EXISTS instrument_stock (
-    instrument_id INTEGER PRIMARY KEY,
-    list_status TEXT,  -- L=正常, D=退市, P=暂停
-    industry_id INTEGER,
-    FOREIGN KEY (instrument_id) REFERENCES instrument(instrument_id)
-);
-
--- ETF 扩展表
-CREATE TABLE IF NOT EXISTS instrument_etf (
-    instrument_id INTEGER PRIMARY KEY,
-    fund_type TEXT,  -- 股票型/债券型/货币型/混合型等
-    fund_manager TEXT,
-    establish_date DATE,
-    tracking_index TEXT,
-    FOREIGN KEY (instrument_id) REFERENCES instrument(instrument_id)
-);
-
--- Published ETF reference observations. Each row is bound to a source snapshot;
--- absent observations are never inferred from the current instrument extension.
-CREATE TABLE IF NOT EXISTS etf_reference_observation (
-    instrument_id INTEGER NOT NULL REFERENCES instrument(instrument_id),
-    field TEXT NOT NULL,
-    value TEXT NOT NULL,
-    unit TEXT NOT NULL,
-    observed_on DATE NOT NULL,
-    published_at TEXT NOT NULL,
-    effective_from DATE NOT NULL,
-    effective_to DATE,
-    source TEXT NOT NULL,
-    source_snapshot_id TEXT NOT NULL,
-    PRIMARY KEY (instrument_id, field, observed_on, source_snapshot_id),
-    CHECK (effective_to IS NULL OR effective_to > effective_from),
-    CHECK (published_at GLOB '????-??-??T??:??:??Z'),
-    CHECK (length(source_snapshot_id) > 0)
-);
-CREATE INDEX IF NOT EXISTS idx_etf_reference_snapshot
-    ON etf_reference_observation(source_snapshot_id, instrument_id, field);
-
--- 指数扩展表
-CREATE TABLE IF NOT EXISTS instrument_index (
-    instrument_id INTEGER PRIMARY KEY,
-    base_date DATE,  -- 基日
-    base_point REAL,  -- 基点
-    num_constituents INTEGER,  -- 成分股数量
-    FOREIGN KEY (instrument_id) REFERENCES instrument(instrument_id)
-);
-
--- ============ 行业分类表 ============
-
--- 行业主数据（申万/证监会）
-CREATE TABLE IF NOT EXISTS industry_basic (
-    industry_id TEXT PRIMARY KEY,
-    industry_name TEXT NOT NULL,
-    industry_level TEXT NOT NULL,  -- L1/L2/L3
-    parent_id TEXT,
-    is_active BOOLEAN DEFAULT TRUE,
-    source TEXT DEFAULT 'sw'  -- sw=申万, csrc=证监会
-);
-
--- 股票-行业映射（PIT support）
-CREATE TABLE IF NOT EXISTS industry_mapping (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    instrument_id INTEGER NOT NULL,
-    industry_id TEXT NOT NULL,
-    source TEXT DEFAULT 'sw',
-    effective_from DATE,
-    effective_to DATE,
-    entry_reason TEXT,
-    FOREIGN KEY (instrument_id) REFERENCES instrument(instrument_id),
-    FOREIGN KEY (industry_id) REFERENCES industry_basic(industry_id)
-);
-CREATE INDEX IF NOT EXISTS idx_industry_mapping_current
-    ON industry_mapping(instrument_id, source) WHERE effective_to IS NULL;
-CREATE INDEX IF NOT EXISTS idx_industry_mapping_pit
-    ON industry_mapping(instrument_id, source, effective_from, effective_to);
-
--- 交易日历
-CREATE TABLE IF NOT EXISTS trading_calendar (
-    trade_date DATE PRIMARY KEY,
-    is_open BOOLEAN NOT NULL,
-    exchange TEXT DEFAULT 'SSE',
-    prev_trade_date DATE,
-    next_trade_date DATE,
-    week_of_year INTEGER,
-    month INTEGER,
-    quarter INTEGER,
-    year INTEGER,
-    is_week_end BOOLEAN,
-    is_month_end BOOLEAN,
-    is_quarter_end BOOLEAN,
-    is_half_day BOOLEAN DEFAULT FALSE,
-    is_special BOOLEAN DEFAULT FALSE
-);
-
--- 涨跌幅配置
-CREATE TABLE IF NOT EXISTS price_limit_config (
-    config_id INTEGER PRIMARY KEY AUTOINCREMENT,
-    exchange TEXT,
-    board TEXT,
-    is_st BOOLEAN,
-    min_list_days INTEGER,
-    max_list_days INTEGER,
-    limit_pct REAL NOT NULL,
-    priority INTEGER DEFAULT 0,
-    description TEXT
-);
-INSERT OR IGNORE INTO price_limit_config
-    (config_id, limit_pct, priority, description)
-VALUES
-    (1, 1000, 100, '新股前5日'),
-    (2, 5, 90, 'ST股'),
-    (3, 30, 80, '北交所'),
-    (4, 20, 70, '科创板/创业板'),
-    (5, 10, 0, '默认');
-
--- 标的池定义
 CREATE TABLE IF NOT EXISTS universe (
     universe_id     TEXT PRIMARY KEY,
     name            TEXT NOT NULL,
@@ -217,22 +23,19 @@ CREATE TABLE IF NOT EXISTS universe (
     updated_at      TIMESTAMP
 );
 
--- 标的池成分 (PIT support)
 CREATE TABLE IF NOT EXISTS universe_constituent (
     universe_id     TEXT NOT NULL,
-    instrument_id             INTEGER NOT NULL,
+    instrument_id   INTEGER NOT NULL,
     effective_from  DATE NOT NULL,
     effective_to    DATE,
     weight          REAL DEFAULT 1.0,
     source          TEXT,
-    source_ticker        TEXT,
+    source_ticker   TEXT,
     created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (universe_id, instrument_id, effective_from),
-    FOREIGN KEY (universe_id) REFERENCES universe(universe_id),
-    FOREIGN KEY (instrument_id) REFERENCES instrument(instrument_id)
+    FOREIGN KEY (universe_id) REFERENCES universe(universe_id)
 );
 
--- New observations attach to the original interval without backfilling legacy rows.
 CREATE TABLE IF NOT EXISTS universe_membership_observation (
     universe_id TEXT NOT NULL,
     instrument_id INTEGER NOT NULL,
@@ -254,7 +57,6 @@ CREATE TABLE IF NOT EXISTS universe_membership_observation (
     CHECK (json_valid(same_day_history) AND json_type(same_day_history) = 'array')
 );
 
--- Prior metadata is valid until the effective date of its replacement.
 CREATE TABLE IF NOT EXISTS universe_constituent_prior_metadata (
     universe_id TEXT NOT NULL,
     instrument_id INTEGER NOT NULL,
@@ -270,50 +72,12 @@ CREATE TABLE IF NOT EXISTS universe_constituent_prior_metadata (
     CHECK (effective_to > membership_from)
 );
 
--- 证券名称变更历史
--- source/observed_at 构成可知时间三元组（生效时间=changed_date，可知时间=
--- observed_at 即 provider published_at 或观察时刻，来源=source）；
--- 新写入必须携带真实生效日期，缺则拒绝（不得用默认日期冒充历史）。
-CREATE TABLE IF NOT EXISTS instrument_name_history (
-    instrument_id INTEGER NOT NULL,
-    old_name TEXT,
-    new_name TEXT NOT NULL,
-    changed_date DATE NOT NULL,
-    source TEXT NOT NULL DEFAULT 'tushare',
-    observed_at TEXT,
-    PRIMARY KEY (instrument_id, changed_date, source, observed_at),
-    FOREIGN KEY (instrument_id) REFERENCES instrument(instrument_id)
-);
-CREATE INDEX IF NOT EXISTS idx_name_history_instrument ON instrument_name_history(instrument_id);
-
--- ST 状态变更历史 (PIT support)
--- 同名三元组：生效区间 [effective_from, effective_to)，可知时间=observed_at，
--- 来源=source；(instrument_id, effective_from, source) 唯一保证登记幂等。
-CREATE TABLE IF NOT EXISTS st_change_history (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    instrument_id INTEGER NOT NULL,
-    effective_from DATE NOT NULL,
-    is_st INTEGER NOT NULL,
-    st_type TEXT,
-    effective_to DATE,
-    source TEXT NOT NULL DEFAULT 'tushare',
-    observed_at TEXT,
-    FOREIGN KEY (instrument_id) REFERENCES instrument(instrument_id)
-);
-CREATE INDEX IF NOT EXISTS idx_st_change_history_pit
-    ON st_change_history(instrument_id, effective_from, effective_to);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_st_change_history_source_key
-    ON st_change_history(instrument_id, effective_from, source, observed_at);
-
--- 当前有效成分快速查询
 CREATE INDEX IF NOT EXISTS idx_constituent_current
     ON universe_constituent(universe_id, instrument_id) WHERE effective_to IS NULL;
 
--- PIT 查询优化
 CREATE INDEX IF NOT EXISTS idx_constituent_pit
     ON universe_constituent(universe_id, effective_from, effective_to);
 
--- 标的池调仓日程
 CREATE TABLE IF NOT EXISTS universe_rebalance (
     universe_id TEXT NOT NULL,
     rebalance_date DATE NOT NULL,
@@ -323,7 +87,8 @@ CREATE TABLE IF NOT EXISTS universe_rebalance (
 );
 CREATE INDEX IF NOT EXISTS idx_rebalance_date ON universe_rebalance(universe_id, rebalance_date);
 
--- 策略目录控制面
+-- ============ Strategy Control-Plane Tables ============
+
 CREATE TABLE IF NOT EXISTS strategy_spec (
     strategy_id       TEXT NOT NULL,
     version           INTEGER NOT NULL,
@@ -338,7 +103,6 @@ CREATE TABLE IF NOT EXISTS strategy_spec (
 CREATE INDEX IF NOT EXISTS idx_spec_strategy_id ON strategy_spec(strategy_id);
 CREATE INDEX IF NOT EXISTS idx_spec_hash ON strategy_spec(spec_hash);
 
--- 策略产物控制面
 CREATE TABLE IF NOT EXISTS strategy_artifact (
     artifact_id       TEXT PRIMARY KEY,
     strategy_id       TEXT NOT NULL,
@@ -356,7 +120,6 @@ CREATE INDEX IF NOT EXISTS idx_artifact_status
 CREATE INDEX IF NOT EXISTS idx_artifact_run_kind
     ON strategy_artifact(run_id, artifact_type, created_at DESC);
 
--- 策略运行控制面
 CREATE TABLE IF NOT EXISTS strategy_run (
     run_id            TEXT PRIMARY KEY,
     strategy_id       TEXT NOT NULL,
@@ -377,8 +140,6 @@ CREATE INDEX IF NOT EXISTS idx_strategy_run_strategy_id
     ON strategy_run(strategy_id);
 CREATE INDEX IF NOT EXISTS idx_strategy_run_status
     ON strategy_run(status);
--- parent_run_id index is created by strategy storage migrations after
--- legacy strategy_run tables have been upgraded with the parent_run_id column.
 
 CREATE TABLE IF NOT EXISTS strategy_run_checkpoint (
     run_id               TEXT PRIMARY KEY,
@@ -404,261 +165,6 @@ CREATE INDEX IF NOT EXISTS idx_strategy_run_checkpoint_strategy_id
     ON strategy_run_checkpoint(strategy_id);
 CREATE INDEX IF NOT EXISTS idx_strategy_run_checkpoint_completed_trade_date
     ON strategy_run_checkpoint(completed_trade_date);
-
--- 指数成分股权重（月度观察事实；官方不提供公告/生效时刻，不伪造区间，#452）
-CREATE TABLE IF NOT EXISTS index_weight (
-    index_id       TEXT NOT NULL,
-    instrument_id            INTEGER NOT NULL,
-    trade_date     DATE NOT NULL,
-    weight         REAL,
-    PRIMARY KEY (index_id, instrument_id, trade_date)
-);
-
--- as-of 观察快照查询优化
-CREATE INDEX IF NOT EXISTS idx_index_weight_pit
-    ON index_weight(index_id, trade_date);
-
--- DQ 隔离区存储（失败数据）
-CREATE TABLE IF NOT EXISTS quarantine_failed_data (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    dataset TEXT NOT NULL,
-    rule_id TEXT NOT NULL,
-    severity TEXT NOT NULL,
-    failed_data TEXT,  -- JSON stored failed records
-    affected_rows INTEGER DEFAULT 0,
-    trade_date TEXT,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-CREATE INDEX IF NOT EXISTS idx_quarantine_dataset
-    ON quarantine_failed_data(dataset);
-CREATE INDEX IF NOT EXISTS idx_quarantine_rule
-    ON quarantine_failed_data(rule_id);
-
--- ============ 基本面数据表 ============
-
--- 资产负债表
-CREATE TABLE IF NOT EXISTS balance_sheet (
-    instrument_id INTEGER NOT NULL,
-    report_date DATE NOT NULL,
-    knowledge_date DATE NOT NULL,
-    effective_from DATE NOT NULL,
-    effective_to DATE,
-    total_assets REAL,
-    total_liabilities REAL,
-    net_assets REAL,
-    current_assets REAL,
-    current_liabilities REAL,
-    inventory REAL,
-    fixed_assets REAL,
-    cash_equivalents REAL,
-    accounts_receivable REAL,
-    short_term_debt REAL,
-    long_term_debt REAL,
-    money_cap REAL,
-    total_share REAL,
-    PRIMARY KEY (instrument_id, report_date, effective_from),
-    FOREIGN KEY (instrument_id) REFERENCES instrument(instrument_id)
-);
-CREATE INDEX IF NOT EXISTS idx_balance_sheet_pit
-    ON balance_sheet(instrument_id, effective_from, effective_to);
-
--- 利润表
-CREATE TABLE IF NOT EXISTS income_statement (
-    instrument_id INTEGER NOT NULL,
-    report_date DATE NOT NULL,
-    knowledge_date DATE NOT NULL,
-    effective_from DATE NOT NULL,
-    effective_to DATE,
-    revenue REAL,
-    operating_revenue REAL,
-    operating_profit REAL,
-    net_profit REAL,
-    eps REAL,
-    operate_cost REAL,
-    sale_exp REAL,
-    admin_exp REAL,
-    fin_exp REAL,
-    rd_exp REAL,
-    total_profit REAL,
-    income_tax REAL,
-    diluted_eps REAL,
-    observed_at TEXT NOT NULL DEFAULT '',
-    PRIMARY KEY (instrument_id, report_date, knowledge_date, observed_at, effective_from),
-    FOREIGN KEY (instrument_id) REFERENCES instrument(instrument_id)
-);
-CREATE INDEX IF NOT EXISTS idx_income_statement_pit
-    ON income_statement(instrument_id, effective_from, effective_to);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_income_statement_legacy_version
-    ON income_statement(instrument_id, report_date, effective_from)
-    WHERE observed_at = '';
-
-CREATE TABLE IF NOT EXISTS income_statement_receipts (
-    source_observation_ids TEXT PRIMARY KEY NOT NULL,
-    normalized_checksum TEXT NOT NULL,
-    observed_at TEXT NOT NULL UNIQUE
-);
-
--- 现金流量表
-CREATE TABLE IF NOT EXISTS cash_flow (
-    instrument_id INTEGER NOT NULL,
-    report_date DATE NOT NULL,
-    knowledge_date DATE NOT NULL,
-    effective_from DATE NOT NULL,
-    effective_to DATE,
-    operating_cash_flow REAL,
-    investing_cash_flow REAL,
-    financing_cash_flow REAL,
-    net_cash_flow REAL,
-    depreciation REAL,
-    interest_paid REAL,
-    tax_paid REAL,
-    PRIMARY KEY (instrument_id, report_date, effective_from),
-    FOREIGN KEY (instrument_id) REFERENCES instrument(instrument_id)
-);
-CREATE INDEX IF NOT EXISTS idx_cash_flow_pit
-    ON cash_flow(instrument_id, effective_from, effective_to);
-
--- 分红送配
--- P015 修复：ex_dividend_date 可为 NULL（预案阶段），添加 div_proc 字段
-CREATE TABLE IF NOT EXISTS dividend (
-    instrument_id INTEGER NOT NULL,
-    ex_dividend_date DATE,  -- 可为 NULL，预案阶段
-    knowledge_date DATE NOT NULL,
-    effective_from DATE NOT NULL,
-    effective_to DATE,
-    dividend_per_share REAL,
-    dividend_yield REAL,
-    div_proc TEXT,  -- P015: 实施进度：预案/实施
-    gross_dividend_per_share REAL,
-    record_date DATE,
-    pay_date DATE,
-    implementation_date DATE,
-    report_date DATE,
-    stock_dividend_ratio REAL,
-    bonus_ratio REAL,
-    capitalization_ratio REAL,
-    share_listing_date TEXT,
-    taxable_share_income REAL,
-    share_tax_basis TEXT,
-    share_tax_knowledge_date TEXT,
-    net_ex_date DATE,  -- fund_div 专有：净值除权日（票 local-022；股票行恒 NULL）
-    base_unit REAL,  -- fund_div 专有：基准基金份额（万份；票 local-022）
-    PRIMARY KEY (instrument_id, effective_from, ex_dividend_date),  -- 调整主键顺序
-    FOREIGN KEY (instrument_id) REFERENCES instrument(instrument_id)
-);
-CREATE INDEX IF NOT EXISTS idx_dividend_pit
-    ON dividend(instrument_id, effective_from, effective_to);
-
--- 公司行动
-CREATE TABLE IF NOT EXISTS corporate_actions (
-    instrument_id INTEGER NOT NULL,
-    action_type TEXT NOT NULL,
-    action_date DATE NOT NULL,
-    knowledge_date DATE NOT NULL,
-    effective_from DATE NOT NULL,
-    effective_to DATE,
-    description TEXT,
-    source_observation_id TEXT NOT NULL DEFAULT 'unattributed',
-    source_available_on DATE CHECK (
-        source_observation_id = 'unattributed' OR source_available_on IS NOT NULL
-    ),
-    observation_payload TEXT NOT NULL DEFAULT '',
-    observation_ordinal INTEGER NOT NULL DEFAULT 1 CHECK (observation_ordinal > 0),
-    PRIMARY KEY (
-        instrument_id, action_type, action_date, effective_from,
-        source_observation_id, observation_payload, observation_ordinal
-    ),
-    FOREIGN KEY (instrument_id) REFERENCES instrument(instrument_id)
-);
-CREATE INDEX IF NOT EXISTS idx_corporate_actions_pit
-    ON corporate_actions(instrument_id, effective_from, effective_to);
-
--- ============ 资本面数据表 ============
-
--- 估值指标
-CREATE TABLE IF NOT EXISTS valuation_metrics (
-    instrument_id INTEGER NOT NULL,
-    trade_date DATE NOT NULL,
-    knowledge_date DATE NOT NULL,
-    effective_from DATE NOT NULL,
-    effective_to DATE,
-    pe_ratio REAL,
-    pb_ratio REAL,
-    ps_ratio REAL,
-    dividend_yield REAL,
-    market_cap REAL,
-    free_float_shares REAL,
-    PRIMARY KEY (instrument_id, trade_date, effective_from),
-    FOREIGN KEY (instrument_id) REFERENCES instrument(instrument_id)
-);
-CREATE INDEX IF NOT EXISTS idx_valuation_metrics_pit
-    ON valuation_metrics(instrument_id, effective_from, effective_to);
-
--- 融资融券
-CREATE TABLE IF NOT EXISTS margin_trading (
-    instrument_id INTEGER NOT NULL,
-    trade_date DATE NOT NULL,
-    knowledge_date DATE NOT NULL,
-    effective_from DATE NOT NULL,
-    effective_to DATE,
-    margin_buy_balance REAL,
-    short_sell_balance REAL,
-    margin_buy_amount REAL,
-    short_sell_volume REAL,
-    PRIMARY KEY (instrument_id, trade_date, effective_from),
-    FOREIGN KEY (instrument_id) REFERENCES instrument(instrument_id)
-);
-CREATE INDEX IF NOT EXISTS idx_margin_trading_pit
-    ON margin_trading(instrument_id, effective_from, effective_to);
-
--- 股权质押
-CREATE TABLE IF NOT EXISTS pledge_ratio (
-    instrument_id INTEGER NOT NULL,
-    report_date DATE NOT NULL,
-    knowledge_date DATE NOT NULL,
-    effective_from DATE NOT NULL,
-    effective_to DATE,
-    pledge_ratio REAL,
-    pledge_shares REAL,
-    total_shares REAL,
-    PRIMARY KEY (instrument_id, report_date, effective_from),
-    FOREIGN KEY (instrument_id) REFERENCES instrument(instrument_id)
-);
-CREATE INDEX IF NOT EXISTS idx_pledge_ratio_pit
-    ON pledge_ratio(instrument_id, effective_from, effective_to);
-
--- ============ 宏观数据表 ============
-
--- 宏观指标元数据
-CREATE TABLE IF NOT EXISTS macro_indicators (
-    indicator_id INTEGER PRIMARY KEY AUTOINCREMENT,
-    code TEXT NOT NULL UNIQUE,
-    name TEXT NOT NULL,
-    category TEXT NOT NULL,
-    frequency TEXT NOT NULL,
-    need_pit BOOLEAN DEFAULT FALSE,
-    source TEXT,
-    unit TEXT,
-    description TEXT,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP
-);
-CREATE INDEX IF NOT EXISTS idx_macro_indicators_code ON macro_indicators(code);
-CREATE INDEX IF NOT EXISTS idx_macro_indicators_category ON macro_indicators(category);
-
--- 宏观指标数据 (PIT support)
-CREATE TABLE IF NOT EXISTS macro_indicator_data (
-    indicator_id INTEGER NOT NULL,
-    date DATE NOT NULL,
-    value REAL,
-    knowledge_date DATE,
-    effective_from DATE NOT NULL,
-    effective_to DATE,
-    PRIMARY KEY (indicator_id, date, effective_from),
-    FOREIGN KEY (indicator_id) REFERENCES macro_indicators(indicator_id)
-);
-CREATE INDEX IF NOT EXISTS idx_macro_indicator_data_pit
-    ON macro_indicator_data(indicator_id, effective_from, effective_to);
 
 -- ============ Unified Derived Runtime Tables ============
 
@@ -848,9 +354,3 @@ CREATE TABLE IF NOT EXISTS research_dataset_snapshot (
 );
 CREATE INDEX IF NOT EXISTS idx_research_dataset_snapshot_lookup
     ON research_dataset_snapshot(dataset_id, created_at DESC);
--- 交易闭环表（trade_intents/execution_fills/actual_positions）由 ditto_execution
--- 在独立 trading.sqlite 账本中建表并读写（paper_sessions/executions/account_journal），
--- 元数据库不再保留这些定义。
--- 发布安全机器表（derived_shadow_slot/derived_invalidation）已按 #444 删除：
--- 因子发布直线为 计算→最小DQ→原子写产物与manifest→推进 derived_version.status，
--- 不再有 shadow 双跑、certification 两阶段与级联失效队列。

@@ -1,7 +1,7 @@
 """
-Capital flow adapters: moneyflow, cyq_perf, hk_hold, hsgt_top10, top_list, top_inst.
+Capital flow adapters: moneyflow, cyq_perf, top_list, top_inst.
 
-#518/#519/#520/#523 六接口共用形状：日频全市场帧（按 trade_date）或
+#518/#519/#523 接口共用形状：日频全市场帧（按 trade_date）或
 单标的区间（按 ts_code + start/end），mapping 各自带 kd=T+1。
 """
 
@@ -12,10 +12,7 @@ from datetime import date, timedelta
 import polars as pl
 from ditto_platform.foundation import Metrics, logger, traced
 
-from ditto_data.catalog.dataset_spec import (
-    HK_HOLD_ROWS_BEFORE_COLLAPSE,
-    TOP_INST_DISCLOSURE_COLUMNS,
-)
+from ditto_data.catalog.dataset_spec import TOP_INST_DISCLOSURE_COLUMNS
 from ditto_data.sources.tushare.adapters._guards import assert_single_trade_date
 from ditto_data.sources.tushare.adapters.base import BaseTushareAdapter
 from ditto_data.sources.tushare.processors.column_mapping import ColumnMapping
@@ -24,11 +21,7 @@ from ditto_data.sources.tushare.processors.error_handler import (
 )
 from ditto_data.sources.tushare.processors.mappings import (
     CYQ_PERF_MAPPING,
-    HK_HOLD_MAPPING,
-    HSGT_TOP10_MAPPING,
     MONEYFLOW_MAPPING,
-    TOP10_FLOATHOLDERS_MAPPING,
-    TOP10_HOLDERS_MAPPING,
     TOP_INST_MAPPING,
     TOP_LIST_MAPPING,
 )
@@ -44,20 +37,12 @@ _CYQ_PERF_FIELDS = (
     "ts_code,trade_date,cost_5pct,cost_15pct,cost_50pct,cost_85pct,cost_95pct,"
     "his_high,his_low,weight_avg,winner_rate"
 )
-_HK_HOLD_FIELDS = "code,trade_date,ts_code,name,vol,ratio,exchange"
-_HSGT_TOP10_FIELDS = (
-    "trade_date,ts_code,name,close,change,rank,market_type,amount,net_amount,buy,sell"
-)
 _TOP_LIST_FIELDS = (
     "trade_date,ts_code,name,close,pct_change,turnover_rate,amount,l_sell,"
     "l_buy,l_amount,net_amount,net_rate,amount_rate,float_values,reason"
 )
 _TOP_INST_FIELDS = (
     "trade_date,ts_code,exalter,side,buy,buy_rate,sell,sell_rate,net_buy,reason"
-)
-_TOP10_HOLDERS_FIELDS = (
-    "ts_code,ann_date,end_date,holder_name,hold_amount,hold_ratio,"
-    "hold_float_ratio,hold_change,holder_type"
 )
 
 
@@ -90,8 +75,8 @@ def _collapse_same_key_rows(
     collapsed = (
         frame.with_columns(
             _row_nulls=pl.sum_horizontal(pl.all().is_null().cast(pl.UInt32)),
+            _dedupe_hash=pl.struct(pl.all()).hash(),
         )
-        .with_columns(_dedupe_hash=pl.struct(pl.all()).hash())
         .sort(
             [pl.col("_row_nulls"), pl.col("_dedupe_hash")],
             descending=[True, False],
@@ -106,9 +91,6 @@ def _collapse_same_key_rows(
             rows_before=rows_before,
             rows_after=collapsed.height,
         )
-    if dataset == "hk_hold":
-        counts = frame.group_by("trade_date").len(name=HK_HOLD_ROWS_BEFORE_COLLAPSE)
-        return collapsed.join(counts, on="trade_date", how="left")
     return collapsed
 
 
@@ -268,58 +250,6 @@ class CapitalFlowsTushareAdapter(BaseTushareAdapter):
             },
         )
 
-    @traced("source.tushare.fetch_hk_hold")
-    def fetch_hk_hold(
-        self,
-        ts_code: str | None = None,
-        trade_date: str | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
-    ) -> pl.DataFrame:
-        """
-        沪深港通持股（vol 股/ratio %；北向 SH/SZ 入库，#520）.
-
-        季度末快照同标的可因多个北向持有者代码出现多行（#626 实证
-        2026-06-30 243 键）——存储键无持有者维度，确定性收敛为单行，
-        损失在 mapping 头注释留档。
-        """
-        return self._fetch_daily_frame(
-            "hk_hold",
-            "hk_hold",
-            _HK_HOLD_FIELDS,
-            HK_HOLD_MAPPING,
-            {
-                "ts_code": ts_code,
-                "trade_date": trade_date,
-                "start_date": start_date,
-                "end_date": end_date,
-            },
-            dedupe_subset=("source_ticker", "trade_date"),
-        )
-
-    @traced("source.tushare.fetch_hsgt_top10")
-    def fetch_hsgt_top10(
-        self,
-        ts_code: str | None = None,
-        trade_date: str | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
-    ) -> pl.DataFrame:
-        """沪深港通十大成交股（金额元；改制后 buy/sell/net 停披，#520）."""
-        return self._fetch_daily_frame(
-            "hsgt_top10",
-            "hsgt_top10",
-            _HSGT_TOP10_FIELDS,
-            HSGT_TOP10_MAPPING,
-            {
-                "ts_code": ts_code,
-                "trade_date": trade_date,
-                "start_date": start_date,
-                "end_date": end_date,
-            },
-            dedupe_subset=("source_ticker", "trade_date", "market_type"),
-        )
-
     @traced("source.tushare.fetch_top_list")
     def fetch_top_list(
         self,
@@ -378,75 +308,3 @@ class CapitalFlowsTushareAdapter(BaseTushareAdapter):
             .rank(method="ordinal")
             .over(*disclosure)
         ).sort(*disclosure, "seat_ordinal")
-
-    @traced("source.tushare.fetch_top10_holders")
-    def fetch_top10_holders(
-        self,
-        ts_code: str | None = None,
-        ann_date: str | None = None,
-        period: str | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
-    ) -> pl.DataFrame:
-        """
-        前十大股东（#627，公告日驱动）.
-
-        市场级按 ann_date/period 单请求（2026-11-01 代理实测文档标 ts_code
-        必选但市场级可用）；单标的按 ts_code + 报告期区间。hold_amount 股、
-        hold_ratio/hold_float_ratio %、hold_change 股（0=不变 null=新进）；
-        修订=新 ann_date 版本行。跨期名单跌出不等于清仓。
-        """
-        return self._fetch_daily_frame(
-            "top10_holders",
-            "top10_holders",
-            _TOP10_HOLDERS_FIELDS,
-            TOP10_HOLDERS_MAPPING,
-            {
-                "ts_code": ts_code,
-                "ann_date": ann_date,
-                "period": period,
-                "start_date": start_date,
-                "end_date": end_date,
-            },
-            dedupe_subset=(
-                "source_ticker",
-                "report_date",
-                "knowledge_date",
-                "holder_name",
-            ),
-        )
-
-    @traced("source.tushare.fetch_top10_floatholders")
-    def fetch_top10_floatholders(
-        self,
-        ts_code: str | None = None,
-        ann_date: str | None = None,
-        period: str | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
-    ) -> pl.DataFrame:
-        """
-        前十大流通股东（#627，字段同 top10_holders，名单口径为流通股东榜）.
-
-        两榜同名行值可一致（2026-11-01 实测 000002.SZ 2026Q1），语义
-        不同各存一行，不互推；不推导整体持仓。
-        """
-        return self._fetch_daily_frame(
-            "top10_floatholders",
-            "top10_floatholders",
-            _TOP10_HOLDERS_FIELDS,
-            TOP10_FLOATHOLDERS_MAPPING,
-            {
-                "ts_code": ts_code,
-                "ann_date": ann_date,
-                "period": period,
-                "start_date": start_date,
-                "end_date": end_date,
-            },
-            dedupe_subset=(
-                "source_ticker",
-                "report_date",
-                "knowledge_date",
-                "holder_name",
-            ),
-        )

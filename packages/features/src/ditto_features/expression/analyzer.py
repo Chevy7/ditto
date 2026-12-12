@@ -43,8 +43,8 @@ _WINDOW_FUNCTIONS = frozenset(
     }
 )
 
-# Rolling-class functions use _rolling() which internally shifts by 1,
-# so their effective lookback is window + 1.
+# Rolling-class functions operate on [T - window + 1, T] (symmetric with
+# shift/scalar operators; input PIT truncation is governed by QueryClock).
 _ROLLING_WINDOW_FUNCTIONS = frozenset(
     {
         "ts_mean",
@@ -175,7 +175,10 @@ def _visit_expression(
                 ),
                 default=0,
             )
-            lookback = max(child_lookback, _extract_lookback(name, arguments))
+            op_lookback = _extract_lookback(name, arguments)
+            lookback = (
+                child_lookback + op_lookback if op_lookback > 0 else child_lookback
+            )
     return lookback
 
 
@@ -276,8 +279,9 @@ def _extract_lookback(name: str, arguments: tuple[ExpressionNode, ...]) -> int:
     """
     Extract lookback from windowed operators.
 
-    Rolling-class functions shift internally by 1, so effective lookback = window + 1.
-    Shift-only functions use the user-specified period directly.
+    Rolling and shift operators both align symmetrically on row ``T`` (input
+    truncation is enforced by ``QueryClock``), so lookback equals the declared
+    window/period without an artificial ``+ 1`` inflation.
     """
     if name not in _WINDOW_FUNCTIONS:
         return 0
@@ -290,7 +294,6 @@ def _extract_lookback(name: str, arguments: tuple[ExpressionNode, ...]) -> int:
     if not isinstance(argument, NumberNode):
         return 0
     window = int(argument.value)
-    if name in _ROLLING_WINDOW_FUNCTIONS:
-        return window + 1
-    # Shift-only: ts_delay, ts_delta, ts_pct_change
+    if name in _ROLLING_WINDOW_FUNCTIONS or name in _SHIFT_ONLY_FUNCTIONS:
+        return window
     return window

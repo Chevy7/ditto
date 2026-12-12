@@ -169,10 +169,12 @@ class ReplayProcess:
                 f"{original_run_id}:historical_inputs"
             )
             version_id = inputs.metadata.get("data_version_id") if inputs else None
-            if (
-                not isinstance(version_id, str)
-                or re.fullmatch(r"[a-f0-9]{64}", version_id) is None
-            ):
+            valid_version = isinstance(version_id, str) and (
+                re.fullmatch(r"[a-f0-9]{64}", version_id) is not None
+                or re.fullmatch(r"lake-v2:[a-z0-9_]+:gen-[0-9]+", version_id)
+                is not None
+            )
+            if not valid_version or not isinstance(version_id, str):
                 raise AppProcessError(
                     "replay requires the original canonical data version"
                 )
@@ -181,10 +183,15 @@ class ReplayProcess:
                 raise AppProcessError(
                     "replay requires the original effective frequency"
                 )
+            identity = (
+                version_id
+                if version_id.startswith(("lake-v2:", "canonical:"))
+                else f"canonical:{version_id}"
+            )
             config = replace(
                 config,
                 expected_rebalance_freq=frequency,
-                data_catalog_identities=(f"canonical:{version_id}",),
+                data_catalog_identities=(identity,),
                 historical_reconstruction=inputs is not None
                 and inputs.metadata.get("purpose") == "historical_reconstruction",
             )

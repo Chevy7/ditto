@@ -132,7 +132,9 @@ test("ordinary request requires explicit preparation and recovers a real engine 
 		members: expect.arrayContaining(["510300.SH", "510500.SH", "510050.SH"]),
 	});
 	expect(saved.participation).toBeUndefined();
-	expect(saved.data_version_id).toMatch(/^[a-f0-9]{64}$/);
+	expect(saved.data_version_id).toMatch(
+		/^(?:[a-f0-9]{64}|lake-v2:[a-z0-9_]+:gen-[0-9]+)$/,
+	);
 	const participation = await participationRows(
 		page.request,
 		apiOrigin,

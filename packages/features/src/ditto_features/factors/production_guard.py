@@ -49,7 +49,7 @@ _R2_CERTIFICATION_PROFILE = "r2-modern-a-share-v1"
 _R3_CORE_FACTOR_IDS = R3_CORE_FACTOR_CATALOG.factor_ids
 _R3_PREPROCESSING_STEPS = R3_CORE_FACTOR_CATALOG.preprocessing.steps
 _R3_CORE_PAYLOAD_HASH = (
-    "ec79390c84b1bcc2234ffc24bcb50c36cccf38b28492e6052b9a924e0f5e67f3"
+    "9c3589dea96b17544676978268e58461268d7d4722a3b6bfd32d1c4964c4c0bb"
 )
 
 
@@ -257,6 +257,7 @@ def _validate_descriptor_pit_dataset(descriptor: CoreFactorDescriptor) -> None:
             "balance_sheet",
             "income_statement",
             "valuation_metrics",
+            "equity_financial_ttm",
         )
     ):
         raise ValueError(

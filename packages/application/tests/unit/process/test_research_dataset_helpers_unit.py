@@ -277,3 +277,141 @@ class TestPitJoinAvailabilityPrecision:
         )
         joined = _pit_join(left_frame=left, source_frame=source, derived_id="factor")
         assert joined["factor"].to_list() == [None, 22.0]
+
+
+class TestResearchDatasetSpineExplicitCutoffPit:
+    """_build_spine_snapshot must clamp each session to min(PRE_OPEN(day), cutoff)."""
+
+    @pytest.mark.pit
+    def test_explicit_cutoff_end_of_window_does_not_leak_future_membership(
+        self, tmp_path
+    ) -> None:
+        from unittest.mock import MagicMock
+
+        from ditto_analysis.research.artifact_service import ResearchArtifactService
+        from ditto_analysis.research.catalog_service import ResearchCatalogService
+        from ditto_analysis.research.specs import SpineSpec
+        from ditto_application.processes.research_dataset import (
+            ResearchDatasetBuildProcess,
+            _SpineBuildParams,
+        )
+        from ditto_features.services import DerivedArtifactReader
+        from ditto_kernel.query_clock import QueryClock
+        from packages.application.tests.lake_v2_test_support import (
+            build_lake_fixture,
+            seed_instruments,
+            seed_weekday_calendar,
+            write_equity_bars,
+        )
+
+        fx = build_lake_fixture(tmp_path)
+        d0 = date(2026, 3, 9)
+        d1, d2, d3 = date(2026, 3, 10), date(2026, 3, 11), date(2026, 3, 12)
+        seed_weekday_calendar(fx.store, date(2026, 3, 1), date(2026, 3, 20))
+        # Inst 1 delists on d3 (investable on d1 & d2); Inst 2 lists on d2
+        # (not yet listed on d1, becomes investable at PRE_OPEN(d3) after d2 bar).
+        seed_instruments(
+            fx.store,
+            [1, 2],
+            asset_class="stock",
+            list_dates={1: date(2020, 1, 1), 2: d2},
+            delist_dates={1: d3},
+        )
+        bars = pl.DataFrame(
+            {
+                "instrument_id": [1, 1, 1, 2, 2],
+                "trade_date": [d0, d1, d2, d2, d3],
+                "close": [9.8, 10.0, 10.5, 20.0, 21.0],
+            }
+        )
+        write_equity_bars(fx.writer, bars)
+
+        artifact_service = ResearchArtifactService(
+            artifact_root=tmp_path / "research_artifacts"
+        )
+        catalog_service = MagicMock(spec=ResearchCatalogService)
+        process = ResearchDatasetBuildProcess(
+            lake_market=fx.lake_market,
+            research_catalog_service=catalog_service,
+            artifact_reader=MagicMock(spec=DerivedArtifactReader),
+            research_artifact_service=artifact_service,
+        )
+        spine_spec = SpineSpec(
+            spine_id="spine-pit",
+            universe_id="a_share_all",
+            calendar="cn_stock",
+            grain="1d",
+            entity_key="instrument_id",
+            version=1,
+        )
+        cal_df = pl.DataFrame({"trade_date": [d1, d2, d3]})
+
+        # End-of-window explicit cutoff POST_CLOSE(d3) must NOT project d1 using d3!
+        snap = process._build_spine_snapshot(
+            spine_spec=spine_spec,
+            calendar_frame=cal_df,
+            params=_SpineBuildParams(
+                start=d1.isoformat(),
+                end=d3.isoformat(),
+                asset_kind="stock",
+                index_id=None,
+                explicit_clock=QueryClock.post_close(d3),
+                universe_version_id=fx.lake_market.version_id("equity_daily"),
+            ),
+        )
+        spine = artifact_service.read_parquet(snap.data_path)
+        manifest = artifact_service.read_json(
+            f"{snap.data_path.rsplit('/', 1)[0]}/metadata.json"
+        )
+        history = manifest["universe_history"]
+        assert isinstance(history, list)
+        clocks = [entry["query_clock"] for entry in history]
+        assert clocks == [
+            f"{d1.isoformat()}:PRE_OPEN",
+            f"{d2.isoformat()}:PRE_OPEN",
+            f"{d3.isoformat()}:PRE_OPEN",
+        ]
+        inv_map = {
+            (row["instrument_id"], row["trade_date"]): row["investable"]
+            for row in spine.to_dicts()
+        }
+        assert inv_map[(1, d1)] is True
+        assert inv_map.get((2, d1), False) is False
+        assert inv_map[(1, d2)] is True
+        assert inv_map.get((1, d3), False) is False
+        assert inv_map[(2, d3)] is True
+
+        # Earlier explicit cutoff POST_CLOSE(d1) must cap d2 & d3 at POST_CLOSE(d1)!
+        capped_snap = process._build_spine_snapshot(
+            spine_spec=spine_spec,
+            calendar_frame=cal_df,
+            params=_SpineBuildParams(
+                start=d1.isoformat(),
+                end=d3.isoformat(),
+                asset_kind="stock",
+                index_id=None,
+                explicit_clock=QueryClock.post_close(d1),
+                universe_version_id=fx.lake_market.version_id("equity_daily"),
+            ),
+        )
+        capped_manifest = artifact_service.read_json(
+            f"{capped_snap.data_path.rsplit('/', 1)[0]}/metadata.json"
+        )
+        capped_history = capped_manifest["universe_history"]
+        assert isinstance(capped_history, list)
+        capped_clocks = [entry["query_clock"] for entry in capped_history]
+        assert capped_clocks == [
+            f"{d1.isoformat()}:PRE_OPEN",
+            f"{d1.isoformat()}:POST_CLOSE",
+            f"{d1.isoformat()}:POST_CLOSE",
+        ]
+        capped_spine = artifact_service.read_parquet(capped_snap.data_path)
+        capped_map = {
+            (row["instrument_id"], row["trade_date"]): row["investable"]
+            for row in capped_spine.to_dicts()
+        }
+        # Inst 2 lists on d2 -> still not visible when explicit_clock == POST_CLOSE(d1)
+        assert capped_map.get((2, d2), False) is False
+        assert capped_map.get((2, d3), False) is False
+        # Inst 1 delists on d3 -> still active at POST_CLOSE(d1)
+        assert capped_map[(1, d3)] is True

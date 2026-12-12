@@ -1063,53 +1063,16 @@ def test_context_builder_rejects_untyped_risk_quantity_limit() -> None:
 
 
 @pytest.mark.parametrize("asset_class", ["stock", "etf"])
-def test_canonical_sizing_uses_published_close_and_limits(tmp_path, asset_class):
+def test_lake_v2_sizing_uses_lake_close_and_limits(tmp_path, asset_class):
     from dataclasses import replace
-    from datetime import UTC, datetime
 
     from packages.application.tests.unit.process.strategy import (
         test_strategy_slice_builder_unit as daily_support,
     )
 
-    if asset_class == "etf":
-        from packages.application.tests.integration.test_published_paper_inputs import (
-            _publication,
-        )
-
-        canonical, _, datasets, inputs = _publication(tmp_path)
-        # The nightly release is built after the signal day's close.
-        canonical.publish(
-            datasets,
-            inputs.model_copy(
-                update={
-                    "source_cutoff": datetime(2026, 2, 13, 8, tzinfo=UTC),
-                    "code_hash": "f" * 64,
-                }
-            ),
-        )
-    else:
-        _, canonical, _ = daily_support._published(tmp_path, asset_class=asset_class)
-        from ditto_data.services.canonical_data import CanonicalDataset
-
-        bound = canonical.bind(scope_key="cn_stock")
-        canonical.publish(
-            {
-                name: CanonicalDataset(
-                    canonical.read(bound, name),
-                    table.date_column,
-                    table.key_columns,
-                    table.time_semantics,
-                )
-                for name, table in bound.manifest.datasets.items()
-            },
-            bound.manifest.inputs.model_copy(
-                update={
-                    "source_cutoff": datetime(2026, 2, 13, 8, tzinfo=UTC),
-                    "code_hash": "f" * 64,
-                }
-            ),
-        )
-    version = canonical.bind(scope_key=f"cn_{asset_class}").version_id
+    _, fx, _ = daily_support._published(tmp_path, asset_class=asset_class)
+    ds_key = "etf_daily" if asset_class == "etf" else "equity_daily"
+    version = fx.lake_market.version_id(ds_key)
     iid = 1_000_001 if asset_class == "stock" else 2_000_001
     baseline = _baseline()
     baseline = replace(
@@ -1137,7 +1100,7 @@ def test_canonical_sizing_uses_published_close_and_limits(tmp_path, asset_class)
     builder = manual_sizing.ManualSizingContextBuilder(
         account_query=_AccountBaselineQuery(baseline),
         market_query=mutable,
-        canonical_data=canonical,
+        lake_market=fx.lake_market,
     )
     sizing = builder.build(
         ManualSizingQuery(
@@ -1226,28 +1189,12 @@ def test_sizing_preserves_dated_minimum_after_cash_and_risk_caps():
         )
 
 
-def test_canonical_manual_sizing_requires_published_forward_fees(tmp_path):
+def test_lake_v2_manual_sizing_blocks_missing_instrument_close(tmp_path):
     from dataclasses import replace
 
-    from ditto_data.services.canonical_data import CanonicalDataset
-    from packages.application.tests.integration.test_published_paper_inputs import (
-        _publication,
-    )
+    from packages.application.tests.lake_v2_test_support import build_lake_fixture
 
-    canonical, _, datasets, inputs = _publication(tmp_path)
-    reference = datasets["etf_reference"]
-    frame = (
-        reference.frame.lazy()
-        .collect()
-        .with_columns(
-            pl.when(pl.col("field") == "min_commission")
-            .then(pl.lit("50"))
-            .otherwise(pl.col("value"))
-            .alias("value")
-        )
-    )
-    datasets["etf_reference"] = replace(reference, frame=frame)
-    identity = canonical.publish(datasets, inputs)
+    fx = build_lake_fixture(tmp_path)
     baseline = _baseline()
     baseline = replace(
         baseline,
@@ -1257,35 +1204,17 @@ def test_canonical_manual_sizing_requires_published_forward_fees(tmp_path):
     builder = manual_sizing.ManualSizingContextBuilder(
         account_query=_AccountBaselineQuery(baseline),
         market_query=_MarketQuery(pl.DataFrame()),
-        canonical_data=canonical,
+        lake_market=fx.lake_market,
     )
     query = ManualSizingQuery(
         account_id="paper-a",
         strategy_id="strategy-a",
         signal_date="2026-01-13",
         instrument_ids=(2_000_001,),
-        data_version_id=identity,
+        data_version_id="lake-v2:etf_daily:gen-1",
     )
-    context = builder.build(query).contexts[2_000_001]
-    result = ManualSizingService().size(
-        _request(
-            instrument_id=2_000_001,
-            target_weight=1,
-            nav=1010,
-            cash_available=1010,
-            instrument_rules=context.instrument_rules,
-        )
-    )
-    assert result.rounded_quantity == 0
-    datasets["etf_reference"] = CanonicalDataset(
-        frame.filter(pl.col("field") != "commission_rate"),
-        reference.date_column,
-        reference.key_columns,
-        reference.time_semantics,
-    )
-    identity = canonical.publish(datasets, inputs)
-    with pytest.raises(ValueError, match="commission_rate"):
-        builder.build(replace(query, data_version_id=identity))
+    with pytest.raises(AppProcessError):
+        builder.build(query)
 
 
 def test_manual_sizing_cannot_assume_unused_daily_buy_allowance():

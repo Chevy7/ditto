@@ -35,10 +35,6 @@ from ditto_data.sources.tushare.adapters.fundamental import (
     EARNINGS_EXPRESS_SCHEMA,
     EARNINGS_FORECAST_SCHEMA,
 )
-from ditto_data.sources.tushare.adapters.futures import (
-    FUTURES_BASIC_SCHEMA,
-    FUTURES_DAILY_SCHEMA,
-)
 from ditto_data.sources.tushare.processors.mappings import (
     ADJ_FACTOR_MAPPING,
     BALANCE_SHEET_MAPPING,
@@ -50,10 +46,7 @@ from ditto_data.sources.tushare.processors.mappings import (
     ETF_NAV_MAPPING,
     FINA_INDICATOR_MAPPING,
     FUND_ADJ_MAPPING,
-    FUND_PORTFOLIO_MAPPING,
     FUND_SHARE_MAPPING,
-    HK_HOLD_MAPPING,
-    HSGT_TOP10_MAPPING,
     INCOME_STATEMENT_MAPPING,
     LIMIT_LIST_MAPPING,
     MARGIN_TRADING_MAPPING,
@@ -131,8 +124,6 @@ def _frame_dtype_table() -> dict[str, dict[str, _DType]]:
     table: dict[str, dict[str, _DType]] = {
         "earnings_express": dict(EARNINGS_EXPRESS_SCHEMA),
         "earnings_forecast": dict(EARNINGS_FORECAST_SCHEMA),
-        "futures_basic": dict(FUTURES_BASIC_SCHEMA),
-        "futures_daily": dict(FUTURES_DAILY_SCHEMA),
         "calendar": {**_mapping_schema(CALENDAR_MAPPING), "exchange": pl.String},
         "adj_factor": _mapping_schema(ADJ_FACTOR_MAPPING),
         "fund_adj": _mapping_schema(FUND_ADJ_MAPPING),
@@ -142,7 +133,6 @@ def _frame_dtype_table() -> dict[str, dict[str, _DType]]:
         "etf_daily": _mapping_schema(DAILY_OHLCV_MAPPING),
         "index_daily": _mapping_schema(DAILY_OHLCV_MAPPING),
         "stock_limit": _mapping_schema(STOCK_LIMIT_MAPPING),
-        "etf_limit": _mapping_schema(STOCK_LIMIT_MAPPING),
         "limit_list": _mapping_schema(LIMIT_LIST_MAPPING),
         "balance_sheet": _mapping_schema(BALANCE_SHEET_MAPPING, add_pit=True),
         "income_statement": _mapping_schema(INCOME_STATEMENT_MAPPING, add_pit=True),
@@ -153,11 +143,8 @@ def _frame_dtype_table() -> dict[str, dict[str, _DType]]:
         "pledge_ratio": _mapping_schema(PLEDGE_RATIO_MAPPING, add_pit=True),
         "moneyflow": _mapping_schema(MONEYFLOW_MAPPING),
         "cyq_perf": _mapping_schema(CYQ_PERF_MAPPING),
-        "hk_hold": _mapping_schema(HK_HOLD_MAPPING),
-        "hsgt_top10": _mapping_schema(HSGT_TOP10_MAPPING),
         "top_list": _mapping_schema(TOP_LIST_MAPPING),
         "top_inst": {**_mapping_schema(TOP_INST_MAPPING), "seat_ordinal": pl.UInt32},
-        "fund_portfolio": _mapping_schema(FUND_PORTFOLIO_MAPPING),
         "corporate_actions": dict(_empty_corporate_actions().schema),
         "fx_daily": dict(FX_SOURCE_SCHEMA.schema),
         "commodity_daily": dict(COMMODITY_SOURCE_SCHEMA.schema),
@@ -181,7 +168,7 @@ def _type_check_columns(rules: DatasetRules) -> dict[str, str]:
 class TestTypeCheckWiring:
     @pytest.mark.parametrize(
         "dataset",
-        ["futures_basic", "futures_daily", "earnings_forecast", "earnings_express"],
+        ["earnings_forecast", "earnings_express"],
     )
     def test_previously_unchecked_identity_is_required(self, dataset: str) -> None:
         rules = _load_yml_specs()[dataset]

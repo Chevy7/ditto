@@ -381,7 +381,10 @@ async def get_historical_coverage(
     strategy_id: Annotated[str, Query(min_length=1)],
     strategy_version: Annotated[int, Query(gt=0)],
     options: Annotated[_HistoricalCoverageOptions, Depends()],
-    data_version_id: Annotated[str | None, Query(pattern="^[a-f0-9]{64}$")] = None,
+    data_version_id: Annotated[
+        str | None,
+        Query(pattern=r"^(?:[a-f0-9]{64}|lake-v2:[a-z0-9_]+:gen-[0-9]+)$"),
+    ] = None,
     parameter_overrides: Annotated[list[str] | None, Query()] = None,
 ) -> APIResponse[BacktestHistoricalCoverageResponse]:
     """Qualify an exact publication against the strategy's runtime inputs."""

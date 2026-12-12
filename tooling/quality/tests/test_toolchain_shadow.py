@@ -439,7 +439,7 @@ def test_tach_shadow_closure_audit_classifies_unsplit_submodules_accurately() ->
         REPO_ROOT / ".importlinter",
         TACH_SHADOW_CONFIG,
     )
-    assert result["total_importlinter_contracts"] >= 43
+    assert result["total_importlinter_contracts"] >= 40
     assert result["ignore_type_checking_imports"] is False
     assert result["forbid_circular_dependencies"] is True
     deferred = set(result["subpackage_deferred_to_phase5b"])

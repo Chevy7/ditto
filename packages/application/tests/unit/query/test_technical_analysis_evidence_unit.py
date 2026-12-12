@@ -1,14 +1,18 @@
-"""Exact technical-analysis evidence facade tests."""
+"""Lake v2 generation-bound Agent technical-analysis evidence facade tests."""
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from typing import cast
+from unittest.mock import MagicMock
 
 import pytest
-from ditto_application.catalog_freshness import aggregate_source_snapshot_ids
 from ditto_application.exceptions import AppQueryError
-from ditto_application.queries.evidence_contracts import EvidenceTemporalContext
+from ditto_application.lake_market import LakeMarketReader
+from ditto_application.queries.evidence_contracts import (
+    EvidenceTemporalContext,
+    aggregate_source_snapshot_ids,
+)
 from ditto_application.queries.technical_analysis import (
     TechnicalAnalysisFacade,
     TechnicalAnalysisRequest,
@@ -17,299 +21,148 @@ from ditto_application.queries.technical_analysis_evidence import (
     InstrumentTechnicalEvidenceQuery,
     InstrumentTechnicalEvidenceQueryFacade,
 )
-from ditto_data.catalog.contracts import DataAssetRef
-from ditto_data.catalog.source_snapshot import (
-    ProviderSnapshot,
-    ProviderSnapshotDraft,
-)
-from ditto_data.ingestion.partition_state import (
-    PartitionCheckpoint,
-    PartitionLifecycleEvent,
-    PartitionLifecycleStatus,
-)
-from ditto_features.technical_analysis.contracts import (
-    TechnicalAnalysisSnapshot,
-    TechnicalLevel,
-    TechnicalLevelKind,
-    TechnicalTimeframe,
-)
+from ditto_features.technical_analysis.contracts import TechnicalAnalysisSnapshot
 from ditto_kernel.identity import InstrumentId
 
-
-def _provider_snapshot(suffix: str, *, created_at: datetime) -> ProviderSnapshot:
-    return ProviderSnapshot.create(
-        ProviderSnapshotDraft(
-            dataset_id="stock_daily",
-            source="tushare",
-            request_start="2026-08-01",
-            request_end="2026-08-31",
-            schema_version="market.stock_daily.v1",
-            checksum=f"checksum-{suffix}",
-            canonical_asset=DataAssetRef("stock_daily", "market"),
-            request_parameters_hash=f"params-{suffix}",
-            response_metadata=(),
-            row_count=10,
-            payload_uri=f"evidence://retained/{suffix}",
-            payload_retained=True,
-            created_at=created_at,
-        )
-    )
+_DECISION = datetime(2026, 8, 31, 7, 0, tzinfo=UTC)
+_KNOWLEDGE = datetime(2026, 8, 31, 7, 5, tzinfo=UTC)
+_PUBLICATION = datetime(2026, 8, 31, 7, 0, tzinfo=UTC)
+_VALID_ID = "technical-analysis:sha256:" + "a" * 64
 
 
-def _checkpoint(snapshot: ProviderSnapshot) -> PartitionCheckpoint:
-    return PartitionCheckpoint(
-        chunk_id=f"chunk-{snapshot.checksum}",
-        dataset_id=snapshot.dataset_id,
-        source=snapshot.source,
-        request_start=snapshot.request_start,
-        request_end=snapshot.request_end,
-        status=PartitionLifecycleStatus.COMPLETE,
-        payload_id=f"payload:{snapshot.checksum}:synthetic:{snapshot.snapshot_id}",
-        complete_evidence_id=snapshot.snapshot_id,
-        error_code=None,
-        updated_at=snapshot.created_at,
-    )
-
-
-class _Snapshots:
-    def __init__(self, snapshots: tuple[ProviderSnapshot, ...]) -> None:
-        self._snapshots = snapshots
-
-    def list_snapshots(
+class _StubTechnical:
+    def __init__(
         self,
         *,
-        dataset_id: str | None = None,
-        source: str | None = None,
-        canonical_asset: DataAssetRef | None = None,
-        covering_date: date | None = None,
-        dataset_ids: tuple[str, ...] | None = None,
-    ) -> tuple[ProviderSnapshot, ...]:
-        return tuple(
-            item
-            for item in self._snapshots
-            if (dataset_id is None or item.dataset_id == dataset_id)
-            and (source is None or item.source == source)
-            and (canonical_asset is None or item.canonical_asset == canonical_asset)
-        )
-
-    def get_snapshot(self, snapshot_id: str) -> ProviderSnapshot | None:
-        return next(
-            (item for item in self._snapshots if item.snapshot_id == snapshot_id),
-            None,
-        )
-
-    def get_observed_at(self, snapshot_id: str) -> datetime | None:
-        # 协议最小实现：本测试不依赖 catalog 观察时间。
-        return None
-
-    def get_predecessor(self, snapshot_id: str) -> str | None:
-        # 协议最小实现：本测试不依赖前驱快照链。
-        return None
-
-
-class _Lifecycle:
-    def __init__(self, snapshots: tuple[ProviderSnapshot, ...]) -> None:
-        self._snapshots = snapshots
-
-    def get_latest_checkpoint(self, chunk_id: str) -> PartitionCheckpoint | None:
-        return self._checkpoint_for(chunk_id)
-
-    def get_checkpoint(self, chunk_id: str) -> PartitionCheckpoint | None:
-        return self._checkpoint_for(chunk_id)
-
-    def list_incomplete(
-        self,
-        *,
-        dataset_id: str | None = None,
-        source: str | None = None,
-    ) -> tuple[PartitionCheckpoint, ...]:
-        del source
-        return tuple(
-            checkpoint
-            for snapshot in self._snapshots
-            if (dataset_id is None or snapshot.dataset_id == dataset_id)
-            and (checkpoint := _checkpoint(snapshot)).status
-            is not PartitionLifecycleStatus.COMPLETE
-        )
-
-    def list_complete(
-        self,
-        *,
-        dataset_id: str | None = None,
-        source: str | None = None,
-        complete_evidence_id: str | None = None,
-    ) -> tuple[PartitionCheckpoint, ...]:
-        del source
-        return tuple(
-            _checkpoint(snapshot)
-            for snapshot in self._snapshots
-            if dataset_id is None or snapshot.dataset_id == dataset_id
-        )
-
-    def list_events(self, chunk_id: str) -> tuple[PartitionLifecycleEvent, ...]:
-        # 协议最小实现：审计事件不参与快照完成度判定。
-        return ()
-
-    def _checkpoint_for(self, chunk_id: str) -> PartitionCheckpoint | None:
-        return next(
-            (
-                _checkpoint(snapshot)
-                for snapshot in self._snapshots
-                if _checkpoint(snapshot).chunk_id == chunk_id
-            ),
-            None,
-        )
-
-
-def _snapshot(request: TechnicalAnalysisRequest) -> TechnicalAnalysisSnapshot:
-    return TechnicalAnalysisSnapshot(
-        snapshot_id="technical-analysis:sha256:" + "a" * 64,
-        input_hash="b" * 64,
-        spec_hash="c" * 64,
-        registry_version="technical-indicator-registry.v1",
-        instrument_id=request.instrument_id,
-        instrument_name=request.instrument_name,
-        as_of=request.as_of,
-        knowledge_cutoff=request.knowledge_cutoff,
-        publication_cutoff=request.publication_cutoff,
-        source_snapshot_ids=request.source_snapshot_ids,
-        status="ready",
-        last_visible_bar_at=request.as_of,
-        last_computed_bar_at=request.as_of,
-        readings=(),
-        levels=(
-            TechnicalLevel(
-                timeframe=TechnicalTimeframe.DAILY,
-                kind=TechnicalLevelKind.SUPPORT,
-                price=97.5,
-                confidence=0.75,
-                touches=3,
-                window=60,
-                algorithm_version="support-resistance.v1",
-            ),
-        ),
-        timeframe_summaries=(),
-        conflicts=(),
-        missing_inputs=(),
-        warnings=(),
-        selection_run_id=request.selection_run_id,
-        research_case_id=request.research_case_id,
-        portfolio_snapshot_id=request.portfolio_snapshot_id,
-    )
-
-
-class _TechnicalFacade:
-    def __init__(self) -> None:
+        override_ids: tuple[str, ...] | None = None,
+        snapshot_id: str = _VALID_ID,
+    ) -> None:
         self.requests: list[TechnicalAnalysisRequest] = []
+        self._override_ids = override_ids
+        self._snapshot_id = snapshot_id
 
     def get_snapshot(
-        self,
-        request: TechnicalAnalysisRequest,
+        self, request: TechnicalAnalysisRequest
     ) -> TechnicalAnalysisSnapshot:
         self.requests.append(request)
-        return _snapshot(request)
+        return TechnicalAnalysisSnapshot(
+            snapshot_id=self._snapshot_id,
+            input_hash="b" * 64,
+            spec_hash="c" * 64,
+            registry_version="technical-analysis.v1",
+            instrument_id=request.instrument_id,
+            instrument_name=request.instrument_name,
+            as_of=request.as_of,
+            knowledge_cutoff=request.knowledge_cutoff,
+            publication_cutoff=request.publication_cutoff,
+            source_snapshot_ids=(
+                self._override_ids
+                if self._override_ids is not None
+                else request.source_snapshot_ids
+            ),
+            status="ready",
+            last_visible_bar_at=request.as_of,
+            last_computed_bar_at=request.as_of,
+            readings=(),
+            levels=(),
+            timeframe_summaries=(),
+            conflicts=(),
+            missing_inputs=(),
+            warnings=(),
+            selection_run_id=request.selection_run_id,
+            research_case_id=request.research_case_id,
+            portfolio_snapshot_id=request.portfolio_snapshot_id,
+        )
+
+
+def _lake_market(
+    *,
+    asset_class: str = "stock",
+    has_watermark: bool = True,
+) -> LakeMarketReader:
+    mock = MagicMock(spec=LakeMarketReader)
+    mock.control_store = MagicMock()
+    master = MagicMock()
+    master.asset_class = asset_class
+    mock.control_store.get_instrument.return_value = master
+    mock.control_store.get_watermark.return_value = object() if has_watermark else None
+    mock.version_id.side_effect = lambda key: f"lake-v2:{key}:gen-1"
+    return cast(LakeMarketReader, mock)
+
+
+def _query() -> InstrumentTechnicalEvidenceQuery:
+    return InstrumentTechnicalEvidenceQuery(
+        instrument_id=InstrumentId(600519),
+        instrument_name="贵州茅台",
+        instrument_code="600519.SH",
+    )
 
 
 def _context(snapshot_set_id: str) -> EvidenceTemporalContext:
     return EvidenceTemporalContext(
-        decision_time=datetime(2026, 8, 31, 9, tzinfo=UTC),
-        knowledge_cutoff=datetime(2026, 8, 31, 8, tzinfo=UTC),
-        publication_cutoff=datetime(2026, 8, 31, 7, tzinfo=UTC),
+        decision_time=_DECISION,
+        knowledge_cutoff=_KNOWLEDGE,
+        publication_cutoff=_PUBLICATION,
         source_snapshot_id=snapshot_set_id,
     )
 
 
-def _facade(
-    snapshots: tuple[ProviderSnapshot, ...],
-) -> tuple[InstrumentTechnicalEvidenceQueryFacade, _TechnicalFacade]:
-    technical = _TechnicalFacade()
-    return (
-        InstrumentTechnicalEvidenceQueryFacade(
-            snapshots=_Snapshots(snapshots),
-            lifecycle=_Lifecycle(snapshots),
-            # TechnicalAnalysisFacade 是具体类（组合 snapshot_reader+query），
-            # 无法结构化伪装；evidence facade 只消费 get_snapshot(request)，
-            # fake 即该边界的记录器，此单点窄化注入安全。
-            technical_analysis=cast(TechnicalAnalysisFacade, technical),
+@pytest.mark.pit
+def test_technical_evidence_binds_lake_v2_generation_for_stock_and_etf() -> None:
+    snap_ids = ("lake-v2:equity_daily:gen-1",)
+    set_id = aggregate_source_snapshot_ids(snap_ids)
+    assert set_id is not None
+    stub = _StubTechnical()
+    facade = InstrumentTechnicalEvidenceQueryFacade(
+        lake_market=_lake_market(asset_class="stock"),
+        technical_analysis=cast(TechnicalAnalysisFacade, stub),
+    )
+
+    result = facade.get_evidence(query=_query(), context=_context(set_id))
+
+    assert result.source_snapshot_ids == snap_ids
+    assert stub.requests[0].source_snapshot_ids == snap_ids
+
+
+def test_technical_evidence_fails_closed_without_lake_watermark() -> None:
+    facade = InstrumentTechnicalEvidenceQueryFacade(
+        lake_market=_lake_market(has_watermark=False),
+        technical_analysis=cast(TechnicalAnalysisFacade, _StubTechnical()),
+    )
+
+    with pytest.raises(AppQueryError, match="lake_watermark_missing"):
+        facade.get_evidence(query=_query(), context=_context("snapshot-set:any"))
+
+
+def test_technical_evidence_fails_closed_on_host_snapshot_mismatch() -> None:
+    facade = InstrumentTechnicalEvidenceQueryFacade(
+        lake_market=_lake_market(),
+        technical_analysis=cast(TechnicalAnalysisFacade, _StubTechnical()),
+    )
+
+    with pytest.raises(AppQueryError, match="host_snapshot_set_does_not_match"):
+        facade.get_evidence(query=_query(), context=_context("snapshot-set:stale"))
+
+
+def test_technical_evidence_fails_closed_on_provenance_or_hash_drift() -> None:
+    set_id = aggregate_source_snapshot_ids(("lake-v2:equity_daily:gen-1",))
+    assert set_id is not None
+    drifted = InstrumentTechnicalEvidenceQueryFacade(
+        lake_market=_lake_market(),
+        technical_analysis=cast(
+            TechnicalAnalysisFacade,
+            _StubTechnical(override_ids=("lake-v2:equity_daily:other",)),
         ),
-        technical,
     )
+    with pytest.raises(AppQueryError, match="source_snapshot_set"):
+        drifted.get_evidence(query=_query(), context=_context(set_id))
 
-
-def test_evidence_computes_exact_snapshot_and_preserves_only_recorded_levels() -> None:
-    snapshots = (
-        _provider_snapshot("stock", created_at=datetime(2026, 8, 31, 6, tzinfo=UTC)),
-    )
-    facade, technical = _facade(snapshots)
-    snapshot_set_id = aggregate_source_snapshot_ids((snapshots[0].snapshot_id,))
-    assert snapshot_set_id is not None
-
-    result = facade.get_evidence(
-        query=InstrumentTechnicalEvidenceQuery(
-            instrument_id=InstrumentId(600519),
-            instrument_name="贵州茅台",
-            instrument_code="600519.SH",
-            selection_run_id="selection-run:sha256:" + "e" * 64,
+    bad_hash = InstrumentTechnicalEvidenceQueryFacade(
+        lake_market=_lake_market(),
+        technical_analysis=cast(
+            TechnicalAnalysisFacade,
+            _StubTechnical(snapshot_id="technical-analysis:not-a-hash"),
         ),
-        context=_context(snapshot_set_id),
     )
-
-    assert result.snapshot_id == "technical-analysis:sha256:" + "a" * 64
-    assert result.payload.value["levels"] == (
-        {
-            "algorithm_version": "support-resistance.v1",
-            "confidence": 0.75,
-            "kind": "support",
-            "price": 97.5,
-            "timeframe": "daily",
-            "touches": 3,
-            "window": 60,
-        },
-    )
-    assert tuple(item.artifact_kind for item in result.artifact_refs) == (
-        "technical_analysis_snapshot",
-    )
-    assert technical.requests[0].source_snapshot_ids == (snapshots[0].snapshot_id,)
-    assert technical.requests[0].spec.timeframes == ("daily", "weekly")
-
-
-def test_evidence_rejects_host_snapshot_mismatch_before_computation() -> None:
-    facade, technical = _facade(
-        (_provider_snapshot("stock", created_at=datetime(2026, 8, 31, 6, tzinfo=UTC)),)
-    )
-
-    with pytest.raises(AppQueryError, match="snapshot"):
-        facade.get_evidence(
-            query=InstrumentTechnicalEvidenceQuery(
-                instrument_id=InstrumentId(600519),
-                instrument_name="贵州茅台",
-                instrument_code="600519.SH",
-            ),
-            context=_context("snapshot-future"),
-        )
-
-    assert technical.requests == []
-
-
-def test_evidence_ignores_snapshots_created_after_the_knowledge_cutoff() -> None:
-    historical = _provider_snapshot(
-        "historical", created_at=datetime(2026, 8, 31, 5, tzinfo=UTC)
-    )
-    late = _provider_snapshot(
-        "latest", created_at=datetime(2026, 8, 31, 8, 30, tzinfo=UTC)
-    )
-    facade, technical = _facade((historical, late))
-    historical_set = aggregate_source_snapshot_ids((historical.snapshot_id,))
-    assert historical_set is not None
-
-    result = facade.get_evidence(
-        query=InstrumentTechnicalEvidenceQuery(
-            instrument_id=InstrumentId(600519),
-            instrument_name="贵州茅台",
-            instrument_code="600519.SH",
-        ),
-        context=_context(historical_set),
-    )
-
-    assert technical.requests[0].source_snapshot_ids == (historical.snapshot_id,)
-    assert result.source_snapshot_ids == (historical.snapshot_id,)
+    with pytest.raises(AppQueryError, match="sha256"):
+        bad_hash.get_evidence(query=_query(), context=_context(set_id))
