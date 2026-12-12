@@ -1,7 +1,15 @@
-export { ActionsSection } from "./actions-section";
-export { AlertsAndIndicesSection } from "./alerts-indices-section";
-export { BannerSection } from "./banner-section";
-export { FindingsAndHealthSection } from "./findings-health-section";
-export { HomePage } from "./home-page";
-export { PulseSection } from "./pulse-section";
-export { SignalsSection } from "./signals-section";
+export {
+	HomePage,
+	type HomePageProps,
+	type TodayQuickChartSlotProps,
+	type TodayQuickChartTarget,
+} from "./home-page";
+export { TodayAccountSection, type TodayAccountSectionProps } from "./today-account-section";
+export {
+	RECENT_RESEARCH_STORAGE_KEY,
+	type RecentResearchSnapshot,
+	readRecentResearchSnapshot,
+	TodayContinueRail,
+	type TodayContinueRailProps,
+} from "./today-continue-rail";
+export { TodayMacroStrip, type TodayMacroStripProps } from "./today-macro-strip";

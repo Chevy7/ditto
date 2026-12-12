@@ -7,12 +7,11 @@ import {
 	type InstrumentCatalogFilter,
 } from "@/features/instruments";
 import {
-	ASharesPage as ASharesView,
-	H10RatesPanel,
 	type MarketAssetLatestDates,
 	type MarketCatalog,
 	type MarketCatalogInstrument,
 	MarketsPage as MarketsView,
+	type MarketsViewMode,
 	WatchlistPage as WatchlistView,
 } from "@/features/markets";
 import { useCurrentMarketContext } from "@/workflows/market-context";
@@ -60,38 +59,34 @@ function useMarketObservationDates() {
 	});
 }
 
-function dateDaysBefore(date: string, days: number): string {
-	const parsed = new Date(`${date}T00:00:00Z`);
-	parsed.setUTCDate(parsed.getUTCDate() - days);
-	return parsed.toISOString().slice(0, 10);
-}
-
-/** Cross-feature composition for the top-level Markets overview. */
-export function MarketsPage() {
+/** Cross-feature composition for the Markets v2 three-view overview. */
+export function MarketsPage({
+	view = "macro",
+	onViewChange,
+}: {
+	readonly view?: MarketsViewMode;
+	readonly onViewChange?: (next: MarketsViewMode) => void;
+} = {}) {
 	const catalogQuery = useMarketCatalog({ limit: 100 });
 	const summaryQuery = useMarketCatalogSummary();
 	const contextQuery = useCurrentMarketContext();
 	const observationQuery = useMarketObservationDates();
-	const today = new Intl.DateTimeFormat("sv-SE", {
-		timeZone: "Asia/Shanghai",
-	}).format(new Date());
 	return (
 		<MarketsView
 			catalogQuery={catalogQuery}
 			summaryQuery={summaryQuery}
 			contextQuery={contextQuery}
 			etfCandidates={<ETFCandidates />}
-			h10Rates={<H10RatesPanel startDate={dateDaysBefore(today, 27)} endDate={today} />}
 			observationQuery={observationQuery}
+			view={view}
+			{...(onViewChange ? { onViewChange } : {})}
+			renderQuickChartSplit={({ children, open, target, onClose, returnFocusEl }) => (
+				<LinkedQuickChartWorkflow open={open} target={target} onClose={onClose} returnFocusEl={returnFocusEl ?? null}>
+					{children}
+				</LinkedQuickChartWorkflow>
+			)}
 		/>
 	);
-}
-
-/** Cross-feature composition for the A-share identity catalog. */
-export function ASharesPage() {
-	const catalog = useMarketCatalog({ assetClass: "stock", isActive: true, limit: 100 });
-	const summaryQuery = useMarketCatalogSummary({ assetClass: "stock", isActive: true });
-	return <ASharesView catalog={catalog} summaryQuery={summaryQuery} />;
 }
 
 /** Cross-feature composition for the browser-local watchlist. */

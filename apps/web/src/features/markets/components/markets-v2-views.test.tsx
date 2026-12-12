@@ -1,0 +1,313 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { HttpResponse, http } from "msw";
+import type { ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useQueryClockStore } from "@/features/shell";
+import { marketsHandlers } from "@/mocks/handlers/markets";
+import { server } from "@/mocks/server";
+import { MarketsEtfView } from "./markets-etf-view";
+import { MarketsIndustryView } from "./markets-industry-view";
+import { MarketsMacroView } from "./markets-macro-view";
+
+vi.mock("@tanstack/react-router", () => ({
+	Link: ({
+		to,
+		params,
+		search,
+		children,
+		...rest
+	}: {
+		to: string;
+		params?: Record<string, string>;
+		search?: Record<string, string>;
+		children?: ReactNode;
+		[key: string]: unknown;
+	}) => {
+		let href = to;
+		if (params) {
+			for (const [k, v] of Object.entries(params)) href = href.replace(`$${k}`, v);
+		}
+		if (search && Object.keys(search).length > 0) href = `${href}?${new URLSearchParams(search).toString()}`;
+		return (
+			<a href={href} {...rest}>
+				{children}
+			</a>
+		);
+	},
+}));
+
+function createWrapper() {
+	const qc = new QueryClient({
+		defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
+	});
+	return ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+}
+
+describe("Markets v2 three views", () => {
+	beforeEach(() => {
+		window.localStorage.clear();
+		useQueryClockStore.getState().reset();
+		server.use(...marketsHandlers);
+	});
+
+	it("renders all 4 macro quadrants, switches lookback windows, and responds to QueryClock time-travel", async () => {
+		render(<MarketsMacroView />, { wrapper: createWrapper() });
+
+		expect(await screen.findByTestId("macro-quadrant-erp")).toHaveTextContent("6.18%");
+		expect(screen.getByTestId("macro-quadrant-spread")).toHaveTextContent("7.215");
+		expect(screen.getByTestId("macro-quadrant-liquidity")).toHaveTextContent("5,840.2");
+		expect(screen.getByTestId("macro-quadrant-sentiment")).toHaveTextContent("IM");
+		expect(screen.getByTestId("macro-alfred-vintages")).toHaveTextContent("PAYEMS");
+		expect(screen.getByTestId("macro-alfred-vintages")).toHaveTextContent("−45");
+
+		// Switch lookback window 10Y -> 3Y -> 5Y
+		fireEvent.click(screen.getByTestId("macro-lookback-3y"));
+		expect(await screen.findByTestId("macro-lookback-3y")).toHaveAttribute("aria-pressed", "true");
+		fireEvent.click(screen.getByTestId("macro-lookback-5y"));
+		expect(await screen.findByTestId("macro-lookback-5y")).toHaveAttribute("aria-pressed", "true");
+
+		// Switch global QueryClock into historical PIT date -> refetches initial ALFRED value
+		act(() => {
+			useQueryClockStore.getState().enterHistorical("2026-09-15", "POST_CLOSE");
+		});
+		expect(await screen.findByText("5.62%")).toBeInTheDocument();
+	});
+
+	it("handles macro error retry and empty data_available=false fallback cleanly", async () => {
+		let failFirst = true;
+		server.use(
+			http.get("*/api/v1/markets/macro-quadrants", () => {
+				if (failFirst) {
+					failFirst = false;
+					return HttpResponse.json({ detail: "macro unavailable" }, { status: 500 });
+				}
+				return HttpResponse.json({
+					success: true,
+					data: {
+						clock: null,
+						lookback_years: 10,
+						data_available: false,
+						q1_erp_bands: {
+							index_code: "000300.SH",
+							latest_erp: null,
+							latest_pe_ttm: null,
+							latest_cn_10y_yield: null,
+							p20: null,
+							p50: null,
+							p80: null,
+							current_percentile_rank: null,
+							points: [],
+						},
+						q2_cn_us_spread: {
+							latest_cn_10y: null,
+							latest_us_10y: null,
+							latest_spread: null,
+							latest_usdcny: null,
+							fx_symbol: "USDCNY",
+							points: [],
+						},
+						q3_fed_liquidity: {
+							latest_fed_net_liquidity_bn_usd: null,
+							latest_real_yield_10y: null,
+							latest_gold_close: null,
+							latest_nasdaq_close: null,
+							points: [],
+						},
+						q4_futures_sentiment: {
+							latest_basis: [{ product: "IM", annualized_basis_rate: null }],
+							latest_small_cap_turnover_share: null,
+							latest_limit_up_count: 0,
+							latest_limit_down_count: 0,
+							latest_broken_limit_count: 0,
+							basis_series: [],
+							alfred_vintages: [],
+						},
+					},
+				});
+			}),
+		);
+
+		render(<MarketsMacroView />, { wrapper: createWrapper() });
+		expect(await screen.findByText("宏观四象限数据加载失败")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: /重试/ }));
+		expect(await screen.findByText(/零伪造填补/)).toBeInTheDocument();
+		expect(screen.getByText(/暂无新增 ALFRED 宏观修订记录/)).toBeInTheDocument();
+	});
+
+	it("switches SW L1 industry heatmap modes, drills down via canvas & buttons, sorts columns, and restores state", async () => {
+		const onToggleQuickChart = vi.fn();
+		render(<MarketsIndustryView onToggleQuickChart={onToggleQuickChart} />, { wrapper: createWrapper() });
+
+		// Wait for treemap canvas & industry table
+		const canvas = await screen.findByTestId("industry-treemap-canvas");
+		expect(screen.getByTestId("industry-area-amount")).toHaveAttribute("aria-pressed", "true");
+
+		// Toggle area mode to 流通市值 (circ_mv) & color mode to 行业主力净流
+		fireEvent.click(screen.getByTestId("industry-area-circ_mv"));
+		expect(screen.getByTestId("industry-area-circ_mv")).toHaveAttribute("aria-pressed", "true");
+		fireEvent.click(screen.getByTestId("industry-color-industry_net_flow"));
+		expect(screen.getByTestId("industry-color-industry_net_flow")).toHaveAttribute("aria-pressed", "true");
+
+		// Click canvas node drills into top industry, then click back to verify canvas-click path too
+		fireEvent.click(canvas, { clientX: 20, clientY: 20 });
+		expect(screen.getByTestId("industry-drilldown-header")).toBeInTheDocument();
+		fireEvent.click(screen.getByTestId("industry-drilldown-back"));
+
+		// Drill into 电子 industry via keyboard-accessible button
+		fireEvent.click(screen.getByTestId("industry-drill-801080.SI"));
+		const breadthHeader = screen.getByTestId("industry-drilldown-header");
+		expect(breadthHeader).toHaveTextContent("电子");
+		expect(breadthHeader).toHaveTextContent("涨 320");
+		expect(breadthHeader).toHaveTextContent("龙头集中度");
+
+		// Constituent DittoTable renders distinct badges for flat_zero, suspended, missing_quote
+		const table = screen.getByRole("table", { name: /电子 成分股/ });
+		expect(within(table).getByText("宁德时代")).toBeInTheDocument();
+		expect(within(table).getByText("0.00% 平盘")).toBeInTheDocument();
+		expect(within(table).getByText("停牌")).toBeInTheDocument();
+		expect(within(table).getByText("缺值")).toBeInTheDocument();
+
+		// Sort constituent columns to verify numeric & status accessors
+		fireEvent.click(within(table).getByRole("button", { name: "收盘价" }));
+		fireEvent.click(within(table).getByRole("button", { name: "涨跌幅" }));
+		fireEvent.click(within(table).getByRole("button", { name: "成交额" }));
+
+		// Click constituent node on canvas in drilled mode -> toggles quick chart
+		fireEvent.click(screen.getByTestId("industry-treemap-canvas"), { clientX: 20, clientY: 20 });
+		expect(onToggleQuickChart).toHaveBeenCalled();
+
+		// Press Space on active constituent row triggers linked quick-chart split
+		const firstRow = screen.getAllByTestId("ditto-table-row")[0]!;
+		fireEvent.keyDown(firstRow, { key: " " });
+		expect(onToggleQuickChart).toHaveBeenCalledTimes(2);
+
+		// Click Back -> strictly preserves area mode (circ_mv), color mode (industry_net_flow), and selected industry highlight
+		fireEvent.click(screen.getByTestId("industry-drilldown-back"));
+		expect(screen.getByTestId("industry-area-circ_mv")).toHaveAttribute("aria-pressed", "true");
+		expect(screen.getByTestId("industry-color-industry_net_flow")).toHaveAttribute("aria-pressed", "true");
+		expect(screen.getByTestId("industry-selected-badge")).toHaveTextContent("电子");
+	});
+
+	it("handles industry heatmap error retry and unclassified/suspect-jump statuses", async () => {
+		let failFirst = true;
+		server.use(
+			http.get("*/api/v1/markets/industry-heatmap", () => {
+				if (failFirst) {
+					failFirst = false;
+					return HttpResponse.json({ detail: "heatmap fail" }, { status: 500 });
+				}
+				return HttpResponse.json({
+					success: true,
+					data: {
+						trade_date: "2026-12-10",
+						data_available: true,
+						industries: [
+							{
+								industry_code: "UNCLASSIFIED",
+								industry_name: "未归类",
+								total_amount: 1.5e12,
+								total_circ_mv: 50000,
+								weighted_pct_change: null,
+								industry_net_flow: -2500,
+								up_count: 0,
+								down_count: 1,
+								flat_count: 0,
+								suspended_count: 0,
+								missing_quote_count: 0,
+								leader_concentration: null,
+								constituents: [
+									{
+										instrument_id: 9001,
+										ts_code: "900001.BJ",
+										name: "异常样本股",
+										status: "unclassified",
+										close: 12.3,
+										pct_change: -0.02,
+										amount: 15000,
+										circ_mv: 50000,
+										industry_net_flow: -2500,
+										adj_status: "SUSPECT_JUMP",
+									},
+								],
+							},
+						],
+					},
+				});
+			}),
+		);
+
+		render(<MarketsIndustryView />, { wrapper: createWrapper() });
+		expect(await screen.findByText("申万行业热力图加载失败")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: /重试/ }));
+		expect(await screen.findByText("异常样本股")).toBeInTheDocument();
+		// Expand columns via preset or customizer to verify adj_status & industry_net_flow
+		fireEvent.click(screen.getByTestId("ditto-table-customize-columns"));
+		fireEvent.click(screen.getByLabelText("行业主力净流"));
+		fireEvent.click(screen.getByLabelText("复权状态"));
+		expect(screen.getByText("复权隔离")).toBeInTheDocument();
+	});
+
+	it("renders 6-bucket ETF rotation matrix, exercises all column sorts & error retry, and triggers Space quick-chart", async () => {
+		const onToggleQuickChart = vi.fn();
+		render(<MarketsEtfView onToggleQuickChart={onToggleQuickChart} />, { wrapper: createWrapper() });
+
+		expect(await screen.findByTestId("etf-bucket-all")).toBeInTheDocument();
+		expect(screen.getByTestId("etf-bucket-cross_border_qdii")).toHaveTextContent("跨境 QDII");
+		expect(screen.getByText("沪深300ETF")).toBeInTheDocument();
+		expect(screen.getByText("纳指ETF")).toBeInTheDocument();
+		expect(screen.getByTestId("etf-qdii-lag-1000040")).toHaveTextContent("T-2");
+		expect(screen.getByText("T-0")).toBeInTheDocument();
+
+		// Exercise column sorts across ETF momentum preset columns
+		for (const colName of ["ETF", "当日", "5D", "20D", "60D", "斜率 R²", "近5日净申赎", "折溢价", "QDII 净值滞后"]) {
+			fireEvent.click(screen.getByRole("button", { name: colName }));
+		}
+
+		// Open column customizer and ensure all remaining columns are checked
+		fireEvent.click(screen.getByTestId("ditto-table-customize-columns"));
+		for (const label of ["资产大类", "最新价", "YTD", "20D 波动率", "交收", "成交额"]) {
+			const box = screen.getByLabelText(label) as HTMLInputElement;
+			if (!box.checked) fireEvent.click(box);
+		}
+		fireEvent.click(screen.getByRole("button", { name: "资产大类" }));
+		fireEvent.click(screen.getByRole("button", { name: "最新价" }));
+		fireEvent.click(screen.getByRole("button", { name: "YTD" }));
+		fireEvent.click(screen.getByRole("button", { name: "20D 波动率" }));
+		fireEvent.click(screen.getByRole("button", { name: "交收" }));
+		fireEvent.click(screen.getByRole("button", { name: "成交额" }));
+
+		// Filter to 跨境 QDII bucket
+		fireEvent.click(screen.getByTestId("etf-bucket-cross_border_qdii"));
+		expect(screen.queryByText("沪深300ETF")).toBeNull();
+		expect(screen.getByText("纳指ETF")).toBeInTheDocument();
+
+		// Space triggers quick chart
+		const rows = screen.getAllByTestId("ditto-table-row");
+		fireEvent.keyDown(rows[0]!, { key: " " });
+		expect(onToggleQuickChart).toHaveBeenCalledWith(
+			expect.objectContaining({ instrumentId: 1000040, ticker: "513100.SH" }),
+			expect.anything(),
+		);
+	});
+
+	it("handles ETF rotation error retry cleanly", async () => {
+		let failFirst = true;
+		server.use(
+			http.get("*/api/v1/markets/etf-rotation", () => {
+				if (failFirst) {
+					failFirst = false;
+					return HttpResponse.json({ detail: "etf fail" }, { status: 500 });
+				}
+				return HttpResponse.json({
+					success: true,
+					data: { trade_date: "2026-12-10", data_available: false, groups: [] },
+				});
+			}),
+		);
+		render(<MarketsEtfView />, { wrapper: createWrapper() });
+		expect(await screen.findByText("ETF 轮动矩阵加载失败")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: /重试/ }));
+		expect(await screen.findByText("当前资产大类下暂无 ETF 行情数据")).toBeInTheDocument();
+	});
+});

@@ -8,6 +8,11 @@ import {
 	type IndicatorSeriesRange,
 } from "../api/indicator-overlays";
 import {
+	type FundamentalIndicatorsRequest,
+	fetchInstrumentIndicators,
+	fetchInstrumentRiskProfile,
+} from "../api/instrument-risk";
+import {
 	fetchInstrumentBars,
 	fetchInstrumentIdentity,
 	type InstrumentBarRange,
@@ -61,6 +66,10 @@ export const instrumentKeys = {
 			? ([...instrumentKeys.all, id, "etf-nav", range, clock] as const)
 			: ([...instrumentKeys.all, id, "etf-nav", range] as const),
 	profile: (id: string, range: CapitalProfileRange) => [...instrumentKeys.all, id, "capital-profile", range] as const,
+	riskProfile: (id: string, windowDays: number, clock: QueryClockKey) =>
+		[...instrumentKeys.all, id, "risk-profile", windowDays, clock] as const,
+	fundamentals: (id: string, range: FundamentalIndicatorsRequest, clock: QueryClockKey) =>
+		[...instrumentKeys.all, id, "fundamentals", range, clock] as const,
 };
 
 export function useInstrumentDetail(id: string) {
@@ -120,5 +129,37 @@ export function useCapitalProfile(id: string, range: CapitalProfileRange) {
 		queryKey: instrumentKeys.profile(id, range),
 		queryFn: () => fetchCapitalProfile(parseInstrumentId(id), range),
 		enabled: hasValidId(id) && range.allowExperimental && range.startDate.length > 0 && range.endDate.length > 0,
+	});
+}
+
+export function useInstrumentRiskProfile(id: string, windowDays = 30) {
+	const clock = useActiveQueryClockKey();
+	const clockParams = toQueryClockParams(clock);
+	return useQuery({
+		queryKey: instrumentKeys.riskProfile(id, windowDays, clock),
+		queryFn: () =>
+			fetchInstrumentRiskProfile(id, {
+				windowDays,
+				...(clockParams ? { asOfDate: clockParams.as_of_date, phase: clockParams.phase } : {}),
+			}),
+		enabled: hasValidId(id),
+		staleTime: 60_000,
+	});
+}
+
+export function useInstrumentFundamentals(id: string, range: FundamentalIndicatorsRequest) {
+	const clock = useActiveQueryClockKey();
+	const effectiveAsOf = range.asOfDate ?? (clock.mode === "historical" && clock.asOfDate ? clock.asOfDate : undefined);
+	const effectiveEnd = clampIndicatorEndDate(range.endDate, clock);
+	const effectiveRange: FundamentalIndicatorsRequest = {
+		...range,
+		endDate: effectiveEnd,
+		...(effectiveAsOf ? { asOfDate: effectiveAsOf } : {}),
+	};
+	return useQuery({
+		queryKey: instrumentKeys.fundamentals(id, effectiveRange, clock),
+		queryFn: () => fetchInstrumentIndicators(id, effectiveRange),
+		enabled: hasValidId(id) && effectiveRange.startDate.length > 0 && effectiveRange.endDate.length > 0,
+		staleTime: 60_000,
 	});
 }

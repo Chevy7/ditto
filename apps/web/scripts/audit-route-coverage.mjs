@@ -16,8 +16,6 @@ const EXPECTED_PRODUCT_ROUTES = [
 	"/",
 	"/instruments/$id",
 	"/markets",
-	"/markets/a-shares",
-	"/markets/industries",
 	"/markets/screener",
 	"/markets/watchlist",
 	"/portfolio",
@@ -53,6 +51,8 @@ const ALLOWED_NON_PRODUCT_ROUTES = ["/research/node-descriptors", "/instruments"
 
 const RETIRED_ROUTES = [
 	"/showcase",
+	"/markets/a-shares",
+	"/markets/industries",
 	"/system/jobs",
 	"/system/audit",
 	"/system/agent",

@@ -125,6 +125,7 @@ test.describe.serial("Workstation v2 (Batch 1A-2) shell, Graphite G, QueryClock,
 		await expect(banner).toBeVisible();
 		await expect(banner).toContainText("历史时点视图");
 		await expect(banner).toContainText("严禁剧透未来");
+		await page.keyboard.press("Escape");
 		await page.getByTestId("query-clock-banner-return-live").click();
 		await expect(banner).toHaveCount(0);
 

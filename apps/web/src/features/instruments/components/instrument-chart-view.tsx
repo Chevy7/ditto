@@ -4,6 +4,7 @@ import type { BarPeriod, CockpitBar } from "@/components/chart/cockpit/chart-dat
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { ContextSection } from "@/components/domain";
 import { IdentityText } from "@/components/ui/identity-text";
+import { useQueryClockStore } from "@/features/shell";
 import { ErrorState } from "@/lib/error-boundary";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import { shortIdentity } from "@/lib/short-identity";
@@ -126,16 +127,26 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 	};
 
 	const detail = useInstrumentDetail(id);
+	const clockMode = useQueryClockStore((state) => state.mode);
+	const clockAsOfDate = useQueryClockStore((state) => state.asOfDate);
 	// ETF 复权已接入服务端留存 payload 链（fund_adj，批次3）——
 	// 股票/ETF 同一复权切换，缺因子由服务端 fail closed 而非前端静默降级。
 	const isEtf = detail.data?.asset_class === "etf";
 	const effectiveAdjustment: BarAdjustment = adjustment;
+	const effectiveEndDate =
+		clockMode === "historical" && clockAsOfDate && isValidIsoCalendarDate(clockAsOfDate) && endDate > clockAsOfDate
+			? clockAsOfDate
+			: endDate;
+	const effectiveStartDate =
+		isValidIsoCalendarDate(effectiveEndDate) && startDate > effectiveEndDate
+			? dateYearsBefore(effectiveEndDate, 1)
+			: startDate;
 
 	const query = useInstrumentChart(id, {
 		adjustment: effectiveAdjustment,
 		allowExperimental: includeExperimental,
-		endDate,
-		startDate,
+		endDate: effectiveEndDate,
+		startDate: effectiveStartDate,
 		period,
 		...(chartAsOf ? { asOf: chartAsOf } : {}),
 	});
@@ -153,11 +164,11 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 	const indicatorQuery = useIndicatorSeries(id, {
 		adjustment: effectiveAdjustment,
 		allowExperimental: includeExperimental,
-		endDate,
+		endDate: effectiveEndDate,
 		indicators: indicatorKinds,
-		startDate,
+		startDate: effectiveStartDate,
 	});
-	const navQuery = useEtfNav(chartAsOf ? "" : id, { startDate, endDate });
+	const navQuery = useEtfNav(chartAsOf ? "" : id, { startDate: effectiveStartDate, endDate: effectiveEndDate });
 
 	const bars = useMemo(() => (query.data ? toCockpitBars(query.data.bars) : []), [query.data]);
 	// 缺失会话补 whitespace 点：chart engine 只对 close === null 的 bar 渲染

@@ -17,7 +17,7 @@ export function parseInstrumentSearch(search: Record<string, unknown>): Instrume
 		rawObserveDate !== undefined && isValidIsoCalendarDate(rawObserveDate) ? rawObserveDate : undefined;
 	return {
 		selectionRunId: optionalString(search["selectionRunId"]),
-		tab: tab === "capital" || tab === "chart" || tab === "fundamentals" || tab === "technical" ? tab : "overview",
+		tab: tab === "capital" || tab === "fundamentals" || tab === "technical" ? tab : "chart",
 		// 回测买卖点下钻上下文（跨域跳转合同）：对象=focusDate 标的、原因=runId、知识时间=drillAsOf。
 		drill:
 			optionalString(search["focusDate"]) !== undefined
@@ -33,7 +33,21 @@ export function parseInstrumentSearch(search: Record<string, unknown>): Instrume
 }
 
 function InstrumentRoute() {
-	return <InstrumentHubPage search={Route.useSearch()} />;
+	const search = Route.useSearch();
+	const navigate = Route.useNavigate();
+	return (
+		<InstrumentHubPage
+			search={search}
+			onTabChange={(nextTab) => {
+				void navigate({
+					search: (prev: InstrumentHubSearch) => ({
+						...prev,
+						tab: nextTab,
+					}),
+				});
+			}}
+		/>
+	);
 }
 
 export const Route = createFileRoute("/instruments/$id")({

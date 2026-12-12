@@ -148,6 +148,12 @@ FIXTURE_LANES: tuple[_FixtureLane, ...] = (
         prefix="ditto-system-share-conversions-",
         spec="backtest-share-conversions.spec.ts",
     ),
+    # Batch 1B-2 Today v2, Markets v2 (5000-stock heatmap), Instrument Hub v2.
+    _FixtureLane(
+        target="tests.system.fixtures.today_markets_v2_app:app",
+        prefix="ditto-system-today-markets-v2-",
+        spec="today-markets-v2.spec.ts",
+    ),
     # Post-market workspace journey (#739).
     _FixtureLane(
         target="tests.system.fixtures.market_workspace_app:app",
@@ -633,6 +639,7 @@ def _run_primary_cohort(
             timeout=30,
         )
         _run_playwright(root, node, "cohort.spec.ts", environment)
+        _run_playwright(root, node, "workstation-v2.spec.ts", environment)
 
         # Dev-only /showcase isolation gate: proves the production web build
         # rejects /showcase with notFound and zero console/page errors.

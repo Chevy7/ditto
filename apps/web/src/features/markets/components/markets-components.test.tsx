@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useQueryClockStore } from "@/features/shell";
 import { server } from "@/mocks/server";
-import { ASharesPage, WatchlistPage } from "@/workflows/market-pages";
+import { WatchlistPage } from "@/workflows/market-pages";
 
 const mockNavigate = vi.fn();
 
@@ -340,22 +340,5 @@ describe("WatchlistPage (local-129 & keyboard linked quick-chart split)", () => 
 		await expect(screen.findByText("1600.00")).resolves.toBeInTheDocument();
 		expect(screen.getByTestId("watchlist-anchor")).toHaveTextContent("A股 2026-06-01");
 		expect(document.body.textContent).not.toContain("2026-12-11");
-	});
-
-	it("ASharesPage renders server-side exchange summary counts rather than 100-row sample totals", async () => {
-		server.use(
-			http.get("/api/v1/metadata/instruments/summary", () =>
-				HttpResponse.json({
-					data: {
-						total: 5583,
-						exchange_counts: { SSE: 2290, SZSE: 2993, BSE: 300 },
-					},
-				}),
-			),
-		);
-		render(<ASharesPage />, { wrapper: wrapper() });
-		await expect(screen.findByText("2290")).resolves.toBeInTheDocument();
-		expect(screen.getByText("2993")).toBeInTheDocument();
-		expect(screen.getByText("300")).toBeInTheDocument();
 	});
 });

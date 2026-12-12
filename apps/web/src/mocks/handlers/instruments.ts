@@ -280,4 +280,173 @@ export const instrumentsHandlers: RequestHandler[] = [
 			},
 		});
 	}),
+
+	http.get("/api/v1/metadata/instruments/:id/risk-profile", ({ params, request }) => {
+		const instrumentId = Number(params["id"]);
+		const query = new URL(request.url).searchParams;
+		const asOfDate = query.get("as_of_date") ?? "2026-12-11";
+		const phase = query.get("phase") === "PRE_OPEN" ? "PRE_OPEN" : "POST_CLOSE";
+		const windowDays = Number(query.get("window_days") ?? 30);
+
+		if (instrumentId === 1000004) {
+			return HttpResponse.json({
+				data: {
+					clock: { as_of_date: asOfDate, phase },
+					data_available: true,
+					window_days: windowDays,
+					instrument_id: 1000004,
+					ts_code: "510300.SH",
+					ticker: "510300",
+					name: "沪深300ETF",
+					asset_class: "etf",
+					exchange: "SSE",
+					board: null,
+					etf_category: "跨境QDII",
+					settlement_cycle: 0,
+					limit_pct: 0.1,
+					nav_lag_days: 2,
+					nav_as_of_date: "2026-12-09",
+					nav_premium_rate: null,
+					lagged_premium_rate: 0.0185,
+					latest_trade_date: asOfDate,
+					latest_close: 4.12,
+					is_st: false,
+					is_suspended: false,
+					adj_status: "OK",
+					is_quarantined: false,
+					quarantine_reasons: [],
+					risk_level: "normal",
+					risk_flags: [],
+					share_float_events: [],
+					holder_trade_events: [],
+					repurchase_events: [],
+					earnings_events: [],
+					open_dq_anomalies: [],
+				},
+			});
+		}
+
+		return HttpResponse.json({
+			data: {
+				clock: { as_of_date: asOfDate, phase },
+				data_available: true,
+				window_days: windowDays,
+				instrument_id: instrumentId,
+				ts_code: instrumentId === 1000001 ? "600519.SH" : `${instrumentId}.SH`,
+				ticker: instrumentId === 1000001 ? "600519" : String(instrumentId),
+				name: instrumentId === 1000001 ? "贵州茅台" : `标的 ${instrumentId}`,
+				asset_class: "stock",
+				exchange: "SSE",
+				board: "主板",
+				etf_category: null,
+				settlement_cycle: 1,
+				limit_pct: 0.1,
+				nav_lag_days: null,
+				nav_as_of_date: null,
+				nav_premium_rate: null,
+				lagged_premium_rate: null,
+				latest_trade_date: asOfDate,
+				latest_close: 1528.5,
+				is_st: false,
+				is_suspended: false,
+				adj_status: instrumentId === 1000002 ? "SUSPECT_JUMP" : "OK",
+				is_quarantined: instrumentId === 1000002,
+				quarantine_reasons: instrumentId === 1000002 ? ["无除权公告日复权因子异常跳变 1.50x"] : [],
+				risk_level: instrumentId === 1000002 ? "high" : "elevated",
+				risk_flags: ["UNLOCK_30D", "INSIDER_SELL_30D", "EARNINGS_FORECAST"],
+				share_float_events: [
+					{
+						ann_date: "2026-12-02",
+						float_date: "2026-12-20",
+						float_share: 12_500_000,
+						float_ratio: 0.032,
+						holder_name: "首发限售股东甲",
+						share_type: "首发原股东限售股份",
+					},
+				],
+				holder_trade_events: [
+					{
+						ann_date: "2026-12-05",
+						holder_name: "大股东乙",
+						holder_type: "G",
+						in_de: "DE",
+						change_vol: 3_000_000,
+						change_ratio: 0.015,
+						after_share: 50_000_000,
+						after_ratio: 0.125,
+						avg_price: 1510.0,
+					},
+				],
+				repurchase_events: [
+					{
+						ann_date: "2026-12-01",
+						end_date: "2026-12-01",
+						exp_date: "2027-06-01",
+						proc: "实施",
+						vol: 500_000,
+						amount: 750_000_000,
+					},
+				],
+				earnings_events: [
+					{
+						ann_date: "2026-12-08",
+						end_date: "2026-12-31",
+						event_type: "forecast",
+						p_change_min: 12.5,
+						p_change_max: 18.0,
+						net_profit_min: 82_000_000_000,
+						net_profit_max: 86_000_000_000,
+						revenue: null,
+						n_income: null,
+						summary: "预增：高端产品动销稳健",
+					},
+				],
+				open_dq_anomalies:
+					instrumentId === 1000002
+						? [
+								{
+									anomaly_id: 901,
+									dataset_key: "equity_daily",
+									trade_date: "2026-12-09",
+									severity: "L2_QUARANTINE_ROW",
+									rule_code: "ADJ_FACTOR_UNEXPLAINED_JUMP",
+									reason: "非除权日复权因子比值 1.50 超出 ±0.5% 阈值",
+									disposition: "quarantined",
+									detected_at: "2026-12-09T12:30:00Z",
+								},
+							]
+						: [],
+			},
+		});
+	}),
+
+	http.get("/api/v1/fundamental/indicators", () =>
+		HttpResponse.json({
+			data: {
+				read_semantics: "pit_asof",
+				rows: [
+					{
+						end_date: "2026-09-30",
+						ann_date: "2026-10-28",
+						roe: 24.6,
+						grossprofit_margin: 91.2,
+						netprofit_yoy: 15.4,
+						or_yoy: 14.1,
+						fcff: 45_200_000_000,
+						profit_dedt: 60_800_000_000,
+					},
+					{
+						end_date: "2026-06-30",
+						ann_date: "2026-08-20",
+						roe: 16.8,
+						grossprofit_margin: 90.8,
+						netprofit_yoy: 14.2,
+						or_yoy: 13.5,
+						fcff: 28_500_000_000,
+						profit_dedt: 40_100_000_000,
+					},
+				],
+			},
+		}),
+	),
 ];

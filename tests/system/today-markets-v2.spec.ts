@@ -1,0 +1,256 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Page, test } from "@playwright/test";
+
+function requiredEnvironment(name: string): string {
+	const value = process.env[name]?.trim();
+	if (!value) throw new Error(`${name} is required`);
+	return value;
+}
+
+const webOrigin = requiredEnvironment("DITTO_SYSTEM_WEB_ORIGIN");
+
+function captureBrowserErrors(page: Page): string[] {
+	const errors: string[] = [];
+	page.on("pageerror", (error) => errors.push(error.message));
+	page.on("console", (message) => {
+		if (message.type() === "error") errors.push(message.text());
+	});
+	return errors;
+}
+
+async function expectNoSeriousA11y(page: Page): Promise<void> {
+	const result = await new AxeBuilder({ page }).analyze();
+	const serious = result.violations.filter((v) => ["critical", "serious"].includes(v.impact ?? ""));
+	expect(serious).toEqual([]);
+}
+
+test.describe.serial("Batch 1B-2: Today v2, Markets v2 (Macro / 5000-stock Heatmap / ETF), Instrument Hub v2", () => {
+	test("P1 Today v2: continuous canvas, dual 24px readouts, directional bars, +390 vs +1,390 reconciliation, responsive rail, and SPA macro jump", async ({
+		page,
+	}) => {
+		const browserErrors = captureBrowserErrors(page);
+		await page.setViewportSize({ width: 1366, height: 768 });
+
+		// Pre-seed recent research preview & watchlist for real UI verification
+		await page.addInitScript(() => {
+			window.localStorage.setItem("ditto.market-watchlist.v1", JSON.stringify([100001, 100003]));
+			window.localStorage.setItem(
+				"ditto.recent-research.v1",
+				JSON.stringify({
+					title: "ETF 动量 20D vs 60D 对比",
+					kind: "backtest",
+					href: "/research/backtests",
+					dateRange: "2026-01-02 → 2026-06-02",
+					pinnedDate: "2026-05-15",
+					baselineLabel: "沪深300",
+					variantLabel: "动量 20D",
+					dates: ["2026-04-01", "2026-05-15", "2026-06-02"],
+					baselineValues: [1.0, 1.03, 1.06],
+					variantValues: [1.0, 1.09, 1.16],
+				}),
+			);
+		});
+
+		await page.goto(`${webOrigin}/`, { waitUntil: "networkidle" });
+		await expect(page.getByTestId("today-canvas")).toBeVisible();
+		await expect(page.getByTestId("today-canvas")).toHaveClass(/day-sheet/);
+
+		// Dual 24px primary readouts: market breadth + home default account daily holding P&L (+390.00 元)
+		await expect(page.getByTestId("today-breadth-primary")).toBeVisible();
+		const pnlPrimary = page.getByTestId("today-account-pnl-primary");
+		await expect(pnlPrimary).toContainText("+390.00");
+		await expect(pnlPrimary).toContainText("元");
+
+		// Directional positive (right Market Up) & negative (left Market Down) ContributionBars
+		await expect(page.locator('[data-testid="contribution-bar-fill"][data-direction="positive"]').first()).toBeVisible();
+		await expect(page.locator('[data-testid="contribution-bar-fill"][data-direction="negative"]').first()).toBeVisible();
+
+		// Expand inline reconciliation separating +390 holding P&L from +1,390 equity change
+		await page.getByTestId("today-reconciliation-toggle").click();
+		const reconcile = page.getByTestId("today-reconciliation-detail");
+		await expect(reconcile).toBeVisible();
+		await expect(reconcile).toContainText("+390.00");
+		await expect(reconcile).toContainText("+1,000.00");
+		await expect(reconcile).toContainText("+1,390.00");
+		await expect(reconcile).toContainText("恒等式核对一致");
+
+		// Right-rail continue-last-research visible on desktop and collapses to top strip on <900px
+		await expect(page.getByTestId("today-continue-rail")).toContainText("ETF 动量 20D vs 60D 对比");
+		await page.setViewportSize({ width: 768, height: 844 });
+		const railBox = await page.getByTestId("today-continue-rail").boundingBox();
+		const canvasBox = await page.getByTestId("today-canvas").boundingBox();
+		expect(railBox).not.toBeNull();
+		expect(canvasBox).not.toBeNull();
+		expect(railBox!.y).toBeLessThan(canvasBox!.y);
+
+		// Restore desktop viewport, check a11y, then click macro pulse strip -> /markets?view=macro
+		await page.setViewportSize({ width: 1366, height: 768 });
+		await expectNoSeriousA11y(page);
+		await page.getByTestId("today-macro-pulse-strip").click();
+		await expect(page).toHaveURL(/\/markets\?view=macro/);
+		await expect(page.getByTestId("macro-quadrant-erp")).toBeVisible();
+		expect(browserErrors.filter((line) => !line.includes("status of 422"))).toEqual([]);
+	});
+
+	test("P2 & P3 Markets v2: Macro 4Q + ALFRED QueryClock time-travel, 5,000-stock 60Hz Industry Heatmap, ETF Rotation + DittoTable presets, and retired routes absent", async ({
+		page,
+	}) => {
+		const browserErrors = captureBrowserErrors(page);
+		await page.setViewportSize({ width: 1366, height: 768 });
+
+		// 1. Macro 4-Quadrants + ALFRED vintage revision + QueryClock historical time-travel
+		await page.goto(`${webOrigin}/markets?view=macro`, { waitUntil: "networkidle" });
+		await expect(page.getByTestId("macro-quadrant-erp")).toBeVisible();
+		await expect(page.getByTestId("macro-quadrant-spread")).toContainText("7.220");
+		await expect(page.getByTestId("macro-quadrant-liquidity")).toContainText("6,500");
+		await expect(page.getByTestId("macro-quadrant-sentiment")).toContainText("IM");
+		await expect(page.getByTestId("macro-alfred-vintages")).toContainText("PAYEMS");
+		await expect(page.getByTestId("macro-alfred-vintages")).toContainText("+250");
+
+		// Retired /markets/a-shares and /markets/industries are absent from sub-navigation
+		await expect(page.locator('a[href="/markets/a-shares"]')).toHaveCount(0);
+		await expect(page.locator('a[href="/markets/industries"]')).toHaveCount(0);
+
+		// Dial global QueryClock back to 2026-05-20 POST_CLOSE -> June 2 revision disappears (no future leakage!)
+		await page.getByTestId("query-clock-pill").click();
+		await page.getByTestId("query-clock-date-input").fill("2026-05-20");
+		await page.getByTestId("query-clock-phase-POST_CLOSE").click();
+		await expect(page.getByTestId("query-clock-time-travel-banner")).toContainText("2026-05-20");
+		await expect(page.getByTestId("macro-alfred-vintages")).toContainText("暂无新增 ALFRED 宏观修订记录");
+		await page.keyboard.press("Escape");
+		await page.getByTestId("query-clock-banner-return-live").click();
+		await expect(page.getByTestId("macro-alfred-vintages")).toContainText("+250");
+
+		// 2. SW L1 Industry Heatmap: dual mode toggle, 5,000-stock 60Hz Chromium frame delta p95 <= 33ms, drilldown + back state preservation
+		await page.getByTestId("markets-view-tab-industry").click();
+		await expect(page).toHaveURL(/view=industry/);
+		await expect(page.getByTestId("industry-treemap-canvas")).toBeVisible();
+
+		// Drill into 银行 first to verify all 4 explicit non-active statuses in equivalent DittoTable
+		await page.getByTestId("industry-drill-801780.SI").click();
+		await expect(page.getByTestId("industry-drilldown-header")).toContainText("银行");
+		const bankTable = page.getByRole("table", { name: /银行 成分股/ });
+		await expect(bankTable).toContainText("0.00% 平盘");
+		await expect(bankTable).toContainText("停牌");
+		await expect(bankTable).toContainText("缺值");
+		await page.getByTestId("industry-drilldown-back").click();
+		await expect(page.getByTestId("industry-selected-badge")).toContainText("银行");
+
+		// Switch area mode to circ_mv & color mode to industry_net_flow, then drill into 5,000-stock 电子 industry
+		await page.getByTestId("industry-area-circ_mv").click();
+		await page.getByTestId("industry-color-industry_net_flow").click();
+		await page.getByTestId("industry-drill-801080.SI").click();
+
+		const canvas = page.getByTestId("industry-treemap-canvas");
+		await expect(canvas).toHaveAttribute("data-node-count", "5000");
+
+		// Measure real Chromium requestAnimationFrame frame deltas during continuous 60Hz pointer hover across 5,000 tiles
+		const box = await canvas.boundingBox();
+		expect(box).not.toBeNull();
+		const startMeasure = page.evaluate(() => {
+			return new Promise<number[]>((resolve) => {
+				const deltas: number[] = [];
+				let prev = performance.now();
+				function tick(now: number) {
+					deltas.push(now - prev);
+					prev = now;
+					if (deltas.length >= 25) {
+						resolve(deltas.slice(1));
+					} else {
+						requestAnimationFrame(tick);
+					}
+				}
+				requestAnimationFrame(tick);
+			});
+		});
+		for (let i = 0; i < 12; i++) {
+			await page.mouse.move(box!.x + 40 + i * 60, box!.y + 40 + (i % 4) * 70);
+		}
+		const deltas = await startMeasure;
+		const sorted = [...deltas].sort((a, b) => a - b);
+		const p95 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] ?? 0;
+		const renderMs = Number((await canvas.getAttribute("data-render-ms")) ?? "999");
+		test.info().annotations.push({
+			type: "treemap-5000-perf",
+			description: `renderMs=${renderMs.toFixed(2)}ms p95FrameDelta=${p95.toFixed(2)}ms`,
+		});
+		expect(renderMs).toBeLessThanOrEqual(33);
+		expect(p95).toBeLessThanOrEqual(33);
+
+		// Return back preserves circ_mv + industry_net_flow + selected industry highlight
+		await page.getByTestId("industry-drilldown-back").click();
+		await expect(page.getByTestId("industry-area-circ_mv")).toHaveAttribute("aria-pressed", "true");
+		await expect(page.getByTestId("industry-color-industry_net_flow")).toHaveAttribute("aria-pressed", "true");
+		await expect(page.getByTestId("industry-selected-badge")).toContainText("电子");
+
+		// 3. ETF Rotation Matrix + DittoTable 4 task presets + localStorage persistence + J/K/Space quick chart split
+		await page.getByTestId("markets-view-tab-etf").click();
+		await expect(page).toHaveURL(/view=etf/);
+		await expect(page.getByTestId("etf-bucket-cross_border_qdii")).toContainText("跨境 QDII");
+		await expect(page.getByTestId("etf-qdii-lag-200002")).toContainText("T-2");
+
+		// Switch preset & persist across reload
+		await page.getByTestId("ditto-table-preset-pa_volume_price").click();
+		await expect(page.getByTestId("ditto-table-preset-pa_volume_price")).toHaveAttribute("aria-pressed", "true");
+		await page.reload({ waitUntil: "networkidle" });
+		await expect(page.getByTestId("ditto-table-preset-pa_volume_price")).toHaveAttribute("aria-pressed", "true");
+
+		// Switch back to ETF preset and open linked quick-chart split with Space + advance with J + close with Esc
+		await page.getByTestId("ditto-table-preset-etf_momentum_flow").click();
+		const firstRow = page.getByTestId("ditto-table-row").first();
+		await firstRow.focus();
+		await page.keyboard.press("Space");
+		const split = page.getByTestId("linked-quick-chart-pane");
+		await expect(split).toBeVisible();
+		await page.keyboard.press("j");
+		await page.keyboard.press("Escape");
+		await expect(split).toHaveCount(0);
+
+		expect(browserErrors.filter((line) => !line.includes("status of 422"))).toEqual([]);
+	});
+
+	test("P4 Instrument Hub v2: controlled ?tab= sync, naked K-line primary first, 30d risk-minefield pills, quarantine banner -> /system, and QDII lag badge", async ({
+		page,
+	}) => {
+		const browserErrors = captureBrowserErrors(page);
+		await page.setViewportSize({ width: 1366, height: 768 });
+
+		// 1. Stock A: naked K-line primary first + 30d risk pills + controlled ?tab= sync + PIT fundamentals
+		await page.goto(`${webOrigin}/instruments/100001`, { waitUntil: "networkidle" });
+		await expect(page.getByRole("tab", { name: "行情" })).toHaveAttribute("aria-selected", "true");
+		await expect(page.getByRole("tab", { name: "概览" })).toHaveCount(0);
+		await expect(page.getByTestId("risk-pill-share-float")).toContainText("3.20%");
+		await expect(page.getByTestId("risk-pill-holder-trade")).toBeVisible();
+		await expect(page.getByTestId("risk-pill-earnings")).toBeVisible();
+
+		await page.getByTestId("risk-pill-share-float").click();
+		await expect(page.getByTestId("risk-minefield-detail")).toContainText("首发股东甲");
+
+		await page.getByRole("tab", { name: "财务与事件" }).click();
+		await expect(page).toHaveURL(/\/instruments\/100001\?tab=fundamentals/);
+		await expect(page.getByTestId("instrument-fundamentals-ttm")).toContainText("2026-03-31");
+		await expect(page.getByTestId("instrument-fundamentals-ttm")).toContainText("14.80");
+
+		// Back button restores ?tab=chart via controlled bidirectional sync
+		await page.goBack();
+		await expect(page.getByRole("tab", { name: "行情" })).toHaveAttribute("aria-selected", "true");
+
+		// 2. Stock C: non-blocking adj_status='SUSPECT_JUMP' quarantine disclosure banner linking to /system
+		await page.goto(`${webOrigin}/instruments/100003?tab=chart`, { waitUntil: "networkidle" });
+		const quarantineBanner = page.getByTestId("instrument-quarantine-banner");
+		await expect(quarantineBanner).toBeVisible();
+		await expect(quarantineBanner).toContainText("ADJ_SUSPECT_JUMP");
+		await expect(quarantineBanner).toContainText("BSE anchor reset to 1.0");
+		await page.getByRole("link", { name: /查看系统隔离表/ }).click();
+		await expect(page).toHaveURL(/\/system/);
+
+		// 3. QDII ETF: cross-border T-2 NAV lag & premium badge
+		await page.goto(`${webOrigin}/instruments/200002?tab=chart`, { waitUntil: "networkidle" });
+		const qdiiBadge = page.getByTestId("instrument-qdii-lag-badge");
+		await expect(qdiiBadge).toBeVisible();
+		await expect(qdiiBadge).toContainText("QDII 滞后 T-2");
+		await expectNoSeriousA11y(page);
+
+		expect(browserErrors).toEqual([]);
+	});
+});

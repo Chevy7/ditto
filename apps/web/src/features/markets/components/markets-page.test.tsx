@@ -7,6 +7,34 @@ import { describe, expect, it, vi } from "vitest";
 import { server } from "@/mocks/server";
 import { MarketsPage } from "@/workflows/market-pages";
 
+vi.mock("@tanstack/react-router", () => ({
+	useNavigate: () => vi.fn(),
+	Link: ({
+		to,
+		params,
+		search,
+		children,
+		...rest
+	}: {
+		to: string;
+		params?: Record<string, string>;
+		search?: Record<string, string>;
+		children?: ReactNode;
+		[key: string]: unknown;
+	}) => {
+		let href = to;
+		if (params) {
+			for (const [k, v] of Object.entries(params)) href = href.replace(`$${k}`, v);
+		}
+		if (search && Object.keys(search).length > 0) href = `${href}?${new URLSearchParams(search).toString()}`;
+		return (
+			<a href={href} {...rest}>
+				{children}
+			</a>
+		);
+	},
+}));
+
 function wrapper() {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	return ({ children }: { children: ReactNode }) => (
@@ -14,12 +42,18 @@ function wrapper() {
 	);
 }
 
-describe("MarketsPage public evidence boundary & server-side catalog summary", () => {
-	it("removes fake unavailable market overview action overlays", async () => {
+describe("MarketsPage v2 three views, public evidence boundary & server-side catalog summary", () => {
+	it("switches between Macro Quadrants, Industry Heatmap, and ETF Rotation on the same page", async () => {
+		const user = userEvent.setup();
 		render(<MarketsPage />, { wrapper: wrapper() });
-		await expect(screen.findByText("市场覆盖")).resolves.toBeInTheDocument();
+		await expect(screen.findByTestId("macro-quadrant-erp")).resolves.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "固定视角" })).not.toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "市场深度" })).not.toBeInTheDocument();
+
+		await user.click(screen.getByTestId("markets-view-tab-industry"));
+		await expect(screen.findByTestId("industry-area-amount")).resolves.toBeInTheDocument();
+
+		await user.click(screen.getByTestId("markets-view-tab-etf"));
+		await expect(screen.findByTestId("etf-bucket-all")).resolves.toBeInTheDocument();
 	});
 
 	it("separates failed context loading from connection state and can retry", async () => {
@@ -31,14 +65,6 @@ describe("MarketsPage public evidence boundary & server-side catalog summary", (
 		server.resetHandlers();
 		await user.click(screen.getByRole("button", { name: "重试市场上下文" }));
 		await expect(screen.findByText("Ready")).resolves.toBeInTheDocument();
-	});
-
-	it("live 模式也使用公开合同而非 prototype-only 空态", async () => {
-		vi.stubEnv("VITE_USE_MOCK", "false");
-		render(<MarketsPage />, { wrapper: wrapper() });
-
-		await expect(screen.findByText("市场覆盖")).resolves.toBeInTheDocument();
-		expect(screen.queryByText("prototype only")).not.toBeInTheDocument();
 	});
 
 	it("uses server-side exchange summary counts so exchange totals match total catalog denominator", async () => {
@@ -55,20 +81,10 @@ describe("MarketsPage public evidence boundary & server-side catalog summary", (
 		render(<MarketsPage />, { wrapper: wrapper() });
 
 		await expect(screen.findByText("5300 个标的")).resolves.toBeInTheDocument();
-		expect(await screen.findByText("2300")).toBeInTheDocument();
-		expect(screen.getByText("2700")).toBeInTheDocument();
-		expect(screen.getByText("300")).toBeInTheDocument();
+		expect(screen.getByText(/SSE 2300/)).toBeInTheDocument();
+		expect(screen.getByText(/SZSE 2700/)).toBeInTheDocument();
+		expect(screen.getByText(/BSE 300/)).toBeInTheDocument();
 		expect(screen.queryByText(/北向资金/)).not.toBeInTheDocument();
-	});
-
-	it("展示 MarketContext regime、跨市场宏观事实与影响链", async () => {
-		render(<MarketsPage />, { wrapper: wrapper() });
-
-		expect((await screen.findAllByText("Risk On")).length).toBeGreaterThan(0);
-		expect(screen.getByText("Macro & Cross-Market")).toBeInTheDocument();
-		expect(screen.getByText("global_return_1d")).toBeInTheDocument();
-		expect(screen.getByText("cyclical")).toBeInTheDocument();
-		expect(screen.getAllByText(/market-regime\.v1/).length).toBeGreaterThan(0);
 	});
 
 	it("shows independent A-share and ETF latest publishable dates when they diverge (local-129)", async () => {
@@ -104,5 +120,43 @@ describe("MarketsPage public evidence boundary & server-side catalog summary", (
 			expect(item.closest('[data-info-unit="market-observation-anchor"]')).toHaveTextContent("未解析"),
 		);
 		await expect(screen.findByText("5 个标的")).resolves.toBeInTheDocument();
+	});
+
+	it("renders degraded and blocked MarketContext statuses honestly", async () => {
+		server.use(
+			http.get("/api/v1/market/context", () =>
+				HttpResponse.json({
+					data: {
+						status: "degraded",
+						regime_label: "risk_off",
+						feature_version: "v2",
+						source_snapshot_ids: ["snap-1"],
+						missing_inputs: [],
+					},
+				}),
+			),
+		);
+		const { unmount } = render(<MarketsPage />, { wrapper: wrapper() });
+		await expect(screen.findByText("Degraded")).resolves.toBeInTheDocument();
+		expect(screen.getByText("Risk Off")).toBeInTheDocument();
+		unmount();
+
+		server.use(
+			http.get("/api/v1/market/context", () =>
+				HttpResponse.json({
+					data: {
+						status: "blocked",
+						regime_label: "balanced",
+						feature_version: "v2",
+						source_snapshot_ids: [],
+						missing_inputs: ["equity_daily"],
+					},
+				}),
+			),
+		);
+		render(<MarketsPage />, { wrapper: wrapper() });
+		await expect(screen.findByText("Blocked")).resolves.toBeInTheDocument();
+		expect(screen.getByText("Balanced")).toBeInTheDocument();
+		expect(screen.getByText(/缺少 1 项核心输入/)).toBeInTheDocument();
 	});
 });

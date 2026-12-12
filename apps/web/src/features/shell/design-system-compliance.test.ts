@@ -23,7 +23,13 @@ const COMPONENT_INLINE_STYLE_ALLOWLIST = new Set([
 	// 序列色点：与 cockpit 同类的动态渲染原语（色值来自运行时序列 token）
 	"components/chart/cockpit/chart-legend.tsx",
 	"components/chart/line-chart.tsx",
+	// Today 定向零线贡献条宽度由运行时损益占比驱动
+	"components/data/contribution-bar/contribution-bar.tsx",
+	// DittoTable 长列表虚拟滚动占位高度由可视窗口驱动
+	"components/data/ditto-table/ditto-table.tsx",
 	"components/data/flow-bar.tsx",
+	// 申万行业热力图 Canvas 容器高度由布局参数驱动
+	"components/data/treemap/industry-treemap.tsx",
 	// 联动 K 线分屏宽度由拖拽状态驱动
 	"components/shell/linked-quick-chart-split.tsx",
 ]);

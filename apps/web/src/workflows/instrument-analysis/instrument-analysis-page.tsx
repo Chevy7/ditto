@@ -1,6 +1,7 @@
 import type { ReactElement } from "react";
 import {
 	type InstrumentHubSearch,
+	type InstrumentHubTab,
 	InstrumentHubPage as InstrumentHubView,
 	type InstrumentTechnicalDependencies,
 	InstrumentTechnicalView as InstrumentTechnicalEvidenceView,
@@ -23,6 +24,14 @@ function renderTechnical(props: InstrumentTechnicalSlotProps): ReactElement {
 }
 
 /** Route-ready Instrument hub whose peer capability wiring stays above features. */
-export function InstrumentHubPage({ search = {} }: { readonly search?: InstrumentHubSearch }): ReactElement {
-	return <InstrumentHubView renderTechnical={renderTechnical} search={search} />;
+export function InstrumentHubPage({
+	search = {},
+	onTabChange,
+}: {
+	readonly search?: InstrumentHubSearch;
+	readonly onTabChange?: (nextTab: InstrumentHubTab) => void;
+}): ReactElement {
+	return (
+		<InstrumentHubView renderTechnical={renderTechnical} search={search} {...(onTabChange ? { onTabChange } : {})} />
+	);
 }

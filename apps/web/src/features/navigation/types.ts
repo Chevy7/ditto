@@ -41,8 +41,6 @@ export const DOMAINS: readonly Domain[] = [
 			{ label: "市场总览", path: "/markets", exact: true },
 			{ label: "选股器", path: "/markets/screener" },
 			{ label: "自选清单", path: "/markets/watchlist" },
-			{ label: "A 股目录", path: "/markets/a-shares" },
-			{ label: "行业分类", path: "/markets/industries" },
 		],
 	},
 	{

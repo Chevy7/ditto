@@ -11,7 +11,7 @@ const foundationalFeatures = ["navigation", "shell"];
 const approvedPeerFeatureDependencies = {
 	agent: [],
 	backtest: [],
-	home: ["agent", "markets", "portfolio"],
+	home: [],
 	instruments: [],
 	markets: [],
 	portfolio: [],
