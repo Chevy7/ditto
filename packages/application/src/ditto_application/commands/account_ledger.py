@@ -624,12 +624,18 @@ def _parse_csv_event_row(
 
     raw_type = _cell("event_type").lower()
     if not raw_type:
-        raise ValueError("missing event_type")
+        raise AppCommandError("missing event_type")
     event_type = ManualEventInput.parse_business_event_type(raw_type)
     trade_date = _cell("trade_date")
     settlement_date = _cell("settlement_date") or trade_date
     raw_iid = _cell("instrument_id")
-    instrument_id = InstrumentId(int(raw_iid)) if raw_iid else None
+    if raw_iid:
+        try:
+            instrument_id: InstrumentId | None = InstrumentId(int(raw_iid))
+        except ValueError as exc:
+            raise AppCommandError(f"invalid instrument_id: {raw_iid!r}") from exc
+    else:
+        instrument_id = None
     raw_tags = _cell("tags")
     tags = (
         tuple(t.strip() for t in raw_tags.replace(";", ",").split(",") if t.strip())

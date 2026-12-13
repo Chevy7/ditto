@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date
 
 from dishka import Provider, Scope, provide
@@ -33,15 +34,11 @@ from ditto_strategy.storage.sqlite.services.strategy_run_service import (
     StrategyRunLifecycleStore,
 )
 
-from ditto_application.account_review_contracts import AccountPeriodReviewReader
-from ditto_application.attachment_contracts import AttachmentStorePort
-from ditto_application.commands.manual_attachments import ManualAttachmentCommandHandler
 from ditto_application.commands.signals_v2 import SignalVetoCommandHandler
 from ditto_application.factor_engine.combiner import FactorCombinerService
 from ditto_application.factor_engine.panel_builder import FactorPanelBuilder
 from ditto_application.factor_engine.pipeline import FactorLabService
 from ditto_application.lake_market import LakeMarketReader
-from ditto_application.next_day_plan_contracts import NextDayPlanReader
 from ditto_application.processes.execution.dual_speed_backtest import (
     DualSpeedBacktestService,
 )
@@ -69,18 +66,25 @@ from ditto_application.queries.instrument_risk_profile import (
 )
 from ditto_application.queries.markets_v2 import MarketsV2QueryService
 from ditto_application.queries.metadata import MetadataQueryFacade
-from ditto_application.queries.review_cockpit import (
-    PortfolioRiskOverviewQueryService,
-    ReviewCockpitQueryService,
-)
 from ditto_application.queries.signals_v2 import SignalsV2QueryService
 from ditto_application.queries.system_data_health import SystemDataHealthQueryService
 from ditto_application.queries.today_summary import TodaySummaryQueryService
 from ditto_application.queries.watchlist_quotes import WatchlistQuotesQueryService
-from ditto_application.review_cockpit_contracts import ReviewCockpitMathPort
 from ditto_application.validation_contracts import ValidationToolsPort
 
-__all__ = ["AppLakeV2Provider"]
+__all__ = ["AppLakeV2Provider", "ReviewCockpitRuntimeDeps"]
+
+
+@dataclass(frozen=True, slots=True)
+class ReviewCockpitRuntimeDeps:
+    """Application-plane Lake/Strategy/Ledger bundle for Review Cockpit wiring."""
+
+    journal: AccountEventJournalPort
+    lake_query: LakeQueryService
+    control_store: StateControlStore
+    strategy_store: SQLiteStrategySpecV3Store
+    signal_store: SQLiteEodSignalV3Store
+    factor_lab: FactorLabService
 
 
 def _adapt_wave_handler(
@@ -288,18 +292,6 @@ class AppLakeV2Provider(Provider):
         )
 
     @provide
-    def manual_attachment_handler(
-        self,
-        account_journal: AccountEventJournalPort,
-        attachment_store: AttachmentStorePort,
-    ) -> ManualAttachmentCommandHandler:
-        """Provide MANUAL account safe local attachment upload handler."""
-        return ManualAttachmentCommandHandler(
-            journal=account_journal,
-            attachment_store=attachment_store,
-        )
-
-    @provide
     def wave2_automation_stores(
         self,
         strategy_store: SQLiteStrategySpecV3Store,
@@ -385,43 +377,21 @@ class AppLakeV2Provider(Provider):
         return SignalVetoCommandHandler(control_store=store)
 
     @provide
-    def review_cockpit_query_service(
-        self,
-        account_journal: AccountEventJournalPort,
-        lake_query: LakeQueryService,
-        store: StateControlStore,
-        signal_store: SQLiteEodSignalV3Store,
-        plan_reader: NextDayPlanReader,
-        review_reader: AccountPeriodReviewReader,
-        math_port: ReviewCockpitMathPort,
-    ) -> ReviewCockpitQueryService:
-        """Provide quantitative x PA/ICT/Wyckoff Review Cockpit query service."""
-        return ReviewCockpitQueryService(
-            journal=account_journal,
-            lake_query=lake_query,
-            control_store=store,
-            signal_store=signal_store,
-            plan_reader=plan_reader,
-            review_reader=review_reader,
-            math_port=math_port,
-        )
-
-    @provide
-    def portfolio_risk_overview_query_service(
+    def review_cockpit_runtime_deps(
         self,
         account_journal: AccountEventJournalPort,
         lake_query: LakeQueryService,
         store: StateControlStore,
         strategy_store: SQLiteStrategySpecV3Store,
-        math_port: ReviewCockpitMathPort,
+        signal_store: SQLiteEodSignalV3Store,
         factor_lab: FactorLabService,
-    ) -> PortfolioRiskOverviewQueryService:
-        """Provide live portfolio concentration & active factor IC health service."""
-        return PortfolioRiskOverviewQueryService(
+    ) -> ReviewCockpitRuntimeDeps:
+        """Provide non-analysis dependencies for Review Cockpit composition wiring."""
+        return ReviewCockpitRuntimeDeps(
             journal=account_journal,
             lake_query=lake_query,
             control_store=store,
             strategy_store=strategy_store,
-            math_port=math_port,
+            signal_store=signal_store,
             factor_lab=factor_lab,
         )

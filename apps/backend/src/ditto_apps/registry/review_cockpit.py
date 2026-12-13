@@ -41,6 +41,13 @@ from ditto_analysis.review_cockpit.trade_replay import (
     detect_ict_fvg,
     detect_swing_points,
 )
+from ditto_application.account_review_contracts import AccountPeriodReviewReader
+from ditto_application.next_day_plan_contracts import NextDayPlanReader
+from ditto_application.providers_lake_v2 import ReviewCockpitRuntimeDeps
+from ditto_application.queries.portfolio_risk_v2 import (
+    PortfolioRiskOverviewQueryService,
+)
+from ditto_application.queries.review_cockpit import ReviewCockpitQueryService
 from ditto_application.review_cockpit_contracts import (
     AppBrinsonBucketAttribution,
     AppBrinsonPeriodInput,
@@ -492,7 +499,7 @@ class AnalysisReviewCockpitAdapter:
 
 
 class ReviewCockpitCompositionProvider(Provider):
-    """Bind Analysis review_cockpit math to Application ReviewCockpitMathPort."""
+    """Bind Analysis review_cockpit math and query services at composition root."""
 
     scope = Scope.APP
 
@@ -500,3 +507,38 @@ class ReviewCockpitCompositionProvider(Provider):
     def review_cockpit_math_port(self) -> ReviewCockpitMathPort:
         """Provide the isolated review cockpit math adapter."""
         return AnalysisReviewCockpitAdapter()
+
+    @provide
+    def review_cockpit_query_service(
+        self,
+        deps: ReviewCockpitRuntimeDeps,
+        plan_reader: NextDayPlanReader,
+        review_reader: AccountPeriodReviewReader,
+        math_port: ReviewCockpitMathPort,
+    ) -> ReviewCockpitQueryService:
+        """Provide quantitative x PA/ICT/Wyckoff Review Cockpit query service."""
+        return ReviewCockpitQueryService(
+            journal=deps.journal,
+            lake_query=deps.lake_query,
+            control_store=deps.control_store,
+            signal_store=deps.signal_store,
+            plan_reader=plan_reader,
+            review_reader=review_reader,
+            math_port=math_port,
+        )
+
+    @provide
+    def portfolio_risk_overview_query_service(
+        self,
+        deps: ReviewCockpitRuntimeDeps,
+        math_port: ReviewCockpitMathPort,
+    ) -> PortfolioRiskOverviewQueryService:
+        """Provide live portfolio concentration & active factor IC health service."""
+        return PortfolioRiskOverviewQueryService(
+            journal=deps.journal,
+            lake_query=deps.lake_query,
+            control_store=deps.control_store,
+            strategy_store=deps.strategy_store,
+            math_port=math_port,
+            factor_lab=deps.factor_lab,
+        )
