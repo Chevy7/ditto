@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import subprocess
 import sys
@@ -44,7 +45,7 @@ def _inventory(value: object) -> list[tuple[str, bool]]:
     return result
 
 
-def _read_duration_manifest(path: Path) -> dict[str, float]:
+def read_duration_manifest(path: Path) -> dict[str, float]:
     """Parse a duration manifest; missing file yields an empty mapping."""
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
@@ -54,10 +55,19 @@ def _read_duration_manifest(path: Path) -> dict[str, float]:
         raise ShardError("duration manifest must be an object") from None
     result: dict[str, float] = {}
     for name, seconds in raw.items():
-        if not isinstance(name, str) or not isinstance(seconds, int | float):
+        if (
+            not isinstance(name, str)
+            or isinstance(seconds, bool)
+            or not isinstance(seconds, int | float)
+            or not math.isfinite(seconds)
+            or seconds < 0.0
+        ):
             raise ShardError("duration manifest has a malformed entry")
         result[name] = float(seconds)
     return result
+
+
+_read_duration_manifest = read_duration_manifest
 
 
 @lru_cache(maxsize=1)
@@ -68,7 +78,7 @@ def _known_file_durations() -> dict[str, float]:
     Missing file（新增/改名）走默认估重，缺失或过期清单只影响均衡精度，
     不影响分配的确定性与完回性。
     """
-    return _read_duration_manifest(_DURATION_MANIFEST)
+    return read_duration_manifest(_DURATION_MANIFEST)
 
 
 def _file_groups(
@@ -429,7 +439,7 @@ def prune_durations(
     if not manifest.is_file():
         raise ShardError(f"duration manifest does not exist: {manifest}")
     base = root or _REPO_ROOT
-    existing = _read_duration_manifest(manifest)
+    existing = read_duration_manifest(manifest)
     kept: dict[str, float] = {}
     removed: list[str] = []
     for module, seconds in sorted(existing.items()):
@@ -443,7 +453,7 @@ def prune_durations(
             + f"check --root ({base})"
         )
     manifest.write_text(
-        json.dumps(kept, indent=0, separators=(",", ":")) + "\n",
+        json.dumps(kept, indent=0, separators=(",", ":"), allow_nan=False) + "\n",
         encoding="utf-8",
     )
     return kept, removed
@@ -466,7 +476,7 @@ def refresh_durations(
     清单只是均衡权重：缺失/过期仅降精度，不影响分配确定性与完固性。
     """
     base = root or _REPO_ROOT
-    merged = _read_duration_manifest(manifest)
+    merged = read_duration_manifest(manifest)
     paths: list[Path] = []
     for pattern in junit_globs:
         matched = _glob_junit(pattern)
@@ -491,7 +501,7 @@ def refresh_durations(
         }
     payload = {name: round(seconds, 3) for name, seconds in sorted(merged.items())}
     manifest.write_text(
-        json.dumps(payload, indent=0, separators=(",", ":")) + "\n",
+        json.dumps(payload, indent=0, separators=(",", ":"), allow_nan=False) + "\n",
         encoding="utf-8",
     )
     return payload

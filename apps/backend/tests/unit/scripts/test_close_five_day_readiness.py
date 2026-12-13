@@ -6,7 +6,7 @@ from typing import cast
 from zoneinfo import ZoneInfo
 
 import pytest
-from scripts.evidence.close_five_day_readiness import (
+from apps.backend.tests.fixtures.close_five_day_readiness import (
     CalendarDay,
     OriginalCheckpoint,
     ReadinessLedger,

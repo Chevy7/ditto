@@ -87,11 +87,11 @@ def test_checkout_ancestors_never_decide_the_layer() -> None:
     )
     # 检出祖先本身叫 tests 也不能充当 tests 根。
     assert layer_markers_for(
-        Path("/tmp/tests/integration/ditto/scripts/acceptance/test_x.py"),
+        Path("/tmp/tests/integration/ditto/scripts/ops/test_x.py"),
         Path("/tmp/tests/integration/ditto"),
     ) == ("unit",)
     assert layer_markers_for(
-        Path("/home/unit/work/ditto/scripts/acceptance/test_x.py"),
+        Path("/home/unit/work/ditto/scripts/ops/test_x.py"),
         Path("/home/unit/work/ditto"),
     ) == ("unit",)
 

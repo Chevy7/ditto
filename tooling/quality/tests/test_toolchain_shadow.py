@@ -75,13 +75,11 @@ def test_ty_shadow_config_matches_pyproject_paths_and_exclusions() -> None:
     assert _workspace_src_roots().issubset(extra_paths)
 
     excluded = set(ty_cfg["src"]["exclude"])
-    for legacy_dir in (
-        "scripts/evidence",
-        "scripts/ops",
-        "scripts/benchmarks",
-        "scripts/acceptance",
-    ):
-        assert legacy_dir in excluded
+    assert excluded == set(pyright["exclude"])
+    for non_prod_dir in ("scripts/ops", "scripts/benchmarks"):
+        assert non_prod_dir in excluded
+    for retired_dir in ("scripts/evidence", "scripts/acceptance"):
+        assert retired_dir not in excluded
 
     rules = ty_cfg["rules"]
     assert rules["unused-ignore-comment"] == "error"

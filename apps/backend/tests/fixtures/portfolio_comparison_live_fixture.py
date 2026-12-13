@@ -7,6 +7,7 @@ It never reaches a provider and never writes to a user's configured Ditto data r
 from __future__ import annotations
 
 import argparse
+import sys
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -14,6 +15,10 @@ from urllib.parse import urlencode
 
 import orjson
 import polars as pl
+from apps.backend.tests.fixtures.published_valuation_fixture import (
+    open_fixture_lake_market,
+    publish_fixture_prices,
+)
 from ditto_application.commands.account_ledger import (
     CreateAccountCommand,
     CreateAccountHandler,
@@ -64,10 +69,6 @@ from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
 from ditto_strategy.storage.sqlite.strategy_artifact_store import (
     SQLiteStrategyArtifactReader,
     SQLiteStrategyArtifactWriter,
-)
-from scripts.evidence.published_valuation_fixture import (
-    open_fixture_lake_market,
-    publish_fixture_prices,
 )
 
 AS_OF = "2026-08-31"
@@ -404,7 +405,9 @@ def main() -> None:
     parser.add_argument("--data-root", required=True)
     args = parser.parse_args()
     root = _fresh_temporary_root(args.data_root)
-    print(orjson.dumps(seed(root), option=orjson.OPT_SORT_KEYS).decode())
+    sys.stdout.write(
+        orjson.dumps(seed(root), option=orjson.OPT_SORT_KEYS).decode() + "\n"
+    )
 
 
 if __name__ == "__main__":

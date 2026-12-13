@@ -68,10 +68,10 @@
 
 **C2 取证和核算。** 以实际执行版本、正式读回和首次截止为证，手动补跑、隔离和加速结果分别留档。先由验收人核对该用途的部署起点、固定日历及其出处、自然运行身份、原回执与下游读回。每个用途及其硬截止各用一份台账。同一用途有多个硬截止时，在相同报告时间核对每份台账的五日交易日期一致，再继续整体验收。22:45 和次晨复查分别按各自原记录判定。
 
-使用只读[核算脚本](../../../../scripts/evidence/close_five_day_readiness.py)检查台账的 5/5。脚本接受审核后的 JSON，输出当前连续达标日、逐日原结论和后补。退出码 `0` 表示本台账达到 5/5，`1` 表示未达到，`2` 表示输入无效。台账和报告按实际业务日归档，正式来源原件与人工裁决仍由原验收流程保存。
+使用只读[核算脚本](../../../../apps/backend/tests/fixtures/close_five_day_readiness.py)检查台账的 5/5。脚本接受审核后的 JSON，输出当前连续达标日、逐日原结论和后补。退出码 `0` 表示本台账达到 5/5，`1` 表示未达到，`2` 表示输入无效。台账和报告按实际业务日归档，正式来源原件与人工裁决仍由原验收流程保存。
 
 ```sh
-uv run --no-sync python -m scripts.evidence.close_five_day_readiness /path/to/reviewed-ledger.json
+uv run --no-sync python -m apps.backend.tests.fixtures.close_five_day_readiness /path/to/reviewed-ledger.json
 ```
 
 台账含 `purpose`、`checkpoint`、`deadline_day_offset`、`policy_ref`、`calendar_ref`、`deployed_at`、`as_of`、`accepted_worker_revisions`、`calendar` 和 `observations`。日历逐个上海日期覆盖观察窗。当天截止填偏移 `0`，次日截止填 `1`，由实际部署日回推首个可能适用的业务日，保留报告当天尚未到期的业务日。`trade_date` 对应业务日，`deadline: null` 只用于已确认休市。开市行写该用途实际带时区截止。每个首次观察含 `trade_date`、`evidence_ref`、`worker_revision`、`mode`、`started_at`、`cutoff_at`、`recorded_at` 和原 `outcome`。`cutoff_at` 取首次截止回执的硬截止字段。`started_at` 与 `recorded_at` 取执行首次截止检查的实际起跑和原检查时点。`qualified_at` 取该用途全部必需条件均已可证成立的时点，可以早于检查起跑。`recovered_at` 取硬截止以后后补完成的时点。证据拒绝时保留原回执原因，实际部署和读取仍需核对。

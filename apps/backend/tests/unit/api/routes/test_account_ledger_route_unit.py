@@ -37,8 +37,10 @@ from ditto_apps.models.account_ledger import (
 from ditto_apps.openapi_contract import create_openapi_app
 from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
 from ditto_kernel.identity import InstrumentId
+from packages.application.tests.fixtures.valuation_reader_fixture import (
+    valuation_service,
+)
 from pydantic import ValidationError
-from scripts.evidence.valuation_reader_fixture import valuation_service
 
 NOW = datetime(2026, 8, 31, 9, 30, tzinfo=UTC)
 

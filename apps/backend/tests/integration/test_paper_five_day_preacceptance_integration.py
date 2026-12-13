@@ -2,23 +2,15 @@
 
 from __future__ import annotations
 
-import runpy
-from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
 import orjson
+from apps.backend.tests.fixtures.paper_five_day_preacceptance import build_evidence
 
 
 def test_paper_five_day_preacceptance_passes_without_duplicates() -> None:
     repository_root = Path(__file__).parents[4]
-    namespace = runpy.run_path(
-        str(repository_root / "scripts/evidence/paper_five_day_preacceptance.py"),
-        run_name="paper_five_day_preacceptance_evidence",
-    )
-    build_evidence = cast(
-        "Callable[[], dict[str, object]]", namespace["build_evidence"]
-    )
     evidence = build_evidence()
 
     assert evidence["result"] == "PASS"

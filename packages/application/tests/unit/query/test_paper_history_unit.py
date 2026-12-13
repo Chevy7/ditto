@@ -31,7 +31,9 @@ from ditto_portfolio.account_ledger import (
     create_account_event,
     ledger_hash,
 )
-from scripts.evidence.valuation_reader_fixture import valuation_service
+from packages.application.tests.fixtures.valuation_reader_fixture import (
+    valuation_service,
+)
 
 _D = Decimal
 _ACCOUNT_ID = "paper-history-account"

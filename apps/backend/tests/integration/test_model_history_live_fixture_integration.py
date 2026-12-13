@@ -9,6 +9,9 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from apps.backend.tests.fixtures.published_valuation_fixture import (
+    publish_fixture_prices,
+)
 from ditto_application.queries.model_history import (
     GetModelHistoryQuery,
     ModelHistoryRequest,
@@ -24,7 +27,6 @@ from ditto_strategy.storage.sqlite.strategy_artifact_store import (
     SQLiteStrategyArtifactReader,
     SQLiteStrategyArtifactWriter,
 )
-from scripts.evidence.published_valuation_fixture import publish_fixture_prices
 
 STRATEGY_ID = "live-model-history"
 NOW = datetime(2026, 3, 1, 1, 0, tzinfo=UTC)

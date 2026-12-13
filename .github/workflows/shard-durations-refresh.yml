@@ -1,0 +1,68 @@
+name: Weekly Shard Durations Refresh
+
+permissions:
+  contents: read
+
+'on':
+  schedule:
+    - cron: "37 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Optional explicit CI workflow run ID to sample junit-*.xml from
+        type: string
+        default: ""
+      drift_threshold:
+        description: Relative duration drift threshold (e.g. 0.20 for 20%)
+        type: string
+        default: "0.20"
+
+concurrency:
+  group: shard-durations-refresh-${{ github.ref }}-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  refresh-durations:
+    name: Sample main CI JUnit and detect shard duration drift
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: ./.github/actions/setup-toolchain
+        with:
+          workspace: python
+      - name: Refresh shard durations and compute drift report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          INPUT_RUN_ID: ${{ inputs.run_id }}
+          INPUT_DRIFT_THRESHOLD: ${{ inputs.drift_threshold }}
+        shell: bash
+        run: |
+          args=(
+            --from-github
+            --shard-count 6
+            --output-dir build/shard-durations-refresh
+            --github-summary
+          )
+          if [[ -n "${INPUT_RUN_ID}" ]]; then
+            args+=(--run-id "${INPUT_RUN_ID}")
+          fi
+          if [[ -n "${INPUT_DRIFT_THRESHOLD}" ]]; then
+            args+=(--drift-threshold "${INPUT_DRIFT_THRESHOLD}")
+          fi
+          uv run --no-sync python -m tooling.quality.shard_durations_refresh "${args[@]}"
+      - name: Upload shard duration refresh artifacts
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: shard-durations-refresh-${{ github.run_id }}
+          path: build/shard-durations-refresh
+          if-no-files-found: error
+          retention-days: 30

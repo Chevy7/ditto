@@ -2,21 +2,10 @@
 
 from __future__ import annotations
 
-import runpy
-from collections.abc import Callable
-from pathlib import Path
-from typing import cast
+from apps.backend.tests.fixtures.manual_account_rebuild import build_evidence
 
 
 def test_manual_account_rebuild_evidence_passes_all_checks() -> None:
-    repository_root = Path(__file__).parents[4]
-    namespace = runpy.run_path(
-        str(repository_root / "scripts/evidence/manual_account_rebuild.py"),
-        run_name="manual_account_rebuild_evidence",
-    )
-    build_evidence = cast(
-        "Callable[[], dict[str, object]]", namespace["build_evidence"]
-    )
     evidence = build_evidence()
 
     assert evidence["result"] == "PASS"
