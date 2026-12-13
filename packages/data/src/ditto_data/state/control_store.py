@@ -844,7 +844,11 @@ class StateControlStore:
                 return []
         ids_json: str | None = None
         if instrument_ids is not None:
-            id_list = [int(i) for i in instrument_ids]
+            id_list = [
+                int(i)
+                for i in instrument_ids
+                if not isinstance(i, bool) and is_sqlite_int64(int(i))
+            ]
             if not id_list:
                 return []
             ids_json = json.dumps(id_list)
@@ -890,7 +894,11 @@ class StateControlStore:
 
     def get_ts_codes_by_ids(self, instrument_ids: Iterable[int]) -> dict[int, str]:
         """Map ``instrument_id -> ts_code`` for a batch of instruments."""
-        id_list = [int(i) for i in instrument_ids]
+        id_list = [
+            int(i)
+            for i in instrument_ids
+            if not isinstance(i, bool) and is_sqlite_int64(int(i))
+        ]
         if not id_list:
             return {}
         ids_json = json.dumps(id_list)

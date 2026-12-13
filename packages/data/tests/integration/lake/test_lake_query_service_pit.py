@@ -1053,3 +1053,31 @@ def test_pit_financial_date_range_coalesces_null_f_ann_date(tmp_path: Path) -> N
         ).height
         == 1
     )
+
+    # Out-of-int64 instrument_ids must not crash Polars Int64 is_in filtering.
+    huge_neg = -(1 << 100)
+    huge_pos = 1 << 100
+    assert service.query(
+        "ref_industry_member",
+        clock=QueryClock.post_close(fri),
+        instrument_ids=[huge_neg, huge_pos],
+    ).is_empty()
+    assert (
+        service.query(
+            "ref_industry_member",
+            clock=QueryClock.post_close(fri),
+            instrument_ids=[huge_neg, 1, huge_pos],
+        ).height
+        == 1
+    )
+    assert service.query_industry_history(
+        clock=QueryClock.post_close(fri),
+        instrument_ids=[huge_neg, huge_pos],
+    ).is_empty()
+    assert (
+        service.query_industry_history(
+            clock=QueryClock.post_close(fri),
+            instrument_ids=[huge_neg, 1],
+        ).height
+        == 1
+    )
