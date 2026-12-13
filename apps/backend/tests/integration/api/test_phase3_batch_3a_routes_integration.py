@@ -394,6 +394,28 @@ def _exercise_manual_ledger_and_signals(client: TestClient, days: list[date]) ->
     assert r_overdraw.status_code == 422
 
     # Record BUY with extended 1R + PA/ICT tags + attachment_refs + signal_id
+    # Unsafe attachment_refs on events MUST fail closed with 422!
+    for bad_refs in (
+        ["../../etc/passwd"],
+        ["/etc/shadow"],
+        ["evil.exe"],
+        [att_ref, att_ref, att_ref, att_ref],
+    ):
+        r_bad_ev = client.post(
+            "/api/v1/manual/accounts/manual-p3/events",
+            json={
+                "event_type": "deposit",
+                "trade_date": days[5].isoformat(),
+                "settlement_date": days[5].isoformat(),
+                "idempotency_key": f"m-bad-att-{len(bad_refs)}-{bad_refs[0]}",
+                "actor": "user",
+                "gross_amount": "100",
+                "net_cash": "100",
+                "attachment_refs": bad_refs,
+            },
+        )
+        assert r_bad_ev.status_code == 422
+
     r_buy = client.post(
         "/api/v1/manual/accounts/manual-p3/events",
         json={
@@ -433,6 +455,14 @@ def _exercise_manual_ledger_and_signals(client: TestClient, days: list[date]) ->
     assert prev_data["can_reverse"] is True
     assert prev_data["cash_delta"] == "12005.00"
 
+    # Backdated reversal preview (as_of < target.trade_date) returns can_reverse=False
+    r_prev_back = client.post(
+        "/api/v1/manual/accounts/manual-p3/reversals:preview",
+        json={"reverses_event_id": buy_evt["event_id"], "as_of": days[2].isoformat()},
+    )
+    assert r_prev_back.status_code == 200, r_prev_back.text
+    assert r_prev_back.json()["data"]["can_reverse"] is False
+
     # Record SELL to close the trade for Review Cockpit replay
     r_sell = client.post(
         "/api/v1/manual/accounts/manual-p3/events",
@@ -471,6 +501,28 @@ def _exercise_manual_ledger_and_signals(client: TestClient, days: list[date]) ->
     )
     assert r_csv2.status_code == 201
     assert r_csv2.json()["data"]["replayed_count"] == 1
+
+    # Distinct CSVs with batch_id omitted + UTF-8 BOM import cleanly without collision
+    csv_no_batch_1 = (
+        "\ufeffevent_type,trade_date,settlement_date,gross_amount,net_cash,note\n"
+        f"deposit,{days[16].isoformat()},{days[16].isoformat()},1000,1000,BOM_1\n"
+    )
+    csv_no_batch_2 = (
+        "event_type,trade_date,settlement_date,gross_amount,net_cash,note\n"
+        f"deposit,{days[17].isoformat()},{days[17].isoformat()},2000,2000,NO_BATCH_2\n"
+    )
+    r_nb1 = client.post(
+        "/api/v1/manual/accounts/manual-p3/import-csv",
+        json={"csv_text": csv_no_batch_1, "actor": "csv-test"},
+    )
+    r_nb2 = client.post(
+        "/api/v1/manual/accounts/manual-p3/import-csv",
+        json={"csv_text": csv_no_batch_2, "actor": "csv-test"},
+    )
+    assert r_nb1.status_code == 201
+    assert r_nb1.json()["data"]["failed_count"] == 0
+    assert r_nb2.status_code == 201
+    assert r_nb2.json()["data"]["failed_count"] == 0
 
     # 4. Signals v2: today, size-1r (Mainboard 100 & STAR 200), veto & vetoes list
     _exercise_signals_and_next_day_plan(client, days, d_curr)

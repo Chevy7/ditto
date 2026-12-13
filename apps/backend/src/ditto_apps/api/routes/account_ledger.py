@@ -106,7 +106,7 @@ def _event_input(body: ManualEventBody) -> ManualEventInput:
         planned_stop=body.planned_stop,
         planned_target=body.planned_target,
         risk_1r=body.risk_1r,
-        tags=body.tags,
+        tags=body.tags or (),
         signal_id=body.signal_id,
     )
 
@@ -243,13 +243,13 @@ async def reverse_manual_event(
 @inject
 async def preview_manual_reversal(
     body: PreviewReversalBody,
-    handler: Annotated[ManualAccountCommandHandler, FromComponent()],
+    query: Annotated[AccountLedgerQuery, FromComponent()],
     account_id: Annotated[str, Path(min_length=1)],
 ) -> APIResponse[ReversalPreviewResponse]:
     """Dry-run reversing one manual event and show before/after cash & holdings diff."""
     try:
         preview = await asyncio.to_thread(
-            handler.preview_reversal,
+            query.preview_reversal,
             account_id=account_id,
             reverses_event_id=body.reverses_event_id,
             trade_date=body.as_of.isoformat(),
@@ -257,6 +257,8 @@ async def preview_manual_reversal(
         )
     except AppCommandError as exc:
         _raise_command_error(exc)
+    except AppQueryError as exc:
+        _raise_query_error(exc)
     return APIResponse(data=ReversalPreviewResponse.model_validate(preview))
 
 
@@ -279,7 +281,7 @@ async def import_manual_csv(
             account_id=account_id,
             csv_text=body.csv_text,
             actor=body.actor,
-            batch_idempotency_key=body.batch_id or "default",
+            batch_idempotency_key=body.batch_id,
         )
     except AppCommandError as exc:
         _raise_command_error(exc)

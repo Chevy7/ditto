@@ -8504,6 +8504,21 @@
             "title": "Factors",
             "type": "array"
           },
+          "filter_rules": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ScreenerFilterRuleBody"
+                },
+                "maxItems": 20,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filter Rules"
+          },
           "holding_period": {
             "default": 5,
             "maximum": 252.0,
@@ -8576,6 +8591,14 @@
               "$ref": "#/components/schemas/AlphaFactorTermResponse"
             },
             "title": "Factors",
+            "type": "array"
+          },
+          "filter_rules": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ScreenerFilterRuleResponse"
+            },
+            "title": "Filter Rules",
             "type": "array"
           },
           "holding_period": {
@@ -14352,12 +14375,18 @@
             "title": "Risk 1R"
           },
           "screener_sources": {
-            "default": [],
-            "items": {
-              "$ref": "#/components/schemas/NextDayPlanScreenerSourceBody"
-            },
-            "title": "Screener Sources",
-            "type": "array"
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/NextDayPlanScreenerSourceBody"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Screener Sources"
           },
           "signal_id": {
             "anyOf": [
@@ -14410,12 +14439,18 @@
             "title": "Structured Condition"
           },
           "tags": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Tags",
-            "type": "array"
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tags"
           }
         },
         "required": [
@@ -27530,12 +27565,18 @@
             "title": "Signal Id"
           },
           "tags": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Tags",
-            "type": "array"
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tags"
           },
           "tax": {
             "anyOf": [

@@ -367,6 +367,9 @@ def test_wave2_signal_generation_and_paper_auto_follow_next_open_vs_vwap_idempot
             trade_date=exec_day,
         )
         assert replay_receipt.filled_count == 0
+        assert replay_receipt.deferred_count == 0
+        assert replay_receipt.rejected_count == 0
+        assert replay_receipt.skipped_reason == "already_executed"
         snap_after = rebuilder.rebuild(
             account=acct_open,
             events=journal.list_events("paper-open"),
@@ -374,6 +377,131 @@ def test_wave2_signal_generation_and_paper_auto_follow_next_open_vs_vwap_idempot
         )
         assert snap_after.ledger_hash == snap_before.ledger_hash
         assert len(journal.list_events("paper-open")) == 3  # opening + 2 buys only
+    finally:
+        for pool in pools:
+            pool.close_all()
+
+
+def test_wave2_full_allocation_cost_reserve_and_risk_parity_overlay(
+    tmp_path: Path,
+) -> None:
+    """Full-allocation cash_target=0 fills without insufficient_cash & ERC runs."""
+    days = _trading_days(date(2026, 2, 2), 35)
+    signal_day = days[-3]
+    exec_day = days[-2]
+    automation, strategy_store, _sig_store, journal, paper_store, pools = _build_env(
+        tmp_path, days=days
+    )
+    try:
+        erc_spec = StrategySpecV3(
+            strategy_id="strat-erc-full",
+            version=1,
+            name="ERC Full Allocation",
+            universe=UniverseMaskBlock(
+                asset_class="stock",
+                exclude_st=True,
+                exclude_suspended=True,
+                min_listing_days=60,
+                exclude_one_word_limit=False,
+            ),
+            alpha=AlphaRankingBlock(
+                factors=(
+                    AlphaFactorTerm(
+                        name="mom5", expression="ts_pct_change(eq.close, 5)"
+                    ),
+                ),
+                top_k=4,
+            ),
+            regime=RegimeExitBlock(),
+            allocation=AllocationRebalanceBlock(
+                allocation_method="risk_parity",
+                enter_rank=4,
+                exit_rank=4,
+                cash_target=0.0,
+                max_single_weight=0.5,
+            ),
+            execution=ExecutionAssumptionsBlock(),
+            state="active",
+            auto_follow_paper=True,
+            paper_price_mode="next_open",
+            created_at=_NOW,
+            updated_at=_NOW,
+        )
+        strategy_store.save(erc_spec)
+
+        # Open a 100k PAPER account with slippage_bps=2.0 on full allocation!
+        acct = AccountDefinition(
+            account_id="paper-full-alloc",
+            kind=AccountKind.PAPER,
+            name="Full Alloc Paper",
+            opened_at=_NOW,
+        )
+        journal.create_account(acct)
+        journal.append(
+            create_account_event(
+                account=acct,
+                draft=AccountEventDraft(
+                    event_id="evt-open-full",
+                    event_type=AccountEventType.OPENING_CASH,
+                    trade_date=days[0].isoformat(),
+                    settlement_date=days[0].isoformat(),
+                    recorded_at=_NOW,
+                    idempotency_key="open-full",
+                    actor="test",
+                    source=AccountEventSource.PAPER_ENGINE,
+                    gross_amount=Decimal("100000"),
+                    net_cash=Decimal("100000"),
+                ),
+            )
+        )
+        automation.configure_paper_auto_follow(
+            account_id="paper-full-alloc",
+            strategy_id="strat-erc-full",
+            auto_follow=True,
+            price_mode="next_open",
+            slippage_bps=2.0,
+        )
+
+        # Day T: emits ERC-weighted targets summing <= 1.0
+        pkg = automation.generate_signal_package(erc_spec, signal_date=signal_day)
+        assert len(pkg.items) == 4
+        assert sum(i.target_weight for i in pkg.items) <= 1.0001
+
+        # Day T+1: full-allocation buys reserve slippage/fees -> ZERO rejected!
+        run1 = automation.run_paper_auto_follow(
+            account_id="paper-full-alloc", trade_date=exec_day
+        )
+        assert run1.rejected_count == 0
+        assert run1.filled_count == 4
+        execs_after_run1 = len(paper_store.list_executions(run1.session_id))
+
+        # Retry on same trade_date is strictly idempotent (0 fills, 0 deferred).
+        run2 = automation.run_paper_auto_follow(
+            account_id="paper-full-alloc", trade_date=exec_day
+        )
+        assert run2.filled_count == 0
+        assert run2.deferred_count == 0
+        assert run2.rejected_count == 0
+        assert run2.skipped_reason == "already_executed"
+        assert len(paper_store.list_executions(run1.session_id)) == execs_after_run1
+
+        # Block 3 defensive_cash emits empty risk-off package.
+        def_spec = StrategySpecV3(
+            strategy_id="strat-defensive",
+            version=1,
+            name="Defensive Cash",
+            universe=erc_spec.universe,
+            alpha=erc_spec.alpha,
+            regime=RegimeExitBlock(macro_regime_filter="defensive_cash"),
+            allocation=erc_spec.allocation,
+            execution=erc_spec.execution,
+            state="active",
+            created_at=_NOW,
+            updated_at=_NOW,
+        )
+        def_pkg = automation.generate_signal_package(def_spec, signal_date=signal_day)
+        assert def_pkg.regime_active is False
+        assert def_pkg.items == ()
     finally:
         for pool in pools:
             pool.close_all()

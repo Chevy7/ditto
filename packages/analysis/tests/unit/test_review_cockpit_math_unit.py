@@ -338,3 +338,57 @@ def test_pa_ict_overlays_and_factor_health_pit_future_sentinel() -> None:
     assert cells[0].discipline_violation_count == 1
     assert cells[0].plan_count == 1
     assert cells[0].has_review_note is True
+
+
+@pytest.mark.pit
+def test_trade_replay_does_not_leak_future_exit_price_past_as_of_date() -> None:
+    """When trade.exit_date > as_of_date, future exit_price must not leak."""
+    d1, d2, d3 = date(2026, 3, 2), date(2026, 3, 5), date(2026, 3, 10)
+    bars = [
+        OhlcBar(d1, 10.0, 10.4, 9.8, 10.2, 100.0),
+        OhlcBar(d2, 10.2, 10.5, 9.9, 10.3, 100.0),
+        OhlcBar(d3, 18.0, 21.0, 17.0, 20.0, 500.0),
+    ]
+    res_a = compute_trade_replay_metrics(
+        TradeReplayInput(
+            trade_id="t-fut",
+            instrument_id=1,
+            ts_code="000001.SZ",
+            name="平安银行",
+            entry_date=d1,
+            entry_price=10.0,
+            exit_date=d3,
+            exit_price=20.0,
+            quantity=1000.0,
+            fees=5.0,
+            tax=10.0,
+            risk_1r=500.0,
+        ),
+        bars,
+        as_of_date=d2,
+    )
+    res_b = compute_trade_replay_metrics(
+        TradeReplayInput(
+            trade_id="t-fut",
+            instrument_id=1,
+            ts_code="000001.SZ",
+            name="平安银行",
+            entry_date=d1,
+            entry_price=10.0,
+            exit_date=d3,
+            exit_price=50.0,  # Mutated future exit price
+            quantity=1000.0,
+            fees=5.0,
+            tax=25.0,
+            risk_1r=500.0,
+        ),
+        bars,
+        as_of_date=d2,
+    )
+    assert res_a == res_b
+    assert res_a.is_closed is False
+    assert res_a.exit_date is None
+    assert res_a.exit_price == pytest.approx(10.3)
+    assert res_a.mfe_price == pytest.approx(10.5)
+    assert res_a.mae_price == pytest.approx(9.8)
+    assert res_a.net_pnl == pytest.approx((10.3 - 10.0) * 1000.0 - 5.0)

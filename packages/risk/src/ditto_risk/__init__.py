@@ -14,6 +14,18 @@ from ditto_risk.models import (
     TailRiskMetrics,
     build_launch_risk_report,
 )
+from ditto_risk.portfolio_risk import (
+    MarketCapBucketThresholds,
+    PortfolioConcentrationSummary,
+    PortfolioExposureBar,
+    PortfolioRiskSnapshotMetrics,
+    PortfolioTailRiskSummary,
+    PositionRiskInput,
+    classify_market_cap_cny,
+    compute_exposure_bars,
+    compute_portfolio_concentration,
+    compute_portfolio_tail_risk,
+)
 from ditto_risk.post_trade import (
     CompositePostTradeGuard,
     PostTradeRiskGuard,
@@ -49,9 +61,15 @@ __all__ = [
     "LaunchRiskReport",
     "LotSizeCheck",
     "MarketAnomalyRule",
+    "MarketCapBucketThresholds",
     "MaxDrawdownRule",
     "NoShortSellCheck",
     "OrderCheckResult",
+    "PortfolioConcentrationSummary",
+    "PortfolioExposureBar",
+    "PortfolioRiskSnapshotMetrics",
+    "PortfolioTailRiskSummary",
+    "PositionRiskInput",
     "PostTradeRiskGuard",
     "PreTradeContext",
     "PreTradeRiskCheck",
@@ -64,4 +82,8 @@ __all__ = [
     "StressScenario",
     "TailRiskMetrics",
     "build_launch_risk_report",
+    "classify_market_cap_cny",
+    "compute_exposure_bars",
+    "compute_portfolio_concentration",
+    "compute_portfolio_tail_risk",
 ]

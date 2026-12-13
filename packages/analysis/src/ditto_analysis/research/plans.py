@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -103,6 +104,10 @@ class PlanScreenerSource:
             )
         if self.change_kind not in ("added", "exited", "matched"):
             raise ValueError(f"unsupported change_kind: {self.change_kind!r}")
+        if self.hit_value is not None and not math.isfinite(self.hit_value):
+            raise ValueError("hit_value must be finite")
+        if self.threshold is not None and not math.isfinite(self.threshold):
+            raise ValueError("threshold must be finite")
 
     def to_canonical_dict(self) -> dict[str, object]:
         """Serialize deterministically for canonical_payload."""

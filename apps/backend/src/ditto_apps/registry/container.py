@@ -20,6 +20,10 @@ from .account_review import AccountPeriodReviewCompositionProvider
 from .infra._factory import get_infra_providers
 from .infra.risk_persistence import RiskPersistenceProvider
 from .infra.trading_storage import TradingStorageProvider
+from .manual_attachments import (
+    ManualAccountAttachmentWiringProvider,
+    ManualAttachmentStorageProvider,
+)
 from .next_day_plan import NextDayPlanCompositionProvider
 from .research_judgment import ResearchJudgmentCompositionProvider
 from .review_cockpit import ReviewCockpitCompositionProvider
@@ -45,9 +49,12 @@ def _get_base_providers(*, read_only_metadata: bool = False) -> tuple[Provider, 
         ValidationCompositionProvider(),  # Analysis→Application 防过拟合校验适配
         # Analysis -> Application 复盘驾驶舱数学引擎适配
         ReviewCockpitCompositionProvider(),
+        # Execution -> Application 本地安全附件存储适配
+        ManualAttachmentStorageProvider(),
         # Analysis→Application 账户期间复盘适配
         AccountPeriodReviewCompositionProvider(),
         *get_app_providers(),  # App 层
+        ManualAccountAttachmentWiringProvider(),  # 绑定磁盘附件安全校验到手工账本命令
         RiskPersistenceProvider(),  # 显式覆盖 V3 fail-closed reader
     )
 

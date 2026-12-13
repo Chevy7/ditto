@@ -585,14 +585,14 @@ async def record_next_day_plan(
                         hit_value=src.hit_value,
                         threshold=src.threshold,
                     )
-                    for src in body.screener_sources
+                    for src in (body.screener_sources or ())
                 ),
                 structured_condition=body.structured_condition,
                 planned_entry=body.planned_entry,
                 planned_stop=body.planned_stop,
                 planned_target=body.planned_target,
                 risk_1r=body.risk_1r,
-                tags=body.tags,
+                tags=body.tags or (),
                 signal_id=body.signal_id,
             ),
         )

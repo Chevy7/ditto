@@ -9,7 +9,6 @@ from typing import Literal
 
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.state.control_store import SignalVetoRow, StateControlStore
-from ditto_kernel.query_clock import QueryClock
 from ditto_portfolio.account_ledger import AccountEventJournalPort
 from ditto_portfolio.account_projection import AccountLedgerRebuilder
 from ditto_portfolio.position_sizing import (
@@ -19,9 +18,16 @@ from ditto_portfolio.position_sizing import (
     PreTrade1RResult,
     calculate_pre_trade_1r,
 )
-from ditto_strategy.spec_v3 import SQLiteEodSignalV3Store, SQLiteStrategySpecV3Store
+from ditto_strategy.spec_v3.store import (
+    EodSignalV3StorePort,
+    StrategySpecV3StorePort,
+)
 
 from ditto_application.exceptions import AppQueryError
+from ditto_application.lake_market_lookup import (
+    load_close_prices_on,
+    load_industry_map,
+)
 
 __all__ = [
     "SignalsV2QueryService",
@@ -93,8 +99,8 @@ class SignalsV2QueryService:
     def __init__(
         self,
         *,
-        strategy_store: SQLiteStrategySpecV3Store,
-        signal_store: SQLiteEodSignalV3Store,
+        strategy_store: StrategySpecV3StorePort,
+        signal_store: EodSignalV3StorePort,
         control_store: StateControlStore,
         account_journal: AccountEventJournalPort,
         lake_query: LakeQueryService,
@@ -177,7 +183,11 @@ class SignalsV2QueryService:
         code = request.instrument_code
         board = request.board
         industry = "Unclassified"
-        ind_map = self._industry_map(request.as_of_date)
+        ind_map = (
+            load_industry_map(self._lake_query, request.as_of_date)
+            if request.as_of_date is not None
+            else {}
+        )
 
         if request.instrument_id is not None:
             inst_rows = {
@@ -197,10 +207,12 @@ class SignalsV2QueryService:
             account = self._journal.get_account(request.account_id)
             if account is not None:
                 events = self._journal.list_events(account.account_id)
+                val_prices = load_close_prices_on(self._lake_query, request.as_of_date)
                 snap = self._rebuilder.rebuild(
                     account=account,
                     events=events,
                     as_of=request.as_of_date.isoformat(),
+                    valuation_prices=val_prices,
                 )
                 if avail_cash is None:
                     avail_cash = snap.cash.available
@@ -267,39 +279,17 @@ class SignalsV2QueryService:
         events = self._journal.list_events(account_id)
         if not events:
             return {}
-        try:
-            snap = self._rebuilder.rebuild(
-                account=account,
-                events=events,
-                as_of=as_of.isoformat(),
-            )
-        except Exception:
-            return {}
+        val_prices = load_close_prices_on(self._lake_query, as_of)
+        snap = self._rebuilder.rebuild(
+            account=account,
+            events=events,
+            as_of=as_of.isoformat(),
+            valuation_prices=val_prices,
+        )
         total = float(snap.total_value)
         if total <= 0.0:
             return {}
         return {
             int(p.instrument_id): round(float(p.market_value) / total, 6)
             for p in snap.positions
-        }
-
-    def _industry_map(self, as_of_date: date | None) -> dict[int, str]:
-        if as_of_date is None:
-            return {}
-        try:
-            df = self._lake_query.query(
-                "ref_industry_member",
-                clock=QueryClock.post_close(as_of_date),
-            )
-        except Exception:
-            return {}
-        if df.is_empty() or "instrument_id" not in df.columns:
-            return {}
-        col = "l1_name" if "l1_name" in df.columns else "industry_name"
-        if col not in df.columns:
-            return {}
-        return {
-            int(r["instrument_id"]): str(r[col] or "Unclassified")
-            for r in df.select("instrument_id", col).iter_rows(named=True)
-            if r["instrument_id"] is not None
         }

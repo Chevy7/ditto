@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 5a471800d6997fb9f24c264afd3438a628c6f34e3d3bc7b079ccae3463be1312
+ * Schema SHA-256: 2a80f4727e1d6e9dafd0a423d3634d6e173adf4ec086df0235086be75e145423
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -7365,6 +7365,8 @@ export interface components {
             composite_expression: string;
             /** Factors */
             factors?: components["schemas"]["AlphaFactorTermBody"][];
+            /** Filter Rules */
+            filter_rules?: components["schemas"]["ScreenerFilterRuleBody"][] | null;
             /**
              * Holding Period
              * @default 5
@@ -7411,6 +7413,11 @@ export interface components {
             composite_expression: string;
             /** Factors */
             factors: components["schemas"]["AlphaFactorTermResponse"][];
+            /**
+             * Filter Rules
+             * @default []
+             */
+            filter_rules: components["schemas"]["ScreenerFilterRuleResponse"][];
             /** Holding Period */
             holding_period: number;
             /** Neutralize Industry */
@@ -10024,11 +10031,8 @@ export interface components {
             planned_target?: number | string | null;
             /** Risk 1R */
             risk_1r?: number | string | null;
-            /**
-             * Screener Sources
-             * @default []
-             */
-            screener_sources: components["schemas"]["NextDayPlanScreenerSourceBody"][];
+            /** Screener Sources */
+            screener_sources?: components["schemas"]["NextDayPlanScreenerSourceBody"][] | null;
             /** Signal Id */
             signal_id?: string | null;
             /** Source Judgment Id */
@@ -10037,11 +10041,8 @@ export interface components {
             source_review_id?: string | null;
             /** Structured Condition */
             structured_condition?: string | null;
-            /**
-             * Tags
-             * @default []
-             */
-            tags: string[];
+            /** Tags */
+            tags?: string[] | null;
         };
         /**
          * CreatePaperAccountBody
@@ -15477,11 +15478,8 @@ export interface components {
             settlement_date: string;
             /** Signal Id */
             signal_id?: string | null;
-            /**
-             * Tags
-             * @default []
-             */
-            tags: string[];
+            /** Tags */
+            tags?: string[] | null;
             /**
              * Tax
              * @default 0

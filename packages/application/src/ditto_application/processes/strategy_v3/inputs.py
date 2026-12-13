@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Literal
 
-from ditto_strategy.spec_v3 import (
+from ditto_strategy.spec_v3.models import (
     DEFAULT_ALLOWED_BOARDS_V3,
     AllocationMethodV3,
     AllocationRebalanceBlock,
@@ -27,11 +27,11 @@ from ditto_strategy.spec_v3 import (
     RebalanceFreqV3,
     RegimeExitBlock,
     ScreenerFilterRule,
-    ScreenerSpec,
     StandardizeMethodV3,
     StrategySpecV3Error,
     UniverseMaskBlock,
 )
+from ditto_strategy.spec_v3.screener import ScreenerSpec
 
 from ditto_application.exceptions import AppCommandError
 from ditto_application.processes.execution.dual_speed_backtest import (
@@ -105,6 +105,7 @@ class AlphaRankingInput:
     neutralize_industry: bool = False
     neutralize_size: bool = False
     top_k: int = 20
+    filter_rules: tuple[ScreenerFilterRuleInput, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -269,6 +270,15 @@ def to_alpha_block(inp: AlphaRankingInput) -> AlphaRankingBlock:
             neutralize_industry=inp.neutralize_industry,
             neutralize_size=inp.neutralize_size,
             top_k=inp.top_k,
+            filter_rules=tuple(
+                ScreenerFilterRule(
+                    column=r.column,
+                    operator=r.operator,
+                    threshold=r.threshold,
+                    label=r.label,
+                )
+                for r in inp.filter_rules
+            ),
         )
     except StrategySpecV3Error as exc:
         raise AppCommandError(str(exc)) from exc

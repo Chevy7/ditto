@@ -1782,11 +1782,13 @@ class StateControlStore:
         end_date: date | None = None,
         strategy_id: str | None = None,
         account_id: str | None = None,
+        include_unscoped: bool = False,
         limit: int = 200,
     ) -> list[SignalVetoRow]:
         """List persisted signal vetoes filtered by optional date/strategy/account."""
         start_s = start_date.isoformat() if start_date is not None else None
         end_s = end_date.isoformat() if end_date is not None else None
+        unscoped_flag = 1 if include_unscoped else 0
         with self._connect(readonly=True) as conn:
             rows = conn.execute(
                 """
@@ -1797,7 +1799,11 @@ class StateControlStore:
                 WHERE (? IS NULL OR signal_date >= ?)
                   AND (? IS NULL OR signal_date <= ?)
                   AND (? IS NULL OR strategy_id = ?)
-                  AND (? IS NULL OR account_id = ?)
+                  AND (
+                      ? IS NULL
+                      OR account_id = ?
+                      OR (? = 1 AND account_id IS NULL)
+                  )
                 ORDER BY signal_date DESC, created_at DESC, veto_id ASC
                 LIMIT ?
                 """,
@@ -1810,6 +1816,7 @@ class StateControlStore:
                     strategy_id,
                     account_id,
                     account_id,
+                    unscoped_flag,
                     limit,
                 ),
             ).fetchall()

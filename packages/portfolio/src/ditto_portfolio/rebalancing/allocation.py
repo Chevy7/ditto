@@ -1,12 +1,11 @@
 """
 权重分配器 — 将 score/selection/volatility 转换为权重.
 
-提供四种内置分配策略与缓冲换仓支持：
+提供四种内置分配策略：
 - EqualWeightAllocator: 等权分配
 - InverseVolAllocator: 波动率倒数加权分配
 - ScoreWeightAllocator: 按 score 加权分配
 - RiskParityAllocator: 等风险贡献（ERC / 风险平价）分配
-- apply_buffer_rebalance: 排名阈值缓冲换仓（K_1 入池 / K_2 出池 / 缓冲带保留）
 
 AllocationStage 是 DecisionStage 适配器，将 WeightAllocator 包装为
 Pipeline 可消费的 Stage。
@@ -15,7 +14,6 @@ Pipeline 可消费的 Stage。
 from __future__ import annotations
 
 import math
-from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -25,13 +23,11 @@ import polars as pl
 
 __all__ = [
     "AllocationStage",
-    "BufferRebalanceResult",
     "EqualWeightAllocator",
     "InverseVolAllocator",
     "RiskParityAllocator",
     "ScoreWeightAllocator",
     "WeightAllocator",
-    "apply_buffer_rebalance",
     "compute_erc_weights",
 ]
 
@@ -317,77 +313,6 @@ def compute_erc_weights(
     if w_sum <= 0.0 or not math.isfinite(w_sum):
         return np.full(n, total_investable / n, dtype=np.float64)
     return (y / w_sum) * total_investable
-
-
-@dataclass(frozen=True, slots=True)
-class BufferRebalanceResult:
-    """Selected target universe & buffer retention diagnostics for rebalancing."""
-
-    selected_ids: tuple[int, ...]
-    retained_in_buffer_ids: tuple[int, ...]
-    entered_ids: tuple[int, ...]
-    exited_ids: tuple[int, ...]
-
-
-def apply_buffer_rebalance(
-    *,
-    current_holdings: Collection[int],
-    ranked_instrument_ids: Sequence[int],
-    enter_rank: int,
-    exit_rank: int,
-    target_count: int | None = None,
-) -> BufferRebalanceResult:
-    """
-    Apply K_1/K_2 rank-buffer threshold selection on an ordered ranking.
-
-    ``ranked_instrument_ids`` is ordered best-to-worst (index 0 => rank 1).
-    Existing holdings with rank ``<= exit_rank`` stay; new entries must have
-    rank ``<= enter_rank``; holdings in ``(enter_rank, exit_rank]`` are held
-    without triggering turnover.
-    """
-    if enter_rank <= 0:
-        raise ValueError("enter_rank must be positive")
-    if exit_rank < enter_rank:
-        raise ValueError("exit_rank must be >= enter_rank")
-    cap = enter_rank if target_count is None else target_count
-    if cap <= 0:
-        raise ValueError("target_count must be positive")
-
-    rank_by_id = {int(iid): idx + 1 for idx, iid in enumerate(ranked_instrument_ids)}
-    held = {int(i) for i in current_holdings}
-
-    retained: list[int] = []
-    retained_buffer: list[int] = []
-    exited: list[int] = []
-    for iid in sorted(held, key=lambda x: (rank_by_id.get(x, 10**9), x)):
-        rank = rank_by_id.get(iid)
-        if rank is not None and rank <= exit_rank:
-            retained.append(iid)
-            if rank > enter_rank:
-                retained_buffer.append(iid)
-        else:
-            exited.append(iid)
-
-    retained_set = set(retained)
-    open_slots = max(0, cap - len(retained))
-    entered = [
-        int(raw_iid)
-        for raw_iid in ranked_instrument_ids[:enter_rank]
-        if int(raw_iid) not in retained_set
-    ][:open_slots]
-
-    selected = tuple(
-        sorted(
-            (*retained, *entered),
-            key=lambda x: (rank_by_id.get(x, 10**9), x),
-        )
-    )
-    return BufferRebalanceResult(
-        selected_ids=selected,
-        retained_in_buffer_ids=tuple(retained_buffer),
-        entered_ids=tuple(entered),
-        exited_ids=tuple(exited),
-    )
 
 
 @dataclass(frozen=True)

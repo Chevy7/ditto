@@ -20,14 +20,11 @@ from ditto_application.processes.execution.dual_speed_backtest import (
 )
 from ditto_application.processes.strategy_v3.inputs import (
     AllocationRebalanceInput,
-    AlphaFactorInput,
-    AlphaRankingInput,
     ExecutionAssumptionsInput,
     FullBacktestV3Request,
     RegimeExitInput,
     StrategyV3CreateInput,
     StrategyV3UpdateInput,
-    UniverseMaskInput,
 )
 from ditto_application.processes.strategy_v3.service import StrategyV3Service
 from fastapi import APIRouter, Path, Query, status
@@ -38,6 +35,10 @@ from ditto_apps.api.errors import (
     UnprocessableEntityError,
 )
 from ditto_apps.api.routes._factor_common import raise_factor_validation_error
+from ditto_apps.api.routes._strategy_v3_mappers import (
+    to_alpha_input,
+    to_universe_input,
+)
 from ditto_apps.models.backtest_dual_speed import (
     CapacityCurvePointResponse,
     CapacityCurveResponse,
@@ -55,7 +56,6 @@ from ditto_apps.models.common import APIResponse
 from ditto_apps.models.strategy_v3 import (
     ActivateStrategyV3Body,
     AllocationRebalanceBlockBody,
-    AlphaRankingBlockBody,
     CloneStrategyV3Body,
     CreateStrategyV3Body,
     ExecutionAssumptionsBlockBody,
@@ -67,7 +67,6 @@ from ditto_apps.models.strategy_v3 import (
     StrategyV3FullBacktestResponse,
     StrategyV3ListResponse,
     StrategyV3Response,
-    UniverseMaskBlockBody,
     UpdateStrategyV3Body,
 )
 
@@ -85,51 +84,6 @@ def _raise_strategy_error(exc: Exception) -> Never:
         str(exc),
         error_code="STRATEGY_V3_INVALID",
     ) from exc
-
-
-def _to_universe(body: UniverseMaskBlockBody) -> UniverseMaskInput:
-    return UniverseMaskInput(
-        asset_class=body.asset_class,
-        universe_id=body.universe_id,
-        instrument_ids=(
-            tuple(body.instrument_ids) if body.instrument_ids is not None else None
-        ),
-        exclude_st=body.exclude_st,
-        exclude_suspended=body.exclude_suspended,
-        min_listing_days=body.min_listing_days,
-        exclude_one_word_limit=body.exclude_one_word_limit,
-        allowed_boards=(
-            tuple(body.allowed_boards) if body.allowed_boards is not None else None
-        ),
-        min_adv_20d=body.min_adv_20d,
-        exclude_recent_unlock_30d=body.exclude_recent_unlock_30d,
-        exclude_recent_holder_reduce_30d=body.exclude_recent_holder_reduce_30d,
-        exclude_recent_earnings_loss_30d=body.exclude_recent_earnings_loss_30d,
-        min_market_cap=body.min_market_cap,
-        max_market_cap=body.max_market_cap,
-    )
-
-
-def _to_alpha(body: AlphaRankingBlockBody) -> AlphaRankingInput:
-    return AlphaRankingInput(
-        factors=tuple(
-            AlphaFactorInput(
-                name=f.name,
-                expression=f.expression,
-                weight=f.weight,
-                direction=f.direction,
-            )
-            for f in body.factors
-        ),
-        composite_expression=body.composite_expression,
-        combine_method=body.combine_method,
-        holding_period=body.holding_period,
-        winsorize_mad=body.winsorize_mad,
-        standardize=body.standardize,
-        neutralize_industry=body.neutralize_industry,
-        neutralize_size=body.neutralize_size,
-        top_k=body.top_k,
-    )
 
 
 def _to_regime(body: RegimeExitBlockBody) -> RegimeExitInput:
@@ -285,8 +239,8 @@ async def create_strategy_v3(
                 strategy_id=body.strategy_id,
                 name=body.name,
                 description=body.description,
-                universe=_to_universe(body.universe),
-                alpha=_to_alpha(body.alpha),
+                universe=to_universe_input(body.universe),
+                alpha=to_alpha_input(body.alpha),
                 regime=_to_regime(body.regime) if body.regime is not None else None,
                 allocation=(
                     _to_allocation(body.allocation)
@@ -349,9 +303,11 @@ async def update_strategy_v3(
                 name=body.name,
                 description=body.description,
                 universe=(
-                    _to_universe(body.universe) if body.universe is not None else None
+                    to_universe_input(body.universe)
+                    if body.universe is not None
+                    else None
                 ),
-                alpha=_to_alpha(body.alpha) if body.alpha is not None else None,
+                alpha=(to_alpha_input(body.alpha) if body.alpha is not None else None),
                 regime=_to_regime(body.regime) if body.regime is not None else None,
                 allocation=(
                     _to_allocation(body.allocation)

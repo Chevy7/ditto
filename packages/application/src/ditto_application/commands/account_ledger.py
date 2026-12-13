@@ -9,7 +9,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
-from typing import Literal
+from pathlib import PurePosixPath
+from typing import Final, Literal
 
 from ditto_kernel.identity import InstrumentId
 from ditto_portfolio.account_ledger import (
@@ -26,10 +27,10 @@ from ditto_portfolio.account_ledger import (
 )
 from ditto_portfolio.account_projection import (
     AccountLedgerRebuilder,
-    PortfolioSnapshot,
     resolve_control_state,
 )
 
+from ditto_application.attachment_contracts import AttachmentStorePort
 from ditto_application.exceptions import (
     AppCommandError,
     AppConflictError,
@@ -46,11 +47,14 @@ __all__ = [
     "ManualAccountCommandHandler",
     "ManualEventInput",
     "RecordManualEventCommand",
-    "ReversalPositionDelta",
-    "ReversalPreviewResult",
     "ReverseManualEventCommand",
     "TradeEventTerms",
 ]
+
+_MAX_ATTACHMENT_REFS: Final[int] = 3
+_ALLOWED_ATTACHMENT_EXTS: Final[frozenset[str]] = frozenset(
+    {"png", "jpg", "jpeg", "webp", "md"}
+)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -256,31 +260,6 @@ class AccountCommandReceipt:
 
 
 @dataclass(frozen=True, slots=True)
-class ReversalPositionDelta:
-    """Per-instrument holding comparison before vs after reversing an event."""
-
-    instrument_id: int
-    before_quantity: Decimal
-    after_quantity: Decimal
-    delta_quantity: Decimal
-
-
-@dataclass(frozen=True, slots=True)
-class ReversalPreviewResult:
-    """Dry-run cash and position impact preview for reversing one manual event."""
-
-    account_id: str
-    reverses_event_id: str
-    as_of: str
-    can_reverse: bool
-    reason: str | None
-    before_cash_available: Decimal
-    after_cash_available: Decimal
-    cash_delta: Decimal
-    position_deltas: tuple[ReversalPositionDelta, ...]
-
-
-@dataclass(frozen=True, slots=True)
 class CsvImportErrorRow:
     """One rejected CSV statement row with 1-based line number and reason."""
 
@@ -338,10 +317,12 @@ class ManualAccountCommandHandler:
         journal: AccountEventJournalPort,
         clock: Callable[[], datetime],
         rebuilder: AccountLedgerRebuilder | None = None,
+        attachment_store: AttachmentStorePort | None = None,
     ) -> None:
         self._journal = journal
         self._clock = clock
         self._rebuilder = rebuilder or AccountLedgerRebuilder()
+        self._attachment_store = attachment_store
 
     def record(self, command: RecordManualEventCommand) -> AccountCommandReceipt:
         """Append one normal business event with exact idempotency."""
@@ -418,6 +399,11 @@ class ManualAccountCommandHandler:
             raise AppConflictError(
                 f"reversal target is already reversed: {target.event_id}"
             )
+        if command.trade_date < target.trade_date:
+            raise AppCommandError(
+                f"reversal trade_date {command.trade_date} cannot precede "
+                + f"target trade_date {target.trade_date}"
+            )
         input_ = ManualEventInput(
             event_type=AccountEventType.REVERSAL,
             trade_date=command.trade_date,
@@ -433,112 +419,27 @@ class ManualAccountCommandHandler:
             reverses_event_id=target.event_id,
         )
 
-    def preview_reversal(
-        self,
-        *,
-        account_id: str,
-        reverses_event_id: str,
-        trade_date: str,
-        settlement_date: str,
-        actor: str = "preview",
-    ) -> ReversalPreviewResult:
-        """Dry-run reversing an event and return before/after cash & holdings diff."""
-        account = self._manual_account(account_id)
-        target = self._journal.get_event(account_id, reverses_event_id)
-        if target is None:
-            raise AppNotFoundError(f"event not found: {reverses_event_id}")
-        existing_events = tuple(self._journal.list_events(account_id))
-        as_of = max([trade_date, *(e.trade_date for e in existing_events)])
-        before_snap: PortfolioSnapshot = self._rebuilder.rebuild(
-            account=account, events=existing_events, as_of=as_of
-        )
-        suppressed, replaced = resolve_control_state(existing_events)
-        if target.event_id in suppressed and target.event_id not in replaced:
-            return ReversalPreviewResult(
-                account_id=account_id,
-                reverses_event_id=reverses_event_id,
-                as_of=as_of,
-                can_reverse=False,
-                reason=f"reversal target is already reversed: {target.event_id}",
-                before_cash_available=before_snap.cash.available,
-                after_cash_available=before_snap.cash.available,
-                cash_delta=Decimal("0.00"),
-                position_deltas=(),
-            )
-        preview_event = create_account_event(
-            account=account,
-            draft=AccountEventDraft(
-                event_type=AccountEventType.REVERSAL,
-                event_id=f"preview-rev-{reverses_event_id}",
-                trade_date=trade_date,
-                settlement_date=settlement_date,
-                recorded_at=self._clock(),
-                idempotency_key=f"preview-rev:{reverses_event_id}",
-                actor=actor,
-                source=AccountEventSource.MANUAL_ENTRY,
-                reverses_event_id=reverses_event_id,
-            ),
-        )
-        try:
-            after_snap = self._rebuilder.rebuild(
-                account=account,
-                events=(*existing_events, preview_event),
-                as_of=as_of,
-            )
-        except AccountLedgerError as exc:
-            return ReversalPreviewResult(
-                account_id=account_id,
-                reverses_event_id=reverses_event_id,
-                as_of=as_of,
-                can_reverse=False,
-                reason=str(exc),
-                before_cash_available=before_snap.cash.available,
-                after_cash_available=before_snap.cash.available,
-                cash_delta=Decimal("0.00"),
-                position_deltas=(),
-            )
-        before_pos = {int(p.instrument_id): p.quantity for p in before_snap.positions}
-        after_pos = {int(p.instrument_id): p.quantity for p in after_snap.positions}
-        deltas: list[ReversalPositionDelta] = []
-        for iid in sorted(set(before_pos) | set(after_pos)):
-            b_qty = before_pos.get(iid, Decimal("0"))
-            a_qty = after_pos.get(iid, Decimal("0"))
-            if b_qty != a_qty:
-                deltas.append(
-                    ReversalPositionDelta(
-                        instrument_id=iid,
-                        before_quantity=b_qty,
-                        after_quantity=a_qty,
-                        delta_quantity=a_qty - b_qty,
-                    )
-                )
-        return ReversalPreviewResult(
-            account_id=account_id,
-            reverses_event_id=reverses_event_id,
-            as_of=as_of,
-            can_reverse=True,
-            reason=None,
-            before_cash_available=before_snap.cash.available,
-            after_cash_available=after_snap.cash.available,
-            cash_delta=after_snap.cash.available - before_snap.cash.available,
-            position_deltas=tuple(deltas),
-        )
-
     def import_csv(
         self,
         *,
         account_id: str,
         csv_text: str,
         actor: str,
-        batch_idempotency_key: str,
+        batch_idempotency_key: str | None = None,
     ) -> CsvImportResult:
         """Import broker statement CSV rows into the MANUAL journal idempotently."""
         self._manual_account(account_id)
-        if not csv_text.strip():
+        normalized = csv_text.lstrip("\ufeff").strip()
+        if not normalized:
             raise AppCommandError("csv_text must be non-empty")
-        reader = csv.DictReader(io.StringIO(csv_text.strip()))
+        reader = csv.DictReader(io.StringIO(normalized))
         if not reader.fieldnames:
             raise AppCommandError("CSV header row is required")
+        resolved_batch_key = (
+            batch_idempotency_key.strip()
+            if batch_idempotency_key is not None and batch_idempotency_key.strip()
+            else f"csv:{sha256(normalized.encode('utf-8')).hexdigest()[:16]}"
+        )
 
         imported = 0
         replayed = 0
@@ -550,7 +451,7 @@ class ManualAccountCommandHandler:
                     row=row,
                     row_index=idx,
                     actor=actor,
-                    batch_key=batch_idempotency_key,
+                    batch_key=resolved_batch_key,
                 )
                 receipt = self.record(
                     RecordManualEventCommand(account_id=account_id, event=event_input)
@@ -588,6 +489,29 @@ class ManualAccountCommandHandler:
     def _control_state(self, account_id: str) -> tuple[set[str], set[str]]:
         return resolve_control_state(self._journal.list_events(account_id))
 
+    def _validate_attachment_refs(self, refs: tuple[str, ...]) -> None:
+        if not refs:
+            return
+        if self._attachment_store is not None:
+            try:
+                self._attachment_store.validate_refs(refs)
+            except ValueError as exc:
+                raise AppCommandError(str(exc)) from exc
+            return
+        if len(refs) > _MAX_ATTACHMENT_REFS:
+            raise AppCommandError(
+                f"at most {_MAX_ATTACHMENT_REFS} snapshots are allowed per trade"
+            )
+        for ref in refs:
+            if not ref or ref != ref.strip() or "\\" in ref or "\x00" in ref:
+                raise AppCommandError(f"invalid attachment reference: {ref!r}")
+            pure = PurePosixPath(ref)
+            if pure.is_absolute() or ".." in pure.parts or "." in pure.parts:
+                raise AppCommandError(f"unsafe attachment path: {ref!r}")
+            ext = pure.suffix.lower().lstrip(".")
+            if ext not in _ALLOWED_ATTACHMENT_EXTS:
+                raise AppCommandError(f"unsupported attachment extension: {ext!r}")
+
     def _append(
         self,
         *,
@@ -598,6 +522,7 @@ class ManualAccountCommandHandler:
         corrects_event_id: str | None = None,
         replacement_event_type: AccountEventType | None = None,
     ) -> AccountCommandReceipt:
+        self._validate_attachment_refs(input_.attachment_refs)
         existing = self._journal.find_by_idempotency_key(
             account.account_id,
             input_.idempotency_key,

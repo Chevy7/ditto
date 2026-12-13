@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
-from typing import Literal, cast
+from typing import Final, Literal, cast
 from zoneinfo import ZoneInfo
 
+import numpy as np
 import polars as pl
 from ditto_data.lake.query_service import LakeQueryService
 from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
@@ -17,6 +19,7 @@ from ditto_execution.paper.session import (
     PaperAutoFollowBinding,
     PaperAutoFollowPriceMode,
     PaperSession,
+    PaperSessionMutation,
     PaperSessionStatus,
     PaperSessionStorePort,
 )
@@ -33,14 +36,21 @@ from ditto_portfolio.account_projection import (
     PortfolioSnapshot,
 )
 from ditto_portfolio.position_sizing import board_lot_step
-from ditto_strategy.spec_v3 import (
+from ditto_portfolio.rebalancing.allocation import (
+    InverseVolAllocator,
+    RiskParityAllocator,
+)
+from ditto_strategy.spec_v3.buffer import apply_buffer_selection, rank_scores
+from ditto_strategy.spec_v3.models import StrategySpecV3
+from ditto_strategy.spec_v3.screener import (
+    apply_filter_rules,
+    apply_market_cap_bounds,
+)
+from ditto_strategy.spec_v3.store import (
     EodSignalItemV3,
     EodSignalPackageV3,
-    SQLiteEodSignalV3Store,
-    SQLiteStrategySpecV3Store,
-    StrategySpecV3,
-    apply_buffer_selection,
-    rank_scores,
+    EodSignalV3StorePort,
+    StrategySpecV3StorePort,
 )
 
 from ditto_application.exceptions import AppConflictError, AppNotFoundError
@@ -57,6 +67,7 @@ from ditto_application.factor_engine.tradable_mask import (
     TradableMaskConfig,
     apply_tradable_mask,
 )
+from ditto_application.lake_market_lookup import load_industry_map
 from ditto_application.paper_contracts import (
     PaperFillAssumptionInput,
     PaperInstrumentRulesInput,
@@ -76,18 +87,25 @@ __all__ = [
     "spec_v3_to_preprocess_config",
 ]
 
-_LOGGER = logging.getLogger(__name__)
-_SHANGHAI = ZoneInfo("Asia/Shanghai")
-_APRIL_MONTH = 4
-_WEEKEND_WEEKDAY = 5
+_LOGGER: Final = logging.getLogger(__name__)
+_SHANGHAI: Final = ZoneInfo("Asia/Shanghai")
+_APRIL_MONTH: Final[int] = 4
+_WEEKEND_WEEKDAY: Final[int] = 5
+_AUTO_FOLLOW_COMPLETED_REASON: Final[str] = "auto_follow_completed"
+_STOCK_COMMISSION_RATE: Final[float] = 0.0003
+_STOCK_MIN_COMMISSION: Final[float] = 5.0
+_STOCK_STAMP_DUTY: Final[float] = 0.0005
+_STOCK_TRANSFER_FEE: Final[float] = 0.00001
+_MIN_COV_OBSERVATIONS: Final[int] = 5
+_EPS: Final[float] = 1e-12
 
 
 @dataclass(frozen=True, slots=True)
 class Wave2AutomationStores:
     """Persisted store bundle consumed by Wave2EodSignalAutomation."""
 
-    strategy_store: SQLiteStrategySpecV3Store
-    signal_store: SQLiteEodSignalV3Store
+    strategy_store: StrategySpecV3StorePort
+    signal_store: EodSignalV3StorePort
     control_store: StateControlStore
     paper_store: PaperSessionStorePort
     account_journal: AccountEventJournalPort
@@ -120,6 +138,20 @@ class _ExecBar:
     is_suspended: bool = False
     limit_up: float | None = None
     limit_down: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _RebalancePlanRequest:
+    """Bundled inputs for mechanical Paper auto-follow order planning."""
+
+    all_iids: list[int]
+    current_qty: dict[int, int]
+    target_weights: dict[int, float]
+    available_cash: float
+    equity: float
+    bars: dict[int, _ExecBar]
+    inst_meta: dict[int, InstrumentMasterRow]
+    binding: PaperAutoFollowBinding
 
 
 @dataclass(frozen=True, slots=True)
@@ -235,21 +267,26 @@ class Wave2EodSignalAutomation:
             else set()
         )
 
-        # Block 3 · April small-cap empty rule
+        # Block 3 · Macro defensive cash & April small-cap empty rule
+        if spec.regime.macro_regime_filter == "defensive_cash":
+            pkg = _empty_package(
+                spec=spec,
+                signal_date=signal_date,
+                intended_trade_date=intended_trade_date,
+                now=now,
+                regime_active=False,
+                regime_note="macro_defensive_cash_active",
+            )
+            return self._signal_store.save_package(pkg)
         if (
             spec.regime.april_small_cap_empty
             and intended_trade_date.month == _APRIL_MONTH
         ):
-            pkg = EodSignalPackageV3(
-                package_id=_package_id(spec.strategy_id, spec.version, signal_date),
-                strategy_id=spec.strategy_id,
-                strategy_version=spec.version,
-                strategy_name=spec.name,
+            pkg = _empty_package(
+                spec=spec,
                 signal_date=signal_date,
                 intended_trade_date=intended_trade_date,
-                spec_hash=spec.spec_hash,
-                created_at=now,
-                items=(),
+                now=now,
                 regime_active=False,
                 regime_note="april_small_cap_empty_rule_active",
             )
@@ -268,36 +305,59 @@ class Wave2EodSignalAutomation:
         mask_cfg = spec_v3_to_mask_config(spec)
         # Keep PIT clock strictly POST_CLOSE(signal_date).
         clock = QueryClock.post_close(signal_date)
-        lookback = max(compiled.analysis.lookback, 20)
+        min_lookback = 60 if spec.allocation.allocation_method == "risk_parity" else 20
+        if spec.regime.benchmark_ma_window is not None:
+            min_lookback = max(min_lookback, spec.regime.benchmark_ma_window)
+        lookback = max(compiled.analysis.lookback, min_lookback)
+        deps_list = list(compiled.analysis.dependencies)
+        if (
+            spec.universe.min_market_cap is not None
+            or spec.universe.max_market_cap is not None
+        ):
+            deps_list.append("eq.total_mv")
+        for rule in spec.alpha.filter_rules:
+            col = rule.column.strip()
+            if col.startswith(("eq.", "fin.", "etf.", "macro.")):
+                deps_list.append(col)
         panel = self._panel_builder.build_panel(
             PanelBuildRequest(
                 clock=clock,
                 start_date=signal_date,
                 end_date=signal_date,
                 asset_class=spec.universe.asset_class,
-                dependencies=compiled.analysis.dependencies,
+                dependencies=tuple(dict.fromkeys(deps_list)),
                 lookback_days=lookback,
                 instrument_ids=spec.universe.instrument_ids,
                 mask_config=mask_cfg,
             )
         )
         if panel.is_empty():
-            pkg = EodSignalPackageV3(
-                package_id=_package_id(spec.strategy_id, spec.version, signal_date),
-                strategy_id=spec.strategy_id,
-                strategy_version=spec.version,
-                strategy_name=spec.name,
+            pkg = _empty_package(
+                spec=spec,
                 signal_date=signal_date,
                 intended_trade_date=intended_trade_date,
-                spec_hash=spec.spec_hash,
-                created_at=now,
-                items=(),
+                now=now,
                 regime_active=True,
                 regime_note="empty_panel",
             )
             return self._signal_store.save_package(pkg)
 
         masked, _ = apply_tradable_mask(panel, mask_cfg)
+        # Block 3 · Market breadth & benchmark MA overlays (strictly PIT <= signal_date)
+        regime_off_note = _evaluate_regime_overlay(
+            masked, spec=spec, signal_date=signal_date
+        )
+        if regime_off_note is not None:
+            pkg = _empty_package(
+                spec=spec,
+                signal_date=signal_date,
+                intended_trade_date=intended_trade_date,
+                now=now,
+                regime_active=False,
+                regime_note=regime_off_note,
+            )
+            return self._signal_store.save_package(pkg)
+
         evaluated = compiled.evaluate(masked, output="__alpha_score__")
         preprocessed = apply_factor_preprocessing(
             evaluated,
@@ -306,22 +366,53 @@ class Wave2EodSignalAutomation:
         )
         day_df = preprocessed.filter(pl.col("trade_date") == signal_date)
         if day_df.is_empty():
-            pkg = EodSignalPackageV3(
-                package_id=_package_id(spec.strategy_id, spec.version, signal_date),
-                strategy_id=spec.strategy_id,
-                strategy_version=spec.version,
-                strategy_name=spec.name,
+            pkg = _empty_package(
+                spec=spec,
                 signal_date=signal_date,
                 intended_trade_date=intended_trade_date,
-                spec_hash=spec.spec_hash,
-                created_at=now,
-                items=(),
+                now=now,
                 regime_active=True,
                 regime_note="no_bars_on_signal_date",
             )
             return self._signal_store.save_package(pkg)
 
+        items = self._build_signal_items(
+            spec=spec,
+            signal_date=signal_date,
+            masked_panel=masked,
+            day_df=day_df,
+            prior_holdings=prior_holdings,
+        )
+        pkg = EodSignalPackageV3(
+            package_id=_package_id(spec.strategy_id, spec.version, signal_date),
+            strategy_id=spec.strategy_id,
+            strategy_version=spec.version,
+            strategy_name=spec.name,
+            signal_date=signal_date,
+            intended_trade_date=intended_trade_date,
+            spec_hash=spec.spec_hash,
+            created_at=now,
+            items=items,
+            regime_active=True,
+        )
+        return self._signal_store.save_package(pkg)
+
+    def _build_signal_items(
+        self,
+        *,
+        spec: StrategySpecV3,
+        signal_date: date,
+        masked_panel: pl.DataFrame,
+        day_df: pl.DataFrame,
+        prior_holdings: set[int],
+    ) -> tuple[EodSignalItemV3, ...]:
         eligible_df = day_df.filter(pl.col(TRADABLE_MASK_COL).fill_null(False))
+        eligible_df = apply_market_cap_bounds(
+            eligible_df,
+            min_market_cap=spec.universe.min_market_cap,
+            max_market_cap=spec.universe.max_market_cap,
+        )
+        eligible_df = apply_filter_rules(eligible_df, spec.alpha.filter_rules)
         row_by_id: dict[int, dict[str, object]] = {
             int(r["instrument_id"]): r for r in day_df.iter_rows(named=True)
         }
@@ -341,18 +432,18 @@ class Wave2EodSignalAutomation:
         )
         rank_by_id = {c.instrument_id: c.rank for c in ranked}
         selected = buffer_res.selected
-        investable = 1.0 - spec.allocation.cash_target
-        per_w = (
-            min(spec.allocation.max_single_weight, investable / len(selected))
-            if selected
-            else 0.0
+        weights_by_id = _compute_target_weights(
+            selected=selected,
+            scores=scores,
+            panel=masked_panel,
+            signal_date=signal_date,
+            spec=spec,
         )
 
-        # Look up instrument master metadata and industry labels
         inst_meta = {
             row.instrument_id: row for row in self._control_store.list_instruments()
         }
-        ind_map = self._industry_map(signal_date)
+        ind_map = load_industry_map(self._lake_query, signal_date)
 
         items: list[EodSignalItemV3] = []
         for iid in selected:
@@ -364,12 +455,14 @@ class Wave2EodSignalAutomation:
             )
             items.append(
                 EodSignalItemV3(
-                    signal_id=_signal_id(spec.strategy_id, signal_date, iid, direction),
+                    signal_id=_signal_id(
+                        spec.strategy_id, spec.version, signal_date, iid, direction
+                    ),
                     instrument_id=iid,
                     ts_code=meta.ts_code if meta is not None else f"{iid:06d}",
                     name=meta.name if meta is not None else f"Instrument-{iid}",
                     direction=direction,
-                    target_weight=round(per_w, 6),
+                    target_weight=round(weights_by_id.get(iid, 0.0), 6),
                     score=round(scores.get(iid, 0.0), 6),
                     rank=rank_by_id.get(iid, 9999),
                     reference_price=max(ref_price, 0.01),
@@ -385,7 +478,9 @@ class Wave2EodSignalAutomation:
             ref_price = _row_float(row, "close", _row_float(row, "adj_close", 1.0))
             items.append(
                 EodSignalItemV3(
-                    signal_id=_signal_id(spec.strategy_id, signal_date, iid, "sell"),
+                    signal_id=_signal_id(
+                        spec.strategy_id, spec.version, signal_date, iid, "sell"
+                    ),
                     instrument_id=iid,
                     ts_code=meta.ts_code if meta is not None else f"{iid:06d}",
                     name=meta.name if meta is not None else f"Instrument-{iid}",
@@ -400,20 +495,7 @@ class Wave2EodSignalAutomation:
                     industry=ind_map.get(iid, "Unclassified"),
                 )
             )
-
-        pkg = EodSignalPackageV3(
-            package_id=_package_id(spec.strategy_id, spec.version, signal_date),
-            strategy_id=spec.strategy_id,
-            strategy_version=spec.version,
-            strategy_name=spec.name,
-            signal_date=signal_date,
-            intended_trade_date=intended_trade_date,
-            spec_hash=spec.spec_hash,
-            created_at=now,
-            items=tuple(items),
-            regime_active=True,
-        )
-        return self._signal_store.save_package(pkg)
+        return tuple(items)
 
     def get_paper_auto_follow(self, account_id: str) -> PaperAutoFollowBinding | None:
         """Read Paper auto-follow binding after validating PAPER account identity."""
@@ -495,6 +577,22 @@ class Wave2EodSignalAutomation:
 
         now = self._clock_fn()
         existing_session = self._paper_store.get_session(session_id)
+        if (
+            existing_session is not None
+            and existing_session.status is PaperSessionStatus.PAUSED
+            and existing_session.pause_reason == _AUTO_FOLLOW_COMPLETED_REASON
+        ):
+            return PaperAutoFollowRunReceipt(
+                account_id=account_id,
+                strategy_id=binding.strategy_id,
+                trade_date=trade_date,
+                session_id=session_id,
+                price_mode=binding.price_mode,
+                filled_count=0,
+                deferred_count=0,
+                rejected_count=0,
+                skipped_reason="already_executed",
+            )
         if existing_session is None:
             session = PaperSession(
                 session_id=session_id,
@@ -506,7 +604,13 @@ class Wave2EodSignalAutomation:
                 created_at=now,
                 updated_at=now,
             )
-            self._paper_store.create_session(session)
+            session = self._paper_store.create_session(session)
+        else:
+            session = existing_session
+
+        prior_keys = {
+            rec.idempotency_key for rec in self._paper_store.list_executions(session_id)
+        }
 
         events = tuple(self._account_journal.list_events(account_id))
         snapshot = self._rebuilder.rebuild(
@@ -524,6 +628,7 @@ class Wave2EodSignalAutomation:
         }
         all_iids = sorted(set(current_qty) | set(target_weights))
         if not all_iids:
+            self._mark_session_completed(session)
             return PaperAutoFollowRunReceipt(
                 account_id=account_id,
                 strategy_id=binding.strategy_id,
@@ -540,16 +645,34 @@ class Wave2EodSignalAutomation:
         inst_meta = {
             row.instrument_id: row for row in self._control_store.list_instruments()
         }
-        equity = self._estimate_auto_follow_equity(snapshot, current_qty, bars)
-        sells, buys = self._plan_rebalance_orders(
-            all_iids=all_iids,
-            current_qty=current_qty,
-            target_weights=target_weights,
-            equity=equity,
-            bars=bars,
-            inst_meta=inst_meta,
-            price_mode=binding.price_mode,
+        equity = self._estimate_auto_follow_equity(
+            snapshot, current_qty, bars, binding.price_mode
         )
+        sells, buys = self._plan_rebalance_orders(
+            _RebalancePlanRequest(
+                all_iids=all_iids,
+                current_qty=current_qty,
+                target_weights=target_weights,
+                available_cash=float(snapshot.cash.available),
+                equity=equity,
+                bars=bars,
+                inst_meta=inst_meta,
+                binding=binding,
+            )
+        )
+        # Skip any order leg already recorded before an interrupted run.
+        sells = [
+            (iid, qty)
+            for iid, qty in sells
+            if _auto_order_idem(session_id, "sell", iid, binding.price_mode)
+            not in prior_keys
+        ]
+        buys = [
+            (iid, qty)
+            for iid, qty in buys
+            if _auto_order_idem(session_id, "buy", iid, binding.price_mode)
+            not in prior_keys
+        ]
         filled, deferred, rejected = self._execute_planned_orders(
             session_id=session_id,
             binding=binding,
@@ -559,6 +682,7 @@ class Wave2EodSignalAutomation:
             bars=bars,
             inst_meta=inst_meta,
         )
+        self._mark_session_completed(session)
         return PaperAutoFollowRunReceipt(
             account_id=account_id,
             strategy_id=binding.strategy_id,
@@ -570,11 +694,33 @@ class Wave2EodSignalAutomation:
             rejected_count=rejected,
         )
 
+    def _mark_session_completed(self, session: PaperSession) -> None:
+        if session.status is not PaperSessionStatus.RUNNING:
+            return
+        paused = session.pause(
+            updated_at=self._clock_fn(),
+            reason=_AUTO_FOLLOW_COMPLETED_REASON,
+        )
+        self._paper_store.update_session(
+            paused,
+            expected_revision=session.revision,
+            mutation=PaperSessionMutation(
+                session_id=session.session_id,
+                idempotency_key=f"complete:{session.session_id}",
+                action="pause",
+                request_hash=sha256(
+                    f"complete:{session.session_id}".encode()
+                ).hexdigest(),
+                resulting_session=paused,
+            ),
+        )
+
     @staticmethod
     def _estimate_auto_follow_equity(
         snapshot: PortfolioSnapshot,
         current_qty: dict[int, int],
         bars: dict[int, _ExecBar],
+        price_mode: PaperAutoFollowPriceMode,
     ) -> float:
         cost_by_iid = {
             int(p.instrument_id): float(p.average_cost) for p in snapshot.positions
@@ -583,47 +729,87 @@ class Wave2EodSignalAutomation:
         for iid, qty in current_qty.items():
             bar = bars.get(iid)
             px = (
-                bar.open
-                if bar is not None and bar.open > 0.0
+                _pick_bar_price(bar, price_mode)
+                if bar is not None
                 else cost_by_iid.get(iid, 0.0)
             )
+            if px <= 0.0:
+                px = cost_by_iid.get(iid, 0.0)
             equity += qty * px
         return equity
 
     @staticmethod
     def _plan_rebalance_orders(
-        *,
-        all_iids: list[int],
-        current_qty: dict[int, int],
-        target_weights: dict[int, float],
-        equity: float,
-        bars: dict[int, _ExecBar],
-        inst_meta: dict[int, InstrumentMasterRow],
-        price_mode: PaperAutoFollowPriceMode,
+        plan: _RebalancePlanRequest,
     ) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
         sells: list[tuple[int, int]] = []
-        buys: list[tuple[int, int]] = []
-        for iid in all_iids:
-            bar = bars.get(iid)
+        raw_buys: list[tuple[int, int, float, int, bool]] = []
+        slip = plan.binding.slippage_bps / 10_000.0
+        projected_cash = plan.available_cash
+
+        for iid in plan.all_iids:
+            bar = plan.bars.get(iid)
             if bar is None:
                 continue
-            ref_px = _pick_bar_price(bar, price_mode)
+            ref_px = _pick_bar_price(bar, plan.binding.price_mode)
             if ref_px <= 0.0:
                 continue
-            meta = inst_meta.get(iid)
+            meta = plan.inst_meta.get(iid)
+            is_etf = meta is not None and meta.asset_class == "etf"
             lot, _ = board_lot_step(
                 instrument_code=meta.ts_code if meta is not None else "",
                 board=meta.board if meta is not None else None,
             )
-            cur = current_qty.get(iid, 0)
-            tgt_w = target_weights.get(iid, 0.0)
-            raw_tgt_qty = int((equity * tgt_w) // ref_px)
-            tgt_qty = (raw_tgt_qty // lot) * lot if tgt_w > 0.0 else 0
+            cur = plan.current_qty.get(iid, 0)
+            tgt_w = plan.target_weights.get(iid, 0.0)
+            xfer_rate = 0.0 if is_etf else _STOCK_TRANSFER_FEE
+            buy_unit_cost = ref_px * (1.0 + slip + _STOCK_COMMISSION_RATE + xfer_rate)
+            if tgt_w > 0.0:
+                raw_tgt_qty = int((plan.equity * tgt_w) // max(buy_unit_cost, _EPS))
+                tgt_qty = (raw_tgt_qty // lot) * lot
+            else:
+                tgt_qty = 0
             delta = tgt_qty - cur
             if delta < 0:
-                sells.append((iid, abs(delta)))
+                sell_qty = abs(delta)
+                sells.append((iid, sell_qty))
+                sell_px = ref_px * max(0.0, 1.0 - slip)
+                gross_proceeds = sell_qty * sell_px
+                comm = max(
+                    0.0 if is_etf else _STOCK_MIN_COMMISSION,
+                    gross_proceeds * _STOCK_COMMISSION_RATE,
+                )
+                tax = 0.0 if is_etf else gross_proceeds * _STOCK_STAMP_DUTY
+                xfer = 0.0 if is_etf else gross_proceeds * _STOCK_TRANSFER_FEE
+                projected_cash += max(0.0, gross_proceeds - comm - tax - xfer)
             elif delta >= lot:
-                buys.append((iid, (delta // lot) * lot))
+                raw_buys.append((iid, (delta // lot) * lot, ref_px, lot, is_etf))
+
+        buys: list[tuple[int, int]] = []
+        for iid, desired_qty, ref_px, lot, is_etf in raw_buys:
+            buy_px = ref_px * (1.0 + slip)
+            min_comm = 0.0 if is_etf else _STOCK_MIN_COMMISSION
+            rate = _STOCK_COMMISSION_RATE + (0.0 if is_etf else _STOCK_TRANSFER_FEE)
+            # Cap desired_qty to what projected_cash can genuinely fund after fees.
+            affordable_qty = desired_qty
+            while affordable_qty >= lot:
+                gross = affordable_qty * buy_px
+                fee = max(min_comm, gross * _STOCK_COMMISSION_RATE) + (
+                    0.0 if is_etf else gross * _STOCK_TRANSFER_FEE
+                )
+                total_need = gross + fee
+                if total_need <= projected_cash + 1e-9:
+                    projected_cash -= total_need
+                    buys.append((iid, affordable_qty))
+                    break
+                # Step down by lots rather than looping one lot at a time.
+                max_gross = max(0.0, (projected_cash - min_comm) / (1.0 + rate))
+                next_qty = (int(max_gross // max(buy_px, _EPS)) // lot) * lot
+                affordable_qty = (
+                    min(affordable_qty - lot, next_qty)
+                    if next_qty < affordable_qty
+                    else affordable_qty - lot
+                )
         return sells, buys
 
     def _execute_planned_orders(
@@ -670,7 +856,7 @@ class Wave2EodSignalAutomation:
                     instrument_code=meta.ts_code if meta is not None else "",
                     board=meta.board if meta is not None else None,
                 )
-                idem = f"auto:{session_id}:{side}:{iid}:{qty}:{binding.price_mode}"
+                idem = _auto_order_idem(session_id, side, iid, binding.price_mode)
                 cmd = OperatePaperOrderCommand(
                     session_id=session_id,
                     idempotency_key=idem,
@@ -739,25 +925,6 @@ class Wave2EodSignalAutomation:
                 nxt += timedelta(days=1)
             return nxt
 
-    def _industry_map(self, as_of_date: date) -> dict[int, str]:
-        try:
-            df = self._lake_query.query(
-                "ref_industry_member",
-                clock=QueryClock.post_close(as_of_date),
-            )
-        except Exception:
-            return {}
-        if df.is_empty() or "instrument_id" not in df.columns:
-            return {}
-        name_col = "l1_name" if "l1_name" in df.columns else "industry_name"
-        if name_col not in df.columns:
-            return {}
-        return {
-            int(r["instrument_id"]): str(r[name_col] or "Unclassified")
-            for r in df.select("instrument_id", name_col).iter_rows(named=True)
-            if r["instrument_id"] is not None
-        }
-
     def _load_execution_bars(
         self,
         trade_date: date,
@@ -766,21 +933,13 @@ class Wave2EodSignalAutomation:
         clock = QueryClock.post_close(trade_date)
         bars: dict[int, _ExecBar] = {}
         for dataset in ("equity_daily", "etf_daily"):
-            try:
-                df = self._lake_query.query(
-                    dataset,
-                    clock=clock,
-                    start_date=trade_date,
-                    end_date=trade_date,
-                    instrument_ids=instrument_ids,
-                )
-            except Exception:
-                _LOGGER.debug(
-                    "execution bars unavailable for dataset=%s on %s",
-                    dataset,
-                    trade_date,
-                )
-                continue
+            df = self._lake_query.query(
+                dataset,
+                clock=clock,
+                start_date=trade_date,
+                end_date=trade_date,
+                instrument_ids=instrument_ids,
+            )
             if df.is_empty():
                 continue
             for row in df.iter_rows(named=True):
@@ -804,6 +963,224 @@ class Wave2EodSignalAutomation:
                     limit_down=float(raw_ld) if raw_ld is not None else None,
                 )
         return bars
+
+
+def _empty_package(
+    *,
+    spec: StrategySpecV3,
+    signal_date: date,
+    intended_trade_date: date,
+    now: datetime,
+    regime_active: bool,
+    regime_note: str,
+) -> EodSignalPackageV3:
+    return EodSignalPackageV3(
+        package_id=_package_id(spec.strategy_id, spec.version, signal_date),
+        strategy_id=spec.strategy_id,
+        strategy_version=spec.version,
+        strategy_name=spec.name,
+        signal_date=signal_date,
+        intended_trade_date=intended_trade_date,
+        spec_hash=spec.spec_hash,
+        created_at=now,
+        items=(),
+        regime_active=regime_active,
+        regime_note=regime_note,
+    )
+
+
+def _evaluate_regime_overlay(
+    panel: pl.DataFrame,
+    *,
+    spec: StrategySpecV3,
+    signal_date: date,
+) -> str | None:
+    if (
+        spec.regime.breadth_min_pct is None and spec.regime.benchmark_ma_window is None
+    ) or "close" not in panel.columns:
+        return None
+    hist = panel.filter(pl.col("trade_date") <= signal_date)
+    if hist.is_empty():
+        return None
+    if spec.regime.breadth_min_pct is not None:
+        with_ma = hist.sort(["instrument_id", "trade_date"]).with_columns(
+            pl.col("close")
+            .rolling_mean(window_size=20, min_samples=5)
+            .over("instrument_id")
+            .alias("__ma20__")
+        )
+        day_b = with_ma.filter(
+            (pl.col("trade_date") == signal_date)
+            & pl.col(TRADABLE_MASK_COL).fill_null(False)
+            & pl.col("__ma20__").is_not_null()
+            & pl.col("close").is_not_null()
+        )
+        if not day_b.is_empty():
+            above = int(day_b.filter(pl.col("close") > pl.col("__ma20__")).height)
+            breadth_pct = (above / day_b.height) * 100.0
+            if breadth_pct < spec.regime.breadth_min_pct:
+                return (
+                    f"breadth_below_min:{breadth_pct:.1f}"
+                    f"<{spec.regime.breadth_min_pct:.1f}"
+                )
+    if spec.regime.benchmark_ma_window is not None:
+        win = spec.regime.benchmark_ma_window
+        idx_df = (
+            hist.group_by("trade_date")
+            .agg(pl.col("close").mean().alias("idx_close"))
+            .sort("trade_date")
+            .tail(win)
+        )
+        if idx_df.height >= win:
+            vals = [float(v) for v in idx_df["idx_close"].to_list() if v is not None]
+            if len(vals) >= win and vals[-1] < (sum(vals) / len(vals)):
+                return f"benchmark_below_ma{win}"
+    return None
+
+
+def _compute_target_weights(
+    *,
+    selected: tuple[int, ...],
+    scores: dict[int, float],
+    panel: pl.DataFrame,
+    signal_date: date,
+    spec: StrategySpecV3,
+) -> dict[int, float]:
+    if not selected:
+        return {}
+    investable = max(0.0, 1.0 - spec.allocation.cash_target)
+    method = spec.allocation.allocation_method
+    raw_weights: dict[int, float]
+
+    if method == "risk_parity" and "close" in panel.columns:
+        raw_weights = _compute_risk_parity_weights(
+            selected=selected,
+            panel=panel,
+            signal_date=signal_date,
+            cash_target=spec.allocation.cash_target,
+        )
+    elif method == "inverse_vol" and "close" in panel.columns:
+        raw_weights = _compute_inverse_vol_weights(
+            selected=selected,
+            panel=panel,
+            signal_date=signal_date,
+            cash_target=spec.allocation.cash_target,
+        )
+    elif method == "score_weight":
+        vals = [scores.get(iid, 0.0) for iid in selected]
+        shift = -min(vals) + 1.0 if min(vals) <= 0.0 else 0.0
+        pos = [v + shift for v in vals]
+        total_s = sum(pos)
+        raw_weights = (
+            {
+                iid: (p / total_s) * investable
+                for iid, p in zip(selected, pos, strict=True)
+            }
+            if total_s > _EPS
+            else {iid: investable / len(selected) for iid in selected}
+        )
+    else:
+        raw_weights = {iid: investable / len(selected) for iid in selected}
+
+    # Enforce max_single_weight cap iteratively.
+    cap = spec.allocation.max_single_weight
+    return {iid: min(cap, max(0.0, w)) for iid, w in raw_weights.items()}
+
+
+def _compute_risk_parity_weights(
+    *,
+    selected: tuple[int, ...],
+    panel: pl.DataFrame,
+    signal_date: date,
+    cash_target: float,
+) -> dict[int, float]:
+    sub = (
+        panel.filter(
+            (pl.col("trade_date") <= signal_date)
+            & pl.col("instrument_id").is_in(list(selected))
+        )
+        .select("trade_date", "instrument_id", "close")
+        .sort(["instrument_id", "trade_date"])
+        .with_columns(
+            (
+                pl.col("close") / pl.col("close").shift(1).over("instrument_id") - 1.0
+            ).alias("ret")
+        )
+        .drop_nulls("ret")
+    )
+    pivoted = sub.pivot(values="ret", index="trade_date", on="instrument_id").sort(
+        "trade_date"
+    )
+    col_names = [str(iid) for iid in selected]
+    present = [c for c in col_names if c in pivoted.columns]
+    n = len(selected)
+    if len(present) == n and pivoted.height >= _MIN_COV_OBSERVATIONS:
+        mat = pivoted.select(col_names).fill_null(0.0).to_numpy().astype(np.float64)
+        cov = np.atleast_2d(np.cov(mat, rowvar=False))
+        cov = cov + np.eye(n, dtype=np.float64) * 1e-6
+    else:
+        cov = np.eye(n, dtype=np.float64) * 0.04
+    frame = pl.DataFrame({"instrument_id": list(selected)})
+    allocated = RiskParityAllocator(
+        cash_target=cash_target,
+        covariance=tuple(tuple(float(v) for v in row) for row in cov.tolist()),
+    ).allocate(frame)
+    return {
+        int(row["instrument_id"]): float(row["weight"])
+        for row in allocated.iter_rows(named=True)
+    }
+
+
+def _compute_inverse_vol_weights(
+    *,
+    selected: tuple[int, ...],
+    panel: pl.DataFrame,
+    signal_date: date,
+    cash_target: float,
+) -> dict[int, float]:
+    sub = (
+        panel.filter(
+            (pl.col("trade_date") <= signal_date)
+            & pl.col("instrument_id").is_in(list(selected))
+        )
+        .select("trade_date", "instrument_id", "close")
+        .sort(["instrument_id", "trade_date"])
+        .with_columns(
+            (
+                pl.col("close") / pl.col("close").shift(1).over("instrument_id") - 1.0
+            ).alias("ret")
+        )
+        .drop_nulls("ret")
+        .group_by("instrument_id")
+        .agg(pl.col("ret").tail(20).std().alias("volatility"))
+    )
+    vol_map = {
+        int(r["instrument_id"]): float(r["volatility"])
+        for r in sub.iter_rows(named=True)
+        if r["volatility"] is not None
+        and math.isfinite(float(r["volatility"]))
+        and float(r["volatility"]) > _EPS
+    }
+    frame = pl.DataFrame(
+        {
+            "instrument_id": list(selected),
+            "volatility": [vol_map.get(iid, 0.02) for iid in selected],
+        }
+    )
+    allocated = InverseVolAllocator(cash_target=cash_target).allocate(frame)
+    return {
+        int(row["instrument_id"]): float(row["weight"])
+        for row in allocated.iter_rows(named=True)
+    }
+
+
+def _auto_order_idem(
+    session_id: str,
+    side: str,
+    instrument_id: int,
+    price_mode: PaperAutoFollowPriceMode,
+) -> str:
+    return f"auto:{session_id}:{side}:{instrument_id}:{price_mode}"
 
 
 def _row_float(row: dict[str, object], key: str, default: float) -> float:
@@ -831,11 +1208,12 @@ def _package_id(strategy_id: str, version: int, signal_date: date) -> str:
 
 def _signal_id(
     strategy_id: str,
+    strategy_version: int,
     signal_date: date,
     instrument_id: int,
     direction: str,
 ) -> str:
     digest = sha256(
-        f"{strategy_id}\x00{signal_date.isoformat()}\x00{instrument_id}\x00{direction}".encode()
+        f"{strategy_id}\x00{strategy_version}\x00{signal_date.isoformat()}\x00{instrument_id}\x00{direction}".encode()
     ).hexdigest()[:16]
     return f"sig-v3:{digest}"

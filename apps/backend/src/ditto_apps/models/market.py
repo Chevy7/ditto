@@ -571,13 +571,13 @@ class CreateNextDayPlanBody(BaseModel):
         pattern=r"^account-review:sha256:[0-9a-f]{64}$",
     )
     account_id: str | None = Field(default=None, min_length=1, max_length=128)
-    screener_sources: tuple[NextDayPlanScreenerSourceBody, ...] = ()
+    screener_sources: tuple[NextDayPlanScreenerSourceBody, ...] | None = None
     structured_condition: str | None = Field(default=None, max_length=4000)
     planned_entry: Decimal | None = Field(default=None, gt=0)
     planned_stop: Decimal | None = Field(default=None, gt=0)
     planned_target: Decimal | None = Field(default=None, gt=0)
     risk_1r: Decimal | None = Field(default=None, gt=0)
-    tags: tuple[str, ...] = ()
+    tags: tuple[str, ...] | None = None
     signal_id: str | None = Field(default=None, max_length=256)
 
 

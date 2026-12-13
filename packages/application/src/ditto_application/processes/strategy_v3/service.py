@@ -16,27 +16,28 @@ from ditto_features.derived_types import (
 from ditto_features.expression.compiler import ExpressionCompiler
 from ditto_features.expression.diagnostics import ExpressionCompileError
 from ditto_kernel.query_clock import QueryClock
-from ditto_strategy.spec_v3 import (
+from ditto_strategy.spec_v3.diff import SpecFieldDiff, compute_spec_diff
+from ditto_strategy.spec_v3.lifecycle import StrategyLifecycleError
+from ditto_strategy.spec_v3.models import (
     AllocationRebalanceBlock,
     ExecutionAssumptionsBlock,
     PaperPriceModeV3,
     RegimeExitBlock,
+    ScreenerFilterRule,
+    StrategyDraftPatch,
+    StrategyLifecycleState,
+    StrategySpecV3,
+    StrategySpecV3Error,
+)
+from ditto_strategy.spec_v3.screener import (
     ScreenerBlockRunner,
     ScreenerChangeList,
     ScreenerRunSnapshot,
     ScreenerSpec,
-    SpecFieldDiff,
-    SQLiteScreenerV2Store,
-    SQLiteStrategySpecV3Store,
-    StrategyDraftPatch,
-    StrategyLifecycleError,
-    StrategyLifecycleState,
-    StrategySpecV3,
-    StrategySpecV3Error,
-    activate_strategy,
-    archive_strategy,
-    clone_to_draft,
-    compute_spec_diff,
+)
+from ditto_strategy.spec_v3.store import (
+    ScreenerV2StorePort,
+    StrategySpecV3StorePort,
 )
 
 from ditto_application.exceptions import (
@@ -98,7 +99,7 @@ class StrategyV3Service:
     def __init__(
         self,
         *,
-        store: SQLiteStrategySpecV3Store,
+        store: StrategySpecV3StorePort,
         dual_speed: DualSpeedBacktestService,
         clock_fn: Callable[[], datetime] | None = None,
     ) -> None:
@@ -163,7 +164,10 @@ class StrategyV3Service:
             )
         except StrategySpecV3Error as exc:
             raise AppCommandError(str(exc)) from exc
-        return self._store.save(spec)
+        try:
+            return self._store.create_draft(spec)
+        except StrategyLifecycleError as exc:
+            raise AppConflictError(str(exc)) from exc
 
     def update_from_input(
         self, strategy_id: str, data: StrategyV3UpdateInput
@@ -195,7 +199,10 @@ class StrategyV3Service:
             updated = current.with_updates(patch, updated_at=self._clock_fn())
         except StrategySpecV3Error as exc:
             raise AppConflictError(str(exc)) from exc
-        return self._store.save(updated)
+        try:
+            return self._store.update_draft(updated)
+        except StrategyLifecycleError as exc:
+            raise AppConflictError(str(exc)) from exc
 
     def diff_from_parent(
         self,
@@ -221,24 +228,26 @@ class StrategyV3Service:
         auto_follow_paper: bool | None = None,
         paper_price_mode: PaperPriceModeV3 | None = None,
     ) -> StrategySpecV3:
-        """Transition Draft -> Active (idempotent if already Active)."""
-        current = self.get_strategy(strategy_id)
+        """Atomically activate latest Draft and archive any prior Active version."""
         try:
-            activated = activate_strategy(
-                current,
+            activated = self._store.activate_version(
+                strategy_id,
                 now=self._clock_fn(),
                 auto_follow_paper=auto_follow_paper,
                 paper_price_mode=paper_price_mode,
             )
         except StrategyLifecycleError as exc:
             raise AppConflictError(str(exc)) from exc
-        return self._store.save(activated)
+        if activated is None:
+            raise AppNotFoundError(f"strategy v3 not found: {strategy_id}")
+        return activated
 
     def archive(self, strategy_id: str) -> StrategySpecV3:
-        """Transition Draft/Active -> Archived."""
-        current = self.get_strategy(strategy_id)
-        archived = archive_strategy(current, now=self._clock_fn())
-        return self._store.save(archived)
+        """Atomically archive latest version AND any remaining Active versions."""
+        archived = self._store.archive_strategy(strategy_id, now=self._clock_fn())
+        if archived is None:
+            raise AppNotFoundError(f"strategy v3 not found: {strategy_id}")
+        return archived
 
     def clone(
         self,
@@ -247,37 +256,27 @@ class StrategyV3Service:
         new_strategy_id: str | None = None,
         new_name: str | None = None,
     ) -> StrategySpecV3:
-        """Clone any state into a fresh Draft version."""
-        current = self.get_strategy(strategy_id)
-        target_id = new_strategy_id or strategy_id
-        if new_strategy_id is not None and self._store.get(new_strategy_id) is not None:
-            raise AppConflictError(
-                f"target strategy_id already exists: {new_strategy_id}"
+        """Atomically clone latest version into a fresh sequential Draft version."""
+        try:
+            cloned = self._store.clone_latest(
+                strategy_id,
+                now=self._clock_fn(),
+                new_strategy_id=new_strategy_id,
+                new_name=new_name,
             )
-        next_ver = self._store.next_version(target_id)
-        cloned = clone_to_draft(
-            current,
-            now=self._clock_fn(),
-            new_strategy_id=target_id,
-            new_version=next_ver,
-            new_name=new_name,
-        )
-        return self._store.save(cloned)
+        except StrategyLifecycleError as exc:
+            raise AppConflictError(str(exc)) from exc
+        if cloned is None:
+            raise AppNotFoundError(f"strategy v3 not found: {strategy_id}")
+        return cloned
 
-    def run_fast_screen(
-        self,
-        strategy_id: str,
+    @staticmethod
+    def _build_screen_config(
+        spec: StrategySpecV3,
         *,
-        start_date: date,
-        end_date: date,
-        as_of_date: date | None = None,
-        initial_cash: float = 1_000_000.0,
-        record_trial: bool = True,
-    ) -> FastScreenOutput:
-        """Run Track 1 vectorized fast-screen directly from a 5-block StrategySpecV3."""
-        spec = self.get_strategy(strategy_id)
-        clock = QueryClock.post_close(as_of_date or end_date)
-        cfg = DualSpeedScreenConfig(
+        initial_cash: float,
+    ) -> DualSpeedScreenConfig:
+        return DualSpeedScreenConfig(
             initial_cash=initial_cash,
             rebalance_freq=spec.allocation.rebalance_freq,
             rebalance_interval_days=spec.allocation.rebalance_interval_days,
@@ -296,6 +295,21 @@ class StrategyV3Service:
             max_adv_participation=spec.execution.max_adv_participation,
             is_etf=(spec.universe.asset_class == "etf"),
         )
+
+    def run_fast_screen(
+        self,
+        strategy_id: str,
+        *,
+        start_date: date,
+        end_date: date,
+        as_of_date: date | None = None,
+        initial_cash: float = 1_000_000.0,
+        record_trial: bool = True,
+    ) -> FastScreenOutput:
+        """Run Track 1 vectorized fast-screen directly from a 5-block StrategySpecV3."""
+        spec = self.get_strategy(strategy_id)
+        clock = QueryClock.post_close(as_of_date or end_date)
+        cfg = self._build_screen_config(spec, initial_cash=initial_cash)
         return self._dual_speed.run_fast_screen(
             FastScreenRequest(
                 expression=spec.alpha.composite_expression,
@@ -328,25 +342,7 @@ class StrategyV3Service:
             record_trial=True,
         )
         clock = QueryClock.post_close(request.as_of_date or request.end_date)
-        cfg = DualSpeedScreenConfig(
-            initial_cash=request.initial_cash,
-            rebalance_freq=spec.allocation.rebalance_freq,
-            rebalance_interval_days=spec.allocation.rebalance_interval_days,
-            price_mode=spec.execution.price_mode,
-            top_k=spec.allocation.enter_rank,
-            exit_rank=spec.allocation.exit_rank,
-            commission_rate=spec.execution.commission_rate,
-            stamp_duty_rate=spec.execution.stamp_duty_rate,
-            transfer_fee_rate=spec.execution.transfer_fee_rate,
-            base_slippage_bps=spec.execution.base_slippage_bps,
-            impact_y=(
-                spec.execution.impact_y
-                if spec.execution.impact_model == "square_root"
-                else 0.0
-            ),
-            max_adv_participation=spec.execution.max_adv_participation,
-            is_etf=(spec.universe.asset_class == "etf"),
-        )
+        cfg = self._build_screen_config(spec, initial_cash=request.initial_cash)
         wf_out: WalkForwardOutput | None = None
         if request.include_walk_forward:
             try:
@@ -364,7 +360,7 @@ class StrategyV3Service:
                         base_config=cfg,
                     )
                 )
-            except Exception:
+            except (AppCommandError, ValueError):
                 wf_out = None
         cap_out: CapacityCurveOutput | None = None
         if request.include_capacity_curve:
@@ -383,7 +379,7 @@ class StrategyV3Service:
                         capital_levels=request.capital_tiers,
                     )
                 )
-            except Exception:
+            except (AppCommandError, ValueError):
                 cap_out = None
         return FullBacktestV3Output(
             strategy_id=spec.strategy_id,
@@ -401,8 +397,8 @@ class ScreenerV2Service:
     def __init__(
         self,
         *,
-        screener_store: SQLiteScreenerV2Store,
-        strategy_store: SQLiteStrategySpecV3Store,
+        screener_store: ScreenerV2StorePort,
+        strategy_store: StrategySpecV3StorePort,
         panel_builder: FactorPanelBuilder,
         control_store: StateControlStore,
         compiler: ExpressionCompiler | None = None,
@@ -476,13 +472,20 @@ class ScreenerV2Service:
             exclude_recent_earnings_loss_30d=u.exclude_recent_earnings_loss_30d,
         )
         lookback = max(compiled.analysis.lookback, 20)
+        all_rules = tuple(dict.fromkeys((*spec.alpha.filter_rules, *spec.filter_rules)))
+        panel_deps = _collect_panel_dependencies(
+            compiled.analysis.dependencies,
+            min_market_cap=u.min_market_cap,
+            max_market_cap=u.max_market_cap,
+            filter_rules=all_rules,
+        )
         panel = self._panel_builder.build_panel(
             PanelBuildRequest(
                 clock=clock,
                 start_date=as_of_date - timedelta(days=20),
                 end_date=as_of_date,
                 asset_class=u.asset_class,
-                dependencies=compiled.analysis.dependencies,
+                dependencies=panel_deps,
                 lookback_days=lookback,
                 instrument_ids=u.instrument_ids,
                 mask_config=mask_cfg,
@@ -543,14 +546,17 @@ class ScreenerV2Service:
                             float(row["close"]),
                         )
 
-        snapshot = self._runner.run_on_panel(
-            spec=spec,
-            scored_panel=scored_panel,
-            trade_date=as_of_date,
-            as_of_phase=phase,
-            created_at=self._clock_fn(),
-            sparklines=sparklines,
-        )
+        try:
+            snapshot = self._runner.run_on_panel(
+                spec=spec,
+                scored_panel=scored_panel,
+                trade_date=as_of_date,
+                as_of_phase=phase,
+                created_at=self._clock_fn(),
+                sparklines=sparklines,
+            )
+        except StrategySpecV3Error as exc:
+            raise AppCommandError(str(exc)) from exc
         if save_run:
             self._screener_store.save_run(snapshot)
         return snapshot
@@ -646,4 +652,24 @@ class ScreenerV2Service:
             name=name,
             description=description,
         )
-        return self._strategy_store.save(draft)
+        try:
+            return self._strategy_store.create_draft(draft)
+        except StrategyLifecycleError as exc:
+            raise AppConflictError(str(exc)) from exc
+
+
+def _collect_panel_dependencies(
+    compiled_deps: tuple[str, ...],
+    *,
+    min_market_cap: float | None,
+    max_market_cap: float | None,
+    filter_rules: tuple[ScreenerFilterRule, ...],
+) -> tuple[str, ...]:
+    deps: list[str] = list(compiled_deps)
+    if min_market_cap is not None or max_market_cap is not None:
+        deps.append("eq.total_mv")
+    for rule in filter_rules:
+        col = rule.column.strip()
+        if col.startswith(("eq.", "fin.", "etf.", "macro.")):
+            deps.append(col)
+    return tuple(dict.fromkeys(deps))

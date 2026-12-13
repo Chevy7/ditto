@@ -135,21 +135,37 @@ def compute_trade_replay_metrics(
     """
     if trade.entry_price <= 0.0 or trade.quantity <= 0.0:
         raise ValueError(f"invalid entry_price or quantity on trade {trade.trade_id}")
+    is_closed = trade.exit_date is not None and trade.exit_date <= as_of_date
     cutoff = (
-        min(trade.exit_date, as_of_date) if trade.exit_date is not None else as_of_date
+        trade.exit_date if (is_closed and trade.exit_date is not None) else as_of_date
     )
-    holding_bars = [b for b in bars if trade.entry_date <= b.trade_date <= cutoff]
-    min_low = min([trade.entry_price, trade.exit_price, *(b.low for b in holding_bars)])
+    holding_bars = sorted(
+        (b for b in bars if trade.entry_date <= b.trade_date <= cutoff),
+        key=lambda b: b.trade_date,
+    )
+    # PIT invariant: when trade.exit_date > as_of_date, never leak future exit_price!
+    effective_exit_date = trade.exit_date if is_closed else None
+    if is_closed:
+        effective_exit_price = trade.exit_price
+    elif holding_bars:
+        effective_exit_price = holding_bars[-1].close
+    else:
+        effective_exit_price = trade.entry_price
+
+    min_low = min(
+        [trade.entry_price, effective_exit_price, *(b.low for b in holding_bars)]
+    )
     max_high = max(
-        [trade.entry_price, trade.exit_price, *(b.high for b in holding_bars)]
+        [trade.entry_price, effective_exit_price, *(b.high for b in holding_bars)]
     )
     mae_price = min(min_low, trade.entry_price)
     mfe_price = max(max_high, trade.entry_price)
     mae_pct = (mae_price - trade.entry_price) / trade.entry_price
     mfe_pct = (mfe_price - trade.entry_price) / trade.entry_price
 
-    gross_pnl = (trade.exit_price - trade.entry_price) * trade.quantity
-    net_pnl = gross_pnl - trade.fees - trade.tax
+    gross_pnl = (effective_exit_price - trade.entry_price) * trade.quantity
+    effective_tax = trade.tax if is_closed else 0.0
+    net_pnl = gross_pnl - trade.fees - effective_tax
     cost_basis = trade.entry_price * trade.quantity + trade.fees
     return_pct = net_pnl / cost_basis if cost_basis > 0.0 else 0.0
 
@@ -175,10 +191,10 @@ def compute_trade_replay_metrics(
         ts_code=trade.ts_code,
         name=trade.name,
         entry_date=trade.entry_date,
-        exit_date=trade.exit_date,
-        is_closed=trade.exit_date is not None and trade.exit_date <= as_of_date,
+        exit_date=effective_exit_date,
+        is_closed=is_closed,
         entry_price=trade.entry_price,
-        exit_price=trade.exit_price,
+        exit_price=effective_exit_price,
         quantity=trade.quantity,
         net_pnl=net_pnl,
         return_pct=return_pct,

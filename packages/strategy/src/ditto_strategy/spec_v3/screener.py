@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from hashlib import sha256
-from math import isfinite
 from typing import Literal
 
 import orjson
@@ -16,13 +15,16 @@ from ditto_strategy.spec_v3.models import (
     AllocationRebalanceBlock,
     AlphaRankingBlock,
     ExecutionAssumptionsBlock,
+    FilterOperator,
     RegimeExitBlock,
+    ScreenerFilterRule,
     StrategySpecV3,
     StrategySpecV3Error,
     UniverseMaskBlock,
 )
 
 __all__ = [
+    "FilterOperator",
     "ScreenerBlockRunner",
     "ScreenerCandidate",
     "ScreenerChangeItem",
@@ -32,9 +34,10 @@ __all__ = [
     "ScreenerFilterRule",
     "ScreenerRunSnapshot",
     "ScreenerSpec",
+    "apply_filter_rules",
+    "apply_market_cap_bounds",
 ]
 
-type FilterOperator = Literal["gt", "gte", "lt", "lte"]
 type ScreenerChangeKind = Literal["added", "exited"]
 type ScreenerChangeStatus = Literal[
     "waiting_close",
@@ -42,34 +45,6 @@ type ScreenerChangeStatus = Literal[
     "no_changes",
     "changes_found",
 ]
-
-
-@dataclass(frozen=True, slots=True)
-class ScreenerFilterRule:
-    """Optional threshold predicate over a scored/feature column."""
-
-    column: str
-    operator: FilterOperator
-    threshold: float
-    label: str = ""
-
-    def __post_init__(self) -> None:
-        """Validate filter column, operator, and finite threshold."""
-        if not self.column.strip():
-            raise StrategySpecV3Error("filter rule column must be non-empty")
-        if self.operator not in ("gt", "gte", "lt", "lte"):
-            raise StrategySpecV3Error(f"unsupported filter operator: {self.operator!r}")
-        if not isfinite(self.threshold):
-            raise StrategySpecV3Error("filter rule threshold must be finite")
-
-    def to_canonical_dict(self) -> dict[str, object]:
-        """Serialize deterministically."""
-        return {
-            "column": self.column.strip(),
-            "operator": self.operator,
-            "threshold": float(self.threshold),
-            "label": self.label.strip(),
-        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,28 +159,82 @@ def _apply_rule_expr(rule: ScreenerFilterRule) -> pl.Expr:
     return col.is_not_null() & (col <= rule.threshold)
 
 
+def apply_market_cap_bounds(
+    frame: pl.DataFrame,
+    *,
+    min_market_cap: float | None,
+    max_market_cap: float | None,
+) -> pl.DataFrame:
+    """Apply Block 1 market-cap bounds, failing closed when column is absent."""
+    if min_market_cap is None and max_market_cap is None:
+        return frame
+    if frame.is_empty():
+        return frame
+    mv_col: str | None = None
+    for candidate in ("eq.total_mv", "total_mv"):
+        if candidate in frame.columns:
+            mv_col = candidate
+            break
+    if mv_col is None:
+        raise StrategySpecV3Error(
+            "market-cap filter requires 'eq.total_mv' or 'total_mv' column in panel"
+        )
+    col = pl.col(mv_col).cast(pl.Float64, strict=False)
+    out = frame.filter(col.is_not_null() & col.is_finite())
+    if min_market_cap is not None:
+        out = out.filter(col >= min_market_cap)
+    if max_market_cap is not None:
+        out = out.filter(col <= max_market_cap)
+    return out
+
+
+def apply_filter_rules(
+    frame: pl.DataFrame,
+    rules: Sequence[ScreenerFilterRule],
+) -> pl.DataFrame:
+    """Apply explicit threshold filter rules, failing closed on missing columns."""
+    if not rules or frame.is_empty():
+        return frame
+    out = frame
+    for rule in rules:
+        col_name = rule.column.strip()
+        if col_name not in out.columns:
+            raise StrategySpecV3Error(f"unknown screener filter column: {col_name!r}")
+        out = out.filter(_apply_rule_expr(rule))
+    return out
+
+
 def _filter_screener_panel(
     scored_panel: pl.DataFrame,
     *,
     spec: ScreenerSpec,
     trade_date: date,
+    as_of_phase: Literal["PRE_OPEN", "POST_CLOSE"],
     score_col: str,
     tradable_col: str,
 ) -> pl.DataFrame:
     day_df = scored_panel
     if "trade_date" in day_df.columns:
-        day_df = day_df.filter(pl.col("trade_date") == trade_date)
+        if as_of_phase == "PRE_OPEN":
+            prior_df = day_df.filter(pl.col("trade_date") < trade_date)
+            if prior_df.is_empty():
+                day_df = prior_df
+            else:
+                latest_visible = prior_df.select(pl.col("trade_date").max()).item()
+                day_df = prior_df.filter(pl.col("trade_date") == latest_visible)
+        else:
+            day_df = day_df.filter(pl.col("trade_date") == trade_date)
     if tradable_col in day_df.columns:
         day_df = day_df.filter(pl.col(tradable_col).fill_null(False))
-    if spec.universe.min_market_cap is not None and "total_mv" in day_df.columns:
-        day_df = day_df.filter(pl.col("total_mv") >= spec.universe.min_market_cap)
-    if spec.universe.max_market_cap is not None and "total_mv" in day_df.columns:
-        day_df = day_df.filter(pl.col("total_mv") <= spec.universe.max_market_cap)
-    for rule in spec.filter_rules:
-        if rule.column in day_df.columns:
-            day_df = day_df.filter(_apply_rule_expr(rule))
+    day_df = apply_market_cap_bounds(
+        day_df,
+        min_market_cap=spec.universe.min_market_cap,
+        max_market_cap=spec.universe.max_market_cap,
+    )
+    all_rules = tuple(dict.fromkeys((*spec.alpha.filter_rules, *spec.filter_rules)))
     if score_col not in day_df.columns:
         day_df = day_df.with_columns(pl.lit(0.0).alias(score_col))
+    day_df = apply_filter_rules(day_df, all_rules)
     return (
         day_df.filter(pl.col(score_col).is_not_null() & pl.col(score_col).is_finite())
         .sort([score_col, "instrument_id"], descending=[True, False])
@@ -274,7 +303,9 @@ class ScreenerBlockRunner:
         ``scored_panel`` must already be PIT-truncated to ``<= trade_date``.
         """
         if scored_panel.is_empty():
-            run_id = _build_run_id(spec.screener_id, spec.spec_hash, trade_date)
+            run_id = _build_run_id(
+                spec.screener_id, spec.spec_hash, trade_date, as_of_phase
+            )
             return ScreenerRunSnapshot(
                 run_id=run_id,
                 screener_id=spec.screener_id,
@@ -290,6 +321,7 @@ class ScreenerBlockRunner:
             scored_panel,
             spec=spec,
             trade_date=trade_date,
+            as_of_phase=as_of_phase,
             score_col=self._score_col,
             tradable_col=self._tradable_col,
         )
@@ -326,7 +358,9 @@ class ScreenerBlockRunner:
                 )
             )
         return ScreenerRunSnapshot(
-            run_id=_build_run_id(spec.screener_id, spec.spec_hash, trade_date),
+            run_id=_build_run_id(
+                spec.screener_id, spec.spec_hash, trade_date, as_of_phase
+            ),
             screener_id=spec.screener_id,
             screener_name=spec.name,
             spec_hash=spec.spec_hash,
@@ -430,6 +464,10 @@ class ScreenerBlockRunner:
         description: str | None = None,
     ) -> StrategySpecV3:
         """Convert Screener v2 (Block 1+2) to a 5-block Draft with 0% loss."""
+        merged_rules = tuple(
+            dict.fromkeys((*spec.alpha.filter_rules, *spec.filter_rules))
+        )
+        lossless_alpha = replace(spec.alpha, filter_rules=merged_rules)
         resolved_allocation = AllocationRebalanceBlock(
             enter_rank=spec.alpha.top_k,
             exit_rank=max(spec.alpha.top_k, round(spec.alpha.top_k * 1.5)),
@@ -444,7 +482,7 @@ class ScreenerBlockRunner:
                 else (spec.description or f"Converted from screener {spec.screener_id}")
             ),
             universe=spec.universe,
-            alpha=spec.alpha,
+            alpha=lossless_alpha,
             regime=RegimeExitBlock(),
             allocation=resolved_allocation,
             execution=ExecutionAssumptionsBlock(),
@@ -455,8 +493,13 @@ class ScreenerBlockRunner:
         )
 
 
-def _build_run_id(screener_id: str, spec_hash: str, trade_date: date) -> str:
+def _build_run_id(
+    screener_id: str,
+    spec_hash: str,
+    trade_date: date,
+    as_of_phase: Literal["PRE_OPEN", "POST_CLOSE"],
+) -> str:
     digest = sha256(
-        f"{screener_id}\x00{spec_hash}\x00{trade_date.isoformat()}".encode()
+        f"{screener_id}\x00{spec_hash}\x00{trade_date.isoformat()}\x00{as_of_phase}".encode()
     ).hexdigest()[:16]
     return f"scr-run:{trade_date.isoformat()}:{digest}"

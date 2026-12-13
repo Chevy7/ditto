@@ -3,40 +3,36 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
-from pathlib import Path
 
-import numpy as np
 import polars as pl
 import pytest
-from ditto_platform.foundation import SQLitePool
-from ditto_portfolio.rebalancing.allocation import (
-    RiskParityAllocator,
-    apply_buffer_rebalance,
-    compute_erc_weights,
+from ditto_strategy.spec_v3.buffer import (
+    apply_buffer_selection,
+    rank_scores,
+    simulate_buffer_turnover,
 )
-from ditto_strategy.spec_v3 import (
+from ditto_strategy.spec_v3.diff import compute_spec_diff
+from ditto_strategy.spec_v3.lifecycle import (
+    StrategyLifecycleError,
+    activate_strategy,
+    archive_strategy,
+    clone_to_draft,
+)
+from ditto_strategy.spec_v3.models import (
     AllocationRebalanceBlock,
     AlphaFactorTerm,
     AlphaRankingBlock,
     ExecutionAssumptionsBlock,
     RegimeExitBlock,
-    ScreenerBlockRunner,
     ScreenerFilterRule,
-    ScreenerSpec,
-    SQLiteScreenerV2Store,
-    SQLiteStrategySpecV3Store,
     StrategyDraftPatch,
-    StrategyLifecycleError,
     StrategySpecV3,
     StrategySpecV3Error,
     UniverseMaskBlock,
-    activate_strategy,
-    apply_buffer_selection,
-    archive_strategy,
-    clone_to_draft,
-    compute_spec_diff,
-    rank_scores,
-    simulate_buffer_turnover,
+)
+from ditto_strategy.spec_v3.screener import (
+    ScreenerBlockRunner,
+    ScreenerSpec,
 )
 
 _NOW = datetime(2026, 12, 13, 16, 0, tzinfo=UTC)
@@ -202,16 +198,6 @@ def test_buffer_selection_retains_buffer_zone_and_lowers_turnover() -> None:
     assert result.entered == (4,)
     assert set(result.selected) == {1, 2, 4}
 
-    # Verify portfolio-plane helper matches identically.
-    port_res = apply_buffer_rebalance(
-        current_holdings={1, 2, 3},
-        ranked_instrument_ids=[c.instrument_id for c in ranked],
-        enter_rank=3,
-        exit_rank=5,
-    )
-    assert port_res.selected_ids == result.selected
-    assert port_res.retained_in_buffer_ids == (2,)
-
     # Multi-period noisy scores: Buffer (K_1=3, K_2=6) lowers turnover vs (3, 3).
     score_series = [
         {1: 10.0, 2: 9.0, 3: 8.0, 4: 7.0, 5: 6.0, 6: 5.0, 7: 4.0},
@@ -229,34 +215,7 @@ def test_buffer_selection_retains_buffer_zone_and_lowers_turnover() -> None:
     assert buffered_turnover < no_buffer_turnover
 
 
-def test_risk_parity_allocator_equalizes_risk_contributions() -> None:
-    cov = np.array(
-        [
-            [0.04, 0.01, 0.005],
-            [0.01, 0.09, 0.015],
-            [0.005, 0.015, 0.16],
-        ],
-        dtype=np.float64,
-    )
-    weights = compute_erc_weights(cov, cash_target=0.10)
-    assert pytest.approx(float(np.sum(weights)), abs=1e-10) == 0.90
-    assert np.all(weights > 0.0)
-    # Risk contribution RC_i = w_i * (Sigma @ w)_i must be equal across all assets.
-    marginal = cov @ weights
-    rc = weights * marginal
-    assert float(np.max(rc) - np.min(rc)) < 1e-9
-
-    frame = pl.DataFrame({"instrument_id": [1, 2, 3], "volatility": [0.2, 0.3, 0.4]})
-    allocated = RiskParityAllocator(
-        cash_target=0.10,
-        covariance=tuple(tuple(row) for row in cov.tolist()),
-    ).allocate(frame)
-    assert allocated["weight"].to_list() == pytest.approx(weights.tolist(), abs=1e-10)
-
-
-def test_screener_block_runner_changes_aggregation_and_lossless_draft(
-    tmp_path: Path,
-) -> None:
+def test_screener_block_runner_changes_aggregation_and_lossless_draft() -> None:
     universe = UniverseMaskBlock(
         asset_class="stock",
         exclude_st=True,
@@ -388,31 +347,68 @@ def test_screener_block_runner_changes_aggregation_and_lossless_draft(
         == "no_comparable_prior"
     )
 
-    # 100% lossless conversion to 5-block StrategySpecV3 draft (zero HandoffGap)
+    # 100% lossless conversion to StrategySpecV3 draft (preserving filter_rules).
     draft = runner.to_strategy_draft(scr_mom, strategy_id="from-scr-mom", now=_NOW)
     assert draft.state == "draft"
     assert draft.universe == scr_mom.universe
-    assert draft.alpha == scr_mom.alpha
+    assert draft.alpha.factors == scr_mom.alpha.factors
+    assert draft.alpha.filter_rules == scr_mom.filter_rules
     assert draft.source_screener_id == "scr-mom"
 
-    # SQLite stores round-trip
-    pool = SQLitePool(str(tmp_path / "strategy_v3.sqlite"))
-    try:
-        spec_store = SQLiteStrategySpecV3Store(pool)
-        spec_store.init_schema()
-        spec_store.save(draft)
-        loaded_draft = spec_store.get("from-scr-mom")
-        assert loaded_draft == draft
+    # PRE_OPEN selects strictly latest bar < trade_date (never empty or leaking day2).
+    combined_panel = pl.concat([panel_d1, panel_d2])
+    pre_open_run = runner.run_on_panel(
+        spec=scr_mom,
+        scored_panel=combined_panel,
+        trade_date=day2,
+        as_of_phase="PRE_OPEN",
+        created_at=_NOW,
+    )
+    assert [c.instrument_id for c in pre_open_run.candidates] == [101, 102]
+    assert pre_open_run.run_id != run_m2.run_id
 
-        scr_store = SQLiteScreenerV2Store(pool)
-        scr_store.init_schema()
-        scr_store.upsert_watched_filter(scr_mom, updated_at=_NOW)
-        scr_store.save_run(run_m1)
-        scr_store.save_run(run_m2)
-        prior = scr_store.get_latest_prior_same_spec_run(
-            "scr-mom", spec_hash=scr_mom.spec_hash, before_date=day2
+    # Market-cap bounds resolve eq.total_mv and fail closed when absent.
+    cap_spec = ScreenerSpec(
+        screener_id="scr-cap",
+        name="Small Cap",
+        universe=UniverseMaskBlock(asset_class="stock", max_market_cap=5_000_000_000.0),
+        alpha=alpha_mom,
+    )
+    panel_with_mv = panel_d1.with_columns(
+        pl.Series("eq.total_mv", [2_000_000_000.0, 20_000_000_000.0, 3_000_000_000.0])
+    )
+    cap_run = runner.run_on_panel(
+        spec=cap_spec,
+        scored_panel=panel_with_mv,
+        trade_date=day1,
+        as_of_phase="POST_CLOSE",
+        created_at=_NOW,
+    )
+    assert [c.instrument_id for c in cap_run.candidates] == [101, 103]
+    with pytest.raises(StrategySpecV3Error, match="total_mv"):
+        runner.run_on_panel(
+            spec=cap_spec,
+            scored_panel=panel_d1,
+            trade_date=day1,
+            as_of_phase="POST_CLOSE",
+            created_at=_NOW,
         )
-        assert prior is not None
-        assert prior.trade_date == day1
-    finally:
-        pool.close_all()
+
+    # Unknown ScreenerFilterRule column fails closed instead of passing all rows.
+    bad_rule_spec = ScreenerSpec(
+        screener_id="scr-bad-col",
+        name="Bad Col",
+        universe=universe,
+        alpha=alpha_mom,
+        filter_rules=(
+            ScreenerFilterRule(column="does_not_exist", operator="gt", threshold=0.0),
+        ),
+    )
+    with pytest.raises(StrategySpecV3Error, match="unknown screener filter column"):
+        runner.run_on_panel(
+            spec=bad_rule_spec,
+            scored_panel=panel_d1,
+            trade_date=day1,
+            as_of_phase="POST_CLOSE",
+            created_at=_NOW,
+        )

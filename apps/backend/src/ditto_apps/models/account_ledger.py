@@ -119,7 +119,7 @@ class ManualEventBody(BaseModel):
     planned_stop: Decimal | None = Field(default=None, gt=0, strict=False)
     planned_target: Decimal | None = Field(default=None, gt=0, strict=False)
     risk_1r: Decimal | None = Field(default=None, gt=0, strict=False)
-    tags: tuple[str, ...] = Field(default=(), strict=False)
+    tags: tuple[str, ...] | None = Field(default=None, strict=False)
     signal_id: str | None = Field(default=None, max_length=256)
 
 

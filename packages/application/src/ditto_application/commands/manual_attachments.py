@@ -7,13 +7,12 @@ import binascii
 from dataclasses import dataclass
 from datetime import datetime
 
-from ditto_execution.storage.attachments import (
-    AttachmentRecord,
-    AttachmentValidationError,
-    SafeAttachmentStore,
-)
 from ditto_portfolio.account_ledger import AccountEventJournalPort, AccountKind
 
+from ditto_application.attachment_contracts import (
+    AttachmentRecordView,
+    AttachmentStorePort,
+)
 from ditto_application.exceptions import (
     AppCommandError,
     AppConflictError,
@@ -56,7 +55,7 @@ class ManualAttachmentCommandHandler:
         self,
         *,
         journal: AccountEventJournalPort,
-        attachment_store: SafeAttachmentStore,
+        attachment_store: AttachmentStorePort,
     ) -> None:
         self._journal = journal
         self._store = attachment_store
@@ -75,12 +74,12 @@ class ManualAttachmentCommandHandler:
         except (ValueError, binascii.Error) as exc:
             raise AppCommandError("content_base64 is not valid base64") from exc
         try:
-            record: AttachmentRecord = self._store.save(
+            record: AttachmentRecordView = self._store.save(
                 filename=command.filename,
                 content=raw_bytes,
                 existing_refs=command.existing_refs,
             )
-        except AttachmentValidationError as exc:
+        except ValueError as exc:
             raise AppCommandError(str(exc)) from exc
         return ManualAttachmentReceipt(
             account_id=command.account_id,

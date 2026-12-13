@@ -2,13 +2,21 @@
 
 from __future__ import annotations
 
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Literal, cast
+from typing import Literal, Protocol, cast
 
 import orjson
 from ditto_platform.foundation import SQLiteClient, SQLitePool
 
+from ditto_strategy.spec_v3.lifecycle import (
+    StrategyLifecycleError,
+    activate_strategy,
+    archive_strategy,
+    clone_to_draft,
+)
 from ditto_strategy.spec_v3.models import (
     AllocationMethodV3,
     AllocationRebalanceBlock,
@@ -17,12 +25,14 @@ from ditto_strategy.spec_v3.models import (
     AssetClassV3,
     CombineMethodV3,
     ExecutionAssumptionsBlock,
+    FilterOperator,
     ImpactModelV3,
     MacroRegimeFilterV3,
     PaperPriceModeV3,
     PriceModeV3,
     RebalanceFreqV3,
     RegimeExitBlock,
+    ScreenerFilterRule,
     StandardizeMethodV3,
     StrategyLifecycleState,
     StrategySpecV3,
@@ -30,9 +40,7 @@ from ditto_strategy.spec_v3.models import (
     UniverseMaskBlock,
 )
 from ditto_strategy.spec_v3.screener import (
-    FilterOperator,
     ScreenerCandidate,
-    ScreenerFilterRule,
     ScreenerRunSnapshot,
     ScreenerSpec,
 )
@@ -40,9 +48,12 @@ from ditto_strategy.spec_v3.screener import (
 __all__ = [
     "EodSignalItemV3",
     "EodSignalPackageV3",
+    "EodSignalV3StorePort",
     "SQLiteEodSignalV3Store",
     "SQLiteScreenerV2Store",
     "SQLiteStrategySpecV3Store",
+    "ScreenerV2StorePort",
+    "StrategySpecV3StorePort",
 ]
 
 _STRATEGY_V3_SCHEMA = """
@@ -220,6 +231,16 @@ def _deserialize_alpha(data: dict[str, object]) -> AlphaRankingBlock:
         )
         for f in raw_factors
     )
+    raw_rules = cast(list[dict[str, object]], data.get("filter_rules", []))
+    filter_rules = tuple(
+        ScreenerFilterRule(
+            column=str(r["column"]),
+            operator=cast(FilterOperator, str(r["operator"])),
+            threshold=float(cast(float | int, r["threshold"])),
+            label=str(r.get("label", "")),
+        )
+        for r in raw_rules
+    )
     return AlphaRankingBlock(
         factors=factors,
         composite_expression=str(data.get("composite_expression", "")),
@@ -236,6 +257,7 @@ def _deserialize_alpha(data: dict[str, object]) -> AlphaRankingBlock:
         neutralize_industry=bool(data.get("neutralize_industry", False)),
         neutralize_size=bool(data.get("neutralize_size", False)),
         top_k=int(cast(int, data.get("top_k", 20))),
+        filter_rules=filter_rules,
     )
 
 
@@ -345,6 +367,149 @@ def _deserialize_spec(payload_json: str) -> StrategySpecV3:
     return spec
 
 
+class StrategySpecV3StorePort(Protocol):
+    """Protocol port for versioned 5-block StrategySpecV3 persistence."""
+
+    def save(self, spec: StrategySpecV3) -> StrategySpecV3:
+        """Persist one StrategySpecV3 version."""
+        ...
+
+    def create_draft(self, spec: StrategySpecV3) -> StrategySpecV3:
+        """Atomically create a new Draft strategy."""
+        ...
+
+    def update_draft(self, spec: StrategySpecV3) -> StrategySpecV3:
+        """Atomically update a Draft strategy guarded by state='draft'."""
+        ...
+
+    def activate_version(
+        self,
+        strategy_id: str,
+        *,
+        now: datetime,
+        auto_follow_paper: bool | None = None,
+        paper_price_mode: PaperPriceModeV3 | None = None,
+    ) -> StrategySpecV3 | None:
+        """Atomically activate latest Draft and archive prior active versions."""
+        ...
+
+    def archive_strategy(
+        self,
+        strategy_id: str,
+        *,
+        now: datetime,
+    ) -> StrategySpecV3 | None:
+        """Atomically archive latest version and any remaining active versions."""
+        ...
+
+    def clone_latest(
+        self,
+        strategy_id: str,
+        *,
+        now: datetime,
+        new_strategy_id: str | None = None,
+        new_name: str | None = None,
+    ) -> StrategySpecV3 | None:
+        """Atomically clone latest version into a new sequential Draft."""
+        ...
+
+    def get(
+        self, strategy_id: str, *, version: int | None = None
+    ) -> StrategySpecV3 | None:
+        """Read latest or exact StrategySpecV3 version."""
+        ...
+
+    def list_versions(self, strategy_id: str) -> tuple[StrategySpecV3, ...]:
+        """List all versions for one strategy newest first."""
+        ...
+
+    def list_latest(
+        self, *, state: StrategyLifecycleState | None = None
+    ) -> tuple[StrategySpecV3, ...]:
+        """List latest version of each strategy optionally filtered by state."""
+        ...
+
+    def list_active(self) -> tuple[StrategySpecV3, ...]:
+        """List all Active strategy versions deterministically."""
+        ...
+
+    def next_version(self, strategy_id: str) -> int:
+        """Return next sequential version integer for ``strategy_id``."""
+        ...
+
+
+class ScreenerV2StorePort(Protocol):
+    """Protocol port for Screener v2 watched filters and saved snapshots."""
+
+    def upsert_watched_filter(
+        self,
+        spec: ScreenerSpec,
+        *,
+        updated_at: datetime,
+        enabled: bool = True,
+    ) -> ScreenerSpec:
+        """Create or update a daily watched screener."""
+        ...
+
+    def list_watched_filters(
+        self, *, enabled_only: bool = True
+    ) -> tuple[ScreenerSpec, ...]:
+        """List watched screeners deterministically."""
+        ...
+
+    def save_run(self, snapshot: ScreenerRunSnapshot) -> ScreenerRunSnapshot:
+        """Persist one Screener v2 snapshot idempotently."""
+        ...
+
+    def get_run(
+        self,
+        screener_id: str,
+        *,
+        spec_hash: str,
+        trade_date: date,
+        as_of_phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE",
+    ) -> ScreenerRunSnapshot | None:
+        """Read one exact saved screener snapshot."""
+        ...
+
+    def get_latest_prior_same_spec_run(
+        self,
+        screener_id: str,
+        *,
+        spec_hash: str,
+        before_date: date,
+        as_of_phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE",
+    ) -> ScreenerRunSnapshot | None:
+        """Read latest prior snapshot strictly before ``before_date``."""
+        ...
+
+
+class EodSignalV3StorePort(Protocol):
+    """Protocol port for persisted Wave 2 EodSignalPackageV3 records."""
+
+    def save_package(self, package: EodSignalPackageV3) -> EodSignalPackageV3:
+        """Persist one Wave 2 EodSignalPackageV3."""
+        ...
+
+    def list_by_date(
+        self,
+        signal_date: date,
+        *,
+        strategy_id: str | None = None,
+    ) -> tuple[EodSignalPackageV3, ...]:
+        """List all signal packages generated on ``signal_date``."""
+        ...
+
+    def latest_for_strategy(
+        self,
+        strategy_id: str,
+        *,
+        on_or_before: date | None = None,
+    ) -> EodSignalPackageV3 | None:
+        """Read latest signal package for a strategy on or before cutoff."""
+        ...
+
+
 class SQLiteStrategySpecV3Store:
     """SQLite store for 5-block StrategySpecV3 versions and 3-state governance."""
 
@@ -356,8 +521,21 @@ class SQLiteStrategySpecV3Store:
         self._client.executescript(_STRATEGY_V3_SCHEMA)
         self._client.commit()
 
-    def save(self, spec: StrategySpecV3) -> StrategySpecV3:
-        """Insert or update a strategy spec version."""
+    @contextmanager
+    def _immediate_tx(self) -> Generator[None]:
+        conn = self._client.conn
+        if conn.in_transaction:
+            conn.commit()
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+        except BaseException:
+            conn.rollback()
+            raise
+        else:
+            conn.commit()
+
+    def _upsert_row(self, spec: StrategySpecV3) -> None:
         self._client.execute(
             """
             INSERT INTO strategy_specs_v3 (
@@ -384,8 +562,178 @@ class SQLiteStrategySpecV3Store:
                 _serialize_spec(spec),
             ),
         )
+
+    def save(self, spec: StrategySpecV3) -> StrategySpecV3:
+        """Insert or update a strategy spec version."""
+        self._upsert_row(spec)
         self._client.commit()
         return spec
+
+    def create_draft(self, spec: StrategySpecV3) -> StrategySpecV3:
+        """Atomically insert a brand-new draft strategy without overwriting."""
+        if spec.state != "draft":
+            raise StrategyLifecycleError("create_draft requires state='draft'")
+        with self._immediate_tx():
+            exists = self._client.fetchone(
+                "SELECT 1 FROM strategy_specs_v3 WHERE strategy_id = ? LIMIT 1",
+                (spec.strategy_id,),
+            )
+            if exists is not None:
+                raise StrategyLifecycleError(
+                    f"strategy_id already exists: {spec.strategy_id}"
+                )
+            self._upsert_row(spec)
+        return spec
+
+    def update_draft(self, spec: StrategySpecV3) -> StrategySpecV3:
+        """Atomically update a draft version with CAS guard on state='draft'."""
+        if spec.state != "draft":
+            raise StrategyLifecycleError("update_draft requires state='draft'")
+        with self._immediate_tx():
+            row = self._client.fetchone(
+                """
+                SELECT state FROM strategy_specs_v3
+                WHERE strategy_id = ? AND version = ?
+                """,
+                (spec.strategy_id, spec.version),
+            )
+            if row is None:
+                raise StrategyLifecycleError(
+                    f"strategy version not found: {spec.strategy_id}@v{spec.version}"
+                )
+            if str(row["state"]) != "draft":
+                raise StrategyLifecycleError(
+                    f"cannot update {row['state']} strategy "
+                    + f"{spec.strategy_id}@v{spec.version}; clone to draft first"
+                )
+            self._upsert_row(spec)
+        return spec
+
+    def activate_version(
+        self,
+        strategy_id: str,
+        *,
+        now: datetime,
+        auto_follow_paper: bool | None = None,
+        paper_price_mode: PaperPriceModeV3 | None = None,
+    ) -> StrategySpecV3 | None:
+        """Atomically activate latest version and archive any prior active version."""
+        with self._immediate_tx():
+            row = self._client.fetchone(
+                """
+                SELECT payload_json FROM strategy_specs_v3
+                WHERE strategy_id = ?
+                ORDER BY version DESC LIMIT 1
+                """,
+                (strategy_id,),
+            )
+            if row is None:
+                return None
+            current = _deserialize_spec(str(row["payload_json"]))
+            activated = activate_strategy(
+                current,
+                now=now,
+                auto_follow_paper=auto_follow_paper,
+                paper_price_mode=paper_price_mode,
+            )
+            prior_actives = self._client.fetchall(
+                """
+                SELECT payload_json FROM strategy_specs_v3
+                WHERE strategy_id = ? AND state = 'active' AND version != ?
+                """,
+                (strategy_id, activated.version),
+            )
+            for active_row in prior_actives:
+                prior_spec = _deserialize_spec(str(active_row["payload_json"]))
+                self._upsert_row(archive_strategy(prior_spec, now=now))
+            self._upsert_row(activated)
+        return activated
+
+    def archive_strategy(
+        self,
+        strategy_id: str,
+        *,
+        now: datetime,
+    ) -> StrategySpecV3 | None:
+        """Atomically archive latest version AND any prior active versions."""
+        with self._immediate_tx():
+            row = self._client.fetchone(
+                """
+                SELECT payload_json FROM strategy_specs_v3
+                WHERE strategy_id = ?
+                ORDER BY version DESC LIMIT 1
+                """,
+                (strategy_id,),
+            )
+            if row is None:
+                return None
+            current = _deserialize_spec(str(row["payload_json"]))
+            archived = archive_strategy(current, now=now)
+            self._upsert_row(archived)
+            other_actives = self._client.fetchall(
+                """
+                SELECT payload_json FROM strategy_specs_v3
+                WHERE strategy_id = ? AND state = 'active' AND version != ?
+                """,
+                (strategy_id, archived.version),
+            )
+            for active_row in other_actives:
+                prior_spec = _deserialize_spec(str(active_row["payload_json"]))
+                self._upsert_row(archive_strategy(prior_spec, now=now))
+        return archived
+
+    def clone_latest(
+        self,
+        strategy_id: str,
+        *,
+        now: datetime,
+        new_strategy_id: str | None = None,
+        new_name: str | None = None,
+    ) -> StrategySpecV3 | None:
+        """Atomically clone latest version into a brand-new sequential draft."""
+        with self._immediate_tx():
+            row = self._client.fetchone(
+                """
+                SELECT payload_json FROM strategy_specs_v3
+                WHERE strategy_id = ?
+                ORDER BY version DESC LIMIT 1
+                """,
+                (strategy_id,),
+            )
+            if row is None:
+                return None
+            current = _deserialize_spec(str(row["payload_json"]))
+            target_id = new_strategy_id or strategy_id
+            if new_strategy_id is not None:
+                exists = self._client.fetchone(
+                    "SELECT 1 FROM strategy_specs_v3 WHERE strategy_id = ? LIMIT 1",
+                    (new_strategy_id,),
+                )
+                if exists is not None:
+                    raise StrategyLifecycleError(
+                        f"target strategy_id already exists: {new_strategy_id}"
+                    )
+            max_row = self._client.fetchone(
+                """
+                SELECT MAX(version) AS max_v FROM strategy_specs_v3
+                WHERE strategy_id = ?
+                """,
+                (target_id,),
+            )
+            next_ver = (
+                1
+                if (max_row is None or max_row["max_v"] is None)
+                else int(max_row["max_v"]) + 1
+            )
+            cloned = clone_to_draft(
+                current,
+                now=now,
+                new_strategy_id=target_id,
+                new_version=next_ver,
+                new_name=new_name,
+            )
+            self._upsert_row(cloned)
+        return cloned
 
     def get(
         self, strategy_id: str, *, version: int | None = None

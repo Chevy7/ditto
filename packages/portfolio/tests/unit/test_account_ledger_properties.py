@@ -37,11 +37,14 @@ _BASE_DAY = date(2026, 1, 5)
 _BASE_TS = datetime(2026, 1, 5, 9, 30, tzinfo=UTC)
 
 
-def _make_account(account_id: str = "manual-prop-1") -> AccountDefinition:
+def _make_account(
+    account_id: str = "manual-prop-1",
+    kind: AccountKind = AccountKind.MANUAL,
+) -> AccountDefinition:
     return AccountDefinition(
         account_id=account_id,
-        kind=AccountKind.MANUAL,
-        name="Property Test Account",
+        kind=kind,
+        name=f"Property Test {kind.value}",
         opened_at=_BASE_TS,
     )
 
@@ -66,6 +69,11 @@ def _make_event(
     net_cash: Decimal | None = None,
     reverses_event_id: str | None = None,
 ) -> AccountEvent:
+    source = (
+        AccountEventSource.PAPER_ENGINE
+        if account.kind is AccountKind.PAPER
+        else AccountEventSource.MANUAL_ENTRY
+    )
     return create_account_event(
         account=account,
         draft=AccountEventDraft(
@@ -76,7 +84,7 @@ def _make_event(
             recorded_at=_BASE_TS + timedelta(minutes=seq),
             idempotency_key=f"idem-{seq}",
             actor="hypothesis",
-            source=AccountEventSource.MANUAL_ENTRY,
+            source=source,
             instrument_id=(
                 InstrumentId(instrument_id) if instrument_id is not None else None
             ),
@@ -307,9 +315,10 @@ class _StreamBuilder:
 def valid_ledger_stream(
     draw: st.DrawFn,
 ) -> tuple[AccountDefinition, list[AccountEvent], str]:
-    """Generate valid randomized single-ledger event streams across business ops."""
+    """Generate valid randomized single-ledger event streams for MANUAL & PAPER."""
+    kind = draw(st.sampled_from([AccountKind.MANUAL, AccountKind.PAPER]))
     builder = _StreamBuilder(
-        account=_make_account(),
+        account=_make_account(f"{kind.value}-prop-1", kind=kind),
         opening_cash=Decimal(draw(st.integers(min_value=20_000, max_value=500_000))),
     )
     n_ops = draw(st.integers(min_value=3, max_value=24))
@@ -671,4 +680,85 @@ def test_pre_trade_1r_caps_and_validation_fail_closed() -> None:
                 stop_price=Decimal("10.00"),
                 instrument_code="000001.SZ",
             )
+        )
+
+
+def test_three_deep_reversal_chain_and_backdated_reversal_fail_closed() -> None:
+    """E1<-R1<-R2<-R3 rejects duplicate R4->E1; backdated reversal fails closed."""
+    account = _make_account("manual-rev-chain")
+    e0 = _make_event(
+        account,
+        seq=1,
+        event_type=AccountEventType.OPENING_CASH,
+        trade_day=0,
+        settle_day=0,
+        gross_amount=Decimal("50000"),
+        net_cash=Decimal("50000"),
+    )
+    e1 = _make_event(
+        account,
+        seq=2,
+        event_type=AccountEventType.DEPOSIT,
+        trade_day=5,
+        settle_day=5,
+        gross_amount=Decimal("10000"),
+        net_cash=Decimal("10000"),
+    )
+    r1 = _make_event(
+        account,
+        seq=3,
+        event_type=AccountEventType.REVERSAL,
+        trade_day=5,
+        settle_day=5,
+        reverses_event_id=e1.event_id,
+    )
+    r2 = _make_event(
+        account,
+        seq=4,
+        event_type=AccountEventType.REVERSAL,
+        trade_day=6,
+        settle_day=6,
+        reverses_event_id=r1.event_id,
+    )
+    r3 = _make_event(
+        account,
+        seq=5,
+        event_type=AccountEventType.REVERSAL,
+        trade_day=7,
+        settle_day=7,
+        reverses_event_id=r2.event_id,
+    )
+    r4_dup = _make_event(
+        account,
+        seq=6,
+        event_type=AccountEventType.REVERSAL,
+        trade_day=8,
+        settle_day=8,
+        reverses_event_id=e1.event_id,
+    )
+    rebuilder = AccountLedgerRebuilder()
+    # After E1 <- R1 <- R2 <- R3, R1 is active so E1 is already reversed!
+    snap_after_r3 = rebuilder.rebuild(
+        account=account, events=(e0, e1, r1, r2, r3), as_of=_day_str(10)
+    )
+    assert snap_after_r3.cash.available == Decimal("50000.00")
+    with pytest.raises(AccountLedgerError, match="already reversed"):
+        rebuilder.rebuild(
+            account=account,
+            events=(e0, e1, r1, r2, r3, r4_dup),
+            as_of=_day_str(10),
+        )
+
+    # Backdated reversal (trade_date < target.trade_date) fails closed.
+    r_backdated = _make_event(
+        account,
+        seq=7,
+        event_type=AccountEventType.REVERSAL,
+        trade_day=2,
+        settle_day=2,
+        reverses_event_id=e1.event_id,
+    )
+    with pytest.raises(AccountLedgerError, match="cannot precede target trade_date"):
+        rebuilder.rebuild(
+            account=account, events=(e0, e1, r_backdated), as_of=_day_str(10)
         )

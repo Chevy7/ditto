@@ -19,10 +19,9 @@ from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
 from ditto_data.state.backup import SQLiteBackupService
 from ditto_data.state.control_store import StateControlStore
 from ditto_execution.paper.session import PaperSessionStorePort
-from ditto_execution.storage.attachments import SafeAttachmentStore
 from ditto_portfolio.account_ledger import AccountEventJournalPort
 from ditto_strategy.contracts import StrategyCatalogReader
-from ditto_strategy.spec_v3 import (
+from ditto_strategy.spec_v3.store import (
     SQLiteEodSignalV3Store,
     SQLiteScreenerV2Store,
     SQLiteStrategySpecV3Store,
@@ -34,6 +33,8 @@ from ditto_strategy.storage.sqlite.services.strategy_run_service import (
     StrategyRunLifecycleStore,
 )
 
+from ditto_application.account_review_contracts import AccountPeriodReviewReader
+from ditto_application.attachment_contracts import AttachmentStorePort
 from ditto_application.commands.manual_attachments import ManualAttachmentCommandHandler
 from ditto_application.commands.signals_v2 import SignalVetoCommandHandler
 from ditto_application.factor_engine.combiner import FactorCombinerService
@@ -287,18 +288,10 @@ class AppLakeV2Provider(Provider):
         )
 
     @provide
-    def safe_attachment_store(
-        self,
-        store: StateControlStore,
-    ) -> SafeAttachmentStore:
-        """Provide safe local attachment store (<state_root>/attachments)."""
-        return SafeAttachmentStore(state_root=store.state_root)
-
-    @provide
     def manual_attachment_handler(
         self,
         account_journal: AccountEventJournalPort,
-        attachment_store: SafeAttachmentStore,
+        attachment_store: AttachmentStorePort,
     ) -> ManualAttachmentCommandHandler:
         """Provide MANUAL account safe local attachment upload handler."""
         return ManualAttachmentCommandHandler(
@@ -399,6 +392,7 @@ class AppLakeV2Provider(Provider):
         store: StateControlStore,
         signal_store: SQLiteEodSignalV3Store,
         plan_reader: NextDayPlanReader,
+        review_reader: AccountPeriodReviewReader,
         math_port: ReviewCockpitMathPort,
     ) -> ReviewCockpitQueryService:
         """Provide quantitative x PA/ICT/Wyckoff Review Cockpit query service."""
@@ -408,6 +402,7 @@ class AppLakeV2Provider(Provider):
             control_store=store,
             signal_store=signal_store,
             plan_reader=plan_reader,
+            review_reader=review_reader,
             math_port=math_port,
         )
 

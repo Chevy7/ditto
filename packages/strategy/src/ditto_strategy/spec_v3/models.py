@@ -19,12 +19,14 @@ __all__ = [
     "AssetClassV3",
     "CombineMethodV3",
     "ExecutionAssumptionsBlock",
+    "FilterOperator",
     "ImpactModelV3",
     "MacroRegimeFilterV3",
     "PaperPriceModeV3",
     "PriceModeV3",
     "RebalanceFreqV3",
     "RegimeExitBlock",
+    "ScreenerFilterRule",
     "StandardizeMethodV3",
     "StrategyDraftPatch",
     "StrategyLifecycleState",
@@ -46,6 +48,7 @@ type RebalanceFreqV3 = Literal["daily", "weekly", "monthly"]
 type PriceModeV3 = Literal["next_open", "next_vwap", "close"]
 type PaperPriceModeV3 = Literal["next_open", "next_vwap"]
 type ImpactModelV3 = Literal["none", "square_root"]
+type FilterOperator = Literal["gt", "gte", "lt", "lte"]
 
 DEFAULT_ALLOWED_BOARDS_V3: tuple[str, ...] = ("MAIN", "CHINEXT", "STAR", "BSE")
 _MAX_BREADTH_PCT = 100.0
@@ -190,6 +193,34 @@ class AlphaFactorTerm:
 
 
 @dataclass(frozen=True, slots=True)
+class ScreenerFilterRule:
+    """Optional threshold predicate over a scored or feature column."""
+
+    column: str
+    operator: FilterOperator
+    threshold: float
+    label: str = ""
+
+    def __post_init__(self) -> None:
+        """Validate filter column, operator, and finite threshold."""
+        if not self.column.strip():
+            raise StrategySpecV3Error("filter rule column must be non-empty")
+        if self.operator not in ("gt", "gte", "lt", "lte"):
+            raise StrategySpecV3Error(f"unsupported filter operator: {self.operator!r}")
+        if not isfinite(self.threshold):
+            raise StrategySpecV3Error("filter rule threshold must be finite")
+
+    def to_canonical_dict(self) -> dict[str, object]:
+        """Serialize deterministically."""
+        return {
+            "column": self.column.strip(),
+            "operator": self.operator,
+            "threshold": float(self.threshold),
+            "label": self.label.strip(),
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class AlphaRankingBlock:
     """Block 2 · Alpha / Ranking (directly accepts Factor Lab v2 Block 2 drafts)."""
 
@@ -202,6 +233,7 @@ class AlphaRankingBlock:
     neutralize_industry: bool = False
     neutralize_size: bool = False
     top_k: int = 20
+    filter_rules: tuple[ScreenerFilterRule, ...] = ()
 
     def __post_init__(self) -> None:
         """Validate Block 2 factors and build default composite expression."""
@@ -260,7 +292,7 @@ class AlphaRankingBlock:
 
     def to_canonical_dict(self) -> dict[str, object]:
         """Serialize deterministically."""
-        return {
+        out: dict[str, object] = {
             "factors": [f.to_canonical_dict() for f in self.factors],
             "composite_expression": self.composite_expression,
             "combine_method": self.combine_method,
@@ -271,6 +303,9 @@ class AlphaRankingBlock:
             "neutralize_size": self.neutralize_size,
             "top_k": self.top_k,
         }
+        if self.filter_rules:
+            out["filter_rules"] = [r.to_canonical_dict() for r in self.filter_rules]
+        return out
 
 
 def _build_composite_expression(factors: tuple[AlphaFactorTerm, ...]) -> str:

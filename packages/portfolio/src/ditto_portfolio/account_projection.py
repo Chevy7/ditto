@@ -269,7 +269,7 @@ class AccountLedgerRebuilder:
     def _validate_control_target(
         event: AccountEvent,
         prior: dict[str, AccountEvent],
-        reversed_targets: set[str],
+        prefix: list[AccountEvent],
     ) -> None:
         target_id = event.reverses_event_id or event.corrects_event_id
         if target_id is None:
@@ -279,20 +279,20 @@ class AccountLedgerRebuilder:
             raise AccountLedgerError(
                 f"event references unknown prior event: {target_id}"
             )
+        if event.trade_date < target.trade_date:
+            raise AccountLedgerError(
+                f"control event trade_date {event.trade_date} cannot precede "
+                + f"target trade_date {target.trade_date}"
+            )
         if event.event_type is AccountEventType.CORRECTION and target.event_type in {
             AccountEventType.CORRECTION,
             AccountEventType.REVERSAL,
         }:
             raise AccountLedgerError("correction target must be a prior business event")
         if event.event_type is AccountEventType.REVERSAL:
-            if target_id in reversed_targets:
+            active_before, replacements_before = _resolve_controls(tuple(prefix))
+            if target_id not in active_before and target_id not in replacements_before:
                 raise AccountLedgerError(f"event is already reversed: {target_id}")
-            if (
-                target.event_type is AccountEventType.REVERSAL
-                and target.reverses_event_id is not None
-            ):
-                reversed_targets.discard(target.reverses_event_id)
-            reversed_targets.add(target_id)
 
     @staticmethod
     def _validate_stream(
@@ -302,7 +302,7 @@ class AccountLedgerRebuilder:
         event_ids: set[str] = set()
         idempotency_keys: set[str] = set()
         prior: dict[str, AccountEvent] = {}
-        reversed_targets: set[str] = set()
+        prefix: list[AccountEvent] = []
         for event in events:
             account.assert_accepts(event)
             if event.event_id in event_ids:
@@ -313,12 +313,11 @@ class AccountLedgerRebuilder:
                 )
             if event.event_hash != _event_hash(_event_values(event)):
                 raise AccountLedgerError(f"event hash mismatch: {event.event_id}")
-            AccountLedgerRebuilder._validate_control_target(
-                event, prior, reversed_targets
-            )
+            AccountLedgerRebuilder._validate_control_target(event, prior, prefix)
             event_ids.add(event.event_id)
             idempotency_keys.add(event.idempotency_key)
             prior[event.event_id] = event
+            prefix.append(event)
 
     @staticmethod
     def _apply(

@@ -143,6 +143,19 @@ def test_record_manual_event_is_idempotent_and_conflict_detecting() -> None:
     journal = _MemoryJournal()
     _create_manual_account(journal)
     handler = _manual(journal)
+    handler.record(
+        RecordManualEventCommand(
+            account_id="manual-main",
+            event=ManualEventInput.cash(
+                event_type="opening_cash",
+                trade_date="2026-08-31",
+                settlement_date="2026-08-31",
+                idempotency_key="opening-cash-idemp",
+                actor="user:chevy",
+                amount=Decimal("100000"),
+            ),
+        )
+    )
     command = RecordManualEventCommand(
         account_id="manual-main",
         event=ManualEventInput.buy_or_sell(
@@ -166,7 +179,7 @@ def test_record_manual_event_is_idempotent_and_conflict_detecting() -> None:
     assert created.status == "created"
     assert replayed.status == "replayed"
     assert replayed.event == created.event
-    assert len(journal.list_events(command.account_id)) == 1
+    assert len(journal.list_events(command.account_id)) == 2
     with pytest.raises(AppConflictError, match="idempotency_key"):
         handler.record(
             RecordManualEventCommand(

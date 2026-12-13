@@ -192,6 +192,23 @@ APPS_REGISTRY_COMPOSITION_ALLOWANCES = (
         ),
     ),
     CompositionImportAllowance(
+        path="apps/backend/src/ditto_apps/registry/manual_attachments.py",
+        allowed_modules=frozenset(
+            {
+                "ditto_data.state.control_store",
+                "ditto_execution.storage.attachments",
+                "ditto_portfolio.account_ledger",
+            }
+        ),
+        owner="apps safe local attachment composition adapter",
+        reason=(
+            "The composition root binds Execution SafeAttachmentStore to "
+            + "Application AttachmentStorePort using state_root and injects it "
+            + "into ManualAccountCommandHandler; application providers never "
+            + "construct concrete Execution storage adapters."
+        ),
+    ),
+    CompositionImportAllowance(
         path="apps/backend/src/ditto_apps/registry/account_review.py",
         allowed_modules=frozenset(
             {

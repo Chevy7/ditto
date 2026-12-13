@@ -122,6 +122,28 @@ class AlphaFactorTermResponse(BaseModel):
     direction: Literal["desc", "asc"]
 
 
+class ScreenerFilterRuleBody(BaseModel):
+    """Optional threshold predicate over a scored column."""
+
+    model_config = _REQUEST_CONFIG
+
+    column: str = Field(min_length=1, max_length=128)
+    operator: Literal["gt", "gte", "lt", "lte"]
+    threshold: float
+    label: str = Field(default="", max_length=256)
+
+
+class ScreenerFilterRuleResponse(BaseModel):
+    """Screener threshold predicate read model."""
+
+    model_config = _RESPONSE_CONFIG
+
+    column: str
+    operator: Literal["gt", "gte", "lt", "lte"]
+    threshold: float
+    label: str
+
+
 class AlphaRankingBlockBody(BaseModel):
     """Block 2 · Alpha / Ranking request payload."""
 
@@ -138,6 +160,9 @@ class AlphaRankingBlockBody(BaseModel):
     neutralize_industry: bool = False
     neutralize_size: bool = False
     top_k: int = Field(default=20, ge=1, le=500)
+    filter_rules: list[ScreenerFilterRuleBody] | None = Field(
+        default=None, max_length=20
+    )
 
 
 class AlphaRankingBlockResponse(BaseModel):
@@ -154,6 +179,7 @@ class AlphaRankingBlockResponse(BaseModel):
     neutralize_industry: bool
     neutralize_size: bool
     top_k: int
+    filter_rules: tuple[ScreenerFilterRuleResponse, ...] = ()
 
 
 class RegimeExitBlockBody(BaseModel):
@@ -398,28 +424,6 @@ class StrategyV3FullBacktestResponse(BaseModel):
 
 
 # ── Screener v2 DTOs (reusing Block 1 + Block 2) ──────────────────────────
-
-
-class ScreenerFilterRuleBody(BaseModel):
-    """Optional threshold predicate over a scored column."""
-
-    model_config = _REQUEST_CONFIG
-
-    column: str = Field(min_length=1, max_length=128)
-    operator: Literal["gt", "gte", "lt", "lte"]
-    threshold: float
-    label: str = Field(default="", max_length=256)
-
-
-class ScreenerFilterRuleResponse(BaseModel):
-    """Screener threshold predicate read model."""
-
-    model_config = _RESPONSE_CONFIG
-
-    column: str
-    operator: Literal["gt", "gte", "lt", "lte"]
-    threshold: float
-    label: str
 
 
 class ScreenerSpecBody(BaseModel):
