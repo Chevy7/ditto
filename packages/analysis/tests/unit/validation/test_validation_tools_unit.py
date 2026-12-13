@@ -165,3 +165,41 @@ class TestCscvPbo:
         # relative rank stays in (0, 1) and PBO is strictly positive.
         assert 0.0 < res.oos_rank_mean < 1.0
         assert res.pbo > 0.0
+
+    def test_cscv_edge_branches_stride_sampling_constant_and_invalid_inputs(
+        self,
+    ) -> None:
+        # 1D array and too-few observations must fail closed
+        with pytest.raises(ValueError, match="2D array"):
+            compute_cscv_pbo(np.zeros(20), n_partitions=4)
+        with pytest.raises(ValueError, match="at least 16 observations"):
+            compute_cscv_pbo(np.zeros((10, 3)), n_partitions=8)
+
+        # Stride sampling when C(S, S/2) > max_combinations (C(8,4)=70 > 5)
+        # plus constant zero returns (is_var == 0) hits zero-variance guard.
+        zero_mat = np.zeros((32, 3), dtype=np.float64)
+        res = compute_cscv_pbo(zero_mat, n_partitions=8, max_combinations=5)
+        assert res.n_combinations == 5
+        assert res.is_oos_rank_corr == 0.0
+
+    def test_walk_forward_validation_guards_and_empty_summary(self) -> None:
+        dates = [f"2024-D{i:03d}" for i in range(40)]
+        with pytest.raises(ValueError, match="train_days"):
+            build_walk_forward_splits(dates, train_days=0, test_days=5)
+        with pytest.raises(ValueError, match="test_days"):
+            build_walk_forward_splits(dates, train_days=10, test_days=0)
+        with pytest.raises(ValueError, match="purge_days"):
+            build_walk_forward_splits(dates, train_days=10, test_days=5, purge_days=-1)
+        with pytest.raises(ValueError, match="embargo_days"):
+            build_walk_forward_splits(
+                dates, train_days=10, test_days=5, embargo_days=-1
+            )
+        with pytest.raises(ValueError, match="step_days"):
+            build_walk_forward_splits(dates, train_days=10, test_days=5, step_days=0)
+        with pytest.raises(ValueError, match="exceed purge_days"):
+            build_walk_forward_splits(dates, train_days=5, test_days=5, purge_days=5)
+
+        empty = summarize_walk_forward(())
+        assert empty.folds == ()
+        assert empty.oos_sharpe_mean == 0.0
+        assert empty.combined_oos_sharpe == 0.0

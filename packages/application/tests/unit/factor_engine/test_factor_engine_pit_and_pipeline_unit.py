@@ -801,3 +801,107 @@ def test_track2_serialization_tearsheet_fee_slippage_and_monotonic_progress(
     # Lagged day 0 adv_20d is null; post-split volatility_20d stays 0.0
     assert enriched["adv_20d"][0] is None
     assert enriched["volatility_20d"][-1] == pytest.approx(0.0, abs=1e-12)
+
+
+def test_panel_builder_load_benchmark_returns_and_empty_panel(
+    tmp_path: Path,
+) -> None:
+    """Cover index/ETF/empty benchmark resolution and empty panel short-circuit."""
+    lake, store = _seed_mini_lake(tmp_path / "bench_lake")
+    builder = FactorPanelBuilder(lake_query=lake, control_store=store)
+    clock = QueryClock.post_close(date(2025, 1, 20))
+
+    # Empty panel short-circuit for non-existent instrument
+    empty_eq = builder.build_panel(
+        PanelBuildRequest(
+            clock=clock,
+            start_date=date(2025, 1, 6),
+            end_date=date(2025, 1, 20),
+            asset_class="stock",
+            instrument_ids=(999_999,),
+        )
+    )
+    assert empty_eq.is_empty()
+
+    empty_etf = builder.build_panel(
+        PanelBuildRequest(
+            clock=clock,
+            start_date=date(2025, 1, 6),
+            end_date=date(2025, 1, 20),
+            asset_class="etf",
+            instrument_ids=(999_999,),
+        )
+    )
+    assert empty_etf.is_empty()
+
+    # Fallback to etf_daily when index_daily does not contain the benchmark code
+    etf_bench = builder.load_benchmark_returns(
+        clock=clock,
+        benchmark_code="510001.SH",
+        start_date=date(2025, 1, 2),
+        end_date=date(2025, 1, 20),
+        holding_period=2,
+        horizons=(1, 2, 5),
+    )
+    assert not etf_bench.is_empty()
+    assert {"trade_date", "benchmark_return", "bench_1", "bench_2", "bench_5"} <= set(
+        etf_bench.columns
+    )
+
+    # Empty typed schema fallback when neither index_daily nor etf_daily matches
+    missing_bench = builder.load_benchmark_returns(
+        clock=clock,
+        benchmark_code="NO_SUCH_BENCH",
+        start_date=date(2025, 1, 2),
+        end_date=date(2025, 1, 20),
+        holding_period=2,
+        horizons=(1, 5),
+    )
+    assert missing_bench.is_empty()
+    assert set(missing_bench.columns) == {
+        "trade_date",
+        "benchmark_return",
+        "bench_1",
+        "bench_2",
+        "bench_5",
+    }
+
+    # Index daily primary match path
+    writer = LakePartitionWriter(
+        lake_root=tmp_path / "bench_lake" / "lake", control_store=store
+    )
+    idx_df = pl.DataFrame(
+        {
+            "index_code": ["000300.SH"] * 5,
+            "trade_date": [
+                date(2025, 1, 2),
+                date(2025, 1, 3),
+                date(2025, 1, 6),
+                date(2025, 1, 7),
+                date(2025, 1, 8),
+            ],
+            "market": ["CN"] * 5,
+            "open": [3800.0, 3810.0, 3820.0, 3830.0, 3840.0],
+            "high": [3805.0, 3815.0, 3825.0, 3835.0, 3845.0],
+            "low": [3795.0, 3805.0, 3815.0, 3825.0, 3835.0],
+            "close": [3800.0, 3810.0, 3820.0, 3830.0, 3840.0],
+            "pre_close": [3790.0, 3800.0, 3810.0, 3820.0, 3830.0],
+            "volume": [1e9] * 5,
+            "amount": [1e11] * 5,
+            "pct_change": [0.0026] * 5,
+        }
+    )
+    writer.write_partition("index_daily", idx_df, partition_key="2025")
+    lake._cache.invalidate()
+    idx_bench = builder.load_benchmark_returns(
+        clock=clock,
+        benchmark_code="000300.SH",
+        start_date=date(2025, 1, 2),
+        end_date=date(2025, 1, 8),
+        holding_period=2,
+        horizons=(1, 2),
+    )
+    assert len(idx_bench) == 5
+    assert idx_bench["benchmark_return"][0] == pytest.approx(
+        3820.0 / 3800.0 - 1.0, rel=1e-9
+    )

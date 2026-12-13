@@ -184,6 +184,36 @@ class TestDSLv2VectorizedOperators:
         expected_z = (10.0 - win.mean()) / win.std(ddof=1)
         assert z_out[3] == pytest.approx(expected_z, rel=1e-10)
 
+        # Near-constant window (spread ~1e-14) and constant window after large jump
+        # must also return None for skew and 0.0 for zscore / r2 on every CPU arch.
+        edge_xs = [1e9, 1e8, 1e8, 1e9, 1e8, 1e8, 1e8, 1e8, 5.0, 5.0, 5.0, 5.0 + 1e-14]
+        edge_df = pl.DataFrame(
+            {
+                "instrument_id": [1] * len(edge_xs),
+                "trade_date": [f"2025-01-{i + 1:02d}" for i in range(len(edge_xs))],
+                "x": edge_xs,
+            }
+        )
+        edge_skew = (
+            compiler.compile(_spec("ts_skew(x, 4)"))
+            .evaluate(edge_df)["value"]
+            .to_list()
+        )
+        edge_z = (
+            compiler.compile(_spec("ts_zscore(x, 4)"))
+            .evaluate(edge_df)["value"]
+            .to_list()
+        )
+        edge_r2 = (
+            compiler.compile(_spec("ts_r2(x, 4)")).evaluate(edge_df)["value"].to_list()
+        )
+        assert edge_skew[7] is None
+        assert edge_skew[11] is None
+        assert edge_z[7] == pytest.approx(0.0, abs=1e-12)
+        assert edge_z[11] == pytest.approx(0.0, abs=1e-12)
+        assert edge_r2[7] == pytest.approx(0.0, abs=1e-12)
+        assert edge_r2[11] == pytest.approx(0.0, abs=1e-12)
+
     def test_cs_winsorize_mad_matches_formula(self) -> None:
         compiler = ExpressionCompiler()
         # Median = 3.0, abs deviations = [2,1,0,1,97] -> MAD = 1.0, scaled = 1.4826

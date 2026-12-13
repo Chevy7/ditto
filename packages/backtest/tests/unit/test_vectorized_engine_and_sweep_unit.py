@@ -331,3 +331,33 @@ class TestParameterSweep2D:
         assert res.blocked_buys == 0
         assert res.blocked_sells == 0
         assert res.total_turnover > 0.0
+
+    def test_parameter_sweep_helper_edge_branches(self) -> None:
+        from ditto_backtest.vectorized.parameter_sweep import (
+            _compute_plateau_smoothness,
+            _downsample_nav,
+            apply_named_param,
+        )
+
+        # Downsampling longer NAV series trims to exact requested count
+        long_nav = tuple(float(i) for i in range(100))
+        sampled = _downsample_nav(long_nav, max_points=10)
+        assert len(sampled) == 10
+        assert sampled[0] == 0.0
+        assert sampled[-1] == 99.0
+
+        # Plateau smoothness handles empty, singleton, constant, and NaN grids
+        assert _compute_plateau_smoothness(np.empty((0, 0), dtype=np.float64)) == 0.0
+        assert _compute_plateau_smoothness(np.array([[1.5]])) == 1.0
+        assert _compute_plateau_smoothness(np.full((2, 2), 2.0)) == 1.0
+        assert (
+            _compute_plateau_smoothness(np.array([[1.0, np.nan], [np.nan, 2.0]])) == 1.0
+        )
+
+        # apply_named_param handles slippage, impact_y, and unknown axis safely
+        base = VectorizedBacktestConfig()
+        assert (
+            apply_named_param(base, "base_slippage_bps", 7.5).base_slippage_bps == 7.5
+        )
+        assert apply_named_param(base, "impact_y", 0.25).impact_y == 0.25
+        assert apply_named_param(base, "unknown_axis", 42) == base

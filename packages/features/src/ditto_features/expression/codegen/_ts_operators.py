@@ -206,6 +206,13 @@ def _ts_slope(
     ).over(entity_keys)
 
 
+def _rolling_spread(expr_f: pl.Expr, window: int) -> pl.Expr:
+    """Exact comparison-based window range (immune to sliding-sum cancellation)."""
+    return expr_f.rolling_max(
+        window_size=window, min_samples=window
+    ) - expr_f.rolling_min(window_size=window, min_samples=window)
+
+
 def _ts_r2(
     arguments: tuple[pl.Expr, ...],
     raw_arguments: tuple[ExpressionNode, ...],
@@ -220,11 +227,12 @@ def _ts_r2(
     slope = expr_f.rolling_sum(window_size=window, weights=weights, min_samples=window)
     var_x = expr_f.rolling_var(window_size=window, min_samples=window)
     s_xx = var_x * float(window - 1)
+    spread = _rolling_spread(expr_f, window)
     raw_r2 = (slope * slope * s_tt / s_xx).clip(0.0, 1.0)
     return (
-        pl.when(s_xx.is_null() | slope.is_null())
+        pl.when(s_xx.is_null() | slope.is_null() | spread.is_null())
         .then(None)
-        .when(s_xx <= _ZERO_STD_TOLERANCE)
+        .when((s_xx <= _ZERO_STD_TOLERANCE) | (spread <= _ZERO_STD_TOLERANCE))
         .then(0.0)
         .otherwise(raw_r2)
         .over(entity_keys)
@@ -237,15 +245,24 @@ def _ts_skew(
     entity_keys: list[str],
     source: str,
 ) -> pl.Expr:
-    """Native vectorized rolling skewness with non-finite protection."""
+    """Native vectorized rolling skewness with zero-variance & non-finite guards."""
     window = read_window_at(raw_arguments, 1, source=source)
     _require_min_window("ts_skew", window, raw_arguments, source)
     expr_f = arguments[0].cast(pl.Float64, strict=False)
-    skew = expr_f.rolling_skew(window_size=window)
+    skew = expr_f.rolling_skew(window_size=window, min_samples=window)
+    std = expr_f.rolling_std(window_size=window, min_samples=window)
+    spread = _rolling_spread(expr_f, window)
     return (
-        pl.when(skew.is_not_null() & skew.is_finite())
-        .then(skew)
-        .otherwise(None)
+        pl.when(
+            std.is_null()
+            | (std <= _ZERO_STD_TOLERANCE)
+            | spread.is_null()
+            | (spread <= _ZERO_STD_TOLERANCE)
+            | skew.is_null()
+            | ~skew.is_finite()
+        )
+        .then(None)
+        .otherwise(skew)
         .over(entity_keys)
     )
 
@@ -262,10 +279,11 @@ def _ts_zscore(
     expr_f = arguments[0].cast(pl.Float64, strict=False)
     mean = expr_f.rolling_mean(window_size=window, min_samples=window)
     std = expr_f.rolling_std(window_size=window, min_samples=window)
+    spread = _rolling_spread(expr_f, window)
     return (
-        pl.when(std.is_null() | expr_f.is_null())
+        pl.when(std.is_null() | expr_f.is_null() | spread.is_null())
         .then(None)
-        .when(std <= _ZERO_STD_TOLERANCE)
+        .when((std <= _ZERO_STD_TOLERANCE) | (spread <= _ZERO_STD_TOLERANCE))
         .then(0.0)
         .otherwise((expr_f - mean) / std)
         .over(entity_keys)
