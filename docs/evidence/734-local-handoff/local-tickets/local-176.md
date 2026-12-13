@@ -7,7 +7,7 @@
 - 父票：[local-173](local-173.md)
 - 关联：[ADR 0021](../../../adr/0021-lean-two-tier-data-lake-and-quant-platform-simplification.md) · [四层评审与瘦身蓝图](../../../design/2026-12-10-ditto-quant-platform-simplification-blueprint.md) · [Workstation UI/UX v2 蓝图](../../../design/2026-12-10-ditto-workstation-ui-v2-blueprint.md) · [工程底座与 DevOps 蓝图](../../../design/2026-12-11-ditto-engineering-devops-blueprint.md) · [ADR 0009](../../../adr/0009-impact-model-governance.md)
 - Blocked by：[local-175](local-175.md)
-- 创建：2026-12-10 · 更新：2026-12-11
+- 创建：2026-12-10 · 更新：2026-12-13
 - GitHub 同步：未同步；URL：无
 
 ## 目标与范围
@@ -70,3 +70,23 @@
   - Track 1 向量化（10y × 100 ETF）：**0.046s**（目标 `< 0.5s`）；全市场 10y × 5,000 股：**0.198s**（目标 `< 3.0s`）
   - Track 1 5×5 参数热图（10y × 100 ETF）：**0.887s**；全市场 10y × 5,000 股：**2.634s**（目标 `< 5.0s`）
   - Track 2 写实事件终验（10y × 100 ETF，4,826 笔成交 + 完整 Tearsheet）：**1.434s**（目标 `< 2.0s`）；多股周调 10y × 500 股：**5.766s**；10y × 2,000 股：**15.721s**（目标 `< 20.0s`）
+
+## Batch 2B 交付与验收证据（2026-12-13）
+
+- **分支**：`codex/local-176-batch-2b-factor-lab-backtest-compare-ui`（基于 `main@d5a5d14ec`，提交 `4f5a3e493` + 三轴审查修复提交 `f0625f9ec`）
+- **已完成工作流（B1–B4）**：
+  - **B1 图表引擎、长任务、Today 续做与语义数据可视化底座**：升级 `ChartCockpit`（支持实/虚/点线型、双坐标轴各自 `priceToCoordinate` 右端直标、主图/副图时间轴并集读数、图表重建自动恢复 `selectedRange`/`pinnedTime`）；新增 `pollLongTask` 协作取消与阶段进度条（`apps/web/src/api/long-task.ts`）；补齐 Today 续做卡（`recent-research` 持久化与 `?compareTab=1` 独立标签页隔离）；落地 `StatHeatmapGrid`（蓝-灰-琥珀独立统计发散色阶，绝不随红绿设置翻转）、`MonthlyReturnMatrix`、`DrawdownAnatomyTable` 与 `FactorMonotonicityStrip`。
+  - **B2 Factor Lab v2 内存因子 IDE（`/research/factors`）**：零物化 <2s DSL 编辑器（语法高亮、左侧可折叠字段/算子字典点击插入、`⌘Enter` 运行与 `expression:L:C` 报错定位）、可视化可交易池掩码与 MAD/行业中位数/OLS 中性化条、2×2 诊断象限（纯多头超额 + Q1–Q5 单调性条、IC/滚动 IR + 多期秩衰减联动、独立统计发散色阶宏观 Regime IC 与扣费净超额、相关性矩阵与多因子合成器 + Drop-One 归因 → 一键送入 Strategy Block 2 草稿）、今日截面 Top 20 / Bottom 20 实票与行业/市值偏离条（支持 `J/K` 快查）、20 条会话草稿 Scratchpad 历史对比回退、资产池（PIT `useUniverseMembers` 严格 fail-closed）/目录抽屉（彻底移除手填 `Snapshot ID` / `Registry Hash`）。
+  - **B3 双速回测（Track 1 / Track 2）、2D 参数热图与 12-03 多运行对比台（`/research/backtests` + `/$id`）**：单行口径摘要条释放 75%+ 首屏主图；Track 1 向量化初筛 / Track 2 写实事件切换与阶段进度条 + 取消按钮；3 套冷启动内置配方；2D 参数高原热图点击联动右侧净值/指标 + 按需 Walk-Forward OOS 与 50 万–2,000 万资金容量曲线；单运行 Tearsheet 补齐 DSR/CSCV PBO 风险灯（统一 `--color-risk-*` 令牌）、Top-N 回撤解剖表与月度收益矩阵；完整落地 `local-058` 12-03 多运行对比（显式选区 `变体 − 基线` pp 统计、悬停 ≠ 点击/回车固定日、分页读取固定日逐笔成交与按证券差异优先并排对比、研究判断默认绑定基线+当前变体并持久化区间/固定日）。
+  - **B4 冗余研究路由拆除与全站表格统一 `DittoTable`**：删除 `/research` 空门户、`/research/experiments/*`、`/research/reviews/*`、`/research/cases/*`、`/research/universes`、`/research/agent`、`/research/node-descriptors`、`HoldoutEvaluationPanel` 及 `alpha-explorer`/`regime-page` 死代码（活动路由收口为 22 条）；统一全站活动手写表格为单一语义组件 `DittoTable`（新增类型安全 `sortKey` 与受控焦点游标）。
+- **已验证质量门（全绿，含三轴审查修复）**：
+  - `task web-static`（Biome lint/format 0 错误、`tsc -b` 0 错误、`dependency-cruiser` 0 违规、`frontend_gates.mjs` PASS、`audit:routes` 22 路由 PASS）
+  - `task web-coverage`（**232 test files, 1,905 passed**，Vitest 4 项阈值全绿）
+  - CI Patch 覆盖率门禁（`tooling.quality.coverage_gate --base main`）：**PASS web-patch: 92.87% (1968/2119) >= 90.00%**
+  - `task web-build`（initial JS gzip `166.31/300 KiB`、initial CSS `24.37/120 KiB`、largest chunk `375.47/500 KiB`、32 dynamic entries）
+  - `impeccable detect --json --changed`：**`[]`**（0 项视觉/反模式违规）
+  - `task test-system`（全量 Playwright E2E）：**33/33 lanes passed in 314.0s (0 failed)**
+- **三轴代码与对抗正确性审查闭环（提交 `f0625f9ec`）**：
+  - 修复 Spec / Standards / Adversarial Correctness 全部 11 项 `error` 及关键 `warning`：Factor Lab 资产池成员 PIT 动态加载（fail-closed，严禁空成员静默退化全市场）、`QueryClock` 闰年安全起止日期双端夹紧、DSL `expression:L:C` 解析与高亮、按资产类别过滤预设、取消与陈旧响应防护、多因子合成器 chip 反选缺陷、2D 热图 `sharpe_grid[y][x]` 轴向对齐与逗号解析防空值变 `0`、按需 Walk-Forward/资金容量曲线接入、`pollLongTask` 中途取消守卫、`fetchBacktestTradesByDate` 自动分页、`ChartCockpit` 双轴独立坐标投影与重建状态保持、`DittoTable` 空选中键键盘 `Tab` 可达性、`StatHeatmapGrid` 缩网格聚焦钳制、多运行对齐起点与区间错配拒算、对比加载失败错误重试及 `?compareTab=1` 独立标签页同步隔离。
+- **Batch 2C 交接说明**：
+  - `strategy-governance-detail-page.tsx` 当前仍消费 `useReviewPacket`（`GET /api/v1/research/experiments/{id}/review-packet`），Strategy Studio 仍消费 `node-descriptors.ts`，故 Batch 2B 保留这两条底层读接口以保证现有策略治理与 Studio 页面不中断，留待 Batch 2C 同步退役后端旧实验治理与路由时一并收口。
