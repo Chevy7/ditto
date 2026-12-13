@@ -554,6 +554,7 @@ class BacktestQueryFacade:
         run_id: str,
         start_date: str | None = None,
         end_date: str | None = None,
+        trade_date: str | None = None,
         limit: int | None = None,
         offset: int = 0,
     ) -> list[TradeRecord]:
@@ -562,6 +563,7 @@ class BacktestQueryFacade:
             run_id=run_id,
             start_date=start_date,
             end_date=end_date,
+            trade_date=trade_date,
             limit=limit,
             offset=offset,
         )

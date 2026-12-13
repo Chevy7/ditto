@@ -18,6 +18,7 @@ class ImpactModel(StrEnum):
 
     NONE = "none"
     VOLUME_SHARE = "volume_share"
+    SQUARE_ROOT = "square_root"
 
 
 class RiskScope(StrEnum):

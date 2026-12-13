@@ -36,9 +36,8 @@ from ditto_data.quality.protocols import (
 from ditto_data.services.source_accessor import SourceAccessor
 from ditto_data.sources.fuyao.source import FuyaoSource
 from ditto_data.state.control_store import DQAnomalyInput, StateControlStore
-from ditto_features.compile_cache import SQLiteCompileCacheBackend
 from ditto_kernel.query_clock import QueryClock
-from ditto_platform.foundation import SQLiteClient, logger
+from ditto_platform.foundation import logger
 
 from ditto_apps.r2_live_evidence_source import load_r2_live_gate_source
 
@@ -313,14 +312,6 @@ class ProtocolAdapterProvider(Provider):
     ) -> InstrumentStoreProtocol:
         """证券代码补充协议 → Tier 2 StateControlStore."""
         return LakeInstrumentStore(control_store)
-
-    @provide
-    def compile_cache_backend(
-        self,
-        client: SQLiteClient,
-    ) -> SQLiteCompileCacheBackend:
-        """SQLiteClient → SQLiteCompileCacheBackend."""
-        return client
 
     @provide
     def source_data_port(self, accessor: SourceAccessor) -> SourceDataPort:

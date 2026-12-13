@@ -60,6 +60,26 @@ class _StubView:
     def schema_version(self) -> int:
         return 1
 
+    @property
+    def baseline_run_id(self) -> str | None:
+        return self.material.baseline_run_id
+
+    @property
+    def variant_run_id(self) -> str | None:
+        return self.material.variant_run_id
+
+    @property
+    def selected_start_date(self) -> str | None:
+        return self.material.selected_start_date
+
+    @property
+    def selected_end_date(self) -> str | None:
+        return self.material.selected_end_date
+
+    @property
+    def pinned_date(self) -> str | None:
+        return self.material.pinned_date
+
 
 class _Factory:
     def __init__(self) -> None:

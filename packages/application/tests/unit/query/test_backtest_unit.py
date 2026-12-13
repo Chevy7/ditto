@@ -202,6 +202,7 @@ class TestBacktestQueryFacadeGetTrades:
             run_id="run-001",
             start_date=None,
             end_date=None,
+            trade_date=None,
             limit=None,
             offset=0,
         )
@@ -227,8 +228,31 @@ class TestBacktestQueryFacadeGetTrades:
             run_id="run-001",
             start_date="2024-01-10",
             end_date="2024-03-31",
+            trade_date=None,
             limit=10,
             offset=5,
+        )
+
+    def test_get_trades_with_trade_date(self) -> None:
+        """按固定交易日精确过滤逐笔成交."""
+        trade_df = pl.DataFrame({"trade_id": ["T003"]})
+        trade_facade = MagicMock(spec=["query_trades"])
+        trade_facade.query_trades.return_value = trade_df
+
+        facade = _make_facade(trade_facade=trade_facade)
+        result = facade.get_trades(
+            run_id="run-001",
+            trade_date="2024-02-19",
+        )
+
+        assert result is trade_df
+        trade_facade.query_trades.assert_called_once_with(
+            run_id="run-001",
+            start_date=None,
+            end_date=None,
+            trade_date="2024-02-19",
+            limit=None,
+            offset=0,
         )
 
 

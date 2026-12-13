@@ -7,9 +7,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
-from typing import Protocol
+from typing import Literal, Protocol
 
-from ditto_features.risk_estimation.factor_risk import FactorRiskResult
 from ditto_risk.analytics import StressTestReport, TailRiskReport
 
 from ditto_application.exceptions import AppProcessError
@@ -34,8 +33,21 @@ from ditto_application.queries.daily_decision_v3 import (
 __all__ = [
     "DailyRiskProjectionInput",
     "DailyRiskProjectionProcess",
+    "FactorRiskProjectionInput",
     "ReconciliationAlertPort",
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class FactorRiskProjectionInput:
+    """Factor risk input fields consumed by daily decision projection."""
+
+    availability: Literal["available", "partial", "unavailable"]
+    total_risk: float | None
+    marginal_contributions: Mapping[str, float]
+    percentage_contributions: Mapping[str, float]
+    euler_residual: float | None
+    stock_weight: float = 0.0
 
 
 class ReconciliationAlertPort(Protocol):
@@ -57,7 +69,7 @@ class DailyRiskProjectionInput:
     portfolio_construction: PortfolioConstructionDecision
     portfolio_duration_ms: float | None
     tail_risk: TailRiskReport
-    factor_risk: FactorRiskResult | None
+    factor_risk: FactorRiskProjectionInput | None
     requires_stock_factor_risk: bool
     stress_tests: StressTestReport
     reconciliation: ReconciliationReport

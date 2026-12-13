@@ -27,7 +27,6 @@ from ditto_application.settings import ResearchExecutionSettings
 from ditto_data.catalog.contracts import DataAssetRef
 from ditto_data.lineage.sqlite_store import SQLiteDataLineage
 from ditto_data.state.control_store import IngestionRunInput
-from ditto_features.compile_cache import SQLiteCompileCache
 from ditto_features.derived_types import (
     DerivedRole,
     DerivedSpec,
@@ -38,6 +37,7 @@ from ditto_features.expression import (
     Analysis,
     CompiledDerivedExpression,
     CompileIdentity,
+    ExpressionCompiler,
 )
 from ditto_features.materialization import (
     DerivedExecutionPlan,
@@ -399,7 +399,7 @@ class TestDerivedMaterializationOrchestrator:
         service = DerivedMaterializationOrchestrator(
             orchestrator_module.MaterializationRuntimePorts(
                 catalog_service=catalog_service,
-                compile_cache_service=SQLiteCompileCache(sqlite_client),
+                compile_cache_service=ExpressionCompiler(),
                 input_provider=InMemoryDerivedInputProvider({spec.id: _input_frame()}),
                 artifact_writer=ArtifactPersistenceService(tmp_path),
             )
@@ -443,7 +443,7 @@ class TestDerivedMaterializationOrchestrator:
         service = DerivedMaterializationOrchestrator(
             orchestrator_module.MaterializationRuntimePorts(
                 catalog_service=catalog_service,
-                compile_cache_service=SQLiteCompileCache(sqlite_client),
+                compile_cache_service=ExpressionCompiler(),
                 input_provider=InMemoryDerivedInputProvider({spec.id: _input_frame()}),
                 artifact_writer=ArtifactPersistenceService(tmp_path),
             )
@@ -484,7 +484,7 @@ class TestDerivedMaterializationOrchestrator:
         service = DerivedMaterializationOrchestrator(
             orchestrator_module.MaterializationRuntimePorts(
                 catalog_service=catalog_service,
-                compile_cache_service=SQLiteCompileCache(sqlite_client),
+                compile_cache_service=ExpressionCompiler(),
                 input_provider=InMemoryDerivedInputProvider({spec.id: _input_frame()}),
                 artifact_writer=ArtifactPersistenceService(tmp_path),
             )
@@ -566,7 +566,7 @@ class TestDerivedMaterializationOrchestrator:
         service = DerivedMaterializationOrchestrator(
             orchestrator_module.MaterializationRuntimePorts(
                 catalog_service=catalog_service,
-                compile_cache_service=SQLiteCompileCache(sqlite_client),
+                compile_cache_service=ExpressionCompiler(),
                 input_provider=RuntimeDerivedInputProvider(
                     catalog_service=catalog_service,
                     lake_market=fx.lake_market,
@@ -672,7 +672,7 @@ class TestDerivedMaterializationOrchestrator:
         service = DerivedMaterializationOrchestrator(
             orchestrator_module.MaterializationRuntimePorts(
                 catalog_service=catalog_service,
-                compile_cache_service=SQLiteCompileCache(sqlite_client),
+                compile_cache_service=ExpressionCompiler(),
                 input_provider=RuntimeDerivedInputProvider(
                     catalog_service=catalog_service,
                     lake_market=fx.lake_market,
@@ -751,7 +751,7 @@ class TestDerivedMaterializationOrchestrator:
         service = DerivedMaterializationOrchestrator(
             orchestrator_module.MaterializationRuntimePorts(
                 catalog_service=catalog_service,
-                compile_cache_service=SQLiteCompileCache(sqlite_client),
+                compile_cache_service=ExpressionCompiler(),
                 input_provider=RuntimeDerivedInputProvider(
                     catalog_service=catalog_service,
                     lake_market=fx.lake_market,
@@ -826,7 +826,7 @@ class TestDerivedMaterializationOrchestrator:
         service = DerivedMaterializationOrchestrator(
             orchestrator_module.MaterializationRuntimePorts(
                 catalog_service=catalog_service,
-                compile_cache_service=SQLiteCompileCache(sqlite_client),
+                compile_cache_service=ExpressionCompiler(),
                 input_provider=InMemoryDerivedInputProvider(
                     {candidate.id: _input_frame()}
                 ),
@@ -891,7 +891,7 @@ class TestDerivedMaterializationOrchestrator:
         service = DerivedMaterializationOrchestrator(
             orchestrator_module.MaterializationRuntimePorts(
                 catalog_service=catalog_service,
-                compile_cache_service=SQLiteCompileCache(sqlite_client),
+                compile_cache_service=ExpressionCompiler(),
                 input_provider=_BoundInputProvider(source_snapshot_ids),
                 artifact_writer=ArtifactPersistenceService(tmp_path),
             )
@@ -951,7 +951,7 @@ class TestDerivedMaterializationOrchestrator:
         service = DerivedMaterializationOrchestrator(
             orchestrator_module.MaterializationRuntimePorts(
                 catalog_service=catalog_service,
-                compile_cache_service=SQLiteCompileCache(sqlite_client),
+                compile_cache_service=ExpressionCompiler(),
                 input_provider=InMemoryDerivedInputProvider({spec.id: _input_frame()}),
                 artifact_writer=ArtifactPersistenceService(tmp_path),
             )
@@ -1016,7 +1016,7 @@ class TestDerivedMaterializationOrchestrator:
         service = DerivedMaterializationOrchestrator(
             orchestrator_module.MaterializationRuntimePorts(
                 catalog_service=catalog_service,
-                compile_cache_service=SQLiteCompileCache(sqlite_client),
+                compile_cache_service=ExpressionCompiler(),
                 input_provider=InMemoryDerivedInputProvider({spec.id: invalid_frame}),
                 artifact_writer=ArtifactPersistenceService(tmp_path),
             )
@@ -1078,7 +1078,7 @@ class TestDerivedMaterializationOrchestrator:
         service = DerivedMaterializationOrchestrator(
             orchestrator_module.MaterializationRuntimePorts(
                 catalog_service=catalog_service,
-                compile_cache_service=SQLiteCompileCache(sqlite_client),
+                compile_cache_service=ExpressionCompiler(),
                 input_provider=InMemoryDerivedInputProvider({spec.id: _input_frame()}),
                 artifact_writer=ArtifactPersistenceService(tmp_path),
             )
@@ -1146,7 +1146,7 @@ class TestDerivedMaterializationOrchestrator:
         service = DerivedMaterializationOrchestrator(
             orchestrator_module.MaterializationRuntimePorts(
                 catalog_service=catalog_service,
-                compile_cache_service=SQLiteCompileCache(sqlite_client),
+                compile_cache_service=ExpressionCompiler(),
                 input_provider=InMemoryDerivedInputProvider({spec.id: _input_frame()}),
                 artifact_writer=ArtifactPersistenceService(tmp_path),
                 artifact_reader=DerivedArtifactReader(
@@ -1217,7 +1217,7 @@ class TestDerivedMaterializationOrchestrator:
         service = DerivedMaterializationOrchestrator(
             orchestrator_module.MaterializationRuntimePorts(
                 catalog_service=catalog_service,
-                compile_cache_service=SQLiteCompileCache(sqlite_client),
+                compile_cache_service=ExpressionCompiler(),
                 input_provider=InMemoryDerivedInputProvider({spec.id: _input_frame()}),
                 artifact_writer=ArtifactPersistenceService(tmp_path),
                 artifact_reader=DerivedArtifactReader(
@@ -1278,7 +1278,7 @@ class TestDerivedMaterializationOrchestrator:
         service = DerivedMaterializationOrchestrator(
             orchestrator_module.MaterializationRuntimePorts(
                 catalog_service=catalog_service,
-                compile_cache_service=SQLiteCompileCache(sqlite_client),
+                compile_cache_service=ExpressionCompiler(),
                 input_provider=InMemoryDerivedInputProvider({spec.id: _input_frame()}),
                 artifact_writer=ArtifactPersistenceService(tmp_path),
             )
@@ -1350,7 +1350,7 @@ class TestDerivedMaterializationOrchestrator:
         service = DerivedMaterializationOrchestrator(
             orchestrator_module.MaterializationRuntimePorts(
                 catalog_service=catalog_service,
-                compile_cache_service=SQLiteCompileCache(sqlite_client),
+                compile_cache_service=ExpressionCompiler(),
                 input_provider=InMemoryDerivedInputProvider({spec.id: warmup_frame}),
                 artifact_writer=ArtifactPersistenceService(tmp_path),
                 artifact_reader=DerivedArtifactReader(
@@ -1413,7 +1413,7 @@ class TestDerivedMaterializationOrchestrator:
         service = DerivedMaterializationOrchestrator(
             orchestrator_module.MaterializationRuntimePorts(
                 catalog_service=catalog_service,
-                compile_cache_service=SQLiteCompileCache(sqlite_client),
+                compile_cache_service=ExpressionCompiler(),
                 input_provider=InMemoryDerivedInputProvider({spec.id: _input_frame()}),
                 artifact_writer=ArtifactPersistenceService(tmp_path),
                 artifact_reader=DerivedArtifactReader(
@@ -1455,7 +1455,7 @@ class TestDerivedMaterializationOrchestrator:
         service = DerivedMaterializationOrchestrator(
             orchestrator_module.MaterializationRuntimePorts(
                 catalog_service=catalog_service,
-                compile_cache_service=SQLiteCompileCache(sqlite_client),
+                compile_cache_service=ExpressionCompiler(),
                 input_provider=InMemoryDerivedInputProvider({spec.id: _input_frame()}),
                 artifact_writer=ArtifactPersistenceService(tmp_path),
                 artifact_reader=DerivedArtifactReader(
@@ -1518,7 +1518,7 @@ class TestDerivedMaterializationOrchestrator:
         service = DerivedMaterializationOrchestrator(
             orchestrator_module.MaterializationRuntimePorts(
                 catalog_service=catalog_service,
-                compile_cache_service=SQLiteCompileCache(sqlite_client),
+                compile_cache_service=ExpressionCompiler(),
                 input_provider=InMemoryDerivedInputProvider(
                     {base_spec.id: _input_frame()}
                 ),
@@ -1600,7 +1600,7 @@ class TestDerivedMaterializationOrchestrator:
         service = DerivedMaterializationOrchestrator(
             orchestrator_module.MaterializationRuntimePorts(
                 catalog_service=catalog_service,
-                compile_cache_service=SQLiteCompileCache(sqlite_client),
+                compile_cache_service=ExpressionCompiler(),
                 input_provider=InMemoryDerivedInputProvider({spec.id: full_frame}),
                 artifact_writer=ArtifactPersistenceService(tmp_path),
                 artifact_reader=DerivedArtifactReader(
@@ -1670,7 +1670,7 @@ class TestDerivedMaterializationOrchestrator:
         service = DerivedMaterializationOrchestrator(
             orchestrator_module.MaterializationRuntimePorts(
                 catalog_service=catalog_service,
-                compile_cache_service=SQLiteCompileCache(sqlite_client),
+                compile_cache_service=ExpressionCompiler(),
                 input_provider=InMemoryDerivedInputProvider({spec.id: _input_frame()}),
                 artifact_writer=ArtifactPersistenceService(tmp_path),
                 artifact_reader=DerivedArtifactReader(
@@ -1760,7 +1760,7 @@ def test_incremental_preserves_history_and_checks_every_input_identity(
         service = DerivedMaterializationOrchestrator(
             orchestrator_module.MaterializationRuntimePorts(
                 catalog_service=catalog,
-                compile_cache_service=SQLiteCompileCache(sqlite_client),
+                compile_cache_service=ExpressionCompiler(),
                 input_provider=InMemoryDerivedInputProvider({spec.id: frame}),
                 artifact_writer=ArtifactPersistenceService(tmp_path),
                 artifact_reader=reader,
@@ -1919,7 +1919,7 @@ def _lake_materializer(
     service = DerivedMaterializationOrchestrator(
         orchestrator_module.MaterializationRuntimePorts(
             catalog_service=catalog,
-            compile_cache_service=SQLiteCompileCache(sqlite_client),
+            compile_cache_service=ExpressionCompiler(),
             input_provider=RuntimeDerivedInputProvider(
                 lake_market=fx.lake_market,
                 catalog_service=catalog,
@@ -1990,7 +1990,7 @@ def _pit_memory_materializer(
     service = DerivedMaterializationOrchestrator(
         orchestrator_module.MaterializationRuntimePorts(
             catalog_service=catalog,
-            compile_cache_service=SQLiteCompileCache(sqlite_client),
+            compile_cache_service=ExpressionCompiler(),
             input_provider=_PitMemoryInputProvider(frame, cross_section=cross_section),
             artifact_writer=ArtifactPersistenceService(tmp_path),
             artifact_reader=reader,

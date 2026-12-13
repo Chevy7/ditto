@@ -23,7 +23,6 @@ from functools import partial
 from dishka import Provider, Scope, provide
 from ditto_analysis.experiments import ExperimentReaderProtocol
 from ditto_analysis.research.artifact_service import ResearchArtifactService
-from ditto_features.factors.core_daily_catalog import R3_CORE_FACTOR_CATALOG
 from ditto_strategy.storage.sqlite.services.strategy_catalog_service import (
     StrategyCatalogService,
 )
@@ -118,6 +117,7 @@ from ditto_application.processes.experiments.worker import (
     ResearchFoldRunner,
     ResearchWorkerCoordinator,
 )
+from ditto_application.queries.research_catalog import builtin_factor_catalog
 from ditto_application.settings import ResearchExecutionSettings
 
 __all__ = ["AppResearchExecutionProvider"]
@@ -257,10 +257,10 @@ class AppResearchExecutionProvider(Provider):
         self,
         source: PersistedFactorDiagnosticsSource,
     ) -> FactorDiagnosticsReader:
-        """Bind diagnostics to the governed core-factor registry hash."""
+        """Bind diagnostics to the builtin factor catalog hash."""
         return FactorDiagnosticsReader(
             source=source,
-            expected_registry_hash=R3_CORE_FACTOR_CATALOG.payload_hash,
+            expected_registry_hash=builtin_factor_catalog().payload_hash,
         )
 
     @provide

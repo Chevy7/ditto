@@ -58,9 +58,15 @@ def _normalize_impact_model(raw: str | None) -> ImpactModel:
     """
     if raw is None:
         return ImpactModel.NONE
-    if raw in (ImpactModel.NONE, ImpactModel.VOLUME_SHARE):
+    if raw in (
+        ImpactModel.NONE,
+        ImpactModel.VOLUME_SHARE,
+        ImpactModel.SQUARE_ROOT,
+    ):
         return ImpactModel(raw)
-    msg = f"非法 impact_model 值: {raw!r}, 合法值: 'none', 'volume_share'"
+    msg = (
+        f"非法 impact_model 值: {raw!r}, 合法值: 'none', 'volume_share', 'square_root'"
+    )
     raise AppBuilderError(msg)
 
 

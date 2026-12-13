@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import threading
 from dataclasses import asdict, is_dataclass
 from hashlib import sha256
 
+import cachebox
 import orjson
 import polars as pl
 from ditto_kernel.tracing import traced
@@ -19,6 +21,7 @@ from ditto_features.expression.ast import (
     ExpressionNode,
     FeatureRefNode,
     IdentifierNode,
+    LetBlockNode,
     NumberNode,
     StringNode,
     UnaryOpNode,
@@ -41,13 +44,14 @@ __all__ = [
     "detect_dependency_cycles",
 ]
 
-_ANALYSIS_VERSION = "analysis-v3"
-_CODEGEN_VERSION = "expr-v4"
+_ANALYSIS_VERSION = "analysis-v4"
+_CODEGEN_VERSION = "expr-v5"
 _EXPR_SERIALIZATION_FORMAT = "polars-program-v1"
 _MAX_EXPRESSION_LENGTH = 2000
 _MAX_EXPRESSION_DEPTH = 24
 _MAX_EXPRESSION_NODES = 300
 _MAX_LOOKBACK = 504
+_DEFAULT_MAX_CACHE_SIZE = 512
 
 
 def compute_compile_cache_key(
@@ -148,7 +152,41 @@ def compile_historical_section_clock(
 
 
 class ExpressionCompiler:
-    """Compile a derived expression into executable Polars state."""
+    """Compile derived expressions to Polars with an in-memory LRU cache."""
+
+    def __init__(self, *, max_cache_size: int = _DEFAULT_MAX_CACHE_SIZE) -> None:
+        self._max_cache_size = max(1, max_cache_size)
+        self._cache: cachebox.LRUCache[str, CompiledDerivedExpression] = (
+            cachebox.LRUCache(self._max_cache_size)
+        )
+        self._lock = threading.RLock()
+
+    @property
+    def cache_size(self) -> int:
+        """Current number of cached compiled expressions."""
+        with self._lock:
+            return len(self._cache)
+
+    def clear_cache(self) -> None:
+        """Clear the in-memory LRU compile cache."""
+        with self._lock:
+            self._cache.clear()
+
+    def get_or_compile(
+        self,
+        spec: DerivedSpec,
+        *,
+        membership_column: str | None = None,
+        availability_column: str | None = None,
+        force_recompile: bool = False,
+    ) -> CompiledDerivedExpression:
+        """Return cached compiled expression or compile and store in LRU cache."""
+        return self.compile(
+            spec,
+            membership_column=membership_column,
+            availability_column=availability_column,
+            force_recompile=force_recompile,
+        )
 
     @traced("analytics.expression.compile")
     def compile(
@@ -158,13 +196,19 @@ class ExpressionCompiler:
         ast: ExpressionNode | None = None,
         membership_column: str | None = None,
         availability_column: str | None = None,
+        force_recompile: bool = False,
     ) -> CompiledDerivedExpression:
         """Compile one spec into a Polars expression and compile identity."""
-        _cache_key, analysis, compile_identity, parsed_ast = compute_compile_cache_key(
+        cache_key, analysis, compile_identity, parsed_ast = compute_compile_cache_key(
             spec,
             membership_column=membership_column,
             availability_column=availability_column,
         )
+
+        if ast is None and not force_recompile:
+            with self._lock:
+                if cache_key in self._cache:
+                    return self._cache[cache_key]
 
         ast_to_use = ast if ast is not None else parsed_ast
         self._enforce_limits(spec.expression, ast_to_use, analysis.lookback)
@@ -175,7 +219,7 @@ class ExpressionCompiler:
             membership_column=membership_column,
         )
 
-        return CompiledDerivedExpression(
+        compiled = CompiledDerivedExpression(
             derived_id=spec.id,
             version=spec.version,
             steps=steps,
@@ -193,6 +237,10 @@ class ExpressionCompiler:
                 else ()
             ),
         )
+        if ast is None:
+            with self._lock:
+                self._cache[cache_key] = compiled
+        return compiled
 
     def _enforce_limits(
         self,
@@ -273,6 +321,15 @@ def _measure_expression(expression: ExpressionNode) -> tuple[int, int]:
                 max_depth = max(max_depth, depth)
                 total_nodes += nodes
             return (max_depth + 1, total_nodes)
+        case LetBlockNode(bindings=bindings, body=body):
+            max_depth = 0
+            total_nodes = 1
+            for binding in bindings:
+                depth, nodes = _measure_expression(binding.value)
+                max_depth = max(max_depth, depth)
+                total_nodes += nodes + 1
+            body_depth, body_nodes = _measure_expression(body)
+            return (max(max_depth, body_depth) + 1, total_nodes + body_nodes)
     raise FactorValidationError(
         f"unsupported expression node: {expression!r}",
         reason="unsupported_expression_node",

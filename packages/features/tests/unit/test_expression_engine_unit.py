@@ -985,28 +985,15 @@ class TestPhase5CacheOptimization:
     """Tests for Phase 5: LRU cache and pre-parsed AST optimisation."""
 
     def test_lru_cache_max_size(self) -> None:
-        """SQLiteCompileCache should accept max_cache_size parameter."""
-        from unittest.mock import MagicMock
+        """ExpressionCompiler should accept max_cache_size parameter."""
+        compiler = ExpressionCompiler(max_cache_size=128)
+        assert compiler.cache_size == 0
 
-        mock_client = MagicMock()
-
-        from ditto_features.compile_cache import SQLiteCompileCache
-
-        cache = SQLiteCompileCache(mock_client, max_cache_size=128)
-        assert cache is not None
-
-    def test_l2_hit_uses_prefetched_ast(self) -> None:
-        """L2 cache hit should avoid double parsing by using pre-parsed AST."""
-        from unittest.mock import MagicMock
-
-        mock_client = MagicMock()
-        mock_client.execute.return_value = (1,)
-
-        from ditto_features.compile_cache import SQLiteCompileCache
+    def test_cache_key_returns_prefetched_ast(self) -> None:
+        """compute_compile_cache_key returns 4-tuple with AST and LRU cache hits."""
         from ditto_features.expression.ast import CallNode
 
-        cache = SQLiteCompileCache(mock_client, max_cache_size=128)
-        assert cache._memory_cache.maxsize == 128
+        compiler = ExpressionCompiler(max_cache_size=128)
         spec = DerivedSpec(
             id="factor.test",
             version=1,
@@ -1014,8 +1001,11 @@ class TestPhase5CacheOptimization:
             materialization_profile=MaterializationProfile.SERIES,
             expression="ts_mean(market.close, 5)",
         )
-        # compute_compile_cache_key should return 4-tuple including AST
         result = compute_compile_cache_key(spec)
         assert len(result) == 4
         _, _, _, ast = result
         assert isinstance(ast, CallNode)
+        first = compiler.get_or_compile(spec)
+        second = compiler.get_or_compile(spec)
+        assert first is second
+        assert compiler.cache_size == 1

@@ -22,10 +22,9 @@ from ditto_data.lineage.contracts import (
     LineageInputRef,
     LineageOutputRef,
 )
-from ditto_features.compile_cache import SQLiteCompileCache
 from ditto_features.derived_types import DerivedSpec, MaterializationProfile
 from ditto_features.errors import DerivedIntegrityError
-from ditto_features.expression import CompiledDerivedExpression
+from ditto_features.expression import CompiledDerivedExpression, ExpressionCompiler
 from ditto_features.expression.contracts import (
     UNQUALIFIED_SECTION_CLOCK,
     evaluate_expression_steps,
@@ -151,7 +150,7 @@ class MaterializationRuntimePorts:
     """Runtime collaborators required by the derived materialization orchestrator."""
 
     catalog_service: DerivedCatalogService
-    compile_cache_service: SQLiteCompileCache
+    compile_cache_service: ExpressionCompiler
     artifact_writer: ArtifactPersistenceService
     input_provider: DerivedInputProvider
     artifact_reader: DerivedArtifactReader | None = None

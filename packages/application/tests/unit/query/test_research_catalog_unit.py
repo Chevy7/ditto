@@ -11,15 +11,15 @@ from ditto_application.queries.research_catalog import (
     FactorDescriptorInfo,
     NodeDescriptorInfo,
     ResearchCatalogQueryFacade,
+    builtin_factor_catalog,
 )
-from ditto_features.factors.core_daily_catalog import R3_CORE_FACTOR_CATALOG
 from ditto_strategy.alpha.node_registry import default_node_registry
 
 
 def _facade() -> ResearchCatalogQueryFacade:
     return ResearchCatalogQueryFacade(
         node_registry=default_node_registry(),
-        factor_catalog=R3_CORE_FACTOR_CATALOG,
+        factor_catalog=builtin_factor_catalog(),
     )
 
 
@@ -59,7 +59,7 @@ class TestListFactors:
 
         result = facade.list_factors()
 
-        expected_ids = R3_CORE_FACTOR_CATALOG.factor_ids
+        expected_ids = builtin_factor_catalog().factor_ids
         assert tuple(item.factor_id for item in result) == expected_ids
         assert all(isinstance(item, FactorDescriptorInfo) for item in result)
 
@@ -84,4 +84,4 @@ class TestCatalogIdentity:
     def test_factor_catalog_version_matches(self) -> None:
         facade = _facade()
 
-        assert facade.factor_catalog_version == R3_CORE_FACTOR_CATALOG.version
+        assert facade.factor_catalog_version == builtin_factor_catalog().version

@@ -149,6 +149,12 @@ def to_trade_response(record: TradeRecord) -> TradeResponse:
         exit_price=record.exit_price,
         quantity=record.quantity,
         pnl=record.pnl,
+        symbol=record.symbol,
+        commission=record.commission,
+        stamp_duty=record.stamp_duty,
+        transfer_fee=record.transfer_fee,
+        slippage=record.slippage,
+        total_fee=record.total_fee,
     )
 
 
@@ -552,6 +558,11 @@ async def get_trades(
     facade: Annotated[BacktestQueryFacade, FromComponent()],
     start_date: str | None = Query(None, description="起始日期(含)"),
     end_date: str | None = Query(None, description="结束日期(含)"),
+    trade_date: str | None = Query(
+        None,
+        pattern=r"^\d{4}-\d{2}-\d{2}$",
+        description="精确单日成交与逐项费用筛选(YYYY-MM-DD)",
+    ),
     pagination: PaginationRequest = Depends(pagination_params),
 ) -> APIResponse[list[TradeResponse]]:
     """获取回测成交明细."""
@@ -560,6 +571,7 @@ async def get_trades(
         run_id=run_id,
         start_date=start_date,
         end_date=end_date,
+        trade_date=trade_date,
     )
     return paginate([to_trade_response(r) for r in records], pagination)
 

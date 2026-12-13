@@ -14,7 +14,7 @@ __all__ = ["Token", "tokenize"]
 
 _DOUBLE_CHAR_OPERATORS = frozenset({"<=", ">=", "==", "!="})
 _SINGLE_CHAR_OPERATORS = frozenset(
-    {"(", ")", "+", "-", "*", "/", ",", "<", ">", ".", "@"}
+    {"(", ")", "+", "-", "*", "/", "^", ",", "<", ">", ".", "@", "=", ";"}
 )
 _KEYWORDS = frozenset({"and", "or", "not"})
 _ESCAPES = {
@@ -99,6 +99,21 @@ class _Scanner:
             digits.append(self._advance())
             while (current := self._peek()) is not None and current.isdigit():
                 digits.append(self._advance())
+        exp_char = self._peek()
+        if exp_char in {"e", "E"}:
+            sign_or_digit = self._peek(1)
+            after_sign = self._peek(2)
+            has_exp = (sign_or_digit is not None and sign_or_digit.isdigit()) or (
+                sign_or_digit in {"+", "-"}
+                and after_sign is not None
+                and after_sign.isdigit()
+            )
+            if has_exp:
+                digits.append(self._advance())
+                if self._peek() in {"+", "-"}:
+                    digits.append(self._advance())
+                while (current := self._peek()) is not None and current.isdigit():
+                    digits.append(self._advance())
         return Token(
             kind="NUMBER",
             value="".join(digits),

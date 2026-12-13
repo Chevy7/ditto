@@ -50,6 +50,7 @@ def build_fee_statement(
                 "commission": commission,
                 "stamp_duty": stamp,
                 "transfer_fee": transfer,
+                "slippage": abs(fill.slippage) * fill.filled_quantity,
                 "total_fee": fill.fee,
                 "schedule": asdict(schedule),
             }

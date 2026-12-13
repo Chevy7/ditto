@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 import polars as pl
 from ditto_kernel.strategy import ImpactModel
@@ -70,6 +70,9 @@ class CostConfig:
     stamp_duty_rate: float = _DEFAULT_STAMP_DUTY_RATE
     slippage_bps: float = DEFAULT_SLIPPAGE_BPS
     impact_model: ImpactModel = ImpactModel.NONE
+    impact_y: float = 0.25
+    max_adv_participation: float = 0.0
+    price_mode: Literal["close", "next_open", "next_vwap"] = "close"
 
 
 # ---------------------------------------------------------------------------

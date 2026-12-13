@@ -12,6 +12,7 @@ from ditto_kernel.strategy import ImpactModel
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
 from ditto_apps.models._date_helpers import DateField
+from ditto_apps.models.backtest_dual_speed import TearsheetAnalyticsResponse
 
 # Local defaults avoid repeated literal magic numbers.
 # Commission defaults mirror ditto_kernel.trading constants.
@@ -141,6 +142,12 @@ class TradeResponse(BaseModel):
     exit_price: float = Field(default=0.0, description="平仓价格")
     quantity: float = Field(default=0.0, description="成交数量")
     pnl: float = Field(default=0.0, description="盈亏金额")
+    symbol: str | None = Field(default=None, description="证券代码")
+    commission: float | None = Field(default=None, description="佣金")
+    stamp_duty: float | None = Field(default=None, description="印花税")
+    transfer_fee: float | None = Field(default=None, description="过户费")
+    slippage: float | None = Field(default=None, description="滑点成本")
+    total_fee: float | None = Field(default=None, description="费用合计")
 
     model_config = ConfigDict(strict=True, extra="ignore")
 
@@ -233,6 +240,23 @@ class CostConfigRequest(BaseModel):
     impact_model: ImpactModel = Field(
         default=ImpactModel.NONE,
         description="冲击成本模型",
+    )
+    impact_y: float | None = Field(
+        default=None,
+        ge=0,
+        description="平方根市场冲击系数 Y (省略默认 0.25)",
+    )
+    max_adv_participation: float | None = Field(
+        default=None,
+        ge=0,
+        le=1,
+        description="单日 ADV_20d 最大参与率上限 (省略默认 0 表示不限流)",
+    )
+    price_mode: Literal["close", "next_open", "next_vwap"] | None = Field(
+        default=None,
+        description=(
+            "市价单执行价格口径 (close / next_open / next_vwap, 省略默认 close)"
+        ),
     )
 
     model_config = ConfigDict(strict=True, extra="ignore", allow_inf_nan=False)
@@ -381,6 +405,7 @@ class AlphaStatsResponse(BaseModel):
     total_turnover: float = Field(default=0.0)
     avg_turnover_per_rebalance: float = Field(default=0.0)
     total_fees: float = Field(default=0.0)
+    total_slippage: float | None = Field(default=None)
     net_return_after_cost: float = Field(default=0.0)
     cost_drag: float = Field(default=0.0)
 
@@ -686,6 +711,17 @@ class BacktestReportResponse(BaseModel):
     pit_policy: dict[str, Any] | None = Field(
         default=None, description="原报告时间守卫配置。不代表来源历史可得性认证"
     )
+    tearsheet_analytics: TearsheetAnalyticsResponse | None = Field(
+        default=None,
+        description="扩展 Tearsheet 分析 (回撤/月度热图/滚动指标/市场状态/容量曲线)",
+    )
+    trial_count: int | None = Field(
+        default=None, description="策略族累计尝试次数 (供 DSR 参考)"
+    )
+    dsr: float | None = Field(
+        default=None, description="Deflated Sharpe Ratio 置信概率 [0, 1]"
+    )
+    pbo: float | None = Field(default=None, description="CSCV 过拟合概率 PBO [0, 1]")
 
     model_config = ConfigDict(strict=True, extra="allow")
 

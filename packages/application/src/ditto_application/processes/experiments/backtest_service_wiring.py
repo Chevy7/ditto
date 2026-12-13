@@ -567,7 +567,12 @@ def _require_component_state_shapes(
         ),
         (
             components.fill_model,
-            {"_auction", "_participation_rate"},
+            {
+                "_auction",
+                "_participation_rate",
+                "_price_mode",
+                "_max_adv_participation",
+            },
             "constructed_fill_model_state_drift",
         ),
         (
@@ -599,7 +604,7 @@ def _require_component_state_shapes(
         ),
         (
             components.order_book,
-            {"_tickets", "_journal"},
+            {"_tickets", "_pending", "_journal"},
             "constructed_order_book_state_drift",
         ),
         (
@@ -631,7 +636,7 @@ def _require_component_state_shapes(
         (components.fee_model, set(), "constructed_fee_model_state_drift"),
         (
             components.slippage_model,
-            {"bps"},
+            {"bps", "price_mode"},
             "constructed_slippage_model_state_drift",
         ),
         (

@@ -1,5 +1,5 @@
 -- Ditto Data Layer v2 Tier 2 Control Database Schema (data/state/ditto.sqlite)
--- Strictly 8 lightweight control tables (<50 MB WAL budget).
+-- Strictly 9 lightweight control tables (<50 MB WAL budget).
 -- Market quotes, financial time-series, and large binary blobs are forbidden here.
 
 PRAGMA foreign_keys = ON;
@@ -141,3 +141,11 @@ CREATE TABLE IF NOT EXISTS historical_drift_log (
 
 CREATE INDEX IF NOT EXISTS idx_historical_drift_dataset
     ON historical_drift_log (dataset_key, recorded_at DESC);
+
+CREATE TABLE IF NOT EXISTS strategy_trial_counter (
+    strategy_family TEXT PRIMARY KEY,
+    trial_count INTEGER NOT NULL DEFAULT 0 CHECK (trial_count >= 0),
+    sharpe_samples_json TEXT NOT NULL DEFAULT '[]',
+    best_sharpe REAL,
+    updated_at TEXT NOT NULL
+);

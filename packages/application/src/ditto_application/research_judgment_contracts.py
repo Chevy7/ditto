@@ -26,6 +26,11 @@ class ResearchJudgmentMaterial:
     created_at: datetime
     strategy_id: str | None = None
     strategy_version: int | None = None
+    baseline_run_id: str | None = None
+    variant_run_id: str | None = None
+    selected_start_date: str | None = None
+    selected_end_date: str | None = None
+    pinned_date: str | None = None
 
 
 class ResearchJudgmentView(Protocol):
@@ -59,6 +64,31 @@ class ResearchJudgmentView(Protocol):
     @property
     def strategy_version(self) -> int | None:
         """Return the optional follow-up verification strategy version."""
+        ...
+
+    @property
+    def baseline_run_id(self) -> str | None:
+        """Return the optional baseline run identity for A/B comparison."""
+        ...
+
+    @property
+    def variant_run_id(self) -> str | None:
+        """Return the optional variant run identity for A/B comparison."""
+        ...
+
+    @property
+    def selected_start_date(self) -> str | None:
+        """Return the optional selected comparison window start (YYYY-MM-DD)."""
+        ...
+
+    @property
+    def selected_end_date(self) -> str | None:
+        """Return the optional selected comparison window end (YYYY-MM-DD)."""
+        ...
+
+    @property
+    def pinned_date(self) -> str | None:
+        """Return the optional pinned chart cursor date (YYYY-MM-DD)."""
         ...
 
     @property

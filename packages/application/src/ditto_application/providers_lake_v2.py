@@ -27,7 +27,13 @@ from ditto_strategy.storage.sqlite.services.strategy_run_service import (
     StrategyRunLifecycleStore,
 )
 
+from ditto_application.factor_engine.combiner import FactorCombinerService
+from ditto_application.factor_engine.panel_builder import FactorPanelBuilder
+from ditto_application.factor_engine.pipeline import FactorLabService
 from ditto_application.lake_market import LakeMarketReader
+from ditto_application.processes.execution.dual_speed_backtest import (
+    DualSpeedBacktestService,
+)
 from ditto_application.processes.ingestion.doctor_v2 import DataLakeDoctorV2
 from ditto_application.processes.ingestion.system_v2_actions import (
     SystemV2OperatorActions,
@@ -44,6 +50,7 @@ from ditto_application.queries.metadata import MetadataQueryFacade
 from ditto_application.queries.system_data_health import SystemDataHealthQueryService
 from ditto_application.queries.today_summary import TodaySummaryQueryService
 from ditto_application.queries.watchlist_quotes import WatchlistQuotesQueryService
+from ditto_application.validation_contracts import ValidationToolsPort
 
 __all__ = ["AppLakeV2Provider"]
 
@@ -205,4 +212,43 @@ class AppLakeV2Provider(Provider):
         return InstrumentRiskProfileQueryService(
             lake_query=lake_query,
             control_store=store,
+        )
+
+    @provide
+    def factor_panel_builder(
+        self,
+        lake_query: LakeQueryService,
+        store: StateControlStore,
+    ) -> FactorPanelBuilder:
+        """Provide PIT-safe in-memory Lake v2 factor panel builder."""
+        return FactorPanelBuilder(lake_query=lake_query, control_store=store)
+
+    @provide
+    def factor_lab_service(
+        self,
+        panel_builder: FactorPanelBuilder,
+    ) -> FactorLabService:
+        """Provide in-memory Factor Lab evaluation & correlation service."""
+        return FactorLabService(panel_builder=panel_builder)
+
+    @provide
+    def factor_combiner_service(
+        self,
+        panel_builder: FactorPanelBuilder,
+    ) -> FactorCombinerService:
+        """Provide lightweight multi-factor combiner with Drop-One attribution."""
+        return FactorCombinerService(panel_builder=panel_builder)
+
+    @provide
+    def dual_speed_backtest_service(
+        self,
+        panel_builder: FactorPanelBuilder,
+        store: StateControlStore,
+        validation: ValidationToolsPort,
+    ) -> DualSpeedBacktestService:
+        """Provide Track 1 screening, 2D sweep, walk-forward, capacity & DSR service."""
+        return DualSpeedBacktestService(
+            panel_builder=panel_builder,
+            control_store=store,
+            validation=validation,
         )

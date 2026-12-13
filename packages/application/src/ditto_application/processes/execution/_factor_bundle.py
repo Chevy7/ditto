@@ -155,15 +155,19 @@ def build_prediction_aware_bundle_builder(
     each session sees exactly its own scores as the precomputed
     ``signal_value`` column the strategy pipeline already consumes.
     """
+    indexed_scores: dict[str, pl.DataFrame] = {}
+    if not prediction_signals.is_empty():
+        partitioned = prediction_signals.with_columns(
+            pl.col("trade_date").cast(pl.String).alias("__ditto_pred_dt")
+        ).partition_by("__ditto_pred_dt", as_dict=True, include_key=False)
+        indexed_scores = {
+            str(key[0]): frame.select(pl.col("instrument_id"), pl.col("signal_value"))
+            for key, frame in partitioned.items()
+        }
 
     def _build(ctx: StepContext) -> StrategyInputBundle:
-        session_scores = prediction_signals.filter(
-            pl.col("trade_date") == pl.lit(ctx.time_context.trade_date).str.to_date(),
-        ).select(
-            pl.col("instrument_id"),
-            pl.col("signal_value"),
-        )
-        if session_scores.is_empty():
+        session_scores = indexed_scores.get(ctx.time_context.trade_date)
+        if session_scores is None or session_scores.is_empty():
             # A trading session the frozen frame does not score is an
             # evidence gap, not a signal: fail closed instead of trading
             # null-score instruments ranked by identity.

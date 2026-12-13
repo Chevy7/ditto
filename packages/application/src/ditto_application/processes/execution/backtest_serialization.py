@@ -166,6 +166,24 @@ def serialize_report(
         json_data["paid_rights"] = [
             dataclasses.asdict(decision) for decision in report.paid_rights
         ]
+    if report.tearsheet_analytics is not None:
+        ts = report.tearsheet_analytics
+        json_data["tearsheet_analytics"] = {
+            "top_drawdowns": [dataclasses.asdict(d) for d in ts.top_drawdowns],
+            "monthly_returns": [
+                {
+                    "year": m.year,
+                    "months": {str(k): v for k, v in m.months.items()},
+                    "ytd_pct": m.ytd_pct,
+                }
+                for m in ts.monthly_returns
+            ],
+            "rolling_metrics": [dataclasses.asdict(r) for r in ts.rolling_metrics],
+            "regime_performance": [
+                dataclasses.asdict(g) for g in ts.regime_performance
+            ],
+            "capacity_curve": [dataclasses.asdict(c) for c in ts.capacity_curve],
+        }
     json_bytes = orjson.dumps(json_data, option=orjson.OPT_INDENT_2)
     parquet_tables = _serialize_report_tables(report)
     if selection_evidence is not None:

@@ -1,6 +1,6 @@
 /**
  * DO NOT EDIT: generated from contracts/openapi/v1.json.
- * Schema SHA-256: 250404349c3e90f029da4a7ffd1e6d593c2f67f010b52e1a5a20705c1d50e776
+ * Schema SHA-256: 9d3a6723e6b6ccc93d783164e30f3b026bff88c2a7ff3afa2900b06af5a9d7dc
  * Generator: openapi-typescript 7.13.0
  */
 
@@ -424,6 +424,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/backtests/capacity-curve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compute Capacity Curve Route
+         * @description Compute strategy capacity curve across capital tiers (e.g. 500k/5M/20M CNY).
+         *
+         *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
+         */
+        post: operations["backtests_compute_capacity_curve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/backtests/fast-screen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Fast Screen
+         * @description Run Track 1 vectorized fast-screen (<3s 10y full market) with DSR & tearsheet.
+         *
+         *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
+         */
+        post: operations["backtests_run_fast_screen"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/backtests/historical-coverage": {
         parameters: {
             query?: never;
@@ -482,6 +526,50 @@ export interface paths {
          *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
          */
         get: operations["backtests_get_data_lineage_graph"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/backtests/parameter-sweep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Parameter Sweep
+         * @description Run Track 1 2D parameter plateau heatmap with cumulative DSR & CSCV PBO.
+         *
+         *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
+         */
+        post: operations["backtests_run_parameter_sweep"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/backtests/recipes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Classic Recipes
+         * @description Return built-in classic A-share & ETF backtest recipes.
+         *
+         *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
+         */
+        get: operations["backtests_list_classic_recipes"];
         put?: never;
         post?: never;
         delete?: never;
@@ -886,6 +974,28 @@ export interface paths {
         get: operations["backtests_get_trades"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/backtests/walk-forward": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Walk Forward
+         * @description Run flexible Walk-Forward validation with Purge & Embargo.
+         *
+         *     Capability maturity: `initial-focus`. Primary near-term product scope under architecture review.
+         */
+        post: operations["backtests_run_walk_forward"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3514,6 +3624,116 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/research/factors/combine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Combine Factors
+         * @description Combine 2-6 factors with Drop-One marginal attribution and Block 2 draft.
+         *
+         *     Capability maturity: `experimental`. Implemented or partly implemented; not production scope.
+         */
+        post: operations["research_combine_factors"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/research/factors/correlation-matrix": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compute Factor Correlation Matrix
+         * @description Compute cross-sectional Spearman rank correlation matrix across factors.
+         *
+         *     Capability maturity: `experimental`. Implemented or partly implemented; not production scope.
+         */
+        post: operations["research_compute_factor_correlation_matrix"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/research/factors/evaluate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Evaluate Factor Expression
+         * @description Compile and evaluate a factor DSL expression in memory.
+         *
+         *     Capability maturity: `experimental`. Implemented or partly implemented; not production scope.
+         */
+        post: operations["research_evaluate_factor_expression"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/research/factors/presets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Factor Presets
+         * @description Return built-in cold-start Factor Lab expression presets.
+         *
+         *     Capability maturity: `experimental`. Implemented or partly implemented; not production scope.
+         */
+        get: operations["research_list_factor_presets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/research/factors/schema-dictionary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Factor Schema Dictionary
+         * @description Return Lake v2 field dictionary and registered DSL operator reference.
+         *
+         *     Capability maturity: `experimental`. Implemented or partly implemented; not production scope.
+         */
+        get: operations["research_get_factor_schema_dictionary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/research/factors/{factor_id}/diagnostics": {
         parameters: {
             query?: never;
@@ -5018,6 +5238,18 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
+        /** APIResponse[CapacityCurveResponse] */
+        APIResponse_CapacityCurveResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["CapacityCurveResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
         /** APIResponse[CapitalProfileResponse] */
         APIResponse_CapitalProfileResponse_: {
             /** @description 响应数据 */
@@ -5366,10 +5598,46 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
+        /** APIResponse[FactorCombineResponse] */
+        APIResponse_FactorCombineResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["FactorCombineResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
+        /** APIResponse[FactorCorrelationMatrixResponse] */
+        APIResponse_FactorCorrelationMatrixResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["FactorCorrelationMatrixResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
         /** APIResponse[FactorDiagnosticsResponse] */
         APIResponse_FactorDiagnosticsResponse_: {
             /** @description 响应数据 */
             data: components["schemas"]["FactorDiagnosticsResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
+        /** APIResponse[FactorEvaluateResponse] */
+        APIResponse_FactorEvaluateResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["FactorEvaluateResponse"];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -5414,10 +5682,34 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
+        /** APIResponse[FactorSchemaDictionaryResponse] */
+        APIResponse_FactorSchemaDictionaryResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["FactorSchemaDictionaryResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
         /** APIResponse[FallbackSourceReceiptResponse] */
         APIResponse_FallbackSourceReceiptResponse_: {
             /** @description 响应数据 */
             data: components["schemas"]["FallbackSourceReceiptResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
+        /** APIResponse[FastScreenResponse] */
+        APIResponse_FastScreenResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["FastScreenResponse"];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -5790,6 +6082,18 @@ export interface components {
         APIResponse_PaperSignalSuggestionsResponse_: {
             /** @description 响应数据 */
             data: components["schemas"]["PaperSignalSuggestionsResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
+        /** APIResponse[ParameterSweepResponse] */
+        APIResponse_ParameterSweepResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["ParameterSweepResponse"];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -6174,6 +6478,18 @@ export interface components {
         APIResponse_UniverseResponse_: {
             /** @description 响应数据 */
             data: components["schemas"]["UniverseResponse"];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
+        /** APIResponse[WalkForwardResponse] */
+        APIResponse_WalkForwardResponse_: {
+            /** @description 响应数据 */
+            data: components["schemas"]["WalkForwardResponse"];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -6854,6 +7170,21 @@ export interface components {
              */
             read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
         };
+        /** APIResponse[tuple[ClassicBacktestRecipeResponse, ...]] */
+        APIResponse_tuple_ClassicBacktestRecipeResponse__________: {
+            /**
+             * Data
+             * @description 响应数据
+             */
+            data: components["schemas"]["ClassicBacktestRecipeResponse"][];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
         /** APIResponse[tuple[FactorEvaluationRunSummaryResponse, ...]] */
         APIResponse_tuple_FactorEvaluationRunSummaryResponse__________: {
             /**
@@ -6861,6 +7192,21 @@ export interface components {
              * @description 响应数据
              */
             data: components["schemas"]["FactorEvaluationRunSummaryResponse"][];
+            /** @description 分页信息(可选) */
+            pagination?: components["schemas"]["PaginationResponse"] | null;
+            /**
+             * Read Semantics
+             * @description 读取时间语义（#628）：latest_available=现存行无 PIT 过滤(受限研究) / pit_asof=as_of 可见版本(日粒度=上海日终) / frozen_snapshot=快照重放
+             */
+            read_semantics?: ("latest_available" | "pit_asof" | "frozen_snapshot") | null;
+        };
+        /** APIResponse[tuple[FactorLabPresetResponse, ...]] */
+        APIResponse_tuple_FactorLabPresetResponse__________: {
+            /**
+             * Data
+             * @description 响应数据
+             */
+            data: components["schemas"]["FactorLabPresetResponse"][];
             /** @description 分页信息(可选) */
             pagination?: components["schemas"]["PaginationResponse"] | null;
             /**
@@ -8338,6 +8684,8 @@ export interface components {
              * @default 0
              */
             total_fees: number;
+            /** Total Slippage */
+            total_slippage?: number | null;
             /**
              * Total Turnover
              * @default 0
@@ -8416,6 +8764,8 @@ export interface components {
          * @enum {string}
          */
         AssetClass: "stock" | "etf" | "index" | "future" | "bond" | "fund";
+        /** @enum {string} */
+        AssetClassParam: "stock" | "etf";
         /**
          * AuditRecordResponse
          * @description 审计记录响应.
@@ -8654,6 +9004,11 @@ export interface components {
             delisting_valuation?: components["schemas"]["DelistingValuationResponse"] | null;
             dividend_statement?: components["schemas"]["DividendStatementResponse"] | null;
             /**
+             * Dsr
+             * @description Deflated Sharpe Ratio 置信概率 [0, 1]
+             */
+            dsr?: number | null;
+            /**
              * Engine Version
              * @description 产出本报告的回测引擎版本。0.1.0 按执行日收盘定量。自 0.2.0 起按提交前可见的参考价定量。旧报告未记录时为空
              */
@@ -8681,6 +9036,11 @@ export interface components {
             order_execution_gaps?: components["schemas"]["BacktestOrderExecutionGapResponse"][] | null;
             /** Paid Rights */
             paid_rights?: components["schemas"]["PaidRightsDecisionResponse"][] | null;
+            /**
+             * Pbo
+             * @description CSCV 过拟合概率 PBO [0, 1]
+             */
+            pbo?: number | null;
             /**
              * Period
              * @description 回测期间 {start, end}
@@ -8720,6 +9080,13 @@ export interface components {
             strategy_promotion?: {
                 [key: string]: unknown;
             } | null;
+            /** @description 扩展 Tearsheet 分析 (回撤/月度热图/滚动指标/市场状态/容量曲线) */
+            tearsheet_analytics?: components["schemas"]["TearsheetAnalyticsResponse"] | null;
+            /**
+             * Trial Count
+             * @description 策略族累计尝试次数 (供 DSR 参考)
+             */
+            trial_count?: number | null;
             /** @description 用途与样本限制。旧报告缺失时按未认证展示 */
             usage_context?: components["schemas"]["BacktestUsageContextResponse"] | null;
             /**
@@ -9264,6 +9631,81 @@ export interface components {
             expected_revision: number;
             /** Rationale */
             rationale: string;
+        };
+        /**
+         * CapacityCurvePointResponse
+         * @description Performance degradation at one capital tier.
+         */
+        CapacityCurvePointResponse: {
+            /** Adv Capped Orders */
+            adv_capped_orders: number;
+            /** Annual Return Pct */
+            annual_return_pct: number;
+            /** Capital Cny */
+            capital_cny: number;
+            /** Cost Drag Pct */
+            cost_drag_pct: number;
+            /** Max Drawdown Pct */
+            max_drawdown_pct: number;
+            /** Sharpe */
+            sharpe: number;
+        };
+        /**
+         * CapacityCurveRequestBody
+         * @description Strategy capacity curve stress-test request.
+         */
+        CapacityCurveRequestBody: {
+            /** As Of Date */
+            as_of_date?: string | null;
+            /** @default stock */
+            asset_class: components["schemas"]["AssetClassParam"];
+            /** Capital Levels */
+            capital_levels?: number[];
+            /**
+             * End Date
+             * Format: date
+             */
+            end_date: string;
+            /** Expression */
+            expression: string;
+            /**
+             * Impact Y
+             * @default 0.25
+             */
+            impact_y: number;
+            /** Instrument Ids */
+            instrument_ids?: number[] | null;
+            mask?: components["schemas"]["FactorMaskConfigRequest"];
+            /**
+             * Max Adv Participation
+             * @default 0.05
+             */
+            max_adv_participation: number;
+            preprocess?: components["schemas"]["FactorPreprocessConfigRequest"];
+            /** @default next_open */
+            price_mode: components["schemas"]["PriceModeParam"];
+            /** @default weekly */
+            rebalance_freq: components["schemas"]["RebalanceFreqParam"];
+            /**
+             * Start Date
+             * Format: date
+             */
+            start_date: string;
+            /**
+             * Top K
+             * @default 20
+             */
+            top_k: number;
+        };
+        /**
+         * CapacityCurveResponse
+         * @description Capacity curve stress-test response.
+         */
+        CapacityCurveResponse: {
+            /** Elapsed Ms */
+            elapsed_ms: number;
+            /** Points */
+            points: components["schemas"]["CapacityCurvePointResponse"][];
         };
         /**
          * CapitalProfileQuery
@@ -9827,6 +10269,39 @@ export interface components {
             status: string;
         };
         /**
+         * ClassicBacktestRecipeResponse
+         * @description Built-in A-share/ETF cold-start backtest recipe.
+         */
+        ClassicBacktestRecipeResponse: {
+            asset_class: components["schemas"]["AssetClassParam"];
+            /** Description */
+            description: string;
+            /** Expression */
+            expression: string;
+            /** Expression Template */
+            expression_template: string;
+            /** Impact Y */
+            impact_y: number;
+            /** Max Adv Participation */
+            max_adv_participation: number;
+            price_mode: components["schemas"]["PriceModeParam"];
+            rebalance_freq: components["schemas"]["RebalanceFreqParam"];
+            /** Recipe Id */
+            recipe_id: string;
+            /** Sweep Param X Name */
+            sweep_param_x_name: string;
+            /** Sweep Param X Values */
+            sweep_param_x_values: (number)[];
+            /** Sweep Param Y Name */
+            sweep_param_y_name: string;
+            /** Sweep Param Y Values */
+            sweep_param_y_values: (number)[];
+            /** Title */
+            title: string;
+            /** Top K */
+            top_k: number;
+        };
+        /**
          * CloseAdjustmentAnchor
          * @description Raw Tushare price and session used by the event calculation.
          */
@@ -10289,6 +10764,8 @@ export interface components {
             /** Points */
             points?: components["schemas"]["CnUsSpreadPointResponse"][];
         };
+        /** @enum {string} */
+        CombineMethodParam: "equal_weight" | "icir_weighted" | "sequential_orthogonalize";
         /**
          * CommodityBar
          * @description 商品 K 线响应模型.
@@ -10542,6 +11019,21 @@ export interface components {
              * @default none
              */
             impact_model: components["schemas"]["ImpactModel"];
+            /**
+             * Impact Y
+             * @description 平方根市场冲击系数 Y (省略默认 0.25)
+             */
+            impact_y?: number | null;
+            /**
+             * Max Adv Participation
+             * @description 单日 ADV_20d 最大参与率上限 (省略默认 0 表示不限流)
+             */
+            max_adv_participation?: number | null;
+            /**
+             * Price Mode
+             * @description 市价单执行价格口径 (close / next_open / next_vwap, 省略默认 close)
+             */
+            price_mode?: ("close" | "next_open" | "next_vwap") | null;
             /**
              * Slippage Bps
              * @description 滑点(bps)
@@ -10834,14 +11326,24 @@ export interface components {
          * @description User record of one comparison conclusion with optional follow-up entry.
          */
         CreateResearchJudgmentBody: {
+            /** Baseline Run Id */
+            baseline_run_id?: string | null;
             /** Judgment */
             judgment: string;
+            /** Pinned Date */
+            pinned_date?: string | null;
             /** Run Ids */
             run_ids: string[];
+            /** Selected End Date */
+            selected_end_date?: string | null;
+            /** Selected Start Date */
+            selected_start_date?: string | null;
             /** Strategy Id */
             strategy_id?: string | null;
             /** Strategy Version */
             strategy_version?: number | null;
+            /** Variant Run Id */
+            variant_run_id?: string | null;
         };
         /**
          * CreateSelectionRunBody
@@ -10941,6 +11443,54 @@ export interface components {
              * @description Universe ID
              */
             universe_id: string;
+        };
+        /**
+         * CrossSectionEntryResponse
+         * @description Latest cross-section top/bottom ranked security.
+         */
+        CrossSectionEntryResponse: {
+            /** Circ Mv */
+            circ_mv?: number | null;
+            /** Close */
+            close?: number | null;
+            /** Factor Value */
+            factor_value: number;
+            /** Industry */
+            industry: string;
+            /** Instrument Id */
+            instrument_id: number;
+            /** Name */
+            name: string;
+            /** Pct Change */
+            pct_change?: number | null;
+            /** Ts Code */
+            ts_code: string;
+        };
+        /**
+         * CscvPboResponse
+         * @description CSCV Probability of Backtest Overfitting summary.
+         */
+        CscvPboResponse: {
+            /** Degradation Slope */
+            degradation_slope: number;
+            /** Is Oos Rank Corr */
+            is_oos_rank_corr: number;
+            /** Logit Mean */
+            logit_mean: number;
+            /** Logit Median */
+            logit_median: number;
+            /** N Combinations */
+            n_combinations: number;
+            /** N Partitions */
+            n_partitions: number;
+            /** N Trials */
+            n_trials: number;
+            /** Oos Rank Mean */
+            oos_rank_mean: number;
+            /** Oos Sharpe Mean */
+            oos_sharpe_mean: number;
+            /** Pbo */
+            pbo: number;
         };
         /**
          * DQAnomalyResponse
@@ -12018,6 +12568,30 @@ export interface components {
              */
             record_count: number;
         };
+        /**
+         * DeflatedSharpeResponse
+         * @description Deflated Sharpe Ratio diagnostic (244 A-share days).
+         */
+        DeflatedSharpeResponse: {
+            /** Deflated Sharpe Prob */
+            deflated_sharpe_prob: number;
+            /** Excess Kurtosis */
+            excess_kurtosis: number;
+            /** Expected Max Sharpe */
+            expected_max_sharpe: number;
+            /** Is Statistically Significant */
+            is_statistically_significant: boolean;
+            /** N Observations */
+            n_observations: number;
+            /** N Trials */
+            n_trials: number;
+            /** Observed Sharpe */
+            observed_sharpe: number;
+            /** Sharpe Std Error */
+            sharpe_std_error: number;
+            /** Skewness */
+            skewness: number;
+        };
         /** DelistingValuationResponse */
         DelistingValuationResponse: {
             /** As Of */
@@ -12033,6 +12607,20 @@ export interface components {
             policy: "last_verified_mark";
             /** Retained Value */
             retained_value: number;
+        };
+        /**
+         * DeviationBarItemResponse
+         * @description Top-K weight minus universe weight deviation item.
+         */
+        DeviationBarItemResponse: {
+            /** Deviation */
+            deviation: number;
+            /** Label */
+            label: string;
+            /** Top Weight */
+            top_weight: number;
+            /** Universe Weight */
+            universe_weight: number;
         };
         /**
          * DeviationResponse
@@ -12348,6 +12936,54 @@ export interface components {
              * @enum {string}
              */
             status: "pass" | "warn" | "fail";
+        };
+        /**
+         * DrawdownAnatomyResponse
+         * @description Top drawdown episode breakdown.
+         */
+        DrawdownAnatomyResponse: {
+            /** Depth Pct */
+            depth_pct: number;
+            /** Peak Date */
+            peak_date: string;
+            /** Rank */
+            rank: number;
+            /** Recovery Date */
+            recovery_date?: string | null;
+            /** Top Drag Instrument */
+            top_drag_instrument?: string | null;
+            /** Trough Date */
+            trough_date: string;
+            /** Underwater Days */
+            underwater_days: number;
+        };
+        /**
+         * DropOneContributionResponse
+         * @description Marginal contribution of a single factor via leave-one-out removal.
+         */
+        DropOneContributionResponse: {
+            /** Delta Ic */
+            delta_ic: number;
+            /** Delta Ir */
+            delta_ir: number;
+            /** Delta Long Only Excess */
+            delta_long_only_excess: number;
+            /** Factor Name */
+            factor_name: string;
+            /** Full Ic */
+            full_ic: number;
+            /** Full Ir */
+            full_ir: number;
+            /** Full Long Only Excess */
+            full_long_only_excess: number;
+            /** Weight */
+            weight: number;
+            /** Without Ic */
+            without_ic: number;
+            /** Without Ir */
+            without_ir: number;
+            /** Without Long Only Excess */
+            without_long_only_excess: number;
         };
         /**
          * ETFAllocationBody
@@ -13645,6 +14281,114 @@ export interface components {
             updated_at: string;
         };
         /**
+         * FactorCombineItemRequest
+         * @description Named factor expression item.
+         */
+        FactorCombineItemRequest: {
+            /** Expression */
+            expression: string;
+            /** Name */
+            name: string;
+        };
+        /**
+         * FactorCombineRequestBody
+         * @description Request to combine 2-6 factors with Drop-One marginal attribution.
+         */
+        FactorCombineRequestBody: {
+            /** As Of Date */
+            as_of_date?: string | null;
+            /** @default stock */
+            asset_class: components["schemas"]["AssetClassParam"];
+            /**
+             * End Date
+             * Format: date
+             */
+            end_date: string;
+            /** Factors */
+            factors: components["schemas"]["FactorCombineItemRequest"][];
+            /**
+             * Holding Period
+             * @default 5
+             */
+            holding_period: number;
+            /** Instrument Ids */
+            instrument_ids?: number[] | null;
+            mask?: components["schemas"]["FactorMaskConfigRequest"];
+            /** @default equal_weight */
+            method: components["schemas"]["CombineMethodParam"];
+            /**
+             * N Quantiles
+             * @default 5
+             */
+            n_quantiles: number;
+            preprocess?: components["schemas"]["FactorPreprocessConfigRequest"];
+            /**
+             * Start Date
+             * Format: date
+             */
+            start_date: string;
+        };
+        /**
+         * FactorCombineResponse
+         * @description Multi-factor combination & Drop-One attribution output.
+         */
+        FactorCombineResponse: {
+            block2_draft: components["schemas"]["StrategyBlock2DraftResponse"];
+            /** Composite Ic */
+            composite_ic: number;
+            /** Composite Ir */
+            composite_ir: number;
+            /** Composite Long Only Excess */
+            composite_long_only_excess: number;
+            /** Drop One */
+            drop_one: components["schemas"]["DropOneContributionResponse"][];
+            method: components["schemas"]["CombineMethodParam"];
+            /** N Dates */
+            n_dates: number;
+            /** Weights */
+            weights: {
+                [key: string]: number;
+            };
+        };
+        /**
+         * FactorCorrelationMatrixResponse
+         * @description Pairwise cross-sectional Spearman rank correlation matrix.
+         */
+        FactorCorrelationMatrixResponse: {
+            /** Factor Names */
+            factor_names: string[];
+            /** Matrix */
+            matrix: number[][];
+            /** N Dates */
+            n_dates: number;
+        };
+        /**
+         * FactorCorrelationRequestBody
+         * @description Request to compute pairwise Spearman factor correlation matrix.
+         */
+        FactorCorrelationRequestBody: {
+            /** As Of Date */
+            as_of_date?: string | null;
+            /** @default stock */
+            asset_class: components["schemas"]["AssetClassParam"];
+            /**
+             * End Date
+             * Format: date
+             */
+            end_date: string;
+            /** Factors */
+            factors: components["schemas"]["FactorCombineItemRequest"][];
+            /** Instrument Ids */
+            instrument_ids?: number[] | null;
+            mask?: components["schemas"]["FactorMaskConfigRequest"];
+            preprocess?: components["schemas"]["FactorPreprocessConfigRequest"];
+            /**
+             * Start Date
+             * Format: date
+             */
+            start_date: string;
+        };
+        /**
          * FactorDailyCoverageResponse
          * @description Observed and eligible security-session counts for a decision day.
          */
@@ -13716,6 +14460,134 @@ export interface components {
              * Format: date
              */
             start_date: string;
+        };
+        /**
+         * FactorEvaluateRequestBody
+         * @description Request to evaluate a DSL factor expression strictly in memory.
+         */
+        FactorEvaluateRequestBody: {
+            /** As Of Date */
+            as_of_date?: string | null;
+            /** @default stock */
+            asset_class: components["schemas"]["AssetClassParam"];
+            /** Benchmark Code */
+            benchmark_code?: string | null;
+            /**
+             * Cost Bps One Way
+             * @default 15
+             */
+            cost_bps_one_way: number;
+            /**
+             * End Date
+             * Format: date
+             */
+            end_date: string;
+            /** Expression */
+            expression: string;
+            /**
+             * Holding Period
+             * @default 5
+             */
+            holding_period: number;
+            /** Instrument Ids */
+            instrument_ids?: number[] | null;
+            mask?: components["schemas"]["FactorMaskConfigRequest"];
+            /**
+             * N Quantiles
+             * @default 5
+             */
+            n_quantiles: number;
+            preprocess?: components["schemas"]["FactorPreprocessConfigRequest"];
+            /**
+             * Rolling Ir Window
+             * @default 60
+             */
+            rolling_ir_window: number;
+            /**
+             * Start Date
+             * Format: date
+             */
+            start_date: string;
+            /**
+             * Top K
+             * @default 20
+             */
+            top_k: number;
+        };
+        /**
+         * FactorEvaluateResponse
+         * @description Complete Factor Lab single-factor A-share practical diagnostics output.
+         */
+        FactorEvaluateResponse: {
+            /** Avg Cross Section */
+            avg_cross_section: number;
+            /** Avg Top Turnover */
+            avg_top_turnover: number;
+            /** Bottom Holdings */
+            bottom_holdings: components["schemas"]["CrossSectionEntryResponse"][];
+            /** Dates */
+            dates: string[];
+            /** Dependencies */
+            dependencies: string[];
+            /** Elapsed Ms */
+            elapsed_ms: number;
+            /** Expression */
+            expression: string;
+            /** Horizon Decay */
+            horizon_decay: components["schemas"]["HorizonDecayPointResponse"][];
+            /** Ic Ir */
+            ic_ir: number;
+            /** Ic Series */
+            ic_series: components["schemas"]["RollingIrPointResponse"][];
+            /** Ic Std */
+            ic_std: number;
+            /** Ic T Stat */
+            ic_t_stat: number;
+            /** Ic Win Rate */
+            ic_win_rate: number;
+            /** Industry Deviations */
+            industry_deviations: components["schemas"]["DeviationBarItemResponse"][];
+            /** Latest Date */
+            latest_date?: string | null;
+            /** Long Only Excess Annual */
+            long_only_excess_annual: number;
+            /** Long Only Excess Nav */
+            long_only_excess_nav: (number | null)[];
+            /** Long Only Excess Sharpe */
+            long_only_excess_sharpe: number;
+            /** Long Only Net Excess Annual */
+            long_only_net_excess_annual: number;
+            /** Long Only Net Excess Nav */
+            long_only_net_excess_nav: (number | null)[];
+            /** Long Only Top Annual Return */
+            long_only_top_annual_return: number;
+            /** Lookback */
+            lookback: number;
+            mask_summary: components["schemas"]["TradableMaskSummaryResponse"];
+            /** Mcap Deviations */
+            mcap_deviations: components["schemas"]["DeviationBarItemResponse"][];
+            /** Mean Pearson Ic */
+            mean_pearson_ic: number;
+            /** Mean Rank Ic */
+            mean_rank_ic: number;
+            /** Monotonicity */
+            monotonicity: number;
+            /** Monthly Ic */
+            monthly_ic: components["schemas"]["MonthlyIcPointResponse"][];
+            /** N Dates */
+            n_dates: number;
+            /** Quantile Nav */
+            quantile_nav: {
+                [key: string]: (number | null)[];
+            };
+            /** Quantiles */
+            quantiles: components["schemas"]["QuantilePerformanceResponse"][];
+            /** Rank Autocorrelation */
+            rank_autocorrelation: components["schemas"]["RankAutocorrPointResponse"][];
+            /** Regime Ic */
+            regime_ic: components["schemas"]["RegimeIcPointResponse"][];
+            /** Top Holdings */
+            top_holdings: components["schemas"]["CrossSectionEntryResponse"][];
         };
         /**
          * FactorEvaluationInputResponse
@@ -13959,6 +14831,29 @@ export interface components {
             rolling_ir_window: number;
         };
         /**
+         * FactorLabPresetResponse
+         * @description One cold-start preset factor expression.
+         */
+        FactorLabPresetResponse: {
+            /**
+             * Asset Class
+             * @enum {string}
+             */
+            asset_class: "stock" | "etf";
+            /** Description */
+            description: string;
+            /** Expression */
+            expression: string;
+            /** Holding Period */
+            holding_period: number;
+            /** N Quantiles */
+            n_quantiles: number;
+            /** Name */
+            name: string;
+            /** Preset Id */
+            preset_id: string;
+        };
+        /**
          * FactorLabelExclusionResponse
          * @description Exact decision, exit, reason and affected instrument identities.
          */
@@ -13974,6 +14869,103 @@ export interface components {
              * Format: date
              */
             trade_date: string;
+        };
+        /**
+         * FactorMaskConfigRequest
+         * @description A-share tradable universe & minefield exclusion switches.
+         */
+        FactorMaskConfigRequest: {
+            /**
+             * Allowed Boards
+             * @default [
+             *       "MAIN",
+             *       "CHINEXT",
+             *       "STAR",
+             *       "BSE"
+             *     ]
+             */
+            allowed_boards: string[];
+            /**
+             * Exclude One Word Limit
+             * @default true
+             */
+            exclude_one_word_limit: boolean;
+            /**
+             * Exclude Recent Earnings Loss 30D
+             * @default false
+             */
+            exclude_recent_earnings_loss_30d: boolean;
+            /**
+             * Exclude Recent Holder Reduce 30D
+             * @default false
+             */
+            exclude_recent_holder_reduce_30d: boolean;
+            /**
+             * Exclude Recent Unlock 30D
+             * @default false
+             */
+            exclude_recent_unlock_30d: boolean;
+            /**
+             * Exclude St
+             * @default true
+             */
+            exclude_st: boolean;
+            /**
+             * Exclude Suspended
+             * @default true
+             */
+            exclude_suspended: boolean;
+            /**
+             * Min Adv 20D
+             * @default 0
+             */
+            min_adv_20d: number;
+            /**
+             * Min Listing Days
+             * @default 60
+             */
+            min_listing_days: number;
+        };
+        /**
+         * FactorPreprocessConfigRequest
+         * @description Canonical factor preprocessing toggles (MAD -> fill -> neutralize -> zscore).
+         */
+        FactorPreprocessConfigRequest: {
+            /**
+             * Fill Industry Median
+             * @default true
+             */
+            fill_industry_median: boolean;
+            /**
+             * Mad Multiplier
+             * @default 3
+             */
+            mad_multiplier: number;
+            /**
+             * Neutralize Industry Size
+             * @default false
+             */
+            neutralize_industry_size: boolean;
+            /**
+             * Standardize
+             * @default true
+             */
+            standardize: boolean;
+            /**
+             * Winsorize Mad
+             * @default true
+             */
+            winsorize_mad: boolean;
+        };
+        /**
+         * FactorSchemaDictionaryResponse
+         * @description Complete Lake v2 field & DSL operator reference for the IDE.
+         */
+        FactorSchemaDictionaryResponse: {
+            /** Fields */
+            fields: components["schemas"]["SchemaFieldDocResponse"][];
+            /** Operators */
+            operators: components["schemas"]["OperatorDocResponse"][];
         };
         /**
          * FallbackSourceActionRequest
@@ -14014,6 +15006,131 @@ export interface components {
             reason?: string | null;
             /** Updated At */
             updated_at: string;
+        };
+        /**
+         * FastScreenRequestBody
+         * @description Track 1 vectorized fast-screen request.
+         */
+        FastScreenRequestBody: {
+            /** As Of Date */
+            as_of_date?: string | null;
+            /** @default stock */
+            asset_class: components["schemas"]["AssetClassParam"];
+            /**
+             * Base Slippage Bps
+             * @default 2
+             */
+            base_slippage_bps: number;
+            /**
+             * Commission Rate
+             * @default 0.0003
+             */
+            commission_rate: number;
+            /**
+             * End Date
+             * Format: date
+             */
+            end_date: string;
+            /** Expression */
+            expression: string;
+            /**
+             * Impact Y
+             * @default 0.25
+             */
+            impact_y: number;
+            /**
+             * Initial Cash
+             * @default 1000000
+             */
+            initial_cash: number;
+            /** Instrument Ids */
+            instrument_ids?: number[] | null;
+            mask?: components["schemas"]["FactorMaskConfigRequest"];
+            /**
+             * Max Adv Participation
+             * @default 0.05
+             */
+            max_adv_participation: number;
+            preprocess?: components["schemas"]["FactorPreprocessConfigRequest"];
+            /** @default next_open */
+            price_mode: components["schemas"]["PriceModeParam"];
+            /** @default weekly */
+            rebalance_freq: components["schemas"]["RebalanceFreqParam"];
+            /** Rebalance Interval Days */
+            rebalance_interval_days?: number | null;
+            /**
+             * Record Trial
+             * @default true
+             */
+            record_trial: boolean;
+            /**
+             * Stamp Duty Rate
+             * @default 0.0005
+             */
+            stamp_duty_rate: number;
+            /**
+             * Start Date
+             * Format: date
+             */
+            start_date: string;
+            /**
+             * Strategy Family
+             * @default adhoc_fast_screen
+             */
+            strategy_family: string;
+            /**
+             * Top K
+             * @default 20
+             */
+            top_k: number;
+            /**
+             * Transfer Fee Rate
+             * @default 0.00001
+             */
+            transfer_fee_rate: number;
+        };
+        /**
+         * FastScreenResponse
+         * @description Track 1 vectorized fast-screen result with tearsheet and DSR.
+         */
+        FastScreenResponse: {
+            /** Adv Capped Orders */
+            adv_capped_orders: number;
+            /** Annual Return Pct */
+            annual_return_pct: number;
+            /** Annual Volatility Pct */
+            annual_volatility_pct: number;
+            /** Blocked Orders */
+            blocked_orders: number;
+            /** Calmar */
+            calmar: number;
+            /** Cost Drag Pct */
+            cost_drag_pct: number;
+            dsr: components["schemas"]["DeflatedSharpeResponse"];
+            /** Elapsed Ms */
+            elapsed_ms: number;
+            /** Max Drawdown Pct */
+            max_drawdown_pct: number;
+            /** Nav Series */
+            nav_series: [
+                string,
+                number
+            ][];
+            /** Sharpe */
+            sharpe: number;
+            /** Strategy Family */
+            strategy_family: string;
+            tearsheet: components["schemas"]["TearsheetAnalyticsResponse"];
+            /** Total Fees */
+            total_fees: number;
+            /** Total Return Pct */
+            total_return_pct: number;
+            /** Total Slippage */
+            total_slippage: number;
+            /** Total Turnover */
+            total_turnover: number;
+            /** Trial Count */
+            trial_count: number;
         };
         /**
          * FedLiquidityPointResponse
@@ -15030,6 +16147,20 @@ export interface components {
             /** Summary */
             summary: string;
         };
+        /**
+         * HorizonDecayPointResponse
+         * @description IC and long-only excess across forward holding horizons.
+         */
+        HorizonDecayPointResponse: {
+            /** Horizon */
+            horizon: number;
+            /** Ic Ir */
+            ic_ir: number;
+            /** Long Only Excess Annual */
+            long_only_excess_annual: number;
+            /** Mean Ic */
+            mean_ic: number;
+        };
         HttpTuple_IndustryRotationObservationRequest_: components["schemas"]["IndustryRotationObservationRequest"][];
         HttpTuple_LimitStateRequest_: components["schemas"]["LimitStateRequest"][];
         HttpTuple_SelectionFactorValueRequest_: components["schemas"]["SelectionFactorValueRequest"][];
@@ -15061,7 +16192,7 @@ export interface components {
          * @description 冲击成本模型枚举。
          * @enum {string}
          */
-        ImpactModel: "none" | "volume_share";
+        ImpactModel: "none" | "volume_share" | "square_root";
         /**
          * ImportAccountBaselineRequest
          * @description 导入账户与持仓期初基线。
@@ -16686,6 +17817,34 @@ export interface components {
             year: number;
         };
         /**
+         * MonthlyIcPointResponse
+         * @description Calendar month average IC cell.
+         */
+        MonthlyIcPointResponse: {
+            /** Days */
+            days: number;
+            /** Mean Ic */
+            mean_ic: number;
+            /** Month */
+            month: number;
+            /** Year */
+            year: number;
+        };
+        /**
+         * MonthlyReturnRowResponse
+         * @description Calendar year x 12 months return heatmap row.
+         */
+        MonthlyReturnRowResponse: {
+            /** Months */
+            months: {
+                [key: string]: number | null;
+            };
+            /** Year */
+            year: number;
+            /** Ytd Pct */
+            ytd_pct: number;
+        };
+        /**
          * NavPointResponse
          * @description NAV 序列数据点.
          */
@@ -16866,6 +18025,7 @@ export interface components {
             /** Valuation Snapshot Id */
             valuation_snapshot_id: string;
         };
+        NumericSweepParam: number;
         /**
          * ObservabilityStatus
          * @description Active observability settings.
@@ -16924,6 +18084,24 @@ export interface components {
              * Format: date
              */
             trade_date: string;
+        };
+        /**
+         * OperatorDocResponse
+         * @description Single registered DSL operator reference entry.
+         */
+        OperatorDocResponse: {
+            /** Category */
+            category: string;
+            /** Description */
+            description: string;
+            /** Max Args */
+            max_args: number;
+            /** Min Args */
+            min_args: number;
+            /** Name */
+            name: string;
+            /** Signature */
+            signature: string;
         };
         /**
          * PaginationResponse
@@ -17612,6 +18790,130 @@ export interface components {
             version: number;
         };
         /**
+         * ParameterSweepCellResponse
+         * @description Single cell in a 2D parameter plateau heatmap.
+         */
+        ParameterSweepCellResponse: {
+            /** Annual Return Pct */
+            annual_return_pct: number;
+            /** Calmar */
+            calmar: number;
+            /** Max Drawdown Pct */
+            max_drawdown_pct: number;
+            /** Nav Preview */
+            nav_preview: number[];
+            param_x: components["schemas"]["NumericSweepParam"];
+            param_y: components["schemas"]["NumericSweepParam"];
+            /** Sharpe */
+            sharpe: number;
+            /** Total Turnover */
+            total_turnover: number;
+            /** X Index */
+            x_index: number;
+            /** Y Index */
+            y_index: number;
+        };
+        /**
+         * ParameterSweepRequestBody
+         * @description 2D parameter plateau heatmap sweep request.
+         */
+        ParameterSweepRequestBody: {
+            /** As Of Date */
+            as_of_date?: string | null;
+            /** @default stock */
+            asset_class: components["schemas"]["AssetClassParam"];
+            /**
+             * End Date
+             * Format: date
+             */
+            end_date: string;
+            /** Expression Template */
+            expression_template: string;
+            /**
+             * Impact Y
+             * @default 0.25
+             */
+            impact_y: number;
+            /**
+             * Initial Cash
+             * @default 1000000
+             */
+            initial_cash: number;
+            /** Instrument Ids */
+            instrument_ids?: number[] | null;
+            mask?: components["schemas"]["FactorMaskConfigRequest"];
+            /**
+             * Max Adv Participation
+             * @default 0.05
+             */
+            max_adv_participation: number;
+            /** Param X Name */
+            param_x_name: string;
+            /** Param X Values */
+            param_x_values: components["schemas"]["NumericSweepParam"][];
+            /** Param Y Name */
+            param_y_name: string;
+            /** Param Y Values */
+            param_y_values: components["schemas"]["NumericSweepParam"][];
+            preprocess?: components["schemas"]["FactorPreprocessConfigRequest"];
+            /** @default next_open */
+            price_mode: components["schemas"]["PriceModeParam"];
+            /** @default weekly */
+            rebalance_freq: components["schemas"]["RebalanceFreqParam"];
+            /**
+             * Record Trials
+             * @default true
+             */
+            record_trials: boolean;
+            /**
+             * Start Date
+             * Format: date
+             */
+            start_date: string;
+            /**
+             * Strategy Family
+             * @default adhoc_sweep
+             */
+            strategy_family: string;
+            /**
+             * Top K
+             * @default 20
+             */
+            top_k: number;
+        };
+        /**
+         * ParameterSweepResponse
+         * @description Complete 2D heatmap + plateau smoothness + DSR + CSCV PBO response.
+         */
+        ParameterSweepResponse: {
+            /** Best X Index */
+            best_x_index?: number | null;
+            /** Best Y Index */
+            best_y_index?: number | null;
+            /** Cells */
+            cells: components["schemas"]["ParameterSweepCellResponse"][];
+            dsr?: components["schemas"]["DeflatedSharpeResponse"] | null;
+            /** Elapsed Ms */
+            elapsed_ms: number;
+            /** Param X Name */
+            param_x_name: string;
+            /** Param X Values */
+            param_x_values: components["schemas"]["NumericSweepParam"][];
+            /** Param Y Name */
+            param_y_name: string;
+            /** Param Y Values */
+            param_y_values: components["schemas"]["NumericSweepParam"][];
+            pbo?: components["schemas"]["CscvPboResponse"] | null;
+            /** Plateau Smoothness Score */
+            plateau_smoothness_score: number;
+            /** Sharpe Grid */
+            sharpe_grid: number[][];
+            /** Strategy Family */
+            strategy_family: string;
+            /** Trial Count */
+            trial_count: number;
+        };
+        /**
          * ParticipationPageResponse
          * @description One explicit bounded page of a request's participation evidence.
          */
@@ -18068,6 +19370,8 @@ export interface components {
              */
             unrealized_pnl: number;
         };
+        /** @enum {string} */
+        PriceModeParam: "next_open" | "next_vwap" | "close";
         /**
          * PublishStrategyVersionRequest
          * @description Body for one evidence-gated strategy version publish.
@@ -18111,6 +19415,20 @@ export interface components {
             quantile: number;
         };
         /**
+         * QuantilePerformanceResponse
+         * @description Single quantile bucket summary.
+         */
+        QuantilePerformanceResponse: {
+            /** Annual Return */
+            annual_return: number;
+            /** Avg Count */
+            avg_count: number;
+            /** Mean Period Return */
+            mean_period_return: number;
+            /** Quantile */
+            quantile: number;
+        };
+        /**
          * QueryClockBoundaryResponse
          * @description Current server-side ``QueryClock`` temporal visibility boundary.
          */
@@ -18125,6 +19443,16 @@ export interface components {
         };
         /** @enum {string} */
         QueryPhase: "PRE_OPEN" | "POST_CLOSE";
+        /**
+         * RankAutocorrPointResponse
+         * @description Cross-sectional signal rank autocorrelation at a lag.
+         */
+        RankAutocorrPointResponse: {
+            /** Autocorr */
+            autocorr: number;
+            /** Lag */
+            lag: number;
+        };
         /**
          * ReactivateStrategyRequest
          * @description Reactivate one published version with an optimistic pointer CAS guard.
@@ -18177,6 +19505,8 @@ export interface components {
              */
             status: "ready" | "not_ready";
         };
+        /** @enum {string} */
+        RebalanceFreqParam: "daily" | "weekly" | "monthly";
         /**
          * ReconcilePaperSessionBody
          * @description Request one exact EOD reconciliation.
@@ -18360,6 +19690,22 @@ export interface components {
             transitions: components["schemas"]["RegimeTransitionResponse"][];
         };
         /**
+         * RegimeIcPointResponse
+         * @description Factor IC and long-only excess segmented by market/macro regime.
+         */
+        RegimeIcPointResponse: {
+            /** Days */
+            days: number;
+            /** Ic Ir */
+            ic_ir: number;
+            /** Long Only Excess Annual */
+            long_only_excess_annual: number;
+            /** Mean Ic */
+            mean_ic: number;
+            /** Regime */
+            regime: string;
+        };
+        /**
          * RegimeIndicatorResponse
          * @description One normalized input used by the frozen regime model.
          */
@@ -18390,6 +19736,26 @@ export interface components {
             position_ratio: number;
             /** Score */
             score: number;
+        };
+        /**
+         * RegimePerformanceRowResponse
+         * @description Market regime performance slice.
+         */
+        RegimePerformanceRowResponse: {
+            /** Annual Return Pct */
+            annual_return_pct: number;
+            /** Annual Volatility Pct */
+            annual_volatility_pct: number;
+            /** Days */
+            days: number;
+            /** Max Drawdown Pct */
+            max_drawdown_pct: number;
+            /** Regime */
+            regime: string;
+            /** Sharpe */
+            sharpe: number;
+            /** Win Rate Pct */
+            win_rate_pct: number;
         };
         /**
          * RegimeTransitionResponse
@@ -18731,6 +20097,8 @@ export interface components {
          * @description One saved research conclusion bound to explicit compared run identities.
          */
         ResearchJudgmentResponse: {
+            /** Baseline Run Id */
+            baseline_run_id?: string | null;
             /**
              * Created At
              * Format: date-time
@@ -18740,20 +20108,30 @@ export interface components {
             judgment: string;
             /** Judgment Id */
             judgment_id: string;
+            /** Pinned Date */
+            pinned_date?: string | null;
             /** Run Ids */
             run_ids: string[];
             /** Schema Version */
             schema_version: number;
+            /** Selected End Date */
+            selected_end_date?: string | null;
+            /** Selected Start Date */
+            selected_start_date?: string | null;
             /** Strategy Id */
             strategy_id?: string | null;
             /** Strategy Version */
             strategy_version?: number | null;
+            /** Variant Run Id */
+            variant_run_id?: string | null;
         };
         /**
          * ResearchJudgmentSummaryResponse
          * @description Compact judgment summary for the reopen list.
          */
         ResearchJudgmentSummaryResponse: {
+            /** Baseline Run Id */
+            baseline_run_id?: string | null;
             /**
              * Created At
              * Format: date-time
@@ -18763,12 +20141,20 @@ export interface components {
             judgment: string;
             /** Judgment Id */
             judgment_id: string;
+            /** Pinned Date */
+            pinned_date?: string | null;
             /** Run Ids */
             run_ids: string[];
+            /** Selected End Date */
+            selected_end_date?: string | null;
+            /** Selected Start Date */
+            selected_start_date?: string | null;
             /** Strategy Id */
             strategy_id?: string | null;
             /** Strategy Version */
             strategy_version?: number | null;
+            /** Variant Run Id */
+            variant_run_id?: string | null;
         };
         /**
          * ResumeRunResponse
@@ -18905,6 +20291,34 @@ export interface components {
             content_hash: string;
         };
         /**
+         * RollingIrPointResponse
+         * @description Single date on the daily IC / rolling IR curve.
+         */
+        RollingIrPointResponse: {
+            /** Ic */
+            ic?: number | null;
+            /** Rolling Ir */
+            rolling_ir?: number | null;
+            /** Trade Date */
+            trade_date: string;
+        };
+        /**
+         * RollingMetricPointResponse
+         * @description Single rolling 60d/120d Sharpe & Beta point.
+         */
+        RollingMetricPointResponse: {
+            /** Rolling Beta 60D */
+            rolling_beta_60d?: number | null;
+            /** Rolling Excess 60D Pct */
+            rolling_excess_60d_pct?: number | null;
+            /** Rolling Sharpe 120D */
+            rolling_sharpe_120d?: number | null;
+            /** Rolling Sharpe 60D */
+            rolling_sharpe_60d?: number | null;
+            /** Trade Date */
+            trade_date: string;
+        };
+        /**
          * RunResponse
          * @description 运行记录响应.
          */
@@ -19039,6 +20453,26 @@ export interface components {
             turnover: number;
             /** Valuation Snapshot Id */
             valuation_snapshot_id: string;
+        };
+        /**
+         * SchemaFieldDocResponse
+         * @description Single Lake v2 field reference entry.
+         */
+        SchemaFieldDocResponse: {
+            /** Dataset */
+            dataset: string;
+            /** Label */
+            label: string;
+            /** Name */
+            name: string;
+            /** Namespace */
+            namespace: string;
+            /** Pit Rule */
+            pit_rule: string;
+            /** Unit */
+            unit: string;
+            /** Wave */
+            wave: string;
         };
         /**
          * SelectionCandidateResponse
@@ -19565,6 +20999,32 @@ export interface components {
             passed: boolean;
         };
         /**
+         * StrategyBlock2DraftResponse
+         * @description Handoff draft payload for Strategy Studio Block 2.
+         */
+        StrategyBlock2DraftResponse: {
+            asset_class: components["schemas"]["AssetClassParam"];
+            combine_method: components["schemas"]["CombineMethodParam"];
+            /** Composite Expression */
+            composite_expression: string;
+            /** Factors */
+            factors: components["schemas"]["StrategyBlock2FactorResponse"][];
+            /** Holding Period */
+            holding_period: number;
+        };
+        /**
+         * StrategyBlock2FactorResponse
+         * @description Single weighted factor entry inside a Strategy Studio Block 2 handoff draft.
+         */
+        StrategyBlock2FactorResponse: {
+            /** Expression */
+            expression: string;
+            /** Name */
+            name: string;
+            /** Weight */
+            weight: number;
+        };
+        /**
          * StrategyGovernanceEventResponse
          * @description Exact append-only decision or activation event projection.
          */
@@ -19882,6 +21342,7 @@ export interface components {
              */
             reason: string;
         };
+        SweepParamValue: number | string;
         /**
          * SystemDataHealthResponse
          * @description Full System v2 data health payload for ``GET /api/v1/system/data-health``.
@@ -19950,6 +21411,22 @@ export interface components {
             status: "running";
             /** Version */
             version: string;
+        };
+        /**
+         * TearsheetAnalyticsResponse
+         * @description Extended 5-dimension tearsheet analytics.
+         */
+        TearsheetAnalyticsResponse: {
+            /** Capacity Curve */
+            capacity_curve?: components["schemas"]["CapacityCurvePointResponse"][];
+            /** Monthly Returns */
+            monthly_returns: components["schemas"]["MonthlyReturnRowResponse"][];
+            /** Regime Performance */
+            regime_performance: components["schemas"]["RegimePerformanceRowResponse"][];
+            /** Rolling Metrics */
+            rolling_metrics: components["schemas"]["RollingMetricPointResponse"][];
+            /** Top Drawdowns */
+            top_drawdowns: components["schemas"]["DrawdownAnatomyResponse"][];
         };
         /**
          * TechnicalAnalysisConflictResponse
@@ -20484,6 +21961,34 @@ export interface components {
             turnover_rate?: number | null;
         };
         /**
+         * TradableMaskSummaryResponse
+         * @description Breakdown of rows filtered out by the A-share tradable mask.
+         */
+        TradableMaskSummaryResponse: {
+            /** Eligible Rows */
+            eligible_rows: number;
+            /** Excluded Board */
+            excluded_board: number;
+            /** Excluded Earnings Loss */
+            excluded_earnings_loss: number;
+            /** Excluded Holder Reduce */
+            excluded_holder_reduce: number;
+            /** Excluded Low Adv */
+            excluded_low_adv: number;
+            /** Excluded New Listing */
+            excluded_new_listing: number;
+            /** Excluded One Word Limit */
+            excluded_one_word_limit: number;
+            /** Excluded St */
+            excluded_st: number;
+            /** Excluded Suspended */
+            excluded_suspended: number;
+            /** Excluded Unlock */
+            excluded_unlock: number;
+            /** Total Rows */
+            total_rows: number;
+        };
+        /**
          * TradeIntentResponse
          * @description 交易意图响应.
          */
@@ -20546,6 +22051,11 @@ export interface components {
          */
         TradeResponse: {
             /**
+             * Commission
+             * @description 佣金
+             */
+            commission?: number | null;
+            /**
              * Direction
              * @description 交易方向 (buy/sell)
              * @default
@@ -20594,11 +22104,36 @@ export interface components {
              */
             quantity: number;
             /**
+             * Slippage
+             * @description 滑点成本
+             */
+            slippage?: number | null;
+            /**
+             * Stamp Duty
+             * @description 印花税
+             */
+            stamp_duty?: number | null;
+            /**
+             * Symbol
+             * @description 证券代码
+             */
+            symbol?: string | null;
+            /**
+             * Total Fee
+             * @description 费用合计
+             */
+            total_fee?: number | null;
+            /**
              * Trade Date
              * @description 成交日期 (YYYY-MM-DD)
              * @default
              */
             trade_date: string;
+            /**
+             * Transfer Fee
+             * @description 过户费
+             */
+            transfer_fee?: number | null;
         };
         /**
          * UniverseResponse
@@ -20766,6 +22301,146 @@ export interface components {
             adjustment_id: components["schemas"]["NonBlankStr"];
             /** @description 人工修正原因 */
             reason: components["schemas"]["NonBlankStr"];
+        };
+        /**
+         * WalkForwardFoldResponse
+         * @description Single Walk-Forward fold IS vs OOS result.
+         */
+        WalkForwardFoldResponse: {
+            /** Best Params */
+            best_params: {
+                [key: string]: components["schemas"]["SweepParamValue"];
+            };
+            /** Fold Index */
+            fold_index: number;
+            /** In Sample Sharpe */
+            in_sample_sharpe: number;
+            /** Out Of Sample Annual Return Pct */
+            out_of_sample_annual_return_pct: number;
+            /** Out Of Sample Max Drawdown Pct */
+            out_of_sample_max_drawdown_pct: number;
+            /** Out Of Sample Sharpe */
+            out_of_sample_sharpe: number;
+            /** Test End */
+            test_end: string;
+            /** Test Start */
+            test_start: string;
+            /** Train End */
+            train_end: string;
+            /** Train Start */
+            train_start: string;
+        };
+        /**
+         * WalkForwardRequestBody
+         * @description Flexible Walk-Forward Purge/Embargo request (zero 96m/37m hard gates).
+         */
+        WalkForwardRequestBody: {
+            /** As Of Date */
+            as_of_date?: string | null;
+            /** @default stock */
+            asset_class: components["schemas"]["AssetClassParam"];
+            /**
+             * Embargo Days
+             * @default 5
+             */
+            embargo_days: number;
+            /**
+             * End Date
+             * Format: date
+             */
+            end_date: string;
+            /**
+             * Expanding
+             * @default false
+             */
+            expanding: boolean;
+            /** Expression Template */
+            expression_template: string;
+            /**
+             * Impact Y
+             * @default 0.25
+             */
+            impact_y: number;
+            /**
+             * Initial Cash
+             * @default 1000000
+             */
+            initial_cash: number;
+            /** Instrument Ids */
+            instrument_ids?: number[] | null;
+            mask?: components["schemas"]["FactorMaskConfigRequest"];
+            /**
+             * Max Adv Participation
+             * @default 0.05
+             */
+            max_adv_participation: number;
+            /**
+             * Param Name
+             * @default top_k
+             */
+            param_name: string;
+            /** Param Values */
+            param_values?: components["schemas"]["SweepParamValue"][];
+            preprocess?: components["schemas"]["FactorPreprocessConfigRequest"];
+            /** @default next_open */
+            price_mode: components["schemas"]["PriceModeParam"];
+            /**
+             * Purge Days
+             * @default 5
+             */
+            purge_days: number;
+            /** @default weekly */
+            rebalance_freq: components["schemas"]["RebalanceFreqParam"];
+            /**
+             * Start Date
+             * Format: date
+             */
+            start_date: string;
+            /** Step Days */
+            step_days?: number | null;
+            /**
+             * Strategy Family
+             * @default adhoc_walk_forward
+             */
+            strategy_family: string;
+            /**
+             * Test Days
+             * @default 60
+             */
+            test_days: number;
+            /**
+             * Top K
+             * @default 20
+             */
+            top_k: number;
+            /**
+             * Train Days
+             * @default 244
+             */
+            train_days: number;
+        };
+        /**
+         * WalkForwardResponse
+         * @description Aggregated Walk-Forward validation & DSR response.
+         */
+        WalkForwardResponse: {
+            /** Combined Oos Return Pct */
+            combined_oos_return_pct: number;
+            /** Combined Oos Sharpe */
+            combined_oos_sharpe: number;
+            dsr: components["schemas"]["DeflatedSharpeResponse"];
+            /** Elapsed Ms */
+            elapsed_ms: number;
+            /** Folds */
+            folds: components["schemas"]["WalkForwardFoldResponse"][];
+            /** Is Oos Sharpe Ratio */
+            is_oos_sharpe_ratio: number;
+            /** Oos Positive Fold Ratio */
+            oos_positive_fold_ratio: number;
+            /** Oos Sharpe Mean */
+            oos_sharpe_mean: number;
+            /** Oos Sharpe Median */
+            oos_sharpe_median: number;
         };
         /**
          * WatchlistAlertResponse
@@ -22869,6 +24544,186 @@ export interface operations {
             };
         };
     };
+    backtests_compute_capacity_curve: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CapacityCurveRequestBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_CapacityCurveResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    backtests_run_fast_screen: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FastScreenRequestBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_FastScreenResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     backtests_get_historical_coverage: {
         parameters: {
             query: {
@@ -23092,6 +24947,182 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIResponse_DataLineageGraphResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    backtests_run_parameter_sweep: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ParameterSweepRequestBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_ParameterSweepResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    backtests_list_classic_recipes: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_tuple_ClassicBacktestRecipeResponse__________"];
                 };
             };
             /** @description Bad request */
@@ -24781,6 +26812,8 @@ export interface operations {
                 start_date?: string | null;
                 /** @description 结束日期(含) */
                 end_date?: string | null;
+                /** @description 精确单日成交与逐项费用筛选(YYYY-MM-DD) */
+                trade_date?: string | null;
                 /** @description 每页数量 */
                 limit?: number;
                 /** @description 偏移量 */
@@ -24804,6 +26837,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIResponse_list_TradeResponse__"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    backtests_run_walk_forward: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WalkForwardRequestBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_WalkForwardResponse_"];
                 };
             };
             /** @description Bad request */
@@ -35530,6 +37653,448 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIResponse_list_FactorDescriptorResponse__"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    research_combine_factors: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FactorCombineRequestBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_FactorCombineResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    research_compute_factor_correlation_matrix: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FactorCorrelationRequestBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_FactorCorrelationMatrixResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    research_evaluate_factor_expression: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FactorEvaluateRequestBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_FactorEvaluateResponse_"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    research_list_factor_presets: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_tuple_FactorLabPresetResponse__________"];
+                };
+            };
+            /** @description Bad request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request or domain validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Structured Ditto API error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    research_get_factor_schema_dictionary: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional fail-closed assertion that the client targets the v1 HTTP contract. Omit when no assertion is required. */
+                "X-Ditto-API-Contract-Version"?: "v1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIResponse_FactorSchemaDictionaryResponse_"];
                 };
             };
             /** @description Bad request */

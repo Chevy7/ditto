@@ -149,20 +149,22 @@ class TestDependencyDagValid:
     ) -> None:
         """Dependencies should reference specs or known data column prefixes."""
         valid_refs = set(ALL_FACTOR_SPECS.keys())
+        known_prefixes = (
+            "market.",
+            "fundamentals.",
+            "capital.",
+            "benchmark.",
+            "eq.",
+            "fin.",
+            "etf.",
+            "macro.",
+        )
         for spec_id, spec in ALL_FACTOR_SPECS.items():
             for dep in spec.dependencies:
                 is_internal = dep in valid_refs
-                is_market = dep.startswith("market.")
-                is_fundamental = dep.startswith("fundamentals.")
-                is_capital = dep.startswith("capital.")
-                is_benchmark = dep.startswith("benchmark.")
-                assert (
-                    is_internal
-                    or is_market
-                    or is_fundamental
-                    or is_capital
-                    or is_benchmark
-                ), f"{spec_id} references unknown dependency: {dep}"
+                assert is_internal or dep.startswith(known_prefixes), (
+                    f"{spec_id} references unknown dependency: {dep}"
+                )
 
 
 class TestTopologicalOrder:
@@ -170,14 +172,19 @@ class TestTopologicalOrder:
 
     def test_dependencies_precede_dependents(self) -> None:
         """Each dependency must appear in ALL_FACTOR_SPECS."""
+        known_prefixes = (
+            "market.",
+            "fundamentals.",
+            "capital.",
+            "benchmark.",
+            "eq.",
+            "fin.",
+            "etf.",
+            "macro.",
+        )
         for spec_id, spec in ALL_FACTOR_SPECS.items():
             for dep in spec.dependencies:
-                if (
-                    dep.startswith("market.")
-                    or dep.startswith("fundamentals.")
-                    or dep.startswith("capital.")
-                    or dep.startswith("benchmark.")
-                ):
+                if dep.startswith(known_prefixes):
                     continue  # external data columns
                 assert dep in ALL_FACTOR_SPECS, (
                     f"{spec_id} depends on '{dep}' which is not in ALL_FACTOR_SPECS"

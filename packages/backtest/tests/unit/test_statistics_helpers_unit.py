@@ -159,16 +159,16 @@ class TestAnnualizedReturn:
     """annualized_return 精确值验证."""
 
     def test_one_year_positive(self) -> None:
-        # 252 天，total_return = 0.10 → ann = 10%
-        result = annualized_return(0.10, 252)
+        # 244 天 (A 股年化口径)，total_return = 0.10 → ann = 10%
+        result = annualized_return(0.10, 244)
         assert result == pytest.approx(10.0, rel=1e-6)
 
     def test_one_year_negative(self) -> None:
-        result = annualized_return(-0.20, 252)
+        result = annualized_return(-0.20, 244)
         assert result == pytest.approx(-20.0, rel=1e-6)
 
     def test_zero_total_return(self) -> None:
-        result = annualized_return(0.0, 252)
+        result = annualized_return(0.0, 244)
         assert result == pytest.approx(0.0)
 
     def test_zero_days_returns_zero(self) -> None:
@@ -180,22 +180,22 @@ class TestAnnualizedReturn:
         assert result == 0.0
 
     def test_half_year(self) -> None:
-        # 126 天，total_return = 0.05
-        # ann = (1.05)^(252/126) - 1 = 1.05^2 - 1 = 0.1025 → 10.25%
-        result = annualized_return(0.05, 126)
+        # 122 天，total_return = 0.05
+        # ann = (1.05)^(244/122) - 1 = 1.05^2 - 1 = 0.1025 → 10.25%
+        result = annualized_return(0.05, 122)
         assert result == pytest.approx(10.25, rel=1e-4)
 
     def test_one_day(self) -> None:
         # 1 天，total_return = 0.001
-        # ann = (1.001)^252 - 1 ≈ 0.2862 → 28.62%
+        # ann = (1.001)^244 - 1 ≈ 0.2762 → 27.62%
         result = annualized_return(0.001, 1)
         assert result > 0
         assert result < 100  # sanity check
 
     def test_two_years(self) -> None:
-        # 504 天，total_return = 0.21
-        # ann = (1.21)^(252/504) - 1 = 1.21^0.5 - 1 = sqrt(1.21) - 1 = 0.1 → 10%
-        result = annualized_return(0.21, 504)
+        # 488 天，total_return = 0.21
+        # ann = (1.21)^(244/488) - 1 = 1.21^0.5 - 1 = sqrt(1.21) - 1 = 0.1 → 10%
+        result = annualized_return(0.21, 488)
         assert result == pytest.approx(10.0, rel=1e-4)
 
 
@@ -216,9 +216,9 @@ class TestAnnualizedVolatility:
     def test_two_elements(self) -> None:
         # returns = [0.01, -0.01], n=2
         # mean = 0, variance = ((0.01)^2 + (-0.01)^2) / (2-1) = 0.0002
-        # ann_vol = sqrt(0.0002) * sqrt(252) * 100
+        # ann_vol = sqrt(0.0002) * sqrt(244) * 100
         result = annualized_volatility([0.01, -0.01])
-        expected = math.sqrt(0.0002) * math.sqrt(252) * 100
+        expected = math.sqrt(0.0002) * math.sqrt(244) * 100
         assert result == pytest.approx(expected)
 
     def test_constant_returns_zero_volatility(self) -> None:
@@ -239,7 +239,7 @@ class TestAnnualizedVolatility:
         # deviations: [-0.01, 0, 0.01], sum of sq = 0.0001 + 0 + 0.0001 = 0.0002
         # variance = 0.0002 / 2 = 0.0001
         assert variance == pytest.approx(0.0001)
-        expected = math.sqrt(variance) * math.sqrt(252) * 100
+        expected = math.sqrt(variance) * math.sqrt(244) * 100
         result = annualized_volatility(returns)
         assert result == pytest.approx(expected)
 
@@ -273,7 +273,7 @@ class TestSortinoRatio:
         # downside_var = ((-0.02)^2 + (-0.01)^2) / (n - 1)
         #               = (0.0004 + 0.0001) / 4 = 0.000125
         downside_var = (0.0004 + 0.0001) / (n - 1)
-        downside_dev = math.sqrt(downside_var) * math.sqrt(252) * 100
+        downside_dev = math.sqrt(downside_var) * math.sqrt(244) * 100
         ann_ret = 15.0
         expected = ann_ret / downside_dev
         result = sortino_ratio(returns, ann_ret)
@@ -284,7 +284,7 @@ class TestSortinoRatio:
         returns = [-0.01, -0.02, -0.01]
         n = 3
         downside_var = (0.0001 + 0.0004 + 0.0001) / (n - 1)
-        downside_dev = math.sqrt(downside_var) * math.sqrt(252) * 100
+        downside_dev = math.sqrt(downside_var) * math.sqrt(244) * 100
         ann_ret = -10.0
         expected = ann_ret / downside_dev
         result = sortino_ratio(returns, ann_ret)
@@ -401,8 +401,8 @@ class TestComputeTrackingError:
         # excess = [0.01, -0.01]
         # mean_excess = 0.0
         # te_var = (0.01^2 + (-0.01)^2) / (2-1) = 0.0002
-        # te = sqrt(0.0002) * sqrt(252) * 100
-        expected = math.sqrt(0.0002) * math.sqrt(252) * 100
+        # te = sqrt(0.0002) * sqrt(244) * 100
+        expected = math.sqrt(0.0002) * math.sqrt(244) * 100
         result = compute_tracking_error(port, bench, 2)
         assert result == pytest.approx(expected)
 
@@ -463,9 +463,9 @@ class TestComputeBetaAndBenchAnn:
         bench = [0.01, 0.01]
         bench_navs = (100.0, 102.01)
         # bench_total = 102.01/100 - 1 = 0.0201
-        # bench_ann = (1.0201)^(252/2) - 1) * 100
+        # bench_ann = (1.0201)^(244/2) - 1) * 100
         _, bench_ann = compute_beta_and_bench_ann(bench, bench, bench_navs, 2)
-        expected = ((1.0201) ** 126 - 1) * 100
+        expected = ((1.0201) ** 122 - 1) * 100
         assert bench_ann == pytest.approx(expected, rel=1e-4)
 
     def test_zero_bench_initial_nav(self) -> None:

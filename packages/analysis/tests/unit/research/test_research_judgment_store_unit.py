@@ -201,3 +201,48 @@ def test_run_order_is_preserved_for_the_reader() -> None:
         "sys-fx-nav-002",
         "sys-fx-nav-001",
     ]
+
+
+def test_interval_and_pinned_date_produce_distinct_judgment_ids_and_roundtrip(
+    store: SQLiteResearchJudgmentStore,
+) -> None:
+    """Same run_ids under different date windows persist independently and reopen."""
+    j1 = ResearchJudgment(
+        run_ids=("run-base", "run-var"),
+        judgment="Bear phase drawdown shallower",
+        created_at=_CREATED,
+        baseline_run_id="run-base",
+        variant_run_id="run-var",
+        selected_start_date="2024-01-02",
+        selected_end_date="2024-06-28",
+        pinned_date="2024-03-15",
+    )
+    j2 = ResearchJudgment(
+        run_ids=("run-base", "run-var"),
+        judgment="Bear phase drawdown shallower",
+        created_at=_CREATED,
+        baseline_run_id="run-base",
+        variant_run_id="run-var",
+        selected_start_date="2024-07-01",
+        selected_end_date="2024-12-31",
+        pinned_date="2024-09-20",
+    )
+    assert j1.judgment_id != j2.judgment_id
+
+    s1 = store.save(j1)
+    s2 = store.save(j2)
+    assert store.get(s1.judgment_id) == j1
+    assert store.get(s2.judgment_id) == j2
+    assert s1.selected_start_date == "2024-01-02"
+    assert s1.pinned_date == "2024-03-15"
+    assert s2.selected_end_date == "2024-12-31"
+
+    # Legacy v1 judgment without window fields keeps exact pre-upgrade payload
+    legacy = ResearchJudgment(
+        run_ids=("run-base", "run-var"),
+        judgment="Bear phase drawdown shallower",
+        created_at=_CREATED,
+    )
+    assert "selected_start_date" not in legacy.canonical_payload
+    assert legacy.judgment_id != j1.judgment_id
+    assert store.save(legacy) == legacy

@@ -12,6 +12,7 @@ from ditto_features.expression.ast import (
     ExpressionNode,
     FeatureRefNode,
     IdentifierNode,
+    LetBlockNode,
     NumberNode,
     StringNode,
     UnaryOpNode,
@@ -40,6 +41,10 @@ _WINDOW_FUNCTIONS = frozenset(
         "ts_cov",
         "ts_ema",
         "ts_decay_linear",
+        "ts_slope",
+        "ts_r2",
+        "ts_skew",
+        "ts_zscore",
     }
 )
 
@@ -62,6 +67,10 @@ _ROLLING_WINDOW_FUNCTIONS = frozenset(
         "ts_cov",
         "ts_ema",
         "ts_decay_linear",
+        "ts_slope",
+        "ts_r2",
+        "ts_skew",
+        "ts_zscore",
     }
 )
 
@@ -84,6 +93,9 @@ _NUMERIC_FIRST_ARG_OPERATORS = frozenset(
         "cs_zscore",
         "cs_demean",
         "cs_winsorize",
+        "cs_winsorize_mad",
+        "cs_fill_industry_median",
+        "cs_neutralize",
         "ts_mean",
         "ts_sum",
         "ts_std",
@@ -99,6 +111,10 @@ _NUMERIC_FIRST_ARG_OPERATORS = frozenset(
         "ts_cov",
         "ts_ema",
         "ts_decay_linear",
+        "ts_slope",
+        "ts_r2",
+        "ts_skew",
+        "ts_zscore",
         "ts_delay",
         "ts_delta",
         "ts_pct_change",
@@ -144,14 +160,34 @@ def analyze_expression(expression: ExpressionNode) -> Analysis:
     )
 
 
+def _visit_let_block(
+    node: LetBlockNode,
+    dependencies: OrderedDict[str, None],
+    operators: OrderedDict[str, None],
+    locals_map: dict[str, int],
+) -> int:
+    scoped = dict(locals_map)
+    max_binding_lookback = 0
+    for binding in node.bindings:
+        binding_lb = _visit_expression(binding.value, dependencies, operators, scoped)
+        scoped[binding.name] = binding_lb
+        max_binding_lookback = max(max_binding_lookback, binding_lb)
+    body_lb = _visit_expression(node.body, dependencies, operators, scoped)
+    return max(max_binding_lookback, body_lb)
+
+
 def _visit_expression(
     node: ExpressionNode,
     dependencies: OrderedDict[str, None],
     operators: OrderedDict[str, None],
+    local_lookbacks: dict[str, int] | None = None,
 ) -> int:
+    locals_map = local_lookbacks if local_lookbacks is not None else {}
     lookback = 0
     match node:
         case IdentifierNode(name=name):
+            if name in locals_map:
+                return locals_map[name]
             dependencies.setdefault(name, None)
         case ColumnRefNode(dataset=dataset, column=column):
             dependencies.setdefault(f"{dataset}.{column}", None)
@@ -160,17 +196,17 @@ def _visit_expression(
         case NumberNode() | StringNode():
             pass
         case UnaryOpNode(operand=operand):
-            lookback = _visit_expression(operand, dependencies, operators)
+            lookback = _visit_expression(operand, dependencies, operators, locals_map)
         case BinaryOpNode(left=left, right=right):
             lookback = max(
-                _visit_expression(left, dependencies, operators),
-                _visit_expression(right, dependencies, operators),
+                _visit_expression(left, dependencies, operators, locals_map),
+                _visit_expression(right, dependencies, operators, locals_map),
             )
         case CallNode(name=name, arguments=arguments):
             operators.setdefault(name, None)
             child_lookback = max(
                 (
-                    _visit_expression(argument, dependencies, operators)
+                    _visit_expression(argument, dependencies, operators, locals_map)
                     for argument in arguments
                 ),
                 default=0,
@@ -179,6 +215,8 @@ def _visit_expression(
             lookback = (
                 child_lookback + op_lookback if op_lookback > 0 else child_lookback
             )
+        case LetBlockNode():
+            lookback = _visit_let_block(node, dependencies, operators, locals_map)
     return lookback
 
 
@@ -240,6 +278,10 @@ def _check_types(
     elif isinstance(node, BinaryOpNode):
         _check_types(node.left, warnings)
         _check_types(node.right, warnings)
+    elif isinstance(node, LetBlockNode):
+        for binding in node.bindings:
+            _check_types(binding.value, warnings)
+        _check_types(node.body, warnings)
 
 
 def _check_call_types(

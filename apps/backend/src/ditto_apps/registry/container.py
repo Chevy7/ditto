@@ -25,6 +25,7 @@ from .infra.trading_storage import TradingStorageProvider
 from .next_day_plan import NextDayPlanCompositionProvider
 from .research_case import ResearchCaseCompositionProvider
 from .research_judgment import ResearchJudgmentCompositionProvider
+from .validation import ValidationCompositionProvider
 
 __all__ = ["Container", "make_app_container", "make_async_app_container"]
 
@@ -44,6 +45,7 @@ def _get_base_providers(*, read_only_metadata: bool = False) -> tuple[Provider, 
         ResearchCaseCompositionProvider(),  # Analysis→Application handoff adapter
         NextDayPlanCompositionProvider(),  # Analysis→Application 计划记录适配
         ResearchJudgmentCompositionProvider(),  # Analysis→Application 研究判断适配
+        ValidationCompositionProvider(),  # Analysis→Application 防过拟合校验适配
         # Analysis→Application 账户期间复盘适配
         AccountPeriodReviewCompositionProvider(),
         *get_app_providers(),  # App 层

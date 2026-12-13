@@ -18,6 +18,7 @@ from ditto_backtest.statistics_returns import (
     TRADING_DAYS_PER_YEAR,
     annualized_return,
     annualized_volatility,
+    arithmetic_sharpe_ratio,
     daily_returns_from_navs,
     drawdown_analysis,
     safe_ratio,
@@ -80,7 +81,7 @@ def compute_alpha_statistics(
 
     ann_ret = annualized_return(total_ret, total_days)
     ann_vol = annualized_volatility(daily_returns)
-    sharpe = ann_ret / ann_vol if ann_vol > 0 else 0.0
+    sharpe = arithmetic_sharpe_ratio(daily_returns)
     sortino = sortino_ratio(daily_returns, ann_ret)
     max_dd, max_dd_dur = drawdown_analysis(performance_navs)
     calmar = ann_ret / abs(max_dd) if max_dd != 0 else 0.0
@@ -114,6 +115,7 @@ def compute_alpha_statistics(
         total_fees=cost.total_fees,
         net_return_after_cost=net_return_after_cost,
         cost_drag=cost.cost_drag,
+        total_slippage=cost.total_slippage,
     )
 
 

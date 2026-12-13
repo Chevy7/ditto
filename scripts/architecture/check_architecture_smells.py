@@ -186,6 +186,23 @@ APPS_REGISTRY_COMPOSITION_ALLOWANCES = (
         ),
     ),
     CompositionImportAllowance(
+        path="apps/backend/src/ditto_apps/registry/validation.py",
+        allowed_modules=frozenset(
+            {
+                "ditto_analysis.validation.cscv_pbo",
+                "ditto_analysis.validation.deflated_sharpe",
+                "ditto_analysis.validation.walk_forward",
+            }
+        ),
+        owner="apps validation statistics composition adapter",
+        reason=(
+            "The composition root binds isolated Analysis validation math "
+            + "(DSR, CSCV PBO, Purge/Embargo Walk-Forward) to the "
+            + "Application ValidationToolsPort; ordinary application "
+            + "processes never import Analysis."
+        ),
+    ),
+    CompositionImportAllowance(
         path="apps/backend/src/ditto_apps/registry/account_review.py",
         allowed_modules=frozenset(
             {
@@ -404,7 +421,6 @@ APPS_REGISTRY_COMPOSITION_ALLOWANCES = (
                 "ditto_data.services.source_accessor",
                 "ditto_data.sources.fuyao.source",
                 "ditto_data.state.control_store",
-                "ditto_features.compile_cache",
             }
         ),
         owner="apps registry Protocol adapter provider",

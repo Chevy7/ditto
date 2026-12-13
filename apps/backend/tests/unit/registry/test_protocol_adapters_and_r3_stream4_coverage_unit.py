@@ -40,7 +40,6 @@ from ditto_data.state.control_store import (
     LakeCommitRecord,
     StateControlStore,
 )
-from ditto_platform.foundation import SQLiteClient
 from packages.application.tests.lake_v2_test_support import (
     build_lake_fixture,
     seed_instruments,
@@ -301,9 +300,6 @@ class TestProtocolAdapterProvider:
             provider.instrument_store_protocol(fx.store),
             LakeInstrumentStore,
         )
-
-        fake_client = MagicMock(spec=SQLiteClient)
-        assert provider.compile_cache_backend(fake_client) is fake_client
 
         fake_tushare = object()
         fake_accessor = MagicMock(spec=SourceAccessor)

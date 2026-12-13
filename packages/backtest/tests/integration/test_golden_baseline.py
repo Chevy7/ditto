@@ -181,9 +181,9 @@ class TestGoldenBaselineEngine010:
                 )
             ),
             "total_trades": snapshot(9),
-            "annualized_return": snapshot(-16.037508558250934),
+            "annualized_return": snapshot(-15.570288169118584),
             "max_drawdown": snapshot(-1.1256407357205929),
-            "sharpe_ratio": snapshot(-0.6726990448347621),
+            "sharpe_ratio": snapshot(-0.6625360293523481),
             "closed_trades": snapshot(4),
             "win_rate": snapshot(100.0),
         }
@@ -219,9 +219,9 @@ class TestGoldenBaselineEngine010:
                 )
             ),
             "total_trades": snapshot(18),
-            "annualized_return": snapshot(1166.5851854730113),
+            "annualized_return": snapshot(1068.5038219689116),
             "max_drawdown": snapshot(-1.1256407357205929),
-            "sharpe_ratio": snapshot(40.6780293064285),
+            "sharpe_ratio": snapshot(8.860022558258068),
             "closed_trades": snapshot(10),
             "win_rate": snapshot(100.0),
         }
@@ -255,9 +255,9 @@ class TestGoldenBaselineEngine010:
                 )
             ),
             "total_trades": snapshot(6),
-            "annualized_return": snapshot(-59.51348939962793),
+            "annualized_return": snapshot(-58.33449153335831),
             "max_drawdown": snapshot(-1.6824884656469217),
-            "sharpe_ratio": snapshot(-1.9883444783030038),
+            "sharpe_ratio": snapshot(-2.8933781764695166),
             "closed_trades": snapshot(3),
             "win_rate": snapshot(33.33333333333333),
         }
@@ -296,11 +296,11 @@ class TestGoldenBaselineEngine020:
                 )
             ),
             "total_trades": snapshot(7),
-            "annualized_return": snapshot(-19.215350751350456),
+            "annualized_return": snapshot(-18.66625211941715),
             "max_drawdown": snapshot(-1.1581207639697937),
-            "sharpe_ratio": snapshot(-0.7930249158927534),
+            "sharpe_ratio": snapshot(-0.8065272324780726),
             "closed_trades": snapshot(4),
-            "win_rate": snapshot(50.0),
+            "win_rate": snapshot(25.0),
         }
 
     def test_5day_etf_rotation_baseline(
@@ -334,11 +334,11 @@ class TestGoldenBaselineEngine020:
                 )
             ),
             "total_trades": snapshot(11),
-            "annualized_return": snapshot(1173.576816884818),
+            "annualized_return": snapshot(1074.7487230147972),
             "max_drawdown": snapshot(-1.1581207639697937),
-            "sharpe_ratio": snapshot(40.51291151986429),
+            "sharpe_ratio": snapshot(8.79250202441257),
             "closed_trades": snapshot(6),
-            "win_rate": snapshot(66.66666666666666),
+            "win_rate": snapshot(50.0),
         }
 
     def test_3day_etf_trend_swing_baseline(
@@ -370,9 +370,9 @@ class TestGoldenBaselineEngine020:
                 )
             ),
             "total_trades": snapshot(6),
-            "annualized_return": snapshot(-59.51348939962793),
+            "annualized_return": snapshot(-58.33449153335831),
             "max_drawdown": snapshot(-1.6824884656469217),
-            "sharpe_ratio": snapshot(-1.9883444783030038),
+            "sharpe_ratio": snapshot(-2.8933781764695166),
             "closed_trades": snapshot(3),
             "win_rate": snapshot(33.33333333333333),
         }
@@ -411,11 +411,11 @@ class TestGoldenBaselineEngine030:
                 )
             ),
             "total_trades": snapshot(8),
-            "annualized_return": snapshot(-19.278573694435476),
+            "annualized_return": snapshot(-18.72788483907445),
             "max_drawdown": snapshot(-1.1587349288262638),
-            "sharpe_ratio": snapshot(-0.7954078437404197),
+            "sharpe_ratio": snapshot(-0.8094395297043172),
             "closed_trades": snapshot(4),
-            "win_rate": snapshot(50.0),
+            "win_rate": snapshot(25.0),
         }
 
     def test_5day_etf_rotation_baseline(
@@ -449,11 +449,11 @@ class TestGoldenBaselineEngine030:
                 )
             ),
             "total_trades": snapshot(16),
-            "annualized_return": snapshot(1194.4756052295356),
+            "annualized_return": snapshot(1093.4089846338911),
             "max_drawdown": snapshot(-1.1587349288262638),
-            "sharpe_ratio": snapshot(41.13226839368926),
+            "sharpe_ratio": snapshot(8.82696701718468),
             "closed_trades": snapshot(9),
-            "win_rate": snapshot(77.77777777777779),
+            "win_rate": snapshot(66.66666666666666),
         }
 
     def test_3day_etf_trend_swing_baseline(
@@ -485,9 +485,9 @@ class TestGoldenBaselineEngine030:
                 )
             ),
             "total_trades": snapshot(9),
-            "annualized_return": snapshot(-86.74461193996346),
+            "annualized_return": snapshot(-85.86639323970913),
             "max_drawdown": snapshot(-2.5341082296591297),
-            "sharpe_ratio": snapshot(-2.206848254157098),
+            "sharpe_ratio": snapshot(-4.941025381607248),
             "closed_trades": snapshot(5),
             "win_rate": snapshot(20.0),
         }

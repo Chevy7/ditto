@@ -38,8 +38,12 @@ for (const [start, end] of [
 		expect(report.fee_statement).toBeTruthy();
 		const statement = report.fee_statement;
 		expect(statement.fills.length).toBeGreaterThan(2);
-		expect(report.aggregated_trade_stats).not.toHaveProperty("profit_factor");
-		expect(report.aggregated_trade_stats).not.toHaveProperty("avg_win_loss_ratio");
+		// Under net-of-fee trade statistics, flat-price fills paying fees are net losses
+		// (0 wins, positive losses) so profit_factor and avg_win_loss_ratio are 0.
+		expect(report.aggregated_trade_stats.win_trades).toBe(0);
+		expect(report.aggregated_trade_stats.loss_trades).toBeGreaterThan(0);
+		expect(report.aggregated_trade_stats.profit_factor).toBe(0);
+		expect(report.aggregated_trade_stats.avg_win_loss_ratio).toBe(0);
 		let cash = 250000;
 		let fees = 0;
 		const directions = new Set<string>();

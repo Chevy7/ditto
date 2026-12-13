@@ -65,6 +65,10 @@ class MarketSnapshot:
     limit_up: float | None = None
     limit_down: float | None = None
     avg_volume_20d: float | None = None
+    vwap: float | None = None
+    volatility_20d: float | None = None
+    adv_20d: float | None = None
+    is_one_word_limit: bool = False
     execution_gap: str | None = None
     # 提交前已可见的定量参考价。None 表示本笔事前价缺失，由选择参考价定量的
     # 引擎跳过该证券的订单并披露。

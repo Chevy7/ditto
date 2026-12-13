@@ -108,7 +108,6 @@ def test_apps_registry_composition_allowances_are_owned_and_reasoned() -> None:
                 "ditto_data.services.source_accessor",
                 "ditto_data.sources.fuyao.source",
                 "ditto_data.state.control_store",
-                "ditto_features.compile_cache",
             }
         )
     )

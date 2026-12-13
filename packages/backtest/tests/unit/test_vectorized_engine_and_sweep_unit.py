@@ -1,0 +1,365 @@
+"""Unit tests for Track 1 vectorized backtest engine and 2D parameter sweep."""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+
+import numpy as np
+import polars as pl
+import pytest
+from ditto_backtest.vectorized.engine import (
+    VectorizedBacktestEngine,
+    build_panel_from_dataframe,
+)
+from ditto_backtest.vectorized.models import (
+    ParameterAxis,
+    PriceMode,
+    VectorizedBacktestConfig,
+    VectorizedMarketPanel,
+)
+from ditto_backtest.vectorized.parameter_sweep import run_parameter_sweep_2d
+
+
+def _make_panel(
+    t_len: int = 30,
+    n_len: int = 6,
+    *,
+    seed: int = 42,
+) -> tuple[VectorizedMarketPanel, np.ndarray]:
+    rng = np.random.default_rng(seed)
+    dates = tuple(
+        (date(2024, 1, 2) + timedelta(days=i)).isoformat() for i in range(t_len)
+    )
+    inst_ids = tuple(range(1, n_len + 1))
+    rets = rng.normal(0.0005, 0.015, size=(t_len, n_len))
+    # Give instrument 0..1 slight positive drift
+    rets[:, 0] += 0.003
+    rets[:, 1] += 0.002
+    close = np.asarray(10.0 * np.cumprod(1.0 + rets, axis=0), dtype=np.float64)
+    open_p = np.asarray(
+        close * (1.0 + rng.normal(0.0, 0.002, size=(t_len, n_len))), dtype=np.float64
+    )
+    vwap = np.asarray(0.5 * (open_p + close), dtype=np.float64)
+    false_b = np.zeros((t_len, n_len), dtype=np.bool_)
+    adv = np.full((t_len, n_len), 50_000_000.0, dtype=np.float64)
+    vol = np.full((t_len, n_len), 0.02, dtype=np.float64)
+    panel = VectorizedMarketPanel(
+        dates=dates,
+        instrument_ids=inst_ids,
+        open=open_p,
+        close=close,
+        vwap=vwap,
+        is_suspended=false_b.copy(),
+        is_one_word_limit=false_b.copy(),
+        is_limit_up=false_b.copy(),
+        is_limit_down=false_b.copy(),
+        adv_20d=adv,
+        volatility_20d=vol,
+    )
+    # Signal prefers instruments with higher drift
+    signals = np.tile(np.arange(n_len, 0, -1, dtype=np.float64), (t_len, 1))
+    return panel, signals
+
+
+class TestVectorizedEngineMicrostructure:
+    """Verify price modes, limit/suspension masks, square-root impact, and ADV cap."""
+
+    @pytest.mark.parametrize("price_mode", ["next_open", "next_vwap", "close"])
+    def test_price_modes_execute_cleanly_and_conserve_cash(
+        self, price_mode: PriceMode
+    ) -> None:
+        panel, signals = _make_panel(t_len=25, n_len=5)
+        res = VectorizedBacktestEngine().run(
+            panel,
+            signals=signals,
+            config=VectorizedBacktestConfig(
+                initial_cash=1_000_000.0,
+                rebalance_freq="weekly",
+                price_mode=price_mode,
+                top_k=2,
+            ),
+        )
+        assert len(res.nav) == 25
+        assert len(res.daily_returns) == 25
+        assert all(v > 0 for v in res.nav)
+        assert res.total_fees >= 0.0
+        assert res.total_slippage >= 0.0
+        assert res.cost_drag_pct == pytest.approx(
+            (res.total_fees + res.total_slippage) / 1_000_000.0 * 100.0
+        )
+
+    def test_suspended_and_one_word_limit_block_buys_and_hold_sells(self) -> None:
+        panel, _signals = _make_panel(t_len=10, n_len=2)
+        # Day 1: buy inst 0 blocked by one-word limit up
+        is_ow = panel.is_one_word_limit.copy()
+        is_ow[1, 0] = True
+        # Day 6: try to sell inst 1 blocked by suspension
+        is_susp = panel.is_suspended.copy()
+        is_susp[6, 1] = True
+        blocked_panel = VectorizedMarketPanel(
+            dates=panel.dates,
+            instrument_ids=panel.instrument_ids,
+            open=panel.open,
+            close=panel.close,
+            vwap=panel.vwap,
+            is_suspended=is_susp,
+            is_one_word_limit=is_ow,
+            is_limit_up=panel.is_limit_up,
+            is_limit_down=panel.is_limit_down,
+            adv_20d=panel.adv_20d,
+            volatility_20d=panel.volatility_20d,
+        )
+        # Hold inst 0+1 on days 1..5, then rotate to only inst 0 on day 6
+        weights = np.zeros((10, 2), dtype=np.float64)
+        weights[0:5] = [0.5, 0.5]
+        weights[5:] = [1.0, 0.0]
+        res = VectorizedBacktestEngine().run(
+            blocked_panel,
+            target_weights=weights,
+            config=VectorizedBacktestConfig(
+                rebalance_freq="daily",
+                top_k=2,
+                commission_rate=0.0,
+                stamp_duty_rate=0.0,
+                transfer_fee_rate=0.0,
+                base_slippage_bps=0.0,
+                impact_model="none",
+            ),
+        )
+        assert res.blocked_buys >= 1
+        assert res.blocked_sells >= 1
+
+    def test_higher_capital_and_impact_monotonically_increase_cost_drag(self) -> None:
+        panel, signals = _make_panel(t_len=40, n_len=6)
+        eng = VectorizedBacktestEngine()
+        res_small = eng.run(
+            panel,
+            signals=signals,
+            config=VectorizedBacktestConfig(
+                initial_cash=500_000.0,
+                rebalance_freq="daily",
+                top_k=2,
+                impact_model="square_root",
+                impact_y=0.25,
+                max_adv_participation=0.0,
+            ),
+        )
+        res_large = eng.run(
+            panel,
+            signals=signals,
+            config=VectorizedBacktestConfig(
+                initial_cash=20_000_000.0,
+                rebalance_freq="daily",
+                top_k=2,
+                impact_model="square_root",
+                impact_y=0.25,
+                max_adv_participation=0.0,
+            ),
+        )
+        assert res_large.cost_drag_pct > res_small.cost_drag_pct
+        assert res_large.total_return < res_small.total_return
+
+    def test_adv_participation_cap_truncates_oversized_orders(self) -> None:
+        panel, signals = _make_panel(t_len=15, n_len=4)
+        # Tiny ADV = 100,000 CNY, 5% cap = 5,000 CNY per order vs 500,000 target
+        tiny_adv = np.full_like(panel.adv_20d, 100_000.0)
+        low_liq_panel = VectorizedMarketPanel(
+            dates=panel.dates,
+            instrument_ids=panel.instrument_ids,
+            open=panel.open,
+            close=panel.close,
+            vwap=panel.vwap,
+            is_suspended=panel.is_suspended,
+            is_one_word_limit=panel.is_one_word_limit,
+            is_limit_up=panel.is_limit_up,
+            is_limit_down=panel.is_limit_down,
+            adv_20d=tiny_adv,
+            volatility_20d=panel.volatility_20d,
+        )
+        res = VectorizedBacktestEngine().run(
+            low_liq_panel,
+            signals=signals,
+            config=VectorizedBacktestConfig(
+                initial_cash=1_000_000.0,
+                rebalance_freq="weekly",
+                top_k=2,
+                max_adv_participation=0.05,
+            ),
+        )
+        assert res.adv_capped_orders > 0
+
+    def test_build_panel_from_dataframe_roundtrip(self) -> None:
+        rows = [
+            {
+                "trade_date": date(2025, 1, 2) + timedelta(days=t),
+                "instrument_id": i,
+                "adj_close": 10.0 + 0.1 * t + i,
+                "adj_open": 9.9 + 0.1 * t + i,
+                "adv_20d": 1e7,
+                "sig": float(i),
+            }
+            for t in range(10)
+            for i in (1, 2, 3)
+        ]
+        panel, sig = build_panel_from_dataframe(pl.DataFrame(rows), signal_col="sig")
+        assert panel.close.shape == (10, 3)
+        assert sig is not None
+        assert sig.shape == (10, 3)
+
+
+class TestParameterSweep2D:
+    """Verify 5x5 parameter plateau sweep and smoothness scoring."""
+
+    def test_5x5_grid_reuses_panel_and_scores_plateau(self) -> None:
+        panel, signals = _make_panel(t_len=60, n_len=10)
+        sweep = run_parameter_sweep_2d(
+            panel,
+            x_axis=ParameterAxis("top_k", (2, 3, 4, 5, 6)),
+            y_axis=ParameterAxis("rebalance_interval_days", (1, 3, 5, 10, 20)),
+            base_config=VectorizedBacktestConfig(initial_cash=1_000_000.0),
+            base_signals=signals,
+        )
+        assert sweep.trial_count == 25
+        assert len(sweep.cells) == 25
+        assert len(sweep.trial_sharpes) == 25
+        assert 0.0 <= sweep.plateau_smoothness_score <= 1.0
+        assert sweep.best_cell is not None
+        assert sweep.best_cell.sharpe == max(sweep.trial_sharpes)
+        assert sweep.elapsed_ms < 5_000.0
+
+    def test_next_open_uses_adjusted_open_matching_adj_close_scale(self) -> None:
+        """Regression #1: never mix adj_close with raw unadjusted open."""
+        rows = [
+            {
+                "trade_date": date(2025, 1, 2) + timedelta(days=t),
+                "instrument_id": 1,
+                "open": 10.0,
+                "close": 10.0,
+                "adj_close": 50.0,
+                "eq.open": 50.0,
+                "eq.vwap": 50.0,
+                "adv_20d": 1e8,
+                "sig": 1.0 if t % 2 == 0 else -1.0,
+            }
+            for t in range(10)
+        ]
+        panel, sig = build_panel_from_dataframe(pl.DataFrame(rows), signal_col="sig")
+        res = VectorizedBacktestEngine().run(
+            panel,
+            signals=sig,
+            config=VectorizedBacktestConfig(
+                initial_cash=1_000_000.0,
+                rebalance_freq="daily",
+                price_mode="next_open",
+                top_k=1,
+                commission_rate=0.0,
+                stamp_duty_rate=0.0,
+                transfer_fee_rate=0.0,
+                base_slippage_bps=0.0,
+                impact_y=0.0,
+                is_etf=True,
+            ),
+        )
+        assert all(abs(nav - 1_000_000.0) < 1e-6 for nav in res.nav)
+
+    def test_extreme_low_adv_sell_slippage_capped_and_inf_weight_sanitized(
+        self,
+    ) -> None:
+        """Regression #9: sell slippage capped non-negative; inf weights finite."""
+        panel, _ = _make_panel(t_len=6, n_len=2)
+        low_adv_panel = VectorizedMarketPanel(
+            dates=panel.dates,
+            instrument_ids=panel.instrument_ids,
+            open=panel.open,
+            close=panel.close,
+            vwap=panel.vwap,
+            is_suspended=panel.is_suspended,
+            is_one_word_limit=panel.is_one_word_limit,
+            is_limit_up=panel.is_limit_up,
+            is_limit_down=panel.is_limit_down,
+            adv_20d=np.full_like(panel.adv_20d, 20.0),
+            volatility_20d=np.full_like(panel.volatility_20d, 0.05),
+        )
+        weights = np.array(
+            [[1.0, 0.0], [0.0, 0.0], [1.0, 0.0], [0.0, 0.0], [np.inf, 0.0], [0.0, 0.0]]
+        )
+        res = VectorizedBacktestEngine().run(
+            low_adv_panel,
+            target_weights=weights,
+            config=VectorizedBacktestConfig(
+                initial_cash=1_000_000.0,
+                rebalance_freq="daily",
+                price_mode="close",
+                max_adv_participation=0.0,
+                impact_y=0.5,
+                is_etf=True,
+            ),
+        )
+        assert all(np.isfinite(nav) and nav >= 0.0 for nav in res.nav)
+        assert np.isfinite(res.total_slippage)
+
+    def test_next_open_is_not_blocked_by_eod_close_limit_flags(self) -> None:
+        """Regression #19: next_open ignores EOD close limit flags if not one-word."""
+        panel, _ = _make_panel(t_len=5, n_len=2)
+        eod_limit_panel = VectorizedMarketPanel(
+            dates=panel.dates,
+            instrument_ids=panel.instrument_ids,
+            open=panel.open,
+            close=panel.close,
+            vwap=panel.vwap,
+            is_suspended=panel.is_suspended,
+            is_one_word_limit=np.zeros_like(panel.is_one_word_limit),
+            is_limit_up=np.ones_like(panel.is_limit_up),
+            is_limit_down=np.ones_like(panel.is_limit_down),
+            adv_20d=panel.adv_20d,
+            volatility_20d=panel.volatility_20d,
+        )
+        weights = np.array([[1.0, 0.0], [1.0, 0.0], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]])
+        res = VectorizedBacktestEngine().run(
+            eod_limit_panel,
+            target_weights=weights,
+            config=VectorizedBacktestConfig(
+                initial_cash=100_000.0,
+                rebalance_freq="daily",
+                price_mode="next_open",
+                commission_rate=0.0,
+                stamp_duty_rate=0.0,
+                transfer_fee_rate=0.0,
+                base_slippage_bps=0.0,
+                impact_y=0.0,
+                is_etf=True,
+            ),
+        )
+        assert res.blocked_buys == 0
+        assert res.blocked_sells == 0
+        assert res.total_turnover > 0.0
+
+    def test_parameter_sweep_helper_edge_branches(self) -> None:
+        from ditto_backtest.vectorized.parameter_sweep import (
+            _compute_plateau_smoothness,
+            _downsample_nav,
+            apply_named_param,
+        )
+
+        # Downsampling longer NAV series trims to exact requested count
+        long_nav = tuple(float(i) for i in range(100))
+        sampled = _downsample_nav(long_nav, max_points=10)
+        assert len(sampled) == 10
+        assert sampled[0] == 0.0
+        assert sampled[-1] == 99.0
+
+        # Plateau smoothness handles empty, singleton, constant, and NaN grids
+        assert _compute_plateau_smoothness(np.empty((0, 0), dtype=np.float64)) == 0.0
+        assert _compute_plateau_smoothness(np.array([[1.5]])) == 1.0
+        assert _compute_plateau_smoothness(np.full((2, 2), 2.0)) == 1.0
+        assert (
+            _compute_plateau_smoothness(np.array([[1.0, np.nan], [np.nan, 2.0]])) == 1.0
+        )
+
+        # apply_named_param handles slippage, impact_y, and unknown axis safely
+        base = VectorizedBacktestConfig()
+        assert (
+            apply_named_param(base, "base_slippage_bps", 7.5).base_slippage_bps == 7.5
+        )
+        assert apply_named_param(base, "impact_y", 0.25).impact_y == 0.25
+        assert apply_named_param(base, "unknown_axis", 42) == base

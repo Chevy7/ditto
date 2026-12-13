@@ -50,3 +50,23 @@
   - 任意跨 `eq`/`fin`/`etf`/`macro` 表达式通过未来哨兵防前视测试；多因子合成（等权/ICIR/正交）与 Drop-One 归因通过手算基准验证；研究判断创建与读回完整持久化所选区间。
 - **接缝 3（Playwright `task test-system` + Impeccable 复核）**：验证因子 IDE 字段字典插入、草稿历史回退、截面 Top/Bottom 20 分屏联动、多因子合成推送、统计热图切换红绿不翻色、2D 参数热图点击联动、Track 2 可取消进度条、3 套冷启动内置配方，以及“Today 一键续做 → 对比区间 `−0.2142 pp` → 固定日费用差 `+5.00 元` → 图下展开逐笔并保持焦点 → 保存研究判断隔日重开”完整 PC 旅程。
 - **接缝 4（架构门 + 隔离真源性能实测）**：`task arch-check` / `task check-contract` / `task verify-push` 全绿；10 年真源实测满足 Web 因子评估 `<2s`、向量化快测 `<3s`、5×5 参数热图 `<5s`、写实事件终验 `<20s`。
+
+## Batch 2A 交付与验收证据（2026-12-12）
+
+- **分支**：`codex/local-176-batch-2a-factor-dual-speed-engine`（基于 `main@d962559e7`）
+- **已完成工作流（A1–A5）**：
+  - **A1 统一内存因子引擎与 DSL v2**：`ditto_application.factor_engine.*`（`schema_dictionary`、`panel_loader`、`pipeline`、`combiner`、`presets`）、DSL v2 `^` 幂与局部绑定及 7 个零 UDF Polars 算子、6 个 ETF/资金流专属因子、融合 Polars A 股纯多头实用诊断 + Drop-One 边际归因，清理 `SQLiteCompileCache` L2 与 `storage/parquet/factors/` 死代码。
+  - **A2 Track 1 向量化初筛与 2D 参数热图**：`ditto_backtest.vectorized.{models,engine,sweep}`（ISO 周历对齐、`signal_lag` 对齐 Track 2 `execution_delay`、可选 `lot_size`、`active_rows` 稀疏重排与 2D 网格扫描）。
+  - **A3 Track 2 写实事件加速、市场冲击与 Tearsheet**：`checkpoint_interval_days=0`（保留协作取消末日恢复点）、列式快照、O(1) `OrderBook._pending` 索引与阶段进度回调；`ImpactModel.SQUARE_ROOT`、`next_open`/`next_vwap`、一字涨跌停拦截、单日 ADV 上限、可选简化除权除息（不触碰 `Manual` 真实账本）；5 项统计口径修正（`TRADING_DAYS_PER_YEAR=244`、算术超额 Sharpe、`net_pnl`、含滑点 `cost_drag` + `total_slippage`、`turnover_ratio_x`）及 5 项 Tearsheet 分析。
+  - **A4 防过拟合工具链、研究判断区间契约与 10 条 API 路由**：`ditto_analysis.validation.{walk_forward,deflated_sharpe,cscv_pbo}`、Tier 2 SQLite `strategy_trial_counter`、`ResearchJudgment` 区间/固定日持久化、`ValidationToolsPort` + `AnalysisValidationAdapter` 六边形解耦、10 条 Factor Lab / Dual-Speed Backtest 路由 + `trades?trade_date=...`，100% 向后兼容 `contracts/openapi/v1.json` 与 Web 类型重生、R3 API Surface 盘点同步。
+  - **A5 Hypothesis 双速数值等价 Oracle、6 大回测不变量与性能基线**：`test_dual_speed_oracle_hypothesis.py`（`close`/`next_open`/`next_vwap` × `daily`/`weekly`/`monthly` 零摩擦逐日 NAV 与收益偏差 `<= 1e-8`）、`test_backtest_invariants_hypothesis.py`（资金守恒、T+1/T+0、成本单调性、ADV/手数硬上限、停牌/一字板拒单、除权无跳变）。
+- **已验证质量门（全绿，含三轴审查修复与全部回归单测）**：
+  - `task check`（含 `toolchain-check`、`lint`、`fmt-check` 2,984 文件、`type-all` `src`/`tests` 0 错误、`arch-check` 40/40 契约 + smell check、`check-web` 261 文件 2,123 用例、`check-contract` OpenAPI v1 零破坏、`harness-check` 356+2 用例、`test-fast` **16,096 passed**）
+  - `task pit`（**688 parallel + 22 serial = 710 passed**，含跨表 `eq.*`/`fin.*`/`etf.*`/`macro.*`、QDII ETF NAV、历史行业区间与因果 Regime 未来哨兵测试）
+- **三轴代码与对抗正确性审查闭环**：
+  - 完成 Standards + Spec + Adversarial Correctness 三轴独立评审，修复全部 14 项 `error` 与 10 项 `warning`（涵盖 Track 1 `adj_open`/`adj_vwap` 复权口径一致、QDII ETF `nav_available_date` 历史掩码、历史行业区间保留、诊断因果 Regime 与分期基准超额、Rank IC 有效交集对齐、CSCV PBO 严格互斥分桶、Track 2 简化除权 `AdjType.HFQ`、部分卖出整手/科创 200 股规则、实际成交量滑点重算、一字板/开盘微观结构无当日泄漏、Walk-Forward 重叠 OOS 去重、2D 参数扫描配置轴全覆盖、Tearsheet JSON 序列化与分项滑点落盘、单调进度条及 `LetBlockNode` 组合草稿提升）并补齐全部回归测试。
+- **10 年合成全量性能实测**：
+  - 因子评估（10y × 1,000 股，244 万行）：**0.463s**；10y × 3,800 股（927 万行）：**1.885s**（目标 `< 2.0s`）
+  - Track 1 向量化（10y × 100 ETF）：**0.046s**（目标 `< 0.5s`）；全市场 10y × 5,000 股：**0.198s**（目标 `< 3.0s`）
+  - Track 1 5×5 参数热图（10y × 100 ETF）：**0.887s**；全市场 10y × 5,000 股：**2.634s**（目标 `< 5.0s`）
+  - Track 2 写实事件终验（10y × 100 ETF，4,826 笔成交 + 完整 Tearsheet）：**1.434s**（目标 `< 2.0s`）；多股周调 10y × 500 股：**5.766s**；10y × 2,000 股：**15.721s**（目标 `< 20.0s`）

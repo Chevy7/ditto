@@ -14,6 +14,10 @@ __all__ = ["compile_cross_section", "compile_grouped_cross_section"]
 _DEFAULT_WINSORIZE_SIGMA = 3.0
 _QUANTILE_MODE_ARITY = 4
 _SIGMA_MODE_MAX_ARITY = 2
+_MAD_SCALE_FACTOR = 1.4826
+_NEUTRALIZE_DENOM_TOL = 1e-12
+_NEUTRALIZE_WITH_SIZE_ARITY = 3
+_UNCLASSIFIED_INDUSTRY = "__UNCLASSIFIED__"
 
 
 def _finite_values(argument: pl.Expr) -> pl.Expr:
@@ -35,27 +39,35 @@ def compile_cross_section(
     source: str,
     time_keys: list[str],
 ) -> pl.Expr | None:
+    """Dispatch cross-sectional operator compilation."""
+    result: pl.Expr | None = None
     if name == "cs_rank":
-        return _compile_rank(arguments[0], [pl.col(key) for key in time_keys])
-    if name == "cs_scale":
+        result = _compile_rank(arguments[0], [pl.col(key) for key in time_keys])
+    elif name == "cs_scale":
         values = _finite_values(arguments[0])
         denominator = values.abs().sum().over(time_keys)
-        return pl.when(denominator == 0).then(0.0).otherwise(values / denominator)
-    if name == "cs_zscore":
+        result = pl.when(denominator == 0).then(0.0).otherwise(values / denominator)
+    elif name == "cs_zscore":
         values = _finite_values(arguments[0])
         mean = values.mean().over(time_keys)
         std = values.std().over(time_keys)
-        return (
+        result = (
             pl.when(std.is_null() | (std == 0))
             .then(0.0)
             .otherwise((values - mean) / std)
         )
-    if name == "cs_demean":
+    elif name == "cs_demean":
         values = _finite_values(arguments[0])
-        return values - values.mean().over(time_keys)
-    if name == "cs_winsorize":
-        return _compile_cs_winsorize(arguments, raw_arguments, source, time_keys)
-    return None
+        result = values - values.mean().over(time_keys)
+    elif name == "cs_winsorize":
+        result = _compile_cs_winsorize(arguments, raw_arguments, source, time_keys)
+    elif name == "cs_winsorize_mad":
+        result = _compile_cs_winsorize_mad(arguments, raw_arguments, source, time_keys)
+    elif name == "cs_fill_industry_median":
+        result = _compile_cs_fill_industry_median(arguments, time_keys)
+    elif name == "cs_neutralize":
+        result = _compile_cs_neutralize(arguments, time_keys)
+    return result
 
 
 def _compile_rank(argument: pl.Expr, group_keys: list[pl.Expr]) -> pl.Expr:
@@ -139,6 +151,82 @@ def _compile_cs_winsorize(
         .then(values.clip(mean - n_sigma * std, mean + n_sigma * std))
         .otherwise(values)
     )
+
+
+def _compile_cs_winsorize_mad(
+    arguments: tuple[pl.Expr, ...],
+    raw_arguments: tuple[ExpressionNode, ...],
+    source: str,
+    time_keys: list[str],
+) -> pl.Expr:
+    """Cross-sectional MAD winsorization: ``m ± n * 1.4826 * MAD``."""
+    values = _finite_values(arguments[0])
+    n_mad = _DEFAULT_WINSORIZE_SIGMA
+    if len(raw_arguments) == _SIGMA_MODE_MAX_ARITY:
+        n_mad = read_float_literal(raw_arguments, 1, source=source)
+        if n_mad <= 0.0:
+            raise make_compile_error(
+                source=source,
+                message=f"cs_winsorize_mad multiplier must be > 0, got {n_mad}",
+                error_code="E033_INVALID_LITERAL",
+                span=raw_arguments[1].span,
+            )
+    median = values.median().over(time_keys)
+    mad = (values - median).abs().median().over(time_keys)
+    scaled_mad = mad * _MAD_SCALE_FACTOR
+    return (
+        pl.when(scaled_mad.is_not_null() & (scaled_mad > 0))
+        .then(values.clip(median - n_mad * scaled_mad, median + n_mad * scaled_mad))
+        .otherwise(values)
+    )
+
+
+def _compile_cs_fill_industry_median(
+    arguments: tuple[pl.Expr, ...],
+    time_keys: list[str],
+) -> pl.Expr:
+    """Fill nulls with (trade_date, industry) median, falling back to market median."""
+    values = _finite_values(arguments[0])
+    industry = arguments[1].cast(pl.String, strict=False)
+    ind_groups = [*[pl.col(key) for key in time_keys], industry]
+    ind_median = values.median().over(ind_groups)
+    market_median = values.median().over(time_keys)
+    return (
+        pl.when(values.is_not_null())
+        .then(values)
+        .when(industry.is_not_null() & ind_median.is_not_null())
+        .then(ind_median)
+        .otherwise(market_median)
+    )
+
+
+def _compile_cs_neutralize(
+    arguments: tuple[pl.Expr, ...],
+    time_keys: list[str],
+) -> pl.Expr:
+    """Daily industry (+ optional log_mcap) OLS residual via Frisch-Waugh-Lovell."""
+    y = _finite_values(arguments[0])
+    industry = (
+        arguments[1].cast(pl.String, strict=False).fill_null(_UNCLASSIFIED_INDUSTRY)
+    )
+    ind_groups = [*[pl.col(key) for key in time_keys], industry]
+    if len(arguments) < _NEUTRALIZE_WITH_SIZE_ARITY:
+        return y - y.mean().over(ind_groups)
+
+    z = _finite_values(arguments[2])
+    valid = y.is_not_null() & z.is_not_null()
+    y_valid = pl.when(valid).then(y).otherwise(None)
+    z_valid = pl.when(valid).then(z).otherwise(None)
+    y_tilde = y_valid - y_valid.mean().over(ind_groups)
+    z_tilde = z_valid - z_valid.mean().over(ind_groups)
+    numerator = (y_tilde * z_tilde).sum().over(time_keys)
+    denominator = (z_tilde * z_tilde).sum().over(time_keys)
+    beta = (
+        pl.when(denominator.is_not_null() & (denominator > _NEUTRALIZE_DENOM_TOL))
+        .then(numerator / denominator)
+        .otherwise(0.0)
+    )
+    return pl.when(valid).then(y_tilde - beta * z_tilde).otherwise(None)
 
 
 # ---------------------------------------------------------------------------

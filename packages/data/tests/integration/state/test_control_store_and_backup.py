@@ -27,7 +27,7 @@ def test_control_store_creates_eight_wal_tables_and_calendar_precomputation(
     assert store.db_path == tmp_path / "state" / "ditto.sqlite"
     assert store.journal_mode().lower() == "wal"
     assert store.table_names() == frozenset(CONTROL_TABLE_NAMES)
-    assert len(CONTROL_TABLE_NAMES) == 8
+    assert len(CONTROL_TABLE_NAMES) == 9
     assert store.integrity_check() == "ok"
     assert store.check_size_budget().within_budget is True
 
@@ -399,3 +399,27 @@ def test_control_store_szse_bse_calendar_fallback_to_sse_still_fails_closed(
     assert store.is_trading_day(date(2026, 6, 5), exchange="SZSE") is True
     with pytest.raises(LookupError):
         store.is_trading_day(date(2026, 6, 4), exchange="SZSE")
+
+
+@pytest.mark.integration
+def test_control_store_strategy_trial_counter_accumulates_for_dsr(
+    tmp_path: Path,
+) -> None:
+    store = StateControlStore(tmp_path / "state")
+    assert store.get_strategy_trial_counter("etf_momentum") is None
+
+    first = store.record_strategy_trials("etf_momentum", [0.8, 1.1, 1.4])
+    assert first.trial_count == 3
+    assert first.best_sharpe == pytest.approx(1.4)
+    assert len(first.sharpe_samples) == 3
+
+    second = store.record_strategy_trials("etf_momentum", [0.9, 1.8])
+    assert second.trial_count == 5
+    assert second.best_sharpe == pytest.approx(1.8)
+    assert len(second.sharpe_samples) == 5
+
+    loaded = store.get_strategy_trial_counter("etf_momentum")
+    assert loaded == second
+    listed = store.list_strategy_trial_counters()
+    assert len(listed) == 1
+    assert listed[0].strategy_family == "etf_momentum"

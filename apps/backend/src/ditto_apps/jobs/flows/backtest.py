@@ -13,7 +13,7 @@ from contextlib import ExitStack
 from dataclasses import asdict, dataclass
 from functools import partial
 from hashlib import sha256
-from typing import cast
+from typing import Literal, cast
 
 import orjson
 from ditto_application.commands.backtest import (
@@ -299,6 +299,10 @@ def _execute_backtest(
         parent_run_id=flow_request.parent_run_id,
         participation_rate=flow_request.participation_rate,
         fill_mode=flow_request.fill_mode,
+        price_mode=cost_cfg.price_mode if cost_cfg is not None else "close",
+        max_adv_participation=(
+            cost_cfg.max_adv_participation if cost_cfg is not None else 0.0
+        ),
         resume_from_run_id=flow_request.resume_from_run_id,
         resume_checkpoint_trade_date=flow_request.resume_checkpoint_trade_date,
         resume_checkpoint_completed_days=flow_request.resume_checkpoint_completed_days,
@@ -539,12 +543,23 @@ def _deserialize_cost_config(
     if raw is None:
         return None
     defaults = CostConfig()
+    raw_price_mode = raw.get("price_mode")
+    price_mode: Literal["close", "next_open", "next_vwap"] = (
+        cast(Literal["close", "next_open", "next_vwap"], raw_price_mode)
+        if raw_price_mode in {"close", "next_open", "next_vwap"}
+        else defaults.price_mode
+    )
     return CostConfig(
         commission_rate=_get_float(raw, "commission_rate", defaults.commission_rate),
         commission_min=_get_float(raw, "commission_min", defaults.commission_min),
         stamp_duty_rate=_get_float(raw, "stamp_duty_rate", defaults.stamp_duty_rate),
         slippage_bps=_get_float(raw, "slippage_bps", defaults.slippage_bps),
         impact_model=_get_impact_model(raw, "impact_model", defaults.impact_model),
+        impact_y=_get_float(raw, "impact_y", defaults.impact_y),
+        max_adv_participation=_get_float(
+            raw, "max_adv_participation", defaults.max_adv_participation
+        ),
+        price_mode=price_mode,
     )
 
 

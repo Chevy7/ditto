@@ -1,5 +1,5 @@
 """
-FillModel — 成交模型协议 + 简单实现 + A 股实现.
+FillModel — 成交模型协议 + 简单实现 + A 股实现 (含成交价模式、一字板与 ADV 上限).
 
 Phase 3 升级 (R6 三层分离签名):
   try_fill(order, market, definition, trading_rule) -> FillOutcome
@@ -7,6 +7,7 @@ Phase 3 升级 (R6 三层分离签名):
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
@@ -20,6 +21,12 @@ from ditto_kernel.trading import InstrumentDefinition as _InstrumentDefinition
 from ditto_kernel.trading import MarketSnapshot as _MarketSnapshot
 from ditto_kernel.trading import TradingRuleSet as _TradingRuleSet
 from ditto_portfolio.accounting import FillEvent as _FillEvent
+
+from ditto_backtest.simulation.slippage import (
+    ExecutionPriceMode,
+    resolve_adv_20d,
+    resolve_execution_price,
+)
 
 __all__ = [
     "AShareFillModel",
@@ -43,23 +50,11 @@ class FillModel(Protocol):
         ...
 
 
-# ---------------------------------------------------------------------------
-# SimpleFillModel — fallback + 测试用
-# ---------------------------------------------------------------------------
-
-
 class SimpleFillModel:
-    """
-    简单成交模型 — fallback + 测试用.
+    """简单成交模型 — fallback + 测试用."""
 
-    - MARKET 单: 以 close 成交 (不含滑点, 由 Brokerage 添加)
-    - LIMIT 单: 限价在 [low, high] 内以限价成交;
-      限价超出范围则 NoFill(can_retry=False)
-    - 其他类型: NoFill(can_retry=False)
-
-    注意: 滑点由 BacktestBrokerage 在构建 FillEvent 时添加,
-    FillModel 仅决定是否成交及基准成交价。
-    """
+    def __init__(self, *, price_mode: ExecutionPriceMode = "close") -> None:
+        self._price_mode: ExecutionPriceMode = price_mode
 
     def try_fill(
         self,
@@ -69,33 +64,29 @@ class SimpleFillModel:
         trading_rule: _TradingRuleSet,
     ) -> FillOutcome:
         """尝试成交。"""
+        exec_price = resolve_execution_price(market, self._price_mode)
         if definition.board_segment == "beijing" and (
             reason := order_rule_rejection(
                 order,
                 trading_rule,
                 board=definition.board_segment,
-                reference_price=market.close,
+                reference_price=exec_price,
             )
         ):
             return NoFill(reason=reason, can_retry=False)
         if order.order_type in (_OrderType.MARKET, _OrderType.LIMIT):
-            return _fill_market_or_limit(order, market)
+            return _fill_market_or_limit(
+                order,
+                market,
+                definition=definition,
+                price_mode=self._price_mode,
+            )
         return NoFill(reason="unsupported_order_type", can_retry=False)
-
-
-# ---------------------------------------------------------------------------
-# ClosingAuctionFillModel — 收盘集合竞价
-# ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class ClosingAuctionFillModel:
-    """
-    收盘集合竞价成交模型.
-
-    成交比例 = min(1.0, participation_rate_threshold × avg_volume_20d / order.quantity)
-    如果 avg_volume_20d 缺失或为零, 以 close 全量成交 (fallback)。
-    """
+    """收盘集合竞价成交模型."""
 
     participation_rate_threshold: float = 0.05
 
@@ -107,17 +98,16 @@ class ClosingAuctionFillModel:
         trading_rule: _TradingRuleSet,
     ) -> FillOutcome:
         """尝试收盘集合竞价成交。"""
+        del definition, trading_rule
         avg_vol = market.avg_volume_20d
 
         if avg_vol is None or avg_vol <= 0:
-            # Fallback: 无日均量数据, 全量成交
             return _make_filled(order, market.close)
 
         max_acceptable = avg_vol * self.participation_rate_threshold
         if order.quantity <= max_acceptable:
             return _make_filled(order, market.close)
 
-        # 部分成交
         filled_qty = max(0, int(order.quantity * max_acceptable / order.quantity))
         if filled_qty == 0:
             return NoFill(reason="insufficient_auction", can_retry=False)
@@ -125,41 +115,42 @@ class ClosingAuctionFillModel:
         return _make_filled(order, market.close, filled_qty=filled_qty)
 
 
-# ---------------------------------------------------------------------------
-# AShareFillModel — A 股完整成交模型
-# ---------------------------------------------------------------------------
-
-
 class AShareFillModel:
     """
-    A 股成交模型 — 涨跌停/停牌/集合竞价规则矩阵.
+    A 股完整成交模型 — 涨跌停/一字板/停牌/成交价模式/ADV 参与率上限/集合竞价.
 
-    规则矩阵:
-    | 场景                    | 结果                              |
-    |------------------------|----------------------------------|
-    | 停牌                    | NoFill(can_retry=True)            |
-    | 涨停 + 买入             | NoFill(can_retry=True)            |
-    | 跌停 + 卖出             | NoFill(can_retry=True)            |
-    | 涨停 + 卖出             | Filled at close                   |
-    | 跌停 + 买入             | Filled at close                   |
-    | MARKET_ON_CLOSE         | 委托 ClosingAuctionFillModel      |
-    | LIMIT 单: 在 [low,high] | Filled at limit_price             |
-    | LIMIT 单: 超出范围      | NoFill(can_retry=False)           |
-    | MARKET 单 (正常)        | Filled at close                   |
+    支持 ``close`` / ``next_open`` / ``next_vwap`` 三种市价单执行口径,
+    显式区分一字涨跌停与盘中涨跌停, 并支持按日均成交额 ``ADV_20d`` 参与率上限截断
+    (主板 100 股取整、科创板 200 股最低手数约束)。
     """
 
     def __init__(
         self,
         auction_model: ClosingAuctionFillModel | None = None,
         participation_rate: float = 0.0,
+        *,
+        price_mode: ExecutionPriceMode = "close",
+        max_adv_participation: float = 0.0,
     ) -> None:
         self._auction = auction_model or ClosingAuctionFillModel()
         self._participation_rate = participation_rate
+        self._price_mode: ExecutionPriceMode = price_mode
+        self._max_adv_participation = max(0.0, max_adv_participation)
 
     @property
     def participation_rate(self) -> float:
-        """连续竞价 participation rate；0 表示不限流。"""
+        """连续竞价日成交量参与率; 0 表示不限流。"""
         return self._participation_rate
+
+    @property
+    def price_mode(self) -> ExecutionPriceMode:
+        """市价单执行价格模式: close / next_open / next_vwap。"""
+        return self._price_mode
+
+    @property
+    def max_adv_participation(self) -> float:
+        """单日最大 ADV_20d 成交额参与率上限; 0 表示不限流。"""
+        return self._max_adv_participation
 
     def try_fill(
         self,
@@ -181,75 +172,111 @@ class AShareFillModel:
         definition: _InstrumentDefinition,
         trading_rule: _TradingRuleSet,
     ) -> FillOutcome | None:
-        """A 股规则矩阵 — 返回 None 表示未匹配任何规则。"""
+        exec_price = resolve_execution_price(market, self._price_mode)
         if reason := order_rule_rejection(
             order,
             trading_rule,
             board=definition.board_segment,
-            reference_price=market.close,
+            reference_price=exec_price,
         ):
             return NoFill(reason=reason, can_retry=False)
-        # 停牌
+
         if market.is_suspended or market.volume <= 0:
             return NoFill(
                 reason="suspended" if market.is_suspended else "zero_volume",
                 can_retry=True,
             )
 
-        # 涨跌停判断
-        at_limit_up = market.limit_up is not None and market.close >= market.limit_up
-        at_limit_down = (
-            market.limit_down is not None and market.close <= market.limit_down
+        limit_reject = _check_price_limit_rejection(
+            order=order,
+            market=market,
+            exec_price=exec_price,
         )
+        if limit_reject is not None:
+            return limit_reject
 
-        # 涨停 + 买入 或 跌停 + 卖出 → 无法成交
-        if (at_limit_up and order.direction == _OrderSide.BUY) or (
-            at_limit_down and order.direction == _OrderSide.SELL
-        ):
-            reason = "limit_up_no_buy" if at_limit_up else "limit_down_no_sell"
-            return NoFill(reason=reason, can_retry=True)
-
-        # Closing-auction orders obey the same suspension and daily-band rules.
         if order.order_type == _OrderType.MARKET_ON_CLOSE:
             return self._auction.try_fill(order, market, definition, trading_rule)
 
-        # MARKET / LIMIT 单 — 使用共享函数
         if order.order_type in (_OrderType.MARKET, _OrderType.LIMIT):
             return _fill_market_or_limit(
                 order,
                 market,
+                definition=definition,
                 participation_rate=self._participation_rate,
+                price_mode=self._price_mode,
+                max_adv_participation=self._max_adv_participation,
             )
-
         return None
 
 
-# ---------------------------------------------------------------------------
-# Shared helpers
-# ---------------------------------------------------------------------------
+def _is_one_word_bar(market: _MarketSnapshot) -> bool:
+    if market.is_one_word_limit:
+        return True
+    return (
+        math.isfinite(market.high)
+        and math.isfinite(market.low)
+        and market.high > 0
+        and math.isclose(market.high, market.low, rel_tol=1e-9, abs_tol=1e-9)
+        and (
+            (market.limit_up is not None and market.close >= market.limit_up)
+            or (market.limit_down is not None and market.close <= market.limit_down)
+        )
+    )
+
+
+def _check_price_limit_rejection(
+    *,
+    order: _Order,
+    market: _MarketSnapshot,
+    exec_price: float,
+) -> NoFill | None:
+    """Check one-word limit first (blocks all modes), then execution-price limit."""
+    one_word = _is_one_word_bar(market)
+    if one_word:
+        if (
+            market.limit_up is not None
+            and market.close >= market.limit_up
+            and order.direction == _OrderSide.BUY
+        ):
+            return NoFill(reason="one_word_limit_up_no_buy", can_retry=True)
+        if (
+            market.limit_down is not None
+            and market.close <= market.limit_down
+            and order.direction == _OrderSide.SELL
+        ):
+            return NoFill(reason="one_word_limit_down_no_sell", can_retry=True)
+
+    at_limit_up = market.limit_up is not None and exec_price >= market.limit_up
+    at_limit_down = market.limit_down is not None and exec_price <= market.limit_down
+    if at_limit_up and order.direction == _OrderSide.BUY:
+        return NoFill(reason="limit_up_no_buy", can_retry=True)
+    if at_limit_down and order.direction == _OrderSide.SELL:
+        return NoFill(reason="limit_down_no_sell", can_retry=True)
+    return None
 
 
 def _fill_market_or_limit(
     order: _Order,
     market: _MarketSnapshot,
     *,
+    definition: _InstrumentDefinition | None = None,
     participation_rate: float = 0.0,
+    price_mode: ExecutionPriceMode = "close",
+    max_adv_participation: float = 0.0,
 ) -> FillOutcome:
-    """
-    MARKET / LIMIT 通用成交逻辑。
-
-    - MARKET 单: 以 close 成交
-    - LIMIT 单: 限价在 [low, high] 内以限价成交; 否则 NoFill
-    """
+    """MARKET / LIMIT 通用成交逻辑。"""
     if order.order_type == _OrderType.MARKET:
+        fill_price = resolve_execution_price(market, price_mode)
         return _make_volume_checked_filled(
             order,
             market,
-            market.close,
+            fill_price,
+            definition=definition,
             participation_rate=participation_rate,
+            max_adv_participation=max_adv_participation,
         )
 
-    # LIMIT 单
     limit_price = order.price
     if limit_price is None or not (market.low <= limit_price <= market.high):
         return NoFill(reason="price_out_of_range", can_retry=False)
@@ -257,8 +284,29 @@ def _fill_market_or_limit(
         order,
         market,
         limit_price,
+        definition=definition,
         participation_rate=participation_rate,
+        max_adv_participation=max_adv_participation,
     )
+
+
+def _round_down_to_board_lot(
+    qty: int,
+    definition: _InstrumentDefinition | None,
+    *,
+    is_buy: bool,
+    order_quantity: int,
+) -> int:
+    if qty <= 0 or definition is None:
+        return max(0, qty)
+    # Full odd-lot liquidation is allowed on sells when the cap covers the entire order.
+    if not is_buy and qty >= order_quantity:
+        return order_quantity
+    if definition.board_segment == "star":
+        min_star_lot = 200
+        return 0 if qty < min_star_lot else qty
+    lot = max(1, definition.lot_size)
+    return (qty // lot) * lot
 
 
 def _make_volume_checked_filled(
@@ -266,13 +314,30 @@ def _make_volume_checked_filled(
     market: _MarketSnapshot,
     fill_price: float,
     *,
-    participation_rate: float,
+    definition: _InstrumentDefinition | None = None,
+    participation_rate: float = 0.0,
+    max_adv_participation: float = 0.0,
 ) -> FillOutcome:
     filled_qty = _volume_limited_quantity(
         order.quantity,
         market.volume,
         participation_rate,
     )
+    if max_adv_participation > 0.0 and fill_price > 0.0:
+        adv = resolve_adv_20d(market, fill_price)
+        if adv > 0.0:
+            raw_cap = int((adv * max_adv_participation) / fill_price)
+            lot_cap = _round_down_to_board_lot(
+                raw_cap,
+                definition,
+                is_buy=order.direction == _OrderSide.BUY,
+                order_quantity=order.quantity,
+            )
+            if lot_cap < filled_qty:
+                filled_qty = lot_cap
+                if filled_qty <= 0:
+                    return NoFill(reason="adv_participation_cap", can_retry=True)
+
     if filled_qty <= 0:
         return NoFill(reason="volume_constraint", can_retry=True)
     return _make_filled(order, fill_price, filled_qty=filled_qty)
@@ -305,7 +370,7 @@ def _make_filled(
         fill_price=fill_price,
         fee=0.0,
         slippage=0.0,
-        event_time=datetime.min,  # sentinel — Brokerage 补全实际时间
+        event_time=datetime.min,
         cumulative_quantity=0,
         leaves_quantity=order.quantity - qty,
     )

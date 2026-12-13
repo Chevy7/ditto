@@ -48,6 +48,11 @@ async def record_research_judgment(
                 judgment=body.judgment,
                 strategy_id=body.strategy_id,
                 strategy_version=body.strategy_version,
+                baseline_run_id=body.baseline_run_id,
+                variant_run_id=body.variant_run_id,
+                selected_start_date=body.selected_start_date,
+                selected_end_date=body.selected_end_date,
+                pinned_date=body.pinned_date,
             ),
         )
     except AppCommandError as exc:

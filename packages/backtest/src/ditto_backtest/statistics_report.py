@@ -18,6 +18,7 @@ from ditto_backtest.statistics_trades import (
     compute_aggregated_trade_statistics,
     compute_trade_statistics,
 )
+from ditto_backtest.tearsheet_analytics import build_tearsheet_analytics
 
 __all__ = ["build_report"]
 
@@ -86,6 +87,15 @@ def build_report(
 
     closed_trades = collector.get_closed_trades()
     fills = collector.get_fills()
+    tearsheet = (
+        build_tearsheet_analytics(
+            nav_series,
+            benchmark_series=benchmark_series,
+            initial_cash=initial_cash,
+        )
+        if nav_series
+        else None
+    )
 
     return BacktestReport(
         run_id=run_id,
@@ -109,4 +119,5 @@ def build_report(
         decision_coverage=engine_result.decision_coverage if engine_result else None,
         order_execution_gaps=order_execution_gaps,
         skipped_sessions=engine_result.skipped_dates if engine_result else None,
+        tearsheet_analytics=tearsheet,
     )

@@ -104,8 +104,9 @@ class EngineOptions:
     random_seed: int = 42
     should_stop: Callable[[], bool] | None = None
     on_progress: Callable[[int, int], None] | None = None
+    on_stage: Callable[[str, float], None] | None = None
     on_checkpoint: Callable[[BacktestCheckpoint], None] | None = None
-    checkpoint_interval_days: int = 1
+    checkpoint_interval_days: int = 0
     restore_runtime_state: BacktestRuntimeStateSnapshot | None = None
     on_step_complete: Callable[[str, float, bool], None] | None = None
 
@@ -113,9 +114,9 @@ class EngineOptions:
         """Reject invalid recovery cadence before the engine starts."""
         if (
             type(self.checkpoint_interval_days) is not int
-            or self.checkpoint_interval_days < 1
+            or self.checkpoint_interval_days < 0
         ):
-            msg = "checkpoint_interval_days must be a positive integer"
+            msg = "checkpoint_interval_days must be a non-negative integer"
             raise ValueError(msg)
 
 
