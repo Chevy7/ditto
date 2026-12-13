@@ -433,8 +433,8 @@ def _assert_decade_yearly_and_events(rep: dict[str, Any]) -> None:
     )
 
 
-# 13 年（2014–2026）双策略全周期回测（实测 ~22s），按时长治理打 slow 标进慢车道。
-@pytest.mark.slow
+# 13 年双策略全周期容量回测（实测 ~22s），打 capacity 标进专用慢车道。
+@pytest.mark.capacity
 @pytest.mark.asyncio
 async def test_decade_etf_rotation_and_trend_lifecycle_yearly_and_split_continuity(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
