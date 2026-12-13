@@ -16,11 +16,16 @@ from ditto_application.commands.account_ledger import (
     ReverseManualEventCommand,
     TradeEventTerms,
 )
-from ditto_application.exceptions import AppConflictError, AppNotFoundError
+from ditto_application.exceptions import (
+    AppCommandError,
+    AppConflictError,
+    AppNotFoundError,
+)
 from ditto_kernel.identity import InstrumentId
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
     AccountEvent,
+    AccountEventType,
     AccountKind,
     AccountLedgerRevisionConflict,
     ledger_hash,
@@ -143,6 +148,19 @@ def test_record_manual_event_is_idempotent_and_conflict_detecting() -> None:
     journal = _MemoryJournal()
     _create_manual_account(journal)
     handler = _manual(journal)
+    handler.record(
+        RecordManualEventCommand(
+            account_id="manual-main",
+            event=ManualEventInput.cash(
+                event_type="opening_cash",
+                trade_date="2026-08-31",
+                settlement_date="2026-08-31",
+                idempotency_key="opening-cash-idemp",
+                actor="user:chevy",
+                amount=Decimal("100000"),
+            ),
+        )
+    )
     command = RecordManualEventCommand(
         account_id="manual-main",
         event=ManualEventInput.buy_or_sell(
@@ -166,7 +184,7 @@ def test_record_manual_event_is_idempotent_and_conflict_detecting() -> None:
     assert created.status == "created"
     assert replayed.status == "replayed"
     assert replayed.event == created.event
-    assert len(journal.list_events(command.account_id)) == 1
+    assert len(journal.list_events(command.account_id)) == 2
     with pytest.raises(AppConflictError, match="idempotency_key"):
         handler.record(
             RecordManualEventCommand(
@@ -441,3 +459,59 @@ def test_record_manual_event_rejects_unknown_or_non_manual_account() -> None:
                 event=deposit.event,
             )
         )
+
+
+def test_attachment_ref_validation_allows_legacy_refs_and_blocks_unsafe_paths() -> None:
+    journal = _MemoryJournal()
+    _create_manual_account(journal)
+    handler = _manual(journal)
+
+    # Legacy single-segment broker statement filenames & opaque receipt ids stay valid.
+    ok_receipt = handler.record(
+        RecordManualEventCommand(
+            account_id="manual-main",
+            event=ManualEventInput(
+                event_type=AccountEventType.OPENING_CASH,
+                trade_date="2026-08-31",
+                settlement_date="2026-08-31",
+                idempotency_key="att-legacy-ok",
+                actor="user:chevy",
+                gross_amount=Decimal("1000"),
+                net_cash=Decimal("1000"),
+                attachment_refs=("stmt.pdf", "receipt:1", "2026/08/snap.png"),
+            ),
+        )
+    )
+    assert ok_receipt.event is not None
+    assert ok_receipt.event.attachment_refs == (
+        "stmt.pdf",
+        "receipt:1",
+        "2026/08/snap.png",
+    )
+
+    for idx, bad_refs in enumerate(
+        (
+            ("../evil.png",),
+            ("/etc/passwd",),
+            ("C:evil.png",),
+            ("evil.exe",),
+            ("2026/08/evil.pdf",),
+            ("a.png", "b.png", "c.png", "d.png"),
+        )
+    ):
+        with pytest.raises(AppCommandError):
+            handler.record(
+                RecordManualEventCommand(
+                    account_id="manual-main",
+                    event=ManualEventInput(
+                        event_type=AccountEventType.DEPOSIT,
+                        trade_date="2026-08-31",
+                        settlement_date="2026-08-31",
+                        idempotency_key=f"att-bad-{idx}",
+                        actor="user:chevy",
+                        gross_amount=Decimal("10"),
+                        net_cash=Decimal("10"),
+                        attachment_refs=bad_refs,
+                    ),
+                )
+            )

@@ -4,15 +4,20 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from ditto_kernel.identity import InstrumentId
 from ditto_portfolio.account_ledger import (
     AccountDefinition,
     AccountEvent,
+    AccountEventDraft,
     AccountEventJournalPort,
+    AccountEventSource,
+    AccountEventType,
+    AccountKind,
     AccountLedgerError,
+    create_account_event,
     ledger_hash,
 )
 from ditto_portfolio.account_projection import (
@@ -20,15 +25,47 @@ from ditto_portfolio.account_projection import (
     CashFlowDecomposition,
     PortfolioSnapshot,
     decompose_cash_flow,
+    resolve_control_state,
 )
 
-from ditto_application.exceptions import AppQueryError
+from ditto_application.exceptions import (
+    AppConflictError,
+    AppNotFoundError,
+    AppQueryError,
+)
 
 __all__ = [
     "AccountLedgerQuery",
     "AccountLedgerReadModel",
     "LedgerRevision",
+    "ReversalPositionDelta",
+    "ReversalPreviewResult",
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class ReversalPositionDelta:
+    """Per-instrument holding comparison before vs after reversing an event."""
+
+    instrument_id: int
+    before_quantity: Decimal
+    after_quantity: Decimal
+    delta_quantity: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class ReversalPreviewResult:
+    """Read-only dry-run cash and position impact preview for reversing an event."""
+
+    account_id: str
+    reverses_event_id: str
+    as_of: str
+    can_reverse: bool
+    reason: str | None
+    before_cash_available: Decimal
+    after_cash_available: Decimal
+    cash_delta: Decimal
+    position_deltas: tuple[ReversalPositionDelta, ...]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -195,3 +232,113 @@ class AccountLedgerQuery:
                 account_id=account_id,
             )
         return result
+
+    def preview_reversal(
+        self,
+        *,
+        account_id: str,
+        reverses_event_id: str,
+        trade_date: str,
+        settlement_date: str,
+        actor: str = "preview",
+    ) -> ReversalPreviewResult:
+        """Read-only dry-run of reversing an event, returning cash & holding diff."""
+        account = self._journal.get_account(account_id)
+        if account is None:
+            raise AppNotFoundError(f"account not found: {account_id}")
+        if account.kind is not AccountKind.MANUAL:
+            raise AppConflictError(f"account is not a MANUAL account: {account_id}")
+        target = self._journal.get_event(account_id, reverses_event_id)
+        if target is None:
+            raise AppNotFoundError(f"event not found: {reverses_event_id}")
+        existing_events = tuple(self._journal.list_events(account_id))
+        as_of = max([trade_date, *(e.trade_date for e in existing_events)])
+        before_snap = self._rebuilder.rebuild(
+            account=account, events=existing_events, as_of=as_of
+        )
+        if trade_date < target.trade_date:
+            return ReversalPreviewResult(
+                account_id=account_id,
+                reverses_event_id=reverses_event_id,
+                as_of=as_of,
+                can_reverse=False,
+                reason=(
+                    f"reversal trade_date {trade_date} cannot precede "
+                    f"target trade_date {target.trade_date}"
+                ),
+                before_cash_available=before_snap.cash.available,
+                after_cash_available=before_snap.cash.available,
+                cash_delta=Decimal("0.00"),
+                position_deltas=(),
+            )
+        suppressed, replaced = resolve_control_state(existing_events)
+        if target.event_id in suppressed and target.event_id not in replaced:
+            return ReversalPreviewResult(
+                account_id=account_id,
+                reverses_event_id=reverses_event_id,
+                as_of=as_of,
+                can_reverse=False,
+                reason=f"reversal target is already reversed: {target.event_id}",
+                before_cash_available=before_snap.cash.available,
+                after_cash_available=before_snap.cash.available,
+                cash_delta=Decimal("0.00"),
+                position_deltas=(),
+            )
+        preview_event = create_account_event(
+            account=account,
+            draft=AccountEventDraft(
+                event_type=AccountEventType.REVERSAL,
+                event_id=f"preview-rev-{reverses_event_id}",
+                trade_date=trade_date,
+                settlement_date=settlement_date,
+                recorded_at=datetime.now(UTC),
+                idempotency_key=f"preview-rev:{reverses_event_id}",
+                actor=actor,
+                source=AccountEventSource.MANUAL_ENTRY,
+                reverses_event_id=reverses_event_id,
+            ),
+        )
+        try:
+            after_snap = self._rebuilder.rebuild(
+                account=account,
+                events=(*existing_events, preview_event),
+                as_of=as_of,
+            )
+        except AccountLedgerError as exc:
+            return ReversalPreviewResult(
+                account_id=account_id,
+                reverses_event_id=reverses_event_id,
+                as_of=as_of,
+                can_reverse=False,
+                reason=str(exc),
+                before_cash_available=before_snap.cash.available,
+                after_cash_available=before_snap.cash.available,
+                cash_delta=Decimal("0.00"),
+                position_deltas=(),
+            )
+        before_pos = {int(p.instrument_id): p.quantity for p in before_snap.positions}
+        after_pos = {int(p.instrument_id): p.quantity for p in after_snap.positions}
+        deltas: list[ReversalPositionDelta] = []
+        for iid in sorted(set(before_pos) | set(after_pos)):
+            b_qty = before_pos.get(iid, Decimal("0"))
+            a_qty = after_pos.get(iid, Decimal("0"))
+            if b_qty != a_qty:
+                deltas.append(
+                    ReversalPositionDelta(
+                        instrument_id=iid,
+                        before_quantity=b_qty,
+                        after_quantity=a_qty,
+                        delta_quantity=a_qty - b_qty,
+                    )
+                )
+        return ReversalPreviewResult(
+            account_id=account_id,
+            reverses_event_id=reverses_event_id,
+            as_of=as_of,
+            can_reverse=True,
+            reason=None,
+            before_cash_available=before_snap.cash.available,
+            after_cash_available=after_snap.cash.available,
+            cash_delta=after_snap.cash.available - before_snap.cash.available,
+            position_deltas=tuple(deltas),
+        )

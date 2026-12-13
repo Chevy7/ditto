@@ -7,7 +7,7 @@
 ## 关键不变量
 
 - 研究 SQLite 与生产存储隔离。
-- `validation/` 仅包含零 I/O 纯函数统计计算；`application` 在 research query 与双速回测编排路径消费合同，`apps` 经 application facade/composition 使用。
+- `validation/` 与 `review_cockpit/` 仅包含零 I/O 纯函数统计与归因计算（Brinson-Fachler/Carino、4 腿执行 Alpha 瀑布、MAE/MFE + 1R 交易回放与 PIT-safe PA/ICT 指标、标签期望值、复盘日历热力图、活跃因子滚动 IC 健康灯）；`application` 通过隔离的 `ReviewCockpitMathPort` 消费，`apps/backend/registry/review_cockpit.py` 是唯一绑定点。
 - storage adapter 留在 `storage/sqlite/*` 叶模块。
 - `reports`、`diagnostics`、`screeners` 是 reserved namespace，不得作为现有行为依赖。
 

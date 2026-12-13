@@ -393,7 +393,7 @@ def test_paper_fees_are_internal_costs_not_external_flows() -> None:
             AccountEventType.BUY,
             trade_date="2026-03-02",
             instrument_id=1,
-            quantity="10",
+            quantity="9",
             price="10",
         ),
         _event(
@@ -405,10 +405,10 @@ def test_paper_fees_are_internal_costs_not_external_flows() -> None:
     ]
     view = _run(events, bars, end_date="2026-03-03")
     by_date = {point.on_date: point for point in view.points}
-    # 10 shares at 11 minus the 1 CNY fee charged to cash: 110 - 1.
-    assert by_date["2026-03-03"].total_value == _D("109")
+    # 9 shares at 11 (=99) plus 10 CNY cash minus the 1 CNY fee charged to cash: 108.
+    assert by_date["2026-03-03"].total_value == _D("108")
     assert by_date["2026-03-03"].external_flow == _D("0")
-    assert by_date["2026-03-03"].period_return == _D("0.09")
+    assert by_date["2026-03-03"].period_return == _D("0.08")
 
 
 def test_paper_dividend_cash_is_not_an_external_flow() -> None:

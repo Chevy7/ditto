@@ -330,6 +330,11 @@ class OperatePaperSession:
                 as_of=command.trade_date,
             )
         except AccountLedgerError as exc:
+            if "insufficient available cash" in str(exc):
+                raise AppProcessError(
+                    "paper account ledger has negative available cash",
+                    code="PAPER_LEDGER_OVERDRAWN",
+                ) from exc
             raise AppProcessError(
                 "paper account ledger projection failed",
                 code="PAPER_LEDGER_PROJECTION_FAILED",
@@ -565,6 +570,7 @@ def _resolve_inputs(command: OperatePaperOrderCommand) -> _ResolvedPaperInputs:
         limit_up=command.market.limit_up,
         limit_down=command.market.limit_down,
         avg_volume_20d=command.market.avg_volume_20d,
+        vwap=command.market.vwap,
     )
     lineage = MarketSnapshotLineage.create(
         snapshot=snapshot,

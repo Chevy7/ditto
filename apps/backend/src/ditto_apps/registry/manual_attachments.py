@@ -1,0 +1,63 @@
+"""Composition-root binding for safe local lightweight MANUAL ledger attachments."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+from dishka import Provider, Scope, provide
+from ditto_application.attachment_contracts import AttachmentStorePort
+from ditto_application.commands.account_ledger import ManualAccountCommandHandler
+from ditto_application.commands.manual_attachments import ManualAttachmentCommandHandler
+from ditto_data.state.control_store import StateControlStore
+from ditto_execution.storage.attachments import SafeAttachmentStore
+from ditto_portfolio.account_ledger import AccountEventJournalPort
+
+__all__ = [
+    "ManualAccountAttachmentWiringProvider",
+    "ManualAttachmentStorageProvider",
+]
+
+
+class ManualAttachmentStorageProvider(Provider):
+    """Bind SafeAttachmentStore (<state_root>/attachments) to AttachmentStorePort."""
+
+    scope = Scope.APP
+
+    @provide
+    def attachment_store_port(
+        self,
+        store: StateControlStore,
+    ) -> AttachmentStorePort:
+        """Provide safe local attachment store (<state_root>/attachments)."""
+        return SafeAttachmentStore(state_root=store.state_root)
+
+    @provide
+    def manual_attachment_handler(
+        self,
+        account_journal: AccountEventJournalPort,
+        attachment_store: AttachmentStorePort,
+    ) -> ManualAttachmentCommandHandler:
+        """Provide MANUAL account safe local attachment upload handler."""
+        return ManualAttachmentCommandHandler(
+            journal=account_journal,
+            attachment_store=attachment_store,
+        )
+
+
+class ManualAccountAttachmentWiringProvider(Provider):
+    """Override ManualAccountCommandHandler in app container with attachment checks."""
+
+    scope = Scope.APP
+
+    @provide
+    def manual_account_command_handler(
+        self,
+        journal: AccountEventJournalPort,
+        attachment_store: AttachmentStorePort,
+    ) -> ManualAccountCommandHandler:
+        """Bind on-disk attachment validator into MANUAL ledger command handler."""
+        return ManualAccountCommandHandler(
+            journal=journal,
+            clock=lambda: datetime.now(UTC),
+            attachment_store=attachment_store,
+        )

@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import numpy as np
 import polars as pl
 import pytest
 from ditto_portfolio.rebalancing.allocation import (
     AllocationStage,
     EqualWeightAllocator,
     InverseVolAllocator,
+    RiskParityAllocator,
     ScoreWeightAllocator,
+    compute_erc_weights,
 )
 
 # ---------------------------------------------------------------------------
@@ -432,3 +435,31 @@ class TestInverseVolAllocator:
         allocator = InverseVolAllocator()
         with pytest.raises(AttributeError):
             allocator.vol_column = "custom"  # type: ignore[misc]
+
+
+class TestRiskParityAllocator:
+    def test_equalizes_risk_contributions(self) -> None:
+        cov = np.array(
+            [
+                [0.04, 0.01, 0.005],
+                [0.01, 0.09, 0.015],
+                [0.005, 0.015, 0.16],
+            ],
+            dtype=np.float64,
+        )
+        weights = compute_erc_weights(cov, cash_target=0.10)
+        assert pytest.approx(float(np.sum(weights)), abs=1e-10) == 0.90
+        assert np.all(weights > 0.0)
+        rc = weights * (cov @ weights)
+        assert float(np.max(rc) - np.min(rc)) < 1e-9
+
+        frame = pl.DataFrame(
+            {"instrument_id": [1, 2, 3], "volatility": [0.2, 0.3, 0.4]}
+        )
+        allocated = RiskParityAllocator(
+            cash_target=0.10,
+            covariance=tuple(tuple(row) for row in cov.tolist()),
+        ).allocate(frame)
+        assert allocated["weight"].to_list() == pytest.approx(
+            weights.tolist(), abs=1e-10
+        )

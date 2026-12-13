@@ -5,17 +5,33 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Protocol
+from decimal import Decimal
+from typing import Literal, Protocol
 
 __all__ = [
     "NextDayPlanFactory",
     "NextDayPlanMaterial",
     "NextDayPlanReader",
     "NextDayPlanRecorder",
+    "NextDayPlanScreenerSourceInput",
     "NextDayPlanView",
     "PlanCandidateNoteView",
     "PlanClock",
+    "PlanScreenerSourceView",
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class NextDayPlanScreenerSourceInput:
+    """One screener source carried into NextDayPlan creation."""
+
+    screener_id: str
+    screener_name: str
+    observation_date: str
+    comparison_date: str | None = None
+    change_kind: Literal["added", "exited", "matched"] = "matched"
+    hit_value: float | None = None
+    threshold: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,6 +44,54 @@ class NextDayPlanMaterial:
     created_at: datetime
     source_judgment_id: str | None = None
     source_review_id: str | None = None
+    account_id: str | None = None
+    screener_sources: tuple[NextDayPlanScreenerSourceInput, ...] = ()
+    structured_condition: str | None = None
+    planned_entry: Decimal | None = None
+    planned_stop: Decimal | None = None
+    planned_target: Decimal | None = None
+    risk_1r: Decimal | None = None
+    tags: tuple[str, ...] = ()
+    signal_id: str | None = None
+
+
+class PlanScreenerSourceView(Protocol):
+    """Narrow structural view of one screener source attached to a plan."""
+
+    @property
+    def screener_id(self) -> str:
+        """Return the originating screener identifier."""
+        ...
+
+    @property
+    def screener_name(self) -> str:
+        """Return the originating screener display name."""
+        ...
+
+    @property
+    def observation_date(self) -> date:
+        """Return the screener observation date."""
+        ...
+
+    @property
+    def comparison_date(self) -> date | None:
+        """Return the prior comparable snapshot date if any."""
+        ...
+
+    @property
+    def change_kind(self) -> Literal["added", "exited", "matched"]:
+        """Return whether the instrument was added, exited, or matched."""
+        ...
+
+    @property
+    def hit_value(self) -> float | None:
+        """Return the screener metric hit value."""
+        ...
+
+    @property
+    def threshold(self) -> float | None:
+        """Return the screener rule threshold."""
+        ...
 
 
 class PlanCandidateNoteView(Protocol):
@@ -85,6 +149,51 @@ class NextDayPlanView(Protocol):
     @property
     def source_review_id(self) -> str | None:
         """Return the optional account review this plan grew out of."""
+        ...
+
+    @property
+    def account_id(self) -> str | None:
+        """Return optional explicit account ownership (None = pure observation)."""
+        ...
+
+    @property
+    def screener_sources(self) -> tuple[PlanScreenerSourceView, ...]:
+        """Return screener change sources cited by this plan."""
+        ...
+
+    @property
+    def structured_condition(self) -> str | None:
+        """Return optional structured condition copied from screener."""
+        ...
+
+    @property
+    def planned_entry(self) -> Decimal | None:
+        """Return optional planned entry price."""
+        ...
+
+    @property
+    def planned_stop(self) -> Decimal | None:
+        """Return optional planned stop price."""
+        ...
+
+    @property
+    def planned_target(self) -> Decimal | None:
+        """Return optional planned target price."""
+        ...
+
+    @property
+    def risk_1r(self) -> Decimal | None:
+        """Return optional planned 1R risk amount."""
+        ...
+
+    @property
+    def tags(self) -> tuple[str, ...]:
+        """Return optional PA/ICT/Wyckoff/discipline tags."""
+        ...
+
+    @property
+    def signal_id(self) -> str | None:
+        """Return optional linked signal identity."""
         ...
 
 

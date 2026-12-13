@@ -16,6 +16,11 @@ from ditto_strategy.selection.policy_store import (
     SelectionPolicyWriter,
 )
 from ditto_strategy.selection.store import SelectionRunReader, SelectionRunWriter
+from ditto_strategy.spec_v3.store import (
+    SQLiteEodSignalV3Store,
+    SQLiteScreenerV2Store,
+    SQLiteStrategySpecV3Store,
+)
 from ditto_strategy.storage.sqlite.industry_rotation_store import (
     SQLiteIndustryRotationStore,
 )
@@ -285,3 +290,33 @@ class StrategyStorageProvider(Provider):
             reader=strategy_run_checkpoint_reader,
             writer=strategy_run_checkpoint_writer,
         )
+
+    @provide
+    def strategy_spec_v3_store(
+        self,
+        sqlite_pool: SQLitePool,
+    ) -> SQLiteStrategySpecV3Store:
+        """Provide 5-block StrategySpecV3 SQLite store."""
+        store = SQLiteStrategySpecV3Store(sqlite_pool)
+        store.init_schema()
+        return store
+
+    @provide
+    def screener_v2_store(
+        self,
+        sqlite_pool: SQLitePool,
+    ) -> SQLiteScreenerV2Store:
+        """Provide Screener v2 watched filters & daily runs SQLite store."""
+        store = SQLiteScreenerV2Store(sqlite_pool)
+        store.init_schema()
+        return store
+
+    @provide
+    def eod_signal_v3_store(
+        self,
+        sqlite_pool: SQLitePool,
+    ) -> SQLiteEodSignalV3Store:
+        """Provide Wave 2 Active-strategy EOD signal package store."""
+        store = SQLiteEodSignalV3Store(sqlite_pool)
+        store.init_schema()
+        return store

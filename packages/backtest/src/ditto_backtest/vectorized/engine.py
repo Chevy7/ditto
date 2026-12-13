@@ -83,10 +83,55 @@ def select_rebalance_mask(
     return mask
 
 
+def _select_buffered_row(
+    *,
+    finite_idx: npt.NDArray[np.intp],
+    vals: FloatArray1D,
+    prev_held: set[int],
+    k: int,
+    k2: int,
+) -> tuple[npt.NDArray[np.int64], set[int]]:
+    order = np.lexsort((finite_idx, -vals))
+    ranked_cols = finite_idx[order]
+    rank_by_col = {int(col): r + 1 for r, col in enumerate(ranked_cols.tolist())}
+    retained = [
+        col
+        for col in sorted(prev_held, key=lambda c: (rank_by_col.get(c, 10**9), c))
+        if rank_by_col.get(col, 10**9) <= k2
+    ]
+    retained_set = set(retained)
+    open_slots = max(0, k - len(retained))
+    entered = [
+        int(col_np) for col_np in ranked_cols[:k] if int(col_np) not in retained_set
+    ][:open_slots]
+    chosen_list = retained + entered
+    return np.asarray(chosen_list, dtype=np.int64), set(chosen_list)
+
+
+def _assign_row_weights(
+    weights: FloatArray2D,
+    *,
+    row_idx: int,
+    chosen_idx: npt.NDArray[np.intp] | npt.NDArray[np.int64],
+    chosen_vals: FloatArray1D,
+    weight_scheme: str,
+) -> None:
+    take = chosen_idx.size
+    if weight_scheme == "score_weighted":
+        min_val = float(chosen_vals.min().item())
+        shifted = chosen_vals - min_val + 1e-6
+        total = float(shifted.sum().item())
+        if total > _ZERO_TOL:
+            weights[row_idx, chosen_idx] = shifted / total
+            return
+    weights[row_idx, chosen_idx] = 1.0 / float(take)
+
+
 def signals_to_target_weights(
     signals: FloatArray2D,
     *,
     top_k: int,
+    exit_rank: int | None = None,
     weight_scheme: str = "equal",
     active_rows: BoolArray1D | None = None,
 ) -> FloatArray2D:
@@ -97,6 +142,9 @@ def signals_to_target_weights(
         return weights
 
     k = min(top_k, n_len)
+    use_buffer = exit_rank is not None and exit_rank > k
+    k2 = min(exit_rank, n_len) if use_buffer and exit_rank is not None else k
+    prev_held: set[int] = set()
     row_indices = (
         np.flatnonzero(active_rows) if active_rows is not None else range(t_len)
     )
@@ -104,27 +152,32 @@ def signals_to_target_weights(
         row = signals[t]
         finite_idx = np.flatnonzero(np.isfinite(row))
         if finite_idx.size == 0:
+            prev_held = set()
             continue
         vals = row[finite_idx]
-        take = min(k, finite_idx.size)
-        if take < finite_idx.size:
-            part = np.argpartition(vals, -take)[-take:]
+        if use_buffer:
+            chosen_idx, prev_held = _select_buffered_row(
+                finite_idx=finite_idx, vals=vals, prev_held=prev_held, k=k, k2=k2
+            )
+            if chosen_idx.size == 0:
+                continue
+            chosen_vals = row[chosen_idx]
+        else:
+            take = min(k, finite_idx.size)
+            part = (
+                np.argpartition(vals, -take)[-take:]
+                if take < finite_idx.size
+                else slice(None)
+            )
             chosen_idx = finite_idx[part]
             chosen_vals = vals[part]
-        else:
-            chosen_idx = finite_idx
-            chosen_vals = vals
-
-        if weight_scheme == "score_weighted":
-            min_val = float(chosen_vals.min().item())
-            shifted = chosen_vals - min_val + 1e-6
-            total = float(shifted.sum().item())
-            if total > _ZERO_TOL:
-                weights[t, chosen_idx] = shifted / total
-            else:
-                weights[t, chosen_idx] = 1.0 / float(take)
-        else:
-            weights[t, chosen_idx] = 1.0 / float(take)
+        _assign_row_weights(
+            weights,
+            row_idx=int(t),
+            chosen_idx=chosen_idx,
+            chosen_vals=chosen_vals,
+            weight_scheme=weight_scheme,
+        )
     return weights
 
 
@@ -413,6 +466,7 @@ class VectorizedBacktestEngine:
         return signals_to_target_weights(
             signals,
             top_k=cfg.top_k,
+            exit_rank=cfg.exit_rank,
             weight_scheme=cfg.weight_scheme,
             active_rows=active_rows,
         )

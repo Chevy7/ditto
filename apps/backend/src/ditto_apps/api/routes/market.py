@@ -13,6 +13,7 @@ from ditto_application.exceptions import (
     AppCommandError,
     AppQueryError,
 )
+from ditto_application.next_day_plan_contracts import NextDayPlanScreenerSourceInput
 from ditto_application.processes.markets.record_next_day_plan import (
     RecordNextDayPlan,
     RecordNextDayPlanRequest,
@@ -569,6 +570,30 @@ async def record_next_day_plan(
                 next_day_plan=body.next_day_plan,
                 source_judgment_id=body.source_judgment_id,
                 source_review_id=body.source_review_id,
+                account_id=body.account_id,
+                screener_sources=tuple(
+                    NextDayPlanScreenerSourceInput(
+                        screener_id=src.screener_id,
+                        screener_name=src.screener_name,
+                        observation_date=src.observation_date.isoformat(),
+                        comparison_date=(
+                            src.comparison_date.isoformat()
+                            if src.comparison_date is not None
+                            else None
+                        ),
+                        change_kind=src.change_kind,
+                        hit_value=src.hit_value,
+                        threshold=src.threshold,
+                    )
+                    for src in (body.screener_sources or ())
+                ),
+                structured_condition=body.structured_condition,
+                planned_entry=body.planned_entry,
+                planned_stop=body.planned_stop,
+                planned_target=body.planned_target,
+                risk_1r=body.risk_1r,
+                tags=body.tags or (),
+                signal_id=body.signal_id,
             ),
         )
     except AppCommandError as exc:

@@ -20,18 +20,26 @@ __all__ = [
     "CashSnapshotResponse",
     "CorrectManualEventBody",
     "CreateManualAccountBody",
+    "CsvImportErrorRowResponse",
+    "CsvImportResponse",
     "HistoryPointResponse",
     "HistoryQualityResponse",
     "HistorySegmentResponse",
+    "ImportManualCsvBody",
     "LedgerRevisionResponse",
     "ManualAccountCatalogEntryResponse",
     "ManualAccountCatalogResponse",
+    "ManualAttachmentResponse",
     "ManualEventBody",
     "ManualHistoryQueryParams",
     "ManualHistoryResponse",
     "PortfolioPositionSnapshotResponse",
     "PortfolioSnapshotResponse",
+    "PreviewReversalBody",
+    "ReversalPositionDeltaResponse",
+    "ReversalPreviewResponse",
     "ReverseManualEventBody",
+    "UploadManualAttachmentBody",
 ]
 
 _REQUEST_CONFIG = ConfigDict(strict=True, extra="forbid")
@@ -107,6 +115,12 @@ class ManualEventBody(BaseModel):
     note: str = Field(default="", max_length=4000)
     attachment_refs: tuple[str, ...] = Field(default=(), strict=False)
     external_reference: str | None = Field(default=None, max_length=512)
+    planned_entry: Decimal | None = Field(default=None, gt=0, strict=False)
+    planned_stop: Decimal | None = Field(default=None, gt=0, strict=False)
+    planned_target: Decimal | None = Field(default=None, gt=0, strict=False)
+    risk_1r: Decimal | None = Field(default=None, gt=0, strict=False)
+    tags: tuple[str, ...] | None = Field(default=None, strict=False)
+    signal_id: str | None = Field(default=None, max_length=256)
 
 
 class CorrectManualEventBody(BaseModel):
@@ -193,6 +207,12 @@ class AccountEventResponse(BaseModel):
     reverses_event_id: str | None
     corrects_event_id: str | None
     replacement_event_type: ManualBusinessEventType | None
+    planned_entry: Decimal | None = None
+    planned_stop: Decimal | None = None
+    planned_target: Decimal | None = None
+    risk_1r: Decimal | None = None
+    tags: tuple[str, ...] = ()
+    signal_id: str | None = None
     event_hash: str
 
 
@@ -433,3 +453,94 @@ class ManualHistoryResponse(BaseModel):
     points: tuple[HistoryPointResponse, ...]
     segments: tuple[HistorySegmentResponse, ...]
     risk: AccountRiskResponse
+
+
+class PreviewReversalBody(BaseModel):
+    """Dry-run reversal impact request."""
+
+    model_config = _REQUEST_CONFIG
+
+    reverses_event_id: str = Field(min_length=1, max_length=256)
+    as_of: date = Field(strict=False)
+
+
+class ReversalPositionDeltaResponse(BaseModel):
+    """Per-instrument holding comparison before vs after reversing an event."""
+
+    model_config = _RESPONSE_CONFIG
+
+    instrument_id: int
+    before_quantity: Decimal
+    after_quantity: Decimal
+    delta_quantity: Decimal
+
+
+class ReversalPreviewResponse(BaseModel):
+    """Dry-run cash and position preview before appending a REVERSAL event."""
+
+    model_config = _RESPONSE_CONFIG
+
+    account_id: str
+    reverses_event_id: str
+    as_of: str
+    can_reverse: bool
+    reason: str | None
+    before_cash_available: Decimal
+    after_cash_available: Decimal
+    cash_delta: Decimal
+    position_deltas: tuple[ReversalPositionDeltaResponse, ...]
+
+
+class ImportManualCsvBody(BaseModel):
+    """Idempotent broker CSV statement import request."""
+
+    model_config = _REQUEST_CONFIG
+
+    csv_text: str = Field(min_length=1, max_length=2_000_000)
+    actor: str = Field(default="csv-import", min_length=1, max_length=256)
+    batch_id: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class CsvImportErrorRowResponse(BaseModel):
+    """One rejected CSV statement row."""
+
+    model_config = _RESPONSE_CONFIG
+
+    row_number: int
+    reason: str
+
+
+class CsvImportResponse(BaseModel):
+    """Summary of an idempotent broker statement CSV import."""
+
+    model_config = _RESPONSE_CONFIG
+
+    account_id: str
+    imported_count: int
+    replayed_count: int
+    failed_count: int
+    event_ids: tuple[str, ...]
+    errors: tuple[CsvImportErrorRowResponse, ...]
+
+
+class UploadManualAttachmentBody(BaseModel):
+    """Safe local lightweight attachment upload (base64, max 5 MiB, whitelist only)."""
+
+    model_config = _REQUEST_CONFIG
+
+    filename: str = Field(min_length=1, max_length=255)
+    content_base64: str = Field(min_length=1, max_length=7_000_000)
+    existing_refs: tuple[str, ...] = Field(default=(), strict=False)
+
+
+class ManualAttachmentResponse(BaseModel):
+    """Persisted local attachment metadata (relative path only, zero SQLite Blob)."""
+
+    model_config = _RESPONSE_CONFIG
+
+    account_id: str
+    relative_path: str
+    extension: str
+    size_bytes: int
+    sha256: str
+    created_at: datetime

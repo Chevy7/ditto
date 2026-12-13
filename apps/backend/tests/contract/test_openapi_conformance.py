@@ -285,6 +285,24 @@ _SEEDED_HAPPY_GET_CASES: list[tuple[str, dict[str, str], dict[str, str]]] = [
         {},
         {"as_of_date": "2024-01-15", "phase": "POST_CLOSE"},
     ),
+    ("/api/v1/strategies/v3/specs", {}, {}),
+    ("/api/v1/markets/screener/watched", {}, {}),
+    (
+        "/api/v1/markets/screener/changes",
+        {},
+        {"observation_date": "2024-01-15"},
+    ),
+    (
+        "/api/v1/portfolio/signals/today",
+        {},
+        {"signal_date": "2024-01-15"},
+    ),
+    ("/api/v1/portfolio/signals/vetoes", {}, {}),
+    (
+        "/api/v1/portfolio/risk/overview",
+        {},
+        {"as_of_date": "2024-01-15"},
+    ),
 ]
 
 

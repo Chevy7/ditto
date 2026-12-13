@@ -163,7 +163,19 @@ class ASharePaperReality:
         definition, _trading_rules, fee_schedule = rules
         order = paper_order.order
         snapshot = lineage.snapshot
-        reference = float(getattr(snapshot, assumption.reference_price_field))
+        if assumption.reference_price_field == "vwap":
+            if snapshot.vwap is not None and snapshot.vwap > 0:
+                reference = float(snapshot.vwap)
+            elif snapshot.volume > 0 and snapshot.amount > 0:
+                reference = float(snapshot.amount / snapshot.volume)
+            else:
+                return PaperRealityResult(
+                    status=PaperRealityStatus.DEFERRED,
+                    order=paper_order,
+                    reason="vwap_unavailable",
+                )
+        else:
+            reference = float(getattr(snapshot, assumption.reference_price_field))
         slip_multiplier = assumption.slippage_bps / 10_000.0
         raw_fill = reference * (
             1.0 + slip_multiplier

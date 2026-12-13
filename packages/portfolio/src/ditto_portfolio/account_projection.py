@@ -266,6 +266,35 @@ class AccountLedgerRebuilder:
         )
 
     @staticmethod
+    def _validate_control_target(
+        event: AccountEvent,
+        prior: dict[str, AccountEvent],
+        prefix: list[AccountEvent],
+    ) -> None:
+        target_id = event.reverses_event_id or event.corrects_event_id
+        if target_id is None:
+            return
+        target = prior.get(target_id)
+        if target is None:
+            raise AccountLedgerError(
+                f"event references unknown prior event: {target_id}"
+            )
+        if event.trade_date < target.trade_date:
+            raise AccountLedgerError(
+                f"control event trade_date {event.trade_date} cannot precede "
+                + f"target trade_date {target.trade_date}"
+            )
+        if event.event_type is AccountEventType.CORRECTION and target.event_type in {
+            AccountEventType.CORRECTION,
+            AccountEventType.REVERSAL,
+        }:
+            raise AccountLedgerError("correction target must be a prior business event")
+        if event.event_type is AccountEventType.REVERSAL:
+            active_before, replacements_before = _resolve_controls(tuple(prefix))
+            if target_id not in active_before and target_id not in replacements_before:
+                raise AccountLedgerError(f"event is already reversed: {target_id}")
+
+    @staticmethod
     def _validate_stream(
         account: AccountDefinition,
         events: tuple[AccountEvent, ...],
@@ -273,6 +302,7 @@ class AccountLedgerRebuilder:
         event_ids: set[str] = set()
         idempotency_keys: set[str] = set()
         prior: dict[str, AccountEvent] = {}
+        prefix: list[AccountEvent] = []
         for event in events:
             account.assert_accepts(event)
             if event.event_id in event_ids:
@@ -283,24 +313,11 @@ class AccountLedgerRebuilder:
                 )
             if event.event_hash != _event_hash(_event_values(event)):
                 raise AccountLedgerError(f"event hash mismatch: {event.event_id}")
-            target_id = event.reverses_event_id or event.corrects_event_id
-            if target_id is not None:
-                target = prior.get(target_id)
-                if target is None:
-                    raise AccountLedgerError(
-                        f"event references unknown prior event: {target_id}"
-                    )
-                if (
-                    event.event_type is AccountEventType.CORRECTION
-                    and target.event_type
-                    in {AccountEventType.CORRECTION, AccountEventType.REVERSAL}
-                ):
-                    raise AccountLedgerError(
-                        "correction target must be a prior business event"
-                    )
+            AccountLedgerRebuilder._validate_control_target(event, prior, prefix)
             event_ids.add(event.event_id)
             idempotency_keys.add(event.idempotency_key)
             prior[event.event_id] = event
+            prefix.append(event)
 
     @staticmethod
     def _apply(
@@ -312,7 +329,13 @@ class AccountLedgerRebuilder:
         if effective_type is None or effective_type not in _BUSINESS_TYPES:
             raise AccountLedgerError("event has no applicable business type")
         if effective_type in _CASH_IN_TYPES | _CASH_OUT_TYPES | _TRADE_TYPES:
-            state.available_cash = _money(state.available_cash + event.net_cash)
+            next_cash = _money(state.available_cash + event.net_cash)
+            if next_cash < _ZERO:
+                raise AccountLedgerError(
+                    f"insufficient available cash for {effective_type.value}: "
+                    + f"available={state.available_cash}, net_cash={event.net_cash}"
+                )
+            state.available_cash = next_cash
             if event.settlement_date <= as_of:
                 state.settled_cash = _money(state.settled_cash + event.net_cash)
         if effective_type in _TRADE_TYPES:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
+from decimal import Decimal
 
 from ditto_application.account_review_contracts import AccountPeriodReviewReader
 from ditto_application.exceptions import AppCommandError
@@ -11,6 +12,7 @@ from ditto_application.next_day_plan_contracts import (
     NextDayPlanFactory,
     NextDayPlanMaterial,
     NextDayPlanRecorder,
+    NextDayPlanScreenerSourceInput,
     NextDayPlanView,
     PlanClock,
 )
@@ -28,6 +30,15 @@ class RecordNextDayPlanRequest:
     next_day_plan: str
     source_judgment_id: str | None = None
     source_review_id: str | None = None
+    account_id: str | None = None
+    screener_sources: tuple[NextDayPlanScreenerSourceInput, ...] = ()
+    structured_condition: str | None = None
+    planned_entry: Decimal | None = None
+    planned_stop: Decimal | None = None
+    planned_target: Decimal | None = None
+    risk_1r: Decimal | None = None
+    tags: tuple[str, ...] = ()
+    signal_id: str | None = None
 
 
 _JUDGMENT_ID_PREFIX = "research-judgment:sha256:"
@@ -71,6 +82,15 @@ class RecordNextDayPlan:
                 created_at=self._clock(),
                 source_judgment_id=source_judgment_id,
                 source_review_id=source_review_id,
+                account_id=request.account_id,
+                screener_sources=request.screener_sources,
+                structured_condition=request.structured_condition,
+                planned_entry=request.planned_entry,
+                planned_stop=request.planned_stop,
+                planned_target=request.planned_target,
+                risk_1r=request.risk_1r,
+                tags=request.tags,
+                signal_id=request.signal_id,
             )
         )
         return self._recorder.save(view)

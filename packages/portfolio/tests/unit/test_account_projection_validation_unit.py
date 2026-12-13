@@ -310,6 +310,11 @@ def test_fee_and_sell_events_update_account_level_economics() -> None:
 
 
 def test_replay_rejects_position_event_with_tampered_instrument_identity() -> None:
+    opening = _event(
+        AccountEventType.OPENING_CASH,
+        "opening-cash",
+        gross_amount="1000",
+    )
     buy = _event(
         AccountEventType.BUY,
         "buy",
@@ -322,7 +327,7 @@ def test_replay_rejects_position_event_with_tampered_instrument_identity() -> No
 
     with pytest.raises(AccountLedgerError, match="position event requires"):
         AccountLedgerRebuilder().rebuild(
-            account=_account(), events=(tampered,), as_of=_AS_OF
+            account=_account(), events=(opening, tampered), as_of=_AS_OF
         )
 
 

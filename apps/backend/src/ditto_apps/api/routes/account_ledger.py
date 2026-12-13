@@ -17,6 +17,10 @@ from ditto_application.commands.account_ledger import (
     RecordManualEventCommand,
     ReverseManualEventCommand,
 )
+from ditto_application.commands.manual_attachments import (
+    ManualAttachmentCommandHandler,
+    UploadManualAttachmentCommand,
+)
 from ditto_application.exceptions import (
     AppCommandError,
     AppConflictError,
@@ -41,11 +45,17 @@ from ditto_apps.models.account_ledger import (
     AccountLedgerResponse,
     CorrectManualEventBody,
     CreateManualAccountBody,
+    CsvImportResponse,
+    ImportManualCsvBody,
     ManualAccountCatalogResponse,
+    ManualAttachmentResponse,
     ManualEventBody,
     ManualHistoryQueryParams,
     ManualHistoryResponse,
+    PreviewReversalBody,
+    ReversalPreviewResponse,
     ReverseManualEventBody,
+    UploadManualAttachmentBody,
 )
 from ditto_apps.models.common import APIResponse
 
@@ -92,6 +102,12 @@ def _event_input(body: ManualEventBody) -> ManualEventInput:
         note=body.note,
         attachment_refs=body.attachment_refs,
         external_reference=body.external_reference,
+        planned_entry=body.planned_entry,
+        planned_stop=body.planned_stop,
+        planned_target=body.planned_target,
+        risk_1r=body.risk_1r,
+        tags=body.tags or (),
+        signal_id=body.signal_id,
     )
 
 
@@ -217,6 +233,87 @@ async def reverse_manual_event(
     except AppCommandError as exc:
         _raise_command_error(exc)
     return APIResponse(data=AccountCommandReceiptResponse.model_validate(receipt))
+
+
+@router.post(
+    "/{account_id}/reversals:preview",
+    response_model=APIResponse[ReversalPreviewResponse],
+    operation_id="manual_preview_reversal",
+)
+@inject
+async def preview_manual_reversal(
+    body: PreviewReversalBody,
+    query: Annotated[AccountLedgerQuery, FromComponent()],
+    account_id: Annotated[str, Path(min_length=1)],
+) -> APIResponse[ReversalPreviewResponse]:
+    """Dry-run reversing one manual event and show before/after cash & holdings diff."""
+    try:
+        preview = await asyncio.to_thread(
+            query.preview_reversal,
+            account_id=account_id,
+            reverses_event_id=body.reverses_event_id,
+            trade_date=body.as_of.isoformat(),
+            settlement_date=body.as_of.isoformat(),
+        )
+    except AppCommandError as exc:
+        _raise_command_error(exc)
+    except AppQueryError as exc:
+        _raise_query_error(exc)
+    return APIResponse(data=ReversalPreviewResponse.model_validate(preview))
+
+
+@router.post(
+    "/{account_id}/import-csv",
+    response_model=APIResponse[CsvImportResponse],
+    status_code=status.HTTP_201_CREATED,
+    operation_id="manual_import_csv",
+)
+@inject
+async def import_manual_csv(
+    body: ImportManualCsvBody,
+    handler: Annotated[ManualAccountCommandHandler, FromComponent()],
+    account_id: Annotated[str, Path(min_length=1)],
+) -> APIResponse[CsvImportResponse]:
+    """Import broker statement CSV rows into the MANUAL account journal idempotently."""
+    try:
+        result = await asyncio.to_thread(
+            handler.import_csv,
+            account_id=account_id,
+            csv_text=body.csv_text,
+            actor=body.actor,
+            batch_idempotency_key=body.batch_id,
+        )
+    except AppCommandError as exc:
+        _raise_command_error(exc)
+    return APIResponse(data=CsvImportResponse.model_validate(result))
+
+
+@router.post(
+    "/{account_id}/attachments",
+    response_model=APIResponse[ManualAttachmentResponse],
+    status_code=status.HTTP_201_CREATED,
+    operation_id="manual_upload_attachment",
+)
+@inject
+async def upload_manual_attachment(
+    body: UploadManualAttachmentBody,
+    handler: Annotated[ManualAttachmentCommandHandler, FromComponent()],
+    account_id: Annotated[str, Path(min_length=1)],
+) -> APIResponse[ManualAttachmentResponse]:
+    """Store one safe local lightweight snapshot/note under <state_root>/attachments."""
+    try:
+        receipt = await asyncio.to_thread(
+            handler.upload,
+            UploadManualAttachmentCommand(
+                account_id=account_id,
+                filename=body.filename,
+                content_base64=body.content_base64,
+                existing_refs=body.existing_refs,
+            ),
+        )
+    except AppCommandError as exc:
+        _raise_command_error(exc)
+    return APIResponse(data=ManualAttachmentResponse.model_validate(receipt))
 
 
 @router.get(

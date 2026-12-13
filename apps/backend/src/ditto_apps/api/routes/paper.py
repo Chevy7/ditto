@@ -35,6 +35,9 @@ from ditto_application.processes.execution.operate_paper_session import (
     OperatePaperOrderCommand,
     OperatePaperSession,
 )
+from ditto_application.processes.execution.wave2_signal_automation import (
+    Wave2EodSignalAutomation,
+)
 from ditto_application.queries.account_catalog import (
     ListPaperAccountsQuery,
     ListPaperSessionsQuery,
@@ -63,6 +66,10 @@ from ditto_apps.models.paper import (
     PaperAccountCatalogResponse,
     PaperAccountLedgerResponse,
     PaperAccountReceiptResponse,
+    PaperAutoFollowBody,
+    PaperAutoFollowResponse,
+    PaperAutoFollowRunBody,
+    PaperAutoFollowRunResponse,
     PaperExecutionReceiptResponse,
     PaperHistoryQueryParams,
     PaperHistoryResponse,
@@ -224,6 +231,90 @@ async def list_paper_account_sessions(
     return APIResponse(
         data=PaperSessionCatalogResponse.model_validate({"sessions": sessions}),
     )
+
+
+@router.get(
+    "/accounts/{account_id}/auto-follow",
+    response_model=APIResponse[PaperAutoFollowResponse],
+    operation_id="paper_get_auto_follow",
+)
+@inject
+async def get_paper_auto_follow(
+    account_id: Annotated[str, Path(min_length=1)],
+    automation: Annotated[Wave2EodSignalAutomation, FromComponent()],
+) -> APIResponse[PaperAutoFollowResponse]:
+    """Read mechanical auto-follow configuration for one PAPER account."""
+    try:
+        binding = await asyncio.to_thread(automation.get_paper_auto_follow, account_id)
+    except (AppCommandError, AppConflictError, AppNotFoundError, ValueError) as exc:
+        _raise_error(exc)
+    if binding is None:
+        return APIResponse(
+            data=PaperAutoFollowResponse(
+                account_id=account_id,
+                strategy_id=None,
+                auto_follow=False,
+                price_mode="next_open",
+                slippage_bps=2.0,
+                updated_at=None,
+            )
+        )
+    return APIResponse(data=PaperAutoFollowResponse.model_validate(binding))
+
+
+@router.put(
+    "/accounts/{account_id}/auto-follow",
+    response_model=APIResponse[PaperAutoFollowResponse],
+    operation_id="paper_configure_auto_follow",
+)
+@inject
+async def configure_paper_auto_follow(
+    account_id: Annotated[str, Path(min_length=1)],
+    body: PaperAutoFollowBody,
+    automation: Annotated[Wave2EodSignalAutomation, FromComponent()],
+) -> APIResponse[PaperAutoFollowResponse]:
+    """Bind or toggle mechanical Wave 2 auto-follow for one PAPER account."""
+    try:
+        binding = await asyncio.to_thread(
+            automation.configure_paper_auto_follow,
+            account_id=account_id,
+            strategy_id=body.strategy_id,
+            auto_follow=body.auto_follow,
+            price_mode=body.price_mode,
+            slippage_bps=body.slippage_bps,
+        )
+    except (AppCommandError, AppConflictError, AppNotFoundError, ValueError) as exc:
+        _raise_error(exc)
+    return APIResponse(data=PaperAutoFollowResponse.model_validate(binding))
+
+
+@router.post(
+    "/accounts/{account_id}/auto-follow/run",
+    response_model=APIResponse[PaperAutoFollowRunResponse],
+    operation_id="paper_run_auto_follow",
+)
+@inject
+async def run_paper_auto_follow(
+    account_id: Annotated[str, Path(min_length=1)],
+    body: PaperAutoFollowRunBody,
+    automation: Annotated[Wave2EodSignalAutomation, FromComponent()],
+) -> APIResponse[PaperAutoFollowRunResponse]:
+    """Deterministically execute due target signals for one auto-follow account."""
+    try:
+        receipt = await asyncio.to_thread(
+            automation.run_paper_auto_follow,
+            account_id=account_id,
+            trade_date=body.trade_date,
+        )
+    except (
+        AppCommandError,
+        AppConflictError,
+        AppNotFoundError,
+        AppProcessError,
+        ValueError,
+    ) as exc:
+        _raise_error(exc)
+    return APIResponse(data=PaperAutoFollowRunResponse.model_validate(receipt))
 
 
 @router.post(
@@ -453,6 +544,7 @@ def _operate_command(
             limit_up=body.market.limit_up,
             limit_down=body.market.limit_down,
             avg_volume_20d=body.market.avg_volume_20d,
+            vwap=body.market.vwap,
         ),
         rules=PaperInstrumentRulesInput(
             asset_class=body.rules.asset_class,

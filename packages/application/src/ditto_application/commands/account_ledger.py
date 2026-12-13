@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import csv
+import io
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from hashlib import sha256
-from typing import Literal
+from pathlib import PurePosixPath
+from typing import Final, Literal
 
 from ditto_kernel.identity import InstrumentId
 from ditto_portfolio.account_ledger import (
@@ -27,6 +30,7 @@ from ditto_portfolio.account_projection import (
     resolve_control_state,
 )
 
+from ditto_application.attachment_contracts import AttachmentStorePort
 from ditto_application.exceptions import (
     AppCommandError,
     AppConflictError,
@@ -38,12 +42,51 @@ __all__ = [
     "CorrectManualEventCommand",
     "CreateAccountCommand",
     "CreateAccountHandler",
+    "CsvImportErrorRow",
+    "CsvImportResult",
     "ManualAccountCommandHandler",
     "ManualEventInput",
     "RecordManualEventCommand",
     "ReverseManualEventCommand",
     "TradeEventTerms",
 ]
+
+_MAX_ATTACHMENT_REFS: Final[int] = 3
+_DRIVE_PREFIX_LEN: Final[int] = 2
+_ALLOWED_ATTACHMENT_EXTS: Final[frozenset[str]] = frozenset(
+    {"png", "jpg", "jpeg", "webp", "md"}
+)
+_LEGACY_EXTERNAL_REF_EXTS: Final[frozenset[str]] = frozenset({"pdf", "csv", "txt"})
+
+
+def _classify_attachment_ref(ref: str) -> bool:
+    """Validate one ref and return True when it requires local snapshot store checks."""
+    has_drive_prefix = (
+        len(ref) >= _DRIVE_PREFIX_LEN and ref[0].isalpha() and ref[1] == ":"
+    )
+    if (
+        not ref
+        or ref != ref.strip()
+        or "\\" in ref
+        or "\x00" in ref
+        or ref.startswith(("/", "~"))
+        or has_drive_prefix
+    ):
+        raise AppCommandError(f"invalid attachment reference: {ref!r}")
+    pure = PurePosixPath(ref)
+    if pure.is_absolute() or any(part in {"", ".", ".."} for part in pure.parts):
+        raise AppCommandError(f"unsafe attachment path: {ref!r}")
+    ext = pure.suffix.lower().lstrip(".")
+    if "/" not in ref:
+        if "." not in ref:
+            if any(ch.isspace() for ch in ref):
+                raise AppCommandError(f"invalid attachment reference: {ref!r}")
+            return False
+        if ext in _LEGACY_EXTERNAL_REF_EXTS:
+            return False
+    if ext not in _ALLOWED_ATTACHMENT_EXTS:
+        raise AppCommandError(f"unsupported attachment extension: {ext!r}")
+    return True
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -123,6 +166,13 @@ class ManualEventInput:
     note: str = ""
     attachment_refs: tuple[str, ...] = ()
     external_reference: str | None = None
+    planned_entry: Decimal | None = None
+    planned_stop: Decimal | None = None
+    planned_target: Decimal | None = None
+    risk_1r: Decimal | None = None
+    tags: tuple[str, ...] = ()
+    signal_id: str | None = None
+    source: AccountEventSource = AccountEventSource.MANUAL_ENTRY
 
     @staticmethod
     def parse_business_event_type(event_type: str) -> AccountEventType:
@@ -241,6 +291,26 @@ class AccountCommandReceipt:
     event: AccountEvent | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class CsvImportErrorRow:
+    """One rejected CSV statement row with 1-based line number and reason."""
+
+    row_number: int
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class CsvImportResult:
+    """Summary of an idempotent broker statement CSV import."""
+
+    account_id: str
+    imported_count: int
+    replayed_count: int
+    failed_count: int
+    event_ids: tuple[str, ...]
+    errors: tuple[CsvImportErrorRow, ...]
+
+
 class CreateAccountHandler:
     """Idempotently create immutable account identities."""
 
@@ -279,10 +349,12 @@ class ManualAccountCommandHandler:
         journal: AccountEventJournalPort,
         clock: Callable[[], datetime],
         rebuilder: AccountLedgerRebuilder | None = None,
+        attachment_store: AttachmentStorePort | None = None,
     ) -> None:
         self._journal = journal
         self._clock = clock
         self._rebuilder = rebuilder or AccountLedgerRebuilder()
+        self._attachment_store = attachment_store
 
     def record(self, command: RecordManualEventCommand) -> AccountCommandReceipt:
         """Append one normal business event with exact idempotency."""
@@ -359,6 +431,11 @@ class ManualAccountCommandHandler:
             raise AppConflictError(
                 f"reversal target is already reversed: {target.event_id}"
             )
+        if command.trade_date < target.trade_date:
+            raise AppCommandError(
+                f"reversal trade_date {command.trade_date} cannot precede "
+                + f"target trade_date {target.trade_date}"
+            )
         input_ = ManualEventInput(
             event_type=AccountEventType.REVERSAL,
             trade_date=command.trade_date,
@@ -374,6 +451,65 @@ class ManualAccountCommandHandler:
             reverses_event_id=target.event_id,
         )
 
+    def import_csv(
+        self,
+        *,
+        account_id: str,
+        csv_text: str,
+        actor: str,
+        batch_idempotency_key: str | None = None,
+    ) -> CsvImportResult:
+        """Import broker statement CSV rows into the MANUAL journal idempotently."""
+        self._manual_account(account_id)
+        normalized = csv_text.lstrip("\ufeff").strip()
+        if not normalized:
+            raise AppCommandError("csv_text must be non-empty")
+        reader = csv.DictReader(io.StringIO(normalized))
+        if not reader.fieldnames:
+            raise AppCommandError("CSV header row is required")
+        resolved_batch_key = (
+            batch_idempotency_key.strip()
+            if batch_idempotency_key is not None and batch_idempotency_key.strip()
+            else f"csv:{sha256(normalized.encode('utf-8')).hexdigest()[:16]}"
+        )
+
+        imported = 0
+        replayed = 0
+        event_ids: list[str] = []
+        errors: list[CsvImportErrorRow] = []
+        for idx, row in enumerate(reader, start=2):
+            try:
+                event_input = _parse_csv_event_row(
+                    row=row,
+                    row_index=idx,
+                    actor=actor,
+                    batch_key=resolved_batch_key,
+                )
+                receipt = self.record(
+                    RecordManualEventCommand(account_id=account_id, event=event_input)
+                )
+                if receipt.status == "created":
+                    imported += 1
+                else:
+                    replayed += 1
+                if receipt.event is not None:
+                    event_ids.append(receipt.event.event_id)
+            except (
+                AppCommandError,
+                AppConflictError,
+                ValueError,
+                InvalidOperation,
+            ) as exc:
+                errors.append(CsvImportErrorRow(row_number=idx, reason=str(exc)))
+        return CsvImportResult(
+            account_id=account_id,
+            imported_count=imported,
+            replayed_count=replayed,
+            failed_count=len(errors),
+            event_ids=tuple(event_ids),
+            errors=tuple(errors),
+        )
+
     def _manual_account(self, account_id: str) -> AccountDefinition:
         account = self._journal.get_account(account_id)
         if account is None:
@@ -385,6 +521,20 @@ class ManualAccountCommandHandler:
     def _control_state(self, account_id: str) -> tuple[set[str], set[str]]:
         return resolve_control_state(self._journal.list_events(account_id))
 
+    def _validate_attachment_refs(self, refs: tuple[str, ...]) -> None:
+        if not refs:
+            return
+        if len(refs) > _MAX_ATTACHMENT_REFS:
+            raise AppCommandError(
+                f"at most {_MAX_ATTACHMENT_REFS} snapshots are allowed per trade"
+            )
+        local_snapshot_refs = [ref for ref in refs if _classify_attachment_ref(ref)]
+        if local_snapshot_refs and self._attachment_store is not None:
+            try:
+                self._attachment_store.validate_refs(local_snapshot_refs)
+            except ValueError as exc:
+                raise AppCommandError(str(exc)) from exc
+
     def _append(
         self,
         *,
@@ -395,6 +545,7 @@ class ManualAccountCommandHandler:
         corrects_event_id: str | None = None,
         replacement_event_type: AccountEventType | None = None,
     ) -> AccountCommandReceipt:
+        self._validate_attachment_refs(input_.attachment_refs)
         existing = self._journal.find_by_idempotency_key(
             account.account_id,
             input_.idempotency_key,
@@ -459,7 +610,7 @@ def _event_draft(
         recorded_at=recorded_at,
         idempotency_key=input_.idempotency_key,
         actor=input_.actor,
-        source=AccountEventSource.MANUAL_ENTRY,
+        source=input_.source,
         instrument_id=input_.instrument_id,
         quantity=input_.quantity,
         price=input_.price,
@@ -474,6 +625,75 @@ def _event_draft(
         reverses_event_id=reverses_event_id,
         corrects_event_id=corrects_event_id,
         replacement_event_type=replacement_event_type,
+        planned_entry=input_.planned_entry,
+        planned_stop=input_.planned_stop,
+        planned_target=input_.planned_target,
+        risk_1r=input_.risk_1r,
+        tags=input_.tags,
+        signal_id=input_.signal_id,
+    )
+
+
+def _parse_csv_event_row(
+    *,
+    row: dict[str, str | None],
+    row_index: int,
+    actor: str,
+    batch_key: str,
+) -> ManualEventInput:
+    def _cell(key: str, default: str = "") -> str:
+        val = row.get(key)
+        return val.strip() if isinstance(val, str) else default
+
+    raw_type = _cell("event_type").lower()
+    if not raw_type:
+        raise AppCommandError("missing event_type")
+    event_type = ManualEventInput.parse_business_event_type(raw_type)
+    trade_date = _cell("trade_date")
+    settlement_date = _cell("settlement_date") or trade_date
+    raw_iid = _cell("instrument_id")
+    if raw_iid:
+        try:
+            instrument_id: InstrumentId | None = InstrumentId(int(raw_iid))
+        except ValueError as exc:
+            raise AppCommandError(f"invalid instrument_id: {raw_iid!r}") from exc
+    else:
+        instrument_id = None
+    raw_tags = _cell("tags")
+    tags = (
+        tuple(t.strip() for t in raw_tags.replace(";", ",").split(",") if t.strip())
+        if raw_tags
+        else ()
+    )
+    raw_flow = _cell("flow_position")
+    flow_pos = ManualEventInput.parse_flow_position(raw_flow) if raw_flow else None
+    row_idem = _cell("idempotency_key") or f"{batch_key}:row:{row_index}"
+    return ManualEventInput(
+        event_type=event_type,
+        trade_date=trade_date,
+        settlement_date=settlement_date,
+        idempotency_key=row_idem,
+        actor=actor,
+        source=AccountEventSource.FILE_IMPORT,
+        instrument_id=instrument_id,
+        quantity=Decimal(_cell("quantity") or "0"),
+        price=Decimal(_cell("price") or "0"),
+        gross_amount=Decimal(_cell("gross_amount") or "0"),
+        fees=Decimal(_cell("fees") or "0"),
+        tax=Decimal(_cell("tax") or "0"),
+        flow_position=flow_pos,
+        note=_cell("note"),
+        external_reference=_cell("external_reference") or None,
+        planned_entry=(
+            Decimal(_cell("planned_entry")) if _cell("planned_entry") else None
+        ),
+        planned_stop=Decimal(_cell("planned_stop")) if _cell("planned_stop") else None,
+        planned_target=(
+            Decimal(_cell("planned_target")) if _cell("planned_target") else None
+        ),
+        risk_1r=Decimal(_cell("risk_1r")) if _cell("risk_1r") else None,
+        tags=tags,
+        signal_id=_cell("signal_id") or None,
     )
 
 

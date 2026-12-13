@@ -1,0 +1,726 @@
+"""End-to-end ASGI HTTP integration tests for all Phase 3 Batch 3A routes."""
+
+from __future__ import annotations
+
+import base64
+from collections.abc import AsyncGenerator, Iterator
+from contextlib import asynccontextmanager
+from datetime import date, timedelta
+from pathlib import Path
+
+import numpy as np
+import polars as pl
+import pytest
+from dishka.integrations.fastapi import setup_dishka
+from ditto_apps.api.app_metadata import BuildMetadata
+from ditto_apps.config.runtime import RuntimePaths
+from ditto_apps.openapi_contract import create_openapi_app
+from ditto_apps.registry.container import make_async_app_container
+from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.state.control_store import InstrumentMasterRow, StateControlStore
+from ditto_platform.foundation import (
+    Environment,
+    ObservabilitySettings,
+    Settings,
+    SystemSettings,
+)
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+_PNG_B64 = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32).decode("ascii")
+
+
+def _seed_lake(state_root: Path) -> list[date]:
+    """Seed a small deterministic Lake v2 Parquet + SQLite runtime."""
+    state_dir = state_root / "state"
+    lake_dir = state_root / "lake"
+    store = StateControlStore(state_dir)
+    writer = LakePartitionWriter(lake_root=lake_dir, control_store=store)
+
+    days: list[date] = []
+    cur = date(2025, 1, 2)
+    while len(days) < 40:
+        if cur.weekday() < 5:
+            days.append(cur)
+        cur += timedelta(days=1)
+    store.upsert_trading_calendar("SSE", [(d, True) for d in days])
+
+    masters = [
+        InstrumentMasterRow(
+            instrument_id=i,
+            ts_code=f"60000{i}.SH" if i < 6 else "688981.SH",
+            ticker=f"60000{i}" if i < 6 else "688981",
+            name=f"Stock{i}",
+            asset_class="stock",
+            exchange="SSE",
+            board="MAIN" if i < 6 else "STAR",
+            list_date=date(2020, 1, 1),
+            is_active=True,
+        )
+        for i in range(1, 7)
+    ]
+    store.upsert_instruments(masters)
+
+    rng = np.random.default_rng(77)
+    eq_rows: list[dict[str, object]] = []
+    ind_rows: list[dict[str, object]] = []
+    for i in range(1, 7):
+        px = 10.0 + i * 2.0
+        for d in days:
+            pre_close = px
+            close = round(
+                max(2.0, pre_close * (1.0 + 0.002 * i + float(rng.normal(0.0, 0.008)))),
+                4,
+            )
+            open_p = round(pre_close * 1.001, 4)
+            high = round(max(open_p, close) * 1.015, 4)
+            low = round(min(open_p, close) * 0.985, 4)
+            vol = 1_500_000.0
+            eq_rows.append(
+                {
+                    "instrument_id": i,
+                    "ts_code": f"60000{i}.SH" if i < 6 else "688981.SH",
+                    "board": "MAIN" if i < 6 else "STAR",
+                    "trade_date": d,
+                    "open": open_p,
+                    "high": high,
+                    "low": low,
+                    "close": close,
+                    "pre_close": pre_close,
+                    "volume": vol,
+                    "amount": round(close * vol, 2),
+                    "adj_factor": 1.0,
+                    "adj_status": "complete",
+                    "limit_rule": "10pct" if i < 6 else "20pct",
+                    "pct_chg": (close / pre_close - 1.0) * 100.0,
+                    "up_limit": round(pre_close * 1.10, 2),
+                    "down_limit": round(pre_close * 0.90, 2),
+                    "is_suspended": False,
+                    "is_st": False,
+                    "is_limit_up": False,
+                    "is_limit_down": False,
+                    "is_one_word_limit": False,
+                    "circ_mv": 5_000_000_000.0 * i,
+                    "total_mv": 6_000_000_000.0 * i,
+                    "pe_ttm": 15.0 + i,
+                    "pb": 2.0,
+                    "turnover_rate": 1.5,
+                    "source": "test",
+                }
+            )
+            px = close
+        ind_rows.append(
+            {
+                "instrument_id": i,
+                "ts_code": f"60000{i}.SH" if i < 6 else "688981.SH",
+                "industry_code": "SW_TECH" if i <= 3 else "SW_FIN",
+                "industry_name": "电子" if i <= 3 else "银行",
+                "effective_from": date(2020, 1, 1),
+                "effective_to": None,
+            }
+        )
+    writer.write_partition("equity_daily", pl.DataFrame(eq_rows), partition_key="2025")
+    writer.write_partition(
+        "ref_industry_member", pl.DataFrame(ind_rows), partition_key="all"
+    )
+    return days
+
+
+@pytest.fixture
+def phase3_client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[TestClient, list[date]]]:
+    """Isolated full-stack ASGI client with real Dishka container & Lake v2."""
+    config = tmp_path / "config"
+    state = tmp_path / "state_root"
+    cache = tmp_path / "cache"
+    logs = tmp_path / "logs"
+    for p in (config, state, cache, logs):
+        p.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("ENVIRONMENT", "testing")
+    monkeypatch.setenv("DITTO_ENVIRONMENT", "testing")
+    monkeypatch.setenv("DITTO_CONFIG_ROOT", str(config))
+    monkeypatch.setenv("DITTO_STATE_ROOT", str(state))
+    monkeypatch.setenv("DITTO_CACHE_ROOT", str(cache))
+    monkeypatch.setenv("DITTO_LOG_DIR", str(logs))
+    monkeypatch.setenv("SQLITE_PATH", str(state / "metadata" / "metadata.sqlite"))
+    monkeypatch.setenv(
+        "DITTO_TRADING_SQLITE_PATH", str(state / "trading" / "trading.sqlite")
+    )
+    monkeypatch.setenv("TUSHARE_HTTP_BASE_URL", "http://127.0.0.1:9/disabled")
+    monkeypatch.setenv("OTEL_SDK_DISABLED", "true")
+    days = _seed_lake(state)
+
+    container = make_async_app_container()
+
+    @asynccontextmanager
+    async def _lifespan(_app: FastAPI) -> AsyncGenerator[None]:
+        try:
+            yield
+        finally:
+            await container.close()
+
+    app = create_openapi_app(include_debug=False)
+    app.router.lifespan_context = _lifespan
+    setup_dishka(container=container, app=app)
+    app.state.runtime_paths = RuntimePaths(
+        config_root=config, state_root=state, cache_root=cache
+    )
+    app.state.runtime_initialized = True
+    app.state.build_metadata = BuildMetadata(
+        product_version="0.1.0",
+        git_sha="a" * 40,
+        api_contract_version="v1",
+        api_contract_sha256="b" * 64,
+    )
+    app.state.settings = Settings(
+        system=SystemSettings(environment=Environment.TESTING),
+        observability=ObservabilitySettings(),
+    )
+
+    with TestClient(app) as client:
+        yield client, days
+
+
+def _exercise_screener_v2(client: TestClient, days: list[date]) -> dict[str, object]:
+    d_prev = days[-3].isoformat()
+    d_curr = days[-2].isoformat()
+
+    # 1. Screener v2: watch -> run 2 days -> daily changes -> lossless strategy draft
+    screener_spec: dict[str, object] = {
+        "screener_id": "scr-mom-top3",
+        "name": "动量前3选股",
+        "universe": {"asset_class": "stock", "min_listing_days": 60},
+        "alpha": {
+            "factors": [
+                {
+                    "name": "mom5",
+                    "expression": "ts_pct_change(eq.close, 5)",
+                    "weight": 1.0,
+                }
+            ],
+            "top_k": 3,
+        },
+        "filter_rules": [],
+    }
+    r_watch = client.post(
+        "/api/v1/markets/screener/watched",
+        json={"spec": screener_spec, "enabled": True},
+    )
+    assert r_watch.status_code == 201, r_watch.text
+    r_watched_list = client.get("/api/v1/markets/screener/watched")
+    assert r_watched_list.status_code == 200
+    assert len(r_watched_list.json()["data"]["screeners"]) == 1
+
+    r_run1 = client.post(
+        "/api/v1/markets/screener/run",
+        json={
+            "spec": screener_spec,
+            "as_of_date": d_prev,
+            "phase": "POST_CLOSE",
+            "save_run": True,
+        },
+    )
+    assert r_run1.status_code == 200, r_run1.text
+    assert len(r_run1.json()["data"]["candidates"]) == 3
+
+    r_run2 = client.post(
+        "/api/v1/markets/screener/run",
+        json={
+            "spec": screener_spec,
+            "as_of_date": d_curr,
+            "phase": "POST_CLOSE",
+            "save_run": True,
+        },
+    )
+    assert r_run2.status_code == 200, r_run2.text
+
+    r_changes = client.get(
+        "/api/v1/markets/screener/changes",
+        params={"observation_date": d_curr},
+    )
+    assert r_changes.status_code == 200, r_changes.text
+    assert r_changes.json()["data"]["comparable_screener_count"] == 1
+    assert r_changes.json()["data"]["status"] in {"no_changes", "changes_found"}
+
+    r_to_draft = client.post(
+        "/api/v1/markets/screener/to-strategy-draft",
+        json={"spec": screener_spec, "strategy_id": "strat-from-scr"},
+    )
+    assert r_to_draft.status_code == 201, r_to_draft.text
+    draft = r_to_draft.json()["data"]
+    assert draft["state"] == "draft"
+    assert draft["source_screener_id"] == "scr-mom-top3"
+    assert draft["alpha"]["top_k"] == 3
+    return screener_spec
+
+
+def _exercise_strategy_v3(client: TestClient, days: list[date]) -> None:
+    d_last = days[-1].isoformat()
+
+    # 2. Strategy v3: update -> activate -> reject edit -> clone -> diff -> backtest
+    r_upd = client.put(
+        "/api/v1/strategies/v3/specs/strat-from-scr",
+        json={
+            "allocation": {
+                "enter_rank": 2,
+                "exit_rank": 4,
+                "allocation_method": "risk_parity",
+            }
+        },
+    )
+    assert r_upd.status_code == 200, r_upd.text
+    assert r_upd.json()["data"]["allocation"]["exit_rank"] == 4
+
+    r_act = client.post(
+        "/api/v1/strategies/v3/specs/strat-from-scr/activate",
+        json={"auto_follow_paper": True, "paper_price_mode": "next_open"},
+    )
+    assert r_act.status_code == 200, r_act.text
+    assert r_act.json()["data"]["state"] == "active"
+
+    # Active strategy cannot be edited in place
+    r_edit_active = client.put(
+        "/api/v1/strategies/v3/specs/strat-from-scr",
+        json={"name": "Illegal Edit"},
+    )
+    assert r_edit_active.status_code == 409
+
+    # Clone -> Draft v2 -> edit -> parent diff
+    r_clone = client.post(
+        "/api/v1/strategies/v3/specs/strat-from-scr/clone",
+        json={"new_name": "Cloned V2"},
+    )
+    assert r_clone.status_code == 201, r_clone.text
+    assert r_clone.json()["data"]["version"] == 2
+    assert r_clone.json()["data"]["state"] == "draft"
+
+    client.put(
+        "/api/v1/strategies/v3/specs/strat-from-scr",
+        json={"allocation": {"enter_rank": 3, "exit_rank": 5}},
+    )
+    r_diff = client.get("/api/v1/strategies/v3/specs/strat-from-scr/diff")
+    assert r_diff.status_code == 200, r_diff.text
+    diff_pairs = {(d["block"], d["path"]) for d in r_diff.json()["data"]["diffs"]}
+    assert ("allocation", "enter_rank") in diff_pairs
+    assert ("allocation", "exit_rank") in diff_pairs
+
+    r_screen = client.post(
+        "/api/v1/strategies/v3/specs/strat-from-scr/fast-screen",
+        json={
+            "start_date": days[5].isoformat(),
+            "end_date": d_last,
+            "initial_cash": 500000.0,
+        },
+    )
+    assert r_screen.status_code == 200, r_screen.text
+    assert "sharpe" in r_screen.json()["data"]
+
+    r_full = client.post(
+        "/api/v1/strategies/v3/specs/strat-from-scr/full-backtest",
+        json={
+            "start_date": days[5].isoformat(),
+            "end_date": d_last,
+            "include_walk_forward": False,
+            "include_capacity_curve": True,
+            "capital_tiers": [500000.0, 2000000.0],
+        },
+    )
+    assert r_full.status_code == 200, r_full.text
+    assert r_full.json()["data"]["capacity"] is not None
+
+    r_arch = client.post("/api/v1/strategies/v3/specs/strat-from-scr/archive")
+    assert r_arch.status_code == 200
+    assert r_arch.json()["data"]["state"] == "archived"
+
+
+def _exercise_manual_ledger_and_signals(client: TestClient, days: list[date]) -> None:
+    d_curr = days[-2].isoformat()
+
+    # 3. Manual Account v2: 1R/tags, negative-cash reject, attachments, reversal, CSV
+    r_acct = client.post(
+        "/api/v1/manual/accounts",
+        json={
+            "account_id": "manual-p3",
+            "name": "Phase3 Manual",
+            "opened_at": f"{days[0].isoformat()}T09:00:00+08:00",
+        },
+    )
+    assert r_acct.status_code == 201, r_acct.text
+
+    # Safe attachment upload (valid PNG + rejected traversal / bad ext)
+    r_att = client.post(
+        "/api/v1/manual/accounts/manual-p3/attachments",
+        json={"filename": "setup.png", "content_base64": _PNG_B64},
+    )
+    assert r_att.status_code == 201, r_att.text
+    att_ref = r_att.json()["data"]["relative_path"]
+    assert not att_ref.startswith("/")
+
+    r_att_bad = client.post(
+        "/api/v1/manual/accounts/manual-p3/attachments",
+        json={"filename": "../evil.png", "content_base64": _PNG_B64},
+    )
+    assert r_att_bad.status_code == 422
+
+    # Opening cash
+    r_open = client.post(
+        "/api/v1/manual/accounts/manual-p3/events",
+        json={
+            "event_type": "opening_cash",
+            "trade_date": days[0].isoformat(),
+            "settlement_date": days[0].isoformat(),
+            "idempotency_key": "m-open-1",
+            "actor": "user",
+            "gross_amount": "100000",
+            "net_cash": "100000",
+        },
+    )
+    assert r_open.status_code == 201, r_open.text
+
+    # Negative cash withdrawal MUST fail closed with 422
+    r_overdraw = client.post(
+        "/api/v1/manual/accounts/manual-p3/events",
+        json={
+            "event_type": "withdrawal",
+            "trade_date": days[1].isoformat(),
+            "settlement_date": days[1].isoformat(),
+            "idempotency_key": "m-overdraw-1",
+            "actor": "user",
+            "gross_amount": "250000",
+            "net_cash": "-250000",
+        },
+    )
+    assert r_overdraw.status_code == 422
+
+    # Record BUY with extended 1R + PA/ICT tags + attachment_refs + signal_id
+    # Unsafe attachment_refs on events MUST fail closed with 422!
+    for bad_refs in (
+        ["../../etc/passwd"],
+        ["/etc/shadow"],
+        ["evil.exe"],
+        ["2026/03/evil.pdf"],
+        [att_ref, att_ref, att_ref, att_ref],
+    ):
+        r_bad_ev = client.post(
+            "/api/v1/manual/accounts/manual-p3/events",
+            json={
+                "event_type": "deposit",
+                "trade_date": days[5].isoformat(),
+                "settlement_date": days[5].isoformat(),
+                "idempotency_key": f"m-bad-att-{len(bad_refs)}-{bad_refs[0]}",
+                "actor": "user",
+                "gross_amount": "100",
+                "net_cash": "100",
+                "attachment_refs": bad_refs,
+            },
+        )
+        assert r_bad_ev.status_code == 422
+
+    r_buy = client.post(
+        "/api/v1/manual/accounts/manual-p3/events",
+        json={
+            "event_type": "buy",
+            "trade_date": days[5].isoformat(),
+            "settlement_date": days[6].isoformat(),
+            "idempotency_key": "m-buy-1",
+            "actor": "user",
+            "instrument_id": 1,
+            "quantity": "1000",
+            "price": "12.00",
+            "gross_amount": "12000",
+            "fees": "5",
+            "net_cash": "-12005",
+            "planned_entry": "12.00",
+            "planned_stop": "11.00",
+            "planned_target": "15.00",
+            "risk_1r": "1000.00",
+            "tags": ["ICT_FVG", "PA_BOS_Retest"],
+            "signal_id": "sig-001",
+            "attachment_refs": [att_ref],
+        },
+    )
+    assert r_buy.status_code == 201, r_buy.text
+    buy_evt = r_buy.json()["data"]["event"]
+    assert buy_evt["risk_1r"] == "1000.00"
+    assert buy_evt["tags"] == ["ICT_FVG", "PA_BOS_Retest"]
+    assert buy_evt["signal_id"] == "sig-001"
+
+    # Reversal preview dry-run does NOT mutate ledger
+    r_prev = client.post(
+        "/api/v1/manual/accounts/manual-p3/reversals:preview",
+        json={"reverses_event_id": buy_evt["event_id"], "as_of": days[7].isoformat()},
+    )
+    assert r_prev.status_code == 200, r_prev.text
+    prev_data = r_prev.json()["data"]
+    assert prev_data["can_reverse"] is True
+    assert prev_data["cash_delta"] == "12005.00"
+
+    # Backdated reversal preview (as_of < target.trade_date) returns can_reverse=False
+    r_prev_back = client.post(
+        "/api/v1/manual/accounts/manual-p3/reversals:preview",
+        json={"reverses_event_id": buy_evt["event_id"], "as_of": days[2].isoformat()},
+    )
+    assert r_prev_back.status_code == 200, r_prev_back.text
+    assert r_prev_back.json()["data"]["can_reverse"] is False
+
+    # Record SELL to close the trade for Review Cockpit replay
+    r_sell = client.post(
+        "/api/v1/manual/accounts/manual-p3/events",
+        json={
+            "event_type": "sell",
+            "trade_date": days[12].isoformat(),
+            "settlement_date": days[12].isoformat(),
+            "idempotency_key": "m-sell-1",
+            "actor": "user",
+            "instrument_id": 1,
+            "quantity": "1000",
+            "price": "14.00",
+            "gross_amount": "14000",
+            "fees": "5",
+            "tax": "7",
+            "net_cash": "13988",
+            "tags": ["ICT_FVG"],
+        },
+    )
+    assert r_sell.status_code == 201, r_sell.text
+
+    # Idempotent CSV import
+    csv_payload = (
+        "event_type,trade_date,settlement_date,instrument_id,quantity,price,gross_amount,fees,tax,net_cash,note\n"
+        f"deposit,{days[15].isoformat()},{days[15].isoformat()},,,,5000,0,0,5000,追加资金\n"
+    )
+    r_csv1 = client.post(
+        "/api/v1/manual/accounts/manual-p3/import-csv",
+        json={"csv_text": csv_payload, "actor": "csv-test", "batch_id": "b1"},
+    )
+    assert r_csv1.status_code == 201, r_csv1.text
+    assert r_csv1.json()["data"]["imported_count"] == 1
+    r_csv2 = client.post(
+        "/api/v1/manual/accounts/manual-p3/import-csv",
+        json={"csv_text": csv_payload, "actor": "csv-test", "batch_id": "b1"},
+    )
+    assert r_csv2.status_code == 201
+    assert r_csv2.json()["data"]["replayed_count"] == 1
+
+    # Distinct CSVs with batch_id omitted + UTF-8 BOM import cleanly without collision
+    csv_no_batch_1 = (
+        "\ufeffevent_type,trade_date,settlement_date,gross_amount,net_cash,note\n"
+        f"deposit,{days[16].isoformat()},{days[16].isoformat()},1000,1000,BOM_1\n"
+    )
+    csv_no_batch_2 = (
+        "event_type,trade_date,settlement_date,gross_amount,net_cash,note\n"
+        f"deposit,{days[17].isoformat()},{days[17].isoformat()},2000,2000,NO_BATCH_2\n"
+    )
+    r_nb1 = client.post(
+        "/api/v1/manual/accounts/manual-p3/import-csv",
+        json={"csv_text": csv_no_batch_1, "actor": "csv-test"},
+    )
+    r_nb2 = client.post(
+        "/api/v1/manual/accounts/manual-p3/import-csv",
+        json={"csv_text": csv_no_batch_2, "actor": "csv-test"},
+    )
+    assert r_nb1.status_code == 201
+    assert r_nb1.json()["data"]["failed_count"] == 0
+    assert r_nb2.status_code == 201
+    assert r_nb2.json()["data"]["failed_count"] == 0
+
+    # 4. Signals v2: today, size-1r (Mainboard 100 & STAR 200), veto & vetoes list
+    _exercise_signals_and_next_day_plan(client, days, d_curr)
+
+
+def _exercise_signals_and_next_day_plan(
+    client: TestClient, days: list[date], d_curr: str
+) -> None:
+    r_sig_today = client.get(
+        "/api/v1/portfolio/signals/today",
+        params={"signal_date": d_curr, "manual_account_id": "manual-p3"},
+    )
+    assert r_sig_today.status_code == 200, r_sig_today.text
+
+    r_size_star = client.post(
+        "/api/v1/portfolio/signals/size-1r",
+        json={
+            "total_capital": "100000",
+            "risk_pct": "0.01",
+            "entry_price": "50.00",
+            "stop_price": "47.14",
+            "instrument_code": "688981.SH",
+            "account_id": "manual-p3",
+            "as_of_date": d_curr,
+        },
+    )
+    assert r_size_star.status_code == 200, r_size_star.text
+    assert r_size_star.json()["data"]["lot_step"] == 200
+    assert r_size_star.json()["data"]["is_star_board"] is True
+    assert r_size_star.json()["data"]["suggested_shares"] == 200
+
+    r_veto = client.post(
+        "/api/v1/portfolio/signals/veto",
+        json={
+            "signal_id": "sig-veto-1",
+            "strategy_id": "strat-from-scr",
+            "signal_date": days[10].isoformat(),
+            "instrument_id": 2,
+            "direction": "buy",
+            "signal_weight": 0.25,
+            "reference_price": 14.0,
+            "veto_reason_code": "ICT_BEARISH_OB",
+            "veto_tags": ["Wyckoff_UTAD"],
+            "note": "上方供给区拒绝追高",
+            "account_id": "manual-p3",
+        },
+    )
+    assert r_veto.status_code == 201, r_veto.text
+    r_vetoes = client.get(
+        "/api/v1/portfolio/signals/vetoes", params={"account_id": "manual-p3"}
+    )
+    assert r_vetoes.status_code == 200
+    assert len(r_vetoes.json()["data"]["vetoes"]) == 1
+
+    # 5. Extended NextDayPlan with account_id, screener_sources, 1R & tags
+    r_plan = client.post(
+        "/api/v1/market/next-day-plans",
+        json={
+            "observation_date": days[4].isoformat(),
+            "candidate_notes": [{"instrument_id": 1, "reason": "ICT FVG 回踩"}],
+            "next_day_plan": "次日回踩 12.00 分批建仓 1000 股",
+            "account_id": "manual-p3",
+            "screener_sources": [
+                {
+                    "screener_id": "scr-mom-top3",
+                    "screener_name": "动量前3选股",
+                    "observation_date": days[4].isoformat(),
+                    "change_kind": "added",
+                    "hit_value": 0.08,
+                    "threshold": 0.05,
+                }
+            ],
+            "structured_condition": "close >= 11.80 AND rank <= 3",
+            "planned_entry": "12.00",
+            "planned_stop": "11.00",
+            "planned_target": "15.00",
+            "risk_1r": "1000.00",
+            "tags": ["ICT_FVG"],
+            "signal_id": "sig-001",
+        },
+    )
+    assert r_plan.status_code == 201, r_plan.text
+    plan_data = r_plan.json()["data"]
+    assert plan_data["account_id"] == "manual-p3"
+    assert plan_data["risk_1r"] == "1000.00"
+    assert len(plan_data["screener_sources"]) == 1
+
+
+def _exercise_paper_and_review_cockpit(client: TestClient, days: list[date]) -> None:
+    d_last = days[-1].isoformat()
+
+    # 6. Paper Auto-Follow routes
+    r_paper = client.post(
+        "/api/v1/paper/accounts",
+        json={
+            "account_id": "paper-p3",
+            "name": "Phase3 Paper",
+            "opened_at": f"{days[0].isoformat()}T09:00:00+08:00",
+            "trade_date": days[0].isoformat(),
+            "initial_cash": "100000",
+            "idempotency_key": "p-open-1",
+        },
+    )
+    assert r_paper.status_code == 201, r_paper.text
+    r_af_get = client.get("/api/v1/paper/accounts/paper-p3/auto-follow")
+    assert r_af_get.status_code == 200
+    assert r_af_get.json()["data"]["auto_follow"] is False
+
+    r_af_put = client.put(
+        "/api/v1/paper/accounts/paper-p3/auto-follow",
+        json={
+            "strategy_id": "strat-from-scr",
+            "auto_follow": True,
+            "price_mode": "next_vwap",
+            "slippage_bps": 3.0,
+        },
+    )
+    assert r_af_put.status_code == 200, r_af_put.text
+    assert r_af_put.json()["data"]["price_mode"] == "next_vwap"
+
+    r_af_run = client.post(
+        "/api/v1/paper/accounts/paper-p3/auto-follow/run",
+        json={"trade_date": d_last},
+    )
+    assert r_af_run.status_code == 200, r_af_run.text
+    assert r_af_run.json()["data"]["skipped_reason"] == "no_due_signal_package"
+
+    # 7. Review Cockpit (cockpit, trades, tag-stats, calendar) & Risk Overview v2
+    r_cockpit = client.get(
+        "/api/v1/portfolio/review/cockpit",
+        params={
+            "account_id": "manual-p3",
+            "start_date": days[1].isoformat(),
+            "end_date": d_last,
+            "paper_account_id": "paper-p3",
+        },
+    )
+    assert r_cockpit.status_code == 200, r_cockpit.text
+    cockpit = r_cockpit.json()["data"]
+    assert cockpit["cash_identity"]["reconciles"] is True
+    assert abs(cockpit["alpha_waterfall"]["identity_error"]) <= 1e-10
+    assert abs(cockpit["brinson"]["residual_error"]) <= 1e-10
+    assert cockpit["trade_count"] == 1
+    assert cockpit["r_sample_count"] == 1
+
+    r_trades = client.get(
+        "/api/v1/portfolio/review/trades",
+        params={
+            "account_id": "manual-p3",
+            "start_date": days[1].isoformat(),
+            "end_date": d_last,
+        },
+    )
+    assert r_trades.status_code == 200, r_trades.text
+    trades_data = r_trades.json()["data"]
+    assert len(trades_data["trades"]) == 1
+    assert trades_data["trades"][0]["realized_r"] is not None
+    assert len(trades_data["overlays_by_instrument"]) == 1
+
+    r_tags = client.get(
+        "/api/v1/portfolio/review/tag-stats",
+        params={
+            "account_id": "manual-p3",
+            "start_date": days[1].isoformat(),
+            "end_date": d_last,
+        },
+    )
+    assert r_tags.status_code == 200, r_tags.text
+    tag_rows = {r["tag"]: r for r in r_tags.json()["data"]["rows"]}
+    assert "ICT_FVG" in tag_rows
+    assert tag_rows["ICT_FVG"]["r_sample_count"] == 1
+
+    r_cal = client.get(
+        "/api/v1/portfolio/review/calendar",
+        params={"account_id": "manual-p3", "year": 2025, "month": 1},
+    )
+    assert r_cal.status_code == 200, r_cal.text
+    cal_by_date = {d["trade_date"]: d for d in r_cal.json()["data"]["days"]}
+    assert days[4].isoformat() in cal_by_date
+    assert cal_by_date[days[4].isoformat()]["plan_count"] == 1
+    assert days[12].isoformat() in cal_by_date
+    assert cal_by_date[days[12].isoformat()]["realized_pnl"] == pytest.approx(1983.0)
+
+    r_risk = client.get(
+        "/api/v1/portfolio/risk/overview",
+        params={"account_id": "manual-p3", "as_of_date": d_last},
+    )
+    assert r_risk.status_code == 200, r_risk.text
+    assert r_risk.json()["data"]["account_id"] == "manual-p3"
+
+
+def test_phase3_batch_3a_end_to_end_routes(
+    phase3_client: tuple[TestClient, list[date]],
+) -> None:
+    """Exercise Screener v2, Strategy v3, Manual Ledger v2, Paper & Review Cockpit."""
+    client, days = phase3_client
+    _exercise_screener_v2(client, days)
+    _exercise_strategy_v3(client, days)
+    _exercise_manual_ledger_and_signals(client, days)
+    _exercise_paper_and_review_cockpit(client, days)

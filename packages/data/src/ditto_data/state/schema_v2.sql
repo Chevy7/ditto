@@ -1,5 +1,5 @@
 -- Ditto Data Layer v2 Tier 2 Control Database Schema (data/state/ditto.sqlite)
--- Strictly 9 lightweight control tables (<50 MB WAL budget).
+-- Strictly 10 lightweight control tables (<50 MB WAL budget).
 -- Market quotes, financial time-series, and large binary blobs are forbidden here.
 
 PRAGMA foreign_keys = ON;
@@ -149,3 +149,24 @@ CREATE TABLE IF NOT EXISTS strategy_trial_counter (
     best_sharpe REAL,
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS signal_vetoes (
+    veto_id TEXT PRIMARY KEY,
+    signal_id TEXT NOT NULL,
+    strategy_id TEXT NOT NULL,
+    signal_date TEXT NOT NULL,
+    instrument_id INTEGER NOT NULL,
+    ts_code TEXT NOT NULL DEFAULT '',
+    direction TEXT NOT NULL CHECK (direction IN ('buy', 'sell')),
+    signal_weight REAL NOT NULL CHECK (signal_weight >= 0.0),
+    reference_price REAL NOT NULL CHECK (reference_price > 0.0),
+    veto_reason_code TEXT NOT NULL,
+    veto_tags_json TEXT NOT NULL DEFAULT '[]',
+    note TEXT NOT NULL DEFAULT '',
+    account_id TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE (signal_id, instrument_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_signal_vetoes_date
+    ON signal_vetoes (signal_date DESC, strategy_id);

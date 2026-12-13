@@ -29,6 +29,8 @@ from ditto_execution.paper.contracts import (
     PaperRealityStatus,
 )
 from ditto_execution.paper.session import (
+    PaperAutoFollowBinding,
+    PaperAutoFollowPriceMode,
     PaperExecutionRecord,
     PaperReconciliation,
     PaperSession,
@@ -80,6 +82,19 @@ CREATE TABLE IF NOT EXISTS paper_reconciliations (
     payload_json TEXT NOT NULL,
     FOREIGN KEY (session_id) REFERENCES paper_sessions(session_id)
 );
+
+CREATE TABLE IF NOT EXISTS paper_auto_follow_bindings (
+    account_id TEXT PRIMARY KEY,
+    strategy_id TEXT NOT NULL,
+    auto_follow INTEGER NOT NULL DEFAULT 0 CHECK (auto_follow IN (0, 1)),
+    price_mode TEXT NOT NULL DEFAULT 'next_open'
+        CHECK (price_mode IN ('next_open', 'next_vwap')),
+    slippage_bps REAL NOT NULL DEFAULT 2.0,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS ix_paper_auto_follow_strategy
+    ON paper_auto_follow_bindings (strategy_id, auto_follow);
 """
 
 
@@ -399,6 +414,72 @@ class SqlitePaperSessionStore(AbstractContextManager["SqlitePaperSessionStore"])
         ).fetchone()
         return _reconciliation(_load(row[0])) if row is not None else None
 
+    def upsert_auto_follow_binding(
+        self,
+        binding: PaperAutoFollowBinding,
+    ) -> PaperAutoFollowBinding:
+        """Persist or update one PAPER account's auto-follow configuration."""
+        self._db.execute(
+            """
+            INSERT INTO paper_auto_follow_bindings (
+                account_id, strategy_id, auto_follow, price_mode,
+                slippage_bps, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(account_id) DO UPDATE SET
+                strategy_id = excluded.strategy_id,
+                auto_follow = excluded.auto_follow,
+                price_mode = excluded.price_mode,
+                slippage_bps = excluded.slippage_bps,
+                updated_at = excluded.updated_at
+            """,
+            (
+                binding.account_id,
+                binding.strategy_id,
+                1 if binding.auto_follow else 0,
+                binding.price_mode,
+                binding.slippage_bps,
+                binding.updated_at.isoformat(),
+            ),
+        )
+        self._db.commit()
+        return binding
+
+    def get_auto_follow_binding(
+        self,
+        account_id: str,
+    ) -> PaperAutoFollowBinding | None:
+        """Read one PAPER account's auto-follow binding if persisted."""
+        row = self._db.execute(
+            """
+            SELECT account_id, strategy_id, auto_follow, price_mode,
+                   slippage_bps, updated_at
+            FROM paper_auto_follow_bindings
+            WHERE account_id = ?
+            """,
+            (account_id,),
+        ).fetchone()
+        return _auto_follow_row(row) if row is not None else None
+
+    def list_auto_follow_bindings(
+        self,
+        *,
+        enabled_only: bool = False,
+        strategy_id: str | None = None,
+    ) -> tuple[PaperAutoFollowBinding, ...]:
+        """List persisted auto-follow bindings in deterministic account_id order."""
+        rows = self._db.execute(
+            """
+            SELECT account_id, strategy_id, auto_follow, price_mode,
+                   slippage_bps, updated_at
+            FROM paper_auto_follow_bindings
+            WHERE (? = 0 OR auto_follow = 1)
+              AND (? IS NULL OR strategy_id = ?)
+            ORDER BY account_id ASC
+            """,
+            (1 if enabled_only else 0, strategy_id, strategy_id),
+        ).fetchall()
+        return tuple(_auto_follow_row(row) for row in rows)
+
     def close(self) -> None:
         """Close only resources owned by this store instance."""
         self._client = None
@@ -534,6 +615,7 @@ def _lineage(payload: dict[str, object]) -> MarketSnapshotLineage:
         limit_up=_optional_number(snapshot_payload, "limit_up"),
         limit_down=_optional_number(snapshot_payload, "limit_down"),
         avg_volume_20d=_optional_number(snapshot_payload, "avg_volume_20d"),
+        vwap=_optional_number(snapshot_payload, "vwap"),
     )
     rebuilt = MarketSnapshotLineage.create(
         snapshot=snapshot,
@@ -664,4 +746,15 @@ def _reconciliation(payload: dict[str, object]) -> PaperReconciliation:
         balanced=bool(payload["balanced"]),
         checksum=_text(payload, "checksum"),
         reconciled_at=datetime.fromisoformat(_text(payload, "reconciled_at")),
+    )
+
+
+def _auto_follow_row(row: sqlite3.Row) -> PaperAutoFollowBinding:
+    return PaperAutoFollowBinding(
+        account_id=str(row[0]),
+        strategy_id=str(row[1]),
+        auto_follow=bool(row[2]),
+        price_mode=cast(PaperAutoFollowPriceMode, str(row[3])),
+        slippage_bps=float(row[4]),
+        updated_at=datetime.fromisoformat(str(row[5])),
     )

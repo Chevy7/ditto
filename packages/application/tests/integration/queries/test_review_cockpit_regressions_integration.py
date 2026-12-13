@@ -1,0 +1,1254 @@
+"""Integration regressions for Review Cockpit, Risk Overview v2, and Signals v2."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+import polars as pl
+import pytest
+from ditto_analysis.research.plans import NextDayPlan, PlanCandidateNote
+from ditto_analysis.research.reviews import AccountPeriodReview
+from ditto_analysis.review_cockpit.alpha_waterfall import (
+    OverrideTradeInput,
+    TimingTradeInput,
+    VetoSignalInput,
+    compute_execution_alpha_waterfall,
+)
+from ditto_analysis.review_cockpit.brinson import (
+    BrinsonBucketInput,
+    BrinsonPeriodInput,
+    ContributionInput,
+    SegmentReturnInput,
+    compute_brinson_attribution,
+    compute_segment_returns,
+    compute_top_contributors,
+)
+from ditto_analysis.review_cockpit.calendar_heatmap import (
+    CalendarFillInput,
+    CalendarPlanInput,
+    CalendarReviewInput,
+    compute_pnl_discipline_calendar,
+)
+from ditto_analysis.review_cockpit.factor_health import (
+    FactorDailyIcPoint,
+    compute_factor_ic_health,
+)
+from ditto_analysis.review_cockpit.tag_expectancy import compute_tag_expectancy
+from ditto_analysis.review_cockpit.trade_replay import (
+    OhlcBar,
+    TradeReplayInput,
+    TradeReplayMetrics,
+    compute_relative_volume,
+    compute_trade_replay_metrics,
+    detect_ict_fvg,
+    detect_swing_points,
+)
+from ditto_application.factor_engine.pipeline import FactorEvaluationRequest
+from ditto_application.next_day_plan_contracts import NextDayPlanView
+from ditto_application.queries.portfolio_risk_v2 import (
+    PortfolioRiskOverviewQueryService,
+)
+from ditto_application.queries.review_cockpit import ReviewCockpitQueryService
+from ditto_application.queries.signals_v2 import (
+    SignalsV2QueryService,
+    Size1RQueryRequest,
+)
+from ditto_application.review_cockpit_contracts import (
+    AppBrinsonBucketAttribution,
+    AppBrinsonPeriodInput,
+    AppBrinsonReport,
+    AppCalendarDayCell,
+    AppCalendarFillInput,
+    AppCalendarPlanInput,
+    AppCalendarReviewInput,
+    AppContributionInput,
+    AppContributionItem,
+    AppExecutionAlphaWaterfall,
+    AppFactorDailyIcPoint,
+    AppFactorHealthLight,
+    AppIctFvgZone,
+    AppOhlcBar,
+    AppOverrideTradeInput,
+    AppRelativeVolumePoint,
+    AppSegmentReturnInput,
+    AppSegmentReturnSummary,
+    AppSwingPoint,
+    AppTagExpectancyRow,
+    AppTimingTradeInput,
+    AppTradeReplayInput,
+    AppTradeReplayMetrics,
+    AppVetoSignalInput,
+    AppWaterfallLeg,
+)
+from ditto_data.lake.cache import LakeHotCache
+from ditto_data.lake.query_service import LakeQueryService
+from ditto_data.lake.reader import LakePartitionReader
+from ditto_data.lake.writer import LakePartitionWriter
+from ditto_data.state.control_store import (
+    InstrumentMasterRow,
+    SignalVetoInput,
+    StateControlStore,
+)
+from ditto_execution.storage.sqlite.account_journal import SqliteAccountEventJournal
+from ditto_kernel.identity import InstrumentId
+from ditto_platform.foundation import SQLitePool
+from ditto_portfolio.account_ledger import (
+    AccountDefinition,
+    AccountEventDraft,
+    AccountEventSource,
+    AccountEventType,
+    AccountKind,
+    create_account_event,
+)
+from ditto_strategy.spec_v3.models import (
+    AllocationRebalanceBlock,
+    AlphaFactorTerm,
+    AlphaRankingBlock,
+    ExecutionAssumptionsBlock,
+    RegimeExitBlock,
+    StrategySpecV3,
+    UniverseMaskBlock,
+)
+from ditto_strategy.spec_v3.store import (
+    SQLiteEodSignalV3Store,
+    SQLiteStrategySpecV3Store,
+)
+
+_NOW = datetime(2026, 3, 20, 16, 0, tzinfo=UTC)
+
+
+class _DirectMathAdapter:
+    """Minimal ReviewCockpitMathPort for integration tests without apps layer."""
+
+    def compute_brinson(
+        self, periods: Sequence[AppBrinsonPeriodInput]
+    ) -> AppBrinsonReport:
+        raw = [
+            BrinsonPeriodInput(
+                period_label=p.period_label,
+                portfolio=tuple(
+                    BrinsonBucketInput(b.bucket, b.weight, b.period_return)
+                    for b in p.portfolio
+                ),
+                benchmark=tuple(
+                    BrinsonBucketInput(b.bucket, b.weight, b.period_return)
+                    for b in p.benchmark
+                ),
+            )
+            for p in periods
+        ]
+        res = compute_brinson_attribution(raw)
+        return AppBrinsonReport(
+            portfolio_return=res.portfolio_return,
+            benchmark_return=res.benchmark_return,
+            excess_return=res.excess_return,
+            total_allocation=res.total_allocation,
+            total_selection=res.total_selection,
+            total_interaction=res.total_interaction,
+            residual_error=res.residual_error,
+            periods_count=res.periods_count,
+            buckets=tuple(
+                AppBrinsonBucketAttribution(
+                    bucket=b.bucket,
+                    avg_portfolio_weight=b.avg_portfolio_weight,
+                    avg_benchmark_weight=b.avg_benchmark_weight,
+                    portfolio_return=b.portfolio_return,
+                    benchmark_return=b.benchmark_return,
+                    allocation_effect=b.allocation_effect,
+                    selection_effect=b.selection_effect,
+                    interaction_effect=b.interaction_effect,
+                    total_effect=b.total_effect,
+                )
+                for b in res.buckets
+            ),
+        )
+
+    def compute_top_contributors(
+        self, items: Sequence[AppContributionInput], *, top_n: int = 10
+    ) -> tuple[AppContributionItem, ...]:
+        raw = [
+            ContributionInput(
+                i.instrument_id,
+                i.ts_code,
+                i.name,
+                i.industry,
+                i.pnl_amount,
+                i.contribution_return,
+            )
+            for i in items
+        ]
+        return tuple(
+            AppContributionItem(
+                r.instrument_id,
+                r.ts_code,
+                r.name,
+                r.industry,
+                r.pnl_amount,
+                r.contribution_return,
+                r.contribution_bps,
+            )
+            for r in compute_top_contributors(raw, top_n=top_n)
+        )
+
+    def compute_segment_returns(
+        self, observations: Sequence[AppSegmentReturnInput]
+    ) -> tuple[AppSegmentReturnSummary, ...]:
+        raw = [
+            SegmentReturnInput(o.segment_key, o.segment_type, o.period_return)
+            for o in observations
+        ]
+        return tuple(
+            AppSegmentReturnSummary(
+                segment_key=r.segment_key,
+                segment_type=r.segment_type,
+                observation_count=r.observation_count,
+                compounded_return=r.compounded_return,
+                benchmark_compounded_return=r.benchmark_compounded_return,
+                excess_return=r.excess_return,
+                win_rate=r.win_rate,
+            )
+            for r in compute_segment_returns(raw)
+        )
+
+    def compute_waterfall(
+        self,
+        *,
+        model_return: float,
+        paper_return: float,
+        manual_return: float,
+        timing_trades: Sequence[AppTimingTradeInput] = (),
+        vetoed_signals: Sequence[AppVetoSignalInput] = (),
+        override_trades: Sequence[AppOverrideTradeInput] = (),
+    ) -> AppExecutionAlphaWaterfall:
+        res = compute_execution_alpha_waterfall(
+            model_return=model_return,
+            paper_return=paper_return,
+            manual_return=manual_return,
+            timing_trades=[
+                TimingTradeInput(
+                    t.trade_id,
+                    t.instrument_id,
+                    t.direction,
+                    t.paper_reference_price,
+                    t.manual_fill_price,
+                    t.quantity,
+                    t.portfolio_nav_basis,
+                )
+                for t in timing_trades
+            ],
+            vetoed_signals=[
+                VetoSignalInput(
+                    v.veto_id,
+                    v.signal_id,
+                    v.instrument_id,
+                    v.direction,
+                    v.signal_weight,
+                    v.reference_price,
+                    v.period_end_price,
+                    v.cash_return,
+                )
+                for v in vetoed_signals
+            ],
+            override_trades=[
+                OverrideTradeInput(o.trade_id, o.kind, o.estimated_return_impact)
+                for o in override_trades
+            ],
+        )
+        return AppExecutionAlphaWaterfall(
+            model_return=res.model_return,
+            paper_return=res.paper_return,
+            manual_return=res.manual_return,
+            total_gap_return=res.total_gap_return,
+            delta_friction=res.delta_friction,
+            delta_timing=res.delta_timing,
+            delta_veto=res.delta_veto,
+            delta_override_exit=res.delta_override_exit,
+            discretionary_return=res.discretionary_return,
+            early_exit_return=res.early_exit_return,
+            residual_override_return=res.residual_override_return,
+            identity_error=res.identity_error,
+            legs=tuple(
+                AppWaterfallLeg(
+                    leg_id=leg.leg_id,
+                    label=leg.label,
+                    delta_return=leg.delta_return,
+                    linked_trade_ids=leg.linked_trade_ids,
+                    linked_veto_ids=leg.linked_veto_ids,
+                    detail_note=leg.detail_note,
+                )
+                for leg in res.legs
+            ),
+        )
+
+    def compute_trade_replay(
+        self,
+        trade: AppTradeReplayInput,
+        bars: Sequence[AppOhlcBar],
+        *,
+        as_of_date: date,
+    ) -> AppTradeReplayMetrics:
+        res = compute_trade_replay_metrics(
+            TradeReplayInput(
+                trade_id=trade.trade_id,
+                instrument_id=trade.instrument_id,
+                ts_code=trade.ts_code,
+                name=trade.name,
+                entry_date=trade.entry_date,
+                entry_price=trade.entry_price,
+                exit_date=trade.exit_date,
+                exit_price=trade.exit_price,
+                quantity=trade.quantity,
+                fees=trade.fees,
+                tax=trade.tax,
+                risk_1r=trade.risk_1r,
+                planned_entry=trade.planned_entry,
+                planned_stop=trade.planned_stop,
+                planned_target=trade.planned_target,
+                tags=trade.tags,
+                signal_id=trade.signal_id,
+                attachment_refs=trade.attachment_refs,
+            ),
+            [
+                OhlcBar(b.trade_date, b.open, b.high, b.low, b.close, b.volume)
+                for b in bars
+            ],
+            as_of_date=as_of_date,
+        )
+        return AppTradeReplayMetrics(
+            trade_id=res.trade_id,
+            instrument_id=res.instrument_id,
+            ts_code=res.ts_code,
+            name=res.name,
+            entry_date=res.entry_date,
+            exit_date=res.exit_date,
+            is_closed=res.is_closed,
+            entry_price=res.entry_price,
+            exit_price=res.exit_price,
+            quantity=res.quantity,
+            net_pnl=res.net_pnl,
+            return_pct=res.return_pct,
+            mae_price=res.mae_price,
+            mfe_price=res.mfe_price,
+            mae_pct=res.mae_pct,
+            mfe_pct=res.mfe_pct,
+            risk_1r=res.risk_1r,
+            mae_r=res.mae_r,
+            mfe_r=res.mfe_r,
+            realized_r=res.realized_r,
+            planned_stop=res.planned_stop,
+            planned_target=res.planned_target,
+            tags=res.tags,
+            signal_id=res.signal_id,
+            attachment_refs=res.attachment_refs,
+        )
+
+    def detect_swings(
+        self,
+        bars: Sequence[AppOhlcBar],
+        *,
+        as_of_date: date,
+        left: int = 2,
+        right: int = 2,
+    ) -> tuple[AppSwingPoint, ...]:
+        raw = [
+            OhlcBar(b.trade_date, b.open, b.high, b.low, b.close, b.volume)
+            for b in bars
+        ]
+        swings = detect_swing_points(raw, as_of_date=as_of_date, left=left, right=right)
+        return tuple(
+            AppSwingPoint(s.trade_date, s.confirmed_date, s.kind, s.price)
+            for s in swings
+        )
+
+    def detect_fvg(
+        self, bars: Sequence[AppOhlcBar], *, as_of_date: date
+    ) -> tuple[AppIctFvgZone, ...]:
+        raw = [
+            OhlcBar(b.trade_date, b.open, b.high, b.low, b.close, b.volume)
+            for b in bars
+        ]
+        return tuple(
+            AppIctFvgZone(
+                f.start_date,
+                f.confirmed_date,
+                f.kind,
+                f.low_price,
+                f.high_price,
+            )
+            for f in detect_ict_fvg(raw, as_of_date=as_of_date)
+        )
+
+    def compute_relative_volume(
+        self, bars: Sequence[AppOhlcBar], *, as_of_date: date, window: int = 20
+    ) -> tuple[AppRelativeVolumePoint, ...]:
+        raw = [
+            OhlcBar(b.trade_date, b.open, b.high, b.low, b.close, b.volume)
+            for b in bars
+        ]
+        return tuple(
+            AppRelativeVolumePoint(
+                p.trade_date, p.volume, p.baseline_avg_volume, p.relative_volume
+            )
+            for p in compute_relative_volume(raw, as_of_date=as_of_date, window=window)
+        )
+
+    def compute_tag_expectancy(
+        self, trades: Sequence[AppTradeReplayMetrics]
+    ) -> tuple[AppTagExpectancyRow, ...]:
+        raw = [
+            TradeReplayMetrics(
+                trade_id=t.trade_id,
+                instrument_id=t.instrument_id,
+                ts_code=t.ts_code,
+                name=t.name,
+                entry_date=t.entry_date,
+                exit_date=t.exit_date,
+                is_closed=t.is_closed,
+                entry_price=t.entry_price,
+                exit_price=t.exit_price,
+                quantity=t.quantity,
+                net_pnl=t.net_pnl,
+                return_pct=t.return_pct,
+                mae_price=t.mae_price,
+                mfe_price=t.mfe_price,
+                mae_pct=t.mae_pct,
+                mfe_pct=t.mfe_pct,
+                risk_1r=t.risk_1r,
+                mae_r=t.mae_r,
+                mfe_r=t.mfe_r,
+                realized_r=t.realized_r,
+                planned_stop=t.planned_stop,
+                planned_target=t.planned_target,
+                tags=t.tags,
+                signal_id=t.signal_id,
+                attachment_refs=t.attachment_refs,
+            )
+            for t in trades
+        ]
+        return tuple(
+            AppTagExpectancyRow(
+                r.tag,
+                r.is_preset,
+                r.is_discipline_violation,
+                r.trade_count,
+                r.win_count,
+                r.loss_count,
+                r.win_rate,
+                r.avg_win_pnl,
+                r.avg_loss_pnl,
+                r.payoff_ratio,
+                r.total_net_pnl,
+                r.r_sample_count,
+                r.expectancy_r,
+                r.avg_mae_r,
+                r.avg_mfe_r,
+            )
+            for r in compute_tag_expectancy(raw)
+        )
+
+    def compute_calendar(
+        self,
+        *,
+        fills: Sequence[AppCalendarFillInput],
+        plans: Sequence[AppCalendarPlanInput] = (),
+        reviews: Sequence[AppCalendarReviewInput] = (),
+        start_date: date | None = None,
+        end_date: date | None = None,
+    ) -> tuple[AppCalendarDayCell, ...]:
+        res = compute_pnl_discipline_calendar(
+            fills=[
+                CalendarFillInput(f.trade_date, f.realized_pnl, f.total_pnl, f.tags)
+                for f in fills
+            ],
+            plans=[CalendarPlanInput(p.observation_date, p.plan_id) for p in plans],
+            reviews=[CalendarReviewInput(r.review_date, r.has_note) for r in reviews],
+            start_date=start_date,
+            end_date=end_date,
+        )
+        return tuple(
+            AppCalendarDayCell(
+                c.trade_date,
+                c.realized_pnl,
+                c.total_pnl,
+                c.fill_count,
+                c.structure_tag_count,
+                c.discipline_violation_count,
+                c.plan_count,
+                c.has_review_note,
+                c.tags,
+            )
+            for c in res
+        )
+
+    def compute_factor_health(
+        self,
+        *,
+        strategy_id: str,
+        factor_name: str,
+        daily_ic: Sequence[AppFactorDailyIcPoint],
+        as_of_date: date,
+    ) -> AppFactorHealthLight:
+        res = compute_factor_ic_health(
+            strategy_id=strategy_id,
+            factor_name=factor_name,
+            daily_ic=[FactorDailyIcPoint(p.trade_date, p.rank_ic) for p in daily_ic],
+            as_of_date=as_of_date,
+        )
+        return AppFactorHealthLight(
+            res.strategy_id,
+            res.factor_name,
+            res.as_of_date,
+            res.sample_count,
+            res.rolling_ic_20d,
+            res.rolling_ic_60d,
+            res.rolling_ic_252d,
+            res.icir_60d,
+            res.decay_ratio_60d_vs_252d,
+            res.status,
+        )
+
+
+class _MemPlanReader:
+    def __init__(self, plans: tuple[NextDayPlan, ...]) -> None:
+        self._plans = plans
+
+    def get(self, plan_id: str) -> NextDayPlanView | None:
+        return next((p for p in self._plans if p.plan_id == plan_id), None)
+
+    def list_recent(self, *, limit: int = 20) -> tuple[NextDayPlanView, ...]:
+        return self._plans[:limit]
+
+    def list_by_observation(
+        self, observation_date: str, *, limit: int = 20
+    ) -> tuple[NextDayPlanView, ...]:
+        return tuple(
+            p for p in self._plans if p.observation_date.isoformat() == observation_date
+        )[:limit]
+
+
+class _MemReviewReader:
+    def __init__(self, reviews: tuple[AccountPeriodReview, ...]) -> None:
+        self._reviews = reviews
+
+    def get(self, review_id: str) -> AccountPeriodReview | None:
+        return next((r for r in self._reviews if r.review_id == review_id), None)
+
+    def list_recent(self, *, limit: int = 20) -> tuple[AccountPeriodReview, ...]:
+        return self._reviews[:limit]
+
+
+@dataclass(frozen=True)
+class _FakeIcPoint:
+    trade_date: str
+    ic: float
+
+
+@dataclass(frozen=True)
+class _FakeDiag:
+    ic_series: tuple[_FakeIcPoint, ...]
+
+
+@dataclass(frozen=True)
+class _FakeEvalOut:
+    diagnostics: _FakeDiag
+
+
+class _StubFactorLab:
+    """Returns +0.08 IC when expression is negated ('-('), else -0.08."""
+
+    def __init__(self) -> None:
+        self.seen_expressions: list[str] = []
+
+    def evaluate(self, request: FactorEvaluationRequest) -> _FakeEvalOut:
+        self.seen_expressions.append(request.expression)
+        is_negated = request.expression.strip().startswith("-(")
+        ic_val = 0.08 if is_negated else -0.08
+        base = request.end_date - timedelta(days=70)
+        pts = tuple(
+            _FakeIcPoint((base + timedelta(days=i)).isoformat(), ic_val)
+            for i in range(65)
+        )
+        return _FakeEvalOut(diagnostics=_FakeDiag(ic_series=pts))
+
+
+def _seed_lake(tmp_path: Path) -> tuple[StateControlStore, LakeQueryService]:
+    state_root = tmp_path / "state"
+    lake_root = tmp_path / "lake"
+    control = StateControlStore(state_root)
+    days = [date(2026, 3, 2) + timedelta(days=i) for i in range(15)]
+    control.upsert_trading_calendar("SSE", [(d, True) for d in days])
+    control.upsert_instruments(
+        [
+            InstrumentMasterRow(
+                instrument_id=1,
+                ts_code="000001.SZ",
+                ticker="000001",
+                name="BankA",
+                exchange="SZSE",
+                asset_class="stock",
+                board="MAIN",
+                list_date=date(2010, 1, 1),
+            ),
+            InstrumentMasterRow(
+                instrument_id=2,
+                ts_code="600519.SH",
+                ticker="600519",
+                name="TechB",
+                exchange="SSE",
+                asset_class="stock",
+                board="MAIN",
+                list_date=date(2010, 1, 1),
+            ),
+        ]
+    )
+    writer = LakePartitionWriter(lake_root=lake_root, control_store=control)
+    eq_rows: list[dict[str, object]] = []
+    basic_rows: list[dict[str, object]] = []
+    for idx, d in enumerate(days):
+        # Stock 1 dips to low=8.0 on day 0 (Mar 2), then rises 10 -> 30!
+        px1 = 10.0 + idx * 1.5
+        pre1 = max(1.0, px1 - 1.0)
+        low1 = 8.0 if idx == 0 else px1 - 0.5
+        eq_rows.append(
+            {
+                "instrument_id": 1,
+                "trade_date": d,
+                "ts_code": "000001.SZ",
+                "board": "MAIN",
+                "open": px1,
+                "high": px1 + 1.0,
+                "low": low1,
+                "close": px1,
+                "pre_close": pre1,
+                "volume": 100_000.0,
+                "amount": px1 * 100_000.0,
+                "adj_factor": 1.0,
+                "up_limit": round(pre1 * 1.1, 2),
+                "down_limit": round(pre1 * 0.9, 2),
+                "limit_rule": "10pct",
+                "is_suspended": False,
+                "is_st": False,
+                "is_limit_up": False,
+                "is_limit_down": False,
+                "is_one_word_limit": False,
+                "adj_status": "complete",
+                "source": "test",
+            }
+        )
+        eq_rows.append(
+            {
+                "instrument_id": 2,
+                "trade_date": d,
+                "ts_code": "600519.SH",
+                "board": "MAIN",
+                "open": 10.0,
+                "high": 10.5,
+                "low": 9.5,
+                "close": 10.0,
+                "pre_close": 10.0,
+                "volume": 100_000.0,
+                "amount": 1_000_000.0,
+                "adj_factor": 1.0,
+                "up_limit": 11.0,
+                "down_limit": 9.0,
+                "limit_rule": "10pct",
+                "is_suspended": False,
+                "is_st": False,
+                "is_limit_up": False,
+                "is_limit_down": False,
+                "is_one_word_limit": False,
+                "adj_status": "complete",
+                "source": "test",
+            }
+        )
+        basic_rows.append(
+            {
+                "instrument_id": 1,
+                "trade_date": d,
+                "ts_code": "000001.SZ",
+                "pe": 10.0,
+                "pe_ttm": 10.0,
+                "pb": 1.2,
+                "ps": 2.0,
+                "ps_ttm": 2.0,
+                "dv_ratio": 0.03,
+                "dv_ttm": 0.03,
+                "total_mv": 60_000_000_000.0,  # 600亿 -> 大盘
+                "circ_mv": 50_000_000_000.0,
+                "free_share": 5_000_000_000.0,
+                "turnover_rate_f": 0.01,
+                "volume_ratio": 1.0,
+            }
+        )
+        basic_rows.append(
+            {
+                "instrument_id": 2,
+                "trade_date": d,
+                "ts_code": "600519.SH",
+                "pe": 20.0,
+                "pe_ttm": 20.0,
+                "pb": 3.0,
+                "ps": 4.0,
+                "ps_ttm": 4.0,
+                "dv_ratio": 0.01,
+                "dv_ttm": 0.01,
+                "total_mv": 5_000_000_000.0,  # 50亿 -> 小盘
+                "circ_mv": 4_000_000_000.0,
+                "free_share": 400_000_000.0,
+                "turnover_rate_f": 0.02,
+                "volume_ratio": 1.0,
+            }
+        )
+    writer.write_partition("equity_daily", pl.DataFrame(eq_rows), partition_key="2026")
+    writer.write_partition(
+        "equity_daily_basic", pl.DataFrame(basic_rows), partition_key="2026"
+    )
+    writer.write_partition(
+        "ref_industry_member",
+        pl.DataFrame(
+            [
+                {
+                    "instrument_id": 1,
+                    "ts_code": "000001.SZ",
+                    "industry_code": "SW_BANK",
+                    "industry_name": "银行",
+                    "effective_from": date(2015, 1, 1),
+                    "effective_to": None,
+                },
+                {
+                    "instrument_id": 2,
+                    "ts_code": "600519.SH",
+                    "industry_code": "SW_ELEC",
+                    "industry_name": "电子",
+                    "effective_from": date(2015, 1, 1),
+                    "effective_to": None,
+                },
+            ]
+        ),
+    )
+    reader = LakePartitionReader(lake_root=lake_root)
+    cache = LakeHotCache(reader=reader, control_store=control)
+    lake_query = LakeQueryService(cache=cache, control_store=control)
+    return control, lake_query
+
+
+def _make_ev(
+    acc: AccountDefinition,
+    eid: str,
+    etype: AccountEventType,
+    tday: str,
+    sday: str,
+    *,
+    iid: int | None = None,
+    qty: str = "0",
+    px: str = "0",
+    gross: str = "0",
+    fees: str = "0",
+    tax: str = "0",
+    net: str | None = None,
+    risk_1r: str | None = None,
+    tags: tuple[str, ...] = (),
+    rev: str | None = None,
+):
+    src = (
+        AccountEventSource.PAPER_ENGINE
+        if acc.kind is AccountKind.PAPER
+        else AccountEventSource.MANUAL_ENTRY
+    )
+    return create_account_event(
+        account=acc,
+        draft=AccountEventDraft(
+            event_id=eid,
+            event_type=etype,
+            trade_date=tday,
+            settlement_date=sday,
+            recorded_at=_NOW,
+            idempotency_key=f"k-{eid}",
+            actor="tester",
+            source=src,
+            instrument_id=InstrumentId(iid) if iid is not None else None,
+            quantity=Decimal(qty),
+            price=Decimal(px),
+            gross_amount=Decimal(gross),
+            fees=Decimal(fees),
+            tax=Decimal(tax),
+            net_cash=Decimal(net) if net is not None else None,
+            risk_1r=Decimal(risk_1r) if risk_1r is not None else None,
+            tags=tags,
+            reverses_event_id=rev,
+        ),
+    )
+
+
+def _seed_cockpit_ledger_and_metadata(
+    journal: SqliteAccountEventJournal,
+    control: StateControlStore,
+) -> tuple[AccountDefinition, NextDayPlan, NextDayPlan, AccountPeriodReview]:
+    acct = AccountDefinition(
+        account_id="manual-reg",
+        kind=AccountKind.MANUAL,
+        name="Regression Manual",
+        opened_at=_NOW,
+    )
+    paper_acct = AccountDefinition(
+        account_id="paper-reg",
+        kind=AccountKind.PAPER,
+        name="Regression Paper",
+        opened_at=_NOW,
+    )
+    journal.create_account(acct)
+    journal.create_account(paper_acct)
+    journal.append_many(
+        (
+            _make_ev(
+                acct,
+                "e1",
+                AccountEventType.OPENING_CASH,
+                "2026-03-02",
+                "2026-03-02",
+                gross="100000",
+                net="100000",
+            ),
+            _make_ev(
+                acct,
+                "e2",
+                AccountEventType.BUY,
+                "2026-03-02",
+                "2026-03-03",
+                iid=1,
+                qty="1000",
+                px="10",
+                gross="10000",
+                fees="10",
+                net="-10010",
+                risk_1r="1000",
+                tags=("ICT_FVG",),
+            ),
+            _make_ev(
+                acct,
+                "e3",
+                AccountEventType.SELL,
+                "2026-03-03",
+                "2026-03-03",
+                iid=1,
+                qty="400",
+                px="11",
+                gross="4400",
+                fees="4",
+                tax="4",
+                net="4392",
+            ),
+            _make_ev(
+                acct,
+                "e4",
+                AccountEventType.SELL,
+                "2026-03-04",
+                "2026-03-04",
+                iid=1,
+                qty="600",
+                px="12",
+                gross="7200",
+                fees="6",
+                tax="6",
+                net="7188",
+            ),
+            _make_ev(
+                acct,
+                "e5",
+                AccountEventType.DEPOSIT,
+                "2026-03-05",
+                "2026-03-05",
+                gross="10000",
+                net="10000",
+            ),
+            _make_ev(
+                acct,
+                "e6",
+                AccountEventType.BUY,
+                "2026-03-05",
+                "2026-03-06",
+                iid=2,
+                qty="500",
+                px="10",
+                gross="5000",
+                fees="5",
+                net="-5005",
+            ),
+            _make_ev(
+                acct,
+                "e7",
+                AccountEventType.BUY,
+                "2026-03-05",
+                "2026-03-06",
+                iid=2,
+                qty="500",
+                px="12",
+                gross="6000",
+                fees="5",
+                net="-6005",
+            ),
+            _make_ev(
+                acct,
+                "e8",
+                AccountEventType.SELL,
+                "2026-03-06",
+                "2026-03-06",
+                iid=2,
+                qty="1000",
+                px="11",
+                gross="11000",
+                fees="5",
+                tax="5",
+                net="10990",
+            ),
+            _make_ev(
+                acct,
+                "e9",
+                AccountEventType.TRANSFER_IN,
+                "2026-03-07",
+                "2026-03-07",
+                iid=2,
+                qty="100",
+                px="10",
+                gross="1000",
+                net="0",
+            ),
+        )
+    )
+    journal.append_many(
+        (
+            _make_ev(
+                paper_acct,
+                "p1",
+                AccountEventType.OPENING_CASH,
+                "2026-03-02",
+                "2026-03-02",
+                gross="100000",
+                net="100000",
+            ),
+            _make_ev(
+                paper_acct,
+                "p2",
+                AccountEventType.BUY,
+                "2026-03-02",
+                "2026-03-03",
+                iid=1,
+                qty="1000",
+                px="10",
+                gross="10000",
+                fees="0",
+                net="-10000",
+            ),
+        )
+    )
+    control.record_signal_veto(
+        SignalVetoInput(
+            signal_id="sig-unscoped",
+            strategy_id="s1",
+            signal_date=date(2026, 3, 2),
+            instrument_id=1,
+            ts_code="000001.SZ",
+            direction="buy",
+            signal_weight=0.10,
+            reference_price=10.0,
+            veto_reason_code="ICT_BEARISH_OB",
+            account_id=None,
+        )
+    )
+    pure_obs_plan = NextDayPlan(
+        observation_date=date(2026, 3, 2),
+        candidate_notes=(PlanCandidateNote(InstrumentId(1), "纯观察"),),
+        next_day_plan="只观察不交易",
+        created_at=_NOW,
+        account_id=None,
+    )
+    manual_plan = NextDayPlan(
+        observation_date=date(2026, 3, 2),
+        candidate_notes=(PlanCandidateNote(InstrumentId(1), "回踩建仓"),),
+        next_day_plan="按计划执行",
+        created_at=_NOW,
+        account_id="manual-reg",
+    )
+    saved_review = AccountPeriodReview(
+        account_kind="manual",
+        account_id="manual-reg",
+        start_date=date(2026, 3, 2),
+        end_date=date(2026, 3, 10),
+        judgment="纪律良好",
+        deviation="无",
+        improvement="保持",
+        created_at=_NOW,
+        evidence_ids=(f"manual-history:sha256:{'a' * 64}",),
+    )
+    return acct, pure_obs_plan, manual_plan, saved_review
+
+
+@pytest.mark.pit
+def test_review_cockpit_fifo_pit_reversals_transfers_brinson_and_plans(
+    tmp_path: Path,
+) -> None:
+    """Cover FIFO partial/scale-in, PIT reversal cutoff, transfers, plans & Brinson."""
+    control, lake_query = _seed_lake(tmp_path)
+    journal = SqliteAccountEventJournal(str(tmp_path / "trading.sqlite"))
+    pool = SQLitePool(str(tmp_path / "strat.sqlite"))
+    try:
+        sig_store = SQLiteEodSignalV3Store(pool)
+        sig_store.init_schema()
+        acct, pure_obs_plan, manual_plan, saved_review = (
+            _seed_cockpit_ledger_and_metadata(journal, control)
+        )
+        svc = ReviewCockpitQueryService(
+            journal=journal,
+            lake_query=lake_query,
+            control_store=control,
+            signal_store=sig_store,
+            plan_reader=_MemPlanReader((pure_obs_plan, manual_plan)),
+            review_reader=_MemReviewReader((saved_review,)),
+            math_port=_DirectMathAdapter(),
+        )
+
+        start_d, end_d = date(2026, 3, 2), date(2026, 3, 10)
+        cockpit_before = svc.get_cockpit(
+            account_id="manual-reg",
+            start_date=start_d,
+            end_date=end_d,
+            paper_account_id="paper-reg",
+        )
+        trades_before = svc.list_trades(
+            account_id="manual-reg", start_date=start_d, end_date=end_d
+        )
+        cal_before = svc.get_calendar(
+            account_id="manual-reg", start_date=start_d, end_date=end_d
+        )
+
+        # 1. Partial sells (400 + 600) BOTH present with pro-rated risk_1r (400, 600).
+        s1_trades = [t for t in trades_before.trades if t.instrument_id == 1]
+        assert len(s1_trades) == 2
+        assert [t.quantity for t in s1_trades] == [400.0, 600.0]
+        assert [t.risk_1r for t in s1_trades] == [
+            pytest.approx(400.0),
+            pytest.approx(600.0),
+        ]
+        # Scale-in (500@10 + 500@12 -> SELL 1000@11): only TRANSFER_IN (100) open.
+        s2_open = [
+            t for t in trades_before.trades if t.instrument_id == 2 and not t.is_closed
+        ]
+        assert [t.quantity for t in s2_open] == [100.0]
+
+        # 2. TRANSFER_IN (1000 CNY) counted in external inflow, NOT fabricated PnL.
+        assert cockpit_before.cash_identity.net_external_inflow == pytest.approx(
+            111_000.0
+        )
+        assert cockpit_before.cash_identity.reconciles is True
+
+        # 3. Closed Stock 1 appears in Top-10 & segment_returns is populated.
+        top_ids = [c.instrument_id for c in cockpit_before.top_contributors]
+        assert 1 in top_ids
+        assert len(cockpit_before.segment_returns) > 0
+
+        # 4. Paper start-day funded account yields positive return & unscoped veto!
+        assert cockpit_before.alpha_waterfall.paper_return > 0.0
+        assert cockpit_before.alpha_waterfall.delta_veto != 0.0
+
+        # 5. Pure observation plan excluded; clean manual fill = waiting_as_planned.
+        assert len(cockpit_before.plan_deviations) == 1
+        assert cockpit_before.plan_deviations[0].plan_id == manual_plan.plan_id
+        assert cockpit_before.plan_deviations[0].status == "waiting_as_planned"
+        paper_cockpit = svc.get_cockpit(
+            account_id="paper-reg", start_date=start_d, end_date=end_d
+        )
+        assert paper_cockpit.plan_deviations == ()
+
+        # 6. Calendar reflects real saved review note on end_date!
+        cal_by_d = {c.trade_date: c for c in cal_before}
+        assert cal_by_d[end_d].has_review_note is True
+
+        # 7. PIT future sentinel: REVERSAL dated Mar 15 (> end_date) -> ZERO change.
+        journal.append(
+            _make_ev(
+                acct,
+                "e10-fut-rev",
+                AccountEventType.REVERSAL,
+                "2026-03-15",
+                "2026-03-15",
+                rev="e5",
+            )
+        )
+        cockpit_after = svc.get_cockpit(
+            account_id="manual-reg",
+            start_date=start_d,
+            end_date=end_d,
+            paper_account_id="paper-reg",
+        )
+        trades_after = svc.list_trades(
+            account_id="manual-reg", start_date=start_d, end_date=end_d
+        )
+        cal_after = svc.get_calendar(
+            account_id="manual-reg", start_date=start_d, end_date=end_d
+        )
+        assert cockpit_after == cockpit_before
+        assert trades_after == trades_before
+        assert cal_after == cal_before
+    finally:
+        journal.close()
+        pool.close_all()
+
+
+def test_risk_overview_and_signals_use_market_valuation_and_asc_ic_sign(
+    tmp_path: Path,
+) -> None:
+    """Risk overview & Signals v2 use market close prices and orient 'asc' factor IC."""
+    control, lake_query = _seed_lake(tmp_path)
+    journal = SqliteAccountEventJournal(str(tmp_path / "trading.sqlite"))
+    pool = SQLitePool(str(tmp_path / "strat.sqlite"))
+    try:
+        strat_store = SQLiteStrategySpecV3Store(pool)
+        strat_store.init_schema()
+        sig_store = SQLiteEodSignalV3Store(pool)
+        sig_store.init_schema()
+
+        # Active strategy with direction="asc" small-cap factor
+        strat_store.save(
+            StrategySpecV3(
+                strategy_id="strat-asc",
+                version=1,
+                name="Asc Size",
+                universe=UniverseMaskBlock(asset_class="stock"),
+                alpha=AlphaRankingBlock(
+                    factors=(
+                        AlphaFactorTerm(
+                            name="size", expression="eq.total_mv", direction="asc"
+                        ),
+                    ),
+                    top_k=5,
+                ),
+                regime=RegimeExitBlock(),
+                allocation=AllocationRebalanceBlock(enter_rank=5, exit_rank=10),
+                execution=ExecutionAssumptionsBlock(),
+                state="active",
+                created_at=_NOW,
+                updated_at=_NOW,
+            )
+        )
+
+        acct = AccountDefinition(
+            account_id="manual-val",
+            kind=AccountKind.MANUAL,
+            name="Valuation Account",
+            opened_at=_NOW,
+        )
+        journal.create_account(acct)
+        # Buy 1000 shares each @ 10.00 (equal 10k cost, 0 cash).
+        # On 2026-03-15 (idx=13), Stock 1 is 29.50 (29.5k) vs Stock 2 10.00 (10k).
+        journal.append_many(
+            (
+                create_account_event(
+                    account=acct,
+                    draft=AccountEventDraft(
+                        event_id="v1",
+                        event_type=AccountEventType.OPENING_CASH,
+                        trade_date="2026-03-02",
+                        settlement_date="2026-03-02",
+                        recorded_at=_NOW,
+                        idempotency_key="v1",
+                        actor="t",
+                        source=AccountEventSource.MANUAL_ENTRY,
+                        gross_amount=Decimal("20000"),
+                        net_cash=Decimal("20000"),
+                    ),
+                ),
+                create_account_event(
+                    account=acct,
+                    draft=AccountEventDraft(
+                        event_id="v2",
+                        event_type=AccountEventType.BUY,
+                        trade_date="2026-03-02",
+                        settlement_date="2026-03-03",
+                        recorded_at=_NOW,
+                        idempotency_key="v2",
+                        actor="t",
+                        source=AccountEventSource.MANUAL_ENTRY,
+                        instrument_id=InstrumentId(1),
+                        quantity=Decimal("1000"),
+                        price=Decimal("10"),
+                        gross_amount=Decimal("10000"),
+                        net_cash=Decimal("-10000"),
+                    ),
+                ),
+                create_account_event(
+                    account=acct,
+                    draft=AccountEventDraft(
+                        event_id="v3",
+                        event_type=AccountEventType.BUY,
+                        trade_date="2026-03-02",
+                        settlement_date="2026-03-03",
+                        recorded_at=_NOW,
+                        idempotency_key="v3",
+                        actor="t",
+                        source=AccountEventSource.MANUAL_ENTRY,
+                        instrument_id=InstrumentId(2),
+                        quantity=Decimal("1000"),
+                        price=Decimal("10"),
+                        gross_amount=Decimal("10000"),
+                        net_cash=Decimal("-10000"),
+                    ),
+                ),
+            )
+        )
+
+        stub_lab = _StubFactorLab()
+        risk_svc = PortfolioRiskOverviewQueryService(
+            journal=journal,
+            lake_query=lake_query,
+            control_store=control,
+            strategy_store=strat_store,
+            math_port=_DirectMathAdapter(),
+            factor_lab=stub_lab,
+        )
+        as_of = date(2026, 3, 15)
+        overview = risk_svc.get_overview(account_id="manual-val", as_of_date=as_of)
+
+        # Market value = 29,500 + 10,000 = 39,500 (NOT stale 20,000 cost basis!).
+        assert overview.total_equity == pytest.approx(39_500.0)
+        assert overview.top1_weight_pct == pytest.approx(
+            (29_500.0 / 39_500.0) * 100.0, abs=0.05
+        )
+        cap_by_label = {c.label: c for c in overview.market_cap_exposures}
+        assert "大盘 (>=500亿)" in cap_by_label
+        assert "小盘 (<100亿)" in cap_by_label
+
+        # Asc factor was negated before FactorLab evaluation -> healthy +0.08 IC!
+        assert stub_lab.seen_expressions == ["-(eq.total_mv)"]
+        assert overview.factor_health[0].status == "healthy"
+        assert overview.factor_health[0].rolling_ic_60d == pytest.approx(0.08)
+
+        # Signals v2 1R sizing uses live market value (29,500) for SW L1 concentration!
+        sig_svc = SignalsV2QueryService(
+            strategy_store=strat_store,
+            signal_store=sig_store,
+            control_store=control,
+            account_journal=journal,
+            lake_query=lake_query,
+        )
+        sized = sig_svc.size_pre_trade_1r(
+            Size1RQueryRequest(
+                total_capital=Decimal("39500"),
+                risk_pct=Decimal("0.01"),
+                entry_price=Decimal("10"),
+                stop_price=Decimal("9"),
+                instrument_id=1,
+                account_id="manual-val",
+                as_of_date=as_of,
+                available_cash=Decimal("10000"),
+            )
+        )
+        assert float(sized.pre_buy_industry_weight_pct) == pytest.approx(
+            (29_500.0 / 39_500.0) * 100.0, abs=0.1
+        )
+    finally:
+        journal.close()
+        pool.close_all()

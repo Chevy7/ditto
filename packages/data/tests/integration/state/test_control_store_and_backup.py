@@ -27,7 +27,7 @@ def test_control_store_creates_eight_wal_tables_and_calendar_precomputation(
     assert store.db_path == tmp_path / "state" / "ditto.sqlite"
     assert store.journal_mode().lower() == "wal"
     assert store.table_names() == frozenset(CONTROL_TABLE_NAMES)
-    assert len(CONTROL_TABLE_NAMES) == 9
+    assert len(CONTROL_TABLE_NAMES) == 10
     assert store.integrity_check() == "ok"
     assert store.check_size_budget().within_budget is True
 
