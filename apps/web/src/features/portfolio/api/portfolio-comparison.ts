@@ -1,6 +1,12 @@
 import type { components, operations } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
-import { type HistoryComparison, LEG_ABSENT_REASON, type ModelHistory } from "./account-models";
+import {
+	type HistoryComparison,
+	LEG_ABSENT_REASON,
+	type ModelHistory,
+	sameInstant,
+	sameSnapshotSet,
+} from "./account-models";
 
 export type PortfolioComparisonIdentity = operations["portfolio_get_comparison"]["parameters"]["query"];
 export type PortfolioScenarioRequest = components["schemas"]["PortfolioScenarioBody"];
@@ -9,12 +15,6 @@ export type PortfolioScenarioPreview = components["schemas"]["PortfolioScenarioP
 export type ModelHistoryIdentity = operations["portfolio_get_model_history"]["parameters"]["query"];
 export type HistoryComparisonIdentity = operations["portfolio_get_history_comparison"]["parameters"]["query"];
 export type { HistoryComparison, ModelHistory } from "./account-models";
-
-function sameSnapshotSet(left: readonly string[], right: readonly string[]): boolean {
-	const sortedLeft = [...left].sort();
-	const sortedRight = [...right].sort();
-	return sortedLeft.length === sortedRight.length && sortedLeft.every((value, index) => value === sortedRight[index]);
-}
 
 function assertComparisonIdentity(identity: PortfolioComparisonIdentity, comparison: PortfolioComparison): void {
 	if (comparison.strategy_id !== identity.strategy_id) throw new Error("comparison strategy_id mismatch");
@@ -47,9 +47,12 @@ export async function fetchModelHistory(identity: ModelHistoryIdentity): Promise
 	}
 	if (
 		result.strategy_id !== identity.strategy_id ||
+		result.start_date !== identity.start_date ||
 		result.end_date !== identity.end_date ||
 		!sameSnapshotSet(result.data_version_ids, identity.data_version_ids) ||
-		Number(result.initial_capital) !== Number(identity.initial_capital)
+		Number(result.initial_capital) !== Number(identity.initial_capital) ||
+		!sameInstant(result.knowledge_cutoff, identity.knowledge_cutoff) ||
+		!sameInstant(result.publication_cutoff, identity.publication_cutoff)
 	) {
 		throw new Error("model history identity mismatch");
 	}
@@ -68,12 +71,15 @@ export async function fetchHistoryComparison(identity: HistoryComparisonIdentity
 		throw new Error("history comparison model_initial_capital mismatch");
 	}
 	if (
-		(identity.strategy_id && result.strategy_id !== identity.strategy_id) ||
-		(identity.paper_account_id && result.paper_account_id !== identity.paper_account_id) ||
-		(identity.paper_session_id && result.paper_session_id !== identity.paper_session_id) ||
-		(identity.manual_account_id && result.manual_account_id !== identity.manual_account_id) ||
+		result.strategy_id !== (identity.strategy_id ?? "") ||
+		result.paper_account_id !== (identity.paper_account_id ?? "") ||
+		result.paper_session_id !== (identity.paper_session_id ?? "") ||
+		result.manual_account_id !== (identity.manual_account_id ?? "") ||
+		result.start_date !== identity.start_date ||
 		result.end_date !== identity.end_date ||
-		!sameSnapshotSet(result.data_version_ids, identity.data_version_ids)
+		!sameSnapshotSet(result.data_version_ids, identity.data_version_ids) ||
+		!sameInstant(result.knowledge_cutoff, identity.knowledge_cutoff) ||
+		!sameInstant(result.publication_cutoff, identity.publication_cutoff)
 	) {
 		throw new Error("history comparison identity mismatch");
 	}
@@ -121,11 +127,17 @@ export async function fetchHistoryComparison(identity: HistoryComparisonIdentity
 		const bm = result.benchmark;
 		if (!bm) throw new Error("declared benchmark missing");
 		if (bm.symbol !== identity.benchmark_symbol) throw new Error("benchmark symbol mismatch");
+		if (bm.runs.length !== result.runs.length) {
+			throw new Error("benchmark runs length must match comparison runs length");
+		}
 		for (let i = 0; i < bm.runs.length; i++) {
 			const bmRun = bm.runs[i];
 			const cmpRun = result.runs[i];
 			if (!bmRun || !cmpRun || bmRun.start_date !== cmpRun.start_date || bmRun.end_date !== cmpRun.end_date) {
 				throw new Error("benchmark run must match the comparison run bounds");
+			}
+			if (bmRun.points.length !== cmpRun.points.length) {
+				throw new Error("benchmark run points length must match comparison run points length");
 			}
 			for (let j = 0; j < bmRun.points.length; j++) {
 				const bmPt = bmRun.points[j];

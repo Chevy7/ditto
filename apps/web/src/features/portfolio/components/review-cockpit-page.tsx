@@ -21,9 +21,12 @@ import {
 import { Button } from "@/components/ui/button";
 import { useQueryClockStore } from "@/features/shell";
 import { useBarReplay } from "@/hooks/use-bar-replay";
+import { shanghaiTodayIso } from "@/lib/format-market";
 import { fetchManualAccounts } from "../api/manual-accounts";
+import { fetchPaperAccounts } from "../api/paper-accounts";
 import { tradingKeys } from "../api/query-keys";
 import {
+	fetchReplayMoneyflow,
 	fetchReviewCalendar,
 	fetchReviewCockpit,
 	fetchReviewTagStats,
@@ -38,8 +41,10 @@ import { triggerBlobDownload } from "../lib/download";
 
 export interface ReviewCockpitPageProps {
 	readonly initialAccountId?: string | undefined;
+	readonly initialAccountKind?: "manual" | "paper" | undefined;
 	readonly initialStartDate?: string | undefined;
 	readonly initialEndDate?: string | undefined;
+	readonly initialExpandedPlanId?: string | undefined;
 }
 
 type PeriodPreset = "week" | "month" | "quarter" | "custom";
@@ -52,10 +57,6 @@ function isoDateOffset(anchorIso: string, deltaDays: number): string {
 	if (Number.isNaN(d.getTime())) return anchorIso;
 	d.setUTCDate(d.getUTCDate() + deltaDays);
 	return d.toISOString().slice(0, 10);
-}
-
-function defaultTodayIso(): string {
-	return new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
 function isoToUnix(iso: string): number {
@@ -73,7 +74,7 @@ function fmtSignedMoney(val: number): string {
 
 function fmtSignedPct(val: number): string {
 	const sign = val > 0 ? "+" : val < 0 ? "−" : "";
-	return `${sign}${Math.abs(val).toFixed(2)}%`;
+	return `${sign}${(Math.abs(val) * 100).toFixed(2)}%`;
 }
 
 function buildReviewMarkdown(params: {
@@ -198,9 +199,23 @@ function TradeReplayDrawer({
 	readonly overlayBundle: TradeOverlayBundleResponse | null;
 	readonly onClose: () => void;
 }) {
-	const [showSwing, setShowSwing] = useState(true);
-	const [showFvg, setShowFvg] = useState(true);
-	const [showRvol, setShowRvol] = useState(true);
+	const [showSwing, setShowSwing] = useState(false);
+	const [showFvg, setShowFvg] = useState(false);
+	const [showRvol, setShowRvol] = useState(false);
+	const [showSmartMoney, setShowSmartMoney] = useState(false);
+
+	const barDateStart = overlayBundle?.bars[0]?.trade_date ?? trade.entry_date;
+	const barDateEnd = overlayBundle?.bars.at(-1)?.trade_date ?? trade.exit_date ?? trade.entry_date;
+	const moneyflowQuery = useQuery({
+		queryKey: ["portfolio-review-replay-moneyflow", trade.instrument_id, barDateStart, barDateEnd],
+		queryFn: () =>
+			fetchReplayMoneyflow({
+				instrumentId: trade.instrument_id,
+				startDate: barDateStart,
+				endDate: barDateEnd,
+			}),
+		enabled: showSmartMoney && Boolean(trade.instrument_id),
+	});
 
 	const rawBars = useMemo<readonly CockpitBar[]>(
 		() =>
@@ -264,10 +279,11 @@ function TradeReplayDrawer({
 				id: `mae-mfe-${trade.trade_id}`,
 				from: entryTime,
 				to: Math.max(entryTime, endTime),
-				confirmedTime: entryTime,
+				// Full-trade MAE/MFE extremes are only known at trade exit (PIT anti-lookahead).
+				confirmedTime: Math.max(entryTime, endTime),
 				lowPrice: trade.mae_price,
 				highPrice: trade.mfe_price,
-				color: "var(--chart-combo-manual)",
+				color: "var(--chart-run-5)",
 				label: `MAE ${trade.mae_price.toFixed(2)} / MFE ${trade.mfe_price.toFixed(2)}`,
 			});
 		}
@@ -290,9 +306,9 @@ function TradeReplayDrawer({
 	}, [overlayBundle, rawBars, showFvg, trade]);
 
 	const rawSubPanes = useMemo<readonly CockpitSubPane[]>(() => {
-		if (!showRvol || !overlayBundle || overlayBundle.relative_volume.length === 0) return [];
-		return [
-			{
+		const panes: CockpitSubPane[] = [];
+		if (showRvol && overlayBundle && overlayBundle.relative_volume.length > 0) {
+			panes.push({
 				id: "rvol",
 				label: "相对成交量 RVOL（纯前序基准）",
 				series: [
@@ -308,9 +324,36 @@ function TradeReplayDrawer({
 						})),
 					},
 				],
-			},
-		];
-	}, [overlayBundle, showRvol]);
+			});
+		}
+		const mfRows = moneyflowQuery.data?.moneyflow?.rows ?? [];
+		if (showSmartMoney && mfRows.length > 0) {
+			const pts = mfRows
+				.filter((row) => row.net_mf_amount != null)
+				.map((row) => ({
+					time: isoToUnix(row.trade_date),
+					close: row.net_mf_amount as number,
+					volume: null,
+				}))
+				.sort((a, b) => a.time - b.time);
+			if (pts.length > 0) {
+				panes.push({
+					id: "smart-money",
+					label: "主力资金净流（Smart Money）",
+					series: [
+						{
+							id: "smart_money_net_flow",
+							label: "主力净流",
+							kind: "histogram",
+							color: "var(--chart-run-3)",
+							points: pts,
+						},
+					],
+				});
+			}
+		}
+		return panes;
+	}, [moneyflowQuery.data, overlayBundle, showRvol, showSmartMoney]);
 
 	const replay = useBarReplay({
 		bars: rawBars,
@@ -318,6 +361,28 @@ function TradeReplayDrawer({
 		priceZones: rawPriceZones,
 		subPanes: rawSubPanes,
 	});
+
+	const entryUnix = isoToUnix(trade.entry_date);
+	const exitUnix = trade.exit_date ? isoToUnix(trade.exit_date) : null;
+	const replayRevealsExit =
+		!replay.replayActive || (exitUnix !== null && replay.cutoffTime !== null && replay.cutoffTime >= exitUnix);
+	const replayRunningExtremes = useMemo(() => {
+		if (!replay.replayActive || replay.cutoffTime === null || replay.cutoffTime < entryUnix) return null;
+		let minLow = Number.POSITIVE_INFINITY;
+		let maxHigh = Number.NEGATIVE_INFINITY;
+		for (const bar of replay.visibleBars) {
+			if (bar.time < entryUnix) continue;
+			const lo = bar.low ?? bar.close;
+			const hi = bar.high ?? bar.close;
+			if (lo !== null && lo < minLow) minLow = lo;
+			if (hi !== null && hi > maxHigh) maxHigh = hi;
+		}
+		if (!Number.isFinite(minLow) || !Number.isFinite(maxHigh) || trade.entry_price <= 0) return null;
+		return {
+			maePct: (minLow - trade.entry_price) / trade.entry_price,
+			mfePct: (maxHigh - trade.entry_price) / trade.entry_price,
+		};
+	}, [entryUnix, replay.cutoffTime, replay.replayActive, replay.visibleBars, trade.entry_price]);
 
 	return (
 		<section
@@ -330,10 +395,26 @@ function TradeReplayDrawer({
 					<h3 className="text-sm font-semibold text-(--color-foreground)">
 						K 线交易回放 · {trade.ts_code} {trade.name}
 					</h3>
-					<p className="mt-0.5 font-data text-xs text-(--color-foreground-secondary)">
-						入场 {trade.entry_date} @{trade.entry_price.toFixed(2)} · 离场 {trade.exit_date ?? "持仓中"} @
-						{trade.exit_price.toFixed(2)} · MAE {fmtSignedPct(trade.mae_pct)} · MFE {fmtSignedPct(trade.mfe_pct)}
-						{trade.realized_r !== null ? ` · 实际 ${trade.realized_r.toFixed(2)}R` : ""}
+					<p
+						data-testid="review-replay-header-metrics"
+						className="mt-0.5 font-data text-xs text-(--color-foreground-secondary)"
+					>
+						{replay.replayActive && !replayRevealsExit ? (
+							<>
+								推演截止第 {replay.cutoffIndex + 1}/{replay.totalBars} 根 · 入场 {trade.entry_date} @
+								{trade.entry_price.toFixed(2)}
+								{replayRunningExtremes
+									? ` · 截至当前 MAE ${fmtSignedPct(replayRunningExtremes.maePct)} · MFE ${fmtSignedPct(replayRunningExtremes.mfePct)}`
+									: " · 尚未到达入场日"}
+								{" · 未来离场与终态 R 已隐匿"}
+							</>
+						) : (
+							<>
+								入场 {trade.entry_date} @{trade.entry_price.toFixed(2)} · 离场 {trade.exit_date ?? "持仓中"} @
+								{trade.exit_price.toFixed(2)} · MAE {fmtSignedPct(trade.mae_pct)} · MFE {fmtSignedPct(trade.mfe_pct)}
+								{trade.realized_r !== null ? ` · 实际 ${trade.realized_r.toFixed(2)}R` : ""}
+							</>
+						)}
 					</p>
 				</div>
 				<div className="flex flex-wrap items-center gap-2 text-xs">
@@ -348,6 +429,14 @@ function TradeReplayDrawer({
 					<label className="inline-flex items-center gap-1 text-(--color-foreground-secondary)">
 						<input type="checkbox" checked={showRvol} onChange={(e) => setShowRvol(e.currentTarget.checked)} />
 						相对量 RVOL
+					</label>
+					<label className="inline-flex items-center gap-1 text-(--color-foreground-secondary)">
+						<input
+							type="checkbox"
+							checked={showSmartMoney}
+							onChange={(e) => setShowSmartMoney(e.currentTarget.checked)}
+						/>
+						主力资金流
 					</label>
 					<Button
 						size="sm"
@@ -411,10 +500,16 @@ function TradeReplayDrawer({
  * Enforces §1.2-§1.3 Weekly Review B / Capital Bar A signed cash identity (zero 100% stacked bars)
  * and deviation-first plan comparison.
  */
-export function ReviewCockpitPage({ initialAccountId, initialStartDate, initialEndDate }: ReviewCockpitPageProps = {}) {
+export function ReviewCockpitPage({
+	initialAccountId,
+	initialAccountKind,
+	initialStartDate,
+	initialEndDate,
+	initialExpandedPlanId,
+}: ReviewCockpitPageProps = {}) {
 	const clockMode = useQueryClockStore((s) => s.mode);
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
-	const anchorDate = clockMode === "historical" && clockAsOfDate ? clockAsOfDate : defaultTodayIso();
+	const anchorDate = clockMode === "historical" && clockAsOfDate ? clockAsOfDate : shanghaiTodayIso();
 
 	const [accountId, setAccountId] = useState(initialAccountId ?? "");
 	const [periodPreset, setPeriodPreset] = useState<PeriodPreset>(initialStartDate ? "custom" : "week");
@@ -423,7 +518,7 @@ export function ReviewCockpitPage({ initialAccountId, initialStartDate, initialE
 	const [selectedLegId, setSelectedLegId] = useState<ExecutionAlphaLegId | null>(null);
 	const [selectedTradeId, setSelectedTradeId] = useState<string | null>(null);
 	const [selectedCalendarDate, setSelectedCalendarDate] = useState<string | null>(null);
-	const [expandedPlanId, setExpandedPlanId] = useState<string | null>(null);
+	const [expandedPlanId, setExpandedPlanId] = useState<string | null>(initialExpandedPlanId ?? null);
 	const [calendarYm, setCalendarYm] = useState(() => {
 		const [y, m] = (initialEndDate ?? anchorDate).split("-");
 		return { year: Number(y) || 2026, month: Number(m) || 12 };
@@ -433,7 +528,35 @@ export function ReviewCockpitPage({ initialAccountId, initialStartDate, initialE
 		queryKey: tradingKeys.manualAccounts(),
 		queryFn: fetchManualAccounts,
 	});
-	const effectiveAccountId = accountId || accountsQuery.data?.[0]?.account_id || "";
+	const paperAccountsQuery = useQuery({
+		queryKey: tradingKeys.paperAccounts(),
+		queryFn: fetchPaperAccounts,
+	});
+
+	const allAccountOptions = useMemo(
+		() => [
+			...(accountsQuery.data ?? []).map((acc) => ({
+				accountId: acc.account_id,
+				accountName: acc.account_name,
+				kind: "manual" as const,
+			})),
+			...(paperAccountsQuery.data ?? []).map((acc) => ({
+				accountId: acc.account_id,
+				accountName: acc.account_name,
+				kind: "paper" as const,
+			})),
+		],
+		[accountsQuery.data, paperAccountsQuery.data],
+	);
+
+	const effectiveAccountId =
+		accountId ||
+		(initialAccountKind === "paper" ? paperAccountsQuery.data?.[0]?.account_id : accountsQuery.data?.[0]?.account_id) ||
+		allAccountOptions[0]?.accountId ||
+		"";
+
+	const activeAccountKind: "manual" | "paper" =
+		allAccountOptions.find((item) => item.accountId === effectiveAccountId)?.kind ?? initialAccountKind ?? "manual";
 
 	const applyPreset = (preset: PeriodPreset) => {
 		setPeriodPreset(preset);
@@ -695,7 +818,12 @@ export function ReviewCockpitPage({ initialAccountId, initialStartDate, initialE
 			>
 				<div>
 					<div className="flex items-center gap-2">
-						<span className="inline-block h-2.5 w-2.5 rounded-full bg-(--chart-combo-manual)" aria-hidden="true" />
+						<span
+							className={`inline-block h-2.5 w-2.5 rounded-full ${
+								activeAccountKind === "paper" ? "bg-(--chart-combo-paper)" : "bg-(--chart-combo-manual)"
+							}`}
+							aria-hidden="true"
+						/>
 						<h1 className="text-lg font-semibold text-(--color-foreground)">
 							深度复盘驾驶舱 · 量化 × PA / ICT / 威科夫
 						</h1>
@@ -712,9 +840,9 @@ export function ReviewCockpitPage({ initialAccountId, initialStartDate, initialE
 						className={INPUT_CLASS}
 					>
 						<option value="">选择账户</option>
-						{(accountsQuery.data ?? []).map((acc) => (
-							<option key={acc.account_id} value={acc.account_id}>
-								Manual · {acc.account_name}
+						{allAccountOptions.map((acc) => (
+							<option key={`${acc.kind}:${acc.accountId}`} value={acc.accountId}>
+								{acc.kind === "paper" ? "Paper" : "Manual"} · {acc.accountName}
 							</option>
 						))}
 					</select>
@@ -865,7 +993,7 @@ export function ReviewCockpitPage({ initialAccountId, initialStartDate, initialE
 								<p className="text-xs text-(--color-foreground-secondary)">总资产变化</p>
 								<p
 									data-testid="review-total-change"
-									className="mt-1 font-data text-3xl font-semibold tabular-nums text-(--color-foreground)"
+									className="mt-1 font-data text-2xl font-semibold tabular-nums text-(--color-foreground)"
 								>
 									{fmtSignedMoney(cash.total_change)}{" "}
 									<span className="text-xs font-normal text-(--color-foreground-secondary)">元</span>
@@ -881,7 +1009,17 @@ export function ReviewCockpitPage({ initialAccountId, initialStartDate, initialE
 							<div className="divide-y divide-(--color-border-subtle) rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) text-xs">
 								<Link
 									to="/portfolio/accounts"
-									search={{ tab: "manual", account_id: effectiveAccountId, session_id: undefined }}
+									search={{
+										tab: activeAccountKind,
+										account_id: effectiveAccountId,
+										session_id: undefined,
+										return_to: "review",
+										review_start: startDate,
+										review_end: endDate,
+										review_account_id: effectiveAccountId,
+										review_account_kind: activeAccountKind,
+										review_plan_id: expandedPlanId ?? undefined,
+									}}
 									className="flex items-center justify-between px-3 py-2 hover:bg-(--color-interaction-hover-subtle-bg)"
 								>
 									<span className="text-(--color-foreground-secondary)">外部净入金（绩效中性）</span>
@@ -894,7 +1032,17 @@ export function ReviewCockpitPage({ initialAccountId, initialStartDate, initialE
 								</Link>
 								<Link
 									to="/portfolio/accounts"
-									search={{ tab: "manual", account_id: effectiveAccountId, session_id: undefined }}
+									search={{
+										tab: activeAccountKind,
+										account_id: effectiveAccountId,
+										session_id: undefined,
+										return_to: "review",
+										review_start: startDate,
+										review_end: endDate,
+										review_account_id: effectiveAccountId,
+										review_account_kind: activeAccountKind,
+										review_plan_id: expandedPlanId ?? undefined,
+									}}
 									className="flex items-center justify-between px-3 py-2 hover:bg-(--color-interaction-hover-subtle-bg)"
 								>
 									<span className="text-(--color-foreground-secondary)">扣费后投资损益</span>
@@ -1174,6 +1322,7 @@ export function ReviewCockpitPage({ initialAccountId, initialStartDate, initialE
 					{/* In-place slide-out K-line Trade Replay Drawer */}
 					{activeTrade && (
 						<TradeReplayDrawer
+							key={activeTrade.trade_id}
 							trade={activeTrade}
 							overlayBundle={activeOverlayBundle}
 							onClose={() => setSelectedTradeId(null)}

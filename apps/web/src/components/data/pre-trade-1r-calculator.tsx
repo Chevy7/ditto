@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 export interface PreTrade1RCalcInput {
 	readonly totalCapital: number;
@@ -83,7 +83,7 @@ export interface PreTrade1RCalculatorProps {
  */
 export function computeLocalPreTrade1R(input: PreTrade1RCalcInput): PreTrade1RLocalResult {
 	const code = (input.instrumentCode ?? "").trim().toUpperCase();
-	const isStarBoard = (input.board ?? "").toUpperCase() === "STAR" || code.startsWith("688");
+	const isStarBoard = (input.board ?? "").toUpperCase() === "STAR" || code.startsWith("688") || code.startsWith("689");
 	const lotStep = isStarBoard ? 200 : 100;
 
 	if (!Number.isFinite(input.totalCapital) || input.totalCapital <= 0) {
@@ -216,13 +216,26 @@ export function PreTrade1RCalculator({
 		};
 	}, [availableCash, board, capitalStr, entryStr, instrumentCode, riskPctStr, stopStr, targetStr]);
 
+	const inputSignature = `${capitalStr}|${riskPctStr}|${entryStr}|${stopStr}|${targetStr}|${instrumentCode ?? ""}|${board ?? ""}|${availableCash ?? ""}`;
+	const [serverResultSig, setServerResultSig] = useState<string | null>(() => (serverResult ? inputSignature : null));
+	const prevServerResultRef = useRef<PreTrade1RServerResult | null>(serverResult);
+	useEffect(() => {
+		if (serverResult !== prevServerResultRef.current) {
+			prevServerResultRef.current = serverResult;
+			setServerResultSig(serverResult ? inputSignature : null);
+		}
+	}, [serverResult, inputSignature]);
+
+	const activeServerResult = serverResult !== null && serverResultSig === inputSignature ? serverResult : null;
+	const isServerResultStale = serverResult !== null && activeServerResult === null;
+
 	const local = useMemo(() => computeLocalPreTrade1R(parsedInput), [parsedInput]);
-	const displayedShares = serverResult?.suggestedShares ?? local.suggestedShares;
-	const displayedRisk1r = serverResult?.risk1r ?? local.risk1r;
-	const displayedNotional = serverResult?.notionalAmount ?? local.notionalAmount;
-	const displayedWeightPct = serverResult?.positionWeightPct ?? local.positionWeightPct;
-	const displayedRr = serverResult?.rewardRiskRatio ?? local.rewardRiskRatio;
-	const displayedLotStep = serverResult?.lotStep ?? local.lotStep;
+	const displayedShares = activeServerResult?.suggestedShares ?? local.suggestedShares;
+	const displayedRisk1r = activeServerResult?.risk1r ?? local.risk1r;
+	const displayedNotional = activeServerResult?.notionalAmount ?? local.notionalAmount;
+	const displayedWeightPct = activeServerResult?.positionWeightPct ?? local.positionWeightPct;
+	const displayedRr = activeServerResult?.rewardRiskRatio ?? local.rewardRiskRatio;
+	const displayedLotStep = activeServerResult?.lotStep ?? local.lotStep;
 
 	return (
 		<section
@@ -352,10 +365,16 @@ export function PreTrade1RCalculator({
 				</div>
 			)}
 
-			{serverResult && serverResult.postBuyIndustryBreakdown.length > 0 && (
+			{isServerResultStale && (
+				<p data-testid={`${testId}-stale-hint`} className="mt-2 text-xs text-(--risk-medium-fg)">
+					参数已变更，当前显示为本地实时 1R 试算；如需更新申万行业集中度请重新点击「核算行业集中度」。
+				</p>
+			)}
+
+			{activeServerResult && activeServerResult.postBuyIndustryBreakdown.length > 0 && (
 				<div className="mt-2 space-y-1 text-xs">
 					<p className="font-medium text-(--color-foreground-secondary)">申万一级行业买入后集中度预览</p>
-					{serverResult.postBuyIndustryBreakdown.slice(0, 5).map((row) => (
+					{activeServerResult.postBuyIndustryBreakdown.slice(0, 5).map((row) => (
 						<div key={row.industry} className="flex items-center justify-between gap-2 font-data tabular-nums">
 							<span className="truncate text-(--color-foreground)">{row.industry}</span>
 							<span className="text-(--color-foreground-secondary)">

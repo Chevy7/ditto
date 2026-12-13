@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
+	computeLocalPreTrade1R,
 	DittoTable,
 	type DittoTableColumn,
 	type PreTrade1RApplyPayload,
@@ -11,6 +12,7 @@ import {
 } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { useQueryClockStore } from "@/features/shell";
+import { shanghaiTodayIso } from "@/lib/format-market";
 import { fetchManualAccounts, recordManualAccountEvent } from "../api/manual-accounts";
 import { fetchPaperAccounts } from "../api/paper-accounts";
 import { tradingKeys } from "../api/query-keys";
@@ -61,8 +63,8 @@ const PRESET_TRADE_TAGS = [
 	"违纪_追高",
 ] as const;
 
-function defaultTodayIso(): string {
-	return new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+function mintFillIdempotencyKey(signalId: string): string {
+	return `signal-fill:${signalId}:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 function fmtPct(fraction: number): string {
@@ -72,6 +74,8 @@ function fmtPct(fraction: number): string {
 
 interface ManualFillDraft {
 	readonly row: TodaySignalRowResponse;
+	readonly side: "buy" | "sell";
+	readonly idempotencyKey: string;
 	readonly quantity: string;
 	readonly price: string;
 	readonly plannedEntry: string;
@@ -95,7 +99,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
 
 	const [signalDate, setSignalDate] = useState(() =>
-		clockMode === "historical" && clockAsOfDate ? clockAsOfDate : defaultTodayIso(),
+		clockMode === "historical" && clockAsOfDate ? clockAsOfDate : shanghaiTodayIso(),
 	);
 	const [manualAccountId, setManualAccountId] = useState("");
 	const [paperAccountId, setPaperAccountId] = useState("");
@@ -103,9 +107,23 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 	const [quickChartOpen, setQuickChartOpen] = useState(false);
 	const [returnFocusEl, setReturnFocusEl] = useState<HTMLElement | null>(null);
 	const [serverSizeResult, setServerSizeResult] = useState<PreTrade1RServerResult | null>(null);
+	const sizeRequestSeqRef = useRef(0);
+	const selectedSignalIdRef = useRef<string | null>(null);
 	const [fillDraft, setFillDraft] = useState<ManualFillDraft | null>(null);
 	const [vetoDraft, setVetoDraft] = useState<VetoDraft | null>(null);
 	const [feedback, setFeedback] = useState<{ readonly kind: "ok" | "error"; readonly text: string } | null>(null);
+
+	const updateFillDraft = (patch: Partial<Omit<ManualFillDraft, "row" | "idempotencyKey">>) => {
+		setFillDraft((prev) =>
+			prev
+				? {
+						...prev,
+						...patch,
+						idempotencyKey: mintFillIdempotencyKey(prev.row.signal_id),
+					}
+				: null,
+		);
+	};
 
 	const manualAccountsQuery = useQuery({
 		queryKey: tradingKeys.manualAccounts(),
@@ -145,9 +163,12 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 		() => signals.find((s) => s.signal_id === selectedSignalId) ?? signals[0] ?? null,
 		[selectedSignalId, signals],
 	);
+	selectedSignalIdRef.current = selectedSignal?.signal_id ?? null;
 
 	const sizeMutation = useMutation({
 		mutationFn: async (input: PreTrade1RCalcInput) => {
+			const reqSeq = ++sizeRequestSeqRef.current;
+			const reqSignalId = selectedSignal?.signal_id ?? null;
 			const payload: Parameters<typeof sizePreTrade1R>[0] = {
 				total_capital: input.totalCapital,
 				risk_pct: input.riskPct,
@@ -161,7 +182,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 			if (input.targetPrice) payload.target_price = input.targetPrice;
 			if (effectiveManualId) payload.account_id = effectiveManualId;
 			const res = await sizePreTrade1R(payload);
-			return {
+			const mapped: PreTrade1RServerResult = {
 				lotStep: res.lot_step,
 				isStarBoard: res.is_star_board,
 				suggestedShares: res.suggested_shares,
@@ -178,9 +199,11 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 					preBuyWeightPct: Number(b.pre_buy_weight_pct),
 					postBuyWeightPct: Number(b.post_buy_weight_pct),
 				})),
-			} satisfies PreTrade1RServerResult;
+			};
+			return { reqSeq, reqSignalId, mapped };
 		},
-		onSuccess: (mapped) => {
+		onSuccess: ({ reqSeq, reqSignalId, mapped }) => {
+			if (reqSeq !== sizeRequestSeqRef.current || reqSignalId !== selectedSignalIdRef.current) return;
 			setServerSizeResult(mapped);
 			setFeedback({
 				kind: "ok",
@@ -200,13 +223,13 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 			if (!Number.isFinite(qty) || qty <= 0 || !Number.isFinite(price) || price <= 0) {
 				throw new Error("股数与成交价必须大于 0");
 			}
-			const eventType = draft.row.direction === "sell" ? "sell" : "buy";
+			const eventType = draft.side;
 			const gross = qty * price;
 			return recordManualAccountEvent(effectiveManualId, {
 				event_type: eventType,
 				trade_date: draft.row.intended_trade_date || signalDate,
 				settlement_date: draft.row.intended_trade_date || signalDate,
-				idempotency_key: `signal-fill:${draft.row.signal_id}:${Date.now()}`,
+				idempotency_key: draft.idempotencyKey,
 				actor: "manual-trader",
 				instrument_id: draft.row.instrument_id,
 				quantity: qty,
@@ -239,8 +262,11 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 	});
 
 	const vetoMutation = useMutation({
-		mutationFn: async (draft: VetoDraft) =>
-			recordSignalVeto({
+		mutationFn: async (draft: VetoDraft) => {
+			if (draft.row.direction === "hold") {
+				throw new Error("持有信号（hold）无须否决，仅买入/卖出调仓信号可记录 Veto");
+			}
+			return recordSignalVeto({
 				signal_id: draft.row.signal_id,
 				strategy_id: draft.row.strategy_id,
 				signal_date: draft.row.signal_date,
@@ -253,7 +279,8 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 				veto_tags: [...draft.tags],
 				note: draft.note.trim(),
 				...(effectiveManualId ? { account_id: effectiveManualId } : {}),
-			}),
+			});
+		},
 		onSuccess: (saved) => {
 			setVetoDraft(null);
 			setFeedback({
@@ -269,14 +296,49 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 
 	const openFillDraftFromRow = (row: TodaySignalRowResponse, prefill?: PreTrade1RApplyPayload) => {
 		setVetoDraft(null);
+		const refPrice = row.reference_price > 0 ? row.reference_price : 10;
+		const defaultStop = Number((refPrice * 0.92).toFixed(2));
+		const defaultTarget = Number((refPrice * 1.15).toFixed(2));
+		const auto1r = prefill
+			? null
+			: computeLocalPreTrade1R({
+					totalCapital: 250_000,
+					riskPct: 0.01,
+					entryPrice: refPrice,
+					stopPrice: defaultStop,
+					targetPrice: defaultTarget,
+					instrumentCode: row.ts_code,
+				});
+		const defaultQty = prefill
+			? prefill.suggestedShares
+			: auto1r && auto1r.suggestedShares > 0
+				? auto1r.suggestedShares
+				: (auto1r?.lotStep ?? 100);
+		const defaultEntry = prefill ? prefill.entryPrice : refPrice;
+		const defaultRisk1r = prefill
+			? prefill.risk1r
+			: auto1r && auto1r.risk1r > 0
+				? auto1r.risk1r
+				: Number((defaultQty * Math.max(defaultEntry - defaultStop, 0)).toFixed(2));
+		const side: "buy" | "sell" =
+			row.direction === "sell"
+				? "sell"
+				: row.direction === "buy"
+					? "buy"
+					: row.weight_delta_vs_manual < 0
+						? "sell"
+						: "buy";
+
 		setFillDraft({
 			row,
-			quantity: prefill ? String(prefill.suggestedShares) : "100",
-			price: prefill ? String(prefill.entryPrice) : String(row.reference_price || 10),
-			plannedEntry: prefill ? String(prefill.entryPrice) : String(row.reference_price || 10),
-			plannedStop: prefill ? String(prefill.stopPrice) : "",
-			plannedTarget: prefill?.targetPrice ? String(prefill.targetPrice) : "",
-			risk1r: prefill ? prefill.risk1r.toFixed(2) : "",
+			side,
+			idempotencyKey: mintFillIdempotencyKey(row.signal_id),
+			quantity: String(defaultQty),
+			price: String(defaultEntry),
+			plannedEntry: String(defaultEntry),
+			plannedStop: String(prefill ? prefill.stopPrice : defaultStop),
+			plannedTarget: prefill?.targetPrice ? String(prefill.targetPrice) : String(defaultTarget),
+			risk1r: defaultRisk1r > 0 ? defaultRisk1r.toFixed(2) : "",
 			tags: [],
 			note: "",
 		});
@@ -396,7 +458,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 						<Button
 							size="sm"
 							variant="secondary"
-							disabled={row.is_vetoed}
+							disabled={row.is_vetoed || row.direction === "hold"}
 							data-testid={`signal-veto-btn-${row.signal_id}`}
 							onClick={() => {
 								setFillDraft(null);
@@ -408,7 +470,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 								});
 							}}
 						>
-							{row.is_vetoed ? "已否决" : "放弃并选理由"}
+							{row.is_vetoed ? "已否决" : row.direction === "hold" ? "持有免否决" : "放弃并选理由"}
 						</Button>
 					</div>
 				),
@@ -567,6 +629,9 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 						}}
 						onToggleQuickChart={(row, rowEl) => {
 							setReturnFocusEl(rowEl);
+							if (selectedSignalId !== row.signal_id) {
+								setServerSizeResult(null);
+							}
 							setSelectedSignalId(row.signal_id);
 							setQuickChartOpen((prev) => !prev || selectedSignalId !== row.signal_id);
 						}}
@@ -582,11 +647,24 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 					data-testid="signal-manual-fill-panel"
 					className="rounded-(--radius-md) border border-(--brand-accent) bg-(--color-surface-1) p-3 text-xs space-y-3"
 				>
-					<div className="flex items-center justify-between border-b border-(--color-border-subtle) pb-2">
-						<h2 className="text-sm font-semibold text-(--color-foreground)">
-							记入实盘成交 · {fillDraft.row.ts_code} {fillDraft.row.name}（
-							{fillDraft.row.direction === "sell" ? "卖出" : "买入"}）
-						</h2>
+					<div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--color-border-subtle) pb-2">
+						<div className="flex items-center gap-2">
+							<h2 className="text-sm font-semibold text-(--color-foreground)">
+								记入实盘成交 · {fillDraft.row.ts_code} {fillDraft.row.name}（
+								{fillDraft.side === "sell" ? "卖出" : "买入"}）
+							</h2>
+							{fillDraft.row.direction === "hold" && (
+								<select
+									aria-label="持有调仓方向"
+									value={fillDraft.side}
+									onChange={(e) => updateFillDraft({ side: e.currentTarget.value as "buy" | "sell" })}
+									className={INPUT_CLASS}
+								>
+									<option value="buy">加仓买入</option>
+									<option value="sell">减仓卖出</option>
+								</select>
+							)}
+						</div>
 						<span className="font-data text-(--color-foreground-secondary)">signal_id: {fillDraft.row.signal_id}</span>
 					</div>
 					<div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-6">
@@ -596,7 +674,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 								aria-label="实盘成交股数"
 								type="number"
 								value={fillDraft.quantity}
-								onChange={(e) => setFillDraft({ ...fillDraft, quantity: e.currentTarget.value })}
+								onChange={(e) => updateFillDraft({ quantity: e.currentTarget.value })}
 								className={INPUT_CLASS}
 							/>
 						</label>
@@ -607,7 +685,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 								type="number"
 								step="0.01"
 								value={fillDraft.price}
-								onChange={(e) => setFillDraft({ ...fillDraft, price: e.currentTarget.value })}
+								onChange={(e) => updateFillDraft({ price: e.currentTarget.value })}
 								className={INPUT_CLASS}
 							/>
 						</label>
@@ -617,7 +695,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 								type="number"
 								step="0.01"
 								value={fillDraft.plannedEntry}
-								onChange={(e) => setFillDraft({ ...fillDraft, plannedEntry: e.currentTarget.value })}
+								onChange={(e) => updateFillDraft({ plannedEntry: e.currentTarget.value })}
 								className={INPUT_CLASS}
 							/>
 						</label>
@@ -627,7 +705,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 								type="number"
 								step="0.01"
 								value={fillDraft.plannedStop}
-								onChange={(e) => setFillDraft({ ...fillDraft, plannedStop: e.currentTarget.value })}
+								onChange={(e) => updateFillDraft({ plannedStop: e.currentTarget.value })}
 								className={INPUT_CLASS}
 							/>
 						</label>
@@ -637,7 +715,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 								type="number"
 								step="0.01"
 								value={fillDraft.plannedTarget}
-								onChange={(e) => setFillDraft({ ...fillDraft, plannedTarget: e.currentTarget.value })}
+								onChange={(e) => updateFillDraft({ plannedTarget: e.currentTarget.value })}
 								className={INPUT_CLASS}
 							/>
 						</label>
@@ -648,7 +726,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 								type="number"
 								step="10"
 								value={fillDraft.risk1r}
-								onChange={(e) => setFillDraft({ ...fillDraft, risk1r: e.currentTarget.value })}
+								onChange={(e) => updateFillDraft({ risk1r: e.currentTarget.value })}
 								className={INPUT_CLASS}
 							/>
 						</label>
@@ -663,8 +741,7 @@ export function SignalsPage({ renderQuickChartSplit }: SignalsPageProps = {}) {
 									type="button"
 									aria-pressed={active}
 									onClick={() =>
-										setFillDraft({
-											...fillDraft,
+										updateFillDraft({
 											tags: active ? fillDraft.tags.filter((t) => t !== tag) : [...fillDraft.tags, tag],
 										})
 									}

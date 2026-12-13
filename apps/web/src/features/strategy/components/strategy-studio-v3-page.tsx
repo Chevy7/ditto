@@ -4,6 +4,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ChartCockpit } from "@/components/chart";
 import { BACKTEST_EXECUTION_STAGES, StageProgressBar } from "@/components/data";
 import { Button } from "@/components/ui/button";
+import { IdentityText } from "@/components/ui/identity-text";
+import { useQueryClockStore } from "@/features/shell";
+import { shanghaiTodayIso } from "@/lib/format-market";
+import { shortIdentity } from "@/lib/short-identity";
 import {
 	activateStrategyV3,
 	archiveStrategyV3,
@@ -27,9 +31,10 @@ export interface StrategyStudioV3PageProps {
 const INPUT_CLASS =
 	"w-full rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2.5 py-1.5 font-data text-sm text-(--color-foreground) disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-(--border-focus)";
 
-function isoDateDaysAgo(days: number): string {
-	const d = new Date(Date.now() + 8 * 60 * 60 * 1000);
-	d.setUTCDate(d.getUTCDate() - days);
+function isoDateOffset(anchorIso: string, deltaDays: number): string {
+	const d = new Date(`${anchorIso}T00:00:00Z`);
+	if (Number.isNaN(d.getTime())) return anchorIso;
+	d.setUTCDate(d.getUTCDate() + deltaDays);
 	return d.toISOString().slice(0, 10);
 }
 
@@ -37,9 +42,34 @@ function isoDateToUnix(iso: string): number {
 	return Math.floor(Date.parse(`${iso}T00:00:00Z`) / 1000);
 }
 
+function buildUpdateBody(current: StrategyV3Response): UpdateStrategyV3Body {
+	return {
+		name: current.name,
+		description: current.description,
+		universe: {
+			...current.universe,
+			instrument_ids: current.universe.instrument_ids ? [...current.universe.instrument_ids] : null,
+			allowed_boards: current.universe.allowed_boards ? [...current.universe.allowed_boards] : null,
+		},
+		alpha: {
+			...current.alpha,
+			factors: current.alpha.factors.map((f) => ({ ...f })),
+			filter_rules: current.alpha.filter_rules ? current.alpha.filter_rules.map((r) => ({ ...r })) : null,
+		},
+		regime: { ...current.regime },
+		allocation: { ...current.allocation },
+		execution: { ...current.execution },
+		auto_follow_paper: current.auto_follow_paper,
+		paper_price_mode: current.paper_price_mode,
+	};
+}
+
 export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) {
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
+	const clockMode = useQueryClockStore((s) => s.mode);
+	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
+	const anchorDate = clockMode === "historical" && clockAsOfDate ? clockAsOfDate : shanghaiTodayIso();
 
 	const specQuery = useQuery({
 		queryKey: strategyV3Keys.detail(strategyId),
@@ -54,8 +84,9 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 
 	const [draft, setDraft] = useState<StrategyV3Response | null>(null);
 	const [dirty, setDirty] = useState(false);
-	const [startDate, setStartDate] = useState(() => isoDateDaysAgo(365));
-	const [endDate, setEndDate] = useState(() => isoDateDaysAgo(0));
+	const [confirmingArchive, setConfirmingArchive] = useState(false);
+	const [startDate, setStartDate] = useState(() => isoDateOffset(anchorDate, -365));
+	const [endDate, setEndDate] = useState(() => anchorDate);
 	const [paperPriceMode, setPaperPriceMode] = useState<"next_open" | "next_vwap">("next_open");
 	const [feedback, setFeedback] = useState<{ readonly kind: "ok" | "error"; readonly text: string } | null>(null);
 
@@ -67,6 +98,12 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 	const [fullResult, setFullResult] = useState<StrategyV3FullBacktestResponse | null>(null);
 
 	useEffect(() => {
+		if (clockMode === "historical" && clockAsOfDate && endDate > clockAsOfDate) {
+			setEndDate(clockAsOfDate);
+		}
+	}, [clockAsOfDate, clockMode, endDate]);
+
+	useEffect(() => {
 		if (specQuery.data && (!dirty || draft?.strategy_id !== specQuery.data.strategy_id)) {
 			setDraft(specQuery.data);
 			setPaperPriceMode(specQuery.data.paper_price_mode);
@@ -74,11 +111,18 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 		}
 	}, [dirty, draft?.strategy_id, specQuery.data]);
 
+	// Reset backtest state & cancel in-flight requests whenever strategyId changes or on unmount.
 	useEffect(() => {
+		abortRef.current?.abort();
+		abortRef.current = null;
+		setRunningKind(null);
+		setFastResult(null);
+		setFullResult(null);
+		setConfirmingArchive(false);
 		return () => {
 			abortRef.current?.abort();
 		};
-	}, []);
+	}, [strategyId]);
 
 	const isDraft = draft?.state === "draft";
 	const diffBlocks = useMemo(() => new Set((diffQuery.data?.diffs ?? []).map((d) => d.block)), [diffQuery.data?.diffs]);
@@ -89,34 +133,13 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 	};
 
 	const saveMutation = useMutation({
-		mutationFn: async (current: StrategyV3Response) => {
-			const body: UpdateStrategyV3Body = {
-				name: current.name,
-				description: current.description,
-				universe: {
-					...current.universe,
-					instrument_ids: current.universe.instrument_ids ? [...current.universe.instrument_ids] : null,
-					allowed_boards: current.universe.allowed_boards ? [...current.universe.allowed_boards] : null,
-				},
-				alpha: {
-					...current.alpha,
-					factors: current.alpha.factors.map((f) => ({ ...f })),
-					filter_rules: current.alpha.filter_rules ? current.alpha.filter_rules.map((r) => ({ ...r })) : null,
-				},
-				regime: { ...current.regime },
-				allocation: { ...current.allocation },
-				execution: { ...current.execution },
-				auto_follow_paper: current.auto_follow_paper,
-				paper_price_mode: current.paper_price_mode,
-			};
-			return updateStrategyV3(strategyId, body);
-		},
+		mutationFn: async (current: StrategyV3Response) => updateStrategyV3(strategyId, buildUpdateBody(current)),
 		onSuccess: (updated) => {
 			setDraft(updated);
 			setDirty(false);
 			setFeedback({
 				kind: "ok",
-				text: `已保存草稿 v${updated.version}（spec_hash ${updated.spec_hash.slice(0, 12)}）。`,
+				text: `已保存草稿 v${updated.version}（spec_hash ${shortIdentity(updated.spec_hash)}）。`,
 			});
 			void queryClient.invalidateQueries({ queryKey: strategyV3Keys.all });
 		},
@@ -126,11 +149,18 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 	});
 
 	const activateMutation = useMutation({
-		mutationFn: () =>
-			activateStrategyV3(strategyId, {
+		mutationFn: async () => {
+			// Persist unsaved edits first so activation never silently discards local changes.
+			if (dirty && draft && isDraft) {
+				const saved = await updateStrategyV3(strategyId, buildUpdateBody(draft));
+				setDraft(saved);
+				setDirty(false);
+			}
+			return activateStrategyV3(strategyId, {
 				auto_follow_paper: true,
 				paper_price_mode: paperPriceMode,
-			}),
+			});
+		},
 		onSuccess: (activated) => {
 			setDraft(activated);
 			setDirty(false);
@@ -150,10 +180,12 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 		onSuccess: (archived) => {
 			setDraft(archived);
 			setDirty(false);
+			setConfirmingArchive(false);
 			setFeedback({ kind: "ok", text: "策略已归档（Archived），不再参与盘后信号生成。" });
 			void queryClient.invalidateQueries({ queryKey: strategyV3Keys.all });
 		},
 		onError: (err) => {
+			setConfirmingArchive(false);
 			setFeedback({ kind: "error", text: `归档失败：${err instanceof Error ? err.message : String(err)}` });
 		},
 	});
@@ -178,13 +210,30 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 		setStageIndex(1);
 		setFeedback(null);
 
+		const pitAsOf = clockMode === "historical" && clockAsOfDate ? clockAsOfDate : null;
+		const effectiveEndDate = pitAsOf && endDate > pitAsOf ? pitAsOf : endDate;
+
 		try {
+			// Auto-persist dirty draft before running backtest so server evaluates the exact displayed spec.
+			if (dirty && draft && isDraft) {
+				const saved = await updateStrategyV3(strategyId, buildUpdateBody(draft));
+				if (abortRef.current !== controller) return;
+				setDraft(saved);
+				setDirty(false);
+			}
 			if (kind === "fast") {
 				const res = await runStrategyV3FastScreen(
 					strategyId,
-					{ start_date: startDate, end_date: endDate, initial_cash: 1_000_000, record_trial: true },
+					{
+						start_date: startDate,
+						end_date: effectiveEndDate,
+						as_of_date: pitAsOf,
+						initial_cash: 1_000_000,
+						record_trial: true,
+					},
 					controller.signal,
 				);
+				if (abortRef.current !== controller) return;
 				setFastResult(res);
 				setStageIndex(BACKTEST_EXECUTION_STAGES.length - 1);
 				setFeedback({
@@ -196,7 +245,8 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 					strategyId,
 					{
 						start_date: startDate,
-						end_date: endDate,
+						end_date: effectiveEndDate,
+						as_of_date: pitAsOf,
 						initial_cash: 1_000_000,
 						include_walk_forward: true,
 						include_capacity_curve: true,
@@ -204,6 +254,7 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 					},
 					controller.signal,
 				);
+				if (abortRef.current !== controller) return;
 				setFullResult(res);
 				setFastResult(res.screen);
 				setStageIndex(BACKTEST_EXECUTION_STAGES.length - 1);
@@ -213,13 +264,16 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 				});
 			}
 		} catch (err) {
+			if (abortRef.current !== controller) return;
 			if (controller.signal.aborted) {
 				setFeedback({ kind: "ok", text: "已取消正在运行的回测任务。" });
 			} else {
 				setFeedback({ kind: "error", text: `回测执行失败：${err instanceof Error ? err.message : String(err)}` });
 			}
 		} finally {
-			setRunningKind(null);
+			if (abortRef.current === controller) {
+				setRunningKind(null);
+			}
 		}
 	};
 
@@ -234,18 +288,18 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 		[activeScreen?.nav_series],
 	);
 
-	if (specQuery.isLoading || !draft) {
-		return (
-			<div className="p-(--density-panel-padding) text-xs text-(--color-foreground-secondary)">
-				正在加载 5 积木 Strategy Studio…
-			</div>
-		);
-	}
-
 	if (specQuery.isError) {
 		return (
 			<div role="alert" className="p-(--density-panel-padding) text-xs text-(--risk-critical-fg)">
 				读取策略失败：{String(specQuery.error)}
+			</div>
+		);
+	}
+
+	if (specQuery.isLoading || !draft) {
+		return (
+			<div className="p-(--density-panel-padding) text-xs text-(--color-foreground-secondary)">
+				正在加载 5 积木 Strategy Studio…
 			</div>
 		);
 	}
@@ -281,7 +335,7 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 							{draft.state.toUpperCase()} · v{draft.version}
 						</span>
 						<span className="font-data text-xs text-(--color-foreground-secondary)">
-							#{draft.spec_hash.slice(0, 10)}
+							<IdentityText value={draft.spec_hash} />
 						</span>
 					</div>
 					<p className="mt-0.5 text-xs text-(--color-foreground-secondary)">
@@ -354,17 +408,34 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 							</Button>
 						</>
 					)}
-					{draft.state !== "archived" && (
-						<Button
-							size="sm"
-							variant="secondary"
-							disabled={archiveMutation.isPending}
-							onClick={() => archiveMutation.mutate()}
-							data-testid="strategy-v3-archive"
-						>
-							归档
-						</Button>
-					)}
+					{draft.state !== "archived" &&
+						(confirmingArchive ? (
+							<div className="inline-flex items-center gap-1 rounded-(--radius-sm) border border-(--risk-critical-fg)/50 bg-(--risk-critical-bg) px-2 py-0.5 text-xs">
+								<span className="text-(--risk-critical-fg)">确认归档？</span>
+								<Button
+									size="sm"
+									variant="default"
+									disabled={archiveMutation.isPending}
+									onClick={() => archiveMutation.mutate()}
+									data-testid="strategy-v3-archive-confirm"
+								>
+									确认归档
+								</Button>
+								<Button size="sm" variant="secondary" onClick={() => setConfirmingArchive(false)}>
+									取消
+								</Button>
+							</div>
+						) : (
+							<Button
+								size="sm"
+								variant="secondary"
+								disabled={archiveMutation.isPending}
+								onClick={() => setConfirmingArchive(true)}
+								data-testid="strategy-v3-archive"
+							>
+								归档
+							</Button>
+						))}
 					<Button
 						size="sm"
 						variant="secondary"
@@ -550,7 +621,14 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 									const expr = e.currentTarget.value;
 									patchDraft((p) => ({
 										...p,
-										alpha: { ...p.alpha, composite_expression: expr },
+										alpha: {
+											...p.alpha,
+											composite_expression: expr,
+											factors:
+												p.alpha.factors.length === 1
+													? p.alpha.factors.map((f) => ({ ...f, expression: expr }))
+													: p.alpha.factors,
+										},
 									}));
 								}}
 								className={INPUT_CLASS}
@@ -877,7 +955,7 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 							</span>
 						)}
 					</div>
-					<div className="grid gap-2 sm:grid-cols-4 text-xs">
+					<div className="grid gap-2 sm:grid-cols-4 lg:grid-cols-7 text-xs">
 						<label className="grid gap-1 text-(--color-foreground-secondary)">
 							成交价口径
 							<select
@@ -899,6 +977,60 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 								<option value="next_vwap">次日均价 (next_vwap)</option>
 								<option value="close">当日收盘价 (close)</option>
 							</select>
+						</label>
+						<label className="grid gap-1 text-(--color-foreground-secondary)">
+							佣金费率
+							<input
+								disabled={!isDraft}
+								type="number"
+								step="0.0001"
+								value={draft.execution.commission_rate}
+								onChange={(e) => {
+									const val = Number(e.currentTarget.value);
+									const rate = Number.isFinite(val) && val >= 0 ? val : 0;
+									patchDraft((p) => ({
+										...p,
+										execution: { ...p.execution, commission_rate: rate },
+									}));
+								}}
+								className={INPUT_CLASS}
+							/>
+						</label>
+						<label className="grid gap-1 text-(--color-foreground-secondary)">
+							印花税率（卖出）
+							<input
+								disabled={!isDraft}
+								type="number"
+								step="0.0001"
+								value={draft.execution.stamp_duty_rate}
+								onChange={(e) => {
+									const val = Number(e.currentTarget.value);
+									const rate = Number.isFinite(val) && val >= 0 ? val : 0;
+									patchDraft((p) => ({
+										...p,
+										execution: { ...p.execution, stamp_duty_rate: rate },
+									}));
+								}}
+								className={INPUT_CLASS}
+							/>
+						</label>
+						<label className="grid gap-1 text-(--color-foreground-secondary)">
+							过户费率
+							<input
+								disabled={!isDraft}
+								type="number"
+								step="0.00001"
+								value={draft.execution.transfer_fee_rate}
+								onChange={(e) => {
+									const val = Number(e.currentTarget.value);
+									const rate = Number.isFinite(val) && val >= 0 ? val : 0;
+									patchDraft((p) => ({
+										...p,
+										execution: { ...p.execution, transfer_fee_rate: rate },
+									}));
+								}}
+								className={INPUT_CLASS}
+							/>
 						</label>
 						<label className="grid gap-1 text-(--color-foreground-secondary)">
 							基础滑点 (bps)
@@ -969,7 +1101,6 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 							["Sharpe", activeScreen.sharpe.toFixed(2)],
 							["最大回撤", `${activeScreen.max_drawdown_pct.toFixed(2)}%`],
 							["总换手", `${activeScreen.total_turnover.toFixed(2)}x`],
-							["DSR 显著概率", `${(activeScreen.dsr.deflated_sharpe_prob * 100).toFixed(1)}%`],
 						].map(([label, val]) => (
 							<div
 								key={label}
@@ -981,6 +1112,30 @@ export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) 
 								</div>
 							</div>
 						))}
+						<div
+							data-testid="strategy-v3-dsr-card"
+							className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-2"
+						>
+							<div className="flex items-center justify-between gap-1 text-(--color-foreground-secondary)">
+								<span>DSR 防过拟合门</span>
+								<span
+									data-testid="strategy-v3-dsr-badge"
+									className={`rounded-xs px-1.5 py-0.5 text-[11px] font-medium ${
+										activeScreen.dsr.is_statistically_significant
+											? "bg-(--model-stable-bg) text-(--model-stable-fg)"
+											: "bg-(--risk-medium-bg) text-(--risk-medium-fg)"
+									}`}
+								>
+									{activeScreen.dsr.is_statistically_significant ? "统计显著" : "过拟合警惕"}
+								</span>
+							</div>
+							<div className="mt-0.5 font-data text-base font-semibold tabular-nums text-(--color-foreground)">
+								{(activeScreen.dsr.deflated_sharpe_prob * 100).toFixed(1)}%
+								<span className="ml-1 text-[11px] font-normal text-(--color-foreground-secondary)">
+									({activeScreen.dsr.n_trials} trials)
+								</span>
+							</div>
+						</div>
 					</div>
 
 					{navBars.length >= 2 && (

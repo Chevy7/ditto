@@ -1,15 +1,17 @@
 import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
-import type {
-	AccountCatalogEntry,
-	CorrectManualEventBody,
-	CreateManualAccountBody,
-	ManualAccountHistory,
-	ManualAccountLedger,
-	ManualAccountReceipt,
-	ManualEventBody,
-	ManualHistoryQueryIdentity,
-	ReverseManualEventBody,
+import {
+	type AccountCatalogEntry,
+	type CorrectManualEventBody,
+	type CreateManualAccountBody,
+	type ManualAccountHistory,
+	type ManualAccountLedger,
+	type ManualAccountReceipt,
+	type ManualEventBody,
+	type ManualHistoryQueryIdentity,
+	type ReverseManualEventBody,
+	sameInstant,
+	sameSnapshotSet,
 } from "./account-models";
 
 export type {
@@ -57,12 +59,6 @@ export async function fetchManualAccountLedger(
 	})) as unknown as ManualAccountLedger;
 }
 
-function sameSnapshotSet(left: readonly string[], right: readonly string[]): boolean {
-	const sortedLeft = [...left].sort();
-	const sortedRight = [...right].sort();
-	return sortedLeft.length === sortedRight.length && sortedLeft.every((value, index) => value === sortedRight[index]);
-}
-
 export async function fetchManualAccountHistory(
 	accountId: string,
 	identity: ManualHistoryQueryIdentity,
@@ -84,13 +80,18 @@ export async function fetchManualAccountHistory(
 	if (!Array.isArray(result.points) || !Array.isArray(result.segments)) {
 		throw new Error("manual history payload malformed");
 	}
+	if (!result.result_id.startsWith("manual-history:sha256:")) {
+		throw new Error("manual-history:sha256: prefix required");
+	}
 	if (
 		result.account_id !== accountId ||
+		result.start_date !== identity.start_date ||
 		result.end_date !== identity.end_date ||
 		!sameSnapshotSet(result.data_version_ids, identity.data_version_ids) ||
 		result.ledger_revision.event_count !== identity.ledger_event_count ||
 		result.ledger_revision.ledger_hash !== identity.ledger_hash ||
-		Date.parse(result.knowledge_cutoff) !== Date.parse(identity.knowledge_cutoff)
+		!sameInstant(result.knowledge_cutoff, identity.knowledge_cutoff) ||
+		!sameInstant(result.publication_cutoff, identity.publication_cutoff)
 	) {
 		throw new Error("manual history identity mismatch");
 	}

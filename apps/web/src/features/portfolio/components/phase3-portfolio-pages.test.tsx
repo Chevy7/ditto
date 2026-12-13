@@ -741,5 +741,199 @@ describe("Phase 3 Portfolio Workstation Pages (B2.3 / B2.4 / B2.5 / B2.6)", () =
 		expect(screen.getByText("停牌")).toBeInTheDocument();
 		expect(screen.getByText(/已否决 · pa_fake_breakout/)).toBeInTheDocument();
 		expect(screen.getByText("正常可交易")).toBeInTheDocument();
+		// Hold row disables veto button and exposes explicit buy/sell side selector when opened for fill
+		expect(screen.getByTestId("signal-veto-btn-sig-hold")).toBeDisabled();
+		fireEvent.click(screen.getByTestId("signal-fill-btn-sig-hold"));
+		expect(await screen.findByLabelText("持有调仓方向")).toBeInTheDocument();
+	});
+
+	it("regression: SignalsPage reuses draft-bound idempotency_key across retries, ReviewCockpit scales mae/mfe by 100x and gates replay PIT, and PaperAutoFollow preserves 0 bps", async () => {
+		const seenKeys: string[] = [];
+		let failOnce = true;
+		server.use(
+			http.get("/api/v1/portfolio/signals/today", () =>
+				HttpResponse.json({
+					data: {
+						signal_date: "2026-10-15",
+						active_strategy_count: 1,
+						veto_count: 0,
+						signals: [
+							{
+								signal_id: "sig-star",
+								strategy_id: "strat-v3-1",
+								strategy_name: "科创动量",
+								signal_date: "2026-10-15",
+								intended_trade_date: "2026-10-16",
+								instrument_id: 689009,
+								ts_code: "689009.SH",
+								name: "九号公司",
+								industry: "电子",
+								direction: "buy",
+								rank: 1,
+								score: 0.9,
+								target_weight: 0.2,
+								paper_current_weight: 0,
+								manual_current_weight: 0,
+								weight_delta_vs_manual: 0.2,
+								reference_price: 50,
+								is_suspended: false,
+								is_one_word_limit: false,
+								has_recent_unlock_30d: false,
+								is_vetoed: false,
+								veto_reason_code: null,
+							},
+						],
+					},
+				}),
+			),
+			http.post("/api/v1/manual/accounts/:accountId/events", async ({ request }) => {
+				const body = (await request.json()) as { idempotency_key: string };
+				seenKeys.push(body.idempotency_key);
+				if (failOnce) {
+					failOnce = false;
+					return HttpResponse.json({ detail: "transient timeout" }, { status: 503 });
+				}
+				return HttpResponse.json(
+					{ data: { account: { account_id: "manual-a" }, event: { event_id: "evt-star" }, status: "created" } },
+					{ status: 201 },
+				);
+			}),
+		);
+
+		render(<SignalsPage />, { wrapper: createWrapper() });
+		fireEvent.click(await screen.findByTestId("signal-fill-btn-sig-star"));
+		const panel = await screen.findByTestId("signal-manual-fill-panel");
+		// Row click pre-fills 200-lot STAR quantity & 1R stop/target
+		expect(Number((within(panel).getByLabelText("实盘成交股数") as HTMLInputElement).value) % 200).toBe(0);
+		expect((within(panel).getByLabelText("初始风险 1R") as HTMLInputElement).value).not.toBe("");
+		// First submit fails (503), immediate retry MUST reuse the exact same draft-bound idempotency_key
+		fireEvent.click(screen.getByTestId("signal-fill-submit"));
+		await waitFor(() => expect(seenKeys).toHaveLength(1));
+		fireEvent.click(screen.getByTestId("signal-fill-submit"));
+		await waitFor(() => expect(seenKeys).toHaveLength(2));
+		expect(seenKeys[0]).toBe(seenKeys[1]);
+
+		// PaperAutoFollowCard preserves 0 bps slippage and renders return-to-review banner
+		let savedSlippage: number | null = null;
+		server.use(
+			http.get("/api/v1/paper/accounts", () =>
+				HttpResponse.json({
+					data: {
+						accounts: [
+							{
+								account_id: "paper-1",
+								kind: "paper",
+								name: "模拟主账户",
+								currency: "CNY",
+								opened_at: "2026-08-01T00:00:00Z",
+							},
+						],
+					},
+				}),
+			),
+			http.put("/api/v1/paper/accounts/:accountId/auto-follow", async ({ request }) => {
+				const body = (await request.json()) as {
+					strategy_id: string;
+					auto_follow: boolean;
+					price_mode: "next_open" | "next_vwap";
+					slippage_bps: number;
+				};
+				savedSlippage = body.slippage_bps;
+				return HttpResponse.json({
+					data: {
+						account_id: "paper-1",
+						strategy_id: body.strategy_id,
+						auto_follow: body.auto_follow,
+						price_mode: body.price_mode,
+						slippage_bps: body.slippage_bps,
+						updated_at: "2026-10-15T15:30:00Z",
+					},
+				});
+			}),
+		);
+		render(
+			<UnifiedAccountsPage
+				activeTab="paper"
+				initialAccountId="paper-1"
+				returnToReview={{
+					accountId: "manual-a",
+					accountKind: "manual",
+					startDate: "2026-10-01",
+					endDate: "2026-10-15",
+				}}
+				strategyOptions={[{ strategyId: "strat-v3-1", name: "趋势轮动 v3" }]}
+			/>,
+			{ wrapper: createWrapper() },
+		);
+		expect(await screen.findByTestId("accounts-return-to-review-banner")).toBeInTheDocument();
+		fireEvent.change(screen.getByLabelText("绑定策略"), { target: { value: "strat-v3-1" } });
+		fireEvent.change(screen.getByLabelText("自动跟跑滑点"), { target: { value: "0" } });
+		fireEvent.click(screen.getByRole("button", { name: "保存绑定" }));
+		await waitFor(() => expect(savedSlippage).toBe(0));
+
+		// ReviewCockpitPage scales fractional mae_pct (-0.012 -> −1.20%) & mfe_pct (0.031 -> +3.10%) and defaults replay overlays OFF
+		server.use(
+			http.get("/api/v1/portfolio/review/trades", () =>
+				HttpResponse.json({
+					data: {
+						account_id: "manual-a",
+						start_date: "2026-10-01",
+						end_date: "2026-10-15",
+						trades: [
+							{
+								trade_id: "trd-scale-1",
+								instrument_id: 1000001,
+								ts_code: "600519.SH",
+								name: "贵州茅台",
+								entry_date: "2026-10-08",
+								exit_date: "2026-10-14",
+								entry_price: 1500,
+								exit_price: 1532,
+								quantity: 100,
+								is_closed: true,
+								net_pnl: 3200,
+								return_pct: 0.0213,
+								mae_pct: -0.05,
+								mae_price: 1425,
+								mae_r: -0.9,
+								mfe_pct: 0.2,
+								mfe_price: 1800,
+								mfe_r: 2.3,
+								planned_stop: 1480,
+								planned_target: 1560,
+								risk_1r: 2000,
+								realized_r: 1.6,
+								signal_id: "sig-20261015-600519",
+								tags: ["PA_BOS_Retest"],
+								attachment_refs: [],
+							},
+						],
+						overlays_by_instrument: [
+							{
+								instrument_id: 1000001,
+								bars: [
+									{ trade_date: "2026-10-08", open: 1500, high: 1510, low: 1495, close: 1505, volume: 1000 },
+									{ trade_date: "2026-10-09", open: 1505, high: 1520, low: 1425, close: 1515, volume: 1200 },
+									{ trade_date: "2026-10-14", open: 1520, high: 1800, low: 1515, close: 1532, volume: 1400 },
+								],
+								swing_points: [],
+								fvg_zones: [],
+								relative_volume: [],
+							},
+						],
+					},
+				}),
+			),
+		);
+		render(<ReviewCockpitPage initialAccountId="manual-a" />, { wrapper: createWrapper() });
+		expect(await screen.findByText(/−5\.00% \/ \+20\.00%/)).toBeInTheDocument();
+		fireEvent.click(screen.getByTestId("review-replay-btn-trd-scale-1"));
+		const drawer = await screen.findByTestId("review-trade-replay-drawer");
+		expect(within(drawer).getByLabelText("Swing H/L")).not.toBeChecked();
+		expect(within(drawer).getByLabelText("ICT FVG")).not.toBeChecked();
+		expect(within(drawer).getByLabelText("相对量 RVOL")).not.toBeChecked();
+		expect(within(drawer).getByLabelText("主力资金流")).not.toBeChecked();
+		fireEvent.click(within(drawer).getByTestId("review-bar-replay-toggle"));
+		expect(within(drawer).getByTestId("review-replay-header-metrics")).toHaveTextContent("未来离场与终态 R 已隐匿");
 	});
 });

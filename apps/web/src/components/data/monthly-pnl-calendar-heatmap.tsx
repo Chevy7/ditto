@@ -200,7 +200,7 @@ export function MonthlyPnlCalendarHeatmap({
 									{cell && cell.structureTagCount > 0 && (
 										<span
 											title={`结构标签 ${cell.structureTagCount} 个`}
-											className="rounded-xs bg-(--color-surface-1) px-1 font-data text-xs text-(--chart-combo-model)"
+											className="rounded-xs bg-(--color-surface-1) px-1 font-data text-xs text-(--color-accent)"
 										>
 											S{cell.structureTagCount}
 										</span>

@@ -224,6 +224,18 @@ describe("Phase 3 semantic data components (B1)", () => {
 		});
 		expect(starZero.suggestedShares).toBe(0);
 
+		// STAR CDR 689* also uses 200-share lot step matching backend position_sizing.py
+		const starCdr = computeLocalPreTrade1R({
+			totalCapital: 250_000,
+			riskPct: 0.01,
+			entryPrice: 100,
+			stopPrice: 90,
+			instrumentCode: "689009.SH",
+		});
+		expect(starCdr.isStarBoard).toBe(true);
+		expect(starCdr.lotStep).toBe(200);
+		expect(starCdr.suggestedShares).toBe(200);
+
 		const onCalculateServer = vi.fn();
 		const onApplyToOrder = vi.fn();
 		render(
@@ -266,14 +278,20 @@ describe("Phase 3 semantic data components (B1)", () => {
 			risk1r: 2480,
 		});
 
+		// Editing entryPrice invalidates stale serverResult so displayed & applied values match live local math.
+		fireEvent.change(screen.getByLabelText("计划入场价"), { target: { value: "20" } });
+		expect(screen.getByTestId("pre-trade-1r-calculator-stale-hint")).toBeInTheDocument();
+		fireEvent.change(screen.getByLabelText("结构止损价"), { target: { value: "18" } });
+		// 250,000 * 1% = 2,500; risk/share = 2 => raw 1,250 => floor 100 = 1,200 shares (not stale 3,100)
+		expect(screen.getByTestId("pre-trade-1r-calculator-shares")).toHaveTextContent("1,200 股");
+
 		// Invalid stop >= entry displays validation alert.
-		fireEvent.change(screen.getByLabelText("结构止损价"), { target: { value: "10.5" } });
+		fireEvent.change(screen.getByLabelText("结构止损价"), { target: { value: "21" } });
 		expect(screen.getByRole("alert")).toHaveTextContent("结构止损价须大于 0 且低于入场价");
 
 		// Exercise remaining local calculator inputs + weight/cash caps and validation edges
 		fireEvent.change(screen.getByLabelText("总资金（元）"), { target: { value: "500000" } });
 		fireEvent.change(screen.getByLabelText("单笔风险（%）"), { target: { value: "1.5" } });
-		fireEvent.change(screen.getByLabelText("计划入场价"), { target: { value: "20" } });
 		fireEvent.change(screen.getByLabelText("计划目标价"), { target: { value: "26" } });
 		fireEvent.change(screen.getByLabelText("结构止损价"), { target: { value: "18" } });
 
@@ -336,6 +354,10 @@ describe("Phase 3 semantic data components (B1)", () => {
 		const inputs = screen.getAllByRole("combobox");
 		fireEvent.focus(inputs[1]!);
 		expect(screen.getByText("正在检索标的…")).toBeInTheDocument();
+		// Editing text away from committed option immediately clears selection so stale instrumentId is never submitted.
+		onSelect.mockClear();
+		fireEvent.change(inputs[1]!, { target: { value: "000001" } });
+		expect(onSelect).toHaveBeenCalledWith(null);
 		fireEvent.click(screen.getByRole("button", { name: "清除已选标的" }));
 		expect(onSelect).toHaveBeenCalledWith(null);
 

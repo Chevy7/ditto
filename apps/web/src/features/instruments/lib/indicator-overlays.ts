@@ -307,7 +307,7 @@ export function buildSmartMoneySubPane(
 				id: "smart_money_net_flow",
 				label,
 				kind: "histogram",
-				color: "var(--chart-combo-manual)",
+				color: "var(--chart-run-3)",
 				points,
 				format: (v) => `${v >= 0 ? "+" : ""}${v.toFixed(0)}`,
 			},

@@ -105,3 +105,18 @@ export async function fetchReviewCalendar(params: {
 		},
 	});
 }
+
+export async function fetchReplayMoneyflow(params: {
+	readonly instrumentId: number;
+	readonly startDate: string;
+	readonly endDate: string;
+}): Promise<components["schemas"]["CapitalProfileResponse"]> {
+	return apiClient.post("/api/v1/capital/profile", {
+		body: {
+			instrument_id: params.instrumentId,
+			start_date: params.startDate,
+			end_date: params.endDate,
+			allow_experimental_data: false,
+		},
+	});
+}

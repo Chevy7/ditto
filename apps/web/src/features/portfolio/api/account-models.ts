@@ -688,3 +688,15 @@ export interface PaperSignalSuggestions {
 	readonly package_checksum: string | null;
 	readonly suggestions: readonly PaperSignalSuggestion[];
 }
+
+export function sameSnapshotSet(left: readonly string[], right: readonly string[]): boolean {
+	const sortedLeft = [...left].sort();
+	const sortedRight = [...right].sort();
+	return sortedLeft.length === sortedRight.length && sortedLeft.every((value, index) => value === sortedRight[index]);
+}
+
+export function sameInstant(left: string, right: string): boolean {
+	const parsedLeft = Date.parse(left);
+	const parsedRight = Date.parse(right);
+	return Number.isFinite(parsedLeft) && parsedLeft === parsedRight;
+}

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { InstrumentAutocomplete, type InstrumentAutocompleteOption } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import {
@@ -295,6 +295,8 @@ export function ManualAccountEventComposer({
 	const [customTagInput, setCustomTagInput] = useState("");
 	const [uploadError, setUploadError] = useState<string | null>(null);
 	const [uploading, setUploading] = useState(false);
+	const accountIdRef = useRef(accountId);
+	accountIdRef.current = accountId;
 
 	const isCorrection = Boolean(correctionTarget);
 	const keyPrefix = isCorrection ? "manual-correction" : "manual-event";
@@ -349,15 +351,21 @@ export function ManualAccountEventComposer({
 			setUploadError("当前账户未就绪，无法上传附件");
 			return;
 		}
+		const uploadAccountId = accountId;
 		setUploading(true);
 		try {
 			const contentBase64 = await readFileAsBase64(file);
-			const saved = await uploadManualAttachment(accountId, {
+			const saved = await uploadManualAttachment(uploadAccountId, {
 				filename: file.name,
 				content_base64: contentBase64,
 				existing_refs: form.attachmentRefs,
 			});
-			change("attachmentRefs", [...form.attachmentRefs, saved.relative_path]);
+			if (accountIdRef.current !== uploadAccountId) return;
+			setForm((current) => ({
+				...current,
+				attachmentRefs: [...current.attachmentRefs, saved.relative_path],
+			}));
+			setDraftKey(idempotencyKey(keyPrefix));
 		} catch (err) {
 			setUploadError(err instanceof Error ? err.message : String(err));
 		} finally {

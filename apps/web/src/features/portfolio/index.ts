@@ -60,4 +60,8 @@ export { PortfolioComparisonWorkspace } from "./components/portfolio-comparison-
 export { ReviewCockpitPage } from "./components/review-cockpit-page";
 export { RiskPage } from "./components/risk-page";
 export { SignalsPage } from "./components/signals-page";
-export { UnifiedAccountsPage, type UnifiedAccountTab } from "./components/unified-accounts-page";
+export {
+	type ReturnToReviewContext,
+	UnifiedAccountsPage,
+	type UnifiedAccountTab,
+} from "./components/unified-accounts-page";

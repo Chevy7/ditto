@@ -403,5 +403,28 @@ describe("ScreenerV2Page", () => {
 		fireEvent.click(screen.getByRole("button", { name: /每日新增 \/ 退出变化清单/ }));
 		fireEvent.click(screen.getByRole("button", { name: /即时运行候选/ }));
 		expect(screen.getByText("300750.SZ")).toBeInTheDocument();
+		// All 4 task preset buttons exist on Screener DittoTable while core columns stay visible
+		expect(screen.getByRole("button", { name: "基础行情" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "小市值排雷" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "ETF 动量与资金" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "PA 量价强弱" })).toBeInTheDocument();
+
+		// Repeated draft conversions emit distinct strategy_ids (no 409 collision)
+		const seenStrategyIds: string[] = [];
+		vi.spyOn(screenerApi, "convertScreenerToStrategyDraft").mockImplementation(async (body) => {
+			seenStrategyIds.push(body.strategy_id);
+			return {
+				strategy_id: body.strategy_id,
+				name: body.name,
+				version: 1,
+				state: "draft",
+				spec_hash: "sha256:1234",
+			} as unknown as Awaited<ReturnType<typeof screenerApi.convertScreenerToStrategyDraft>>;
+		});
+		fireEvent.click(screen.getByTestId("screener-to-strategy-draft"));
+		await waitFor(() => expect(seenStrategyIds).toHaveLength(1));
+		fireEvent.click(screen.getByTestId("screener-to-strategy-draft"));
+		await waitFor(() => expect(seenStrategyIds).toHaveLength(2));
+		expect(seenStrategyIds[0]).not.toBe(seenStrategyIds[1]);
 	});
 });

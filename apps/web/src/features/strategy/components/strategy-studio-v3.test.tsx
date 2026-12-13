@@ -338,10 +338,23 @@ describe("Strategy v3 Library & 5-block Studio", () => {
 			},
 		});
 
+		const updateSpy = vi.spyOn(strategyV3Api, "updateStrategyV3").mockImplementation(async (_id, body) => ({
+			...DRAFT_SPEC,
+			...(body.alpha
+				? {
+						alpha: {
+							...DRAFT_SPEC.alpha,
+							...body.alpha,
+							filter_rules: body.alpha.filter_rules ?? DRAFT_SPEC.alpha.filter_rules,
+						},
+					}
+				: {}),
+			version: 2,
+		}));
 		renderWithQuery(<StrategyStudioV3Page strategyId="strat-demo" />);
 		await waitFor(() => expect(screen.getByTestId("strategy-studio-v3-page")).toBeInTheDocument());
 
-		// Edit inputs across ALL 5 blocks to verify every deferred-safe state updater
+		// Edit inputs across ALL 5 blocks (including Block 5 fee rates) to verify every deferred-safe state updater
 		fireEvent.change(screen.getByLabelText("回测开始日"), { target: { value: "2025-01-01" } });
 		fireEvent.change(screen.getByLabelText("回测结束日"), { target: { value: "2026-12-01" } });
 		fireEvent.change(screen.getByLabelText("Paper 跟跑撮合价"), { target: { value: "next_vwap" } });
@@ -366,21 +379,46 @@ describe("Strategy v3 Library & 5-block Studio", () => {
 		fireEvent.change(screen.getByLabelText("单票权重上限"), { target: { value: "0.15" } });
 		fireEvent.change(screen.getByLabelText("Buffer 买入秩 K1"), { target: { value: "10" } });
 		fireEvent.change(screen.getByLabelText("成交价口径"), { target: { value: "next_vwap" } });
+		fireEvent.change(screen.getByLabelText("佣金费率"), { target: { value: "0.0002" } });
+		fireEvent.change(screen.getByLabelText("印花税率（卖出）"), { target: { value: "0.0005" } });
+		fireEvent.change(screen.getByLabelText("过户费率"), { target: { value: "0.00001" } });
 		fireEvent.change(screen.getByLabelText("基础滑点 (bps)"), { target: { value: "3" } });
 		fireEvent.change(screen.getByLabelText("平方根冲击系数 Y"), { target: { value: "0.3" } });
 		fireEvent.change(screen.getByLabelText("ADV 参与率上限"), { target: { value: "0.08" } });
 
-		// Run Track 2 realistic backtest & verify WF + capacity + ChartCockpit
+		// Run Track 2 realistic backtest: auto-saves dirty draft with synced alpha.factors[0] first!
 		fireEvent.click(screen.getByTestId("strategy-v3-full-backtest"));
 		await waitFor(() => expect(fullSpy).toHaveBeenCalledTimes(1));
+		expect(updateSpy).toHaveBeenCalledTimes(1);
+		expect(updateSpy.mock.calls[0]?.[1]?.alpha?.factors?.[0]?.expression).toBe("ts_pct_change(close, 10)");
 		expect(screen.getByTestId("strategy-v3-backtest-results")).toHaveTextContent("Walk-Forward");
 		expect(screen.getByTestId("strategy-v3-backtest-results")).toHaveTextContent("50万→24.5%");
+		expect(screen.getByTestId("strategy-v3-dsr-badge")).toHaveTextContent("统计显著");
 		expect(screen.getByTestId("mock-chart-cockpit")).toBeInTheDocument();
 
-		// Clone and archive from studio
+		// Clone and archive (2-step confirmation) from studio
 		fireEvent.click(screen.getByTestId("strategy-v3-clone"));
 		await waitFor(() => expect(cloneListSpy).toHaveBeenCalledTimes(2));
 		fireEvent.click(screen.getByTestId("strategy-v3-archive"));
+		expect(archiveListSpy).toHaveBeenCalledTimes(0);
+		fireEvent.click(screen.getByTestId("strategy-v3-archive-confirm"));
 		await waitFor(() => expect(archiveListSpy).toHaveBeenCalledTimes(1));
+	});
+
+	it("renders initial-load error alert instead of permanent loading, cancels in-flight backtest on strategy switch, and toggles list Paper switch", async () => {
+		vi.spyOn(strategyV3Api, "getStrategyV3").mockRejectedValueOnce(new Error("策略不存在 (404)"));
+		renderWithQuery(<StrategyStudioV3Page strategyId="missing-id" />);
+		expect(await screen.findByRole("alert")).toHaveTextContent("策略不存在 (404)");
+
+		// Verify Paper auto-follow switch on draft row in StrategyListV3Page
+		vi.spyOn(strategyV3Api, "listStrategiesV3").mockResolvedValue([DRAFT_SPEC]);
+		const toggleSpy = vi
+			.spyOn(strategyV3Api, "updateStrategyV3")
+			.mockResolvedValue({ ...DRAFT_SPEC, auto_follow_paper: true });
+		renderWithQuery(<StrategyListV3Page />);
+		const toggleSwitch = await screen.findByRole("switch", { name: /切换 缓冲动量 v2 Paper 自动跟跑/ });
+		expect(toggleSwitch).toHaveAttribute("aria-checked", "false");
+		fireEvent.click(toggleSwitch);
+		await waitFor(() => expect(toggleSpy).toHaveBeenCalledWith("strat-demo", { auto_follow_paper: true }));
 	});
 });

@@ -1028,7 +1028,7 @@ export function ManualAccountWorkspace({
 				<div className="grid min-h-0 gap-4 xl:grid-cols-[minmax(0,1.55fr)_minmax(320px,0.75fr)]">
 					<div className="grid content-start gap-4">
 						<ManualAccountEventComposer
-							key={activeCorrectionTarget?.event_id ?? "new-event"}
+							key={`${account.account_id}:${activeCorrectionTarget?.event_id ?? "new-event"}`}
 							accountId={account.account_id}
 							asOf={effectiveAsOf}
 							busy={busy}

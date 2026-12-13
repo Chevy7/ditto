@@ -1,24 +1,26 @@
 import type { components } from "@/api/generated/schema";
 import { apiClient } from "@/api/transport";
-import type {
-	AccountCatalogEntry,
-	CreatePaperAccountBody,
-	CreatePaperSessionBody,
-	OperatePaperOrderBody,
-	PaperAccountHistory,
-	PaperAccountLedger,
-	PaperAccountReceipt,
-	PaperExecutionReceipt,
-	PaperHistoryQueryIdentity,
-	PaperReconciliation,
-	PaperRecoverReceipt,
-	PaperSessionCatalogEntry,
-	PaperSessionCommandReceipt,
-	PaperSessionRead,
-	PaperSignalSuggestions,
-	PausePaperSessionBody,
-	ReconcilePaperSessionBody,
-	RecoverPaperSessionBody,
+import {
+	type AccountCatalogEntry,
+	type CreatePaperAccountBody,
+	type CreatePaperSessionBody,
+	type OperatePaperOrderBody,
+	type PaperAccountHistory,
+	type PaperAccountLedger,
+	type PaperAccountReceipt,
+	type PaperExecutionReceipt,
+	type PaperHistoryQueryIdentity,
+	type PaperReconciliation,
+	type PaperRecoverReceipt,
+	type PaperSessionCatalogEntry,
+	type PaperSessionCommandReceipt,
+	type PaperSessionRead,
+	type PaperSignalSuggestions,
+	type PausePaperSessionBody,
+	type ReconcilePaperSessionBody,
+	type RecoverPaperSessionBody,
+	sameInstant,
+	sameSnapshotSet,
 } from "./account-models";
 
 export type {
@@ -76,12 +78,6 @@ export async function fetchPaperAccountLedger(
 	})) as unknown as PaperAccountLedger;
 }
 
-function sameSnapshotSet(left: readonly string[], right: readonly string[]): boolean {
-	const sortedLeft = [...left].sort();
-	const sortedRight = [...right].sort();
-	return sortedLeft.length === sortedRight.length && sortedLeft.every((value, index) => value === sortedRight[index]);
-}
-
 export async function fetchPaperAccountHistory(
 	accountId: string,
 	identity: PaperHistoryQueryIdentity,
@@ -109,10 +105,13 @@ export async function fetchPaperAccountHistory(
 	}
 	if (
 		result.account_id !== accountId ||
+		result.start_date !== identity.start_date ||
 		result.end_date !== identity.end_date ||
 		!sameSnapshotSet(result.data_version_ids, identity.data_version_ids) ||
 		result.ledger_revision.event_count !== identity.ledger_event_count ||
-		result.ledger_revision.ledger_hash !== identity.ledger_hash
+		result.ledger_revision.ledger_hash !== identity.ledger_hash ||
+		!sameInstant(result.knowledge_cutoff, identity.knowledge_cutoff) ||
+		!sameInstant(result.publication_cutoff, identity.publication_cutoff)
 	) {
 		throw new Error("paper history identity mismatch");
 	}

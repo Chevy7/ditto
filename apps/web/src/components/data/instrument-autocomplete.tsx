@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { toPinyinInitials } from "@/lib/pinyin";
 
 export interface InstrumentAutocompleteOption {
@@ -38,9 +38,25 @@ export function InstrumentAutocomplete({
 }: InstrumentAutocompleteProps) {
 	const inputId = useId();
 	const listId = useId();
-	const [query, setQuery] = useState(value ? `${value.tsCode} ${value.name}` : "");
+	const committedLabel = value ? `${value.tsCode} ${value.name}` : "";
+	const [query, setQuery] = useState(committedLabel);
 	const [open, setOpen] = useState(false);
 	const [highlightedIndex, setHighlightedIndex] = useState(0);
+	const prevValueIdRef = useRef<number | null>(value?.instrumentId ?? null);
+	const userClearedRef = useRef(false);
+
+	useEffect(() => {
+		const nextId = value?.instrumentId ?? null;
+		if (nextId !== prevValueIdRef.current) {
+			prevValueIdRef.current = nextId;
+			if (value !== null) {
+				setQuery(`${value.tsCode} ${value.name}`);
+			} else if (!userClearedRef.current) {
+				setQuery("");
+			}
+		}
+		userClearedRef.current = false;
+	}, [value]);
 
 	const filtered = useMemo(() => {
 		const trimmed = query.trim().toLowerCase();
@@ -95,7 +111,8 @@ export function InstrumentAutocomplete({
 						setOpen(true);
 						setHighlightedIndex(0);
 						onQueryChange?.(next);
-						if (!next.trim() && value !== null) {
+						if (value !== null && next !== committedLabel) {
+							userClearedRef.current = true;
 							onSelect(null);
 						}
 					}}

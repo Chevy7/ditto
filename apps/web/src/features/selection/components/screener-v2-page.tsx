@@ -1,10 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { MiniSparkline } from "@/components/data-viz";
 import { Button } from "@/components/ui/button";
 import { useQueryClockStore } from "@/features/shell";
+import { shanghaiTodayIso } from "@/lib/format-market";
+import { shortIdentity } from "@/lib/short-identity";
 import {
 	convertScreenerToStrategyDraft,
 	fetchScreenerDailyChanges,
@@ -84,9 +86,11 @@ const CHANGE_STATUS_COPY: Readonly<Record<string, { readonly label: string; read
 	},
 };
 
-function defaultObservationDate(): string {
-	const now = new Date(Date.now() + 8 * 60 * 60 * 1000);
-	return now.toISOString().slice(0, 10);
+function findScrollContainer(node: HTMLElement | null): HTMLElement | null {
+	if (!node) return null;
+	const main = node.closest("main");
+	if (main instanceof HTMLElement) return main;
+	return node;
 }
 
 function sparklineTrend(values: readonly number[]): "up" | "down" | "neutral" {
@@ -133,7 +137,7 @@ export function ScreenerV2Page({
 	const clockPhase = useQueryClockStore((s) => s.phase);
 	const containerRef = useRef<HTMLDivElement | null>(null);
 
-	const initialObsDate = clockMode === "historical" && clockAsOfDate ? clockAsOfDate : defaultObservationDate();
+	const initialObsDate = clockMode === "historical" && clockAsOfDate ? clockAsOfDate : shanghaiTodayIso();
 	const [observationDate, setObservationDate] = useState(initialObsDate);
 	const [activeTab, setActiveTab] = useState<"changes" | "run">("changes");
 
@@ -275,12 +279,14 @@ export function ScreenerV2Page({
 	});
 
 	const draftMutation = useMutation({
-		mutationFn: () =>
-			convertScreenerToStrategyDraft({
+		mutationFn: () => {
+			const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+			return convertScreenerToStrategyDraft({
 				spec: currentSpec,
-				strategy_id: `strat-${currentSpec.screener_id}`,
+				strategy_id: `strat-${currentSpec.screener_id}-${suffix}`,
 				name: `${currentSpec.name} 策略草稿`,
-			}),
+			});
+		},
 		onSuccess: (draft) => {
 			setFeedback({ kind: "ok", text: `已无损转为 5 积木策略草稿 ${draft.strategy_id}（v${draft.version}）。` });
 			onNavigateToStrategyDraft?.(draft.strategy_id);
@@ -323,15 +329,19 @@ export function ScreenerV2Page({
 			});
 		},
 		onSuccess: (receipt, modal) => {
-			// §1.4: strictly restore original observationDate, active row, sort state, and scrollTop.
+			// §1.4: strictly restore original observationDate, active row, sort state, and scrollTop on real scroll container.
 			setPlanModal(null);
 			setSelectedInstrumentId(modal.instrumentId);
-			if (containerRef.current) {
-				containerRef.current.scrollTop = modal.savedScrollTop;
+			const scroller = findScrollContainer(containerRef.current);
+			if (scroller) {
+				scroller.scrollTop = modal.savedScrollTop;
+				window.requestAnimationFrame(() => {
+					scroller.scrollTop = modal.savedScrollTop;
+				});
 			}
 			setFeedback({
 				kind: "ok",
-				text: `已保存次日计划 ${receipt.planId.slice(0, 24)}…（已保留原观察日 ${observationDate}、展开行与滚动位置）。`,
+				text: `已保存次日计划 ${shortIdentity(receipt.planId)}（已保留原观察日 ${observationDate}、展开行与滚动位置）。`,
 			});
 		},
 		onError: (err) => {
@@ -341,6 +351,7 @@ export function ScreenerV2Page({
 
 	const openPlanModalForSource = useCallback(
 		(item: ScreenerChangeItemResponse, clickedSource: ScreenerChangeSourceResponse) => {
+			const scroller = findScrollContainer(containerRef.current);
 			setPlanModal({
 				instrumentId: item.instrument_id,
 				tsCode: item.ts_code,
@@ -353,11 +364,27 @@ export function ScreenerV2Page({
 				// §1.4: verification text defaults to empty.
 				nextDayPlanText: "",
 				structuredCondition: null,
-				savedScrollTop: containerRef.current?.scrollTop ?? 0,
+				savedScrollTop: scroller?.scrollTop ?? 0,
 			});
 		},
 		[],
 	);
+
+	// Allow closing Next-Day Plan dialog via Escape while preserving scrollTop.
+	useEffect(() => {
+		if (!planModal) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key === "Escape") {
+				event.preventDefault();
+				const savedTop = planModal.savedScrollTop;
+				setPlanModal(null);
+				const scroller = findScrollContainer(containerRef.current);
+				if (scroller) scroller.scrollTop = savedTop;
+			}
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [planModal]);
 
 	const changeItems = changesQuery.data?.items ?? [];
 	const runCandidates = latestRun?.candidates ?? [];
@@ -425,6 +452,7 @@ export function ScreenerV2Page({
 			{
 				id: "sparkline",
 				header: "近10日走势",
+				alwaysVisible: true,
 				render: (row) =>
 					row.sparkline_10d.length >= 2 ? (
 						<MiniSparkline
@@ -449,6 +477,7 @@ export function ScreenerV2Page({
 			{
 				id: "hit_value",
 				header: "命中值 / 阈值",
+				alwaysVisible: true,
 				numeric: true,
 				render: (row) => {
 					const primary = row.sources[0];
@@ -461,6 +490,7 @@ export function ScreenerV2Page({
 			{
 				id: "comparison",
 				header: "比较基准日",
+				alwaysVisible: true,
 				render: (row) => {
 					const dates = [...new Set(row.sources.map((s) => s.comparison_date))];
 					return <span className="font-data text-xs text-(--color-foreground-secondary)">较 {dates.join(" / ")}</span>;
@@ -498,6 +528,7 @@ export function ScreenerV2Page({
 			{
 				id: "sparkline",
 				header: "近10日走势",
+				alwaysVisible: true,
 				render: (row) =>
 					row.sparkline_10d.length >= 2 ? (
 						<MiniSparkline
@@ -514,6 +545,7 @@ export function ScreenerV2Page({
 			{
 				id: "score",
 				header: "综合得分",
+				alwaysVisible: true,
 				numeric: true,
 				sortable: true,
 				accessor: (row) => row.score,
@@ -530,6 +562,7 @@ export function ScreenerV2Page({
 			{
 				id: "hit",
 				header: "命中值 / 阈值",
+				alwaysVisible: true,
 				numeric: true,
 				render: (row) =>
 					`${row.hit_value !== null ? row.hit_value.toFixed(3) : row.score.toFixed(3)}${row.threshold !== null ? ` / ${row.threshold.toFixed(2)}` : ""}`,
@@ -639,6 +672,14 @@ export function ScreenerV2Page({
 										setFactorName(f0.name);
 										setFactorExpression(f0.expression);
 										setFactorDirection(f0.direction);
+									}
+									const r0 = picked.alpha.filter_rules?.[0];
+									if (r0) {
+										setRuleOperator(r0.operator === "lte" || r0.operator === "lt" ? "lte" : "gte");
+										setRuleThreshold(String(r0.threshold));
+									} else {
+										setRuleOperator("gte");
+										setRuleThreshold("");
 									}
 								}}
 								className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-2 py-1 text-xs text-(--color-foreground)"
@@ -852,7 +893,7 @@ export function ScreenerV2Page({
 							rows={changeItems}
 							columns={changeColumns}
 							getRowKey={(row) => String(row.instrument_id)}
-							showPresetBar={false}
+							showPresetBar
 							enableGlobalKeys
 							activeRowKey={selectedInstrumentId !== null ? String(selectedInstrumentId) : null}
 							onActiveRowChange={(row) => setSelectedInstrumentId(row.instrument_id)}
@@ -926,7 +967,7 @@ export function ScreenerV2Page({
 						rows={runCandidates}
 						columns={runColumns}
 						getRowKey={(row) => String(row.instrument_id)}
-						showPresetBar={false}
+						showPresetBar
 						enableGlobalKeys
 						activeRowKey={selectedInstrumentId !== null ? String(selectedInstrumentId) : null}
 						onActiveRowChange={(row) => setSelectedInstrumentId(row.instrument_id)}
@@ -947,7 +988,7 @@ export function ScreenerV2Page({
 					aria-modal="true"
 					aria-label="记入次日计划"
 					data-testid="screener-next-day-plan-modal"
-					className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+					className="fixed inset-0 z-50 flex items-center justify-center bg-(--surface-overlay)/80 p-4 backdrop-blur-xs"
 				>
 					<div className="w-full max-w-lg rounded-(--radius-md) border border-(--color-border-primary) bg-(--color-surface-2) p-4 shadow-lg">
 						<div className="flex items-center justify-between border-b border-(--color-border-subtle) pb-2">

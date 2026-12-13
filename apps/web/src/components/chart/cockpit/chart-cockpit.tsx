@@ -872,7 +872,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 								time: marker.time as Time,
 								position: "aboveBar" as const,
 								shape: "circle" as const,
-								color: theme.resolve("var(--chart-combo-manual)"),
+								color: theme.resolve("var(--chart-run-5)"),
 								text: marker.label ?? "SH",
 							};
 						}
@@ -881,7 +881,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 								time: marker.time as Time,
 								position: "belowBar" as const,
 								shape: "circle" as const,
-								color: theme.resolve("var(--chart-combo-paper)"),
+								color: theme.resolve("var(--chart-run-7)"),
 								text: marker.label ?? "SL",
 							};
 						}

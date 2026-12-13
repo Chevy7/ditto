@@ -11,6 +11,7 @@ import {
 	type StrategyLifecycleStateV3,
 	type StrategyV3Response,
 	strategyV3Keys,
+	updateStrategyV3,
 } from "../api/strategy-v3";
 
 const STATE_TABS: readonly { readonly value: StrategyLifecycleStateV3 | "all"; readonly label: string }[] = [
@@ -69,6 +70,18 @@ export function StrategyListV3Page() {
 			setErrorMsg(null);
 			void queryClient.invalidateQueries({ queryKey: strategyV3Keys.all });
 			void navigate({ to: "/research/strategies/$id", params: { id: cloned.strategy_id } });
+		},
+		onError: (err) => {
+			setErrorMsg(err instanceof Error ? err.message : String(err));
+		},
+	});
+
+	const togglePaperFollowMutation = useMutation({
+		mutationFn: (row: StrategyV3Response) =>
+			updateStrategyV3(row.strategy_id, { auto_follow_paper: !row.auto_follow_paper }),
+		onSuccess: () => {
+			setErrorMsg(null);
+			void queryClient.invalidateQueries({ queryKey: strategyV3Keys.all });
 		},
 		onError: (err) => {
 			setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -138,17 +151,46 @@ export function StrategyListV3Page() {
 			{
 				id: "paper",
 				header: "Paper 自动跟跑",
-				render: (row) => (
-					<span
-						className={`rounded-(--radius-sm) border px-1.5 py-0.5 text-xs ${
-							row.auto_follow_paper
-								? "border-(--chart-combo-paper)/50 bg-(--color-surface-strip) text-(--chart-combo-paper)"
-								: "border-(--color-border-subtle) text-(--color-foreground-secondary)"
-						}`}
-					>
-						{row.auto_follow_paper ? `已开启 (${row.paper_price_mode})` : "未开启"}
-					</span>
-				),
+				render: (row) =>
+					row.state === "draft" ? (
+						<button
+							type="button"
+							role="switch"
+							aria-checked={row.auto_follow_paper}
+							aria-label={`切换 ${row.name} Paper 自动跟跑`}
+							disabled={togglePaperFollowMutation.isPending}
+							onClick={() => togglePaperFollowMutation.mutate(row)}
+							className={`rounded-(--radius-sm) border px-2 py-0.5 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-(--border-focus) ${
+								row.auto_follow_paper
+									? "border-(--chart-combo-paper)/50 bg-(--color-surface-strip) text-(--chart-combo-paper)"
+									: "border-(--color-border-subtle) text-(--color-foreground-secondary) hover:text-(--color-foreground)"
+							}`}
+						>
+							{row.auto_follow_paper ? `已开启 (${row.paper_price_mode})` : "未开启 · 点击开启"}
+						</button>
+					) : (
+						<Link
+							to="/portfolio/accounts"
+							search={{
+								tab: "paper",
+								account_id: undefined,
+								session_id: undefined,
+								return_to: undefined,
+								review_start: undefined,
+								review_end: undefined,
+								review_account_id: undefined,
+								review_account_kind: undefined,
+								review_plan_id: undefined,
+							}}
+							className={`inline-block rounded-(--radius-sm) border px-1.5 py-0.5 text-xs underline-offset-2 hover:underline ${
+								row.auto_follow_paper
+									? "border-(--chart-combo-paper)/50 bg-(--color-surface-strip) text-(--chart-combo-paper)"
+									: "border-(--color-border-subtle) text-(--color-foreground-secondary)"
+							}`}
+						>
+							{row.auto_follow_paper ? `已开启 (${row.paper_price_mode})` : "未开启"}
+						</Link>
+					),
 			},
 			{
 				id: "actions",

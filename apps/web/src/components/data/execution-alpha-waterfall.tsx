@@ -179,7 +179,7 @@ export function ExecutionAlphaWaterfall({
 				</div>
 			</div>
 
-			<div className="mt-2 overflow-x-auto">
+			<div className="relative mt-2 overflow-x-auto">
 				<svg
 					viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
 					className="h-52 w-full min-w-[460px]"
@@ -257,6 +257,30 @@ export function ExecutionAlphaWaterfall({
 						);
 					})}
 				</svg>
+				{onSelectLeg && (
+					<div className="pointer-events-none absolute inset-0 grid min-w-[460px] grid-cols-6 px-4 py-3">
+						{bridgeBars.map((bar) => {
+							const leg = bar.interactiveLeg;
+							if (!leg) return <span key={`hit-${bar.id}`} aria-hidden="true" />;
+							const isSelected = selectedLegId === leg.legId;
+							return (
+								<button
+									key={`hit-${bar.id}`}
+									type="button"
+									data-testid={`${testId}-svg-hit-${leg.legId}`}
+									aria-label={`点击瀑布柱筛选 ${leg.label}`}
+									aria-pressed={isSelected}
+									onClick={() => onSelectLeg(isSelected ? null : leg.legId)}
+									onMouseEnter={() => setHoveredId(leg.legId)}
+									onMouseLeave={() => setHoveredId((prev) => (prev === leg.legId ? null : prev))}
+									onFocus={() => setHoveredId(leg.legId)}
+									onBlur={() => setHoveredId((prev) => (prev === leg.legId ? null : prev))}
+									className="pointer-events-auto h-full w-full cursor-pointer rounded-xs bg-transparent focus-visible:outline-2 focus-visible:outline-(--border-focus)"
+								/>
+							);
+						})}
+					</div>
+				)}
 			</div>
 
 			<div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-4">

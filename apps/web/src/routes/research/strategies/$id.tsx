@@ -8,5 +8,5 @@ export const Route = createFileRoute("/research/strategies/$id")({
 
 function StrategyStudioRoute() {
 	const { id } = Route.useParams();
-	return <StrategyStudioV3Page strategyId={id} />;
+	return <StrategyStudioV3Page key={id} strategyId={id} />;
 }

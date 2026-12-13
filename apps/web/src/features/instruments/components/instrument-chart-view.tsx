@@ -221,9 +221,7 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 		}));
 		return [...bars, ...holes].sort((left, right) => left.time - right.time);
 	}, [bars, period, query.data]);
-	const answer = useMemo(() => primaryAnswerFromBars(bars), [bars]);
-	const latestBar = query.data?.bars.at(-1);
-	const latestWeek = latestBar?.week;
+	const latestWeek = query.data?.bars.at(-1)?.week;
 	const emptyWeek = query.data?.latest_week?.price_sessions.length === 0 ? query.data.latest_week : null;
 	const stale = query.data?.stale_reason != null;
 	const missingSessions = query.data?.missing_sessions ?? [];
@@ -344,6 +342,32 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 		markers: combinedMarkers,
 		priceZones: paFvgZones,
 	});
+	const { stopReplay } = barReplay;
+	useEffect(() => {
+		if (period !== "daily") {
+			stopReplay();
+		}
+	}, [period, stopReplay]);
+	useEffect(() => {
+		if (id) {
+			stopReplay();
+		}
+	}, [id, stopReplay]);
+
+	const effectiveAnswerBars = useMemo(
+		() => (barReplay.replayActive ? barReplay.visibleBars : bars),
+		[barReplay.replayActive, barReplay.visibleBars, bars],
+	);
+	const effectiveAnswer = useMemo(() => primaryAnswerFromBars(effectiveAnswerBars), [effectiveAnswerBars]);
+	const effectiveLatestBar = useMemo(() => {
+		const raw = query.data?.bars;
+		if (!raw || raw.length === 0) return undefined;
+		if (!barReplay.replayActive || barReplay.cutoffTime === null) return raw.at(-1);
+		for (let i = raw.length - 1; i >= 0; i -= 1) {
+			if (tradeDateToUnix(raw[i]!.trade_date) <= barReplay.cutoffTime) return raw[i];
+		}
+		return raw[0];
+	}, [barReplay.cutoffTime, barReplay.replayActive, query.data?.bars]);
 
 	return (
 		<div className="p-[var(--density-panel-padding)]">
@@ -576,30 +600,31 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 					)}
 				</div>
 
-				{answer && (
+				{effectiveAnswer && (
 					<div data-primary-answer className="flex flex-wrap items-baseline gap-x-6 gap-y-1 px-3 py-2.5 text-sm">
 						<span data-answer-metric className="text-[var(--text-lg)] font-semibold tabular-nums">
-							{answer.close.toFixed(2)}
+							{effectiveAnswer.close.toFixed(2)}
 						</span>
 						<span
 							data-answer-metric
 							className={`tabular-nums font-medium ${
-								answer.direction === "up"
+								effectiveAnswer.direction === "up"
 									? "text-(--color-market-up)"
-									: answer.direction === "down"
+									: effectiveAnswer.direction === "down"
 										? "text-(--color-market-down)"
 										: "text-(--color-foreground-secondary)"
 							}`}
 						>
-							{answer.change !== null ? formatSigned(answer.change) : "—"}{" "}
-							{answer.changePercent !== null ? `(${formatSigned(answer.changePercent)}%)` : ""}
+							{effectiveAnswer.change !== null ? formatSigned(effectiveAnswer.change) : "—"}{" "}
+							{effectiveAnswer.changePercent !== null ? `(${formatSigned(effectiveAnswer.changePercent)}%)` : ""}
 						</span>
 						<span data-answer-scope className="tabular-nums text-xs text-(--color-foreground-tertiary)">
-							{answer.tradeDate} 收盘 · 区间 {answer.windowLow.toFixed(2)}–{answer.windowHigh.toFixed(2)}
+							{effectiveAnswer.tradeDate} 收盘 · 区间 {effectiveAnswer.windowLow.toFixed(2)}–
+							{effectiveAnswer.windowHigh.toFixed(2)}
 						</span>
-						{latestBar && (
+						{effectiveLatestBar && (
 							<span className="tabular-nums text-xs text-(--color-foreground-tertiary)">
-								价格可得 {latestBar.available_at} · 发布 {latestBar.published_at}
+								价格可得 {effectiveLatestBar.available_at} · 发布 {effectiveLatestBar.published_at}
 							</span>
 						)}
 						{latestWeek && (

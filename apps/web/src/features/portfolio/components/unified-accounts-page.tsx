@@ -1,8 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import type { InstrumentAutocompleteOption } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { useQueryClockStore } from "@/features/shell";
+import { shanghaiTodayIso } from "@/lib/format-market";
 import {
 	configurePaperAutoFollow,
 	fetchPaperAccounts,
@@ -11,17 +13,27 @@ import {
 } from "../api/paper-accounts";
 import type { PortfolioComparisonIdentity } from "../api/portfolio-comparison";
 import { tradingKeys } from "../api/query-keys";
+import { HistoryComparisonPanel } from "./history-comparison-panel";
 import { ManualAccountWorkspace } from "./manual-account-workspace";
 import { PaperAccountWorkspace } from "./paper-account-workspace";
 import { PortfolioComparisonWorkspace } from "./portfolio-comparison-workspace";
 
 export type UnifiedAccountTab = "model" | "paper" | "manual";
 
+export interface ReturnToReviewContext {
+	readonly accountId?: string | undefined;
+	readonly accountKind?: "manual" | "paper" | undefined;
+	readonly startDate?: string | undefined;
+	readonly endDate?: string | undefined;
+	readonly planId?: string | undefined;
+}
+
 export interface UnifiedAccountsPageProps {
 	readonly activeTab?: UnifiedAccountTab | undefined;
 	readonly onTabChange?: ((tab: UnifiedAccountTab) => void) | undefined;
 	readonly initialAccountId?: string | undefined;
 	readonly initialSessionId?: string | undefined;
+	readonly returnToReview?: ReturnToReviewContext | undefined;
 	readonly strategyOptions?: readonly { readonly strategyId: string; readonly name: string }[] | undefined;
 	readonly instrumentOptions?: readonly InstrumentAutocompleteOption[] | undefined;
 	readonly isSearchingInstruments?: boolean | undefined;
@@ -61,10 +73,6 @@ const TAB_CONFIG: readonly {
 const INPUT_CLASS =
 	"rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2 py-1 font-data text-xs text-(--color-foreground) focus-visible:outline-2 focus-visible:outline-(--border-focus)";
 
-function defaultIsoDate(): string {
-	return new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
-}
-
 function PaperAutoFollowCard({
 	accountId,
 	strategyOptions,
@@ -85,25 +93,35 @@ function PaperAutoFollowCard({
 	const [enabled, setEnabled] = useState(false);
 	const [priceMode, setPriceMode] = useState<"next_open" | "next_vwap">("next_open");
 	const [slippageBps, setSlippageBps] = useState("2");
+	const [dirty, setDirty] = useState(false);
+	const [lastSavedAutoFollow, setLastSavedAutoFollow] = useState<boolean | null>(null);
 	const [statusNote, setStatusNote] = useState<string | null>(null);
 
+	const fallbackStrategyId = strategyOptions[0]?.strategyId ?? "";
 	useEffect(() => {
-		if (!autoFollowQuery.data) return;
-		setStrategyId(autoFollowQuery.data.strategy_id ?? strategyOptions[0]?.strategyId ?? "");
+		if (!autoFollowQuery.data || dirty) return;
+		setStrategyId(autoFollowQuery.data.strategy_id ?? fallbackStrategyId);
 		setEnabled(autoFollowQuery.data.auto_follow);
 		setPriceMode(autoFollowQuery.data.price_mode);
 		setSlippageBps(String(autoFollowQuery.data.slippage_bps));
-	}, [autoFollowQuery.data, strategyOptions]);
+	}, [autoFollowQuery.data, dirty, fallbackStrategyId]);
 
 	const saveMutation = useMutation({
-		mutationFn: () =>
-			configurePaperAutoFollow(accountId, {
+		mutationFn: () => {
+			const parsedSlippage = Number(slippageBps);
+			const validSlippage =
+				slippageBps.trim() !== "" && Number.isFinite(parsedSlippage) && parsedSlippage >= 0 ? parsedSlippage : 2;
+			return configurePaperAutoFollow(accountId, {
 				strategy_id: strategyId,
 				auto_follow: enabled,
 				price_mode: priceMode,
-				slippage_bps: Number(slippageBps) || 2,
-			}),
+				slippage_bps: validSlippage,
+			});
+		},
 		onSuccess: (saved) => {
+			setDirty(false);
+			setLastSavedAutoFollow(saved.auto_follow);
+			queryClient.setQueryData(["paper-auto-follow", accountId], saved);
 			setStatusNote(
 				`已保存 Paper 自动跟跑配置：${saved.auto_follow ? "已启用" : "已暂停"} · ${saved.strategy_id} · ${saved.price_mode}`,
 			);
@@ -127,6 +145,8 @@ function PaperAutoFollowCard({
 
 	if (!accountId) return null;
 
+	const savedAutoFollowEnabled = lastSavedAutoFollow ?? Boolean(autoFollowQuery.data?.auto_follow);
+
 	return (
 		<section
 			aria-label="Paper Wave 2 自动跟跑设置"
@@ -142,7 +162,10 @@ function PaperAutoFollowCard({
 					<select
 						aria-label="绑定策略"
 						value={strategyId}
-						onChange={(e) => setStrategyId(e.currentTarget.value)}
+						onChange={(e) => {
+							setStrategyId(e.currentTarget.value);
+							setDirty(true);
+						}}
 						className={INPUT_CLASS}
 					>
 						<option value="">选择 Active 策略</option>
@@ -155,7 +178,10 @@ function PaperAutoFollowCard({
 					<select
 						aria-label="模拟成交价口径"
 						value={priceMode}
-						onChange={(e) => setPriceMode(e.currentTarget.value as "next_open" | "next_vwap")}
+						onChange={(e) => {
+							setPriceMode(e.currentTarget.value as "next_open" | "next_vwap");
+							setDirty(true);
+						}}
 						className={INPUT_CLASS}
 					>
 						<option value="next_open">次日开盘价 (next_open)</option>
@@ -168,7 +194,10 @@ function PaperAutoFollowCard({
 							type="number"
 							step="0.5"
 							value={slippageBps}
-							onChange={(e) => setSlippageBps(e.currentTarget.value)}
+							onChange={(e) => {
+								setSlippageBps(e.currentTarget.value);
+								setDirty(true);
+							}}
 							className={`${INPUT_CLASS} w-16`}
 						/>
 					</label>
@@ -176,7 +205,10 @@ function PaperAutoFollowCard({
 						<input
 							type="checkbox"
 							checked={enabled}
-							onChange={(e) => setEnabled(e.currentTarget.checked)}
+							onChange={(e) => {
+								setEnabled(e.currentTarget.checked);
+								setDirty(true);
+							}}
 							data-testid="paper-auto-follow-toggle"
 						/>
 						开启自动跟跑
@@ -184,7 +216,7 @@ function PaperAutoFollowCard({
 					<Button
 						size="sm"
 						variant="secondary"
-						disabled={!strategyId || saveMutation.isPending}
+						disabled={!strategyId || saveMutation.isPending || autoFollowQuery.isLoading}
 						onClick={() => saveMutation.mutate()}
 					>
 						保存绑定
@@ -192,7 +224,7 @@ function PaperAutoFollowCard({
 					<Button
 						size="sm"
 						variant="default"
-						disabled={!enabled || runMutation.isPending}
+						disabled={!savedAutoFollowEnabled || dirty || runMutation.isPending}
 						onClick={() => runMutation.mutate()}
 					>
 						立即按日跟跑
@@ -258,6 +290,7 @@ export function UnifiedAccountsPage({
 	onTabChange,
 	initialAccountId,
 	initialSessionId,
+	returnToReview,
 	strategyOptions = [],
 	instrumentOptions = [],
 	isSearchingInstruments = false,
@@ -265,16 +298,27 @@ export function UnifiedAccountsPage({
 }: UnifiedAccountsPageProps = {}) {
 	const [internalTab, setInternalTab] = useState<UnifiedAccountTab>(activeTab ?? "manual");
 	const [selectedManualAccountId, setSelectedManualAccountId] = useState<string | undefined>(
-		activeTab === "manual" ? initialAccountId : undefined,
+		(activeTab ?? "manual") === "manual" ? initialAccountId : undefined,
 	);
 	const [selectedPaperAccountId, setSelectedPaperAccountId] = useState<string | undefined>(
 		activeTab === "paper" ? initialAccountId : undefined,
 	);
 	const [selectedPaperSessionId, setSelectedPaperSessionId] = useState<string | undefined>(initialSessionId);
 
+	useEffect(() => {
+		if ((activeTab ?? internalTab) === "manual" && initialAccountId !== undefined) {
+			setSelectedManualAccountId(initialAccountId);
+		} else if ((activeTab ?? internalTab) === "paper" && initialAccountId !== undefined) {
+			setSelectedPaperAccountId(initialAccountId);
+		}
+		if (initialSessionId !== undefined) {
+			setSelectedPaperSessionId(initialSessionId);
+		}
+	}, [activeTab, initialAccountId, initialSessionId, internalTab]);
+
 	const clockMode = useQueryClockStore((s) => s.mode);
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
-	const effectiveAsOf = clockMode === "historical" && clockAsOfDate ? clockAsOfDate : defaultIsoDate();
+	const effectiveAsOf = clockMode === "historical" && clockAsOfDate ? clockAsOfDate : shanghaiTodayIso();
 
 	const paperAccountsQuery = useQuery({
 		queryKey: tradingKeys.paperAccounts(),
@@ -288,9 +332,33 @@ export function UnifiedAccountsPage({
 	};
 
 	const activePaperId = selectedPaperAccountId || paperAccountsQuery.data?.[0]?.account_id || "";
+	const exactComparisonIdentity = readUrlComparisonIdentity();
 
 	return (
 		<div data-testid="unified-accounts-page" className="grid gap-(--density-gutter) p-(--density-panel-padding)">
+			{returnToReview && (
+				<div
+					data-testid="accounts-return-to-review-banner"
+					className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-sm) border border-(--brand-accent)/50 bg-(--color-surface-strip) px-3 py-2 text-xs"
+				>
+					<span className="text-(--color-foreground-secondary)">
+						核账跳转来源：深度复盘（{returnToReview.startDate ?? "默认区间"} ~ {returnToReview.endDate ?? "最新"}）
+					</span>
+					<Link
+						to="/portfolio/review"
+						search={{
+							account_id: returnToReview.accountId,
+							account_kind: returnToReview.accountKind,
+							start_date: returnToReview.startDate,
+							end_date: returnToReview.endDate,
+							plan_id: returnToReview.planId,
+						}}
+						className="font-medium text-(--color-accent) underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-(--border-focus)"
+					>
+						← 返回复盘驾驶舱（恢复原账户与周期）
+					</Link>
+				</div>
+			)}
 			<header
 				data-info-level="l1"
 				data-info-unit="portfolio-accounts-header"
@@ -331,10 +399,20 @@ export function UnifiedAccountsPage({
 			</header>
 
 			<div role="tabpanel" aria-label={`${currentTab} 账户面板`}>
-				{currentTab === "model" && <PortfolioComparisonWorkspace identity={readUrlComparisonIdentity()} />}
+				{currentTab === "model" &&
+					(exactComparisonIdentity ? (
+						<PortfolioComparisonWorkspace identity={exactComparisonIdentity} />
+					) : (
+						<HistoryComparisonPanel />
+					))}
 				{currentTab === "paper" && (
 					<div className="space-y-3">
-						<PaperAutoFollowCard accountId={activePaperId} strategyOptions={strategyOptions} asOfDate={effectiveAsOf} />
+						<PaperAutoFollowCard
+							key={activePaperId || "paper-none"}
+							accountId={activePaperId}
+							strategyOptions={strategyOptions}
+							asOfDate={effectiveAsOf}
+						/>
 						<PaperAccountWorkspace
 							accountId={selectedPaperAccountId}
 							sessionId={selectedPaperSessionId}

@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { useQueryClockStore } from "@/features/shell";
+import { shanghaiTodayIso } from "@/lib/format-market";
 import { fetchManualAccounts } from "../api/manual-accounts";
 import { tradingKeys } from "../api/query-keys";
 import {
@@ -38,10 +39,6 @@ const HEALTH_BADGE: Readonly<
 		cls: "border-(--color-border-subtle) bg-(--color-surface-strip) text-(--color-foreground-secondary)",
 	},
 };
-
-function defaultTodayIso(): string {
-	return new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
-}
 
 function fmtOpt(val: number | null, digits = 3): string {
 	return val !== null ? val.toFixed(digits) : "—";
@@ -172,7 +169,7 @@ export function RiskPage() {
 	const clockMode = useQueryClockStore((s) => s.mode);
 	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
 	const [asOfDate, setAsOfDate] = useState(() =>
-		clockMode === "historical" && clockAsOfDate ? clockAsOfDate : defaultTodayIso(),
+		clockMode === "historical" && clockAsOfDate ? clockAsOfDate : shanghaiTodayIso(),
 	);
 	const [accountId, setAccountId] = useState("");
 
