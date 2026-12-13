@@ -5,6 +5,7 @@ export {
 	type ChartCockpitProps,
 	type CockpitBand,
 	type CockpitMarker,
+	type CockpitMarkerKind,
 	type CockpitOverlay,
 	type CockpitPriceZone,
 	type CockpitSeriesSpec,

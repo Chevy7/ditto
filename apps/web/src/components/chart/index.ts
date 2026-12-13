@@ -1,4 +1,3 @@
-export { AreaChart } from "./area-chart";
 export {
 	type BarPeriod,
 	ChartCockpit,
@@ -9,6 +8,7 @@ export {
 	type CockpitBar,
 	type CockpitLineStyle,
 	type CockpitMarker,
+	type CockpitMarkerKind,
 	type CockpitOverlay,
 	type CockpitPriceZone,
 	type CockpitSeriesSpec,
@@ -18,6 +18,6 @@ export {
 	PriceZones,
 	type RightEndLabelItem,
 	RightEndLabels,
+	resolveChartTheme,
 	resolveLabelPositions,
 } from "./cockpit";
-export { LineChart } from "./line-chart";

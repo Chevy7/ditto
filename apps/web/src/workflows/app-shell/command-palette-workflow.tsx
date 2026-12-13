@@ -6,6 +6,7 @@ import { fetchInstrumentCatalog } from "@/features/instruments";
 import { DOMAINS } from "@/features/navigation";
 import { useQueryClockStore, useUIPreferences } from "@/features/shell";
 import { runSystemDoctor, systemDataHealthKeys, triggerSystemRefetch } from "@/features/system";
+import { toPinyinInitials } from "@/lib/pinyin";
 
 const RECENT_VISITS_STORAGE = "ditto.recent-visits.v1";
 const MAX_RECENT_VISITS = 6;
@@ -25,64 +26,13 @@ const ROUTE_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
 	"/research/strategies": ["strategies", "cl", "celue", "g s"],
 	"/research/backtests": ["backtests", "hc", "huice", "g b"],
 	"/portfolio": ["portfolio", "zh", "zuhe", "g p"],
-	"/portfolio/model": ["model", "mx", "moxing"],
-	"/portfolio/paper": ["paper", "mn", "moni"],
-	"/portfolio/manual": ["manual", "sg", "shougong"],
-	"/portfolio/review": ["signal", "xh", "xinhao"],
-	"/portfolio/reviews": ["reviews", "fp", "fupan"],
-	"/portfolio/risk": ["risk", "fk", "fengkong"],
+	"/portfolio/signals": ["signals", "xh", "xinhao", "今日信号"],
+	"/portfolio/accounts": ["accounts", "model", "paper", "manual", "zb", "zhangben", "三账户"],
+	"/portfolio/review": ["review", "fp", "fupan", "深度复盘"],
+	"/portfolio/risk": ["risk", "fk", "fengkong", "组合风险"],
 	"/system": ["system", "xt", "xitong", "health", "g r"],
 	"/system/settings": ["settings", "sz", "shezhi"],
 };
-
-const PINYIN_BOUNDARIES: ReadonlyArray<readonly [string, string]> = [
-	["a", "阿"],
-	["b", "芭"],
-	["c", "擦"],
-	["d", "搭"],
-	["e", "蛾"],
-	["f", "发"],
-	["g", "噶"],
-	["h", "哈"],
-	["j", "击"],
-	["k", "喀"],
-	["l", "垃"],
-	["m", "妈"],
-	["n", "拿"],
-	["o", "哦"],
-	["p", "啪"],
-	["q", "期"],
-	["r", "然"],
-	["s", "撒"],
-	["t", "塌"],
-	["w", "挖"],
-	["x", "昔"],
-	["y", "压"],
-	["z", "匝"],
-];
-
-const zhCollator = new Intl.Collator("zh-Hans-CN");
-
-function toPinyinInitials(text: string): string {
-	let result = "";
-	for (const ch of text) {
-		if (/[a-zA-Z0-9]/u.test(ch)) {
-			result += ch.toLowerCase();
-			continue;
-		}
-		if (ch < "\u4e00" || ch > "\u9fff") continue;
-		let matched = "";
-		for (let i = PINYIN_BOUNDARIES.length - 1; i >= 0; i--) {
-			const boundary = PINYIN_BOUNDARIES[i];
-			if (boundary && zhCollator.compare(ch, boundary[1]) >= 0) {
-				matched = boundary[0];
-				break;
-			}
-		}
-		result += matched;
-	}
-	return result;
-}
 
 function readRecentVisits(): RecentVisit[] {
 	try {
@@ -228,8 +178,11 @@ export function CommandPaletteWorkflow({
 				description: "前往手工账本打开真实成交录入工作台",
 				keywords: ["trade", "manual", "chengjiao", "shougong"],
 				onSelect: () => {
-					void navigate({ to: "/portfolio/manual" });
-					onActionFeedback("已跳转手工账本，可录入真实手工成交");
+					void navigate({
+						to: "/portfolio/accounts",
+						search: { tab: "manual", account_id: undefined, session_id: undefined },
+					});
+					onActionFeedback("已跳转三账户账本（手工账本），可录入真实手工成交");
 				},
 			},
 			{

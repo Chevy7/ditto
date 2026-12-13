@@ -55,7 +55,7 @@ export function AccountReviewReturnStrip({ reviewId }: { readonly reviewId: stri
 					</span>
 				)}
 				<a
-					href={`/portfolio/reviews?id=${encodeURIComponent(reviewId.trim())}`}
+					href={`/portfolio/review?id=${encodeURIComponent(reviewId.trim())}`}
 					className="font-medium text-(--color-accent) underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2"
 				>
 					返回复盘

@@ -360,7 +360,7 @@ export function HomePage({
 											自选清单 →
 										</Link>
 										<Link
-											to="/portfolio/review"
+											to="/portfolio/signals"
 											className="text-(--color-foreground-secondary) underline underline-offset-2"
 										>
 											信号执行 →
@@ -501,7 +501,7 @@ export function HomePage({
 													>
 														<div className="min-w-0">
 															<Link
-																to="/portfolio/review"
+																to="/portfolio/signals"
 																className="font-medium text-(--color-foreground) hover:text-(--text-link)"
 															>
 																{sig.strategy_name}

@@ -1,9 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { LineChart } from "@/components/chart/line-chart";
+import { ChartCockpit, type CockpitBar } from "@/components/chart";
 import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { IdentityText } from "@/components/ui/identity-text";
-import type { SparklinePoint } from "@/types";
 import type { ManualAccountHistory, ManualHistoryQueryIdentity, ManualLedgerRevision } from "../api/manual-accounts";
 import { AccountComparisonEntry, type ComparisonFocusKind } from "./account-comparison-entry";
 import { AccountHistoryRiskPanel } from "./account-history-risk-panel";
@@ -54,7 +53,7 @@ function shiftDate(isoDate: string, days: number): string {
 	return parsed.toISOString().slice(0, 10);
 }
 
-function firstSegmentCurve(history: Pick<ManualAccountHistory, "points" | "segments">): readonly SparklinePoint[] {
+function firstSegmentCurve(history: Pick<ManualAccountHistory, "points" | "segments">): readonly CockpitBar[] {
 	if (history.segments.length === 0) return [];
 	const first = history.segments[0];
 	if (first === undefined) return [];
@@ -67,9 +66,16 @@ function firstSegmentCurve(history: Pick<ManualAccountHistory, "points" | "segme
 				point.on_date <= first.end_date,
 		)
 		.map((point) => ({
-			time: point.on_date,
-			value: Number(point.cumulative_return) * 100,
+			time: Math.floor(Date.parse(`${point.on_date}T00:00:00Z`) / 1000),
+			close: Number(point.cumulative_return) * 100,
+			volume: null,
 		}));
+}
+
+function accountSeriesColor(kind?: "manual" | "paper" | "model"): string {
+	if (kind === "model") return "var(--chart-combo-model)";
+	if (kind === "paper") return "var(--chart-combo-paper)";
+	return "var(--chart-combo-manual)";
 }
 
 const FALLBACK_IDENTITY: ManualHistoryQueryIdentity = {
@@ -280,10 +286,9 @@ export function AccountHistoryResult({
 	readonly reviewContext?: AccountReviewEntryContext | undefined;
 }) {
 	const curve = firstSegmentCurve(history);
-	// 事后复盘入口（票 778）：本期间+本次重放 result_id 作为预填证据；与
-	// 事前信号复核（/portfolio/review）职责分开。
+	// 事后复盘入口：跳转 /portfolio/review 深度复盘驾驶舱，携带账户+期间+result_id 预填。
 	const reviewHref = reviewContext
-		? `/portfolio/reviews?account_kind=${encodeURIComponent(reviewContext.accountKind)}&account_id=${encodeURIComponent(
+		? `/portfolio/review?account_kind=${encodeURIComponent(reviewContext.accountKind)}&account_id=${encodeURIComponent(
 				reviewContext.accountId,
 			)}${
 				reviewContext.sessionId ? `&session_id=${encodeURIComponent(reviewContext.sessionId)}` : ""
@@ -342,7 +347,26 @@ export function AccountHistoryResult({
 			{curve.length >= 2 ? (
 				<section aria-label="首段累计收益曲线">
 					<p className="mb-1 text-xs text-(--color-foreground-secondary)">首段累计收益（%）</p>
-					<LineChart data={curve} height={180} showAxes />
+					<ChartCockpit
+						chartId={`account-history-${history.result_id}`}
+						rangeId={`account-history-${history.result_id}`}
+						ariaLabel="首段累计收益曲线"
+						series={[
+							{
+								id: "cumulative_return",
+								label: "累计收益 (%)",
+								color: accountSeriesColor(reviewContext?.accountKind),
+								bars: curve,
+								format: (v) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`,
+							},
+						]}
+						height={200}
+						identity={{
+							dataSourceName: `${history.method} · ${history.valuation_policy_version}`,
+							asOfIso: history.end_date,
+							snapshotId: history.data_version_ids.join(","),
+						}}
+					/>
 				</section>
 			) : (
 				<p className="text-xs text-(--color-foreground-tertiary)">

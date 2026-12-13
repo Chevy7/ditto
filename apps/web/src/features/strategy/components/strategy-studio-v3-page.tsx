@@ -1,0 +1,1034 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ChartCockpit } from "@/components/chart";
+import { BACKTEST_EXECUTION_STAGES, StageProgressBar } from "@/components/data";
+import { Button } from "@/components/ui/button";
+import {
+	activateStrategyV3,
+	archiveStrategyV3,
+	cloneStrategyV3,
+	diffStrategyV3,
+	type FastScreenResponse,
+	getStrategyV3,
+	runStrategyV3FastScreen,
+	runStrategyV3FullBacktest,
+	type StrategyV3FullBacktestResponse,
+	type StrategyV3Response,
+	strategyV3Keys,
+	type UpdateStrategyV3Body,
+	updateStrategyV3,
+} from "../api/strategy-v3";
+
+export interface StrategyStudioV3PageProps {
+	readonly strategyId: string;
+}
+
+const INPUT_CLASS =
+	"w-full rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2.5 py-1.5 font-data text-sm text-(--color-foreground) disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-(--border-focus)";
+
+function isoDateDaysAgo(days: number): string {
+	const d = new Date(Date.now() + 8 * 60 * 60 * 1000);
+	d.setUTCDate(d.getUTCDate() - days);
+	return d.toISOString().slice(0, 10);
+}
+
+function isoDateToUnix(iso: string): number {
+	return Math.floor(Date.parse(`${iso}T00:00:00Z`) / 1000);
+}
+
+export function StrategyStudioV3Page({ strategyId }: StrategyStudioV3PageProps) {
+	const navigate = useNavigate();
+	const queryClient = useQueryClient();
+
+	const specQuery = useQuery({
+		queryKey: strategyV3Keys.detail(strategyId),
+		queryFn: () => getStrategyV3(strategyId),
+	});
+
+	const diffQuery = useQuery({
+		queryKey: strategyV3Keys.diff(strategyId),
+		queryFn: () => diffStrategyV3(strategyId),
+		enabled: Boolean(specQuery.data),
+	});
+
+	const [draft, setDraft] = useState<StrategyV3Response | null>(null);
+	const [dirty, setDirty] = useState(false);
+	const [startDate, setStartDate] = useState(() => isoDateDaysAgo(365));
+	const [endDate, setEndDate] = useState(() => isoDateDaysAgo(0));
+	const [paperPriceMode, setPaperPriceMode] = useState<"next_open" | "next_vwap">("next_open");
+	const [feedback, setFeedback] = useState<{ readonly kind: "ok" | "error"; readonly text: string } | null>(null);
+
+	// Dual-speed backtest state with AbortController cancellation
+	const abortRef = useRef<AbortController | null>(null);
+	const [runningKind, setRunningKind] = useState<"fast" | "full" | null>(null);
+	const [stageIndex, setStageIndex] = useState(0);
+	const [fastResult, setFastResult] = useState<FastScreenResponse | null>(null);
+	const [fullResult, setFullResult] = useState<StrategyV3FullBacktestResponse | null>(null);
+
+	useEffect(() => {
+		if (specQuery.data && (!dirty || draft?.strategy_id !== specQuery.data.strategy_id)) {
+			setDraft(specQuery.data);
+			setPaperPriceMode(specQuery.data.paper_price_mode);
+			setDirty(false);
+		}
+	}, [dirty, draft?.strategy_id, specQuery.data]);
+
+	useEffect(() => {
+		return () => {
+			abortRef.current?.abort();
+		};
+	}, []);
+
+	const isDraft = draft?.state === "draft";
+	const diffBlocks = useMemo(() => new Set((diffQuery.data?.diffs ?? []).map((d) => d.block)), [diffQuery.data?.diffs]);
+
+	const patchDraft = (updater: (prev: StrategyV3Response) => StrategyV3Response) => {
+		setDraft((prev) => (prev ? updater(prev) : prev));
+		setDirty(true);
+	};
+
+	const saveMutation = useMutation({
+		mutationFn: async (current: StrategyV3Response) => {
+			const body: UpdateStrategyV3Body = {
+				name: current.name,
+				description: current.description,
+				universe: {
+					...current.universe,
+					instrument_ids: current.universe.instrument_ids ? [...current.universe.instrument_ids] : null,
+					allowed_boards: current.universe.allowed_boards ? [...current.universe.allowed_boards] : null,
+				},
+				alpha: {
+					...current.alpha,
+					factors: current.alpha.factors.map((f) => ({ ...f })),
+					filter_rules: current.alpha.filter_rules ? current.alpha.filter_rules.map((r) => ({ ...r })) : null,
+				},
+				regime: { ...current.regime },
+				allocation: { ...current.allocation },
+				execution: { ...current.execution },
+				auto_follow_paper: current.auto_follow_paper,
+				paper_price_mode: current.paper_price_mode,
+			};
+			return updateStrategyV3(strategyId, body);
+		},
+		onSuccess: (updated) => {
+			setDraft(updated);
+			setDirty(false);
+			setFeedback({
+				kind: "ok",
+				text: `已保存草稿 v${updated.version}（spec_hash ${updated.spec_hash.slice(0, 12)}）。`,
+			});
+			void queryClient.invalidateQueries({ queryKey: strategyV3Keys.all });
+		},
+		onError: (err) => {
+			setFeedback({ kind: "error", text: `保存草稿失败：${err instanceof Error ? err.message : String(err)}` });
+		},
+	});
+
+	const activateMutation = useMutation({
+		mutationFn: () =>
+			activateStrategyV3(strategyId, {
+				auto_follow_paper: true,
+				paper_price_mode: paperPriceMode,
+			}),
+		onSuccess: (activated) => {
+			setDraft(activated);
+			setDirty(false);
+			setFeedback({
+				kind: "ok",
+				text: `策略已激活（Active）并开启 Paper 自动跟跑（${activated.paper_price_mode}）；每晚 Wave 2 后自动生成次日信号。`,
+			});
+			void queryClient.invalidateQueries({ queryKey: strategyV3Keys.all });
+		},
+		onError: (err) => {
+			setFeedback({ kind: "error", text: `激活失败：${err instanceof Error ? err.message : String(err)}` });
+		},
+	});
+
+	const archiveMutation = useMutation({
+		mutationFn: () => archiveStrategyV3(strategyId),
+		onSuccess: (archived) => {
+			setDraft(archived);
+			setDirty(false);
+			setFeedback({ kind: "ok", text: "策略已归档（Archived），不再参与盘后信号生成。" });
+			void queryClient.invalidateQueries({ queryKey: strategyV3Keys.all });
+		},
+		onError: (err) => {
+			setFeedback({ kind: "error", text: `归档失败：${err instanceof Error ? err.message : String(err)}` });
+		},
+	});
+
+	const cloneMutation = useMutation({
+		mutationFn: () => cloneStrategyV3(strategyId, {}),
+		onSuccess: (cloned) => {
+			setFeedback({ kind: "ok", text: `已克隆为新草稿 ${cloned.strategy_id}（v${cloned.version}）。` });
+			void queryClient.invalidateQueries({ queryKey: strategyV3Keys.all });
+			void navigate({ to: "/research/strategies/$id", params: { id: cloned.strategy_id } });
+		},
+		onError: (err) => {
+			setFeedback({ kind: "error", text: `克隆失败：${err instanceof Error ? err.message : String(err)}` });
+		},
+	});
+
+	const handleRunBacktest = async (kind: "fast" | "full") => {
+		abortRef.current?.abort();
+		const controller = new AbortController();
+		abortRef.current = controller;
+		setRunningKind(kind);
+		setStageIndex(1);
+		setFeedback(null);
+
+		try {
+			if (kind === "fast") {
+				const res = await runStrategyV3FastScreen(
+					strategyId,
+					{ start_date: startDate, end_date: endDate, initial_cash: 1_000_000, record_trial: true },
+					controller.signal,
+				);
+				setFastResult(res);
+				setStageIndex(BACKTEST_EXECUTION_STAGES.length - 1);
+				setFeedback({
+					kind: "ok",
+					text: `极速初筛完成（${res.elapsed_ms.toFixed(0)}ms）：年化 ${res.annual_return_pct.toFixed(2)}% · Sharpe ${res.sharpe.toFixed(2)} · 回撤 ${res.max_drawdown_pct.toFixed(2)}%。`,
+				});
+			} else {
+				const res = await runStrategyV3FullBacktest(
+					strategyId,
+					{
+						start_date: startDate,
+						end_date: endDate,
+						initial_cash: 1_000_000,
+						include_walk_forward: true,
+						include_capacity_curve: true,
+						capital_tiers: [500_000, 2_000_000, 10_000_000],
+					},
+					controller.signal,
+				);
+				setFullResult(res);
+				setFastResult(res.screen);
+				setStageIndex(BACKTEST_EXECUTION_STAGES.length - 1);
+				setFeedback({
+					kind: "ok",
+					text: `写实终验完成：年化 ${res.screen.annual_return_pct.toFixed(2)}% · Sharpe ${res.screen.sharpe.toFixed(2)} · DSR 显著概率 ${(res.screen.dsr.deflated_sharpe_prob * 100).toFixed(1)}%。`,
+				});
+			}
+		} catch (err) {
+			if (controller.signal.aborted) {
+				setFeedback({ kind: "ok", text: "已取消正在运行的回测任务。" });
+			} else {
+				setFeedback({ kind: "error", text: `回测执行失败：${err instanceof Error ? err.message : String(err)}` });
+			}
+		} finally {
+			setRunningKind(null);
+		}
+	};
+
+	const activeScreen = fullResult?.screen ?? fastResult;
+	const navBars = useMemo(
+		() =>
+			(activeScreen?.nav_series ?? []).map(([iso, nav]) => ({
+				time: isoDateToUnix(iso),
+				close: nav,
+				volume: null,
+			})),
+		[activeScreen?.nav_series],
+	);
+
+	if (specQuery.isLoading || !draft) {
+		return (
+			<div className="p-(--density-panel-padding) text-xs text-(--color-foreground-secondary)">
+				正在加载 5 积木 Strategy Studio…
+			</div>
+		);
+	}
+
+	if (specQuery.isError) {
+		return (
+			<div role="alert" className="p-(--density-panel-padding) text-xs text-(--risk-critical-fg)">
+				读取策略失败：{String(specQuery.error)}
+			</div>
+		);
+	}
+
+	const blockCardClass = (blockName: string) =>
+		`rounded-(--radius-md) border p-3 ${
+			diffBlocks.has(blockName)
+				? "border-(--brand-accent) bg-(--color-surface-1)"
+				: "border-(--color-border-subtle) bg-(--color-surface-1)"
+		}`;
+
+	return (
+		<div data-testid="strategy-studio-v3-page" className="grid gap-(--density-gutter) p-(--density-panel-padding)">
+			{/* Top bar */}
+			<header className="flex flex-wrap items-center justify-between gap-3 border-b border-(--color-border-subtle) pb-3">
+				<div>
+					<div className="flex flex-wrap items-center gap-2">
+						<Link
+							to="/research/strategies"
+							className="text-xs text-(--color-foreground-secondary) hover:text-(--color-foreground)"
+						>
+							← 策略库
+						</Link>
+						<h1 className="text-lg font-semibold text-(--color-foreground)">{draft.name}</h1>
+						<span
+							data-testid="strategy-v3-state-pill"
+							className={`rounded-(--radius-sm) border px-2 py-0.5 text-xs font-medium ${
+								draft.state === "active"
+									? "border-(--model-stable-fg)/40 bg-(--model-stable-bg) text-(--model-stable-fg)"
+									: "border-(--color-border-subtle) bg-(--color-surface-strip) text-(--color-foreground)"
+							}`}
+						>
+							{draft.state.toUpperCase()} · v{draft.version}
+						</span>
+						<span className="font-data text-xs text-(--color-foreground-secondary)">
+							#{draft.spec_hash.slice(0, 10)}
+						</span>
+					</div>
+					<p className="mt-0.5 text-xs text-(--color-foreground-secondary)">
+						{draft.source_screener_id ? `源自选股器 ${draft.source_screener_id} · ` : ""}
+						{draft.auto_follow_paper ? `Paper 自动跟跑已开启（${draft.paper_price_mode}）` : "Paper 自动跟跑未开启"}
+					</p>
+				</div>
+
+				<div className="flex flex-wrap items-center gap-2">
+					<input
+						aria-label="回测开始日"
+						type="date"
+						value={startDate}
+						onChange={(e) => setStartDate(e.currentTarget.value)}
+						className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2 py-1 font-data text-xs text-(--color-foreground)"
+					/>
+					<input
+						aria-label="回测结束日"
+						type="date"
+						value={endDate}
+						onChange={(e) => setEndDate(e.currentTarget.value)}
+						className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2 py-1 font-data text-xs text-(--color-foreground)"
+					/>
+					<Button
+						size="sm"
+						variant="secondary"
+						disabled={runningKind !== null}
+						onClick={() => void handleRunBacktest("fast")}
+						data-testid="strategy-v3-fast-screen"
+					>
+						⚡ 3 秒极速初筛
+					</Button>
+					<Button
+						size="sm"
+						variant="secondary"
+						disabled={runningKind !== null}
+						onClick={() => void handleRunBacktest("full")}
+						data-testid="strategy-v3-full-backtest"
+					>
+						🎯 20 秒写实终验
+					</Button>
+					{isDraft && (
+						<>
+							<Button
+								size="sm"
+								variant="secondary"
+								disabled={!dirty || saveMutation.isPending}
+								onClick={() => saveMutation.mutate(draft)}
+								data-testid="strategy-v3-save"
+							>
+								{saveMutation.isPending ? "保存中…" : "保存草稿"}
+							</Button>
+							<select
+								aria-label="Paper 跟跑撮合价"
+								value={paperPriceMode}
+								onChange={(e) => setPaperPriceMode(e.currentTarget.value as "next_open" | "next_vwap")}
+								className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-1) px-2 py-1 text-xs text-(--color-foreground)"
+							>
+								<option value="next_open">Paper: 次日开盘价</option>
+								<option value="next_vwap">Paper: 次日 VWAP</option>
+							</select>
+							<Button
+								size="sm"
+								variant="default"
+								disabled={activateMutation.isPending}
+								onClick={() => activateMutation.mutate()}
+								data-testid="strategy-v3-activate"
+							>
+								一键激活并开启 Paper 自动跟跑
+							</Button>
+						</>
+					)}
+					{draft.state !== "archived" && (
+						<Button
+							size="sm"
+							variant="secondary"
+							disabled={archiveMutation.isPending}
+							onClick={() => archiveMutation.mutate()}
+							data-testid="strategy-v3-archive"
+						>
+							归档
+						</Button>
+					)}
+					<Button
+						size="sm"
+						variant="secondary"
+						disabled={cloneMutation.isPending}
+						onClick={() => cloneMutation.mutate()}
+						data-testid="strategy-v3-clone"
+					>
+						克隆为新草稿
+					</Button>
+				</div>
+			</header>
+
+			{runningKind !== null && (
+				<StageProgressBar
+					title={
+						runningKind === "fast" ? "Track 1 向量化极速初筛" : "Track 2 写实事件终验（冲击成本 + Walk-Forward + 容量）"
+					}
+					stages={BACKTEST_EXECUTION_STAGES}
+					currentStage={BACKTEST_EXECUTION_STAGES[stageIndex]?.id ?? "loading_data"}
+					progressPct={Math.round(((stageIndex + 1) / BACKTEST_EXECUTION_STAGES.length) * 100)}
+					cancellable
+					onCancel={() => abortRef.current?.abort()}
+				/>
+			)}
+
+			{feedback && (
+				<div
+					role={feedback.kind === "error" ? "alert" : "status"}
+					data-testid="strategy-v3-feedback"
+					className={`rounded-(--radius-sm) border px-3 py-2 text-xs ${
+						feedback.kind === "error"
+							? "border-(--risk-critical-fg) bg-(--risk-critical-bg) text-(--risk-critical-fg)"
+							: "border-(--color-border-subtle) bg-(--color-surface-strip) text-(--color-foreground)"
+					}`}
+				>
+					{feedback.text}
+				</div>
+			)}
+
+			{!isDraft && (
+				<div className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-2 text-xs text-(--color-foreground-secondary)">
+					当前版本处于 <strong>{draft.state.toUpperCase()}</strong> 冻结态，5
+					积木配置为只读；如需迭代参数请点击右上角「克隆为新草稿」。
+				</div>
+			)}
+
+			{/* Parent-version automatic field diff highlight strip */}
+			{diffQuery.data && diffQuery.data.diffs.length > 0 && (
+				<section
+					aria-label="相对父版本差异"
+					data-testid="strategy-v3-parent-diff"
+					className="rounded-(--radius-md) border border-(--brand-accent)/50 bg-(--color-surface-strip) p-3 text-xs"
+				>
+					<h2 className="font-semibold text-(--color-foreground)">
+						相对父版本 v{diffQuery.data.parent_version} 共变更 {diffQuery.data.diffs.length} 项字段
+					</h2>
+					<ul className="mt-1.5 grid gap-1 sm:grid-cols-2">
+						{diffQuery.data.diffs.map((item) => (
+							<li key={`${item.block}.${item.path}`} className="font-data text-(--color-foreground-secondary)">
+								<span className="text-(--color-foreground)">
+									{item.block}.{item.path}
+								</span>
+								: {JSON.stringify(item.before)} → <strong>{JSON.stringify(item.after)}</strong>
+							</li>
+						))}
+					</ul>
+				</section>
+			)}
+
+			{/* 5-Block visual editor */}
+			<div className="grid gap-3 lg:grid-cols-2">
+				{/* Block 1 */}
+				<section aria-label="Block 1 资产池与排雷" className={blockCardClass("universe")}>
+					<div className="mb-2 flex items-center justify-between">
+						<h2 className="text-sm font-semibold text-(--color-foreground)">1. Universe & Mask（资产池与排雷）</h2>
+						{diffBlocks.has("universe") && (
+							<span className="rounded-(--radius-sm) bg-(--brand-accent) px-1.5 py-0.5 text-xs text-(--brand-accent-fg)">
+								较父版有改动
+							</span>
+						)}
+					</div>
+					<div className="grid gap-2 sm:grid-cols-3 text-xs">
+						<label className="grid gap-1 text-(--color-foreground-secondary)">
+							资产类别
+							<select
+								disabled={!isDraft}
+								value={draft.universe.asset_class}
+								onChange={(e) => {
+									const assetClass = e.currentTarget.value as "stock" | "etf";
+									patchDraft((p) => ({
+										...p,
+										universe: { ...p.universe, asset_class: assetClass },
+									}));
+								}}
+								className={INPUT_CLASS}
+							>
+								<option value="stock">A 股</option>
+								<option value="etf">ETF</option>
+							</select>
+						</label>
+						<label className="grid gap-1 text-(--color-foreground-secondary)">
+							最小上市天数
+							<input
+								disabled={!isDraft}
+								type="number"
+								value={draft.universe.min_listing_days}
+								onChange={(e) => {
+									const days = Number(e.currentTarget.value) || 0;
+									patchDraft((p) => ({
+										...p,
+										universe: { ...p.universe, min_listing_days: days },
+									}));
+								}}
+								className={INPUT_CLASS}
+							/>
+						</label>
+						<label className="grid gap-1 text-(--color-foreground-secondary)">
+							最小 20 日均成交额
+							<input
+								disabled={!isDraft}
+								type="number"
+								value={draft.universe.min_adv_20d}
+								onChange={(e) => {
+									const adv = Number(e.currentTarget.value) || 0;
+									patchDraft((p) => ({
+										...p,
+										universe: { ...p.universe, min_adv_20d: adv },
+									}));
+								}}
+								className={INPUT_CLASS}
+							/>
+						</label>
+					</div>
+					<div className="mt-2 flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-(--color-foreground-secondary)">
+						{(
+							[
+								["exclude_st", "排除 ST"],
+								["exclude_suspended", "排除停牌"],
+								["exclude_one_word_limit", "排除一字板"],
+								["exclude_recent_unlock_30d", "30日解禁排雷"],
+								["exclude_recent_holder_reduce_30d", "30日减持排雷"],
+								["exclude_recent_earnings_loss_30d", "30日预亏排雷"],
+							] as const
+						).map(([key, label]) => (
+							<label key={key} className="inline-flex items-center gap-1.5">
+								<input
+									type="checkbox"
+									disabled={!isDraft}
+									checked={draft.universe[key]}
+									onChange={(e) => {
+										const checked = e.currentTarget.checked;
+										patchDraft((p) => ({
+											...p,
+											universe: { ...p.universe, [key]: checked },
+										}));
+									}}
+								/>
+								{label}
+							</label>
+						))}
+					</div>
+				</section>
+
+				{/* Block 2 */}
+				<section aria-label="Block 2 打分与排序" className={blockCardClass("alpha")}>
+					<div className="mb-2 flex items-center justify-between">
+						<h2 className="text-sm font-semibold text-(--color-foreground)">
+							2. Alpha / Ranking（多因子打分与中性化）
+						</h2>
+						{diffBlocks.has("alpha") && (
+							<span className="rounded-(--radius-sm) bg-(--brand-accent) px-1.5 py-0.5 text-xs text-(--brand-accent-fg)">
+								较父版有改动
+							</span>
+						)}
+					</div>
+					<div className="grid gap-2 text-xs">
+						<label className="grid gap-1 text-(--color-foreground-secondary)">
+							复合打分公式（DSL）
+							<input
+								disabled={!isDraft}
+								value={draft.alpha.composite_expression}
+								onChange={(e) => {
+									const expr = e.currentTarget.value;
+									patchDraft((p) => ({
+										...p,
+										alpha: { ...p.alpha, composite_expression: expr },
+									}));
+								}}
+								className={INPUT_CLASS}
+							/>
+						</label>
+						<div className="grid gap-2 sm:grid-cols-3">
+							<label className="grid gap-1 text-(--color-foreground-secondary)">
+								合成方式
+								<select
+									disabled={!isDraft}
+									value={draft.alpha.combine_method}
+									onChange={(e) => {
+										const method = e.currentTarget.value as StrategyV3Response["alpha"]["combine_method"];
+										patchDraft((p) => ({
+											...p,
+											alpha: {
+												...p.alpha,
+												combine_method: method,
+											},
+										}));
+									}}
+									className={INPUT_CLASS}
+								>
+									<option value="equal_weight">等权</option>
+									<option value="ic_weighted">IC 加权</option>
+									<option value="ic_ir_weighted">ICIR 加权</option>
+								</select>
+							</label>
+							<label className="grid gap-1 text-(--color-foreground-secondary)">
+								标准化
+								<select
+									disabled={!isDraft}
+									value={draft.alpha.standardize}
+									onChange={(e) => {
+										const standardize = e.currentTarget.value as StrategyV3Response["alpha"]["standardize"];
+										patchDraft((p) => ({
+											...p,
+											alpha: {
+												...p.alpha,
+												standardize,
+											},
+										}));
+									}}
+									className={INPUT_CLASS}
+								>
+									<option value="zscore">Z-Score</option>
+									<option value="rank">Rank 秩</option>
+									<option value="none">不处理</option>
+								</select>
+							</label>
+							<label className="grid gap-1 text-(--color-foreground-secondary)">
+								Top-K 候选
+								<input
+									disabled={!isDraft}
+									type="number"
+									min={1}
+									value={draft.alpha.top_k}
+									onChange={(e) => {
+										const topK = Math.max(1, Number(e.currentTarget.value) || 1);
+										patchDraft((p) => ({
+											...p,
+											alpha: { ...p.alpha, top_k: topK },
+										}));
+									}}
+									className={INPUT_CLASS}
+								/>
+							</label>
+						</div>
+						<div className="flex flex-wrap gap-4 text-(--color-foreground-secondary)">
+							<label className="inline-flex items-center gap-1.5">
+								<input
+									type="checkbox"
+									disabled={!isDraft}
+									checked={draft.alpha.neutralize_industry}
+									onChange={(e) => {
+										const checked = e.currentTarget.checked;
+										patchDraft((p) => ({
+											...p,
+											alpha: { ...p.alpha, neutralize_industry: checked },
+										}));
+									}}
+								/>
+								申万行业中性化
+							</label>
+							<label className="inline-flex items-center gap-1.5">
+								<input
+									type="checkbox"
+									disabled={!isDraft}
+									checked={draft.alpha.neutralize_size}
+									onChange={(e) => {
+										const checked = e.currentTarget.checked;
+										patchDraft((p) => ({
+											...p,
+											alpha: { ...p.alpha, neutralize_size: checked },
+										}));
+									}}
+								/>
+								市值中性化
+							</label>
+						</div>
+					</div>
+				</section>
+
+				{/* Block 3 */}
+				<section aria-label="Block 3 宏观与择时滤网" className={blockCardClass("regime")}>
+					<div className="mb-2 flex items-center justify-between">
+						<h2 className="text-sm font-semibold text-(--color-foreground)">
+							3. Regime & Exit Overlay（宏观滤网与止损）
+						</h2>
+						{diffBlocks.has("regime") && (
+							<span className="rounded-(--radius-sm) bg-(--brand-accent) px-1.5 py-0.5 text-xs text-(--brand-accent-fg)">
+								较父版有改动
+							</span>
+						)}
+					</div>
+					<div className="grid gap-2 sm:grid-cols-2 text-xs">
+						<label className="grid gap-1 text-(--color-foreground-secondary)">
+							宏观状态滤网
+							<select
+								disabled={!isDraft}
+								value={draft.regime.macro_regime_filter}
+								onChange={(e) => {
+									const filterVal = e.currentTarget.value as StrategyV3Response["regime"]["macro_regime_filter"];
+									patchDraft((p) => ({
+										...p,
+										regime: {
+											...p.regime,
+											macro_regime_filter: filterVal,
+										},
+									}));
+								}}
+								className={INPUT_CLASS}
+							>
+								<option value="none">不启用</option>
+								<option value="risk_on_only">仅 Risk-On 做多</option>
+								<option value="defensive_cash">防御期切现金</option>
+							</select>
+						</label>
+						<label className="grid gap-1 text-(--color-foreground-secondary)">
+							市场宽度下限（%）
+							<input
+								disabled={!isDraft}
+								type="number"
+								placeholder="留空不限"
+								value={draft.regime.breadth_min_pct ?? ""}
+								onChange={(e) => {
+									const raw = e.currentTarget.value;
+									patchDraft((p) => ({
+										...p,
+										regime: {
+											...p.regime,
+											breadth_min_pct: raw === "" ? null : Number(raw),
+										},
+									}));
+								}}
+								className={INPUT_CLASS}
+							/>
+						</label>
+						<label className="grid gap-1 text-(--color-foreground-secondary)">
+							移动止损（比例，如 0.1 = 10%）
+							<input
+								disabled={!isDraft}
+								type="number"
+								step="0.01"
+								placeholder="留空不启"
+								value={draft.regime.trailing_stop_pct ?? ""}
+								onChange={(e) => {
+									const raw = e.currentTarget.value;
+									patchDraft((p) => ({
+										...p,
+										regime: {
+											...p.regime,
+											trailing_stop_pct: raw === "" ? null : Number(raw),
+										},
+									}));
+								}}
+								className={INPUT_CLASS}
+							/>
+						</label>
+						<label className="flex items-center gap-2 self-end pb-1.5 text-(--color-foreground-secondary)">
+							<input
+								type="checkbox"
+								disabled={!isDraft}
+								checked={draft.regime.april_small_cap_empty}
+								onChange={(e) => {
+									const checked = e.currentTarget.checked;
+									patchDraft((p) => ({
+										...p,
+										regime: { ...p.regime, april_small_cap_empty: checked },
+									}));
+								}}
+							/>
+							四月财报季小市值空仓规则
+						</label>
+					</div>
+				</section>
+
+				{/* Block 4 */}
+				<section aria-label="Block 4 权重与 Buffer 缓冲换仓" className={blockCardClass("allocation")}>
+					<div className="mb-2 flex items-center justify-between">
+						<h2 className="text-sm font-semibold text-(--color-foreground)">
+							4. Allocation & Buffer Rebalance（权重与缓冲换仓）
+						</h2>
+						{diffBlocks.has("allocation") && (
+							<span className="rounded-(--radius-sm) bg-(--brand-accent) px-1.5 py-0.5 text-xs text-(--brand-accent-fg)">
+								较父版有改动
+							</span>
+						)}
+					</div>
+					<div className="grid gap-2 sm:grid-cols-3 text-xs">
+						<label className="grid gap-1 text-(--color-foreground-secondary)">
+							配权算法
+							<select
+								disabled={!isDraft}
+								value={draft.allocation.allocation_method}
+								onChange={(e) => {
+									const method = e.currentTarget.value as StrategyV3Response["allocation"]["allocation_method"];
+									patchDraft((p) => ({
+										...p,
+										allocation: {
+											...p.allocation,
+											allocation_method: method,
+										},
+									}));
+								}}
+								className={INPUT_CLASS}
+							>
+								<option value="equal_weight">等权 Equal Weight</option>
+								<option value="inverse_vol">波动率倒数 Inverse Vol</option>
+								<option value="risk_parity">风险平价 Risk Parity (ERC)</option>
+								<option value="score_weight">得分加权</option>
+							</select>
+						</label>
+						<label className="grid gap-1 text-(--color-foreground-secondary)">
+							调仓周期
+							<select
+								disabled={!isDraft}
+								value={draft.allocation.rebalance_freq}
+								onChange={(e) => {
+									const freq = e.currentTarget.value as StrategyV3Response["allocation"]["rebalance_freq"];
+									patchDraft((p) => ({
+										...p,
+										allocation: {
+											...p.allocation,
+											rebalance_freq: freq,
+										},
+									}));
+								}}
+								className={INPUT_CLASS}
+							>
+								<option value="daily">日度</option>
+								<option value="weekly">周度</option>
+								<option value="monthly">月度</option>
+							</select>
+						</label>
+						<label className="grid gap-1 text-(--color-foreground-secondary)">
+							单票权重上限
+							<input
+								disabled={!isDraft}
+								type="number"
+								step="0.05"
+								value={draft.allocation.max_single_weight}
+								onChange={(e) => {
+									const maxW = Number(e.currentTarget.value) || 0.25;
+									patchDraft((p) => ({
+										...p,
+										allocation: { ...p.allocation, max_single_weight: maxW },
+									}));
+								}}
+								className={INPUT_CLASS}
+							/>
+						</label>
+						<label className="grid gap-1 text-(--color-foreground-secondary)">
+							Buffer 买入秩 K₁ (≤K₁ 买)
+							<input
+								aria-label="Buffer 买入秩 K1"
+								disabled={!isDraft}
+								type="number"
+								min={1}
+								value={draft.allocation.enter_rank}
+								onChange={(e) => {
+									const enterRank = Math.max(1, Number(e.currentTarget.value) || 1);
+									patchDraft((p) => ({
+										...p,
+										allocation: { ...p.allocation, enter_rank: enterRank },
+									}));
+								}}
+								className={INPUT_CLASS}
+							/>
+						</label>
+						<label className="grid gap-1 text-(--color-foreground-secondary)">
+							Buffer 卖出秩 K₂ (&gt;K₂ 卖)
+							<input
+								aria-label="Buffer 卖出秩 K2"
+								disabled={!isDraft}
+								type="number"
+								min={1}
+								value={draft.allocation.exit_rank}
+								onChange={(e) => {
+									const exitRank = Math.max(1, Number(e.currentTarget.value) || 1);
+									patchDraft((p) => ({
+										...p,
+										allocation: { ...p.allocation, exit_rank: exitRank },
+									}));
+								}}
+								className={INPUT_CLASS}
+							/>
+						</label>
+						<div className="self-end pb-1.5 text-(--color-foreground-secondary)">
+							缓冲带 ({draft.allocation.enter_rank}, {draft.allocation.exit_rank}] 持仓保留降换手
+						</div>
+					</div>
+				</section>
+
+				{/* Block 5 */}
+				<section aria-label="Block 5 执行假设" className={`${blockCardClass("execution")} lg:col-span-2`}>
+					<div className="mb-2 flex items-center justify-between">
+						<h2 className="text-sm font-semibold text-(--color-foreground)">
+							5. Execution Assumptions（执行与冲击假设）
+						</h2>
+						{diffBlocks.has("execution") && (
+							<span className="rounded-(--radius-sm) bg-(--brand-accent) px-1.5 py-0.5 text-xs text-(--brand-accent-fg)">
+								较父版有改动
+							</span>
+						)}
+					</div>
+					<div className="grid gap-2 sm:grid-cols-4 text-xs">
+						<label className="grid gap-1 text-(--color-foreground-secondary)">
+							成交价口径
+							<select
+								disabled={!isDraft}
+								value={draft.execution.price_mode}
+								onChange={(e) => {
+									const priceMode = e.currentTarget.value as StrategyV3Response["execution"]["price_mode"];
+									patchDraft((p) => ({
+										...p,
+										execution: {
+											...p.execution,
+											price_mode: priceMode,
+										},
+									}));
+								}}
+								className={INPUT_CLASS}
+							>
+								<option value="next_open">次日开盘价 (next_open)</option>
+								<option value="next_vwap">次日均价 (next_vwap)</option>
+								<option value="close">当日收盘价 (close)</option>
+							</select>
+						</label>
+						<label className="grid gap-1 text-(--color-foreground-secondary)">
+							基础滑点 (bps)
+							<input
+								disabled={!isDraft}
+								type="number"
+								step="0.5"
+								value={draft.execution.base_slippage_bps}
+								onChange={(e) => {
+									const bps = Number(e.currentTarget.value) || 0;
+									patchDraft((p) => ({
+										...p,
+										execution: { ...p.execution, base_slippage_bps: bps },
+									}));
+								}}
+								className={INPUT_CLASS}
+							/>
+						</label>
+						<label className="grid gap-1 text-(--color-foreground-secondary)">
+							平方根冲击系数 Y
+							<input
+								disabled={!isDraft}
+								type="number"
+								step="0.05"
+								value={draft.execution.impact_y}
+								onChange={(e) => {
+									const impactY = Number(e.currentTarget.value) || 0;
+									patchDraft((p) => ({
+										...p,
+										execution: { ...p.execution, impact_y: impactY },
+									}));
+								}}
+								className={INPUT_CLASS}
+							/>
+						</label>
+						<label className="grid gap-1 text-(--color-foreground-secondary)">
+							ADV 参与率上限
+							<input
+								disabled={!isDraft}
+								type="number"
+								step="0.01"
+								value={draft.execution.max_adv_participation}
+								onChange={(e) => {
+									const cap = Number(e.currentTarget.value) || 0.05;
+									patchDraft((p) => ({
+										...p,
+										execution: { ...p.execution, max_adv_participation: cap },
+									}));
+								}}
+								className={INPUT_CLASS}
+							/>
+						</label>
+					</div>
+				</section>
+			</div>
+
+			{/* Inline Track 1 / Track 2 results */}
+			{activeScreen && (
+				<section
+					aria-label="策略回测验证结果"
+					data-testid="strategy-v3-backtest-results"
+					className="space-y-3 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-3"
+				>
+					<div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-6 text-xs">
+						{[
+							["累计收益", `${activeScreen.total_return_pct.toFixed(2)}%`],
+							["年化收益", `${activeScreen.annual_return_pct.toFixed(2)}%`],
+							["Sharpe", activeScreen.sharpe.toFixed(2)],
+							["最大回撤", `${activeScreen.max_drawdown_pct.toFixed(2)}%`],
+							["总换手", `${activeScreen.total_turnover.toFixed(2)}x`],
+							["DSR 显著概率", `${(activeScreen.dsr.deflated_sharpe_prob * 100).toFixed(1)}%`],
+						].map(([label, val]) => (
+							<div
+								key={label}
+								className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-strip) p-2"
+							>
+								<div className="text-(--color-foreground-secondary)">{label}</div>
+								<div className="mt-0.5 font-data text-base font-semibold tabular-nums text-(--color-foreground)">
+									{val}
+								</div>
+							</div>
+						))}
+					</div>
+
+					{navBars.length >= 2 && (
+						<ChartCockpit
+							chartId={`strategy-v3-nav-${strategyId}`}
+							rangeId={`strategy-v3-nav-${strategyId}`}
+							ariaLabel={`${draft.name} 净值曲线`}
+							series={[
+								{
+									id: "nav",
+									label: "策略净值",
+									color: "var(--chart-run-1)",
+									bars: navBars,
+									format: (v) => v.toFixed(4),
+								},
+							]}
+							height={260}
+							identity={{
+								dataSourceName: `StrategyV3 ${draft.strategy_id}@v${draft.version}`,
+								asOfIso: endDate,
+								snapshotId: draft.spec_hash,
+							}}
+						/>
+					)}
+
+					{fullResult?.walk_forward && (
+						<div className="text-xs text-(--color-foreground-secondary)">
+							Walk-Forward OOS 均值 Sharpe{" "}
+							<strong className="font-data text-(--color-foreground)">
+								{fullResult.walk_forward.oos_sharpe_mean.toFixed(2)}
+							</strong>{" "}
+							· 样本外正收益折占比{" "}
+							<strong className="font-data text-(--color-foreground)">
+								{(fullResult.walk_forward.oos_positive_fold_ratio * 100).toFixed(0)}%
+							</strong>
+							{fullResult.capacity && (
+								<>
+									{" "}
+									· 容量曲线{" "}
+									{fullResult.capacity.points
+										.map((pt) => `${(pt.capital_cny / 10_000).toFixed(0)}万→${pt.annual_return_pct.toFixed(1)}%`)
+										.join(" / ")}
+								</>
+							)}
+						</div>
+					)}
+				</section>
+			)}
+		</div>
+	);
+}

@@ -43,6 +43,12 @@ export interface ManualEventBody {
 	tax: number | string;
 	trade_date: string;
 	flow_position?: ManualFlowPosition | null;
+	planned_entry?: number | string | null;
+	planned_stop?: number | string | null;
+	planned_target?: number | string | null;
+	risk_1r?: number | string | null;
+	tags?: string[] | null;
+	signal_id?: string | null;
 }
 
 export interface CorrectManualEventBody {
@@ -94,6 +100,12 @@ export interface ManualAccountEvent {
 	readonly source: "manual_entry" | "file_import";
 	readonly tax: string;
 	readonly trade_date: string;
+	readonly planned_entry?: string | null;
+	readonly planned_stop?: string | null;
+	readonly planned_target?: string | null;
+	readonly risk_1r?: string | null;
+	readonly tags?: readonly string[];
+	readonly signal_id?: string | null;
 }
 
 export interface AccountCashSnapshot {

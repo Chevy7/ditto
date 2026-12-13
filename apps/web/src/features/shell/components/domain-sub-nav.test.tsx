@@ -36,12 +36,13 @@ describe("DomainSubNav", () => {
 		expect(screen.getByRole("link", { name: "市场总览" })).not.toHaveAttribute("aria-current");
 	});
 
-	it("renders all persistent Portfolio sub-navigation tabs including Manual ledger", () => {
-		mockUseLocation.mockReturnValue({ pathname: "/portfolio/manual" });
+	it("renders all persistent Portfolio sub-navigation tabs for v2 4-route IA", () => {
+		mockUseLocation.mockReturnValue({ pathname: "/portfolio/accounts" });
 		render(<DomainSubNav activeDomain="portfolio" />);
-		expect(screen.getByRole("link", { name: "手工账本" })).toHaveAttribute("aria-current", "page");
-		expect(screen.getByRole("link", { name: "Paper 模拟" })).toHaveAttribute("href", "/portfolio/paper");
-		expect(screen.getByRole("link", { name: "Model 目标" })).toHaveAttribute("href", "/portfolio/model");
+		expect(screen.getByRole("link", { name: "三账户账本" })).toHaveAttribute("aria-current", "page");
+		expect(screen.getByRole("link", { name: "今日信号" })).toHaveAttribute("href", "/portfolio/signals");
+		expect(screen.getByRole("link", { name: "深度复盘" })).toHaveAttribute("href", "/portfolio/review");
+		expect(screen.getByRole("link", { name: "组合风险" })).toHaveAttribute("href", "/portfolio/risk");
 	});
 
 	it("renders all persistent System sub-navigation tabs", () => {

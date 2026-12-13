@@ -55,7 +55,7 @@ describe("AccountHistoryResult 复盘入口（票 778）", () => {
 		const entry = screen.getByTestId("account-review-entry-paper");
 		expect(entry).toHaveAttribute(
 			"href",
-			"/portfolio/reviews?account_kind=paper&account_id=cmp-live-paper-main&session_id=cmp-live-paper-main-session&start_date=2026-03-02&end_date=2026-03-04&evidence=paper-history%3Asha256%3Aresult-1",
+			"/portfolio/review?account_kind=paper&account_id=cmp-live-paper-main&session_id=cmp-live-paper-main-session&start_date=2026-03-02&end_date=2026-03-04&evidence=paper-history%3Asha256%3Aresult-1",
 		);
 		expect(entry).toHaveTextContent("复盘本期间（2026-03-02 ~ 2026-03-04）");
 	});

@@ -1,0 +1,315 @@
+import type { components } from "@/api/generated/schema";
+import { apiClient } from "@/api/transport";
+
+export type StrategyV3Response = components["schemas"]["StrategyV3Response"];
+export type StrategyV3ListResponse = components["schemas"]["StrategyV3ListResponse"];
+export type StrategyV3DiffResponse = components["schemas"]["StrategyV3DiffResponse"];
+export type SpecFieldDiffResponse = components["schemas"]["SpecFieldDiffResponse"];
+export type CreateStrategyV3Body = components["schemas"]["CreateStrategyV3Body"];
+export type UpdateStrategyV3Body = components["schemas"]["UpdateStrategyV3Body"];
+export type ActivateStrategyV3Body = components["schemas"]["ActivateStrategyV3Body"];
+export type CloneStrategyV3Body = components["schemas"]["CloneStrategyV3Body"];
+export type RunStrategyV3FastScreenBody = components["schemas"]["RunStrategyV3FastScreenBody"];
+export type RunStrategyV3FullBacktestBody = components["schemas"]["RunStrategyV3FullBacktestBody"];
+export type FastScreenResponse = components["schemas"]["FastScreenResponse"];
+export type StrategyV3FullBacktestResponse = components["schemas"]["StrategyV3FullBacktestResponse"];
+export type StrategyLifecycleStateV3 = StrategyV3Response["state"];
+
+export interface StrategyV3Recipe {
+	readonly id: string;
+	readonly title: string;
+	readonly summary: string;
+	readonly buildPayload: (suffix: string) => CreateStrategyV3Body;
+}
+
+/** Built-in 3 starter recipes for 30-second cold-start validation (Blueprint §5.8). */
+export const CLASSIC_STRATEGY_V3_RECIPES: readonly StrategyV3Recipe[] = [
+	{
+		id: "etf-slope-r2-momentum",
+		title: "ETF 斜率R²动量轮动",
+		summary: "宽基与行业 ETF 20 日动量斜率轮动 + 缓冲换仓 K1=3 / K2=5 + 风险平价权重。",
+		buildPayload: (suffix) => ({
+			strategy_id: `etf-slope-r2-${suffix}`,
+			name: "ETF 斜率R²动量轮动",
+			description: "内置经典配方：ETF 20日动量斜率 + Buffer 缓冲换仓 + 风险平价",
+			universe: {
+				asset_class: "etf",
+				exclude_st: false,
+				exclude_suspended: true,
+				min_listing_days: 60,
+				exclude_one_word_limit: true,
+				allowed_boards: null,
+				min_adv_20d: 20_000_000,
+				exclude_recent_unlock_30d: false,
+				exclude_recent_holder_reduce_30d: false,
+				exclude_recent_earnings_loss_30d: false,
+			},
+			alpha: {
+				factors: [
+					{
+						name: "etf_mom_20",
+						expression: "ts_pct_change(close, 20)",
+						weight: 1,
+						direction: "desc",
+					},
+				],
+				composite_expression: "ts_pct_change(close, 20)",
+				combine_method: "equal_weight",
+				holding_period: 5,
+				winsorize_mad: 3,
+				standardize: "rank",
+				neutralize_industry: false,
+				neutralize_size: false,
+				top_k: 3,
+			},
+			regime: {
+				macro_regime_filter: "none",
+				breadth_min_pct: null,
+				trailing_stop_pct: 0.08,
+				april_small_cap_empty: false,
+				benchmark_ma_window: 20,
+			},
+			allocation: {
+				allocation_method: "risk_parity",
+				rebalance_freq: "weekly",
+				rebalance_interval_days: null,
+				cash_target: 0,
+				max_single_weight: 0.4,
+				min_weight: 0.05,
+				enter_rank: 3,
+				exit_rank: 5,
+			},
+			execution: {
+				price_mode: "next_open",
+				commission_rate: 0.0001,
+				stamp_duty_rate: 0,
+				transfer_fee_rate: 0.00001,
+				base_slippage_bps: 1.5,
+				impact_model: "square_root",
+				impact_y: 0.2,
+				max_adv_participation: 0.05,
+			},
+			auto_follow_paper: false,
+			paper_price_mode: "next_open",
+		}),
+	},
+	{
+		id: "smallcap-multifactor-minefield",
+		title: "小市值多因子 + 解禁排雷",
+		summary: "A 股小市值排雷（去 ST/停牌/一字板/30日解禁）+ 四月空仓规则 + Buffer K1=20/K2=35。",
+		buildPayload: (suffix) => ({
+			strategy_id: `smallcap-clean-${suffix}`,
+			name: "小市值多因子+解禁排雷",
+			description: "内置经典配方：排雷掩码 + 动量估值复合打分 + 四月小市值空仓 + Buffer 降换手",
+			universe: {
+				asset_class: "stock",
+				exclude_st: true,
+				exclude_suspended: true,
+				min_listing_days: 90,
+				exclude_one_word_limit: true,
+				allowed_boards: ["MAIN", "CHINEXT"],
+				min_adv_20d: 15_000_000,
+				exclude_recent_unlock_30d: true,
+				exclude_recent_holder_reduce_30d: true,
+				exclude_recent_earnings_loss_30d: true,
+			},
+			alpha: {
+				factors: [
+					{ name: "rev_5d", expression: "-ts_pct_change(close, 5)", weight: 0.5, direction: "desc" },
+					{ name: "low_vol_20d", expression: "-ts_std(ts_pct_change(close, 1), 20)", weight: 0.5, direction: "desc" },
+				],
+				composite_expression: "0.5 * (-ts_pct_change(close, 5)) + 0.5 * (-ts_std(ts_pct_change(close, 1), 20))",
+				combine_method: "equal_weight",
+				holding_period: 5,
+				winsorize_mad: 3,
+				standardize: "zscore",
+				neutralize_industry: true,
+				neutralize_size: false,
+				top_k: 20,
+			},
+			regime: {
+				macro_regime_filter: "none",
+				breadth_min_pct: 35,
+				trailing_stop_pct: 0.12,
+				april_small_cap_empty: true,
+				benchmark_ma_window: 60,
+			},
+			allocation: {
+				allocation_method: "inverse_vol",
+				rebalance_freq: "weekly",
+				rebalance_interval_days: null,
+				cash_target: 0.05,
+				max_single_weight: 0.1,
+				min_weight: 0.01,
+				enter_rank: 20,
+				exit_rank: 35,
+			},
+			execution: {
+				price_mode: "next_vwap",
+				commission_rate: 0.0003,
+				stamp_duty_rate: 0.0005,
+				transfer_fee_rate: 0.00001,
+				base_slippage_bps: 3.0,
+				impact_model: "square_root",
+				impact_y: 0.3,
+				max_adv_participation: 0.05,
+			},
+			auto_follow_paper: false,
+			paper_price_mode: "next_vwap",
+		}),
+	},
+	{
+		id: "global-macro-erp-timing",
+		title: "全球宏观 ERP + 净流动性择时",
+		summary: "风险偏好 Regime 过滤（Risk-On Only）+ 市场宽度阈值 + 核心蓝筹均衡配置。",
+		buildPayload: (suffix) => ({
+			strategy_id: `macro-erp-timing-${suffix}`,
+			name: "全球宏观ERP+净流动性择时",
+			description: "内置经典配方：宏观 Regime 滤网 + 趋势均线保护 + 蓝筹等权",
+			universe: {
+				asset_class: "stock",
+				exclude_st: true,
+				exclude_suspended: true,
+				min_listing_days: 120,
+				exclude_one_word_limit: true,
+				allowed_boards: ["MAIN"],
+				min_adv_20d: 50_000_000,
+				exclude_recent_unlock_30d: false,
+				exclude_recent_holder_reduce_30d: false,
+				exclude_recent_earnings_loss_30d: false,
+			},
+			alpha: {
+				factors: [{ name: "mom_60d", expression: "ts_pct_change(close, 60)", weight: 1, direction: "desc" }],
+				composite_expression: "ts_pct_change(close, 60)",
+				combine_method: "equal_weight",
+				holding_period: 20,
+				winsorize_mad: 3,
+				standardize: "zscore",
+				neutralize_industry: false,
+				neutralize_size: false,
+				top_k: 10,
+			},
+			regime: {
+				macro_regime_filter: "risk_on_only",
+				breadth_min_pct: 40,
+				trailing_stop_pct: 0.1,
+				april_small_cap_empty: false,
+				benchmark_ma_window: 60,
+			},
+			allocation: {
+				allocation_method: "equal_weight",
+				rebalance_freq: "monthly",
+				rebalance_interval_days: null,
+				cash_target: 0.1,
+				max_single_weight: 0.15,
+				min_weight: 0.02,
+				enter_rank: 10,
+				exit_rank: 16,
+			},
+			execution: {
+				price_mode: "next_open",
+				commission_rate: 0.0003,
+				stamp_duty_rate: 0.0005,
+				transfer_fee_rate: 0.00001,
+				base_slippage_bps: 2.0,
+				impact_model: "square_root",
+				impact_y: 0.25,
+				max_adv_participation: 0.05,
+			},
+			auto_follow_paper: false,
+			paper_price_mode: "next_open",
+		}),
+	},
+];
+
+export const strategyV3Keys = {
+	all: ["strategies-v3"] as const,
+	list: (state?: StrategyLifecycleStateV3) => [...strategyV3Keys.all, "list", state ?? "all"] as const,
+	detail: (strategyId: string, version?: number) =>
+		[...strategyV3Keys.all, "detail", strategyId, version ?? "latest"] as const,
+	diff: (strategyId: string, version?: number) =>
+		[...strategyV3Keys.all, "diff", strategyId, version ?? "latest"] as const,
+};
+
+export async function listStrategiesV3(state?: StrategyLifecycleStateV3): Promise<readonly StrategyV3Response[]> {
+	const data = await apiClient.get("/api/v1/strategies/v3/specs", {
+		params: state ? { query: { state } } : {},
+	});
+	return data.strategies;
+}
+
+export async function createStrategyV3(body: CreateStrategyV3Body): Promise<StrategyV3Response> {
+	return apiClient.post("/api/v1/strategies/v3/specs", { body });
+}
+
+export async function getStrategyV3(strategyId: string, version?: number): Promise<StrategyV3Response> {
+	return apiClient.get("/api/v1/strategies/v3/specs/{strategy_id}", {
+		params: {
+			path: { strategy_id: strategyId },
+			...(version !== undefined ? { query: { version } } : {}),
+		},
+	});
+}
+
+export async function updateStrategyV3(strategyId: string, body: UpdateStrategyV3Body): Promise<StrategyV3Response> {
+	return apiClient.put("/api/v1/strategies/v3/specs/{strategy_id}", {
+		params: { path: { strategy_id: strategyId } },
+		body,
+	});
+}
+
+export async function diffStrategyV3(strategyId: string, version?: number): Promise<StrategyV3DiffResponse> {
+	return apiClient.get("/api/v1/strategies/v3/specs/{strategy_id}/diff", {
+		params: {
+			path: { strategy_id: strategyId },
+			...(version !== undefined ? { query: { version } } : {}),
+		},
+	});
+}
+
+export async function activateStrategyV3(
+	strategyId: string,
+	body: ActivateStrategyV3Body = {},
+): Promise<StrategyV3Response> {
+	return apiClient.post("/api/v1/strategies/v3/specs/{strategy_id}/activate", {
+		params: { path: { strategy_id: strategyId } },
+		body,
+	});
+}
+
+export async function archiveStrategyV3(strategyId: string): Promise<StrategyV3Response> {
+	return apiClient.post("/api/v1/strategies/v3/specs/{strategy_id}/archive", {
+		params: { path: { strategy_id: strategyId } },
+	});
+}
+
+export async function cloneStrategyV3(strategyId: string, body: CloneStrategyV3Body = {}): Promise<StrategyV3Response> {
+	return apiClient.post("/api/v1/strategies/v3/specs/{strategy_id}/clone", {
+		params: { path: { strategy_id: strategyId } },
+		body,
+	});
+}
+
+export async function runStrategyV3FastScreen(
+	strategyId: string,
+	body: RunStrategyV3FastScreenBody,
+	signal?: AbortSignal,
+): Promise<FastScreenResponse> {
+	return apiClient.post("/api/v1/strategies/v3/specs/{strategy_id}/fast-screen", {
+		params: { path: { strategy_id: strategyId } },
+		body,
+		...(signal ? { signal } : {}),
+	});
+}
+
+export async function runStrategyV3FullBacktest(
+	strategyId: string,
+	body: RunStrategyV3FullBacktestBody,
+	signal?: AbortSignal,
+): Promise<StrategyV3FullBacktestResponse> {
+	return apiClient.post("/api/v1/strategies/v3/specs/{strategy_id}/full-backtest", {
+		params: { path: { strategy_id: strategyId } },
+		body,
+		...(signal ? { signal } : {}),
+	});
+}

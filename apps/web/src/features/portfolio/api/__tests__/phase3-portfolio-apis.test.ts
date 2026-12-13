@@ -1,0 +1,245 @@
+import { HttpResponse, http } from "msw";
+import { afterEach, describe, expect, it } from "vitest";
+import { server } from "@/mocks/server";
+import {
+	fetchReviewCalendar,
+	fetchReviewCockpit,
+	fetchReviewTagStats,
+	fetchReviewTrades,
+	reviewCockpitKeys,
+} from "../review-cockpit";
+import { fetchPortfolioRiskOverview, riskV2Keys } from "../risk-v2";
+import { fetchSignalVetoes, fetchTodaySignals, recordSignalVeto, signalsV2Keys, sizePreTrade1R } from "../signals-v2";
+
+afterEach(() => {
+	server.resetHandlers();
+});
+
+describe("Phase 3 portfolio API adapters (signals-v2, review-cockpit, risk-v2)", () => {
+	it("covers all query branches of signals-v2 endpoints and query keys", async () => {
+		const seenUrls: string[] = [];
+		server.use(
+			http.get("/api/v1/portfolio/signals/today", ({ request }) => {
+				seenUrls.push(request.url);
+				return HttpResponse.json({
+					data: { signal_date: "2026-10-15", active_strategy_count: 1, veto_count: 0, signals: [] },
+				});
+			}),
+			http.get("/api/v1/portfolio/signals/vetoes", ({ request }) => {
+				seenUrls.push(request.url);
+				return HttpResponse.json({ data: { vetoes: [] } });
+			}),
+		);
+
+		await fetchTodaySignals({ signalDate: "2026-10-15" });
+		await fetchTodaySignals({
+			signalDate: "2026-10-15",
+			manualAccountId: "manual-a",
+			paperAccountId: "paper-a",
+			strategyId: "strat-1",
+		});
+		expect(seenUrls[0]).toContain("signal_date=2026-10-15");
+		expect(seenUrls[1]).toContain("manual_account_id=manual-a");
+		expect(seenUrls[1]).toContain("paper_account_id=paper-a");
+		expect(seenUrls[1]).toContain("strategy_id=strat-1");
+
+		const sized = await sizePreTrade1R({
+			total_capital: 200_000,
+			risk_pct: 0.01,
+			entry_price: 20,
+			stop_price: 18,
+			max_position_weight: 0.25,
+			instrument_code: "688001.SH",
+		});
+		expect(sized.is_star_board).toBe(true);
+		expect(sized.lot_step).toBe(200);
+
+		const veto = await recordSignalVeto({
+			signal_id: "sig-1",
+			strategy_id: "strat-1",
+			signal_date: "2026-10-15",
+			instrument_id: 1000001,
+			ts_code: "600519.SH",
+			direction: "buy",
+			signal_weight: 0.2,
+			reference_price: 1520,
+			veto_reason_code: "pa_structure_resistance",
+			veto_tags: ["PA_阻力"],
+			note: "阻力区拒买",
+		});
+		expect(veto.veto_id).toBe("veto-20261015-1");
+
+		expect(await fetchSignalVetoes()).toEqual([]);
+		expect(
+			await fetchSignalVetoes({
+				startDate: "2026-10-01",
+				endDate: "2026-10-15",
+				strategyId: "strat-1",
+				accountId: "manual-a",
+				limit: 50,
+			}),
+		).toEqual([]);
+		expect(seenUrls[3]).toContain("start_date=2026-10-01");
+		expect(seenUrls[3]).toContain("end_date=2026-10-15");
+		expect(seenUrls[3]).toContain("strategy_id=strat-1");
+		expect(seenUrls[3]).toContain("account_id=manual-a");
+		expect(seenUrls[3]).toContain("limit=50");
+
+		expect(signalsV2Keys.today({ signalDate: "2026-10-15" })).toHaveLength(3);
+		expect(signalsV2Keys.vetoes()).toHaveLength(3);
+		expect(signalsV2Keys.vetoes({ startDate: "2026-10-01" })).toHaveLength(3);
+	});
+
+	it("covers all query branches of review-cockpit endpoints and query keys", async () => {
+		const seenUrls: string[] = [];
+		server.use(
+			http.get("/api/v1/portfolio/review/cockpit", ({ request }) => {
+				seenUrls.push(request.url);
+				return HttpResponse.json({
+					data: {
+						account_id: "manual-a",
+						account_kind: "manual",
+						start_date: "2026-10-01",
+						end_date: "2026-10-15",
+						cash_identity: {
+							opening_equity: 240_000,
+							net_external_inflow: 10_000,
+							net_pnl_after_fees: -2_000,
+							ending_equity: 248_000,
+							total_change: 8_000,
+							is_zero_change: false,
+							reconciles: true,
+							discrepancy: 0,
+						},
+						alpha_waterfall: {
+							model_return: 0.03,
+							paper_return: 0.026,
+							manual_return: 0.025,
+							delta_friction: -0.004,
+							delta_timing: -0.001,
+							delta_veto: 0,
+							delta_override_exit: 0,
+							discretionary_return: 0,
+							early_exit_return: 0,
+							residual_override_return: 0,
+							total_gap_return: -0.005,
+							identity_error: 0,
+							legs: [],
+						},
+						brinson: {
+							portfolio_return: 0.025,
+							benchmark_return: 0.02,
+							excess_return: 0.005,
+							total_allocation: 0.002,
+							total_selection: 0.003,
+							total_interaction: 0,
+							residual_error: 0,
+							periods_count: 5,
+							buckets: [],
+						},
+						top_contributors: [],
+						segment_returns: [],
+						plan_deviations: [],
+						trade_count: 0,
+						r_sample_count: 0,
+					},
+				});
+			}),
+			http.get("/api/v1/portfolio/review/trades", ({ request }) => {
+				seenUrls.push(request.url);
+				return HttpResponse.json({
+					data: {
+						account_id: "manual-a",
+						start_date: "2026-10-01",
+						end_date: "2026-10-15",
+						trades: [],
+						overlays_by_instrument: [],
+					},
+				});
+			}),
+		);
+
+		await fetchReviewCockpit({ accountId: "manual-a", startDate: "2026-10-01", endDate: "2026-10-15" });
+		await fetchReviewCockpit({
+			accountId: "manual-a",
+			startDate: "2026-10-01",
+			endDate: "2026-10-15",
+			paperAccountId: "paper-a",
+			strategyId: "strat-1",
+		});
+		expect(seenUrls[1]).toContain("paper_account_id=paper-a");
+		expect(seenUrls[1]).toContain("strategy_id=strat-1");
+
+		await fetchReviewTrades({ accountId: "manual-a", startDate: "2026-10-01", endDate: "2026-10-15" });
+		await fetchReviewTrades({
+			accountId: "manual-a",
+			startDate: "2026-10-01",
+			endDate: "2026-10-15",
+			instrumentId: 42,
+			tag: "ICT_FVG",
+			includeOverlays: true,
+		});
+		expect(seenUrls[3]).toContain("instrument_id=42");
+		expect(seenUrls[3]).toContain("tag=ICT_FVG");
+		expect(seenUrls[3]).toContain("include_overlays=true");
+
+		const tags = await fetchReviewTagStats({ accountId: "manual-a", startDate: "2026-10-01", endDate: "2026-10-15" });
+		expect(tags.rows).toHaveLength(1);
+		const cal = await fetchReviewCalendar({ accountId: "manual-a", year: 2026, month: 10 });
+		expect(cal.days).toHaveLength(1);
+
+		expect(
+			reviewCockpitKeys.cockpit({ accountId: "manual-a", startDate: "2026-10-01", endDate: "2026-10-15" }),
+		).toHaveLength(3);
+		expect(
+			reviewCockpitKeys.trades({ accountId: "manual-a", startDate: "2026-10-01", endDate: "2026-10-15" }),
+		).toHaveLength(3);
+		expect(
+			reviewCockpitKeys.tagStats({ accountId: "manual-a", startDate: "2026-10-01", endDate: "2026-10-15" }),
+		).toHaveLength(3);
+		expect(reviewCockpitKeys.calendar({ accountId: "manual-a", year: 2026, month: 10 })).toHaveLength(3);
+	});
+
+	it("covers all query branches of risk-v2 overview and query keys", async () => {
+		const seenUrls: string[] = [];
+		server.use(
+			http.get("/api/v1/portfolio/risk/overview", ({ request }) => {
+				seenUrls.push(request.url);
+				return HttpResponse.json({
+					data: {
+						as_of_date: "2026-10-15",
+						account_id: "manual-a",
+						total_equity: 248_000,
+						cash_weight_pct: 20,
+						position_count: 2,
+						top1_weight_pct: 40,
+						top3_weight_pct: 80,
+						top5_weight_pct: 80,
+						hhi: 0.32,
+						var_95_daily_pct: 1.9,
+						annualized_volatility_pct: 18,
+						max_drawdown_pct: -5,
+						industry_exposures: [],
+						market_cap_exposures: [],
+						factor_health: [],
+					},
+				});
+			}),
+		);
+
+		const res1 = await fetchPortfolioRiskOverview({ asOfDate: "2026-10-15" });
+		expect(res1.account_id).toBe("manual-a");
+		const res2 = await fetchPortfolioRiskOverview({ asOfDate: "2026-10-15", accountId: "manual-b" });
+		expect(res2.position_count).toBe(2);
+		expect(seenUrls[0]).not.toContain("account_id=");
+		expect(seenUrls[1]).toContain("account_id=manual-b");
+
+		expect(riskV2Keys.overview("2026-10-15")).toEqual(["portfolio-risk-v2", "overview", "2026-10-15", "default"]);
+		expect(riskV2Keys.overview("2026-10-15", "manual-b")).toEqual([
+			"portfolio-risk-v2",
+			"overview",
+			"2026-10-15",
+			"manual-b",
+		]);
+	});
+});

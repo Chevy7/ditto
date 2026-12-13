@@ -378,6 +378,31 @@ describe("InstrumentChartView", () => {
 		// #628：覆盖限制随数据传播——库尾测量窗口可见，空数据≠不覆盖
 		expect(badge.textContent).toContain("库内至 2026-10-26");
 	});
+
+	it("支持 PA Swing / ICT FVG / RVOL / 主力净流开关（默认关闭）及 [ / ] 逐根推演回放", async () => {
+		const user = userEvent.setup();
+		render(<InstrumentChartView id="1000001" />, { wrapper: createWrapper() });
+		await screen.findByTestId("cockpit-stub");
+
+		expect(screen.getByTestId("indicator-toggle-swing")).not.toBeChecked();
+		expect(screen.getByTestId("indicator-toggle-fvg")).not.toBeChecked();
+		expect(screen.getByTestId("indicator-toggle-rvol")).not.toBeChecked();
+		expect(screen.getByTestId("indicator-toggle-smartMoney")).not.toBeChecked();
+
+		await user.click(screen.getByTestId("indicator-toggle-swing"));
+		await user.click(screen.getByTestId("indicator-toggle-fvg"));
+		await user.click(screen.getByTestId("indicator-toggle-rvol"));
+		await user.click(screen.getByTestId("indicator-toggle-smartMoney"));
+		expect(screen.getByTestId("indicator-toggle-swing")).toBeChecked();
+		expect(screen.getByTestId("indicator-toggle-fvg")).toBeChecked();
+		expect(screen.getByTestId("indicator-toggle-rvol")).toBeChecked();
+		expect(screen.getByTestId("indicator-toggle-smartMoney")).toBeChecked();
+
+		await user.click(screen.getByTestId("instrument-bar-replay-toggle"));
+		expect(screen.getByTestId("instrument-bar-replay-toggle")).toHaveTextContent("退出");
+		await user.click(screen.getByTestId("instrument-bar-replay-toggle"));
+		expect(screen.getByTestId("instrument-bar-replay-toggle")).toHaveTextContent("逐根推演");
+	});
 });
 
 function waitForCockpit(

@@ -370,7 +370,7 @@ it("carries the review return trip (票 778): save the plan with the persisted r
 	expect(returnStrip).toHaveTextContent(reviewId);
 	expect(screen.getByRole("link", { name: "返回复盘" })).toHaveAttribute(
 		"href",
-		`/portfolio/reviews?id=${encodeURIComponent(reviewId)}`,
+		`/portfolio/review?id=${encodeURIComponent(reviewId)}`,
 	);
 	await user.click(await screen.findByRole("checkbox", { name: /标的600779/ }));
 	await user.type(screen.getByLabelText("600779 候选理由"), "复盘后继续观察");
@@ -386,7 +386,7 @@ it("carries the review return trip (票 778): save the plan with the persisted r
 	expect(list).toHaveTextContent(reviewId);
 	expect(screen.getByRole("link", { name: "查看复盘" })).toHaveAttribute(
 		"href",
-		`/portfolio/reviews?id=${encodeURIComponent(reviewId)}`,
+		`/portfolio/review?id=${encodeURIComponent(reviewId)}`,
 	);
 });
 

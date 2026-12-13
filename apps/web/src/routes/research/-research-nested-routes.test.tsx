@@ -27,12 +27,11 @@ describe("research nested routes", () => {
 		expect(screen.getByRole("navigation", { name: "研究子导航" })).toBeInTheDocument();
 	});
 
-	it("renders the strategy studio instead of the strategy list", async () => {
-		renderRoute("/research/strategies/seed_stock_selection_rotation/studio");
+	it("renders the 5-block strategy studio directly at /research/strategies/$id", async () => {
+		renderRoute("/research/strategies/strat-v3-1");
 
-		expect(await screen.findByRole("tablist", { name: "编辑模式" })).toBeInTheDocument();
-		expect(screen.queryByRole("tab", { name: "概览" })).not.toBeInTheDocument();
-		expect(screen.queryByText("Strategies")).not.toBeInTheDocument();
+		expect(await screen.findByTestId("strategy-studio-v3-page")).toBeInTheDocument();
+		expect(screen.queryByTestId("strategy-list-v3-page")).not.toBeInTheDocument();
 	});
 
 	it("renders Factor Lab v2 workspace alongside the slim 3-item research sub-nav", async () => {
@@ -49,10 +48,10 @@ describe("research nested routes", () => {
 		expect(screen.queryByRole("link", { name: "资产池" })).not.toBeInTheDocument();
 	});
 
-	it("gives the strategy catalog its governed workspace with persistent sub-nav", async () => {
+	it("gives the strategy catalog its v3 workspace with persistent sub-nav", async () => {
 		renderRoute("/research/strategies");
 
-		expect(await screen.findByRole("table", { name: "策略目录" })).toBeInTheDocument();
+		expect(await screen.findByTestId("strategy-list-v3-page")).toBeInTheDocument();
 		expect(screen.getByRole("navigation", { name: "研究子导航" })).toBeInTheDocument();
 	});
 
@@ -64,15 +63,14 @@ describe("research nested routes", () => {
 		expect(screen.getByRole("navigation", { name: "研究子导航" })).toBeInTheDocument();
 	});
 
-	it("opens queued and running backtests directly from the strategy detail", async () => {
+	it("opens backtest catalog directly via /research/backtests?status=active", async () => {
 		const user = userEvent.setup();
 		const runs = mockBacktestRuns.flatMap((run) =>
 			run.status === "running" ? [run, { ...run, run_id: "bt-queued", status: "pending" }] : [run],
 		);
 		server.use(http.get("/api/v1/backtests/runs", () => HttpResponse.json({ data: runs })));
-		renderRoute("/research/strategies/seed_stock_selection_rotation");
+		renderRoute("/research/backtests?status=active");
 
-		await user.click(await screen.findByRole("link", { name: "进行中的回测" }));
 		expect(await screen.findByRole("button", { name: "选择回测 bt-queued" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "选择回测 bt-002" })).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "选择回测 bt-001" })).not.toBeInTheDocument();

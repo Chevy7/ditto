@@ -67,7 +67,7 @@ export function BacktestOverlays({
 				</a>
 				<a
 					className="rounded-(--radius-sm) border border-(--color-border) bg-(--color-surface-1) px-3 py-2 text-xs font-medium text-(--color-foreground)"
-					href="/portfolio/paper"
+					href="/portfolio/accounts?tab=paper"
 				>
 					前往 Paper 模拟账户
 				</a>

@@ -122,11 +122,13 @@ export type CockpitBand = {
 	readonly color: string;
 };
 
-/** 主图（pane 0）时间×价格矩形区（支撑/阻力/箱体等）。 */
+/** 主图（pane 0）时间×价格矩形区（支撑/阻力/ICT FVG/MAE·MFE 带等）。 */
 export type CockpitPriceZone = {
 	readonly id: string;
 	readonly from: number;
 	readonly to: number;
+	/** 可选 PIT 确认时间戳（如第 3 根 K 线收盘后可见）；Bar Replay 按确认时间防剧透。 */
+	readonly confirmedTime?: number | undefined;
 	readonly lowPrice: number;
 	readonly highPrice: number;
 	/** CSS token 引用（canvas 经 useChartTheme 解析）。 */
@@ -134,13 +136,19 @@ export type CockpitPriceZone = {
 	readonly label?: string;
 };
 
-/** 主序列上的事件标记（如回测买卖点）；buy 在 bar 上方箭头、sell 在 bar 下方箭头。 */
+export type CockpitMarkerKind = "buy" | "sell" | "signal" | "swing_high" | "swing_low";
+
+/** 主序列上的事件标记（买卖点、模型信号日、PA Swing H/L）。 */
 export type CockpitMarker = {
 	readonly id: string;
 	readonly time: number;
-	readonly direction: "buy" | "sell";
-	/** 标记悬停/图例短标签（如 "买入 400 股"）。 */
-	readonly label?: string;
+	/** 可选 PIT 确认时间戳（如 Swing H/L 需后序 K 线确认）；Bar Replay 按确认时间防剧透。 */
+	readonly confirmedTime?: number | undefined;
+	readonly direction?: "buy" | "sell" | undefined;
+	/** 语义类型；省略时回退 direction（向后兼容）。 */
+	readonly kind?: CockpitMarkerKind | undefined;
+	/** 标记悬停/图例短标签（如 "买入 400 股" / "模型信号" / "SH"）。 */
+	readonly label?: string | undefined;
 };
 
 export type ChartCockpitIdentity = {
@@ -841,19 +849,51 @@ export function ChartCockpit(props: ChartCockpitProps) {
 			});
 		}
 
-		// 主序列事件标记（买卖点）：buy 在 bar 上方箭头（涨色）、sell 在 bar 下方箭头（跌色）。
+		// 主序列事件标记（买卖点、模型信号、Swing H/L）：信号采用 --chart-combo-model 方形与买卖箭头清晰区分。
 		if (primarySeriesRef.current) {
 			createSeriesMarkers(
 				primarySeriesRef.current,
 				[...markers]
 					.sort((a, b) => a.time - b.time)
-					.map((marker) => ({
-						time: marker.time as Time,
-						position: marker.direction === "buy" ? "aboveBar" : "belowBar",
-						shape: marker.direction === "buy" ? "arrowUp" : "arrowDown",
-						color: theme.resolve(directionColorToken(marker.direction === "buy" ? "up" : "down")),
-						text: marker.label ?? "",
-					})),
+					.map((marker) => {
+						const kind: CockpitMarkerKind = marker.kind ?? marker.direction ?? "buy";
+						if (kind === "signal") {
+							const isSellSignal = marker.direction === "sell";
+							return {
+								time: marker.time as Time,
+								position: isSellSignal ? ("belowBar" as const) : ("aboveBar" as const),
+								shape: "square" as const,
+								color: theme.resolve("var(--chart-combo-model)"),
+								text: marker.label ?? "信号",
+							};
+						}
+						if (kind === "swing_high") {
+							return {
+								time: marker.time as Time,
+								position: "aboveBar" as const,
+								shape: "circle" as const,
+								color: theme.resolve("var(--chart-combo-manual)"),
+								text: marker.label ?? "SH",
+							};
+						}
+						if (kind === "swing_low") {
+							return {
+								time: marker.time as Time,
+								position: "belowBar" as const,
+								shape: "circle" as const,
+								color: theme.resolve("var(--chart-combo-paper)"),
+								text: marker.label ?? "SL",
+							};
+						}
+						const isBuy = kind === "buy";
+						return {
+							time: marker.time as Time,
+							position: isBuy ? ("aboveBar" as const) : ("belowBar" as const),
+							shape: isBuy ? ("arrowUp" as const) : ("arrowDown" as const),
+							color: theme.resolve(directionColorToken(isBuy ? "up" : "down")),
+							text: marker.label ?? "",
+						};
+					}),
 			);
 		}
 

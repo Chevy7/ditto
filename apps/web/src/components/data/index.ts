@@ -1,3 +1,8 @@
+export {
+	BrinsonAttributionChart,
+	type BrinsonAttributionChartProps,
+	type BrinsonBucketItem,
+} from "./brinson-attribution-chart";
 export { ContributionBar, type ContributionBarProps } from "./contribution-bar";
 export { CorrelationMatrixGrid, type CorrelationMatrixGridProps } from "./correlation-matrix-grid";
 export { DeviationBar, type DeviationBarItem, type DeviationBarProps } from "./deviation-bar";
@@ -20,7 +25,18 @@ export {
 	useTableColumnPrefs,
 } from "./ditto-table";
 export { DonutGauge } from "./donut-gauge";
+export {
+	type ExecutionAlphaLegId,
+	type ExecutionAlphaLegItem,
+	ExecutionAlphaWaterfall,
+	type ExecutionAlphaWaterfallProps,
+} from "./execution-alpha-waterfall";
 export { FlowBar } from "./flow-bar";
+export {
+	InstrumentAutocomplete,
+	type InstrumentAutocompleteOption,
+	type InstrumentAutocompleteProps,
+} from "./instrument-autocomplete";
 export {
 	MacroMiniChart,
 	type MacroMiniChartBand,
@@ -30,11 +46,26 @@ export {
 } from "./macro-mini-chart";
 export { Metric, type MetricProps, metricVariants } from "./metric";
 export {
+	type CalendarDayItem,
+	MonthlyPnlCalendarHeatmap,
+	type MonthlyPnlCalendarHeatmapProps,
+} from "./monthly-pnl-calendar-heatmap";
+export {
 	MonthlyReturnMatrix,
 	type MonthlyReturnMatrixProps,
 	type MonthlyReturnMatrixRow,
 } from "./monthly-return-matrix";
 export { NumberTicker, type NumberTickerProps } from "./number-ticker";
+export {
+	computeLocalPreTrade1R,
+	type IndustryConcentrationItem,
+	type PreTrade1RApplyPayload,
+	type PreTrade1RCalcInput,
+	PreTrade1RCalculator,
+	type PreTrade1RCalculatorProps,
+	type PreTrade1RLocalResult,
+	type PreTrade1RServerResult,
+} from "./pre-trade-1r-calculator";
 export type { TrendDirection } from "./shared/trend";
 export { LoadingSkeleton, skeletonVariants } from "./skeleton";
 export { Sparkline, type SparklineColor } from "./sparkline";

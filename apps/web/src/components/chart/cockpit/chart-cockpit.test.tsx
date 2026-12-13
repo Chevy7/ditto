@@ -1247,4 +1247,28 @@ describe("ChartCockpit 导出", () => {
 		expect(rightScale).toHaveBeenCalledWith(0.05);
 		expect(leftScale).toHaveBeenCalledWith(1.8);
 	});
+
+	it("maps signal, swing_high, and swing_low CockpitMarker kinds distinctly from buy/sell arrows", () => {
+		vi.mocked(createSeriesMarkers).mockClear();
+		render(
+			<ChartCockpit
+				chartId="markers-v3"
+				rangeId="markers-v3"
+				ariaLabel="信号与摆动高低点标记测试"
+				series={[{ id: "ohlc", kind: "candle", color: "var(--chart-series-up)", bars: BARS }]}
+				markers={[
+					{ id: "sig-buy", time: 100, kind: "signal", direction: "buy", label: "模型信号" },
+					{ id: "sh", time: 200, kind: "swing_high", label: "SH" },
+					{ id: "sl", time: 300, kind: "swing_low", label: "SL" },
+				]}
+				identity={{ dataSourceName: "test-lake" }}
+			/>,
+		);
+		const lastCall = vi.mocked(createSeriesMarkers).mock.calls.at(-1);
+		expect(lastCall?.[1]).toEqual([
+			expect.objectContaining({ time: 100, shape: "square", position: "aboveBar", text: "模型信号" }),
+			expect.objectContaining({ time: 200, shape: "circle", position: "aboveBar", text: "SH" }),
+			expect.objectContaining({ time: 300, shape: "circle", position: "belowBar", text: "SL" }),
+		]);
+	});
 });

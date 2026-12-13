@@ -16,7 +16,7 @@
 
 ## 二、基础件规范
 
-- **引擎**：lightweight-charts 5.x 承担全部时序图（K 线/成交量/净值/叠加曲线/markers/水下曲线）；recharts 仅保留给非时序统计图（分位 bar、月度热力图）。不引入第三库。
+- **引擎**：lightweight-charts 5.x 承担全部时序图（K 线/成交量/净值/叠加曲线/markers/水下曲线）；非时序统计图（分位 bar、归因条、瀑布图、月度热力图）采用原生轻量化语义 SVG/CSS Grid 组件，不引入第二图表库。
 - **跨 pane 联动**：主图+副图共享时间轴，十字线与 tooltip 同步；区间框选缩放，双击回全区间。
 - **as_of 水位线（本产品特有）**：图表右缘显示 knowledge cutoff 竖线 + stale 徽标；与数据新鲜度透明度时变（live 1.0 → recent 0.85 → aging 0.65 → stale 0.40 → expired 0.25）合并为同一新鲜度体系，不另造第二套。
 - **状态语义**：loading（带坐标轴占位骨架）/ empty（引导入口）/ error（重试）/ stale（水位线+badge）/ partial（区间缺失渲染断口，标注缺口范围）映射进 04 号 spec 的 15 状态语义与页面合同 requiredStates。

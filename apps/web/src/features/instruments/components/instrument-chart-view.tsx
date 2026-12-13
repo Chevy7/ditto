@@ -1,19 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChartCockpit, type CockpitMarker, type CockpitOverlay } from "@/components/chart";
+import { ChartCockpit, type CockpitMarker, type CockpitOverlay, type CockpitPriceZone } from "@/components/chart";
 import type { BarPeriod, CockpitBar } from "@/components/chart/cockpit/chart-data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { ContextSection } from "@/components/domain";
 import { IdentityText } from "@/components/ui/identity-text";
 import { useQueryClockStore } from "@/features/shell";
+import { useBarReplay } from "@/hooks/use-bar-replay";
 import { ErrorState } from "@/lib/error-boundary";
 import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
 import { shortIdentity } from "@/lib/short-identity";
 import { StaleIndicator } from "@/lib/stale-indicator";
 import type { OverlayKind } from "../api/indicator-overlays";
 import type { BarAdjustment } from "../api/instrument-workspace";
-import { useEtfNav, useIndicatorSeries, useInstrumentChart, useInstrumentDetail } from "../hooks";
+import { useCapitalProfile, useEtfNav, useIndicatorSeries, useInstrumentChart, useInstrumentDetail } from "../hooks";
 import { BAR_PERIOD_OPTIONS, primaryAnswerFromBars, toCockpitBars, tradeDateToUnix } from "../lib/chart-mapping";
 import {
+	buildSmartMoneySubPane,
+	computePitIctFvgZones,
+	computePitRelativeVolumePane,
+	computePitSwingMarkers,
 	type IndicatorToggles,
 	indicatorOverlays,
 	indicatorSubPanes,
@@ -169,6 +174,11 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 		startDate: effectiveStartDate,
 	});
 	const navQuery = useEtfNav(chartAsOf ? "" : id, { startDate: effectiveStartDate, endDate: effectiveEndDate });
+	const capitalQuery = useCapitalProfile(period === "daily" && toggles.smartMoney ? id : "", {
+		startDate: effectiveStartDate,
+		endDate: effectiveEndDate,
+		allowExperimental: includeExperimental,
+	});
 
 	const bars = useMemo(() => (query.data ? toCockpitBars(query.data.bars) : []), [query.data]);
 	// 缺失会话补 whitespace 点：chart engine 只对 close === null 的 bar 渲染
@@ -261,7 +271,32 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 	const navUnavailableTitle = navCoverage
 		? `本地净值库覆盖 ${navCoverage.measured_start ?? "?"} ~ ${navCoverage.measured_end ?? "?"}（${navCoverage.status}；${navCoverage.gaps.join("；") || "无缺口说明"}；测量时点 ${navCoverage.measured_at}）`
 		: "本地净值库无该标的数据（etf_nav 摄取未覆盖）";
-	const overlayShown = indicatorOverlaysList.length > 0 || indicatorSubPaneList.length > 0 || navOverlay !== null;
+	const overlayShown =
+		indicatorOverlaysList.length > 0 ||
+		indicatorSubPaneList.length > 0 ||
+		navOverlay !== null ||
+		toggles.swing ||
+		toggles.fvg ||
+		toggles.rvol ||
+		toggles.smartMoney;
+
+	const paSwingMarkers = useMemo<readonly CockpitMarker[]>(
+		() => (period === "daily" && toggles.swing ? computePitSwingMarkers(bars) : []),
+		[bars, period, toggles.swing],
+	);
+	const paFvgZones = useMemo<readonly CockpitPriceZone[]>(
+		() => (period === "daily" && toggles.fvg ? computePitIctFvgZones(bars) : []),
+		[bars, period, toggles.fvg],
+	);
+	const rvolPane = useMemo(
+		() => (period === "daily" && toggles.rvol ? computePitRelativeVolumePane(bars) : null),
+		[bars, period, toggles.rvol],
+	);
+	const smartMoneyPane = useMemo(() => {
+		if (period !== "daily" || !toggles.smartMoney) return null;
+		const mfRows = capitalQuery.data?.moneyflow?.rows ?? [];
+		return buildSmartMoneySubPane(mfRows, isEtf ? "ETF 份额 / 主力净流" : "主力大单净流");
+	}, [capitalQuery.data?.moneyflow?.rows, isEtf, period, toggles.smartMoney]);
 
 	const experimentalBlocked =
 		query.isError && String((query.error as Error | null)?.message ?? "").includes("experimental");
@@ -292,6 +327,23 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 				: null,
 		[drill],
 	);
+
+	const combinedOverlays = useMemo(
+		() => (navOverlay ? [...indicatorOverlaysList, navOverlay] : indicatorOverlaysList),
+		[indicatorOverlaysList, navOverlay],
+	);
+	const combinedSubPanes = useMemo(
+		() => [...indicatorSubPaneList, ...(rvolPane ? [rvolPane] : []), ...(smartMoneyPane ? [smartMoneyPane] : [])],
+		[indicatorSubPaneList, rvolPane, smartMoneyPane],
+	);
+	const combinedMarkers = useMemo(() => [...drillMarkers, ...paSwingMarkers], [drillMarkers, paSwingMarkers]);
+	const barReplay = useBarReplay({
+		bars: displayBars,
+		overlays: combinedOverlays,
+		subPanes: combinedSubPanes,
+		markers: combinedMarkers,
+		priceZones: paFvgZones,
+	});
 
 	return (
 		<div className="p-[var(--density-panel-padding)]">
@@ -438,6 +490,10 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 							["macd", "MACD"],
 							["rsi", "RSI"],
 							["atr", "ATR"],
+							["swing", "Swing H/L"],
+							["fvg", "ICT FVG"],
+							["rvol", "相对量 RVOL"],
+							["smartMoney", isEtf ? "主力/份额流" : "主力净流"],
 						] as const
 					).map(([key, label]) => (
 						<label key={key} className="flex items-center gap-1.5 text-xs text-(--color-foreground-secondary)">
@@ -451,6 +507,44 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 							{label}
 						</label>
 					))}
+					{period === "daily" && displayBars.length > 0 && (
+						<div className="ml-auto flex items-center gap-1.5">
+							<button
+								type="button"
+								data-testid="instrument-bar-replay-toggle"
+								onClick={barReplay.toggleReplay}
+								className={`rounded-(--radius-sm) border px-2 py-0.5 text-xs ${
+									barReplay.replayActive
+										? "border-(--brand-accent) bg-(--brand-accent) text-(--brand-accent-fg)"
+										: "border-(--color-border-subtle) bg-(--color-surface-strip) text-(--color-foreground)"
+								}`}
+							>
+								{barReplay.replayActive
+									? `逐根推演 (${barReplay.cutoffIndex + 1}/${barReplay.totalBars}) · 退出`
+									: "逐根推演 [ / ]"}
+							</button>
+							{barReplay.replayActive && (
+								<>
+									<button
+										type="button"
+										disabled={!barReplay.canStepBack}
+										onClick={() => barReplay.step(-1)}
+										className="rounded-(--radius-sm) border border-(--color-border-subtle) px-1.5 py-0.5 text-xs text-(--color-foreground) disabled:opacity-40"
+									>
+										[
+									</button>
+									<button
+										type="button"
+										disabled={!barReplay.canStepForward}
+										onClick={() => barReplay.step(1)}
+										className="rounded-(--radius-sm) border border-(--color-border-subtle) px-1.5 py-0.5 text-xs text-(--color-foreground) disabled:opacity-40"
+									>
+										]
+									</button>
+								</>
+							)}
+						</div>
+					)}
 					{isEtf && !chartAsOf && (
 						<label className="flex items-center gap-1.5 text-xs text-(--color-foreground-secondary)">
 							<input
@@ -619,10 +713,13 @@ export function InstrumentChartView({ id, drill, observeDate }: InstrumentChartV
 							chartId={`instrument-candles-${id}`}
 							rangeId={`instrument-${id}`}
 							ariaLabel={`${detail.data?.name ?? id} ${period === "daily" ? "日" : period === "weekly" ? "周" : "月"}K 线（${effectiveAdjustment === "none" ? "原始价" : effectiveAdjustment === "qfq" ? "前复权" : "后复权"}），含成交量`}
-							series={[{ id: "ohlc", kind: "candle", color: "var(--chart-series-neutral)", bars: displayBars }]}
-							overlays={navOverlay ? [...indicatorOverlaysList, navOverlay] : indicatorOverlaysList}
-							subPanes={indicatorSubPaneList}
-							markers={drillMarkers}
+							series={[
+								{ id: "ohlc", kind: "candle", color: "var(--chart-series-neutral)", bars: barReplay.visibleBars },
+							]}
+							overlays={barReplay.visibleOverlays}
+							subPanes={barReplay.visibleSubPanes}
+							markers={barReplay.visibleMarkers}
+							priceZones={barReplay.visiblePriceZones}
 							initialFocusTime={drillTime}
 							asOf={
 								drillAsOf ?? {

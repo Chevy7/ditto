@@ -1,28 +1,20 @@
 import { HttpResponse, http, type RequestHandler } from "msw";
-import type {
-	DailyDecisionReportResponse,
-	DailyDecisionV2Response,
-	DailyDecisionV3Response,
-	TradeIntentResponse,
-} from "@/features/portfolio/api/daily-decision";
-import type {
-	FillAdjustmentResponse,
-	FillResponse,
-	RecordFillRequest,
-	ReplaceFillRequest,
-	VoidFillRequest,
-} from "@/features/portfolio/api/fills";
+import type { components } from "@/api/generated/schema";
 import type { ManualAccountLedger } from "@/features/portfolio/api/manual-accounts";
-import {
-	mockEquity,
-	mockOrdersSummary,
-	mockPositions,
-	mockRiskSummary,
-	mockSignalDetail,
-	mockSignals,
-	mockSignalsQueue,
-	mockTradingSession,
-} from "../fixtures/portfolio";
+
+type PaperAutoFollowResponse = components["schemas"]["PaperAutoFollowResponse"];
+type PaperAutoFollowRunResponse = components["schemas"]["PaperAutoFollowRunResponse"];
+type ReversalPreviewResponse = components["schemas"]["ReversalPreviewResponse"];
+type ManualAttachmentResponse = components["schemas"]["ManualAttachmentResponse"];
+type CsvImportResponse = components["schemas"]["CsvImportResponse"];
+type TodaySignalsResponse = components["schemas"]["TodaySignalsResponse"];
+type PreTrade1RResponse = components["schemas"]["PreTrade1RResponse"];
+type SignalVetoResponse = components["schemas"]["SignalVetoResponse"];
+type ReviewCockpitResponse = components["schemas"]["ReviewCockpitResponse"];
+type ReviewTradesResponse = components["schemas"]["ReviewTradesResponse"];
+type ReviewTagStatsResponse = components["schemas"]["ReviewTagStatsResponse"];
+type ReviewCalendarResponse = components["schemas"]["ReviewCalendarResponse"];
+type PortfolioRiskOverviewResponse = components["schemas"]["PortfolioRiskOverviewResponse"];
 
 const manualAccountLedger: ManualAccountLedger = {
 	account: {
@@ -32,7 +24,6 @@ const manualAccountLedger: ManualAccountLedger = {
 		name: "我的实盘记录",
 		opened_at: "2026-08-01T00:00:00+08:00",
 	},
-	// 期初 100000 + 交易净现金流（买入 19110 + 费用 5）= 80885.00（票 771）。
 	cash_flow: {
 		opening_cash: "100000.00",
 		external_inflows: "0",
@@ -111,296 +102,70 @@ const manualAccountLedger: ManualAccountLedger = {
 	},
 };
 
-const liveTradeIntents: TradeIntentResponse[] = [
-	{
-		intent_id: "intent-510300",
-		strategy_id: "seed_etf_industry_rotation",
-		signal_date: "2026-07-02",
-		instrument_id: 510300,
-		direction: "buy",
-		target_weight: 0.3,
-		current_weight: 0.12,
-		delta_weight: 0.18,
-		quantity: 1000,
-		status: "pending",
-	},
-	{
-		intent_id: "intent-159915",
-		strategy_id: "seed_etf_industry_rotation",
-		signal_date: "2026-07-02",
-		instrument_id: 159915,
-		direction: "sell",
-		target_weight: 0.1,
-		current_weight: 0.18,
-		delta_weight: -0.08,
-		quantity: 500,
-		status: "filled",
-	},
-];
-
-const liveFills: FillResponse[] = [
-	{
-		fill_id: "fill-159915-001",
-		intent_id: "intent-159915",
-		strategy_id: "seed_etf_industry_rotation",
-		trade_date: "2026-07-02",
-		instrument_id: 159915,
-		direction: "sell",
-		quantity: 500,
-		fill_price: 2.68,
-		fee: 1.2,
-		slippage: 0.02,
-		notes: "manual paper fill",
-		settlement_date: "2026-07-03",
-	},
-];
-
-const liveFillAdjustments: FillAdjustmentResponse[] = [];
-
-const liveDailyDecision: DailyDecisionReportResponse = {
-	strategy_id: "seed_etf_industry_rotation",
-	trade_date: "2026-07-02",
-	readiness: {
-		status: "review",
-		reasons: ["manual review required"],
-	},
-	signal_intents: liveTradeIntents,
-	positions: [
-		{
-			snapshot_id: "pos-510300",
-			strategy_id: "seed_etf_industry_rotation",
-			snapshot_date: "2026-07-02",
-			instrument_id: 510300,
-			quantity: 1000,
-			available_quantity: 800,
-			average_cost: 4.12,
-			market_value: 4300,
-			unrealized_pnl: 180,
-			realized_pnl: 20,
-			total_fees: 3,
-		},
-	],
-	deviation: {
-		strategy_id: "seed_etf_industry_rotation",
-		signal_date: "2026-07-02",
-		total_signals: 2,
-		filled: 1,
-		unfilled: 1,
-		items: [
-			{
-				instrument_id: 510300,
-				signal_action: "buy",
-				signal_weight: 0.3,
-				actual_weight: 0.12,
-				deviation_bps: 125,
-				fill_status: "unfilled",
-			},
-			{
-				instrument_id: 159915,
-				signal_action: "sell",
-				signal_weight: 0.1,
-				actual_weight: 0.1,
-				deviation_bps: 8,
-				fill_status: "filled",
-			},
-		],
-	},
-	pnl: {
-		total_realized_pnl: 20,
-		total_unrealized_pnl: 180,
-		total_fees: 3,
-		net_pnl: 197,
-	},
-};
-
-export const liveDailyDecisionV2: DailyDecisionV2Response = {
-	identity: {
-		strategy_id: liveDailyDecision.strategy_id,
-		strategy_version: "1",
-		account_id: "paper-a",
-		sleeve_id: "manual-paper-a-seed_etf_industry_rotation",
-		signal_date: liveDailyDecision.trade_date ?? null,
-		decision_date: "2026-07-02",
-		intended_trade_date: "2026-07-03",
-	},
-	readiness: {
-		status: "review",
-		reason_codes: ["RISK_WARNING"],
-		details: ["风险证据需要人工复核"],
-	},
-	data: {
-		required_datasets: ["etf_daily"],
-		snapshot_ids: { etf_daily: "sha256:etf-daily-20260702" },
-		dataset_states: [
-			{
-				dataset: "etf_daily",
-				status: "ready",
-				snapshot_id: "sha256:etf-daily-20260702",
-				reason: "",
-			},
-		],
-		freshness: "ready",
-		dq_state: "passed",
-	},
-	run_package: {
-		outcome: "completed",
-		batch_key: "eod-2026-07-02-seed_etf_industry_rotation-1",
-		artifact_id: "signal-package-seed_etf_industry_rotation-2026-07-02-v1",
-		checksum: "sha256:mock-signal-package",
-		checksum_valid: true,
-		no_rebalance: false,
-		factor_evidence: { "510300": { momentum_20d: 0.82 } },
-		risk_evidence: ["RISK_WARNING"],
-	},
-	account_positions: {
-		baseline_id: "baseline-paper-a-20260702",
-		account_id: "paper-a",
-		sleeve_id: "manual-paper-a-seed_etf_industry_rotation",
-		cash_available: 60_000,
-		cash_settled: 60_000,
-		cash_frozen: 0,
-		total_value: 100_000,
-		nav: 1,
-		exposure: 40_000,
-		as_of: "2026-07-02",
-		positions: liveDailyDecision.positions,
-	},
-	actions: liveTradeIntents.map((intent) => ({
-		intent_id: intent.intent_id,
-		instrument_id: intent.instrument_id,
-		direction: intent.direction,
-		target_weight: intent.target_weight,
-		current_weight: intent.current_weight,
-		delta_weight: intent.delta_weight,
-		raw_quantity: intent.quantity ?? null,
-		rounded_quantity: intent.quantity ?? null,
-		suggested_quantity: intent.quantity ?? null,
-		reference_price: intent.instrument_id === 510300 ? 4.31 : 2.68,
-		lot_size: 100,
-		cash_impact:
-			(intent.direction === "buy" ? -1 : 1) * (intent.quantity ?? 0) * (intent.instrument_id === 510300 ? 4.31 : 2.68),
-		reason: "exact_board_lot",
-		sizing_readiness: "ready",
-		risk_flags: intent.intent_id === "intent-510300" ? ["RISK_WARNING"] : [],
-		filled_quantity: intent.intent_id === "intent-510300" ? 400 : (intent.quantity ?? 0),
-		remaining_quantity: intent.intent_id === "intent-510300" ? 600 : 0,
-		intent_status: intent.status,
-	})),
-	execution_review: {
-		deviation: liveDailyDecision.deviation ?? null,
-		pnl: liveDailyDecision.pnl ?? null,
-		effective_fills: liveFills,
-		exceptions: [],
-		unresolved_conflicts: [],
-	},
-};
-
-export const liveDailyDecisionV3: DailyDecisionV3Response = {
-	v2: liveDailyDecisionV2,
-	readiness: "review",
-	blocking_reasons: [],
-	portfolio_construction: {
-		status: "completed",
-		solver: "clarabel",
-		solver_version: "0.10",
-		mode: "risk_budget",
-		solver_status: "optimal",
-		duration_ms: 18.5,
-		policy_digest: "sha256:mock-policy-r4",
-		failure_code: null,
-	},
-	tail_risk: {
-		historical_es99: 0.041,
-		historical_var99: 0.031,
-		parametric_var99: 0.029,
-		monte_carlo_var99: 0.033,
-		monte_carlo_seed: 42,
-	},
-	factor_risk: {
-		availability: "available",
-		total_risk: 0.12,
-		marginal_contributions: { market: 0.08, size: 0.04 },
-		percentage_contributions: { market: 0.67, size: 0.33 },
-		euler_residual: 0.0001,
-	},
-	stress_tests: {
-		catalog_version: "stress-v3",
-		losses: { liquidity_crunch: 0.08, rate_shock: 0.03 },
-		unavailable_scenarios: [],
-	},
-	reconciliation: {
-		status: "matched",
-		differences: [],
-		alert_idempotency_key: null,
-	},
-	provenance: {
-		decision_time: "2026-07-02T07:00:00Z",
-		knowledge_cutoff: "2026-07-02T06:55:00Z",
-		publication_cutoff: "2026-07-02T06:50:00Z",
-		source_snapshot_ids: ["sha256:etf-daily-20260702"],
-		generated_at: "2026-07-02T07:01:00Z",
-	},
-};
-
-function isRecordFillRequest(value: unknown): value is RecordFillRequest {
-	if (typeof value !== "object" || value === null) return false;
-	const candidate = value as Partial<RecordFillRequest>;
-	return (
-		typeof candidate.fill_id === "string" &&
-		typeof candidate.intent_id === "string" &&
-		typeof candidate.strategy_id === "string" &&
-		typeof candidate.trade_date === "string" &&
-		typeof candidate.instrument_id === "number" &&
-		(candidate.direction === "buy" || candidate.direction === "sell") &&
-		typeof candidate.quantity === "number" &&
-		typeof candidate.fill_price === "number"
-	);
-}
-
-function isVoidFillRequest(value: unknown): value is VoidFillRequest {
-	if (typeof value !== "object" || value === null) return false;
-	const candidate = value as Partial<VoidFillRequest>;
-	return typeof candidate.adjustment_id === "string" && typeof candidate.reason === "string";
-}
-
-function isReplaceFillRequest(value: unknown): value is ReplaceFillRequest {
-	if (typeof value !== "object" || value === null) return false;
-	const candidate = value as Partial<ReplaceFillRequest>;
-	return (
-		typeof candidate.adjustment_id === "string" &&
-		typeof candidate.replacement_fill_id === "string" &&
-		typeof candidate.trade_date === "string" &&
-		typeof candidate.quantity === "number" &&
-		typeof candidate.fill_price === "number" &&
-		typeof candidate.reason === "string" &&
-		typeof candidate.fee === "number" &&
-		typeof candidate.slippage === "number" &&
-		typeof candidate.notes === "string"
-	);
-}
-
-function findEffectiveFill(fillId: string): FillResponse | undefined {
-	const isAdjusted = liveFillAdjustments.some((adjustment) => adjustment.fill_id === fillId);
-	return isAdjusted ? undefined : liveFills.find((fill) => fill.fill_id === fillId);
-}
-
-function correctionConflict(fillId: string) {
-	return HttpResponse.json(
-		{
-			status_code: 409,
-			error: "Conflict",
-			detail: `fill ${fillId} was already adjusted`,
-			error_code: "fill_adjustment_conflict",
-		},
-		{ status: 409 },
-	);
-}
-
 export const portfolioHandlers: RequestHandler[] = [
-	// Onboarding 的「重启找回」卡每次渲染都读取 PAPER 账户目录（票 776）；
-	// 默认提供诚实的空目录，需要具体账户的测试自行覆盖。
 	http.get("/api/v1/paper/accounts", () => {
 		return HttpResponse.json({ data: { accounts: [] } });
+	}),
+
+	http.get("/api/v1/paper/accounts/:accountId/auto-follow", ({ params }) => {
+		return HttpResponse.json({
+			data: {
+				account_id: String(params["accountId"]),
+				auto_follow: false,
+				strategy_id: null,
+				price_mode: "next_open",
+				slippage_bps: 5,
+				updated_at: null,
+			} satisfies PaperAutoFollowResponse,
+		});
+	}),
+
+	http.put("/api/v1/paper/accounts/:accountId/auto-follow", async ({ params, request }) => {
+		const body = (await request.json()) as Partial<components["schemas"]["PaperAutoFollowBody"]>;
+		return HttpResponse.json({
+			data: {
+				account_id: String(params["accountId"]),
+				auto_follow: Boolean(body.auto_follow),
+				strategy_id: body.strategy_id ?? null,
+				price_mode: body.price_mode ?? "next_open",
+				slippage_bps: body.slippage_bps ?? 5,
+				updated_at: "2026-10-15T15:05:00Z",
+			} satisfies PaperAutoFollowResponse,
+		});
+	}),
+
+	http.post("/api/v1/paper/accounts/:accountId/auto-follow/run", ({ params }) => {
+		return HttpResponse.json({
+			data: {
+				account_id: String(params["accountId"]),
+				session_id: "paper-session-1",
+				strategy_id: "strat-v3-1",
+				trade_date: "2026-10-15",
+				price_mode: "next_open",
+				filled_count: 2,
+				deferred_count: 0,
+				rejected_count: 0,
+				skipped_reason: null,
+			} satisfies PaperAutoFollowRunResponse,
+		});
+	}),
+
+	http.get("/api/v1/manual/accounts", () => {
+		return HttpResponse.json({
+			data: {
+				accounts: [
+					{
+						account_id: manualAccountLedger.account.account_id,
+						account_name: manualAccountLedger.account.name,
+						kind: "manual",
+						currency: manualAccountLedger.account.currency,
+						opened_at: manualAccountLedger.account.opened_at,
+						event_count: 1,
+						latest_trade_date: "2026-08-31",
+					},
+				],
+			},
+		});
 	}),
 
 	http.get("/api/v1/manual/accounts/:accountId/ledger", () => {
@@ -435,209 +200,422 @@ export const portfolioHandlers: RequestHandler[] = [
 		);
 	}),
 
-	http.get("/api/v1/manual/daily-decision/v3", () => {
-		return HttpResponse.json({ data: liveDailyDecisionV3 });
-	}),
-
-	http.get("/api/v1/manual/daily-decision/v2", () => {
-		return HttpResponse.json({ data: liveDailyDecisionV2 });
-	}),
-
-	http.get("/api/v1/manual/daily-decision", () => {
-		return HttpResponse.json({ data: liveDailyDecision });
-	}),
-
-	http.get("/api/v1/manual/intents", ({ request }) => {
-		const url = new URL(request.url);
-		const status = url.searchParams.get("status");
-		const filtered = status ? liveTradeIntents.filter((intent) => intent.status === status) : liveTradeIntents;
-
-		return HttpResponse.json({
-			data: filtered,
-			pagination: { total: filtered.length, limit: filtered.length, offset: 0, has_more: false },
-		});
-	}),
-
-	http.put("/api/v1/manual/intents/:intentId/status", () => {
-		return HttpResponse.json({ data: true });
-	}),
-
-	http.get("/api/v1/manual/fills", () => {
-		return HttpResponse.json({
-			data: liveFills,
-			pagination: { total: liveFills.length, limit: liveFills.length, offset: 0, has_more: false },
-		});
-	}),
-
-	http.get("/api/v1/manual/fills/effective", () => {
-		const data = liveFills.filter((fill) => findEffectiveFill(fill.fill_id));
-		return HttpResponse.json({
-			data,
-			pagination: { total: data.length, limit: data.length, offset: 0, has_more: false },
-		});
-	}),
-
-	http.get("/api/v1/manual/fill-adjustments", ({ request }) => {
-		const url = new URL(request.url);
-		const fillId = url.searchParams.get("fill_id");
-		const intentId = url.searchParams.get("intent_id");
-		const data = liveFillAdjustments.filter((adjustment) => {
-			const fill = liveFills.find((candidate) => candidate.fill_id === adjustment.fill_id);
-			return (!fillId || adjustment.fill_id === fillId) && (!intentId || fill?.intent_id === intentId);
-		});
-		return HttpResponse.json({
-			data,
-			pagination: { total: data.length, limit: data.length, offset: 0, has_more: false },
-		});
-	}),
-
-	http.get("/api/v1/manual/comparison", () => {
+	http.post("/api/v1/manual/accounts/:accountId/reversals:preview", async ({ params, request }) => {
+		const body = (await request.json()) as { reverses_event_id?: string; as_of?: string };
 		return HttpResponse.json({
 			data: {
-				backtest_return: 0.08,
-				actual_return: 0.071,
-				return_diff: -0.009,
-				return_diff_bps: -90,
-				backtest_sharpe: 1.3,
-				actual_sharpe: 1.1,
-				backtest_total_cost: 12,
-				actual_total_cost: 18,
-				cost_drag_bps: 6,
-				nav_correlation: 0.98,
-				max_nav_diff_bps: 42,
-				avg_daily_tracking_error_bps: 12.5,
+				account_id: String(params["accountId"]),
+				as_of: body.as_of ?? "2026-08-31",
+				reverses_event_id: body.reverses_event_id ?? "manual-a-opening-cash",
+				can_reverse: true,
+				reason: null,
+				before_cash_available: "80885.00",
+				after_cash_available: "100000.00",
+				cash_delta: "19115.00",
+				position_deltas: [
+					{
+						instrument_id: 42,
+						before_quantity: "100",
+						after_quantity: "0",
+						delta_quantity: "-100",
+					},
+				],
+			} satisfies ReversalPreviewResponse,
+		});
+	}),
+
+	http.post("/api/v1/manual/accounts/:accountId/attachments", ({ params }) => {
+		return HttpResponse.json(
+			{
+				data: {
+					account_id: String(params["accountId"]),
+					relative_path: "manual-att/20261015-abc123.png",
+					extension: ".png",
+					size_bytes: 2048,
+					sha256: "a".repeat(64),
+					created_at: "2026-10-15T15:00:00Z",
+				} satisfies ManualAttachmentResponse,
 			},
-		});
+			{ status: 201 },
+		);
 	}),
 
-	http.post("/api/v1/manual/fills", async ({ request }) => {
-		const payload = await request.json();
+	http.post("/api/v1/manual/accounts/:accountId/import-csv", ({ params }) => {
+		return HttpResponse.json(
+			{
+				data: {
+					account_id: String(params["accountId"]),
+					imported_count: 1,
+					replayed_count: 0,
+					failed_count: 0,
+					errors: [],
+					event_ids: ["manual-csv-evt-1"],
+				} satisfies CsvImportResponse,
+			},
+			{ status: 201 },
+		);
+	}),
 
-		if (!isRecordFillRequest(payload)) {
-			return HttpResponse.json(
-				{
-					status_code: 400,
-					error: "Bad Request",
-					detail: "Invalid fill payload",
-					error_code: "invalid_record_fill",
-				},
-				{ status: 400 },
-			);
-		}
-
+	http.get("/api/v1/portfolio/signals/today", () => {
 		return HttpResponse.json({
 			data: {
-				fill_id: payload.fill_id,
-				intent_id: payload.intent_id,
-				strategy_id: payload.strategy_id,
-				trade_date: payload.trade_date,
-				instrument_id: payload.instrument_id,
-				direction: payload.direction,
-				quantity: payload.quantity,
-				fill_price: payload.fill_price,
-				fee: payload.fee ?? 0,
-				slippage: payload.slippage ?? 0,
-				notes: payload.notes ?? "",
-				settlement_date: payload.trade_date,
-			} satisfies FillResponse,
+				signal_date: "2026-10-15",
+				active_strategy_count: 1,
+				veto_count: 0,
+				signals: [
+					{
+						signal_id: "sig-20261015-600519",
+						strategy_id: "strat-v3-1",
+						strategy_name: "核心质量趋势 v3",
+						signal_date: "2026-10-15",
+						intended_trade_date: "2026-10-16",
+						instrument_id: 1000001,
+						ts_code: "600519.SH",
+						name: "贵州茅台",
+						industry: "食品饮料",
+						direction: "buy",
+						rank: 1,
+						score: 0.92,
+						target_weight: 0.2,
+						paper_current_weight: 0.1,
+						manual_current_weight: 0.0,
+						weight_delta_vs_manual: 0.2,
+						reference_price: 1520.0,
+						is_suspended: false,
+						is_one_word_limit: false,
+						has_recent_unlock_30d: false,
+						is_vetoed: false,
+						veto_reason_code: null,
+					},
+				],
+			} satisfies TodaySignalsResponse,
 		});
 	}),
 
-	http.post("/api/v1/manual/fills/:fillId/void", async ({ params, request }) => {
-		const fillId = String(params["fillId"]);
-		const payload = await request.json();
-		if (!isVoidFillRequest(payload)) return HttpResponse.json({ detail: "Invalid void payload" }, { status: 400 });
-		const replay = liveFillAdjustments.find((item) => item.adjustment_id === payload.adjustment_id);
-		if (replay) return HttpResponse.json({ data: replay });
-		if (!findEffectiveFill(fillId)) return correctionConflict(fillId);
-		const adjustment = {
-			adjustment_id: payload.adjustment_id,
-			fill_id: fillId,
-			adjustment_type: "void",
-			replacement_fill_id: null,
-			reason: payload.reason,
-			created_at: new Date().toISOString(),
-		} satisfies FillAdjustmentResponse;
-		liveFillAdjustments.push(adjustment);
-		return HttpResponse.json({ data: adjustment });
-	}),
-
-	http.post("/api/v1/manual/fills/:fillId/replace", async ({ params, request }) => {
-		const fillId = String(params["fillId"]);
-		const payload = await request.json();
-		if (!isReplaceFillRequest(payload))
-			return HttpResponse.json({ detail: "Invalid replace payload" }, { status: 400 });
-		const replay = liveFillAdjustments.find((item) => item.adjustment_id === payload.adjustment_id);
-		if (replay) return HttpResponse.json({ data: replay });
-		const original = findEffectiveFill(fillId);
-		if (!original) return correctionConflict(fillId);
-		const replacement = {
-			...original,
-			fill_id: payload.replacement_fill_id,
-			trade_date: payload.trade_date,
-			quantity: payload.quantity,
-			fill_price: payload.fill_price,
-			fee: payload.fee,
-			slippage: payload.slippage,
-			notes: payload.notes,
-			settlement_date: payload.trade_date,
-		} satisfies FillResponse;
-		const adjustment = {
-			adjustment_id: payload.adjustment_id,
-			fill_id: fillId,
-			adjustment_type: "replace",
-			replacement_fill_id: replacement.fill_id,
-			reason: payload.reason,
-			created_at: new Date().toISOString(),
-		} satisfies FillAdjustmentResponse;
-		liveFills.push(replacement);
-		liveFillAdjustments.push(adjustment);
-		return HttpResponse.json({ data: adjustment });
-	}),
-
-	http.get("/api/trading/session", () => {
-		return HttpResponse.json(mockTradingSession);
-	}),
-
-	http.get("/api/trading/equity", () => {
-		return HttpResponse.json({ series: mockEquity });
-	}),
-
-	http.get("/api/trading/positions", () => {
-		return HttpResponse.json({ positions: mockPositions });
-	}),
-
-	http.get("/api/trading/risk/summary", () => {
-		return HttpResponse.json(mockRiskSummary);
-	}),
-
-	http.get("/api/portfolio/review/queue", () => {
-		return HttpResponse.json(mockSignalsQueue);
-	}),
-
-	http.get("/api/trading/orders/summary", () => {
-		return HttpResponse.json(mockOrdersSummary);
-	}),
-
-	http.get("/api/portfolio/review", ({ request }) => {
-		const url = new URL(request.url);
-		const tab = url.searchParams.get("tab") ?? "pending";
-		const page = Number(url.searchParams.get("page") ?? 1);
-		const limit = Number(url.searchParams.get("limit") ?? 20);
-
-		const filtered = mockSignals.items.filter((s) => s.status === tab);
-		const start = (page - 1) * limit;
-		const paged = filtered.slice(start, start + limit);
-
+	http.post("/api/v1/portfolio/signals/size-1r", async ({ request }) => {
+		const body = (await request.json()) as components["schemas"]["PreTrade1RBody"];
+		const isStar = body.instrument_code.startsWith("688");
+		const lotStep = isStar ? 200 : 100;
 		return HttpResponse.json({
-			items: paged,
-			total: filtered.length,
-			page,
-			pageSize: limit,
+			data: {
+				is_star_board: isStar,
+				lot_step: lotStep,
+				raw_shares: 100,
+				suggested_shares: 100,
+				risk_budget: "2000.00",
+				risk_per_share: "20.0000",
+				risk_1r: "2000.00",
+				actual_risk_pct: "1.00",
+				notional_amount: "152000.00",
+				position_weight_pct: "76.00",
+				reward_risk_ratio: "2.00",
+				capped_by_cash: false,
+				capped_by_weight: false,
+				instrument_industry: "食品饮料",
+				pre_buy_industry_weight_pct: "10.00",
+				post_buy_industry_weight_pct: "25.00",
+				post_buy_industry_breakdown: [
+					{
+						industry: "食品饮料",
+						pre_buy_value: "20000.00",
+						pre_buy_weight_pct: "10.00",
+						post_buy_value: "50000.00",
+						post_buy_weight_pct: "25.00",
+					},
+				],
+			} satisfies PreTrade1RResponse,
 		});
 	}),
 
-	http.get("/api/portfolio/review/:id", () => {
-		return HttpResponse.json(mockSignalDetail);
+	http.post("/api/v1/portfolio/signals/veto", async ({ request }) => {
+		const body = (await request.json()) as components["schemas"]["RecordSignalVetoBody"];
+		return HttpResponse.json(
+			{
+				data: {
+					veto_id: "veto-20261015-1",
+					signal_id: body.signal_id,
+					strategy_id: body.strategy_id,
+					account_id: "manual-a",
+					signal_date: body.signal_date,
+					instrument_id: body.instrument_id,
+					ts_code: body.ts_code,
+					direction: body.direction,
+					signal_weight: body.signal_weight,
+					reference_price: body.reference_price,
+					veto_reason_code: body.veto_reason_code,
+					veto_tags: body.veto_tags ?? [],
+					note: body.note,
+					created_at: "2026-10-15T15:10:00Z",
+				} satisfies SignalVetoResponse,
+			},
+			{ status: 201 },
+		);
+	}),
+
+	http.get("/api/v1/portfolio/signals/vetoes", () => {
+		return HttpResponse.json({ data: { vetoes: [] } });
+	}),
+
+	http.get("/api/v1/portfolio/review/cockpit", () => {
+		return HttpResponse.json({
+			data: {
+				account_id: "manual-a",
+				account_kind: "manual",
+				start_date: "2026-10-01",
+				end_date: "2026-10-15",
+				cash_identity: {
+					opening_equity: 240_000,
+					net_external_inflow: 10_000,
+					net_pnl_after_fees: -2_000,
+					ending_equity: 248_000,
+					total_change: 8_000,
+					is_zero_change: false,
+					reconciles: true,
+					discrepancy: 0,
+				},
+				alpha_waterfall: {
+					model_return: 0.032,
+					paper_return: 0.028,
+					manual_return: 0.027,
+					delta_friction: -0.004,
+					delta_timing: -0.003,
+					delta_veto: 0.004,
+					delta_override_exit: -0.002,
+					discretionary_return: 0.001,
+					early_exit_return: -0.002,
+					residual_override_return: -0.001,
+					total_gap_return: -0.005,
+					identity_error: 0,
+					legs: [
+						{
+							leg_id: "friction",
+							label: "执行摩擦",
+							delta_return: -0.004,
+							linked_trade_ids: ["trd-1"],
+							linked_veto_ids: [],
+							detail_note: "实盘滑点与手续费损耗",
+						},
+						{
+							leg_id: "timing",
+							label: "择时价差",
+							delta_return: -0.003,
+							linked_trade_ids: ["trd-1"],
+							linked_veto_ids: [],
+							detail_note: "午盘追高偏离次日开盘价",
+						},
+						{
+							leg_id: "veto",
+							label: "否决 Alpha",
+							delta_return: 0.004,
+							linked_trade_ids: [],
+							linked_veto_ids: ["veto-1"],
+							detail_note: "回避阻力位假突破",
+						},
+						{
+							leg_id: "override_exit",
+							label: "覆盖与离场",
+							delta_return: -0.002,
+							linked_trade_ids: ["trd-1"],
+							linked_veto_ids: [],
+							detail_note: "提前半仓离场",
+						},
+					],
+				},
+				brinson: {
+					portfolio_return: 0.027,
+					benchmark_return: 0.015,
+					excess_return: 0.012,
+					total_allocation: 0.004,
+					total_selection: 0.007,
+					total_interaction: 0.001,
+					residual_error: 0,
+					periods_count: 10,
+					buckets: [
+						{
+							bucket: "食品饮料",
+							avg_portfolio_weight: 0.25,
+							avg_benchmark_weight: 0.12,
+							portfolio_return: 0.04,
+							benchmark_return: 0.02,
+							allocation_effect: 0.004,
+							selection_effect: 0.007,
+							interaction_effect: 0.001,
+							total_effect: 0.012,
+						},
+					],
+				},
+				top_contributors: [
+					{
+						instrument_id: 1000001,
+						ts_code: "600519.SH",
+						name: "贵州茅台",
+						industry: "食品饮料",
+						pnl_amount: 3200,
+						contribution_return: 0.0133,
+						contribution_bps: 133,
+					},
+				],
+				segment_returns: [],
+				plan_deviations: [
+					{
+						plan_id: "plan-1",
+						observation_date: "2026-10-14",
+						instrument_id: 1000001,
+						account_id: "manual-a",
+						plan_text: "放量突破 1520 回踩确认买入",
+						matched_event_ids: ["evt-1"],
+						status: "confirmed_deviation",
+						status_note: "未等待回踩直接追高买入",
+					},
+				],
+				trade_count: 1,
+				r_sample_count: 1,
+			} satisfies ReviewCockpitResponse,
+		});
+	}),
+
+	http.get("/api/v1/portfolio/review/trades", () => {
+		return HttpResponse.json({
+			data: {
+				account_id: "manual-a",
+				start_date: "2026-10-01",
+				end_date: "2026-10-15",
+				trades: [
+					{
+						trade_id: "trd-1",
+						instrument_id: 1000001,
+						ts_code: "600519.SH",
+						name: "贵州茅台",
+						entry_date: "2026-10-08",
+						exit_date: "2026-10-14",
+						entry_price: 1500,
+						exit_price: 1532,
+						quantity: 100,
+						is_closed: true,
+						net_pnl: 3200,
+						return_pct: 0.0213,
+						mae_pct: -0.012,
+						mae_price: 1482,
+						mae_r: -0.9,
+						mfe_pct: 0.031,
+						mfe_price: 1546.5,
+						mfe_r: 2.3,
+						planned_stop: 1480,
+						planned_target: 1560,
+						risk_1r: 2000,
+						realized_r: 1.6,
+						signal_id: "sig-20261015-600519",
+						tags: ["PA_BOS_Retest"],
+						attachment_refs: [],
+					},
+				],
+				overlays_by_instrument: [],
+			} satisfies ReviewTradesResponse,
+		});
+	}),
+
+	http.get("/api/v1/portfolio/review/tag-stats", () => {
+		return HttpResponse.json({
+			data: {
+				account_id: "manual-a",
+				start_date: "2026-10-01",
+				end_date: "2026-10-15",
+				rows: [
+					{
+						tag: "PA_BOS_Retest",
+						is_preset: true,
+						is_discipline_violation: false,
+						trade_count: 1,
+						r_sample_count: 1,
+						win_count: 1,
+						loss_count: 0,
+						win_rate: 1.0,
+						avg_win_pnl: 3200,
+						avg_loss_pnl: 0,
+						payoff_ratio: null,
+						expectancy_r: 1.6,
+						avg_mae_r: -0.9,
+						avg_mfe_r: 2.3,
+						total_net_pnl: 3200,
+					},
+				],
+			} satisfies ReviewTagStatsResponse,
+		});
+	}),
+
+	http.get("/api/v1/portfolio/review/calendar", () => {
+		return HttpResponse.json({
+			data: {
+				account_id: "manual-a",
+				year: 2026,
+				month: 10,
+				days: [
+					{
+						trade_date: "2026-10-14",
+						total_pnl: 3200,
+						realized_pnl: 3200,
+						fill_count: 1,
+						plan_count: 1,
+						has_review_note: true,
+						structure_tag_count: 1,
+						discipline_violation_count: 0,
+						tags: ["PA_BOS_Retest"],
+					},
+				],
+			} satisfies ReviewCalendarResponse,
+		});
+	}),
+
+	http.get("/api/v1/portfolio/risk/overview", () => {
+		return HttpResponse.json({
+			data: {
+				as_of_date: "2026-10-15",
+				account_id: "manual-a",
+				total_equity: 248_000,
+				cash_weight_pct: 18.5,
+				position_count: 4,
+				top1_weight_pct: 28.0,
+				top3_weight_pct: 68.0,
+				top5_weight_pct: 81.5,
+				hhi: 0.22,
+				var_95_daily_pct: 1.85,
+				annualized_volatility_pct: 17.4,
+				max_drawdown_pct: -6.4,
+				industry_exposures: [
+					{ label: "食品饮料", market_value: 69_440, weight_pct: 28.0, position_count: 1 },
+					{ label: "电子", market_value: 59_520, weight_pct: 24.0, position_count: 1 },
+				],
+				market_cap_exposures: [
+					{ label: "大盘 (>500亿)", market_value: 153_760, weight_pct: 62.0, position_count: 2 },
+					{ label: "中盘 (100-500亿)", market_value: 48_360, weight_pct: 19.5, position_count: 2 },
+				],
+				factor_health: [
+					{
+						strategy_id: "strat-v3-1",
+						factor_name: "20日动量",
+						as_of_date: "2026-10-15",
+						rolling_ic_20d: 0.055,
+						rolling_ic_60d: 0.048,
+						rolling_ic_252d: 0.041,
+						icir_60d: 1.32,
+						decay_ratio_60d_vs_252d: 1.17,
+						sample_count: 252,
+						status: "healthy",
+					},
+					{
+						strategy_id: "strat-v3-1",
+						factor_name: "5日反转",
+						as_of_date: "2026-10-15",
+						rolling_ic_20d: -0.012,
+						rolling_ic_60d: 0.011,
+						rolling_ic_252d: 0.025,
+						icir_60d: 0.28,
+						decay_ratio_60d_vs_252d: 0.44,
+						sample_count: 252,
+						status: "degrading",
+					},
+				],
+			} satisfies PortfolioRiskOverviewResponse,
+		});
 	}),
 ];
