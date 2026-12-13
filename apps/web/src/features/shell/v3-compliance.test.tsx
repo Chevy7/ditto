@@ -9,7 +9,6 @@ import { instrumentsHandlers } from "@/mocks/handlers/instruments";
 import { intelligenceHandlers } from "@/mocks/handlers/intelligence";
 import { marketsHandlers } from "@/mocks/handlers/markets";
 import { portfolioHandlers } from "@/mocks/handlers/portfolio";
-import { regimeHandlers } from "@/mocks/handlers/regime";
 import { researchHandlers } from "@/mocks/handlers/research";
 import { strategyHandlers } from "@/mocks/handlers/strategy";
 import { systemHandlers } from "@/mocks/handlers/system";
@@ -84,7 +83,6 @@ describe("v3 Interaction Framework Compliance", () => {
 			...marketsHandlers,
 			...researchHandlers,
 			...intelligenceHandlers,
-			...regimeHandlers,
 			...backtestHandlers,
 		);
 	});
@@ -132,10 +130,10 @@ describe("v3 Interaction Framework Compliance", () => {
 			complianceTestTimeoutMs,
 		);
 
-		it("Agent Console has at least one L1 unit", async () => {
-			const { AgentConsolePage } = await import("@/features/agent");
+		it("Factor Lab v2 has at least one L1 unit", async () => {
+			const { FactorLabPage } = await import("@/features/research");
 			const wrapper = createWrapper();
-			render(<AgentConsolePage />, { wrapper });
+			render(<FactorLabPage />, { wrapper });
 			await waitFor(() => {
 				const l1Units = document.querySelectorAll("[data-info-level='l1']");
 				expect(l1Units.length).toBeGreaterThanOrEqual(1);

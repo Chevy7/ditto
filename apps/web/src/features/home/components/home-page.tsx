@@ -1,6 +1,7 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { FlowBar } from "@/components/data/flow-bar";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
@@ -163,29 +164,6 @@ export function HomePage({
 			},
 		});
 	}, [navigableTargets, activeInstrumentId, quickChartOpen, openQuickChartFor, openInstrumentFullScreen]);
-
-	const handleAlertKeyDown = (event: ReactKeyboardEvent<HTMLTableRowElement>, alert: WatchlistAlertResponse) => {
-		if (event.key === " " || event.key === "Spacebar") {
-			event.preventDefault();
-			openQuickChartFor(
-				{
-					instrumentId: alert.instrument_id,
-					ticker: alert.ts_code,
-					name: alert.name,
-					observeDate: alert.trade_date ?? summary?.market_breadth.trade_date ?? null,
-				},
-				event.currentTarget,
-			);
-			return;
-		}
-		if (event.key === "Enter") {
-			const tag = (event.target as HTMLElement | null)?.tagName?.toUpperCase();
-			if (tag !== "A" && tag !== "BUTTON") {
-				event.preventDefault();
-				openInstrumentFullScreen(alert.instrument_id, alert.trade_date ?? summary?.market_breadth.trade_date ?? null);
-			}
-		}
-	};
 
 	const watchlistAlerts = summary?.watchlist_alerts ?? [];
 	const activeStrategySignals = summary?.active_strategy_signals ?? [];
@@ -400,85 +378,109 @@ export function HomePage({
 												当前自选标的在此时点无越线或排雷告警。
 											</p>
 										) : (
-											<div className="overflow-x-auto">
-												<table className="w-full border-collapse text-xs">
-													<thead>
-														<tr className="h-(--density-header-height) border-b border-(--color-border) text-(--color-foreground-tertiary)">
-															<th scope="col" className="py-1.5 pr-3 text-left font-medium">
-																标的
-															</th>
-															<th scope="col" className="px-3 py-1.5 text-right font-medium">
-																前收 → 现价
-															</th>
-															<th scope="col" className="px-3 py-1.5 text-right font-medium">
-																涨跌幅
-															</th>
-															<th scope="col" className="py-1.5 pl-3 text-left font-medium">
-																触发标记
-															</th>
-														</tr>
-													</thead>
-													<tbody>
-														{watchlistAlerts.map((alert) => {
-															const isSelected = activeInstrumentId === alert.instrument_id;
-															return (
-																<tr
-																	key={alert.instrument_id}
-																	tabIndex={0}
-																	data-testid={`today-alert-row-${alert.instrument_id}`}
-																	data-selected={isSelected ? "true" : undefined}
-																	onClick={() => setActiveInstrumentId(alert.instrument_id)}
-																	onKeyDown={(event) => handleAlertKeyDown(event, alert)}
-																	className="h-(--density-row-height) cursor-pointer border-b border-(--color-border-subtle) transition-colors hover:bg-(--color-interaction-hover-subtle-bg)"
-																>
-																	<td className="py-1.5 pr-3">
-																		<Link
-																			to="/instruments/$id"
-																			params={{ id: String(alert.instrument_id) }}
-																			search={{
-																				tab: "chart",
-																				...(alert.trade_date ? { observeDate: alert.trade_date } : {}),
-																			}}
-																			className="font-medium text-(--color-foreground) hover:text-(--text-link)"
-																		>
-																			{alert.name}
-																		</Link>{" "}
-																		<span className="font-data text-(--color-foreground-tertiary)">
-																			{alert.ts_code}
-																		</span>
-																	</td>
-																	<td className="px-3 py-1.5 text-right font-data text-(--color-foreground-secondary)">
-																		{alert.pre_close !== null && alert.pre_close !== undefined
-																			? alert.pre_close.toFixed(2)
-																			: "—"}{" "}
-																		→{" "}
-																		<span className="text-(--color-foreground)">
-																			{alert.close !== null && alert.close !== undefined ? alert.close.toFixed(2) : "—"}
-																		</span>
-																	</td>
-																	<td
-																		className={`px-3 py-1.5 text-right font-data font-medium ${pctDirectionClass(alert.pct_change)}`}
+											<DittoTable
+												tableId="today-watchlist-alerts"
+												caption="自选异动与排雷提示"
+												tableAriaLabel="自选异动与排雷提示"
+												rows={watchlistAlerts}
+												columns={
+													[
+														{
+															id: "instrument",
+															header: "标的",
+															sticky: true,
+															alwaysVisible: true,
+															sortKey: "name",
+															render: (alert) => (
+																<>
+																	<Link
+																		to="/instruments/$id"
+																		params={{ id: String(alert.instrument_id) }}
+																		search={{
+																			tab: "chart",
+																			...(alert.trade_date ? { observeDate: alert.trade_date } : {}),
+																		}}
+																		className="font-medium text-(--color-foreground) hover:text-(--text-link)"
 																	>
-																		{formatSignedPct(alert.pct_change)}
-																	</td>
-																	<td className="py-1.5 pl-3">
-																		<div className="flex flex-wrap gap-1">
-																			{(alert.alert_flags ?? []).map((flag) => (
-																				<span
-																					key={flag}
-																					className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-muted) px-1.5 py-0.5 text-xs text-(--color-foreground-secondary)"
-																				>
-																					{ALERT_FLAG_LABELS[flag] ?? flag}
-																				</span>
-																			))}
-																		</div>
-																	</td>
-																</tr>
-															);
-														})}
-													</tbody>
-												</table>
-											</div>
+																		{alert.name}
+																	</Link>{" "}
+																	<span className="font-data text-(--color-foreground-tertiary)">{alert.ts_code}</span>
+																</>
+															),
+														},
+														{
+															id: "price",
+															header: "前收 → 现价",
+															numeric: true,
+															sortKey: "close",
+															render: (alert) => (
+																<span className="font-data text-(--color-foreground-secondary)">
+																	{alert.pre_close !== null && alert.pre_close !== undefined
+																		? alert.pre_close.toFixed(2)
+																		: "—"}{" "}
+																	→{" "}
+																	<span className="text-(--color-foreground)">
+																		{alert.close !== null && alert.close !== undefined ? alert.close.toFixed(2) : "—"}
+																	</span>
+																</span>
+															),
+														},
+														{
+															id: "pct",
+															header: "涨跌幅",
+															numeric: true,
+															sortable: true,
+															sortKey: "pct_change",
+															render: (alert) => (
+																<span className={`font-data font-medium ${pctDirectionClass(alert.pct_change)}`}>
+																	{formatSignedPct(alert.pct_change)}
+																</span>
+															),
+														},
+														{
+															id: "flags",
+															header: "触发标记",
+															render: (alert) => (
+																<div className="flex flex-wrap gap-1">
+																	{(alert.alert_flags ?? []).map((flag) => (
+																		<span
+																			key={flag}
+																			className="rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-muted) px-1.5 py-0.5 text-xs text-(--color-foreground-secondary)"
+																		>
+																			{ALERT_FLAG_LABELS[flag] ?? flag}
+																		</span>
+																	))}
+																</div>
+															),
+														},
+													] satisfies readonly DittoTableColumn<WatchlistAlertResponse>[]
+												}
+												getRowKey={(alert) => String(alert.instrument_id)}
+												activeRowKey={activeInstrumentId !== null ? String(activeInstrumentId) : null}
+												onActiveRowChange={(alert) => setActiveInstrumentId(alert.instrument_id)}
+												onToggleQuickChart={(alert, el) =>
+													openQuickChartFor(
+														{
+															instrumentId: alert.instrument_id,
+															ticker: alert.ts_code,
+															name: alert.name,
+															observeDate: alert.trade_date ?? summary?.market_breadth.trade_date ?? null,
+														},
+														el,
+													)
+												}
+												onEnterRow={(alert) =>
+													openInstrumentFullScreen(
+														alert.instrument_id,
+														alert.trade_date ?? summary?.market_breadth.trade_date ?? null,
+													)
+												}
+												getRowAttributes={(alert) => ({
+													"data-testid": `today-alert-row-${alert.instrument_id}`,
+												})}
+												enableGlobalKeys={false}
+												showPresetBar={false}
+											/>
 										)}
 									</div>
 

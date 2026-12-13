@@ -49,11 +49,10 @@ test.describe
 			const detailCompare = page.getByRole("button", { name: "对比视图", exact: true });
 			await detailCompare.focus();
 			await page.keyboard.press("Enter");
-			const detailDialog = page.getByRole("dialog", { name: "回测对比" });
-			await expect(detailDialog.getByRole("list", { name: "对比集合" }).getByRole("listitem")).toHaveCount(2);
-			await page.keyboard.press("Escape");
-			await expect(detailDialog).not.toBeVisible();
-			await expect(detailCompare).toBeFocused();
+			const detailComparePanel = page.getByTestId("backtest-compare-tab-panel");
+			await expect(detailComparePanel).toBeVisible();
+			await expect(detailComparePanel.getByTestId("backtest-multi-run-compare")).toBeVisible();
+			await expect(detailComparePanel.getByTestId("compare-interval-diff-pp")).toBeVisible();
 			await page.getByRole("button", { name: "移出对比", exact: true }).click();
 			await expect(page.getByRole("status")).toContainText("已移出对比");
 			await page.getByRole("button", { name: "加入对比", exact: true }).click();

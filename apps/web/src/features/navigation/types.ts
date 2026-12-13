@@ -48,13 +48,9 @@ export const DOMAINS: readonly Domain[] = [
 		label: "研究",
 		path: "/research",
 		subNav: [
-			{ label: "研究总览", path: "/research", exact: true },
 			{ label: "因子实验室", path: "/research/factors", shortcut: "G F" },
 			{ label: "策略库", path: "/research/strategies", shortcut: "G S" },
 			{ label: "回测对比", path: "/research/backtests", shortcut: "G B" },
-			{ label: "资产池", path: "/research/universes" },
-			{ label: "实验", path: "/research/experiments" },
-			{ label: "评审", path: "/research/reviews" },
 		],
 	},
 	{

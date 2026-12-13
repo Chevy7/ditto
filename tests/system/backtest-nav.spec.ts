@@ -167,28 +167,33 @@ test.describe("backtest catalog column alignment", () => {
 		for (const viewport of VIEWPORTS) {
 			await page.setViewportSize(viewport);
 			await page.goto(`${webOrigin}/research/backtests`);
-			const firstRow = page.locator("button[aria-label^='选择回测']").first();
+			const table = page.getByTestId("backtest-runs-table");
+			await expect(table).toBeVisible();
+			const firstRow = table.locator("tbody tr").first();
 			await expect(firstRow).toBeVisible();
-			const headerCells = page.getByTestId("runs-header-row").locator("div > *");
-			const rowCells = firstRow.locator("> *");
-			expect(await headerCells.count()).toBe(5);
-			expect(await rowCells.count()).toBe(5);
+			const headerCells = table.locator("thead th");
+			const rowCells = firstRow.locator("td");
+			const colCount = await headerCells.count();
+			expect(colCount).toBeGreaterThanOrEqual(5);
+			expect(await rowCells.count()).toBe(colCount);
 			const headerBoxes = [];
 			const rowBoxes = [];
-			for (let index = 0; index < 5; index += 1) {
+			for (let index = 0; index < colCount; index += 1) {
 				headerBoxes.push(await headerCells.nth(index).boundingBox());
 				rowBoxes.push(await rowCells.nth(index).boundingBox());
 			}
-			for (let index = 0; index < 5; index += 1) {
+			for (let index = 0; index < colCount; index += 1) {
 				const header = headerBoxes[index];
 				const cell = rowBoxes[index];
 				expect(header, `header cell ${index}`).not.toBeNull();
 				expect(cell, `data cell ${index}`).not.toBeNull();
 				expect(Math.abs((header?.x ?? 0) - (cell?.x ?? 0)), `column ${index} left edge @${viewport.width}`).toBeLessThanOrEqual(2);
 			}
-			for (let index = 1; index < 5; index += 1) {
-				const gap = (rowBoxes[index]?.x ?? 0) - ((rowBoxes[index - 1]?.x ?? 0) + (rowBoxes[index - 1]?.width ?? 0));
-				expect(gap, `visible gap before column ${index} @${viewport.width}`).toBeGreaterThanOrEqual(8);
+			for (let index = 1; index < colCount; index += 1) {
+				expect(
+					(rowBoxes[index]?.x ?? 0),
+					`non-overlapping column ${index} @${viewport.width}`,
+				).toBeGreaterThanOrEqual((rowBoxes[index - 1]?.x ?? 0) + (rowBoxes[index - 1]?.width ?? 0) - 1);
 			}
 		}
 		expect(browserErrors).toEqual([]);

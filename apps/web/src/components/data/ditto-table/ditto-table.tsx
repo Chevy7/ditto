@@ -13,6 +13,7 @@ export interface DittoTableColumn<T> {
 	readonly sticky?: boolean;
 	readonly alwaysVisible?: boolean;
 	readonly widthClass?: string;
+	readonly sortKey?: keyof T;
 	readonly accessor?: (row: T) => number | string | null | undefined;
 	readonly render: (row: T, index: number) => ReactNode;
 }
@@ -38,6 +39,11 @@ export interface DittoTableProps<T> {
 	readonly maxHeightClass?: string;
 	readonly toolbarExtra?: ReactNode;
 	readonly className?: string;
+	readonly tableTestId?: string;
+	readonly tableAriaLabel?: string;
+	readonly getRowAttributes?: (row: T) => Readonly<Record<string, string | boolean | undefined>>;
+	readonly getRowClassName?: (row: T) => string | undefined;
+	readonly tbodyClassName?: string;
 }
 
 const DEFAULT_VIRTUALIZE_THRESHOLD = 80;
@@ -116,6 +122,11 @@ export function DittoTable<T>({
 	maxHeightClass = "max-h-[34rem]",
 	toolbarExtra,
 	className,
+	tableTestId,
+	tableAriaLabel,
+	getRowAttributes,
+	getRowClassName,
+	tbodyClassName,
 }: DittoTableProps<T>) {
 	const { prefs, setPreset, toggleColumn, moveColumn, setSort, resetToPreset } = useTableColumnPrefs(
 		tableId,
@@ -136,8 +147,8 @@ export function DittoTable<T>({
 		[columns],
 	);
 	const visibleColumnIds = useMemo(
-		() => resolveVisibleColumnIds(allColumnIds, alwaysVisibleIds, prefs),
-		[allColumnIds, alwaysVisibleIds, prefs],
+		() => (showPresetBar ? resolveVisibleColumnIds(allColumnIds, alwaysVisibleIds, prefs) : allColumnIds),
+		[showPresetBar, allColumnIds, alwaysVisibleIds, prefs],
 	);
 	const columnMap = useMemo(() => new Map(columns.map((c) => [c.id, c])), [columns]);
 	const visibleColumns = useMemo(
@@ -150,12 +161,18 @@ export function DittoTable<T>({
 		const sort = prefs.sort;
 		if (!sort) return rows;
 		const sortCol = columnMap.get(sort.columnId);
-		if (!sortCol?.accessor) return rows;
+		if (!sortCol?.accessor && sortCol?.sortKey === undefined) return rows;
 		const accessor = sortCol.accessor;
+		const sortKey = sortCol.sortKey;
+		const readSortValue = (row: T): number | string | null | undefined => {
+			if (accessor) return accessor(row);
+			const raw = sortKey !== undefined ? row[sortKey] : null;
+			return typeof raw === "number" || typeof raw === "string" ? raw : null;
+		};
 		const dir = sort.direction === "asc" ? 1 : -1;
 		return [...rows].sort((left, right) => {
-			const a = accessor(left);
-			const b = accessor(right);
+			const a = readSortValue(left);
+			const b = readSortValue(right);
 			const aNull = a === null || a === undefined || (typeof a === "number" && !Number.isFinite(a));
 			const bNull = b === null || b === undefined || (typeof b === "number" && !Number.isFinite(b));
 			if (aNull && bNull) return 0;
@@ -462,13 +479,13 @@ export function DittoTable<T>({
 				onScroll={shouldVirtualize ? (event) => setScrollTop(event.currentTarget.scrollTop) : undefined}
 				className={cn("min-w-0 overflow-auto", shouldVirtualize ? maxHeightClass : "")}
 			>
-				<table className="w-full border-collapse text-xs">
+				<table className="w-full border-collapse text-xs" data-testid={tableTestId} aria-label={tableAriaLabel}>
 					<caption className="sr-only">{caption}</caption>
 					<thead>
 						<tr className="h-(--density-header-height) border-b border-(--color-border) bg-(--color-surface-strip)">
 							{visibleColumns.map((column, colIdx) => {
 								const isStickyFirst = Boolean(column.sticky || colIdx === 0);
-								const canSort = column.sortable !== false && Boolean(column.accessor);
+								const canSort = column.sortable !== false && (Boolean(column.accessor) || column.sortKey !== undefined);
 								const isSorted = prefs.sort?.columnId === column.id;
 								const ariaSort: "ascending" | "descending" | "none" = !isSorted
 									? "none"
@@ -509,7 +526,7 @@ export function DittoTable<T>({
 							})}
 						</tr>
 					</thead>
-					<tbody>
+					<tbody className={tbodyClassName}>
 						{sortedRows.length === 0 ? (
 							<tr>
 								<td
@@ -531,6 +548,8 @@ export function DittoTable<T>({
 									const key = getRowKey(row);
 									const isSelected = key === effectiveActiveKey;
 									const isExpanded = expandedKeys.has(key);
+									const rowAttrs = getRowAttributes ? getRowAttributes(row) : undefined;
+									const rowExtraClass = getRowClassName ? getRowClassName(row) : undefined;
 									return (
 										<Fragment key={key}>
 											<tr
@@ -545,12 +564,16 @@ export function DittoTable<T>({
 												data-testid="ditto-table-row"
 												data-row-key={key}
 												data-selected={isSelected ? "true" : undefined}
+												{...rowAttrs}
 												onClick={() => {
 													setInternalActiveKey(key);
 													onActiveRowChange?.(row, rowIdx);
 												}}
 												onKeyDown={(event) => handleRowKeyDown(event, row, rowIdx)}
-												className="h-(--density-row-height) border-b border-(--color-border-subtle) transition-colors hover:bg-(--color-interaction-hover-subtle-bg)"
+												className={cn(
+													"h-(--density-row-height) border-b border-(--color-border-subtle) transition-colors hover:bg-(--color-interaction-hover-subtle-bg)",
+													rowExtraClass,
+												)}
 											>
 												{visibleColumns.map((column, colIdx) => {
 													const isStickyFirst = Boolean(column.sticky || colIdx === 0);

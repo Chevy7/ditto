@@ -420,4 +420,43 @@ describe("typed API transport", () => {
 		expect(downstreamSignal?.aborted).toBe(true);
 		await response.body?.cancel().catch(() => undefined);
 	});
+
+	it("allows per-operation timeoutMs overrides beyond the default 10s budget", async () => {
+		vi.useFakeTimers();
+		const fetcher = vi.fn<(request: Request) => Promise<Response>>(
+			(request) =>
+				new Promise((resolve, reject) => {
+					const timer = setTimeout(
+						() =>
+							resolve(
+								new Response(JSON.stringify({ data: { status: "ok" } }), {
+									headers: { "Content-Type": "application/json" },
+								}),
+							),
+						60,
+					);
+					request.signal.addEventListener(
+						"abort",
+						() => {
+							clearTimeout(timer);
+							reject(request.signal.reason);
+						},
+						{ once: true },
+					);
+				}),
+		);
+		const client = createApiClient({
+			apiBaseUrl: "http://127.0.0.1:8000",
+			apiContractVersion: "v1",
+			fetcher,
+			timeoutMs: 25,
+		});
+
+		const request = client.get("/api/v1/status", { timeoutMs: 120 });
+		await vi.advanceTimersByTimeAsync(70);
+		expect(await request).toEqual({ status: "ok" });
+
+		await expect(client.get("/api/v1/status", { timeoutMs: 0 })).rejects.toThrow(/positive finite/u);
+		vi.useRealTimers();
+	});
 });

@@ -1,3 +1,4 @@
+import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { reconciliationAssessment, reconciliationLabels } from "@/components/domain/daily-decision-status";
 import { StatusBadge } from "@/components/status";
 import { Panel, PanelBody, PanelHeader } from "@/features/shell";
@@ -87,28 +88,48 @@ export function RiskDecisionCenter({ decision }: { readonly decision: DailyDecis
 									</dd>
 								</div>
 							</dl>
-							<div className="overflow-x-auto">
-								<table className="w-full min-w-120 text-left text-sm">
-									<thead className="text-xs text-(--color-foreground-tertiary)">
-										<tr>
-											<th className="px-3 py-2 font-medium">factor</th>
-											<th className="px-3 py-2 font-medium">marginal</th>
-											<th className="px-3 py-2 font-medium">contribution</th>
-										</tr>
-									</thead>
-									<tbody className="divide-y divide-(--color-border-subtle)">
-										{Object.entries(decision.factorRisk.percentageContributions).map(([factor, contribution]) => (
-											<tr key={factor}>
-												<td className="px-3 py-2 font-data text-(--color-foreground)">{factor}</td>
-												<td className="px-3 py-2 font-data tabular-nums">
-													{percent(decision.factorRisk.marginalContributions[factor] ?? null)}
-												</td>
-												<td className="px-3 py-2 font-data tabular-nums">{percent(contribution)}</td>
-											</tr>
-										))}
-									</tbody>
-								</table>
-							</div>
+							<DittoTable
+								tableId="portfolio-risk-factor-contrib"
+								caption="因子风险贡献"
+								tableAriaLabel="因子风险贡献"
+								rows={Object.entries(decision.factorRisk.percentageContributions).map(([factor, contribution]) => ({
+									factor,
+									marginal: decision.factorRisk.marginalContributions[factor] ?? null,
+									contribution,
+								}))}
+								columns={
+									[
+										{
+											id: "factor",
+											header: "factor",
+											sticky: true,
+											alwaysVisible: true,
+											sortKey: "factor",
+											render: (r) => <span className="font-data text-(--color-foreground)">{r.factor}</span>,
+										},
+										{
+											id: "marginal",
+											header: "marginal",
+											numeric: true,
+											sortKey: "marginal",
+											render: (r) => percent(r.marginal),
+										},
+										{
+											id: "contribution",
+											header: "contribution",
+											numeric: true,
+											sortKey: "contribution",
+											render: (r) => percent(r.contribution),
+										},
+									] satisfies readonly DittoTableColumn<{
+										readonly factor: string;
+										readonly marginal: number | null;
+										readonly contribution: number | null;
+									}>[]
+								}
+								getRowKey={(r) => r.factor}
+								showPresetBar={false}
+							/>
 						</>
 					)}
 				</PanelBody>

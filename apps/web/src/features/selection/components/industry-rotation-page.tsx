@@ -5,7 +5,6 @@ import { Button } from "@/components/ui/button";
 import { CatalogLayout, Panel, PanelBody, PanelHeader } from "@/features/shell";
 import { ErrorState } from "@/lib/error-boundary";
 import { StaleIndicator } from "@/lib/stale-indicator";
-import { ContextActions } from "@/providers";
 import { getIndustryRotation, selectionKeys } from "../api";
 
 function querySnapshotId(): string {
@@ -169,13 +168,6 @@ export function IndustryRotationPage({ initialSnapshotId }: { readonly initialSn
 									<p className="mt-1 break-all font-mono text-xs text-(--color-foreground-tertiary)">
 										{query.data.snapshot_id}
 									</p>
-								</section>
-								<section className="border-t border-(--color-border-subtle) pt-4">
-									<ContextActions
-										contextId={query.data.snapshot_id}
-										contextType="selection"
-										evidenceObjective="解释精确行业排名"
-									/>
 								</section>
 							</>
 						) : (

@@ -34,6 +34,8 @@ export type ExactJsonRepresentation<Body> = {
 type SafeRequestControls<Method extends HttpMethod, Path extends ApiPath<Method>> = {
 	readonly signal?: AbortSignal;
 	readonly exactJson?: ExactJsonRepresentation<OperationBody<Method, Path>>;
+	/** Per-operation timeout override for long-running sync research/backtest calls (must be > 0). */
+	readonly timeoutMs?: number;
 };
 
 export type OperationInit<Method extends HttpMethod, Path extends ApiPath<Method>> =
@@ -118,6 +120,8 @@ export type ApiClient = {
 };
 
 export const DEFAULT_API_TIMEOUT_MS = 10_000;
+/** Extended timeout budget for heavy synchronous compute endpoints (parameter sweep / walk-forward / factor lab). */
+export const LONG_API_TIMEOUT_MS = 60_000;
 
 export class ApiTimeoutError extends Error {
 	readonly timeoutMs: number;
@@ -639,7 +643,7 @@ function unwrap(result: ApiFetchResult, unwrapEnvelope: boolean, method: HttpMet
 	return payload && Object.hasOwn(payload, "data") ? payload["data"] : decoded.data;
 }
 
-const SAFE_OPERATION_REQUEST_KEYS = new Set(["params", "body", "signal", "exactJson"]);
+const SAFE_OPERATION_REQUEST_KEYS = new Set(["params", "body", "signal", "exactJson", "timeoutMs"]);
 const REQUEST_PARAMETER_LOCATIONS = new Set<RequestParameterLocation>(["cookie", "header", "path", "query"]);
 const TRANSPORT_CONTRACT_HEADER = "x-ditto-api-contract-version";
 
@@ -696,6 +700,7 @@ function sanitizedRequestInit(
 	parseAs: "text" | "stream",
 	method: HttpMethod,
 	path: string,
+	baseFetcher: (request: Request) => Promise<Response>,
 ): Readonly<Record<string, unknown>> {
 	const sanitized: Record<string, unknown> = {
 		headers: { Accept: parseAs === "stream" ? "text/event-stream" : "application/json" },
@@ -721,6 +726,13 @@ function sanitizedRequestInit(
 		if (!(signal instanceof AbortSignal)) throw new TypeError("operation request signal must be an AbortSignal");
 		sanitized["signal"] = signal;
 	}
+	if (properties.has("timeoutMs")) {
+		const timeoutMs = properties.get("timeoutMs");
+		if (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+			throw new TypeError("API timeout must be a positive finite number");
+		}
+		sanitized["fetch"] = withTimeout(baseFetcher, timeoutMs);
+	}
 	const hasBody = properties.has("body");
 	const body = properties.get("body");
 	if (hasBody) sanitized["body"] = snapshotJsonValue(body, "operation request body");
@@ -739,15 +751,24 @@ function typedMethod<Method extends HttpMethod>(
 	request: UntypedRequest,
 	method: Method,
 	unwrapEnvelope: boolean,
+	baseFetcher: (request: Request) => Promise<Response>,
 ): TypedMethod<Method> | TypedPayloadMethod<Method> {
 	const invoke = async (path: string, init?: Readonly<Record<string, unknown>>): Promise<unknown> =>
-		unwrap(await request(method, path, sanitizedRequestInit(init, "text", method, path)), unwrapEnvelope, method, path);
+		unwrap(
+			await request(method, path, sanitizedRequestInit(init, "text", method, path, baseFetcher)),
+			unwrapEnvelope,
+			method,
+			path,
+		);
 	return invoke as TypedMethod<Method> | TypedPayloadMethod<Method>;
 }
 
-function eventStreamMethod(request: UntypedRequest): EventStreamRequest {
+function eventStreamMethod(
+	request: UntypedRequest,
+	baseFetcher: (request: Request) => Promise<Response>,
+): EventStreamRequest {
 	const invoke = async (path: string, init?: Readonly<Record<string, unknown>>): Promise<Response> => {
-		const result = await request("get", path, sanitizedRequestInit(init, "stream", "get", path));
+		const result = await request("get", path, sanitizedRequestInit(init, "stream", "get", path, baseFetcher));
 		const declaredMediaTypes = responseContract(result, "get", path);
 		validateResponseMediaType(result, "get", path, declaredMediaTypes);
 		if (result.response.ok && !declaredMediaTypes.includes("text/event-stream")) {
@@ -878,10 +899,8 @@ export function createApiClient(options: {
 	readonly fetcher?: (request: Request) => Promise<Response>;
 	readonly timeoutMs?: number;
 }): ApiClient {
-	const fetcher = withTimeout(
-		options.fetcher ?? ((request) => fetch(request)),
-		options.timeoutMs ?? DEFAULT_API_TIMEOUT_MS,
-	);
+	const baseFetcher = options.fetcher ?? ((request) => fetch(request));
+	const fetcher = withTimeout(baseFetcher, options.timeoutMs ?? DEFAULT_API_TIMEOUT_MS);
 	const openApiClient = createOpenApiClient<paths>({
 		baseUrl: options.apiBaseUrl,
 		headers: { "X-Ditto-API-Contract-Version": options.apiContractVersion },
@@ -890,13 +909,13 @@ export function createApiClient(options: {
 	});
 	const request = openApiClient.request as unknown as UntypedRequest;
 	return Object.freeze({
-		get: typedMethod(request, "get", true) as TypedMethod<"get">,
-		getPayload: typedMethod(request, "get", false) as TypedPayloadMethod<"get">,
-		getEventStream: eventStreamMethod(request),
-		post: typedMethod(request, "post", true) as TypedMethod<"post">,
-		put: typedMethod(request, "put", true) as TypedMethod<"put">,
-		patch: typedMethod(request, "patch", true) as TypedMethod<"patch">,
-		delete: typedMethod(request, "delete", true) as TypedMethod<"delete">,
+		get: typedMethod(request, "get", true, baseFetcher) as TypedMethod<"get">,
+		getPayload: typedMethod(request, "get", false, baseFetcher) as TypedPayloadMethod<"get">,
+		getEventStream: eventStreamMethod(request, baseFetcher),
+		post: typedMethod(request, "post", true, baseFetcher) as TypedMethod<"post">,
+		put: typedMethod(request, "put", true, baseFetcher) as TypedMethod<"put">,
+		patch: typedMethod(request, "patch", true, baseFetcher) as TypedMethod<"patch">,
+		delete: typedMethod(request, "delete", true, baseFetcher) as TypedMethod<"delete">,
 	});
 }
 

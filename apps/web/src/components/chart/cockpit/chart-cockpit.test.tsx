@@ -15,6 +15,7 @@ import { ChartCockpit, type CockpitSeriesSpec } from "./chart-cockpit";
 import { ChartLegend } from "./chart-legend";
 import { broadcastCrosshairTime, joinRangeGroup } from "./cockpit-link";
 import { PriceZones } from "./price-zones";
+import { RightEndLabels, resolveLabelPositions } from "./right-end-labels";
 
 /**
  * lightweight-charts 依赖 canvas 2D，jsdom 无法承载；这里 mock 引擎，
@@ -630,8 +631,8 @@ describe("ChartCockpit 主图区间底色", () => {
 		renderCockpit({
 			bands: [{ id: "dd-1", from: 100, to: 300, color: "var(--chart-series-down)" }],
 		});
-		// 主图 pane 挂载水位线 + 底色 + 价格区间 + 钉住日竖线四个 primitive
-		expect(attachPrimitive).toHaveBeenCalledTimes(4);
+		// 主图 pane 挂载水位线 + 底色 + 选区窗带 + 价格区间 + 右端直标 + 钉住日竖线六个 primitive
+		expect(attachPrimitive).toHaveBeenCalledTimes(6);
 	});
 });
 
@@ -1056,5 +1057,162 @@ describe("ChartCockpit 导出", () => {
 		);
 		expect(screen.getByTestId("chart-data-window-spec-close-next")).not.toHaveAttribute("data-pinned");
 		expect(onPinTimeChange).toHaveBeenLastCalledWith(null);
+	});
+
+	it("supports controlled pinnedTime driven externally without clearing while series loads", () => {
+		const onPinTimeChange = vi.fn();
+		const view = renderCockpit({
+			series: [{ id: "nav", label: "净值", color: "var(--chart-run-1)", bars: [] }],
+			pinnedTime: 300,
+			onPinTimeChange,
+		});
+		const host = screen.getByLabelText("演示收盘价图表（fixture）");
+		expect(host).toHaveAttribute("data-chart-pinned-time", "300");
+		expect(onPinTimeChange).not.toHaveBeenCalled();
+
+		// When series arrives, controlled pin remains intact; clicking unpin notifies parent.
+		view.rerender(
+			<ChartCockpit
+				chartId="spec-close"
+				rangeId="spec-range"
+				ariaLabel="演示收盘价图表（fixture）"
+				series={[
+					{
+						id: "nav",
+						label: "净值",
+						color: "var(--chart-run-1)",
+						bars: [
+							{ time: 100, close: 100, volume: null },
+							{ time: 200, close: 105, volume: null },
+							{ time: 300, close: 110, volume: null },
+						],
+					},
+				]}
+				identity={{ dataSourceName: "fixture", snapshotId: null }}
+				pinnedTime={300}
+				onPinTimeChange={onPinTimeChange}
+			/>,
+		);
+		expect(screen.getByTestId("chart-pinned-badge-spec-close")).toHaveTextContent("已钉住");
+		fireEvent.click(screen.getByTestId("chart-unpin-spec-close"));
+		expect(onPinTimeChange).toHaveBeenCalledWith(null);
+	});
+
+	it("decouples drag range selection from viewport zoom when onRangeSelect is provided", () => {
+		const onRangeSelect = vi.fn();
+		timeScaleStub.coordinateToLogical.mockImplementation((x: number) => Math.floor(x / 50) as Logical);
+		renderCockpit({
+			series: [
+				{
+					id: "nav",
+					label: "变体",
+					color: "var(--chart-run-1)",
+					bars: [
+						{ time: 1000, close: 100, volume: null },
+						{ time: 2000, close: 101, volume: null },
+						{ time: 3000, close: 104, volume: null },
+						{ time: 4000, close: 103, volume: null },
+					],
+				},
+			],
+			selectedRange: { from: 1000, to: 3000 },
+			onRangeSelect,
+			showRightEndLabels: true,
+		});
+		const host = screen.getByLabelText("演示收盘价图表（fixture）");
+		expect(host).toHaveAttribute("data-chart-selected-range", "1000,3000");
+		expect(host).toHaveAttribute("data-chart-right-end-labels", "true");
+
+		setVisibleLogicalRange.mockClear();
+		vi.spyOn(host, "getBoundingClientRect").mockReturnValue({
+			left: 0,
+			top: 0,
+			right: 300,
+			bottom: 200,
+			width: 300,
+			height: 200,
+			x: 0,
+			y: 0,
+			toJSON: () => ({}),
+		});
+
+		// Arm drag-select mode and drag without Shift -> fires onRangeSelect without calling setVisibleLogicalRange
+		fireEvent.click(screen.getByTestId("chart-range-select-toggle-spec-close"));
+		fireEvent.mouseDown(host, { button: 0, clientX: 50 });
+		fireEvent.mouseMove(host, { clientX: 150 });
+		fireEvent.mouseUp(host);
+
+		expect(onRangeSelect).toHaveBeenCalledWith({ from: 2000, to: 4000 });
+		expect(setVisibleLogicalRange).not.toHaveBeenCalled();
+
+		// Clear selection button notifies onRangeSelect(null)
+		fireEvent.click(screen.getByTestId("chart-range-select-clear-spec-close"));
+		expect(onRangeSelect).toHaveBeenLastCalledWith(null);
+	});
+
+	it("separates overlapping right-end labels without overflowing pane height", () => {
+		const positioned = resolveLabelPositions(
+			[
+				{
+					item: { id: "a", label: "Baseline", valueText: "102.0", value: 102, color: "#111" },
+					rawY: 95,
+				},
+				{
+					item: { id: "b", label: "Variant 1", valueText: "101.9", value: 101.9, color: "#222" },
+					rawY: 96,
+				},
+				{
+					item: { id: "c", label: "Variant 2", valueText: "101.8", value: 101.8, color: "#333" },
+					rawY: 97,
+				},
+			],
+			18,
+			120,
+		);
+		expect(positioned).toHaveLength(3);
+		expect(positioned[1]!.y - positioned[0]!.y).toBeGreaterThanOrEqual(18);
+		expect(positioned[2]!.y - positioned[1]!.y).toBeGreaterThanOrEqual(18);
+		expect(positioned[2]!.y).toBeLessThanOrEqual(110);
+
+		const primitive = new RightEndLabels({
+			items: [{ id: "a", label: "VeryLongSeriesNameHere", valueText: "105.00", value: 105, color: "#00f" }],
+			priceToCoordinate: () => 50,
+			backgroundColor: "#fff",
+			borderColor: "#ccc",
+			textColor: "#000",
+		});
+		const requestUpdate = vi.fn();
+		primitive.attached({
+			chart: chartStub as unknown as PaneAttachedParameter<Time>["chart"],
+			requestUpdate,
+		} as PaneAttachedParameter<Time>);
+		primitive.updateAllViews();
+		const renderer = primitive.paneViews()[0]!.renderer();
+		expect(renderer).not.toBeNull();
+		const fillText = vi.fn();
+		const ctx = {
+			save: vi.fn(),
+			restore: vi.fn(),
+			measureText: vi.fn(() => ({ width: 80 })),
+			beginPath: vi.fn(),
+			rect: vi.fn(),
+			fill: vi.fn(),
+			stroke: vi.fn(),
+			arc: vi.fn(),
+			fillText,
+			font: "",
+			textBaseline: "",
+			fillStyle: "",
+			strokeStyle: "",
+			lineWidth: 1,
+		};
+		renderer!.draw({
+			useMediaCoordinateSpace: (
+				cb: (scope: { context: typeof ctx; mediaSize: { width: number; height: number } }) => void,
+			) => cb({ context: ctx, mediaSize: { width: 400, height: 200 } }),
+		} as unknown as Parameters<NonNullable<typeof renderer>["draw"]>[0]);
+		expect(fillText).toHaveBeenCalledTimes(1);
+		expect(String(fillText.mock.calls[0]![0])).toContain("105.00");
+		primitive.detached();
 	});
 });

@@ -1,3 +1,4 @@
+import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { StatusBadge } from "@/components/status";
 import { Panel, PanelBody, PanelHeader } from "@/features/shell";
 import type { DailyDecisionV3ViewModel } from "../types/daily-decision-v3";
@@ -118,30 +119,53 @@ export function PortfolioConstructionEvidence({ decision }: { readonly decision:
 					<p className="mt-1">不推测未返回的约束明细。</p>
 				</div>
 
-				<div className="overflow-x-auto">
-					<table className="w-full min-w-140 text-left text-sm">
-						<thead className="bg-(--color-surface-strip) text-xs text-(--color-foreground-tertiary)">
-							<tr>
-								<th className="px-3 py-2 font-medium">标的</th>
-								<th className="px-3 py-2 font-medium">当前</th>
-								<th className="px-3 py-2 font-medium">目标</th>
-								<th className="px-3 py-2 font-medium">变化</th>
-								<th className="px-3 py-2 font-medium">sizing</th>
-							</tr>
-						</thead>
-						<tbody className="divide-y divide-(--color-border-subtle)">
-							{decision.actions.map((action) => (
-								<tr key={action.intentId}>
-									<td className="px-3 py-2 font-data">#{action.instrumentId}</td>
-									<td className="px-3 py-2 font-data tabular-nums">{percent(action.currentWeight)}</td>
-									<td className="px-3 py-2 font-data tabular-nums">{percent(action.targetWeight)}</td>
-									<td className="px-3 py-2 font-data tabular-nums">{percent(action.deltaWeight, true)}</td>
-									<td className="px-3 py-2 font-data text-xs">{action.sizingReadiness ?? "—"}</td>
-								</tr>
-							))}
-						</tbody>
-					</table>
-				</div>
+				<DittoTable
+					tableId="portfolio-construction-actions"
+					caption="组合构建动作"
+					tableAriaLabel="组合构建动作"
+					rows={decision.actions}
+					columns={
+						[
+							{
+								id: "instrument",
+								header: "标的",
+								sticky: true,
+								alwaysVisible: true,
+								sortKey: "instrumentId",
+								render: (a) => <span className="font-data">#{a.instrumentId}</span>,
+							},
+							{
+								id: "current",
+								header: "当前",
+								numeric: true,
+								sortKey: "currentWeight",
+								render: (a) => percent(a.currentWeight),
+							},
+							{
+								id: "target",
+								header: "目标",
+								numeric: true,
+								sortKey: "targetWeight",
+								render: (a) => percent(a.targetWeight),
+							},
+							{
+								id: "delta",
+								header: "变化",
+								numeric: true,
+								sortKey: "deltaWeight",
+								render: (a) => percent(a.deltaWeight, true),
+							},
+							{
+								id: "sizing",
+								header: "sizing",
+								sortKey: "sizingReadiness",
+								render: (a) => <span className="font-data text-xs">{a.sizingReadiness ?? "—"}</span>,
+							},
+						] satisfies readonly DittoTableColumn<(typeof decision.actions)[number]>[]
+					}
+					getRowKey={(a) => a.intentId}
+					showPresetBar={false}
+				/>
 			</PanelBody>
 		</Panel>
 	);

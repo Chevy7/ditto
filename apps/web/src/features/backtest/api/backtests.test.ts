@@ -5,13 +5,16 @@ import { capturedRequest, requestPath } from "@/test/request";
 import { backtestReportNotice } from "../types";
 import type { BacktestReportResponse, RunResponse } from "./backtests";
 import {
+	cancelBacktestRun,
 	createBacktestRun,
 	fetchBacktestAudit,
 	fetchBacktestBenchmark,
 	fetchBacktestHistoricalPreview,
 	fetchBacktestReport,
+	fetchBacktestTradesByDate,
 	mapBacktestReport,
 	mapBacktestRun,
+	pollBacktestRun,
 } from "./backtests";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -646,4 +649,194 @@ it("distinguishes audit-confirmed frequency mismatch, missing reports and zero f
 		),
 	).toBe("已证实调仓频率错配（原声明月频） · 原报告缺失");
 	expect(backtestReportNotice(mapBacktestRun({ ...entry, report_state: "no_trades" }))).toBe("报告完整，无成交");
+});
+
+describe("Batch 2B backtest API controls (costConfig, cancel, poll, trades-by-date, tearsheet)", () => {
+	it("submits createBacktestRun with full costConfig, confirmedWindow, and dataVersionId and rejects malformed responses", async () => {
+		let capturedBody: Record<string, unknown> | null = null;
+		vi.stubGlobal(
+			"fetch",
+			vi.fn<typeof fetch>(async (input, init) => {
+				if (input instanceof Request) {
+					capturedBody = (await input.clone().json()) as Record<string, unknown>;
+				} else {
+					capturedBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+				}
+				return Response.json(
+					{
+						data: { run_id: "bt-cost-1", strategy_id: "strat-a", status: "pending" },
+					},
+					{ status: 202 },
+				);
+			}),
+		);
+
+		const created = await createBacktestRun({
+			strategyId: "strat-a",
+			strategyVersion: 2,
+			startDate: "2024-01-01",
+			endDate: "2024-12-31",
+			initialCash: 1_000_000,
+			allowExperimental: false,
+			historicalReconstruction: true,
+			idempotencyKey: "idem-cost-1",
+			dataVersionId: "snap-1",
+			confirmedWindow: { startDate: "2024-01-02", endDate: "2024-12-31" },
+			costConfig: {
+				commissionRate: 0.00025,
+				commissionMin: 5,
+				stampDutyRate: 0.0005,
+				slippageBps: 5,
+				impactModel: "square_root",
+				impactY: 0.25,
+				maxAdvParticipation: 0.05,
+				priceMode: "next_open",
+			},
+		});
+		expect(created).toEqual({ runId: "bt-cost-1", status: "pending" });
+		expect(capturedBody).toMatchObject({
+			data_version_id: "snap-1",
+			confirmed_window: { start_date: "2024-01-02", end_date: "2024-12-31" },
+			cost_config: {
+				commission_rate: 0.00025,
+				commission_min: 5,
+				impact_model: "square_root",
+				impact_y: 0.25,
+				max_adv_participation: 0.05,
+				price_mode: "next_open",
+			},
+		});
+
+		vi.stubGlobal(
+			"fetch",
+			vi.fn<typeof fetch>(async () =>
+				Response.json({ data: { run_id: "bad id!", strategy_id: "wrong", status: "weird" } }, { status: 202 }),
+			),
+		);
+		await expect(
+			createBacktestRun({
+				strategyId: "strat-a",
+				strategyVersion: 2,
+				startDate: "2024-01-01",
+				endDate: "2024-12-31",
+				initialCash: 1_000_000,
+				allowExperimental: false,
+				idempotencyKey: "idem-cost-2",
+			}),
+		).rejects.toThrow("回测提交响应无效");
+	});
+
+	it("cancels, polls with progress & abort, fetches trades by tradeDate, and maps full tearsheet analytics", async () => {
+		const calls: string[] = [];
+		let pollCount = 0;
+		vi.stubGlobal(
+			"fetch",
+			vi.fn<typeof fetch>(async (input) => {
+				const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+				calls.push(url);
+				if (url.endsWith("/cancel")) {
+					return Response.json({ data: { run_id: "bt-poll-1", status: "cancelled" } });
+				}
+				if (url.includes("/trades")) {
+					return Response.json({
+						data: [
+							{
+								trade_date: "2024-11-09",
+								instrument_id: 600519,
+								symbol: "600519.SH",
+								direction: "buy",
+								entry_date: "2024-11-09",
+								exit_date: "2024-11-09",
+								entry_price: 1500,
+								exit_price: 1500,
+								quantity: 100,
+								pnl: 0,
+								commission: 5,
+								stamp_duty: 0,
+								transfer_fee: 0,
+								slippage: 1.5,
+								total_fee: 5,
+							},
+						],
+					});
+				}
+				pollCount += 1;
+				return Response.json({
+					data: {
+						...mockBacktestRuns[0],
+						run_id: "bt-poll-1",
+						status: pollCount >= 2 ? "completed" : "running",
+						progress_pct: pollCount >= 2 ? 100 : 40,
+					},
+				});
+			}),
+		);
+
+		const cancelled = await cancelBacktestRun("bt-poll-1");
+		expect(cancelled).toEqual({ runId: "bt-poll-1", status: "cancelled" });
+
+		const progressSeen: number[] = [];
+		const finalRun = await pollBacktestRun("bt-poll-1", {
+			intervalMs: 0,
+			onProgress: (r) => progressSeen.push(r.progressPct),
+		});
+		expect(finalRun.status).toBe("completed");
+		expect(progressSeen).toEqual([40, 100]);
+
+		const abortCtrl = new AbortController();
+		abortCtrl.abort();
+		await expect(pollBacktestRun("bt-poll-1", { signal: abortCtrl.signal })).rejects.toBeDefined();
+		expect(calls.some((u) => u.endsWith("/cancel"))).toBe(true);
+
+		const trades = await fetchBacktestTradesByDate("bt-poll-1", "2024-11-09");
+		expect(trades).toHaveLength(1);
+		expect(trades[0]).toMatchObject({ symbol: "600519.SH", totalFee: 5, slippage: 1.5 });
+
+		const rich = mapBacktestReport({
+			...mockBacktestReport,
+			trial_count: 15,
+			dsr: 0.94,
+			pbo: 0.14,
+			tearsheet_analytics: {
+				top_drawdowns: [
+					{
+						rank: 1,
+						peak_date: "2024-02-01",
+						trough_date: "2024-03-01",
+						recovery_date: null,
+						depth_pct: -9.5,
+						underwater_days: 30,
+						top_drag_instrument: null,
+					},
+				],
+				monthly_returns: [{ year: 2024, months: { "1": 2.1 }, ytd_pct: 2.1 }],
+				rolling_metrics: [
+					{
+						trade_date: "2024-06-01",
+						rolling_sharpe_60d: null,
+						rolling_sharpe_120d: null,
+						rolling_beta_60d: null,
+						rolling_excess_60d_pct: null,
+					},
+				],
+				regime_performance: [
+					{
+						regime: "高波震荡",
+						days: 60,
+						annual_return_pct: 8.1,
+						annual_volatility_pct: 18.0,
+						sharpe: 0.45,
+						max_drawdown_pct: -7.2,
+						win_rate_pct: 52.0,
+					},
+				],
+				capacity_curve: undefined,
+			},
+		} as unknown as BacktestReportResponse);
+		expect(rich.trialCount).toBe(15);
+		expect(rich.dsr).toBeCloseTo(0.94);
+		expect(rich.pbo).toBeCloseTo(0.14);
+		expect(rich.tearsheetAnalytics?.topDrawdowns[0]?.recoveryDate).toBeNull();
+		expect(rich.tearsheetAnalytics?.capacityCurve).toEqual([]);
+	});
 });

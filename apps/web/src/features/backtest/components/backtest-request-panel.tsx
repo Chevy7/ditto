@@ -1,5 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { IdentityText } from "@/components/ui/identity-text";
 import { fetchBacktestParticipation, fetchBacktestRequest, retryBacktestRun } from "../api/backtests";
@@ -187,41 +188,57 @@ export function BacktestRequestPanel({ run }: { readonly run: BacktestRun }) {
 														调仓候选 {details.data.factorCandidates} 只，因子可用 {details.data.factorAvailable} 只。
 													</p>
 												) : null}
-												<table className="w-full text-left">
-													<caption className="text-left font-medium">逐日参与与排除</caption>
-													<thead>
-														<tr>
-															<th scope="col">证券</th>
-															<th scope="col">参与原因</th>
-															<th scope="col">预热（已有 / 所需）</th>
-															<th scope="col">执行证据</th>
-															<th scope="col">执行规则</th>
-														</tr>
-													</thead>
-													<tbody>
-														{(details.data?.items ?? []).map((row) => (
-															<tr key={row.instrumentId}>
-																<th scope="row">{row.symbol}</th>
-																<td>
-																	{row.missingFactors
+												<DittoTable
+													tableId="backtest-request-participation"
+													caption="逐日参与与排除"
+													tableAriaLabel="逐日参与与排除"
+													rows={details.data?.items ?? []}
+													columns={
+														[
+															{
+																id: "symbol",
+																header: "证券",
+																sticky: true,
+																alwaysVisible: true,
+																sortKey: "symbol",
+																render: (row) => <span className="font-data font-medium">{row.symbol}</span>,
+															},
+															{
+																id: "reason",
+																header: "参与原因",
+																render: (row) =>
+																	row.missingFactors
 																		? `因子缺失，已排除（${row.missingFactors}）`
-																		: (participationReasons[row.status] ?? "参与状态未确认")}
-																</td>
-																<td>
-																	{row.warmupAvailable} / {row.warmupRequired} 交易日
-																</td>
-																<td>
-																	{row.executionGap
+																		: (participationReasons[row.status] ?? "参与状态未确认"),
+															},
+															{
+																id: "warmup",
+																header: "预热（已有 / 所需）",
+																numeric: true,
+																render: (row) => `${row.warmupAvailable} / ${row.warmupRequired} 交易日`,
+															},
+															{
+																id: "evidence",
+																header: "执行证据",
+																render: (row) =>
+																	row.executionGap
 																		? (executionGaps[row.executionGap] ?? row.executionGap)
 																		: row.evaluated
 																			? "当日已执行"
-																			: "预检；尚无执行证据"}
-																</td>
-																<td>{row.executionRule ?? "尚无已保存规则"}</td>
-															</tr>
-														))}
-													</tbody>
-												</table>
+																			: "预检；尚无执行证据",
+															},
+															{
+																id: "rule",
+																header: "执行规则",
+																render: (row) => row.executionRule ?? "尚无已保存规则",
+															},
+														] satisfies readonly DittoTableColumn<NonNullable<typeof details.data>["items"][number]>[]
+													}
+													getRowKey={(row) => String(row.instrumentId)}
+													virtualizeThreshold={200}
+													showPresetBar={false}
+													emptyMessage="所选日期无参与记录。"
+												/>
 												{details.data.total === 0 ? (
 													<p>所选日期无参与记录。</p>
 												) : (

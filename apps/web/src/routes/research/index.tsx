@@ -1,7 +1,8 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { ResearchPage } from "@/features/research";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 
 export const Route = createFileRoute("/research/")({
-	component: ResearchPage,
+	beforeLoad: () => {
+		throw redirect({ to: "/research/factors" });
+	},
 	staticData: { title: "研究工作区" },
 });

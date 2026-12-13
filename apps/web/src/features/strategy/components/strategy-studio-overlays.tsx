@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import {
 	Dialog,
@@ -141,12 +142,12 @@ export function StrategyStudioOverlays({
 				<SheetContent side="right" aria-label="提交回测规划" className="p-0">
 					<SheetHeader className="border-b border-(--color-border-subtle) px-5 py-4 pr-14">
 						<SheetTitle>提交回测规划</SheetTitle>
-						<SheetDescription>携带精确策略版本进入实验规划；此处不会直接创建实验或回测。</SheetDescription>
+						<SheetDescription>携带精确策略版本前往回测中心；此处不会直接创建回测。</SheetDescription>
 					</SheetHeader>
 					<div className="flex flex-1 flex-col gap-4 p-5">
 						<IdentityGrid strategyId={strategyId} detail={detail} />
 						<div className="rounded-(--radius-md) border border-(--color-led-warning) bg-(--color-led-warning-bg) p-3 text-xs leading-5 text-(--color-foreground-secondary)">
-							实验创建器仍会要求 snapshot、时间范围、registry hash、资源预算与完整成本假设，并执行只读 Preflight。
+							回测中心支持 Track 1 极速筛选与 Track 2 精确组合回测，并保留 snapshot、时间范围与成本假设。
 						</div>
 						<p className="font-data text-xs text-(--color-foreground-tertiary)">
 							candidate {canonicalHash ?? "尚未通过当前 working copy 校验"}
@@ -156,7 +157,7 @@ export function StrategyStudioOverlays({
 								关闭
 							</Button>
 							<Button asChild>
-								<Link to="/research/experiments/new">打开实验创建器</Link>
+								<Link to="/research/backtests">前往回测中心</Link>
 							</Button>
 						</SheetFooter>
 					</div>
@@ -170,26 +171,35 @@ export function StrategyStudioOverlays({
 						<SheetDescription>当前 working copy 的表达式与权重；不混入原型绩效或分布样例。</SheetDescription>
 					</SheetHeader>
 					<div className="flex flex-1 flex-col gap-4 p-5">
-						<div className="overflow-hidden rounded-(--radius-md) border border-(--color-border-subtle)">
-							<table className="w-full text-left text-xs" aria-label="working copy 因子">
-								<thead className="bg-(--color-surface-2) text-(--color-foreground-tertiary)">
-									<tr>
-										<th className="px-3 py-2 font-medium">表达式</th>
-										<th className="px-3 py-2 text-right font-medium">权重</th>
-									</tr>
-								</thead>
-								<tbody>
-									{workingSpec?.signalExpressions.map((expression, index) => (
-										<tr key={expression} className="border-t border-(--color-border-subtle)">
-											<td className="px-3 py-2 font-data text-(--color-foreground)">{expression}</td>
-											<td className="px-3 py-2 text-right font-data text-(--color-foreground-secondary)">
-												{workingSpec.signalWeights[index] ?? 0}
-											</td>
-										</tr>
-									))}
-								</tbody>
-							</table>
-						</div>
+						<DittoTable
+							tableId="strategy-working-copy-factors"
+							caption="working copy 因子"
+							tableAriaLabel="working copy 因子"
+							rows={(workingSpec?.signalExpressions ?? []).map((expression, index) => ({
+								expression,
+								weight: workingSpec?.signalWeights[index] ?? 0,
+							}))}
+							columns={
+								[
+									{
+										id: "expression",
+										header: "表达式",
+										alwaysVisible: true,
+										sortKey: "expression",
+										render: (r) => <span className="font-data text-(--color-foreground)">{r.expression}</span>,
+									},
+									{
+										id: "weight",
+										header: "权重",
+										numeric: true,
+										sortKey: "weight",
+										render: (r) => <span className="font-data text-(--color-foreground-secondary)">{r.weight}</span>,
+									},
+								] satisfies readonly DittoTableColumn<{ readonly expression: string; readonly weight: number }>[]
+							}
+							getRowKey={(r) => r.expression}
+							showPresetBar={false}
+						/>
 						<div className="rounded-(--radius-md) border border-dashed border-(--color-border) p-3 text-xs leading-5 text-(--color-foreground-secondary)">
 							<strong className="block text-(--color-foreground)">分布未评估</strong>
 							需要绑定 diagnostics snapshot、时间窗口与 registry hash 后才能预览处理后分布。

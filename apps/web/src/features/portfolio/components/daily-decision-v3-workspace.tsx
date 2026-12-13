@@ -1,3 +1,4 @@
+import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { decisionDataLabels } from "@/components/domain/daily-decision-status";
 import { StatusBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
@@ -120,57 +121,91 @@ export function DailyDecisionV3Workspace({ decision }: { readonly decision: Dail
 			<Panel data-slot="decision-actions">
 				<PanelHeader title="建议交易动作" count={decision.actions.length} />
 				<PanelBody>
-					<div className="overflow-x-auto">
-						<table className="w-full min-w-240 text-left text-sm">
-							<thead className="bg-(--color-surface-strip) text-xs text-(--color-foreground-tertiary)">
-								<tr>
-									<th className="px-3 py-2 font-medium">标的</th>
-									<th className="px-3 py-2 font-medium">方向</th>
-									<th className="px-3 py-2 font-medium">当前权重</th>
-									<th className="px-3 py-2 font-medium">目标权重</th>
-									<th className="px-3 py-2 font-medium">变化</th>
-									<th className="px-3 py-2 font-medium">sizing readiness</th>
-									<th className="px-3 py-2 font-medium">risk flags</th>
-									<th className="px-3 py-2 font-medium">execution progress</th>
-								</tr>
-							</thead>
-							<tbody className="divide-y divide-(--color-border-subtle)">
-								{decision.actions.map((action) => (
-									<tr key={action.intentId}>
-										<td className="px-3 py-2 font-data text-(--color-foreground)">#{action.instrumentId}</td>
-										<td className="px-3 py-2 text-(--color-foreground-secondary)">{action.direction ?? "—"}</td>
-										<td className="px-3 py-2 font-data tabular-nums">{percent(action.currentWeight)}</td>
-										<td className="px-3 py-2 font-data tabular-nums">{percent(action.targetWeight)}</td>
-										<td className="px-3 py-2 font-data tabular-nums">{percent(action.deltaWeight, true)}</td>
-										<td className="px-3 py-2 font-data text-xs">{action.sizingReadiness ?? "—"}</td>
-										<td className="px-3 py-2">
-											{action.riskFlags.length === 0 ? (
-												<span className="text-xs text-(--color-foreground-tertiary)">无</span>
-											) : (
-												<ul className="flex flex-wrap gap-1" aria-label={`#${action.instrumentId} risk flags`}>
-													{action.riskFlags.map((flag) => (
-														<li key={flag}>
-															<code className="rounded-(--radius-xs) bg-(--color-risk-warning-bg) px-1.5 py-0.5 font-data text-xs text-(--color-risk-warning-fg)">
-																{flag}
-															</code>
-														</li>
-													))}
-												</ul>
-											)}
-										</td>
-										<td className="px-3 py-2 text-xs">
+					<DittoTable
+						tableId="portfolio-daily-decision-actions"
+						caption="建议交易动作"
+						tableAriaLabel="建议交易动作"
+						rows={decision.actions}
+						columns={
+							[
+								{
+									id: "instrument",
+									header: "标的",
+									sticky: true,
+									alwaysVisible: true,
+									sortKey: "instrumentId",
+									render: (a) => <span className="font-data text-(--color-foreground)">#{a.instrumentId}</span>,
+								},
+								{
+									id: "direction",
+									header: "方向",
+									sortKey: "direction",
+									render: (a) => <span className="text-(--color-foreground-secondary)">{a.direction ?? "—"}</span>,
+								},
+								{
+									id: "currentWeight",
+									header: "当前权重",
+									numeric: true,
+									sortKey: "currentWeight",
+									render: (a) => percent(a.currentWeight),
+								},
+								{
+									id: "targetWeight",
+									header: "目标权重",
+									numeric: true,
+									sortKey: "targetWeight",
+									render: (a) => percent(a.targetWeight),
+								},
+								{
+									id: "deltaWeight",
+									header: "变化",
+									numeric: true,
+									sortKey: "deltaWeight",
+									render: (a) => percent(a.deltaWeight, true),
+								},
+								{
+									id: "sizingReadiness",
+									header: "sizing readiness",
+									sortKey: "sizingReadiness",
+									render: (a) => <span className="font-data text-xs">{a.sizingReadiness ?? "—"}</span>,
+								},
+								{
+									id: "riskFlags",
+									header: "risk flags",
+									render: (a) =>
+										a.riskFlags.length === 0 ? (
+											<span className="text-xs text-(--color-foreground-secondary)">无</span>
+										) : (
+											<ul className="flex flex-wrap gap-1" aria-label={`#${a.instrumentId} risk flags`}>
+												{a.riskFlags.map((flag) => (
+													<li key={flag}>
+														<code className="rounded-(--radius-xs) bg-(--color-risk-warning-bg) px-1.5 py-0.5 font-data text-xs text-(--color-risk-warning-fg)">
+															{flag}
+														</code>
+													</li>
+												))}
+											</ul>
+										),
+								},
+								{
+									id: "executionProgress",
+									header: "execution progress",
+									render: (a) => (
+										<div className="text-xs">
 											<p className="font-data tabular-nums text-(--color-foreground)">
-												{quantity(action.filledQuantity)} / {quantity(action.suggestedQuantity)}
+												{quantity(a.filledQuantity)} / {quantity(a.suggestedQuantity)}
 											</p>
-											<p className="mt-0.5 font-data text-(--color-foreground-tertiary)">
-												剩余 {quantity(action.remainingQuantity)} · {action.executionStatus ?? "—"}
+											<p className="mt-0.5 font-data text-(--color-foreground-secondary)">
+												剩余 {quantity(a.remainingQuantity)} · {a.executionStatus ?? "—"}
 											</p>
-										</td>
-									</tr>
-								))}
-							</tbody>
-						</table>
-					</div>
+										</div>
+									),
+								},
+							] satisfies readonly DittoTableColumn<(typeof decision.actions)[number]>[]
+						}
+						getRowKey={(a) => a.intentId}
+						showPresetBar={false}
+					/>
 				</PanelBody>
 			</Panel>
 

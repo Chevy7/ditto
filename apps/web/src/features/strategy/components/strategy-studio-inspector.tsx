@@ -1,5 +1,4 @@
 import { StatusBadge } from "@/components/status/status-badge/status-badge";
-import { ContextActions } from "@/providers";
 import type { NodeDescriptorView, SpecValidation, StrategyDetail, StrategySpec } from "@/types/strategy";
 import { NodeInspector } from "./strategy-inspector";
 
@@ -74,15 +73,6 @@ export function StrategyStudioInspector({
 					</div>
 				</div>
 			</section>
-			<div className="border-b border-(--color-border-subtle) p-3">
-				<p className="mb-2 text-[11px] font-medium text-(--color-foreground-secondary)">治理型 Agent</p>
-				<ContextActions
-					contextType="strategy-version"
-					contextId={`${detail.strategyId}@${detail.version}`}
-					evidenceObjective="复核当前策略版本的证据、风险与不确定性"
-					authorObjective="提出当前策略版本的结构化字段变更草案，并附验证与证据"
-				/>
-			</div>
 			<NodeInspector spec={spec} descriptors={descriptors} selectedKey={selectedKey} onChange={onChange} />
 		</div>
 	);

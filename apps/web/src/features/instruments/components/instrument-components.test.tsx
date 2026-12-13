@@ -406,7 +406,7 @@ function waitForCockpit(
 }
 
 describe("InstrumentHubPage overlays", () => {
-	it("sends exact Selection and technical identities to the Research Agent route", () => {
+	it("sends exact Selection and technical identities to Factor Lab", () => {
 		render(
 			<InstrumentPageOverlays
 				active="send-research"
@@ -420,10 +420,13 @@ describe("InstrumentHubPage overlays", () => {
 
 		expect(screen.getByText("technical-analysis:sha256:technical")).toBeInTheDocument();
 		expect(screen.getByText("selection-run:sha256:selection")).toBeInTheDocument();
-		const link = screen.getByRole("link", { name: "打开 Research Agent" });
-		expect(link).toHaveAttribute("href", expect.stringContaining("/research/agent?"));
-		expect(link).toHaveAttribute("href", expect.stringContaining("contextType=instrument"));
-		expect(link).toHaveAttribute("href", expect.stringContaining("contextId=technical-analysis%3Asha256%3Atechnical"));
+		const link = screen.getByRole("link", { name: "打开因子实验室" });
+		expect(link).toHaveAttribute("href", expect.stringContaining("/research/factors?"));
+		expect(link).toHaveAttribute("href", expect.stringContaining("instrumentId=2001724"));
+		expect(link).toHaveAttribute(
+			"href",
+			expect.stringContaining("technicalSnapshotId=technical-analysis%3Asha256%3Atechnical"),
+		);
 	});
 
 	it("constrains the technical tab to the object-hub viewport so its evidence remains scrollable", () => {

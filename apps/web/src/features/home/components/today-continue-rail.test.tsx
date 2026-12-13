@@ -1,0 +1,116 @@
+import { render, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	markIndependentCompareTab,
+	resolveSafeContinueRoute,
+	saveRecentResearchSnapshot,
+	TodayContinueRail,
+} from "./today-continue-rail";
+
+const capturedLinks: Array<{ to: string; params?: unknown; search?: unknown }> = [];
+
+vi.mock("@tanstack/react-router", () => ({
+	Link: ({
+		to,
+		params,
+		search,
+		children,
+		className,
+	}: {
+		to: string;
+		params?: unknown;
+		search?: unknown;
+		children: ReactNode;
+		className?: string;
+	}) => {
+		capturedLinks.push({ to, params, search });
+		const qs =
+			search && typeof search === "object"
+				? new URLSearchParams(
+						Object.entries(search as Record<string, string>).filter(([, v]) => typeof v === "string"),
+					).toString()
+				: "";
+		const href = qs ? `${to}?${qs}` : to;
+		return (
+			<a href={href} className={className} data-to={to}>
+				{children}
+			</a>
+		);
+	},
+}));
+
+describe("TodayContinueRail query preservation & route hygiene", () => {
+	beforeEach(() => {
+		capturedLinks.length = 0;
+		window.localStorage.clear();
+		window.sessionStorage.clear();
+	});
+
+	it("preserves compare tab, runs, date range, and pinnedDate query params on 一键续研", () => {
+		const href =
+			"/research/backtests/run-base?tab=compare&runs=run-base,run-var&baseline=run-base&variant=run-var&from=2024-10-08&to=2024-11-15&pinnedDate=2024-11-09";
+		const resolved = resolveSafeContinueRoute(href);
+		expect(resolved).toEqual({
+			to: "/research/backtests/$id",
+			params: { id: "run-base" },
+			search: {
+				tab: "compare",
+				runs: "run-base,run-var",
+				baseline: "run-base",
+				variant: "run-var",
+				from: "2024-10-08",
+				to: "2024-11-15",
+				pinnedDate: "2024-11-09",
+			},
+		});
+
+		render(
+			<TodayContinueRail
+				snapshot={{
+					title: "动量轮动对比",
+					kind: "backtest",
+					href,
+					dateRange: "2024-10-08 → 2024-11-15",
+					pinnedDate: "2024-11-09",
+					baselineLabel: "基线",
+					variantLabel: "变体",
+					dates: ["2024-10-08", "2024-11-09"],
+					baselineValues: [100, 99.4],
+					variantValues: [100, 99.2],
+				}}
+			/>,
+		);
+		const link = screen.getByRole("link", { name: "一键续研 →" });
+		expect(link.getAttribute("href")).toContain("tab=compare");
+		expect(link.getAttribute("href")).toContain("pinnedDate=2024-11-09");
+		expect(link.getAttribute("href")).toContain("from=2024-10-08");
+		expect(link.getAttribute("href")).toContain("to=2024-11-15");
+	});
+
+	it("falls back safely away from deleted /research/reviews route", () => {
+		const resolved = resolveSafeContinueRoute("/research/reviews?foo=bar");
+		expect(resolved.to).toBe("/research/backtests");
+	});
+
+	it("preserves Factor Lab query params and respects primary-tab write gating", () => {
+		expect(resolveSafeContinueRoute("/research/factors?factor=mom_20d&tab=combiner")).toEqual({
+			to: "/research/factors",
+			search: { factor: "mom_20d", tab: "combiner" },
+		});
+
+		markIndependentCompareTab(true);
+		const wrote = saveRecentResearchSnapshot({
+			title: "被拦截的对照页",
+			kind: "backtest",
+			href: "/research/backtests",
+			dateRange: "2024-01-01 → 2024-12-31",
+			baselineLabel: "A",
+			variantLabel: "B",
+			dates: [],
+			baselineValues: [],
+			variantValues: [],
+		});
+		expect(wrote).toBe(false);
+	});
+});

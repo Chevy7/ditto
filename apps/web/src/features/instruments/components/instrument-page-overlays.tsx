@@ -12,7 +12,7 @@ const copy = {
 	"add-watchlist": { title: "加入自选", description: "将标的 identity 保存到当前浏览器。", kind: "sheet" },
 	"send-research": {
 		title: "发送到研究",
-		description: "携带 exact SelectionRun 与技术证据快照前往研究工作面，不创建实验。",
+		description: "携带标的与技术证据快照前往因子实验室，不修改既有策略或账户。",
 		kind: "sheet",
 	},
 } as const;
@@ -35,10 +35,9 @@ export function InstrumentPageOverlays({
 	if (!active) return null;
 	const details = copy[active];
 	const researchParams = new URLSearchParams({
-		tab: "runs",
-		contextType: "instrument",
-		contextId: technicalSnapshotId ?? "",
-		objective: "分析该技术证据并起草可回测策略假设",
+		instrumentId,
+		...(selectionRunId ? { selectionRunId } : {}),
+		...(technicalSnapshotId ? { technicalSnapshotId } : {}),
 	});
 	const canOpenResearch = Boolean(selectionRunId && technicalSnapshotId);
 	const actions =
@@ -49,9 +48,9 @@ export function InstrumentPageOverlays({
 		) : canOpenResearch ? (
 			<a
 				className="rounded-(--radius-sm) bg-(--brand-accent) px-3 py-2 text-xs font-medium text-(--brand-accent-fg)"
-				href={`/research/agent?${researchParams.toString()}`}
+				href={`/research/factors?${researchParams.toString()}`}
 			>
-				打开 Research Agent
+				打开因子实验室
 			</a>
 		) : undefined;
 

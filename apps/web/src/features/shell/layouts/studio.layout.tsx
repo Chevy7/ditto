@@ -14,7 +14,7 @@ interface StudioLayoutProps {
 }
 
 /**
- * StudioLayout — /research/strategy-studio and /research/agent and /system/agent.
+ * StudioLayout — /research/strategies/$id/studio workspace layout.
  * Grid: optional modes bar (full width) + sources + main + inspector + optional logs.
  * When `modes` is provided, an additional row is inserted above the content columns.
  */

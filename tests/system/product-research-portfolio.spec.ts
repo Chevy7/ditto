@@ -8,9 +8,8 @@ function requiredEnvironment(name: string): string {
 
 const apiOrigin = requiredEnvironment("DITTO_SYSTEM_API_ORIGIN");
 const researchPaths = [
-	"/api/v1/research/factors",
-	"/api/v1/research/experiments",
-	"/api/v1/research/reviews",
+	"/api/v1/research/factors/schema-dictionary",
+	"/api/v1/research/factors/presets",
 ] as const;
 
 function captureBrowserErrors(page: Page): string[] {
@@ -36,9 +35,8 @@ test.describe("real product flow: research query into portfolio view", () => {
 
 		await page.goto("/research/", { waitUntil: "networkidle" });
 
-		const strip = page.getByLabel("研究证据范围");
-		await expect(strip).toBeVisible();
-		await expect(strip).toHaveAttribute("data-state", "fresh");
+		await expect(page).toHaveURL(/\/research\/factors/u);
+		await expect(page.getByTestId("factor-lab-page")).toBeVisible();
 		for (const path of researchPaths) {
 			expect(statuses.get(path), `${path} must have been queried`).toBe(200);
 		}

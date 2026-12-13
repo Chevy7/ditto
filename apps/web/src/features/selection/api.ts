@@ -3,9 +3,7 @@ import { apiClient } from "@/api/transport";
 
 export type AssembledSelectionRunResponse = components["schemas"]["AssembledSelectionRunResponse"];
 export type AssembleSelectionRunBody = components["schemas"]["AssembleSelectionRunBody"];
-export type CreateResearchCaseBody = components["schemas"]["CreateResearchCaseBody"];
 export type IndustryRotation = components["schemas"]["IndustryRotationResponse"];
-export type ResearchCase = components["schemas"]["ResearchCaseResponse"];
 export type SelectionFactorCatalogEntry = components["schemas"]["SelectionFactorCatalogEntryResponse"];
 export type SelectionRun = components["schemas"]["SelectionRunResponse"];
 export type SelectionRunDiff = components["schemas"]["SelectionRunDiffResponse"];
@@ -18,7 +16,6 @@ export const selectionKeys = {
 	rotation: (snapshotId: string) => [...selectionKeys.all, "rotation", snapshotId] as const,
 	compare: (beforeRunId: string, afterRunId: string) =>
 		[...selectionKeys.all, "compare", beforeRunId, afterRunId] as const,
-	researchCases: (runId: string) => [...selectionKeys.all, "research-cases", runId] as const,
 	factorCatalog: ["selection", "factor-catalog"] as const,
 };
 
@@ -80,11 +77,4 @@ export async function listUniverseOptions(): Promise<UniverseOption[]> {
 		name: row.name,
 		universeType: row.universe_type,
 	}));
-}
-
-export function createResearchCase(runId: string, body: CreateResearchCaseBody): Promise<ResearchCase> {
-	return apiClient.post("/api/v1/selections/runs/{run_id}/research-cases", {
-		params: { path: { run_id: runId } },
-		body,
-	});
 }

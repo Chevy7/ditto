@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import { DecisionBanner } from "@/components/domain/decision-banner";
 import { type BadgeVariant, StatusBadge } from "@/components/status";
 import { AnalyticalLayout, Panel, PanelBody, PanelHeader, StatusBar } from "@/features/shell";
@@ -6,7 +5,6 @@ import { resolveTradingExecutionScope, type TradingExecutionScope } from "../api
 import { mapReadinessStatus } from "../api/mappers";
 import { shouldUsePrototypeMocks } from "../api/runtime";
 import { useDailyDecisionV3 } from "../hooks";
-import type { DailyDecisionV3ViewModel } from "../types/daily-decision-v3";
 import { DailyDecisionV3Workspace } from "./daily-decision-v3-workspace";
 import { EquityPnlBlock } from "./equity-pnl-block";
 import { PortfolioOverviewOrdersPanel } from "./portfolio-overview-orders-panel";
@@ -113,23 +111,21 @@ function DecisionBriefingUnavailable({
 	readonly isError: boolean;
 }) {
 	const message = hasDecision
-		? "Decision Briefing 未由 app composition 提供；V3 readiness 与交易动作不受影响。"
+		? "V3 readiness 与交易动作由持久化决策包直接驱动。"
 		: isLoading
-			? "正在等待 Daily Decision V3，shadow opinion 尚未查询。"
+			? "正在等待 Daily Decision V3 决策包。"
 			: isError
-				? "Decision Briefing unavailable；V3 readiness 与交易动作保持关闭。"
+				? "决策包暂不可用；V3 readiness 与交易动作保持关闭。"
 				: liveMode
-					? "尚无可验证的 V3 exact identity，shadow opinion 未查询。"
-					: "Agent shadow opinion 独立于 Daily Decision V3；不可用时不改变 readiness、actions 或执行状态。";
+					? "尚无可验证的 V3 exact identity。"
+					: "决策摘要独立于 Daily Decision V3；不可用时不改变 readiness、actions 或执行状态。";
 
 	return (
 		<Panel data-slot="decision-briefing" aria-label="Decision Briefing" className="h-full">
-			<PanelHeader title="Decision Briefing" actions={<StatusBadge label="SHADOW ONLY" variant="warning" />} />
+			<PanelHeader title="Decision Briefing" actions={<StatusBadge label="PIT ONLY" variant="default" />} />
 			<PanelBody className="flex items-center justify-between gap-4 p-3 text-xs text-(--color-foreground-secondary)">
 				<span>{message}</span>
-				<span className="shrink-0 font-data text-(--color-foreground-tertiary)">
-					provenance: exact PIT identity · status: unavailable
-				</span>
+				<span className="shrink-0 font-data text-(--color-foreground-tertiary)">provenance: exact PIT identity</span>
 			</PanelBody>
 		</Panel>
 	);
@@ -137,11 +133,7 @@ function DecisionBriefingUnavailable({
 
 /* ── Page Component ── */
 
-export function PortfolioOverviewPage({
-	renderDecisionBriefing,
-}: {
-	readonly renderDecisionBriefing?: (decision: DailyDecisionV3ViewModel) => ReactNode;
-} = {}) {
+export function PortfolioOverviewPage() {
 	const liveMode = !shouldUsePrototypeMocks();
 	const executionScope = resolveTradingExecutionScope();
 	const {
@@ -241,16 +233,12 @@ export function PortfolioOverviewPage({
 				activity={<PortfolioOverviewSignalsPanel />}
 				analysis={
 					<div className="h-full overflow-y-auto p-(--density-panel-padding) pt-0">
-						{liveMode && dailyDecision && renderDecisionBriefing ? (
-							renderDecisionBriefing(dailyDecision)
-						) : (
-							<DecisionBriefingUnavailable
-								hasDecision={Boolean(dailyDecision)}
-								liveMode={liveMode}
-								isLoading={isLoading}
-								isError={isError}
-							/>
-						)}
+						<DecisionBriefingUnavailable
+							hasDecision={Boolean(dailyDecision)}
+							liveMode={liveMode}
+							isLoading={isLoading}
+							isError={isError}
+						/>
 					</div>
 				}
 			/>

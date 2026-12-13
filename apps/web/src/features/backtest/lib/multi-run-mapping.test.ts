@@ -1,7 +1,19 @@
 import { describe, expect, it } from "vitest";
 import type { BacktestReport, BacktestRun } from "../types";
 import { legacyBacktestUsage } from "../types";
-import { MAX_COMPARE_RUNS, metricsRows, multiRunSeries, runColor } from "./multi-run-mapping";
+import {
+	buildPinnedDaySecurityComparison,
+	computeIntervalComparison,
+	formatNavPointDiff,
+	formatSignedPct4,
+	formatSignedPp,
+	MAX_COMPARE_RUNS,
+	metricsRows,
+	multiRunSeries,
+	runColor,
+	runLineStyle,
+	variantMinusBaselinePointSeries,
+} from "./multi-run-mapping";
 
 function run(runId: string): BacktestRun {
 	return {
@@ -159,5 +171,251 @@ describe("multi-run-mapping", () => {
 			new Map([["r5", { report: report("r5"), pending: false, failed: true }]]),
 		);
 		expect(staleRows[0]).toMatchObject({ runId: "r5", annualizedReturn: "读取失败", reportPublished: false });
+	});
+
+	it("locks lineStyle by slot, rebases to 100, and computes exact 12-03 −0.2142 pp interval diff", () => {
+		expect(runLineStyle(0)).toBe("solid");
+		expect(runLineStyle(1)).toBe("dashed");
+		expect(runLineStyle(2)).toBe("dotted");
+		expect(runLineStyle(3)).toBe("solid");
+
+		const baseNav = [
+			{ tradeDate: "2024-10-08", nav: 1000000 },
+			{ tradeDate: "2024-11-15", nav: 994298 },
+		];
+		const varNav = [
+			{ tradeDate: "2024-10-08", nav: 1000000 },
+			{ tradeDate: "2024-11-15", nav: 992156 },
+		];
+
+		const rebased = multiRunSeries(
+			[
+				{ runId: "base", slot: 0, nav: baseNav },
+				{ runId: "var", slot: 1, nav: varNav },
+			],
+			{ base100: true, rebaseDate: "2024-10-08" },
+		);
+		expect(rebased[0]?.lineStyle).toBe("solid");
+		expect(rebased[1]?.lineStyle).toBe("dashed");
+		expect(rebased[0]?.bars[0]?.close).toBeCloseTo(100, 6);
+
+		const spread = variantMinusBaselinePointSeries(baseNav, varNav, "2024-10-08");
+		expect(spread[1]?.close).toBeCloseTo(-0.2142, 4);
+
+		const interval = computeIntervalComparison(baseNav, varNav, "2024-10-08", "2024-11-15");
+		expect(interval.baselineReturnPct).toBeCloseTo(-0.5702, 4);
+		expect(interval.variantReturnPct).toBeCloseTo(-0.7844, 4);
+		expect(interval.diffPp).toBeCloseTo(-0.2142, 4);
+		expect(formatSignedPp(interval.diffPp!)).toBe("−0.2142 pp");
+
+		const missing = computeIntervalComparison(baseNav, [], "2024-10-08", "2024-11-15");
+		expect(missing.diffPp).toBeNull();
+		expect(missing.missingReason).toContain("变体在所选区间内缺端点");
+	});
+
+	it("orders pinned-day security diffs first and computes +5.00 CNY billed fee delta", () => {
+		const rows = buildPinnedDaySecurityComparison({
+			pinnedDate: "2024-11-09",
+			baselineTrades: [
+				{
+					tradeDate: "2024-11-09",
+					instrumentId: 1,
+					symbol: "000001.SZ",
+					direction: "buy",
+					entryDate: "2024-11-09",
+					exitDate: "2024-11-09",
+					entryPrice: 10,
+					exitPrice: 10,
+					quantity: 1000,
+					pnl: 0,
+					commission: 5,
+					stampDuty: 0,
+					transferFee: 0.06,
+					slippage: 2,
+					totalFee: 5.06,
+				},
+				{
+					tradeDate: "2024-11-09",
+					instrumentId: 2,
+					symbol: "000002.SZ",
+					direction: "sell",
+					entryDate: "2024-11-01",
+					exitDate: "2024-11-09",
+					entryPrice: 20,
+					exitPrice: 21,
+					quantity: 1000,
+					pnl: 1000,
+					commission: 10,
+					stampDuty: 20,
+					transferFee: 0,
+					slippage: 3,
+					totalFee: 30.0,
+				},
+			],
+			variantTrades: [
+				{
+					tradeDate: "2024-11-09",
+					instrumentId: 1,
+					symbol: "000001.SZ",
+					direction: "buy",
+					entryDate: "2024-11-09",
+					exitDate: "2024-11-09",
+					entryPrice: 10,
+					exitPrice: 10,
+					quantity: 1000,
+					pnl: 0,
+					commission: 5,
+					stampDuty: 0,
+					transferFee: 0.06,
+					slippage: 2,
+					totalFee: 5.06,
+				},
+				{
+					tradeDate: "2024-11-09",
+					instrumentId: 2,
+					symbol: "000002.SZ",
+					direction: "sell",
+					entryDate: "2024-11-01",
+					exitDate: "2024-11-09",
+					entryPrice: 20,
+					exitPrice: 21,
+					quantity: 1000,
+					pnl: 1000,
+					commission: 10,
+					stampDuty: 20,
+					transferFee: 0,
+					slippage: 3,
+					totalFee: 30.0,
+				},
+				{
+					tradeDate: "2024-11-09",
+					instrumentId: 3,
+					symbol: "600519.SH",
+					direction: "buy",
+					entryDate: "2024-11-09",
+					exitDate: "2024-11-09",
+					entryPrice: 1500,
+					exitPrice: 1500,
+					quantity: 100,
+					pnl: 0,
+					commission: 5.0,
+					stampDuty: 0,
+					transferFee: 0,
+					slippage: 1.5,
+					totalFee: 5.0,
+				},
+			],
+		});
+		expect(rows).toHaveLength(3);
+		expect(rows[0]?.symbol).toBe("600519.SH");
+		expect(rows[0]?.hasDifference).toBe(true);
+		expect(rows[0]?.feeDiff).toBeCloseTo(5.0, 2);
+		expect(rows[0]?.countDiff).toBe(1);
+		const totalBaseFee = rows.reduce((s, r) => s + r.baseline.billedFee, 0);
+		const totalVarFee = rows.reduce((s, r) => s + r.variant.billedFee, 0);
+		expect(totalBaseFee).toBeCloseTo(35.06, 2);
+		expect(totalVarFee).toBeCloseTo(40.06, 2);
+		expect(totalVarFee - totalBaseFee).toBeCloseTo(5.0, 2);
+	});
+
+	it("handles missing endpoints, zero anchors, formatting signs, and empty pinned trades", () => {
+		const nav = [
+			{ tradeDate: "2024-10-08", nav: 100 },
+			{ tradeDate: "2024-11-15", nav: 105 },
+		];
+		expect(computeIntervalComparison([], nav, "2024-10-08", "2024-11-15").missingReason).toContain("基线");
+		expect(computeIntervalComparison(nav, nav, "", "").missingReason).toContain("起止日期");
+		expect(
+			computeIntervalComparison(
+				[
+					{ tradeDate: "2024-10-08", nav: 0 },
+					{ tradeDate: "2024-11-15", nav: 10 },
+				],
+				nav,
+				"2024-10-08",
+				"2024-11-15",
+			).diffPp,
+		).toBeNull();
+		expect(variantMinusBaselinePointSeries([], nav, "2024-10-08")).toEqual([]);
+		expect(formatSignedPct4(1.23456)).toBe("+1.2346%");
+		expect(formatSignedPct4(-0.5)).toBe("−0.5000%");
+		expect(formatSignedPct4(0)).toBe("0.0000%");
+		expect(formatSignedPp(0.25)).toBe("+0.2500 pp");
+		expect(formatSignedPp(0)).toBe("0.0000 pp");
+		expect(formatNavPointDiff(1.5)).toBe("+1.50 点");
+		expect(formatNavPointDiff(-0.25)).toBe("−0.25 点");
+		expect(formatNavPointDiff(0)).toBe("0.00 点");
+		expect(
+			buildPinnedDaySecurityComparison({
+				pinnedDate: "2024-11-09",
+				baselineTrades: [],
+				variantTrades: [],
+			}),
+		).toEqual([]);
+
+		const feeSchedule = {
+			instrumentId: 10,
+			asOfDate: "2024-01-01",
+			commissionRate: 0.0003,
+			minCommission: 5,
+			stampDutyRate: 0.001,
+			transferFeeRate: 0.00001,
+			transferFeePerShare: 0,
+		};
+		const withStatement = buildPinnedDaySecurityComparison({
+			pinnedDate: "2024-11-09",
+			baselineTrades: [],
+			variantTrades: [],
+			baselineFeeStatement: {
+				currency: "CNY",
+				policy: "policy",
+				rulesObservedAt: "2024-11-09",
+				sourceRef: "ref",
+				finalCash: 100,
+				fills: [
+					{
+						fillId: "f1",
+						orderId: "o1",
+						instrumentId: 10,
+						symbol: "600519.SH",
+						tradeDate: "2024-11-09",
+						direction: "buy",
+						quantity: 100,
+						price: 1500,
+						commission: 5,
+						stampDuty: 0,
+						transferFee: 0.1,
+						totalFee: 5.1,
+						schedule: feeSchedule,
+					},
+				],
+			},
+			variantFeeStatement: {
+				currency: "CNY",
+				policy: "policy",
+				rulesObservedAt: "2024-11-09",
+				sourceRef: "ref",
+				finalCash: 90,
+				fills: [
+					{
+						fillId: "f2",
+						orderId: "o2",
+						instrumentId: 10,
+						symbol: "600519.SH",
+						tradeDate: "2024-11-09",
+						direction: "buy",
+						quantity: 100,
+						price: 1500,
+						commission: 10,
+						stampDuty: 0,
+						transferFee: 0.1,
+						totalFee: 10.1,
+						schedule: feeSchedule,
+					},
+				],
+			},
+		});
+		expect(withStatement).toHaveLength(1);
+		expect(withStatement[0]?.feeDiff).toBeCloseTo(5.0, 2);
 	});
 });

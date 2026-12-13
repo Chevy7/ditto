@@ -30,12 +30,12 @@ describe("PositionsSummary", () => {
 		await expect(screen.findByText("持仓汇总")).resolves.toBeInTheDocument();
 	});
 
-	it("使用 DataTable 渲染 8 列表头（含 7日 sparkline）", async () => {
+	it("使用 DittoTable 渲染 8 列表头（含 7日 sparkline）", async () => {
 		render(<PositionsSummary />, { wrapper: createWrapper() });
 		await expect(screen.findByText("平安银行")).resolves.toBeInTheDocument();
 
 		const headers = screen.getAllByRole("columnheader");
-		const headerTexts = headers.map((h) => h.textContent);
+		const headerTexts = headers.map((h) => (h.textContent ?? "").replace(/[↕▲▼]/g, "").trim());
 		expect(headerTexts).toContain("代码");
 		expect(headerTexts).toContain("名称");
 		expect(headerTexts).toContain("数量");
@@ -97,11 +97,11 @@ describe("PositionsSummary", () => {
 		expect(wrapper).toBeTruthy();
 	});
 
-	it("包含 DataTable（data-slot=data-table）", async () => {
+	it("包含 DittoTable（data-slot=ditto-table）", async () => {
 		render(<PositionsSummary />, { wrapper: createWrapper() });
 		await expect(screen.findByText("平安银行")).resolves.toBeInTheDocument();
 
-		const table = document.querySelector('[data-slot="data-table"]');
+		const table = document.querySelector('[data-slot="ditto-table"]');
 		expect(table).toBeTruthy();
 	});
 

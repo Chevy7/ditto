@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { ApiError } from "@/api/errors";
+import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
 import { IdentityText } from "@/components/ui/identity-text";
@@ -495,47 +496,62 @@ function PositionsTable({ snapshot }: { readonly snapshot: ManualAccountLedger["
 				<h2 className="text-sm font-semibold text-(--color-foreground)">持仓</h2>
 				<span className="font-data text-xs text-(--color-foreground-tertiary)">{snapshot.positions.length} 只</span>
 			</header>
-			<div className="overflow-x-auto">
-				<table className="w-full min-w-[680px] text-left text-xs">
-					<thead className="bg-(--color-surface-strip) text-(--color-foreground-tertiary)">
-						<tr>
-							{["Instrument ID", "数量 / 可用", "成本 / 估值", "市值", "已实现 / 未实现", "费用"].map((label) => (
-								<th key={label} className="px-3 py-2 font-medium">
-									{label}
-								</th>
-							))}
-						</tr>
-					</thead>
-					<tbody>
-						{snapshot.positions.map((position) => (
-							<tr
-								key={position.instrument_id}
-								className="border-t border-(--color-border-subtle) text-(--color-foreground)"
-							>
-								<td className="px-3 py-2 font-data font-semibold">{position.instrument_id}</td>
-								<td className="px-3 py-2 text-right font-data">
-									{formatQuantity(position.quantity)} / {formatQuantity(position.available_quantity)}
-								</td>
-								<td className="px-3 py-2 text-right font-data">
-									{position.average_cost} / {position.last_price}
-								</td>
-								<td className="px-3 py-2 text-right font-data">{formatMoney(position.market_value)}</td>
-								<td className="px-3 py-2 text-right font-data">
-									{formatMoney(position.realized_pnl)} / {formatMoney(position.unrealized_pnl)}
-								</td>
-								<td className="px-3 py-2 text-right font-data">{formatMoney(position.total_fees)}</td>
-							</tr>
-						))}
-						{snapshot.positions.length === 0 && (
-							<tr>
-								<td colSpan={6} className="px-3 py-8 text-center text-(--color-foreground-tertiary)">
-									暂无持仓；可录入期初持仓、买入或证券转入。
-								</td>
-							</tr>
-						)}
-					</tbody>
-				</table>
-			</div>
+			<DittoTable
+				tableId="manual-account-positions"
+				caption="手工账户持仓"
+				tableAriaLabel="手工账户持仓"
+				rows={snapshot.positions}
+				columns={
+					[
+						{
+							id: "instrument_id",
+							header: "Instrument ID",
+							sticky: true,
+							alwaysVisible: true,
+							sortable: true,
+							sortKey: "instrument_id",
+							render: (p) => <span className="font-data font-semibold">{p.instrument_id}</span>,
+						},
+						{
+							id: "quantity",
+							header: "数量 / 可用",
+							numeric: true,
+							accessor: (p) => Number(p.quantity),
+							render: (p) => `${formatQuantity(p.quantity)} / ${formatQuantity(p.available_quantity)}`,
+						},
+						{
+							id: "cost",
+							header: "成本 / 估值",
+							numeric: true,
+							render: (p) => `${p.average_cost} / ${p.last_price}`,
+						},
+						{
+							id: "market_value",
+							header: "市值",
+							numeric: true,
+							sortable: true,
+							accessor: (p) => Number(p.market_value),
+							render: (p) => formatMoney(p.market_value),
+						},
+						{
+							id: "pnl",
+							header: "已实现 / 未实现",
+							numeric: true,
+							render: (p) => `${formatMoney(p.realized_pnl)} / ${formatMoney(p.unrealized_pnl)}`,
+						},
+						{
+							id: "fees",
+							header: "费用",
+							numeric: true,
+							accessor: (p) => Number(p.total_fees),
+							render: (p) => formatMoney(p.total_fees),
+						},
+					] satisfies readonly DittoTableColumn<(typeof snapshot.positions)[number]>[]
+				}
+				getRowKey={(p) => String(p.instrument_id)}
+				showPresetBar={false}
+				emptyMessage="暂无持仓；可录入期初持仓、买入或证券转入。"
+			/>
 		</section>
 	);
 }

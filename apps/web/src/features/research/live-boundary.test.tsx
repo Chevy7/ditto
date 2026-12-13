@@ -4,11 +4,7 @@ import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { expect, it, vi } from "vitest";
 import { server } from "@/mocks/server";
-import { ResearchPage } from "./components/research-page";
-
-vi.mock("@tanstack/react-router", () => ({
-	Link: ({ children, to }: { readonly children: ReactNode; readonly to: string }) => <a href={to}>{children}</a>,
-}));
+import { FactorLabPage } from "./factor-lab";
 
 function wrapper({ children }: { readonly children: ReactNode }) {
 	const queryClient = new QueryClient({
@@ -17,47 +13,25 @@ function wrapper({ children }: { readonly children: ReactNode }) {
 	return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
 }
 
-it("uses only frozen live R3 resources and exposes typed retry errors when mocks are disabled", async () => {
+it("queries live Factor Lab v2 schema and presets endpoints and exposes real retry on failure", async () => {
 	vi.stubEnv("VITE_USE_MOCK", "false");
 	const requests: string[] = [];
 	server.use(
-		http.get("/api/v1/research/experiments", ({ request }) => {
+		http.get("/api/v1/research/factors/schema-dictionary", ({ request }) => {
 			requests.push(new URL(request.url).pathname);
-			return HttpResponse.json(
-				{ detail: "experiment catalog unavailable", error_code: "EXPERIMENT_CATALOG_UNAVAILABLE" },
-				{ status: 503 },
-			);
+			return HttpResponse.json({ detail: "schema unavailable", error_code: "SCHEMA_UNAVAILABLE" }, { status: 503 });
 		}),
-		http.get("/api/v1/research/reviews", ({ request }) => {
+		http.get("/api/v1/research/factors/presets", ({ request }) => {
 			requests.push(new URL(request.url).pathname);
-			return HttpResponse.json(
-				{ detail: "review queue unavailable", error_code: "REVIEW_QUEUE_UNAVAILABLE" },
-				{ status: 503 },
-			);
-		}),
-		http.get("/api/v1/research/factors", ({ request }) => {
-			requests.push(new URL(request.url).pathname);
-			return HttpResponse.json(
-				{ detail: "factor catalog unavailable", error_code: "FACTOR_CATALOG_UNAVAILABLE" },
-				{ status: 503 },
-			);
+			return HttpResponse.json({ detail: "presets unavailable", error_code: "PRESETS_UNAVAILABLE" }, { status: 503 });
 		}),
 	);
 
-	render(<ResearchPage />, { wrapper });
+	render(<FactorLabPage />, { wrapper });
 
+	expect(screen.getByTestId("factor-lab-page")).toBeInTheDocument();
 	expect(screen.queryByText(/prototype only/i)).not.toBeInTheDocument();
-	await expect(screen.findByText(/503 EXPERIMENT_CATALOG_UNAVAILABLE/)).resolves.toBeInTheDocument();
-	await expect(screen.findByText(/503 REVIEW_QUEUE_UNAVAILABLE/)).resolves.toBeInTheDocument();
-	await expect(screen.findByText(/503 FACTOR_CATALOG_UNAVAILABLE/)).resolves.toBeInTheDocument();
-	expect(screen.getByRole("button", { name: "重试因子目录" })).toBeInTheDocument();
-	expect(screen.getByRole("button", { name: "重试实验目录" })).toBeInTheDocument();
-	expect(screen.getByRole("button", { name: "重试审查队列" })).toBeInTheDocument();
 	await waitFor(() =>
-		expect(requests.sort()).toEqual([
-			"/api/v1/research/experiments",
-			"/api/v1/research/factors",
-			"/api/v1/research/reviews",
-		]),
+		expect(requests.sort()).toEqual(["/api/v1/research/factors/presets", "/api/v1/research/factors/schema-dictionary"]),
 	);
 });

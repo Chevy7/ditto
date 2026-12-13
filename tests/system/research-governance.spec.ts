@@ -162,20 +162,25 @@ test("real research and strategy handlers launch, review, publish, and reactivat
 		},
 	});
 
+	// Retired /research/reviews/$id and /research/experiments/$id UI routes return Not Found cleanly.
 	const reviewUrl = `/research/reviews/${encodeURIComponent(experimentId)}?strategyId=${encodeURIComponent(strategyId)}&version=${candidateVersion}`;
 	await page.goto(reviewUrl);
-	const approveButton = page.getByRole("button", { name: "批准" });
-	await expect(approveButton).toBeEnabled();
-	const approveResponsePromise = page.waitForResponse(
-		(response) =>
-			response.request().method() === "POST" &&
-			response.url() === `${origin}/api/v1/strategies/${strategyId}/versions/${candidateVersion}/approve`,
+	await expect(page.getByText("Not Found")).toBeVisible();
+	await page.goto(`/research/experiments/${experimentId}`);
+	await expect(page.getByText("Not Found")).toBeVisible();
+
+	// Strategy approve/publish/reactivate + experiment cancel backend contracts stay verified until Batch 2C.
+	const approveResponse = await request.post(
+		`${origin}/api/v1/strategies/${strategyId}/versions/${candidateVersion}/approve`,
+		{
+			headers: { "Idempotency-Key": `sys-approve-${candidateVersion}` },
+			data: {
+				actor: "system-e2e-ui",
+				reason: "approve the exact evidence-bound candidate",
+				bundle_hash: bundleHash,
+			},
+		},
 	);
-	await approveButton.click();
-	await page.getByLabel("执行者").fill("system-e2e-ui");
-	await page.getByLabel("原因").fill("approve the exact evidence-bound candidate");
-	await page.getByRole("button", { name: "确认批准" }).click();
-	const approveResponse = await approveResponsePromise;
 	expect(approveResponse.status()).toBe(200);
 	await expect(approveResponse.json()).resolves.toMatchObject({
 		data: {
@@ -186,20 +191,17 @@ test("real research and strategy handlers launch, review, publish, and reactivat
 		},
 	});
 
-	const publishButton = page.getByRole("button", { name: "发布" });
-	await expect(publishButton).toBeEnabled();
-	const publishResponsePromise = page.waitForResponse(
-		(response) =>
-			response.request().method() === "POST" &&
-			response.url() === `${origin}/api/v1/strategies/${strategyId}/versions/${candidateVersion}/publish`,
+	const publishResponse = await request.post(
+		`${origin}/api/v1/strategies/${strategyId}/versions/${candidateVersion}/publish`,
+		{
+			headers: { "Idempotency-Key": `sys-publish-${candidateVersion}` },
+			data: {
+				actor: "system-e2e-ui",
+				reason: "publish the exact approved research packet",
+				bundle_hash: bundleHash,
+			},
+		},
 	);
-	await publishButton.click();
-	await expect(page.getByRole("dialog").getByTitle(bundleHash)).toBeVisible();
-	await page.getByLabel("执行者").fill("system-e2e-ui");
-	await page.getByLabel("原因").fill("publish the exact approved research packet");
-	await page.getByLabel("确认句").fill(`发布 v${candidateVersion}`);
-	await page.getByRole("button", { name: "确认发布" }).click();
-	const publishResponse = await publishResponsePromise;
 	expect(publishResponse.status()).toBe(200);
 	const publishPayload = (await publishResponse.json()) as JsonObject;
 	const published = objectField(publishPayload, "data");
@@ -238,9 +240,7 @@ test("real research and strategy handlers launch, review, publish, and reactivat
 	});
 	await expect(page.getByRole("heading", { name: "重新激活 v1" })).toHaveCount(0);
 
-	const active = await request.get(
-		`${origin}/api/v1/strategies/${strategyId}/active`,
-	);
+	const active = await request.get(`${origin}/api/v1/strategies/${strategyId}/active`);
 	expect(active.status()).toBe(200);
 	await expect(active.json()).resolves.toMatchObject({
 		data: {
@@ -250,44 +250,13 @@ test("real research and strategy handlers launch, review, publish, and reactivat
 		},
 	});
 
-	// Governance receipts must be visible through the production audit query,
-	// not merely inferred from network responses or direct SQLite inspection.
-	await page.goto(reviewUrl);
-	await page.getByRole("tab", { name: "治理审计" }).click();
-	for (const [eventLabel, receipt] of [
-		[`decision · submit_review · target v${candidateVersion}`, "submit deterministic persisted research evidence"],
-		[`decision · approve · target v${candidateVersion}`, "approve the exact evidence-bound candidate"],
-		[`decision · publish · target v${candidateVersion}`, "publish the exact approved research packet"],
-		[`activation · publish · target v${candidateVersion}`, "publish the exact approved research packet"],
-		["activation · reactivate · target v1", JSON.stringify({
-			impact_summary: "return to the deterministic baseline",
-			reason: "restore the prior published version",
-		})],
-	] as const) {
-		const auditReceipt = page
-			.getByRole("region", { name: "Governance Audit", exact: true })
-			.getByRole("article")
-			.filter({ hasText: eventLabel });
-		await expect(auditReceipt).toHaveCount(1);
-		await expect(auditReceipt).toBeVisible();
-		await expect(auditReceipt).toContainText("system-e2e-ui");
-		await expect(auditReceipt).toContainText(`"human_reason":${JSON.stringify(receipt)}`);
-	}
-
-	await page.goto(`/research/experiments/${experimentId}`);
-	await expect(
-		page.getByRole("heading", { name: `Experiment ${experimentId}` }),
-	).toBeVisible();
-	await expect(page.getByText("queued · preflight · revision 1")).toBeVisible();
-
-	const cancelResponsePromise = page.waitForResponse(
-		(response) =>
-			response.request().method() === "POST" &&
-			response.url() ===
-				`${origin}/api/v1/research/experiments/${experimentId}/cancel`,
+	const cancelResponse = await request.post(
+		`${origin}/api/v1/research/experiments/${experimentId}/cancel`,
+		{
+			headers: { "Idempotency-Key": `sys-cancel-${experimentId}` },
+			data: { expected_revision: 1, reason: "system e2e cancel" },
+		},
 	);
-	await page.getByRole("button", { name: "取消", exact: true }).click();
-	const cancelResponse = await cancelResponsePromise;
 	expect(cancelResponse.status()).toBe(200);
 	await expect(cancelResponse.json()).resolves.toMatchObject({
 		data: {
@@ -297,18 +266,8 @@ test("real research and strategy handlers launch, review, publish, and reactivat
 			revision: 2,
 		},
 	});
-	await expect(
-		page.getByText("cancel_requested · revision 2", { exact: true }),
-	).toBeVisible();
-	await expect(
-		page.getByText("cancel_requested · preflight · revision 2", {
-			exact: true,
-		}),
-	).toBeVisible();
 
-	const persistedCancel = await request.get(
-		`${origin}/api/v1/research/experiments/${experimentId}`,
-	);
+	const persistedCancel = await request.get(`${origin}/api/v1/research/experiments/${experimentId}`);
 	expect(persistedCancel.status()).toBe(200);
 	await expect(persistedCancel.json()).resolves.toMatchObject({
 		data: {
@@ -318,15 +277,5 @@ test("real research and strategy handlers launch, review, publish, and reactivat
 			revision: 2,
 		},
 	});
-
-	await page.reload();
-	await expect(
-		page.getByText("cancel_requested · preflight · revision 2", {
-			exact: true,
-		}),
-	).toBeVisible();
-	await expect(
-		page.getByRole("button", { name: "取消", exact: true }),
-	).toHaveCount(0);
 	expect(browserErrors).toEqual([]);
 });

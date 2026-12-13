@@ -43,6 +43,7 @@ import { useChartTheme } from "./chart-theme";
 import { broadcastCrosshairTime, broadcastVisibleRange, joinRangeGroup } from "./cockpit-link";
 import { PaneBands } from "./pane-bands";
 import { PriceZones } from "./price-zones";
+import { type RightEndLabelItem, RightEndLabels } from "./right-end-labels";
 
 /**
  * Chart Cockpit 核心 shell：lightweight-charts 5 多 pane 工作台。
@@ -166,8 +167,16 @@ export type ChartCockpitProps = {
 	readonly bands?: readonly CockpitBand[];
 	/** 主图价格区间矩形（支撑/阻力/箱体）。 */
 	readonly priceZones?: readonly CockpitPriceZone[];
+	/** 受控钉住交易日（Unix 秒）；传入时由外部状态/URL 驱动钉住竖线，不重置缩放。 */
+	readonly pinnedTime?: number | null;
 	/** 钉住交易日变更回调（点击或 Enter 钉住，再次点击或 Esc 取消）。 */
 	readonly onPinTimeChange?: (time: number | null) => void;
+	/** 显式选中的对比区间（Unix 秒），在主图渲染半透明窗带，与滚轮缩放严格解耦。 */
+	readonly selectedRange?: { readonly from: number; readonly to: number } | null;
+	/** 显式框选对比区间回调（提供时拖拽框选仅更新对比区间，不改写缩放视窗）。 */
+	readonly onRangeSelect?: (range: { readonly from: number; readonly to: number } | null) => void;
+	/** 开启曲线右端直接标注名称与终值（防重叠并同步进入 PNG 导出）。 */
+	readonly showRightEndLabels?: boolean;
 	/** 主序列事件标记（买卖点）；点击标记时回调 onMarkerClick。 */
 	readonly markers?: readonly CockpitMarker[];
 	readonly onMarkerClick?: (marker: CockpitMarker) => void;
@@ -244,6 +253,7 @@ type ReadoutIndex = {
 	readonly overlayValues: readonly ReadonlyMap<number, number | null>[];
 	readonly subPaneValues: readonly ReadonlyMap<number, number | null>[];
 	readonly volume: ReadonlyMap<number, number | null>;
+	readonly sortedTimes: readonly number[];
 };
 
 function buildCloseIndex(bars: readonly CockpitBar[]): ReadonlyMap<number, number | null> {
@@ -267,11 +277,16 @@ function buildReadoutIndex(
 	overlays: readonly CockpitOverlay[],
 	subPanes: readonly CockpitSubPane[],
 ): ReadoutIndex {
+	const timeSet = new Set<number>();
+	for (const spec of series) {
+		for (const bar of spec.bars) timeSet.add(bar.time);
+	}
 	return {
 		seriesValues: series.map((spec) => buildCloseIndex(spec.bars)),
 		overlayValues: overlays.map((overlay) => buildCloseIndex(overlay.points)),
 		subPaneValues: subPanes.flatMap((pane) => pane.series.map((paneSeries) => buildCloseIndex(paneSeries.points))),
 		volume: buildVolumeIndex(series[0]?.bars ?? []),
+		sortedTimes: [...timeSet].sort((a, b) => a - b),
 	};
 }
 
@@ -348,7 +363,10 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		subPanes = EMPTY_SUBPANES,
 		bands = EMPTY_BANDS,
 		priceZones = EMPTY_PRICE_ZONES,
-		onPinTimeChange,
+		pinnedTime: controlledPinnedTime,
+		selectedRange = null,
+		onRangeSelect,
+		showRightEndLabels = false,
 		markers = EMPTY_MARKERS,
 		initialFocusTime = null,
 		asOf = null,
@@ -367,7 +385,9 @@ export function ChartCockpit(props: ChartCockpitProps) {
 	const watermarkRef = useRef<AsOfWatermark | null>(null);
 	const pinnedWatermarkRef = useRef<AsOfWatermark | null>(null);
 	const bandsRef = useRef<PaneBands | null>(null);
+	const selectionBandRef = useRef<PaneBands | null>(null);
 	const priceZonesRef = useRef<PriceZones | null>(null);
+	const rightEndLabelsRef = useRef<RightEndLabels | null>(null);
 	const primarySeriesRef = useRef<ISeriesApi<SeriesType, Time> | null>(null);
 	const contentSeriesRef = useRef<ISeriesApi<SeriesType, Time>[]>([]);
 	const applyingLinkedRangeRef = useRef(false);
@@ -397,16 +417,23 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		[readoutIndex, series, subPanes],
 	);
 	// 十字线分离“悬停预览”与“点击/Enter 钉住日”：移出悬停回到钉住日（无钉住则回最新有效点）。
+	const isControlledPinned = controlledPinnedTime !== undefined;
 	const [hoverTime, setHoverTime] = useState<number | null>(null);
-	const [pinnedTime, setPinnedTime] = useState<number | null>(null);
+	const [uncontrolledPinnedTime, setUncontrolledPinnedTime] = useState<number | null>(null);
+	const pinnedTime = isControlledPinned ? (controlledPinnedTime ?? null) : uncontrolledPinnedTime;
 	const [selection, setSelection] = useState<{ readonly from: number; readonly to: number } | null>(null);
+	const [dragSelectArmed, setDragSelectArmed] = useState(false);
 	const updatePinnedTime = useCallback(
 		(next: number | null) => {
-			setPinnedTime(next);
-			onPinTimeChange?.(next);
+			if (!isControlledPinned) {
+				setUncontrolledPinnedTime(next);
+			}
+			propsRef.current.onPinTimeChange?.(next);
 		},
-		[onPinTimeChange],
+		[isControlledPinned],
 	);
+	const updatePinnedTimeRef = useRef(updatePinnedTime);
+	updatePinnedTimeRef.current = updatePinnedTime;
 	const pinnedTimeRef = useRef<number | null>(null);
 	pinnedTimeRef.current = pinnedTime;
 	const effectiveReadoutTime = hoverTime ?? pinnedTime;
@@ -496,7 +523,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 				borderColor: theme.axisLine,
 				timeVisible,
 				secondsVisible: false,
-				rightOffset: 4,
+				rightOffset: showRightEndLabels ? 18 : 4,
 			},
 		});
 		chartRef.current = chart;
@@ -511,9 +538,21 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		const paneBands = new PaneBands({ ranges: [] });
 		bandsRef.current = paneBands;
 		chart.panes()[0]?.attachPrimitive(paneBands);
+		const selectionBand = new PaneBands({ ranges: [] });
+		selectionBandRef.current = selectionBand;
+		chart.panes()[0]?.attachPrimitive(selectionBand);
 		const priceZonesPrimitive = new PriceZones({ zones: [], priceToCoordinate: () => null });
 		priceZonesRef.current = priceZonesPrimitive;
 		chart.panes()[0]?.attachPrimitive(priceZonesPrimitive);
+		const rightEndLabelsPrimitive = new RightEndLabels({
+			items: [],
+			priceToCoordinate: () => null,
+			backgroundColor: theme.background,
+			borderColor: theme.axisLine,
+			textColor: theme.axisText,
+		});
+		rightEndLabelsRef.current = rightEndLabelsPrimitive;
+		chart.panes()[0]?.attachPrimitive(rightEndLabelsPrimitive);
 		const pinnedWatermark = new AsOfWatermark({
 			time: 0 as Time,
 			label: "",
@@ -554,8 +593,7 @@ export function ChartCockpit(props: ChartCockpitProps) {
 				return;
 			}
 			const nextPin = pinnedTimeRef.current === seconds ? null : seconds;
-			setPinnedTime(nextPin);
-			propsRef.current.onPinTimeChange?.(nextPin);
+			updatePinnedTimeRef.current(nextPin);
 		});
 
 		const leave = joinRangeGroup(rangeId, {
@@ -583,9 +621,11 @@ export function ChartCockpit(props: ChartCockpitProps) {
 			watermarkRef.current = null;
 			pinnedWatermarkRef.current = null;
 			bandsRef.current = null;
+			selectionBandRef.current = null;
 			priceZonesRef.current = null;
+			rightEndLabelsRef.current = null;
 		};
-	}, [theme, rangeId, chartId, applyLinkedCrosshair, publishPaneHeights, timeVisible]);
+	}, [theme, rangeId, chartId, applyLinkedCrosshair, publishPaneHeights, timeVisible, showRightEndLabels]);
 
 	// 内容 effect：序列/水位线/成交量随数据、新鲜度或主题更新。
 	useEffect(() => {
@@ -752,6 +792,41 @@ export function ChartCockpit(props: ChartCockpitProps) {
 					: null,
 		});
 
+		// 右端直接标注：取每条非蜡烛主序列最后一个非空终值，随 PNG 导出保留。
+		if (showRightEndLabels && activeSeriesForZones) {
+			const labelItems: RightEndLabelItem[] = [];
+			for (const spec of series) {
+				if (spec.kind === "candle") continue;
+				const last = lastNonNullClose(spec.bars);
+				if (!last || last.close === null) continue;
+				labelItems.push({
+					id: spec.id,
+					label: spec.label ?? spec.id,
+					value: last.close,
+					valueText: spec.format ? spec.format(last.close) : last.close.toFixed(2),
+					color: theme.resolve(spec.color),
+				});
+			}
+			rightEndLabelsRef.current?.updateOptions({
+				items: labelItems,
+				priceToCoordinate: (price) =>
+					typeof activeSeriesForZones.priceToCoordinate === "function"
+						? activeSeriesForZones.priceToCoordinate(price)
+						: null,
+				backgroundColor: theme.background,
+				borderColor: theme.axisLine,
+				textColor: theme.axisText,
+			});
+		} else {
+			rightEndLabelsRef.current?.updateOptions({
+				items: [],
+				priceToCoordinate: () => null,
+				backgroundColor: theme.background,
+				borderColor: theme.axisLine,
+				textColor: theme.axisText,
+			});
+		}
+
 		// 主序列事件标记（买卖点）：buy 在 bar 上方箭头（涨色）、sell 在 bar 下方箭头（跌色）。
 		if (primarySeriesRef.current) {
 			createSeriesMarkers(
@@ -818,27 +893,48 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		effectiveNowMs,
 		theme,
 		showVolumePane,
+		showRightEndLabels,
 		publishPaneHeights,
 	]);
 
-	// 当 chartId 切换或当前序列已截断（不含已钉住的交易日）时，清除陈旧钉住状态。
+	// 非受控模式下：当序列已加载且不含已钉住的交易日，或 chartId 切换时清除陈旧钉住状态。
 	useEffect(() => {
-		if (pinnedTime === null) return;
+		if (isControlledPinned || pinnedTime === null) return;
+		const hasAnyBars = series.some((spec) => spec.bars.length > 0);
+		if (!hasAnyBars) return;
 		const existsInSeries = series.some((spec) => spec.bars.some((bar) => bar.time === pinnedTime));
 		if (!existsInSeries) {
 			updatePinnedTime(null);
 		}
-	}, [pinnedTime, series, updatePinnedTime]);
+	}, [isControlledPinned, pinnedTime, series, updatePinnedTime]);
 
 	const prevChartIdRef = useRef(chartId);
 	useEffect(() => {
 		if (prevChartIdRef.current !== chartId) {
 			prevChartIdRef.current = chartId;
-			if (pinnedTime !== null) {
+			if (!isControlledPinned && pinnedTime !== null) {
 				updatePinnedTime(null);
 			}
 		}
-	}, [chartId, pinnedTime, updatePinnedTime]);
+	}, [chartId, isControlledPinned, pinnedTime, updatePinnedTime]);
+
+	// 显式对比选区半透明窗带（与滚轮缩放严格解耦，独立 primitive 更新不重建序列）。
+	useEffect(() => {
+		if (selectedRange) {
+			const accent = theme.resolve("var(--brand-accent)");
+			selectionBandRef.current?.updateOptions({
+				ranges: [
+					{
+						from: Math.min(selectedRange.from, selectedRange.to),
+						to: Math.max(selectedRange.from, selectedRange.to),
+						fill: withAlpha(accent, 0.14),
+					},
+				],
+			});
+		} else {
+			selectionBandRef.current?.updateOptions({ ranges: [] });
+		}
+	}, [selectedRange, theme]);
 
 	// 钉住交易日竖虚线同步（不重建序列，避免重置缩放区间）。
 	useEffect(() => {
@@ -912,18 +1008,23 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		chartRef.current?.timeScale().fitContent();
 	}, []);
 
-	// 区间框选缩放（spec 21 §二）：Shift+左键拖拽框选 → 缩放到所选逻辑区间。
-	// capture 阶段拦截，避免 lightweight-charts 把同一次拖拽当作平移。
+	// 区间框选：未提供 onRangeSelect 时 Shift+拖拽缩放到所选逻辑区间；
+	// 提供 onRangeSelect 时（如 12-03 多运行对比），Shift+拖拽或启用“框选对比区间”仅更新对比选区，不改写缩放视窗。
 	const selectionRef = useRef<{ from: number; to: number } | null>(null);
-	const beginSelection = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
-		if (!event.shiftKey || event.button !== 0) return;
-		const bounds = event.currentTarget.getBoundingClientRect();
-		const x = event.clientX - bounds.left;
-		selectionRef.current = { from: x, to: x };
-		setSelection({ from: x, to: x });
-		event.stopPropagation();
-		event.preventDefault();
-	}, []);
+	const beginSelection = useCallback(
+		(event: React.MouseEvent<HTMLDivElement>) => {
+			if (event.button !== 0) return;
+			const shouldCapture = event.shiftKey || (Boolean(onRangeSelect) && dragSelectArmed);
+			if (!shouldCapture) return;
+			const bounds = event.currentTarget.getBoundingClientRect();
+			const x = event.clientX - bounds.left;
+			selectionRef.current = { from: x, to: x };
+			setSelection({ from: x, to: x });
+			event.stopPropagation();
+			event.preventDefault();
+		},
+		[onRangeSelect, dragSelectArmed],
+	);
 	const moveSelection = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
 		if (selectionRef.current === null) return;
 		const bounds = event.currentTarget.getBoundingClientRect();
@@ -941,8 +1042,20 @@ export function ChartCockpit(props: ChartCockpitProps) {
 		const fromLogical = timeScale.coordinateToLogical(Math.min(selectionRect.from, selectionRect.to));
 		const toLogical = timeScale.coordinateToLogical(Math.max(selectionRect.from, selectionRect.to));
 		if (fromLogical === null || toLogical === null || toLogical <= fromLogical) return;
+		if (onRangeSelect) {
+			const timeline = readoutIndexRef.current.sortedTimes;
+			if (timeline.length === 0) return;
+			const startIdx = Math.max(0, Math.min(timeline.length - 1, Math.round(fromLogical)));
+			const endIdx = Math.max(0, Math.min(timeline.length - 1, Math.round(toLogical)));
+			const fromTime = timeline[Math.min(startIdx, endIdx)];
+			const toTime = timeline[Math.max(startIdx, endIdx)];
+			if (fromTime !== undefined && toTime !== undefined && toTime > fromTime) {
+				onRangeSelect({ from: fromTime, to: toTime });
+			}
+			return;
+		}
 		timeScale.setVisibleLogicalRange({ from: fromLogical, to: toLogical });
-	}, []);
+	}, [onRangeSelect]);
 	const cancelSelection = useCallback(() => {
 		selectionRef.current = null;
 		setSelection(null);
@@ -1129,6 +1242,31 @@ export function ChartCockpit(props: ChartCockpitProps) {
 					</span>
 				)}
 				<span className="ml-auto inline-flex items-center gap-1.5">
+					{onRangeSelect && (
+						<>
+							<Button
+								variant={dragSelectArmed ? "default" : "outline"}
+								size="xs"
+								type="button"
+								aria-pressed={dragSelectArmed}
+								data-testid={`chart-range-select-toggle-${chartId}`}
+								onClick={() => setDragSelectArmed((prev) => !prev)}
+							>
+								{dragSelectArmed ? "框选区间中" : "框选对比区间"}
+							</Button>
+							{selectedRange && (
+								<Button
+									variant="outline"
+									size="xs"
+									type="button"
+									data-testid={`chart-range-select-clear-${chartId}`}
+									onClick={() => onRangeSelect(null)}
+								>
+									清除选区
+								</Button>
+							)}
+						</>
+					)}
 					<Button
 						variant="outline"
 						size="xs"
@@ -1166,6 +1304,9 @@ export function ChartCockpit(props: ChartCockpitProps) {
 				data-chart-pane-heights={paneHeightsLabel}
 				data-chart-visible-range={visibleRangeLabel}
 				data-chart-as-of={asOf ? String(asOf.time) : undefined}
+				data-chart-pinned-time={pinnedTime !== null ? String(pinnedTime) : undefined}
+				data-chart-selected-range={selectedRange ? `${selectedRange.from},${selectedRange.to}` : undefined}
+				data-chart-right-end-labels={showRightEndLabels ? "true" : undefined}
 				data-chart-marker-times={markers.length > 0 ? markers.map((marker) => marker.time).join(",") : undefined}
 				onKeyDown={handleKeyDown}
 				onDoubleClick={handleDoubleClick}
@@ -1189,8 +1330,9 @@ export function ChartCockpit(props: ChartCockpitProps) {
 			{/* 读数时间/缺口/键盘提示用条内已审计的 secondary 色：quaternary 在 surface-1 上 4.38:1 跌穿 AA */}
 			<div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[var(--text-xs)] text-[var(--color-foreground-secondary)]">
 				<p>
-					键盘：←/→ 平移 · ↑/↓ 粗平移 · +/− 缩放 · Home/End 首尾 · 点击/Enter 钉住 · Esc 取消钉住 · Shift+拖拽框选缩放 ·
-					双击复位；断口 = 数据缺失（不插值）
+					键盘：←/→ 平移 · ↑/↓ 粗平移 · +/− 缩放 · Home/End 首尾 · 点击/Enter 钉住 · Esc 取消钉住 ·{" "}
+					{onRangeSelect ? "Shift+拖拽框选对比区间（滚轮缩放不改选区）" : "Shift+拖拽框选缩放"} · 双击复位；断口 =
+					数据缺失（不插值）
 				</p>
 				<a
 					href="https://www.tradingview.com/"

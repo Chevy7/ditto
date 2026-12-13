@@ -24,6 +24,11 @@ describe("research judgment api client", () => {
 					created_at: "2026-11-12T06:00:00+00:00",
 					strategy_id: "s1",
 					strategy_version: 2,
+					baseline_run_id: "run-a",
+					variant_run_id: "run-b",
+					selected_start_date: "2024-10-08",
+					selected_end_date: "2024-11-15",
+					pinned_date: "2024-11-09",
 				},
 				201,
 			),
@@ -35,6 +40,11 @@ describe("research judgment api client", () => {
 			judgment: "结论",
 			strategyId: "s1",
 			strategyVersion: 2,
+			baselineRunId: "run-a",
+			variantRunId: "run-b",
+			selectedStartDate: "2024-10-08",
+			selectedEndDate: "2024-11-15",
+			pinnedDate: "2024-11-09",
 		});
 		expect(saved).toEqual({
 			judgmentId: JUDGMENT_ID,
@@ -43,10 +53,17 @@ describe("research judgment api client", () => {
 			createdAt: "2026-11-12T06:00:00+00:00",
 			strategyId: "s1",
 			strategyVersion: 2,
+			baselineRunId: "run-a",
+			variantRunId: "run-b",
+			selectedStartDate: "2024-10-08",
+			selectedEndDate: "2024-11-15",
+			pinnedDate: "2024-11-09",
 		});
 		const body = (await requestJson(capturedRequest(fetchMock.mock.calls))) as Record<string, unknown>;
 		expect(body["strategy_id"]).toBe("s1");
 		expect(body["strategy_version"]).toBe(2);
+		expect(body["selected_start_date"]).toBe("2024-10-08");
+		expect(body["pinned_date"]).toBe("2024-11-09");
 	});
 
 	it("omits strategy fields when unspecified and normalizes null strategy in summaries", async () => {

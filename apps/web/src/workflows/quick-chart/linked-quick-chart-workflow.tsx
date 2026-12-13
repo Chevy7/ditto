@@ -1,7 +1,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useMemo } from "react";
-import { ChartCockpit } from "@/components/chart";
+import { ChartCockpit, type CockpitMarker, type CockpitPriceZone } from "@/components/chart";
 import { LinkedQuickChartSplit } from "@/components/shell";
 import { toCockpitBars, tradeDateToUnix, useInstrumentChart } from "@/features/instruments";
 import { useQueryClockStore } from "@/features/shell";
@@ -12,6 +12,11 @@ export interface LinkedQuickChartTarget {
 	readonly ticker: string;
 	readonly name: string;
 	readonly observeDate?: string | null;
+	readonly startDate?: string | null;
+	readonly markers?: readonly CockpitMarker[];
+	readonly priceZones?: readonly CockpitPriceZone[];
+	readonly initialFocusTime?: number | null;
+	readonly extraPanels?: ReactNode;
 }
 
 export interface LinkedQuickChartWorkflowProps {
@@ -49,7 +54,12 @@ export function LinkedQuickChartWorkflow({
 		return defaultShanghaiToday();
 	}, [clockMode, clockAsOfDate, target?.observeDate]);
 
-	const startDate = useMemo(() => dateYearsBefore(effectiveEndDate, 1), [effectiveEndDate]);
+	const startDate = useMemo(() => {
+		if (target?.startDate && isValidIsoCalendarDate(target.startDate) && target.startDate <= effectiveEndDate) {
+			return target.startDate;
+		}
+		return dateYearsBefore(effectiveEndDate, 1);
+	}, [effectiveEndDate, target?.startDate]);
 	const instrumentId = open && target ? String(target.instrumentId) : "";
 
 	const chartQuery = useInstrumentChart(instrumentId, {
@@ -101,49 +111,58 @@ export function LinkedQuickChartWorkflow({
 					: undefined
 			}
 			chartContent={
-				chartQuery.isLoading ? (
-					<div
-						data-testid="quick-chart-loading"
-						className="py-8 text-center text-xs text-(--color-foreground-tertiary)"
-					>
-						正在加载 K 线行情…
-					</div>
-				) : chartQuery.isError ? (
-					<div data-testid="quick-chart-error" className="py-8 text-center text-xs text-(--color-risk-critical-fg)">
-						行情加载失败：{chartQuery.error instanceof Error ? chartQuery.error.message : "未知错误"}
-					</div>
-				) : bars.length === 0 ? (
-					<div data-testid="quick-chart-empty" className="py-8 text-center text-xs text-(--color-foreground-tertiary)">
-						当前观察区间内暂无可用 K 线记录
-					</div>
-				) : (
-					<ChartCockpit
-						key={target?.instrumentId ?? "none"}
-						chartId={`quick-chart-${target?.instrumentId ?? "none"}`}
-						rangeId={`quick-chart-range-${target?.instrumentId ?? "none"}`}
-						ariaLabel={`${target?.ticker ?? ""} ${target?.name ?? ""} 联动 K 线快查`}
-						series={[
-							{
-								id: "price",
-								label: target?.ticker ?? "价格",
-								kind: "candle",
-								color: "var(--chart-series-up)",
-								bars,
-							},
-						]}
-						showVolumePane
-						height={340}
-						asOf={asOfTime !== null ? { time: asOfTime, label: `QueryClock ${clockAsOfDate}` } : null}
-						asOfIsDecisionClock={clockMode === "historical"}
-						identity={{
-							dataSourceName: chartQuery.data?.sources.join(",") || "ditto-lake",
-							asOfIso: chartQuery.data?.as_of ?? null,
-							snapshotId: chartQuery.data?.source_snapshot_ids.join(",") ?? null,
-							adjustment: chartQuery.data?.adjustment ?? "none",
-							period: chartQuery.data?.period ?? "daily",
-						}}
-					/>
-				)
+				<div className="space-y-3">
+					{chartQuery.isLoading ? (
+						<div
+							data-testid="quick-chart-loading"
+							className="py-8 text-center text-xs text-(--color-foreground-secondary)"
+						>
+							正在加载 K 线行情…
+						</div>
+					) : chartQuery.isError ? (
+						<div data-testid="quick-chart-error" className="py-8 text-center text-xs text-(--color-risk-critical-fg)">
+							行情加载失败：{chartQuery.error instanceof Error ? chartQuery.error.message : "未知错误"}
+						</div>
+					) : bars.length === 0 ? (
+						<div
+							data-testid="quick-chart-empty"
+							className="py-8 text-center text-xs text-(--color-foreground-secondary)"
+						>
+							当前观察区间内暂无可用 K 线记录
+						</div>
+					) : (
+						<ChartCockpit
+							key={target?.instrumentId ?? "none"}
+							chartId={`quick-chart-${target?.instrumentId ?? "none"}`}
+							rangeId={`quick-chart-range-${target?.instrumentId ?? "none"}`}
+							ariaLabel={`${target?.ticker ?? ""} ${target?.name ?? ""} 联动 K 线快查`}
+							series={[
+								{
+									id: "price",
+									label: target?.ticker ?? "价格",
+									kind: "candle",
+									color: "var(--chart-series-up)",
+									bars,
+								},
+							]}
+							showVolumePane
+							height={340}
+							{...(target?.markers && target.markers.length > 0 ? { markers: target.markers } : {})}
+							{...(target?.priceZones && target.priceZones.length > 0 ? { priceZones: target.priceZones } : {})}
+							{...(target?.initialFocusTime !== undefined ? { initialFocusTime: target.initialFocusTime } : {})}
+							asOf={asOfTime !== null ? { time: asOfTime, label: `QueryClock ${clockAsOfDate}` } : null}
+							asOfIsDecisionClock={clockMode === "historical"}
+							identity={{
+								dataSourceName: chartQuery.data?.sources.join(",") || "ditto-lake",
+								asOfIso: chartQuery.data?.as_of ?? null,
+								snapshotId: chartQuery.data?.source_snapshot_ids.join(",") ?? null,
+								adjustment: chartQuery.data?.adjustment ?? "none",
+								period: chartQuery.data?.period ?? "daily",
+							}}
+						/>
+					)}
+					{target?.extraPanels && <div data-testid="quick-chart-extra-panels">{target.extraPanels}</div>}
+				</div>
 			}
 		>
 			{children}

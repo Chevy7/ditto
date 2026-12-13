@@ -8,8 +8,9 @@ const ROOT = resolve(import.meta.dirname, "..");
 const ROUTES_DIR = resolve(ROOT, "src/routes");
 
 /**
- * Authoritative Workstation route inventory (Phase 1A baseline -> target v2 IA).
- * Routes retired in Phase 1A (/showcase, /system/{jobs,audit,agent,approvals})
+ * Authoritative Workstation route inventory (Phase 2B v2 IA).
+ * Routes retired in Phase 1A and Phase 2B (/showcase, /system/{jobs,audit,agent,approvals},
+ * /research/{agent,cases,experiments,reviews,universes,factors/$id,node-descriptors})
  * are explicitly forbidden.
  */
 const EXPECTED_PRODUCT_ROUTES = [
@@ -27,27 +28,17 @@ const EXPECTED_PRODUCT_ROUTES = [
 	"/portfolio/risk",
 	"/portfolio/transactions",
 	"/research",
-	"/research/agent",
 	"/research/backtests",
 	"/research/backtests/$id",
-	"/research/cases",
-	"/research/cases/$id",
-	"/research/experiments",
-	"/research/experiments/$id",
-	"/research/experiments/new",
 	"/research/factors",
-	"/research/factors/$id",
-	"/research/reviews",
-	"/research/reviews/$id",
 	"/research/strategies",
 	"/research/strategies/$id",
 	"/research/strategies/$id/studio",
-	"/research/universes",
 	"/system",
 	"/system/settings",
 ];
 
-const ALLOWED_NON_PRODUCT_ROUTES = ["/research/node-descriptors", "/instruments"];
+const ALLOWED_NON_PRODUCT_ROUTES = ["/instruments"];
 
 const RETIRED_ROUTES = [
 	"/showcase",
@@ -57,6 +48,17 @@ const RETIRED_ROUTES = [
 	"/system/audit",
 	"/system/agent",
 	"/system/approvals",
+	"/research/agent",
+	"/research/cases",
+	"/research/cases/$id",
+	"/research/experiments",
+	"/research/experiments/$id",
+	"/research/experiments/new",
+	"/research/factors/$id",
+	"/research/node-descriptors",
+	"/research/reviews",
+	"/research/reviews/$id",
+	"/research/universes",
 ];
 
 const ROUTE_CALL_PATTERN = /createFileRoute\(\s*["'`]([^"'`]+)["'`]\s*\)/g;

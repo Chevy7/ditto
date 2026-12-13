@@ -1,4 +1,5 @@
 import type { components } from "@/api/generated/schema";
+import { pollAsyncTask } from "@/api/long-task";
 import { apiClient } from "@/api/transport";
 import { isValidDataVersionId } from "@/lib/data-version";
 import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
@@ -77,6 +78,7 @@ export async function createBacktestRun(input: {
 	readonly historicalReconstruction?: boolean;
 	readonly dataVersionId?: string;
 	readonly confirmedWindow?: { readonly startDate: string; readonly endDate: string };
+	readonly costConfig?: BacktestCostConfigInput;
 }) {
 	const result = await apiClient.post("/api/v1/backtests/runs", {
 		params: { header: { "Idempotency-Key": input.idempotencyKey } },
@@ -97,6 +99,22 @@ export async function createBacktestRun(input: {
 						},
 					}
 				: {}),
+			...(input.costConfig
+				? {
+						cost_config: {
+							commission_rate: input.costConfig.commissionRate,
+							commission_min: input.costConfig.commissionMin,
+							stamp_duty_rate: input.costConfig.stampDutyRate,
+							slippage_bps: input.costConfig.slippageBps,
+							impact_model: input.costConfig.impactModel,
+							...(input.costConfig.impactY !== undefined ? { impact_y: input.costConfig.impactY } : {}),
+							...(input.costConfig.maxAdvParticipation !== undefined
+								? { max_adv_participation: input.costConfig.maxAdvParticipation }
+								: {}),
+							...(input.costConfig.priceMode !== undefined ? { price_mode: input.costConfig.priceMode } : {}),
+						},
+					}
+				: {}),
 		},
 	});
 	if (
@@ -114,12 +132,14 @@ export async function createBacktestRun(input: {
 import type {
 	BacktestAuditRecord,
 	BacktestBenchmark,
+	BacktestCostConfigInput,
 	BacktestNavPoint,
 	BacktestReport,
 	BacktestRequest,
 	BacktestRun,
 	BacktestTradeRecord,
 	BacktestYearlyRow,
+	TearsheetAnalytics,
 } from "../types";
 import { legacyBacktestUsage } from "../types";
 
@@ -157,11 +177,85 @@ export async function fetchBacktestRuns(): Promise<BacktestRun[]> {
 	return rows.map(mapBacktestRun);
 }
 
-export async function fetchBacktestRun(runId: string): Promise<BacktestRun> {
+export async function fetchBacktestRun(runId: string, signal?: AbortSignal): Promise<BacktestRun> {
 	const dto = await apiClient.get("/api/v1/backtests/runs/{run_id}", {
 		params: { path: { run_id: runId } },
+		...(signal ? { signal } : {}),
 	});
 	return mapBacktestRun(dto);
+}
+
+export async function cancelBacktestRun(runId: string): Promise<{ readonly runId: string; readonly status: string }> {
+	const dto = await apiClient.post("/api/v1/backtests/runs/{run_id}/cancel", {
+		params: { path: { run_id: runId } },
+	});
+	return { runId: dto.run_id, status: dto.status };
+}
+
+export function pollBacktestRun(
+	runId: string,
+	options: {
+		readonly signal?: AbortSignal;
+		readonly intervalMs?: number;
+		readonly onProgress?: (run: BacktestRun) => void;
+	} = {},
+): Promise<BacktestRun> {
+	return pollAsyncTask<BacktestRun>({
+		fetchStatus: (signal) => fetchBacktestRun(runId, signal),
+		isTerminal: (run) => !["pending", "running"].includes(run.status),
+		onCancel: async () => {
+			await cancelBacktestRun(runId);
+		},
+		...(options.onProgress ? { onProgress: options.onProgress } : {}),
+		...(options.signal ? { signal: options.signal } : {}),
+		intervalMs: options.intervalMs ?? 500,
+	});
+}
+
+export function mapTearsheetAnalytics(
+	dto: components["schemas"]["TearsheetAnalyticsResponse"] | null | undefined,
+): TearsheetAnalytics | null {
+	if (!dto) return null;
+	return {
+		topDrawdowns: dto.top_drawdowns.map((item) => ({
+			rank: item.rank,
+			peakDate: item.peak_date,
+			troughDate: item.trough_date,
+			recoveryDate: item.recovery_date ?? null,
+			depthPct: item.depth_pct,
+			underwaterDays: item.underwater_days,
+			topDragInstrument: item.top_drag_instrument ?? null,
+		})),
+		monthlyReturns: dto.monthly_returns.map((row) => ({
+			year: row.year,
+			months: row.months,
+			ytdPct: row.ytd_pct,
+		})),
+		rollingMetrics: dto.rolling_metrics.map((pt) => ({
+			tradeDate: pt.trade_date,
+			rollingSharpe60d: pt.rolling_sharpe_60d ?? null,
+			rollingSharpe120d: pt.rolling_sharpe_120d ?? null,
+			rollingBeta60d: pt.rolling_beta_60d ?? null,
+			rollingExcess60dPct: pt.rolling_excess_60d_pct ?? null,
+		})),
+		regimePerformance: dto.regime_performance.map((row) => ({
+			regime: row.regime,
+			days: row.days,
+			annualReturnPct: row.annual_return_pct,
+			annualVolatilityPct: row.annual_volatility_pct,
+			sharpe: row.sharpe,
+			maxDrawdownPct: row.max_drawdown_pct,
+			winRatePct: row.win_rate_pct,
+		})),
+		capacityCurve: (dto.capacity_curve ?? []).map((pt) => ({
+			capitalCny: pt.capital_cny,
+			annualReturnPct: pt.annual_return_pct,
+			sharpe: pt.sharpe,
+			maxDrawdownPct: pt.max_drawdown_pct,
+			costDragPct: pt.cost_drag_pct,
+			advCappedOrders: pt.adv_capped_orders,
+		})),
+	};
 }
 
 function mapFinancialCoverage(
@@ -501,6 +595,10 @@ export function mapBacktestReport(dto: BacktestReportResponse): BacktestReport {
 			: null,
 		strategyPromotion: dto.strategy_promotion ?? null,
 		pitPolicy: dto.pit_policy ?? null,
+		tearsheetAnalytics: mapTearsheetAnalytics(dto.tearsheet_analytics),
+		trialCount: dto.trial_count ?? null,
+		dsr: dto.dsr ?? null,
+		pbo: dto.pbo ?? null,
 		alphaStats: alpha
 			? {
 					annualizedReturn: alpha.annualized_return,
@@ -517,6 +615,7 @@ export function mapBacktestReport(dto: BacktestReportResponse): BacktestReport {
 					totalTurnover: alpha.total_turnover,
 					avgTurnoverPerRebalance: alpha.avg_turnover_per_rebalance,
 					totalFees: alpha.total_fees,
+					totalSlippage: alpha.total_slippage ?? null,
 					netReturnAfterCost: alpha.net_return_after_cost,
 					costDrag: alpha.cost_drag,
 				}
@@ -630,6 +729,7 @@ export async function fetchBacktestTrades(runId: string, offset: number, limit =
 	const trades: BacktestTradeRecord[] = rows.map((row) => ({
 		tradeDate: row.trade_date,
 		instrumentId: row.instrument_id,
+		symbol: row.symbol ?? null,
 		direction: row.direction,
 		entryDate: row.entry_date,
 		exitDate: row.exit_date,
@@ -637,8 +737,41 @@ export async function fetchBacktestTrades(runId: string, offset: number, limit =
 		exitPrice: row.exit_price,
 		quantity: row.quantity,
 		pnl: row.pnl,
+		commission: row.commission ?? null,
+		stampDuty: row.stamp_duty ?? null,
+		transferFee: row.transfer_fee ?? null,
+		slippage: row.slippage ?? null,
+		totalFee: row.total_fee ?? null,
 	}));
 	return { trades, total: pagination.total, offset, limit };
+}
+
+export async function fetchBacktestTradesByDate(
+	runId: string,
+	tradeDate: string,
+	signal?: AbortSignal,
+): Promise<readonly BacktestTradeRecord[]> {
+	const rows = await apiClient.get("/api/v1/backtests/runs/{run_id}/trades", {
+		params: { path: { run_id: runId }, query: { trade_date: tradeDate, limit: 200, offset: 0 } },
+		...(signal ? { signal } : {}),
+	});
+	return rows.map((row) => ({
+		tradeDate: row.trade_date,
+		instrumentId: row.instrument_id,
+		symbol: row.symbol ?? null,
+		direction: row.direction,
+		entryDate: row.entry_date,
+		exitDate: row.exit_date,
+		entryPrice: row.entry_price,
+		exitPrice: row.exit_price,
+		quantity: row.quantity,
+		pnl: row.pnl,
+		commission: row.commission ?? null,
+		stampDuty: row.stamp_duty ?? null,
+		transferFee: row.transfer_fee ?? null,
+		slippage: row.slippage ?? null,
+		totalFee: row.total_fee ?? null,
+	}));
 }
 
 export async function fetchAllBacktestTrades(runId: string, total: number): Promise<BacktestTradeRecord[]> {

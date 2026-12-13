@@ -1,25 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { buildBacktestCompareHref } from "@/lib/recent-research";
 import { listResearchJudgments, type ResearchJudgmentSummary, recordResearchJudgment } from "../api/research-judgments";
 import type { BacktestRun } from "../types";
 
 /**
- * 比较视图的「研究判断」区（票 748）。
+ * 比较视图的「研究判断」区（12-03 任务 04 + Phase 2 升级）：
  *
- * - 保存的判断绑定明确的比较成员 run_ids（会话选择序原样冻结），append-only
- *   内容寻址：重开找回原结果，后续新数据不改写已存结论；
- * - 可选绑定后续验证策略@版本（选项=当前比较成员的 distinct
- *   strategyId@strategyVersion）：「进入验证」跳策略详情页（既有提交回测
- *   sheet 入口），页面带「返回研究判断」回程链接；
- * - 「转入次日计划」带 ?judgment= 参数进计划面板，保存的计划携带来源。
+ * - 完整持久化有序 run_ids + baseline_run_id + variant_run_id + selected_start_date
+ *   + selected_end_date + pinned_date + 理由（append-only 内容寻址）；
+ * - 相同运行集合在不同对比区间可分别保存并「原样重开此比较」；
+ * - 默认关联当前基线与变体，保存前允许勾选扩展至其他已选变体。
  */
 
 const JUDGMENTS_KEY = ["research-judgments"] as const;
-// 列表读取的显式请求量：返回条数达到该值时如实披露可能存在截断。
 const JUDGMENTS_LIMIT = 20;
 
-// 与 universe-list-page 等正式表单同一字段样式词汇，避免裸原生控件默认宽度。
 const FIELD_CLASS =
 	"w-full rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-app) px-3 text-xs outline-none focus:border-(--color-border-strong)";
 const TEXTAREA_CLASS = `${FIELD_CLASS} resize-none py-2`;
@@ -29,13 +26,32 @@ type Props = {
 	readonly runIds: readonly string[];
 	/** 已读取的比较成员 run（后续验证策略选项来源）。 */
 	readonly runs: readonly BacktestRun[];
+	/** 当前选中的基线 run ID */
+	readonly baselineRunId?: string | null;
+	/** 当前选中的对比变体 run ID */
+	readonly variantRunId?: string | null;
+	/** 显式选中的对比区间起始日 */
+	readonly selectedStartDate?: string | null;
+	/** 显式选中的对比区间截止日 */
+	readonly selectedEndDate?: string | null;
+	/** 当前固定交易日 */
+	readonly pinnedDate?: string | null;
 };
 
-export function BacktestJudgmentSection({ runIds, runs }: Props) {
+export function BacktestJudgmentSection({
+	runIds,
+	runs,
+	baselineRunId = null,
+	variantRunId = null,
+	selectedStartDate = null,
+	selectedEndDate = null,
+	pinnedDate = null,
+}: Props) {
 	const queryClient = useQueryClient();
 	const [judgmentText, setJudgmentText] = useState("");
 	const [strategyKey, setStrategyKey] = useState("");
-	// 选项 = 比较成员的 distinct strategyId@strategyVersion（展示顺序保持首次出现序）。
+	const [includeAllRuns, setIncludeAllRuns] = useState(true);
+
 	const strategyOptions = useMemo(() => {
 		const byKey = new Map<string, { strategyId: string; version: number }>();
 		for (const run of runs) {
@@ -46,13 +62,24 @@ export function BacktestJudgmentSection({ runIds, runs }: Props) {
 		}
 		return [...byKey.entries()];
 	}, [runs]);
+
+	const targetRunIds = useMemo(() => {
+		if (includeAllRuns || !baselineRunId || !variantRunId) return runIds;
+		return [baselineRunId, variantRunId];
+	}, [baselineRunId, includeAllRuns, runIds, variantRunId]);
+
 	const selected = strategyOptions.find(([key]) => key === strategyKey);
 	const save = useMutation({
 		mutationFn: () =>
 			recordResearchJudgment({
-				runIds,
+				runIds: targetRunIds,
 				judgment: judgmentText.trim(),
 				...(selected ? { strategyId: selected[1].strategyId, strategyVersion: selected[1].version } : {}),
+				...(baselineRunId ? { baselineRunId } : {}),
+				...(variantRunId ? { variantRunId } : {}),
+				...(selectedStartDate ? { selectedStartDate } : {}),
+				...(selectedEndDate ? { selectedEndDate } : {}),
+				...(pinnedDate ? { pinnedDate } : {}),
 			}),
 		onSuccess: () => {
 			void queryClient.invalidateQueries({ queryKey: JUDGMENTS_KEY });
@@ -62,20 +89,41 @@ export function BacktestJudgmentSection({ runIds, runs }: Props) {
 		queryKey: JUDGMENTS_KEY,
 		queryFn: () => listResearchJudgments(JUDGMENTS_LIMIT),
 	});
-	const canSave = runIds.length > 0 && judgmentText.trim().length > 0 && !save.isPending;
+	const canSave = targetRunIds.length > 0 && judgmentText.trim().length > 0 && !save.isPending;
+
 	return (
 		<section
 			aria-label="研究判断"
 			data-testid="research-judgment-section"
 			className="flex flex-col gap-2 border-t border-(--color-border-subtle) pt-3"
 		>
-			<h4 className="text-xs font-semibold uppercase tracking-[0.08em] text-(--color-foreground-tertiary)">
-				研究判断（绑定当前比较集合，保存后可重开）
+			<h4 className="text-xs font-semibold uppercase tracking-[0.08em] text-(--color-foreground-secondary)">
+				研究判断（绑定有序运行、所选对比区间与固定日，保存后可原样重开）
 			</h4>
-			<p className="text-xs text-(--color-foreground-tertiary)">
-				判断绑定明确 run 身份（{runIds.length > 0 ? runIds.join(" · ") : "尚未选择运行"}），append-only
-				保存；后续新数据不改写已存结论。
-			</p>
+			<div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-(--color-foreground-secondary)">
+				<span>运行集合：{targetRunIds.length > 0 ? targetRunIds.join(" · ") : "尚未选择运行"}</span>
+				{selectedStartDate && selectedEndDate && (
+					<span data-testid="judgment-bound-interval" className="font-data tabular-nums">
+						区间：{selectedStartDate} → {selectedEndDate}
+					</span>
+				)}
+				{pinnedDate && (
+					<span data-testid="judgment-bound-pinned" className="font-data tabular-nums">
+						固定日：{pinnedDate}
+					</span>
+				)}
+			</div>
+			{runIds.length > 2 && baselineRunId && variantRunId && (
+				<label className="inline-flex items-center gap-1.5 text-xs text-(--color-foreground-secondary)">
+					<input
+						type="checkbox"
+						checked={includeAllRuns}
+						onChange={(e) => setIncludeAllRuns(e.currentTarget.checked)}
+						className="h-3.5 w-3.5 accent-(--brand-accent)"
+					/>
+					<span>包含全部 {runIds.length} 个已选运行（取消则仅绑定当前基线与变体）</span>
+				</label>
+			)}
 			<label className="block text-xs">
 				判断结论{" "}
 				<textarea
@@ -109,7 +157,7 @@ export function BacktestJudgmentSection({ runIds, runs }: Props) {
 				{save.isPending ? "保存中…" : "保存研究判断"}
 			</Button>
 			{save.isError && (
-				<p role="alert" className="text-xs">
+				<p role="alert" className="text-xs text-(--color-risk-critical-fg)">
 					保存失败：{String(save.error)}；草稿已保留，可重试。
 				</p>
 			)}
@@ -125,10 +173,10 @@ export function BacktestJudgmentSection({ runIds, runs }: Props) {
 					</button>
 				)}
 				{!judgments.isError && (judgments.data ?? []).length === 0 && (
-					<p className="text-xs text-(--color-foreground-tertiary)">还没有保存过的研究判断。</p>
+					<p className="text-xs text-(--color-foreground-secondary)">还没有保存过的研究判断。</p>
 				)}
 				{(judgments.data ?? []).length >= JUDGMENTS_LIMIT && (
-					<p data-testid="judgment-list-truncated" className="text-xs text-(--color-foreground-tertiary)">
+					<p data-testid="judgment-list-truncated" className="text-xs text-(--color-foreground-secondary)">
 						仅显示最近 {JUDGMENTS_LIMIT} 条
 					</p>
 				)}
@@ -141,11 +189,45 @@ export function BacktestJudgmentSection({ runIds, runs }: Props) {
 }
 
 function JudgmentEntry({ summary }: { readonly summary: ResearchJudgmentSummary }) {
+	const primaryRunId = summary.baselineRunId ?? summary.runIds[0] ?? null;
+	const reopenHref = primaryRunId
+		? buildBacktestCompareHref({
+				primaryRunId,
+				tab: "compare",
+				runs: summary.runIds,
+				baseline: summary.baselineRunId,
+				variant: summary.variantRunId,
+				from: summary.selectedStartDate,
+				to: summary.selectedEndDate,
+				pinnedDate: summary.pinnedDate,
+				judgmentId: summary.judgmentId,
+			})
+		: null;
+
 	return (
 		<div data-testid="research-judgment-entry" className="rounded border border-(--color-border-subtle) p-2 text-xs">
-			<p className="break-all font-mono text-(--color-foreground-tertiary)">{summary.judgmentId}</p>
-			<p className="text-(--color-foreground-secondary)">{summary.judgment}</p>
-			<p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-(--color-foreground-tertiary)">
+			<div className="flex flex-wrap items-center justify-between gap-2">
+				<p className="break-all font-mono text-(--color-foreground-secondary)">{summary.judgmentId}</p>
+				{reopenHref && (
+					<a
+						href={reopenHref}
+						data-testid="judgment-reopen-compare"
+						className="font-medium text-(--brand-accent) underline underline-offset-2"
+					>
+						原样重开此比较 →
+					</a>
+				)}
+			</div>
+			<p className="mt-1 text-(--color-foreground)">{summary.judgment}</p>
+			{(summary.selectedStartDate || summary.pinnedDate) && (
+				<p className="mt-1 font-data text-(--color-foreground-secondary) tabular-nums">
+					{summary.selectedStartDate && summary.selectedEndDate
+						? `区间 ${summary.selectedStartDate} → ${summary.selectedEndDate}`
+						: ""}
+					{summary.pinnedDate ? ` · 固定日 ${summary.pinnedDate}` : ""}
+				</p>
+			)}
+			<p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-(--color-foreground-secondary)">
 				{summary.runIds.map((runId) => (
 					<a
 						key={runId}
