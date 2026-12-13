@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { StatusBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
@@ -444,85 +445,118 @@ export function SystemPage() {
 											</label>
 										}
 									/>
-									<PanelBody className="overflow-x-auto">
-										<table
-											aria-label="Tier 1 黄金湖表水位矩阵"
-											data-testid="system-watermarks-table"
-											className="w-full border-collapse text-left text-xs"
-										>
-											<thead>
-												<tr className="border-b border-(--color-border) bg-(--color-surface-1) text-(--color-foreground-tertiary)">
-													<th className="px-3 py-2 font-medium">数据集</th>
-													<th className="px-3 py-2 font-medium">数据域</th>
-													<th className="px-3 py-2 font-medium">波次</th>
-													<th className="px-3 py-2 font-medium">最新业务日</th>
-													<th className="px-3 py-2 text-right font-medium">行数</th>
-													<th className="px-3 py-2 text-right font-medium">代次</th>
-													<th className="px-3 py-2 font-medium">来源</th>
-													<th className="px-3 py-2 font-medium">状态</th>
-													<th className="px-3 py-2 text-right font-medium">操作</th>
-												</tr>
-											</thead>
-											<tbody className="divide-y divide-(--color-border-subtle)">
-												{health.datasets.length === 0 ? (
-													<tr>
-														<td colSpan={9} className="px-3 py-6 text-center text-(--color-foreground-tertiary)">
-															当前尚无已登记的数据湖表水位记录
-														</td>
-													</tr>
-												) : (
-													health.datasets.map((dataset) => (
-														<tr key={dataset.dataset_key} className="hover:bg-(--color-interaction-hover-subtle-bg)">
-															<td className="px-3 py-2 font-data font-medium text-(--color-foreground)">
-																{dataset.dataset_key}
-															</td>
-															<td className="px-3 py-2 text-(--color-foreground-secondary)">{dataset.family}</td>
-															<td className="px-3 py-2 font-data text-(--color-foreground-secondary)">
-																{dataset.wave}
-															</td>
-															<td className="px-3 py-2 font-data tabular-nums text-(--color-foreground)">
-																{dataset.latest_business_date ?? "—"}
-															</td>
-															<td className="px-3 py-2 text-right font-data tabular-nums text-(--color-foreground)">
-																{dataset.row_count.toLocaleString("en-US")}
-															</td>
-															<td className="px-3 py-2 text-right font-data tabular-nums text-(--color-foreground-secondary)">
-																g{dataset.lake_generation_id}
-															</td>
-															<td className="px-3 py-2 font-data text-(--color-foreground-secondary)">
-																{dataset.source}
-															</td>
-															<td className="px-3 py-2">
-																<div className="flex flex-wrap items-center gap-1.5">
-																	<StatusBadge
-																		label={dataset.status}
-																		variant={statusBadgeVariant(dataset.status)}
-																		size="sm"
-																	/>
-																	{dataset.degraded_reason && (
-																		<span className="text-(--color-foreground-tertiary)">
-																			{dataset.degraded_reason}
-																		</span>
-																	)}
-																</div>
-															</td>
-															<td className="px-3 py-2 text-right">
-																<Button
-																	type="button"
-																	size="xs"
-																	variant="outline"
-																	data-testid={`system-refetch-${dataset.dataset_key}`}
-																	disabled={refetchMutation.isPending}
-																	onClick={() => handleDatasetRefetch(dataset.dataset_key, dataset.wave)}
-																>
-																	{refetchingKey === dataset.dataset_key ? "重拉中…" : "定点重拉"}
-																</Button>
-															</td>
-														</tr>
-													))
-												)}
-											</tbody>
-										</table>
+									<PanelBody>
+										<DittoTable
+											tableId="system-watermarks"
+											caption="Tier 1 黄金湖表水位矩阵"
+											tableAriaLabel="Tier 1 黄金湖表水位矩阵"
+											tableTestId="system-watermarks-table"
+											rows={health.datasets}
+											columns={
+												[
+													{
+														id: "dataset_key",
+														header: "数据集",
+														sticky: true,
+														alwaysVisible: true,
+														sortable: true,
+														sortKey: "dataset_key",
+														render: (d) => (
+															<span className="font-data font-medium text-(--color-foreground)">{d.dataset_key}</span>
+														),
+													},
+													{
+														id: "family",
+														header: "数据域",
+														sortable: true,
+														sortKey: "family",
+														render: (d) => <span className="text-(--color-foreground-secondary)">{d.family}</span>,
+													},
+													{
+														id: "wave",
+														header: "波次",
+														sortable: true,
+														sortKey: "wave",
+														render: (d) => (
+															<span className="font-data text-(--color-foreground-secondary)">{d.wave}</span>
+														),
+													},
+													{
+														id: "latest_business_date",
+														header: "最新业务日",
+														sortable: true,
+														sortKey: "latest_business_date",
+														render: (d) => (
+															<span className="font-data tabular-nums text-(--color-foreground)">
+																{d.latest_business_date ?? "—"}
+															</span>
+														),
+													},
+													{
+														id: "row_count",
+														header: "行数",
+														numeric: true,
+														sortable: true,
+														sortKey: "row_count",
+														render: (d) => d.row_count.toLocaleString("en-US"),
+													},
+													{
+														id: "lake_generation_id",
+														header: "代次",
+														numeric: true,
+														sortable: true,
+														sortKey: "lake_generation_id",
+														render: (d) => (
+															<span className="font-data text-(--color-foreground-secondary)">
+																g{d.lake_generation_id}
+															</span>
+														),
+													},
+													{
+														id: "source",
+														header: "来源",
+														sortKey: "source",
+														render: (d) => (
+															<span className="font-data text-(--color-foreground-secondary)">{d.source}</span>
+														),
+													},
+													{
+														id: "status",
+														header: "状态",
+														sortable: true,
+														sortKey: "status",
+														render: (d) => (
+															<div className="flex flex-wrap items-center gap-1.5">
+																<StatusBadge label={d.status} variant={statusBadgeVariant(d.status)} size="sm" />
+																{d.degraded_reason && (
+																	<span className="text-(--color-foreground-secondary)">{d.degraded_reason}</span>
+																)}
+															</div>
+														),
+													},
+													{
+														id: "action",
+														header: "操作",
+														numeric: true,
+														render: (d) => (
+															<Button
+																type="button"
+																size="xs"
+																variant="outline"
+																data-testid={`system-refetch-${d.dataset_key}`}
+																disabled={refetchMutation.isPending}
+																onClick={() => handleDatasetRefetch(d.dataset_key, d.wave)}
+															>
+																{refetchingKey === d.dataset_key ? "重拉中…" : "定点重拉"}
+															</Button>
+														),
+													},
+												] satisfies readonly DittoTableColumn<(typeof health.datasets)[number]>[]
+											}
+											getRowKey={(d) => d.dataset_key}
+											showPresetBar={false}
+											emptyMessage="当前尚无已登记的数据湖表水位记录"
+										/>
 									</PanelBody>
 								</Panel>
 
@@ -532,59 +566,81 @@ export function SystemPage() {
 										title="dq_anomalies 质量隔离表"
 										subtitle="L1 拒写 / L2 行隔离 / L3 降级披露（绝不静默丢弃或用假数据填充）"
 									/>
-									<PanelBody className="overflow-x-auto">
-										<table
-											aria-label="dq_anomalies 质量隔离表"
-											data-testid="system-anomalies-table"
-											className="w-full border-collapse text-left text-xs"
-										>
-											<thead>
-												<tr className="border-b border-(--color-border) bg-(--color-surface-1) text-(--color-foreground-tertiary)">
-													<th className="px-3 py-2 font-medium">级别</th>
-													<th className="px-3 py-2 font-medium">数据集</th>
-													<th className="px-3 py-2 font-medium">标的</th>
-													<th className="px-3 py-2 font-medium">交易日</th>
-													<th className="px-3 py-2 font-medium">规则码</th>
-													<th className="px-3 py-2 font-medium">原因</th>
-													<th className="px-3 py-2 font-medium">处置状态</th>
-												</tr>
-											</thead>
-											<tbody className="divide-y divide-(--color-border-subtle)">
-												{health.anomalies.length === 0 ? (
-													<tr>
-														<td colSpan={7} className="px-3 py-5 text-center text-(--color-foreground-tertiary)">
-															当前无未处理的数据质量隔离记录
-														</td>
-													</tr>
-												) : (
-													health.anomalies.map((anomaly) => (
-														<tr key={anomaly.anomaly_id}>
-															<td className="px-3 py-2">
-																<StatusBadge
-																	label={anomaly.severity}
-																	variant={statusBadgeVariant(anomaly.severity)}
-																	size="sm"
-																/>
-															</td>
-															<td className="px-3 py-2 font-data text-(--color-foreground)">{anomaly.dataset_key}</td>
-															<td className="px-3 py-2 font-data text-(--color-foreground-secondary)">
-																{anomaly.ts_code ?? (anomaly.instrument_id ? `#${anomaly.instrument_id}` : "—")}
-															</td>
-															<td className="px-3 py-2 font-data tabular-nums text-(--color-foreground-secondary)">
-																{anomaly.trade_date ?? "—"}
-															</td>
-															<td className="px-3 py-2 font-data text-(--color-foreground-secondary)">
-																{anomaly.rule_code}
-															</td>
-															<td className="px-3 py-2 text-(--color-foreground)">{anomaly.reason}</td>
-															<td className="px-3 py-2 font-data text-(--color-foreground-secondary)">
-																{anomaly.disposition}
-															</td>
-														</tr>
-													))
-												)}
-											</tbody>
-										</table>
+									<PanelBody>
+										<DittoTable
+											tableId="system-dq-anomalies"
+											caption="dq_anomalies 质量隔离表"
+											tableAriaLabel="dq_anomalies 质量隔离表"
+											tableTestId="system-anomalies-table"
+											rows={health.anomalies}
+											columns={
+												[
+													{
+														id: "severity",
+														header: "级别",
+														alwaysVisible: true,
+														sortable: true,
+														sortKey: "severity",
+														render: (a) => (
+															<StatusBadge label={a.severity} variant={statusBadgeVariant(a.severity)} size="sm" />
+														),
+													},
+													{
+														id: "dataset_key",
+														header: "数据集",
+														alwaysVisible: true,
+														sortable: true,
+														sortKey: "dataset_key",
+														render: (a) => <span className="font-data text-(--color-foreground)">{a.dataset_key}</span>,
+													},
+													{
+														id: "instrument",
+														header: "标的",
+														accessor: (a) => a.ts_code ?? (a.instrument_id ? `#${a.instrument_id}` : ""),
+														render: (a) => (
+															<span className="font-data text-(--color-foreground-secondary)">
+																{a.ts_code ?? (a.instrument_id ? `#${a.instrument_id}` : "—")}
+															</span>
+														),
+													},
+													{
+														id: "trade_date",
+														header: "交易日",
+														sortable: true,
+														sortKey: "trade_date",
+														render: (a) => (
+															<span className="font-data tabular-nums text-(--color-foreground-secondary)">
+																{a.trade_date ?? "—"}
+															</span>
+														),
+													},
+													{
+														id: "rule_code",
+														header: "规则码",
+														sortKey: "rule_code",
+														render: (a) => (
+															<span className="font-data text-(--color-foreground-secondary)">{a.rule_code}</span>
+														),
+													},
+													{
+														id: "reason",
+														header: "原因",
+														render: (a) => <span className="text-(--color-foreground)">{a.reason}</span>,
+													},
+													{
+														id: "disposition",
+														header: "处置状态",
+														sortKey: "disposition",
+														render: (a) => (
+															<span className="font-data text-(--color-foreground-secondary)">{a.disposition}</span>
+														),
+													},
+												] satisfies readonly DittoTableColumn<(typeof health.anomalies)[number]>[]
+											}
+											getRowKey={(a) => String(a.anomaly_id)}
+											showPresetBar={false}
+											emptyMessage="当前无未处理的数据质量隔离记录"
+										/>
 									</PanelBody>
 								</Panel>
 
@@ -594,52 +650,77 @@ export function SystemPage() {
 										title="historical_drift_log 历史漂移审计"
 										subtitle="记录上游对历史分区静默改写或修订的精确行数差异"
 									/>
-									<PanelBody className="overflow-x-auto">
-										<table
-											aria-label="historical_drift_log 历史漂移审计"
-											className="w-full border-collapse text-left text-xs"
-										>
-											<thead>
-												<tr className="border-b border-(--color-border) bg-(--color-surface-1) text-(--color-foreground-tertiary)">
-													<th className="px-3 py-2 font-medium">数据集</th>
-													<th className="px-3 py-2 font-medium">分区</th>
-													<th className="px-3 py-2 font-medium">业务日范围</th>
-													<th className="px-3 py-2 text-right font-medium">新增 / 删除 / 改写</th>
-													<th className="px-3 py-2 font-medium">样例键</th>
-													<th className="px-3 py-2 font-medium">记录时间</th>
-												</tr>
-											</thead>
-											<tbody className="divide-y divide-(--color-border-subtle)">
-												{health.drift_logs.length === 0 ? (
-													<tr>
-														<td colSpan={6} className="px-3 py-5 text-center text-(--color-foreground-tertiary)">
-															近期未检测到上游历史分区静默漂移
-														</td>
-													</tr>
-												) : (
-													health.drift_logs.map((drift) => (
-														<tr key={drift.drift_id}>
-															<td className="px-3 py-2 font-data text-(--color-foreground)">{drift.dataset_key}</td>
-															<td className="px-3 py-2 font-data text-(--color-foreground-secondary)">
-																{drift.partition_key}
-															</td>
-															<td className="px-3 py-2 font-data tabular-nums text-(--color-foreground-secondary)">
-																{drift.business_date_min ?? "—"} → {drift.business_date_max ?? "—"}
-															</td>
-															<td className="px-3 py-2 text-right font-data tabular-nums text-(--color-foreground)">
-																+{drift.rows_added} / −{drift.rows_removed} / ~{drift.rows_modified}
-															</td>
-															<td className="px-3 py-2 font-data text-(--color-foreground-secondary)">
-																{drift.sample_keys?.join(", ") || "—"}
-															</td>
-															<td className="px-3 py-2 font-data text-(--color-foreground-tertiary)">
-																{formatIsoShort(drift.recorded_at)}
-															</td>
-														</tr>
-													))
-												)}
-											</tbody>
-										</table>
+									<PanelBody>
+										<DittoTable
+											tableId="system-drift-logs"
+											caption="historical_drift_log 历史漂移审计"
+											tableAriaLabel="historical_drift_log 历史漂移审计"
+											rows={health.drift_logs}
+											columns={
+												[
+													{
+														id: "dataset_key",
+														header: "数据集",
+														sticky: true,
+														alwaysVisible: true,
+														sortable: true,
+														sortKey: "dataset_key",
+														render: (d) => <span className="font-data text-(--color-foreground)">{d.dataset_key}</span>,
+													},
+													{
+														id: "partition_key",
+														header: "分区",
+														sortKey: "partition_key",
+														render: (d) => (
+															<span className="font-data text-(--color-foreground-secondary)">{d.partition_key}</span>
+														),
+													},
+													{
+														id: "range",
+														header: "业务日范围",
+														sortKey: "business_date_min",
+														render: (d) => (
+															<span className="font-data tabular-nums text-(--color-foreground-secondary)">
+																{d.business_date_min ?? "—"} → {d.business_date_max ?? "—"}
+															</span>
+														),
+													},
+													{
+														id: "diff",
+														header: "新增 / 删除 / 改写",
+														numeric: true,
+														render: (d) => (
+															<span className="font-data tabular-nums text-(--color-foreground)">
+																+{d.rows_added} / −{d.rows_removed} / ~{d.rows_modified}
+															</span>
+														),
+													},
+													{
+														id: "sample_keys",
+														header: "样例键",
+														render: (d) => (
+															<span className="font-data text-(--color-foreground-secondary)">
+																{d.sample_keys?.join(", ") || "—"}
+															</span>
+														),
+													},
+													{
+														id: "recorded_at",
+														header: "记录时间",
+														sortable: true,
+														sortKey: "recorded_at",
+														render: (d) => (
+															<span className="font-data text-(--color-foreground-secondary)">
+																{formatIsoShort(d.recorded_at)}
+															</span>
+														),
+													},
+												] satisfies readonly DittoTableColumn<(typeof health.drift_logs)[number]>[]
+											}
+											getRowKey={(d) => String(d.drift_id)}
+											showPresetBar={false}
+											emptyMessage="近期未检测到上游历史分区静默漂移"
+										/>
 									</PanelBody>
 								</Panel>
 							</>

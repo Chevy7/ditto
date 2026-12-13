@@ -190,7 +190,8 @@ test.describe
 			"/portfolio/",
 			"/portfolio/manual",
 			"/research/",
-			"/research/agent",
+			"/research/factors",
+			"/research/backtests",
 		]) {
 			test(`has no serious accessibility violations on ${route}`, async ({
 				page,

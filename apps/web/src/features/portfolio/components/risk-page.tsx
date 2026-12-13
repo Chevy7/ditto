@@ -1,27 +1,21 @@
-import type { ReactNode } from "react";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { StatusBadge } from "@/components/status";
 import { Button } from "@/components/ui/button";
 import { AnalyticalLayout, StatusBar } from "@/features/shell";
 import { shouldUsePrototypeMocks } from "../api/runtime";
 import { useDailyDecisionV3 } from "../hooks";
-import type { DailyDecisionV3ViewModel } from "../types/daily-decision-v3";
 import { RiskDecisionCenter } from "./risk-decision-center";
 import { RiskMockWorkspace } from "./risk-workspace";
 
-interface RiskPageProps {
-	readonly renderDecisionBriefing?: ((decision: DailyDecisionV3ViewModel) => ReactNode) | undefined;
-}
-
-export function RiskPage({ renderDecisionBriefing }: RiskPageProps = {}) {
+export function RiskPage() {
 	if (!shouldUsePrototypeMocks()) {
-		return <RiskLivePage renderDecisionBriefing={renderDecisionBriefing} />;
+		return <RiskLivePage />;
 	}
 
 	return <RiskMockWorkspace />;
 }
 
-function RiskLivePage({ renderDecisionBriefing }: RiskPageProps) {
+function RiskLivePage() {
 	const { data, isLoading, isError, refetch } = useDailyDecisionV3();
 
 	return (
@@ -77,12 +71,7 @@ function RiskLivePage({ renderDecisionBriefing }: RiskPageProps) {
 								暂无风险决策
 							</div>
 						)}
-						{data && (
-							<>
-								<RiskDecisionCenter decision={data} />
-								{renderDecisionBriefing?.(data)}
-							</>
-						)}
+						{data && <RiskDecisionCenter decision={data} />}
 					</div>
 				}
 				analysis={

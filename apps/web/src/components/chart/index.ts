@@ -16,5 +16,8 @@ export {
 	type CockpitSubPaneSeries,
 	type PriceZoneRect,
 	PriceZones,
+	type RightEndLabelItem,
+	RightEndLabels,
+	resolveLabelPositions,
 } from "./cockpit";
 export { LineChart } from "./line-chart";

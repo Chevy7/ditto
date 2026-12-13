@@ -31,18 +31,48 @@ test("exact portfolios survive refresh and a real Agent query preserves business
 		expect(new URL(page.url()).search).toBe(new URL(identity.frontend_path, origin).search);
 		if (attempt === 0) await page.reload();
 	}
-	await page.getByRole("link", { name: "请求组合诊断" }).click();
-	await page.getByRole("button", { name: "新建 Run", exact: true }).click();
-	const sheet = page.getByRole("dialog", { name: "创建 governed run" });
-	await expect(sheet.getByLabel("Context type")).toHaveValue("portfolio");
-	for (const label of ["Decision time", "Knowledge cutoff", "Publication cutoff"]) {
-		await sheet.getByLabel(label, { exact: true }).fill("2026-08-31T07:30:00Z");
-	}
-	await sheet.getByLabel("Source snapshot", { exact: true }).fill(identity.source_snapshot_id);
-	await sheet.getByLabel("Allowed universe", { exact: true }).fill("600519.SH,510300.SH");
-	const execution = page.waitForResponse((res) => res.url().endsWith("/execute") && res.request().method() === "POST");
-	await sheet.getByRole("button", { name: "创建并执行" }).click();
-	const executed = await execution;
+	// Retired /research/agent route returns Not Found cleanly while backend Agent API stays intact until Batch 2C.
+	await page.goto("/research/agent");
+	await expect(page.getByText("Not Found")).toBeVisible();
+
+	const stamp = Date.now().toString(36);
+	const sessionResp = await request.post(`${origin}/api/v1/agent/sessions`, {
+		headers: { "Idempotency-Key": `sess-${stamp}` },
+		data: { retention_class: "standard" },
+	});
+	expect(sessionResp.status()).toBe(201);
+	const sessionId = (await sessionResp.json()).data.session_id as string;
+
+	const createRunResp = await request.post(`${origin}/api/v1/agent/runs`, {
+		headers: { "Idempotency-Key": `run-${stamp}` },
+		data: {
+			session_id: sessionId,
+			objective: `调用 portfolio_comparison_evidence 恰好一次；strategy_id=${identity.strategy_id}`,
+			context: {
+				context_type: "portfolio",
+				context_id: [
+					identity.strategy_id,
+					identity.model_portfolio_id,
+					identity.paper_account_id,
+					identity.manual_account_id,
+					identity.paper_session_id,
+					identity.as_of,
+				].join(":"),
+			},
+			execution_scope: {
+				decision_time: "2026-08-31T07:30:00Z",
+				knowledge_cutoff: "2026-08-31T07:30:00Z",
+				publication_cutoff: "2026-08-31T07:30:00Z",
+				source_snapshot_id: identity.source_snapshot_id,
+				allowed_universe: ["600519.SH", "510300.SH"],
+			},
+		},
+	});
+	expect(createRunResp.status()).toBe(201);
+	const createdRun = (await createRunResp.json()).data as { run_id: string; revision: number };
+	const executed = await request.post(`${origin}/api/v1/agent/runs/${createdRun.run_id}/execute`, {
+		data: { expected_revision: createdRun.revision },
+	});
 	expect(executed.status()).toBe(200);
 	const run = (await executed.json()).data;
 	expect(run.status).toBe("completed");
@@ -50,11 +80,6 @@ test("exact portfolios survive refresh and a real Agent query preserves business
 	expect(run.evidence_refs).toHaveLength(1);
 	expect(run.tool_records).toHaveLength(1);
 	expect(run.tool_records[0].tool_name).toBe("portfolio_comparison_evidence");
-	await page.getByText("已读取精确组合证据。", { exact: true }).scrollIntoViewIfNeeded();
-	await expect(page.getByText("已读取精确组合证据。", { exact: true })).toBeVisible();
-	await page.reload();
-	await page.getByText("已读取精确组合证据。", { exact: true }).scrollIntoViewIfNeeded();
-	await expect(page.getByText("已读取精确组合证据。", { exact: true })).toBeVisible();
 	const reread = await (await request.get(`${origin}/api/v1/agent/runs/${run.run_id}`)).json();
 	expect(reread.data).toEqual(run);
 	const after = await (await request.get(`${origin}/system-fixture/portfolio`)).json();

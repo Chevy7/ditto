@@ -1,0 +1,852 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { HttpResponse, http } from "msw";
+import type { ReactNode } from "react";
+import { describe, expect, it, vi } from "vitest";
+import { server } from "@/mocks/server";
+
+vi.mock("@/components/chart", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@/components/chart")>();
+	return {
+		...actual,
+		ChartCockpit: ({ chartId, ariaLabel }: { chartId: string; ariaLabel: string }) => (
+			<section data-testid={`mock-chart-${chartId}`} aria-label={ariaLabel} />
+		),
+	};
+});
+
+vi.mock("@tanstack/react-router", async () => {
+	const actual = await vi.importActual<typeof import("@tanstack/react-router")>("@tanstack/react-router");
+	return { ...actual, useParams: () => ({ id: "run-progress" }) };
+});
+
+import {
+	isIndependentCompareTab,
+	markIndependentCompareTab,
+	RECENT_RESEARCH_STORAGE_KEY,
+	saveRecentResearchSnapshot,
+} from "@/lib/recent-research";
+import type { BacktestRun } from "../types";
+import { BacktestListPage } from "./backtest-list-page";
+import { BacktestMultiRunCompare } from "./backtest-multi-run-compare";
+import { BacktestOverview } from "./backtest-overview";
+import { BacktestPage } from "./backtest-page";
+import { BacktestParameterSweep, parseNumberList } from "./backtest-parameter-sweep";
+
+function createWrapper() {
+	const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+	return ({ children }: { readonly children: ReactNode }) => (
+		<QueryClientProvider client={qc}>{children}</QueryClientProvider>
+	);
+}
+
+const RUN_BASE: BacktestRun = {
+	runId: "run-base",
+	strategyId: "etf_rot",
+	strategyVersion: "1",
+	mode: "backtest",
+	status: "completed",
+	startedAt: "2024-11-16T00:00:00Z",
+	completedAt: "2024-11-16T00:01:00Z",
+	errorMessage: "",
+	parentRunId: "",
+	benchmarkReturn: null,
+	progressPct: 100,
+	currentStep: "completed",
+	completedDays: 30,
+	totalDays: 30,
+};
+
+const RUN_VAR: BacktestRun = { ...RUN_BASE, runId: "run-var", strategyVersion: "2" };
+
+function baseReport(runId: string) {
+	return {
+		run_id: runId,
+		period: { start: "2024-10-08", end: "2024-11-15" },
+		initial_cash: 1_000_000,
+		final_nav: runId === "run-base" ? 994_298 : 992_156,
+		rebalance_freq: "weekly",
+		alpha_stats: {
+			annualized_return: runId === "run-base" ? -5.1 : -6.2,
+			annualized_volatility: 10,
+			sharpe_ratio: -0.5,
+			sortino_ratio: -0.6,
+			max_drawdown: -3.2,
+			max_drawdown_duration_days: 12,
+			calmar_ratio: -1.5,
+			total_turnover: 1.2,
+			avg_turnover_per_rebalance: 0.2,
+			total_fees: 35.06,
+			net_return_after_cost: -5.2,
+			cost_drag: 0.1,
+		},
+	};
+}
+
+describe("Dual-speed UI, 2D parameter sweep & 12-03 compare workbench", () => {
+	it("runs 5x5 parameter sweep, renders isolated statistics heatmap, and updates cell preview on click", async () => {
+		server.use(
+			http.post("*/api/v1/backtests/parameter-sweep", () =>
+				HttpResponse.json({
+					data: {
+						strategy_family: "etf-slope-r2",
+						param_x_name: "win",
+						param_x_values: [10, 20],
+						param_y_name: "top_k",
+						param_y_values: [2, 3],
+						trial_count: 25,
+						plateau_smoothness_score: 0.86,
+						elapsed_ms: 420,
+						best_x_index: 1,
+						best_y_index: 1,
+						sharpe_grid: [
+							[0.9, 1.1],
+							[1.3, 1.65],
+						],
+						cells: [
+							{
+								x_index: 0,
+								y_index: 0,
+								param_x: 10,
+								param_y: 2,
+								sharpe: 0.9,
+								annual_return_pct: 11.2,
+								max_drawdown_pct: -9.5,
+								calmar: 1.18,
+								total_turnover: 4.1,
+								nav_preview: [1.0, 1.05, 1.11],
+							},
+							{
+								x_index: 1,
+								y_index: 1,
+								param_x: 20,
+								param_y: 3,
+								sharpe: 1.65,
+								annual_return_pct: 19.4,
+								max_drawdown_pct: -6.8,
+								calmar: 2.85,
+								total_turnover: 2.6,
+								nav_preview: [1.0, 1.1, 1.19],
+							},
+						],
+						dsr: {
+							observed_sharpe: 1.65,
+							expected_max_sharpe: 0.92,
+							sharpe_std_error: 0.2,
+							deflated_sharpe_prob: 0.97,
+							n_trials: 25,
+							n_observations: 244,
+							skewness: 0,
+							excess_kurtosis: 0,
+							is_statistically_significant: true,
+						},
+						pbo: {
+							pbo: 0.14,
+							logit_mean: -1.1,
+							logit_median: -1.0,
+							oos_rank_mean: 0.78,
+							oos_sharpe_mean: 1.25,
+							is_oos_rank_corr: 0.7,
+							n_partitions: 8,
+							n_combinations: 70,
+							n_trials: 25,
+							degradation_slope: 0.1,
+						},
+					},
+				}),
+			),
+		);
+
+		render(<BacktestParameterSweep />, { wrapper: createWrapper() });
+		fireEvent.click(screen.getByTestId("sweep-run-btn"));
+
+		const heatmap = await screen.findByTestId("parameter-sweep-heatmap");
+		expect(heatmap).toHaveAttribute("data-palette", "statistics-diverging");
+		expect(screen.getByTestId("sweep-pbo-badge")).toHaveTextContent("14.0%");
+		expect(screen.getByTestId("sweep-cell-detail")).toHaveTextContent("win=20, top_k=3");
+
+		// Clicking cell (0,0) immediately updates right-side metrics & preview curve
+		fireEvent.click(screen.getByTestId("parameter-sweep-heatmap-cell-0-0"));
+		expect(screen.getByTestId("sweep-cell-detail")).toHaveTextContent("win=10, top_k=2");
+		expect(screen.getByTestId("sweep-cell-detail")).toHaveTextContent("+11.20%");
+	});
+
+	it("renders 12-03 −0.2142 pp interval diff, pinned 11-09 +5.00 CNY fee diff, and restores focus on collapse", async () => {
+		server.use(
+			http.get("*/api/v1/backtests/runs/:runId/nav", ({ params }) =>
+				HttpResponse.json({
+					data:
+						params["runId"] === "run-base"
+							? [
+									{ trade_date: "2024-10-08", nav: 1_000_000 },
+									{ trade_date: "2024-11-09", nav: 996_000 },
+									{ trade_date: "2024-11-15", nav: 994_298 },
+								]
+							: [
+									{ trade_date: "2024-10-08", nav: 1_000_000 },
+									{ trade_date: "2024-11-09", nav: 995_000 },
+									{ trade_date: "2024-11-15", nav: 992_156 },
+								],
+				}),
+			),
+			http.get("*/api/v1/backtests/runs/:runId/report", ({ params }) =>
+				HttpResponse.json({ data: baseReport(String(params["runId"])) }),
+			),
+			http.get("*/api/v1/backtests/runs/:runId/trades", ({ params }) =>
+				HttpResponse.json({
+					data:
+						params["runId"] === "run-base"
+							? [
+									{
+										trade_date: "2024-11-09",
+										instrument_id: 1,
+										symbol: "000001.SZ",
+										direction: "buy",
+										entry_date: "2024-11-09",
+										exit_date: "2024-11-09",
+										entry_price: 10,
+										exit_price: 10,
+										quantity: 1000,
+										pnl: 0,
+										commission: 35.06,
+										stamp_duty: 0,
+										transfer_fee: 0,
+										slippage: 1.2,
+										total_fee: 35.06,
+									},
+								]
+							: [
+									{
+										trade_date: "2024-11-09",
+										instrument_id: 1,
+										symbol: "000001.SZ",
+										direction: "buy",
+										entry_date: "2024-11-09",
+										exit_date: "2024-11-09",
+										entry_price: 10,
+										exit_price: 10,
+										quantity: 1000,
+										pnl: 0,
+										commission: 35.06,
+										stamp_duty: 0,
+										transfer_fee: 0,
+										slippage: 1.2,
+										total_fee: 35.06,
+									},
+									{
+										trade_date: "2024-11-09",
+										instrument_id: 2,
+										symbol: "600519.SH",
+										direction: "buy",
+										entry_date: "2024-11-09",
+										exit_date: "2024-11-09",
+										entry_price: 1500,
+										exit_price: 1500,
+										quantity: 100,
+										pnl: 0,
+										commission: 5.0,
+										stamp_duty: 0,
+										transfer_fee: 0,
+										slippage: 2.0,
+										total_fee: 5.0,
+									},
+								],
+				}),
+			),
+		);
+
+		render(
+			<BacktestMultiRunCompare
+				runs={[RUN_BASE, RUN_VAR]}
+				initialBaselineId="run-base"
+				initialVariantId="run-var"
+				initialFromDate="2024-10-08"
+				initialToDate="2024-11-15"
+				initialPinnedDate="2024-11-09"
+			/>,
+			{ wrapper: createWrapper() },
+		);
+
+		await waitFor(() => expect(screen.getByTestId("compare-interval-diff-pp")).toHaveTextContent("−0.2142 pp"));
+
+		const toggleBtn = screen.getByTestId("toggle-pinned-day-trades");
+		fireEvent.click(toggleBtn);
+
+		const summary = await screen.findByTestId("pinned-day-fee-summary");
+		expect(summary).toHaveTextContent("35.06 元");
+		expect(summary).toHaveTextContent("40.06 元");
+		expect(summary).toHaveTextContent("+5.00 元");
+		expect(summary).toHaveTextContent("+1 笔");
+
+		// Diff security 600519.SH appears in row 0
+		const diffTable = screen.getByTestId("pinned-day-security-diff-table");
+		const rows = diffTable.querySelectorAll("tbody tr");
+		expect(rows[0]).toHaveTextContent("600519.SH");
+
+		fireEvent.click(screen.getByTestId("collapse-pinned-day-trades"));
+		expect(screen.queryByTestId("pinned-day-trades-panel")).not.toBeInTheDocument();
+	});
+
+	it("triggers Track 1 classic recipe fast-screen from BacktestListPage", async () => {
+		server.use(
+			http.post("*/api/v1/backtests/fast-screen", () =>
+				HttpResponse.json({
+					data: {
+						strategy_family: "etf-slope-r2",
+						trial_count: 5,
+						elapsed_ms: 42,
+						total_return_pct: 25.0,
+						annual_return_pct: 17.5,
+						annual_volatility_pct: 11.0,
+						sharpe: 1.55,
+						calmar: 2.3,
+						max_drawdown_pct: -7.5,
+						total_turnover: 2.8,
+						total_fees: 900,
+						total_slippage: 210,
+						cost_drag_pct: 0.11,
+						adv_capped_orders: 0,
+						blocked_orders: 0,
+						nav_series: [
+							["2024-01-02", 1_000_000],
+							["2024-11-15", 1_250_000],
+						],
+						dsr: {
+							observed_sharpe: 1.55,
+							expected_max_sharpe: 0.7,
+							sharpe_std_error: 0.18,
+							deflated_sharpe_prob: 0.98,
+							n_trials: 5,
+							n_observations: 244,
+							skewness: 0,
+							excess_kurtosis: 0,
+							is_statistically_significant: true,
+						},
+						tearsheet: {
+							top_drawdowns: [],
+							monthly_returns: [{ year: 2024, months: { "1": 3.1 }, ytd_pct: 17.5 }],
+							rolling_metrics: [],
+							regime_performance: [],
+							capacity_curve: [],
+						},
+					},
+				}),
+			),
+		);
+
+		render(<BacktestListPage />, { wrapper: createWrapper() });
+		const recipeBtn = await screen.findByTestId("backtest-recipe-etf-slope-r2");
+		fireEvent.click(recipeBtn);
+		const resultBox = await screen.findByTestId("track1-fast-screen-result");
+		expect(resultBox).toHaveTextContent("17.50%");
+		expect(resultBox).toHaveTextContent("1.55");
+	});
+
+	it("renders full Tearsheet v2 analytics on BacktestOverview (overfitting lights, Top-N drawdowns, monthly matrix, capacity, regimes)", async () => {
+		server.use(
+			http.get("*/api/v1/backtests/runs/run-tearsheet/report", () =>
+				HttpResponse.json({
+					data: {
+						...baseReport("run-tearsheet"),
+						trial_count: 25,
+						dsr: 0.97,
+						pbo: 0.16,
+						tearsheet_analytics: {
+							top_drawdowns: [
+								{
+									rank: 1,
+									peak_date: "2024-03-01",
+									trough_date: "2024-04-10",
+									recovery_date: "2024-05-15",
+									depth_pct: -8.2,
+									underwater_days: 50,
+									top_drag_instrument: "510300.SH",
+								},
+							],
+							monthly_returns: [{ year: 2024, months: { "1": 2.4, "2": -1.2 }, ytd_pct: 12.4 }],
+							rolling_metrics: [
+								{
+									trade_date: "2024-10-08",
+									rolling_sharpe_60d: 1.45,
+									rolling_sharpe_120d: 1.22,
+									rolling_beta_60d: 0.85,
+									rolling_excess_60d_pct: 2.1,
+								},
+								{
+									trade_date: "2024-11-15",
+									rolling_sharpe_60d: 1.62,
+									rolling_sharpe_120d: 1.35,
+									rolling_beta_60d: 0.88,
+									rolling_excess_60d_pct: 3.4,
+								},
+							],
+							regime_performance: [
+								{
+									regime: "低波上行",
+									days: 120,
+									annual_return_pct: 18.5,
+									annual_volatility_pct: 11.2,
+									sharpe: 1.65,
+									max_drawdown_pct: -4.1,
+									win_rate_pct: 61.0,
+								},
+							],
+							capacity_curve: [
+								{
+									capital_cny: 1_000_000,
+									annual_return_pct: 15.2,
+									sharpe: 1.42,
+									max_drawdown_pct: -7.8,
+									cost_drag_pct: 0.45,
+									adv_capped_orders: 0,
+								},
+								{
+									capital_cny: 20_000_000,
+									annual_return_pct: 10.4,
+									sharpe: 0.92,
+									max_drawdown_pct: -9.5,
+									cost_drag_pct: 2.3,
+									adv_capped_orders: 12,
+								},
+							],
+						},
+					},
+				}),
+			),
+			http.get("*/api/v1/backtests/runs/run-tearsheet/nav", () =>
+				HttpResponse.json({
+					data: [
+						{ trade_date: "2024-10-08", nav: 1.0 },
+						{ trade_date: "2024-11-15", nav: 1.12 },
+					],
+				}),
+			),
+			http.get("*/api/v1/backtests/runs/run-tearsheet/benchmark", () =>
+				HttpResponse.json({
+					data: {
+						run_id: "run-tearsheet",
+						dates: ["2024-10-08", "2024-11-15"],
+						navs: [1.0, 1.05],
+						benchmark_return: 5.0,
+					},
+				}),
+			),
+		);
+
+		render(<BacktestOverview jobId="run-tearsheet" />, { wrapper: createWrapper() });
+
+		expect(await screen.findByText(/25 次/)).toBeInTheDocument();
+		expect(screen.getByText("DSR 显著概率")).toBeInTheDocument();
+		expect(screen.getByText(/97\.0%/)).toBeInTheDocument();
+		expect(screen.getByText("CSCV PBO 过拟合率")).toBeInTheDocument();
+		expect(screen.getByText(/16\.0%/)).toBeInTheDocument();
+		expect(screen.getByText("510300.SH")).toBeInTheDocument();
+		expect(screen.getByText("低波上行")).toBeInTheDocument();
+		expect(screen.getByTestId("backtest-monthly-returns")).toHaveTextContent("+2.40%");
+		expect(screen.getByText(/100 万/)).toBeInTheDocument();
+		expect(screen.getByText(/2,000 万/)).toBeInTheDocument();
+	});
+
+	it("handles pinned-day trade fetch error with retry and keyboard ArrowLeft/ArrowRight stepping on BacktestMultiRunCompare", async () => {
+		let failOnce = true;
+		server.use(
+			http.get("*/api/v1/backtests/runs/:runId/nav", ({ params }) =>
+				HttpResponse.json({
+					data:
+						params["runId"] === "run-base"
+							? [
+									{ trade_date: "2024-10-08", nav: 1.0 },
+									{ trade_date: "2024-11-09", nav: 1.02 },
+									{ trade_date: "2024-11-15", nav: 1.05 },
+								]
+							: [
+									{ trade_date: "2024-10-08", nav: 1.0 },
+									{ trade_date: "2024-11-09", nav: 1.015 },
+									{ trade_date: "2024-11-15", nav: 1.04 },
+								],
+				}),
+			),
+			http.get("*/api/v1/backtests/runs/:runId/report", ({ params }) =>
+				HttpResponse.json({ data: baseReport(String(params["runId"])) }),
+			),
+			http.get("*/api/v1/backtests/runs/:runId/trades", () => {
+				if (failOnce) {
+					failOnce = false;
+					return HttpResponse.json({ detail: "db locked" }, { status: 503 });
+				}
+				return HttpResponse.json({ data: [] });
+			}),
+		);
+
+		render(
+			<BacktestMultiRunCompare
+				runs={[RUN_BASE, RUN_VAR]}
+				initialBaselineId="run-base"
+				initialVariantId="run-var"
+				initialFromDate="2024-10-08"
+				initialToDate="2024-11-15"
+				initialPinnedDate="2024-11-09"
+			/>,
+			{ wrapper: createWrapper() },
+		);
+
+		await screen.findByTestId("compare-interval-diff-pp");
+		fireEvent.click(screen.getByTestId("toggle-pinned-day-trades"));
+		const retryBtn = await screen.findByRole("button", { name: "原地重试" });
+		fireEvent.click(retryBtn);
+		expect(await screen.findByTestId("pinned-day-fee-summary")).toHaveTextContent("0 笔");
+
+		// Keyboard stepping moves pinned date cleanly
+		const inspector = screen.getByTestId("pinned-date-inspector");
+		fireEvent.keyDown(inspector, { key: "ArrowRight" });
+		expect((screen.getByTestId("pinned-date-input") as HTMLInputElement).value).toBe("2024-11-15");
+		fireEvent.keyDown(inspector, { key: "ArrowLeft" });
+		expect((screen.getByTestId("pinned-date-input") as HTMLInputElement).value).toBe("2024-11-09");
+		fireEvent.keyDown(inspector, { key: "Escape" });
+		expect(screen.queryByTestId("pinned-day-trades-panel")).not.toBeInTheDocument();
+	});
+
+	it("supports Markdown/CSV export, drawdown toggle, baseline/variant switch, and common window dates on BacktestMultiRunCompare", async () => {
+		const createObjectURLSpy = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:compare");
+		const revokeObjectURLSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+		const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+		server.use(
+			http.get("*/api/v1/backtests/runs/:runId/nav", ({ params }) =>
+				HttpResponse.json({
+					data:
+						params["runId"] === "run-base"
+							? [
+									{ trade_date: "2024-10-08", nav: 1.0 },
+									{ trade_date: "2024-11-09", nav: 1.03 },
+									{ trade_date: "2024-11-15", nav: 1.06 },
+								]
+							: [
+									{ trade_date: "2024-10-08", nav: 1.0 },
+									{ trade_date: "2024-11-09", nav: 1.01 },
+									{ trade_date: "2024-11-15", nav: 1.04 },
+								],
+				}),
+			),
+			http.get("*/api/v1/backtests/runs/:runId/report", ({ params }) =>
+				HttpResponse.json({ data: baseReport(String(params["runId"])) }),
+			),
+			http.get("*/api/v1/backtests/runs/:runId/benchmark", () =>
+				HttpResponse.json({
+					data: {
+						run_id: "run-base",
+						dates: ["2024-10-08", "2024-11-09", "2024-11-15"],
+						navs: [1.0, 1.01, 1.02],
+						benchmark_return: 2.0,
+					},
+				}),
+			),
+		);
+
+		render(
+			<BacktestMultiRunCompare
+				runs={[{ ...RUN_BASE, benchmarkReturn: 2.0 }, RUN_VAR]}
+				initialPinnedDate="2024-11-09"
+			/>,
+			{
+				wrapper: createWrapper(),
+			},
+		);
+
+		await screen.findByTestId("compare-interval-diff-pp");
+		fireEvent.click(screen.getByLabelText("叠加水下回撤副图"));
+		fireEvent.change(screen.getByTestId("compare-baseline-select"), { target: { value: "run-var" } });
+		fireEvent.change(screen.getByTestId("compare-variant-select"), { target: { value: "run-base" } });
+		fireEvent.click(screen.getByTestId("pinned-date-prev"));
+		fireEvent.click(screen.getByTestId("pinned-date-next"));
+		fireEvent.change(screen.getByTestId("pinned-date-input"), { target: { value: "2024-11-09" } });
+		fireEvent.click(screen.getByRole("button", { name: "清除" }));
+		fireEvent.click(screen.getByTestId("pinned-date-next"));
+		fireEvent.change(screen.getByLabelText("开始"), { target: { value: "2024-10-08" } });
+		fireEvent.change(screen.getByLabelText("结束"), { target: { value: "2024-11-15" } });
+		fireEvent.click(screen.getByRole("button", { name: "导出 Markdown" }));
+		fireEvent.click(screen.getByRole("button", { name: "导出对比 CSV" }));
+		expect(createObjectURLSpy).toHaveBeenCalledTimes(2);
+		expect(revokeObjectURLSpy).toHaveBeenCalledTimes(2);
+
+		// Toggle legend visibility
+		const legendBtns = screen.getByTestId("multi-run-legend").querySelectorAll("button");
+		if (legendBtns[0]) fireEvent.click(legendBtns[0]);
+		if (legendBtns[1]) fireEvent.click(legendBtns[1]); // blocked as last visible run
+		if (legendBtns[0]) fireEvent.click(legendBtns[0]); // restore
+
+		createObjectURLSpy.mockRestore();
+		revokeObjectURLSpy.mockRestore();
+		clickSpy.mockRestore();
+	});
+
+	it("handles BacktestParameterSweep recipe loading, field edits, and API failure", async () => {
+		server.use(
+			http.get("*/api/v1/backtests/classic-recipes", () =>
+				HttpResponse.json({
+					data: [
+						{
+							recipe_id: "etf-slope-r2",
+							title: "ETF 动量",
+							description: "斜率乘以拟合度",
+							expression: "ts_slope(etf.close, 20)",
+							expression_template: "ts_slope(etf.close, {win})",
+							asset_class: "etf",
+							rebalance_freq: "weekly",
+							price_mode: "next_open",
+							top_k: 3,
+							impact_y: 0.25,
+							max_adv_participation: 0.05,
+							sweep_param_x_name: "win",
+							sweep_param_x_values: [10, 20],
+							sweep_param_y_name: "top_k",
+							sweep_param_y_values: [2, 3],
+						},
+					],
+				}),
+			),
+			http.post("*/api/v1/backtests/parameter-sweep", () =>
+				HttpResponse.json({ detail: "grid invalid" }, { status: 422 }),
+			),
+		);
+
+		render(<BacktestParameterSweep />, { wrapper: createWrapper() });
+		fireEvent.click(await screen.findByTestId("sweep-recipe-etf-slope-r2"));
+		fireEvent.change(screen.getByLabelText("资产类别"), { target: { value: "stock" } });
+		fireEvent.change(screen.getByLabelText("调仓频率"), { target: { value: "monthly" } });
+		fireEvent.change(screen.getByLabelText("执行价模式"), { target: { value: "next_vwap" } });
+		fireEvent.change(screen.getByLabelText("开始日"), { target: { value: "2022-01-01" } });
+		fireEvent.change(screen.getByLabelText("结束日"), { target: { value: "2024-11-15" } });
+		fireEvent.click(screen.getByTestId("sweep-run-btn"));
+		expect(await screen.findByRole("alert")).toHaveTextContent("参数扫描失败");
+	});
+
+	it("opens Dual-Speed Launcher Sheet on BacktestListPage, edits Track 1 inputs, and switches to Track 2", async () => {
+		server.use(
+			http.get("*/api/v1/backtests/runs", () =>
+				HttpResponse.json({
+					data: [
+						{
+							run_id: "run-a",
+							strategy_id: "etf_rot",
+							strategy_version: "1",
+							status: "completed",
+							progress_pct: 100,
+							completed_days: 30,
+							total_days: 30,
+							started_at: "2024-11-16T00:00:00Z",
+						},
+						{
+							run_id: "run-b",
+							strategy_id: "etf_rot",
+							strategy_version: "2",
+							status: "running",
+							progress_pct: 40,
+							completed_days: 12,
+							total_days: 30,
+							started_at: "2024-11-17T00:00:00Z",
+						},
+					],
+				}),
+			),
+			http.post("*/api/v1/backtests/fast-screen", () =>
+				HttpResponse.json({ detail: "fast screen unavailable" }, { status: 500 }),
+			),
+		);
+
+		render(<BacktestListPage createForm={<div data-testid="track2-stub">Track 2 Form</div>} />, {
+			wrapper: createWrapper(),
+		});
+		await screen.findByTestId("backtest-runs-table");
+
+		// Select two runs to surface direct compare CTA
+		fireEvent.click(screen.getByLabelText("加入对比 run-a"));
+		fireEvent.click(screen.getByLabelText("加入对比 run-b"));
+		expect(screen.getByTestId("enter-compare-tab-link")).toBeInTheDocument();
+
+		// Open Track 1 launcher, edit fields, submit, then switch to Track 2
+		fireEvent.click(screen.getByTestId("open-dual-speed-launcher"));
+		fireEvent.change(screen.getByLabelText("信号表达式"), { target: { value: "cs_rank(etf.close)" } });
+		fireEvent.change(screen.getByLabelText("平方根冲击系数 Y"), { target: { value: "0.35" } });
+		fireEvent.change(screen.getByLabelText("单日最大 ADV 参与率"), { target: { value: "0.08" } });
+		fireEvent.click(screen.getByTestId("track1-submit-btn"));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Track 1 初筛失败");
+
+		fireEvent.click(screen.getByTestId("launcher-tab-track2"));
+		expect(screen.getByTestId("track2-stub")).toBeInTheDocument();
+		fireEvent.click(screen.getByTestId("launcher-tab-track1"));
+	});
+
+	it("renders BacktestPage in-progress StageProgressBar with cancel, independent compareTab mark, and caliber sheet", async () => {
+		markIndependentCompareTab(false);
+		let cancelled = false;
+		server.use(
+			http.get("*/api/v1/backtests/runs/run-progress", () =>
+				HttpResponse.json({
+					data: {
+						run_id: "run-progress",
+						strategy_id: "etf_rot",
+						strategy_version: "2",
+						status: cancelled ? "cancelled" : "running",
+						progress_pct: 55,
+						current_step: "simulating_days",
+						completed_days: 15,
+						total_days: 30,
+						started_at: "2024-11-16T00:00:00Z",
+					},
+				}),
+			),
+			http.post("*/api/v1/backtests/runs/run-progress/cancel", () => {
+				cancelled = true;
+				return HttpResponse.json({ data: { status: "cancelled" } });
+			}),
+			http.get("*/api/v1/backtests/runs/run-progress/request", () =>
+				HttpResponse.json({ data: { run_id: "run-progress", request: {} } }),
+			),
+		);
+
+		render(<BacktestPage routeSearch={{ tab: "sweep", compareTab: "1" }} />, { wrapper: createWrapper() });
+
+		expect(await screen.findByTestId("backtest-live-progress")).toBeInTheDocument();
+		expect(isIndependentCompareTab()).toBe(true);
+		expect(screen.getByTestId("backtest-parameter-sweep")).toBeInTheDocument();
+
+		// Open caliber popover sheet
+		fireEvent.click(screen.getByTestId("backtest-caliber-popover-trigger"));
+		expect(await screen.findByText("运行口径明细与原始身份")).toBeInTheDocument();
+		fireEvent.keyDown(document, { key: "Escape" });
+
+		// Cancel in-progress run
+		fireEvent.click(screen.getByTestId("backtest-live-progress-cancel"));
+		await waitFor(() => expect(cancelled).toBe(true));
+		markIndependentCompareTab(false);
+	});
+
+	it("avoids stray zero in parseNumberList and runs Walk-Forward OOS + Capacity Curve on BacktestParameterSweep", async () => {
+		expect(parseNumberList("", [10, 20])).toEqual([10, 20]);
+		expect(parseNumberList("10, 20, ", [5])).toEqual([10, 20]);
+
+		server.use(
+			http.post("*/api/v1/backtests/walk-forward", () =>
+				HttpResponse.json({
+					data: {
+						folds: [
+							{
+								fold_index: 0,
+								train_start: "2021-01-04",
+								train_end: "2022-01-04",
+								test_start: "2022-01-12",
+								test_end: "2022-07-12",
+								best_params: { win: 20 },
+								in_sample_sharpe: 1.5,
+								out_of_sample_sharpe: 1.1,
+								out_of_sample_annual_return_pct: 12.4,
+								out_of_sample_max_drawdown_pct: -6.2,
+							},
+						],
+						oos_sharpe_mean: 1.1,
+						oos_sharpe_median: 1.1,
+						oos_positive_fold_ratio: 1.0,
+						is_oos_sharpe_ratio: 0.73,
+						combined_oos_return_pct: 12.4,
+						combined_oos_sharpe: 1.1,
+						elapsed_ms: 210,
+						dsr: {
+							observed_sharpe: 1.1,
+							expected_max_sharpe: 0.6,
+							sharpe_std_error: 0.2,
+							deflated_sharpe_prob: 0.96,
+							n_trials: 5,
+							n_observations: 122,
+							skewness: 0,
+							excess_kurtosis: 0,
+							is_statistically_significant: true,
+						},
+					},
+				}),
+			),
+			http.post("*/api/v1/backtests/capacity-curve", () =>
+				HttpResponse.json({
+					data: {
+						points: [
+							{
+								capital_cny: 500_000,
+								annual_return_pct: 16.2,
+								sharpe: 1.52,
+								max_drawdown_pct: -6.5,
+								cost_drag_pct: 0.22,
+								adv_capped_orders: 0,
+							},
+							{
+								capital_cny: 20_000_000,
+								annual_return_pct: 11.4,
+								sharpe: 1.02,
+								max_drawdown_pct: -8.9,
+								cost_drag_pct: 1.85,
+								adv_capped_orders: 9,
+							},
+						],
+						elapsed_ms: 180,
+					},
+				}),
+			),
+		);
+
+		render(<BacktestParameterSweep />, { wrapper: createWrapper() });
+		fireEvent.click(screen.getByTestId("sweep-walk-forward-btn"));
+		expect(await screen.findByTestId("sweep-walk-forward-result")).toHaveTextContent("1.10");
+
+		fireEvent.click(screen.getByTestId("sweep-capacity-btn"));
+		expect(await screen.findByTestId("sweep-capacity-result")).toHaveTextContent("2000 万");
+	});
+
+	it("surfaces Compare run-load error with retry and keeps ?compareTab=1 isolated from primary Today snapshot", async () => {
+		window.localStorage.clear();
+		markIndependentCompareTab(false);
+		saveRecentResearchSnapshot({
+			title: "主标签受保护快照",
+			kind: "backtest",
+			href: "/research/backtests",
+			dateRange: "2024-01-01 → 2024-12-31",
+			baselineLabel: "A",
+			variantLabel: "B",
+			dates: [],
+			baselineValues: [],
+			variantValues: [],
+		});
+
+		server.use(
+			http.get("*/api/v1/backtests/runs/run-progress", () =>
+				HttpResponse.json({
+					data: {
+						run_id: "run-progress",
+						strategy_id: "etf_rot",
+						strategy_version: "1",
+						status: "completed",
+						progress_pct: 100,
+						completed_days: 30,
+						total_days: 30,
+						started_at: "2024-11-16T00:00:00Z",
+					},
+				}),
+			),
+			http.get("*/api/v1/backtests/runs/missing-run", () =>
+				HttpResponse.json({ detail: "run missing" }, { status: 404 }),
+			),
+			http.get("*/api/v1/backtests/runs/run-progress/report", () =>
+				HttpResponse.json({ data: baseReport("run-progress") }),
+			),
+			http.get("*/api/v1/backtests/runs/run-progress/request", () =>
+				HttpResponse.json({ data: { run_id: "run-progress", request: {} } }),
+			),
+		);
+
+		render(<BacktestPage routeSearch={{ tab: "compare", runs: "run-progress,missing-run", compareTab: "1" }} />, {
+			wrapper: createWrapper(),
+		});
+
+		expect(await screen.findByTestId("compare-runs-load-error")).toHaveTextContent("missing-run");
+		expect(JSON.parse(window.localStorage.getItem(RECENT_RESEARCH_STORAGE_KEY) ?? "{}").title).toBe("主标签受保护快照");
+		markIndependentCompareTab(false);
+	});
+});

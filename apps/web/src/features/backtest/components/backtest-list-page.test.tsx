@@ -156,8 +156,8 @@ describe("BacktestListPage", () => {
 
 		render(<BacktestListPage />, { wrapper: invalidateWrapper });
 		await screen.findByRole("checkbox", { name: "加入对比 bt-live-001" });
-		// 行按钮跨外层 2–6 列，与表头五列对齐（防自动布局挤进首列）
-		expect(screen.getByRole("button", { name: "选择回测 bt-live-001" })).toHaveClass("col-span-5");
+		// 目录已迁至语义 DittoTable，表头与行由原生 HTML <table> 保证严格列对齐
+		expect(screen.getByTestId("backtest-runs-table").tagName).toBe("TABLE");
 		for (let index = 1; index <= 8; index += 1) {
 			await user.click(screen.getByRole("checkbox", { name: `加入对比 bt-live-00${index}` }));
 		}

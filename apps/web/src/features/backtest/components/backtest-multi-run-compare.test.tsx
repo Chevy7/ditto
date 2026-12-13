@@ -135,8 +135,8 @@ describe("BacktestMultiRunCompare", () => {
 		await waitFor(() => {
 			const last = cockpitProps.at(-1);
 			expect(last?.series.map((spec) => spec.id)).toEqual(["run-a", "run-b"]);
-			expect(last?.series[0]?.bars.map((bar) => (bar as { close: number }).close)).toEqual([1, 1.1]);
-			expect(last?.series[1]?.bars.map((bar) => (bar as { close: number }).close)).toEqual([1, 0.88]);
+			expect(last?.series[0]?.bars.map((bar) => (bar as { close: number }).close)).toEqual([100, 110]);
+			expect(last?.series[1]?.bars.map((bar) => (bar as { close: number }).close)).toEqual([100, 88]);
 		});
 		// 图例按选中序占用 run 色板
 		const legend = screen.getByTestId("multi-run-legend");

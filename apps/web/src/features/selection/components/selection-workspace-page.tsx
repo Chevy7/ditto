@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
 import { IdentityText } from "@/components/ui/identity-text";
@@ -317,57 +318,82 @@ export function SelectionWorkspacePage({
 							</p>
 						)}
 						{run && tab === "candidates" && run.candidates.length > 0 && (
-							<div className="overflow-x-auto rounded-(--radius-md) border border-(--color-border-subtle)">
-								<table className="w-full text-left text-xs">
-									<thead className="bg-(--color-surface-strip) text-(--color-foreground-tertiary)">
-										<tr>
-											<th className="px-3 py-2">Rank</th>
-											<th className="px-3 py-2">标的</th>
-											<th className="px-3 py-2">Score</th>
-											<th className="px-3 py-2">Factor contribution</th>
-										</tr>
-									</thead>
-									<tbody className="divide-y divide-(--color-border-subtle)">
-										{run.candidates.map((candidate) => (
-											<tr key={candidate.instrument_id} data-info-level="l3" data-info-unit="selection-candidate">
-												<td className="px-3 py-3 font-mono text-base">#{candidate.rank}</td>
-												<td className="px-3 py-3">
+							<DittoTable
+								tableId="selection-run-candidates"
+								caption="选股入选候选"
+								tableAriaLabel="选股入选候选"
+								rows={run.candidates}
+								columns={
+									[
+										{
+											id: "rank",
+											header: "Rank",
+											sticky: true,
+											alwaysVisible: true,
+											sortable: true,
+											sortKey: "rank",
+											render: (c) => <span className="font-mono text-base">#{c.rank}</span>,
+										},
+										{
+											id: "instrument",
+											header: "标的",
+											alwaysVisible: true,
+											sortKey: "instrument_name",
+											render: (c) => (
+												<div>
 													<a
 														className="font-medium hover:text-(--color-accent)"
-														href={`/instruments/${encodeURIComponent(candidate.instrument_id)}?tab=chart&selectionRunId=${encodeURIComponent(run.run_id)}${runObserveDate ? `&observeDate=${runObserveDate}` : ""}`}
+														href={`/instruments/${encodeURIComponent(c.instrument_id)}?tab=chart&selectionRunId=${encodeURIComponent(run.run_id)}${runObserveDate ? `&observeDate=${runObserveDate}` : ""}`}
 													>
-														{candidate.instrument_name}
+														{c.instrument_name}
 													</a>
-													<span className="mt-1 block font-mono text-[11px] text-(--color-foreground-tertiary)">
-														{candidate.instrument_id}{" "}
+													<span className="mt-1 block font-mono text-[11px] text-(--color-foreground-secondary)">
+														{c.instrument_id}{" "}
 														<a
-															aria-label={`技术证据 ${candidate.instrument_id}`}
+															aria-label={`技术证据 ${c.instrument_id}`}
 															className="underline decoration-dotted underline-offset-2 hover:text-(--color-accent)"
-															href={`/instruments/${encodeURIComponent(candidate.instrument_id)}?tab=technical&selectionRunId=${encodeURIComponent(run.run_id)}`}
+															href={`/instruments/${encodeURIComponent(c.instrument_id)}?tab=technical&selectionRunId=${encodeURIComponent(run.run_id)}`}
 														>
 															技术证据
 														</a>
 													</span>
-												</td>
-												<td className="px-3 py-3 font-mono text-sm">{candidate.score.toFixed(4)}</td>
-												<td className="px-3 py-3">
-													<div className="flex flex-wrap gap-2">
-														{candidate.factor_contributions.map((factor) => (
-															<span
-																key={factor.factor_name}
-																className="rounded-full border border-(--color-border-subtle) px-2 py-1"
-															>
-																<span className="text-(--color-foreground-tertiary)">{factor.factor_name}</span>{" "}
-																<span className="ml-1 font-mono">{factor.contribution.toFixed(4)}</span>
-															</span>
-														))}
-													</div>
-												</td>
-											</tr>
-										))}
-									</tbody>
-								</table>
-							</div>
+												</div>
+											),
+										},
+										{
+											id: "score",
+											header: "Score",
+											numeric: true,
+											sortable: true,
+											sortKey: "score",
+											render: (c) => <span className="font-mono text-sm">{c.score.toFixed(4)}</span>,
+										},
+										{
+											id: "contributions",
+											header: "Factor contribution",
+											render: (c) => (
+												<div className="flex flex-wrap gap-2">
+													{c.factor_contributions.map((factor) => (
+														<span
+															key={factor.factor_name}
+															className="rounded-full border border-(--color-border-subtle) px-2 py-1"
+														>
+															<span className="text-(--color-foreground-secondary)">{factor.factor_name}</span>{" "}
+															<span className="ml-1 font-mono">{factor.contribution.toFixed(4)}</span>
+														</span>
+													))}
+												</div>
+											),
+										},
+									] satisfies readonly DittoTableColumn<(typeof run.candidates)[number]>[]
+								}
+								getRowKey={(c) => String(c.instrument_id)}
+								getRowAttributes={() => ({
+									"data-info-level": "l3",
+									"data-info-unit": "selection-candidate",
+								})}
+								showPresetBar={false}
+							/>
 						)}
 						{run && tab === "exclusions" && run.exclusions.length > 0 && (
 							<div className="grid gap-2">

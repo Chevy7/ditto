@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { PortfolioRiskWithDecisionBriefing } from "@/workflows/portfolio-decision";
+import { RiskPage } from "@/features/portfolio";
 
 export const Route = createFileRoute("/portfolio/risk")({
-	component: PortfolioRiskWithDecisionBriefing,
+	component: RiskPage,
 	staticData: { title: "风控中心" },
 });

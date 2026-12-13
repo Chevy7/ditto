@@ -166,8 +166,8 @@ describe("BacktestPage governed workspace", () => {
 		await user.click(await screen.findByRole("button", { name: "加入对比" }));
 		expect(screen.getByRole("status")).toHaveTextContent("已加入对比");
 		await user.click(screen.getByRole("button", { name: "对比视图" }));
-		expect(screen.getByRole("dialog", { name: "回测对比" })).toHaveTextContent("bt-live-001");
-		await user.keyboard("{Escape}");
+		expect(await screen.findByTestId("backtest-compare-tab-panel")).toBeInTheDocument();
+		expect(screen.getByTestId("backtest-compare-tab-panel")).toHaveTextContent("bt-live-001");
 		await user.click(screen.getByRole("button", { name: "移出对比" }));
 		expect(screen.getByRole("status")).toHaveTextContent("已移出对比");
 	});
@@ -195,14 +195,16 @@ describe("BacktestPage governed workspace", () => {
 		render(<BacktestPage />, { wrapper });
 
 		expect(await screen.findByRole("region", { name: "回测结果工作台" })).toBeInTheDocument();
-		expect(await screen.findByRole("heading", { name: "Backtest bt-live-001" })).toBeInTheDocument();
+		expect(await screen.findByRole("heading", { name: /seed_etf_industry_rotation/ })).toBeInTheDocument();
 		expect(await screen.findByText("1.82")).toBeInTheDocument();
 		expect(screen.getByText("18.2%")).toBeInTheDocument();
 		expect(await screen.findByText("净值 vs 基准")).toBeInTheDocument();
+		await user.click(screen.getByTestId("backtest-caliber-popover-trigger"));
 		expect(screen.getByRole("complementary", { name: "回测使用边界" })).toHaveTextContent(
 			"受限历史研究 · 严格历史可得性未认证",
 		);
 		expect(screen.getByText(/旧报告未记录用途与样本池资格/)).toBeInTheDocument();
+		await user.keyboard("{Escape}");
 		expect(screen.queryByText("当前持仓")).not.toBeInTheDocument();
 
 		await user.click(screen.getByRole("tab", { name: "收益报告" }));

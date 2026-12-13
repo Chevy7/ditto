@@ -1,10 +1,21 @@
-import { type ReactNode, useMemo, useState } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/api/errors";
+import {
+	DittoTable,
+	type DittoTableColumn,
+	MacroMiniChart,
+	MonthlyReturnMatrix,
+	StageProgressBar,
+} from "@/components/data";
 import { PageActionBar } from "@/components/domain/page-action-overlay";
 import { StatusBadge } from "@/components/status/status-badge/status-badge";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { CatalogLayout, Panel, PanelBody, PanelHeader } from "@/features/shell";
+import { CatalogLayout, Panel, PanelBody, PanelHeader, useQueryClockStore } from "@/features/shell";
+import { dateYearsBefore, isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
+import { buildBacktestCompareHref } from "@/lib/recent-research";
+import { type FastScreenResult, fetchClassicBacktestRecipes, runFastScreen } from "../api/dual-speed";
 import { useBacktestRuns } from "../hooks";
 import { comparisonLifetime, useBacktestComparison } from "../hooks/use-backtest-comparison";
 import { MAX_COMPARE_RUNS } from "../lib/multi-run-mapping";
@@ -18,6 +29,7 @@ function statusVariant(status: string): "healthy" | "warning" | "critical" | "id
 		case "completed":
 			return "healthy";
 		case "running":
+		case "pending":
 			return "warning";
 		case "failed":
 		case "cancelled":
@@ -48,21 +60,21 @@ function RunSummary({ run }: { readonly run: BacktestRun }) {
 			</div>
 			{backtestReportNotice(run) && <p className="text-xs">{backtestReportNotice(run)}</p>}
 			<dl className="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-2 border-y border-(--color-border-subtle) py-3 text-xs">
-				<dt className="text-(--color-foreground-tertiary)">Progress</dt>
-				<dd className="font-data text-(--color-foreground)">{run.progressPct}%</dd>
-				<dt className="text-(--color-foreground-tertiary)">Current step</dt>
+				<dt className="text-(--color-foreground-secondary)">Progress</dt>
+				<dd className="font-data text-(--color-foreground) tabular-nums">{run.progressPct}%</dd>
+				<dt className="text-(--color-foreground-secondary)">Current step</dt>
 				<dd className="break-all font-data text-(--color-foreground-secondary)">{run.currentStep || "未报告"}</dd>
-				<dt className="text-(--color-foreground-tertiary)">Days</dt>
-				<dd className="font-data text-(--color-foreground-secondary)">
+				<dt className="text-(--color-foreground-secondary)">Days</dt>
+				<dd className="font-data text-(--color-foreground-secondary) tabular-nums">
 					{run.completedDays} / {run.totalDays || "未报告"}
 				</dd>
-				<dt className="text-(--color-foreground-tertiary)">Benchmark</dt>
-				<dd className="font-data text-(--color-foreground-secondary)">
+				<dt className="text-(--color-foreground-secondary)">Benchmark</dt>
+				<dd className="font-data text-(--color-foreground-secondary) tabular-nums">
 					{run.benchmarkReturn === null ? "未发布" : `${run.benchmarkReturn}%`}
 				</dd>
-				<dt className="text-(--color-foreground-tertiary)">Started</dt>
+				<dt className="text-(--color-foreground-secondary)">Started</dt>
 				<dd className="font-data text-(--color-foreground-secondary)">{run.startedAt || "未报告"}</dd>
-				<dt className="text-(--color-foreground-tertiary)">Completed</dt>
+				<dt className="text-(--color-foreground-secondary)">Completed</dt>
 				<dd className="font-data text-(--color-foreground-secondary)">{run.completedAt || "尚未完成"}</dd>
 			</dl>
 			{run.errorMessage && (
@@ -87,13 +99,98 @@ export function BacktestListPage({
 	readonly createForm?: ReactNode;
 	readonly initialStatus?: "all" | "active";
 }) {
+	const clockMode = useQueryClockStore((s) => s.mode);
+	const clockAsOfDate = useQueryClockStore((s) => s.asOfDate);
+	const effectiveAsOf =
+		clockMode === "historical" && clockAsOfDate && isValidIsoCalendarDate(clockAsOfDate) ? clockAsOfDate : null;
+
 	const query = useBacktestRuns();
+	const recipesQuery = useQuery({
+		queryKey: ["backtest", "classic-recipes"],
+		queryFn: fetchClassicBacktestRecipes,
+		staleTime: 10 * 60_000,
+	});
 	const runs = query.data ?? [];
 	const [search, setSearch] = useState("");
 	const [status, setStatus] = useState<string>(initialStatus);
 	const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
 	const [compareOpen, setCompareOpen] = useState(false);
 	const [createOpen, setCreateOpen] = useState(false);
+	const [trackMode, setTrackMode] = useState<"track1" | "track2">("track1");
+
+	// Track 1 fast-screen form state
+	const [fastExpression, setFastExpression] = useState("ts_slope(etf.close, 20) * ts_r2(etf.close, 20)");
+	const [fastFamily, setFastFamily] = useState("etf-slope-r2");
+	const [fastAssetClass, setFastAssetClass] = useState<"stock" | "etf">("etf");
+	const [fastRebalanceFreq, setFastRebalanceFreq] = useState<"daily" | "weekly" | "monthly">("weekly");
+	const [fastPriceMode, setFastPriceMode] = useState<"next_open" | "next_vwap" | "close">("next_open");
+	const [fastTopK, setFastTopK] = useState(3);
+	const [fastImpactY, setFastImpactY] = useState(0.25);
+	const [fastMaxAdv, setFastMaxAdv] = useState(0.05);
+	const [fastStartDate, setFastStartDate] = useState("2021-01-01");
+	const [fastEndDate, setFastEndDate] = useState(effectiveAsOf ?? new Date().toISOString().slice(0, 10));
+	const [fastResult, setFastResult] = useState<FastScreenResult | null>(null);
+	const [fastError, setFastError] = useState<string | null>(null);
+	const fastAbortRef = useRef<AbortController | null>(null);
+
+	useEffect(() => {
+		if (!effectiveAsOf) return;
+		if (fastEndDate > effectiveAsOf) setFastEndDate(effectiveAsOf);
+		if (fastStartDate > effectiveAsOf) setFastStartDate(dateYearsBefore(effectiveAsOf, 1));
+	}, [effectiveAsOf, fastEndDate, fastStartDate]);
+
+	useEffect(() => () => fastAbortRef.current?.abort(), []);
+
+	const fastScreenMutation = useMutation({
+		mutationFn: async (override?: {
+			readonly expression?: string;
+			readonly strategyFamily?: string;
+			readonly assetClass?: "stock" | "etf";
+			readonly rebalanceFreq?: "daily" | "weekly" | "monthly";
+			readonly priceMode?: "next_open" | "next_vwap" | "close";
+			readonly topK?: number;
+			readonly impactY?: number;
+			readonly maxAdvParticipation?: number;
+		}) => {
+			fastAbortRef.current?.abort();
+			const controller = new AbortController();
+			fastAbortRef.current = controller;
+			setFastError(null);
+			const clampedEnd = effectiveAsOf && fastEndDate > effectiveAsOf ? effectiveAsOf : fastEndDate;
+			const clampedStart =
+				fastStartDate > clampedEnd
+					? isValidIsoCalendarDate(clampedEnd)
+						? dateYearsBefore(clampedEnd, 1)
+						: clampedEnd
+					: fastStartDate;
+			const data = await runFastScreen(
+				{
+					expression: (override?.expression ?? fastExpression).trim(),
+					strategyFamily: override?.strategyFamily ?? fastFamily,
+					assetClass: override?.assetClass ?? fastAssetClass,
+					rebalanceFreq: override?.rebalanceFreq ?? fastRebalanceFreq,
+					priceMode: override?.priceMode ?? fastPriceMode,
+					topK: override?.topK ?? fastTopK,
+					impactY: override?.impactY ?? fastImpactY,
+					maxAdvParticipation: override?.maxAdvParticipation ?? fastMaxAdv,
+					startDate: clampedStart,
+					endDate: clampedEnd,
+					asOfDate: effectiveAsOf,
+				},
+				controller.signal,
+			);
+			return { controller, data };
+		},
+		onSuccess: ({ controller, data }) => {
+			if (fastAbortRef.current !== controller) return;
+			setFastResult(data);
+		},
+		onError: (err) => {
+			if (err instanceof DOMException && err.name === "AbortError") return;
+			setFastError(err instanceof Error ? err.message : String(err));
+		},
+	});
+
 	const { runIds: compareIds, error: compareError, setIncluded } = useBacktestComparison();
 	const statuses = useMemo(() => [...new Set(runs.map((run) => run.status))].sort(), [runs]);
 	const filtered = useMemo(() => {
@@ -112,19 +209,123 @@ export function BacktestListPage({
 	const activeCount = runs.filter((run) => isBacktestInProgress(run.status)).length;
 	const compareAtCapacity = compareIds.length >= MAX_COMPARE_RUNS;
 
+	const directCompareHref =
+		compareIds.length >= 2
+			? buildBacktestCompareHref({
+					primaryRunId: compareIds[0]!,
+					tab: "compare",
+					runs: compareIds,
+					baseline: compareIds[0]!,
+					variant: compareIds[1]!,
+				})
+			: null;
+
+	const columns = useMemo<readonly DittoTableColumn<BacktestRun>[]>(
+		() => [
+			{
+				id: "compare",
+				header: "对比",
+				alwaysVisible: true,
+				widthClass: "w-10",
+				render: (run) => {
+					const inCompare = compareIds.includes(run.runId);
+					return (
+						<input
+							type="checkbox"
+							aria-label={`加入对比 ${run.runId}`}
+							checked={inCompare}
+							title={
+								compareAtCapacity && !inCompare ? "对比已达 8 个 run 上限（8 色 run 色板）；取消一个后再选" : undefined
+							}
+							disabled={!inCompare && compareAtCapacity}
+							onClick={(e) => e.stopPropagation()}
+							onChange={(event) => setIncluded(run.runId, event.currentTarget.checked)}
+							className="h-3.5 w-3.5 accent-(--brand-accent)"
+						/>
+					);
+				},
+			},
+			{
+				id: "runId",
+				header: "Run",
+				alwaysVisible: true,
+				sortable: true,
+				sortKey: "runId",
+				render: (run) => {
+					const isSelected = selected?.runId === run.runId;
+					return (
+						<button
+							type="button"
+							aria-label={`选择回测 ${run.runId}`}
+							aria-pressed={isSelected}
+							onClick={() => setSelectedRunId(run.runId)}
+							className="max-w-48 truncate text-left font-data font-medium text-(--color-foreground) hover:text-(--brand-accent)"
+						>
+							{run.runId}
+						</button>
+					);
+				},
+			},
+			{
+				id: "strategy",
+				header: "Strategy version",
+				sortable: true,
+				accessor: (r) => `${r.strategyId}@${r.strategyVersion}`,
+				render: (run) => (
+					<span className="font-data text-(--color-foreground-secondary)">
+						{run.strategyId} · v{run.strategyVersion || "—"}
+						{backtestReportNotice(run) && (
+							<span className="block truncate text-xs text-(--color-risk-warning-fg)">{backtestReportNotice(run)}</span>
+						)}
+					</span>
+				),
+			},
+			{
+				id: "status",
+				header: "Status",
+				sortable: true,
+				sortKey: "status",
+				render: (run) => <StatusBadge label={run.status} variant={statusVariant(run.status)} size="sm" />,
+			},
+			{
+				id: "progress",
+				header: "Progress",
+				numeric: true,
+				sortable: true,
+				sortKey: "progressPct",
+				render: (run) => (
+					<span className="font-data tabular-nums text-(--color-foreground-secondary)">{run.progressPct}%</span>
+				),
+			},
+			{
+				id: "started",
+				header: "Started",
+				sortable: true,
+				sortKey: "startedAt",
+				render: (run) => (
+					<span className="font-data text-xs tabular-nums text-(--color-foreground-secondary)">
+						{run.startedAt.slice(0, 10) || "—"}
+					</span>
+				),
+			},
+		],
+		[compareAtCapacity, compareIds, selected?.runId, setIncluded],
+	);
+
 	return (
 		<section aria-label="受控回测目录" className="h-full min-h-0">
 			<CatalogLayout
 				className="max-[899px]:grid-cols-1 max-[899px]:grid-rows-[auto_1fr] max-[899px]:[grid-template-areas:'toolbar''main']"
 				toolbar={
-					<div className="flex h-12 items-center gap-3 border-b border-(--color-border-subtle) bg-(--color-surface-strip) px-4 max-sm:h-auto max-sm:flex-wrap max-sm:gap-2 max-sm:px-3 max-sm:py-2">
+					/* Responsive wrapping prevents 390px viewport clipping on 新建回测 / 极速初筛 */
+					<div className="flex min-h-12 flex-wrap items-center gap-2 border-b border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-2">
 						<div className="min-w-0">
-							<p className="text-sm font-medium text-(--color-foreground)">回测目录</p>
-							<p className="hidden text-xs text-(--color-foreground-tertiary) 2xl:block">
-								run identity · progress · benchmark publication
+							<p className="text-sm font-medium text-(--color-foreground)">回测与对比台</p>
+							<p className="hidden text-xs text-(--color-foreground-secondary) 2xl:block">
+								Track 1 极速初筛 · Track 2 写实终验 · 12-03 多运行对比
 							</p>
 						</div>
-						<label className="ml-auto min-w-48 max-w-72 flex-1 max-sm:order-last max-sm:ml-0 max-sm:min-w-0 max-sm:max-w-none max-sm:basis-full">
+						<label className="min-w-40 flex-1 sm:ml-auto sm:max-w-64">
 							<span className="sr-only">搜索回测运行</span>
 							<input
 								type="search"
@@ -149,124 +350,228 @@ export function BacktestListPage({
 								</option>
 							))}
 						</select>
-						<PageActionBar ariaLabel="回测目录操作" actions={compareAction} onOpen={() => setCompareOpen(true)} />
-						{createForm ? (
-							<Button size="sm" onClick={() => setCreateOpen(true)}>
-								新建回测
+						<div className="flex flex-wrap items-center gap-1.5">
+							{directCompareHref && (
+								<a
+									href={directCompareHref}
+									data-testid="enter-compare-tab-link"
+									className="inline-flex h-8 items-center rounded-(--radius-sm) border border-(--brand-accent) bg-(--color-surface-0) px-2.5 text-xs font-medium text-(--brand-accent) hover:bg-(--color-interaction-hover-subtle-bg)"
+								>
+									进入对比台 ({compareIds.length}) →
+								</a>
+							)}
+							<PageActionBar ariaLabel="回测目录操作" actions={compareAction} onOpen={() => setCompareOpen(true)} />
+							<Button
+								size="sm"
+								variant="outline"
+								data-testid="open-dual-speed-launcher"
+								onClick={() => {
+									setTrackMode("track1");
+									setCreateOpen(true);
+								}}
+							>
+								⚡ 极速初筛
 							</Button>
-						) : null}
+							{createForm ? (
+								<Button
+									size="sm"
+									data-testid="open-create-backtest"
+									onClick={() => {
+										setTrackMode("track2");
+										setCreateOpen(true);
+									}}
+								>
+									新建回测
+								</Button>
+							) : null}
+						</div>
 					</div>
 				}
 				main={
-					<Panel className="m-3 h-[calc(100%-1.5rem)]">
-						<PanelHeader
-							title="Backtest Runs"
-							count={filtered.length}
-							actions={
-								<span
-									className="font-data text-xs text-(--color-foreground-tertiary)"
-									data-testid="compare-selection-count"
-								>
-									{compareIds.length}/{MAX_COMPARE_RUNS} 对比 · {completedCount} 已完成 · {activeCount} 进行中
-								</span>
-							}
-						/>
-						<PanelBody className="p-0">
-							<p className="px-3 py-2 text-xs text-(--color-foreground-tertiary)">{comparisonLifetime}</p>
-							{compareError && (
-								<p role="alert" className="px-3 text-xs text-(--color-led-danger)">
-									{compareError}
-								</p>
-							)}
-							<div
-								data-testid="runs-header-row"
-								className="grid grid-cols-[2rem_minmax(10rem,1.2fr)_minmax(12rem,1.5fr)_6rem_6rem_8rem] border-b border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-2 text-xs uppercase tracking-[0.08em] text-(--color-foreground-tertiary)"
+					<div className="flex h-full min-h-0 flex-col gap-(--density-gutter) overflow-y-auto p-(--density-panel-padding)">
+						{/* Cold-Start Classic Recipes strip (one-click Track 1 fast-screen) */}
+						{(recipesQuery.data ?? []).length > 0 && (
+							<section
+								aria-label="冷启动内置经典配方"
+								data-testid="backtest-classic-recipes"
+								className="flex flex-wrap items-center gap-2 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) px-3 py-2 text-xs"
 							>
-								{/* sr-only 是 position:absolute，不参与网格自动放置、不占首列；
-								    内层五列表头必须显式 col-start-2，否则会从第 1 列起跨 1–5 列
-								    （系统性左移 + 压缩，与数据行 2–6 列错位）。 */}
-								<span className="sr-only">加入对比</span>
-								<div className="col-start-2 col-span-5 grid w-full grid-cols-[minmax(10rem,1.2fr)_minmax(12rem,1.5fr)_6rem_6rem_8rem] gap-x-3">
-									<span className="min-w-0 truncate">Run</span>
-									<span className="min-w-0 truncate">Strategy version</span>
-									<span>Status</span>
-									<span>Progress</span>
-									<span>Started</span>
-								</div>
-							</div>
-							{query.error ? (
-								<div className="flex flex-col items-start gap-2 p-4 text-xs text-(--color-led-danger)">
-									<p role="alert">{errorText(query.error)}</p>
-									<Button size="sm" variant="outline" onClick={() => void query.refetch()}>
-										重试回测目录
+								<span className="font-semibold text-(--color-foreground)">冷启动经典配方（⚡ Track 1）：</span>
+								{(recipesQuery.data ?? []).map((recipe) => (
+									<button
+										key={recipe.recipeId}
+										type="button"
+										data-testid={`backtest-recipe-${recipe.recipeId}`}
+										onClick={() => {
+											setFastExpression(recipe.expression);
+											setFastFamily(recipe.recipeId);
+											setFastAssetClass(recipe.assetClass);
+											setFastRebalanceFreq(recipe.rebalanceFreq);
+											setFastPriceMode(recipe.priceMode);
+											setFastTopK(recipe.topK);
+											setFastImpactY(recipe.impactY);
+											setFastMaxAdv(recipe.maxAdvParticipation);
+											fastScreenMutation.mutate({
+												expression: recipe.expression,
+												strategyFamily: recipe.recipeId,
+												assetClass: recipe.assetClass,
+												rebalanceFreq: recipe.rebalanceFreq,
+												priceMode: recipe.priceMode,
+												topK: recipe.topK,
+												impactY: recipe.impactY,
+												maxAdvParticipation: recipe.maxAdvParticipation,
+											});
+										}}
+										title={recipe.description}
+										className="rounded-(--radius-sm) border border-(--color-border) bg-(--color-surface-0) px-2 py-0.5 text-xs text-(--color-foreground) hover:border-(--brand-accent) hover:text-(--brand-accent)"
+									>
+										{recipe.title}
+									</button>
+								))}
+							</section>
+						)}
+
+						{fastScreenMutation.isPending && (
+							<StageProgressBar
+								title="⚡ Track 1 向量化极速初筛运行中"
+								currentStage="simulating_days"
+								progressPct={60}
+								cancellable
+								onCancel={() => fastAbortRef.current?.abort()}
+								testId="track1-progress-bar"
+							/>
+						)}
+
+						{fastError && (
+							<p
+								role="alert"
+								className="rounded-(--radius-sm) border border-(--color-risk-critical-fg) p-2.5 text-xs text-(--color-risk-critical-fg)"
+							>
+								Track 1 初筛失败：{fastError}
+							</p>
+						)}
+
+						{fastResult && (
+							<section
+								aria-label="Track 1 极速初筛结果"
+								data-testid="track1-fast-screen-result"
+								className="space-y-3 rounded-(--radius-md) border border-(--brand-accent) bg-(--color-surface-1) p-3 text-xs"
+							>
+								<div className="flex flex-wrap items-center justify-between gap-2">
+									<div className="flex flex-wrap items-center gap-3">
+										<h3 className="font-semibold text-(--color-foreground)">
+											⚡ Track 1 初筛结果 · {fastResult.strategyFamily}
+										</h3>
+										<span className="font-data text-(--color-foreground-secondary) tabular-nums">
+											耗时 {(fastResult.elapsedMs / 1000).toFixed(2)}s · 累计试验 {fastResult.trialCount} 次 · DSR{" "}
+											{(fastResult.dsr.deflatedSharpeProb * 100).toFixed(1)}%
+										</span>
+									</div>
+									<Button type="button" size="xs" variant="outline" onClick={() => setFastResult(null)}>
+										关闭初筛预览
 									</Button>
 								</div>
-							) : query.isLoading && runs.length === 0 ? (
-								<p className="p-4 text-xs text-(--color-foreground-tertiary)">正在加载回测运行…</p>
-							) : filtered.length === 0 ? (
-								<p className="p-4 text-xs text-(--color-foreground-tertiary)">
-									{status === "active" && !search.trim() ? "没有排队或运行中的回测。" : "当前筛选下没有回测运行。"}
-								</p>
-							) : (
-								<div className="divide-y divide-(--color-border-subtle)">
-									{filtered.map((run) => {
-										const isSelected = selected === run;
-										const inCompare = compareIds.includes(run.runId);
-										return (
-											<div
-												key={run.runId}
-												className="grid grid-cols-[2rem_minmax(10rem,1.2fr)_minmax(12rem,1.5fr)_6rem_6rem_8rem] items-center px-3 py-2.5 text-xs transition-colors"
-												data-compare-selected={inCompare}
-											>
-												<input
-													type="checkbox"
-													aria-label={`加入对比 ${run.runId}`}
-													checked={inCompare}
-													// 工具栏的 N/8 计数芯片是可见主提示；title 补充禁用原因
-													title={
-														compareAtCapacity && !inCompare
-															? "对比已达 8 个 run 上限（8 色 run 色板）；取消一个后再选"
-															: undefined
-													}
-													disabled={!inCompare && compareAtCapacity}
-													onChange={(event) => setIncluded(run.runId, event.currentTarget.checked)}
-													className="h-3.5 w-3.5 accent-(--brand-accent)"
-												/>
-												<button
-													type="button"
-													aria-label={`选择回测 ${run.runId}`}
-													aria-pressed={isSelected}
-													onClick={() => setSelectedRunId(run.runId)}
-													// col-start-2 + col-span-5：显式占外层第 2–6 列，与表头五列
-													// 一一对齐；模板与列间距必须和表头内层网格完全同构
-													className={`col-start-2 col-span-5 grid w-full grid-cols-[minmax(10rem,1.2fr)_minmax(12rem,1.5fr)_6rem_6rem_8rem] gap-x-3 items-center text-left transition-colors ${
-														isSelected
-															? "rounded-(--radius-sm) bg-[color-mix(in_oklch,var(--color-accent)_8%,transparent)]"
-															: "hover:bg-(--color-interaction-hover-subtle-bg)"
-													}`}
-												>
-													<span className="min-w-0 truncate font-data font-medium text-(--color-foreground)">
-														{run.runId}
-													</span>
-													<span className="min-w-0 truncate font-data text-(--color-foreground-secondary)">
-														{run.strategyId} · v{run.strategyVersion || "—"}
-														{backtestReportNotice(run) && (
-															<span className="block truncate text-xs">{backtestReportNotice(run)}</span>
-														)}
-													</span>
-													<StatusBadge label={run.status} variant={statusVariant(run.status)} size="sm" />
-													<span className="font-data text-(--color-foreground-secondary)">{run.progressPct}%</span>
-													<span className="font-data text-xs text-(--color-foreground-tertiary)">
-														{run.startedAt.slice(0, 10) || "—"}
-													</span>
-												</button>
-											</div>
-										);
-									})}
-								</div>
-							)}
-						</PanelBody>
-					</Panel>
+								<dl className="grid grid-cols-2 gap-2 font-data tabular-nums sm:grid-cols-3 lg:grid-cols-6">
+									<div className="rounded-(--radius-xs) border border-(--color-border-subtle) bg-(--color-surface-0) p-2">
+										<dt className="text-(--color-foreground-secondary)">年化收益</dt>
+										<dd className="mt-0.5 text-sm font-semibold">{fastResult.annualReturnPct.toFixed(2)}%</dd>
+									</div>
+									<div className="rounded-(--radius-xs) border border-(--color-border-subtle) bg-(--color-surface-0) p-2">
+										<dt className="text-(--color-foreground-secondary)">Sharpe</dt>
+										<dd className="mt-0.5 text-sm font-semibold">{fastResult.sharpe.toFixed(2)}</dd>
+									</div>
+									<div className="rounded-(--radius-xs) border border-(--color-border-subtle) bg-(--color-surface-0) p-2">
+										<dt className="text-(--color-foreground-secondary)">最大回撤</dt>
+										<dd className="mt-0.5 text-sm font-semibold">{fastResult.maxDrawdownPct.toFixed(2)}%</dd>
+									</div>
+									<div className="rounded-(--radius-xs) border border-(--color-border-subtle) bg-(--color-surface-0) p-2">
+										<dt className="text-(--color-foreground-secondary)">Calmar</dt>
+										<dd className="mt-0.5 text-sm font-semibold">{fastResult.calmar.toFixed(2)}</dd>
+									</div>
+									<div className="rounded-(--radius-xs) border border-(--color-border-subtle) bg-(--color-surface-0) p-2">
+										<dt className="text-(--color-foreground-secondary)">费滑拖累</dt>
+										<dd className="mt-0.5 text-sm font-semibold">{fastResult.costDragPct.toFixed(2)}%</dd>
+									</div>
+									<div className="rounded-(--radius-xs) border border-(--color-border-subtle) bg-(--color-surface-0) p-2">
+										<dt className="text-(--color-foreground-secondary)">ADV截断/拒单</dt>
+										<dd className="mt-0.5 text-sm font-semibold">
+											{fastResult.advCappedOrders} / {fastResult.blockedOrders}
+										</dd>
+									</div>
+								</dl>
+								{fastResult.navSeries.length > 0 && (
+									<MacroMiniChart
+										title={`Track 1 净值曲线 (${fastResult.strategyFamily})`}
+										ariaLabel="Track 1 极速初筛净值曲线"
+										dates={fastResult.navSeries.map((p) => p.tradeDate)}
+										height={160}
+										series={[
+											{
+												id: "fast-nav",
+												label: fastResult.strategyFamily,
+												values: fastResult.navSeries.map((p) => p.nav),
+												color: "var(--chart-run-1)",
+												lineStyle: "solid",
+											},
+										]}
+									/>
+								)}
+								{fastResult.tearsheet.monthlyReturns.length > 0 && (
+									<MonthlyReturnMatrix rows={fastResult.tearsheet.monthlyReturns} testId="track1-monthly-returns" />
+								)}
+							</section>
+						)}
+
+						<Panel className="min-h-0 flex-1">
+							<PanelHeader
+								title="Backtest Runs"
+								count={filtered.length}
+								actions={
+									<span
+										className="font-data text-xs text-(--color-foreground-secondary)"
+										data-testid="compare-selection-count"
+									>
+										{compareIds.length}/{MAX_COMPARE_RUNS} 对比 · {completedCount} 已完成 · {activeCount} 进行中
+									</span>
+								}
+							/>
+							<PanelBody className="space-y-2 p-3">
+								<p className="text-xs text-(--color-foreground-secondary)">{comparisonLifetime}</p>
+								{compareError && (
+									<p role="alert" className="text-xs text-(--color-led-danger)">
+										{compareError}
+									</p>
+								)}
+								{query.error ? (
+									<div className="flex flex-col items-start gap-2 p-2 text-xs text-(--color-led-danger)">
+										<p role="alert">{errorText(query.error)}</p>
+										<Button size="sm" variant="outline" onClick={() => void query.refetch()}>
+											重试回测目录
+										</Button>
+									</div>
+								) : query.isLoading && runs.length === 0 ? (
+									<p className="p-2 text-xs text-(--color-foreground-secondary)">正在加载回测运行…</p>
+								) : (
+									<DittoTable
+										tableId="backtest-runs-catalog"
+										tableTestId="backtest-runs-table"
+										caption="回测运行目录"
+										rows={filtered}
+										columns={columns}
+										getRowKey={(r) => r.runId}
+										activeRowKey={selected?.runId ?? null}
+										onActiveRowChange={(r) => setSelectedRunId(r.runId)}
+										getRowAttributes={(r) => ({
+											"data-compare-selected": String(compareIds.includes(r.runId)),
+										})}
+										emptyMessage={
+											status === "active" && !search.trim() ? "没有排队或运行中的回测。" : "当前筛选下没有回测运行。"
+										}
+									/>
+								)}
+							</PanelBody>
+						</Panel>
+					</div>
 				}
 				detail={
 					<aside
@@ -280,7 +585,7 @@ export function BacktestListPage({
 							{selected ? (
 								<RunSummary run={selected} />
 							) : (
-								<p className="text-xs text-(--color-foreground-tertiary)">选择运行以查看精确状态。</p>
+								<p className="text-xs text-(--color-foreground-secondary)">选择运行以查看精确状态。</p>
 							)}
 						</div>
 					</aside>
@@ -288,12 +593,162 @@ export function BacktestListPage({
 			/>
 			<BacktestCompareOverlay open={compareOpen} onClose={() => setCompareOpen(false)} />
 			<Sheet open={createOpen} onOpenChange={setCreateOpen}>
-				<SheetContent className="overflow-y-auto p-5">
+				<SheetContent className="w-full max-w-xl overflow-y-auto p-5">
 					<SheetHeader>
-						<SheetTitle>新建回测</SheetTitle>
-						<SheetDescription>确认策略、日期和研究数据范围后提交。</SheetDescription>
+						<SheetTitle>双速回测发射台</SheetTitle>
+						<SheetDescription>
+							切换 Track 1 向量化极速初筛（&lt;3s）或 Track 2 写实事件终验（平方根冲击 + ADV 上限）。
+						</SheetDescription>
 					</SheetHeader>
-					{createOpen ? createForm : null}
+
+					<div
+						role="tablist"
+						aria-label="双速回测轨道切换"
+						className="mt-3 flex gap-2 border-b border-(--color-border-subtle) pb-2"
+					>
+						<Button
+							type="button"
+							role="tab"
+							aria-selected={trackMode === "track1"}
+							size="xs"
+							variant={trackMode === "track1" ? "default" : "outline"}
+							data-testid="launcher-tab-track1"
+							onClick={() => setTrackMode("track1")}
+						>
+							⚡ Track 1 极速初筛
+						</Button>
+						{createForm && (
+							<Button
+								type="button"
+								role="tab"
+								aria-selected={trackMode === "track2"}
+								size="xs"
+								variant={trackMode === "track2" ? "default" : "outline"}
+								data-testid="launcher-tab-track2"
+								onClick={() => setTrackMode("track2")}
+							>
+								🎯 Track 2 写实终验
+							</Button>
+						)}
+					</div>
+
+					{trackMode === "track1" ? (
+						<form
+							className="mt-4 space-y-3 text-xs"
+							onSubmit={(e) => {
+								e.preventDefault();
+								fastScreenMutation.mutate(undefined, { onSuccess: () => setCreateOpen(false) });
+							}}
+						>
+							<label className="block space-y-1">
+								<span className="text-(--color-foreground-secondary)">信号表达式</span>
+								<textarea
+									rows={2}
+									value={fastExpression}
+									onChange={(e) => setFastExpression(e.target.value)}
+									className="w-full rounded-(--radius-xs) border border-(--color-border) bg-(--color-surface-0) p-2 font-mono text-xs"
+								/>
+							</label>
+							<div className="grid grid-cols-2 gap-2">
+								<label className="space-y-1">
+									<span className="text-(--color-foreground-secondary)">起始日</span>
+									<input
+										type="date"
+										value={fastStartDate}
+										onChange={(e) => setFastStartDate(e.target.value)}
+										className="h-8 w-full rounded-(--radius-xs) border border-(--color-border) bg-(--color-surface-0) px-2 font-data"
+									/>
+								</label>
+								<label className="space-y-1">
+									<span className="text-(--color-foreground-secondary)">截止日</span>
+									<input
+										type="date"
+										value={fastEndDate}
+										max={effectiveAsOf ?? undefined}
+										onChange={(e) => setFastEndDate(e.target.value)}
+										className="h-8 w-full rounded-(--radius-xs) border border-(--color-border) bg-(--color-surface-0) px-2 font-data"
+									/>
+								</label>
+								<label className="space-y-1">
+									<span className="text-(--color-foreground-secondary)">执行价模式</span>
+									<select
+										value={fastPriceMode}
+										onChange={(e) => setFastPriceMode(e.target.value as "next_open" | "next_vwap" | "close")}
+										className="h-8 w-full rounded-(--radius-xs) border border-(--color-border) bg-(--color-surface-0) px-2"
+									>
+										<option value="next_open">次日开盘 (next_open)</option>
+										<option value="next_vwap">次日均价 (next_vwap)</option>
+										<option value="close">当日收盘 (close)</option>
+									</select>
+								</label>
+								<label className="space-y-1">
+									<span className="text-(--color-foreground-secondary)">调仓 / 资产</span>
+									<div className="flex gap-1">
+										<select
+											value={fastAssetClass}
+											onChange={(e) => setFastAssetClass(e.target.value as "stock" | "etf")}
+											className="h-8 flex-1 rounded-(--radius-xs) border border-(--color-border) bg-(--color-surface-0) px-2"
+										>
+											<option value="etf">ETF</option>
+											<option value="stock">A 股</option>
+										</select>
+										<select
+											value={fastRebalanceFreq}
+											onChange={(e) => setFastRebalanceFreq(e.target.value as "daily" | "weekly" | "monthly")}
+											className="h-8 flex-1 rounded-(--radius-xs) border border-(--color-border) bg-(--color-surface-0) px-2"
+										>
+											<option value="daily">日频</option>
+											<option value="weekly">周频</option>
+											<option value="monthly">月频</option>
+										</select>
+									</div>
+								</label>
+								<label className="space-y-1">
+									<span className="text-(--color-foreground-secondary)">平方根冲击系数 Y</span>
+									<input
+										type="number"
+										step="0.05"
+										min="0"
+										value={fastImpactY}
+										onChange={(e) => setFastImpactY(Number(e.target.value) || 0)}
+										className="h-8 w-full rounded-(--radius-xs) border border-(--color-border) bg-(--color-surface-0) px-2 font-data tabular-nums"
+									/>
+								</label>
+								<label className="space-y-1">
+									<span className="text-(--color-foreground-secondary)">单日最大 ADV 参与率</span>
+									<input
+										type="number"
+										step="0.01"
+										min="0"
+										max="1"
+										value={fastMaxAdv}
+										onChange={(e) => setFastMaxAdv(Number(e.target.value) || 0)}
+										className="h-8 w-full rounded-(--radius-xs) border border-(--color-border) bg-(--color-surface-0) px-2 font-data tabular-nums"
+									/>
+								</label>
+							</div>
+							{fastError && (
+								<p
+									role="alert"
+									className="rounded-(--radius-sm) border border-(--color-risk-critical-fg) p-2 text-xs text-(--color-risk-critical-fg)"
+								>
+									Track 1 初筛失败：{fastError}
+								</p>
+							)}
+							<div className="flex items-center gap-2 pt-2">
+								<Button type="submit" size="sm" disabled={fastScreenMutation.isPending} data-testid="track1-submit-btn">
+									{fastScreenMutation.isPending ? "向量化求解中…" : "运行 Track 1 极速初筛"}
+								</Button>
+								{fastScreenMutation.isPending && (
+									<Button type="button" size="sm" variant="outline" onClick={() => fastAbortRef.current?.abort()}>
+										立即取消
+									</Button>
+								)}
+							</div>
+						</form>
+					) : createOpen ? (
+						createForm
+					) : null}
 				</SheetContent>
 			</Sheet>
 		</section>

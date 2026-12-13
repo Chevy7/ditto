@@ -4,35 +4,25 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { researchCaseFixture, selectionReceiptFixture, selectionRunFixtures } from "@/mocks/fixtures/selection";
+import { selectionReceiptFixture, selectionRunFixtures } from "@/mocks/fixtures/selection";
 import {
 	ASSEMBLED_UNIVERSE_SNAPSHOT_ID,
 	assembledSelectionRunResponse,
 	selectionHandlers,
 } from "@/mocks/handlers/selection";
 import { server } from "@/mocks/server";
-import { ContextActionsProvider, type ContextActionsRequest } from "@/providers";
 import type { AssembleSelectionRunBody } from "../api";
 import { SelectionWorkspacePage } from "./selection-workspace-page";
-
-const renderContextActions = vi.fn((request: ContextActionsRequest) => (
-	<a href="#context-action" data-context-id={request.contextId} data-context-type={request.contextType}>
-		{request.evidenceLabel ?? "请求证据分析"}
-	</a>
-));
 
 function wrapper() {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 	return ({ children }: { children: ReactNode }) => (
-		<ContextActionsProvider renderActions={renderContextActions}>
-			<QueryClientProvider client={client}>{children}</QueryClientProvider>
-		</ContextActionsProvider>
+		<QueryClientProvider client={client}>{children}</QueryClientProvider>
 	);
 }
 
 beforeEach(() => {
 	localStorage.clear();
-	renderContextActions.mockClear();
 	server.use(...selectionHandlers);
 });
 
@@ -88,9 +78,8 @@ describe("SelectionWorkspacePage", () => {
 		expect(scrollBody?.contains(identityBlock)).toBe(false);
 		expect(scrollBody?.className ?? "").not.toContain("reveal-up");
 
-		const memo = screen.getByRole("link", { name: "生成 SelectionMemo" });
-		expect(memo).toHaveAttribute("data-context-type", "selection");
-		expect(memo).toHaveAttribute("data-context-id", `selection-run:sha256:${"1".repeat(64)}`);
+		const researchLink = screen.getByRole("link", { name: "因子实验室" });
+		expect(researchLink).toHaveAttribute("href", "/research/factors");
 	});
 
 	it("compares two exact saved runs and labels the source of drift", async () => {
@@ -131,36 +120,6 @@ describe("SelectionWorkspacePage", () => {
 		expect(created.spec_id).toBe("stock-momentum-manual");
 		expect(created.factor_weights).toEqual([{ name: "momentum_1m", weight: 1 }]);
 		expect(createdBody).not.toHaveProperty("instruments");
-	});
-
-	it("creates a ResearchCase from the exact run with selected candidates and a required objective", async () => {
-		const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
-		const user = userEvent.setup();
-		Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
-		let received: { objective: string; candidate_instrument_ids: number[] } | undefined;
-		server.use(
-			http.post("/api/v1/selections/runs/:runId/research-cases", async ({ request }) => {
-				received = (await request.json()) as { objective: string; candidate_instrument_ids: number[] };
-				return HttpResponse.json({ data: { ...researchCaseFixture, ...received } }, { status: 201 });
-			}),
-		);
-		render(<SelectionWorkspacePage />, { wrapper: wrapper() });
-
-		expect(await screen.findByRole("button", { name: "创建研究用例" })).toBeDisabled();
-		await user.type(screen.getByRole("textbox", { name: "研究假设 objective" }), "验证动量因子在食品饮料的持续性");
-		await user.click(screen.getByRole("checkbox", { name: "纳入 600519 贵州茅台" }));
-		await user.click(screen.getByRole("checkbox", { name: "纳入 300750 宁德时代" }));
-		await expect(screen.findByRole("button", { name: "创建研究用例" })).resolves.toBeDisabled();
-		await user.click(screen.getByRole("checkbox", { name: "纳入 600519 贵州茅台" }));
-		await user.click(screen.getByRole("button", { name: "创建研究用例" }));
-
-		await expect(screen.findByTitle(researchCaseFixture.case_id)).resolves.toBeInTheDocument();
-		expect(received?.candidate_instrument_ids).toEqual([600519]);
-		expect(received?.objective).toBe("验证动量因子在食品饮料的持续性");
-
-		await user.click(screen.getByRole("button", { name: "复制用例 ID" }));
-		expect(writeText).toHaveBeenCalledWith(researchCaseFixture.case_id);
-		expect(screen.getByText("已复制")).toBeInTheDocument();
 	});
 
 	it("assembles server facts from the structured form and creates the run with the policy-only body", async () => {
@@ -461,22 +420,5 @@ describe("reopen and return context (#741)", () => {
 		expect(screen.getByText(/新增入选/)).toHaveTextContent("600519");
 		expect(screen.queryByText(/名单未变化/)).not.toBeInTheDocument();
 		expect(screen.getByText(/600519 · below_top_k → 入选/)).toBeInTheDocument();
-	});
-
-	it("links the created research case into the research entry for later reopening", async () => {
-		const user = userEvent.setup();
-		server.use(
-			http.post("/api/v1/selections/runs/:runId/research-cases", async ({ request }) => {
-				const body = (await request.json()) as { objective: string };
-				return HttpResponse.json({ data: { ...researchCaseFixture, objective: body.objective } }, { status: 201 });
-			}),
-		);
-		render(<SelectionWorkspacePage />, { wrapper: wrapper() });
-
-		await user.type(await screen.findByRole("textbox", { name: "研究假设 objective" }), "验证动量假设");
-		await user.click(screen.getByRole("button", { name: "创建研究用例" }));
-
-		const openLink = await screen.findByRole("link", { name: "在研究中打开" });
-		expect(openLink).toHaveAttribute("href", `/research/cases/${encodeURIComponent(researchCaseFixture.case_id)}`);
 	});
 });

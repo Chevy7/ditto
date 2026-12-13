@@ -1,7 +1,62 @@
 import { ApiError } from "@/api/errors";
+import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
 import { useBacktestAudit } from "../hooks";
+import type { BacktestAuditRecord } from "../types";
+
+const AUDIT_COLUMNS: readonly DittoTableColumn<BacktestAuditRecord>[] = [
+	{
+		id: "id",
+		header: "ID",
+		sticky: true,
+		alwaysVisible: true,
+		sortable: true,
+		sortKey: "id",
+		render: (row) => <span className="font-data text-(--color-foreground-secondary)">#{row.id}</span>,
+	},
+	{
+		id: "recordType",
+		header: "Record type",
+		alwaysVisible: true,
+		sortable: true,
+		sortKey: "recordType",
+		render: (row) => <span className="font-data font-medium text-(--color-foreground)">{row.recordType}</span>,
+	},
+	{
+		id: "tradeDate",
+		header: "Trade date",
+		sortable: true,
+		sortKey: "tradeDate",
+		render: (row) => <span className="font-data text-(--color-foreground-secondary)">{row.tradeDate || "—"}</span>,
+	},
+	{
+		id: "instrument",
+		header: "Instrument",
+		sortable: true,
+		sortKey: "instrumentId",
+		render: (row) => (
+			<span className="font-data text-(--color-foreground-secondary)">
+				{row.instrumentId === null ? "—" : `Instrument #${row.instrumentId}`}
+			</span>
+		),
+	},
+	{
+		id: "payload",
+		header: "Created / payload",
+		render: (row) => (
+			<div className="min-w-0">
+				<p className="font-data text-(--color-foreground-secondary)">{row.createdAt || "—"}</p>
+				<details className="mt-1">
+					<summary className="cursor-pointer text-(--color-foreground-secondary)">查看载荷</summary>
+					<pre className="mt-2 overflow-x-auto rounded-(--radius-sm) bg-(--color-surface-strip) p-2 text-xs">
+						{JSON.stringify(row.payload, null, 2)}
+					</pre>
+				</details>
+			</div>
+		),
+	},
+];
 
 export function BacktestAuditView({ jobId }: { readonly jobId: string }) {
 	const query = useBacktestAudit(jobId);
@@ -24,42 +79,15 @@ export function BacktestAuditView({ jobId }: { readonly jobId: string }) {
 	}
 	const rows = query.data ?? [];
 	return (
-		<section className="overflow-hidden rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1)">
-			<div className="grid grid-cols-[5rem_minmax(10rem,1fr)_8rem_10rem_minmax(10rem,1.2fr)] border-b border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-2 text-xs uppercase tracking-[0.08em] text-(--color-foreground-tertiary)">
-				<span>ID</span>
-				<span>Record type</span>
-				<span>Trade date</span>
-				<span>Instrument</span>
-				<span>Created / payload</span>
-			</div>
-			{rows.length === 0 ? (
-				<p className="p-4 text-xs text-(--color-foreground-tertiary)">当前运行没有审计记录。</p>
-			) : (
-				<div className="divide-y divide-(--color-border-subtle)">
-					{rows.map((row) => (
-						<div
-							key={row.id}
-							className="grid grid-cols-[5rem_minmax(10rem,1fr)_8rem_10rem_minmax(10rem,1.2fr)] items-start px-3 py-3 text-xs"
-						>
-							<span className="font-data text-(--color-foreground-tertiary)">#{row.id}</span>
-							<span className="font-data font-medium text-(--color-foreground)">{row.recordType}</span>
-							<span className="font-data text-(--color-foreground-secondary)">{row.tradeDate || "—"}</span>
-							<span className="font-data text-(--color-foreground-secondary)">
-								{row.instrumentId === null ? "—" : `Instrument #${row.instrumentId}`}
-							</span>
-							<div className="min-w-0">
-								<p className="font-data text-(--color-foreground-tertiary)">{row.createdAt || "—"}</p>
-								<details className="mt-1">
-									<summary className="cursor-pointer text-(--color-foreground-secondary)">查看载荷</summary>
-									<pre className="mt-2 overflow-x-auto rounded-(--radius-sm) bg-(--color-surface-strip) p-2 text-xs">
-										{JSON.stringify(row.payload, null, 2)}
-									</pre>
-								</details>
-							</div>
-						</div>
-					))}
-				</div>
-			)}
-		</section>
+		<DittoTable
+			tableId="backtest-audit-log"
+			caption="回测审计证据"
+			tableAriaLabel="回测审计证据"
+			rows={rows}
+			columns={AUDIT_COLUMNS}
+			getRowKey={(row) => String(row.id)}
+			showPresetBar={false}
+			emptyMessage="当前运行没有审计记录。"
+		/>
 	);
 }

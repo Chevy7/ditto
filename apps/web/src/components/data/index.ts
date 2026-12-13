@@ -1,5 +1,6 @@
 export { ContributionBar, type ContributionBarProps } from "./contribution-bar";
-export { type ColumnDef, DataTable, type DataTableProps } from "./data-table";
+export { CorrelationMatrixGrid, type CorrelationMatrixGridProps } from "./correlation-matrix-grid";
+export { DeviationBar, type DeviationBarItem, type DeviationBarProps } from "./deviation-bar";
 export {
 	cycleSortState,
 	DITTO_TABLE_PRESETS,
@@ -28,10 +29,28 @@ export {
 	type MiniChartLineStyle,
 } from "./macro-mini-chart";
 export { Metric, type MetricProps, metricVariants } from "./metric";
+export {
+	MonthlyReturnMatrix,
+	type MonthlyReturnMatrixProps,
+	type MonthlyReturnMatrixRow,
+} from "./monthly-return-matrix";
 export { NumberTicker, type NumberTickerProps } from "./number-ticker";
 export type { TrendDirection } from "./shared/trend";
 export { LoadingSkeleton, skeletonVariants } from "./skeleton";
 export { Sparkline, type SparklineColor } from "./sparkline";
+export {
+	BACKTEST_EXECUTION_STAGES,
+	StageProgressBar,
+	type StageProgressBarProps,
+	type StageStep,
+} from "./stage-progress-bar";
+export {
+	type StatHeatBucket,
+	type StatHeatmapCell,
+	StatHeatmapGrid,
+	type StatHeatmapGridProps,
+	statHeatBucket,
+} from "./stat-heatmap-grid";
 export {
 	computeSquarifiedLayout,
 	IndustryTreemap,

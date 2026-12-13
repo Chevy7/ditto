@@ -4,7 +4,6 @@ import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { Button } from "@/components/ui/button";
 import { IdentityText } from "@/components/ui/identity-text";
 import { Panel, PanelBody, PanelHeader } from "@/features/shell";
-import { ContextActions } from "@/providers";
 import { fetchManualAccounts } from "../api/manual-accounts";
 import { fetchPaperAccounts } from "../api/paper-accounts";
 import {
@@ -61,27 +60,6 @@ function formatBps(value: string): string {
 
 function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : "未知错误";
-}
-
-function portfolioAgentContext(identity: PortfolioComparisonIdentity) {
-	const contextId = [
-		identity.strategy_id,
-		identity.model_portfolio_id,
-		identity.paper_account_id,
-		identity.manual_account_id,
-		identity.paper_session_id,
-		identity.as_of,
-	].join(":");
-	const snapshots = identity.data_version_ids.join(",");
-	return {
-		contextId,
-		objective:
-			"调用 portfolio_comparison_evidence 恰好一次并生成可追溯的 PortfolioDiagnostic；" +
-			`strategy_id=${identity.strategy_id}，model_portfolio_id=${identity.model_portfolio_id}，` +
-			`paper_account_id=${identity.paper_account_id}，manual_account_id=${identity.manual_account_id}，` +
-			`paper_session_id=${identity.paper_session_id}，as_of=${identity.as_of}，` +
-			`data_version_ids=${snapshots}。只解释工具返回的事实，所有数值必须引用 evidence。`,
-	};
 }
 
 function PortfolioColumnCard({ portfolio }: { readonly portfolio: PortfolioColumn }) {
@@ -469,7 +447,6 @@ export function PortfolioComparisonWorkspace({ identity }: PortfolioComparisonWo
 	}
 
 	if (!comparison.data) return null;
-	const agentContext = portfolioAgentContext(identity);
 
 	return (
 		<div className="min-w-0 bg-(--color-surface-canvas) p-(--density-panel-padding)">
@@ -482,12 +459,6 @@ export function PortfolioComparisonWorkspace({ identity }: PortfolioComparisonWo
 					<p className="mt-1 text-xs text-(--color-foreground-secondary)">同价、同日、同快照的可解释组合对照</p>
 				</div>
 				<div className="flex max-w-full flex-col items-end gap-2 text-right text-xs text-(--color-foreground-tertiary)">
-					<ContextActions
-						contextType="portfolio"
-						contextId={agentContext.contextId}
-						evidenceLabel="请求组合诊断"
-						evidenceObjective={agentContext.objective}
-					/>
 					<p className="font-data">AS OF {comparison.data.as_of}</p>
 					<p className="mt-1 max-w-[34rem] font-data">
 						<IdentityText value={comparison.data.valuation_snapshot_id} />

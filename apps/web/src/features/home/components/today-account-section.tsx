@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
-import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useMemo, useState } from "react";
+import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { ContributionBar } from "@/components/data/contribution-bar";
 import { pctDirectionClass } from "@/lib/format-market";
 import {
@@ -56,32 +56,6 @@ export function TodayAccountSection({
 	}, [contributions]);
 
 	const ledgerTo = vm?.accountKind === "paper" ? ("/portfolio/paper" as const) : ("/portfolio/manual" as const);
-
-	const handleRowKeyDown = (
-		event: ReactKeyboardEvent<HTMLTableRowElement>,
-		item: TodayHoldingContributionViewModel,
-	) => {
-		if (event.key === " " || event.key === "Spacebar") {
-			event.preventDefault();
-			onToggleQuickChart(
-				{
-					instrumentId: item.instrumentId,
-					ticker: item.tsCode,
-					name: item.name,
-					observeDate: vm?.asOf ?? null,
-				},
-				event.currentTarget,
-			);
-			return;
-		}
-		if (event.key === "Enter" && onOpenInstrument) {
-			const tag = (event.target as HTMLElement | null)?.tagName?.toUpperCase();
-			if (tag !== "A" && tag !== "BUTTON") {
-				event.preventDefault();
-				onOpenInstrument(item.instrumentId, vm?.asOf ?? null);
-			}
-		}
-	};
 
 	return (
 		<section
@@ -177,70 +151,86 @@ export function TodayAccountSection({
 			{/* Right column: directional contribution table + inline reconciliation */}
 			<div className="min-w-0 space-y-3">
 				{vm && contributions.length > 0 ? (
-					<div className="overflow-x-auto">
-						<table className="w-full border-collapse text-xs">
-							<caption className="sr-only">持仓当日损益贡献明细</caption>
-							<thead>
-								<tr className="h-(--density-header-height) border-b border-(--color-border) text-(--color-foreground-tertiary)">
-									<th scope="col" className="py-1.5 pr-3 text-left font-medium">
-										标的
-									</th>
-									<th scope="col" className="w-[40%] px-3 py-1.5 text-center font-medium">
-										贡献图（0 轴）
-									</th>
-									<th scope="col" className="py-1.5 pl-3 text-right font-medium">
-										当日税前贡献
-									</th>
-								</tr>
-							</thead>
-							<tbody>
-								{contributions.map((item) => {
-									const isSelected = activeInstrumentId === item.instrumentId;
-									return (
-										<tr
-											key={item.instrumentId}
-											tabIndex={0}
-											data-testid={`today-contribution-row-${item.instrumentId}`}
-											data-selected={isSelected ? "true" : undefined}
-											onClick={() => onFocusInstrument(item.instrumentId)}
-											onKeyDown={(event) => handleRowKeyDown(event, item)}
-											className="h-(--density-row-height) cursor-pointer border-b border-(--color-border-subtle) transition-colors hover:bg-(--color-interaction-hover-subtle-bg)"
-										>
-											<td className="py-1.5 pr-3">
-												<div className="flex items-baseline gap-2">
-													<Link
-														to="/instruments/$id"
-														params={{ id: String(item.instrumentId) }}
-														search={{
-															tab: "chart",
-															...(vm.asOf ? { observeDate: vm.asOf } : {}),
-														}}
-														className="font-medium text-(--color-foreground) hover:text-(--text-link)"
-													>
-														{item.name}
-													</Link>
-													<span className="font-data text-(--color-foreground-tertiary)">{item.tsCode}</span>
-												</div>
-											</td>
-											<td className="w-[40%] px-3 py-1.5">
-												<ContributionBar
-													value={item.preFeePnl}
-													maxAbsValue={maxAbsContribution}
-													label={`${item.name} 当日贡献 ${formatSignedCny(item.preFeePnl)} 元`}
-												/>
-											</td>
-											<td
-												className={`py-1.5 pl-3 text-right font-data font-medium ${pctDirectionClass(item.preFeePnl)}`}
+					<DittoTable<TodayHoldingContributionViewModel>
+						tableId="today-holding-contributions"
+						caption="持仓当日损益贡献明细"
+						tableAriaLabel="持仓当日损益贡献明细"
+						rows={contributions}
+						columns={
+							[
+								{
+									id: "instrument",
+									header: "标的",
+									sticky: true,
+									alwaysVisible: true,
+									sortKey: "name",
+									render: (item) => (
+										<div className="flex items-baseline gap-2">
+											<Link
+												to="/instruments/$id"
+												params={{ id: String(item.instrumentId) }}
+												search={{
+													tab: "chart",
+													...(vm.asOf ? { observeDate: vm.asOf } : {}),
+												}}
+												className="font-medium text-(--color-foreground) hover:text-(--text-link)"
 											>
-												{directionArrow(item.preFeePnl)}
-												{formatSignedCny(item.preFeePnl)} 元
-											</td>
-										</tr>
-									);
-								})}
-							</tbody>
-						</table>
-					</div>
+												{item.name}
+											</Link>
+											<span className="font-data text-(--color-foreground-tertiary)">{item.tsCode}</span>
+										</div>
+									),
+								},
+								{
+									id: "contributionBar",
+									header: "贡献图（0 轴）",
+									widthClass: "w-[40%]",
+									render: (item) => (
+										<ContributionBar
+											value={item.preFeePnl}
+											maxAbsValue={maxAbsContribution}
+											label={`${item.name} 当日贡献 ${formatSignedCny(item.preFeePnl)} 元`}
+										/>
+									),
+								},
+								{
+									id: "preFeePnl",
+									header: "当日税前贡献",
+									numeric: true,
+									sortable: true,
+									sortKey: "preFeePnl",
+									render: (item) => (
+										<span className={`font-data font-medium ${pctDirectionClass(item.preFeePnl)}`}>
+											{directionArrow(item.preFeePnl)}
+											{formatSignedCny(item.preFeePnl)} 元
+										</span>
+									),
+								},
+							] satisfies readonly DittoTableColumn<TodayHoldingContributionViewModel>[]
+						}
+						getRowKey={(item) => String(item.instrumentId)}
+						activeRowKey={activeInstrumentId !== null ? String(activeInstrumentId) : null}
+						onActiveRowChange={(item) => onFocusInstrument(item.instrumentId)}
+						onToggleQuickChart={(item, el) =>
+							onToggleQuickChart(
+								{
+									instrumentId: item.instrumentId,
+									ticker: item.tsCode,
+									name: item.name,
+									observeDate: vm.asOf ?? null,
+								},
+								el,
+							)
+						}
+						{...(onOpenInstrument
+							? { onEnterRow: (item) => onOpenInstrument(item.instrumentId, vm.asOf ?? null) }
+							: {})}
+						getRowAttributes={(item) => ({
+							"data-testid": `today-contribution-row-${item.instrumentId}`,
+						})}
+						enableGlobalKeys={false}
+						showPresetBar={false}
+					/>
 				) : (
 					<p className="py-2 text-xs text-(--color-foreground-tertiary)">
 						{vm ? "当日该账户无持仓或成交贡献记录。" : "暂无可展示的账户持仓贡献。"}

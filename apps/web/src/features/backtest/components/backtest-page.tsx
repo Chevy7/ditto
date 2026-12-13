@@ -1,25 +1,48 @@
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/api/errors";
+import { StageProgressBar } from "@/components/data";
 import { PageActionBar } from "@/components/domain/page-action-overlay";
 import { StatusBadge } from "@/components/status/status-badge/status-badge";
 import { Button } from "@/components/ui/button";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ObjectHubLayout, ShellHeaderExtension } from "@/features/shell";
-import { ContextActions } from "@/providers";
-import { fetchBacktestReport, fetchBacktestRequest } from "../api/backtests";
-import { useBacktestReport, useBacktestRun } from "../hooks";
-import { comparisonLifetime, useBacktestComparison } from "../hooks/use-backtest-comparison";
-import { backtestReportNotice, legacyBacktestUsage } from "../types";
+import {
+	type BacktestDetailTab,
+	type BacktestRouteSearch,
+	markIndependentCompareTab,
+	parseBacktestRouteSearch,
+} from "@/lib/recent-research";
+import {
+	cancelBacktestRun,
+	fetchBacktestReport,
+	fetchBacktestRequest,
+	fetchBacktestRun,
+	pollBacktestRun,
+} from "../api/backtests";
+import { backtestKeys, useBacktestReport, useBacktestRun } from "../hooks";
+import { useBacktestComparison } from "../hooks/use-backtest-comparison";
+import { archivedBenchmarkLabel } from "../lib/nav-chart-mapping";
+import {
+	type BacktestRun,
+	type BacktestTradeRecord,
+	backtestReportNotice,
+	isBacktestInProgress,
+	legacyBacktestUsage,
+} from "../types";
 import { BacktestAuditView } from "./backtest-audit-view";
 import { BacktestCorporateActions } from "./backtest-corporate-actions";
 import { BacktestDividends } from "./backtest-dividends";
 import { BacktestFeeStatementView } from "./backtest-fee-statement";
+import { BacktestJudgmentSection } from "./backtest-judgment-section";
 import { BacktestKpiStrip } from "./backtest-kpi-strip";
+import { type BacktestCompareContextState, BacktestMultiRunCompare } from "./backtest-multi-run-compare";
 import { type BacktestOverlayId, BacktestOverlays, backtestActions } from "./backtest-overlays";
 import { BacktestOverview } from "./backtest-overview";
+import { BacktestParameterSweep } from "./backtest-parameter-sweep";
 import { BacktestRequestPanel } from "./backtest-request-panel";
 import { BacktestReturnsView } from "./backtest-returns-view";
 import { BacktestRunCoverage } from "./backtest-run-coverage";
@@ -27,7 +50,10 @@ import { BacktestTrades } from "./backtest-trades";
 import { BacktestUsage } from "./backtest-usage";
 import { BacktestYearlyTable } from "./backtest-yearly-table";
 
-type BacktestTab = "overview" | "report" | "trades" | "audit";
+export interface BacktestPageProps {
+	readonly routeSearch?: BacktestRouteSearch;
+	readonly onOpenTradeQuickChart?: (trade: BacktestTradeRecord) => void;
+}
 
 function statusVariant(status: string): "healthy" | "warning" | "critical" | "idle" {
 	switch (status.toLowerCase()) {
@@ -54,34 +80,120 @@ function WorkbenchPanel({
 	readonly title: string;
 }) {
 	return (
-		<section className="mx-auto flex w-full max-w-[1500px] flex-col gap-3 p-(--density-panel-padding)">
-			<header className="border-b border-(--color-border-subtle) pb-2">
+		<section className="mx-auto flex w-full max-w-[1560px] flex-col gap-(--density-gutter) p-(--density-panel-padding)">
+			<header className="flex flex-wrap items-baseline justify-between gap-2 border-b border-(--color-border-subtle) pb-1.5">
 				<h2 className="text-sm font-semibold text-(--color-foreground)">{title}</h2>
-				<p className="mt-0.5 text-xs text-(--color-foreground-tertiary)">{description}</p>
+				<p className="text-xs text-(--color-foreground-secondary)">{description}</p>
 			</header>
 			{children}
 		</section>
 	);
 }
 
-export function BacktestPage() {
+export function BacktestPage({ routeSearch: propRouteSearch, onOpenTradeQuickChart }: BacktestPageProps = {}) {
 	const { id } = useParams({ strict: false }) as { id?: string };
+	const routeSearch = useMemo<BacktestRouteSearch>(() => {
+		if (propRouteSearch) return propRouteSearch;
+		if (typeof window === "undefined" || !window.location.search) return {};
+		return parseBacktestRouteSearch(Object.fromEntries(new URLSearchParams(window.location.search).entries()));
+	}, [propRouteSearch]);
+	const queryClient = useQueryClient();
 	const runId = id ?? "";
 	const runQuery = useBacktestRun(runId);
+	const isIndependentTab = routeSearch.compareTab === "1";
+	// Mark session isolation synchronously before child effects mount so ?compareTab=1 never overwrites primary Today snapshot.
+	if (isIndependentTab) {
+		markIndependentCompareTab(true);
+	}
 	const hasReport =
 		runQuery.data?.reportState === "available" ||
 		runQuery.data?.reportState === "no_trades" ||
 		(runQuery.data?.status === "completed" && runQuery.data.reportState !== "missing");
 	const reportQuery = useBacktestReport(hasReport ? runId : "");
-	const { runIds: compareIds, error: compareError, setIncluded } = useBacktestComparison();
+	const { runIds: sessionCompareIds, error: compareError, setIncluded } = useBacktestComparison();
+
+	const urlCompareIds = useMemo(() => {
+		const raw = routeSearch.runs;
+		if (!raw) return [];
+		return raw
+			.split(",")
+			.map((s) => s.trim())
+			.filter(Boolean);
+	}, [routeSearch.runs]);
+
+	const activeCompareIds = useMemo(() => {
+		if (urlCompareIds.length >= 2) return urlCompareIds;
+		if (sessionCompareIds.length >= 2) return sessionCompareIds;
+		return runId ? [...new Set([runId, ...sessionCompareIds])] : sessionCompareIds;
+	}, [runId, sessionCompareIds, urlCompareIds]);
+
 	const [compareNotice, setCompareNotice] = useState("");
-	const [tab, setTab] = useState<BacktestTab>("overview");
+	const [tab, setTab] = useState<BacktestDetailTab>(() => routeSearch.tab ?? "overview");
 	const [activeOverlay, setActiveOverlay] = useState<BacktestOverlayId | null>(null);
+	const [caliberOpen, setCaliberOpen] = useState(false);
+	const [copiedId, setCopiedId] = useState(false);
+	const [compareCtx, setCompareCtx] = useState<BacktestCompareContextState>({
+		baselineRunId: routeSearch.baseline ?? null,
+		variantRunId: routeSearch.variant ?? null,
+		fromDate: routeSearch.from ?? "",
+		toDate: routeSearch.to ?? "",
+		pinnedDate: routeSearch.pinnedDate ?? null,
+	});
+
+	const pollAbortRef = useRef<AbortController | null>(null);
+	const runStatus = runQuery.data?.status;
+	const runInProgress = isBacktestInProgress(runStatus);
+
+	// Track 2 live stage polling via pollBacktestRun (aborts cleanly on unmount without cancelling server run)
+	useEffect(() => {
+		if (!runId || !runInProgress) return;
+		const controller = new AbortController();
+		pollAbortRef.current = controller;
+		void pollBacktestRun(runId, {
+			signal: controller.signal,
+			intervalMs: 1500,
+			cancelOnAbort: false,
+			onProgress: (nextRun) => {
+				queryClient.setQueryData(backtestKeys.run(runId), nextRun);
+			},
+		}).catch(() => undefined);
+		return () => {
+			controller.abort();
+			if (pollAbortRef.current === controller) pollAbortRef.current = null;
+		};
+	}, [queryClient, runId, runInProgress]);
+
+	// Keep active tab synced when navigating via Today 一键续研 or Judgment reopen
+	useEffect(() => {
+		if (routeSearch.tab) setTab(routeSearch.tab);
+	}, [routeSearch.tab]);
+
+	const compareRunQueries = useQueries({
+		queries: activeCompareIds.map((targetId) => ({
+			queryKey: backtestKeys.run(targetId),
+			queryFn: () => fetchBacktestRun(targetId),
+			enabled: tab === "compare",
+			retry: false,
+		})),
+	});
+	const compareRuns = compareRunQueries.flatMap((q): BacktestRun[] => (q.data && !q.isError ? [q.data] : []));
+	const failedCompareRunIds = activeCompareIds.filter((_, idx) => compareRunQueries[idx]?.isError);
+
 	const exportMutation = useMutation({ mutationFn: exportReport });
+	const cancelMutation = useMutation({
+		mutationFn: async () => {
+			pollAbortRef.current?.abort();
+			return cancelBacktestRun(runId);
+		},
+		onSuccess: () => void runQuery.refetch(),
+	});
 
 	if (runQuery.isLoading) {
 		return (
-			<section aria-label="回测结果工作台" className="h-full min-h-0 p-4 text-sm text-(--color-foreground-tertiary)">
+			<section
+				aria-label="回测结果工作台"
+				className="h-full min-h-0 p-(--density-panel-padding) text-sm text-(--color-foreground-secondary)"
+			>
 				正在加载回测运行…
 			</section>
 		);
@@ -95,12 +207,15 @@ export function BacktestPage() {
 				: error.message
 			: "回测运行不存在";
 		return (
-			<section aria-label="回测结果工作台" className="flex h-full min-h-0 items-center justify-center p-4">
+			<section
+				aria-label="回测结果工作台"
+				className="flex h-full min-h-0 items-center justify-center p-(--density-panel-padding)"
+			>
 				<div className="flex w-full max-w-xl flex-col gap-2 rounded-(--radius-md) border border-(--color-led-danger) bg-(--color-surface-1) p-4 text-sm">
 					<p role="alert" className="text-(--color-led-danger)">
 						{message}
 					</p>
-					<p className="text-xs text-(--color-foreground-tertiary)">
+					<p className="text-xs text-(--color-foreground-secondary)">
 						运行身份未确认前，不展示绩效、净值、成交或审计数据。
 					</p>
 					<Button size="sm" variant="outline" className="self-start" onClick={() => void runQuery.refetch()}>
@@ -113,6 +228,8 @@ export function BacktestPage() {
 
 	const run = runQuery.data;
 	const report = reportQuery.data;
+	const inProgress = isBacktestInProgress(run.status);
+	const reportNotice = backtestReportNotice(run);
 
 	async function exportReport(): Promise<void> {
 		const [request, savedReport] = await Promise.all([
@@ -136,25 +253,36 @@ export function BacktestPage() {
 		setActiveOverlay(null);
 	}
 
+	const copyRunId = () => {
+		if (typeof navigator !== "undefined" && navigator.clipboard) {
+			void navigator.clipboard.writeText(run.runId).then(() => {
+				setCopiedId(true);
+				window.setTimeout(() => setCopiedId(false), 1800);
+			});
+		}
+	};
+
+	const delistingCount = report?.delistingValuation?.holdings.length ?? 0;
+	const benchmarkLabel = archivedBenchmarkLabel(report);
+
 	return (
 		<section aria-label="回测结果工作台" className="flex h-full min-h-0 flex-col">
 			<ShellHeaderExtension>
 				<div className="ml-auto flex min-w-0 items-center gap-2 overflow-hidden">
-					<Button asChild size="sm" variant="outline">
-						<a href="/research/backtests?status=active">进行中的回测</a>
-					</Button>
 					<PageActionBar
 						ariaLabel="回测结果操作"
 						actions={backtestActions.map((action) =>
 							action.id === "compare-toggle"
-								? { ...action, label: compareIds.includes(run.runId) ? "移出对比" : "加入对比" }
+								? { ...action, label: sessionCompareIds.includes(run.runId) ? "移出对比" : "加入对比" }
 								: action,
 						)}
 						onOpen={(action) => {
 							if (action === "compare-toggle") {
-								const included = !compareIds.includes(run.runId);
+								const included = !sessionCompareIds.includes(run.runId);
 								const saved = setIncluded(run.runId, included);
 								setCompareNotice(saved ? `${included ? "已加入对比" : "已移出对比"} · ${run.runId}` : "");
+							} else if (action === "compare") {
+								setTab("compare");
 							} else {
 								setCompareNotice("");
 								exportMutation.reset();
@@ -162,52 +290,120 @@ export function BacktestPage() {
 							}
 						}}
 					/>
-					<ContextActions
-						className="flex shrink-0 items-center gap-1.5"
-						contextType="backtest-run"
-						contextId={`${run.runId}:${run.strategyId}@${run.strategyVersion}`}
-						evidenceObjective="复核当前回测运行的报告、净值、基准、成交与审计证据"
-					/>
 				</div>
 			</ShellHeaderExtension>
-			<BacktestUsage report={report} />
-			{backtestReportNotice(run) && <p className="px-4 py-2 text-xs">{backtestReportNotice(run)}</p>}
-			<BacktestRequestPanel key={run.runId} run={run} />
-			<div className="px-4 py-1 text-xs text-(--color-foreground-tertiary)">
-				{comparisonLifetime}
-				{compareError ? <p role="alert">{compareError}</p> : <p role="status">{compareNotice}</p>}
-			</div>
-			<Tabs value={tab} onValueChange={(value) => setTab(value as BacktestTab)} className="min-h-0 flex-1 gap-0">
+
+			<Tabs value={tab} onValueChange={(value) => setTab(value as BacktestDetailTab)} className="min-h-0 flex-1 gap-0">
 				<ObjectHubLayout
-					className="grid-rows-[92px_45px_minmax(0,1fr)_36px]"
+					className="grid-rows-[auto_40px_minmax(0,1fr)_32px]"
 					meta={
 						<div data-testid="backtest-detail-meta" data-info-level="l1" data-info-unit="backtest-meta">
+							{/* Single-line caliber summary bar reclaiming >=75% above-the-fold height for main chart */}
 							<div
 								data-testid="backtest-detail-identity"
-								className="flex h-9 min-w-0 items-center gap-3 overflow-hidden border-b border-(--color-border-subtle) bg-(--color-surface-strip) px-4"
+								className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-1.5 text-xs"
 							>
-								<h1 className="shrink-0 text-sm font-semibold">Backtest {run.runId}</h1>
+								<h1 className="shrink-0 font-semibold text-(--color-foreground)">
+									{run.strategyId}{" "}
+									<span className="font-data font-normal text-(--color-foreground-secondary)">
+										v{run.strategyVersion || "—"}
+									</span>
+								</h1>
 								<StatusBadge label={run.status} variant={statusVariant(run.status)} size="sm" />
-								<span className="shrink-0 font-data text-xs text-(--color-foreground-secondary)">
-									{run.progressPct}%
+								<span className="font-data text-(--color-foreground-secondary) tabular-nums">
+									{report?.periodStart
+										? `${report.periodStart} → ${report.periodEnd}`
+										: `${run.completedDays}/${run.totalDays || "—"} 日`}
 								</span>
-								<span aria-hidden="true" className="h-4 w-px shrink-0 bg-(--color-border-subtle)" />
-								<span className="min-w-0 truncate font-data text-xs text-(--color-foreground-tertiary)">
-									{run.strategyId} · v{run.strategyVersion || "—"} · {run.currentStep || "step 未报告"}
-								</span>
-								<span className="ml-auto shrink-0 font-data text-xs text-(--color-foreground-tertiary)">
-									{run.completedDays}/{run.totalDays || "—"} DAYS
-								</span>
+								{report?.rebalanceFreq && (
+									<span className="font-data text-(--color-foreground-secondary)">调仓 {report.rebalanceFreq}</span>
+								)}
+								{benchmarkLabel && (
+									<span className="font-data text-(--color-foreground-secondary)">基准 {benchmarkLabel}</span>
+								)}
+								{report?.engineVersion && (
+									<span className="font-data text-(--color-foreground-secondary)">引擎 {report.engineVersion}</span>
+								)}
+								{report?.alphaStats && (
+									<span className="font-data text-(--color-foreground-secondary) tabular-nums">
+										费用 {report.alphaStats.totalFees.toFixed(0)} 元
+										{report.alphaStats.totalSlippage != null
+											? ` · 滑点 ${report.alphaStats.totalSlippage.toFixed(0)} 元`
+											: ""}
+									</span>
+								)}
+								{delistingCount > 0 && (
+									<span className="rounded-(--radius-xs) border border-(--color-risk-warning) px-1.5 py-0.5 text-xs text-(--color-risk-warning-fg)">
+										含 {delistingCount} 只退市估值敏感标的
+									</span>
+								)}
+								{reportNotice && <span className="text-(--color-risk-warning-fg)">{reportNotice}</span>}
+								<span className="sr-only">{run.runId}</span>
+
+								<div className="ml-auto flex items-center gap-1.5">
+									{tab !== "compare" && urlCompareIds.length >= 2 && (
+										<Button
+											type="button"
+											size="xs"
+											variant="outline"
+											data-testid="backtest-return-to-compare"
+											onClick={() => setTab("compare")}
+										>
+											← 返回多运行对比
+										</Button>
+									)}
+									{compareError && (
+										<span role="alert" className="text-(--color-risk-critical-fg)">
+											{compareError}
+										</span>
+									)}
+									{compareNotice && (
+										<span role="status" className="text-(--brand-accent)">
+											{compareNotice}
+										</span>
+									)}
+									<Button
+										type="button"
+										size="xs"
+										variant="outline"
+										data-testid="backtest-caliber-popover-trigger"
+										onClick={() => setCaliberOpen(true)}
+									>
+										口径明细与 ID
+									</Button>
+								</div>
 							</div>
-							{hasReport && run.status === "completed" ? (
+
+							{inProgress ? (
+								<div className="p-2">
+									<StageProgressBar
+										title={`正在执行写实回测 (${run.runId})`}
+										currentStage={run.currentStep || "simulating_days"}
+										progressPct={run.progressPct}
+										detailText={`${run.completedDays} / ${run.totalDays || "—"} 交易日`}
+										cancellable
+										cancelling={cancelMutation.isPending}
+										onCancel={() => cancelMutation.mutate()}
+										testId="backtest-live-progress"
+									/>
+								</div>
+							) : hasReport && run.status === "completed" ? (
 								<BacktestKpiStrip jobId={runId} />
 							) : (
-								<p className="px-4 py-2 text-xs">
-									{run.errorMessage ||
-										(run.reportState === "missing"
-											? "原报告不可用，查看请求与冻结来源。"
-											: "运行尚未完成；请求与输入状态见上方。")}
-								</p>
+								<div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 text-xs text-(--color-foreground-secondary)">
+									<span>
+										{run.errorMessage ||
+											(run.reportState === "missing"
+												? "原报告不可用，点右上「口径明细与 ID」查看请求与冻结来源。"
+												: "运行尚未完成；请求与输入状态见「口径明细与 ID」。")}
+									</span>
+									<a
+										href="/research/backtests?status=active"
+										className="shrink-0 font-medium text-(--brand-accent) hover:underline"
+									>
+										进行中的回测
+									</a>
+								</div>
 							)}
 						</div>
 					}
@@ -217,12 +413,18 @@ export function BacktestPage() {
 							data-testid="backtest-detail-tabs"
 							data-info-level="l1"
 							data-info-unit="backtest-tabs"
-							className="h-[45px] border-b border-(--color-border-subtle) bg-(--color-surface-strip) px-4"
+							className="h-10 border-b border-(--color-border-subtle) bg-(--color-surface-strip) px-3"
 						>
 							<TabsList variant="line" className="h-full" aria-label="回测结果视图">
 								<TabsTrigger value="overview">净值</TabsTrigger>
 								<TabsTrigger value="report">收益报告</TabsTrigger>
 								<TabsTrigger value="trades">成交</TabsTrigger>
+								<TabsTrigger value="compare" data-testid="backtest-tab-compare">
+									多运行对比 ({activeCompareIds.length})
+								</TabsTrigger>
+								<TabsTrigger value="sweep" data-testid="backtest-tab-sweep">
+									2D 参数热图
+								</TabsTrigger>
 								<TabsTrigger value="audit">审计证据</TabsTrigger>
 							</TabsList>
 						</nav>
@@ -230,30 +432,34 @@ export function BacktestPage() {
 					main={
 						<>
 							<TabsContent value="overview" className="m-0 h-full min-h-0 overflow-y-auto">
-								<WorkbenchPanel title="净值证据" description="策略与基准资源独立加载；基准缺失不会改写策略净值。">
-									<div data-info-level="l1" data-info-unit="backtest-overview">
+								<WorkbenchPanel
+									title="净值与 Tearsheet"
+									description="策略与基准独立加载；主图优先展示归一净值、水下回撤与防过拟合风险灯。"
+								>
+									<div data-info-level="l1" data-info-unit="backtest-overview" className="space-y-3">
 										{hasReport ? (
 											<>
 												{report && <BacktestRunCoverage report={report} />}
 												<BacktestOverview jobId={runId} />
 											</>
 										) : (
-											<p>
+											<p className="text-xs text-(--color-foreground-secondary)">
 												{run.reportState === "missing" ? "原报告缺失，净值不可用。" : "本次运行尚无完成的净值报告。"}
 											</p>
 										)}
+										<BacktestRequestPanel key={`overview-${run.runId}`} run={run} />
 									</div>
 								</WorkbenchPanel>
 							</TabsContent>
 							<TabsContent value="report" className="m-0 h-full min-h-0 overflow-y-auto">
 								<WorkbenchPanel
 									title={run.status === "completed" ? "收益与统计" : "可信区间收益与统计"}
-									description="仅展示已发布 report 的元数据、Alpha 与成交汇总；年度行为服务端读取时按日历年度派生，本页不重算。"
+									description="仅展示已发布 report 的元数据、Alpha 与成交汇总；年度行为服务端按日历年度派生。"
 								>
 									<div data-info-level="l1" data-info-unit="backtest-returns" className="flex flex-col gap-3">
 										{report && <BacktestRunCoverage report={report} />}
 										{run.reportState === "missing" ? (
-											<p>原报告缺失，收益统计不可用。</p>
+											<p className="text-xs text-(--color-foreground-secondary)">原报告缺失，收益统计不可用。</p>
 										) : (
 											<BacktestReturnsView jobId={runId} />
 										)}
@@ -272,9 +478,9 @@ export function BacktestPage() {
 							<TabsContent value="trades" className="m-0 h-full min-h-0 overflow-y-auto">
 								<WorkbenchPanel
 									title="成交记录"
-									description="标的名称未进入公共契约时保留 instrument ID，不推断证券名称。"
+									description="标的名称未进入公共契约时保留 instrument ID；J/K 切换行，Space 打开联动 K 线分屏。"
 								>
-									<div data-info-level="l1" data-info-unit="backtest-trades">
+									<div data-info-level="l1" data-info-unit="backtest-trades" className="space-y-3">
 										{reportQuery.isLoading ? <p role="status">正在读取费用账单…</p> : null}
 										{reportQuery.error ? (
 											<div role="alert" className="mb-3 text-xs text-(--color-led-danger)">
@@ -286,16 +492,96 @@ export function BacktestPage() {
 										) : null}
 										{reportQuery.data ? <BacktestFeeStatementView statement={reportQuery.data.feeStatement} /> : null}
 										{reportQuery.data ? <BacktestDividends statement={reportQuery.data.dividendStatement} /> : null}
-										<BacktestTrades key={runId} jobId={runId} />
+										<BacktestTrades
+											key={runId}
+											jobId={runId}
+											{...(onOpenTradeQuickChart ? { onOpenQuickChart: onOpenTradeQuickChart } : {})}
+										/>
 									</div>
+								</WorkbenchPanel>
+							</TabsContent>
+							<TabsContent
+								value="compare"
+								data-testid="backtest-compare-tab-panel"
+								className="m-0 h-full min-h-0 overflow-y-auto"
+							>
+								<WorkbenchPanel
+									title="多运行区间与固定日对比台"
+									description="12-03 定案：实/虚/点线型 + 右端直标 + 框选区间（pp 差值）+ 固定日按证券并排逐笔与费用。"
+								>
+									{activeCompareIds.length < 2 ? (
+										<div className="space-y-2 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-4 text-xs text-(--color-foreground-secondary)">
+											<p>
+												当前对比集仅含 {activeCompareIds.length} 笔运行
+												{activeCompareIds.length > 0 ? `（${activeCompareIds.join(" · ")}）` : ""}。请前往{" "}
+												<a href="/research/backtests" className="text-(--brand-accent) underline">
+													回测目录
+												</a>{" "}
+												勾选 2–8 笔运行，或点击顶栏「加入对比」。
+											</p>
+										</div>
+									) : failedCompareRunIds.length > 0 ? (
+										<div
+											role="alert"
+											data-testid="compare-runs-load-error"
+											className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-md) border border-(--color-risk-critical-fg) bg-(--color-surface-1) p-4 text-xs"
+										>
+											<span className="text-(--color-risk-critical-fg)">
+												对比运行元数据读取失败：{failedCompareRunIds.join("、")}。
+											</span>
+											<Button
+												type="button"
+												size="xs"
+												variant="outline"
+												onClick={() => {
+													for (const q of compareRunQueries) void q.refetch();
+												}}
+											>
+												重试加载对比运行
+											</Button>
+										</div>
+									) : compareRuns.length !== activeCompareIds.length ? (
+										<p className="text-xs text-(--color-foreground-secondary)">正在读取所选对比运行元数据…</p>
+									) : (
+										<div className="space-y-4">
+											<BacktestMultiRunCompare
+												runs={compareRuns}
+												initialBaselineId={routeSearch.baseline ?? null}
+												initialVariantId={routeSearch.variant ?? null}
+												initialFromDate={routeSearch.from ?? null}
+												initialToDate={routeSearch.to ?? null}
+												initialPinnedDate={routeSearch.pinnedDate ?? null}
+												suppressContinuePersist={isIndependentTab}
+												onContextChange={setCompareCtx}
+											/>
+											<BacktestJudgmentSection
+												runIds={activeCompareIds}
+												runs={compareRuns}
+												baselineRunId={compareCtx.baselineRunId}
+												variantRunId={compareCtx.variantRunId}
+												selectedStartDate={compareCtx.fromDate || null}
+												selectedEndDate={compareCtx.toDate || null}
+												pinnedDate={compareCtx.pinnedDate}
+											/>
+										</div>
+									)}
+								</WorkbenchPanel>
+							</TabsContent>
+							<TabsContent value="sweep" className="m-0 h-full min-h-0 overflow-y-auto">
+								<WorkbenchPanel
+									title="2D 参数邻域稳健性热图"
+									description="Track 1 向量化 5×5 参数高原热图（统计发散色阶，点击任意格右侧即时联动净值曲线）。"
+								>
+									<BacktestParameterSweep defaultStrategyFamily={run.strategyId} />
 								</WorkbenchPanel>
 							</TabsContent>
 							<TabsContent value="audit" className="m-0 h-full min-h-0 overflow-y-auto">
 								<WorkbenchPanel
-									title="运行审计"
-									description="逐条保留 record type、instrument identity 与原始 payload。"
+									title="运行审计与请求溯源"
+									description="逐条保留 record type、instrument identity、冻结来源与原始 payload。"
 								>
-									<div data-info-level="l1" data-info-unit="backtest-audit">
+									<div data-info-level="l1" data-info-unit="backtest-audit" className="space-y-3">
+										<BacktestRequestPanel key={run.runId} run={run} />
 										<BacktestAuditView jobId={runId} />
 									</div>
 								</WorkbenchPanel>
@@ -307,7 +593,7 @@ export function BacktestPage() {
 							data-testid="backtest-detail-bottom"
 							data-info-level="l1"
 							data-info-unit="backtest-identity"
-							className="flex h-9 min-w-0 items-center gap-3 overflow-hidden border-t border-(--color-border-subtle) bg-(--color-surface-strip) px-4 font-data text-xs text-(--color-foreground-tertiary)"
+							className="flex h-8 min-w-0 items-center gap-3 overflow-hidden border-t border-(--color-border-subtle) bg-(--color-surface-strip) px-3 font-data text-xs text-(--color-foreground-secondary)"
 						>
 							<span className="shrink-0">RUN {run.runId}</span>
 							<span aria-hidden="true">·</span>
@@ -319,26 +605,40 @@ export function BacktestPage() {
 								{report?.periodStart || "期间 未发布"} → {report?.periodEnd || "未发布"}
 							</span>
 							<span className="ml-auto hidden shrink-0 xl:inline">started {run.startedAt || "未报告"}</span>
-							<span className="hidden shrink-0 2xl:inline">completed {run.completedAt || "未完成"}</span>
 						</div>
 					}
 				/>
 			</Tabs>
+
+			{/* Expandable Caliber & Raw Run ID Popover Sheet (keeps first-screen compact) */}
+			<Sheet open={caliberOpen} onOpenChange={setCaliberOpen}>
+				<SheetContent side="right" className="w-full max-w-xl overflow-y-auto">
+					<SheetHeader>
+						<SheetTitle>运行口径明细与原始身份</SheetTitle>
+						<SheetDescription>查看并复制完整 Run ID、数据版本、费用/退市假设及冻结请求证据。</SheetDescription>
+					</SheetHeader>
+					<div className="mt-4 space-y-3 text-xs">
+						<div className="flex items-center justify-between gap-2 rounded-(--radius-sm) border border-(--color-border) bg-(--color-surface-1) px-3 py-2">
+							<code className="break-all font-mono text-(--color-foreground)">{run.runId}</code>
+							<Button type="button" size="xs" variant="outline" onClick={copyRunId}>
+								{copiedId ? "已复制" : "复制 ID"}
+							</Button>
+						</div>
+						<BacktestUsage report={report} />
+						<BacktestRequestPanel key={`sheet-${run.runId}`} run={run} />
+					</div>
+				</SheetContent>
+			</Sheet>
+
 			<BacktestOverlays
 				active={activeOverlay}
-				agentActions={
-					<ContextActions
-						contextType="backtest-run"
-						contextId={`${run.runId}:${run.strategyId}@${run.strategyVersion}`}
-						evidenceObjective="复核当前回测运行的报告、净值、基准、成交与审计证据"
-					/>
-				}
 				onClose={() => setActiveOverlay(null)}
 				onExport={() => exportMutation.mutate()}
 				exportPending={exportMutation.isPending}
 				exportError={exportMutation.error?.message ?? ""}
 				period={`${report?.periodStart ?? "未发布"} → ${report?.periodEnd ?? "未发布"}`}
 				runId={run.runId}
+				strategyId={run.strategyId}
 				strategyIdentity={`${run.strategyId}@${run.strategyVersion}`}
 			/>
 		</section>

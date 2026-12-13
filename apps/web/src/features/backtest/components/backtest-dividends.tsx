@@ -1,3 +1,4 @@
+import { DittoTable, type DittoTableColumn } from "@/components/data";
 import type { BacktestDividendStatement } from "../types";
 
 const money = (value: number) => value.toLocaleString("zh-CN", { maximumFractionDigits: 6 });
@@ -16,9 +17,105 @@ const labels: Record<string, string> = {
 	share_conversion: "份额折算（数量重标定）",
 };
 
+type BalanceRow = BacktestDividendStatement["balances"][number];
+interface PositionBalanceRow {
+	readonly key: string;
+	readonly day: string;
+	readonly symbol: string;
+	readonly quantity: number;
+	readonly availableQuantity: number;
+	readonly lockedQuantity: number;
+	readonly averageCost: number;
+	readonly totalCost: number;
+}
+
+const BALANCE_COLUMNS: readonly DittoTableColumn<BalanceRow>[] = [
+	{
+		id: "day",
+		header: "日期",
+		sticky: true,
+		alwaysVisible: true,
+		sortable: true,
+		sortKey: "day",
+		render: (row) => <span className="font-data font-medium">{row.day}</span>,
+	},
+	{ id: "cash", header: "现金", numeric: true, sortKey: "cash", render: (r) => money(r.cash) },
+	{
+		id: "available",
+		header: "可用现金",
+		numeric: true,
+		sortKey: "available",
+		render: (r) => money(r.available),
+	},
+	{
+		id: "receivable",
+		header: "应收",
+		numeric: true,
+		sortKey: "receivable",
+		render: (r) => money(r.receivable),
+	},
+	{ id: "tax", header: "待扣税", numeric: true, sortKey: "tax", render: (r) => money(r.tax) },
+	{ id: "market", header: "持仓市值", numeric: true, sortKey: "market", render: (r) => money(r.market) },
+	{ id: "nav", header: "净资产", numeric: true, sortKey: "nav", render: (r) => money(r.nav) },
+];
+
+const POSITION_COLUMNS: readonly DittoTableColumn<PositionBalanceRow>[] = [
+	{
+		id: "day",
+		header: "日期",
+		sticky: true,
+		alwaysVisible: true,
+		sortable: true,
+		sortKey: "day",
+		render: (r) => <span className="font-data font-medium">{r.day}</span>,
+	},
+	{ id: "symbol", header: "证券", alwaysVisible: true, sortKey: "symbol", render: (r) => r.symbol },
+	{ id: "quantity", header: "总份额（股/份）", numeric: true, sortKey: "quantity", render: (r) => r.quantity },
+	{
+		id: "availableQuantity",
+		header: "可卖（股/份）",
+		numeric: true,
+		sortKey: "availableQuantity",
+		render: (r) => r.availableQuantity,
+	},
+	{
+		id: "lockedQuantity",
+		header: "未可卖（股/份）",
+		numeric: true,
+		sortKey: "lockedQuantity",
+		render: (r) => r.lockedQuantity,
+	},
+	{
+		id: "averageCost",
+		header: "平均成本（元/股或份）",
+		numeric: true,
+		sortKey: "averageCost",
+		render: (r) => money(r.averageCost),
+	},
+	{
+		id: "totalCost",
+		header: "总成本（元）",
+		numeric: true,
+		sortKey: "totalCost",
+		render: (r) => money(r.totalCost),
+	},
+];
+
 export function BacktestDividends({ statement }: { readonly statement: BacktestDividendStatement | null | undefined }) {
 	if (!statement)
 		return <p className="mb-3 text-xs text-(--color-foreground-secondary)">本报告没有已保存的分红与送转事件。</p>;
+	const positionRows: PositionBalanceRow[] = statement.balances.flatMap((row) =>
+		row.positions.map((position) => ({
+			key: `${row.day}-${position.instrumentId}`,
+			day: row.day,
+			symbol: position.symbol,
+			quantity: position.quantity,
+			availableQuantity: position.availableQuantity,
+			lockedQuantity: position.lockedQuantity,
+			averageCost: position.averageCost,
+			totalCost: position.totalCost,
+		})),
+	);
 	return (
 		<details className="mb-3 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-3 text-xs">
 			<summary className="cursor-pointer rounded-(--radius-sm) font-medium focus-visible:outline-2 focus-visible:outline-offset-4">
@@ -70,68 +167,25 @@ export function BacktestDividends({ statement }: { readonly statement: BacktestD
 				))}
 			</ul>
 			{/* biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard users scroll the daily accounting table. */}
-			<section className="overflow-x-auto" aria-label="分红每日对账滚动区域" tabIndex={0}>
-				<table aria-label="分红每日对账" className="w-full whitespace-nowrap text-left font-data">
-					<thead>
-						<tr>
-							{["日期", "现金", "可用现金", "应收", "待扣税", "持仓市值", "净资产"].map((label) => (
-								<th key={label} scope="col" className="p-2">
-									{label}
-								</th>
-							))}
-						</tr>
-					</thead>
-					<tbody>
-						{statement.balances.map((row) => (
-							<tr key={row.day}>
-								<th scope="row" className="p-2">
-									{row.day}
-								</th>
-								{[row.cash, row.available, row.receivable, row.tax, row.market, row.nav].map((value, index) => (
-									<td key={["cash", "available", "receivable", "tax", "market", "nav"][index]} className="p-2">
-										{money(value)}
-									</td>
-								))}
-							</tr>
-						))}
-					</tbody>
-				</table>
-				<table aria-label="持仓每日份额与成本" className="mt-3 w-full whitespace-nowrap text-left font-data">
-					<thead>
-						<tr>
-							{[
-								"日期",
-								"证券",
-								"总份额（股/份）",
-								"可卖（股/份）",
-								"未可卖（股/份）",
-								"平均成本（元/股或份）",
-								"总成本（元）",
-							].map((label) => (
-								<th key={label} scope="col" className="p-2">
-									{label}
-								</th>
-							))}
-						</tr>
-					</thead>
-					<tbody>
-						{statement.balances.flatMap((row) =>
-							row.positions.map((position) => (
-								<tr key={`${row.day}-${position.instrumentId}`}>
-									<th scope="row" className="p-2">
-										{row.day}
-									</th>
-									<td className="p-2">{position.symbol}</td>
-									<td className="p-2">{position.quantity}</td>
-									<td className="p-2">{position.availableQuantity}</td>
-									<td className="p-2">{position.lockedQuantity}</td>
-									<td className="p-2">{money(position.averageCost)}</td>
-									<td className="p-2">{money(position.totalCost)}</td>
-								</tr>
-							)),
-						)}
-					</tbody>
-				</table>
+			<section className="space-y-3 overflow-x-auto" aria-label="分红每日对账滚动区域" tabIndex={0}>
+				<DittoTable
+					tableId="backtest-dividend-balances"
+					caption="分红每日对账"
+					tableAriaLabel="分红每日对账"
+					rows={statement.balances}
+					columns={BALANCE_COLUMNS}
+					getRowKey={(row) => row.day}
+					showPresetBar={false}
+				/>
+				<DittoTable
+					tableId="backtest-dividend-positions"
+					caption="持仓每日份额与成本"
+					tableAriaLabel="持仓每日份额与成本"
+					rows={positionRows}
+					columns={POSITION_COLUMNS}
+					getRowKey={(row) => row.key}
+					showPresetBar={false}
+				/>
 			</section>
 		</details>
 	);

@@ -48,8 +48,71 @@ export interface BacktestAlphaStats {
 	readonly totalTurnover: number;
 	readonly avgTurnoverPerRebalance: number;
 	readonly totalFees: number;
+	readonly totalSlippage?: number | null;
 	readonly netReturnAfterCost: number;
 	readonly costDrag: number;
+}
+
+export interface DrawdownAnatomyItem {
+	readonly rank: number;
+	readonly peakDate: string;
+	readonly troughDate: string;
+	readonly recoveryDate: string | null;
+	readonly depthPct: number;
+	readonly underwaterDays: number;
+	readonly topDragInstrument: string | null;
+}
+
+export interface MonthlyReturnRow {
+	readonly year: number;
+	readonly months: Readonly<Record<string, number | null>>;
+	readonly ytdPct: number;
+}
+
+export interface RollingMetricPoint {
+	readonly tradeDate: string;
+	readonly rollingSharpe60d: number | null;
+	readonly rollingSharpe120d: number | null;
+	readonly rollingBeta60d: number | null;
+	readonly rollingExcess60dPct: number | null;
+}
+
+export interface RegimePerformanceRow {
+	readonly regime: string;
+	readonly days: number;
+	readonly annualReturnPct: number;
+	readonly annualVolatilityPct: number;
+	readonly sharpe: number;
+	readonly maxDrawdownPct: number;
+	readonly winRatePct: number;
+}
+
+export interface CapacityCurvePoint {
+	readonly capitalCny: number;
+	readonly annualReturnPct: number;
+	readonly sharpe: number;
+	readonly maxDrawdownPct: number;
+	readonly costDragPct: number;
+	readonly advCappedOrders: number;
+}
+
+export interface TearsheetAnalytics {
+	readonly topDrawdowns: readonly DrawdownAnatomyItem[];
+	readonly monthlyReturns: readonly MonthlyReturnRow[];
+	readonly rollingMetrics: readonly RollingMetricPoint[];
+	readonly regimePerformance: readonly RegimePerformanceRow[];
+	readonly capacityCurve: readonly CapacityCurvePoint[];
+}
+
+export interface BacktestCostConfigInput {
+	readonly commissionRate: number;
+	readonly commissionMin: number;
+	readonly stampDutyRate: number;
+	readonly slippageBps: number;
+	readonly impactModel: "none" | "volume_share" | "square_root";
+	readonly impactY?: number | null;
+	readonly maxAdvParticipation?: number | null;
+	readonly priceMode?: "close" | "next_open" | "next_vwap" | null;
 }
 
 export interface BacktestTradeStats {
@@ -277,6 +340,10 @@ export interface BacktestReport {
 	readonly usageContext: BacktestUsageContext | null;
 	readonly strategyPromotion: Readonly<Record<string, unknown>> | null;
 	readonly pitPolicy: Readonly<Record<string, unknown>> | null;
+	readonly tearsheetAnalytics?: TearsheetAnalytics | null;
+	readonly trialCount?: number | null;
+	readonly dsr?: number | null;
+	readonly pbo?: number | null;
 }
 
 export interface BacktestUsageContext {
@@ -313,6 +380,7 @@ export interface BacktestBenchmark {
 export interface BacktestTradeRecord {
 	readonly tradeDate: string;
 	readonly instrumentId: number;
+	readonly symbol?: string | null;
 	readonly direction: string;
 	readonly entryDate: string;
 	readonly exitDate: string;
@@ -320,6 +388,11 @@ export interface BacktestTradeRecord {
 	readonly exitPrice: number;
 	readonly quantity: number;
 	readonly pnl: number;
+	readonly commission?: number | null;
+	readonly stampDuty?: number | null;
+	readonly transferFee?: number | null;
+	readonly slippage?: number | null;
+	readonly totalFee?: number | null;
 }
 
 export interface BacktestAuditRecord {

@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { type ManualAccountEvent, type ManualEventBody, recordManualAccountEvent } from "../api/manual-accounts";
 import { downloadTextBlob } from "../lib/download";
@@ -226,96 +227,109 @@ export function ManualStatementImportPanel({
 							存在未闭合引号：错误行之后的剩余内容未解析，修复后重新预览。
 						</p>
 					)}
-					<div className="overflow-x-auto">
-						<table className="w-full min-w-[720px] text-left text-xs">
-							<thead className="bg-(--color-surface-strip) text-(--color-foreground-tertiary)">
-								<tr>
-									<th scope="col" className="px-2 py-2 font-medium">
-										入账
-									</th>
-									<th scope="col" className="px-2 py-2 font-medium">
-										行
-									</th>
-									<th scope="col" className="px-2 py-2 font-medium">
-										类型
-									</th>
-									<th scope="col" className="px-2 py-2 font-medium">
-										日期
-									</th>
-									<th scope="col" className="px-2 py-2 font-medium">
-										总额
-									</th>
-									<th scope="col" className="px-2 py-2 font-medium">
-										费用 / 税费
-									</th>
-									<th scope="col" className="px-2 py-2 font-medium">
-										数量
-									</th>
-									<th scope="col" className="px-2 py-2 font-medium">
-										Instrument
-									</th>
-									<th scope="col" className="px-2 py-2 font-medium">
-										状态
-									</th>
-								</tr>
-							</thead>
-							<tbody>
-								{preview.rows.map((row) => {
-									const duplicate = row.kind === "valid" ? preview.duplicates.get(row.rowIndex) : undefined;
-									return (
-										<tr
-											key={row.rowIndex}
-											className={`border-t border-(--color-border-subtle) ${row.kind === "error" ? "bg-(--color-risk-warning-bg) text-(--color-risk-warning-fg)" : "text-(--color-foreground)"}`}
-										>
-											<td className="px-2 py-2">
-												{row.kind === "valid" ? (
-													<input
-														aria-label={`排除第 ${row.lineNumber} 行`}
-														type="checkbox"
-														checked={!excluded.has(row.rowIndex)}
-														onChange={(event) => {
-															const next = new Set(excluded);
-															if (event.currentTarget.checked) next.delete(row.rowIndex);
-															else next.add(row.rowIndex);
-															setExcluded(next);
-														}}
-													/>
-												) : (
-													<span aria-hidden="true">—</span>
-												)}
-											</td>
-											<td className="px-2 py-2 font-data">{row.lineNumber}</td>
-											{row.kind === "valid" ? (
-												<>
-													<td className="px-2 py-2 font-semibold">{EVENT_LABELS[row.eventType] ?? row.eventType}</td>
-													<td className="px-2 py-2 font-data">{row.tradeDate}</td>
-													<td className="px-2 py-2 text-right font-data tabular-nums">{money(row.grossAmount)}</td>
-													<td className="px-2 py-2 text-right font-data tabular-nums">
-														{money(row.fees)} / {money(row.tax)}
-													</td>
-													<td className="px-2 py-2 text-right font-data tabular-nums">{row.quantity}</td>
-													<td className="px-2 py-2 font-data">{row.instrumentId === null ? "—" : row.instrumentId}</td>
-													<td className="px-2 py-2">
-														{duplicate === undefined ? (
-															<span className="text-(--color-status-healthy-fg)">可入账</span>
-														) : (
-															<span className="text-(--color-risk-warning-fg)">
-																疑似重复（{duplicate === "ledger" ? "与账本已有事件一致" : "与文件内更早一行一致"}）
-															</span>
-														)}
-													</td>
-												</>
-											) : (
-												<td colSpan={7} className="px-2 py-2">
-													解析失败：{row.message}
-												</td>
-											)}
-										</tr>
-									);
-								})}
-							</tbody>
-						</table>
-					</div>
+					<DittoTable
+						tableId="manual-statement-import-preview"
+						caption="对账单导入预览"
+						tableAriaLabel="对账单导入预览"
+						rows={preview.rows}
+						columns={
+							[
+								{
+									id: "include",
+									header: "入账",
+									sticky: true,
+									alwaysVisible: true,
+									render: (row) =>
+										row.kind === "valid" ? (
+											<input
+												aria-label={`排除第 ${row.lineNumber} 行`}
+												type="checkbox"
+												checked={!excluded.has(row.rowIndex)}
+												onChange={(event) => {
+													const next = new Set(excluded);
+													if (event.currentTarget.checked) next.delete(row.rowIndex);
+													else next.add(row.rowIndex);
+													setExcluded(next);
+												}}
+											/>
+										) : (
+											<span aria-hidden="true">—</span>
+										),
+								},
+								{
+									id: "line",
+									header: "行",
+									numeric: true,
+									sortKey: "lineNumber",
+									render: (row) => <span className="font-data">{row.lineNumber}</span>,
+								},
+								{
+									id: "type",
+									header: "类型",
+									render: (row) =>
+										row.kind === "valid" ? (
+											<span className="font-semibold">{EVENT_LABELS[row.eventType] ?? row.eventType}</span>
+										) : (
+											<span className="font-medium text-(--color-risk-warning-fg)">解析失败</span>
+										),
+								},
+								{
+									id: "date",
+									header: "日期",
+									render: (row) => <span className="font-data">{row.kind === "valid" ? row.tradeDate : "—"}</span>,
+								},
+								{
+									id: "gross",
+									header: "总额",
+									numeric: true,
+									render: (row) => (row.kind === "valid" ? money(row.grossAmount) : "—"),
+								},
+								{
+									id: "fees",
+									header: "费用 / 税费",
+									numeric: true,
+									render: (row) => (row.kind === "valid" ? `${money(row.fees)} / ${money(row.tax)}` : "—"),
+								},
+								{
+									id: "quantity",
+									header: "数量",
+									numeric: true,
+									render: (row) => (row.kind === "valid" ? row.quantity : "—"),
+								},
+								{
+									id: "instrument",
+									header: "Instrument",
+									render: (row) => (
+										<span className="font-data">
+											{row.kind === "valid" ? (row.instrumentId === null ? "—" : row.instrumentId) : "—"}
+										</span>
+									),
+								},
+								{
+									id: "status",
+									header: "状态",
+									render: (row) => {
+										if (row.kind === "error") {
+											return <span>解析失败：{row.message}</span>;
+										}
+										const duplicate = preview.duplicates.get(row.rowIndex);
+										return duplicate === undefined ? (
+											<span className="text-(--color-status-healthy-fg)">可入账</span>
+										) : (
+											<span className="text-(--color-risk-warning-fg)">
+												疑似重复（{duplicate === "ledger" ? "与账本已有事件一致" : "与文件内更早一行一致"}）
+											</span>
+										);
+									},
+								},
+							] satisfies readonly DittoTableColumn<(typeof preview.rows)[number]>[]
+						}
+						getRowKey={(row) => String(row.rowIndex)}
+						getRowClassName={(row) =>
+							row.kind === "error" ? "bg-(--color-risk-warning-bg) text-(--color-risk-warning-fg)" : undefined
+						}
+						showPresetBar={false}
+					/>
 					<div className="flex flex-wrap items-center gap-3">
 						<Button
 							type="button"

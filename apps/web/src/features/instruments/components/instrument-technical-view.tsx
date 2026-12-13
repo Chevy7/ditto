@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect } from "react";
+import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { StatusBadge } from "@/components/status";
 import { IdentityText } from "@/components/ui/identity-text";
@@ -220,42 +221,68 @@ export function InstrumentTechnicalView({
 							<h3 className="font-semibold">指标矩阵</h3>
 							<span className="text-[11px] text-(--color-foreground-tertiary)">固定 v1 注册表 · warm-up 显式呈现</span>
 						</div>
-						<div className="overflow-x-auto">
-							<table className="w-full text-left text-xs">
-								<thead className="bg-(--color-surface-strip) text-(--color-foreground-tertiary)">
-									<tr>
-										<th className="px-4 py-2">Timeframe</th>
-										<th className="px-4 py-2">Indicator</th>
-										<th className="px-4 py-2">Value</th>
-										<th className="px-4 py-2">Window</th>
-										<th className="px-4 py-2">Version</th>
-										<th className="px-4 py-2">State</th>
-									</tr>
-								</thead>
-								<tbody className="divide-y divide-(--color-border-subtle)">
-									{snapshot.readings.map((reading) => (
-										<tr key={`${reading.timeframe}-${reading.name}`}>
-											<td className="px-4 py-2 font-mono uppercase">{reading.timeframe}</td>
-											<td className="px-4 py-2 font-medium">{reading.name}</td>
-											<td className="px-4 py-2 font-mono">
-												<ReadingValue reading={reading} />
-											</td>
-											<td className="px-4 py-2 font-mono">{reading.window ?? "—"}</td>
-											<td className="px-4 py-2 font-mono text-(--color-foreground-tertiary)">
-												{reading.indicator_version}
-											</td>
-											<td className="px-4 py-2">
-												<StatusBadge
-													label={reading.status}
-													size="sm"
-													variant={reading.status === "ready" ? "healthy" : "warning"}
-												/>
-											</td>
-										</tr>
-									))}
-								</tbody>
-							</table>
-						</div>
+						<DittoTable
+							tableId="instrument-technical-readings"
+							caption="指标矩阵"
+							tableAriaLabel="指标矩阵"
+							rows={snapshot.readings}
+							columns={
+								[
+									{
+										id: "timeframe",
+										header: "Timeframe",
+										sticky: true,
+										alwaysVisible: true,
+										sortable: true,
+										sortKey: "timeframe",
+										render: (r) => <span className="font-mono uppercase">{r.timeframe}</span>,
+									},
+									{
+										id: "name",
+										header: "Indicator",
+										alwaysVisible: true,
+										sortable: true,
+										sortKey: "name",
+										render: (r) => <span className="font-medium">{r.name}</span>,
+									},
+									{
+										id: "value",
+										header: "Value",
+										render: (r) => (
+											<span className="font-mono">
+												<ReadingValue reading={r} />
+											</span>
+										),
+									},
+									{
+										id: "window",
+										header: "Window",
+										numeric: true,
+										sortKey: "window",
+										render: (r) => <span className="font-mono">{r.window ?? "—"}</span>,
+									},
+									{
+										id: "version",
+										header: "Version",
+										sortKey: "indicator_version",
+										render: (r) => (
+											<span className="font-mono text-(--color-foreground-secondary)">{r.indicator_version}</span>
+										),
+									},
+									{
+										id: "status",
+										header: "State",
+										sortable: true,
+										sortKey: "status",
+										render: (r) => (
+											<StatusBadge label={r.status} size="sm" variant={r.status === "ready" ? "healthy" : "warning"} />
+										),
+									},
+								] satisfies readonly DittoTableColumn<Reading>[]
+							}
+							getRowKey={(r) => `${r.timeframe}-${r.name}`}
+							showPresetBar={false}
+						/>
 					</section>
 				</main>
 

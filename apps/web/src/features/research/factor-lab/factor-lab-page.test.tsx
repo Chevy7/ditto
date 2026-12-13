@@ -1,0 +1,479 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useQueryClockStore } from "@/features/shell";
+import * as factorLabApi from "../api/factor-lab";
+import { parseDslErrorLocation, tokenizeDslExpression } from "./dsl-syntax";
+import { FactorLabPage } from "./factor-lab-page";
+import { loadScratchpadHistory, readStrategyBlock2Draft, SCRATCHPAD_STORAGE_KEY } from "./scratchpad-storage";
+
+const mockNavigate = vi.fn();
+
+vi.mock("@tanstack/react-router", () => ({
+	useNavigate: () => mockNavigate,
+}));
+
+vi.mock("@/components/chart", () => ({
+	ChartCockpit: ({ chartId, ariaLabel }: { chartId: string; ariaLabel: string }) => (
+		<section data-testid={`mock-chart-${chartId}`} aria-label={ariaLabel} />
+	),
+}));
+
+let mockUniverseMembersData: readonly { readonly instrumentId: number }[] = [{ instrumentId: 1 }, { instrumentId: 2 }];
+
+vi.mock("../hooks/use-universes", () => ({
+	useUniverses: () => ({
+		isLoading: false,
+		isError: false,
+		data: [{ universeId: "hs300", name: "沪深300", universeType: "index", description: "", sourceRef: "" }],
+	}),
+	useUniverseMembers: () => ({ isLoading: false, isError: false, data: mockUniverseMembersData }),
+	useUniverseCommands: () => ({ create: { mutate: vi.fn(), isPending: false, isError: false, error: null } }),
+}));
+
+vi.mock("../hooks/use-factor-catalog", () => ({
+	useFactorCatalog: () => ({
+		isLoading: false,
+		isError: false,
+		data: [
+			{
+				factorId: "etf_slope_r2_momentum_20d",
+				expression: "ts_slope(etf.close, 20) * ts_r2(etf.close, 20)",
+				lanes: ["etf"],
+				lookback: "20 days",
+				pitRequirement: "POST_CLOSE",
+				diagnosticPreview: {
+					rankIc: 0.048,
+					icIr: 0.72,
+					sharpe: 1.4,
+					turnover: 0.18,
+					decay: 5,
+					coverage: 0.99,
+					universe: "etf_core",
+					status: "ready",
+				},
+			},
+		],
+	}),
+}));
+
+const MOCK_EVAL_RESULT: factorLabApi.FactorEvaluateResult = {
+	expression: "ts_slope(etf.close, 20) * ts_r2(etf.close, 20)",
+	dependencies: ["etf.close"],
+	lookback: 20,
+	elapsedMs: 380,
+	nDates: 244,
+	avgCrossSection: 120,
+	latestDate: "2024-11-15",
+	maskSummary: {
+		totalRows: 30000,
+		eligibleRows: 28500,
+		excludedSt: 500,
+		excludedSuspended: 400,
+		excludedNewListing: 200,
+		excludedOneWordLimit: 100,
+		excludedBoard: 150,
+		excludedLowAdv: 150,
+		excludedUnlock: 0,
+		excludedHolderReduce: 0,
+		excludedEarningsLoss: 0,
+	},
+	meanRankIc: 0.051,
+	icStd: 0.072,
+	icIr: 0.71,
+	icTStat: 3.4,
+	icWinRate: 0.63,
+	meanPearsonIc: 0.048,
+	longOnlyTopAnnualReturn: 0.21,
+	longOnlyExcessAnnual: 0.125,
+	longOnlyNetExcessAnnual: 0.104,
+	longOnlyExcessSharpe: 1.48,
+	avgTopTurnover: 0.22,
+	monotonicity: 0.92,
+	dates: ["2024-11-14", "2024-11-15"],
+	icSeries: [
+		{ tradeDate: "2024-11-14", ic: 0.04, rollingIr: 0.65 },
+		{ tradeDate: "2024-11-15", ic: 0.06, rollingIr: 0.71 },
+	],
+	monthlyIc: [
+		{ year: 2024, month: 10, days: 18, meanIc: -0.02 },
+		{ year: 2024, month: 11, days: 11, meanIc: 0.06 },
+	],
+	quantiles: [
+		{ quantile: 1, annualReturn: -0.04, meanPeriodReturn: -0.001, avgCount: 24 },
+		{ quantile: 5, annualReturn: 0.21, meanPeriodReturn: 0.004, avgCount: 24 },
+	],
+	quantileNav: { Q1: [1, 0.99], Q5: [1, 1.03] },
+	longOnlyExcessNav: [1, 1.02],
+	longOnlyNetExcessNav: [1, 1.015],
+	horizonDecay: [
+		{ horizon: 1, meanIc: 0.032, icIr: 0.45, longOnlyExcessAnnual: 0.08 },
+		{ horizon: 5, meanIc: 0.051, icIr: 0.71, longOnlyExcessAnnual: 0.125 },
+		{ horizon: 10, meanIc: 0.046, icIr: 0.66, longOnlyExcessAnnual: 0.11 },
+	],
+	rankAutocorrelation: [
+		{ lag: 1, autocorr: 0.89 },
+		{ lag: 5, autocorr: 0.74 },
+	],
+	regimeIc: [
+		{ regime: "低波上行", meanIc: 0.062, icIr: 0.84, longOnlyExcessAnnual: 0.14, days: 140 },
+		{ regime: "高波震荡", meanIc: -0.012, icIr: -0.18, longOnlyExcessAnnual: -0.02, days: 104 },
+	],
+	topHoldings: [
+		{
+			instrumentId: 101,
+			tsCode: "510300.SH",
+			name: "沪深300ETF",
+			industry: "宽基ETF",
+			factorValue: 2.45,
+			close: 4.12,
+			circMv: 3.2e11,
+			pctChange: 1.24,
+		},
+	],
+	bottomHoldings: [
+		{
+			instrumentId: 102,
+			tsCode: "512100.SH",
+			name: "中证1000ETF",
+			industry: "宽基ETF",
+			factorValue: -1.88,
+			close: 2.34,
+			circMv: 4.8e10,
+			pctChange: -0.75,
+		},
+	],
+	industryDeviations: [{ label: "电子", topWeight: 0.25, universeWeight: 0.12, deviation: 0.13 }],
+	mcapDeviations: [{ label: "小市值", topWeight: 0.4, universeWeight: 0.22, deviation: 0.18 }],
+};
+
+function renderWithQuery(ui: ReactNode) {
+	const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+	return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
+}
+
+describe("FactorLabPage v2 (Batch 2B)", () => {
+	beforeEach(() => {
+		vi.restoreAllMocks();
+		window.localStorage.clear();
+		mockNavigate.mockReset();
+		mockUniverseMembersData = [{ instrumentId: 1 }, { instrumentId: 2 }];
+		useQueryClockStore.setState({ mode: "live", asOfDate: null, phase: "POST_CLOSE" });
+
+		vi.spyOn(factorLabApi, "fetchFactorSchemaDictionary").mockResolvedValue({
+			fields: [
+				{
+					name: "eq.close",
+					namespace: "eq",
+					label: "收盘价",
+					unit: "CNY",
+					dataset: "equity_daily",
+					wave: "W1",
+					pitRule: "POST_CLOSE",
+				},
+			],
+			operators: [
+				{
+					name: "ts_slope",
+					category: "ts",
+					signature: "ts_slope(x, w)",
+					description: "滚动 OLS 斜率",
+					minArgs: 2,
+					maxArgs: 2,
+				},
+			],
+		});
+		vi.spyOn(factorLabApi, "fetchFactorPresets").mockResolvedValue([
+			{
+				presetId: "etf-slope-r2",
+				name: "ETF 斜率×R²动量",
+				expression: "ts_slope(etf.close, 20) * ts_r2(etf.close, 20)",
+				description: "经典动量质量配方",
+				assetClass: "etf",
+				holdingPeriod: 5,
+				nQuantiles: 5,
+			},
+			{
+				presetId: "small-cap-rev",
+				name: "小市值反转",
+				expression: "-cs_rank(eq.close / ts_delay(eq.close, 10) - 1)",
+				description: "10日反转",
+				assetClass: "stock",
+				holdingPeriod: 5,
+				nQuantiles: 5,
+			},
+		]);
+	});
+
+	it("inserts fields from collapsible dictionary, runs preset evaluation, links horizon decay, and uses isolated statistics palette", async () => {
+		const evalSpy = vi.spyOn(factorLabApi, "evaluateFactorExpression").mockResolvedValue(MOCK_EVAL_RESULT);
+		const onOpenQuickChart = vi.fn();
+
+		renderWithQuery(<FactorLabPage onOpenQuickChart={onOpenQuickChart} />);
+
+		// Dictionary click inserts field at cursor
+		const fieldBtn = await screen.findByTestId("factor-insert-field-eq.close");
+		fireEvent.mouseEnter(fieldBtn);
+		expect(screen.getByTestId("factor-dict-doc-hint")).toHaveTextContent("POST_CLOSE");
+		fireEvent.click(fieldBtn);
+		expect((screen.getByLabelText(/Polars 跨表 DSL 表达式/u) as HTMLTextAreaElement).value).toContain("eq.close");
+
+		// Click cold-start classic preset -> immediate evaluation
+		const presetBtn = await screen.findByTestId("factor-preset-etf-slope-r2");
+		fireEvent.click(presetBtn);
+
+		await waitFor(() => expect(screen.getByTestId("factor-quadrant-diagnostics")).toBeInTheDocument());
+		expect(evalSpy).toHaveBeenCalledTimes(1);
+		expect(screen.getByTestId("factor-monthly-ic-heatmap")).toHaveAttribute("data-palette", "statistics-diverging");
+		expect(screen.getByTestId("factor-regime-ic-heatmap")).toHaveAttribute("data-palette", "statistics-diverging");
+		expect(document.body.textContent).not.toContain("红正绿负");
+
+		// Click horizon H=10d on decay card -> triggers re-evaluation with holdingPeriod=10
+		fireEvent.click(screen.getByTestId("factor-decay-horizon-10"));
+		await waitFor(() => expect(evalSpy).toHaveBeenCalledTimes(2));
+		expect(evalSpy.mock.calls[1]?.[0].holdingPeriod).toBe(10);
+
+		// Cross-section Top 20 -> Space opens linked quick-chart split
+		const row = screen.getByText("510300.SH").closest("tr")!;
+		fireEvent.click(row);
+		fireEvent.keyDown(row, { key: " " });
+		expect(onOpenQuickChart).toHaveBeenCalledWith(expect.objectContaining({ tsCode: "510300.SH" }));
+		expect(screen.getByTestId("factor-industry-deviation")).toHaveTextContent("+13.0 pp");
+
+		// Scratchpad recorded runs and restores on click
+		fireEvent.click(screen.getByTestId("factor-subtab-scratchpad"));
+		expect(screen.getByTestId("factor-scratchpad-panel")).toBeInTheDocument();
+		const restoreButtons = screen.getAllByRole("button", { name: "回退恢复" });
+		expect(restoreButtons.length).toBeGreaterThanOrEqual(1);
+	});
+
+	it("renders inline line:col error, runs correlation & combiner Drop-One, and hands off Block 2 draft", async () => {
+		const evalSpy = vi
+			.spyOn(factorLabApi, "evaluateFactorExpression")
+			.mockRejectedValueOnce(new Error("Syntax error at line 1, col 12: unexpected token"))
+			.mockResolvedValueOnce(MOCK_EVAL_RESULT);
+		const corrSpy = vi.spyOn(factorLabApi, "computeFactorCorrelationMatrix").mockResolvedValue({
+			factorNames: ["current_factor", "etf-slope-r2"],
+			matrix: [
+				[1, 0.78],
+				[0.78, 1],
+			],
+			nDates: 244,
+		});
+		const combineSpy = vi.spyOn(factorLabApi, "combineFactors").mockResolvedValue({
+			method: "sequential_orthogonalize",
+			weights: { current_factor: 0.55, "etf-slope-r2": 0.45 },
+			compositeIc: 0.064,
+			compositeIr: 0.91,
+			compositeLongOnlyExcess: 0.15,
+			nDates: 244,
+			dropOne: [
+				{
+					factorName: "current_factor",
+					weight: 0.55,
+					fullIc: 0.064,
+					withoutIc: 0.041,
+					deltaIc: 0.023,
+					fullIr: 0.91,
+					withoutIr: 0.62,
+					deltaIr: 0.29,
+					fullLongOnlyExcess: 0.15,
+					withoutLongOnlyExcess: 0.1,
+					deltaLongOnlyExcess: 0.05,
+				},
+			],
+			block2Draft: {
+				combineMethod: "sequential_orthogonalize",
+				assetClass: "stock",
+				factors: [{ name: "current_factor", expression: "eq.close", weight: 0.55 }],
+				holdingPeriod: 5,
+				compositeExpression: "0.55 * eq.close",
+			},
+		});
+
+		useQueryClockStore.setState({ mode: "historical", asOfDate: "2024-10-31", phase: "POST_CLOSE" });
+		renderWithQuery(<FactorLabPage />);
+
+		expect(screen.getByTestId("factor-clock-cutoff")).toHaveTextContent("2024-10-31");
+
+		// Trigger via Cmd+Enter -> shows inline line:col error
+		const textarea = screen.getByLabelText(/Polars 跨表 DSL 表达式/u);
+		fireEvent.keyDown(textarea, { key: "Enter", metaKey: true });
+		await waitFor(() => expect(screen.getByTestId("factor-dsl-error")).toHaveTextContent("第 1 行，第 12 列"));
+		expect(evalSpy.mock.calls[0]?.[0].asOfDate).toBe("2024-10-31");
+
+		// Re-run succeeds -> run correlation & combiner
+		fireEvent.click(screen.getByTestId("factor-eval-run"));
+		await waitFor(() => expect(screen.getByTestId("factor-quadrant-diagnostics")).toBeInTheDocument());
+
+		fireEvent.click(screen.getByTestId("factor-run-correlation"));
+		await waitFor(() => expect(corrSpy).toHaveBeenCalledTimes(1));
+		expect(screen.getByTestId("factor-correlation-matrix")).toHaveTextContent("发现 1 对高共线因子");
+
+		fireEvent.click(screen.getByTestId("factor-subtab-combiner"));
+		fireEvent.click(screen.getByTestId("combiner-method-sequential_orthogonalize"));
+		fireEvent.click(screen.getByTestId("factor-run-combine"));
+		await waitFor(() => expect(combineSpy).toHaveBeenCalledTimes(1));
+		expect(screen.getByTestId("factor-combine-result")).toHaveTextContent("+0.0230");
+
+		fireEvent.click(screen.getByTestId("factor-send-block2"));
+		expect(readStrategyBlock2Draft()?.combineMethod).toBe("sequential_orthogonalize");
+		expect(mockNavigate).toHaveBeenCalledWith({ to: "/research/strategies" });
+	});
+
+	it("opens Catalog and Universe drawers, switches mask & preprocessing controls, and restores scratchpad entries", async () => {
+		const evalSpy = vi.spyOn(factorLabApi, "evaluateFactorExpression").mockResolvedValue(MOCK_EVAL_RESULT);
+		renderWithQuery(<FactorLabPage />);
+
+		// Switch asset class & holding period & preprocessing toggles
+		fireEvent.click(screen.getByTestId("factor-asset-etf"));
+		fireEvent.click(screen.getByTestId("factor-horizon-btn-10"));
+		fireEvent.click(screen.getByTestId("factor-dict-toggle"));
+		fireEvent.click(screen.getByTestId("factor-dict-toggle"));
+
+		// Open Factor Catalog Drawer, filter, and derive real DSL expression into editor
+		fireEvent.click(screen.getByTestId("factor-open-catalog-drawer"));
+		expect(await screen.findByRole("dialog")).toBeInTheDocument();
+		fireEvent.change(screen.getByLabelText("筛选因子库"), { target: { value: "slope" } });
+		fireEvent.click(screen.getByRole("button", { name: "派生试算" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		expect((screen.getByLabelText(/Polars 跨表 DSL 表达式/u) as HTMLTextAreaElement).value).toBe(
+			"ts_slope(etf.close, 20) * ts_r2(etf.close, 20)",
+		);
+
+		// Open Universe Drawer, select universe (auto-resolves PIT members in FactorLabPage)
+		fireEvent.click(screen.getByTestId("factor-open-universe-drawer"));
+		expect(await screen.findByRole("dialog")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "选用" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		expect(screen.getByTestId("factor-open-universe-drawer")).toHaveTextContent("沪深300 (2)");
+
+		// Re-open Universe Drawer to clear filter & submit new universe form
+		fireEvent.click(screen.getByTestId("factor-open-universe-drawer"));
+		expect(await screen.findByRole("dialog")).toBeInTheDocument();
+		fireEvent.change(screen.getByPlaceholderText(/池 ID/), { target: { value: "custom_pool" } });
+		fireEvent.change(screen.getByPlaceholderText(/名称/), { target: { value: "自定义核心池" } });
+		fireEvent.click(screen.getByRole("button", { name: "创建资产池" }));
+		fireEvent.click(screen.getByRole("button", { name: "清除过滤" }));
+		fireEvent.keyDown(document, { key: "Escape" });
+
+		// Toggle mask, board, numeric thresholds, and preprocessing pipeline steps
+		fireEvent.click(screen.getByTestId("factor-mask-excludeSt"));
+		fireEvent.click(screen.getByTestId("factor-board-STAR"));
+		fireEvent.change(screen.getByLabelText("次新上市天数阈值"), { target: { value: "90" } });
+		fireEvent.change(screen.getByLabelText("最低20日日均成交额（万元）"), { target: { value: "3000" } });
+		fireEvent.click(screen.getByTestId("factor-preprocess-winsorizeMad"));
+		fireEvent.click(screen.getByTestId("factor-preprocess-standardize"));
+
+		// Dictionary operator tab, search, insert operator, and inline autocomplete
+		fireEvent.click(screen.getByTestId("factor-dict-group-op"));
+		fireEvent.change(screen.getByLabelText("搜索字段或算子"), { target: { value: "slope" } });
+		const opBtn = screen.getByTestId("factor-insert-op-ts_slope");
+		fireEvent.mouseEnter(opBtn);
+		fireEvent.focus(opBtn);
+		fireEvent.click(opBtn);
+		const textarea = screen.getByLabelText(/Polars 跨表 DSL 表达式/u) as HTMLTextAreaElement;
+		fireEvent.change(textarea, { target: { value: "eq.cl", selectionStart: 5 } });
+		expect(screen.getByTestId("factor-dsl-completions")).toBeInTheDocument();
+		fireEvent.keyDown(textarea, { key: "ArrowDown" });
+		fireEvent.keyDown(textarea, { key: "ArrowUp" });
+		fireEvent.keyDown(textarea, { key: "Tab" });
+		expect(textarea.value).toContain("eq.close");
+
+		// Edit start/end dates and run evaluation
+		fireEvent.change(screen.getByLabelText("评估起始日"), { target: { value: "2022-01-01" } });
+		fireEvent.change(screen.getByLabelText("评估截止日"), { target: { value: "2024-11-15" } });
+		fireEvent.click(screen.getByTestId("factor-eval-run"));
+		await waitFor(() => expect(evalSpy).toHaveBeenCalledTimes(1));
+		expect(evalSpy.mock.calls[0]?.[0].mask?.excludeSt).toBe(false);
+		expect(evalSpy.mock.calls[0]?.[0].mask?.minListingDays).toBe(90);
+		expect(evalSpy.mock.calls[0]?.[0].preprocess?.winsorizeMad).toBe(false);
+
+		await screen.findByTestId("factor-quadrant-diagnostics");
+		const bottomToggle = screen.queryByRole("button", { name: /Bottom 20/i });
+		if (bottomToggle) fireEvent.click(bottomToggle);
+
+		// Restore a scratchpad run
+		fireEvent.click(screen.getByTestId("factor-subtab-scratchpad"));
+		fireEvent.click(screen.getAllByRole("button", { name: "回退恢复" })[0]!);
+		expect(screen.getByTestId("factor-quadrant-diagnostics")).toBeInTheDocument();
+	});
+
+	it("parses backend expression:L:C error format, tokenizes DSL syntax, and fails closed on empty universe / cross-asset errors", async () => {
+		expect(parseDslErrorLocation("  --> expression:2:8\nunknown fn", "a = 1;\nb = bad(a)")).toMatchObject({
+			line: 2,
+			column: 8,
+			lineText: "b = bad(a)",
+		});
+		expect(parseDslErrorLocation("Syntax error at 2:5", "a = 1;\nb = ???")).toMatchObject({
+			line: 2,
+			column: 5,
+			lineText: "b = ???",
+		});
+		expect(parseDslErrorLocation("Unexpected token at position 9", "a = 1;\nb = ???")).toMatchObject({
+			line: 2,
+			column: 3,
+		});
+		expect(parseDslErrorLocation("Generic failure", "eq.close")).toMatchObject({ line: 1, column: 1 });
+		expect(parseDslErrorLocation("", "eq.close")).toBeNull();
+
+		const tokens = tokenizeDslExpression("ts_slope(etf.close, 20)");
+		expect(tokens.some((t) => t.kind === "operator" && t.text === "ts_slope")).toBe(true);
+		expect(tokens.some((t) => t.kind === "field" && t.text === "etf.close")).toBe(true);
+
+		window.localStorage.setItem(SCRATCHPAD_STORAGE_KEY, "{bad-json");
+		expect(loadScratchpadHistory()).toEqual([]);
+		window.localStorage.setItem(SCRATCHPAD_STORAGE_KEY, JSON.stringify({ not: "array" }));
+		expect(loadScratchpadHistory()).toEqual([]);
+
+		// Empty universe at PIT cutoff fails closed instead of querying the whole market
+		mockUniverseMembersData = [];
+		const evalSpy = vi.spyOn(factorLabApi, "evaluateFactorExpression").mockResolvedValue(MOCK_EVAL_RESULT);
+		const corrSpy = vi
+			.spyOn(factorLabApi, "computeFactorCorrelationMatrix")
+			.mockRejectedValue(new Error("correlation backend 500"));
+		const combineSpy = vi.spyOn(factorLabApi, "combineFactors").mockRejectedValue(new Error("combine backend 422"));
+
+		// Leap-day historical QueryClock produces valid startDate (2021-03-01 or 2021-02-28, never 2021-02-29)
+		useQueryClockStore.setState({ mode: "historical", asOfDate: "2024-02-29", phase: "POST_CLOSE" });
+		renderWithQuery(<FactorLabPage />);
+		const startInput = screen.getByLabelText("评估起始日") as HTMLInputElement;
+		expect(startInput.value).not.toBe("2021-02-29");
+		expect(startInput.value <= "2024-02-29").toBe(true);
+
+		fireEvent.click(screen.getByTestId("factor-open-universe-drawer"));
+		fireEvent.click(await screen.findByRole("button", { name: "选用" }));
+		fireEvent.click(screen.getByTestId("factor-eval-run"));
+		expect(await screen.findByTestId("factor-dsl-error")).toHaveTextContent("fail-closed");
+		expect(evalSpy).not.toHaveBeenCalled();
+
+		// Clear empty universe via drawer, evaluate, verify stock mode excludes etf preset, chip toggle doesn't invert, and errors surface
+		fireEvent.click(screen.getByTestId("factor-open-universe-drawer"));
+		fireEvent.click(await screen.findByRole("button", { name: "清除过滤" }));
+		fireEvent.keyDown(document, { key: "Escape" });
+		fireEvent.click(screen.getByTestId("factor-eval-run"));
+		await screen.findByTestId("factor-quadrant-diagnostics");
+
+		fireEvent.click(screen.getByTestId("factor-subtab-combiner"));
+		expect(screen.queryByTestId("combiner-pick-etf-slope-r2")).toBeNull();
+		expect(screen.getByTestId("combiner-pick-small-cap-rev")).toHaveAttribute("aria-pressed", "true");
+
+		// Uncheck down to <2 factors -> stays unchecked without inverting back to all
+		fireEvent.click(screen.getByTestId("combiner-pick-small-cap-rev"));
+		expect(screen.getByTestId("combiner-pick-small-cap-rev")).toHaveAttribute("aria-pressed", "false");
+		fireEvent.click(screen.getByTestId("combiner-pick-current_factor"));
+		expect(screen.getByTestId("combiner-pick-current_factor")).toHaveAttribute("aria-pressed", "false");
+		expect(screen.getByTestId("factor-run-combine")).toBeDisabled();
+
+		// Re-check -> trigger correlation & combine errors -> visible role=alert banners
+		fireEvent.click(screen.getByTestId("combiner-pick-current_factor"));
+		fireEvent.click(screen.getByTestId("combiner-pick-small-cap-rev"));
+		fireEvent.click(screen.getByTestId("factor-run-correlation"));
+		expect(await screen.findByTestId("factor-correlation-error")).toHaveTextContent("correlation backend 500");
+		fireEvent.click(screen.getByTestId("factor-run-combine"));
+		expect(await screen.findByTestId("factor-combine-error")).toHaveTextContent("combine backend 422");
+		expect(corrSpy).toHaveBeenCalledTimes(1);
+		expect(combineSpy).toHaveBeenCalledTimes(1);
+	});
+});

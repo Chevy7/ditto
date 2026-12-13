@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { LineChart } from "@/components/chart/line-chart";
+import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { IdentityText } from "@/components/ui/identity-text";
 import type { SparklinePoint } from "@/types";
 import type { ManualAccountHistory, ManualHistoryQueryIdentity, ManualLedgerRevision } from "../api/manual-accounts";
@@ -348,33 +349,78 @@ export function AccountHistoryResult({
 					首段缺少可链接收益点（断口、单点或资金流时点未知），仅显示资产。
 				</p>
 			)}
-			<div className="overflow-x-auto">
-				<table className="w-full min-w-[760px] text-left text-xs">
-					<thead className="bg-(--color-surface-strip) text-(--color-foreground-tertiary)">
-						<tr>
-							{["日期", "总资产", "现金", "外部流", "当日收益", "累计收益", "分段", "价格时间", "标记"].map((label) => (
-								<th key={label} className="px-3 py-2 font-medium">
-									{label}
-								</th>
-							))}
-						</tr>
-					</thead>
-					<tbody>
-						{history.points.map((point) => (
-							<tr key={point.on_date} className="border-t border-(--color-border-subtle) text-(--color-foreground)">
-								<td className="px-3 py-2 font-data">{point.on_date}</td>
-								<td className="px-3 py-2 font-data tabular-nums">{formatMoney(point.total_value)}</td>
-								<td className="px-3 py-2 font-data tabular-nums">{formatMoney(point.cash)}</td>
-								<td className="px-3 py-2 font-data tabular-nums">{formatMoney(point.external_flow)}</td>
-								<td className="px-3 py-2 font-data tabular-nums">{formatPercent(point.period_return)}</td>
-								<td className="px-3 py-2 font-data tabular-nums">{formatPercent(point.cumulative_return)}</td>
-								<td className="px-3 py-2 font-data">{point.segment_id ?? "—"}</td>
-								<td className="px-3 py-2 font-data text-(--color-foreground-tertiary)">
-									{point.price_time ?? "—"}
-									{point.stale ? "（停牌沿用）" : ""}
-								</td>
-								<td className="px-3 py-2">
-									{point.quality.map((mark) => (
+			<DittoTable
+				tableId="portfolio-account-history"
+				caption="账户历史每日收益"
+				tableAriaLabel="账户历史每日收益"
+				rows={history.points}
+				columns={
+					[
+						{
+							id: "on_date",
+							header: "日期",
+							sticky: true,
+							alwaysVisible: true,
+							sortable: true,
+							sortKey: "on_date",
+							render: (p) => <span className="font-data">{p.on_date}</span>,
+						},
+						{
+							id: "total_value",
+							header: "总资产",
+							numeric: true,
+							sortable: true,
+							accessor: (p) => Number(p.total_value),
+							render: (p) => formatMoney(p.total_value),
+						},
+						{
+							id: "cash",
+							header: "现金",
+							numeric: true,
+							accessor: (p) => Number(p.cash),
+							render: (p) => formatMoney(p.cash),
+						},
+						{
+							id: "external_flow",
+							header: "外部流",
+							numeric: true,
+							accessor: (p) => Number(p.external_flow),
+							render: (p) => formatMoney(p.external_flow),
+						},
+						{
+							id: "period_return",
+							header: "当日收益",
+							numeric: true,
+							render: (p) => formatPercent(p.period_return),
+						},
+						{
+							id: "cumulative_return",
+							header: "累计收益",
+							numeric: true,
+							render: (p) => formatPercent(p.cumulative_return),
+						},
+						{
+							id: "segment_id",
+							header: "分段",
+							sortKey: "segment_id",
+							render: (p) => <span className="font-data">{p.segment_id ?? "—"}</span>,
+						},
+						{
+							id: "price_time",
+							header: "价格时间",
+							render: (p) => (
+								<span className="font-data text-(--color-foreground-secondary)">
+									{p.price_time ?? "—"}
+									{p.stale ? "（停牌沿用）" : ""}
+								</span>
+							),
+						},
+						{
+							id: "quality",
+							header: "标记",
+							render: (p) => (
+								<>
+									{p.quality.map((mark) => (
 										<span
 											key={`${mark.code}:${mark.detail}`}
 											title={mark.detail}
@@ -383,12 +429,14 @@ export function AccountHistoryResult({
 											{QUALITY_LABELS[mark.code] ?? mark.code}
 										</span>
 									))}
-								</td>
-							</tr>
-						))}
-					</tbody>
-				</table>
-			</div>
+								</>
+							),
+						},
+					] satisfies readonly DittoTableColumn<(typeof history.points)[number]>[]
+				}
+				getRowKey={(p) => p.on_date}
+				showPresetBar={false}
+			/>
 		</div>
 	);
 }

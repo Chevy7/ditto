@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { ContextSection } from "@/components/domain";
 import { IdentityText } from "@/components/ui/identity-text";
 import type { CapitalProfile as CapitalProfileResponse } from "../api/capital-profile";
@@ -225,18 +226,36 @@ export function InstrumentCapitalView({ id }: { readonly id: string }) {
 							{profile.moneyflow.rows.length === 0 ? (
 								<p>窗口内无资金流行（正常空或数据未覆盖）。</p>
 							) : (
-								<table className="w-full">
-									<tbody>
-										{profile.moneyflow.rows.map((row) => (
-											<tr key={row.trade_date} className="font-data">
-												<td className="pr-3 text-(--color-foreground-tertiary)">{row.trade_date}</td>
-												<td className="text-right">
-													净流入 {row.net_mf_amount == null ? "—" : `${row.net_mf_amount.toFixed(1)} 万元`}
-												</td>
-											</tr>
-										))}
-									</tbody>
-								</table>
+								<DittoTable
+									tableId="instrument-capital-moneyflow"
+									caption="逐日资金流"
+									tableAriaLabel="逐日资金流"
+									rows={profile.moneyflow.rows}
+									columns={
+										[
+											{
+												id: "trade_date",
+												header: "交易日",
+												sticky: true,
+												alwaysVisible: true,
+												sortKey: "trade_date",
+												render: (r) => (
+													<span className="font-data text-(--color-foreground-secondary)">{r.trade_date}</span>
+												),
+											},
+											{
+												id: "net_mf_amount",
+												header: "净流入",
+												numeric: true,
+												sortKey: "net_mf_amount",
+												render: (r) => `净流入 ${r.net_mf_amount == null ? "—" : `${r.net_mf_amount.toFixed(1)} 万元`}`,
+											},
+										] satisfies readonly DittoTableColumn<(typeof profile.moneyflow.rows)[number]>[]
+									}
+									getRowKey={(r) => r.trade_date}
+									tbodyClassName="font-data"
+									showPresetBar={false}
+								/>
 							)}
 						</BlockShell>
 						<BlockShell
@@ -297,19 +316,38 @@ export function InstrumentCapitalView({ id }: { readonly id: string }) {
 							{profile.margin_trading.rows.length === 0 ? (
 								<p>窗口内无两融行（非两融标的或不覆盖）。</p>
 							) : (
-								<table className="mt-1.5 w-full">
-									<tbody>
-										{profile.margin_trading.rows.slice(0, 10).map((row) => (
-											<tr key={row.trade_date} className="font-data">
-												<td className="pr-3 text-(--color-foreground-tertiary)">{row.trade_date}</td>
-												<td className="text-right">
-													融资余额{" "}
-													{row.margin_buy_balance == null ? "—" : `${(row.margin_buy_balance / 1e8).toFixed(2)} 亿元`}
-												</td>
-											</tr>
-										))}
-									</tbody>
-								</table>
+								<DittoTable
+									tableId="instrument-capital-margin"
+									caption="两融余额"
+									tableAriaLabel="两融余额"
+									className="mt-1.5"
+									rows={profile.margin_trading.rows.slice(0, 10)}
+									columns={
+										[
+											{
+												id: "trade_date",
+												header: "交易日",
+												sticky: true,
+												alwaysVisible: true,
+												sortKey: "trade_date",
+												render: (r) => (
+													<span className="font-data text-(--color-foreground-secondary)">{r.trade_date}</span>
+												),
+											},
+											{
+												id: "margin_buy_balance",
+												header: "融资余额",
+												numeric: true,
+												sortKey: "margin_buy_balance",
+												render: (r) =>
+													`融资余额 ${r.margin_buy_balance == null ? "—" : `${(r.margin_buy_balance / 1e8).toFixed(2)} 亿元`}`,
+											},
+										] satisfies readonly DittoTableColumn<(typeof profile.margin_trading.rows)[number]>[]
+									}
+									getRowKey={(r) => r.trade_date}
+									tbodyClassName="font-data"
+									showPresetBar={false}
+								/>
 							)}
 						</BlockShell>
 						{profile.pledge_ratio && <PledgeProfile profile={profile.pledge_ratio} />}

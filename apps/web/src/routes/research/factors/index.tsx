@@ -1,7 +1,20 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { FactorListPage } from "@/features/research";
+import { parseFactorLabRouteSearch } from "@/lib/recent-research";
+import { FactorLabWorkflow } from "@/workflows/factor-lab";
 
 export const Route = createFileRoute("/research/factors/")({
-	component: FactorListPage,
-	staticData: { title: "因子列表" },
+	validateSearch: parseFactorLabRouteSearch,
+	component: FactorLabRouteComponent,
+	staticData: { title: "因子实验室" },
 });
+
+function FactorLabRouteComponent() {
+	const { factor, preset, tab } = Route.useSearch();
+	return (
+		<FactorLabWorkflow
+			{...(factor !== undefined ? { initialFactor: factor } : {})}
+			{...(preset !== undefined ? { initialPreset: preset } : {})}
+			{...(tab !== undefined ? { initialTab: tab } : {})}
+		/>
+	);
+}

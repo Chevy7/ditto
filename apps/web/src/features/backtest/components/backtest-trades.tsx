@@ -1,6 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { ApiError } from "@/api/errors";
+import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { OverlayFactList, PageActionOverlay } from "@/components/domain/page-action-overlay";
 import { StatusBadge } from "@/components/status/status-badge/status-badge";
@@ -12,8 +13,9 @@ import { toTradesCsv } from "../lib/trades-csv";
 import type { BacktestAuditRecord, BacktestTradeRecord } from "../types";
 import { isBacktestInProgress } from "../types";
 
-interface BacktestTradesProps {
+export interface BacktestTradesProps {
 	readonly jobId: string;
+	readonly onOpenQuickChart?: (trade: BacktestTradeRecord) => void;
 }
 
 const SIDE_VARIANT: Record<string, "trade" | "risk"> = {
@@ -23,8 +25,13 @@ const SIDE_VARIANT: Record<string, "trade" | "risk"> = {
 	short: "risk",
 };
 
-export function BacktestTrades({ jobId }: BacktestTradesProps) {
+function tradeRowKey(trade: BacktestTradeRecord): string {
+	return `${trade.instrumentId}:${trade.tradeDate}:${trade.entryDate}:${trade.exitDate}:${trade.quantity}`;
+}
+
+export function BacktestTrades({ jobId, onOpenQuickChart }: BacktestTradesProps) {
 	const [offset, setOffset] = useState(0);
+	const [activeKey, setActiveKey] = useState<string | null>(null);
 	const runQuery = useBacktestRun(jobId);
 	const run = runQuery.data;
 	const running = isBacktestInProgress(run?.status);
@@ -32,6 +39,7 @@ export function BacktestTrades({ jobId }: BacktestTradesProps) {
 	const auditQuery = useBacktestAudit(jobId);
 	const [selected, setSelected] = useState<BacktestTradeRecord | null>(null);
 	const partial = run?.status === "failed" || run?.status === "cancelled";
+
 	const exportTrades = useMutation({
 		mutationFn: async (total: number) => {
 			const [trades, report] = await Promise.all([
@@ -52,14 +60,132 @@ export function BacktestTrades({ jobId }: BacktestTradesProps) {
 		return rows.filter((row) => row.instrumentId === selected.instrumentId && dates.has(row.tradeDate));
 	}, [auditQuery.data, selected]);
 
+	const columns = useMemo<readonly DittoTableColumn<BacktestTradeRecord>[]>(
+		() => [
+			{
+				id: "instrument",
+				header: "Instrument",
+				alwaysVisible: true,
+				sortable: true,
+				accessor: (t) => t.symbol ?? `Instrument #${t.instrumentId}`,
+				render: (trade) => (
+					<div>
+						<p className="font-medium text-(--color-foreground)">
+							{trade.symbol ? `${trade.symbol} (#${trade.instrumentId})` : `Instrument #${trade.instrumentId}`}
+						</p>
+						<p className="font-data text-xs text-(--color-foreground-secondary)">{trade.tradeDate}</p>
+					</div>
+				),
+			},
+			{
+				id: "direction",
+				header: "Direction",
+				sortable: true,
+				sortKey: "direction",
+				render: (trade) => (
+					<StatusBadge
+						variant={SIDE_VARIANT[trade.direction.toLowerCase()] ?? "default"}
+						label={trade.direction}
+						size="sm"
+					/>
+				),
+			},
+			{
+				id: "entryExit",
+				header: "Entry → Exit",
+				render: (trade) => (
+					<div className="font-data text-(--color-foreground-secondary) tabular-nums">
+						<p>
+							{trade.entryDate} @ {trade.entryPrice.toFixed(2)}
+						</p>
+						<p>
+							{trade.exitDate} @ {trade.exitPrice.toFixed(2)}
+						</p>
+					</div>
+				),
+			},
+			{
+				id: "quantity",
+				header: "Quantity",
+				numeric: true,
+				sortable: true,
+				sortKey: "quantity",
+				render: (trade) => <span className="font-data tabular-nums">{trade.quantity.toLocaleString("en-US")}</span>,
+			},
+			{
+				id: "pnl",
+				header: "PnL",
+				numeric: true,
+				alwaysVisible: true,
+				sortable: true,
+				sortKey: "pnl",
+				render: (trade) => {
+					// 市场涨跌色与系统健康色严格物理隔离（附显式 +/− 双编码）
+					const toneClass =
+						trade.pnl > 0
+							? "text-(--color-market-up)"
+							: trade.pnl < 0
+								? "text-(--color-market-down)"
+								: "text-(--color-market-flat)";
+					const sign = trade.pnl > 0 ? "+" : trade.pnl < 0 ? "−" : "";
+					return (
+						<span className={`font-data tabular-nums ${toneClass}`}>
+							{sign}
+							{Math.abs(trade.pnl).toLocaleString("en-US", {
+								minimumFractionDigits: 3,
+								maximumFractionDigits: 3,
+							})}
+						</span>
+					);
+				},
+			},
+			{
+				id: "actions",
+				header: "证据 / K 线",
+				alwaysVisible: true,
+				render: (trade) => (
+					<div className="flex items-center justify-end gap-1.5">
+						{onOpenQuickChart && (
+							<button
+								type="button"
+								data-testid={`trade-quick-chart-${trade.instrumentId}-${trade.entryDate}`}
+								onClick={(e) => {
+									e.stopPropagation();
+									setActiveKey(tradeRowKey(trade));
+									onOpenQuickChart(trade);
+								}}
+								className="rounded-md border border-(--color-border) px-2 py-1 text-xs text-(--color-foreground-secondary) hover:border-(--brand-accent) hover:text-(--brand-accent)"
+							>
+								K 线
+							</button>
+						)}
+						<button
+							type="button"
+							data-testid={`trade-evidence-${trade.instrumentId}-${trade.entryDate}`}
+							onClick={(e) => {
+								e.stopPropagation();
+								setSelected(trade);
+							}}
+							className="rounded-md border border-(--color-border-primary) px-2 py-1 text-xs text-(--color-foreground-secondary) hover:bg-(--color-interaction-hover-subtle-bg)"
+						>
+							查证据
+						</button>
+					</div>
+				),
+			},
+		],
+		[onOpenQuickChart],
+	);
+
 	if (query.isLoading || runQuery.isLoading) return <LoadingSkeleton variant="table" rows={8} />;
 	if (running)
 		return (
-			<p role="status" className="p-4 text-xs">
+			<p role="status" className="p-4 text-xs text-(--color-foreground-secondary)">
 				成交记录将在回测报告保存后可读。
 			</p>
 		);
-	if (run?.reportState === "missing") return <p className="p-4 text-xs">留存报告不可用，成交记录无法读取。</p>;
+	if (run?.reportState === "missing")
+		return <p className="p-4 text-xs text-(--color-foreground-secondary)">留存报告不可用，成交记录无法读取。</p>;
 	if (query.error) {
 		const message =
 			query.error instanceof ApiError
@@ -84,23 +210,20 @@ export function BacktestTrades({ jobId }: BacktestTradesProps) {
 	} = query.data ?? { trades: [], total: 0, limit: 20, offset: 0 };
 
 	return (
-		<section className="overflow-hidden rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1)">
-			<div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-2">
-				<div className="grid w-full grid-cols-[minmax(12rem,1.2fr)_6rem_minmax(12rem,1.4fr)_7rem_8rem_7rem] items-center text-xs uppercase tracking-[0.08em] text-(--color-foreground-tertiary)">
-					<span>Instrument</span>
-					<span>Direction</span>
-					<span>Entry → Exit</span>
-					<span className="text-right">Quantity</span>
-					<span className="text-right">PnL</span>
-					<span className="text-right">证据</span>
-				</div>
-				<div className="mt-2 flex items-center gap-2">
+		<section className="space-y-2">
+			<div className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-strip) px-3 py-2 text-xs">
+				<div className="flex flex-wrap items-center gap-2">
 					{total > 0 && (
-						<span className="text-xs" aria-live="polite">
+						<span aria-live="polite">
 							{partial ? "已保存前缀 · " : ""}显示 {displayedOffset + 1}–{displayedOffset + trades.length} / {total}{" "}
 							笔已平仓交易
 						</span>
 					)}
+					{onOpenQuickChart && (
+						<span className="text-(--color-foreground-secondary)">· J/K 切换行，Space 联动 K 线分屏</span>
+					)}
+				</div>
+				<div className="flex flex-wrap items-center gap-2">
 					{total > limit && (
 						<>
 							<Button
@@ -134,62 +257,32 @@ export function BacktestTrades({ jobId }: BacktestTradesProps) {
 					</Button>
 				</div>
 				{exportTrades.error && (
-					<p role="alert" className="text-xs text-(--color-led-danger)">
+					<p role="alert" className="w-full text-xs text-(--color-led-danger)">
 						{exportTrades.error.message}
 					</p>
 				)}
 			</div>
-			{trades.length === 0 ? (
-				<p className="p-4 text-xs text-(--color-foreground-tertiary)">
-					{run?.status === "completed" ? "当前运行没有已平仓交易。" : "没有已发布的平仓交易记录。"}
-				</p>
-			) : (
-				<div className="divide-y divide-(--color-border-subtle)">
-					{trades.map((trade) => (
-						<div
-							key={`${trade.instrumentId}:${trade.tradeDate}:${trade.entryDate}:${trade.exitDate}:${trade.quantity}`}
-							data-info-level="l2"
-							data-info-unit="trade-record"
-							className="grid grid-cols-[minmax(12rem,1.2fr)_6rem_minmax(12rem,1.4fr)_7rem_8rem_7rem] items-center px-3 py-3 text-xs hover:bg-(--color-interaction-hover-subtle-bg)"
-						>
-							<div>
-								<p className="font-medium text-(--color-foreground)">Instrument #{trade.instrumentId}</p>
-								<p className="font-data text-xs text-(--color-foreground-tertiary)">{trade.tradeDate}</p>
-							</div>
-							<StatusBadge
-								variant={SIDE_VARIANT[trade.direction.toLowerCase()] ?? "default"}
-								label={trade.direction}
-								size="sm"
-							/>
-							<div className="font-data text-(--color-foreground-secondary)">
-								<p>
-									{trade.entryDate} @ {trade.entryPrice.toFixed(2)}
-								</p>
-								<p>
-									{trade.exitDate} @ {trade.exitPrice.toFixed(2)}
-								</p>
-							</div>
-							<span className="text-right font-data tabular-nums">{trade.quantity.toLocaleString("en-US")}</span>
-							<span
-								className={`text-right font-data tabular-nums ${trade.pnl >= 0 ? "text-(--color-system-healthy)" : "text-(--color-system-down)"}`}
-							>
-								{trade.pnl >= 0 ? "+" : ""}
-								{trade.pnl.toLocaleString("en-US", { minimumFractionDigits: 3, maximumFractionDigits: 3 })}
-							</span>
-							<span className="text-right">
-								<button
-									type="button"
-									data-testid={`trade-evidence-${trade.instrumentId}-${trade.entryDate}`}
-									onClick={() => setSelected(trade)}
-									className="rounded-md border border-(--color-border-primary) px-2 py-1 text-xs text-(--color-foreground-secondary) hover:bg-(--color-interaction-hover-subtle-bg)"
-								>
-									查证据
-								</button>
-							</span>
-						</div>
-					))}
-				</div>
-			)}
+
+			<DittoTable
+				tableId={`backtest-trades-${jobId}`}
+				tableTestId="backtest-trades-table"
+				caption="已平仓成交明细"
+				rows={trades}
+				columns={columns}
+				getRowKey={tradeRowKey}
+				activeRowKey={activeKey}
+				onActiveRowChange={(row) => setActiveKey(tradeRowKey(row))}
+				onToggleQuickChart={(row) => {
+					setActiveKey(tradeRowKey(row));
+					onOpenQuickChart?.(row);
+				}}
+				getRowAttributes={() => ({
+					"data-info-level": "l2",
+					"data-info-unit": "trade-record",
+				})}
+				emptyMessage={run?.status === "completed" ? "当前运行没有已平仓交易。" : "没有已发布的平仓交易记录。"}
+			/>
+
 			<TradeEvidenceDrawer
 				asOf={runQuery.data?.completedAt || runQuery.data?.startedAt || ""}
 				evidenceLoading={auditQuery.isLoading}
@@ -218,8 +311,6 @@ function TradeEvidenceDrawer({
 	readonly trade: BacktestTradeRecord | null;
 }) {
 	if (!trade) return null;
-	// 跨域跳转上下文合同：对象（标的+定位日）、原因（来源 run）、知识时间（as_of），
-	// 与 /instruments/$id 的 validateSearch 参数一一对应。
 	const drillHref = (date: string, direction: "buy" | "sell"): string => {
 		const params = new URLSearchParams({
 			tab: "chart",
@@ -247,20 +338,20 @@ function TradeEvidenceDrawer({
 					["Quantity", trade.quantity.toLocaleString("en-US")],
 					[
 						"PnL",
-						`${trade.pnl >= 0 ? "+" : ""}${trade.pnl.toLocaleString("en-US", { minimumFractionDigits: 3, maximumFractionDigits: 3 })}`,
+						`${trade.pnl > 0 ? "+" : trade.pnl < 0 ? "−" : ""}${Math.abs(trade.pnl).toLocaleString("en-US", { minimumFractionDigits: 3, maximumFractionDigits: 3 })}`,
 					],
 					["as_of", asOf || "未报告"],
 				]}
 			/>
 			<section className="rounded-(--radius-md) border border-(--color-border-subtle) p-3">
-				<h4 className="text-xs font-semibold uppercase tracking-[0.06em] text-(--color-foreground-tertiary)">
+				<h4 className="text-xs font-semibold uppercase tracking-[0.06em] text-(--color-foreground-secondary)">
 					Pre-trade 审计证据
 				</h4>
-				<p className="mt-1 text-xs text-(--color-foreground-muted)">按标的 + 成交/进出场日期过滤运行审计记录。</p>
+				<p className="mt-1 text-xs text-(--color-foreground-secondary)">按标的 + 成交/进出场日期过滤运行审计记录。</p>
 				{evidenceLoading ? (
-					<p className="mt-2 text-xs text-(--color-foreground-tertiary)">正在加载审计…</p>
+					<p className="mt-2 text-xs text-(--color-foreground-secondary)">正在加载审计…</p>
 				) : evidenceRows.length === 0 ? (
-					<p className="mt-2 text-xs text-(--color-foreground-tertiary)">该成交时点无 pre-trade 审计记录。</p>
+					<p className="mt-2 text-xs text-(--color-foreground-secondary)">该成交时点无 pre-trade 审计记录。</p>
 				) : (
 					<ul className="mt-2 space-y-2" data-testid="trade-evidence-rows">
 						{evidenceRows.map((row) => (

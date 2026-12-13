@@ -316,113 +316,57 @@ test.describe.serial("reopen fixed runs and hand off to research (#741)", () => 
 		);
 		await expect(page.getByRole("link", { name: STOCK_A })).toBeVisible();
 
-		const objective = "验证强动量候选在次月的持续性";
-		await page.getByRole("textbox", { name: "研究假设 objective" }).fill(objective);
-		await page.getByRole("button", { name: "创建研究用例" }).click();
-		const openLink = page.getByRole("link", { name: "在研究中打开" });
-		await expect(openLink).toBeVisible();
-
-		// 研究入口保留对象、日期、来源与选择（关闭 Agent 主线仍成立）。
-		await openLink.click();
-		await expect(page).toHaveURL(/\/research\/cases\/research-case%3Asha256%3A/);
-		await expect(page.getByRole("heading", { name: objective })).toBeVisible();
-		const roster = page.getByLabel("候选名单");
-		await expect(roster.getByRole("link", { name: STOCK_A })).toHaveAttribute(
-			"href",
-			`/instruments/${STOCK_A_ID}?tab=chart&observeDate=2026-11-10&selectionRunId=${encodeURIComponent(firstRunId)}`,
-		);
-		await expect(roster.getByText(STOCK_B)).toBeVisible();
-		const temporal = page.getByLabel("时间身份");
-		await expect(temporal).toContainText("2026/11/10");
-		await expect(temporal).toContainText("knowledge cutoff");
-
-		// 返回筛选：带固定运行身份重开（返回恢复筛选上下文）；入口在页头
-		// 首屏可达（页长时底部入口被推出视口折叠线）。
-		await page.getByRole("link", { name: "← 回到该运行的筛选工作面" }).click();
-		await expect(page).toHaveURL(new RegExp(`run=${encodeURIComponent(firstRunId)}`));
-		await expect(page.getByRole("link", { name: STOCK_B })).toBeVisible();
-
-		// 用例列表重开持久化交接：刷新后再次读取仍然存在。
+		// 下游入口直接进入因子实验室，已退役的 /research/cases 返回 Not Found。
+		await expect(page.getByRole("link", { name: "因子实验室" }).last()).toHaveAttribute("href", "/research/factors");
 		await page.goto(`${webOrigin}/research/cases`);
-		const caseRow = page.locator("tr").filter({ hasText: objective });
-		await expect(caseRow).toBeVisible();
-
-		// 键盘可达：聚焦用例行链接后 Enter 同样进入详情（真实键盤动作）。
-		await caseRow.getByRole("link", { name: objective }).focus();
-		await expect(caseRow.getByRole("link", { name: objective })).toBeFocused();
-		await page.keyboard.press("Enter");
-		await expect(page).toHaveURL(/\/research\/cases\/research-case%3Asha256%3A/);
-		await expect(page.getByRole("heading", { name: objective })).toBeVisible();
-
-		// 持久化重读：回到列表刷新后用例仍在。
-		await page.goto(`${webOrigin}/research/cases`);
-		await page.reload();
-		await expect(page.locator("tr").filter({ hasText: objective })).toBeVisible();
+		await expect(page.getByText("Not Found")).toBeVisible();
 	});
 });
 
-test.describe.serial("research templates form explicit strategy versions (#744)", () => {
-	let createdStrategyId = "";
-
-	test("case handoff converts weights, explains unconverted conditions, and saves a readable version", async ({
-		page,
-	}) => {
-		const browserErrors: string[] = [];
-		page.on("pageerror", (error) => browserErrors.push(error.message));
-
-		// 全程真实链路：筛选 → 固定运行 → 研究用例 → 模板草稿 → 策略版本。
-		const runId = await createFixedRun(page, "2");
-		const objective = "验证动量候选的模板化月度研究";
-		await page.getByRole("textbox", { name: "研究假设 objective" }).fill(objective);
-		await page.getByRole("button", { name: "创建研究用例" }).click();
-		await page.getByRole("link", { name: "在研究中打开" }).click();
-		await expect(page).toHaveURL(/\/research\/cases\/research-case%3Asha256%3A/);
-
-		// 形成策略版本：股票用例只提供股票模板，不把 ETF 模板错配给股票条件。
-		const handoff = page.getByLabel("形成策略版本");
-		await expect(handoff.getByRole("radio", { name: /股票多因子选股/ })).toBeVisible();
-		await expect(handoff.getByRole("radio", { name: /ETF/ })).toHaveCount(0);
-
-		await handoff.getByRole("radio", { name: /股票多因子选股/ }).check();
-		// 提案忠实呈现：权重转入信号表达式（同因子注册表），不可转换条件有解释。
-		await expect(handoff.getByText(/momentum_1mx1/)).toBeVisible();
-		await expect(handoff.getByText(/不能直接转换/)).toBeVisible();
-		await expect(handoff.getByText(/截面分数秩阈值/)).toBeVisible();
-		await expect(handoff.getByText("csi_a_share", { exact: true })).toBeVisible();
-		// 名义池未随请求携带：池身份不可核对，缺口明示而不是静默换池。
-		await expect(handoff.getByText(/池成员身份冻结在其 universe 快照/)).toBeVisible();
-
-		// 修改身份后创建草稿（用户修改与模板共存，创建走真实策略命令）。
-		const stamp = Date.now().toString(36);
-		const strategyId = `handoff-journey-${stamp}`;
-		createdStrategyId = strategyId;
-		await handoff.getByLabel("新策略 ID").fill(strategyId);
-		await handoff.getByRole("button", { name: "创建策略草稿" }).click();
-		await expect(handoff.getByText(`已创建策略草稿 ${strategyId} · v1`)).toBeVisible();
-
-		// 版本重读：策略详情按服务端持久化展示同一模板配置与因子权重。
-		await handoff.getByRole("link", { name: "查看策略版本" }).click();
-		await expect(page).toHaveURL(new RegExp(`/research/strategies/${strategyId}`));
-		await expect(page.getByText("因子表达式")).toBeVisible();
-		await expect(page.getByText("momentum_1m")).toBeVisible();
-		await expect(page.getByTestId("strategy-detail-bottom")).toContainText("csi_a_share");
-
-		// 刷新重读：草稿版本仍持久（不依赖创建页面会话）。
-		await page.reload();
-		await expect(page.getByText("momentum_1m")).toBeVisible();
-		await expect(page.getByTestId("strategy-detail-bottom")).toContainText("csi_a_share");
-		expect(browserErrors).toEqual([]);
-		expect(runId).toContain("selection-run:sha256:");
-	});
-
+test.describe.serial("strategy studio formula validation (#744)", () => {
 	test("editing a controlled formula in the studio gets row-located readable validation", async ({
 		page,
+		request,
 	}) => {
 		const browserErrors: string[] = [];
 		page.on("pageerror", (error) => browserErrors.push(error.message));
 
+		const apiOrigin = process.env["DITTO_SYSTEM_API_ORIGIN"]?.trim();
+		if (!apiOrigin) throw new Error("DITTO_SYSTEM_API_ORIGIN is required");
+		const stamp = Date.now().toString(36);
+		const strategyId = `studio-validation-${stamp}`;
+		const createResp = await request.post(`${apiOrigin}/api/v1/strategies`, {
+			headers: { "Idempotency-Key": `create-${strategyId}` },
+			data: {
+				strategy_id: strategyId,
+				name: "股票动量检验策略",
+				tags: ["stock"],
+				spec_json: {
+					strategy_id: strategyId,
+					name: "股票动量检验策略",
+					template: "stock_selection",
+					universe: "csi_a_share",
+					asset_class: "stock",
+					benchmark: "000300.SH",
+					scorer: { method: "rank_then_combine", params: {} },
+					selector: { method: "top_k", params: { k: 20 } },
+					execution: {
+						frequency: "W",
+						method: "calendar",
+						default_order_type: "market",
+					},
+					signal_expressions: ["momentum_1m"],
+					signal_weights: [1],
+					constraints: [],
+					params: {},
+					param_constraints: [],
+				},
+			},
+		});
+		expect([200, 201]).toContain(createResp.status());
+
 		// 同一策略版本流程内编辑受控公式：Studio 表单模式直接可编辑信号表达式。
-		await page.goto(`${webOrigin}/research/strategies/${createdStrategyId}/studio`);
+		await page.goto(`${webOrigin}/research/strategies/${strategyId}/studio`);
 		const expressionInput = page.getByLabel("信号表达式 1");
 		await expect(expressionInput).toHaveValue("momentum_1m", { timeout: 15_000 });
 

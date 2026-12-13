@@ -1,5 +1,4 @@
 import type { RequestHandler } from "msw";
-import { agentHandlers } from "./agent";
 import { aiHandlers } from "./ai";
 import { backtestHandlers } from "./backtest";
 import { failClosedApiHandler } from "./fail-closed";
@@ -9,7 +8,6 @@ import { intelligenceHandlers } from "./intelligence";
 import { marketsHandlers } from "./markets";
 import { ordersHandlers } from "./orders";
 import { portfolioHandlers } from "./portfolio";
-import { regimeHandlers } from "./regime";
 import { researchHandlers } from "./research";
 import { riskHandlers } from "./risk";
 import { selectionHandlers } from "./selection";
@@ -19,7 +17,6 @@ import { technicalAnalysisHandlers } from "./technical-analysis";
 import { universeHandlers } from "./universes";
 
 export const handlers: RequestHandler[] = [
-	...agentHandlers,
 	...systemHandlers,
 	...homeHandlers,
 	...marketsHandlers,
@@ -28,7 +25,6 @@ export const handlers: RequestHandler[] = [
 	...instrumentsHandlers,
 	...backtestHandlers,
 	...strategyHandlers,
-	...regimeHandlers,
 	...universeHandlers,
 	...intelligenceHandlers,
 	...aiHandlers,

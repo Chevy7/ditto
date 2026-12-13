@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { Drawer } from "@/components/indicator/overlay/drawer";
 import { Button } from "@/components/ui/button";
 import {
@@ -305,133 +306,154 @@ function PortfolioTabs({
 }
 
 function PositionsTable({ onSelect }: { readonly onSelect: (position: PositionRow) => void }) {
+	const columns: readonly DittoTableColumn<PositionRow>[] = [
+		{
+			id: "name",
+			header: "标的",
+			sticky: true,
+			alwaysVisible: true,
+			sortKey: "name",
+			render: (position) => (
+				<button
+					type="button"
+					aria-label={`查看 ${position.name} 持仓详情`}
+					className="w-full py-1 text-left text-(--color-foreground)"
+					onClick={() => onSelect(position)}
+				>
+					{position.name}
+				</button>
+			),
+		},
+		{
+			id: "code",
+			header: "代码",
+			alwaysVisible: true,
+			sortKey: "code",
+			render: (p) => <span className="font-data text-(--color-foreground)">{p.code}</span>,
+		},
+		{ id: "side", header: "方向", render: () => "多" },
+		{ id: "quantity", header: "数量", numeric: true, render: (p) => p.quantity },
+		{
+			id: "available",
+			header: "可用",
+			numeric: true,
+			render: (position) => (
+				<>
+					{position.available}
+					{position.frozen && (
+						<span className="ml-1 rounded bg-(--color-surface-panel-elevated) px-1 text-xs leading-[inherit] text-(--color-foreground-secondary)">
+							T+1
+						</span>
+					)}
+				</>
+			),
+		},
+		{ id: "cost", header: "成本价", numeric: true, render: (p) => p.cost },
+		{ id: "last", header: "现价", numeric: true, render: (p) => p.last },
+		{ id: "marketValue", header: "市值", numeric: true, render: (p) => p.marketValue },
+		{
+			id: "pnl",
+			header: "PNL",
+			numeric: true,
+			render: (position) => (
+				<span className={`whitespace-nowrap ${toneClass(position.pnl)}`}>
+					<span className="text-[.7em]">{position.pnl.startsWith("-") ? "▼ " : "▲ "}</span>
+					{position.pnl}
+				</span>
+			),
+		},
+		{
+			id: "pnlPercent",
+			header: "PNL%",
+			numeric: true,
+			render: (position) => (
+				<span className={`whitespace-nowrap ${toneClass(position.pnlPercent)}`}>
+					<span className="text-[.7em]">{position.pnlPercent.startsWith("-") ? "▼ " : "▲ "}</span>
+					{position.pnlPercent}
+				</span>
+			),
+		},
+		{
+			id: "dayPnl",
+			header: "当日盈亏",
+			numeric: true,
+			render: (position) => (
+				<span className={`whitespace-nowrap ${toneClass(position.dayPnl)}`}>
+					<span className="text-[.7em]">{position.dayPnl.startsWith("-") ? "▼ " : "▲ "}</span>
+					{position.dayPnl}
+				</span>
+			),
+		},
+	];
 	return (
-		<div className="overflow-x-auto overflow-y-hidden rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-app)">
-			<table className="w-full table-fixed border-collapse text-left text-[12px] leading-[18px]">
-				<colgroup>
-					<col className="w-[12%]" />
-					<col className="w-[9%]" />
-					<col className="w-[5%]" />
-					<col className="w-[6.5%]" />
-					<col className="w-[8.5%]" />
-					<col className="w-[8.5%]" />
-					<col className="w-[8.75%]" />
-					<col className="w-[10.5%]" />
-					<col className="w-[11.75%]" />
-					<col className="w-[8.25%]" />
-					<col className="w-[11.25%]" />
-				</colgroup>
-				<thead className="sticky top-0 z-10 bg-(--color-surface-app)">
-					<tr className="border-b border-(--color-border-subtle) text-(--color-foreground-tertiary)">
-						<th className="px-1.5 py-1 font-medium">标的</th>
-						<th className="px-1.5 font-medium">代码</th>
-						<th className="px-1.5 font-medium">方向</th>
-						<th className="px-1.5 text-right font-medium">数量</th>
-						<th className="px-1.5 text-right font-medium">可用</th>
-						<th className="px-1.5 text-right font-medium">成本价</th>
-						<th className="px-1.5 text-right font-medium">现价</th>
-						<th className="px-1.5 text-right font-medium">市值</th>
-						<th className="px-1.5 text-right font-medium">PNL</th>
-						<th className="px-1.5 text-right font-medium">PNL%</th>
-						<th className="px-1.5 text-right font-medium">当日盈亏</th>
-					</tr>
-				</thead>
-				<tbody>
-					{POSITIONS.map((position, index) => (
-						<tr
-							key={position.code}
-							className={`${index === 0 ? "h-[37px]" : "h-[31px]"} border-b border-(--color-border-subtle) hover:bg-(--color-interaction-hover-subtle-bg)`}
-						>
-							<td className="p-0">
-								<button
-									type="button"
-									aria-label={`查看 ${position.name} 持仓详情`}
-									className="w-full px-1.5 py-1.5 text-left text-(--color-foreground)"
-									onClick={() => onSelect(position)}
-								>
-									{position.name}
-								</button>
-							</td>
-							<td className="px-1.5 font-data text-(--color-foreground)">{position.code}</td>
-							<td className="px-1.5">多</td>
-							<td className="px-1.5 text-right font-data">{position.quantity}</td>
-							<td className="px-1.5 text-right font-data">
-								{position.available}
-								{position.frozen && (
-									<span className="ml-1 rounded bg-(--color-surface-panel-elevated) px-1 text-xs leading-[inherit] text-(--color-foreground-tertiary)">
-										T+1
-									</span>
-								)}
-							</td>
-							<td className="px-1.5 text-right font-data">{position.cost}</td>
-							<td className="px-1.5 text-right font-data">{position.last}</td>
-							<td className="px-1.5 text-right font-data">{position.marketValue}</td>
-							<td className={`whitespace-nowrap px-1.5 text-right font-data ${toneClass(position.pnl)}`}>
-								<span className="text-[.7em]">{position.pnl.startsWith("-") ? "▼ " : "▲ "}</span>
-								{position.pnl}
-							</td>
-							<td className={`whitespace-nowrap px-1.5 text-right font-data ${toneClass(position.pnlPercent)}`}>
-								<span className="text-[.7em]">{position.pnlPercent.startsWith("-") ? "▼ " : "▲ "}</span>
-								{position.pnlPercent}
-							</td>
-							<td className={`whitespace-nowrap px-1.5 text-right font-data ${toneClass(position.dayPnl)}`}>
-								<span className="text-[.7em]">{position.dayPnl.startsWith("-") ? "▼ " : "▲ "}</span>
-								{position.dayPnl}
-							</td>
-						</tr>
-					))}
-				</tbody>
-			</table>
-		</div>
+		<DittoTable
+			tableId="portfolio-workspace-positions"
+			caption="组合持仓列表"
+			tableAriaLabel="组合持仓列表"
+			rows={POSITIONS}
+			columns={columns}
+			getRowKey={(position) => position.code}
+			showPresetBar={false}
+		/>
 	);
 }
 
 function TradesTable({ onSelect }: { readonly onSelect: (trade: TradeRow) => void }) {
+	const columns: readonly DittoTableColumn<TradeRow>[] = [
+		{
+			id: "time",
+			header: "时间",
+			sticky: true,
+			alwaysVisible: true,
+			sortKey: "time",
+			render: (t) => <span className="font-data">{t.time}</span>,
+		},
+		{
+			id: "instrument",
+			header: "标的",
+			alwaysVisible: true,
+			sortKey: "name",
+			render: (trade) => (
+				<button
+					type="button"
+					aria-label={`查看 ${trade.name} 成交详情`}
+					className="w-full py-1 text-left"
+					onClick={() => onSelect(trade)}
+				>
+					{trade.name}
+					<span className="ml-2 font-data text-(--color-foreground-secondary)">{trade.code}</span>
+				</button>
+			),
+		},
+		{
+			id: "side",
+			header: "方向",
+			render: (trade) => (
+				<span className={trade.side === "买" ? "text-(--color-market-up-fg)" : "text-(--color-market-down-fg)"}>
+					{trade.side}
+				</span>
+			),
+		},
+		{ id: "quantity", header: "数量", numeric: true, render: (t) => t.quantity },
+		{ id: "price", header: "成交价", numeric: true, render: (t) => t.price },
+		{ id: "amount", header: "成交额", numeric: true, render: (t) => t.amount },
+		{
+			id: "source",
+			header: "来源",
+			render: (t) => <span className="text-(--color-foreground-secondary)">{t.source}</span>,
+		},
+	];
 	return (
 		<div className="h-full overflow-auto px-3 pt-3">
-			<table className="w-full border-collapse text-left text-xs">
-				<thead>
-					<tr className="border-y border-(--color-border-subtle) text-(--color-foreground-tertiary)">
-						<th className="px-2 py-2 font-normal">时间</th>
-						<th className="px-2 font-normal">标的</th>
-						<th className="px-2 font-normal">方向</th>
-						<th className="px-2 text-right font-normal">数量</th>
-						<th className="px-2 text-right font-normal">成交价</th>
-						<th className="px-2 text-right font-normal">成交额</th>
-						<th className="px-2 font-normal">来源</th>
-					</tr>
-				</thead>
-				<tbody>
-					{TRADES.map((trade) => (
-						<tr
-							key={`${trade.time}-${trade.code}`}
-							className="border-b border-(--color-border-subtle) hover:bg-(--color-interaction-hover-subtle-bg)"
-						>
-							<td className="px-2 py-2 font-data">{trade.time}</td>
-							<td className="p-0">
-								<button
-									type="button"
-									aria-label={`查看 ${trade.name} 成交详情`}
-									className="w-full px-2 py-2 text-left"
-									onClick={() => onSelect(trade)}
-								>
-									{trade.name}
-									<span className="ml-2 font-data text-(--color-foreground-tertiary)">{trade.code}</span>
-								</button>
-							</td>
-							<td
-								className={`px-2 ${trade.side === "买" ? "text-(--color-market-up-fg)" : "text-(--color-market-down-fg)"}`}
-							>
-								{trade.side}
-							</td>
-							<td className="px-2 text-right font-data">{trade.quantity}</td>
-							<td className="px-2 text-right font-data">{trade.price}</td>
-							<td className="px-2 text-right font-data">{trade.amount}</td>
-							<td className="px-2 text-(--color-foreground-secondary)">{trade.source}</td>
-						</tr>
-					))}
-				</tbody>
-			</table>
+			<DittoTable
+				tableId="portfolio-workspace-trades"
+				caption="组合当日成交"
+				tableAriaLabel="组合当日成交"
+				rows={TRADES}
+				columns={columns}
+				getRowKey={(trade) => `${trade.time}-${trade.code}`}
+				showPresetBar={false}
+			/>
 		</div>
 	);
 }

@@ -524,4 +524,91 @@ describe("DittoTable", () => {
 			.find((r) => r.getAttribute("data-selected") === "true");
 		expect(selectedRow?.getAttribute("data-row-key")).toBe(selectedKey);
 	});
+
+	it("shows all declared columns when showPresetBar is false even if a column id overlaps a market preset", () => {
+		const cols: readonly DittoTableColumn<{ readonly id: string; readonly status: string; readonly qty: number }>[] = [
+			{ id: "id", header: "ID", alwaysVisible: true, render: (r) => r.id },
+			{ id: "qty", header: "数量", numeric: true, render: (r) => r.qty },
+			{ id: "status", header: "状态", render: (r) => r.status },
+		];
+		render(
+			<DittoTable
+				tableId="no-preset-all-cols"
+				caption="订单表"
+				rows={[{ id: "o-1", status: "filled", qty: 100 }]}
+				columns={cols}
+				getRowKey={(r) => r.id}
+				showPresetBar={false}
+			/>,
+		);
+		expect(screen.getAllByRole("columnheader")).toHaveLength(3);
+		expect(screen.getByText("100")).toBeInTheDocument();
+	});
+
+	it("sorts columns declared with sortKey without requiring boilerplate accessor closures", () => {
+		const cols: readonly DittoTableColumn<{ readonly id: string; readonly qty: number }>[] = [
+			{ id: "id", header: "ID", alwaysVisible: true, sortKey: "id", render: (r) => r.id },
+			{ id: "qty", header: "数量", numeric: true, sortKey: "qty", render: (r) => r.qty },
+		];
+		render(
+			<DittoTable
+				tableId="sortkey-test"
+				caption="排序表"
+				rows={[
+					{ id: "b", qty: 50 },
+					{ id: "a", qty: 200 },
+				]}
+				columns={cols}
+				getRowKey={(r) => r.id}
+				showPresetBar={false}
+			/>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /数量/ }));
+		const rowsAsc = screen.getAllByTestId("ditto-table-row");
+		expect(rowsAsc[0]).toHaveAttribute("data-row-key", "b");
+		fireEvent.click(screen.getByRole("button", { name: /数量/ }));
+		const rowsDesc = screen.getAllByTestId("ditto-table-row");
+		expect(rowsDesc[0]).toHaveAttribute("data-row-key", "a");
+	});
+
+	it("keeps row 0 keyboard-reachable (tabIndex=0) when controlled activeRowKey is null or outside rows", () => {
+		const cols: readonly DittoTableColumn<{ readonly id: string; readonly name: string }>[] = [
+			{ id: "id", header: "ID", alwaysVisible: true, render: (r) => r.id },
+			{ id: "name", header: "名称", render: (r) => r.name },
+		];
+		const { rerender } = render(
+			<DittoTable
+				tableId="controlled-null-tab"
+				caption="受控表"
+				rows={[
+					{ id: "r1", name: "甲" },
+					{ id: "r2", name: "乙" },
+				]}
+				columns={cols}
+				getRowKey={(r) => r.id}
+				activeRowKey={null}
+				showPresetBar={false}
+			/>,
+		);
+		const initialRows = screen.getAllByTestId("ditto-table-row");
+		expect(initialRows[0]).toHaveAttribute("tabindex", "0");
+		expect(initialRows[0]).not.toHaveAttribute("data-selected");
+		expect(initialRows[1]).toHaveAttribute("tabindex", "-1");
+
+		rerender(
+			<DittoTable
+				tableId="controlled-null-tab"
+				caption="受控表"
+				rows={[
+					{ id: "r1", name: "甲" },
+					{ id: "r2", name: "乙" },
+				]}
+				columns={cols}
+				getRowKey={(r) => r.id}
+				activeRowKey="stale-key-not-in-rows"
+				showPresetBar={false}
+			/>,
+		);
+		expect(screen.getAllByTestId("ditto-table-row")[0]).toHaveAttribute("tabindex", "0");
+	});
 });

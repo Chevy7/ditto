@@ -1,6 +1,93 @@
+import { DittoTable, type DittoTableColumn } from "@/components/data";
 import type { BacktestFeeStatement } from "../types";
 
 const money = (value: number) => value.toLocaleString("zh-CN", { maximumFractionDigits: 6 });
+
+type FeeFillRow = BacktestFeeStatement["fills"][number];
+
+const FEE_COLUMNS: readonly DittoTableColumn<FeeFillRow>[] = [
+	{
+		id: "dateSymbol",
+		header: "日期 / 标的",
+		sticky: true,
+		alwaysVisible: true,
+		sortable: true,
+		accessor: (fill) => `${fill.tradeDate}-${fill.symbol}`,
+		render: (fill) => (
+			<span className="font-data">
+				{fill.tradeDate}
+				<br />
+				{fill.symbol}
+			</span>
+		),
+	},
+	{
+		id: "sideQty",
+		header: "方向 / 数量（股或份）",
+		sortKey: "quantity",
+		render: (fill) => (
+			<span className="font-data">
+				{fill.direction === "buy" ? "买入" : "卖出"} / {fill.quantity}
+			</span>
+		),
+	},
+	{
+		id: "price",
+		header: "成交价（元）",
+		numeric: true,
+		sortable: true,
+		sortKey: "price",
+		render: (fill) => money(fill.price),
+	},
+	{
+		id: "commission",
+		header: "佣金（元）",
+		numeric: true,
+		sortable: true,
+		sortKey: "commission",
+		render: (fill) => money(fill.commission),
+	},
+	{
+		id: "stampDuty",
+		header: "印花税（元）",
+		numeric: true,
+		sortable: true,
+		sortKey: "stampDuty",
+		render: (fill) => money(fill.stampDuty),
+	},
+	{
+		id: "transferFee",
+		header: "过户费（元）",
+		numeric: true,
+		sortable: true,
+		sortKey: "transferFee",
+		render: (fill) => money(fill.transferFee),
+	},
+	{
+		id: "totalFee",
+		header: "合计（元）",
+		numeric: true,
+		sortable: true,
+		sortKey: "totalFee",
+		render: (fill) => money(fill.totalFee),
+	},
+	{
+		id: "schedule",
+		header: "采用费率",
+		render: (fill) => (
+			<details>
+				<summary className="cursor-pointer">{fill.schedule.asOfDate} 起</summary>
+				<p>
+					佣金 {fill.schedule.commissionRate}，最低 {fill.schedule.minCommission} 元/笔
+				</p>
+				<p>卖出印花税 {fill.schedule.stampDutyRate}</p>
+				<p>
+					过户费 {fill.schedule.transferFeeRate} × 成交金额 + {fill.schedule.transferFeePerShare} 元 × 股数
+				</p>
+			</details>
+		),
+	},
+];
 
 export function BacktestFeeStatementView({
 	statement,
@@ -24,60 +111,15 @@ export function BacktestFeeStatementView({
 			) : (
 				// biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard users must be able to scroll this wide bill horizontally.
 				<section className="overflow-x-auto" aria-label="逐笔费用账单滚动区域" tabIndex={0}>
-					<table aria-label="逐笔费用账单" className="w-full whitespace-nowrap text-left font-data">
-						<thead>
-							<tr>
-								{[
-									"日期 / 标的",
-									"方向 / 数量（股或份）",
-									"成交价（元）",
-									"佣金（元）",
-									"印花税（元）",
-									"过户费（元）",
-									"合计（元）",
-									"采用费率",
-								].map((label) => (
-									<th key={label} scope="col" className="p-2">
-										{label}
-									</th>
-								))}
-							</tr>
-						</thead>
-						<tbody>
-							{statement.fills.map((fill) => (
-								<tr key={fill.fillId} className="border-t border-(--color-border-subtle)">
-									<td className="p-2">
-										{fill.tradeDate}
-										<br />
-										{fill.symbol}
-									</td>
-									<td className="p-2">
-										{fill.direction === "buy" ? "买入" : "卖出"} / {fill.quantity}
-									</td>
-									{[fill.price, fill.commission, fill.stampDuty, fill.transferFee, fill.totalFee].map(
-										(value, index) => (
-											<td key={["price", "commission", "stamp", "transfer", "total"][index]} className="p-2">
-												{money(value)}
-											</td>
-										),
-									)}
-									<td className="p-2">
-										<details>
-											<summary className="cursor-pointer">{fill.schedule.asOfDate} 起</summary>
-											<p>
-												佣金 {fill.schedule.commissionRate}，最低 {fill.schedule.minCommission} 元/笔
-											</p>
-											<p>卖出印花税 {fill.schedule.stampDutyRate}</p>
-											<p>
-												过户费 {fill.schedule.transferFeeRate} × 成交金额 + {fill.schedule.transferFeePerShare} 元 ×
-												股数
-											</p>
-										</details>
-									</td>
-								</tr>
-							))}
-						</tbody>
-					</table>
+					<DittoTable
+						tableId="backtest-fee-statement"
+						caption="逐笔费用账单"
+						tableAriaLabel="逐笔费用账单"
+						rows={statement.fills}
+						columns={FEE_COLUMNS}
+						getRowKey={(fill) => fill.fillId}
+						showPresetBar={false}
+					/>
 				</section>
 			)}
 		</details>

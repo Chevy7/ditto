@@ -1,0 +1,94 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import {
+	buildBacktestCompareHref,
+	isIndependentCompareTab,
+	markIndependentCompareTab,
+	parseBacktestRouteSearch,
+	parseFactorLabRouteSearch,
+	RECENT_RESEARCH_STORAGE_KEY,
+	readRecentResearchSnapshot,
+	saveRecentResearchSnapshot,
+} from "./recent-research";
+
+describe("recent-research storage & search helpers", () => {
+	beforeEach(() => {
+		window.localStorage.clear();
+		window.sessionStorage.clear();
+	});
+
+	it("builds and parses full backtest comparison query context cleanly", () => {
+		const href = buildBacktestCompareHref({
+			primaryRunId: "run-baseline",
+			tab: "compare",
+			runs: ["run-baseline", "run-variant"],
+			baseline: "run-baseline",
+			variant: "run-variant",
+			from: "2024-10-08",
+			to: "2024-11-15",
+			pinnedDate: "2024-11-09",
+			judgmentId: "research-judgment:sha256:abc",
+		});
+		expect(href).toBe(
+			"/research/backtests/run-baseline?tab=compare&runs=run-baseline%2Crun-variant&baseline=run-baseline&variant=run-variant&from=2024-10-08&to=2024-11-15&pinnedDate=2024-11-09&judgmentId=research-judgment%3Asha256%3Aabc",
+		);
+		const url = new URL(href, "http://ditto.local");
+		const parsed = parseBacktestRouteSearch(Object.fromEntries(url.searchParams.entries()));
+		expect(parsed).toEqual({
+			tab: "compare",
+			runs: "run-baseline,run-variant",
+			baseline: "run-baseline",
+			variant: "run-variant",
+			from: "2024-10-08",
+			to: "2024-11-15",
+			pinnedDate: "2024-11-09",
+			judgmentId: "research-judgment:sha256:abc",
+		});
+	});
+
+	it("rejects invalid dates and unknown tabs in search parsers", () => {
+		expect(
+			parseBacktestRouteSearch({
+				tab: "evil",
+				from: "2024-99-99",
+				pinnedDate: "not-a-date",
+				runs: "<script>",
+			}),
+		).toEqual({});
+		expect(parseFactorLabRouteSearch({ factor: "mom_20d", tab: "combiner" })).toEqual({
+			factor: "mom_20d",
+			tab: "combiner",
+		});
+	});
+
+	it("prevents independent compare tabs from overwriting the primary tab Today continue snapshot", () => {
+		const primarySnapshot = {
+			title: "主标签比较",
+			kind: "backtest" as const,
+			href: "/research/backtests/run-a?tab=compare&runs=run-a,run-b&from=2024-10-08&to=2024-11-15&pinnedDate=2024-11-09",
+			dateRange: "2024-10-08 → 2024-11-15",
+			pinnedDate: "2024-11-09",
+			baselineLabel: "基线 A",
+			variantLabel: "变体 B",
+			dates: ["2024-10-08", "2024-11-09"],
+			baselineValues: [100, 99.4],
+			variantValues: [100, 99.2],
+		};
+		expect(saveRecentResearchSnapshot(primarySnapshot)).toBe(true);
+		expect(readRecentResearchSnapshot()?.title).toBe("主标签比较");
+
+		markIndependentCompareTab(true);
+		expect(isIndependentCompareTab()).toBe(true);
+		expect(
+			saveRecentResearchSnapshot({
+				...primarySnapshot,
+				title: "独立对照标签",
+			}),
+		).toBe(false);
+		expect(readRecentResearchSnapshot()?.title).toBe("主标签比较");
+
+		markIndependentCompareTab(false);
+		expect(isIndependentCompareTab()).toBe(false);
+		window.localStorage.setItem(RECENT_RESEARCH_STORAGE_KEY, "not-json");
+		expect(readRecentResearchSnapshot()).toBeNull();
+	});
+});

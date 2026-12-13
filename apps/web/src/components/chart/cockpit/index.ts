@@ -47,3 +47,10 @@ export {
 	type RangeGroupMember,
 } from "./cockpit-link";
 export { type PriceZoneRect, PriceZones, type PriceZonesOptions } from "./price-zones";
+export {
+	type PositionedRightEndLabel,
+	type RightEndLabelItem,
+	RightEndLabels,
+	type RightEndLabelsOptions,
+	resolveLabelPositions,
+} from "./right-end-labels";

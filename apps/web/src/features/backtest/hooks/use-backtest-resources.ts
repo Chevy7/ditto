@@ -16,6 +16,8 @@ export const backtestKeys = {
 	nav: (runId: string) => [...backtestKeys.run(runId), "nav"] as const,
 	benchmark: (runId: string) => [...backtestKeys.run(runId), "benchmark"] as const,
 	trades: (runId: string) => [...backtestKeys.run(runId), "trades"] as const,
+	tradesByDate: (runId: string, tradeDate: string) =>
+		[...backtestKeys.run(runId), "trades-by-date", tradeDate] as const,
 	audit: (runId: string) => [...backtestKeys.run(runId), "audit"] as const,
 };
 

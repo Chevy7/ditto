@@ -1,3 +1,4 @@
+import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { ContextSection } from "@/components/domain/context-section";
 import { ErrorState } from "@/lib/error-boundary";
@@ -47,55 +48,82 @@ export function InstrumentFundamentalsView({ id, observeDate }: InstrumentFundam
 						当前 QueryClock 截至日内暂无可见 PIT 财务指标记录（ETF 或尚未覆盖财务报表的标的按无记录如实展示）。
 					</p>
 				) : (
-					<div className="overflow-x-auto">
-						<table className="w-full border-collapse text-xs">
-							<thead>
-								<tr className="h-(--density-header-height) border-b border-(--color-border) bg-(--color-surface-strip) text-(--color-foreground-tertiary)">
-									<th scope="col" className="px-3 py-1.5 text-left font-medium">
-										报告期
-									</th>
-									<th scope="col" className="px-3 py-1.5 text-left font-medium">
-										公告可知日
-									</th>
-									<th scope="col" className="px-3 py-1.5 text-right font-medium">
-										ROE (%)
-									</th>
-									<th scope="col" className="px-3 py-1.5 text-right font-medium">
-										毛利率 (%)
-									</th>
-									<th scope="col" className="px-3 py-1.5 text-right font-medium">
-										营收同比 (%)
-									</th>
-									<th scope="col" className="px-3 py-1.5 text-right font-medium">
-										净利同比 (%)
-									</th>
-									<th scope="col" className="px-3 py-1.5 text-right font-medium">
-										扣非净利
-									</th>
-									<th scope="col" className="px-3 py-1.5 text-right font-medium">
-										自由现金流 (FCFF)
-									</th>
-								</tr>
-							</thead>
-							<tbody>
-								{rows.slice(0, 12).map((row) => (
-									<tr
-										key={row.key}
-										className="h-(--density-row-height) border-b border-(--color-border-subtle) hover:bg-(--color-interaction-hover-subtle-bg)"
-									>
-										<td className="px-3 py-1.5 font-data font-medium text-(--color-foreground)">{row.endDate}</td>
-										<td className="px-3 py-1.5 font-data text-(--color-foreground-secondary)">{row.annDate}</td>
-										<td className="px-3 py-1.5 text-right font-data">{formatDecimalPctNumber(row.roe)}</td>
-										<td className="px-3 py-1.5 text-right font-data">{formatDecimalPctNumber(row.grossMargin)}</td>
-										<td className="px-3 py-1.5 text-right font-data">{formatDecimalPctNumber(row.revenueYoy)}</td>
-										<td className="px-3 py-1.5 text-right font-data">{formatDecimalPctNumber(row.netProfitYoy)}</td>
-										<td className="px-3 py-1.5 text-right font-data">{formatCnyCompact(row.profitDedt)}</td>
-										<td className="px-3 py-1.5 text-right font-data">{formatCnyCompact(row.fcff)}</td>
-									</tr>
-								))}
-							</tbody>
-						</table>
-					</div>
+					<DittoTable
+						tableId="instrument-fundamentals-ttm"
+						caption="PIT 财务指标"
+						tableAriaLabel="PIT 财务指标"
+						rows={rows.slice(0, 12)}
+						columns={
+							[
+								{
+									id: "endDate",
+									header: "报告期",
+									sticky: true,
+									alwaysVisible: true,
+									sortable: true,
+									sortKey: "endDate",
+									render: (r) => <span className="font-data font-medium text-(--color-foreground)">{r.endDate}</span>,
+								},
+								{
+									id: "annDate",
+									header: "公告可知日",
+									sortable: true,
+									sortKey: "annDate",
+									render: (r) => <span className="font-data text-(--color-foreground-secondary)">{r.annDate}</span>,
+								},
+								{
+									id: "roe",
+									header: "ROE (%)",
+									numeric: true,
+									sortable: true,
+									sortKey: "roe",
+									render: (r) => formatDecimalPctNumber(r.roe),
+								},
+								{
+									id: "grossMargin",
+									header: "毛利率 (%)",
+									numeric: true,
+									sortable: true,
+									sortKey: "grossMargin",
+									render: (r) => formatDecimalPctNumber(r.grossMargin),
+								},
+								{
+									id: "revenueYoy",
+									header: "营收同比 (%)",
+									numeric: true,
+									sortable: true,
+									sortKey: "revenueYoy",
+									render: (r) => formatDecimalPctNumber(r.revenueYoy),
+								},
+								{
+									id: "netProfitYoy",
+									header: "净利同比 (%)",
+									numeric: true,
+									sortable: true,
+									sortKey: "netProfitYoy",
+									render: (r) => formatDecimalPctNumber(r.netProfitYoy),
+								},
+								{
+									id: "profitDedt",
+									header: "扣非净利",
+									numeric: true,
+									sortable: true,
+									sortKey: "profitDedt",
+									render: (r) => formatCnyCompact(r.profitDedt),
+								},
+								{
+									id: "fcff",
+									header: "自由现金流 (FCFF)",
+									numeric: true,
+									sortable: true,
+									sortKey: "fcff",
+									render: (r) => formatCnyCompact(r.fcff),
+								},
+							] satisfies readonly DittoTableColumn<(typeof rows)[number]>[]
+						}
+						getRowKey={(r) => r.key}
+						showPresetBar={false}
+					/>
 				)}
 			</ContextSection>
 

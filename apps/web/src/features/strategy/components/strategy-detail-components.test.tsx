@@ -116,7 +116,7 @@ describe("StrategyFactorsView", () => {
 		expect(screen.getByText("0.5")).toBeInTheDocument();
 		expect(screen.getByRole("link", { name: "分析 momentum_1m" })).toHaveAttribute(
 			"href",
-			"/research/factors/momentum_1m",
+			"/research/factors?factor=momentum_1m",
 		);
 	});
 });

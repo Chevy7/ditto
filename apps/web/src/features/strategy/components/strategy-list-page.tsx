@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { ApiError } from "@/api/errors";
-import { LoadingSkeleton } from "@/components/data";
+import { DittoTable, type DittoTableColumn, LoadingSkeleton } from "@/components/data";
 import { Button } from "@/components/ui/button";
 import { CatalogLayout, ShellHeaderExtension } from "@/features/shell";
 import type { StrategyLifecycleState, StrategyListItem } from "@/types/strategy";
@@ -159,93 +159,115 @@ function StrategyTable({
 	readonly rows: readonly StrategyListItem[];
 	readonly selectedId: string | null;
 }) {
+	const columns: readonly DittoTableColumn<StrategyListItem>[] = [
+		{
+			id: "strategy",
+			header: "策略",
+			sticky: true,
+			alwaysVisible: true,
+			sortable: true,
+			sortKey: "name",
+			render: (row) => (
+				<button
+					type="button"
+					aria-label={`选择 ${row.strategyId}`}
+					onClick={() => onSelect(row.strategyId)}
+					className="flex w-full flex-col items-start py-1 text-left"
+				>
+					<span className="font-medium text-(--color-foreground)">{row.name}</span>
+					<span className="mt-0.5 font-data text-[11px] text-(--color-foreground-secondary)">{row.strategyId}</span>
+				</button>
+			),
+		},
+		{
+			id: "version",
+			header: "版本",
+			sortable: true,
+			sortKey: "version",
+			render: (row) => <span className="font-data text-(--color-foreground-secondary)">v{row.version}</span>,
+		},
+		{
+			id: "tags",
+			header: "标签",
+			render: (row) => (
+				<div className="flex max-w-36 flex-wrap gap-1">
+					{row.tags.length > 0 ? (
+						row.tags.slice(0, 2).map((tag) => (
+							<span
+								key={tag}
+								className="rounded bg-(--color-surface-3) px-1.5 py-0.5 text-xs text-(--color-foreground-secondary)"
+							>
+								{tag}
+							</span>
+						))
+					) : (
+						<span className="text-(--color-foreground-secondary)">—</span>
+					)}
+				</div>
+			),
+		},
+		{
+			id: "lifecycle",
+			header: "治理状态",
+			sortable: true,
+			sortKey: "lifecycleState",
+			render: (row) => <LifecyclePill state={row.lifecycleState} />,
+		},
+		{
+			id: "evidence",
+			header: "绩效证据",
+			render: () => <span className="font-medium text-(--color-foreground-secondary)">未评估</span>,
+		},
+		{
+			id: "createdAt",
+			header: "创建日",
+			sortable: true,
+			sortKey: "createdAt",
+			render: (row) => (
+				<span className="font-data text-[11px] text-(--color-foreground-secondary)">{row.createdAt.slice(0, 10)}</span>
+			),
+		},
+		{
+			id: "actions",
+			header: "操作",
+			numeric: true,
+			render: (row) => (
+				<div className="flex justify-end gap-1">
+					<button
+						type="button"
+						aria-label={`克隆 ${row.strategyId}`}
+						title="克隆为草稿"
+						onClick={() => onAction(row, "clone")}
+						className="h-7 rounded-(--radius-sm) px-2 text-[11px] text-(--color-foreground-secondary) hover:bg-(--color-surface-3) hover:text-(--color-foreground)"
+					>
+						克隆
+					</button>
+					<button
+						type="button"
+						aria-label={`删除 ${row.strategyId}`}
+						title="版本治理"
+						onClick={() => onAction(row, "delete")}
+						className="h-7 rounded-(--radius-sm) px-2 text-[11px] text-(--color-foreground-secondary) hover:bg-(--color-led-danger-bg) hover:text-(--color-led-danger)"
+					>
+						弃用
+					</button>
+				</div>
+			),
+		},
+	];
 	return (
-		<table aria-label="策略目录" className="w-full min-w-[760px] border-collapse text-left text-xs">
-			<thead className="sticky top-0 z-10 bg-(--color-surface-strip) text-[11px] text-(--color-foreground-tertiary)">
-				<tr className="border-b border-(--color-border-subtle)">
-					<th className="px-4 py-2.5 font-medium">策略</th>
-					<th className="w-16 px-3 py-2.5 font-medium">版本</th>
-					<th className="w-40 px-3 py-2.5 font-medium">标签</th>
-					<th className="w-24 px-3 py-2.5 font-medium">治理状态</th>
-					<th className="w-24 px-3 py-2.5 font-medium">绩效证据</th>
-					<th className="w-24 px-3 py-2.5 font-medium">创建日</th>
-					<th className="w-24 px-3 py-2.5 text-right font-medium">操作</th>
-				</tr>
-			</thead>
-			<tbody className="divide-y divide-(--color-border-subtle)">
-				{rows.map((row) => {
-					const selected = row.strategyId === selectedId;
-					return (
-						<tr
-							key={row.strategyId}
-							className={
-								selected ? "bg-(--color-interaction-selected-bg)" : "hover:bg-(--color-interaction-hover-subtle-bg)"
-							}
-						>
-							<td className="p-0">
-								<button
-									type="button"
-									aria-label={`选择 ${row.strategyId}`}
-									onClick={() => onSelect(row.strategyId)}
-									className="flex w-full flex-col items-start px-4 py-3 text-left"
-								>
-									<span className="font-medium text-(--color-foreground)">{row.name}</span>
-									<span className="mt-0.5 font-data text-[11px] text-(--color-foreground-tertiary)">
-										{row.strategyId}
-									</span>
-								</button>
-							</td>
-							<td className="px-3 py-3 font-data text-(--color-foreground-secondary)">v{row.version}</td>
-							<td className="px-3 py-3">
-								<div className="flex max-w-36 flex-wrap gap-1">
-									{row.tags.length > 0 ? (
-										row.tags.slice(0, 2).map((tag) => (
-											<span
-												key={tag}
-												className="rounded bg-(--color-surface-3) px-1.5 py-0.5 text-xs text-(--color-foreground-secondary)"
-											>
-												{tag}
-											</span>
-										))
-									) : (
-										<span className="text-(--color-foreground-tertiary)">—</span>
-									)}
-								</div>
-							</td>
-							<td className="px-3 py-3">
-								<LifecyclePill state={row.lifecycleState} />
-							</td>
-							<td className="px-3 py-3 font-medium text-(--color-foreground-tertiary)">未评估</td>
-							<td className="px-3 py-3 font-data text-[11px] text-(--color-foreground-tertiary)">
-								{row.createdAt.slice(0, 10)}
-							</td>
-							<td className="px-3 py-3">
-								<div className="flex justify-end gap-1">
-									<button
-										type="button"
-										aria-label={`克隆 ${row.strategyId}`}
-										title="克隆为草稿"
-										onClick={() => onAction(row, "clone")}
-										className="h-7 rounded-(--radius-sm) px-2 text-[11px] text-(--color-foreground-secondary) hover:bg-(--color-surface-3) hover:text-(--color-foreground)"
-									>
-										克隆
-									</button>
-									<button
-										type="button"
-										aria-label={`删除 ${row.strategyId}`}
-										title="版本治理"
-										onClick={() => onAction(row, "delete")}
-										className="h-7 rounded-(--radius-sm) px-2 text-[11px] text-(--color-foreground-tertiary) hover:bg-(--color-led-danger-bg) hover:text-(--color-led-danger)"
-									>
-										弃用
-									</button>
-								</div>
-							</td>
-						</tr>
-					);
-				})}
-			</tbody>
-		</table>
+		<DittoTable
+			tableId="strategy-catalog"
+			caption="策略目录"
+			tableAriaLabel="策略目录"
+			rows={rows}
+			columns={columns}
+			getRowKey={(row) => row.strategyId}
+			activeRowKey={selectedId}
+			onActiveRowChange={(row) => onSelect(row.strategyId)}
+			showPresetBar={false}
+			enableGlobalKeys={false}
+		/>
 	);
 }
 

@@ -12,6 +12,11 @@ export type ResearchJudgment = {
 	readonly createdAt: string;
 	readonly strategyId: string | null;
 	readonly strategyVersion: number | null;
+	readonly baselineRunId: string | null;
+	readonly variantRunId: string | null;
+	readonly selectedStartDate: string | null;
+	readonly selectedEndDate: string | null;
+	readonly pinnedDate: string | null;
 };
 
 export type ResearchJudgmentSummary = {
@@ -21,6 +26,11 @@ export type ResearchJudgmentSummary = {
 	readonly judgment: string;
 	readonly strategyId: string | null;
 	readonly strategyVersion: number | null;
+	readonly baselineRunId: string | null;
+	readonly variantRunId: string | null;
+	readonly selectedStartDate: string | null;
+	readonly selectedEndDate: string | null;
+	readonly pinnedDate: string | null;
 };
 
 function toJudgment(value: JudgmentDTO): ResearchJudgment {
@@ -31,6 +41,11 @@ function toJudgment(value: JudgmentDTO): ResearchJudgment {
 		createdAt: value.created_at,
 		strategyId: value.strategy_id ?? null,
 		strategyVersion: value.strategy_version ?? null,
+		baselineRunId: value.baseline_run_id ?? null,
+		variantRunId: value.variant_run_id ?? null,
+		selectedStartDate: value.selected_start_date ?? null,
+		selectedEndDate: value.selected_end_date ?? null,
+		pinnedDate: value.pinned_date ?? null,
 	};
 }
 
@@ -39,6 +54,11 @@ export async function recordResearchJudgment(body: {
 	readonly judgment: string;
 	readonly strategyId?: string;
 	readonly strategyVersion?: number;
+	readonly baselineRunId?: string | null;
+	readonly variantRunId?: string | null;
+	readonly selectedStartDate?: string | null;
+	readonly selectedEndDate?: string | null;
+	readonly pinnedDate?: string | null;
 }): Promise<ResearchJudgment> {
 	const result = await apiClient.post("/api/v1/research/judgments", {
 		body: {
@@ -47,6 +67,11 @@ export async function recordResearchJudgment(body: {
 			...(body.strategyId !== undefined && body.strategyVersion !== undefined
 				? { strategy_id: body.strategyId, strategy_version: body.strategyVersion }
 				: {}),
+			...(body.baselineRunId ? { baseline_run_id: body.baselineRunId } : {}),
+			...(body.variantRunId ? { variant_run_id: body.variantRunId } : {}),
+			...(body.selectedStartDate ? { selected_start_date: body.selectedStartDate } : {}),
+			...(body.selectedEndDate ? { selected_end_date: body.selectedEndDate } : {}),
+			...(body.pinnedDate ? { pinned_date: body.pinnedDate } : {}),
 		} satisfies RecordBody,
 	});
 	if (!result.judgment_id.startsWith("research-judgment:sha256:")) {
@@ -66,6 +91,11 @@ export async function listResearchJudgments(limit = 20): Promise<ResearchJudgmen
 		judgment: item.judgment,
 		strategyId: item.strategy_id ?? null,
 		strategyVersion: item.strategy_version ?? null,
+		baselineRunId: item.baseline_run_id ?? null,
+		variantRunId: item.variant_run_id ?? null,
+		selectedStartDate: item.selected_start_date ?? null,
+		selectedEndDate: item.selected_end_date ?? null,
+		pinnedDate: item.pinned_date ?? null,
 	}));
 }
 

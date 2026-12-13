@@ -1,11 +1,8 @@
 import { isMockRuntime } from "@/api/runtime-config";
 import type {
 	DecisionBannerResponse,
-	FactorAnalysisResponse,
-	FactorDetailResponse,
 	GetDataHealthResponse,
 	GetEquityResponse,
-	GetFactorsResponse,
 	GetHomeAgentFindingsResponse,
 	GetHomeAlertsResponse,
 	GetMarketIndicesResponse,
@@ -17,8 +14,6 @@ import type {
 	GetPendingActionsResponse,
 	GetPositionsResponse,
 	GetRecentSignalsResponse,
-	GetResearchRunsResponse,
-	GetReviewQueueResponse,
 	GetRiskBreachesRequest,
 	GetRiskBreachesResponse,
 	GetRiskDrawdownResponse,
@@ -29,9 +24,7 @@ import type {
 	GetSignalsRequest,
 	GetSignalsResponse,
 	HomePulseResponse,
-	PaginatedRequest,
 	PortfolioSessionResponse,
-	ResearchPulseResponse,
 	RiskSummaryResponse,
 } from "@/types";
 
@@ -85,13 +78,3 @@ export const getSignalDetail = (id: string): Promise<GetSignalDetailResponse> =>
 export const getSignalsQueue = (): Promise<GetSignalsQueueResponse> => prototypeGet("/api/portfolio/review/queue");
 export const getSignals = (params?: GetSignalsRequest): Promise<GetSignalsResponse> =>
 	prototypeGet(query("/portfolio/review", params));
-
-export const getResearchPulse = (): Promise<ResearchPulseResponse> => prototypeGet("/api/research/pulse");
-export const getFactors = (params?: PaginatedRequest): Promise<GetFactorsResponse> =>
-	prototypeGet(query("/factors", params));
-export const getResearchRuns = (): Promise<GetResearchRunsResponse> => prototypeGet("/api/research/runs");
-export const getReviewQueue = (): Promise<GetReviewQueueResponse> => prototypeGet("/api/research/review-queue");
-export const getFactorDetail = (id: string): Promise<FactorDetailResponse> =>
-	prototypeGet(`/api/factors/${encodeURIComponent(id)}`);
-export const getFactorAnalysis = (id: string): Promise<FactorAnalysisResponse> =>
-	prototypeGet(`/api/factors/${encodeURIComponent(id)}/analysis`);

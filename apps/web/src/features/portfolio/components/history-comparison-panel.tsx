@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { IdentityText } from "@/components/ui/identity-text";
 import {
 	type ComparisonLegKind,
@@ -1006,64 +1007,59 @@ export function HistoryComparisonPanel({ etfAllocationId }: { readonly etfAlloca
 									导出 PNG
 								</button>
 							</div>
-							<div className="overflow-x-auto">
-								<table className="w-full min-w-[760px] text-left text-xs">
-									<thead className="bg-(--color-surface-strip) text-(--color-foreground-tertiary)">
-										<tr>
-											<th key="date" className="px-3 py-2 font-medium">
-												日期
-											</th>
-											{presentKinds.map((kind) => (
-												<th key={`growth-${kind}`} className="px-3 py-2 font-medium">
-													{LEG_LABELS[kind]} 归一
-												</th>
-											))}
-											{comparison.benchmark !== null && (
-												<th key="growth-benchmark" className="px-3 py-2 font-medium">
-													{BENCHMARK_LABEL} 归一
-												</th>
-											)}
-											{presentKinds.map((kind) => (
-												<th key={`assets-${kind}`} className="px-3 py-2 font-medium">
-													{LEG_LABELS[kind]} 资产
-												</th>
-											))}
-										</tr>
-									</thead>
-									<tbody>
-										{selectedRun.points.map((point) => (
-											<tr
-												key={point.on_date}
-												className="border-t border-(--color-border-subtle) text-(--color-foreground)"
-											>
-												<td className="px-3 py-2 font-data">{point.on_date}</td>
-												{presentKinds.map((kind) => (
-													<td key={`growth-${point.on_date}-${kind}`} className="px-3 py-2 font-data tabular-nums">
-														{formatGrowth(point.growth[kind] ?? "—")}
-													</td>
-												))}
-												{comparison.benchmark !== null && (
-													<td key={`growth-${point.on_date}-benchmark`} className="px-3 py-2 font-data tabular-nums">
-														{selectedBenchmarkRun === null
-															? "—"
-															: (() => {
-																	const growth =
-																		selectedBenchmarkRun.points.find((entry) => entry.on_date === point.on_date)
-																			?.growth ?? null;
-																	return growth === null ? "—" : formatGrowth(growth);
-																})()}
-													</td>
-												)}
-												{presentKinds.map((kind) => (
-													<td key={`assets-${point.on_date}-${kind}`} className="px-3 py-2 font-data tabular-nums">
-														{formatMoney(point.assets[kind] ?? "—")}
-													</td>
-												))}
-											</tr>
-										))}
-									</tbody>
-								</table>
-							</div>
+							<DittoTable
+								tableId="portfolio-history-comparison"
+								caption="多账本历史归一对比"
+								tableAriaLabel="多账本历史归一对比"
+								rows={selectedRun.points}
+								columns={
+									[
+										{
+											id: "date",
+											header: "日期",
+											sticky: true,
+											alwaysVisible: true,
+											sortable: true,
+											sortKey: "on_date",
+											render: (p) => <span className="font-data">{p.on_date}</span>,
+										},
+										...presentKinds.map(
+											(kind): DittoTableColumn<(typeof selectedRun.points)[number]> => ({
+												id: `growth-${kind}`,
+												header: `${LEG_LABELS[kind]} 归一`,
+												numeric: true,
+												render: (p) => formatGrowth(p.growth[kind] ?? "—"),
+											}),
+										),
+										...(comparison.benchmark !== null
+											? ([
+													{
+														id: "growth-benchmark",
+														header: `${BENCHMARK_LABEL} 归一`,
+														numeric: true,
+														render: (p) => {
+															if (selectedBenchmarkRun === null) return "—";
+															const growth =
+																selectedBenchmarkRun.points.find((entry) => entry.on_date === p.on_date)?.growth ??
+																null;
+															return growth === null ? "—" : formatGrowth(growth);
+														},
+													},
+												] satisfies readonly DittoTableColumn<(typeof selectedRun.points)[number]>[])
+											: []),
+										...presentKinds.map(
+											(kind): DittoTableColumn<(typeof selectedRun.points)[number]> => ({
+												id: `assets-${kind}`,
+												header: `${LEG_LABELS[kind]} 资产`,
+												numeric: true,
+												render: (p) => formatMoney(p.assets[kind] ?? "—"),
+											}),
+										),
+									] satisfies readonly DittoTableColumn<(typeof selectedRun.points)[number]>[]
+								}
+								getRowKey={(p) => p.on_date}
+								showPresetBar={false}
+							/>
 						</>
 					)}
 					<section aria-label="来源下钻" className="grid gap-2 md:grid-cols-3">

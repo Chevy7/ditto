@@ -1,9 +1,17 @@
-import { useQueries } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useQueries, useQuery } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/api/errors";
 import { ChartCockpit, ChartLegend } from "@/components/chart";
+import { DittoTable, type DittoTableColumn } from "@/components/data";
 import { Button } from "@/components/ui/button";
-import { fetchBacktestNav, fetchBacktestReport } from "../api/backtests";
+import { isValidIsoCalendarDate } from "@/lib/iso-calendar-date";
+import { buildBacktestCompareHref, saveRecentResearchSnapshot } from "@/lib/recent-research";
+import {
+	fetchBacktestBenchmark,
+	fetchBacktestNav,
+	fetchBacktestReport,
+	fetchBacktestTradesByDate,
+} from "../api/backtests";
 import { backtestKeys } from "../hooks";
 import {
 	CALIBER_AXES,
@@ -19,23 +27,37 @@ import {
 import { toComparisonCsv } from "../lib/comparison-csv";
 import { downloadTextBlob } from "../lib/download";
 import { backtestExportContext } from "../lib/export-context";
-import { MAX_COMPARE_RUNS, metricsRows, multiRunSeries, runColor } from "../lib/multi-run-mapping";
-import { archivedBenchmarkLabel } from "../lib/nav-chart-mapping";
+import {
+	buildPinnedDaySecurityComparison,
+	computeIntervalComparison,
+	formatNavPointDiff,
+	formatSignedPct4,
+	formatSignedPp,
+	MAX_COMPARE_RUNS,
+	type MultiRunMetricsRow,
+	metricsRows,
+	multiRunSeries,
+	type PinnedDaySecurityDiffRow,
+	runColor,
+	runLineStyle,
+	variantMinusBaselinePointSeries,
+} from "../lib/multi-run-mapping";
+import {
+	alignedBenchmarkPoints,
+	archivedBenchmarkLabel,
+	drawdownPoints,
+	formatSignedPercent,
+} from "../lib/nav-chart-mapping";
 import type { BacktestNavPoint, BacktestReport, BacktestRun } from "../types";
 import { BacktestRunCoverage } from "./backtest-run-coverage";
 
 /**
- * 多 run 净值叠加对比（≥2 个真实 run）。
- *
- * - 比较前核对资产池、币种、时间样本、收益定义与费用（口径事实全部来自
- *   各 run 已发布 report）；同记录同值才并入同一叠加，不兼容的 run 逐轴
- *   说明原因、分开解释，不改起点、不制造排名；
- * - 各 run 净值按 nav₀ 归一叠加（8 色 run 色板），图例 chip 控制显隐；
- *   色板索引绑定勾选序，隐藏不重排；
- * - 关键指标差异表按 run 原值呈现（年化/回撤为引擎百分数口径），
- *   未发布 report 的 run 标「未发布」，不虚构指标；
- * - 404 = 未落盘/未发布（业务态，诚实空位）；超时/5xx 等获取失败显式报错并可重试，
- *   不冒充缺席证据；PNG 导出 footer 内嵌有序 run 身份；对比表可导出同值 CSV。
+ * 12-03 定案多运行对比工作台（Phase 2 Batch 2B）：
+ * - 槽位色 + 实/虚/点线型强同步 + 曲线右端直接标注 + 细灰市场基准 + 下窗归一净值点差与可选回撤；
+ * - 显式框选/日期区间与滚轮缩放严格解耦；曲线终点右侧并列区间统计输出「变体 − 基线」百分点差（pp）；
+ * - 悬停预览 ≠ 点击/Enter 固定日，日期检查区支持左右方向键逐交易日步进；
+ * - 图下按证券并排展开差异优先的固定日逐笔成交与实际入账费用（区分 0 笔与读取失败+重试），收起还焦原入口；
+ * - 支持 PNG / Markdown / CSV 导出、独立对照标签与 Today 主标签一键续研持久化。
  */
 
 type RunResources = {
@@ -43,21 +65,45 @@ type RunResources = {
 	readonly nav: readonly BacktestNavPoint[];
 	readonly navLoading: boolean;
 	readonly report: BacktestReport | undefined;
-	/** report 查询仍在进行——差异表标「读取中…」而非「未发布」。 */
 	readonly reportPending: boolean;
-	/** report 查询非 404 失败——差异表标「读取失败」。 */
 	readonly reportFailed: boolean;
-	/** 404 之外的获取失败（超时/5xx）——需显式暴露而非折叠为空数据。 */
 	readonly fetchError: { readonly kind: "nav" | "report"; readonly cause: Error } | null;
 };
 
+export interface BacktestCompareContextState {
+	readonly baselineRunId: string | null;
+	readonly variantRunId: string | null;
+	readonly fromDate: string;
+	readonly toDate: string;
+	readonly pinnedDate: string | null;
+}
+
+export interface BacktestMultiRunCompareProps {
+	readonly runs: readonly BacktestRun[];
+	readonly initialBaselineId?: string | null;
+	readonly initialVariantId?: string | null;
+	readonly initialFromDate?: string | null;
+	readonly initialToDate?: string | null;
+	readonly initialPinnedDate?: string | null;
+	readonly suppressContinuePersist?: boolean;
+	readonly onContextChange?: (state: BacktestCompareContextState) => void;
+}
+
+function dateToUnix(iso: string): number | null {
+	if (!isValidIsoCalendarDate(iso)) return null;
+	const ms = Date.parse(`${iso}T00:00:00Z`);
+	return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
+}
+
+function unixToIso(sec: number): string {
+	return new Date(sec * 1000).toISOString().slice(0, 10);
+}
+
 function toFetchError(kind: "nav" | "report", error: unknown) {
-	// 404 是业务态（未落盘/未发布），不属获取失败
 	if (error instanceof ApiError && error.status === 404) return null;
 	return { kind, cause: error instanceof Error ? error : new Error(String(error)) };
 }
 
-/** report 读取结果 → 口径核对的输入（published/unpublished/pending/failed）。 */
 function reportOutcome(item: RunResources): ReportReadOutcome {
 	if (item.report !== undefined && !item.reportFailed) return { state: "published", report: item.report };
 	if (item.reportPending) return { state: "pending" };
@@ -65,14 +111,11 @@ function reportOutcome(item: RunResources): ReportReadOutcome {
 	return { state: "unpublished" };
 }
 
-/** 选中集（≤8）逐 run 取 nav/report：useQueries 承接动态长度，hook 顺序稳定。 */
 function useRunResources(runs: readonly BacktestRun[]) {
 	const navs = useQueries({
 		queries: runs.map((run) => ({
 			queryKey: backtestKeys.nav(run.runId),
 			queryFn: () => fetchBacktestNav(run.runId),
-			// nav 404 与 report 同为真实业务态（run 未落盘 nav），不重试，
-			// 404 落 data: undefined → 空 bars；其它错误走显式 fetchError。
 			retry: false,
 			throwOnError: false,
 		})),
@@ -81,7 +124,6 @@ function useRunResources(runs: readonly BacktestRun[]) {
 		queries: runs.map((run) => ({
 			queryKey: backtestKeys.report(run.runId),
 			queryFn: () => fetchBacktestReport(run.runId),
-			// report 404 是真实业务态（未发布），不按 error 处理而是 data: undefined。
 			retry: false,
 			throwOnError: false,
 		})),
@@ -89,23 +131,18 @@ function useRunResources(runs: readonly BacktestRun[]) {
 	const resources: RunResources[] = runs.map((run, index) => {
 		const navQuery = navs[index];
 		const reportQuery = reports[index];
-		// 派生标志先取：下方 isError 判别式会收窄联合类型，之后取不到其余字段
 		const navFirstLoad = navQuery?.isLoading ?? false;
 		const navRefetching = (navQuery?.fetchStatus ?? "idle") !== "idle";
 		const navData = navQuery?.data ?? [];
 		const reportData = reportQuery?.data;
 		const reportFetching = (reportQuery?.fetchStatus ?? "idle") !== "idle";
-		// 两类错误都评估再择一：nav 404（业务态 → null）不能遮蔽同 run 的 report 5xx
 		const navError = navQuery?.isError ? toFetchError("nav", navQuery.error) : null;
 		const reportError = reportQuery?.isError ? toFetchError("report", reportQuery.error) : null;
 		return {
 			run,
 			nav: navData,
-			// 缓存为空 + 后台重取期间是「未知」：不得把缓存空当成权威的
-			// 「无 nav.parquet」空态；已有数据时后台刷新保持图表不打断
 			navLoading: navFirstLoad || (navRefetching && navData.length === 0),
 			report: reportData,
-			// 同口径：缓存 404（无数据）+ 活跃取数期间是「未知」，不得断言「未发布」
 			reportPending: (reportQuery?.isLoading ?? false) || (reportFetching && reportData === undefined),
 			reportFailed: reportError !== null,
 			fetchError: navError ?? reportError,
@@ -130,64 +167,68 @@ function CaliberTable({
 	readonly unverifiedAxes: readonly CaliberAxis[];
 	readonly reports: ReadonlyMap<string, BacktestReport | undefined>;
 }) {
-	const conclusionByRun = new Map(excluded.map((item) => [item.runId, item.reasons]));
+	const conclusionByRun = useMemo(() => new Map(excluded.map((item) => [item.runId, item.reasons])), [excluded]);
+	const columns = useMemo<readonly DittoTableColumn<CaliberFacts>[]>(
+		() => [
+			{
+				id: "runId",
+				header: "Run",
+				alwaysVisible: true,
+				render: (fact) => <span className="font-data text-(--color-foreground)">{fact.runId}</span>,
+			},
+			...CALIBER_AXES.map<DittoTableColumn<CaliberFacts>>((axis) => ({
+				id: axis,
+				header: CALIBER_AXIS_LABELS[axis],
+				render: (fact) => (
+					<span
+						className="font-data text-(--color-foreground-secondary)"
+						title={fact.values[axis] === null ? "该 run 的报告未记录此轴" : (fact.values[axis] ?? undefined)}
+					>
+						{fact.values[axis] ?? "未记录"}
+					</span>
+				),
+			})),
+			{
+				id: "conclusion",
+				header: "结论",
+				alwaysVisible: true,
+				render: (fact) => {
+					const reasons = conclusionByRun.get(fact.runId);
+					return <span>{reasons ? `未并入叠加：${reasons.join("；")}` : "并入叠加"}</span>;
+				},
+			},
+			{
+				id: "windowEvidence",
+				header: "窗口证据",
+				render: (fact) => <BacktestRunCoverage compact report={reports.get(fact.runId)} />,
+			},
+		],
+		[conclusionByRun, reports],
+	);
+
 	return (
-		<div className="min-w-0 overflow-x-auto">
-			<table
-				className="w-full min-w-3xl border-collapse text-xs"
-				data-testid="multi-run-caliber"
-				aria-label="比较口径核对"
-			>
-				<thead>
-					<tr className="border-b border-(--color-border-subtle) text-left uppercase tracking-[0.08em] text-(--color-foreground-tertiary)">
-						<th className="px-2 py-2 font-medium">Run</th>
-						{CALIBER_AXES.map((axis) => (
-							<th key={axis} className="px-2 py-2 font-medium">
-								{CALIBER_AXIS_LABELS[axis]}
-							</th>
-						))}
-						<th className="px-2 py-2 font-medium">结论</th>
-						<th className="px-2 py-2 font-medium">窗口证据</th>
-					</tr>
-				</thead>
-				<tbody>
-					{facts.map((fact) => {
-						const reasons = conclusionByRun.get(fact.runId);
-						const comparable = members.includes(fact.runId);
-						const conclusion = reasons ? `未并入叠加：${reasons.join("；")}` : "并入叠加";
-						return (
-							<tr
-								key={fact.runId}
-								data-run-id={fact.runId}
-								data-caliber-comparable={comparable}
-								data-caliber-conclusion={conclusion}
-								className="border-b border-(--color-border-subtle) last:border-b-0"
-							>
-								<td className="max-w-48 truncate px-2 py-2 font-data text-(--color-foreground)">{fact.runId}</td>
-								{CALIBER_AXES.map((axis) => (
-									<td
-										key={axis}
-										className={`max-w-48 truncate px-2 py-2 font-data ${
-											fact.values[axis] === null
-												? "text-(--color-foreground-tertiary)"
-												: "text-(--color-foreground-secondary)"
-										}`}
-										// 对称未记录轴不是缺席证据：屏显「未记录」，title 说明核对语义
-										title={fact.values[axis] === null ? "该 run 的报告未记录此轴" : (fact.values[axis] ?? undefined)}
-									>
-										{fact.values[axis] ?? "未记录"}
-									</td>
-								))}
-								<td className="px-2 py-2 text-(--color-foreground)">{conclusion}</td>
-								<td className="min-w-44 max-w-96 px-2 py-2">
-									<BacktestRunCoverage compact report={reports.get(fact.runId)} />
-								</td>
-							</tr>
-						);
-					})}
-				</tbody>
-			</table>
-			<p data-testid="multi-run-caliber-disclosure" className="mt-2 text-[11px] text-(--color-foreground-tertiary)">
+		<div className="min-w-0 space-y-2">
+			<DittoTable
+				tableId="multi-run-caliber"
+				tableTestId="multi-run-caliber"
+				tableAriaLabel="比较口径核对"
+				caption="比较口径核对"
+				rows={facts}
+				columns={columns}
+				getRowKey={(fact) => fact.runId}
+				getRowAttributes={(fact) => {
+					const reasons = conclusionByRun.get(fact.runId);
+					const comparable = members.includes(fact.runId);
+					const conclusion = reasons ? `未并入叠加：${reasons.join("；")}` : "并入叠加";
+					return {
+						"data-run-id": fact.runId,
+						"data-caliber-comparable": String(comparable),
+						"data-caliber-conclusion": conclusion,
+					};
+				}}
+				emptyMessage="暂无口径核对记录。"
+			/>
+			<p data-testid="multi-run-caliber-disclosure" className="text-xs text-(--color-foreground-secondary)">
 				{unverifiedAxes.length > 0
 					? `未核对轴（成员双方均未记录，不阻断合并但不构成核对）：${unverifiedAxes
 							.map((axis) => CALIBER_AXIS_LABELS[axis])
@@ -198,16 +239,162 @@ function CaliberTable({
 	);
 }
 
-export function BacktestMultiRunCompare({ runs }: { readonly runs: readonly BacktestRun[] }) {
+export function BacktestMultiRunCompare({
+	runs,
+	initialBaselineId = null,
+	initialVariantId = null,
+	initialFromDate = null,
+	initialToDate = null,
+	initialPinnedDate = null,
+	suppressContinuePersist = false,
+	onContextChange,
+}: BacktestMultiRunCompareProps) {
 	const { resources, refetchAll } = useRunResources(runs);
 	const [hiddenRuns, setHiddenRuns] = useState<ReadonlySet<string>>(new Set());
-	const [commonStart, setCommonStart] = useState("");
-	const [commonEnd, setCommonEnd] = useState("");
+	const [commonStart, setCommonStart] = useState(initialFromDate ?? "");
+	const [commonEnd, setCommonEnd] = useState(initialToDate ?? "");
+	const [baselineId, setBaselineId] = useState<string | null>(initialBaselineId);
+	const [variantId, setVariantId] = useState<string | null>(initialVariantId);
+	const [pinnedDate, setPinnedDate] = useState<string | null>(initialPinnedDate);
+	const [showDrawdownSubPane, setShowDrawdownSubPane] = useState(false);
+	const [tradesDrawerOpen, setTradesDrawerOpen] = useState(false);
+	const tradesTriggerRef = useRef<HTMLButtonElement | null>(null);
+
+	// Sync controlled route-search props when SPA-navigating between saved judgments or Today links on the same run
+	useEffect(() => {
+		setBaselineId(initialBaselineId);
+	}, [initialBaselineId]);
+	useEffect(() => {
+		setVariantId(initialVariantId);
+	}, [initialVariantId]);
+	useEffect(() => {
+		setCommonStart(initialFromDate ?? "");
+	}, [initialFromDate]);
+	useEffect(() => {
+		setCommonEnd(initialToDate ?? "");
+	}, [initialToDate]);
+	useEffect(() => {
+		setPinnedDate(initialPinnedDate);
+	}, [initialPinnedDate]);
+
+	const partition = useMemo(
+		() => partitionByComparability(resources.map((item) => ({ run: item.run, reportOutcome: reportOutcome(item) }))),
+		[resources],
+	);
+	const memberResources = useMemo(
+		() => resources.filter((item) => partition.members.includes(item.run.runId)),
+		[resources, partition.members],
+	);
+
+	// Resolve effective baseline & variant (default: first & second comparable members, or first two runs)
+	const effectiveBaselineId = useMemo(() => {
+		const pool = memberResources.length >= 2 ? memberResources : resources;
+		if (baselineId && pool.some((item) => item.run.runId === baselineId)) return baselineId;
+		return pool[0]?.run.runId ?? null;
+	}, [baselineId, memberResources, resources]);
+
+	const effectiveVariantId = useMemo(() => {
+		const pool = memberResources.length >= 2 ? memberResources : resources;
+		if (variantId && variantId !== effectiveBaselineId && pool.some((item) => item.run.runId === variantId)) {
+			return variantId;
+		}
+		return pool.find((item) => item.run.runId !== effectiveBaselineId)?.run.runId ?? null;
+	}, [effectiveBaselineId, memberResources, resources, variantId]);
+
+	const baselineResource = resources.find((item) => item.run.runId === effectiveBaselineId) ?? null;
+	const variantResource = resources.find((item) => item.run.runId === effectiveVariantId) ?? null;
+
+	// Union trading dates across comparable members for keyboard stepping & range defaults
+	const unionDates = useMemo(() => {
+		const set = new Set<string>();
+		for (const item of memberResources) {
+			for (const pt of item.nav) set.add(pt.tradeDate);
+		}
+		return [...set].sort();
+	}, [memberResources]);
+
+	const effectiveFromDate = commonStart || unionDates[0] || "";
+	const effectiveToDate = commonEnd || unionDates.at(-1) || "";
+
+	// Optional market benchmark from baseline run (neutral thin gray line) — only request when archived to avoid 404 console noise
+	const baselineHasBenchmark =
+		baselineResource !== null &&
+		(baselineResource.run.benchmarkReturn !== null || archivedBenchmarkLabel(baselineResource.report) !== null);
+	const benchmarkQuery = useQuery({
+		queryKey: backtestKeys.benchmark(effectiveBaselineId ?? ""),
+		queryFn: () => fetchBacktestBenchmark(effectiveBaselineId!),
+		enabled: Boolean(effectiveBaselineId && memberResources.length >= 2 && baselineHasBenchmark),
+		retry: false,
+	});
+
+	// Notify parent context & persist Today continue snapshot (primary tab only)
+	useEffect(() => {
+		onContextChange?.({
+			baselineRunId: effectiveBaselineId,
+			variantRunId: effectiveVariantId,
+			fromDate: commonStart,
+			toDate: commonEnd,
+			pinnedDate,
+		});
+	}, [commonEnd, commonStart, effectiveBaselineId, effectiveVariantId, onContextChange, pinnedDate]);
+
+	useEffect(() => {
+		if (suppressContinuePersist) return;
+		if (!effectiveBaselineId || !effectiveVariantId || memberResources.length < 2) return;
+		const baseNav = baselineResource?.nav ?? [];
+		const varNav = variantResource?.nav ?? [];
+		if (baseNav.length === 0 || varNav.length === 0) return;
+		const anchorBase = baseNav[0]!.nav;
+		const anchorVar = varNav[0]!.nav;
+		if (anchorBase <= 0 || anchorVar <= 0) return;
+		const href = buildBacktestCompareHref({
+			primaryRunId: effectiveBaselineId,
+			tab: "compare",
+			runs: runs.map((r) => r.runId),
+			baseline: effectiveBaselineId,
+			variant: effectiveVariantId,
+			from: commonStart || null,
+			to: commonEnd || null,
+			pinnedDate,
+		});
+		const dates = unionDates.slice(-40);
+		const bMap = new Map(baseNav.map((p) => [p.tradeDate, (p.nav / anchorBase) * 100]));
+		const vMap = new Map(varNav.map((p) => [p.tradeDate, (p.nav / anchorVar) * 100]));
+		saveRecentResearchSnapshot({
+			title: `${variantResource?.run.strategyId ?? effectiveVariantId} vs ${baselineResource?.run.strategyId ?? effectiveBaselineId}`,
+			kind: "backtest",
+			href,
+			dateRange: `${effectiveFromDate || "—"} → ${effectiveToDate || "—"}`,
+			pinnedDate,
+			baselineLabel: effectiveBaselineId,
+			variantLabel: effectiveVariantId,
+			dates,
+			baselineValues: dates.map((d) => bMap.get(d) ?? null),
+			variantValues: dates.map((d) => vMap.get(d) ?? null),
+		});
+	}, [
+		baselineResource,
+		commonEnd,
+		commonStart,
+		effectiveBaselineId,
+		effectiveFromDate,
+		effectiveToDate,
+		effectiveVariantId,
+		memberResources.length,
+		pinnedDate,
+		runs,
+		suppressContinuePersist,
+		unionDates,
+		variantResource,
+	]);
+
 	const commonRequested = Boolean(commonStart && commonEnd);
 	const exportPending = resources.some((item) => item.reportPending || (commonRequested && item.navLoading));
-	const publishedReports = new Map(
-		resources.map((item) => [item.run.runId, item.reportFailed ? undefined : item.report] as const),
+	const publishedReports = useMemo(
+		() => new Map(resources.map((item) => [item.run.runId, item.reportFailed ? undefined : item.report] as const)),
+		[resources],
 	);
+
 	const commonWindow = commonWindowReturns(
 		resources.map((item) => {
 			const report = publishedReports.get(item.run.runId);
@@ -231,27 +418,142 @@ export function BacktestMultiRunCompare({ runs }: { readonly runs: readonly Back
 						: "缺少所有运行共同的连续净值证据。请从各实际区间选择起止交易日。"
 				}`
 			: null;
-	// 口径核对与分组：锚点为首个已发布 report 的 run；不兼容/不可核对的 run 分开解释
-	const partition = useMemo(
-		() => partitionByComparability(resources.map((item) => ({ run: item.run, reportOutcome: reportOutcome(item) }))),
-		[resources],
-	);
-	const memberResources = useMemo(
-		() => resources.filter((item) => partition.members.includes(item.run.runId)),
-		[resources, partition.members],
-	);
-	// 色板绑定勾选序：先按全量成员着色再过滤显隐，隐藏不重排剩余序列的颜色
-	// 先过滤可见集再喂 multiRunSeries（并集时间轴与断口只由可见 run 决定——
-	// 隐藏的 run 对可见序列与 CSV/PNG 导出零影响），色槽携带原始勾选序索引
-	const series = useMemo(
+
+	const intervalComparison = useMemo(
 		() =>
-			multiRunSeries(
-				resources
-					.map((item, index) => ({ runId: item.run.runId, nav: item.nav, slot: index }))
-					.filter((item) => partition.members.includes(item.runId) && !hiddenRuns.has(item.runId)),
+			computeIntervalComparison(
+				baselineResource?.nav ?? [],
+				variantResource?.nav ?? [],
+				effectiveFromDate,
+				effectiveToDate,
 			),
-		[resources, partition.members, hiddenRuns],
+		[baselineResource?.nav, effectiveFromDate, effectiveToDate, variantResource?.nav],
 	);
+
+	// Base-100 common-start series with slot-locked color & lineStyle
+	const series = useMemo(() => {
+		const baseSeries = multiRunSeries(
+			resources
+				.map((item, index) => ({ runId: item.run.runId, nav: item.nav, slot: index }))
+				.filter((item) => partition.members.includes(item.runId) && !hiddenRuns.has(item.runId)),
+			{ base100: true, rebaseDate: commonStart || null },
+		);
+		if (benchmarkQuery.data && benchmarkQuery.data.dates.length > 0 && baseSeries[0] && baseSeries[0].bars.length > 0) {
+			const rawAligned = alignedBenchmarkPoints(baseSeries[0].bars, benchmarkQuery.data);
+			const anchorUnix = commonStart ? dateToUnix(commonStart) : null;
+			const anchorPoint =
+				(anchorUnix !== null
+					? rawAligned.find((bar) => bar.time >= anchorUnix && bar.close !== null && bar.close > 0)
+					: rawAligned.find((bar) => bar.close !== null && bar.close > 0)) ??
+				rawAligned.find((bar) => bar.close !== null && bar.close > 0);
+			const anchorClose = anchorPoint?.close ?? null;
+			const aligned =
+				anchorClose !== null && anchorClose > 0
+					? rawAligned.map((bar) => ({
+							...bar,
+							close: bar.close !== null ? (bar.close / anchorClose) * 100 : null,
+						}))
+					: [];
+			if (aligned.length > 0) {
+				return [
+					...baseSeries,
+					{
+						id: "market-benchmark",
+						label: "市场基准",
+						bars: aligned,
+						color: "var(--chart-series-neutral)",
+						lineWidth: 1 as const,
+						lineStyle: "solid" as const,
+						format: (v: number) => v.toFixed(2),
+					},
+				];
+			}
+		}
+		return baseSeries;
+	}, [benchmarkQuery.data, commonStart, hiddenRuns, partition.members, resources]);
+
+	// Lower spread pane: Variant − Baseline (normalized NAV points)
+	const spreadBars = useMemo(
+		() => variantMinusBaselinePointSeries(baselineResource?.nav ?? [], variantResource?.nav ?? [], commonStart || null),
+		[baselineResource?.nav, commonStart, variantResource?.nav],
+	);
+
+	const drawdownSubPaneSeries = useMemo(() => {
+		if (!showDrawdownSubPane) return [];
+		return memberResources
+			.filter((item) => !hiddenRuns.has(item.run.runId))
+			.map((item) => {
+				const slot = resources.indexOf(item);
+				const bars = multiRunSeries([{ runId: item.run.runId, nav: item.nav, slot }])[0]?.bars ?? [];
+				return {
+					id: `dd-${item.run.runId}`,
+					label: `${item.run.runId} 回撤`,
+					points: drawdownPoints(bars),
+					color: runColor(slot),
+					lineStyle: runLineStyle(slot),
+					format: formatSignedPercent,
+				};
+			});
+	}, [hiddenRuns, memberResources, resources, showDrawdownSubPane]);
+
+	// Pinned-day per-security trade & fee queries (fetched only when pinnedDate is set & drawer is open)
+	const baselineDayTradesQuery = useQuery({
+		queryKey: backtestKeys.tradesByDate(effectiveBaselineId ?? "", pinnedDate ?? ""),
+		queryFn: ({ signal }) => fetchBacktestTradesByDate(effectiveBaselineId!, pinnedDate!, signal),
+		enabled: Boolean(tradesDrawerOpen && pinnedDate && effectiveBaselineId),
+		retry: false,
+	});
+	const variantDayTradesQuery = useQuery({
+		queryKey: backtestKeys.tradesByDate(effectiveVariantId ?? "", pinnedDate ?? ""),
+		queryFn: ({ signal }) => fetchBacktestTradesByDate(effectiveVariantId!, pinnedDate!, signal),
+		enabled: Boolean(tradesDrawerOpen && pinnedDate && effectiveVariantId),
+		retry: false,
+	});
+
+	const pinnedSecurityRows = useMemo(() => {
+		if (!pinnedDate || !tradesDrawerOpen) return [];
+		return buildPinnedDaySecurityComparison({
+			pinnedDate,
+			baselineTrades: baselineDayTradesQuery.data ?? [],
+			variantTrades: variantDayTradesQuery.data ?? [],
+			baselineFeeStatement: baselineResource?.report?.feeStatement ?? null,
+			variantFeeStatement: variantResource?.report?.feeStatement ?? null,
+		});
+	}, [
+		baselineDayTradesQuery.data,
+		baselineResource?.report?.feeStatement,
+		pinnedDate,
+		tradesDrawerOpen,
+		variantDayTradesQuery.data,
+		variantResource?.report?.feeStatement,
+	]);
+
+	const pinnedTotalBaseFee = pinnedSecurityRows.reduce((acc, r) => acc + r.baseline.billedFee, 0);
+	const pinnedTotalVarFee = pinnedSecurityRows.reduce((acc, r) => acc + r.variant.billedFee, 0);
+	const pinnedTotalFeeDiff = pinnedTotalVarFee - pinnedTotalBaseFee;
+	const pinnedTotalBaseCount = pinnedSecurityRows.reduce((acc, r) => acc + r.baseline.count, 0);
+	const pinnedTotalVarCount = pinnedSecurityRows.reduce((acc, r) => acc + r.variant.count, 0);
+	const pinnedTotalCountDiff = pinnedTotalVarCount - pinnedTotalBaseCount;
+
+	const stepPinnedDate = useCallback(
+		(delta: -1 | 1) => {
+			if (unionDates.length === 0) return;
+			if (!pinnedDate) {
+				setPinnedDate(delta > 0 ? unionDates[0]! : unionDates.at(-1)!);
+				return;
+			}
+			const idx = unionDates.indexOf(pinnedDate);
+			const nextIdx = idx < 0 ? unionDates.length - 1 : Math.max(0, Math.min(unionDates.length - 1, idx + delta));
+			setPinnedDate(unionDates[nextIdx] ?? pinnedDate);
+		},
+		[pinnedDate, unionDates],
+	);
+
+	const closeTradesDrawer = useCallback(() => {
+		setTradesDrawerOpen(false);
+		window.requestAnimationFrame(() => tradesTriggerRef.current?.focus());
+	}, []);
+
 	const reports = useMemo(
 		() =>
 			new Map(
@@ -270,14 +572,11 @@ export function BacktestMultiRunCompare({ runs }: { readonly runs: readonly Back
 			),
 		[resources, reports],
 	);
-	// nav 门与 series 同集：只看可并入成员——被口径排除的 run 其 nav 读取
-	// 失败不得连坐撤掉可比成员的叠加图（排除原因已在口径表分开解释）
+
 	const navLoading = memberResources.some((item) => item.navLoading);
-	// nav 与 report 失败分开处置：净值图只依赖 nav，report 失败不连坐撤图（CR）
 	const navFetchError = memberResources.find((item) => item.fetchError?.kind === "nav")?.fetchError ?? null;
 	const reportFetchError = resources.find((item) => item.fetchError?.kind === "report")?.fetchError ?? null;
-	// PNG/CSV 导出 footer 内嵌 run 身份：跟随可见序列并携带色槽位（#N）——
-	// 隐藏产生的空槽下，仅凭顺序会误读曲线归属（导出物无 DOM 图例）
+
 	const visibleRunLabels = useMemo(
 		() =>
 			resources
@@ -289,9 +588,10 @@ export function BacktestMultiRunCompare({ runs }: { readonly runs: readonly Back
 				.map(({ item, slot }) => `${item.run.runId}#${slot}`),
 		[resources, partition.members, hiddenRuns],
 	);
+
 	const identity = useMemo(
 		() => ({
-			dataSourceName: `运行产物（各 run nav.parquet，nav₀ 归一，#N 为色槽位）：${visibleRunLabels.join(" · ")}；${resources
+			dataSourceName: `运行产物（共同起点归一 100，#N 为槽位）：${visibleRunLabels.join(" · ")}；${resources
 				.filter(
 					(item, index) =>
 						index < MAX_COMPARE_RUNS && partition.members.includes(item.run.runId) && !hiddenRuns.has(item.run.runId),
@@ -311,17 +611,216 @@ export function BacktestMultiRunCompare({ runs }: { readonly runs: readonly Back
 		[visibleRunLabels, resources, partition, hiddenRuns],
 	);
 
+	const exportMarkdown = useCallback(() => {
+		const lines = [
+			"# Ditto 多运行对比报告",
+			`- 基线：${effectiveBaselineId ?? "—"}`,
+			`- 变体：${effectiveVariantId ?? "—"}`,
+			`- 对比区间：${effectiveFromDate || "—"} → ${effectiveToDate || "—"}`,
+			`- 区间差值（变体 − 基线）：${intervalComparison.diffPp !== null ? formatSignedPp(intervalComparison.diffPp) : (intervalComparison.missingReason ?? "—")}`,
+			`- 固定日：${pinnedDate ?? "未固定"}`,
+			"",
+			"| 槽位 | Run | Period | 年化收益 | 最大回撤 | Sharpe |",
+			"|---|---|---|---|---|---|",
+			...rows.map(
+				(r, idx) =>
+					`| #${idx + 1} (${runLineStyle(idx)}) | ${r.runId} | ${r.period} | ${r.annualizedReturn} | ${r.maxDrawdown} | ${r.sharpe} |`,
+			),
+			"",
+			`> PIT 脚注：${identity.dataSourceName}`,
+		];
+		downloadTextBlob(lines.join("\n"), "backtest-compare.md", "text/markdown;charset=utf-8;");
+	}, [
+		effectiveBaselineId,
+		effectiveFromDate,
+		effectiveToDate,
+		effectiveVariantId,
+		identity.dataSourceName,
+		intervalComparison,
+		pinnedDate,
+		rows,
+	]);
+
+	const metricsColumns = useMemo<readonly DittoTableColumn<MultiRunMetricsRow>[]>(
+		() => [
+			{
+				id: "runId",
+				header: "Run",
+				alwaysVisible: true,
+				sortable: true,
+				sortKey: "runId",
+				render: (r) => {
+					const reportHref = buildBacktestCompareHref({
+						primaryRunId: r.runId,
+						tab: "overview",
+						runs: runs.map((item) => item.runId),
+						baseline: effectiveBaselineId,
+						variant: effectiveVariantId,
+						from: commonStart || null,
+						to: commonEnd || null,
+						pinnedDate,
+					});
+					return (
+						<a
+							href={reportHref}
+							className="font-data text-(--color-foreground) underline-offset-2 hover:text-(--brand-accent) hover:underline"
+						>
+							{r.runId}
+						</a>
+					);
+				},
+			},
+			{
+				id: "period",
+				header: "Period",
+				render: (r) => <span className="font-data text-(--color-foreground-secondary)">{r.period}</span>,
+			},
+			{
+				id: "benchmark",
+				header: "对照基准",
+				render: (r) => (
+					<span className="text-(--color-foreground-secondary)">
+						{archivedBenchmarkLabel(reports.get(r.runId)?.report) ?? "未记录"}
+					</span>
+				),
+			},
+			{
+				id: "initialCash",
+				header: "Initial cash",
+				numeric: true,
+				render: (r) => (
+					<span className="font-data tabular-nums text-(--color-foreground-secondary)">{r.initialCash}</span>
+				),
+			},
+			{
+				id: "finalNav",
+				header: "Final NAV",
+				numeric: true,
+				render: (r) => <span className="font-data tabular-nums text-(--color-foreground-secondary)">{r.finalNav}</span>,
+			},
+			{
+				id: "annualizedReturn",
+				header: "年化收益",
+				numeric: true,
+				alwaysVisible: true,
+				render: (r) => <span className="font-data tabular-nums text-(--color-foreground)">{r.annualizedReturn}</span>,
+			},
+			{
+				id: "maxDrawdown",
+				header: "最大回撤",
+				numeric: true,
+				render: (r) => (
+					<span className="font-data tabular-nums text-(--color-foreground-secondary)">{r.maxDrawdown}</span>
+				),
+			},
+			{
+				id: "sharpe",
+				header: "Sharpe",
+				numeric: true,
+				render: (r) => <span className="font-data tabular-nums text-(--color-foreground-secondary)">{r.sharpe}</span>,
+			},
+		],
+		[commonEnd, commonStart, effectiveBaselineId, effectiveVariantId, pinnedDate, reports, runs],
+	);
+
+	const pinnedSecurityColumns = useMemo<readonly DittoTableColumn<PinnedDaySecurityDiffRow>[]>(
+		() => [
+			{
+				id: "symbol",
+				header: "证券",
+				alwaysVisible: true,
+				sortable: true,
+				sortKey: "symbol",
+				render: (r) => (
+					<span className="font-data font-medium text-(--color-foreground)">
+						{r.symbol}
+						{r.hasDifference && (
+							<span className="ml-1.5 rounded-(--radius-xs) border border-(--brand-accent) px-1 py-0.5 text-xs text-(--brand-accent)">
+								差异
+							</span>
+						)}
+					</span>
+				),
+			},
+			{
+				id: "diffSummary",
+				header: "分歧摘要（差异优先）",
+				alwaysVisible: true,
+				render: (r) => <span className="text-(--color-foreground-secondary)">{r.diffSummary}</span>,
+			},
+			{
+				id: "baseline",
+				header: `基线 (${effectiveBaselineId ?? "—"})`,
+				numeric: true,
+				render: (r) => (
+					<span className="font-data tabular-nums">
+						{r.baseline.count} 笔 · {r.baseline.directions} · {r.baseline.billedFee.toFixed(2)} 元
+					</span>
+				),
+			},
+			{
+				id: "variant",
+				header: `变体 (${effectiveVariantId ?? "—"})`,
+				numeric: true,
+				render: (r) => (
+					<span className="font-data tabular-nums">
+						{r.variant.count} 笔 · {r.variant.directions} · {r.variant.billedFee.toFixed(2)} 元
+					</span>
+				),
+			},
+			{
+				id: "feeDiff",
+				header: "费用差（变体−基线）",
+				numeric: true,
+				alwaysVisible: true,
+				sortable: true,
+				sortKey: "feeDiff",
+				render: (r) => (
+					<span className="font-data font-medium tabular-nums">
+						{r.feeDiff > 0 ? "+" : r.feeDiff < 0 ? "−" : ""}
+						{Math.abs(r.feeDiff).toFixed(2)} 元
+					</span>
+				),
+			},
+		],
+		[effectiveBaselineId, effectiveVariantId],
+	);
+
+	const compareTabHref = effectiveBaselineId
+		? buildBacktestCompareHref({
+				primaryRunId: effectiveBaselineId,
+				tab: "compare",
+				runs: runs.map((r) => r.runId),
+				baseline: effectiveBaselineId,
+				variant: effectiveVariantId,
+				from: commonStart || null,
+				to: commonEnd || null,
+				pinnedDate,
+				compareTab: true,
+			})
+		: null;
+
 	return (
 		<div className="flex min-w-0 flex-col gap-4" data-testid="backtest-multi-run-compare">
-			<p className="text-xs text-(--color-risk-warning-fg)">
-				受限历史研究对比 · 严格历史可得性未认证。比较时请核对各次运行的证券池、成员依据和数据版本。信号和 Paper
-				须单独授权。
-			</p>
-			<section aria-label="比较口径核对" className="min-w-0">
-				<div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-					<h3 className="text-xs font-semibold uppercase tracking-[0.08em] text-(--color-foreground-tertiary)">
-						口径核对（资产池 · 币种 · 时间样本 · 收益定义 · 费用）
-					</h3>
+			<div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+				<p className="text-(--color-risk-warning-fg)">
+					受限历史研究对比 · 所有差值统一采用「变体 − 基线」口径（区间差值单位 pp，净值差单位归一净值点）。
+				</p>
+				<div className="flex flex-wrap items-center gap-1.5">
+					{compareTabHref && (
+						<a
+							href={compareTabHref}
+							target="_blank"
+							rel="noreferrer"
+							data-testid="open-independent-compare-tab"
+							className="rounded-(--radius-xs) border border-(--color-border) bg-(--color-surface-1) px-2 py-1 text-xs text-(--color-foreground) hover:border-(--brand-accent)"
+						>
+							独立对照标签打开 ↗
+						</a>
+					)}
+					<Button type="button" size="xs" variant="outline" disabled={exportPending} onClick={exportMarkdown}>
+						导出 Markdown
+					</Button>
 					<Button
 						type="button"
 						size="xs"
@@ -337,14 +836,439 @@ export function BacktestMultiRunCompare({ runs }: { readonly runs: readonly Back
 						导出对比 CSV
 					</Button>
 				</div>
-				<CaliberTable
-					facts={partition.facts}
-					members={partition.members}
-					excluded={partition.excluded}
-					unverifiedAxes={partition.unverifiedAxes}
-					reports={publishedReports}
-				/>
-			</section>
+			</div>
+
+			{/* Primary 12-03 Chart + Side-by-Side Interval Diff Panel */}
+			{partition.members.length === 0 ? (
+				<div
+					data-testid="multi-run-caliber-empty"
+					className="flex h-48 flex-col items-center justify-center gap-2 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-4 text-center text-xs text-(--color-foreground-secondary)"
+				>
+					<p>所选 run 中没有已发布 report 的 run，口径无法核对，不产生叠加图。</p>
+					<p>可在下方口径核对表中查看逐 run 原因；移出后重新选择。</p>
+				</div>
+			) : partition.members.length === 1 ? (
+				<div
+					data-testid="multi-run-caliber-single"
+					className="flex h-48 flex-col items-center justify-center gap-2 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-4 text-center text-xs text-(--color-foreground-secondary)"
+				>
+					<p>可并入同一叠加的 run 只有一个，不构成对比。</p>
+					<p>其余 run 已按口径分开解释（见下表结论列）；移出不相容 run 或选择同口径运行。</p>
+				</div>
+			) : (
+				<div className="space-y-3">
+					<div className="flex flex-wrap items-center justify-between gap-2">
+						<ChartLegend
+							ariaLabel="净值叠加序列显隐"
+							testId="multi-run-legend"
+							items={memberResources.map((item) => {
+								const slot = resources.indexOf(item);
+								return {
+									id: item.run.runId,
+									label: item.run.runId,
+									color: runColor(slot),
+									lineStyle: runLineStyle(slot),
+									visible: !hiddenRuns.has(item.run.runId),
+								};
+							})}
+							onToggle={(runId) =>
+								setHiddenRuns((previous) => {
+									const next = new Set(previous);
+									if (next.has(runId)) {
+										next.delete(runId);
+									} else {
+										const presentHidden = [...next].filter((id) =>
+											memberResources.some((item) => item.run.runId === id),
+										);
+										if (presentHidden.length >= memberResources.length - 1) return previous;
+										next.add(runId);
+									}
+									return next;
+								})
+							}
+						/>
+						<label className="inline-flex items-center gap-1.5 text-xs text-(--color-foreground-secondary)">
+							<input
+								type="checkbox"
+								checked={showDrawdownSubPane}
+								onChange={(e) => setShowDrawdownSubPane(e.currentTarget.checked)}
+								className="h-3.5 w-3.5 accent-(--brand-accent)"
+							/>
+							<span>叠加水下回撤副图</span>
+						</label>
+					</div>
+
+					{/* Desktop wide-screen: main chart left + interval diff card right */}
+					<div className="grid min-w-0 grid-cols-1 gap-3 xl:grid-cols-[minmax(0,1fr)_21rem]">
+						<div className="min-w-0">
+							{navFetchError ? (
+								<div
+									role="alert"
+									data-state="fetch-error"
+									className="flex flex-col items-start gap-2 rounded-(--radius-md) border border-(--color-risk-critical-fg) bg-(--color-surface-1) p-4 text-xs"
+								>
+									<p className="font-medium text-(--color-foreground)">
+										净值证据读取失败：{navFetchError.cause.message}
+									</p>
+									<p className="text-(--color-foreground-secondary)">
+										获取失败不会折算为「未发布」或空净值；404 才是未落盘/未发布的业务态。
+									</p>
+									<Button type="button" size="sm" variant="outline" onClick={refetchAll}>
+										重试读取所选 run 证据
+									</Button>
+								</div>
+							) : navLoading ? (
+								<div
+									className="flex h-64 items-center justify-center rounded-(--radius-md) border border-(--color-border-subtle) text-xs text-(--color-foreground-secondary)"
+									data-state="loading"
+								>
+									正在读取所选 run 的净值证据…
+								</div>
+							) : series.every((spec) => spec.bars.length === 0) ? (
+								<div
+									className="flex h-64 flex-col items-center justify-center gap-2 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-4 text-center text-xs text-(--color-foreground-secondary)"
+									data-state="nav-empty"
+								>
+									<p>
+										{memberResources.every((item) => item.nav.length === 0)
+											? "所选 run 均未落盘净值证据（无 nav.parquet）。"
+											: "当前可见 run 均未落盘净值证据；隐藏的 run 中仍有数据，点击图例恢复。"}
+									</p>
+									<p>指标差异表仍按各 run report 状态呈现。</p>
+								</div>
+							) : (
+								<ChartCockpit
+									chartId="backtest-multi-run-nav"
+									rangeId="backtest-multi-run-nav"
+									ariaLabel="多 run 共同起点归一 100 净值叠加与点差"
+									height={340}
+									series={series}
+									showRightEndLabels
+									pinnedTime={pinnedDate ? dateToUnix(pinnedDate) : null}
+									onPinTimeChange={(sec) => setPinnedDate(sec !== null ? unixToIso(sec) : null)}
+									selectedRange={(() => {
+										const from = commonStart ? dateToUnix(commonStart) : null;
+										const to = commonEnd ? dateToUnix(commonEnd) : null;
+										return from !== null && to !== null ? { from, to } : null;
+									})()}
+									onRangeSelect={(range) => {
+										if (!range) {
+											setCommonStart("");
+											setCommonEnd("");
+										} else {
+											setCommonStart(unixToIso(range.from));
+											setCommonEnd(unixToIso(range.to));
+										}
+									}}
+									subPanes={[
+										...(spreadBars.length > 0
+											? [
+													{
+														id: "nav-point-spread",
+														label: "归一净值点差（变体 − 基线）",
+														series: [
+															{
+																id: "spread",
+																label: "净值点差",
+																points: spreadBars,
+																color: "var(--chart-run-2)",
+																format: formatNavPointDiff,
+															},
+														],
+														height: 92,
+													},
+												]
+											: []),
+										...(drawdownSubPaneSeries.length > 0
+											? [
+													{
+														id: "compare-drawdown",
+														label: "水下回撤对比（%）",
+														series: drawdownSubPaneSeries,
+														height: 92,
+													},
+												]
+											: []),
+									]}
+									identity={identity}
+									exportName="backtest-multi-run-compare"
+								/>
+							)}
+						</div>
+
+						{/* Right-side Interval Diff & Pinned-Day Control Panel */}
+						<aside
+							aria-label="区间差值与固定日检查"
+							data-testid="multi-run-interval-panel"
+							className="flex flex-col gap-3 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-3 text-xs"
+						>
+							<div className="grid grid-cols-2 gap-2">
+								<label className="space-y-1">
+									<span className="text-(--color-foreground-secondary)">基线（Baseline）</span>
+									<select
+										aria-label="选择基线运行"
+										data-testid="compare-baseline-select"
+										value={effectiveBaselineId ?? ""}
+										onChange={(e) => setBaselineId(e.currentTarget.value)}
+										className="h-7 w-full rounded-(--radius-xs) border border-(--color-border) bg-(--color-surface-0) px-1.5 font-data text-xs"
+									>
+										{memberResources.map((item) => (
+											<option key={item.run.runId} value={item.run.runId}>
+												{item.run.runId}
+											</option>
+										))}
+									</select>
+								</label>
+								<label className="space-y-1">
+									<span className="text-(--color-foreground-secondary)">变体（Variant）</span>
+									<select
+										aria-label="选择变体运行"
+										data-testid="compare-variant-select"
+										value={effectiveVariantId ?? ""}
+										onChange={(e) => setVariantId(e.currentTarget.value)}
+										className="h-7 w-full rounded-(--radius-xs) border border-(--color-border) bg-(--color-surface-0) px-1.5 font-data text-xs"
+									>
+										{memberResources
+											.filter((item) => item.run.runId !== effectiveBaselineId)
+											.map((item) => (
+												<option key={item.run.runId} value={item.run.runId}>
+													{item.run.runId}
+												</option>
+											))}
+									</select>
+								</label>
+							</div>
+
+							<div className="rounded-(--radius-sm) border border-(--color-border) bg-(--color-surface-0) p-2.5">
+								<div className="text-(--color-foreground-secondary)">
+									区间收益差值（变体 − 基线，{effectiveFromDate || "—"} → {effectiveToDate || "—"}）
+								</div>
+								<div
+									data-testid="compare-interval-diff-pp"
+									className="mt-1 font-data text-base font-semibold text-(--color-foreground) tabular-nums"
+								>
+									{intervalComparison.diffPp !== null ? formatSignedPp(intervalComparison.diffPp) : "端点缺失"}
+								</div>
+								{intervalComparison.missingReason ? (
+									<p data-testid="compare-interval-missing" className="mt-1 text-xs text-(--color-risk-warning-fg)">
+										{intervalComparison.missingReason}（不填零）
+									</p>
+								) : (
+									<dl className="mt-2 grid grid-cols-[1fr_auto] gap-y-1 font-data tabular-nums">
+										<dt className="text-(--color-foreground-secondary)">基线区间收益</dt>
+										<dd>
+											{intervalComparison.baselineReturnPct !== null
+												? formatSignedPct4(intervalComparison.baselineReturnPct)
+												: "—"}
+										</dd>
+										<dt className="text-(--color-foreground-secondary)">变体区间收益</dt>
+										<dd>
+											{intervalComparison.variantReturnPct !== null
+												? formatSignedPct4(intervalComparison.variantReturnPct)
+												: "—"}
+										</dd>
+										<dt className="text-(--color-foreground-secondary)">归一净值点差</dt>
+										<dd>
+											{intervalComparison.navPointDiff !== null
+												? formatNavPointDiff(intervalComparison.navPointDiff)
+												: "—"}
+										</dd>
+									</dl>
+								)}
+							</div>
+
+							{/* Pinned-day keyboard stepper + trade drill toggle */}
+							<section
+								aria-label="固定交易日检查区"
+								data-testid="pinned-date-inspector"
+								// biome-ignore lint/a11y/noNoninteractiveTabindex: 日期检查区需承载左右方向键逐交易日步进
+								tabIndex={0}
+								onKeyDown={(e) => {
+									if (e.key === "ArrowLeft") {
+										e.preventDefault();
+										stepPinnedDate(-1);
+									} else if (e.key === "ArrowRight") {
+										e.preventDefault();
+										stepPinnedDate(1);
+									} else if (e.key === "Escape" && tradesDrawerOpen) {
+										e.preventDefault();
+										closeTradesDrawer();
+									}
+								}}
+								className="space-y-2 rounded-(--radius-sm) border border-(--color-border-subtle) bg-(--color-surface-0) p-2.5 focus-visible:outline-2 focus-visible:outline-(--border-focus)"
+							>
+								<div className="flex items-center justify-between">
+									<span className="font-medium text-(--color-foreground)">固定交易日（←/→ 步进）</span>
+									{pinnedDate && (
+										<button
+											type="button"
+											onClick={() => setPinnedDate(null)}
+											className="text-xs text-(--color-foreground-secondary) underline"
+										>
+											清除
+										</button>
+									)}
+								</div>
+								<div className="flex items-center gap-1.5">
+									<Button
+										type="button"
+										size="xs"
+										variant="outline"
+										aria-label="上一交易日"
+										data-testid="pinned-date-prev"
+										onClick={() => stepPinnedDate(-1)}
+									>
+										←
+									</Button>
+									<input
+										type="date"
+										aria-label="固定交易日"
+										data-testid="pinned-date-input"
+										value={pinnedDate ?? ""}
+										onChange={(e) => setPinnedDate(e.currentTarget.value || null)}
+										className="h-7 min-w-0 flex-1 rounded-(--radius-xs) border border-(--color-border) bg-(--color-surface-1) px-1.5 font-data text-xs"
+									/>
+									<Button
+										type="button"
+										size="xs"
+										variant="outline"
+										aria-label="下一交易日"
+										data-testid="pinned-date-next"
+										onClick={() => stepPinnedDate(1)}
+									>
+										→
+									</Button>
+								</div>
+								<Button
+									ref={tradesTriggerRef}
+									type="button"
+									size="xs"
+									variant={tradesDrawerOpen ? "default" : "outline"}
+									disabled={!pinnedDate}
+									data-testid="toggle-pinned-day-trades"
+									className="w-full"
+									onClick={() => (tradesDrawerOpen ? closeTradesDrawer() : setTradesDrawerOpen(true))}
+								>
+									{tradesDrawerOpen
+										? "收起逐笔成交与费用"
+										: pinnedDate
+											? `看 ${pinnedDate} 逐笔成交`
+											: "先固定交易日以查成交"}
+								</Button>
+							</section>
+						</aside>
+					</div>
+
+					{/* Below-chart Diff-First Pinned-Day Trades & Billed Fees Panel */}
+					{tradesDrawerOpen && pinnedDate && (
+						<section
+							aria-label="固定日逐笔成交与费用对比"
+							data-testid="pinned-day-trades-panel"
+							className="space-y-2 rounded-(--radius-md) border border-(--brand-accent) bg-(--color-surface-1) p-3 text-xs"
+						>
+							<div className="flex flex-wrap items-center justify-between gap-2">
+								<div className="flex flex-wrap items-center gap-3">
+									<h4 className="font-semibold text-(--color-foreground)">
+										固定日 {pinnedDate} 逐笔成交与实际入账费用对比（差异优先）
+									</h4>
+									{!baselineDayTradesQuery.isError &&
+										!variantDayTradesQuery.isError &&
+										!baselineDayTradesQuery.isLoading &&
+										!variantDayTradesQuery.isLoading && (
+											<span data-testid="pinned-day-fee-summary" className="font-data tabular-nums">
+												基线 {pinnedTotalBaseFee.toFixed(2)} 元（{pinnedTotalBaseCount} 笔） vs 变体{" "}
+												{pinnedTotalVarFee.toFixed(2)} 元（{pinnedTotalVarCount} 笔） · 费用差{" "}
+												<strong>
+													{pinnedTotalFeeDiff > 0 ? "+" : pinnedTotalFeeDiff < 0 ? "−" : ""}
+													{Math.abs(pinnedTotalFeeDiff).toFixed(2)} 元
+												</strong>{" "}
+												· 笔数差{" "}
+												<strong>
+													{pinnedTotalCountDiff > 0 ? "+" : pinnedTotalCountDiff < 0 ? "−" : ""}
+													{Math.abs(pinnedTotalCountDiff)} 笔
+												</strong>
+											</span>
+										)}
+								</div>
+								<Button
+									type="button"
+									size="xs"
+									variant="outline"
+									data-testid="collapse-pinned-day-trades"
+									onClick={closeTradesDrawer}
+								>
+									收起（还焦原按钮）
+								</Button>
+							</div>
+							<p className="text-(--color-foreground-secondary)">
+								费用口径：实际入账费用含佣金、卖出印花税与过户费，滑点另计；单侧无成交显示 0
+								笔，取数失败显示「未取得」并支持原地重试。
+							</p>
+
+							{baselineDayTradesQuery.isError || variantDayTradesQuery.isError ? (
+								<div
+									role="alert"
+									data-testid="pinned-day-trades-error"
+									className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-sm) border border-(--color-risk-critical-fg) bg-(--color-surface-0) px-3 py-2"
+								>
+									<span className="text-(--color-risk-critical-fg)">
+										未取得当日逐笔成交：
+										{baselineDayTradesQuery.isError ? `基线读取失败；` : ""}
+										{variantDayTradesQuery.isError ? `变体读取失败；` : ""}
+										不以 0 笔冒充。
+									</span>
+									<Button
+										type="button"
+										size="xs"
+										variant="outline"
+										onClick={() => {
+											void baselineDayTradesQuery.refetch();
+											void variantDayTradesQuery.refetch();
+										}}
+									>
+										原地重试
+									</Button>
+								</div>
+							) : baselineDayTradesQuery.isLoading || variantDayTradesQuery.isLoading ? (
+								<p className="py-4 text-center text-(--color-foreground-secondary)">正在读取 {pinnedDate} 逐笔成交…</p>
+							) : pinnedSecurityRows.length === 0 ? (
+								<p data-testid="pinned-day-trades-zero" className="py-3 text-(--color-foreground-secondary)">
+									当日基线 0 笔、变体 0 笔（真实零成交）。
+								</p>
+							) : (
+								<DittoTable
+									tableId="pinned-day-security-diff"
+									tableTestId="pinned-day-security-diff-table"
+									caption={`${pinnedDate} 按证券并排成交与费用差异`}
+									rows={pinnedSecurityRows}
+									columns={pinnedSecurityColumns}
+									getRowKey={(r) => r.key}
+									renderExpandedRow={(row) => (
+										<div className="grid grid-cols-1 gap-2 text-xs md:grid-cols-2">
+											<div className="rounded-(--radius-xs) border border-(--color-border-subtle) bg-(--color-surface-0) p-2 font-data tabular-nums">
+												<div className="font-semibold">基线明细 ({row.baseline.count} 笔)</div>
+												<div>
+													佣金 {row.baseline.commission.toFixed(2)} · 印花税 {row.baseline.stampDuty.toFixed(2)} ·
+													过户费 {row.baseline.transferFee.toFixed(2)} · 滑点(另计) {row.baseline.slippage.toFixed(2)}
+												</div>
+											</div>
+											<div className="rounded-(--radius-xs) border border-(--color-border-subtle) bg-(--color-surface-0) p-2 font-data tabular-nums">
+												<div className="font-semibold">变体明细 ({row.variant.count} 笔)</div>
+												<div>
+													佣金 {row.variant.commission.toFixed(2)} · 印花税 {row.variant.stampDuty.toFixed(2)} · 过户费{" "}
+													{row.variant.transferFee.toFixed(2)} · 滑点(另计) {row.variant.slippage.toFixed(2)}
+												</div>
+											</div>
+										</div>
+									)}
+								/>
+							)}
+						</section>
+					)}
+				</div>
+			)}
+
+			{/* Common Window Explicit Date Inputs (keeps backward compat with region "共同区间收益") */}
 			{runs.length >= 2 && (
 				<section aria-label="共同区间收益" className="space-y-2 border-t border-(--color-border-subtle) pt-2 text-xs">
 					<div className="flex flex-wrap items-center gap-3">
@@ -376,148 +1300,37 @@ export function BacktestMultiRunCompare({ runs }: { readonly runs: readonly Back
 					) : null}
 				</section>
 			)}
-			{partition.members.length === 0 ? (
-				<div
-					data-testid="multi-run-caliber-empty"
-					className="flex h-48 flex-col items-center justify-center gap-2 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-4 text-center text-xs text-(--color-foreground-secondary)"
-				>
-					<p>所选 run 中没有已发布 report 的 run，口径无法核对，不产生叠加图。</p>
-					<p className="text-(--color-foreground-tertiary)">可在口径核对表中查看逐 run 原因；移出后重新选择。</p>
-				</div>
-			) : partition.members.length === 1 ? (
-				<div
-					data-testid="multi-run-caliber-single"
-					className="flex h-48 flex-col items-center justify-center gap-2 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-4 text-center text-xs text-(--color-foreground-secondary)"
-				>
-					<p>可并入同一叠加的 run 只有一个，不构成对比。</p>
-					<p className="text-(--color-foreground-tertiary)">
-						其余 run 已按口径分开解释（见上表结论列）；移出不相容 run 或选择同口径运行。
-					</p>
-				</div>
-			) : (
-				<>
-					<ChartLegend
-						ariaLabel="净值叠加序列显隐"
-						testId="multi-run-legend"
-						items={memberResources.map((item) => ({
-							id: item.run.runId,
-							label: item.run.runId,
-							color: runColor(resources.indexOf(item)),
-							visible: !hiddenRuns.has(item.run.runId),
-						}))}
-						onToggle={(runId) =>
-							setHiddenRuns((previous) => {
-								const next = new Set(previous);
-								if (next.has(runId)) {
-									next.delete(runId);
-								} else {
-									// 守卫只数仍在成员集里的隐藏 run：目录刷新后消失的 id 不占位；
-									// 至少保留一条序列——全部隐藏后图表失去对比锚点。
-									const presentHidden = [...next].filter((id) => memberResources.some((item) => item.run.runId === id));
-									if (presentHidden.length >= memberResources.length - 1) return previous;
-									next.add(runId);
-								}
-								return next;
-							})
-						}
-					/>
-					{navFetchError ? (
-						<div
-							role="alert"
-							data-state="fetch-error"
-							className="flex flex-col items-start gap-2 rounded-(--radius-md) border border-(--color-risk-critical-fg) bg-(--color-surface-1) p-4 text-xs"
-						>
-							<p className="font-medium text-(--color-foreground)">净值证据读取失败：{navFetchError.cause.message}</p>
-							<p className="text-(--color-foreground-secondary)">
-								获取失败不会折算为「未发布」或空净值；404 才是未落盘/未发布的业务态。
-							</p>
-							<Button type="button" size="sm" variant="outline" onClick={refetchAll}>
-								重试读取所选 run 证据
-							</Button>
-						</div>
-					) : navLoading ? (
-						<div
-							className="flex h-64 items-center justify-center rounded-(--radius-md) border border-(--color-border-subtle) text-xs text-(--color-foreground-tertiary)"
-							data-state="loading"
-						>
-							正在读取所选 run 的净值证据…
-						</div>
-					) : series.every((spec) => spec.bars.length === 0) ? (
-						// 可见 run 均未落盘 nav（404 业务态）：结构化空态而非空白画布。
-						// 结论基于未过滤的成员集区分两种情形——隐藏的 run 可能仍有数据。
-						<div
-							className="flex h-64 flex-col items-center justify-center gap-2 rounded-(--radius-md) border border-(--color-border-subtle) bg-(--color-surface-1) p-4 text-center text-xs text-(--color-foreground-secondary)"
-							data-state="nav-empty"
-						>
-							<p>
-								{memberResources.every((item) => item.nav.length === 0)
-									? "所选 run 均未落盘净值证据（无 nav.parquet）。"
-									: "当前可见 run 均未落盘净值证据；隐藏的 run 中仍有数据，点击图例恢复。"}
-							</p>
-							<p className="text-(--color-foreground-tertiary)">指标差异表仍按各 run report 状态呈现。</p>
-						</div>
-					) : (
-						<ChartCockpit
-							chartId="backtest-multi-run-nav"
-							rangeId="backtest-multi-run-nav"
-							ariaLabel="多 run 归一化净值叠加"
-							height={320}
-							series={series}
-							identity={identity}
-						/>
-					)}
-				</>
-			)}
-			<div className="min-w-0 overflow-x-auto">
-				<table className="w-full min-w-3xl border-collapse text-xs" data-testid="multi-run-metrics">
-					<thead>
-						<tr className="border-b border-(--color-border-subtle) text-left uppercase tracking-[0.08em] text-(--color-foreground-tertiary)">
-							<th className="px-2 py-2 font-medium">Run</th>
-							<th className="px-2 py-2 font-medium">Period</th>
-							<th className="px-2 py-2 font-medium">对照基准</th>
-							<th className="px-2 py-2 text-right font-medium">Initial cash</th>
-							<th className="px-2 py-2 text-right font-medium">Final NAV</th>
-							<th className="px-2 py-2 text-right font-medium">年化收益</th>
-							<th className="px-2 py-2 text-right font-medium">最大回撤</th>
-							<th className="px-2 py-2 text-right font-medium">Sharpe</th>
-						</tr>
-					</thead>
-					<tbody>
-						{rows.map((row) => (
-							<tr
-								key={row.runId}
-								className="border-b border-(--color-border-subtle) last:border-b-0"
-								data-run-id={row.runId}
-								data-report-published={row.reportPublished}
-							>
-								<td className="max-w-56 truncate px-2 py-2 font-data text-(--color-foreground)">{row.runId}</td>
-								<td className="px-2 py-2 font-data text-(--color-foreground-secondary)">{row.period}</td>
-								<td className="px-2 py-2 text-(--color-foreground-secondary)">
-									{archivedBenchmarkLabel(reports.get(row.runId)?.report) ?? "未记录"}
-								</td>
-								<td className="px-2 py-2 text-right font-data tabular-nums text-(--color-foreground-secondary)">
-									{row.initialCash}
-								</td>
-								<td className="px-2 py-2 text-right font-data tabular-nums text-(--color-foreground-secondary)">
-									{row.finalNav}
-								</td>
-								<td className="px-2 py-2 text-right font-data tabular-nums text-(--color-foreground)">
-									{row.annualizedReturn}
-								</td>
-								<td className="px-2 py-2 text-right font-data tabular-nums text-(--color-foreground-secondary)">
-									{row.maxDrawdown}
-								</td>
-								<td className="px-2 py-2 text-right font-data tabular-nums text-(--color-foreground-secondary)">
-									{row.sharpe}
-								</td>
-							</tr>
-						))}
-					</tbody>
-				</table>
-			</div>
+
+			{/* Multi-run Metrics Table (migrated to DittoTable) */}
+			<DittoTable
+				tableId="multi-run-metrics"
+				tableTestId="multi-run-metrics"
+				caption="多运行关键绩效指标对比"
+				rows={rows}
+				columns={metricsColumns}
+				getRowKey={(row) => row.runId}
+				getRowAttributes={(row) => ({
+					"data-run-id": row.runId,
+					"data-report-published": String(row.reportPublished),
+				})}
+				emptyMessage="暂无可展示指标。"
+			/>
+
+			{/* Caliber Table (migrated to DittoTable) */}
+			<section aria-label="比较口径核对" className="min-w-0">
+				<h3 className="mb-2 text-xs font-semibold uppercase tracking-[0.08em] text-(--color-foreground-secondary)">
+					口径核对（资产池 · 币种 · 时间样本 · 收益定义 · 费用）
+				</h3>
+				<CaliberTable
+					facts={partition.facts}
+					members={partition.members}
+					excluded={partition.excluded}
+					unverifiedAxes={partition.unverifiedAxes}
+					reports={publishedReports}
+				/>
+			</section>
+
 			{reportFetchError && (
-				// report 失败只影响指标表（该 run 已标「读取失败」）：
-				// 净值图独立成立，保留并在此提示 + 重试
 				<div
 					role="alert"
 					data-state="report-fetch-error"
@@ -531,9 +1344,11 @@ export function BacktestMultiRunCompare({ runs }: { readonly runs: readonly Back
 					</Button>
 				</div>
 			)}
-			<p className="text-[11px] text-(--color-foreground-tertiary)">
-				图内曲线按各 run 首日净值归一（跨初始资金可比）；表内为 run 原值，金额单位 CNY。未发布 report 的 run
-				指标不可得，如实标注。可比结果才并入叠加；不兼容结果按口径核对表分开解释，不改起点、不制造排名。
+
+			<p className="text-xs text-(--color-foreground-secondary)">
+				主图曲线按共同起点归一
+				100（实/虚/点线型按槽位锁定，隐藏不重排）；下窗为归一净值点差，右栏区间差值单位为百分点（pp）；表内为 run
+				原值，金额单位 CNY。
 			</p>
 		</div>
 	);

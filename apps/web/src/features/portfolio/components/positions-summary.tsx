@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { type ColumnDef, DataTable, Sparkline } from "@/components/data";
+import { DittoTable, type DittoTableColumn, Sparkline } from "@/components/data";
 import { LoadingSkeleton } from "@/components/data/skeleton/loading-skeleton";
 import { ContextSection } from "@/components/domain/context-section";
 import { StatusBadge } from "@/components/status/status-badge/status-badge";
@@ -9,17 +9,22 @@ import { cn } from "@/lib/utils";
 import type { Position } from "@/types";
 import { usePositions } from "../hooks";
 
-const COLUMNS: readonly ColumnDef<Position>[] = [
+const COLUMNS: readonly DittoTableColumn<Position>[] = [
 	{
 		id: "code",
 		header: "代码",
-		width: "100px",
-		accessor: "code",
+		sticky: true,
+		alwaysVisible: true,
+		sortable: true,
+		sortKey: "code",
+		render: (row) => <span className="font-data">{row.code}</span>,
 	},
 	{
 		id: "name",
 		header: "名称",
-		accessor: (row) => (
+		alwaysVisible: true,
+		sortKey: "name",
+		render: (row) => (
 			<span className="inline-flex items-center gap-1.5">
 				<span>{row.name}</span>
 				{row.frozenQty > 0 && (
@@ -31,62 +36,60 @@ const COLUMNS: readonly ColumnDef<Position>[] = [
 	{
 		id: "qty",
 		header: "数量",
-		width: "80px",
-		accessor: "qty",
-		align: "right",
 		numeric: true,
+		sortable: true,
+		sortKey: "qty",
+		render: (row) => row.qty,
 	},
 	{
 		id: "avgCost",
 		header: "成本",
-		width: "80px",
-		accessor: (row) => row.avgCost.toFixed(2),
-		align: "right",
 		numeric: true,
+		sortable: true,
+		sortKey: "avgCost",
+		render: (row) => row.avgCost.toFixed(2),
 	},
 	{
 		id: "currentPrice",
 		header: "现价",
-		width: "80px",
-		accessor: (row) => row.currentPrice.toFixed(2),
-		align: "right",
 		numeric: true,
+		sortable: true,
+		sortKey: "currentPrice",
+		render: (row) => row.currentPrice.toFixed(2),
 	},
 	{
 		id: "sparkline7d",
 		header: "7日",
-		width: "80px",
-		accessor: (row) =>
+		render: (row) =>
 			row.sparkline7d ? (
 				<Sparkline data={row.sparkline7d} color={row.pnl >= 0 ? "up" : "down"} width={64} height={20} />
 			) : null,
-		align: "center",
 	},
 	{
 		id: "pnl",
 		header: "盈亏",
-		width: "100px",
-		accessor: (row) => (
+		numeric: true,
+		sortable: true,
+		sortKey: "pnl",
+		render: (row) => (
 			<span className={row.pnl >= 0 ? "text-(--color-market-up)" : "text-(--color-market-down)"}>
 				{row.pnl >= 0 ? "+" : ""}
 				{row.pnl.toLocaleString()}
 			</span>
 		),
-		align: "right",
-		numeric: true,
 	},
 	{
 		id: "pnlPercent",
 		header: "盈亏%",
-		width: "80px",
-		accessor: (row) => (
+		numeric: true,
+		sortable: true,
+		sortKey: "pnlPercent",
+		render: (row) => (
 			<span className={row.pnlPercent >= 0 ? "text-(--color-market-up)" : "text-(--color-market-down)"}>
 				{row.pnlPercent >= 0 ? "+" : ""}
 				{row.pnlPercent.toFixed(2)}%
 			</span>
 		),
-		align: "right",
-		numeric: true,
 	},
 ] as const;
 
@@ -105,7 +108,7 @@ function SummaryFooter({ positions }: { readonly positions: readonly Position[] 
 			data-slot="positions-summary-footer"
 			className="flex items-center justify-end gap-4 border-t border-(--color-border-subtle) px-[var(--cell-padding-x)] py-1.5 text-xs font-medium"
 		>
-			<span className="text-(--color-foreground-tertiary)">合计盈亏</span>
+			<span className="text-(--color-foreground-secondary)">合计盈亏</span>
 			<span
 				className={
 					totalPnl >= 0
@@ -141,7 +144,16 @@ export function PositionsSummary() {
 				<DittoErrorBoundary fallbackProps={{ onRetry: () => void refetch() }}>
 					{!isError && data && (
 						<>
-							<DataTable columns={COLUMNS} data={data.positions} rowKey="code" rowClassName={getRowClassName} />
+							<DittoTable
+								tableId="portfolio-positions-summary"
+								caption="持仓汇总"
+								tableAriaLabel="持仓汇总"
+								rows={data.positions}
+								columns={COLUMNS}
+								getRowKey={(row) => row.code}
+								getRowClassName={getRowClassName}
+								showPresetBar={false}
+							/>
 							<SummaryFooter positions={data.positions} />
 						</>
 					)}

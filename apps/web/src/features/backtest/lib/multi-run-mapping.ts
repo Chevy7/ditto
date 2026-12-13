@@ -1,16 +1,14 @@
-import type { CockpitSeriesSpec } from "@/components/chart";
-import type { BacktestReport, BacktestRun } from "../types";
+import type { CockpitBar, CockpitLineStyle, CockpitSeriesSpec } from "@/components/chart";
+import type { BacktestFeeStatement, BacktestReport, BacktestRun, BacktestTradeRecord } from "../types";
 import { formatNav, normalizedNavPoints } from "./nav-chart-mapping";
 
 /**
- * 多 run 净值叠加视图模型（#215 ②）。
+ * 多 run 净值叠加视图模型（12-03 定案 + Phase 2 升级）：
  *
- * - 色板：8 色顺序 run 色（--chart-run-1..8，M1 token），第 9 个起循环——
- *   页面在选取上限 8 处已拦截，循环仅作类型层兜底；
- * - 归一：各 run 的 nav/nav₀（与 #212 单 run 净值同口径），跨初始资金可比；
- *   绝对净值与关键指标在差异表中按 run 原值呈现，不混入图内；
- * - 诚实性：nav 为空（未发布/未落盘）的 run 保留序列位（空 bars），图上无曲线、
- *   差异表标「未发布」，不虚构。
+ * - 色板 + 线型双编码：最多 8 条运行绑定槽位色 `--chart-run-1..8` 且按槽位锁定
+ *   `solid` / `dashed` / `dotted` 循环（隐藏某条不改其他运行槽位色与线型）；
+ * - 共同起点归一 100（12-03 主图）+ 归一净值点差（变体 − 基线）+ 区间百分点差（pp）；
+ * - 固定日按证券并排展开，已知差异排前，区分真实 0 笔与读取失败。
  */
 
 const RUN_COLOR_TOKENS = [
@@ -24,28 +22,88 @@ const RUN_COLOR_TOKENS = [
 	"--chart-run-8",
 ] as const;
 
+const RUN_LINE_STYLES: readonly CockpitLineStyle[] = ["solid", "dashed", "dotted"];
+
 export const MAX_COMPARE_RUNS = RUN_COLOR_TOKENS.length;
 
 export function runColor(index: number): string {
 	return `var(${RUN_COLOR_TOKENS[index % RUN_COLOR_TOKENS.length]})`;
 }
 
+export function runLineStyle(index: number): CockpitLineStyle {
+	return RUN_LINE_STYLES[index % RUN_LINE_STYLES.length]!;
+}
+
 export type RunNavInput = {
 	readonly runId: string;
+	readonly label?: string;
 	readonly nav: readonly { readonly tradeDate: string; readonly nav: number }[];
-	/** 色槽位：勾选序原始索引。调用方过滤可见集后仍以此保色（缺省用数组位置）。 */
+	/** 色槽位与线型槽位：勾选序原始索引。隐藏过滤后仍保色保线型。 */
 	readonly slot?: number;
 };
 
-/** 可见 run → Cockpit 序列（归一化净值；空 nav → 空 bars 序列，保留图例位）。
- * 等宽线（CR #236-4）：勾选顺序是操作顺序而非优先级，序列区分只靠色板。
- * 色槽显式携带（CR）：隐藏过滤发生在并集对齐之前，剩余序列保持原色不重排。
- * 并集时间轴（CR：内部缺失插 whitespace）：以传入集合（可见集）构建并集——
- * 各 run 自身缺失的交易日若被集合内其他 run 覆盖，在该序列自身 [首日, 末日]
- * 范围内补 close: null 断口，不视觉插值；序列范围之外的并集日期不外延
- * （晚开始的 run 不加前导 null）。隐藏的 run 对可见序列与导出零影响。 */
-export function multiRunSeries(runs: readonly RunNavInput[]): CockpitSeriesSpec[] {
-	const normalized = runs.map((run) => normalizedNavPoints(run.nav));
+function dateToUnix(iso: string): number {
+	return Math.floor(Date.parse(`${iso}T00:00:00Z`) / 1000);
+}
+
+export function formatBase100(value: number): string {
+	return value.toFixed(2);
+}
+
+export function formatNavPointDiff(value: number): string {
+	const sign = value > 0 ? "+" : value < 0 ? "−" : "";
+	return `${sign}${Math.abs(value).toFixed(2)} 点`;
+}
+
+export function formatSignedPp(value: number, digits = 4): string {
+	const sign = value > 0 ? "+" : value < 0 ? "−" : "";
+	return `${sign}${Math.abs(value).toFixed(digits)} pp`;
+}
+
+export function formatSignedPct4(value: number): string {
+	const sign = value > 0 ? "+" : value < 0 ? "−" : "";
+	return `${sign}${Math.abs(value).toFixed(4)}%`;
+}
+
+/**
+ * 可见 run → Cockpit 序列（支持 1.0 归一与 12-03 共同起点归一 100，锁定槽位色与实/虚/点线型）。
+ */
+export function multiRunSeries(
+	runs: readonly RunNavInput[],
+	options?: { readonly base100?: boolean; readonly rebaseDate?: string | null },
+): CockpitSeriesSpec[] {
+	const useBase100 = options?.base100 === true;
+	const explicitRebaseDate = options?.rebaseDate ?? null;
+
+	// When base100 is enabled without an explicit rebaseDate across >=2 runs, anchor all runs to their
+	// earliest common valid trading date so main curves and the lower spread sub-pane share one baseline.
+	let effectiveRebaseDate = explicitRebaseDate;
+	if (useBase100 && !effectiveRebaseDate && runs.length >= 2) {
+		const validDateSets = runs
+			.map((run) => new Set(run.nav.filter((pt) => Number.isFinite(pt.nav) && pt.nav > 0).map((pt) => pt.tradeDate)))
+			.filter((set) => set.size > 0);
+		if (validDateSets.length >= 2) {
+			const [firstSet, ...restSets] = validDateSets;
+			const common = [...firstSet!].filter((d) => restSets.every((s) => s.has(d))).sort();
+			if (common.length > 0) {
+				effectiveRebaseDate = common[0]!;
+			}
+		}
+	}
+
+	const normalized = runs.map((run) => {
+		if (!useBase100) return normalizedNavPoints(run.nav);
+		const valid = run.nav.filter((pt) => Number.isFinite(pt.nav) && pt.nav > 0);
+		if (valid.length === 0) return [];
+		const anchor =
+			(effectiveRebaseDate ? valid.find((pt) => pt.tradeDate >= effectiveRebaseDate) : valid[0]) ?? valid[0]!;
+		return valid.map<CockpitBar>((pt) => ({
+			time: dateToUnix(pt.tradeDate),
+			close: (pt.nav * 100) / anchor.nav,
+			volume: null,
+		}));
+	});
+
 	const unionTimes = [...new Set(normalized.flat().map((bar) => bar.time))].sort((left, right) => left - right);
 	const aligned = normalized.map((bars) => {
 		if (bars.length === 0) return bars;
@@ -56,13 +114,277 @@ export function multiRunSeries(runs: readonly RunNavInput[]): CockpitSeriesSpec[
 			.filter((time) => time >= first && time <= last)
 			.map((time) => byTime.get(time) ?? { time, close: null, volume: null });
 	});
-	return aligned.map((bars, index) => ({
-		id: runs[index]!.runId,
-		label: runs[index]!.runId,
-		bars,
-		color: runColor(runs[index]!.slot ?? index),
-		format: formatNav,
-	}));
+
+	return aligned.map((bars, index) => {
+		const slot = runs[index]!.slot ?? index;
+		return {
+			id: runs[index]!.runId,
+			label: runs[index]!.label ?? runs[index]!.runId,
+			bars,
+			color: runColor(slot),
+			lineStyle: runLineStyle(slot),
+			format: useBase100 ? formatBase100 : formatNav,
+		};
+	});
+}
+
+/** 计算下窗「变体 − 基线」归一净值点差序列（两者都归一到共同起点 100）。 */
+export function variantMinusBaselinePointSeries(
+	baselineNav: readonly { readonly tradeDate: string; readonly nav: number }[],
+	variantNav: readonly { readonly tradeDate: string; readonly nav: number }[],
+	rebaseDate?: string | null,
+): CockpitBar[] {
+	const baseMap = new Map(
+		baselineNav.filter((p) => Number.isFinite(p.nav) && p.nav > 0).map((p) => [p.tradeDate, p.nav]),
+	);
+	const varMap = new Map(
+		variantNav.filter((p) => Number.isFinite(p.nav) && p.nav > 0).map((p) => [p.tradeDate, p.nav]),
+	);
+	const commonDates = [...baseMap.keys()].filter((d) => varMap.has(d)).sort();
+	if (commonDates.length === 0) return [];
+	const anchorDate = (rebaseDate ? commonDates.find((d) => d >= rebaseDate) : commonDates[0]) ?? commonDates[0]!;
+	const base0 = baseMap.get(anchorDate);
+	const var0 = varMap.get(anchorDate);
+	if (!base0 || !var0) return [];
+	return commonDates.map((d) => {
+		const b100 = (baseMap.get(d)! / base0) * 100;
+		const v100 = (varMap.get(d)! / var0) * 100;
+		return { time: dateToUnix(d), close: v100 - b100, volume: null };
+	});
+}
+
+export interface IntervalComparisonResult {
+	readonly fromDate: string;
+	readonly toDate: string;
+	readonly baselineReturnPct: number | null;
+	readonly variantReturnPct: number | null;
+	/** 变体 − 基线，单位为百分点（pp） */
+	readonly diffPp: number | null;
+	/** 共同起点归一 100 后的末日净值点差（归一净值点） */
+	readonly navPointDiff: number | null;
+	readonly missingReason: string | null;
+}
+
+/**
+ * 计算显式选区 [fromDate, toDate] 上的基线收益、变体收益与「变体 − 基线」百分点差（pp）。
+ * 缺失端点时诚实返回 null 与缺口说明，绝不填零。
+ */
+export function computeIntervalComparison(
+	baselineNav: readonly { readonly tradeDate: string; readonly nav: number }[],
+	variantNav: readonly { readonly tradeDate: string; readonly nav: number }[],
+	fromDate: string,
+	toDate: string,
+): IntervalComparisonResult {
+	if (!fromDate || !toDate || fromDate > toDate) {
+		return {
+			fromDate,
+			toDate,
+			baselineReturnPct: null,
+			variantReturnPct: null,
+			diffPp: null,
+			navPointDiff: null,
+			missingReason: "请选择有效的起止日期区间",
+		};
+	}
+	const baseSlice = baselineNav.filter(
+		(p) => p.tradeDate >= fromDate && p.tradeDate <= toDate && Number.isFinite(p.nav) && p.nav > 0,
+	);
+	const varSlice = variantNav.filter(
+		(p) => p.tradeDate >= fromDate && p.tradeDate <= toDate && Number.isFinite(p.nav) && p.nav > 0,
+	);
+	const baseStart = baseSlice[0];
+	const baseEnd = baseSlice.at(-1);
+	const varStart = varSlice[0];
+	const varEnd = varSlice.at(-1);
+
+	const missingParts: string[] = [];
+	if (!baseStart || !baseEnd || baseSlice.length < 2) missingParts.push("基线在所选区间内缺端点");
+	if (!varStart || !varEnd || varSlice.length < 2) missingParts.push("变体在所选区间内缺端点");
+
+	const alignedEndpoints =
+		Boolean(baseStart && baseEnd && varStart && varEnd) &&
+		baseSlice.length >= 2 &&
+		varSlice.length >= 2 &&
+		baseStart!.tradeDate === varStart!.tradeDate &&
+		baseEnd!.tradeDate === varEnd!.tradeDate;
+
+	if (
+		baseStart &&
+		baseEnd &&
+		varStart &&
+		varEnd &&
+		baseSlice.length >= 2 &&
+		varSlice.length >= 2 &&
+		!alignedEndpoints
+	) {
+		missingParts.push(
+			`区间起止交易日未对齐（基线 ${baseStart.tradeDate}→${baseEnd.tradeDate} vs 变体 ${varStart.tradeDate}→${varEnd.tradeDate}）`,
+		);
+	}
+
+	const baselineReturnPct =
+		baseStart && baseEnd && baseSlice.length >= 2 ? ((baseEnd.nav - baseStart.nav) / baseStart.nav) * 100 : null;
+	const variantReturnPct =
+		varStart && varEnd && varSlice.length >= 2 ? ((varEnd.nav - varStart.nav) / varStart.nav) * 100 : null;
+
+	const diffPp =
+		alignedEndpoints && baselineReturnPct !== null && variantReturnPct !== null
+			? variantReturnPct - baselineReturnPct
+			: null;
+	const navPointDiff =
+		alignedEndpoints && baselineReturnPct !== null && variantReturnPct !== null
+			? 100 + variantReturnPct - (100 + baselineReturnPct)
+			: null;
+
+	return {
+		fromDate,
+		toDate,
+		baselineReturnPct,
+		variantReturnPct,
+		diffPp,
+		navPointDiff,
+		missingReason: missingParts.length > 0 ? missingParts.join("；") : null,
+	};
+}
+
+export interface PinnedDaySideSummary {
+	readonly count: number;
+	readonly directions: string;
+	readonly quantity: number;
+	readonly billedFee: number;
+	readonly commission: number;
+	readonly stampDuty: number;
+	readonly transferFee: number;
+	readonly slippage: number;
+	readonly trades: readonly BacktestTradeRecord[];
+}
+
+export interface PinnedDaySecurityDiffRow {
+	readonly key: string;
+	readonly instrumentId: number;
+	readonly symbol: string;
+	readonly hasDifference: boolean;
+	readonly diffSummary: string;
+	readonly baseline: PinnedDaySideSummary;
+	readonly variant: PinnedDaySideSummary;
+	/** 变体 − 基线 实际入账费用差（元，含佣金/印花税/过户费，滑点另计） */
+	readonly feeDiff: number;
+	/** 变体 − 基线 成交笔数差 */
+	readonly countDiff: number;
+}
+
+function summarizeSide(
+	trades: readonly BacktestTradeRecord[],
+	fills: BacktestFeeStatement["fills"] | undefined,
+): PinnedDaySideSummary {
+	if (fills && fills.length > 0) {
+		const commission = fills.reduce((acc, f) => acc + f.commission, 0);
+		const stampDuty = fills.reduce((acc, f) => acc + f.stampDuty, 0);
+		const transferFee = fills.reduce((acc, f) => acc + f.transferFee, 0);
+		const billedFee = fills.reduce((acc, f) => acc + f.totalFee, 0);
+		const slippage = trades.reduce((acc, t) => acc + (t.slippage ?? 0), 0);
+		const directions = [...new Set(fills.map((f) => f.direction))].join("/");
+		const quantity = fills.reduce((acc, f) => acc + f.quantity, 0);
+		return {
+			count: fills.length,
+			directions: directions || "—",
+			quantity,
+			billedFee,
+			commission,
+			stampDuty,
+			transferFee,
+			slippage,
+			trades,
+		};
+	}
+	const commission = trades.reduce((acc, t) => acc + (t.commission ?? 0), 0);
+	const stampDuty = trades.reduce((acc, t) => acc + (t.stampDuty ?? 0), 0);
+	const transferFee = trades.reduce((acc, t) => acc + (t.transferFee ?? 0), 0);
+	const billedFee = trades.reduce(
+		(acc, t) => acc + (t.totalFee ?? (t.commission ?? 0) + (t.stampDuty ?? 0) + (t.transferFee ?? 0)),
+		0,
+	);
+	const slippage = trades.reduce((acc, t) => acc + (t.slippage ?? 0), 0);
+	const directions = [...new Set(trades.map((t) => t.direction))].join("/");
+	const quantity = trades.reduce((acc, t) => acc + t.quantity, 0);
+	return {
+		count: trades.length,
+		directions: directions || "—",
+		quantity,
+		billedFee,
+		commission,
+		stampDuty,
+		transferFee,
+		slippage,
+		trades,
+	};
+}
+
+/**
+ * 固定日按证券并排汇总基线与变体逐笔成交与实际入账费用，差异优先排序。
+ */
+export function buildPinnedDaySecurityComparison(params: {
+	readonly pinnedDate: string;
+	readonly baselineTrades: readonly BacktestTradeRecord[];
+	readonly variantTrades: readonly BacktestTradeRecord[];
+	readonly baselineFeeStatement?: BacktestFeeStatement | null;
+	readonly variantFeeStatement?: BacktestFeeStatement | null;
+}): readonly PinnedDaySecurityDiffRow[] {
+	const { pinnedDate, baselineTrades, variantTrades, baselineFeeStatement, variantFeeStatement } = params;
+	const baseFillsOnDay = (baselineFeeStatement?.fills ?? []).filter((f) => f.tradeDate === pinnedDate);
+	const varFillsOnDay = (variantFeeStatement?.fills ?? []).filter((f) => f.tradeDate === pinnedDate);
+
+	const ids = new Set<number>();
+	const symbolById = new Map<number, string>();
+	for (const t of [...baselineTrades, ...variantTrades]) {
+		ids.add(t.instrumentId);
+		if (t.symbol) symbolById.set(t.instrumentId, t.symbol);
+	}
+	for (const f of [...baseFillsOnDay, ...varFillsOnDay]) {
+		ids.add(f.instrumentId);
+		if (f.symbol) symbolById.set(f.instrumentId, f.symbol);
+	}
+
+	const rows: PinnedDaySecurityDiffRow[] = [...ids].map((instrumentId) => {
+		const bTrades = baselineTrades.filter((t) => t.instrumentId === instrumentId);
+		const vTrades = variantTrades.filter((t) => t.instrumentId === instrumentId);
+		const bFills = baseFillsOnDay.filter((f) => f.instrumentId === instrumentId);
+		const vFills = varFillsOnDay.filter((f) => f.instrumentId === instrumentId);
+		const baseline = summarizeSide(bTrades, bFills);
+		const variant = summarizeSide(vTrades, vFills);
+		const feeDiff = variant.billedFee - baseline.billedFee;
+		const countDiff = variant.count - baseline.count;
+		const qtyDiff = variant.quantity - baseline.quantity;
+		const dirDiff = variant.directions !== baseline.directions;
+		const hasDifference = countDiff !== 0 || qtyDiff !== 0 || dirDiff || Math.abs(feeDiff) > 0.005;
+
+		const reasons: string[] = [];
+		if (countDiff !== 0) reasons.push(`笔数 ${countDiff > 0 ? "+" : "−"}${Math.abs(countDiff)}`);
+		if (dirDiff) reasons.push(`方向 ${baseline.directions}→${variant.directions}`);
+		if (qtyDiff !== 0) reasons.push(`股数 ${qtyDiff > 0 ? "+" : "−"}${Math.abs(qtyDiff)}`);
+		if (Math.abs(feeDiff) > 0.005) {
+			reasons.push(`费用 ${feeDiff > 0 ? "+" : "−"}${Math.abs(feeDiff).toFixed(2)} 元`);
+		}
+
+		return {
+			key: String(instrumentId),
+			instrumentId,
+			symbol: symbolById.get(instrumentId) ?? `#${instrumentId}`,
+			hasDifference,
+			diffSummary: hasDifference ? reasons.join(" · ") : "两侧一致",
+			baseline,
+			variant,
+			feeDiff,
+			countDiff,
+		};
+	});
+
+	return rows.sort((a, b) => {
+		if (a.hasDifference !== b.hasDifference) return a.hasDifference ? -1 : 1;
+		const feeAbsDiff = Math.abs(b.feeDiff) - Math.abs(a.feeDiff);
+		if (Math.abs(feeAbsDiff) > 1e-6) return feeAbsDiff;
+		return a.symbol.localeCompare(b.symbol);
+	});
 }
 
 export type MultiRunMetricsRow = {
@@ -92,10 +414,7 @@ const money = (value: number): string => new Intl.NumberFormat("zh-CN", { maximu
 const percent = (value: number): string => `${value.toFixed(2)}%`;
 
 function metricsRow(run: BacktestRun, read: ReportReadState): MultiRunMetricsRow {
-	// failed 优先于已缓存的 report：重取失败时缓存值与 fetch-error alert 矛盾，
-	// 按「读取失败」呈现（不把 stale 缓存当已发布指标）
 	if (!read.report || read.failed) {
-		// 加载中/读取失败是「未知」，404 落定才是「未发布」——不提前下结论
 		const annualized = read.pending ? "读取中…" : read.failed ? "读取失败" : "未发布";
 		return {
 			runId: run.runId,
