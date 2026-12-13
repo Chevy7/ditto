@@ -403,6 +403,12 @@ def test_settlement_date_separates_available_and_settled_balances() -> None:
 
 def test_position_outflow_rejects_quantity_that_has_not_settled() -> None:
     account = _account()
+    opening = _event(
+        account=account,
+        event_type=AccountEventType.OPENING_CASH,
+        event_id="opening-cash",
+        gross_amount="1000",
+    )
     future_buy = _event(
         account=account,
         event_type=AccountEventType.BUY,
@@ -424,7 +430,7 @@ def test_position_outflow_rejects_quantity_that_has_not_settled() -> None:
     with pytest.raises(AccountLedgerError, match="available position"):
         AccountLedgerRebuilder().rebuild(
             account=account,
-            events=(future_buy, same_day_sell),
+            events=(opening, future_buy, same_day_sell),
             as_of="2026-08-31",
         )
 

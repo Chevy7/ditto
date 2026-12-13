@@ -58,8 +58,8 @@ class FillAssumption:
             raise ValueError("assumption_id must be non-empty")
         if self.version <= 0:
             raise ValueError("assumption version must be positive")
-        if self.reference_price_field not in {"open", "close"}:
-            raise ValueError("reference_price_field must be open or close")
+        if self.reference_price_field not in {"open", "close", "vwap"}:
+            raise ValueError("reference_price_field must be open, close, or vwap")
         if not isfinite(self.slippage_bps) or self.slippage_bps < 0:
             raise ValueError("slippage_bps must be non-negative and finite")
         object.__setattr__(
@@ -126,6 +126,8 @@ class MarketSnapshotLineage:
             "limit_down": snapshot.limit_down,
             "avg_volume_20d": snapshot.avg_volume_20d,
         }
+        if snapshot.vwap is not None:
+            snapshot_payload["vwap"] = snapshot.vwap
         snapshot_hash = _canonical_hash("market-snapshot", snapshot_payload)
         lineage_hash = _canonical_hash(
             "market-lineage",

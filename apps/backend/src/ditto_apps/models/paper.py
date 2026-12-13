@@ -27,6 +27,10 @@ __all__ = [
     "PaperAccountCatalogResponse",
     "PaperAccountLedgerResponse",
     "PaperAccountReceiptResponse",
+    "PaperAutoFollowBody",
+    "PaperAutoFollowResponse",
+    "PaperAutoFollowRunBody",
+    "PaperAutoFollowRunResponse",
     "PaperExecutionReceiptResponse",
     "PaperFillAssumptionBody",
     "PaperHistoryQueryParams",
@@ -136,6 +140,7 @@ class PaperMarketSnapshotBody(BaseModel):
     limit_up: float | None = Field(default=None, gt=0)
     limit_down: float | None = Field(default=None, gt=0)
     avg_volume_20d: float | None = Field(default=None, ge=0)
+    vwap: float | None = Field(default=None, gt=0)
 
 
 class PaperInstrumentRulesBody(BaseModel):
@@ -172,7 +177,7 @@ class PaperFillAssumptionBody(BaseModel):
 
     assumption_id: str = Field(min_length=1)
     version: int = Field(gt=0)
-    reference_price_field: Literal["open", "close"]
+    reference_price_field: Literal["open", "close", "vwap"]
     slippage_bps: float = Field(ge=0)
 
 
@@ -539,3 +544,51 @@ class PaperHistoryResponse(BaseModel):
     points: tuple[HistoryPointResponse, ...]
     segments: tuple[HistorySegmentResponse, ...]
     risk: AccountRiskResponse
+
+
+class PaperAutoFollowBody(BaseModel):
+    """Configure mechanical auto-follow binding for one PAPER account."""
+
+    model_config = _REQUEST_CONFIG
+
+    strategy_id: str = Field(min_length=1, max_length=128)
+    auto_follow: bool
+    price_mode: Literal["next_open", "next_vwap"] = "next_open"
+    slippage_bps: float = Field(default=2.0, ge=0.0, le=500.0)
+
+
+class PaperAutoFollowResponse(BaseModel):
+    """Current mechanical auto-follow binding for one PAPER account."""
+
+    model_config = _RESPONSE_CONFIG
+
+    account_id: str
+    strategy_id: str | None
+    auto_follow: bool
+    price_mode: Literal["next_open", "next_vwap"]
+    slippage_bps: float
+    updated_at: datetime | None
+
+
+class PaperAutoFollowRunBody(BaseModel):
+    """Trigger mechanical auto-follow execution for one PAPER account on a date."""
+
+    model_config = _REQUEST_CONFIG
+
+    trade_date: date = Field(strict=False)
+
+
+class PaperAutoFollowRunResponse(BaseModel):
+    """Deterministic receipt of one PAPER mechanical auto-follow execution run."""
+
+    model_config = _RESPONSE_CONFIG
+
+    account_id: str
+    strategy_id: str
+    trade_date: date
+    session_id: str
+    price_mode: Literal["next_open", "next_vwap"]
+    filled_count: int
+    deferred_count: int
+    rejected_count: int
+    skipped_reason: str | None

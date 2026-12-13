@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from decimal import Decimal
+from typing import Literal, cast
 
 import orjson
 from ditto_kernel.identity import InstrumentId
 from ditto_platform.foundation import SQLiteClient
 
 from ditto_analysis.errors import NextDayPlanIntegrityError
-from ditto_analysis.research.plans import NextDayPlan, PlanCandidateNote
+from ditto_analysis.research.plans import (
+    NextDayPlan,
+    PlanCandidateNote,
+    PlanScreenerSource,
+)
 
 __all__ = ["SQLiteNextDayPlanStore"]
 
@@ -96,6 +102,54 @@ def _decode(payload: str, *, expected_plan_id: str) -> NextDayPlan:
             source_review_id=(
                 str(data["source_review_id"]) if "source_review_id" in data else None
             ),
+            account_id=str(data["account_id"]) if "account_id" in data else None,
+            screener_sources=tuple(
+                PlanScreenerSource(
+                    screener_id=str(src["screener_id"]),
+                    screener_name=str(src["screener_name"]),
+                    observation_date=date.fromisoformat(str(src["observation_date"])),
+                    comparison_date=(
+                        date.fromisoformat(str(src["comparison_date"]))
+                        if "comparison_date" in src
+                        and src["comparison_date"] is not None
+                        else None
+                    ),
+                    change_kind=cast(
+                        Literal["added", "exited", "matched"],
+                        str(src.get("change_kind", "matched")),
+                    ),
+                    hit_value=(
+                        float(src["hit_value"])
+                        if "hit_value" in src and src["hit_value"] is not None
+                        else None
+                    ),
+                    threshold=(
+                        float(src["threshold"])
+                        if "threshold" in src and src["threshold"] is not None
+                        else None
+                    ),
+                )
+                for src in data.get("screener_sources", ())
+            ),
+            structured_condition=(
+                str(data["structured_condition"])
+                if "structured_condition" in data
+                else None
+            ),
+            planned_entry=(
+                Decimal(str(data["planned_entry"])) if "planned_entry" in data else None
+            ),
+            planned_stop=(
+                Decimal(str(data["planned_stop"])) if "planned_stop" in data else None
+            ),
+            planned_target=(
+                Decimal(str(data["planned_target"]))
+                if "planned_target" in data
+                else None
+            ),
+            risk_1r=Decimal(str(data["risk_1r"])) if "risk_1r" in data else None,
+            tags=tuple(str(t) for t in data.get("tags", ())),
+            signal_id=str(data["signal_id"]) if "signal_id" in data else None,
         )
     except (KeyError, TypeError, ValueError) as exc:
         raise NextDayPlanIntegrityError(

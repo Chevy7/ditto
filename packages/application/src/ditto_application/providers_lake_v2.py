@@ -18,8 +18,15 @@ from ditto_data.services.lake_v2_runtime import (
 from ditto_data.sources.bond.cn_bond_yield import CnBondYieldProvider
 from ditto_data.state.backup import SQLiteBackupService
 from ditto_data.state.control_store import StateControlStore
+from ditto_execution.paper.session import PaperSessionStorePort
+from ditto_execution.storage.attachments import SafeAttachmentStore
 from ditto_portfolio.account_ledger import AccountEventJournalPort
 from ditto_strategy.contracts import StrategyCatalogReader
+from ditto_strategy.spec_v3 import (
+    SQLiteEodSignalV3Store,
+    SQLiteScreenerV2Store,
+    SQLiteStrategySpecV3Store,
+)
 from ditto_strategy.storage.sqlite.services.strategy_artifact_service import (
     StrategyArtifactService,
 )
@@ -27,12 +34,22 @@ from ditto_strategy.storage.sqlite.services.strategy_run_service import (
     StrategyRunLifecycleStore,
 )
 
+from ditto_application.commands.manual_attachments import ManualAttachmentCommandHandler
+from ditto_application.commands.signals_v2 import SignalVetoCommandHandler
 from ditto_application.factor_engine.combiner import FactorCombinerService
 from ditto_application.factor_engine.panel_builder import FactorPanelBuilder
 from ditto_application.factor_engine.pipeline import FactorLabService
 from ditto_application.lake_market import LakeMarketReader
+from ditto_application.next_day_plan_contracts import NextDayPlanReader
 from ditto_application.processes.execution.dual_speed_backtest import (
     DualSpeedBacktestService,
+)
+from ditto_application.processes.execution.operate_paper_session import (
+    OperatePaperSession,
+)
+from ditto_application.processes.execution.wave2_signal_automation import (
+    Wave2AutomationStores,
+    Wave2EodSignalAutomation,
 )
 from ditto_application.processes.ingestion.doctor_v2 import DataLakeDoctorV2
 from ditto_application.processes.ingestion.system_v2_actions import (
@@ -42,14 +59,24 @@ from ditto_application.processes.ingestion.wave_scheduler import (
     DataLakeWaveScheduler,
     WaveTaskPayload,
 )
+from ditto_application.processes.strategy_v3.service import (
+    ScreenerV2Service,
+    StrategyV3Service,
+)
 from ditto_application.queries.instrument_risk_profile import (
     InstrumentRiskProfileQueryService,
 )
 from ditto_application.queries.markets_v2 import MarketsV2QueryService
 from ditto_application.queries.metadata import MetadataQueryFacade
+from ditto_application.queries.review_cockpit import (
+    PortfolioRiskOverviewQueryService,
+    ReviewCockpitQueryService,
+)
+from ditto_application.queries.signals_v2 import SignalsV2QueryService
 from ditto_application.queries.system_data_health import SystemDataHealthQueryService
 from ditto_application.queries.today_summary import TodaySummaryQueryService
 from ditto_application.queries.watchlist_quotes import WatchlistQuotesQueryService
+from ditto_application.review_cockpit_contracts import ReviewCockpitMathPort
 from ditto_application.validation_contracts import ValidationToolsPort
 
 __all__ = ["AppLakeV2Provider"]
@@ -108,13 +135,18 @@ class AppLakeV2Provider(Provider):
         backup: SQLiteBackupService,
         cn_bond_provider: CnBondYieldProvider,
         source_settings: DataSourceSettings,
+        eod_signal_automation: Wave2EodSignalAutomation,
     ) -> DataLakeWaveScheduler:
-        """Provide decoupled 4-wave Data Layer v2 scheduler."""
+        """Provide decoupled 4-wave Data Layer v2 scheduler with Wave 2 signal hook."""
         raw_handlers = build_lake_v2_wave_handlers(
             control_store=store,
             cn_bond_provider=cn_bond_provider,
             source_settings=source_settings,
         )
+
+        def _on_eod_signal_ready(target_date: date) -> None:
+            eod_signal_automation.on_eod_signal_ready(target_date)
+
         return DataLakeWaveScheduler(
             control_store=store,
             lake_writer=writer,
@@ -123,6 +155,7 @@ class AppLakeV2Provider(Provider):
             task_handlers={
                 key: _adapt_wave_handler(fn) for key, fn in raw_handlers.items()
             },
+            on_eod_signal_ready=_on_eod_signal_ready,
         )
 
     @provide
@@ -251,4 +284,149 @@ class AppLakeV2Provider(Provider):
             panel_builder=panel_builder,
             control_store=store,
             validation=validation,
+        )
+
+    @provide
+    def safe_attachment_store(
+        self,
+        store: StateControlStore,
+    ) -> SafeAttachmentStore:
+        """Provide safe local attachment store (<state_root>/attachments)."""
+        return SafeAttachmentStore(state_root=store.state_root)
+
+    @provide
+    def manual_attachment_handler(
+        self,
+        account_journal: AccountEventJournalPort,
+        attachment_store: SafeAttachmentStore,
+    ) -> ManualAttachmentCommandHandler:
+        """Provide MANUAL account safe local attachment upload handler."""
+        return ManualAttachmentCommandHandler(
+            journal=account_journal,
+            attachment_store=attachment_store,
+        )
+
+    @provide
+    def wave2_automation_stores(
+        self,
+        strategy_store: SQLiteStrategySpecV3Store,
+        signal_store: SQLiteEodSignalV3Store,
+        store: StateControlStore,
+        paper_store: PaperSessionStorePort,
+        account_journal: AccountEventJournalPort,
+    ) -> Wave2AutomationStores:
+        """Provide store bundle for Wave 2 EOD signal automation."""
+        return Wave2AutomationStores(
+            strategy_store=strategy_store,
+            signal_store=signal_store,
+            control_store=store,
+            paper_store=paper_store,
+            account_journal=account_journal,
+        )
+
+    @provide
+    def wave2_eod_signal_automation(
+        self,
+        stores: Wave2AutomationStores,
+        panel_builder: FactorPanelBuilder,
+        lake_query: LakeQueryService,
+        operate_paper: OperatePaperSession,
+    ) -> Wave2EodSignalAutomation:
+        """Provide Wave 2 EOD signal generation and mechanical Paper auto-follow."""
+        return Wave2EodSignalAutomation(
+            stores=stores,
+            panel_builder=panel_builder,
+            lake_query=lake_query,
+            operate_paper=operate_paper,
+        )
+
+    @provide
+    def strategy_v3_service(
+        self,
+        strategy_store: SQLiteStrategySpecV3Store,
+        dual_speed: DualSpeedBacktestService,
+    ) -> StrategyV3Service:
+        """Provide 5-block StrategySpecV3 CRUD, diff, lifecycle & backtest service."""
+        return StrategyV3Service(store=strategy_store, dual_speed=dual_speed)
+
+    @provide
+    def screener_v2_service(
+        self,
+        screener_store: SQLiteScreenerV2Store,
+        strategy_store: SQLiteStrategySpecV3Store,
+        panel_builder: FactorPanelBuilder,
+        store: StateControlStore,
+    ) -> ScreenerV2Service:
+        """Provide Block 1+2 Screener v2 runner, daily change list & draft converter."""
+        return ScreenerV2Service(
+            screener_store=screener_store,
+            strategy_store=strategy_store,
+            panel_builder=panel_builder,
+            control_store=store,
+        )
+
+    @provide
+    def signals_v2_query_service(
+        self,
+        strategy_store: SQLiteStrategySpecV3Store,
+        signal_store: SQLiteEodSignalV3Store,
+        store: StateControlStore,
+        account_journal: AccountEventJournalPort,
+        lake_query: LakeQueryService,
+    ) -> SignalsV2QueryService:
+        """Provide today's signals, pre-trade 1R sizing, and veto query service."""
+        return SignalsV2QueryService(
+            strategy_store=strategy_store,
+            signal_store=signal_store,
+            control_store=store,
+            account_journal=account_journal,
+            lake_query=lake_query,
+        )
+
+    @provide
+    def signal_veto_command_handler(
+        self,
+        store: StateControlStore,
+    ) -> SignalVetoCommandHandler:
+        """Provide PA/ICT/Wyckoff signal veto persistence handler."""
+        return SignalVetoCommandHandler(control_store=store)
+
+    @provide
+    def review_cockpit_query_service(
+        self,
+        account_journal: AccountEventJournalPort,
+        lake_query: LakeQueryService,
+        store: StateControlStore,
+        signal_store: SQLiteEodSignalV3Store,
+        plan_reader: NextDayPlanReader,
+        math_port: ReviewCockpitMathPort,
+    ) -> ReviewCockpitQueryService:
+        """Provide quantitative x PA/ICT/Wyckoff Review Cockpit query service."""
+        return ReviewCockpitQueryService(
+            journal=account_journal,
+            lake_query=lake_query,
+            control_store=store,
+            signal_store=signal_store,
+            plan_reader=plan_reader,
+            math_port=math_port,
+        )
+
+    @provide
+    def portfolio_risk_overview_query_service(
+        self,
+        account_journal: AccountEventJournalPort,
+        lake_query: LakeQueryService,
+        store: StateControlStore,
+        strategy_store: SQLiteStrategySpecV3Store,
+        math_port: ReviewCockpitMathPort,
+        factor_lab: FactorLabService,
+    ) -> PortfolioRiskOverviewQueryService:
+        """Provide live portfolio concentration & active factor IC health service."""
+        return PortfolioRiskOverviewQueryService(
+            journal=account_journal,
+            lake_query=lake_query,
+            control_store=store,
+            strategy_store=strategy_store,
+            math_port=math_port,
+            factor_lab=factor_lab,
         )

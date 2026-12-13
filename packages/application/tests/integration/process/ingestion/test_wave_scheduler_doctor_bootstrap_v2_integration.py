@@ -419,6 +419,9 @@ def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
     from typing import cast
 
     from ditto_application.lake_market import LakeMarketReader
+    from ditto_application.processes.execution.wave2_signal_automation import (
+        Wave2EodSignalAutomation,
+    )
     from ditto_application.providers_lake_v2 import AppLakeV2Provider
     from ditto_application.queries.metadata import MetadataQueryFacade
     from ditto_data.config import DataSourceSettings
@@ -441,7 +444,13 @@ def test_wave_scheduler_edge_paths_bootstrap_all_and_app_provider(
     assert isinstance(lake_market, LakeMarketReader)
     doc = app_provider.data_lake_doctor(reader, store, backup)
     sched = app_provider.data_lake_wave_scheduler(
-        store, writer, reader, backup, bond, DataSourceSettings()
+        store,
+        writer,
+        reader,
+        backup,
+        bond,
+        DataSourceSettings(),
+        cast(Wave2EodSignalAutomation, object()),
     )
     _ = app_provider.system_v2_operator_actions(sched, doc, backup, fallback)
     _ = app_provider.system_data_health_query(store, fallback, DataSourceSettings())

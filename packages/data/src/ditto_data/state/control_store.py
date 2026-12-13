@@ -41,6 +41,8 @@ __all__ = [
     "LakeCommitRecord",
     "LakeGenerationRow",
     "SQLiteSizeBudgetStatus",
+    "SignalVetoInput",
+    "SignalVetoRow",
     "StateControlStore",
     "StrategyTrialCounterRow",
 ]
@@ -55,6 +57,7 @@ CONTROL_TABLE_NAMES: Final[tuple[str, ...]] = (
     "dq_anomalies",
     "historical_drift_log",
     "strategy_trial_counter",
+    "signal_vetoes",
 )
 
 DEFAULT_STATE_SQLITE_BUDGET_BYTES: Final[int] = 50 * 1024 * 1024
@@ -84,6 +87,45 @@ class StrategyTrialCounterRow:
     sharpe_samples: tuple[float, ...]
     best_sharpe: float | None
     updated_at: str
+
+
+@dataclass(frozen=True, slots=True)
+class SignalVetoInput:
+    """Input payload for persisting one user PA/ICT/Wyckoff signal veto."""
+
+    signal_id: str
+    strategy_id: str
+    signal_date: date
+    instrument_id: int
+    direction: Literal["buy", "sell"]
+    signal_weight: float
+    reference_price: float
+    veto_reason_code: str
+    ts_code: str = ""
+    veto_tags: tuple[str, ...] = ()
+    note: str = ""
+    account_id: str | None = None
+    veto_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SignalVetoRow:
+    """Persisted signal veto record used by the 4-leg Execution Alpha Waterfall."""
+
+    veto_id: str
+    signal_id: str
+    strategy_id: str
+    signal_date: date
+    instrument_id: int
+    ts_code: str
+    direction: Literal["buy", "sell"]
+    signal_weight: float
+    reference_price: float
+    veto_reason_code: str
+    veto_tags: tuple[str, ...]
+    note: str
+    account_id: str | None
+    created_at: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -1654,3 +1696,141 @@ class StateControlStore:
                 )
             )
         return out
+
+    # ------------------------------------------------------------------
+    # Signal Vetoes (PA/ICT/Wyckoff manual veto evidence for Veto Alpha)
+    # ------------------------------------------------------------------
+
+    def record_signal_veto(self, veto: SignalVetoInput) -> SignalVetoRow:
+        """Persist or update one user signal veto with PA/ICT/Wyckoff reason."""
+        signal_id = veto.signal_id.strip()
+        strategy_id = veto.strategy_id.strip()
+        reason_code = veto.veto_reason_code.strip()
+        if not signal_id or not strategy_id or not reason_code:
+            msg = "signal_id, strategy_id, and veto_reason_code must be non-empty"
+            raise ValueError(msg)
+        if veto.direction not in ("buy", "sell"):
+            msg = f"unsupported veto direction: {veto.direction!r}"
+            raise ValueError(msg)
+        if not math.isfinite(veto.signal_weight) or veto.signal_weight < 0.0:
+            msg = "signal_weight must be finite and non-negative"
+            raise ValueError(msg)
+        if not math.isfinite(veto.reference_price) or veto.reference_price <= 0.0:
+            msg = "reference_price must be finite and positive"
+            raise ValueError(msg)
+        veto_id = (veto.veto_id or f"veto:{uuid.uuid4().hex[:16]}").strip()
+        clean_tags = tuple(
+            dict.fromkeys(t.strip() for t in veto.veto_tags if t.strip())
+        )
+        now = _now_iso()
+        tags_json = orjson.dumps(list(clean_tags)).decode("utf-8")
+        with self._connect() as conn, conn:
+            conn.execute(
+                """
+                INSERT INTO signal_vetoes (
+                    veto_id, signal_id, strategy_id, signal_date, instrument_id,
+                    ts_code, direction, signal_weight, reference_price,
+                    veto_reason_code, veto_tags_json, note, account_id, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(signal_id, instrument_id) DO UPDATE SET
+                    strategy_id = excluded.strategy_id,
+                    signal_date = excluded.signal_date,
+                    ts_code = excluded.ts_code,
+                    direction = excluded.direction,
+                    signal_weight = excluded.signal_weight,
+                    reference_price = excluded.reference_price,
+                    veto_reason_code = excluded.veto_reason_code,
+                    veto_tags_json = excluded.veto_tags_json,
+                    note = excluded.note,
+                    account_id = excluded.account_id
+                """,
+                (
+                    veto_id,
+                    signal_id,
+                    strategy_id,
+                    veto.signal_date.isoformat(),
+                    int(veto.instrument_id),
+                    veto.ts_code.strip(),
+                    veto.direction,
+                    float(veto.signal_weight),
+                    float(veto.reference_price),
+                    reason_code,
+                    tags_json,
+                    veto.note.strip(),
+                    veto.account_id.strip() if veto.account_id else None,
+                    now,
+                ),
+            )
+            stored = conn.execute(
+                """
+                SELECT veto_id, signal_id, strategy_id, signal_date, instrument_id,
+                       ts_code, direction, signal_weight, reference_price,
+                       veto_reason_code, veto_tags_json, note, account_id, created_at
+                FROM signal_vetoes
+                WHERE signal_id = ? AND instrument_id = ?
+                """,
+                (signal_id, int(veto.instrument_id)),
+            ).fetchone()
+        if stored is None:
+            raise RuntimeError("signal veto row missing immediately after upsert")
+        return _row_to_signal_veto(stored)
+
+    def list_signal_vetoes(
+        self,
+        *,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        strategy_id: str | None = None,
+        account_id: str | None = None,
+        limit: int = 200,
+    ) -> list[SignalVetoRow]:
+        """List persisted signal vetoes filtered by optional date/strategy/account."""
+        start_s = start_date.isoformat() if start_date is not None else None
+        end_s = end_date.isoformat() if end_date is not None else None
+        with self._connect(readonly=True) as conn:
+            rows = conn.execute(
+                """
+                SELECT veto_id, signal_id, strategy_id, signal_date, instrument_id,
+                       ts_code, direction, signal_weight, reference_price,
+                       veto_reason_code, veto_tags_json, note, account_id, created_at
+                FROM signal_vetoes
+                WHERE (? IS NULL OR signal_date >= ?)
+                  AND (? IS NULL OR signal_date <= ?)
+                  AND (? IS NULL OR strategy_id = ?)
+                  AND (? IS NULL OR account_id = ?)
+                ORDER BY signal_date DESC, created_at DESC, veto_id ASC
+                LIMIT ?
+                """,
+                (
+                    start_s,
+                    start_s,
+                    end_s,
+                    end_s,
+                    strategy_id,
+                    strategy_id,
+                    account_id,
+                    account_id,
+                    limit,
+                ),
+            ).fetchall()
+        return [_row_to_signal_veto(row) for row in rows]
+
+
+def _row_to_signal_veto(row: sqlite3.Row) -> SignalVetoRow:
+    raw_tags = json.loads(str(row["veto_tags_json"] or "[]"))
+    return SignalVetoRow(
+        veto_id=str(row["veto_id"]),
+        signal_id=str(row["signal_id"]),
+        strategy_id=str(row["strategy_id"]),
+        signal_date=date.fromisoformat(str(row["signal_date"])),
+        instrument_id=int(row["instrument_id"]),
+        ts_code=str(row["ts_code"]),
+        direction=cast(Literal["buy", "sell"], str(row["direction"])),
+        signal_weight=float(row["signal_weight"]),
+        reference_price=float(row["reference_price"]),
+        veto_reason_code=str(row["veto_reason_code"]),
+        veto_tags=tuple(str(t) for t in raw_tags),
+        note=str(row["note"]),
+        account_id=str(row["account_id"]) if row["account_id"] is not None else None,
+        created_at=str(row["created_at"]),
+    )

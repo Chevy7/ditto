@@ -1,0 +1,570 @@
+"""Strict HTTP DTOs for 5-block StrategySpec v3 and Screener v2."""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from ditto_apps.models.backtest_dual_speed import (
+    CapacityCurveResponse,
+    FastScreenResponse,
+    WalkForwardResponse,
+)
+
+__all__ = [
+    "ActivateStrategyV3Body",
+    "AllocationRebalanceBlockBody",
+    "AllocationRebalanceBlockResponse",
+    "AlphaFactorTermBody",
+    "AlphaFactorTermResponse",
+    "AlphaRankingBlockBody",
+    "AlphaRankingBlockResponse",
+    "CloneStrategyV3Body",
+    "CreateStrategyV3Body",
+    "ExecutionAssumptionsBlockBody",
+    "ExecutionAssumptionsBlockResponse",
+    "RegimeExitBlockBody",
+    "RegimeExitBlockResponse",
+    "RunScreenerV2Body",
+    "RunStrategyV3FastScreenBody",
+    "RunStrategyV3FullBacktestBody",
+    "ScreenerCandidateResponse",
+    "ScreenerChangeItemResponse",
+    "ScreenerChangeListResponse",
+    "ScreenerChangeSourceResponse",
+    "ScreenerFilterRuleBody",
+    "ScreenerFilterRuleResponse",
+    "ScreenerRunSnapshotResponse",
+    "ScreenerSpecBody",
+    "ScreenerSpecResponse",
+    "ScreenerToStrategyDraftBody",
+    "ScreenerWatchedListResponse",
+    "SpecFieldDiffResponse",
+    "StrategyV3DiffResponse",
+    "StrategyV3FullBacktestResponse",
+    "StrategyV3ListResponse",
+    "StrategyV3Response",
+    "UniverseMaskBlockBody",
+    "UniverseMaskBlockResponse",
+    "UpdateStrategyV3Body",
+    "UpsertWatchedScreenerBody",
+]
+
+_REQUEST_CONFIG = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
+_RESPONSE_CONFIG = ConfigDict(strict=True, frozen=True, from_attributes=True)
+
+
+class UniverseMaskBlockBody(BaseModel):
+    """Block 1 · Universe & Mask request payload."""
+
+    model_config = _REQUEST_CONFIG
+
+    asset_class: Literal["stock", "etf"] = "stock"
+    universe_id: str | None = Field(default=None, max_length=128)
+    instrument_ids: list[int] | None = Field(default=None, max_length=5000)
+    exclude_st: bool = True
+    exclude_suspended: bool = True
+    min_listing_days: int = Field(default=60, ge=0, le=3650)
+    exclude_one_word_limit: bool = True
+    allowed_boards: list[str] | None = Field(
+        default_factory=lambda: ["MAIN", "CHINEXT", "STAR", "BSE"]
+    )
+    min_adv_20d: float = Field(default=0.0, ge=0.0)
+    exclude_recent_unlock_30d: bool = False
+    exclude_recent_holder_reduce_30d: bool = False
+    exclude_recent_earnings_loss_30d: bool = False
+    min_market_cap: float | None = Field(default=None, ge=0.0)
+    max_market_cap: float | None = Field(default=None, gt=0.0)
+
+
+class UniverseMaskBlockResponse(BaseModel):
+    """Block 1 · Universe & Mask response payload."""
+
+    model_config = _RESPONSE_CONFIG
+
+    asset_class: Literal["stock", "etf"]
+    universe_id: str | None
+    instrument_ids: tuple[int, ...] | None
+    exclude_st: bool
+    exclude_suspended: bool
+    min_listing_days: int
+    exclude_one_word_limit: bool
+    allowed_boards: tuple[str, ...] | None
+    min_adv_20d: float
+    exclude_recent_unlock_30d: bool
+    exclude_recent_holder_reduce_30d: bool
+    exclude_recent_earnings_loss_30d: bool
+    min_market_cap: float | None
+    max_market_cap: float | None
+
+
+class AlphaFactorTermBody(BaseModel):
+    """One named factor expression term in Block 2."""
+
+    model_config = _REQUEST_CONFIG
+
+    name: str = Field(min_length=1, max_length=128)
+    expression: str = Field(min_length=1, max_length=4000)
+    weight: float = Field(default=1.0)
+    direction: Literal["desc", "asc"] = "desc"
+
+
+class AlphaFactorTermResponse(BaseModel):
+    """One named factor expression term response."""
+
+    model_config = _RESPONSE_CONFIG
+
+    name: str
+    expression: str
+    weight: float
+    direction: Literal["desc", "asc"]
+
+
+class AlphaRankingBlockBody(BaseModel):
+    """Block 2 · Alpha / Ranking request payload."""
+
+    model_config = _REQUEST_CONFIG
+
+    factors: list[AlphaFactorTermBody] = Field(default_factory=list, max_length=20)
+    composite_expression: str = Field(default="", max_length=8000)
+    combine_method: Literal["equal_weight", "ic_weighted", "ic_ir_weighted"] = (
+        "equal_weight"
+    )
+    holding_period: int = Field(default=5, ge=1, le=252)
+    winsorize_mad: float | None = Field(default=3.0, gt=0.0)
+    standardize: Literal["zscore", "rank", "none"] = "zscore"
+    neutralize_industry: bool = False
+    neutralize_size: bool = False
+    top_k: int = Field(default=20, ge=1, le=500)
+
+
+class AlphaRankingBlockResponse(BaseModel):
+    """Block 2 · Alpha / Ranking response payload."""
+
+    model_config = _RESPONSE_CONFIG
+
+    factors: tuple[AlphaFactorTermResponse, ...]
+    composite_expression: str
+    combine_method: Literal["equal_weight", "ic_weighted", "ic_ir_weighted"]
+    holding_period: int
+    winsorize_mad: float | None
+    standardize: Literal["zscore", "rank", "none"]
+    neutralize_industry: bool
+    neutralize_size: bool
+    top_k: int
+
+
+class RegimeExitBlockBody(BaseModel):
+    """Block 3 · Regime & Exit Overlay request payload."""
+
+    model_config = _REQUEST_CONFIG
+
+    macro_regime_filter: Literal["none", "risk_on_only", "defensive_cash"] = "none"
+    breadth_min_pct: float | None = Field(default=None, ge=0.0, le=100.0)
+    trailing_stop_pct: float | None = Field(default=None, gt=0.0, lt=1.0)
+    april_small_cap_empty: bool = False
+    benchmark_ma_window: int | None = Field(default=None, ge=2, le=500)
+
+
+class RegimeExitBlockResponse(BaseModel):
+    """Block 3 · Regime & Exit Overlay response payload."""
+
+    model_config = _RESPONSE_CONFIG
+
+    macro_regime_filter: Literal["none", "risk_on_only", "defensive_cash"]
+    breadth_min_pct: float | None
+    trailing_stop_pct: float | None
+    april_small_cap_empty: bool
+    benchmark_ma_window: int | None
+
+
+class AllocationRebalanceBlockBody(BaseModel):
+    """Block 4 · Allocation & Buffer Rebalance request payload."""
+
+    model_config = _REQUEST_CONFIG
+
+    allocation_method: Literal[
+        "equal_weight", "inverse_vol", "score_weight", "risk_parity"
+    ] = "equal_weight"
+    rebalance_freq: Literal["daily", "weekly", "monthly"] = "weekly"
+    rebalance_interval_days: int | None = Field(default=None, ge=1, le=252)
+    cash_target: float = Field(default=0.0, ge=0.0, lt=1.0)
+    max_single_weight: float = Field(default=0.25, gt=0.0, le=1.0)
+    min_weight: float = Field(default=0.0, ge=0.0, le=1.0)
+    enter_rank: int = Field(default=20, ge=1, le=500)
+    exit_rank: int = Field(default=30, ge=1, le=1000)
+
+
+class AllocationRebalanceBlockResponse(BaseModel):
+    """Block 4 · Allocation & Buffer Rebalance response payload."""
+
+    model_config = _RESPONSE_CONFIG
+
+    allocation_method: Literal[
+        "equal_weight", "inverse_vol", "score_weight", "risk_parity"
+    ]
+    rebalance_freq: Literal["daily", "weekly", "monthly"]
+    rebalance_interval_days: int | None
+    cash_target: float
+    max_single_weight: float
+    min_weight: float
+    enter_rank: int
+    exit_rank: int
+
+
+class ExecutionAssumptionsBlockBody(BaseModel):
+    """Block 5 · Execution Assumptions request payload."""
+
+    model_config = _REQUEST_CONFIG
+
+    price_mode: Literal["next_open", "next_vwap", "close"] = "next_open"
+    commission_rate: float = Field(default=0.0003, ge=0.0, le=0.05)
+    stamp_duty_rate: float = Field(default=0.0005, ge=0.0, le=0.05)
+    transfer_fee_rate: float = Field(default=0.00001, ge=0.0, le=0.05)
+    base_slippage_bps: float = Field(default=2.0, ge=0.0, le=500.0)
+    impact_model: Literal["none", "square_root"] = "square_root"
+    impact_y: float = Field(default=0.25, ge=0.0, le=5.0)
+    max_adv_participation: float = Field(default=0.05, gt=0.0, le=1.0)
+
+
+class ExecutionAssumptionsBlockResponse(BaseModel):
+    """Block 5 · Execution Assumptions response payload."""
+
+    model_config = _RESPONSE_CONFIG
+
+    price_mode: Literal["next_open", "next_vwap", "close"]
+    commission_rate: float
+    stamp_duty_rate: float
+    transfer_fee_rate: float
+    base_slippage_bps: float
+    impact_model: Literal["none", "square_root"]
+    impact_y: float
+    max_adv_participation: float
+
+
+class CreateStrategyV3Body(BaseModel):
+    """Create a fresh Draft 5-block StrategySpecV3."""
+
+    model_config = _REQUEST_CONFIG
+
+    strategy_id: str = Field(min_length=1, max_length=128)
+    name: str = Field(min_length=1, max_length=256)
+    description: str = Field(default="", max_length=2000)
+    universe: UniverseMaskBlockBody
+    alpha: AlphaRankingBlockBody
+    regime: RegimeExitBlockBody | None = None
+    allocation: AllocationRebalanceBlockBody | None = None
+    execution: ExecutionAssumptionsBlockBody | None = None
+    auto_follow_paper: bool = False
+    paper_price_mode: Literal["next_open", "next_vwap"] = "next_open"
+    source_screener_id: str | None = Field(default=None, max_length=128)
+
+
+class UpdateStrategyV3Body(BaseModel):
+    """Update a Draft 5-block StrategySpecV3 in place."""
+
+    model_config = _REQUEST_CONFIG
+
+    name: str | None = Field(default=None, min_length=1, max_length=256)
+    description: str | None = Field(default=None, max_length=2000)
+    universe: UniverseMaskBlockBody | None = None
+    alpha: AlphaRankingBlockBody | None = None
+    regime: RegimeExitBlockBody | None = None
+    allocation: AllocationRebalanceBlockBody | None = None
+    execution: ExecutionAssumptionsBlockBody | None = None
+    auto_follow_paper: bool | None = None
+    paper_price_mode: Literal["next_open", "next_vwap"] | None = None
+
+
+class ActivateStrategyV3Body(BaseModel):
+    """Optional overrides when activating a Draft strategy."""
+
+    model_config = _REQUEST_CONFIG
+
+    auto_follow_paper: bool | None = None
+    paper_price_mode: Literal["next_open", "next_vwap"] | None = None
+
+
+class CloneStrategyV3Body(BaseModel):
+    """Clone any StrategySpecV3 state into a fresh Draft."""
+
+    model_config = _REQUEST_CONFIG
+
+    new_strategy_id: str | None = Field(default=None, min_length=1, max_length=128)
+    new_name: str | None = Field(default=None, min_length=1, max_length=256)
+
+
+class RunStrategyV3FastScreenBody(BaseModel):
+    """Trigger Track 1 vectorized fast-screen on a saved StrategySpecV3."""
+
+    model_config = _REQUEST_CONFIG
+
+    start_date: date = Field(strict=False)
+    end_date: date = Field(strict=False)
+    as_of_date: date | None = Field(default=None, strict=False)
+    initial_cash: float = Field(default=1_000_000.0, gt=0.0)
+    record_trial: bool = True
+
+
+class RunStrategyV3FullBacktestBody(BaseModel):
+    """Trigger full realistic validation (impact + ADV + Buffer + WF + Capacity)."""
+
+    model_config = _REQUEST_CONFIG
+
+    start_date: date = Field(strict=False)
+    end_date: date = Field(strict=False)
+    as_of_date: date | None = Field(default=None, strict=False)
+    initial_cash: float = Field(default=1_000_000.0, gt=0.0)
+    include_walk_forward: bool = True
+    include_capacity_curve: bool = True
+    capital_tiers: list[float] = Field(
+        default_factory=lambda: [500_000.0, 2_000_000.0, 10_000_000.0],
+        min_length=1,
+        max_length=8,
+    )
+
+
+class StrategyV3Response(BaseModel):
+    """Immutable 5-block StrategySpecV3 read model."""
+
+    model_config = _RESPONSE_CONFIG
+
+    strategy_id: str
+    version: int
+    name: str
+    description: str
+    universe: UniverseMaskBlockResponse
+    alpha: AlphaRankingBlockResponse
+    regime: RegimeExitBlockResponse
+    allocation: AllocationRebalanceBlockResponse
+    execution: ExecutionAssumptionsBlockResponse
+    state: Literal["draft", "active", "archived"]
+    parent_version: int | None
+    parent_spec_hash: str | None
+    auto_follow_paper: bool
+    paper_price_mode: Literal["next_open", "next_vwap"]
+    source_screener_id: str | None
+    spec_hash: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class StrategyV3ListResponse(BaseModel):
+    """List of latest StrategySpecV3 records."""
+
+    model_config = _RESPONSE_CONFIG
+
+    strategies: tuple[StrategyV3Response, ...]
+
+
+class SpecFieldDiffResponse(BaseModel):
+    """One field-level change between parent and current StrategySpecV3."""
+
+    model_config = _RESPONSE_CONFIG
+
+    block: str
+    path: str
+    before: object
+    after: object
+    change_type: Literal["added", "removed", "changed"]
+
+
+class StrategyV3DiffResponse(BaseModel):
+    """Parent-version field diff for one StrategySpecV3."""
+
+    model_config = _RESPONSE_CONFIG
+
+    strategy_id: str
+    version: int
+    spec_hash: str
+    parent_version: int | None
+    parent_spec_hash: str | None
+    diffs: tuple[SpecFieldDiffResponse, ...]
+
+
+class StrategyV3FullBacktestResponse(BaseModel):
+    """Full realistic backtest bundle for a 5-block StrategySpecV3."""
+
+    model_config = _RESPONSE_CONFIG
+
+    strategy_id: str
+    strategy_version: int
+    spec_hash: str
+    screen: FastScreenResponse
+    walk_forward: WalkForwardResponse | None
+    capacity: CapacityCurveResponse | None
+
+
+# ── Screener v2 DTOs (reusing Block 1 + Block 2) ──────────────────────────
+
+
+class ScreenerFilterRuleBody(BaseModel):
+    """Optional threshold predicate over a scored column."""
+
+    model_config = _REQUEST_CONFIG
+
+    column: str = Field(min_length=1, max_length=128)
+    operator: Literal["gt", "gte", "lt", "lte"]
+    threshold: float
+    label: str = Field(default="", max_length=256)
+
+
+class ScreenerFilterRuleResponse(BaseModel):
+    """Screener threshold predicate read model."""
+
+    model_config = _RESPONSE_CONFIG
+
+    column: str
+    operator: Literal["gt", "gte", "lt", "lte"]
+    threshold: float
+    label: str
+
+
+class ScreenerSpecBody(BaseModel):
+    """Screener v2 specification strictly reusing Block 1 + Block 2."""
+
+    model_config = _REQUEST_CONFIG
+
+    screener_id: str = Field(min_length=1, max_length=128)
+    name: str = Field(min_length=1, max_length=256)
+    description: str = Field(default="", max_length=2000)
+    universe: UniverseMaskBlockBody
+    alpha: AlphaRankingBlockBody
+    filter_rules: list[ScreenerFilterRuleBody] = Field(
+        default_factory=list, max_length=20
+    )
+
+
+class ScreenerSpecResponse(BaseModel):
+    """Saved Screener v2 specification read model."""
+
+    model_config = _RESPONSE_CONFIG
+
+    screener_id: str
+    name: str
+    description: str
+    spec_hash: str
+    universe: UniverseMaskBlockResponse
+    alpha: AlphaRankingBlockResponse
+    filter_rules: tuple[ScreenerFilterRuleResponse, ...]
+
+
+class UpsertWatchedScreenerBody(BaseModel):
+    """Register or update a daily post-close watched screener."""
+
+    model_config = _REQUEST_CONFIG
+
+    spec: ScreenerSpecBody
+    enabled: bool = True
+
+
+class ScreenerWatchedListResponse(BaseModel):
+    """List of watched daily post-close screeners."""
+
+    model_config = _RESPONSE_CONFIG
+
+    screeners: tuple[ScreenerSpecResponse, ...]
+
+
+class RunScreenerV2Body(BaseModel):
+    """Execute Block 1+2 Screener v2 under explicit PIT QueryClock."""
+
+    model_config = _REQUEST_CONFIG
+
+    spec: ScreenerSpecBody
+    as_of_date: date = Field(strict=False)
+    phase: Literal["PRE_OPEN", "POST_CLOSE"] = "POST_CLOSE"
+    save_run: bool = True
+
+
+class ScreenerCandidateResponse(BaseModel):
+    """One ranked candidate returned by Screener v2."""
+
+    model_config = _RESPONSE_CONFIG
+
+    instrument_id: int
+    ts_code: str
+    name: str
+    rank: int
+    score: float
+    hit_value: float | None
+    threshold: float | None
+    metric_label: str
+    is_tradable: bool
+    close: float | None
+    sparkline_10d: tuple[float, ...]
+
+
+class ScreenerRunSnapshotResponse(BaseModel):
+    """Persisted post-close Screener v2 run snapshot."""
+
+    model_config = _RESPONSE_CONFIG
+
+    run_id: str
+    screener_id: str
+    screener_name: str
+    spec_hash: str
+    trade_date: date
+    as_of_phase: Literal["PRE_OPEN", "POST_CLOSE"]
+    candidates: tuple[ScreenerCandidateResponse, ...]
+    created_at: datetime
+
+
+class ScreenerChangeSourceResponse(BaseModel):
+    """Per-screener add/exit provenance on an aggregated change row."""
+
+    model_config = _RESPONSE_CONFIG
+
+    screener_id: str
+    screener_name: str
+    change_kind: Literal["added", "exited"]
+    current_date: date
+    comparison_date: date
+    rank: int | None
+    score: float | None
+    hit_value: float | None
+    threshold: float | None
+    metric_label: str
+
+
+class ScreenerChangeItemResponse(BaseModel):
+    """Per-instrument aggregated Added/Exited row across 1+ watched screeners."""
+
+    model_config = _RESPONSE_CONFIG
+
+    instrument_id: int
+    ts_code: str
+    name: str
+    close: float | None
+    sparkline_10d: tuple[float, ...]
+    sources: tuple[ScreenerChangeSourceResponse, ...]
+
+
+class ScreenerChangeListResponse(BaseModel):
+    """Daily post-close aggregated Screener v2 Added/Exited change list."""
+
+    model_config = _RESPONSE_CONFIG
+
+    observation_date: date
+    status: Literal[
+        "waiting_close",
+        "no_comparable_prior",
+        "no_changes",
+        "changes_found",
+    ]
+    items: tuple[ScreenerChangeItemResponse, ...]
+    comparable_screener_count: int
+    watched_screener_count: int
+
+
+class ScreenerToStrategyDraftBody(BaseModel):
+    """Lossless conversion of Screener Block 1+2 into a StrategySpecV3 Draft."""
+
+    model_config = _REQUEST_CONFIG
+
+    spec: ScreenerSpecBody
+    strategy_id: str = Field(min_length=1, max_length=128)
+    name: str | None = Field(default=None, min_length=1, max_length=256)
+    description: str | None = Field(default=None, max_length=2000)

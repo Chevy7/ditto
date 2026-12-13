@@ -6,7 +6,11 @@ from datetime import UTC, date, datetime
 from typing import cast
 
 from dishka import Provider, Scope, provide
-from ditto_analysis.research.plans import NextDayPlan, PlanCandidateNote
+from ditto_analysis.research.plans import (
+    NextDayPlan,
+    PlanCandidateNote,
+    PlanScreenerSource,
+)
 from ditto_analysis.storage.sqlite.research import SQLiteNextDayPlanStore
 from ditto_application.account_review_contracts import AccountPeriodReviewReader
 from ditto_application.next_day_plan_contracts import (
@@ -46,6 +50,30 @@ class AnalysisNextDayPlanFactory:
             created_at=material.created_at,
             source_judgment_id=material.source_judgment_id,
             source_review_id=material.source_review_id,
+            account_id=material.account_id,
+            screener_sources=tuple(
+                PlanScreenerSource(
+                    screener_id=src.screener_id,
+                    screener_name=src.screener_name,
+                    observation_date=date.fromisoformat(src.observation_date),
+                    comparison_date=(
+                        date.fromisoformat(src.comparison_date)
+                        if src.comparison_date is not None
+                        else None
+                    ),
+                    change_kind=src.change_kind,
+                    hit_value=src.hit_value,
+                    threshold=src.threshold,
+                )
+                for src in material.screener_sources
+            ),
+            structured_condition=material.structured_condition,
+            planned_entry=material.planned_entry,
+            planned_stop=material.planned_stop,
+            planned_target=material.planned_target,
+            risk_1r=material.risk_1r,
+            tags=material.tags,
+            signal_id=material.signal_id,
         )
 
 

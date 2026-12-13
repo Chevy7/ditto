@@ -51,6 +51,7 @@ class PaperMarketSnapshotInput:
     limit_up: float | None = None
     limit_down: float | None = None
     avg_volume_20d: float | None = None
+    vwap: float | None = None
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from decimal import Decimal
 
 import pytest
 from ditto_application.exceptions import AppQueryError
 from ditto_application.next_day_plan_contracts import (
     NextDayPlanMaterial,
     PlanCandidateNoteView,
+    PlanScreenerSourceView,
 )
 from ditto_application.queries.next_day_plans import (
     NextDayPlanQueryService,
@@ -61,6 +63,42 @@ class _StubView:
     @property
     def source_review_id(self) -> str | None:
         return self.material.source_review_id
+
+    @property
+    def account_id(self) -> str | None:
+        return self.material.account_id
+
+    @property
+    def screener_sources(self) -> tuple[PlanScreenerSourceView, ...]:
+        return ()
+
+    @property
+    def structured_condition(self) -> str | None:
+        return self.material.structured_condition
+
+    @property
+    def planned_entry(self) -> Decimal | None:
+        return self.material.planned_entry
+
+    @property
+    def planned_stop(self) -> Decimal | None:
+        return self.material.planned_stop
+
+    @property
+    def planned_target(self) -> Decimal | None:
+        return self.material.planned_target
+
+    @property
+    def risk_1r(self) -> Decimal | None:
+        return self.material.risk_1r
+
+    @property
+    def tags(self) -> tuple[str, ...]:
+        return self.material.tags
+
+    @property
+    def signal_id(self) -> str | None:
+        return self.material.signal_id
 
 
 def _view(

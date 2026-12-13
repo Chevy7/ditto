@@ -405,6 +405,18 @@ def _serialize_event(event: AccountEvent) -> str:
     if event.flow_position is not None:
         # Absent-when-unset keeps pre-#260 payloads byte-stable.
         payload["flow_position"] = event.flow_position.value
+    if event.planned_entry is not None:
+        payload["planned_entry"] = format(event.planned_entry, "f")
+    if event.planned_stop is not None:
+        payload["planned_stop"] = format(event.planned_stop, "f")
+    if event.planned_target is not None:
+        payload["planned_target"] = format(event.planned_target, "f")
+    if event.risk_1r is not None:
+        payload["risk_1r"] = format(event.risk_1r, "f")
+    if event.tags:
+        payload["tags"] = event.tags
+    if event.signal_id is not None:
+        payload["signal_id"] = event.signal_id
     return orjson.dumps(payload, option=orjson.OPT_SORT_KEYS).decode()
 
 
@@ -424,6 +436,14 @@ def _deserialize_event(payload_json: str, account: AccountDefinition) -> Account
         raise ValueError("attachment_refs must be a sequence")
     attachments = tuple(str(item) for item in cast("Sequence[object]", attachment_raw))
     flow_position_raw = _optional_text(payload, "flow_position")
+    planned_entry_raw = _optional_text(payload, "planned_entry")
+    planned_stop_raw = _optional_text(payload, "planned_stop")
+    planned_target_raw = _optional_text(payload, "planned_target")
+    risk_1r_raw = _optional_text(payload, "risk_1r")
+    tags_raw = payload.get("tags", ())
+    if not isinstance(tags_raw, Sequence) or isinstance(tags_raw, str | bytes):
+        raise ValueError("tags must be a sequence")
+    tags = tuple(str(item) for item in cast("Sequence[object]", tags_raw))
     event = create_account_event(
         account=account,
         draft=AccountEventDraft(
@@ -458,6 +478,18 @@ def _deserialize_event(payload_json: str, account: AccountDefinition) -> Account
                 if replacement_raw is not None
                 else None
             ),
+            planned_entry=(
+                Decimal(planned_entry_raw) if planned_entry_raw is not None else None
+            ),
+            planned_stop=(
+                Decimal(planned_stop_raw) if planned_stop_raw is not None else None
+            ),
+            planned_target=(
+                Decimal(planned_target_raw) if planned_target_raw is not None else None
+            ),
+            risk_1r=Decimal(risk_1r_raw) if risk_1r_raw is not None else None,
+            tags=tags,
+            signal_id=_optional_text(payload, "signal_id"),
         ),
     )
     if event.event_hash != _text(payload, "event_hash"):

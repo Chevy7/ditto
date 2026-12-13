@@ -171,6 +171,27 @@ APPS_REGISTRY_COMPOSITION_ALLOWANCES = (
         ),
     ),
     CompositionImportAllowance(
+        path="apps/backend/src/ditto_apps/registry/review_cockpit.py",
+        allowed_modules=frozenset(
+            {
+                "ditto_analysis.review_cockpit.alpha_waterfall",
+                "ditto_analysis.review_cockpit.brinson",
+                "ditto_analysis.review_cockpit.calendar_heatmap",
+                "ditto_analysis.review_cockpit.factor_health",
+                "ditto_analysis.review_cockpit.tag_expectancy",
+                "ditto_analysis.review_cockpit.trade_replay",
+            }
+        ),
+        owner="apps review cockpit math composition adapter",
+        reason=(
+            "The composition root binds isolated Analysis review_cockpit math "
+            + "(Brinson-Fachler, 4-leg Execution Alpha Waterfall, MAE/MFE & "
+            + "PA/ICT overlays, 1R tag expectancy, calendar heatmap, factor IC "
+            + "health) to Application ReviewCockpitMathPort; ordinary "
+            + "application processes never import Analysis."
+        ),
+    ),
+    CompositionImportAllowance(
         path="apps/backend/src/ditto_apps/registry/account_review.py",
         allowed_modules=frozenset(
             {

@@ -12,6 +12,7 @@ Market 域 API 模型.
 from __future__ import annotations
 
 from datetime import date, datetime
+from decimal import Decimal
 from enum import StrEnum
 from typing import Annotated, Any, Literal, Self
 
@@ -474,6 +475,20 @@ def to_bar_list(df: pl.DataFrame) -> list[Bar]:
     return result
 
 
+class NextDayPlanScreenerSourceBody(BaseModel):
+    """One screener change source cited by a next-day plan."""
+
+    model_config = ConfigDict(extra="forbid", from_attributes=True)
+
+    screener_id: str = Field(min_length=1, max_length=128)
+    screener_name: str = Field(min_length=1, max_length=256)
+    observation_date: date
+    comparison_date: date | None = None
+    change_kind: Literal["added", "exited", "matched"] = "matched"
+    hit_value: float | None = None
+    threshold: float | None = None
+
+
 class NextDayPlanCandidateNoteResponse(BaseModel):
     """One candidate identity with the reason it stayed on tomorrow's list."""
 
@@ -504,6 +519,15 @@ class NextDayPlanResponse(BaseModel):
         min_length=1,
         pattern=r"^account-review:sha256:[0-9a-f]{64}$",
     )
+    account_id: str | None = None
+    screener_sources: tuple[NextDayPlanScreenerSourceBody, ...] = ()
+    structured_condition: str | None = None
+    planned_entry: Decimal | None = None
+    planned_stop: Decimal | None = None
+    planned_target: Decimal | None = None
+    risk_1r: Decimal | None = None
+    tags: tuple[str, ...] = ()
+    signal_id: str | None = None
 
 
 class NextDayPlanSummaryResponse(BaseModel):
@@ -546,6 +570,15 @@ class CreateNextDayPlanBody(BaseModel):
         min_length=1,
         pattern=r"^account-review:sha256:[0-9a-f]{64}$",
     )
+    account_id: str | None = Field(default=None, min_length=1, max_length=128)
+    screener_sources: tuple[NextDayPlanScreenerSourceBody, ...] = ()
+    structured_condition: str | None = Field(default=None, max_length=4000)
+    planned_entry: Decimal | None = Field(default=None, gt=0)
+    planned_stop: Decimal | None = Field(default=None, gt=0)
+    planned_target: Decimal | None = Field(default=None, gt=0)
+    risk_1r: Decimal | None = Field(default=None, gt=0)
+    tags: tuple[str, ...] = ()
+    signal_id: str | None = Field(default=None, max_length=256)
 
 
 __all__ = [
@@ -565,6 +598,7 @@ __all__ = [
     "MarketContextResponse",
     "NextDayPlanCandidateNoteResponse",
     "NextDayPlanResponse",
+    "NextDayPlanScreenerSourceBody",
     "NextDayPlanSummaryResponse",
     "WatchlistQuoteItemResponse",
     "WatchlistQuotesQuery",

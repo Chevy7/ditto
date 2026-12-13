@@ -20,13 +20,14 @@ from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from enum import StrEnum
 from hashlib import sha256
-from typing import Protocol, cast, runtime_checkable
+from typing import Final, Protocol, cast, runtime_checkable
 
 from ditto_kernel.identity import InstrumentId
 
 from ditto_portfolio.errors import PortfolioError
 
 __all__ = [
+    "PRESET_TRADE_TAGS",
     "AccountDefinition",
     "AccountEvent",
     "AccountEventDraft",
@@ -52,6 +53,16 @@ _MONEY_QUANTUM = Decimal("0.01")
 _PRICE_QUANTUM = Decimal("0.0001")
 _QUANTITY_QUANTUM = Decimal("0.0001")
 _ZERO = Decimal("0")
+_MAX_TAGS_PER_EVENT = 20
+
+PRESET_TRADE_TAGS: tuple[str, ...] = (
+    "ICT_FVG",
+    "ICT_LiquiditySweep",
+    "Wyckoff_Spring",
+    "Wyckoff_UTAD",
+    "PA_BOS_Retest",
+    "违纪_追高",
+)
 
 
 class AccountLedgerError(PortfolioError):
@@ -233,6 +244,12 @@ class AccountEventDraft:
     reverses_event_id: str | None = None
     corrects_event_id: str | None = None
     replacement_event_type: AccountEventType | None = None
+    planned_entry: Decimal | None = None
+    planned_stop: Decimal | None = None
+    planned_target: Decimal | None = None
+    risk_1r: Decimal | None = None
+    tags: tuple[str, ...] = ()
+    signal_id: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -264,6 +281,12 @@ class AccountEvent:
     reverses_event_id: str | None
     corrects_event_id: str | None
     replacement_event_type: AccountEventType | None
+    planned_entry: Decimal | None = None
+    planned_stop: Decimal | None = None
+    planned_target: Decimal | None = None
+    risk_1r: Decimal | None = None
+    tags: tuple[str, ...] = ()
+    signal_id: str | None = None
     event_hash: str
 
 
@@ -338,6 +361,63 @@ class AccountEventJournalPort(Protocol):
         ...
 
 
+def _attach_optional_phase3_fields(
+    values: dict[str, object],
+    draft: AccountEventDraft,
+) -> tuple[
+    Decimal | None,
+    Decimal | None,
+    Decimal | None,
+    Decimal | None,
+    tuple[str, ...],
+    str | None,
+]:
+    normalized_planned_entry = (
+        _price(draft.planned_entry) if draft.planned_entry is not None else None
+    )
+    normalized_planned_stop = (
+        _price(draft.planned_stop) if draft.planned_stop is not None else None
+    )
+    normalized_planned_target = (
+        _price(draft.planned_target) if draft.planned_target is not None else None
+    )
+    normalized_risk_1r = _money(draft.risk_1r) if draft.risk_1r is not None else None
+    normalized_tags = _normalize_tags(draft.tags)
+    normalized_signal_id = _normalize_optional_id(draft.signal_id, "signal_id")
+    # Absent-when-unset keeps all pre-Phase-3 event hashes byte-stable.
+    for key, val in (
+        ("planned_entry", normalized_planned_entry),
+        ("planned_stop", normalized_planned_stop),
+        ("planned_target", normalized_planned_target),
+        ("risk_1r", normalized_risk_1r),
+        ("signal_id", normalized_signal_id),
+    ):
+        if val is not None:
+            values[key] = val
+    if normalized_tags:
+        values["tags"] = normalized_tags
+    return (
+        normalized_planned_entry,
+        normalized_planned_stop,
+        normalized_planned_target,
+        normalized_risk_1r,
+        normalized_tags,
+        normalized_signal_id,
+    )
+
+
+def _resolve_event_class(
+    account_kind: AccountKind, event_type: AccountEventType
+) -> type[AccountEvent]:
+    if account_kind is not AccountKind.MANUAL:
+        return AccountEvent
+    if event_type is AccountEventType.REVERSAL:
+        return ManualReversalEvent
+    if event_type is AccountEventType.CORRECTION:
+        return ManualCorrectionEvent
+    return ManualLedgerEvent
+
+
 def create_account_event(
     *,
     account: AccountDefinition,
@@ -396,18 +476,17 @@ def create_account_event(
     if draft.flow_position is not None:
         # Absent-when-unset keeps pre-#260 event hashes byte-stable.
         values["flow_position"] = draft.flow_position
+    (
+        normalized_planned_entry,
+        normalized_planned_stop,
+        normalized_planned_target,
+        normalized_risk_1r,
+        normalized_tags,
+        normalized_signal_id,
+    ) = _attach_optional_phase3_fields(values, draft)
     _validate_event_values(values)
     event_hash = _event_hash(values)
-    event_class: type[AccountEvent]
-    if account.kind is AccountKind.MANUAL:
-        if draft.event_type is AccountEventType.REVERSAL:
-            event_class = ManualReversalEvent
-        elif draft.event_type is AccountEventType.CORRECTION:
-            event_class = ManualCorrectionEvent
-        else:
-            event_class = ManualLedgerEvent
-    else:
-        event_class = AccountEvent
+    event_class = _resolve_event_class(account.kind, draft.event_type)
     event = event_class(
         event_id=draft.event_id,
         account_id=account.account_id,
@@ -434,6 +513,12 @@ def create_account_event(
         reverses_event_id=draft.reverses_event_id,
         corrects_event_id=draft.corrects_event_id,
         replacement_event_type=draft.replacement_event_type,
+        planned_entry=normalized_planned_entry,
+        planned_stop=normalized_planned_stop,
+        planned_target=normalized_planned_target,
+        risk_1r=normalized_risk_1r,
+        tags=normalized_tags,
+        signal_id=normalized_signal_id,
         event_hash=event_hash,
     )
     account.assert_accepts(event)
@@ -490,6 +575,9 @@ def _validate_reversal(values: Mapping[str, object]) -> None:
         raise AccountLedgerError("reverses_event_id is required")
     if values["corrects_event_id"] or replacement_type is not None:
         raise AccountLedgerError("reversal cannot carry correction fields")
+    for field_name in ("planned_entry", "planned_stop", "planned_target", "risk_1r"):
+        if values.get(field_name) is not None:
+            raise AccountLedgerError(f"reversal cannot carry {field_name}")
     _require_zero_business_fields(values)
 
 
@@ -553,6 +641,10 @@ def _validate_business_fields(
         raise AccountLedgerError(f"{event_type.value} gross_amount must be positive")
     if event_type in _CORPORATE_ACTION_TYPES and quantity <= _ZERO:
         raise AccountLedgerError(f"{event_type.value} quantity must be positive")
+    for field_name in ("planned_entry", "planned_stop", "planned_target", "risk_1r"):
+        raw = values.get(field_name)
+        if raw is not None and _as_decimal(raw, field_name) <= _ZERO:
+            raise AccountLedgerError(f"{field_name} must be positive when set")
 
 
 def _require_zero_business_fields(values: Mapping[str, object]) -> None:
@@ -618,6 +710,18 @@ def _event_values(event: AccountEvent) -> dict[str, object]:
     }
     if event.flow_position is not None:
         values["flow_position"] = event.flow_position
+    if event.planned_entry is not None:
+        values["planned_entry"] = event.planned_entry
+    if event.planned_stop is not None:
+        values["planned_stop"] = event.planned_stop
+    if event.planned_target is not None:
+        values["planned_target"] = event.planned_target
+    if event.risk_1r is not None:
+        values["risk_1r"] = event.risk_1r
+    if event.tags:
+        values["tags"] = event.tags
+    if event.signal_id is not None:
+        values["signal_id"] = event.signal_id
     return values
 
 
@@ -695,6 +799,37 @@ def _parse_date(value: str, field_name: str) -> date:
         return date.fromisoformat(value)
     except ValueError as exc:
         raise AccountLedgerError(f"{field_name} must be YYYY-MM-DD") from exc
+
+
+_MAX_TAG_LENGTH: Final[int] = 64
+
+
+def _normalize_tags(raw: Iterable[str]) -> tuple[str, ...]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in raw:
+        cleaned = str(item).strip()
+        if not cleaned:
+            raise AccountLedgerError("trade tags must be non-empty strings")
+        if len(cleaned) > _MAX_TAG_LENGTH:
+            raise AccountLedgerError("trade tag length cannot exceed 64 characters")
+        if cleaned not in seen:
+            seen.add(cleaned)
+            out.append(cleaned)
+    if len(out) > _MAX_TAGS_PER_EVENT:
+        raise AccountLedgerError(
+            f"event cannot carry more than {_MAX_TAGS_PER_EVENT} tags"
+        )
+    return tuple(out)
+
+
+def _normalize_optional_id(value: str | None, field_name: str) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        raise AccountLedgerError(f"{field_name} must be non-empty when set")
+    return cleaned
 
 
 # See the constant aliases above.  Keeping projection mechanics out of

@@ -6,7 +6,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from enum import StrEnum
-from typing import Protocol, runtime_checkable
+from math import isfinite
+from typing import Literal, Protocol, runtime_checkable
 
 from ditto_execution.errors import ExecutionError
 from ditto_execution.paper.contracts import (
@@ -17,6 +18,8 @@ from ditto_execution.paper.contracts import (
 
 __all__ = [
     "InMemoryPaperSessionStore",
+    "PaperAutoFollowBinding",
+    "PaperAutoFollowPriceMode",
     "PaperExecutionRecord",
     "PaperReconciliation",
     "PaperSession",
@@ -26,6 +29,33 @@ __all__ = [
     "PaperSessionStorePort",
     "validate_execution_batch",
 ]
+
+type PaperAutoFollowPriceMode = Literal["next_open", "next_vwap"]
+
+
+@dataclass(frozen=True, kw_only=True)
+class PaperAutoFollowBinding:
+    """Automatic mechanical execution binding between a PAPER account and strategy."""
+
+    account_id: str
+    strategy_id: str
+    auto_follow: bool
+    price_mode: PaperAutoFollowPriceMode = "next_open"
+    slippage_bps: float = 2.0
+    updated_at: datetime
+
+    def __post_init__(self) -> None:
+        """Validate PAPER auto-follow binding invariants."""
+        if not self.account_id.strip():
+            raise ValueError("account_id must be non-empty")
+        if not self.strategy_id.strip():
+            raise ValueError("strategy_id must be non-empty")
+        if self.price_mode not in ("next_open", "next_vwap"):
+            raise ValueError("price_mode must be next_open or next_vwap")
+        if not isfinite(self.slippage_bps) or self.slippage_bps < 0:
+            raise ValueError("slippage_bps must be finite and non-negative")
+        if self.updated_at.tzinfo is None or self.updated_at.utcoffset() is None:
+            raise ValueError("updated_at must be timezone-aware")
 
 
 class PaperSessionConflictError(ExecutionError):
@@ -257,6 +287,29 @@ class PaperSessionStorePort(Protocol):
         """Return the latest reconciliation for a session."""
         ...
 
+    def upsert_auto_follow_binding(
+        self,
+        binding: PaperAutoFollowBinding,
+    ) -> PaperAutoFollowBinding:
+        """Persist or update one PAPER account's auto-follow configuration."""
+        ...
+
+    def get_auto_follow_binding(
+        self,
+        account_id: str,
+    ) -> PaperAutoFollowBinding | None:
+        """Read one PAPER account's auto-follow binding if configured."""
+        ...
+
+    def list_auto_follow_bindings(
+        self,
+        *,
+        enabled_only: bool = False,
+        strategy_id: str | None = None,
+    ) -> tuple[PaperAutoFollowBinding, ...]:
+        """List auto-follow bindings ordered deterministically by account_id."""
+        ...
+
 
 class InMemoryPaperSessionStore:
     """Deterministic in-memory port implementation for application tests."""
@@ -267,6 +320,7 @@ class InMemoryPaperSessionStore:
         self._executions: dict[str, PaperExecutionRecord] = {}
         self._execution_keys: dict[tuple[str, str], str] = {}
         self._reconciliations: dict[str, list[PaperReconciliation]] = {}
+        self._auto_follow_bindings: dict[str, PaperAutoFollowBinding] = {}
 
     def create_session(
         self,
@@ -425,3 +479,33 @@ class InMemoryPaperSessionStore:
         """Return the latest in-memory reconciliation."""
         records = self._reconciliations.get(session_id, [])
         return records[-1] if records else None
+
+    def upsert_auto_follow_binding(
+        self,
+        binding: PaperAutoFollowBinding,
+    ) -> PaperAutoFollowBinding:
+        """Store or replace one in-memory auto-follow binding."""
+        self._auto_follow_bindings[binding.account_id] = binding
+        return binding
+
+    def get_auto_follow_binding(
+        self,
+        account_id: str,
+    ) -> PaperAutoFollowBinding | None:
+        """Read one in-memory auto-follow binding."""
+        return self._auto_follow_bindings.get(account_id)
+
+    def list_auto_follow_bindings(
+        self,
+        *,
+        enabled_only: bool = False,
+        strategy_id: str | None = None,
+    ) -> tuple[PaperAutoFollowBinding, ...]:
+        """List in-memory auto-follow bindings in account_id order."""
+        items = [
+            b
+            for b in self._auto_follow_bindings.values()
+            if (not enabled_only or b.auto_follow)
+            and (strategy_id is None or b.strategy_id == strategy_id)
+        ]
+        return tuple(sorted(items, key=lambda b: b.account_id))

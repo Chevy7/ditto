@@ -146,6 +146,7 @@ class DualSpeedScreenConfig:
     rebalance_interval_days: int | None = None
     price_mode: PriceMode = "next_open"
     top_k: int = 20
+    exit_rank: int | None = None
     commission_rate: float = 0.0003
     stamp_duty_rate: float = 0.0005
     transfer_fee_rate: float = 0.00001
@@ -162,6 +163,7 @@ class DualSpeedScreenConfig:
             rebalance_interval_days=self.rebalance_interval_days,
             price_mode=self.price_mode,
             top_k=self.top_k,
+            exit_rank=self.exit_rank,
             commission_rate=self.commission_rate,
             stamp_duty_rate=self.stamp_duty_rate,
             transfer_fee_rate=self.transfer_fee_rate,

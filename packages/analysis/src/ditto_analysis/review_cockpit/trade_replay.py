@@ -1,0 +1,342 @@
+"""Trade-level MAE/MFE/exact-1R metrics and PIT-safe PA/ICT/Smart-Money overlays."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date
+from typing import Literal
+
+__all__ = [
+    "IctFvgZone",
+    "OhlcBar",
+    "RelativeVolumePoint",
+    "SwingPoint",
+    "TradeReplayInput",
+    "TradeReplayMetrics",
+    "compute_relative_volume",
+    "compute_trade_replay_metrics",
+    "detect_ict_fvg",
+    "detect_swing_points",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class OhlcBar:
+    """One daily (or weekly) OHLCV bar for trade replay and PA/ICT overlays."""
+
+    trade_date: date
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float
+
+
+@dataclass(frozen=True, slots=True)
+class TradeReplayInput:
+    """One round-trip (or open mark-to-market) trade for MAE/MFE & 1R evaluation."""
+
+    trade_id: str
+    instrument_id: int
+    ts_code: str
+    name: str
+    entry_date: date
+    entry_price: float
+    exit_date: date | None
+    exit_price: float
+    quantity: float
+    fees: float = 0.0
+    tax: float = 0.0
+    risk_1r: float | None = None
+    planned_entry: float | None = None
+    planned_stop: float | None = None
+    planned_target: float | None = None
+    tags: tuple[str, ...] = ()
+    signal_id: str | None = None
+    attachment_refs: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class TradeReplayMetrics:
+    """Trade-level PnL, MAE/MFE (%), and exact 1R-normalized multiples."""
+
+    trade_id: str
+    instrument_id: int
+    ts_code: str
+    name: str
+    entry_date: date
+    exit_date: date | None
+    is_closed: bool
+    entry_price: float
+    exit_price: float
+    quantity: float
+    net_pnl: float
+    return_pct: float
+    mae_price: float
+    mfe_price: float
+    mae_pct: float
+    mfe_pct: float
+    risk_1r: float | None
+    mae_r: float | None
+    mfe_r: float | None
+    realized_r: float | None
+    planned_stop: float | None
+    planned_target: float | None
+    tags: tuple[str, ...]
+    signal_id: str | None
+    attachment_refs: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class SwingPoint:
+    """PIT-safe Swing High / Low confirmed strictly after right-side bars close."""
+
+    trade_date: date
+    confirmed_date: date
+    kind: Literal["swing_high", "swing_low"]
+    price: float
+
+
+@dataclass(frozen=True, slots=True)
+class IctFvgZone:
+    """ICT Fair Value Gap confirmed strictly after the 3rd candle closes."""
+
+    start_date: date
+    confirmed_date: date
+    kind: Literal["bullish", "bearish"]
+    low_price: float
+    high_price: float
+
+
+@dataclass(frozen=True, slots=True)
+class RelativeVolumePoint:
+    """Relative volume strictly using strictly-preceding trading days as baseline."""
+
+    trade_date: date
+    volume: float
+    baseline_avg_volume: float | None
+    relative_volume: float | None
+
+
+def compute_trade_replay_metrics(
+    trade: TradeReplayInput,
+    bars: Sequence[OhlcBar],
+    *,
+    as_of_date: date,
+) -> TradeReplayMetrics:
+    """
+    Compute exact MAE/MFE and 1R multiples for a long A-share/ETF trade.
+
+    Strictly truncates ``bars`` to ``trade.entry_date <= bar.trade_date <= cutoff``
+    where ``cutoff = min(trade.exit_date or as_of_date, as_of_date)`` (PIT-safe).
+    ``mae_r``, ``mfe_r``, and ``realized_r`` are emitted strictly when
+    ``trade.risk_1r is not None and trade.risk_1r > 0``.
+    """
+    if trade.entry_price <= 0.0 or trade.quantity <= 0.0:
+        raise ValueError(f"invalid entry_price or quantity on trade {trade.trade_id}")
+    cutoff = (
+        min(trade.exit_date, as_of_date) if trade.exit_date is not None else as_of_date
+    )
+    holding_bars = [b for b in bars if trade.entry_date <= b.trade_date <= cutoff]
+    min_low = min([trade.entry_price, trade.exit_price, *(b.low for b in holding_bars)])
+    max_high = max(
+        [trade.entry_price, trade.exit_price, *(b.high for b in holding_bars)]
+    )
+    mae_price = min(min_low, trade.entry_price)
+    mfe_price = max(max_high, trade.entry_price)
+    mae_pct = (mae_price - trade.entry_price) / trade.entry_price
+    mfe_pct = (mfe_price - trade.entry_price) / trade.entry_price
+
+    gross_pnl = (trade.exit_price - trade.entry_price) * trade.quantity
+    net_pnl = gross_pnl - trade.fees - trade.tax
+    cost_basis = trade.entry_price * trade.quantity + trade.fees
+    return_pct = net_pnl / cost_basis if cost_basis > 0.0 else 0.0
+
+    valid_1r = (
+        trade.risk_1r if (trade.risk_1r is not None and trade.risk_1r > 0.0) else None
+    )
+    if valid_1r is not None:
+        mae_r: float | None = (
+            (mae_price - trade.entry_price) * trade.quantity
+        ) / valid_1r
+        mfe_r: float | None = (
+            (mfe_price - trade.entry_price) * trade.quantity
+        ) / valid_1r
+        realized_r: float | None = net_pnl / valid_1r
+    else:
+        mae_r = None
+        mfe_r = None
+        realized_r = None
+
+    return TradeReplayMetrics(
+        trade_id=trade.trade_id,
+        instrument_id=trade.instrument_id,
+        ts_code=trade.ts_code,
+        name=trade.name,
+        entry_date=trade.entry_date,
+        exit_date=trade.exit_date,
+        is_closed=trade.exit_date is not None and trade.exit_date <= as_of_date,
+        entry_price=trade.entry_price,
+        exit_price=trade.exit_price,
+        quantity=trade.quantity,
+        net_pnl=net_pnl,
+        return_pct=return_pct,
+        mae_price=mae_price,
+        mfe_price=mfe_price,
+        mae_pct=mae_pct,
+        mfe_pct=mfe_pct,
+        risk_1r=valid_1r,
+        mae_r=mae_r,
+        mfe_r=mfe_r,
+        realized_r=realized_r,
+        planned_stop=trade.planned_stop,
+        planned_target=trade.planned_target,
+        tags=trade.tags,
+        signal_id=trade.signal_id,
+        attachment_refs=trade.attachment_refs,
+    )
+
+
+def detect_swing_points(
+    bars: Sequence[OhlcBar],
+    *,
+    as_of_date: date,
+    left: int = 2,
+    right: int = 2,
+) -> tuple[SwingPoint, ...]:
+    """
+    Detect PIT-safe Swing High / Swing Low pivots.
+
+    A pivot at index ``i`` requires ``right`` subsequent closed bars to confirm,
+    so ``confirmed_date = visible[i + right].trade_date <= as_of_date``.
+    """
+    if left < 1 or right < 1:
+        raise ValueError("left and right fractal windows must be >= 1")
+    visible = sorted(
+        (b for b in bars if b.trade_date <= as_of_date),
+        key=lambda b: b.trade_date,
+    )
+    n = len(visible)
+    if n < left + right + 1:
+        return ()
+
+    points: list[SwingPoint] = []
+    for i in range(left, n - right):
+        window = visible[i - left : i + right + 1]
+        cur = visible[i]
+        confirm_date = visible[i + right].trade_date
+        max_h = max(b.high for b in window)
+        min_l = min(b.low for b in window)
+        # Strictly higher than at least one neighbor (avoid flat plateau noise)
+        if cur.high == max_h and any(b.high < cur.high for b in window):
+            points.append(
+                SwingPoint(
+                    trade_date=cur.trade_date,
+                    confirmed_date=confirm_date,
+                    kind="swing_high",
+                    price=cur.high,
+                )
+            )
+        if cur.low == min_l and any(b.low > cur.low for b in window):
+            points.append(
+                SwingPoint(
+                    trade_date=cur.trade_date,
+                    confirmed_date=confirm_date,
+                    kind="swing_low",
+                    price=cur.low,
+                )
+            )
+    return tuple(points)
+
+
+_FVG_MIN_BARS = 3
+
+
+def detect_ict_fvg(
+    bars: Sequence[OhlcBar],
+    *,
+    as_of_date: date,
+) -> tuple[IctFvgZone, ...]:
+    """
+    Detect 3-candle ICT Fair Value Gaps confirmed after candle 3 closes.
+
+    - Bullish FVG: ``bars[i].low > bars[i-2].high`` -> ``[b0.high, b2.low]``
+    - Bearish FVG: ``bars[i].high < bars[i-2].low`` -> ``[b2.high, b0.low]``
+    """
+    visible = sorted(
+        (b for b in bars if b.trade_date <= as_of_date),
+        key=lambda b: b.trade_date,
+    )
+    if len(visible) < _FVG_MIN_BARS:
+        return ()
+    zones: list[IctFvgZone] = []
+    for i in range(2, len(visible)):
+        b0 = visible[i - 2]
+        b2 = visible[i]
+        if b2.low > b0.high:
+            zones.append(
+                IctFvgZone(
+                    start_date=b0.trade_date,
+                    confirmed_date=b2.trade_date,
+                    kind="bullish",
+                    low_price=b0.high,
+                    high_price=b2.low,
+                )
+            )
+        elif b2.high < b0.low:
+            zones.append(
+                IctFvgZone(
+                    start_date=b0.trade_date,
+                    confirmed_date=b2.trade_date,
+                    kind="bearish",
+                    low_price=b2.high,
+                    high_price=b0.low,
+                )
+            )
+    return tuple(zones)
+
+
+def compute_relative_volume(
+    bars: Sequence[OhlcBar],
+    *,
+    as_of_date: date,
+    window: int = 20,
+) -> tuple[RelativeVolumePoint, ...]:
+    """
+    Compute PIT-safe relative volume against strictly preceding trading days.
+
+    Baseline for bar ``t`` uses ``[max(0, t - window), t - 1]`` (never bar ``t``
+    or any bar after ``as_of_date``).
+    """
+    if window < 1:
+        raise ValueError("relative volume window must be >= 1")
+    visible = sorted(
+        (b for b in bars if b.trade_date <= as_of_date),
+        key=lambda b: b.trade_date,
+    )
+    out: list[RelativeVolumePoint] = []
+    for idx, bar in enumerate(visible):
+        if idx == 0:
+            out.append(
+                RelativeVolumePoint(
+                    trade_date=bar.trade_date,
+                    volume=bar.volume,
+                    baseline_avg_volume=None,
+                    relative_volume=None,
+                )
+            )
+            continue
+        start = max(0, idx - window)
+        prior_vols = [visible[j].volume for j in range(start, idx)]
+        avg_vol = sum(prior_vols) / float(len(prior_vols))
+        rel = (bar.volume / avg_vol) if avg_vol > 0.0 else None
+        out.append(
+            RelativeVolumePoint(
+                trade_date=bar.trade_date,
+                volume=bar.volume,
+                baseline_avg_volume=avg_vol,
+                relative_volume=rel,
+            )
+        )
+    return tuple(out)

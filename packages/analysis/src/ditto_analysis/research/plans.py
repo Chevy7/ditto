@@ -5,12 +5,13 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from typing import cast
+from decimal import Decimal
+from typing import Literal, cast
 
 import orjson
 from ditto_kernel.identity import InstrumentId
 
-__all__ = ["NextDayPlan", "PlanCandidateNote"]
+__all__ = ["NextDayPlan", "PlanCandidateNote", "PlanScreenerSource"]
 
 _SCHEMA_VERSION = 1
 
@@ -74,6 +75,53 @@ def _candidate_note(value: object, *, index: int) -> PlanCandidateNote:
 
 
 @dataclass(frozen=True, slots=True)
+class PlanScreenerSource:
+    """One screener change source cited when authoring a NextDayPlan."""
+
+    screener_id: str
+    screener_name: str
+    observation_date: date
+    comparison_date: date | None = None
+    change_kind: Literal["added", "exited", "matched"] = "matched"
+    hit_value: float | None = None
+    threshold: float | None = None
+
+    def __post_init__(self) -> None:
+        """Validate screener source fields."""
+        object.__setattr__(
+            self, "screener_id", _text(self.screener_id, field_name="screener_id")
+        )
+        object.__setattr__(
+            self, "screener_name", _text(self.screener_name, field_name="screener_name")
+        )
+        object.__setattr__(
+            self, "observation_date", _observation_date(self.observation_date)
+        )
+        if self.comparison_date is not None:
+            object.__setattr__(
+                self, "comparison_date", _observation_date(self.comparison_date)
+            )
+        if self.change_kind not in ("added", "exited", "matched"):
+            raise ValueError(f"unsupported change_kind: {self.change_kind!r}")
+
+    def to_canonical_dict(self) -> dict[str, object]:
+        """Serialize deterministically for canonical_payload."""
+        out: dict[str, object] = {
+            "screener_id": self.screener_id,
+            "screener_name": self.screener_name,
+            "observation_date": self.observation_date.isoformat(),
+            "change_kind": self.change_kind,
+        }
+        if self.comparison_date is not None:
+            out["comparison_date"] = self.comparison_date.isoformat()
+        if self.hit_value is not None:
+            out["hit_value"] = float(self.hit_value)
+        if self.threshold is not None:
+            out["threshold"] = float(self.threshold)
+        return out
+
+
+@dataclass(frozen=True, slots=True)
 class PlanCandidateNote:
     """One candidate's identity with the reason it stayed on tomorrow's list."""
 
@@ -81,6 +129,7 @@ class PlanCandidateNote:
     reason: str
 
     def __post_init__(self) -> None:
+        """Validate screener source fields."""
         """Wrap a positive integer identity and reject padded empty reasons."""
         # 与 ResearchCase._candidate_ids 同语义：接受正整数并包装为域身份。
         if type(self.instrument_id) is not int or self.instrument_id <= 0:
@@ -109,8 +158,20 @@ class NextDayPlan:
     schema_version: int = _SCHEMA_VERSION
     source_judgment_id: str | None = None
     source_review_id: str | None = None
+    # Account ownership defaults to None (pure observation plan); never
+    # implicitly inherits a default or Paper account (local-058 / §1.4).
+    account_id: str | None = None
+    screener_sources: tuple[PlanScreenerSource, ...] = ()
+    structured_condition: str | None = None
+    planned_entry: Decimal | None = None
+    planned_stop: Decimal | None = None
+    planned_target: Decimal | None = None
+    risk_1r: Decimal | None = None
+    tags: tuple[str, ...] = ()
+    signal_id: str | None = None
 
     def __post_init__(self) -> None:
+        """Validate screener source fields."""
         """Fail closed on erased dates, candidates, reasons, or plan text."""
         if (
             type(self.schema_version) is not int
@@ -139,6 +200,38 @@ class NextDayPlan:
         object.__setattr__(
             self, "source_review_id", _source_review_id(self.source_review_id)
         )
+        if self.account_id is not None:
+            object.__setattr__(
+                self, "account_id", _text(self.account_id, field_name="account_id")
+            )
+        if self.structured_condition is not None:
+            object.__setattr__(
+                self,
+                "structured_condition",
+                _text(self.structured_condition, field_name="structured_condition"),
+            )
+        for field_name in (
+            "planned_entry",
+            "planned_stop",
+            "planned_target",
+            "risk_1r",
+        ):
+            raw = getattr(self, field_name)
+            if raw is not None and (
+                not isinstance(raw, Decimal)
+                or not raw.is_finite()
+                or raw <= Decimal("0")
+            ):
+                raise ValueError(f"{field_name} must be a positive finite Decimal")
+        if self.tags:
+            cleaned_tags = tuple(
+                dict.fromkeys(_text(tag, field_name="tag") for tag in self.tags)
+            )
+            object.__setattr__(self, "tags", cleaned_tags)
+        if self.signal_id is not None:
+            object.__setattr__(
+                self, "signal_id", _text(self.signal_id, field_name="signal_id")
+            )
 
     @property
     def canonical_payload(self) -> dict[str, object]:
@@ -168,7 +261,32 @@ class NextDayPlan:
         # 复盘来源同策略（票 local-009）：缺省不含键，旧对象身份逐字节不变。
         if self.source_review_id is not None:
             payload["source_review_id"] = self.source_review_id
+        # Phase 3 扩展字段同样遵循缺省不含键策略，保持全部存量 plan_id 逐字节不变。
+        self._attach_optional_phase3_payload(payload)
         return payload
+
+    def _attach_optional_phase3_payload(self, payload: dict[str, object]) -> None:
+        for key, val in (
+            ("account_id", self.account_id),
+            ("structured_condition", self.structured_condition),
+            ("signal_id", self.signal_id),
+        ):
+            if val is not None:
+                payload[key] = val
+        if self.screener_sources:
+            payload["screener_sources"] = [
+                src.to_canonical_dict() for src in self.screener_sources
+            ]
+        for key, dec_val in (
+            ("planned_entry", self.planned_entry),
+            ("planned_stop", self.planned_stop),
+            ("planned_target", self.planned_target),
+            ("risk_1r", self.risk_1r),
+        ):
+            if dec_val is not None:
+                payload[key] = format(dec_val, "f")
+        if self.tags:
+            payload["tags"] = list(self.tags)
 
     @property
     def content_hash(self) -> str:

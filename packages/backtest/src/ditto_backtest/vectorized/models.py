@@ -80,6 +80,7 @@ class VectorizedBacktestConfig:
     rebalance_interval_days: int | None = None
     price_mode: PriceMode = "next_open"
     top_k: int = 20
+    exit_rank: int | None = None
     weight_scheme: Literal["equal", "score_weighted"] = "equal"
     commission_rate: float = 0.0003
     stamp_duty_rate: float = 0.0005

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import csv
+import io
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 from typing import Literal
 
@@ -24,6 +26,7 @@ from ditto_portfolio.account_ledger import (
 )
 from ditto_portfolio.account_projection import (
     AccountLedgerRebuilder,
+    PortfolioSnapshot,
     resolve_control_state,
 )
 
@@ -38,9 +41,13 @@ __all__ = [
     "CorrectManualEventCommand",
     "CreateAccountCommand",
     "CreateAccountHandler",
+    "CsvImportErrorRow",
+    "CsvImportResult",
     "ManualAccountCommandHandler",
     "ManualEventInput",
     "RecordManualEventCommand",
+    "ReversalPositionDelta",
+    "ReversalPreviewResult",
     "ReverseManualEventCommand",
     "TradeEventTerms",
 ]
@@ -123,6 +130,13 @@ class ManualEventInput:
     note: str = ""
     attachment_refs: tuple[str, ...] = ()
     external_reference: str | None = None
+    planned_entry: Decimal | None = None
+    planned_stop: Decimal | None = None
+    planned_target: Decimal | None = None
+    risk_1r: Decimal | None = None
+    tags: tuple[str, ...] = ()
+    signal_id: str | None = None
+    source: AccountEventSource = AccountEventSource.MANUAL_ENTRY
 
     @staticmethod
     def parse_business_event_type(event_type: str) -> AccountEventType:
@@ -239,6 +253,51 @@ class AccountCommandReceipt:
     account: AccountDefinition
     status: Literal["created", "replayed"]
     event: AccountEvent | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ReversalPositionDelta:
+    """Per-instrument holding comparison before vs after reversing an event."""
+
+    instrument_id: int
+    before_quantity: Decimal
+    after_quantity: Decimal
+    delta_quantity: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class ReversalPreviewResult:
+    """Dry-run cash and position impact preview for reversing one manual event."""
+
+    account_id: str
+    reverses_event_id: str
+    as_of: str
+    can_reverse: bool
+    reason: str | None
+    before_cash_available: Decimal
+    after_cash_available: Decimal
+    cash_delta: Decimal
+    position_deltas: tuple[ReversalPositionDelta, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class CsvImportErrorRow:
+    """One rejected CSV statement row with 1-based line number and reason."""
+
+    row_number: int
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class CsvImportResult:
+    """Summary of an idempotent broker statement CSV import."""
+
+    account_id: str
+    imported_count: int
+    replayed_count: int
+    failed_count: int
+    event_ids: tuple[str, ...]
+    errors: tuple[CsvImportErrorRow, ...]
 
 
 class CreateAccountHandler:
@@ -374,6 +433,150 @@ class ManualAccountCommandHandler:
             reverses_event_id=target.event_id,
         )
 
+    def preview_reversal(
+        self,
+        *,
+        account_id: str,
+        reverses_event_id: str,
+        trade_date: str,
+        settlement_date: str,
+        actor: str = "preview",
+    ) -> ReversalPreviewResult:
+        """Dry-run reversing an event and return before/after cash & holdings diff."""
+        account = self._manual_account(account_id)
+        target = self._journal.get_event(account_id, reverses_event_id)
+        if target is None:
+            raise AppNotFoundError(f"event not found: {reverses_event_id}")
+        existing_events = tuple(self._journal.list_events(account_id))
+        as_of = max([trade_date, *(e.trade_date for e in existing_events)])
+        before_snap: PortfolioSnapshot = self._rebuilder.rebuild(
+            account=account, events=existing_events, as_of=as_of
+        )
+        suppressed, replaced = resolve_control_state(existing_events)
+        if target.event_id in suppressed and target.event_id not in replaced:
+            return ReversalPreviewResult(
+                account_id=account_id,
+                reverses_event_id=reverses_event_id,
+                as_of=as_of,
+                can_reverse=False,
+                reason=f"reversal target is already reversed: {target.event_id}",
+                before_cash_available=before_snap.cash.available,
+                after_cash_available=before_snap.cash.available,
+                cash_delta=Decimal("0.00"),
+                position_deltas=(),
+            )
+        preview_event = create_account_event(
+            account=account,
+            draft=AccountEventDraft(
+                event_type=AccountEventType.REVERSAL,
+                event_id=f"preview-rev-{reverses_event_id}",
+                trade_date=trade_date,
+                settlement_date=settlement_date,
+                recorded_at=self._clock(),
+                idempotency_key=f"preview-rev:{reverses_event_id}",
+                actor=actor,
+                source=AccountEventSource.MANUAL_ENTRY,
+                reverses_event_id=reverses_event_id,
+            ),
+        )
+        try:
+            after_snap = self._rebuilder.rebuild(
+                account=account,
+                events=(*existing_events, preview_event),
+                as_of=as_of,
+            )
+        except AccountLedgerError as exc:
+            return ReversalPreviewResult(
+                account_id=account_id,
+                reverses_event_id=reverses_event_id,
+                as_of=as_of,
+                can_reverse=False,
+                reason=str(exc),
+                before_cash_available=before_snap.cash.available,
+                after_cash_available=before_snap.cash.available,
+                cash_delta=Decimal("0.00"),
+                position_deltas=(),
+            )
+        before_pos = {int(p.instrument_id): p.quantity for p in before_snap.positions}
+        after_pos = {int(p.instrument_id): p.quantity for p in after_snap.positions}
+        deltas: list[ReversalPositionDelta] = []
+        for iid in sorted(set(before_pos) | set(after_pos)):
+            b_qty = before_pos.get(iid, Decimal("0"))
+            a_qty = after_pos.get(iid, Decimal("0"))
+            if b_qty != a_qty:
+                deltas.append(
+                    ReversalPositionDelta(
+                        instrument_id=iid,
+                        before_quantity=b_qty,
+                        after_quantity=a_qty,
+                        delta_quantity=a_qty - b_qty,
+                    )
+                )
+        return ReversalPreviewResult(
+            account_id=account_id,
+            reverses_event_id=reverses_event_id,
+            as_of=as_of,
+            can_reverse=True,
+            reason=None,
+            before_cash_available=before_snap.cash.available,
+            after_cash_available=after_snap.cash.available,
+            cash_delta=after_snap.cash.available - before_snap.cash.available,
+            position_deltas=tuple(deltas),
+        )
+
+    def import_csv(
+        self,
+        *,
+        account_id: str,
+        csv_text: str,
+        actor: str,
+        batch_idempotency_key: str,
+    ) -> CsvImportResult:
+        """Import broker statement CSV rows into the MANUAL journal idempotently."""
+        self._manual_account(account_id)
+        if not csv_text.strip():
+            raise AppCommandError("csv_text must be non-empty")
+        reader = csv.DictReader(io.StringIO(csv_text.strip()))
+        if not reader.fieldnames:
+            raise AppCommandError("CSV header row is required")
+
+        imported = 0
+        replayed = 0
+        event_ids: list[str] = []
+        errors: list[CsvImportErrorRow] = []
+        for idx, row in enumerate(reader, start=2):
+            try:
+                event_input = _parse_csv_event_row(
+                    row=row,
+                    row_index=idx,
+                    actor=actor,
+                    batch_key=batch_idempotency_key,
+                )
+                receipt = self.record(
+                    RecordManualEventCommand(account_id=account_id, event=event_input)
+                )
+                if receipt.status == "created":
+                    imported += 1
+                else:
+                    replayed += 1
+                if receipt.event is not None:
+                    event_ids.append(receipt.event.event_id)
+            except (
+                AppCommandError,
+                AppConflictError,
+                ValueError,
+                InvalidOperation,
+            ) as exc:
+                errors.append(CsvImportErrorRow(row_number=idx, reason=str(exc)))
+        return CsvImportResult(
+            account_id=account_id,
+            imported_count=imported,
+            replayed_count=replayed,
+            failed_count=len(errors),
+            event_ids=tuple(event_ids),
+            errors=tuple(errors),
+        )
+
     def _manual_account(self, account_id: str) -> AccountDefinition:
         account = self._journal.get_account(account_id)
         if account is None:
@@ -459,7 +662,7 @@ def _event_draft(
         recorded_at=recorded_at,
         idempotency_key=input_.idempotency_key,
         actor=input_.actor,
-        source=AccountEventSource.MANUAL_ENTRY,
+        source=input_.source,
         instrument_id=input_.instrument_id,
         quantity=input_.quantity,
         price=input_.price,
@@ -474,6 +677,69 @@ def _event_draft(
         reverses_event_id=reverses_event_id,
         corrects_event_id=corrects_event_id,
         replacement_event_type=replacement_event_type,
+        planned_entry=input_.planned_entry,
+        planned_stop=input_.planned_stop,
+        planned_target=input_.planned_target,
+        risk_1r=input_.risk_1r,
+        tags=input_.tags,
+        signal_id=input_.signal_id,
+    )
+
+
+def _parse_csv_event_row(
+    *,
+    row: dict[str, str | None],
+    row_index: int,
+    actor: str,
+    batch_key: str,
+) -> ManualEventInput:
+    def _cell(key: str, default: str = "") -> str:
+        val = row.get(key)
+        return val.strip() if isinstance(val, str) else default
+
+    raw_type = _cell("event_type").lower()
+    if not raw_type:
+        raise ValueError("missing event_type")
+    event_type = ManualEventInput.parse_business_event_type(raw_type)
+    trade_date = _cell("trade_date")
+    settlement_date = _cell("settlement_date") or trade_date
+    raw_iid = _cell("instrument_id")
+    instrument_id = InstrumentId(int(raw_iid)) if raw_iid else None
+    raw_tags = _cell("tags")
+    tags = (
+        tuple(t.strip() for t in raw_tags.replace(";", ",").split(",") if t.strip())
+        if raw_tags
+        else ()
+    )
+    raw_flow = _cell("flow_position")
+    flow_pos = ManualEventInput.parse_flow_position(raw_flow) if raw_flow else None
+    row_idem = _cell("idempotency_key") or f"{batch_key}:row:{row_index}"
+    return ManualEventInput(
+        event_type=event_type,
+        trade_date=trade_date,
+        settlement_date=settlement_date,
+        idempotency_key=row_idem,
+        actor=actor,
+        source=AccountEventSource.FILE_IMPORT,
+        instrument_id=instrument_id,
+        quantity=Decimal(_cell("quantity") or "0"),
+        price=Decimal(_cell("price") or "0"),
+        gross_amount=Decimal(_cell("gross_amount") or "0"),
+        fees=Decimal(_cell("fees") or "0"),
+        tax=Decimal(_cell("tax") or "0"),
+        flow_position=flow_pos,
+        note=_cell("note"),
+        external_reference=_cell("external_reference") or None,
+        planned_entry=(
+            Decimal(_cell("planned_entry")) if _cell("planned_entry") else None
+        ),
+        planned_stop=Decimal(_cell("planned_stop")) if _cell("planned_stop") else None,
+        planned_target=(
+            Decimal(_cell("planned_target")) if _cell("planned_target") else None
+        ),
+        risk_1r=Decimal(_cell("risk_1r")) if _cell("risk_1r") else None,
+        tags=tags,
+        signal_id=_cell("signal_id") or None,
     )
 
 
